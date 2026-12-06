@@ -84,8 +84,18 @@ fn a_response_reports_its_code_and_reason() {
             request: Some("playcollect".into()),
             code: Some(200),
             reason: Some("timeout".into()),
+            id: None,
         })
     );
+}
+
+/// A response echoes the client-defined id of the command it answers (§4.1).
+#[test]
+fn a_response_reports_the_id_it_echoes() {
+    let echoed = wrap(r#"<response request="play" id='p-2' code="404" reason="EOF"/>"#);
+    assert_eq!(response(&echoed).and_then(|r| r.id).as_deref(), Some("p-2"));
+    let in_text = wrap(r#"<response request="play" text="id=x" xid="y" code="200"/>"#);
+    assert_eq!(response(&in_text).map(|r| r.id), Some(None));
 }
 
 /// Each body is one shape the element's own attributes must be told from:
@@ -267,6 +277,55 @@ fn a_body_holding_no_response_is_never_rewritten() {
     let req = wrap(r#"<request><play id="1"/></request>"#);
     assert_eq!(with_response_id(&req, Some("x")), req);
     assert_eq!(with_response_id(&req, None), req);
+}
+
+/// Appended after the command element's last attribute, on an empty element
+/// and an open one alike; every other byte as it was.
+#[test]
+fn an_id_is_appended_to_a_command_that_states_none() {
+    let bare = wrap("<request><play/></request>");
+    assert_eq!(with_request_id(&bare, Some("7")), wrap(r#"<request><play id="7"/></request>"#));
+    let collect = wrap(
+        r#"<request><playcollect maxdigits="1" barge="yes" ><prompt/></playcollect></request>"#,
+    );
+    let stamped = with_request_id(&collect, Some("7"));
+    assert_eq!(
+        stamped,
+        wrap(
+            r#"<request><playcollect maxdigits="1" barge="yes" id="7" ><prompt/></playcollect></request>"#
+        )
+    );
+    assert_eq!(
+        request(&stamped),
+        Some(Request { command: "playcollect".into(), id: Some("7".into()) })
+    );
+}
+
+/// A stated id is replaced in place, keeping its quote, or removed with the
+/// white space that led it.
+#[test]
+fn a_command_s_stated_id_is_replaced_or_removed_in_place() {
+    let body = wrap("<request><play id='old' repeat=\"2\"/></request>");
+    assert_eq!(
+        with_request_id(&body, Some("new")),
+        wrap("<request><play id='new' repeat=\"2\"/></request>")
+    );
+    assert_eq!(with_request_id(&body, None), wrap("<request><play repeat=\"2\"/></request>"));
+    let bare = wrap("<request><play/></request>");
+    assert_eq!(with_request_id(&bare, None), bare);
+}
+
+/// Only a request's command element takes the id: a response, a
+/// notification, a request with no command or another root is unchanged.
+#[test]
+fn a_body_holding_no_command_is_never_stamped() {
+    assert_eq!(with_request_id(PLAYCOLLECT_RESPONSE, Some("x")), PLAYCOLLECT_RESPONSE);
+    let notification = wrap(r#"<notification><keypress digit="1"/></notification>"#);
+    assert_eq!(with_request_id(&notification, Some("x")), notification);
+    let empty = wrap("<request/>");
+    assert_eq!(with_request_id(&empty, Some("x")), empty);
+    let other = r#"<mscp version="1.0"><request><play/></request></mscp>"#;
+    assert_eq!(with_request_id(other, Some("x")), other);
 }
 
 #[test]

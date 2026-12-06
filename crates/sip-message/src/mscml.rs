@@ -6,11 +6,12 @@
 //! `<playcollect>`, `<stop>` …) MAY carry a client-defined `id` (§4.1), and the
 //! `<response>` that answers it echoes that `id` beside its `request` attribute,
 //! which names the command type (§10.2) and reports its outcome in `code`
-//! and `reason`. This module reads those attributes, sets or removes a
-//! response's `id` and replaces its `request`, every other byte of the body
-//! kept as it was. It is no XML parser: it walks the leading tags only,
-//! skipping the declaration, comments and processing instructions, and reads
-//! attribute values in either XML quote, raw (entities are not expanded).
+//! and `reason`. This module reads those attributes, sets or removes the
+//! `id` of a request's command element or of a response, and replaces a
+//! response's `request`, every other byte of the body kept as it was. It is
+//! no XML parser: it walks the leading tags only, skipping the declaration,
+//! comments and processing instructions, and reads attribute values in either
+//! XML quote, raw (entities are not expanded).
 
 use std::ops::ControlFlow::{Break, Continue};
 
@@ -46,6 +47,9 @@ pub struct Response {
     pub code: Option<u16>,
     /// The `reason` attribute, raw.
     pub reason: Option<String>,
+    /// The `id` attribute: the client-defined id of the command answered,
+    /// echoed (§4.1), raw.
+    pub id: Option<String>,
 }
 
 /// Whether `content_type` names the MSCML media type, parameters and casing
@@ -57,16 +61,21 @@ pub fn is_mscml(content_type: &str) -> bool {
 /// The request an MSCML body holds, or `None` where its root holds no
 /// `<request>` with a command element.
 pub fn request(xml: &str) -> Option<Request> {
+    let command = command_element(xml)?;
+    Some(Request {
+        command: command.name.to_string(),
+        id: attribute(xml, &command, "id").map(|a| a.value.to_string()),
+    })
+}
+
+/// The command element of the root's `<request>`, where the body holds one.
+fn command_element(xml: &str) -> Option<Tag<'_>> {
     let mut tags = tags(xml);
     let wrapper = body_element(&mut tags)?;
     if wrapper.name != "request" || wrapper.empty {
         return None;
     }
-    let command = tags.next().filter(|tag| !tag.close)?;
-    Some(Request {
-        command: command.name.to_string(),
-        id: attribute(xml, &command, "id").map(|a| a.value.to_string()),
-    })
+    tags.next().filter(|tag| !tag.close)
 }
 
 /// Every MSCML request a message body carries under `content_type`: the whole
@@ -90,6 +99,7 @@ pub fn response(xml: &str) -> Option<Response> {
         request: value("request").map(str::to_string),
         code: value("code").and_then(three_digits),
         reason: value("reason").map(str::to_string),
+        id: value("id").map(str::to_string),
     })
 }
 
@@ -130,7 +140,9 @@ pub fn response_request(xml: &str) -> Option<&str> {
 /// element name where it states none, or removed where `id` is `None`. A body
 /// holding no response comes back unchanged.
 pub fn with_response_id(xml: &str, id: Option<&str>) -> String {
-    response_id_set(xml, id).unwrap_or_else(|| xml.to_string())
+    response_element(xml)
+        .and_then(|response| id_set(xml, &response, response.name_end, id))
+        .unwrap_or_else(|| xml.to_string())
 }
 
 /// `xml` with its `<response>` element's `request` value replaced by
@@ -151,18 +163,36 @@ fn response_request_set(xml: &str, command: &str) -> Option<String> {
     ))
 }
 
-/// [`with_response_id`], `None` where the body comes back unchanged.
-fn response_id_set(xml: &str, id: Option<&str>) -> Option<String> {
-    let response = response_element(xml)?;
-    let stated = attribute(xml, &response, "id");
+/// `xml` with the `id` of its request's command element (`<play>`,
+/// `<playcollect>` …) set to `id`, appended after the element's last
+/// attribute where it states none, or removed where `id` is `None`. A body
+/// holding no request with a command element comes back unchanged.
+pub fn with_request_id(xml: &str, id: Option<&str>) -> String {
+    command_element(xml)
+        .and_then(|command| id_set(xml, &command, attributes_end(xml, &command), id))
+        .unwrap_or_else(|| xml.to_string())
+}
+
+/// Where `tag`'s last attribute ends: the white space before its `>` or
+/// `/>` excluded.
+fn attributes_end(xml: &str, tag: &Tag<'_>) -> usize {
+    xml.get(tag.name_end..tag.attrs_end)
+        .map_or(tag.attrs_end, |attrs| tag.name_end + attrs.trim_end_matches(is_xml_space).len())
+}
+
+/// `xml` with `element`'s `id` set to `id`, inserted at byte `insert_at`
+/// where it states none, or removed where `id` is `None`; `None` where the
+/// body comes back unchanged.
+fn id_set(xml: &str, element: &Tag<'_>, insert_at: usize, id: Option<&str>) -> Option<String> {
+    let stated = attribute(xml, element, "id");
     let mut out = String::with_capacity(xml.len() + id.map_or(0, |v| v.len() + 6));
     match (stated, id) {
         (None, None) => return None,
         (None, Some(value)) => {
             let quote = quote_for(value, '"');
-            out.push_str(xml.get(..response.name_end)?);
+            out.push_str(xml.get(..insert_at)?);
             out.push_str(&format!(" id={quote}{value}{quote}"));
-            out.push_str(xml.get(response.name_end..)?);
+            out.push_str(xml.get(insert_at..)?);
         }
         (Some(attr), Some(value)) => {
             let quote = quote_for(value, attr.quote);
