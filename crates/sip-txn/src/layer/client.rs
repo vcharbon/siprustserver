@@ -287,8 +287,9 @@ impl Owner {
     /// Move the client INVITE txn at `branch` to Completed on its first
     /// non-2xx final: every timer it was running stops, a CANCEL still parked
     /// on it is moot (the UAS answered — §9.2; counted dropped only if it
-    /// never reached the wire), and Timer D holds it to re-ACK repeats (RFC
-    /// 3261 §17.1.1.2), from this final.
+    /// never reached the wire), and Timer D holds it to re-ACK repeats and
+    /// absorb any 1xx, which reaches no TU (RFC 3261 §17.1.1.2), from this
+    /// final.
     pub(super) fn complete_non_2xx(&mut self, branch: &str) {
         let (r, t, cr) = match self.clients.get_mut(branch) {
             Some(txn) => {
@@ -434,10 +435,13 @@ impl Owner {
                     }
                     self.note_reliable_offer(branch, &resp);
                 }
+                if resp.status() < 200 && state == TxnState::Completed {
+                    return true;
+                }
                 if resp.status() < 200 {
-                    // Provisional 1xx>100 — Proceeding. Ignore once Completed or
-                    // Accepted (a late provisional must not downgrade a txn that
-                    // took its final). INVITE stops retransmitting (§17.1.1.2);
+                    // Provisional 1xx>100 — Proceeding. Ignore once Accepted (a
+                    // late provisional must not downgrade a txn that took its
+                    // final). INVITE stops retransmitting (§17.1.1.2);
                     // non-INVITE continues at T2 (§17.1.2.2).
                     if state.is_active() {
                         let key = match self.clients.get_mut(branch) {

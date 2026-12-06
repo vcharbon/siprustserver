@@ -32,8 +32,9 @@ pub(super) enum TxnState {
     Trying,
     Proceeding,
     /// A final sent or received; held for Timer D/H/J. An INVITE client txn
-    /// here took a non-2xx; a re-INVITE's absorbs a later 2xx (RFC 6026
-    /// §8.4), a dialling INVITE's hands it up.
+    /// here took a non-2xx: it re-ACKs each copy of that final and absorbs
+    /// every 1xx (RFC 3261 §17.1.1.2); a re-INVITE's absorbs a later 2xx (RFC
+    /// 6026 §8.4), a dialling INVITE's hands it up.
     Completed,
     /// INVITE server txn whose non-2xx final is ACKed (RFC 3261 §17.2.1):
     /// held for Timer I, absorbing ACK retransmissions and any further final
