@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -163,14 +163,14 @@ pub struct ReplicatedB2buaSut {
 /// it is never contended.
 pub struct HarnessHandle {
     inner: std::sync::Mutex<Option<Harness>>,
-    /// The test rewrote what replication carries, through the harness or a
-    /// worker: the run is never Guaranteed.
-    tampered: AtomicBool,
+    /// What the test did to replication, through the harness or a worker,
+    /// that bears on the run's tier.
+    tampering: crate::windows::tier::Tampering,
 }
 
 impl HarnessHandle {
     fn new(harness: Harness) -> Self {
-        Self { inner: std::sync::Mutex::new(Some(harness)), tampered: AtomicBool::new(false) }
+        Self { inner: std::sync::Mutex::new(Some(harness)), tampering: Default::default() }
     }
 
     /// Bind a SUT endpoint on the shared fabric (under a brief lock). The future
@@ -374,7 +374,7 @@ impl ReplicatedB2buaSut {
         call_ref: &str,
         fire_at_ms: i64,
     ) -> String {
-        self.harness.tampered.store(true, Ordering::Relaxed);
+        self.harness.tampering.rewrite();
         let body = self
             .store
             .get_call(role, primary, call_ref)

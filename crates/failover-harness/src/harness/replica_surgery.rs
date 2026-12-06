@@ -2,8 +2,6 @@
 //! store, as a pull that lost versions or lagged leaves it. Each marks the
 //! run tampered.
 
-use std::sync::atomic::Ordering;
-
 use b2bua::store::{CallStore, PartitionRole, PutOpts};
 
 use super::ReplicatedB2buaSut;
@@ -22,7 +20,7 @@ impl ReplicatedB2buaSut {
         call_ref: &str,
         body: Vec<u8>,
     ) {
-        self.harness.tampered.store(true, Ordering::Relaxed);
+        self.harness.tampering.rewrite();
         let (p, b) =
             self.store.current_cv(role, primary, call_ref).expect("replica version vector present");
         self.store
@@ -43,7 +41,7 @@ impl ReplicatedB2buaSut {
         body: Vec<u8>,
         (p, b): (i64, i64),
     ) {
-        self.harness.tampered.store(true, Ordering::Relaxed);
+        self.harness.tampering.rewrite();
         let role = PartitionRole::Backup;
         self.store
             .put_call(role, primary, call_ref, body, &[], 600_000, p, b, &PutOpts::default())

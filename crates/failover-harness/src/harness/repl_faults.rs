@@ -40,9 +40,12 @@ impl FailoverHarness {
     /// pullers send up to `to`. A flush `from` writes lands on `to` no earlier
     /// than `ms` after it left; a stream `to` reopens later inherits the delay.
     /// Names each ordinal's current incarnation; lifted by
-    /// [`heal`](Self::heal). Marker.
+    /// [`heal`](Self::heal). The run is tampered only once the round trip
+    /// between the two workers passes 90 % of the sync cap
+    /// ([`Tampering`](crate::windows::tier::Tampering)): below it, the tier
+    /// is the one the cap hits measure. Marker.
     pub fn delay(&mut self, from: &str, to: &str, ms: u64) {
-        self.tamper();
+        self.harness.tampering.delay(from, to, ms);
         let (src, dst) = (self.repl_listen(from), self.repl_listen(to));
         self.repl_sim.apply_fault(Fault::Delay { src, dst, ms });
         self.mark(from, Some(to), "delay", &format!("{ms}ms on {src} → {dst}"));
@@ -140,6 +143,7 @@ impl FailoverHarness {
     /// lasted, in order. Reaches every incarnation of each ordinal, so a fault
     /// named before a replacement came up is lifted with the others. Marker.
     pub fn heal(&mut self, a: &str, b: &str) {
+        self.harness.tampering.heal(a, b);
         for aa in self.repl_listens(a) {
             for ba in self.repl_listens(b) {
                 self.repl_sim.apply_fault(Fault::Heal { a: aa, b: ba });

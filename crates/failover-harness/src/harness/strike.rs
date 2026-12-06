@@ -3,9 +3,7 @@
 //! waivers open from the strike on, and the run's measured tier decides, at
 //! its end, which of the rows that fired it accepts.
 
-use std::sync::atomic::Ordering;
-
-use b2bua::repl::SyncLevel;
+use b2bua::repl::{SyncLevel, WritePath};
 use scenario_harness::WaiverScope;
 
 use super::{FailoverHarness, HarnessHandle};
@@ -81,7 +79,7 @@ impl FailoverHarness {
     /// strikes'. `None` for a run that struck nothing.
     pub fn tier(&self) -> Option<Tier> {
         let at_end = self.turn_points.calls();
-        let tampered = self.harness.tampered.load(Ordering::Relaxed);
+        let tampered = self.harness.tampering.tampered(WritePath::default().sync_cap);
         self.struck
             .iter()
             .map(|s| {
@@ -154,11 +152,11 @@ impl FailoverHarness {
         })
     }
 
-    /// Record that the test rewrote what replication carries: a stalled,
-    /// delayed or cut stream, a rewound or implanted replica. Such a run is
-    /// never Guaranteed.
+    /// Record that the test rewrote what replication carries: a stalled or
+    /// cut stream, a rewound or implanted replica. Such a run is never
+    /// Guaranteed; a delayed stream is judged by its round trip instead.
     pub(super) fn tamper(&self) {
-        self.harness.tampered.store(true, Ordering::Relaxed);
+        self.harness.tampering.rewrite();
     }
 }
 
