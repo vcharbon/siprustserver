@@ -98,11 +98,11 @@ fn sends_in_dialog(step: &GoalStep) -> bool {
     matches!(
         step,
         GoalStep::Refer { .. }
-            | GoalStep::Reinvite { .. }
-            | GoalStep::Update { .. }
-            | GoalStep::UpdateEarly { .. }
+            | GoalStep::Reinvite
+            | GoalStep::Update
+            | GoalStep::UpdateEarly
             | GoalStep::EarlyRequest { .. }
-            | GoalStep::Options { .. }
+            | GoalStep::Options
             | GoalStep::EveryOptions { .. }
             | GoalStep::InDialog { .. }
             | GoalStep::InDialogFrom { .. }
