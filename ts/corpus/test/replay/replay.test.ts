@@ -547,9 +547,16 @@ describe.skipIf(!served)("the replay phase", () => {
   })
 
   it("indexes a capture's cells in the order of their directories, whatever order they landed in", async () => {
+    const trimmedB = (runDir: string) =>
+      fs.existsSync(runDir) &&
+      fs.readdirSync(runDir).some((entry) => entry.includes(`${ONE}-b`) && fs.existsSync(path.join(runDir, entry, `${TERMINATED}.gz`)))
     const lastLandsA: typeof runCell = ((cell: Campaign.CampaignCell, context: { runDir: string }) =>
       Effect.andThen(
-        Campaign.cellCaseId(cell).endsWith("-a") ? Effect.sleep("50 millis") : Effect.void,
+        Campaign.cellCaseId(cell) === `${ONE}-a`
+          ? Effect.promise(async () => {
+            while (!trimmedB(context.runDir)) await new Promise((resolve) => setTimeout(resolve, 20))
+          })
+          : Effect.void,
         fakeDrive(cell, context as never)
       )) as unknown as typeof runCell
     const { done } = await replay(PAUSED, { drive: lastLandsA })
