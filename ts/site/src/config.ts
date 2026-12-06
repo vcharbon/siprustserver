@@ -5,6 +5,7 @@
  * the seam a deployment overloads, and the variables it reads beside it from
  * the site pack.
  */
+import { Facets } from "@sip/store"
 import { Layout as WorkspaceLayout, PublicUrl } from "@sip/workspace"
 import { Effect, Layer, Option, Result, Schema } from "effect"
 import * as Config from "effect/Config"
@@ -49,6 +50,8 @@ const TriageEntry = Schema.Struct({
   repoRoot: Schema.String,
   /** Which lane's run status the queue reports; absent = the pack's default lane. */
   lane: Schema.optional(Schema.String),
+  /** The scope the queue and the delta sheet read where a request names none (`Facets.SCOPES`); absent = `failed`. */
+  scope: Schema.optional(Schema.Literals(Facets.SCOPES)),
   /** Postgres url for the run database; absent = `DATABASE_URL` (a workspace's `database.url`), else the package default. */
   database: Schema.optional(Schema.String),
   /** Directory holding one `<capture>/` of extraction artifacts per corpus capture. */
@@ -101,6 +104,8 @@ export interface TriagePaths {
   readonly registry: string
   readonly repoRoot: string
   readonly lane: string
+  /** The scope a queue or a delta sheet request naming none reads. */
+  readonly scope: Facets.Scope
   readonly database: string | undefined
   readonly corpus: string
   readonly sessions: string
@@ -226,6 +231,7 @@ export const layer = Layer.effect(
         registry: resolvePath(entry.registry),
         repoRoot: resolvePath(entry.repoRoot),
         lane: entry.lane ?? pack.defaultLane,
+        scope: entry.scope ?? Facets.DEFAULT_SCOPE,
         database: entry.database ?? roots.database,
         corpus,
         sessions: deployed(entry.sessions, roots.sessions),

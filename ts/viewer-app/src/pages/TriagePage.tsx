@@ -6,7 +6,8 @@
  *
  * The filter bar and the chips are the whole page's question — which LANE
  * (each is a separate SUT and answers only for itself; the browser remembers
- * the last one picked), which scope, which captures, and per chip group (rule,
+ * the last one picked), which scope (where the URL names none, the site config's
+ * opening scope, which the server answers with), which captures, and per chip group (rule,
  * expected message, refusal, outcome) one value to show and any number to hide
  * — and they live in the URL (`queue-filter.ts`), so a slice of the queue is a
  * link. The server applies them, because a lane read whole is thousands of
@@ -66,8 +67,6 @@ const SCOPES = [
   ["passed", "passed"],
   ["skipped", "skipped"]
 ] as const
-
-const DEFAULT_SCOPE = "failed"
 
 /**
  * A value that settles before it is used, and a `flush` that settles it now.
@@ -477,7 +476,7 @@ const Filters = (
 export const TriagePage = (): JSX.Element => {
   const initial = useQuery()
   const [lane, setLane] = useState(() => laneOf(initial))
-  const [scope, setScope] = useState(() => initial.get("scope") ?? DEFAULT_SCOPE)
+  const [scope, setScope] = useState(() => initial.get("scope") ?? "")
   const [needle, setNeedle] = useState(() => initial.get("q") ?? "")
   const [filter, setFilter] = useState<ChipFilter>(() => readFilter(initial))
   const [limit, setLimit] = useState(() => initial.get("limit") ?? "")
@@ -543,6 +542,7 @@ export const TriagePage = (): JSX.Element => {
       </div>
     )
   }
+  const shownScope = scope === "" ? value.scope : scope
 
   return (
     <div className="page triage-page">
@@ -558,7 +558,7 @@ export const TriagePage = (): JSX.Element => {
         <Filters
           lanes={value.lanes}
           lane={lane}
-          scope={scope}
+          scope={shownScope}
           needle={needle}
           limit={limit}
           onLane={setLane}
@@ -576,13 +576,13 @@ export const TriagePage = (): JSX.Element => {
       <div className="queue-bar">
         <Counts value={value} />
         {value.matched === 0 && value.scope !== "all" && (
-          <button type="button" className="copy-ref" title="the queue opens on failed calls" onClick={() => setScope("all")}>
+          <button type="button" className="copy-ref" title="the queue opens on the site's scope" onClick={() => setScope("all")}>
             none {SCOPES.find(([one]) => one === value.scope)?.[1] ?? value.scope}: show every call
           </button>
         )}
         {/* Built from the page's own state: a held answer may be of the slice before the last pick. */}
         <Link
-          to={deltasOf({ lane: lane === "" ? value.lane ?? "" : lane, scope, q: settled, filter })}
+          to={deltasOf({ lane: lane === "" ? value.lane ?? "" : lane, scope: shownScope, q: settled, filter })}
           title="header, body and shape differences of these calls, one line per signature"
         >
           delta sheet
@@ -593,7 +593,7 @@ export const TriagePage = (): JSX.Element => {
         <RequestBuilder
           lane={value.lane ?? ""}
           lanes={value.lanes.map((entry) => entry.lane)}
-          scope={scope}
+          scope={shownScope}
           q={settled}
           filter={filter}
           ticked={[...ticked.values()]}

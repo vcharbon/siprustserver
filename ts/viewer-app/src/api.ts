@@ -272,7 +272,7 @@ export interface TriageCallHistory {
 /** What the queue was asked for. Absent fields take the server's defaults. */
 export interface TriageQuery {
   readonly lane?: string | undefined
-  /** `red` (the default), `all`, `passed`, `failed`, `skipped` or `refused`. */
+  /** `red`, `all`, `passed`, `failed`, `skipped` or `refused`; absent, the site config's opening scope (`failed` where it states none). */
   readonly scope?: string | undefined
   /** Capture-name substring. */
   readonly q?: string | undefined

@@ -78,7 +78,7 @@ export interface TicketView {
 export interface QueueRequest {
   /** Which SUT's runs to read; absent = the configured lane. */
   readonly lane?: string | undefined
-  /** One of `Facets.SCOPES`; anything else reads as the default, `failed`. */
+  /** One of `Facets.SCOPES`; anything else reads as the site config's `triage.scope`, `failed` where it states none. */
   readonly scope?: string | undefined
   /** Capture-name substring, matched case-insensitively. */
   readonly q?: string | undefined
@@ -458,15 +458,15 @@ export const captureStem = (capture: string): string => {
   return capture
 }
 
-/** The scope a request names, where it is one the queue knows; the default otherwise. */
-export const scopeOf = (requested: string | undefined): Facets.Scope =>
+/** The scope a request names, where it is one the queue knows; `opening`, the deployment's, otherwise. */
+export const scopeOf = (requested: string | undefined, opening: Facets.Scope = Facets.DEFAULT_SCOPE): Facets.Scope =>
   (Facets.SCOPES as ReadonlyArray<string>).includes(requested ?? "")
     ? requested as Facets.Scope
-    : Facets.DEFAULT_SCOPE
+    : opening
 
-/** The store's query for a request's filter words: what every reader of the queue's slice asks. */
-export const queryOf = (request: QueueRequest): Facets.Query => ({
-  scope: scopeOf(request.scope),
+/** The store's query for a request's filter words, its scope `opening` where it names none: what every reader of the queue's slice asks. */
+export const queryOf = (request: QueueRequest, opening: Facets.Scope = Facets.DEFAULT_SCOPE): Facets.Query => ({
+  scope: scopeOf(request.scope, opening),
   capture: request.q?.trim(),
   rule: request.rule,
   expected: request.expected,
@@ -608,7 +608,7 @@ export const layer = Layer.effect(
 
     const queue = Effect.fn("Triage.queue")(function*(request: QueueRequest) {
       const triage = config.triage
-      const scope = scopeOf(request.scope)
+      const scope = scopeOf(request.scope, triage?.scope)
       const limit = request.limit ?? QUEUE_LIMIT
       const nothing = {
         rules: [],
@@ -639,7 +639,7 @@ export const layer = Layer.effect(
       // A lane nothing has ever run on is still a legitimate question — it
       // answers "nothing here", which is what the reader asked.
       const lane = request.lane ?? triage.lane
-      const query = queryOf(request)
+      const query = queryOf(request, triage.scope)
       const empty: Calls.Queue = { rows: [], matched: 0, captures: 0, groups: [] }
       const listed = yield* calls.queue(lane, query, limit).pipe(
         Effect.map((queue) => ({ queue, problem: undefined as string | undefined })),

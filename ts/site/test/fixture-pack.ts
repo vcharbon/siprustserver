@@ -121,6 +121,7 @@ export const values = (triage: Partial<ViewerConfig.TriagePaths> = {}): ViewerCo
     registry: "/nowhere/registry.json",
     repoRoot: "/nowhere",
     lane: "sim",
+    scope: "failed",
     database: undefined,
     corpus: "/nowhere/corpus",
     sessions: "/nowhere/sessions",
