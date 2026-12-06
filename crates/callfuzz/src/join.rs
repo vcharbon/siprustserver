@@ -3,10 +3,30 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::stamp::{Drawn, Requester};
+
+/// What one injected fault may add to a call's final past the bound its draw
+/// states: per copy the loss model dropped (its `faults.lost` in the record),
+/// and per copy the network held back (`faults.held`). Zero on a clean run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FaultCosts {
+    pub lost: Duration,
+    pub held: Duration,
+}
+
+impl FaultCosts {
+    /// What the faults `record` states may add to its final, ms.
+    fn of(self, record: &Value) -> i64 {
+        let count =
+            |k: &str| u32::try_from(record["faults"][k].as_u64().unwrap_or(0)).unwrap_or(u32::MAX);
+        let ms = self.lost.saturating_mul(count("lost")) + self.held.saturating_mul(count("held"));
+        i64::try_from(ms.as_millis()).unwrap_or(i64::MAX)
+    }
+}
 
 /// A run's records, each joined to its draw.
 #[derive(Debug, Default)]
@@ -31,8 +51,8 @@ pub struct Joined {
 /// (`producer_verdict` `ok:<branch>`, or `degraded:<branch>` for one with a
 /// failed exchange) with no failure in it but the refused in-dialog requests
 /// its draw asked for ([`Drawn::refusals`]), its final inside the bound its
-/// draw states ([`late_final`]).
-pub fn record_passed(record: &Value, draw: Option<&Drawn>) -> bool {
+/// draw states, widened by what its faults `costs` ([`late_final`]).
+pub fn record_passed(record: &Value, draw: Option<&Drawn>, costs: FaultCosts) -> bool {
     let side = |f: &Value, r: Requester| match r {
         Requester::Caller => f["leg"].is_null(),
         Requester::Callee => !f["leg"].is_null(),
@@ -50,14 +70,16 @@ pub fn record_passed(record: &Value, draw: Option<&Drawn>) -> bool {
         && record["producer_verdict"]
             .as_str()
             .is_some_and(|v| v.starts_with("ok:") || v.starts_with("degraded:"))
-        && late_final(record, draw).is_none()
+        && late_final(record, draw, costs).is_none()
 }
 
 /// The caller's final, or the instant it stopped waiting for one, past the
-/// bound `draw` states ([`Drawn::final_within`]): `(took_ms, bound_ms)`, both
-/// from the INVITE. Only a call the platform answered 100 is judged.
-pub fn late_final(record: &Value, draw: Option<&Drawn>) -> Option<(i64, i64)> {
-    let bound = i64::try_from(draw?.final_within?.as_millis()).ok()?;
+/// bound `draw` states ([`Drawn::final_within`]) plus what the faults of
+/// `record` cost: `(took_ms, bound_ms)`, both from the INVITE. Only a call
+/// the platform answered 100 is judged.
+pub fn late_final(record: &Value, draw: Option<&Drawn>, costs: FaultCosts) -> Option<(i64, i64)> {
+    let drawn = i64::try_from(draw?.final_within?.as_millis()).ok()?;
+    let bound = drawn.saturating_add(costs.of(record));
     let (started, ended) = bounded_setup(record)?;
     let took = ended - started;
     (took > bound).then_some((took, bound))
@@ -70,8 +92,9 @@ fn bounded_setup(record: &Value) -> Option<(i64, i64)> {
 }
 
 /// Join `records` to `draws` (by token, as [`crate::drawn`] holds them), each
-/// record to the draw whose Call-ID it carries.
-pub fn join(records: &[Value], draws: &BTreeMap<String, Drawn>) -> Joined {
+/// record to the draw whose Call-ID it carries, judged under the fault
+/// `costs` of the run.
+pub fn join(records: &[Value], draws: &BTreeMap<String, Drawn>, costs: FaultCosts) -> Joined {
     let by_call_id: BTreeMap<&str, &Drawn> =
         draws.values().map(|d| (d.call_id.as_str(), d)).collect();
     let mut recorded = BTreeSet::new();
@@ -84,7 +107,7 @@ pub fn join(records: &[Value], draws: &BTreeMap<String, Drawn>) -> Joined {
         if draw.is_some_and(|d| d.final_within.is_some()) && bounded_setup(r).is_some() {
             joined.bounded += 1;
         }
-        let late = late_final(r, draw);
+        let late = late_final(r, draw, costs);
         let line = json!({
             "record": r,
             "seed": draw.map(|d| format!("{:#x}", d.seed)),
@@ -97,7 +120,7 @@ pub fn join(records: &[Value], draws: &BTreeMap<String, Drawn>) -> Joined {
             }
             None => joined.unjoined.push(r.clone()),
         }
-        if !record_passed(r, draw) {
+        if !record_passed(r, draw, costs) {
             joined.failed.push(line.clone());
         }
         joined.lines.push(line);
@@ -156,7 +179,7 @@ mod tests {
             record("fz-00000000000000ab-0-1@fuzz.invalid", "answered", "ok:answered"),
             record("other@host", "answered", "ok:answered"),
         ];
-        let j = join(&records, &draws);
+        let j = join(&records, &draws, FaultCosts::default());
         assert_eq!(j.lines[0]["record"]["shape"], "first");
         assert_eq!(j.lines[0]["seed"], "0xab");
         assert_eq!(j.lines[0]["draw"], "draw 0xab");
@@ -179,7 +202,7 @@ mod tests {
         let mut audited = record(ids[1], "answered", "ok:answered");
         audited["failures"] = json!([{ "at_ms": 9, "kind": "rfc_audit" }]);
         let records = vec![record(ids[0], "rejected", "status_500"), audited];
-        let j = join(&records, &draws);
+        let j = join(&records, &draws, FaultCosts::default());
         assert!(j.complete());
         assert_eq!(j.failed, j.lines);
         assert_eq!(
@@ -190,7 +213,7 @@ mod tests {
             ])
         );
         let passing = record(ids[0], "abandoned", "ok:abandoned");
-        assert!(join(&[passing], &draws).failed.is_empty());
+        assert!(join(&[passing], &draws, FaultCosts::default()).failed.is_empty());
     }
 
     /// A refused in-dialog request the draw asked for passes; another code,
@@ -205,19 +228,25 @@ mod tests {
                 json!([{ "at_ms": 9, "kind": "dialog_request", "method": method, "code": code }]);
             r
         };
-        assert!(record_passed(&refused("INVITE", 488), Some(&d)));
+        assert!(record_passed(&refused("INVITE", 488), Some(&d), FaultCosts::default()));
         let mut on_a_leg = refused("INVITE", 488);
         on_a_leg["failures"][0]["leg"] = json!("bob");
         assert!(
-            !record_passed(&on_a_leg, Some(&d)),
+            !record_passed(&on_a_leg, Some(&d), FaultCosts::default()),
             "the drawn refusal meets the caller's request"
         );
         let leg_draw = Drawn { refusals: vec![(Requester::Callee, "INVITE", 488)], ..d.clone() };
-        assert!(record_passed(&on_a_leg, Some(&leg_draw)), "a callee leg's request meets it");
-        assert!(!record_passed(&refused("INVITE", 488), Some(&leg_draw)), "not the caller's");
-        assert!(!record_passed(&refused("INVITE", 500), Some(&d)));
-        assert!(!record_passed(&refused("UPDATE", 488), Some(&d)));
-        assert!(!record_passed(&refused("INVITE", 488), None));
+        assert!(
+            record_passed(&on_a_leg, Some(&leg_draw), FaultCosts::default()),
+            "a callee leg's request meets it"
+        );
+        assert!(
+            !record_passed(&refused("INVITE", 488), Some(&leg_draw), FaultCosts::default()),
+            "not the caller's"
+        );
+        assert!(!record_passed(&refused("INVITE", 500), Some(&d), FaultCosts::default()));
+        assert!(!record_passed(&refused("UPDATE", 488), Some(&d), FaultCosts::default()));
+        assert!(!record_passed(&refused("INVITE", 488), None, FaultCosts::default()));
     }
 
     /// A call whose draw bounds its final fails when the final, or the
@@ -237,16 +266,42 @@ mod tests {
             r["setup_ended_at_ms"] = json!(ended);
             r
         };
-        let late = join(&[timed(json!(101), 1001)], &draws);
+        let late = join(&[timed(json!(101), 1001)], &draws, FaultCosts::default());
         assert_eq!(late.failed.len(), 1);
         assert_eq!(late.failed[0]["late_final"], json!({"took_ms": 901, "bound_ms": 900}));
         assert_eq!(late.bounded, 1);
-        let at_bound = join(&[timed(json!(101), 1000)], &draws);
+        let at_bound = join(&[timed(json!(101), 1000)], &draws, FaultCosts::default());
         assert!(at_bound.failed.is_empty() && at_bound.bounded == 1);
-        let no_trying = join(&[timed(Value::Null, 5000)], &draws);
+        let no_trying = join(&[timed(Value::Null, 5000)], &draws, FaultCosts::default());
         assert!(no_trying.failed.is_empty() && no_trying.bounded == 0);
         let unbounded = BTreeMap::from([("t1".to_string(), draw(1, id))]);
-        let free = join(&[timed(json!(101), 5000)], &unbounded);
+        let free = join(&[timed(json!(101), 5000)], &unbounded, FaultCosts::default());
         assert!(free.failed.is_empty() && free.bounded == 0);
+    }
+
+    /// Each fault a record states widens its bound by its cost: a final 901
+    /// ms after a 900 ms bound passes with one held copy at 1 ms a hold, and
+    /// fails past the 2 lost copies a 1000 ms loss costs allow.
+    #[test]
+    fn the_faults_a_record_states_widen_its_bound_by_their_cost() {
+        let id = "fz-0000000000000001-0-1@x";
+        let bounded =
+            Drawn { final_within: Some(std::time::Duration::from_millis(900)), ..draw(1, id) };
+        let draws = BTreeMap::from([("t1".to_string(), bounded)]);
+        let faulted = |ended: i64, lost: u64, held: u64| {
+            let mut r = record(id, "rejected", "ok:rejected");
+            r["started_at_ms"] = json!(100);
+            r["trying_at_ms"] = json!(101);
+            r["setup_ended_at_ms"] = json!(ended);
+            r["faults"] = json!({"lost": lost, "held": held});
+            r
+        };
+        let ms = std::time::Duration::from_millis;
+        let costs = FaultCosts { lost: ms(1000), held: ms(1) };
+        assert!(join(&[faulted(1001, 0, 1)], &draws, costs).failed.is_empty());
+        assert!(join(&[faulted(3000, 2, 0)], &draws, costs).failed.is_empty());
+        let late = join(&[faulted(3001, 2, 0)], &draws, costs);
+        assert_eq!(late.failed[0]["late_final"], json!({"took_ms": 2901, "bound_ms": 2900}));
+        assert_eq!(join(&[faulted(1001, 0, 1)], &draws, FaultCosts::default()).failed.len(), 1);
     }
 }

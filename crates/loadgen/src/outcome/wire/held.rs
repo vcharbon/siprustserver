@@ -37,6 +37,8 @@ impl HeldBytes for WireFacts {
             teardown_released: _,
             leg_headers: _,
             excused: _,
+            lost_copies: _,
+            held_copies: _,
         } = self;
         call_id.held_bytes()
             + final_cause.held_bytes()

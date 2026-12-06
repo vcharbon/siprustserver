@@ -120,7 +120,7 @@ fn caller_infos(h: &scenario_harness::Harness, b2bua: std::net::SocketAddr) -> V
 
 /// The call is unrecorded, so it is held rather than settled in place: its
 /// record is written once its release ends, which [`Driver::one_call`] waits
-/// for.
+/// for. The record states the one copy lost.
 #[tokio::test(start_paused = true)]
 async fn an_info_whose_final_is_lost_as_a_bye_crosses_it_is_answered_by_its_retransmission() {
     let (h, b2bua, core, transport) = setup_fake(7900).await;
@@ -142,6 +142,7 @@ async fn an_info_whose_final_is_lost_as_a_bye_crosses_it_is_answered_by_its_retr
     assert_eq!(reporter.count(SHAPE, &ResultClass::Ok), 1, "{}", reporter.render_prometheus());
     assert_eq!(r["ending"], "answered", "{r}");
     assert_eq!(r["failures"], serde_json::json!([]), "no failed request: {r}");
+    assert_eq!(r["faults"], serde_json::json!({"lost": 1, "held": 0}), "the record counts it: {r}");
     let received: Vec<&str> =
         r["received"].as_array().unwrap().iter().filter_map(|q| q["method"].as_str()).collect();
     assert_eq!(received, ["BYE"], "the callee's BYE ended the call: {r}");

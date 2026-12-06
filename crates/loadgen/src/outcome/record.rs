@@ -225,6 +225,7 @@ pub fn build(
         "received": wire.received.iter().map(received).collect::<Vec<_>>(),
         "legs": legs(wire),
         "messages": messages(produced.messages),
+        "faults": {"lost": wire.lost_copies, "held": wire.held_copies},
         "producer_verdict": verdict,
         "producer_case": case,
     }))

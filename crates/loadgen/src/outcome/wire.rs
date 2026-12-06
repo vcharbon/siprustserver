@@ -161,6 +161,10 @@ pub struct WireFacts {
     pub(crate) leg_headers: Arc<[String]>,
     /// The facts were excused ([`CallWire::excuse`]).
     pub(crate) excused: bool,
+    /// The copies of the call's datagrams the loss model dropped.
+    pub lost_copies: u64,
+    /// The copies of the call's datagrams the network held back.
+    pub held_copies: u64,
 }
 
 impl WireFacts {
@@ -238,11 +242,13 @@ impl CallWire {
         self.facts.lock().unwrap().awaits_finals()
     }
 
-    /// The loss model dropped the copy `d` on its way to `side`: an in-dialog
-    /// request the side was still sent, which a 487 may answer as relayed
-    /// toward it. The call's loss-fact store tells each lost copy as it is
-    /// lost.
+    /// The loss model dropped the copy `d` on its way to `side`: one more
+    /// lost copy, and an in-dialog request the side was still sent, which a
+    /// 487 may answer as relayed toward it. The call's loss-fact store tells
+    /// each lost copy as it is lost.
     pub(crate) fn lost(&self, side: Side<'_>, dir: Dir, d: &Datagram<'_>) {
+        let mut f = self.facts.lock().unwrap();
+        f.lost_copies += 1;
         let id = d.id();
         let (Dir::In, None, Some(method), Some(cseq)) = (dir, id.status, id.method, id.cseq) else {
             return;
@@ -250,7 +256,6 @@ impl CallWire {
         if !in_dialog(method, id) {
             return;
         }
-        let mut f = self.facts.lock().unwrap();
         let finals = match side {
             Side::Caller => Some(&mut f.finals),
             Side::Leg(role) => f.legs.iter_mut().find(|l| l.role == role).map(|l| &mut l.finals),
@@ -258,6 +263,12 @@ impl CallWire {
         if let Some(finals) = finals {
             finals.took(method, cseq, self.clock.now_ms());
         }
+    }
+
+    /// The network held back a copy of one of the call's datagrams. The
+    /// call's loss-fact store tells each held copy as it is held.
+    pub(crate) fn held(&self) {
+        self.facts.lock().unwrap().held_copies += 1;
     }
 
     /// Forget the in-dialog failures the `refusals` explain, relayed: a UA
