@@ -141,9 +141,10 @@ struct TargetState {
 /// `dup_rate`, sent again within `late_max`, and each sent response or ACK,
 /// with `late_rate`, held back up to `late_max` so later datagrams overtake
 /// it. With `echo_rate`, an endpoint is an echo peer, which sends its message
-/// again on every reaction to it. With `lost_copies_max` above 0, the random
-/// loss drops at most that many copies of one message, so a retransmitted
-/// message is late by at most its first re-sends (T1, then 3·T1), never lost.
+/// again on every reaction to it. With `exchange_faults_max` above 0, the
+/// random loss and the hold together fault at most that many copies of one
+/// exchange (a request and its responses), so an exchange completes within
+/// its first re-sends (T1, then 3·T1 at a cap of 2), never lost.
 /// Off by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NetFaults {
@@ -151,52 +152,45 @@ pub struct NetFaults {
     pub late_rate: f64,
     pub late_max: Duration,
     pub echo_rate: f64,
-    pub lost_copies_max: u8,
+    pub exchange_faults_max: u8,
 }
 
-/// The copies of each message the random loss dropped at one endpoint, held
-/// under `max`. A message is its RFC 3261 identity (§17.1.3, §17.2.3: Call-ID,
-/// CSeq, method, Via branch; a response its status and To tag) and a reliable
-/// provisional's RSeq (RFC 3262 §3): its retransmissions share it, another
-/// message differs in one of them.
-struct LostCopies {
+/// The copies of each exchange the random loss dropped or the hold delayed at
+/// one endpoint, held under `max`. An exchange is a transaction's request and
+/// every response to it (RFC 3261 §17.1.3, §17.2.3: Call-ID, CSeq, Via
+/// branch), its retransmissions included; an ACK to a 2xx and a CANCEL are
+/// exchanges of their own.
+struct ExchangeFaults {
     max: u8,
-    lost: Mutex<HashMap<CopyKey, u8>>,
+    faulted: Mutex<HashMap<ExchangeKey, u8>>,
 }
 
 #[derive(Hash, PartialEq, Eq)]
-struct CopyKey {
+struct ExchangeKey {
     call_id: Option<String>,
     cseq: Option<u32>,
     cseq_method: Option<String>,
-    method: Option<String>,
-    status: Option<u16>,
-    to_tag: Option<String>,
     branch: Option<String>,
-    rseq: Option<u64>,
 }
 
-impl CopyKey {
+impl ExchangeKey {
     fn of(id: &Identity<'_>) -> Self {
         let own = |s: Option<&str>| s.map(str::to_string);
-        CopyKey {
+        ExchangeKey {
             call_id: own(id.call_id),
             cseq: id.cseq,
             cseq_method: own(id.cseq_method),
-            method: own(id.method),
-            status: id.status,
-            to_tag: own(id.to_tag),
             branch: own(id.branch),
-            rseq: id.rseq,
         }
     }
 }
 
-impl LostCopies {
-    /// Whether one more copy of the message `id` may be lost; counts it if so.
+impl ExchangeFaults {
+    /// Whether one more copy of the exchange `id` belongs to may be faulted;
+    /// counts it if so.
     fn admits(&self, id: &Identity<'_>) -> bool {
-        let mut lost = self.lost.lock().unwrap();
-        let n = lost.entry(CopyKey::of(id)).or_default();
+        let mut faulted = self.faulted.lock().unwrap();
+        let n = faulted.entry(ExchangeKey::of(id)).or_default();
         let admitted = *n < self.max;
         if admitted {
             *n += 1;
@@ -246,7 +240,7 @@ pub(super) struct DropModel {
     random: RandomLoss,
     targeted: Option<(TargetedDrop, Mutex<TargetState>)>,
     faults: Option<FaultDraws>,
-    capped: Option<LostCopies>,
+    capped: Option<ExchangeFaults>,
 }
 
 impl DropModel {
@@ -260,15 +254,15 @@ impl DropModel {
     }
 
     /// The same model, sent datagrams also duplicated and held back as
-    /// `faults` states, drawn from `seed`, and its random loss capped per
-    /// message when `faults` caps it.
+    /// `faults` states, drawn from `seed`, its loss and hold capped per
+    /// exchange when `faults` caps them.
     pub(super) fn with_faults(mut self, faults: NetFaults, seed: u64) -> Self {
         if faults != NetFaults::default() {
             self.faults = Some(FaultDraws::new(faults, seed));
         }
-        if faults.lost_copies_max > 0 {
-            let lost = Mutex::new(HashMap::new());
-            self.capped = Some(LostCopies { max: faults.lost_copies_max, lost });
+        if faults.exchange_faults_max > 0 {
+            let faulted = Mutex::new(HashMap::new());
+            self.capped = Some(ExchangeFaults { max: faults.exchange_faults_max, faulted });
         }
         self
     }
@@ -287,14 +281,18 @@ impl DropModel {
         f.echo.drops().then(|| paces[usize::from(f.delay().as_millis() % 2 == 1)])
     }
 
-    /// How long the datagram being sent is held back, if it is.
-    pub(super) fn held_for(&self) -> Option<Duration> {
+    /// How long the `holdable` datagram of identity `id` being sent is held
+    /// back, if it is: its draw, unless the cap already holds its exchange's
+    /// faulted copies.
+    pub(super) fn held_for(&self, id: &Identity<'_>, holdable: bool) -> Option<Duration> {
         let f = self.faults.as_ref()?;
-        f.late.drops().then(|| f.delay())
+        let drawn = f.late.drops();
+        let admitted = || self.capped.as_ref().is_none_or(|c| c.admits(id));
+        (drawn && holdable && admitted()).then(|| f.delay())
     }
 
     /// Whether the random model drops this copy of the message `id` names:
-    /// its draw, unless the cap already holds that message's lost copies.
+    /// its draw, unless the cap already holds its exchange's faulted copies.
     /// `false` (no RNG advance) when disabled.
     pub(super) fn drops(&self, id: &Identity<'_>) -> bool {
         self.random.drops() && self.capped.as_ref().is_none_or(|c| c.admits(id))

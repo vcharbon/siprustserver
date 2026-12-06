@@ -433,7 +433,7 @@ impl UdpEndpoint for MuxEndpoint {
             later(after);
         }
         let holdable = sip_net_testkit::holdable(d.id(), false);
-        if let Some(after) = self.drop.held_for().filter(|_| holdable) {
+        if let Some(after) = self.drop.held_for(d.id(), holdable) {
             self.mux.stats.note_copy(d.id());
             self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Held));
             later(after);
