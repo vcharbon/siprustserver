@@ -4,7 +4,8 @@
  * derivation, `none` where `rig.toml` states none, and names the workspace's
  * statement of the system under test where it holds one; a cut is decided by
  * that statement and `rig.toml` too; a job kind runs the base's own entry
- * point by path, a kind the base composes none for refused.
+ * point by path, but a campaign job, which runs the pack's own campaign verb
+ * where its image's binaries hold one.
  */
 import { NodeServices } from "@effect/platform-node"
 import * as Effect from "effect/Effect"
@@ -61,8 +62,30 @@ describe("the base's launcher", () => {
     expect(await Effect.runPromise(entryOf("ingest"))).toEqual([TSX, path.join(PACKAGE, "src", "source-cli.ts"), "add"])
   })
 
-  it("refuses a kind it composes no entry point for, naming it", async () => {
-    const refused = await Effect.runPromise(Effect.flip(entryOf("campaign")))
-    expect(refused.message).toContain("campaign")
+  const BASE_RUN = [TSX, path.join(PACKAGE, "src", "campaign-cli.ts"), "run"]
+
+  /** A pack at a new tree of `files`, its manifest naming `binaries` as its image's binaries where given. */
+  const served = (files: Parameters<typeof tree>[0], binaries?: string) => {
+    const root = tree(files)
+    made.push(root)
+    const image = binaries === undefined ? {} : { image: { binaries } }
+    return { dir: root, manifest: { schema: "pack.v1" as const, name: "p", title: "p", wrapper: "rigp", ...image } }
+  }
+
+  it("runs a campaign job as the pack's own campaign verb where its binaries hold it, by path, then run", async () => {
+    const pack = served({ "bin/siprig-campaign": { script: "#!/bin/sh\nexit 0\n" } }, "./bin")
+    expect(await Effect.runPromise(entryOf("campaign", pack))).toEqual([path.join(pack.dir, "bin", "siprig-campaign"), "run"])
+  })
+
+  it("runs a campaign job as the base's campaign run where the pack ships no verb, or none executable, or no pack is named", async () => {
+    expect(await Effect.runPromise(entryOf("campaign"))).toEqual(BASE_RUN)
+    expect(await Effect.runPromise(entryOf("campaign", served({ "bin/other": "" }, "./bin")))).toEqual(BASE_RUN)
+    expect(await Effect.runPromise(entryOf("campaign", served({ "bin/siprig-campaign": "not executable" }, "./bin")))).toEqual(BASE_RUN)
+    expect(await Effect.runPromise(entryOf("campaign", served({ "bin/siprig-campaign": { script: "#!/bin/sh\n" } })))).toEqual(BASE_RUN)
+  })
+
+  it("runs no other kind as the pack's verb of that name", async () => {
+    const pack = served({ "bin/siprig-replay": { script: "#!/bin/sh\nexit 0\n" } }, "./bin")
+    expect(await Effect.runPromise(entryOf("replay", pack))).toEqual([TSX, path.join(PACKAGE, "src", "replay-cli.ts")])
   })
 })

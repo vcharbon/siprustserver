@@ -17,8 +17,8 @@ export interface Site {
   readonly stop: () => Promise<void>
 }
 
-/** The base's site over `placed`, its files under `work`, once it answers. */
-export const siteOn = async (placed: Placed, work: string): Promise<Site> => {
+/** The base's site over `placed`, its files under `work`, `extra` over its environment, once it answers. */
+export const siteOn = async (placed: Placed, work: string, extra: NodeJS.ProcessEnv = {}): Promise<Site> => {
   const config = path.join(work, "site.config.json")
   const log = path.join(work, "site.log")
   fs.writeFileSync(config, JSON.stringify({
@@ -33,6 +33,7 @@ export const siteOn = async (placed: Placed, work: string): Promise<Site> => {
   const [address] = await freeAddresses(["tcp"])
   const origin = `http://${address}`
   const site: ChildProcess = started(placed, "site-main.ts", log, {
+    ...extra,
     SIPRIG_SITE_CONFIG: config,
     SIPRIG_SITE_PORT: address!.split(":")[1]!
   })

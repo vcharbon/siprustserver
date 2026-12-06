@@ -98,7 +98,7 @@ export const seamsOf = (served: Served, env: NodeJS.ProcessEnv, lanes = BaseCorp
         identityOf({ env: served.env, checkout: CHECKOUT, pack: served.pack }),
         ExtractionIdentity.layer,
         BaseTools.layerOf(BaseTools.placesOf(env, CHECKOUT, BaseLauncher.TSX, served.workspace, derivation)),
-        BaseLauncher.layerOf(CHECKOUT),
+        BaseLauncher.layerOf(CHECKOUT, served.pack),
         lanes,
         Boxing.layer,
         CaseLayout.layer,

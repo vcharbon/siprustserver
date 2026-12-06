@@ -254,4 +254,31 @@ lanes = "./lanes"
     expect(refusalOf(Pack.parse("pack.toml", `${PACK}[decides]\ncut = ["./rules", "../../etc"]\n`)))
       .toBe("pack.toml: decides.cut[1]: a path inside the manifest's directory, relative to it")
   })
+
+  const CAMPAIGNS = `[campaign.calls]\ntitle = "the calls"\nsources = ["./cases.ts"]\nlanes = ["reference"]\n` +
+    `[campaign.busy]\nsources = ["./busy.ts", "./more.ts"]\n`
+
+  it("decodes the campaigns it declares, their sources no path it holds to exist", () => {
+    const parsed = Pack.parse("pack.toml", `${PACK}${CAMPAIGNS}`)
+    expect(Result.isSuccess(parsed) && [parsed.success.campaign, Pack.pathsOf(parsed.success).map((named) => named.path)]).toEqual([
+      {
+        calls: { title: "the calls", sources: ["./cases.ts"], lanes: ["reference"] },
+        busy: { sources: ["./busy.ts", "./more.ts"] }
+      },
+      ["./cases.ts", "./deployment.ts", "./lanes"]
+    ])
+  })
+
+  it("refuses a campaign whose name is no slug, with no source, or a source above the pack's directory", () => {
+    expect(refusalOf(Pack.parse("pack.toml", `${PACK}[campaign.Calls]\nsources = ["./cases.ts"]\n`)))
+      .toBe("pack.toml: campaign.Calls: a campaign name is lower-case letters, digits and dashes")
+    expect(refusalOf(Pack.parse("pack.toml", `${PACK}[campaign.calls]\nsources = []\n`))).toContain("campaign.calls.sources")
+    expect(refusalOf(Pack.parse("pack.toml", `${PACK}[campaign.calls]\nsources = ["../cases.ts"]\n`)))
+      .toBe("pack.toml: campaign.calls.sources[0]: a path inside the manifest's directory, relative to it")
+  })
+
+  it("refuses a campaign key it does not name", () => {
+    expect(refusalOf(Pack.parse("pack.toml", `${PACK}[campaign.calls]\nsources = ["./cases.ts"]\ncases = ["*"]\n`)))
+      .toBe("pack.toml: campaign.calls.cases: not a key of this file")
+  })
 })

@@ -2,14 +2,16 @@
  * The base's SITE PACK (`@sip/site` `site-pack.ts`) for a pack that ships no
  * site of its own: the pack manifest's title, the base's lab facts over its
  * workspace (`base-workspace.ts`), the lanes it is given (`base-site-catalog.ts`),
- * its first lane the default, no campaign, no rule, and the base's corpus
+ * its first lane the default, the campaigns its manifest declares
+ * (`base-campaigns.ts`), each startable on every lane, no rule, and the base's corpus
  * commands (`siprig-job`, `siprig-cut`, `siprig-source add` for a drop outside
- * a workspace). Every refusal hook answers none: a pack with campaigns or
- * rules states them in its own site.
+ * a workspace). Every other refusal hook answers none: a pack with tags,
+ * levels or rules states them in its own site.
  */
 import type { LabPack } from "@sip/lab-host"
 import type { LaneCatalog } from "@sip/rig"
 import type { SitePack } from "@sip/site/site-pack"
+import type { Campaigns } from "@sip/workspace"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import * as path from "node:path"
@@ -50,8 +52,21 @@ export const ingestOf = (repoRoot: string) => ({
   cwd: repoRoot
 })
 
-/** The site pack titled `title` over `lanes`. */
-export const packOf = (title: string, lanes: LaneCatalog.Catalog): SitePack.Pack => ({
+/** Why a pack declaring no campaign runs none from its site. */
+const NO_CAMPAIGN = "the base runs no campaign: a pack's site states its lanes"
+
+/** What `/llms.txt` says the pack runs beside its lanes: its declared campaigns, else none. */
+const runsLine = (campaigns: ReadonlyArray<Campaigns.Base>): string =>
+  campaigns.length === 0
+    ? "with no campaign or rule of its own."
+    : `its campaigns ${campaigns.map((one) => one.name).join(", ")} startable from the Campaign page, no rule of its own.`
+
+/**
+ * The site pack titled `title` over `lanes`, offering the start of each of
+ * `campaigns` (`base-campaigns.ts`) on every lane; with none, no start and no
+ * campaign but those the store holds.
+ */
+export const packOf = (title: string, lanes: LaneCatalog.Catalog, campaigns: ReadonlyArray<Campaigns.Base> = []): SitePack.Pack => ({
   title,
   lab: LAB,
   applyEnv: (_repo, env) => Effect.asVoid(Effect.mapError(apply(env), (refused) => ({ reason: refused.reason }))),
@@ -77,10 +92,10 @@ export const packOf = (title: string, lanes: LaneCatalog.Catalog): SitePack.Pack
     defaultName: "default",
     lanePrefix: "",
     familyOf: (ref) => ref.split("/")[0] ?? ref,
-    defined: () => Effect.succeed([]),
+    defined: () => Effect.succeed(campaigns),
     tags: () => Effect.succeed({ file: "", tags: {}, tagCases: [] }),
     levels: () => Effect.succeed({ default: "standard", levels: ["standard"] }),
-    refusal: () => Effect.succeed(() => "the base runs no campaign: a pack's site states its lanes")
+    refusal: () => Effect.succeed(campaigns.length === 0 ? () => NO_CAMPAIGN : () => null)
   },
   sutLogs: [],
   routingLineOf: () => [],
@@ -88,7 +103,7 @@ export const packOf = (title: string, lanes: LaneCatalog.Catalog): SitePack.Pack
   llms: {
     summary: [
       `${title}: a pack of siprig, the base's site over the pack's lanes (${lanes.lanes.map((lane) => lane.id).join(", ") || "none"}), ` +
-        "with no campaign or rule of its own."
+        runsLine(campaigns)
     ],
     sampleCase: "",
     sampleCapture: "",

@@ -2,7 +2,9 @@
  * `siprig-campaign run --audio`: a level other than none, failing or all
  * refuses the line, exit 2, naming the word, before any pack, store or lane
  * is read; a level it reads goes on to the run, here refused for the pack
- * the environment names none of. A lane whose part refers to a variable the
+ * the environment names none of. A campaign the pack does not declare, and a
+ * sub-case named without its case, refuse the line, exit 2, before the store
+ * opens. A lane whose part refers to a variable the
  * environment leaves unset refuses `validate`, a run naming no lane and a
  * run naming it, exit 2, naming the part's file, its key and the variable;
  * the run's refusals are DB-bound (its store opens before the run reads its
@@ -46,6 +48,34 @@ describe("siprig-campaign run --audio", () => {
     for (const level of ["none", "failing", "all"]) {
       expect(run("--audio", level), level).toEqual({ status: 2, said: "siprig-campaign run: SIPRIG_PACK names no pack" })
     }
+  })
+})
+
+describe("siprig-campaign run --campaign", () => {
+  const manifest = `schema = "pack.v1"\nname = "named-fixture"\ntitle = "a pack whose campaigns a run names"\nwrapper = "rignamed"\n`
+
+  /** `siprig-campaign run <flags…>` on a pack of `text` as its manifest: its exit status and its verb's own stderr line. */
+  const onPack = (text: string, ...flags: ReadonlyArray<string>) => {
+    const env: NodeJS.ProcessEnv = { ...process.env, SIPRIG_PACK: tree({ "pack.toml": text }) }
+    delete env["SIPRIG_WORKSPACE"]
+    const out = spawnSync(TSX, [path.join(PACKAGE, "src/campaign-cli.ts"), "run", ...flags], { cwd: PACKAGE, encoding: "utf8", env })
+    return { status: out.status, said: out.stderr.split("\n").find((line) => line.startsWith("siprig-campaign run:")) }
+  }
+
+  it("refuses a campaign the pack does not declare, naming those it does, before the store opens", () => {
+    const declaring = `${manifest}[campaign.calls]\nsources = ["./calls.ts"]\n[campaign.busy]\nsources = ["./busy.ts"]\n`
+    expect(onPack(declaring, "--campaign", "other")).toEqual({
+      status: 2,
+      said: "siprig-campaign run: no campaign other; the campaigns: calls, busy"
+    })
+    expect(onPack(manifest, "--campaign", "calls")).toEqual({
+      status: 2,
+      said: "siprig-campaign run: no campaign calls: the pack named-fixture declares none"
+    })
+  })
+
+  it("refuses a sub-case named without its case", () => {
+    expect(run("--subcase", "one")).toEqual({ status: 2, said: "siprig-campaign run: --subcase is given with its --case" })
   })
 })
 

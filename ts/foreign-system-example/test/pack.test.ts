@@ -4,13 +4,16 @@
  * left to the system's own routing, its media played in shape mode, the `container-log` collector
  * wired on it, informative, through the `container` part, whose name `FREESWITCH_CONTAINER`
  * states. Its case source yields the two basic calls, each dialling its own number, one hung up
- * by each party. FreeSWITCH's configuration agrees with both: its one profile takes SIP at the
+ * by each party. Its manifest declares one campaign, named after the pack, over that source on
+ * that lane. FreeSWITCH's configuration agrees with both: its one profile takes SIP at the
  * lane's ingress and its RTP on loopback, asks no authentication, no reliable provisional and no
  * session timer, and logs its SIP trace; its dialplan sends each number a case dials, whole, to
  * the lane's fixed called address, and nothing else.
  */
 import { NodeServices } from "@effect/platform-node"
 import { CaseSource, Collector, CollectorPlan, type CompiledCell, LaneCatalog, type LaneView } from "@sip/rig"
+import { manifestOf } from "@sip/siprig/base-campaign"
+import { declaredOf } from "@sip/siprig/base-campaigns"
 import { laneBlockOf, readingOf, refusalOf } from "@sip/siprig/base-lane-hosting"
 import * as Effect from "effect/Effect"
 import * as fs from "node:fs"
@@ -120,6 +123,14 @@ describe("the example pack on a foreign system", () => {
         ["B", "sut", 30]
       ])
     }
+  })
+
+  it("declares one campaign, named after the pack, over its case source on its one lane", async () => {
+    const manifest = await Effect.runPromise(manifestOf(PACK).pipe(Effect.provide(NodeServices.layer)))
+    const { catalog } = await laneOf({})
+    const declared = declaredOf(manifest)
+    expect(declared.map((one) => [one.name, one.cases, one.lanes])).toEqual([[manifest.name, manifest.cases?.sources, [LANE]]])
+    expect(declared[0]?.lanes?.every((lane) => LaneCatalog.find(catalog, lane) !== undefined)).toBe(true)
   })
 
   it("configures FreeSWITCH to take SIP at the lane's ingress and to send each number a case dials to the lane's called address", async () => {

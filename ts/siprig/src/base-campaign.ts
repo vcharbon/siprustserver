@@ -7,8 +7,9 @@
  * built-in simulated lane always among them, through the runner's phases
  * (`@sip/campaign-runner`) under the base's campaign pack and lane hosting.
  * It runs as a campaign job (the row it was launched as, else its own) under
- * the environment's run lock, recorded in the store as the campaign named
- * after the pack, its collectors those the pack's rig path wires on each
+ * the environment's run lock, recorded in the store as the campaign it names
+ * (`base-campaigns.ts`), else the one named after the pack, one case's
+ * cells alone where it names one, recorded under that scope, its collectors those the pack's rig path wires on each
  * lane, at the collection level the run names, its cells selected and
  * scheduled by the tags the workspace's `rig.toml` declares (a cell carrying
  * one stating alone runs with nothing else on its lane), none without a
@@ -36,6 +37,7 @@ import { everyLane, lanesIn, resolve } from "@sip/campaign-runner/lanes"
 import { phases } from "@sip/campaign-runner/phases"
 import * as Record from "@sip/campaign-runner/record"
 import { run as runPhases, PhaseFailed } from "@sip/campaign-runner/run"
+import { type Only, scopeOf } from "@sip/campaign-runner/scope"
 import { recordOf, type Tagging } from "@sip/campaign-runner/selection"
 import { sinkOf } from "@sip/campaign-runner/setup-phase"
 import { Collectors, LaneHosting, Provenance, ReplayIdentity } from "@sip/corpus"
@@ -89,6 +91,12 @@ export interface Options {
   readonly overlays?: string | undefined
   /** The audio its shape-mode cells keep of what their listeners heard (`@sip/campaign-runner` `kept-audio`); none where undefined. */
   readonly audio?: KeptAudio.Level | undefined
+  /** The campaign the run is recorded under; the pack's name where undefined. */
+  readonly campaign?: string | undefined
+  /** The one case (and sub-case) whose cells the run keeps; every cell where null or undefined. */
+  readonly only?: Only | null | undefined
+  /** The tags the run takes on the lanes that exclude them. */
+  readonly allow?: ReadonlyArray<string> | undefined
 }
 
 /** What a refusal of the run's setup names as where the setup was stated. */
@@ -137,7 +145,8 @@ export const run = (options: Options) =>
     if (Result.isFailure(manifest)) return yield* refuse(manifest.failure)
     const declared = yield* declaredOf(options.workspace).pipe(Effect.result)
     if (Result.isFailure(declared)) return yield* refuse(declared.failure)
-    const tagging: Tagging = { declared: declared.success, allow: [] }
+    const allow = options.allow ?? []
+    const tagging: Tagging = { declared: declared.success, allow }
     const catalog = yield* catalogOf(options.pack, manifest.success, options.workspace).pipe(Effect.result)
     if (Result.isFailure(catalog)) return yield* refuse(catalog.failure.message)
     const named = options.lanes === undefined ? everyLane("", catalog.success) : lanesIn("", options.lanes, catalog.success)
@@ -149,8 +158,10 @@ export const run = (options: Options) =>
     if (options.overlays !== undefined && !(yield* isDirectory(options.overlays))) {
       return yield* refuse(`${options.overlays}: the run's partial overlays are no directory`)
     }
-    const capture = manifest.success.name
-    const root = path.resolve(options.out ?? path.join(options.runs, `${stamp()}-${options.env}`))
+    const capture = options.campaign ?? manifest.success.name
+    const only = options.only ?? null
+    const scope = scopeOf("", only, false)
+    const root =path.resolve(options.out ?? path.join(options.runs, `${stamp()}-${options.env}`))
     const picked = lanes.map((lane) => LaneCatalog.find(catalog.success, resolve("", catalog.success, lane))!)
     const lists = manifest.success.deltas === undefined ? undefined : path.resolve(options.pack, manifest.success.deltas.lists)
     const deltas = yield* deltasOf(
@@ -172,7 +183,7 @@ export const run = (options: Options) =>
     const store = yield* CampaignRuns.Service
     const sessions = yield* Sessions.Service
     yield* Console.log(`${CAMPAIGN.verb} of ${capture} in ${options.env} on ${lanes.join(", ")}: ${root}`)
-    const launch = { capture, lanes, case: null, subcase: null, rebuild: false, allow: [] }
+    const launch = { capture, lanes, case: only?.ref ?? null, subcase: only?.subcase ?? null, rebuild: false, allow }
     const body = (job: number | undefined) =>
       Effect.gen(function*() {
         const record = yield* Record.open(store, lanes, {
@@ -181,7 +192,7 @@ export const run = (options: Options) =>
           sessions: sessions.dir,
           dir: root,
           seed: null,
-          scope: null,
+          scope,
           selection: recordOf(tagging, picked, false),
           provenance: yield* Provenance.current,
           ...(job === undefined ? {} : { jobId: job }),
@@ -194,7 +205,7 @@ export const run = (options: Options) =>
           routing: "",
           quick: false,
           individually: false,
-          scope: null,
+          scope,
           coverage: false,
           force: false,
           tagging,
@@ -209,7 +220,7 @@ export const run = (options: Options) =>
         }, {
           provision: Effect.void,
           compile: Effect.tap(
-            compile(selection.success, path.join(root, "cells"), options.pivotSchema, declared.success),
+            compile(selection.success, path.join(root, "cells"), options.pivotSchema, declared.success, only),
             () => store.describe(record.id, aboutOf(selection.success)).pipe(
               Effect.mapError((e) => new PhaseFailed({ phase: "compile", reason: `record the cases: ${String(e)}` }))
             )

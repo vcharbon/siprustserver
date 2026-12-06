@@ -839,8 +839,8 @@ while it runs, where an operation acting on it finds it; the `sip-capture` part'
 takes each SIP datagram (`B2BUA_CAPTURE`, `sip-net` `CaptureEndpoint`), a packet capture with no
 privilege and no tool; the `cdr-file` part's takes each call's record, a JSON line each
 (`B2BUA_CDR_FILE`, `b2bua-runner-kit` `FileCdrWriter`). The base's
-campaign run (`siprig-campaign run`) is a pack's one campaign: the run names its setup
-(`--setup`).
+campaign run (`siprig-campaign run`) runs a pack's campaign: the one named after the pack, or one
+its manifest declares (§16 `[campaign.<name>]`); the run names its setup (`--setup`).
 
 ## 14. The minimal case form
 
@@ -890,6 +890,10 @@ setup = "./image/setup"        # run once while the image builds, in the pack's 
 run = ""                       # empty: no provisioning
 [cases]
 sources = ["./cases.ts"]       # modules that yield compiled cells
+[campaign.calls]               # a campaign the base's site lists and starts, its own run history
+title = "the calls"            # absent, its name
+sources = ["./cases.ts"]       # read as a run's --sources reads them
+lanes = ["reference"]          # absent, every lane
 [modules]
 deployment = "./deployment.ts" # the pipeline and corpus seams the pack fills
 lanes = "./lanes"              # default lane and part files
@@ -900,7 +904,8 @@ extraction = ["./anonymiser"]  # the pack's paths whose content decides an extra
 cut = ["./rules"]              # and a cut: a change under one re-runs the step
 ```
 
-Every path the manifest names exists in the pack's tree when the rig path loads it.
+Every path the manifest names exists in the pack's tree when the rig path loads it, but a
+campaign's sources: a pack's own campaign verb may resolve them itself.
 
 The image kit (`tooling/siprig/`, its README) builds the pack's image `<name>-rig:<tag>`
 from the base image `siprig:<tag>`: the `[image]` packages, the binaries ahead of the

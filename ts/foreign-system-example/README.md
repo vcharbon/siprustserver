@@ -92,6 +92,11 @@ something states: `SIPRIG_SITE_URL` or `SIPRIG_SITE_PORT`, or a named workspace'
 container stopped, every cell is refused at once, before any call, naming `127.0.0.1:5380` and
 the lane's `up`.
 
+The manifest declares that campaign (`[campaign.foreign-system-example]`: its sources, the lane
+`freeswitch`), so `run --campaign foreign-system-example` takes its lane with no `--lanes`, and
+the base's site (`siprig-site`, `ts/siprig/src/site-main.ts`) over this pack lists it on its
+Campaign page, even never run, with its start: the job it starts is the same campaign run.
+
 A run naming a workspace (`SIPRIG_WORKSPACE`) reads the workspace's lanes in place of the
 pack's: the pack's `lanes/` holds its default lane and part files (ADR-0060 appendix §16), and
 a workspace states its own or none. To run this pack's lane from a workspace, copy

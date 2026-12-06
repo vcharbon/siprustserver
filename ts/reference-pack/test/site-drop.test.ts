@@ -8,7 +8,11 @@
  * launches, so the store holds the capture in its population and its cut
  * with no further step. A drop stated at an anonymised level is refused by
  * the inbox job, the base shipping no anonymiser, its file kept in the inbox.
- * Over a workspace whose lane file is refused, the site still starts, lists
+ * The reference pack declares no campaign: the site lists none and offers no
+ * start. Over a pack declaring two, it lists both, never run, offers the
+ * start of each on every lane, its declared lanes the default, and `POST
+ * /api/jobs` starts one as the pack's own campaign verb, `run` then the
+ * job's arguments. Over a workspace whose lane file is refused, the site still starts, lists
  * no lane and says why in its log.
  *
  * The suite builds and drops its OWN database (`@sip/store/test-server`).
@@ -44,6 +48,32 @@ afterAll(async () => {
   fs.rmSync(work, { recursive: true, force: true })
   if (served) await drop(placed.database)
 })
+
+/** A lane of a standing system the pack does not start, at an RFC 5737 address. */
+const STANDING_LANE = [
+  `schema = "lane.v1"`,
+  `clock = "real"`,
+  `[sip]`,
+  `lifecycle = "standing"`,
+  `up = "start the system by hand"`,
+  `[[target.chain]]`,
+  `name = "proxy"`,
+  `caller_side = "192.0.2.10:5270"`,
+  `called_side = "192.0.2.10:5270"`,
+  `media = false`,
+  `call_id = "replaced"`,
+  `[target.caller]`,
+  `host = "127.0.0.1"`,
+  `[target.called]`,
+  `host = "127.0.0.1"`,
+  `[backend]`,
+  `mode = "none"`,
+  `[backend.http_budget]`,
+  `new_call_ms = 2000`,
+  `follow_up_ms = 2000`,
+  `transit_ms = 1`,
+  ``
+].join("\n")
 
 /** The jobs the store holds, once none of them is queued or running. */
 const settledJobs = async (count: number) => {
@@ -98,6 +128,64 @@ describe.skipIf(!served || skipping)("the base's site, its lanes and a drop", ()
     expect(fs.readFileSync(log[0]!.log, "utf8")).toContain("the base ships no anonymiser")
     expect(fs.readdirSync(path.join(placed.workspace, "inbox"))).toContain(ANONYMISED)
     expect(fs.existsSync(path.join(placed.workspace, "pcaps", ANONYMISED))).toBe(false)
+  })
+
+  it("lists no campaign of the reference pack, which declares none, and offers no start", async () => {
+    expect(await (await fetch(`${origin}/api/campaign`)).json()).toEqual([])
+    const view = (await (await fetch(`${origin}/api/campaign/reference`)).json()) as { readonly launch: unknown }
+    expect(view.launch).toBeNull()
+  })
+
+  it("lists each campaign a pack declares, never run, offers its start, and starts it as the pack's campaign verb", async () => {
+    const declaring = path.join(work, "declaring")
+    const said = path.join(work, "campaign-args")
+    fs.mkdirSync(path.join(declaring, "bin"), { recursive: true })
+    fs.writeFileSync(
+      path.join(declaring, "pack.toml"),
+      `schema = "pack.v1"\nname = "declaring"\ntitle = "a pack declaring two campaigns"\nwrapper = "rigdecl"\n` +
+        `[image]\nbinaries = "./bin"\n[modules]\nlanes = "./lanes"\n` +
+        `[campaign.calls]\ntitle = "the calls"\nsources = ["./calls.ts"]\nlanes = ["simulated"]\n` +
+        `[campaign.busy]\nsources = ["./busy.ts"]\n`
+    )
+    fs.mkdirSync(path.join(declaring, "lanes"))
+    fs.writeFileSync(path.join(declaring, "lanes", "standing.toml"), STANDING_LANE)
+    fs.writeFileSync(path.join(declaring, "bin", "siprig-campaign"), `#!/bin/sh\nprintf '%s\\n' "$@" > '${said}'\n`, { mode: 0o755 })
+    const served = path.join(work, "declaring-site")
+    fs.mkdirSync(served)
+    const other = await siteOn(placed, served, { SIPRIG_PACK: declaring, SIPRIG_WORKSPACE: "" })
+    try {
+      expect(await (await fetch(`${other.origin}/api/campaign`)).json()).toEqual([
+        { capture: "busy", title: "busy" },
+        { capture: "calls", title: "the calls" }
+      ])
+      const view = (await (await fetch(`${other.origin}/api/campaign/calls`)).json()) as {
+        readonly title: string
+        readonly own: string | null
+        readonly launch: { readonly defaultLanes: ReadonlyArray<string>; readonly lanes: ReadonlyArray<{ readonly lane: string; readonly refused: string | null }> }
+      }
+      expect({ title: view.title, own: view.own, defaultLanes: view.launch.defaultLanes, lanes: view.launch.lanes.map((one) => [one.lane, one.refused]) })
+        .toEqual({ title: "the calls", own: "siprig", defaultLanes: ["simulated"], lanes: [["simulated", null], ["standing", null]] })
+      const answer = await fetch(`${other.origin}/api/jobs`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "campaign", capture: "calls", lanes: [] })
+      })
+      const started = (await answer.json()) as { readonly jobs: ReadonlyArray<{ readonly id: number; readonly kind: string }> }
+      expect(answer.status, JSON.stringify(started)).toBe(200)
+      expect(started.jobs.map((job) => job.kind)).toEqual(["campaign"])
+      await until(async () => fs.existsSync(said) && fs.readFileSync(said, "utf8").endsWith("\n"))
+      expect(fs.readFileSync(said, "utf8").trim().split("\n")).toEqual([
+        "run",
+        "--job",
+        String(started.jobs[0]!.id),
+        "--campaign",
+        "calls",
+        "--lanes",
+        "simulated"
+      ])
+    } finally {
+      await other.stop()
+    }
   })
 
   it("starts over a workspace whose lane file is refused, listing no lane and saying why in its log", async () => {

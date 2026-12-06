@@ -13,10 +13,20 @@
  * and `pivot-schema` as `base-lane-hosting.ts`, `base-hosted-lane.ts` and
  * `base-campaign-cells.ts` find them.
  *
- *   siprig-campaign run [--lanes <a,b>] [--out <dir>] [--junit <file>] [--job <id>] [--collection <level>] [--setup <op,op>]
- *     [--sources <module,module>] [--overlays <dir>] [--audio none|failing|all]
+ *   siprig-campaign run [--campaign <name>] [--lanes <a,b>] [--out <dir>] [--junit <file>] [--job <id>] [--collection <level>]
+ *     [--setup <op,op>] [--sources <module,module>] [--overlays <dir>] [--audio none|failing|all]
+ *     [--case <ref> [--subcase <id>]] [--allow <tag,tag>] [--recreate]
  *   siprig-campaign validate [--out <dir> [--expand]] [--sources <module,module>]
  *
+ * `--campaign` names a campaign the pack's manifest declares
+ * (`base-campaigns.ts`): the run is recorded under its name, and reads its
+ * sources and takes its lanes where the line names none; a name it does not
+ * declare refuses the line. With none named, the run is recorded under the
+ * pack's name, over its manifest's case sources. `--case` (and `--subcase`)
+ * keep one case's cells, the run recorded partial under that scope;
+ * `--allow` names the tags the run takes on the lanes that exclude them;
+ * `--recreate` rebuilds nothing, the base provisioning nothing. These are the
+ * flags a campaign job started from the site carries.
  * `validate` compiles and checks the cases a run would read, with no lane, no
  * store and no call (`base-campaign-validate.ts`): exit 0 with no problem, 1
  * with one (a line each), 2 where the line is refused.
@@ -42,6 +52,8 @@
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import * as KeptAudio from "@sip/campaign-runner/kept-audio"
+import { onlyOf } from "@sip/campaign-runner/scope"
+import { allowOf } from "@sip/campaign-runner/selection"
 import { siteOf } from "@sip/campaign-runner/site"
 import { collectionFlag } from "@sip/cli/flags"
 import { SchemaState, StoreBinding } from "@sip/store"
@@ -55,6 +67,7 @@ import * as path from "node:path"
 import { BaseCampaign, manifestOf } from "./base-campaign.ts"
 import { pivotSchemaOf } from "./base-campaign-cells.ts"
 import { BaseCampaignValidate } from "./base-campaign-validate.ts"
+import { namedOf } from "./base-campaigns.ts"
 import { layerOf } from "./base-campaign-services.ts"
 import { runnerBinaryOf } from "./base-hosted-lane.ts"
 import { BIN_DIR_VARIABLE, replayBinaryOf } from "./base-lane-hosting.ts"
@@ -95,6 +108,20 @@ const run = Command.make("run", {
   audio: Flag.string("audio").pipe(
     Flag.withDescription("What each listener of a shape-mode cell heard, kept as one WAV per stream in its bundle: none (the default), failing or all"),
     Flag.optional
+  ),
+  campaign: Flag.string("campaign").pipe(
+    Flag.withDescription("The campaign the pack declares that the run is recorded under, its sources and lanes where none is named (the pack's name, its manifest's sources and every lane where none is named)"),
+    Flag.optional
+  ),
+  case: Flag.string("case").pipe(Flag.withDescription("Run this case alone, by its ref"), Flag.optional),
+  subcase: Flag.string("subcase").pipe(Flag.withDescription("Run this sub-case of --case alone"), Flag.optional),
+  allow: Flag.string("allow").pipe(
+    Flag.withDescription("The case tags the run takes on the lanes that exclude them, comma-separated"),
+    Flag.optional
+  ),
+  recreate: Flag.boolean("recreate").pipe(
+    Flag.withDescription("Rebuild the system's data first: the base provisions none, so nothing is rebuilt"),
+    Flag.withDefault(false)
   )
 }, (input) =>
   Effect.gen(function*() {
@@ -102,6 +129,8 @@ const run = Command.make("run", {
     if (audio !== undefined && !KeptAudio.isLevel(audio)) {
       return yield* fail(`--audio ${audio}: the level is none, failing or all`)
     }
+    const only = onlyOf(Option.getOrUndefined(input.case), Option.getOrUndefined(input.subcase))
+    if (typeof only === "string") return yield* fail(only)
     const applied = yield* apply(process.env).pipe(
       Effect.catchTag("HostEnv.Refused", (refused) => Effect.as(fail(refused.reason), undefined))
     )
@@ -110,6 +139,9 @@ const run = Command.make("run", {
     if (pack === undefined) return yield* fail("SIPRIG_PACK names no pack")
     const manifest = yield* manifestOf(path.resolve(pack)).pipe(Effect.result)
     if (manifest._tag === "Failure") return yield* fail(manifest.failure)
+    const named = Option.getOrUndefined(input.campaign)
+    const campaign = named === undefined ? undefined : namedOf(manifest.success, named)
+    if (typeof campaign === "string") return yield* fail(campaign)
     const layout = of(process.env)
     const site = yield* siteOf({ ...PACK.variables, defaultPort: PACK.sitePort }, process.env).pipe(Effect.result)
     if (site._tag === "Failure") return yield* fail(site.failure)
@@ -119,7 +151,8 @@ const run = Command.make("run", {
     const code = yield* BaseCampaign.run({
       pack: path.resolve(pack),
       workspace: layout?.root,
-      lanes: Option.getOrUndefined(input.lanes),
+      campaign: campaign?.name,
+      lanes: Option.getOrUndefined(input.lanes) ?? campaign?.lanes?.join(","),
       out: Option.getOrUndefined(input.out),
       runs: layout === undefined ? path.join(CHECKOUT, "rig-work", "campaign") : path.join(layout.runs, "_campaign"),
       junit: Option.getOrUndefined(input.junit),
@@ -131,9 +164,11 @@ const run = Command.make("run", {
       pivotSchema: pivotSchemaOf(process.env, CHECKOUT),
       collection: Option.getOrUndefined(input.collection),
       setup: namesOf(Option.getOrUndefined(input.setup)),
-      sources: Option.getOrUndefined(Option.map(input.sources, namesOf)),
+      sources: Option.getOrUndefined(Option.map(input.sources, namesOf)) ?? campaign?.cases,
       overlays: Option.getOrUndefined(input.overlays),
-      audio
+      audio,
+      only,
+      allow: allowOf(Option.getOrElse(input.allow, () => ""))
     }).pipe(
       Effect.provide(layerOf(client, sessions, { env, checkout: CHECKOUT, pack: { dir: path.resolve(pack), manifest: manifest.success } })),
       Effect.catchCause((cause) => Effect.as(Console.error(`${VERB}: the store: ${String(cause)}`), 2 as const))
