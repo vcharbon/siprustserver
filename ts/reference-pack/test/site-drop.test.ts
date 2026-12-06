@@ -12,7 +12,8 @@
  * start. Over a pack declaring two, it lists both, never run, offers the
  * start of each on every lane, its declared lanes the default, and `POST
  * /api/jobs` starts one as the pack's own campaign verb, `run` then the
- * job's arguments. Over a workspace whose lane file is refused, the site still starts, lists
+ * job's arguments, on every lane where the campaign states none; a case,
+ * sub-case or collection starting with `-` is refused, 400, naming it. Over a workspace whose lane file is refused, the site still starts, lists
  * no lane and says why in its log.
  *
  * The suite builds and drops its OWN database (`@sip/store/test-server`).
@@ -136,7 +137,7 @@ describe.skipIf(!served || skipping)("the base's site, its lanes and a drop", ()
     expect(view.launch).toBeNull()
   })
 
-  it("lists each campaign a pack declares, never run, offers its start, and starts it as the pack's campaign verb", async () => {
+  it("lists each campaign a pack declares, never run, offers its start, refuses a case, sub-case or collection starting with -, and starts it as the pack's campaign verb, on every lane where it states none", async () => {
     const declaring = path.join(work, "declaring")
     const said = path.join(work, "campaign-args")
     fs.mkdirSync(path.join(declaring, "bin"), { recursive: true })
@@ -165,11 +166,19 @@ describe.skipIf(!served || skipping)("the base's site, its lanes and a drop", ()
       }
       expect({ title: view.title, own: view.own, defaultLanes: view.launch.defaultLanes, lanes: view.launch.lanes.map((one) => [one.lane, one.refused]) })
         .toEqual({ title: "the calls", own: "siprig", defaultLanes: ["simulated"], lanes: [["simulated", null], ["standing", null]] })
-      const answer = await fetch(`${other.origin}/api/jobs`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ kind: "campaign", capture: "calls", lanes: [] })
-      })
+      const start = (body: Record<string, unknown>) =>
+        fetch(`${other.origin}/api/jobs`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "campaign", capture: "calls", lanes: [], ...body })
+        })
+      for (const field of ["case", "subcase", "collection"]) {
+        const refused = await start({ case: "c1", [field]: "--out=/x" })
+        expect([refused.status, (await refused.json() as { readonly detail: string }).detail])
+          .toEqual([400, `${field}: a value starting with "-" is no ${field}`])
+      }
+      expect(fs.existsSync(said)).toBe(false)
+      const answer = await start({})
       const started = (await answer.json()) as { readonly jobs: ReadonlyArray<{ readonly id: number; readonly kind: string }> }
       expect(answer.status, JSON.stringify(started)).toBe(200)
       expect(started.jobs.map((job) => job.kind)).toEqual(["campaign"])
@@ -183,6 +192,11 @@ describe.skipIf(!served || skipping)("the base's site, its lanes and a drop", ()
         "--lanes",
         "simulated"
       ])
+      fs.rmSync(said)
+      const every = await start({ capture: "busy" })
+      expect(every.status, JSON.stringify(await every.clone().json())).toBe(200)
+      await until(async () => fs.existsSync(said) && fs.readFileSync(said, "utf8").endsWith("\n"))
+      expect(fs.readFileSync(said, "utf8").trim().split("\n").slice(3)).toEqual(["--campaign", "busy", "--lanes", "simulated,standing"])
     } finally {
       await other.stop()
     }

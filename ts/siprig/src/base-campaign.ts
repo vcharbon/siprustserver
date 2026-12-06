@@ -160,7 +160,7 @@ export const run = (options: Options) =>
     const capture = options.campaign ?? manifest.success.name
     const only = options.only ?? null
     const scope = scopeOf("", only, false)
-    const root =path.resolve(options.out ?? path.join(options.runs, `${stamp()}-${options.env}`))
+    const root = path.resolve(options.out ?? path.join(options.runs, `${stamp()}-${options.env}`))
     const picked = lanes.map((lane) => LaneCatalog.find(catalog.success, resolve("", catalog.success, lane))!)
     const lists = manifest.success.deltas === undefined ? undefined : path.resolve(options.pack, manifest.success.deltas.lists)
     const { deltasOf } = yield* Effect.promise(() => import("./base-deltas.ts"))
