@@ -59,6 +59,38 @@ async fn a_replayed_media_resource_echoes_each_request_s_own_id() {
     scene.finish().await;
 }
 
+/// The recorded media resource answered the first of two plays `stopped`, then
+/// played a third without reporting the second it superseded: each replayed
+/// response takes the id of the play its recorded counterpart answered, so
+/// the end-of-file report names the third play, not the unreported second.
+#[tokio::test(start_paused = true)]
+async fn a_replayed_response_answers_the_play_its_capture_answered() {
+    let scene = api_scene("pivot-mscml-id-echo-skipped").await;
+    let (outcome, dir) = replay(&scene, "mscml-id-echo-skipped.v3.json").await;
+
+    let decl = r#"<?xml version="1.0" encoding="utf-8"?><MediaServerControl version="1.0">"#;
+    let expected = [
+        format!(
+            r#"{decl}<response id="p-1" request="play" code="200" reason="stopped" playduration="1200"/></MediaServerControl>"#
+        ),
+        format!(
+            r#"{decl}<response id="p-3" request="play" code="200" reason="EOF" playduration="4000"/></MediaServerControl>"#
+        ),
+    ];
+    let socket = info_bodies(
+        scene.alice.wire_view().into_iter().filter(|entry| !entry.is_repeat()).map(|e| e.raw),
+    );
+    assert_eq!(
+        socket, expected,
+        "the stopped report answers the oldest play, the end-of-file report the play the \
+         capture answered"
+    );
+
+    assert_bundle_is_complete(&outcome, &dir);
+    assert_eq!(outcome.verdict.completed_steps.len(), 33, "every step ran");
+    scene.finish().await;
+}
+
 /// The leg a replayed UAS answers is claimed by the initial INVITE itself, so an
 /// MSCML request riding beside the offer is remembered there, and the 200's
 /// MSCML response echoes it.
