@@ -132,7 +132,7 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
 
     let a = Audit { id, binder: &binder, ctx: &ctx, reporter: &run.reporter };
     let waivers = verdict::merged_waivers(case.as_ref(), plan_waivers);
-    let (outcome, accepted) = verdict::audited(result, &waivers, &a);
+    let (outcome, accepted, beside) = verdict::audited(result, &waivers, &a);
     let (outcome, checks) = verdict::checked(outcome, case.as_ref(), &a, run.call.via);
     let accepted_ok = matches!(outcome, CallOutcome::Ok { .. });
     let deferred = accepted_ok && awaits && tail.is_held();
@@ -166,7 +166,7 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let judged =
         after::Judged { reporter: run.reporter.clone(), state, losses, wire: wire.clone(), views };
     let sinks = (run.outcomes.clone(), wire);
-    let produced = after::Producing { tally: tally.clone(), case };
+    let produced = after::Producing { tally: tally.clone(), case, beside };
     let recorded = binder.is_recording();
     let reporter = run.reporter.clone();
     let settled = run.settled.clone();

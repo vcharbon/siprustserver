@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 
 use scenario_harness::actor::ScenarioVerdict;
 use scenario_harness::{AgentBinder, CheckNote, WaiverScope};
+use sip_net_testkit::RfcFinding;
 
 use super::CallCase;
 use crate::class::CallOutcome;
@@ -36,23 +37,29 @@ pub(super) fn merged_waivers(case: Option<&CallCase>, plan: Vec<WaiverScope>) ->
 /// the call's RFC findings, less those its caller's loss notes explain and
 /// those `waivers` cover (the attached case's `allowViolations`, then the
 /// body's declared scopes), make it [`CallOutcome::RfcAuditFail`]. The
-/// waivers it used fold into the run's tally.
+/// waivers it used fold into the run's tally. A failed call is audited too,
+/// and its findings come back beside it: they explain the failure and never
+/// change its class.
 pub(super) fn audited(
     result: std::thread::Result<ScenarioVerdict>,
     waivers: &[WaiverScope],
     a: &Audit<'_>,
-) -> (CallOutcome, bool) {
+) -> (CallOutcome, bool, Vec<RfcFinding>) {
     let outcome = match result {
         Ok(verdict) => CallOutcome::from(verdict),
         Err(payload) => CallOutcome::Panic(panic_msg(payload)),
     };
     let accepted = outcome.is_checkable();
+    let beside = match accepted || matches!(outcome, CallOutcome::Rejected(_)) {
+        true => Vec::new(),
+        false => a.binder.rfc_findings(waivers).findings,
+    };
     let outcome = outcome.audited(|| {
         let wo = a.binder.rfc_findings(waivers);
         a.reporter.record_waiver_use(a.id, waivers, &wo.used);
         wo.findings
     });
-    (outcome, accepted)
+    (outcome, accepted, beside)
 }
 
 /// `outcome` after `case`'s checks, with each check's note for the sample

@@ -102,13 +102,30 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
                 .map(|p| p.addr())
         };
         if broken.is_some() || !overtaken::excuses(&overtaken, &at, &cause, party) {
-            panic!("{}failed at {at}: {cause:?}", broken.unwrap_or_default());
+            let audit = raw_audit(sip_net_testkit::evaluate_rfc_findings(&events));
+            panic!("{}failed at {at}: {cause:?}{audit}", broken.unwrap_or_default());
         }
         let seed = config.seed_of(token);
         eprintln!("[callfuzz {token}] seed {seed:#018x} overtaken, its 500 met at {at}: {cause:?}");
     }
     let report = scene.finish().await;
     assert!(report.passed(), "the RFC audit failed");
+}
+
+/// The gating RFC findings of a failed call's wire, before losses explain any
+/// (the scene is not finished, so its failure dump stays armed): a suffix
+/// naming each rule and its charged party, empty when there are none.
+fn raw_audit(findings: Vec<sip_net_testkit::RfcFinding>) -> String {
+    let findings: Vec<String> = findings
+        .into_iter()
+        .filter(|f| !f.advisory)
+        .take(6)
+        .map(|f| format!("{} charged={}", f.rule, f.charged.as_deref().unwrap_or("?")))
+        .collect();
+    match findings.is_empty() {
+        true => String::new(),
+        false => format!("; raw audit: {}", findings.join(", ")),
+    }
 }
 
 /// Run call `i`; `Err` names its seed, cell, draw and the first line of why.

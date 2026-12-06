@@ -50,6 +50,15 @@ pub fn first_violation(since: Mark) -> Option<String> {
     b2bua::model_invariants::violations().into_iter().nth(since.0)
 }
 
+/// Each model-invariant violation recorded since `since`, as the a-leg
+/// Call-ID of the call it was met on and its head line: a run serving many
+/// calls names each failing call.
+pub fn violations_by_call(since: Mark) -> Vec<(String, String)> {
+    let calls = b2bua::model_invariants::violation_calls().into_iter().skip(since.0);
+    let heads = b2bua::model_invariants::violations().into_iter().skip(since.0);
+    calls.zip(heads.map(|m| m.lines().next().unwrap_or_default().to_string())).collect()
+}
+
 /// Panic with the first model-invariant violation recorded since `since`, if
 /// any.
 #[track_caller]

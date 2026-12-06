@@ -448,7 +448,8 @@ fn the_record_states_its_case_and_each_side_s_messages() {
         arrow("alice", "SUT", "PRACK", 2, (1, 0, 1)),
         arrow("SUT", "bob", "INVITE", 1, (1, 3, 0)),
     ];
-    let produced = Produced { case: "alice-ack-0@established", messages: &arrows };
+    let produced =
+        Produced { case: "alice-ack-0@established", messages: &arrows, ..Produced::default() };
     let r = build(&META, &answered(), &timeout(), 9_000, &produced).unwrap();
     assert_eq!(r["producer_case"], "alice-ack-0@established");
     let counts = |sent, resent, received, duplicates| json!({ "sent": sent, "resent": resent, "received": received, "duplicates": duplicates });
@@ -520,7 +521,8 @@ fn a_failed_exchange_degrades_an_accepted_call() {
     assert_eq!(failed, &["caller.PRACK.500", "caller.INFO.unanswered", "bob.UPDATE.491"]);
     assert_eq!(ResultClass::from(&outcome).label(), "degraded");
     assert_eq!(outcome.case(None), "bob.UPDATE.491+caller.INFO.unanswered+caller.PRACK.500");
-    let r = build(&META, &wire, &outcome, 9_000, &Produced { case: "c", messages: &[] }).unwrap();
+    let r = build(&META, &wire, &outcome, 9_000, &Produced { case: "c", ..Produced::default() })
+        .unwrap();
     assert_eq!(
         (r["producer_verdict"].clone(), r["ending"].clone()),
         (json!("degraded:answered"), json!("answered"))
@@ -529,4 +531,35 @@ fn a_failed_exchange_degrades_an_accepted_call() {
     let clean = WireFacts { bye: Some(Some(200)), ..answered() };
     assert!(matches!(degraded(ok(), &clean), CallOutcome::Ok { branch: "answered" }));
     assert!(matches!(degraded(timeout(), &wire), CallOutcome::Step { .. }));
+}
+
+/// A failed call's own audit rides its record after its failure: each
+/// finding a `protocol` failure naming its rule, its detail led by "audit of
+/// the failed call", and the call stays failed.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_failed_calls_audit_rides_its_record_after_the_failure() {
+    let finding = sip_net_testkit::RfcFinding {
+        rule: "unacked-2xx-not-cleared".into(),
+        lane: "10.0.0.1:5060".into(),
+        detail: "2xx retransmitted past 64*T1".into(),
+        advisory: false,
+        offending: None,
+        charged: Some("SUT".into()),
+        counterpart: None,
+    };
+    let beside = [finding];
+    let produced = Produced { beside: &beside, ..Produced::default() };
+    let r = build(&META, &answered(), &timeout(), 9_000, &produced).unwrap();
+    assert_eq!(r["producer_verdict"], ResultClass::from(&timeout()).label());
+    let failures = r["failures"].as_array().expect("failures is an array");
+    let last = failures.last().expect("the audit's entry");
+    assert_eq!(last["kind"], "protocol");
+    assert_eq!(last["rule"], "unacked-2xx-not-cleared");
+    assert_eq!(
+        last["detail"],
+        "audit of the failed call: unacked-2xx-not-cleared charged=SUT lane=10.0.0.1:5060 :: \
+         2xx retransmitted past 64*T1"
+    );
+    assert!(failures.len() >= 2, "the step's own failure comes first: {failures:?}");
 }
