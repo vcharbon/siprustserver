@@ -20,6 +20,11 @@
 //! after a loss, refused 500 for it, may fail on that request's transaction
 //! or its direct consequence on the request's leg; the other nets judge it
 //! still ([`overtaken`]).
+//!
+//! `CALLFUZZ_ECHO` (percent of calls, default 0) makes one drawn party of the
+//! call an echo peer at a drawn pace ([`Harness::echo_party`]), with or
+//! without the lossy network. The B2BUA drawing an echo peer's copies of one
+//! message past [`ECHO_CAP`](scenario_harness::echo::ECHO_CAP) fails the call.
 
 mod faults;
 mod overtaken;
@@ -33,6 +38,7 @@ use callshapes::generator;
 use callshapes::shapes::default_binder;
 use futures::FutureExt;
 use scenario_harness::actor::{run_actor_scenario, ScenarioVerdict};
+use scenario_harness::echo::ECHO_PACES;
 use scenario_harness::realcall::{CallCtx, CallEnv};
 use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
 
@@ -40,6 +46,20 @@ use faults::{fate_of, Faults, Tally};
 
 /// The salt of the cell pick: a call's cell is drawn apart from its fuzz draw.
 const CELL_SALT: u64 = 0xCE11_5A17_CE11_5A17;
+
+/// The salt of the echo draw: whether a party of the call echoes, which, and
+/// at what pace.
+const ECHO_SALT: u64 = 0xEC40_5A17_EC40_5A17;
+
+/// The parties an echo draw picks among.
+const ECHO_PARTIES: [&str; 3] = ["alice", "bob", "charlie"];
+
+/// The echo peer call `seed` draws, `pct` times in a hundred: its party and
+/// pace.
+fn echo_of(seed: u64, pct: u64) -> Option<(&'static str, std::time::Duration)> {
+    let mut rng = Rng::new(seed ^ ECHO_SALT);
+    rng.chance(pct).then(|| (*rng.pick(&ECHO_PARTIES), *rng.pick(&ECHO_PACES)))
+}
 
 fn knob(name: &str) -> Option<u64> {
     let v = std::env::var(name).ok()?;
@@ -108,6 +128,12 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
         let seed = config.seed_of(token);
         eprintln!("[callfuzz {token}] seed {seed:#018x} overtaken, its 500 met at {at}: {cause:?}");
     }
+    for (party, tally) in scene.h.end_echoes() {
+        eprintln!("[callfuzz {token}] {party} echoed {} times", tally.echoes);
+        if let Some(message) = tally.overrun {
+            panic!("the B2BUA looped with the echo peer {party}: {message} drew past the cap");
+        }
+    }
     let report = scene.finish().await;
     assert!(report.passed(), "the RFC audit failed");
 }
@@ -129,7 +155,7 @@ fn raw_audit(findings: Vec<sip_net_testkit::RfcFinding>) -> String {
 }
 
 /// Run call `i`; `Err` names its seed, cell, draw and the first line of why.
-async fn fuzz_one(config: FuzzConfig, faults: Faults, i: u64) -> Result<(), String> {
+async fn fuzz_one(config: FuzzConfig, faults: Faults, echo: u64, i: u64) -> Result<(), String> {
     let token = format!("fz-{i}");
     let seed = config.seed_of(&token);
     let cell = cell_of(seed);
@@ -142,13 +168,20 @@ async fn fuzz_one(config: FuzzConfig, faults: Faults, i: u64) -> Result<(), Stri
     } else {
         Harness::new(name)
     };
+    let echoing = echo_of(seed, echo);
+    if let Some((party, pace)) = echoing {
+        net.echo_party(party, pace);
+    }
     let outcome = AssertUnwindSafe(run_call(config, &token, cell, net)).catch_unwind().await;
     let draw = callfuzz::take_drawn()
         .into_values()
         .map(|d| format!("{d:?}"))
         .collect::<Vec<_>>()
         .join(" ")
-        + &tally.note();
+        + &tally.note()
+        + &echoing
+            .map(|(p, pace)| format!(" echo({p}, {}ms)", pace.as_millis()))
+            .unwrap_or_default();
     let Err(payload) = outcome else { return Ok(()) };
     let why = payload
         .downcast_ref::<String>()
@@ -176,17 +209,19 @@ async fn fuzzed_calls_through_the_b2bua() {
         drop: knob("CALLFUZZ_DROP").unwrap_or(0),
         late: knob("CALLFUZZ_LATE").unwrap_or(0),
     };
+    let echo = knob("CALLFUZZ_ECHO").unwrap_or(0);
     let mut failed = Vec::new();
     for i in from..from + calls {
-        if let Err(why) = fuzz_one(config, faults, i).await {
+        if let Err(why) = fuzz_one(config, faults, echo, i).await {
             failed.push(why);
         }
     }
     assert!(
         failed.is_empty(),
-        "lane=upstream drop={}% late={}%: {} of {calls} fuzzed calls failed:\n{}",
+        "lane=upstream drop={}% late={}% echo={}%: {} of {calls} fuzzed calls failed:\n{}",
         faults.drop,
         faults.late,
+        echo,
         failed.len(),
         failed.join("\n")
     );

@@ -15,6 +15,7 @@
 pub mod absorption;
 pub mod actor;
 pub mod agent;
+pub use agent::echo;
 pub mod anchors;
 pub mod callee_group;
 pub mod callflow;

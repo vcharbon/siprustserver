@@ -30,17 +30,20 @@ use super::run_guards::{
     render_rfc_panic, rfc_hard_gate_findings, waived_sut_line, CseqGate, HardGate,
 };
 use super::step::StepCounter;
-use super::waiver::{unused_waivers, WaiverScope, WaiverState};
+use super::waiver::{unused_waivers, WaiverState};
 use super::weak_agent::WeakAgent;
 use super::{Agent, Proxy};
 use crate::absorption::Absorption;
 use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
+use echo_parties::EchoParties;
 mod dialog_judges;
+mod echo_parties;
 mod loss_notes;
 mod peer_binds;
 mod serve;
 mod shared_lanes;
+mod waivers;
 
 /// Fake-fabric per-`recv` silent-wait bound (virtual time — a paused clock
 /// auto-advances to it, so it costs no wall time). Sits above the longest
@@ -116,6 +119,8 @@ pub struct Harness {
     /// Whether the fabric runs a loss model: its datagrams may be lost or
     /// held ([`with_transit_delay_and_send_fate`](Self::with_transit_delay_and_send_fate)).
     lossy: bool,
+    /// The parties [`echo_party`](Self::echo_party) made echo peers.
+    echoes: EchoParties,
 }
 
 impl Harness {
@@ -229,6 +234,7 @@ impl Harness {
             dialog_opt_ins: DialogOptIns::default(),
             addrs: AddrAlloc::default(),
             lossy: false,
+            echoes: EchoParties::default(),
         }
     }
 
@@ -285,52 +291,10 @@ impl Harness {
         self
     }
 
-    /// Allow a single RFC rule to be violated on this run WITHOUT failing the
-    /// hard gate — the **only** sanctioned way to deactivate a rule in a test.
-    ///
-    /// Reserve this for a deliberate non-compliance fixture, where Alice/Bob
-    /// intentionally emit non-conforming SIP to exercise the SUT's reject /
-    /// error path (e.g. an out-of-dialog BYE to drive a 481). The `justification`
-    /// is mandatory and logged.
-    ///
-    /// `rule` is the rule's `name()` (e.g. `"no-bye-outside-or-early-dialog"`). The
-    /// finding is still recorded (advisory) so the report shows what was waived.
-    ///
-    /// This is the COARSE form, reimplemented over the scoped machinery: it
-    /// waives the rule for any SIMULATED party and message and does not error
-    /// if it happens to filter nothing (a conditional waiver). It never covers a
-    /// finding charged to the SUT: an accepted SUT deviation is waived with
-    /// [`waive`](Self::waive) and `.on_party(<the SUT's lane name>)`, and is
-    /// counted on the report ([`RunReport::waived_sut_findings`]).
-    pub fn allow_violation(&self, rule: impl Into<String>, justification: impl Into<String>) {
-        self.waive(WaiverScope::rule(rule, justification).conditional());
-    }
-
-    /// Register a scoped RFC-audit [`WaiverScope`] — waive exactly this named
-    /// violation on the chosen emitting party / message position; every other
-    /// finding (and the SAME rule on any other party) stays gated. A declared
-    /// waiver that filters nothing is an error at [`finish`](Self::finish)
-    /// unless it is [`conditional`](WaiverScope::conditional). The `justification`
-    /// is logged.
-    pub fn waive(&self, scope: WaiverScope) {
-        eprintln!(
-            "[harness] waive '{}'{}{} on '{}': {}",
-            scope.rule,
-            scope.party.as_ref().map(|p| format!(" party={p}")).unwrap_or_default(),
-            scope.position.map(|p| format!(" @{p}")).unwrap_or_default(),
-            self.name,
-            scope.justification,
-        );
-        if scope.rule.starts_with("dialog-") {
-            self.dialog_opt_ins.lock().unwrap().push(scope.clone());
-        }
-        self.waivers.borrow_mut().push(WaiverState::new(scope));
-    }
-
     /// The recorded wire messages the AUDIT sees, one per message, so a test can
     /// locate the 1-based index of an offending message to scope a
-    /// [`WaiverScope::at_position`] before `finish` — the SAME index a finding's
-    /// `offending` field carries.
+    /// [`WaiverScope::at_position`](super::waiver::WaiverScope::at_position)
+    /// before `finish` — the SAME index a finding's `offending` field carries.
     pub fn wire_entries(&self) -> Vec<sip_net_testkit::RecordedSipEntry> {
         sip_net_testkit::audit_wire_entries(&self.recording.channel().snapshot())
     }
@@ -460,7 +424,7 @@ impl Harness {
             name: name.clone(),
             addr,
             uri: format!("sip:{name}@{}", addr.ip()),
-            ep: Arc::from(ep),
+            ep: self.echoing(&name, Arc::from(ep)),
             ids: self.ids.clone(),
             rr_fold,
             recv_timeout: self.recv_timeout,
