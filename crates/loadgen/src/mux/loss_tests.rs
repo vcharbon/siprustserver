@@ -38,3 +38,24 @@ fn no_cap_loses_every_drawn_copy() {
     let copy = ringing(1);
     assert!((0..5).all(|_| model.drops(&identity(&copy))));
 }
+
+/// A command line's drop spec states each field of the drop; a spec missing a
+/// field, or naming none of the kinds or directions, is refused.
+#[test]
+fn a_drop_spec_states_the_targeted_drop() {
+    let leg = TargetedDrop::parse("final:info:1:out:leg=mrf").unwrap();
+    assert_eq!(leg, TargetedDrop::final_response("INFO", 1, DropDir::Outbound).on_leg("mrf"));
+    let all = TargetedDrop::parse("request:BYE:2:in:permanent").unwrap();
+    assert_eq!(all, TargetedDrop::request("BYE", 2, DropDir::Inbound).permanent());
+    let ring = TargetedDrop::parse("provisional:INVITE:1:in").unwrap();
+    assert_eq!(ring, TargetedDrop::provisional("INVITE", 1, DropDir::Inbound));
+    for bad in [
+        "final:INFO:1",
+        "final:INFO:0:out",
+        "final:INFO:1:up",
+        "ack:INFO:1:in",
+        "final:INFO:1:in:leg=",
+    ] {
+        assert!(TargetedDrop::parse(bad).is_err(), "{bad}");
+    }
+}

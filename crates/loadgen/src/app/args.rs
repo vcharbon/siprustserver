@@ -235,6 +235,11 @@ pub struct Args {
     /// Per-scenario override: `--scenario basic_call=4,drop=0.002`.
     #[arg(long, default_value_t = 0.0)]
     pub drop_rate: f64,
+    /// Drop one message deterministically on every call, a lost-message
+    /// repro: `<request|final|provisional>:<METHOD>:<nth>:<in|out>` then
+    /// `:leg=<role>`, `:permanent` ([`TargetedDrop::parse`](crate::mux::TargetedDrop::parse)).
+    #[arg(long, value_parser = crate::mux::TargetedDrop::parse)]
+    pub drop_nth: Option<crate::mux::TargetedDrop>,
     /// Probability that a datagram a call's leg sends is sent twice, the copy
     /// within `--late-max-ms` (RFC 3261 §18: UDP may duplicate). 0 = off.
     #[arg(long, default_value_t = 0.0)]
@@ -337,6 +342,7 @@ pub(super) fn base_tuning(args: &Args, profile: &LoadProfile) -> CallTuning {
         }
     };
     t.faults = faults(args);
+    t.drop_nth = args.drop_nth;
     if explicit_drop {
         t.drop_rate = default_tuning(args).drop_rate;
     }
@@ -356,7 +362,8 @@ fn default_tuning(args: &Args) -> CallTuning {
     } else {
         0.0
     };
-    CallTuning { drop_rate, retransmit: args.auto_retransmit, drop_nth: None, faults: faults(args) }
+    let (retransmit, drop_nth) = (args.auto_retransmit, args.drop_nth);
+    CallTuning { drop_rate, retransmit, drop_nth, faults: faults(args) }
 }
 
 /// The duplication and late delivery the flags ask for.

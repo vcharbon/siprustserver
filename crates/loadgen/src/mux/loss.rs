@@ -89,6 +89,40 @@ impl TargetedDrop {
     pub const fn on_leg(self, leg: &'static str) -> Self {
         Self { leg: Some(leg), ..self }
     }
+
+    /// The drop `spec` states, `<request|final|provisional>:<METHOD>:<nth>:<in|out>`
+    /// then optional `:leg=<role>` and `:permanent` (`final:INFO:1:out:leg=mrf`: the
+    /// first copy of the final the `mrf` leg sends to its first INFO). The strings
+    /// a command line states live as long as the run.
+    pub fn parse(spec: &str) -> Result<Self, String> {
+        let bad = || {
+            format!("{spec:?} is not <request|final|provisional>:<METHOD>:<nth>:<in|out>[:leg=<role>][:permanent]")
+        };
+        let fields: Vec<&str> = spec.split(':').collect();
+        let [kind, method, nth, dir, rest @ ..] = fields.as_slice() else { return Err(bad()) };
+        let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
+        let nth = nth.parse().ok().filter(|n| *n > 0).ok_or_else(bad)?;
+        let dir = match *dir {
+            "in" => DropDir::Inbound,
+            "out" => DropDir::Outbound,
+            _ => return Err(bad()),
+        };
+        let method = leak(&method.to_ascii_uppercase());
+        let mut drop = match *kind {
+            "request" => Self::request(method, nth, dir),
+            "final" => Self::final_response(method, nth, dir),
+            "provisional" => Self::provisional(method, nth, dir),
+            _ => return Err(bad()),
+        };
+        for field in rest {
+            drop = match (*field, field.strip_prefix("leg=")) {
+                ("permanent", _) => drop.permanent(),
+                (_, Some(leg)) if !leg.is_empty() => drop.on_leg(leak(leg)),
+                _ => return Err(bad()),
+            };
+        }
+        Ok(drop)
+    }
 }
 
 /// The targeted drop's arrival bookkeeping (per endpoint, like the loss RNG).
