@@ -5,8 +5,10 @@
 //! before it that no earlier response answered. A media server plays one clip
 //! at a time, so a request it takes supersedes the one in progress, which
 //! draws a `stopped` response or none at all (§6). Where several T requests
-//! are open, a `stopped` response answers the oldest; any other answers the
-//! latest and closes the older ones, whose responses the capture never holds.
+//! are open, a `stopped` response answers the oldest. The k responses other
+//! than `stopped` the leg sent before its next T request answer the newest k
+//! open T requests, oldest first; each closes the open T requests older than
+//! the one it answers, and no later response answers those.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -67,31 +69,48 @@ impl Counterparts {
 pub fn pair(
     recorded: impl IntoIterator<Item = Recorded>,
 ) -> BTreeMap<String, Vec<Option<RecordedRequest>>> {
+    let recorded: Vec<Recorded> = recorded.into_iter().collect();
     let mut paired: BTreeMap<String, Vec<Option<RecordedRequest>>> = BTreeMap::new();
     let mut open: Vec<(RecordedRequest, String)> = Vec::new();
-    for body in recorded {
+    for (position, body) in recorded.iter().enumerate() {
         match body {
-            Recorded::Request { at, command } => open.push((at, command)),
+            Recorded::Request { at, command } => open.push((at.clone(), command.clone())),
             Recorded::Response { step, request, stopped } => {
-                let of_type = |(_, command): &(RecordedRequest, String)| *command == request;
-                let answered = if stopped {
-                    open.iter().position(of_type)
+                let of_type: Vec<usize> =
+                    (0..open.len()).filter(|&i| open[i].1 == *request).collect();
+                let answered = if *stopped {
+                    of_type.first().copied()
                 } else {
-                    open.iter().rposition(of_type)
+                    let run = reports_before_next_request(&recorded[position..], request);
+                    of_type.get(of_type.len().saturating_sub(run)).copied()
                 };
                 let counterpart = answered.map(|index| open[index].0.clone());
-                match answered {
-                    Some(index) if stopped => {
-                        open.remove(index);
+                if let Some(index) = answered {
+                    let closed: Vec<usize> = if *stopped {
+                        vec![index]
+                    } else {
+                        of_type.into_iter().filter(|&i| i <= index).collect()
+                    };
+                    for i in closed.into_iter().rev() {
+                        open.remove(i);
                     }
-                    Some(_) => open.retain(|entry| !of_type(entry)),
-                    None => {}
                 }
-                paired.entry(step).or_default().push(counterpart);
+                paired.entry(step.clone()).or_default().push(counterpart);
             }
         }
     }
     paired
+}
+
+/// How many reports other than `stopped` answering `request` the leg sent,
+/// from the first of `rest` up to the next `request` it received.
+fn reports_before_next_request(rest: &[Recorded], request: &str) -> usize {
+    rest.iter()
+        .take_while(|body| !matches!(body, Recorded::Request { command, .. } if command == request))
+        .filter(|body| {
+            matches!(body, Recorded::Response { request: r, stopped: false, .. } if r == request)
+        })
+        .count()
 }
 
 /// The MSCML bodies `step` recorded, in body order: the requests an expect
@@ -100,15 +119,7 @@ fn recorded_in(step: &CompiledStep, base_dir: &Path) -> Vec<Recorded> {
     let Some(body) = &step.msg.body else { return Vec::new() };
     let texts = mscml_texts(body, base_dir);
     if step.is_expect() {
-        texts
-            .iter()
-            .filter_map(|text| sip_message::mscml::request(text))
-            .enumerate()
-            .map(|(nth, request)| Recorded::Request {
-                at: RecordedRequest { step: step.id.clone(), nth },
-                command: request.command,
-            })
-            .collect()
+        requests_recorded(&step.id, &texts)
     } else {
         texts
             .iter()
@@ -122,6 +133,21 @@ fn recorded_in(step: &CompiledStep, base_dir: &Path) -> Vec<Recorded> {
             })
             .collect()
     }
+}
+
+/// The requests expect `step` recorded in the MSCML `texts` of its body, in
+/// part order: numbered as [`crate::mscml::MscmlRequests::bind`] numbers the
+/// live requests the step takes.
+pub fn requests_recorded(step: &str, texts: &[String]) -> Vec<Recorded> {
+    texts
+        .iter()
+        .filter_map(|text| sip_message::mscml::request(text))
+        .enumerate()
+        .map(|(nth, request)| Recorded::Request {
+            at: RecordedRequest { step: step.to_string(), nth },
+            command: request.command,
+        })
+        .collect()
 }
 
 /// The text of every MSCML resource `body` stores, in part order. A part that

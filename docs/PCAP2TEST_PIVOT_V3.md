@@ -487,8 +487,8 @@ Shapes: `crates/pivot-schema/src/body.rs`. The contracts between components:
   the lane's media booking, `crates/pivot-interpreter/src/media.rs`) and an MSCML `<response>`'s
   `id`, which echoes the live request a step took for the recorded request the response
   answered in the capture. The capture's own order pairs them: where several requests of its
-  type are open, a `stopped` response answers the oldest, any other the latest, closing the
-  older ones. A `play` or `playcollect` response answering a live request of the other of the
+  type are open, a `stopped` response answers the oldest; the k other responses sent before
+  the type's next request answer the newest k, oldest first, closing the older ones. A `play` or `playcollect` response answering a live request of the other of the
   two names it in its `request`. A response paired with no live request echoes the oldest
   unanswered request of its type, else of the other clip command
   (`crates/pivot-interpreter/src/mscml.rs`). The
