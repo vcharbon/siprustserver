@@ -290,6 +290,16 @@ impl StateInner {
         self.legs.get(role).is_some_and(|l| l.requests.values().any(pred))
     }
 
+    /// The in-dialog request of highest CSeq `role` received that `pred`
+    /// holds for: what an answer echoing a request reads (borrows).
+    pub fn leg_received_last(
+        &self,
+        role: &str,
+        pred: impl Fn(&RequestFact) -> bool,
+    ) -> Option<&RequestFact> {
+        self.legs.get(role)?.requests.values().filter(|r| pred(r)).last()
+    }
+
     /// Whether EVERY leg that has appeared is `Terminated` — the `torn_down`
     /// predicate. Vacuously false before any leg appears (a call that never
     /// started has not "torn down").

@@ -198,6 +198,10 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         GoalStep::InDialog { method, content_type, body, headers } => {
             originate_in_dialog(st, method, content_type, body, headers).await?;
         }
+        GoalStep::InDialogFrom { method, content_type, body, headers } => {
+            let body = st.obs.with_snapshot(|s| (body.0)(s));
+            originate_in_dialog(st, method, content_type, Some(body), headers).await?;
+        }
         GoalStep::Bye => {
             let now = Instant::now();
             if peer_ended_dialog(st) {

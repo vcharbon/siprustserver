@@ -19,7 +19,7 @@ use super::barrier::{await_paced, await_pred};
 use super::endpoint::ForkWinner;
 use super::pacing::{Dwell, Pacing};
 pub use super::provisional::{HeldFinal, Provisional};
-use super::state::ObservedState;
+use super::state::{ObservedState, StateInner};
 use crate::realcall::InvitePlan;
 use crate::StepError;
 
@@ -95,6 +95,18 @@ pub enum FinalAssert {
     Class(u16),
     /// Any non-error final (< 400).
     NonError,
+}
+
+/// An in-dialog body the actor builds as its goal fires, from what the call
+/// observed so far: a request that echoes one it took (an MSCML response
+/// naming its command's id, RFC 5022 §4).
+#[derive(Clone)]
+pub struct BodyFrom(pub std::sync::Arc<dyn Fn(&StateInner) -> Vec<u8> + Send + Sync>);
+
+impl std::fmt::Debug for BodyFrom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BodyFrom(..)")
+    }
 }
 
 /// One deliberate action an endpoint drives. `Clone` (not `Copy` — the REFER
@@ -186,6 +198,14 @@ pub enum GoalStep {
         method: InDialogMethod,
         content_type: Option<String>,
         body: Option<Vec<u8>>,
+        headers: Vec<(String, String)>,
+    },
+    /// [`InDialog`](Self::InDialog) whose body `body` builds from the call's
+    /// observed state as the goal fires.
+    InDialogFrom {
+        method: InDialogMethod,
+        content_type: Option<String>,
+        body: BodyFrom,
         headers: Vec<(String, String)>,
     },
     /// Hang up — send a BYE on the confirmed dialog.
@@ -302,6 +322,7 @@ impl GoalStep {
             GoalStep::EveryOptions { .. } => "every_options",
             GoalStep::Cancel { .. } => "cancel",
             GoalStep::InDialog { .. } => "in_dialog",
+            GoalStep::InDialogFrom { .. } => "in_dialog_from",
             GoalStep::Bye => "bye",
             GoalStep::ByeIfConfirmed => "bye_if_confirmed",
             GoalStep::ByeWith { .. } => "bye_with",
