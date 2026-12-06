@@ -68,7 +68,8 @@
 //!   the repeats an `expect` counts (§6.9).
 //! - `bundle` — WRITING the run bundle, on the way out of a run.
 //! - `render` — a `send` step's message, composed for the wire.
-//! - `mscml` — the MSCML request id a replayed response echoes (RFC 5022).
+//! - `mscml` — the MSCML request a replayed response answers: its id, and its
+//!   command where a clip response answers the other clip command (RFC 5022).
 //! - `stack` — the per-leg UA: tier-1 regeneration and the automatics.
 //! - `exec` — the run loop that drives a plan over the scenario harness.
 //! - `wall` — the wall clock a bundle's timing states beside the run's own.

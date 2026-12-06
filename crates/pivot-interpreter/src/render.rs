@@ -2,8 +2,9 @@
 //!
 //! A send emits **exactly what `msg` states, plus tier-1 regeneration, plus any
 //! run-config injected headers, plus any accessor substitution, plus the two
-//! body rewrites: SDP's lane-owned lines and an MSCML response's echoed id
-//! (RFC 5022 §10.2). Nothing else.**
+//! body rewrites: SDP's lane-owned lines and an MSCML response's echoed `id`,
+//! and its `request` where a `play` or `playcollect` response answers the
+//! other clip command (RFC 5022 §10.2). Nothing else.**
 //! This module owns the "plus" list and hands the stack a
 //! [`MessageTemplate`](sip_template::MessageTemplate): tier-1 (Via and branch,
 //! Call-ID, tags, CSeq numbering, Max-Forwards, Content-Length, Contact,
@@ -320,7 +321,9 @@ impl Rewrite {
 /// lines its tokens name and only where the lane's booking answers them — a
 /// verbatim booking emits the stored bytes unchanged under the type the tags
 /// declare, never decoding them; and an MSCML `<response>`, whose `id` takes
-/// the one of the oldest request of its type `echo` has unanswered. Every other
+/// the one of the oldest request of its type `echo` has unanswered, and whose
+/// `request` too where a `play` or `playcollect` response answers the other
+/// clip command ([`Echo::body`]). Every other
 /// payload, every part's `Content-ID` and every part entity header rides
 /// exactly as stored (§8.3). A single reference declaring neither rewrite tags
 /// nor a type is REFUSED rather than mislabelled.

@@ -278,6 +278,49 @@ fn two_response_parts_of_one_type_answer_two_requests() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// One body whose parts answer one live type, the second across clip types:
+/// the play part answers the older play, the playcollect part the newer, never
+/// one request twice.
+#[test]
+fn response_parts_of_both_clip_types_answer_two_requests_of_one() {
+    let dir = std::env::temp_dir().join(format!("pivot-render-mscml-mp3-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("first.xml"), mscml_body(r#"<response request="play" n="1"/>"#))
+        .unwrap();
+    std::fs::write(
+        dir.join("second.xml"),
+        mscml_body(r#"<response request="playcollect" n="2"/>"#),
+    )
+    .unwrap();
+    let part = |reference: &str| pivot_schema::body::Part {
+        content_type: MSCML.into(),
+        reference: reference.into(),
+        rewrite: vec![],
+        mode: Some(pivot_schema::body::BodyMode::Frozen),
+        compare: None,
+        content_id: None,
+        headers: vec![],
+        cid_linked: vec![],
+    };
+    let body = Body::Multipart(pivot_schema::body::MultipartBody {
+        multipart: pivot_schema::body::Multipart {
+            content_type: "multipart/mixed".into(),
+            parts: vec![part("first.xml"), part("second.xml")],
+        },
+    });
+    let requests = received(&[
+        r#"<request><play id="p-1"/></request>"#,
+        r#"<request><play id="p-2"/></request>"#,
+    ]);
+    let (bytes, _) =
+        load_body(&body, &dir, &Booking::new("127.0.0.1", 40000), "B", &mut Echo::new(&requests))
+            .unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.contains(r#"<response id="p-1" request="play" n="1"/>"#), "{text}");
+    assert!(text.contains(r#"<response id="p-2" request="play" n="2"/>"#), "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The client played the clip with `play` where the recorded client used
 /// `playcollect`: the recorded response answers the live play, naming its
 /// command and echoing its id, every other byte as recorded.
