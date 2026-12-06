@@ -431,6 +431,7 @@ impl WireFacts {
         let (Dir::In, Some(code)) = (dir, id.status) else { return };
         if code >= 300 && self.setup_ended_at_ms.is_none() && self.answers_setup(id) {
             mark_setup_refused(&mut self.pending);
+            self.finals.setup_refused(&mut self.failures, now);
         }
         let side = (&mut self.pending, &mut self.failures, &mut self.finals);
         if let Some(key) = pending_key(id) {
@@ -514,6 +515,7 @@ impl WireFacts {
             self.answered_at_ms = Some(now);
         } else {
             mark_setup_refused(&mut self.pending);
+            self.finals.setup_refused(&mut self.failures, now);
             self.final_cause =
                 cause_key(header_values(raw, "Reason").into_iter().map(SipStr::from));
             self.final_retry_after_s = retry_after_seconds(
@@ -602,6 +604,7 @@ impl WireFacts {
                     leg.final_at_ms = Some(now);
                     if code >= 300 {
                         mark_setup_refused(&mut leg.pending);
+                        leg.finals.setup_refused(&mut leg.failures, now);
                     }
                 } else {
                     leg.early_media |= code > 100 && has_sdp(d.raw());
@@ -648,6 +651,7 @@ impl LegFacts {
         match dir {
             Dir::Out if code >= 300 && to_invite && self.final_code.is_none() => {
                 mark_setup_refused(&mut self.pending);
+                self.finals.setup_refused(&mut self.failures, now);
             }
             Dir::Out => {}
             Dir::In => {

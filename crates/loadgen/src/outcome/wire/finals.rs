@@ -1,7 +1,7 @@
 //! Which finals fail a side's in-dialog requests: a non-2xx unless the
 //! request was in flight as a BYE ended its dialog (or, for a 487, the leg
-//! it was relayed toward; for a 481, as the non-2xx final to the side's
-//! initial INVITE ended its early dialogs), a retry the final asked for
+//! it was relayed toward), or, for a 481 or a 487, as the non-2xx final to
+//! the side's initial INVITE ended its early dialogs, a retry the final asked for
 //! superseded it, or the call's losses explain it (a 481 or a 500,
 //! ADR-0071); and what is left unanswered.
 
@@ -173,6 +173,13 @@ impl Finals {
         new
     }
 
+    /// A non-2xx final to the side's initial INVITE reached or left it at
+    /// `now`: the 487 failures of `failures` that arrived at most T2 before it
+    /// answered requests pending on the early dialogs it ended, and go.
+    pub(super) fn setup_refused(&mut self, failures: &mut Vec<WireFailure>, now: i64) {
+        Self::forget_ended(&mut self.terminated, failures, now, |_, _| true);
+    }
+
     /// The side was sent a copy of the in-dialog request `method` `cseq` at
     /// `now`, delivered or dropped on its way: its first copy unless that
     /// number's first copy came within 64·T1.
@@ -262,10 +269,10 @@ impl Finals {
     /// The final `answer` to the side's request `req` arrived at `now`: a
     /// failure joins `failures` unless a BYE other than the request ended its
     /// dialog first or a non-2xx final to the side's initial INVITE ended it
-    /// while `req` awaited its final (a 481, RFC 3261 §12.1.2, §12.2.2), a
-    /// BYE on its dialog, or on
-    /// another side of the call that was sent a request of its method after
-    /// it, came within T2 of it after it was sent (a 487, §15.1.2), or the
+    /// while `req` awaited its final (a 481 or a 487, RFC 3261 §12.1.2,
+    /// §12.2.2), a BYE on its dialog, or on another side of the call that was
+    /// sent a request of its method after it, came within T2 of it after it
+    /// was sent (a 487, §15.1.2), or the
     /// call's losses explain it: a 481 behind a lost BYE of the peer
     /// ([`Answer::on_an_ended_dialog`]), a 500 behind a higher CSeq
     /// ([`Answer::out_of_order`]). Returns whether it failed.
@@ -290,7 +297,9 @@ impl Finals {
                 let relayed = |b: &OtherBye| {
                     b.took.iter().any(|t| t.method == req.method && t.at_ms >= req.sent_at)
                 };
-                !own && !self.other_byes.iter().any(|b| ended_near(b.at_ms) && relayed(b))
+                !req.setup_refused
+                    && !own
+                    && !self.other_byes.iter().any(|b| ended_near(b.at_ms) && relayed(b))
             }
             500 => !answer.out_of_order(&self.overtakers),
             _ => true,

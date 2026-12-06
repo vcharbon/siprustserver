@@ -106,7 +106,14 @@ pub(crate) struct Run {
     /// Where a one-call run is handed its call's final outcome, as its record
     /// write settles it; `None` on a run.
     pub(crate) settled: Option<SettledSlot>,
+    /// The seed of a call's network faults, from its correlation token;
+    /// `None`: the call's id-seed window.
+    pub(crate) fault_seed: Option<FaultSeed>,
 }
+
+/// A call's network-fault seed from its correlation token: what makes a call
+/// replay with the faults it met in a run.
+pub type FaultSeed = Arc<dyn Fn(&str) -> u64 + Send + Sync>;
 
 /// Offers calls at the live CPS target, one task per call picked from the
 /// weighted mix, shedding a call when `max_in_flight` calls are running.
@@ -157,8 +164,17 @@ impl Driver {
                 tails: Arc::default(),
                 loss_views: None,
                 settled: None,
+                fault_seed: None,
             },
         }
+    }
+
+    /// Seed each call's network faults (loss, duplication, late delivery,
+    /// echo) with `seed` of its correlation token rather than the call's
+    /// place in the run, so the call replays alone with the faults it met.
+    pub fn with_fault_seed(mut self, seed: FaultSeed) -> Self {
+        self.run.fault_seed = Some(seed);
+        self
     }
 
     /// Resolve the [`CallTuning`] for a scenario: its per-id override if any, else
@@ -260,7 +276,7 @@ pub(crate) async fn run_one(
     tuning: CallTuning,
     permit: OwnedSemaphorePermit,
 ) -> CallOutcome {
-    let Run { reporter, transport, call, seed, overload_reject, outcomes, .. } = &*run;
+    let Run { reporter, transport, call, seed, overload_reject, outcomes, fault_seed, .. } = &*run;
     let seed_base = *seed;
     let wire = outcomes.as_ref().map(|sink| {
         CallWire::new(transport.clock.clone()).with_leg_headers(sink.leg_headers.clone())
@@ -295,7 +311,7 @@ pub(crate) async fn run_one(
                 call_routing(transport, legs, &token),
                 tuning.drop_rate,
                 tuning.retransmit,
-                next_seed(seed_base),
+                fault_seed.as_ref().map_or_else(|| next_seed(seed_base), |f| f(&token)),
                 tuning.drop_nth,
             )
             .with_faults(tuning.faults)

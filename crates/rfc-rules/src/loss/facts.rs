@@ -244,6 +244,13 @@ impl Copies<'_> {
         self.0.iter().filter(|d| d.fate != Fate::Lost).map(|d| d.at).min()
     }
 
+    /// The copies that carry `RSeq` `rseq`: one reliable provisional's, as a
+    /// new reliable provisional takes the next RSeq and a retransmission keeps
+    /// its own (RFC 3262 §3, §7.1).
+    pub(super) fn of_rseq(self, rseq: u64) -> Self {
+        Copies(self.0.into_iter().filter(|d| d.marks.rseq == Some(rseq)).collect())
+    }
+
     /// The first copy the record states.
     pub(super) fn first(&self) -> Option<&Datagram> {
         self.0.iter().copied().min_by_key(|d| d.at)

@@ -117,7 +117,9 @@ impl MuxStats {
     }
 
     /// Whether `id` answers a datagram [`note_copy`](Self::note_copy) noted:
-    /// a response to a request, or the ACK of an INVITE's final.
+    /// a response to a request, or the ACK of an INVITE's final; or is a
+    /// final to an INVITE whose ACK it noted, which the UAS re-sends until
+    /// the late ACK arrives (RFC 3261 §17.2.1, §13.3.1.4).
     pub(super) fn answers_a_copy(&self, id: &sip_message::sniff::Identity<'_>) -> bool {
         let method = match (id.status, id.method) {
             (Some(_), _) => id.cseq_method,
@@ -128,7 +130,8 @@ impl MuxStats {
             return false;
         };
         let copies = self.copies.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        copies.contains(&(cid.to_string(), cseq, method.to_string()))
+        let noted = |m: &str| copies.contains(&(cid.to_string(), cseq, m.to_string()));
+        noted(method) || (id.status.is_some() && method == "INVITE" && noted("ACK"))
     }
 
     /// Count an echo peer the answerer looped with on Call-ID `call_id`.
@@ -281,3 +284,7 @@ impl MuxCore {
         out
     }
 }
+
+#[cfg(test)]
+#[path = "stats_tests.rs"]
+mod tests;
