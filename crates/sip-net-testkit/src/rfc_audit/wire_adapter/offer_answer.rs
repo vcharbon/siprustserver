@@ -40,7 +40,25 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::SdpBodyParseable, sdp_body_parseable),
     Live::emitter(RuleId::C0PortNonZero, c0_port_non_zero).roles(&[UaRole::Uac]),
+    Live::emitter(RuleId::RelayedSessionPlanAgrees, relayed_session_plan_agrees).whole_call(),
 ];
+
+fn relayed_session_plan_agrees(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::RelayedPlanDiverged(rfc_rules::RelayedPlan {
+        plan_differences,
+        ..
+    })) = &f.decision
+    else {
+        return String::new();
+    };
+    format!(
+        "Stated a session plan on this leg (callId {cid}, CSeq {cseq}) that the leg it placed \
+         agreed differently, both legs at rest: {diffs} — a back-to-back user agent's two \
+         legs agree one session plan, RFC 3264 §5-6 / RFC 7092 §3",
+        cseq = f.cseq,
+        diffs = plan_differences.join("; "),
+    )
+}
 
 fn ack_body_after_complete_offer_answer(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::AckBodyOnClosedRound { streams, .. }) = &f.decision
@@ -326,11 +344,11 @@ fn re_offer_m_line_count_monotonic(f: &rfc_rules::Finding, cid: &str) -> String 
 }
 
 fn zero_port_propagation(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::ZeroPortResurrected {
+    let Decision::Violated(rfc_rules::Evidence::ZeroPortResurrected(rfc_rules::StreamsRevived {
         stream_indexes,
         answered_ports,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };

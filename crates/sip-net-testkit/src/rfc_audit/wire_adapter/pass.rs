@@ -30,6 +30,7 @@ pub struct AuditPass<'e> {
     positions: OnceCell<HashMap<u64, usize>>,
     views: OnceCell<Vec<(BindView, Observation)>>,
     party_views: OnceCell<Vec<Option<(BindView, Observation)>>>,
+    whole_call: OnceCell<(BindView, Observation)>,
     recorded: OnceCell<Recorded>,
     loss_facts: OnceCell<LossFacts>,
     relay_lanes: OnceCell<HashSet<LaneKey>>,
@@ -52,6 +53,7 @@ impl<'e> AuditPass<'e> {
             positions: OnceCell::new(),
             views: OnceCell::new(),
             party_views: OnceCell::new(),
+            whole_call: OnceCell::new(),
             recorded: OnceCell::new(),
             loss_facts: OnceCell::new(),
             relay_lanes: OnceCell::new(),
@@ -114,6 +116,20 @@ impl<'e> AuditPass<'e> {
                 None => (&own.0, &own.1),
             })
             .collect()
+    }
+
+    /// The whole call in one view ([`party_view::whole`]): what a rule that
+    /// ties a party's dialogs on different calls reads, where no bind's own
+    /// view holds both.
+    pub(super) fn whole_call(&self) -> (&BindView, &Observation) {
+        let (view, obs) = self.whole_call.get_or_init(|| {
+            built("whole_call");
+            let own: Vec<&BindView> = self.views().iter().map(|(v, _)| v).collect();
+            let view = party_view::whole(LaneKey::default(), &own);
+            let obs = observation(&view.msgs);
+            (view, obs)
+        });
+        (view, obs)
     }
 
     /// The parties the audit-visible events hold a lane for.

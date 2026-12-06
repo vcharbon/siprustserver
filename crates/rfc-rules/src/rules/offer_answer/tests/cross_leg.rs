@@ -1,0 +1,277 @@
+//! A relay's two legs at rest against each other.
+
+use super::*;
+use crate::verdict::RelayedPlan;
+
+const RELAY: &str = "10.0.0.9:5060";
+const CAROL: &str = "10.0.0.3:5080";
+
+/// One audio stream, PCMU alone.
+const ANSWER_PCMU: &str = "v=0\r\n\
+o=bob 2 2 IN IP4 10.0.0.2\r\n\
+s=-\r\n\
+t=0 0\r\n\
+m=audio 50000 RTP/AVP 0\r\n\
+a=sendrecv\r\n";
+
+/// Audio kept, video rejected.
+const ANSWER_VIDEO_REJECTED: &str = "v=0\r\n\
+o=bob 2 2 IN IP4 10.0.0.2\r\n\
+s=-\r\n\
+t=0 0\r\n\
+m=audio 50000 RTP/AVP 0\r\n\
+a=sendrecv\r\n\
+m=video 0 RTP/AVP 96\r\n";
+
+/// `m` moved onto `call`, From tag `from`, To tag `to`.
+fn on(m: Msg, call: &str, from: &str, to: Option<&str>) -> Msg {
+    Msg {
+        call_id: call.to_string(),
+        from_tag: Some(from.to_string()),
+        to_tag: to.map(str::to_string),
+        ..m
+    }
+}
+
+/// Alice calls the relay on `a`, the relay calls Bob on `b`: Alice's offer,
+/// the offer the relay sends Bob, Bob's answer, the answer the relay sends
+/// Alice; then each side ACKs and Alice hangs up through the relay.
+fn relayed(alice_offer: &str, bob_offer: &str, bob_answer: &str, alice_answer: &str) -> Vec<Msg> {
+    vec![
+        on(req(1, ALICE, RELAY, "INVITE", 1, None, Some(alice_offer)), "a", "at", None),
+        on(req(2, RELAY, BOB, "INVITE", 1, None, Some(bob_offer)), "b", "rt", None),
+        on(resp(3, BOB, RELAY, 200, 1, "INVITE", Some(bob_answer)), "b", "rt", Some("bt")),
+        on(req(4, RELAY, BOB, "ACK", 1, Some("bt"), None), "b", "rt", Some("bt")),
+        on(resp(5, RELAY, ALICE, 200, 1, "INVITE", Some(alice_answer)), "a", "at", Some("ra")),
+        on(req(6, ALICE, RELAY, "ACK", 1, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(7, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(8, RELAY, BOB, "BYE", 2, Some("bt"), None), "b", "rt", Some("bt")),
+    ]
+}
+
+fn differences(msgs: &[Msg]) -> Vec<String> {
+    let f = violations(&RelayedSessionPlanAgrees, msgs);
+    assert!(f.len() <= 1, "{f:?}");
+    match f.first().map(|f| &f.decision) {
+        Some(Decision::Violated(Evidence::RelayedPlanDiverged(RelayedPlan {
+            plan_differences,
+            ..
+        }))) => plan_differences.clone(),
+        Some(other) => panic!("{other:?}"),
+        None => Vec::new(),
+    }
+}
+
+#[test]
+fn a_relay_passing_each_description_through_is_clean() {
+    let msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_1AUDIO, ANSWER_1AUDIO);
+    let all = run(&RelayedSessionPlanAgrees, &msgs);
+    assert_eq!(all.len(), 1, "one rest judged: {all:?}");
+    assert!(matches!(all[0].decision, Decision::Compliant), "{all:?}");
+    assert_eq!((all[0].emitter.as_str(), all[0].anchor), (RELAY, 4), "the relay's 200 to Alice");
+}
+
+#[test]
+fn a_stream_the_relay_dropped_toward_the_called_party_is_flagged() {
+    let msgs = relayed(OFFER_2MEDIA, OFFER_1AUDIO, ANSWER_PCMU, ANSWER_2MEDIA);
+    let d = differences(&msgs);
+    assert!(
+        d.iter().any(|l| l.contains("stream 1: live on the calling leg, absent from the other")),
+        "{d:?}"
+    );
+}
+
+#[test]
+fn a_stream_rejected_on_one_leg_and_live_on_the_other_is_flagged() {
+    let msgs = relayed(OFFER_2MEDIA, OFFER_2MEDIA, ANSWER_VIDEO_REJECTED, ANSWER_2MEDIA);
+    let d = differences(&msgs);
+    assert!(d.iter().any(|l| l.contains("stream 1: rejected on the called leg only")), "{d:?}");
+}
+
+#[test]
+fn a_format_the_called_party_never_stated_is_flagged() {
+    let msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_PCMU, ANSWER_1AUDIO);
+    let d = differences(&msgs);
+    assert_eq!(d, ["stream 0: opus/48000/2 agreed on the calling leg, not on the called leg"]);
+}
+
+/// With a second outbound leg live the wire does not say which one Alice's
+/// session follows: no verdict.
+#[test]
+fn two_live_outbound_legs_decide_nothing() {
+    let mut msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_PCMU, ANSWER_1AUDIO);
+    let bye = msgs.split_off(6);
+    msgs.extend([
+        on(req(10, RELAY, CAROL, "INVITE", 1, None, Some(OFFER_1AUDIO)), "c", "rc", None),
+        on(resp(11, CAROL, RELAY, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "c", "rc", Some("ct")),
+        on(req(12, RELAY, CAROL, "ACK", 1, Some("ct"), None), "c", "rc", Some("ct")),
+    ]);
+    msgs.extend(bye);
+    let all = run(&RelayedSessionPlanAgrees, &msgs);
+    assert_eq!(all.len(), 1, "only the rest before Carol answered: {all:?}");
+    assert!(all[0].anchor == 4);
+}
+
+/// The relay answers Alice before it realigns her: the rest its own re-offer
+/// ends is not judged, the realigned one is.
+#[test]
+fn a_rest_the_relay_ends_with_its_own_offer_is_not_judged() {
+    let mut msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_PCMU, ANSWER_1AUDIO);
+    let bye = msgs.split_off(6);
+    msgs.extend([
+        on(req(9, RELAY, ALICE, "INVITE", 1, Some("at"), Some(ANSWER_PCMU)), "a", "ra", Some("at")),
+        on(resp(10, ALICE, RELAY, 200, 1, "INVITE", Some(ANSWER_PCMU)), "a", "ra", Some("at")),
+        on(req(11, RELAY, ALICE, "ACK", 1, Some("at"), None), "a", "ra", Some("at")),
+    ]);
+    msgs.extend(bye);
+    let all = run(&RelayedSessionPlanAgrees, &msgs);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(matches!(all[0].decision, Decision::Compliant), "{all:?}");
+    assert_eq!(all[0].anchor, 6, "the relay's re-offer to Alice");
+}
+
+/// A slot the other leg never had, kept rejected (RFC 3264 §8), agrees.
+#[test]
+fn a_rejected_slot_the_other_leg_never_had_agrees() {
+    let msgs = relayed(OFFER_2MEDIA, OFFER_1AUDIO, ANSWER_PCMU, ANSWER_VIDEO_REJECTED);
+    assert!(differences(&msgs).is_empty());
+}
+
+/// Bob rejects the only stream while the relay tells Alice it is live: the
+/// legs disagree, whoever authored the rejection.
+#[test]
+fn a_stream_rejected_by_the_called_party_and_live_toward_the_caller_is_flagged() {
+    const REJECT_ALL: &str =
+        "v=0\r\no=bob 2 2 IN IP4 10.0.0.2\r\ns=-\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n";
+    let msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, REJECT_ALL, ANSWER_1AUDIO);
+    assert_eq!(differences(&msgs), ["stream 0: rejected on the called leg only"]);
+}
+
+/// A relay giving its callee's leg up (a delayed offer answered rejecting every
+/// stream in its ACK, then its BYE) passes through a rest that is no occasion.
+#[test]
+fn a_relay_giving_a_leg_up_is_no_occasion() {
+    const REJECT_ALL: &str =
+        "v=0\r\no=relay 2 2 IN IP4 10.0.0.9\r\ns=-\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n";
+    let msgs = vec![
+        on(req(1, ALICE, RELAY, "INVITE", 1, None, Some(OFFER_1AUDIO)), "a", "at", None),
+        on(resp(2, RELAY, ALICE, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "a", "at", Some("ra")),
+        on(req(3, ALICE, RELAY, "ACK", 1, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(4, RELAY, BOB, "INVITE", 1, None, None), "b", "rt", None),
+        on(resp(5, BOB, RELAY, 200, 1, "INVITE", Some(OFFER_1AUDIO)), "b", "rt", Some("bt")),
+        on(req(6, RELAY, BOB, "ACK", 1, Some("bt"), Some(REJECT_ALL)), "b", "rt", Some("bt")),
+        on(req(7, RELAY, BOB, "BYE", 2, Some("bt"), None), "b", "rt", Some("bt")),
+        on(req(8, RELAY, ALICE, "BYE", 2, Some("at"), None), "a", "ra", Some("at")),
+    ];
+    assert!(
+        run(&RelayedSessionPlanAgrees, &msgs).is_empty(),
+        "{:?}",
+        run(&RelayedSessionPlanAgrees, &msgs)
+    );
+}
+
+/// `m` with `extra` header lines: a reliable provisional's `Require` and
+/// `RSeq`, a PRACK's `RAck`.
+fn with(m: Msg, extra: &str) -> Msg {
+    let head = String::from_utf8_lossy(m.head.as_ref().unwrap()).to_string();
+    let start = head.lines().next().unwrap().to_string();
+    let body = String::from_utf8_lossy(m.body.as_ref().unwrap()).to_string();
+    let body = (!body.is_empty()).then_some(body.as_str());
+    Msg { head: Some(super::head(&start, extra, body)), ..m }
+}
+
+/// Neither INVITE carries an offer: Bob offers in a reliable 183 on two forks,
+/// the relay mirrors each to Alice, Alice answers each in her PRACK
+/// (`alice_answer`) and the relay answers Bob's in its PRACK (`bob_answer`);
+/// fork `fk1` answers, then Bob hangs up.
+fn forked_early_offer(alice_answer: &str, bob_answer: &str) -> Vec<Msg> {
+    let rel = "Require: 100rel\r\nRSeq: 1\r\n";
+    let (rack_a, rack_b) = ("RAck: 1 1001 INVITE\r\n", "RAck: 1 1 INVITE\r\n");
+    let offer = |at, src, dst, cseq| resp(at, src, dst, 183, cseq, "INVITE", Some(OFFER_1AUDIO));
+    let prack =
+        |at, src, dst, cseq, tag, body| req(at, src, dst, "PRACK", cseq, Some(tag), Some(body));
+    vec![
+        on(req(1, ALICE, RELAY, "INVITE", 1001, None, None), "a", "at", None),
+        on(req(2, RELAY, BOB, "INVITE", 1, None, None), "b", "rt", None),
+        on(with(offer(3, BOB, RELAY, 1), rel), "b", "rt", Some("fk1")),
+        on(with(offer(4, BOB, RELAY, 1), rel), "b", "rt", Some("fk2")),
+        on(with(offer(5, RELAY, ALICE, 1001), rel), "a", "at", Some("r1")),
+        on(with(offer(6, RELAY, ALICE, 1001), rel), "a", "at", Some("r2")),
+        on(with(prack(7, ALICE, RELAY, 1002, "r1", alice_answer), rack_a), "a", "at", Some("r1")),
+        on(with(prack(8, ALICE, RELAY, 1002, "r2", alice_answer), rack_a), "a", "at", Some("r2")),
+        on(with(prack(9, RELAY, BOB, 2, "fk1", bob_answer), rack_b), "b", "rt", Some("fk1")),
+        on(with(prack(10, RELAY, BOB, 2, "fk2", bob_answer), rack_b), "b", "rt", Some("fk2")),
+        on(resp(11, BOB, RELAY, 200, 2, "PRACK", None), "b", "rt", Some("fk1")),
+        on(resp(12, BOB, RELAY, 200, 2, "PRACK", None), "b", "rt", Some("fk2")),
+        on(resp(13, RELAY, ALICE, 200, 1002, "PRACK", None), "a", "at", Some("r1")),
+        on(resp(14, RELAY, ALICE, 200, 1002, "PRACK", None), "a", "at", Some("r2")),
+        on(resp(15, BOB, RELAY, 200, 1, "INVITE", None), "b", "rt", Some("fk1")),
+        on(resp(16, RELAY, ALICE, 200, 1001, "INVITE", None), "a", "at", Some("r1")),
+        on(req(17, ALICE, RELAY, "ACK", 1001, Some("r1"), None), "a", "at", Some("r1")),
+        on(req(18, RELAY, BOB, "ACK", 1, Some("fk1"), None), "b", "rt", Some("fk1")),
+        on(req(19, BOB, RELAY, "BYE", 2001, Some("rt"), None), "b", "fk1", Some("rt")),
+        on(req(20, RELAY, ALICE, "BYE", 2, Some("at"), None), "a", "r1", Some("at")),
+    ]
+}
+
+/// An offer in a reliable provisional answered in the PRACK (RFC 3262 §5) is
+/// the round each leg agreed: the rest after the answer is judged once.
+#[test]
+fn an_early_offer_answered_in_the_prack_is_judged() {
+    let all = run(&RelayedSessionPlanAgrees, &forked_early_offer(ANSWER_1AUDIO, ANSWER_1AUDIO));
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(matches!(all[0].decision, Decision::Compliant), "{all:?}");
+}
+
+#[test]
+fn an_early_offer_answered_differently_on_the_two_legs_is_flagged() {
+    let d = differences(&forked_early_offer(ANSWER_1AUDIO, ANSWER_PCMU));
+    assert_eq!(d, ["stream 0: opus/48000/2 agreed on the calling leg, not on the called leg"]);
+}
+
+/// An offer in the 2xx answered in the ACK (§13.2.1) is the round each leg
+/// agreed.
+#[test]
+fn a_delayed_offer_answered_in_the_ack_is_judged() {
+    let msgs = vec![
+        on(req(1, ALICE, RELAY, "INVITE", 1, None, None), "a", "at", None),
+        on(req(2, RELAY, BOB, "INVITE", 1, None, None), "b", "rt", None),
+        on(resp(3, BOB, RELAY, 200, 1, "INVITE", Some(OFFER_1AUDIO)), "b", "rt", Some("bt")),
+        on(resp(4, RELAY, ALICE, 200, 1, "INVITE", Some(OFFER_1AUDIO)), "a", "at", Some("ra")),
+        on(req(5, ALICE, RELAY, "ACK", 1, Some("ra"), Some(ANSWER_1AUDIO)), "a", "at", Some("ra")),
+        on(req(6, RELAY, BOB, "ACK", 1, Some("bt"), Some(ANSWER_PCMU)), "b", "rt", Some("bt")),
+        on(req(7, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(8, RELAY, BOB, "BYE", 2, Some("bt"), None), "b", "rt", Some("bt")),
+    ];
+    assert_eq!(
+        differences(&msgs),
+        ["stream 0: opus/48000/2 agreed on the calling leg, not on the called leg"]
+    );
+}
+
+/// A media resource the relay answered Alice beside is released once Bob
+/// answered: the rest with Bob alone is judged from that release.
+#[test]
+fn a_rest_beginning_as_a_second_leg_ends_is_judged() {
+    let msgs = vec![
+        on(req(1, ALICE, RELAY, "INVITE", 1, None, Some(OFFER_1AUDIO)), "a", "at", None),
+        on(req(2, RELAY, CAROL, "INVITE", 1, None, Some(OFFER_1AUDIO)), "c", "rc", None),
+        on(resp(3, CAROL, RELAY, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "c", "rc", Some("ct")),
+        on(req(4, RELAY, CAROL, "ACK", 1, Some("ct"), None), "c", "rc", Some("ct")),
+        on(req(5, RELAY, BOB, "INVITE", 1, None, Some(OFFER_1AUDIO)), "b", "rt", None),
+        on(resp(6, BOB, RELAY, 200, 1, "INVITE", Some(ANSWER_PCMU)), "b", "rt", Some("bt")),
+        on(req(7, RELAY, BOB, "ACK", 1, Some("bt"), None), "b", "rt", Some("bt")),
+        on(resp(8, RELAY, ALICE, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "a", "at", Some("ra")),
+        on(req(9, ALICE, RELAY, "ACK", 1, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(10, RELAY, CAROL, "BYE", 2, Some("ct"), None), "c", "rc", Some("ct")),
+        on(req(11, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(12, RELAY, BOB, "BYE", 2, Some("bt"), None), "b", "rt", Some("bt")),
+    ];
+    let all = run(&RelayedSessionPlanAgrees, &msgs);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0].anchor, 7, "the relay's 200 to Alice");
+    assert_eq!(
+        differences(&msgs),
+        ["stream 0: opus/48000/2 agreed on the calling leg, not on the called leg"]
+    );
+}

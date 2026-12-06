@@ -21,6 +21,7 @@ use crate::sdp_doc::{
 mod formats;
 mod reject;
 
+pub use formats::payload_formats;
 pub use reject::reject_offer;
 
 use lookup_map::LookupMap;

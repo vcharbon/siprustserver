@@ -88,6 +88,7 @@ export const RFC_RULES = [
   "record-route-placement",
   "register-no-route-set",
   "rejected-stream-minimal-answer",
+  "relayed-session-plan-agrees",
   "reliable-1xx-headers",
   "reliable-needs-client-opt-in",
   "require-reliable-1xx-on-require",

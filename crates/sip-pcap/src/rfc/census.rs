@@ -435,6 +435,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::ReOfferStreamsDropped { .. } => "re-offer dropped a stream slot",
         Evidence::ZeroPortResurrected { .. } => "answer revived a disabled stream",
         Evidence::PayloadTypeRemapped { .. } => "payload type rebound mid-call",
+        Evidence::RelayedPlanDiverged { .. } => "relay legs at rest on different session plans",
         Evidence::RequiredHeaderAbsent { .. } => "a header the message owed is absent",
         Evidence::ForbiddenHeaderPresent { .. } => "a header the message may not state",
         Evidence::HeaderValueRejected { .. } => "a header value no reader accepts",

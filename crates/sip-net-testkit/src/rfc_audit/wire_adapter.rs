@@ -137,6 +137,9 @@ struct Live {
     /// Judged on each bind's party view ([`AuditPass::party_views`]) rather
     /// than its own.
     per_party: bool,
+    /// Judged on the whole call's view ([`AuditPass::whole_call`]) and
+    /// reported at the finding's taker.
+    whole_call: bool,
     /// An advisory row that gates a finding charged to a system under test.
     gates_sut: bool,
     /// A gating row whose finding is informative when both ends of its hop
@@ -191,6 +194,7 @@ impl Live {
             subject: &[],
             advisory: false,
             per_party: false,
+            whole_call: false,
             gates_sut: false,
             informative_inside_sut: false,
             admits: |_| true,
@@ -207,6 +211,13 @@ impl Live {
     /// Judged on each bind's party view: a rule keyed by user agent, not socket.
     const fn per_party(mut self) -> Live {
         self.per_party = true;
+        self
+    }
+
+    /// Judged on the whole call's view: a rule that ties a party's dialogs on
+    /// different calls, which no one bind's view holds.
+    const fn whole_call(mut self) -> Live {
+        self.whole_call = true;
         self
     }
 

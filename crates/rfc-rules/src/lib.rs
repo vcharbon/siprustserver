@@ -30,7 +30,7 @@ pub mod verdict;
 pub mod wire;
 
 pub use registry::RuleId;
-pub use verdict::{Decision, Evidence, Finding, Population};
+pub use verdict::{Decision, Evidence, Finding, Population, RelayedPlan, StreamsRevived};
 pub use wire::{Endpoint, Kind, Msg, Observation, WireView};
 
 /// Every declared rule, in [`RuleId::ALL`] order.

@@ -343,9 +343,11 @@ fn an_answer_reviving_a_disabled_stream_is_flagged() {
     let offer = OFFER_1AUDIO.replace("m=audio 49170 RTP/AVP 0 96", "m=audio 0 RTP/AVP 0 96");
     let f = violations(&ZeroPortPropagation, &one_round(&offer, ANSWER_1AUDIO));
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::ZeroPortResurrected {
-        stream_indexes, answered_ports, ..
-    }) = &f[0].decision
+    let Decision::Violated(Evidence::ZeroPortResurrected(crate::verdict::StreamsRevived {
+        stream_indexes,
+        answered_ports,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };

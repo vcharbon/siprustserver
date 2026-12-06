@@ -82,6 +82,19 @@ impl<'a> FormatTable<'a> {
     }
 }
 
+/// The payload format each format of `media` names, in the line's order: its
+/// encoding (its `rtpmap`, else the RFC 3551 static assignment), else the
+/// format token itself, lower-cased (a non-RTP format such as `t38` names
+/// itself).
+pub fn payload_formats(media: &MediaLine) -> Vec<String> {
+    let table = FormatTable::of(media);
+    media
+        .formats
+        .iter()
+        .map(|f| table.encoding(f).map_or_else(|| f.to_ascii_lowercase(), str::to_string))
+        .collect()
+}
+
 /// The payload format `format` of `media` names: its `rtpmap`, else the RFC
 /// 3551 static assignment; `None` when neither names one.
 fn payload_format(

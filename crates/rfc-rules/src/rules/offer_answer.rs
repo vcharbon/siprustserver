@@ -51,6 +51,7 @@
 //! module reads a description, it never parses one.
 
 mod answer;
+mod cross_leg;
 mod description;
 mod doc;
 mod reading;
@@ -63,6 +64,7 @@ pub use answer::{
     AnswerMLineCountMatchesOffer, AnswerMediaTypeMatchesOffer, AnswerStreamMatchesOffer,
     AnswerTLineEqualsOffer, DirectionPairValid, RejectedStreamMinimalAnswer, ZeroPortPropagation,
 };
+pub use cross_leg::RelayedSessionPlanAgrees;
 pub use description::{C0PortNonZero, SdpBodyParseable};
 pub use revision::{PayloadTypeMappingStable, ReOfferMLineCountMonotonic, SdpOriginContinuity};
 pub use round::{
@@ -127,6 +129,10 @@ crate::registry::rules! {
     /// RFC 3264 §6 / §8.4: a stream held at `c=0.0.0.0` is not ALSO rejected at port 0 — the two
     /// together state no disposition a peer can act on. Charges the sender.
     C0PortNonZero = "c0-port-non-zero", one_message;
+    /// RFC 3264 §5-6 / RFC 7092 §3: a back-to-back user agent's two legs at rest agree one session
+    /// plan — the same streams, rejected alike, carrying the same payload formats. Charges the
+    /// relay.
+    RelayedSessionPlanAgrees = "relayed-session-plan-agrees";
 }
 
 #[cfg(test)]

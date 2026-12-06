@@ -1303,25 +1303,9 @@ pub enum Evidence {
         prior_m_lines: usize,
     },
     /// The answer that gave a stream offered at port 0 a live port.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `zero_port_msg`/`answered_ports`, so no other payload deserializes into
-    /// it; and every other variant requires a key it has not
-    /// (`rejected_stream_msg`, `media_type_msg`, `direction_msg` included).
-    ZeroPortResurrected {
-        /// Index into the view's `msgs` of the answer the emitter sent.
-        zero_port_msg: usize,
-        zero_port_hop: usize,
-        zero_port_ts_us: u64,
-        /// Index into the view's `msgs` of the offer it answers.
-        offer_msg: usize,
-        /// The stream positions the offer disabled and the answer re-enabled,
-        /// ascending and never empty on a hit.
-        stream_indexes: Vec<usize>,
-        /// Per entry of `stream_indexes`, the live port the answer put there.
-        /// The two vectors are the same length.
-        answered_ports: Vec<i64>,
-    },
+    ZeroPortResurrected(StreamsRevived),
+    /// A back-to-back user agent's two legs at rest on plans that disagree.
+    RelayedPlanDiverged(RelayedPlan),
     /// The description that rebound a payload type its sender had already bound
     /// to another encoding on the call.
     ///
@@ -1657,3 +1641,6 @@ pub enum Evidence {
 }
 
 mod anchor;
+mod streams;
+
+pub use streams::{RelayedPlan, StreamsRevived};

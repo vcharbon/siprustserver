@@ -2,7 +2,7 @@
 
 use sip_message::sdp_doc::{self, SdpDirection};
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
+use crate::verdict::{Decision, Evidence, Finding, RuleId, StreamsRevived};
 use crate::wire::WireView;
 
 use crate::rules::Obligation;
@@ -336,14 +336,14 @@ impl Obligation for ZeroPortPropagation {
                 }
             }
             let decision = if !stream_indexes.is_empty() {
-                Decision::Violated(Evidence::ZeroPortResurrected {
+                Decision::Violated(Evidence::ZeroPortResurrected(StreamsRevived {
                     zero_port_msg: a.msg,
                     zero_port_hop: wire.msgs[a.msg].hop,
                     zero_port_ts_us: wire.msgs[a.msg].at_us,
                     offer_msg: a.offer,
                     stream_indexes,
                     answered_ports,
-                })
+                }))
             } else if disabled > 0 && unreadable == disabled {
                 Decision::Undecidable(
                     "the answer states no readable port for any stream the offer disabled",

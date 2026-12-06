@@ -4,6 +4,7 @@ use crate::verdict::{Decision, Evidence, Finding};
 use crate::wire::{Kind, Msg, Observation, WireView};
 
 mod answer;
+mod cross_leg;
 mod description;
 mod revision;
 mod round;

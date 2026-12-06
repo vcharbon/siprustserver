@@ -73,8 +73,9 @@ impl Evidence {
                 *rejected_stream_msg
             }
             Evidence::ReOfferStreamsDropped { re_offer_msg, .. } => *re_offer_msg,
-            Evidence::ZeroPortResurrected { zero_port_msg, .. } => *zero_port_msg,
+            Evidence::ZeroPortResurrected(e) => e.zero_port_msg,
             Evidence::PayloadTypeRemapped { payload_type_msg, .. } => *payload_type_msg,
+            Evidence::RelayedPlanDiverged(e) => e.relayed_plan_msg,
             Evidence::RequiredHeaderAbsent { absent_msg, .. } => *absent_msg,
             Evidence::ForbiddenHeaderPresent { forbidden_msg, .. } => *forbidden_msg,
             Evidence::HeaderValueRejected { rejected_msg, .. } => *rejected_msg,

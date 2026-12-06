@@ -48,6 +48,7 @@ fn each_once() -> builds::Built {
         "recorded",
         "relay_lanes",
         "views",
+        "whole_call",
     ]
     .into_iter()
     .map(|projection| (projection, 1))
@@ -55,8 +56,9 @@ fn each_once() -> builds::Built {
 }
 
 /// The whole suite reads one set of projections: the bind views, their
-/// observations, the wire positions, the recorded parties, the modeled drops
-/// and the skipped lanes are each built once per pass, not once per row.
+/// observations, the whole call's view, the wire positions, the recorded
+/// parties, the modeled drops and the skipped lanes are each built once per
+/// pass, not once per row.
 #[test]
 fn an_audit_pass_builds_each_projection_once_whatever_the_row_count() {
     let evs = recorded_call();
