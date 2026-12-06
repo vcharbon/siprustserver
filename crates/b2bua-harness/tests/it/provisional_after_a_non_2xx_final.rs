@@ -162,6 +162,13 @@ impl Scene {
         invite.send().await
     }
 
+    /// bob1 rings `uas1` under [`RING_TAG`], and the 180 lands before
+    /// anything bob1 sends next.
+    async fn bob1_rings_in_time(&self, uas1: &mut ServerTxn) {
+        uas1.respond(180, "Ringing").with_to_tag(RING_TAG).await;
+        self.h.advance(Duration::from_millis(SIMULATED_TRANSIT_DELAY_MS)).await;
+    }
+
     /// bob1 rejects `uas1` 603 and the reroute rings bob2, whose INVITE is
     /// returned.
     async fn bob1_rejects_and_bob2_rings(&self, uas1: &mut ServerTxn) -> ServerTxn {
@@ -222,7 +229,7 @@ async fn a_180_under_a_new_tag_after_the_603_reaches_no_rule() {
     let s = Scene::new("fork-provisional-overtaken-by-603", HELD).await;
     let mut call = s.dial(&[]).await;
     let mut uas1 = s.bob1.receive("INVITE").await;
-    uas1.respond(180, "Ringing").with_to_tag(RING_TAG).await;
+    s.bob1_rings_in_time(&mut uas1).await;
     uas1.respond(180, "Ringing").with_to_tag(FORK_TAG).await;
     let mut uas2 = s.bob1_rejects_and_bob2_rings(&mut uas1).await;
     s.h.advance(HELD).await;
@@ -240,7 +247,7 @@ async fn a_repeated_180_under_the_rejected_tag_reaches_no_rule() {
     let s = Scene::new("repeated-provisional-overtaken-by-603", HELD).await;
     let mut call = s.dial(&[]).await;
     let mut uas1 = s.bob1.receive("INVITE").await;
-    uas1.respond(180, "Ringing").with_to_tag(RING_TAG).await;
+    s.bob1_rings_in_time(&mut uas1).await;
     uas1.respond(180, "Ringing").with_to_tag(RING_TAG).await;
     let mut uas2 = s.bob1_rejects_and_bob2_rings(&mut uas1).await;
     s.h.advance(HELD).await;
@@ -282,7 +289,7 @@ async fn a_180_delivered_past_timer_d_after_the_603_reaches_no_rule() {
     let s = Scene::new("provisional-past-timer-d", HELD_PAST_TIMER_D).await;
     let mut call = s.dial(&[]).await;
     let mut uas1 = s.bob1.receive("INVITE").await;
-    uas1.respond(180, "Ringing").with_to_tag(RING_TAG).await;
+    s.bob1_rings_in_time(&mut uas1).await;
     uas1.respond(180, "Ringing").with_to_tag(FORK_TAG).await;
     let mut uas2 = s.bob1_rejects_and_bob2_rings(&mut uas1).await;
     s.h.advance(Duration::from_millis(32_500)).await;
