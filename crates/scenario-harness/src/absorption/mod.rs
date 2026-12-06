@@ -365,6 +365,18 @@ impl Absorption {
         (self.unacked_finals.take_due(now), self.unacked_finals.awaits_an_ack(now))
     }
 
+    /// The requests due again at `now` for want of their answer, each with
+    /// its destination, and whether one still awaits its answer.
+    pub fn take_due_requests(
+        &self,
+        now: tokio::time::Instant,
+    ) -> (Vec<(Vec<u8>, SocketAddr)>, bool) {
+        if !self.retransmits.load(Ordering::Relaxed) {
+            return (Vec::new(), false);
+        }
+        (self.unanswered.take_due(now), self.unanswered.awaits_an_answer(now))
+    }
+
     /// The finals the [`Owner::TxnCompleted`] sightings since the last call
     /// owe, each with its destination, oldest first (§17.2.2).
     pub fn take_repeats(&self) -> Vec<(Vec<u8>, SocketAddr)> {

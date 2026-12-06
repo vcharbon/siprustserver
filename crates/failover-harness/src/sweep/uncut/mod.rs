@@ -1,0 +1,117 @@
+//! What the parties of a cell observed, and its comparison with the uncut run
+//! of the same shape: a Guaranteed cell's parties see what they would have
+//! seen with no loss (ADR-0055 §11), but for the closed list of what losing
+//! one worker may add:
+//!
+//! - one more 100 Trying per change of serving node;
+//! - an unreliable provisional the cut run never delivered, a 100 included;
+//! - an answer drawn by the sender's retransmission rather than its first
+//!   send: a response or an ACK delivered later;
+//! - a request whose answer died with the worker sent again, once, before
+//!   its call's BYE unless it is that BYE; a third copy differs;
+//! - the B2BUA's keepalive OPTIONS of a dialog shifted by one period at the
+//!   takeover: one fewer, or one later;
+//! - a CANCEL crossing the answer (RFC 3261 §9.1), widened by the detection
+//!   time of an unannounced kill: the caller is answered and hangs up at
+//!   once, the call's one CDR says so ([`cancel_race`]);
+//! - two CDRs of one incarnation, or none when the dead worker had not
+//!   published it.
+//!
+//! A party's transcript is every datagram delivered to it
+//! ([`observed`]), read as [`transcript`] does.
+
+mod align;
+mod cancel_race;
+mod observed;
+mod transcript;
+
+use std::collections::BTreeMap;
+
+use observed::Disposition;
+pub use observed::Observed;
+use transcript::Transcript;
+
+use crate::incident::Incident;
+
+/// The changes of serving node `incident` makes in a call it leaves
+/// Guaranteed: the backup serves after a killed primary, and a rebooted one
+/// takes the call back; a killed backup changes none.
+pub fn serving_changes(incident: Incident) -> usize {
+    match incident {
+        Incident::PrimaryKilled | Incident::PrimaryKilledUnannounced => 1,
+        Incident::PrimaryRebooted => 2,
+        _ => 0,
+    }
+}
+
+/// How `cut`, struck by `incident`, departs from `uncut` beyond what losing
+/// one worker may add; one line per difference, empty when none.
+pub fn differences(uncut: &Observed, cut: &Observed, incident: Incident) -> Vec<String> {
+    let expected = transcripts(uncut);
+    let trying = serving_changes(incident);
+    let found = compare(&expected, &uncut.cdrs, cut, trying);
+    if found.is_empty() || incident != Incident::PrimaryKilledUnannounced {
+        return found;
+    }
+    match cancel_race::crossed(&expected, &uncut.cdrs) {
+        Some((crossed, cdrs)) if compare(&crossed, &cdrs, cut, trying).is_empty() => Vec::new(),
+        _ => found,
+    }
+}
+
+fn transcripts(observed: &Observed) -> BTreeMap<String, Transcript> {
+    observed.parties.iter().map(|(party, seen)| (party.clone(), Transcript::of(seen))).collect()
+}
+
+/// How `cut` departs from the `expected` transcripts and CDRs.
+fn compare(
+    expected: &BTreeMap<String, Transcript>,
+    cdrs: &BTreeMap<String, Vec<Disposition>>,
+    cut: &Observed,
+    trying: usize,
+) -> Vec<String> {
+    let cut_parties = transcripts(cut);
+    let none = Transcript::default();
+    let names: std::collections::BTreeSet<&String> =
+        expected.keys().chain(cut_parties.keys()).collect();
+    let mut found = Vec::new();
+    for party in names {
+        let u = expected.get(party).unwrap_or(&none);
+        let c = cut_parties.get(party).unwrap_or(&none);
+        if let Some(why) = align::party_difference(u, c, trying) {
+            found.push(format!("{party}: {why}"));
+        }
+    }
+    if let Some(why) = cdr_difference(cdrs, &cut.cdrs) {
+        found.push(format!("CDR: {why}"));
+    }
+    found
+}
+
+/// How the cut run's CDRs depart from the expected ones: the records of one
+/// incarnation agree, and their dispositions, one per incarnation, are the
+/// expected ones. No CDR at all is the dead worker's unpublished one; the
+/// cell's CDR count is judged apart.
+fn cdr_difference(
+    expected: &BTreeMap<String, Vec<Disposition>>,
+    cut: &BTreeMap<String, Vec<Disposition>>,
+) -> Option<String> {
+    let mut found = Vec::new();
+    for (incarnation, records) in cut {
+        let first = records.first()?;
+        if records.iter().any(|r| r != first) {
+            let shown: Vec<String> = records.iter().map(ToString::to_string).collect();
+            return Some(format!("the records of incarnation {incarnation} disagree: {shown:?}"));
+        }
+        found.push(first.to_string());
+    }
+    let mut wanted: Vec<String> =
+        expected.values().filter_map(|r| r.first().map(ToString::to_string)).collect();
+    wanted.sort();
+    found.sort();
+    (!found.is_empty() && wanted != found)
+        .then(|| format!("uncut = {wanted:?}\n    cut   = {found:?}"))
+}
+
+#[cfg(test)]
+mod tests;

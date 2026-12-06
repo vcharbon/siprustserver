@@ -8,10 +8,12 @@
 # The owner is read from the finding: a request or final a copy sends without
 # the record of what the dead owner sent, a request into a dialog the other
 # copy ended, and the non-2xx a copy owes a caller the dead primary answered
-# §4; a deviation no row of the window table covers, or a Guaranteed cell
-# that fires a row, §11; a PRACK, an owed ACK or an in-dialog request left
-# unanswered §2; a 2xx repeat routed through the other owner §8; and any
-# other finding of a split cell §7.
+# §4; a deviation no row of the window table covers, a Guaranteed cell that
+# fires a row, and a Guaranteed cell that departs from the uncut run for a
+# race no exception of losing one worker covers, §11; a PRACK, an owed ACK
+# or an in-dialog request left unanswered §2; a 2xx repeat routed through the
+# other owner §8; and any other finding of a split cell §7. The cause of a
+# Guaranteed cell's departure from the uncut run opens with `uncut`.
 
 # The Guaranteed cells of each test.
 guaranteed basic/applied/backup-killed 18
@@ -77,5 +79,49 @@ guaranteed update/applied/primary-rebooted 24
 
 # applied: the Guaranteed cells that fire a row.
 
+# applied: the Guaranteed cells that depart from the uncut run.
+cancel/applied/primary-killed-unannounced/t2-applied ADR-0055 §11  # uncut, a race no exception covers: the callee's 2xx, lost with the worker, crosses the CANCEL; the caller keeps its 487, the callee is sent the ACK and a BYE, the CDR's b-leg says bridged
+cancel/applied/primary-killed-unannounced/t3-applied ADR-0055 §4  # uncut: the copy holding the caller's CANCEL, whose effects had not left, sends the callee the INVITE again and no CANCEL; the callee answers and is sent the ACK and a BYE
+forked/applied/primary-killed-unannounced/t7-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-killed-unannounced/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-killed-unannounced/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-killed/t7-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-killed/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-killed/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-rebooted/t5-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-rebooted/t5-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-rebooted/t6-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-rebooted/t6-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-rebooted/t6-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-rebooted/t7-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-rebooted/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+forked/applied/primary-rebooted/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
+info-x-bye/applied/primary-killed-unannounced/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+info-x-bye/applied/primary-killed-unannounced/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+info-x-bye/applied/primary-killed/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+info-x-bye/applied/primary-killed/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+info-x-bye/applied/primary-rebooted/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+info-x-bye/applied/primary-rebooted/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+media-leg/applied/primary-killed-unannounced/t2-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
+refer-x-bye/applied/primary-killed-unannounced/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the REFER crossing the caller's BYE is carried out at the takeover, the BYE lost with the worker; the target is dialled, the caller re-INVITEd, both released at the BYE's retransmission
+refer-x-bye/applied/primary-killed/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the REFER crossing the caller's BYE is carried out at the takeover, the BYE lost with the worker; the target is dialled, the caller re-INVITEd, both released at the BYE's retransmission
+refer-x-bye/applied/primary-rebooted/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the REFER crossing the caller's BYE is carried out at the takeover, the BYE lost with the worker; the target is dialled, the caller re-INVITEd, both released at the BYE's retransmission
+reinvite-x-bye/applied/primary-killed-unannounced/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+reinvite-x-bye/applied/primary-killed-unannounced/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+reinvite-x-bye/applied/primary-killed/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+reinvite-x-bye/applied/primary-killed/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+reinvite-x-bye/applied/primary-rebooted/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+reinvite-x-bye/applied/primary-rebooted/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+reinvite/applied/primary-killed-unannounced/t7-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
+update-x-bye/applied/primary-killed-unannounced/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+update-x-bye/applied/primary-killed-unannounced/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+update-x-bye/applied/primary-killed/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+update-x-bye/applied/primary-killed/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+update-x-bye/applied/primary-rebooted/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+update-x-bye/applied/primary-rebooted/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
+
 # The cells that fail outright, at either level, with no row to take the
 # finding.
+info-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # off: the stale copy relays the caller's retransmitted INFO, lost with the worker, into the dialog the dead primary ended; the callee's 481 goes back to the caller
+reinvite-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # off: the stale copy relays the caller's retransmitted re-INVITE, lost with the worker, into the dialog the dead primary ended; the callee's 481 goes back to the caller
+update-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # off: the stale copy relays the caller's retransmitted UPDATE, lost with the worker, into the dialog the dead primary ended; the callee's 481 goes back to the caller

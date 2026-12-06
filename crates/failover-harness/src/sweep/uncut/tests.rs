@@ -1,0 +1,246 @@
+//! The comparison with the uncut run: each fold of the closed list, and the
+//! bound past which it differs.
+
+use call::{LegDisposition, LegState, TerminationCause};
+use sip_net_testkit::Kind;
+
+use super::observed::{Disposition, Seen};
+use super::*;
+
+fn seen(kind: Kind, cseq: u32, method: &str, from: &str, to: &str) -> Seen {
+    Seen {
+        kind,
+        call_id: "c1".into(),
+        cseq,
+        method: method.into(),
+        from_tag: from.into(),
+        to_tag: to.into(),
+        reliable: false,
+    }
+}
+
+/// A request the B2BUA sends a party, from its tag `from`.
+fn req(method: &str, cseq: u32, from: &str, to: &str) -> Seen {
+    seen(Kind::Request(method.into()), cseq, method, from, to)
+}
+
+/// A response to the caller's request of CSeq `cseq` and `method`.
+fn resp(status: u16, cseq: u32, method: &str) -> Seen {
+    seen(Kind::Response(status), cseq, method, "a", "")
+}
+
+fn ended(cause: TerminationCause, b_leg: LegDisposition) -> Disposition {
+    Disposition {
+        ended: Some(cause),
+        a_leg: LegState::Terminated,
+        b_legs: vec![(LegState::Terminated, b_leg)],
+    }
+}
+
+fn bye_ended() -> Disposition {
+    ended(TerminationCause::RemoteBye, LegDisposition::Bridged)
+}
+
+fn observed(alice: Vec<Seen>, bob: Vec<Seen>, cdrs: &[(&str, Disposition)]) -> Observed {
+    let mut o = Observed::default();
+    o.parties.insert("alice".into(), alice);
+    o.parties.insert("bob".into(), bob);
+    for (incarnation, disposition) in cdrs {
+        o.cdrs.entry((*incarnation).into()).or_default().push(disposition.clone());
+    }
+    o
+}
+
+fn caller() -> Vec<Seen> {
+    vec![
+        resp(100, 7, "INVITE"),
+        resp(180, 7, "INVITE"),
+        resp(200, 7, "INVITE"),
+        resp(200, 8, "BYE"),
+    ]
+}
+
+fn callee(tag: &str, first: u32) -> Vec<Seen> {
+    vec![
+        req("INVITE", first, tag, ""),
+        req("ACK", first, tag, "b"),
+        req("BYE", first + 1, tag, "b"),
+    ]
+}
+
+fn uncut() -> Observed {
+    observed(caller(), callee("x", 1), &[("i1", bye_ended())])
+}
+
+fn with_bob(bob: Vec<Seen>) -> Observed {
+    observed(caller(), bob, &[("i1", bye_ended())])
+}
+
+fn differs(cut: &Observed, incident: Incident) -> Vec<String> {
+    differences(&uncut(), cut, incident)
+}
+
+const KILLED: Incident = Incident::PrimaryKilled;
+const UNANNOUNCED: Incident = Incident::PrimaryKilledUnannounced;
+
+#[test]
+fn the_uncut_run_is_its_own_match() {
+    assert_eq!(differs(&uncut(), Incident::BackupKilled), Vec::<String>::new());
+}
+
+/// A survivor that draws its own tag and CSeq start for a request the dead
+/// worker never sent compares equal; a tag that changes inside the dialog
+/// does not.
+#[test]
+fn drawn_identifiers_compare_by_first_appearance() {
+    assert!(differs(&with_bob(callee("y", 40)), KILLED).is_empty());
+    let mut reminted = callee("x", 1);
+    reminted[2].from_tag = "z".into();
+    let found = differs(&with_bob(reminted), KILLED);
+    assert!(found[0].starts_with("bob: requests 2 differ"), "{found:?}");
+}
+
+#[test]
+fn one_more_trying_per_change_of_serving_node() {
+    let mut alice = caller();
+    alice.insert(2, resp(100, 7, "INVITE"));
+    let cut = observed(alice.clone(), callee("x", 1), &[("i1", bye_ended())]);
+    assert!(differs(&cut, KILLED).is_empty());
+    assert_eq!(differs(&cut, Incident::BackupKilled).len(), 1, "no change of serving node");
+    alice.insert(2, resp(100, 7, "INVITE"));
+    let twice = observed(alice, callee("x", 1), &[("i1", bye_ended())]);
+    assert_eq!(differs(&twice, KILLED).len(), 1, "two extra 100 for one change");
+    assert!(differs(&twice, Incident::PrimaryRebooted).is_empty(), "a reboot changes twice");
+}
+
+#[test]
+fn a_lost_unreliable_provisional_folds_and_a_reliable_one_does_not() {
+    let lost = |i: usize, reliable: bool| {
+        let mut uncut = uncut();
+        uncut.parties.get_mut("alice").unwrap()[i].reliable = reliable;
+        let mut cut = uncut.clone();
+        cut.parties.get_mut("alice").unwrap().remove(i);
+        differences(&uncut, &cut, KILLED)
+    };
+    assert!(lost(0, false).is_empty(), "a lost 100");
+    assert!(lost(1, false).is_empty(), "a lost 180");
+    assert_eq!(lost(1, true).len(), 1, "a reliable 180 is never lost");
+    assert_eq!(lost(2, false).len(), 1, "a final is never lost");
+}
+
+/// The answers of two transactions in either order compare equal; a
+/// transaction's own answers keep their order.
+#[test]
+fn answers_compare_by_transaction() {
+    let mut alice = caller();
+    alice.swap(2, 3);
+    assert!(differs(&observed(alice, callee("x", 1), &[("i1", bye_ended())]), KILLED).is_empty());
+    let mut alice = caller();
+    alice.swap(1, 2);
+    assert_eq!(differs(&observed(alice, callee("x", 1), &[("i1", bye_ended())]), KILLED).len(), 1);
+}
+
+/// Each request may be sent again once, before its call's BYE unless it is
+/// that BYE; a third copy, or a copy after the BYE, differs.
+#[test]
+fn a_request_is_sent_again_once_before_the_end() {
+    let mut bob = callee("x", 1);
+    bob.insert(1, req("INVITE", 1, "x", ""));
+    bob.push(req("BYE", 2, "x", "b"));
+    assert!(differs(&with_bob(bob.clone()), KILLED).is_empty(), "the INVITE and the BYE again");
+    let mut third = bob.clone();
+    third.insert(1, req("INVITE", 1, "x", ""));
+    assert_eq!(differs(&with_bob(third), KILLED).len(), 1, "a third INVITE");
+    let mut after_the_end = callee("x", 1);
+    after_the_end.push(req("INVITE", 1, "x", ""));
+    assert_eq!(differs(&with_bob(after_the_end), KILLED).len(), 1, "the INVITE after the BYE");
+}
+
+/// An ACK may come later, drawn by the 2xx's retransmission; it must come,
+/// and no other request moves.
+#[test]
+fn an_ack_may_come_late_but_must_come() {
+    let info = |bob: &mut Vec<Seen>| bob.insert(2, req("INFO", 2, "x", "b"));
+    let mut uncut_bob = callee("x", 1);
+    info(&mut uncut_bob);
+    uncut_bob[3].cseq = 3;
+    let uncut = with_bob(uncut_bob.clone());
+    let mut late = uncut_bob.clone();
+    late.swap(1, 2);
+    assert!(differences(&uncut, &with_bob(late), KILLED).is_empty(), "the ACK after the INFO");
+    let mut never = uncut_bob.clone();
+    never.remove(1);
+    let found = differences(&uncut, &with_bob(never), KILLED);
+    assert!(found[0].contains("never delivered"), "{found:?}");
+    let mut moved = uncut_bob;
+    moved.swap(2, 3);
+    assert_eq!(differences(&uncut, &with_bob(moved), KILLED).len(), 1, "the BYE before the INFO");
+}
+
+/// A dialog's keepalive OPTIONS may be one fewer, or come later; two fewer,
+/// one more or three copies of one differ.
+#[test]
+fn keepalives_shift_by_one_period() {
+    let options = |cseqs: &[u32]| {
+        let mut bob = vec![req("INVITE", 1, "x", ""), req("ACK", 1, "x", "b")];
+        let last = cseqs.iter().max().copied().unwrap_or(1);
+        bob.extend(cseqs.iter().map(|&c| req("OPTIONS", c, "x", "b")));
+        bob.push(req("BYE", last + 1, "x", "b"));
+        with_bob(bob)
+    };
+    let uncut = options(&[2, 3]);
+    assert!(differences(&uncut, &options(&[2]), KILLED).is_empty(), "one fewer");
+    assert_eq!(differences(&uncut, &options(&[]), KILLED).len(), 1, "two fewer");
+    assert_eq!(differences(&uncut, &options(&[2, 3, 4]), KILLED).len(), 1, "one more");
+    assert!(differences(&uncut, &options(&[2, 3, 3]), KILLED).is_empty(), "one sent again");
+    assert_eq!(differences(&uncut, &options(&[2, 3, 3, 3]), KILLED).len(), 1, "three copies");
+}
+
+/// The caller's CANCEL crossing the callee's answer on an unannounced kill:
+/// answered, then hung up at once, one CDR saying so. Not on another
+/// incident, and not when the caller keeps its 487 while the callee is
+/// answered.
+#[test]
+fn a_cancel_crossing_the_answer_on_an_unannounced_kill() {
+    let cancelled = observed(
+        vec![
+            resp(100, 7, "INVITE"),
+            resp(180, 7, "INVITE"),
+            resp(200, 7, "CANCEL"),
+            resp(487, 7, "INVITE"),
+        ],
+        vec![req("INVITE", 1, "x", ""), req("CANCEL", 1, "x", ""), req("ACK", 1, "x", "b")],
+        &[("i1", ended(TerminationCause::RemoteCancel, LegDisposition::Rejected))],
+    );
+    let answered = observed(
+        vec![resp(100, 7, "INVITE"), resp(200, 7, "INVITE"), resp(200, 8, "BYE")],
+        vec![
+            req("INVITE", 1, "x", ""),
+            req("INVITE", 1, "x", ""),
+            req("ACK", 1, "x", "b"),
+            req("BYE", 2, "x", "b"),
+        ],
+        &[("i1", bye_ended())],
+    );
+    assert!(differences(&cancelled, &answered, UNANNOUNCED).is_empty());
+    assert!(!differences(&cancelled, &answered, KILLED).is_empty(), "an announced kill");
+    let mut cdr_unchanged = answered.clone();
+    cdr_unchanged.cdrs = cancelled.cdrs.clone();
+    assert!(!differences(&cancelled, &cdr_unchanged, UNANNOUNCED).is_empty(), "the CDR");
+    let mut caller_keeps_487 = answered;
+    caller_keeps_487.parties.insert("alice".into(), cancelled.parties["alice"].clone());
+    assert!(!differences(&cancelled, &caller_keeps_487, UNANNOUNCED).is_empty(), "the 487");
+}
+
+#[test]
+fn cdrs_dedupe_on_incarnation_then_compare_their_disposition() {
+    let cdrs = |records: &[(&str, Disposition)]| observed(caller(), callee("x", 1), records);
+    assert!(differs(&cdrs(&[("i9", bye_ended()), ("i9", bye_ended())]), KILLED).is_empty());
+    assert!(differs(&cdrs(&[]), KILLED).is_empty(), "the dead worker's unpublished CDR");
+    let timeout = ended(TerminationCause::RemoteCancel, LegDisposition::Bridged);
+    assert!(differs(&cdrs(&[("i1", timeout.clone())]), KILLED)[0].starts_with("CDR: "));
+    let disagree = differs(&cdrs(&[("i1", bye_ended()), ("i1", timeout)]), KILLED);
+    assert!(disagree[0].contains("disagree"));
+    let reborn = cdrs(&[("i1", bye_ended()), ("i2", bye_ended())]);
+    assert_eq!(differs(&reborn, KILLED).len(), 1, "a second incarnation is a second call");
+}

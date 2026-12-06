@@ -138,14 +138,21 @@ pub async fn run_cell(
             () = tokio::time::sleep(SETTLE_STEP), if verdict.is_some() => {
                 let answered = parties.answer_strays().await;
                 let awaiting_ack = parties.repeat_unacked_finals().await;
+                let awaiting_answer = parties.repeat_unanswered_requests().await;
                 settled += SETTLE_STEP;
                 let call = call_ref.get_or_insert_with(|| first_call(&cluster, name));
                 let clear = cluster.is_clear_of(call).await;
                 let pending = aftermath.pending();
                 // A cluster clear for a whole step: what a party sent as the
                 // cluster forgot the call (a hop ACK, a stray's answer) has
-                // landed, and no party's final awaits its ACK.
-                let quiet = clear && reached.is_none() && !pending && !answered && !awaiting_ack;
+                // landed, no party's final awaits its ACK and no party's
+                // request its answer.
+                let quiet = clear
+                    && reached.is_none()
+                    && !pending
+                    && !answered
+                    && !awaiting_ack
+                    && !awaiting_answer;
                 if (quiet && was_clear) || settled >= SETTLE_BUDGET {
                     break;
                 }
@@ -168,7 +175,12 @@ pub async fn run_cell(
         .filter(|r| r.call_ref == call_ref)
         .collect();
 
-    let observed = Observed::of(cluster.fh.sip_entries(), &parties::addresses(), &cdrs);
+    let observed = Observed::of(
+        cluster.fh.sip_entries(),
+        &parties::addresses(),
+        &shape.shared_callees(),
+        &cdrs,
+    );
     let mut cell = CellReport { tier: cluster.fh.tier(), observed, ..CellReport::default() };
     for pass in turn_points.all_bound_passes() {
         if !cell.bound_passed_on.contains(&pass.node) {

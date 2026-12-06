@@ -126,6 +126,17 @@ impl Parties {
         awaiting
     }
 
+    /// Send again every party's request due for want of its answer once the
+    /// scenario ended (RFC 3261 §17.1.1.2, §17.1.2.2); whether one still
+    /// awaits its answer.
+    pub async fn repeat_unanswered_requests(&self) -> bool {
+        let mut awaiting = false;
+        for agent in self.all() {
+            awaiting |= agent.repeat_unanswered_requests().await;
+        }
+        awaiting
+    }
+
     /// Answer every request queued at a party whose call is over, as a UA
     /// holding no dialog does: an ACK takes no answer, a request in a dialog
     /// draws `481` (RFC 3261 §12.2.2, §15.1.2), any other request `200`. A

@@ -147,7 +147,7 @@ fn uncut_finding(
     if measured.tier != Some(Tier::Guaranteed) {
         return None;
     }
-    let found = uncut::differences(uncut, &measured.observed, uncut::serving_changes(incident));
+    let found = uncut::differences(uncut, &measured.observed, incident);
     let heads: Vec<&str> = found.iter().filter_map(|f| f.lines().next()).collect();
     (!found.is_empty()).then(|| {
         format!(

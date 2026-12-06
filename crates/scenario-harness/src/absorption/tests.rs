@@ -445,3 +445,24 @@ fn a_kept_invite_records_its_first_final_and_every_answer() {
     assert_eq!(kept.final_in.map(|(_, f)| f), Some(busy.clone()));
     assert_eq!(kept.invite_answers, vec![busy.clone(), busy]);
 }
+
+/// A sent non-INVITE request is due again on Timer E and awaits its answer
+/// until its final or 64·T1 (RFC 3261 §17.1.2.2), whatever the endpoint's
+/// scenario still does.
+#[tokio::test(start_paused = true)]
+async fn a_sent_request_is_due_again_until_its_final() {
+    let dst: SocketAddr = "10.0.0.2:5060".parse().unwrap();
+    let start = tokio::time::Instant::now();
+    let a = Absorption::transaction_view();
+    a.note_sent(&parse(INFO), INFO.as_bytes(), dst, 0);
+    assert_eq!(a.take_due_requests(start), (vec![], true), "not due before T1");
+    let t1 = start + std::time::Duration::from_millis(500);
+    assert_eq!(a.take_due_requests(t1), (vec![(INFO.as_bytes().to_vec(), dst)], true));
+    sight(&a, INFO_OK);
+    assert_eq!(a.take_due_requests(t1), (vec![], false), "its final ends it");
+
+    let unanswered = Absorption::transaction_view();
+    unanswered.note_sent(&parse(INFO), INFO.as_bytes(), dst, 0);
+    let timer_f = start + std::time::Duration::from_millis(64 * 500);
+    assert_eq!(unanswered.take_due_requests(timer_f), (vec![], false), "given up at 64·T1");
+}

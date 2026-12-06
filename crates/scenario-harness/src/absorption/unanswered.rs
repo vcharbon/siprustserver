@@ -89,4 +89,9 @@ impl Unanswered {
         }
         due
     }
+
+    /// Whether a request still awaits its answer at `now`.
+    pub(super) fn awaits_an_answer(&self, now: Instant) -> bool {
+        self.pending.lock().unwrap().values().any(|p| p.until > now)
+    }
 }
