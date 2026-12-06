@@ -289,10 +289,9 @@ async fn a_held_send_departs_when_its_hold_ends() {
     .await
     .unwrap();
     let held = crate::mux::NetFaults {
-        dup_rate: 0.0,
         late_rate: 1.0,
         late_max: Duration::from_millis(300),
-        echo_rate: 0.0,
+        ..Default::default()
     };
     let tuned = core.network_tuned(CallRouting::new("lgLOSS"), 0.0, false, 7, None);
     let (lossy, log) = departures(tuned.with_faults(held));
@@ -322,10 +321,9 @@ async fn a_uas_2xx_to_an_invite_is_held() {
     .await
     .unwrap();
     let held = crate::mux::NetFaults {
-        dup_rate: 0.0,
         late_rate: 1.0,
         late_max: Duration::from_millis(300),
-        echo_rate: 0.0,
+        ..Default::default()
     };
     let tuned = core.network_tuned(CallRouting::new("lgLOSS"), 0.0, false, 7, None);
     let (lossy, log) = departures(tuned.with_faults(held));

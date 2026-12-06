@@ -136,7 +136,7 @@ pub(super) fn spawn_resender(
             if let Some(count) = &count {
                 count.record();
             }
-            if drop.drops() {
+            if drop.drops(&sip_message::sniff::identity(&bytes)) {
                 stats.dropped_out.fetch_add(1, Ordering::Relaxed);
                 reports.lost(&bytes, dst);
             } else {

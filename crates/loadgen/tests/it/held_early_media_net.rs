@@ -121,7 +121,7 @@ async fn a_held_early_media_183_then_a_603_is_the_early_media_refusal() {
     let reporter =
         Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 1 }));
     let mut c = cfg(b2bua.addr, 1.0, 1, 4, 0x0183);
-    let held = NetFaults { dup_rate: 0.0, late_rate: 0.5, late_max: HOLD_MAX, echo_rate: 0.0 };
+    let held = NetFaults { late_rate: 0.5, late_max: HOLD_MAX, ..NetFaults::default() };
     c.default_tuning = CallTuning { retransmit: true, faults: held, ..CallTuning::default() };
     let call = Driver::new(c, vec![mix], reporter.clone(), transport).one_call().await;
 

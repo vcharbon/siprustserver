@@ -5,6 +5,7 @@
 //!   drop for reproducing a specific lost-message scenario. Pure test
 //!   machinery, so it lives here in the loadgen, NOT in the network layer.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -106,13 +107,68 @@ struct TargetState {
 /// `dup_rate`, sent again within `late_max`, and each sent response or ACK,
 /// with `late_rate`, held back up to `late_max` so later datagrams overtake
 /// it. With `echo_rate`, an endpoint is an echo peer, which sends its message
-/// again on every reaction to it. Off by default.
+/// again on every reaction to it. With `lost_copies_max` above 0, the random
+/// loss drops at most that many copies of one message, so a retransmitted
+/// message is late by at most its first re-sends (T1, then 3·T1), never lost.
+/// Off by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NetFaults {
     pub dup_rate: f64,
     pub late_rate: f64,
     pub late_max: Duration,
     pub echo_rate: f64,
+    pub lost_copies_max: u8,
+}
+
+/// The copies of each message the random loss dropped at one endpoint, held
+/// under `max`. A message is its RFC 3261 identity (§17.1.3, §17.2.3: Call-ID,
+/// CSeq, method, Via branch; a response its status and To tag) and a reliable
+/// provisional's RSeq (RFC 3262 §3): its retransmissions share it, another
+/// message differs in one of them.
+struct LostCopies {
+    max: u8,
+    lost: Mutex<HashMap<CopyKey, u8>>,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct CopyKey {
+    call_id: Option<String>,
+    cseq: Option<u32>,
+    cseq_method: Option<String>,
+    method: Option<String>,
+    status: Option<u16>,
+    to_tag: Option<String>,
+    branch: Option<String>,
+    rseq: Option<u64>,
+}
+
+impl CopyKey {
+    fn of(id: &Identity<'_>) -> Self {
+        let own = |s: Option<&str>| s.map(str::to_string);
+        CopyKey {
+            call_id: own(id.call_id),
+            cseq: id.cseq,
+            cseq_method: own(id.cseq_method),
+            method: own(id.method),
+            status: id.status,
+            to_tag: own(id.to_tag),
+            branch: own(id.branch),
+            rseq: id.rseq,
+        }
+    }
+}
+
+impl LostCopies {
+    /// Whether one more copy of the message `id` may be lost; counts it if so.
+    fn admits(&self, id: &Identity<'_>) -> bool {
+        let mut lost = self.lost.lock().unwrap();
+        let n = lost.entry(CopyKey::of(id)).or_default();
+        let admitted = *n < self.max;
+        if admitted {
+            *n += 1;
+        }
+        admitted
+    }
 }
 
 /// The per-endpoint draws of [`NetFaults`], from their own generator.
@@ -156,6 +212,7 @@ pub(super) struct DropModel {
     random: RandomLoss,
     targeted: Option<(TargetedDrop, Mutex<TargetState>)>,
     faults: Option<FaultDraws>,
+    capped: Option<LostCopies>,
 }
 
 impl DropModel {
@@ -164,14 +221,20 @@ impl DropModel {
             random: RandomLoss::new(rate, seed),
             targeted: targeted.map(|t| (t, Mutex::new(TargetState::default()))),
             faults: None,
+            capped: None,
         }
     }
 
     /// The same model, sent datagrams also duplicated and held back as
-    /// `faults` states, drawn from `seed`.
+    /// `faults` states, drawn from `seed`, and its random loss capped per
+    /// message when `faults` caps it.
     pub(super) fn with_faults(mut self, faults: NetFaults, seed: u64) -> Self {
         if faults != NetFaults::default() {
             self.faults = Some(FaultDraws::new(faults, seed));
+        }
+        if faults.lost_copies_max > 0 {
+            let lost = Mutex::new(HashMap::new());
+            self.capped = Some(LostCopies { max: faults.lost_copies_max, lost });
         }
         self
     }
@@ -196,16 +259,17 @@ impl DropModel {
         f.late.drops().then(|| f.delay())
     }
 
-    /// Whether THIS datagram is dropped by the random model. `false` (no RNG
-    /// advance) when disabled.
-    pub(super) fn drops(&self) -> bool {
-        self.random.drops()
+    /// Whether the random model drops this copy of the message `id` names:
+    /// its draw, unless the cap already holds that message's lost copies.
+    /// `false` (no RNG advance) when disabled.
+    pub(super) fn drops(&self, id: &Identity<'_>) -> bool {
+        self.random.drops() && self.capped.as_ref().is_none_or(|c| c.admits(id))
     }
 
     /// Inbound-path drop verdict: the probabilistic model, plus the targeted
     /// matcher when it fires on the inbound direction.
     pub(super) fn drops_inbound(&self, id: &Identity<'_>) -> bool {
-        self.drops() || self.targeted_hit(id, DropDir::Inbound)
+        self.drops(id) || self.targeted_hit(id, DropDir::Inbound)
     }
 
     /// Whether the targeted matcher fires on the datagram of identity `id` in
@@ -241,3 +305,7 @@ impl DropModel {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "loss_tests.rs"]
+mod tests;

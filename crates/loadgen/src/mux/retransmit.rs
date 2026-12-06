@@ -190,7 +190,7 @@ impl CallTxns {
             count.record();
         }
         let reports = self.reports();
-        if self.drop.drops() {
+        if self.drop.drops(&sip_message::sniff::identity(&bytes)) {
             self.stats.dropped_out.fetch_add(1, Ordering::Relaxed);
             reports.lost(&bytes, dst);
             return;
@@ -214,7 +214,7 @@ impl CallTxns {
             if !live.load(Ordering::Relaxed) {
                 return;
             }
-            if drop.drops() {
+            if drop.drops(&sip_message::sniff::identity(&sent.bytes)) {
                 stats.dropped_out.fetch_add(1, Ordering::Relaxed);
                 reports.lost(&sent.bytes, sent.dst);
                 return;

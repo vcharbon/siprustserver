@@ -410,7 +410,7 @@ impl UdpEndpoint for MuxEndpoint {
             // auto-retransmit recovers the call. The targeted OUTBOUND drop fires
             // here too (a deterministic single-shot the engine's Timer-E resend
             // then heals).
-            self.drop.drops() || self.drop.targeted_hit(d.id(), DropDir::Outbound)
+            self.drop.drops(d.id()) || self.drop.targeted_hit(d.id(), DropDir::Outbound)
         };
         if dropped {
             self.mux.stats.dropped_out.fetch_add(1, Ordering::Relaxed);

@@ -251,6 +251,10 @@ pub struct Args {
     /// and the run counts each one the SUT loops with. 0 = off.
     #[arg(long, default_value_t = 0.0)]
     pub echo_rate: f64,
+    /// The most copies of one message the loss rate drops at an endpoint;
+    /// later copies pass. 0 = no cap.
+    #[arg(long, default_value_t = 0)]
+    pub lost_copies_max: u8,
     /// Shorthand for `--drop-rate 0.001` (the default 1/1000 loss, so P(3 drops in
     /// a row) ≈ 1e-9). Ignored when `--drop-rate` is set > 0.
     #[arg(long, default_value_t = false)]
@@ -362,6 +366,7 @@ fn faults(args: &Args) -> crate::mux::NetFaults {
         late_rate: args.late_rate,
         late_max: std::time::Duration::from_millis(args.late_max_ms),
         echo_rate: args.echo_rate,
+        lost_copies_max: args.lost_copies_max,
     }
 }
 
