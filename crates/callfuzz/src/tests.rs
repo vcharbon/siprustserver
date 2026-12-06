@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use callshapes::shapes::{basic_call, default_binder};
 use scenario_harness::actor::{
-    run_built_actor_call, ActorCall, ActorScenario, Disposition, GoalStep, ScenarioVerdict,
+    run_built_actor_call, ActorCall, ActorScenario, Barrier, Disposition, Goal, GoalStep,
+    ScenarioVerdict,
 };
 use scenario_harness::realcall::{CallCtx, CallEnv, InvitePlan};
 use scenario_harness::{Agent, Harness};
@@ -171,6 +172,27 @@ async fn a_quiet_party_sends_no_odd_info() {
     };
     assert_eq!(senders(&[]).into_iter().collect::<Vec<_>>(), ["alice"]);
     assert!(senders(&["alice"]).is_empty());
+    h.finish().await;
+}
+
+/// A party whose goals send an in-dialog request ahead of its BYE sends no
+/// odd INFO beside it: the network holding that request would let the INFO
+/// overtake it.
+#[tokio::test(start_paused = true)]
+async fn a_party_sending_its_own_request_sends_no_odd_info() {
+    let (h, alice, bob) = agents("callfuzz-own-request").await;
+    let env = env(&alice, &bob, "t");
+    let options = || Goal::new(Barrier::None, GoalStep::Options);
+    let infos = (0..200)
+        .map(|seed| {
+            let mut call = basic(&env);
+            let caller = call.actors.iter_mut().find(|a| a.role == "alice").unwrap();
+            caller.goals.insert(0, options());
+            perturb(&mut Rng::new(seed), &mut call, &payloads_always(), &mut Vec::new());
+            info_types(&call).len()
+        })
+        .sum::<usize>();
+    assert_eq!(infos, 0);
     h.finish().await;
 }
 

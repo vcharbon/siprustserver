@@ -92,10 +92,31 @@ fn hostile_headers(
     }
 }
 
+/// Whether `step` sends a request on the party's dialog, sharing its CSeq
+/// space.
+fn sends_in_dialog(step: &GoalStep) -> bool {
+    matches!(
+        step,
+        GoalStep::Refer { .. }
+            | GoalStep::Reinvite { .. }
+            | GoalStep::Update { .. }
+            | GoalStep::UpdateEarly { .. }
+            | GoalStep::EarlyRequest { .. }
+            | GoalStep::Options { .. }
+            | GoalStep::EveryOptions { .. }
+            | GoalStep::InDialog { .. }
+            | GoalStep::InDialogFrom { .. }
+            | GoalStep::RequestTemplate { .. }
+    )
+}
+
 /// One drawn party sends an INFO with an odd body on its confirmed dialog,
 /// ahead of its BYE, requiring an extension no party implements of its UAS
 /// or of a proxy on the path with `config.unknown_require_pct` percent; a
-/// party with no BYE goal, or one of `config.quiet`, sends none.
+/// party with no BYE goal, one of `config.quiet`, or one whose goals send an
+/// in-dialog request of their own before the BYE sends none: its INFO would
+/// go out beside that request, and a network holding the earlier one lets the
+/// INFO overtake it, refused for its lower CSeq (RFC 3261 §12.2.2).
 fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mut Vec<String>) {
     let idx = rng.below(call.actors.len() as u64) as usize;
     let caller = scenario_harness::actor::originating_role(&call.actors);
@@ -108,6 +129,9 @@ fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mu
     else {
         return;
     };
+    if actor.goals[..pos].iter().any(|g| sends_in_dialog(&g.step)) {
+        return;
+    }
     let (content_type, body, label) = payload::body(rng, config.illegal);
     let mut headers = Vec::new();
     if rng.chance(50) {
