@@ -584,3 +584,48 @@ fn two_paired_reports_in_one_body_answer_their_plays_in_order() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// One INFO carries two MSCML requests: the step that took it binds them in
+/// part order, the order its recorded body numbers them in, so a response
+/// paired with the second recorded request answers the second live one.
+#[test]
+fn two_requests_of_one_info_bind_in_the_order_the_capture_numbers_them() {
+    use crate::mscml::pairing::{pair, requests_recorded, Recorded};
+    let play = mscml_body(r#"<request><play id="p-1"/></request>"#);
+    let newer = mscml_body(r#"<request><play id="p-2"/></request>"#);
+    let body = format!(
+        "--b\r\nContent-Type: {MSCML}\r\n\r\n{play}\r\n--b\r\nContent-Type: {MSCML}\r\n\r\n{newer}\r\n--b--\r\n"
+    );
+    let raw = format!(
+        "INFO sip:ms@127.0.0.1:5070 SIP/2.0\r\nMax-Forwards: 70\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK-mp\r\n\
+             From: <sip:as@example.invalid>;tag=a1\r\n\
+             To: <sip:ms@example.invalid>;tag=b1\r\n\
+             Call-ID: call-b\r\n\
+             CSeq: 2 INFO\r\n\
+             Content-Type: multipart/mixed;boundary=b\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let message = sip_message::CustomParser::new().parse(raw.as_bytes()).expect("parses");
+    let inbound = crate::gate::Inbound::of(&message);
+    let mut requests = MscmlRequests::default();
+    requests.remember(&inbound);
+    requests.bind(&inbound, "s1");
+
+    let mut recorded = requests_recorded("s1", &[play, newer]);
+    recorded.push(Recorded::Response { step: "s2".into(), request: "play".into(), stopped: false });
+    let paired = pair(recorded);
+    assert_eq!(
+        paired["s2"],
+        [Some(crate::mscml::RecordedRequest { step: "s1".into(), nth: 1 })],
+        "the report answers the newer play"
+    );
+    let stored = mscml_body(r#"<response request="play" code="200" reason="EOF"/>"#);
+    let mut echo = Echo::new(&requests, &paired["s2"]);
+    assert_eq!(
+        String::from_utf8(echo.body(stored.into_bytes(), MSCML)).unwrap(),
+        mscml_body(r#"<response id="p-2" request="play" code="200" reason="EOF"/>"#),
+        "the second part's play, not the oldest"
+    );
+}
