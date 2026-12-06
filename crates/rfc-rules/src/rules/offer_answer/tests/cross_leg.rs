@@ -134,6 +134,24 @@ fn a_rest_the_relay_ends_with_its_own_offer_is_not_judged() {
     assert_eq!(all[0].anchor, 6, "the relay's re-offer to Alice");
 }
 
+/// The same re-offer refused (488) and never retried, the call going on: the
+/// rest the refusal leaves is judged, and the legs still differ.
+#[test]
+fn a_rest_after_the_relays_refused_realignment_is_judged() {
+    let mut msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_PCMU, ANSWER_1AUDIO);
+    let bye = msgs.split_off(6);
+    msgs.extend([
+        on(req(9, RELAY, ALICE, "INVITE", 1, Some("at"), Some(ANSWER_PCMU)), "a", "ra", Some("at")),
+        on(resp(10, ALICE, RELAY, 488, 1, "INVITE", None), "a", "ra", Some("at")),
+        on(req(11, RELAY, ALICE, "ACK", 1, Some("at"), None), "a", "ra", Some("at")),
+    ]);
+    msgs.extend(bye);
+    assert_eq!(
+        differences(&msgs),
+        ["stream 0: opus/48000/2 agreed on the calling leg, not on the called leg"]
+    );
+}
+
 /// A slot the other leg never had, kept rejected (RFC 3264 §8), agrees.
 #[test]
 fn a_rejected_slot_the_other_leg_never_had_agrees() {

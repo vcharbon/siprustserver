@@ -11,7 +11,8 @@
 //! inbound dialog live and exactly ONE outbound dialog live: with two (a held party beside a media resource, a
 //! transfer in flight) the wire does not say which one the session follows.
 //!
-//! A rest can begin as a round closes, as a leg confirms, or as another
+//! A rest can begin as a round closes, as a request opening a round takes a
+//! final that closes none (a refused update), as a leg confirms, or as another
 //! outbound leg ends (the relay releasing a media resource once the called
 //! party answered).
 //!
@@ -306,7 +307,10 @@ impl Relay<'_> {
     fn judge(&self, msgs: &[Msg], seen: &Reading<'_>, parties: &Parties<'_>) -> Vec<Finding> {
         let mut events: Vec<usize> = std::iter::once(&self.inbound)
             .chain(&self.outbound)
-            .flat_map(|l| l.rounds.iter().map(|r| r.answer).chain([l.confirmed, l.ended]))
+            .flat_map(|l| {
+                let finals = l.openings.iter().map(|o| o.until);
+                l.rounds.iter().map(|r| r.answer).chain(finals).chain([l.confirmed, l.ended])
+            })
             .filter(|&t| t < msgs.len())
             .collect();
         events.sort_unstable();
@@ -322,7 +326,7 @@ impl Relay<'_> {
             let (Some(inr), Some(outr)) = (self.inbound.agreed_at(t), other.agreed_at(t)) else {
                 continue;
             };
-            if self.inbound.open_at(t) || other.open_at(t) || !judged.insert((inr, outr)) {
+            if self.inbound.open_at(t) || other.open_at(t) || judged.contains(&(inr, outr)) {
                 continue;
             }
             let end = self.rest_end(t, other, msgs.len());
@@ -343,6 +347,7 @@ impl Relay<'_> {
             {
                 continue;
             }
+            judged.insert((inr, outr));
             out.push(self.verdict(msgs, seen, parties, inr, outr));
         }
         out
