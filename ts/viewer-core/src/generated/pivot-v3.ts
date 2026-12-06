@@ -69,9 +69,9 @@ export type BodyCompare = "exact" | "xml" | "sdp"
 /**
  * How the registry handles a stored body or part: `frozen` replays and
  * compares byte-exact whatever the payload holds, except that an MSCML
- * `<response>` a send emits takes the client-defined id of the request it
- * answers (RFC 5022 §10.2, §8.3). Whether the payload is text or bytes is a
- * fact of the bytes, never a declared mode (ADR-0035).
+ * `<response>` a send emits takes the client-defined id and the command name
+ * of the request it answers (RFC 5022 §10.2, §8.3). Whether the payload is
+ * text or bytes is a fact of the bytes, never a declared mode (ADR-0035).
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
  * via the `definition` "BodyMode".

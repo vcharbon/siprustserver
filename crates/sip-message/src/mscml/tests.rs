@@ -233,6 +233,33 @@ fn a_stated_id_is_removed_where_the_request_carried_none() {
     assert_eq!(with_response_id(PLAYCOLLECT_RESPONSE, None), PLAYCOLLECT_RESPONSE);
 }
 
+/// The `request` value is replaced in place, in the quote it stated; every
+/// other byte as it was.
+#[test]
+fn a_response_s_request_is_replaced_in_place_keeping_its_quote() {
+    assert_eq!(
+        with_response_request(PLAYCOLLECT_RESPONSE, "play"),
+        PLAYCOLLECT_RESPONSE.replacen(r#"request="playcollect""#, r#"request="play""#, 1)
+    );
+    let single = wrap(r#"<response code="200" request = 'play' reason="eof"/>"#);
+    assert_eq!(
+        with_response_request(&single, "playcollect"),
+        wrap(r#"<response code="200" request = 'playcollect' reason="eof"/>"#)
+    );
+}
+
+/// Only the response element's own `request` is rewritten: a body holding
+/// no response, or a response stating none, comes back unchanged.
+#[test]
+fn a_response_stating_no_request_is_never_rewritten() {
+    let unnamed = wrap(r#"<response code="200"><detail request="play"/></response>"#);
+    assert_eq!(with_response_request(&unnamed, "playcollect"), unnamed);
+    let notification = wrap(r#"<notification><keypress request="play"/></notification>"#);
+    assert_eq!(with_response_request(&notification, "playcollect"), notification);
+    let req = wrap(r#"<request><play id="1"/></request>"#);
+    assert_eq!(with_response_request(&req, "playcollect"), req);
+}
+
 #[test]
 fn a_body_holding_no_response_is_never_rewritten() {
     let notification = wrap(r#"<notification><keypress digit="1" id="k"/></notification>"#);

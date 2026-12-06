@@ -485,10 +485,11 @@ Shapes: `crates/pivot-schema/src/body.rs`. The contracts between components:
 - **A body is emitted as the document holds it.** Every part's payload, `content-id` and entity
   headers ride byte-exact and in order. Two contents are rewritten: SDP (`c=addr`, `m=port`, from
   the lane's media booking, `crates/pivot-interpreter/src/media.rs`) and an MSCML `<response>`'s
-  `id`, which echoes the oldest unanswered request of its type
-  (`crates/pivot-interpreter/src/mscml.rs`). The one regenerated item is the multipart
-  `boundary`. A `content-type` is stored verbatim with its parameters; the only value left
-  unstated is bare `application/sdp` on a rewritten body.
+  `id`, which echoes the oldest unanswered request of its type, or, for a `play` or
+  `playcollect` response with none, its `request` and `id`, which name and echo the oldest
+  unanswered request of the other of the two (`crates/pivot-interpreter/src/mscml.rs`). The
+  one regenerated item is the multipart `boundary`. A `content-type` is stored verbatim with
+  its parameters; the only value left unstated is bare `application/sdp` on a rewritten body.
 - **The rewrite tokens name what the lane MAY rewrite.** A lane without media runs a verbatim
   booking, and its run configuration says so (`"media": "verbatim"`; absent reads `rebooked`).
 - **The interpreter holds the body TYPE on every expect**, under both `check` modes: presence,

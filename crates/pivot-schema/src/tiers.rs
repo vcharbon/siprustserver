@@ -151,7 +151,8 @@ pub enum BodyHandling {
     /// Apply these rewrite tokens before emission.
     Rewrite { tokens: Vec<String> },
     /// Replay byte-exact, except that an MSCML `<response>` takes the
-    /// client-defined id of the request it answers (RFC 5022 §10.2).
+    /// client-defined id and the command name of the request it answers
+    /// (RFC 5022 §10.2).
     Freeze { mode: crate::body::BodyMode },
 }
 

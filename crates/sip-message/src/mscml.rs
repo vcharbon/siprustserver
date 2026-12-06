@@ -6,11 +6,11 @@
 //! `<playcollect>`, `<stop>` …) MAY carry a client-defined `id` (§4.1), and the
 //! `<response>` that answers it echoes that `id` beside its `request` attribute,
 //! which names the command type (§10.2) and reports its outcome in `code`
-//! and `reason`. This module reads those attributes and sets or removes a
-//! response's `id`, every other byte of the body kept as it was. It is no XML
-//! parser: it walks the leading tags only, skipping the declaration, comments
-//! and processing instructions, and reads attribute values in either XML
-//! quote, raw (entities are not expanded).
+//! and `reason`. This module reads those attributes, sets or removes a
+//! response's `id` and replaces its `request`, every other byte of the body
+//! kept as it was. It is no XML parser: it walks the leading tags only,
+//! skipping the declaration, comments and processing instructions, and reads
+//! attribute values in either XML quote, raw (entities are not expanded).
 
 use std::ops::ControlFlow::{Break, Continue};
 
@@ -131,6 +131,24 @@ pub fn response_request(xml: &str) -> Option<&str> {
 /// holding no response comes back unchanged.
 pub fn with_response_id(xml: &str, id: Option<&str>) -> String {
     response_id_set(xml, id).unwrap_or_else(|| xml.to_string())
+}
+
+/// `xml` with its `<response>` element's `request` value replaced by
+/// `command`, in place and in the quote it stated. A body holding no response,
+/// or a response stating no `request`, comes back unchanged.
+pub fn with_response_request(xml: &str, command: &str) -> String {
+    response_request_set(xml, command).unwrap_or_else(|| xml.to_string())
+}
+
+/// [`with_response_request`], `None` where the body comes back unchanged.
+fn response_request_set(xml: &str, command: &str) -> Option<String> {
+    let attr = attribute(xml, &response_element(xml)?, "request")?;
+    let quote = quote_for(command, attr.quote);
+    Some(format!(
+        "{}{quote}{command}{quote}{}",
+        xml.get(..attr.value_start.checked_sub(1)?)?,
+        xml.get(attr.value_end + 1..)?
+    ))
 }
 
 /// [`with_response_id`], `None` where the body comes back unchanged.
