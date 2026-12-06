@@ -6,6 +6,10 @@ use crate::verdict::RelayedPlan;
 const RELAY: &str = "10.0.0.9:5060";
 const CAROL: &str = "10.0.0.3:5080";
 
+/// The relay's own answer rejecting the one stream.
+const RELAY_REJECTS_ALL: &str =
+    "v=0\r\no=relay 2 2 IN IP4 10.0.0.9\r\ns=-\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n";
+
 /// One audio stream, PCMU alone.
 const ANSWER_PCMU: &str = "v=0\r\n\
 o=bob 2 2 IN IP4 10.0.0.2\r\n\
@@ -147,27 +151,73 @@ fn a_stream_rejected_by_the_called_party_and_live_toward_the_caller_is_flagged()
     assert_eq!(differences(&msgs), ["stream 0: rejected on the called leg only"]);
 }
 
-/// A relay giving its callee's leg up (a delayed offer answered rejecting every
-/// stream in its ACK, then its BYE) passes through a rest that is no occasion.
+/// A relay giving its callee's leg up (a delayed offer answered rejecting
+/// every stream in its ACK, then its BYE) passes through a rest that is no
+/// occasion.
 #[test]
 fn a_relay_giving_a_leg_up_is_no_occasion() {
-    const REJECT_ALL: &str =
-        "v=0\r\no=relay 2 2 IN IP4 10.0.0.9\r\ns=-\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n";
     let msgs = vec![
         on(req(1, ALICE, RELAY, "INVITE", 1, None, Some(OFFER_1AUDIO)), "a", "at", None),
         on(resp(2, RELAY, ALICE, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "a", "at", Some("ra")),
         on(req(3, ALICE, RELAY, "ACK", 1, Some("ra"), None), "a", "at", Some("ra")),
         on(req(4, RELAY, BOB, "INVITE", 1, None, None), "b", "rt", None),
         on(resp(5, BOB, RELAY, 200, 1, "INVITE", Some(OFFER_1AUDIO)), "b", "rt", Some("bt")),
-        on(req(6, RELAY, BOB, "ACK", 1, Some("bt"), Some(REJECT_ALL)), "b", "rt", Some("bt")),
+        on(
+            req(6, RELAY, BOB, "ACK", 1, Some("bt"), Some(RELAY_REJECTS_ALL)),
+            "b",
+            "rt",
+            Some("bt"),
+        ),
         on(req(7, RELAY, BOB, "BYE", 2, Some("bt"), None), "b", "rt", Some("bt")),
         on(req(8, RELAY, ALICE, "BYE", 2, Some("at"), None), "a", "ra", Some("at")),
     ];
-    assert!(
-        run(&RelayedSessionPlanAgrees, &msgs).is_empty(),
-        "{:?}",
-        run(&RelayedSessionPlanAgrees, &msgs)
-    );
+    let all = run(&RelayedSessionPlanAgrees, &msgs);
+    assert!(all.is_empty(), "{all:?}");
+}
+
+/// The same refusal while Alice's session was there to answer with, the call
+/// going on: the relay dropped a session it could have carried.
+#[test]
+fn a_relay_refusing_a_session_it_could_carry_is_flagged() {
+    let msgs = vec![
+        on(req(1, ALICE, RELAY, "INVITE", 1, None, Some(OFFER_1AUDIO)), "a", "at", None),
+        on(resp(2, RELAY, ALICE, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "a", "at", Some("ra")),
+        on(req(3, ALICE, RELAY, "ACK", 1, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(4, RELAY, BOB, "INVITE", 1, None, None), "b", "rt", None),
+        on(resp(5, BOB, RELAY, 200, 1, "INVITE", Some(OFFER_1AUDIO)), "b", "rt", Some("bt")),
+        on(
+            req(6, RELAY, BOB, "ACK", 1, Some("bt"), Some(RELAY_REJECTS_ALL)),
+            "b",
+            "rt",
+            Some("bt"),
+        ),
+        on(req(7, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(8, RELAY, BOB, "BYE", 2, Some("bt"), None), "b", "rt", Some("bt")),
+    ];
+    assert_eq!(differences(&msgs), ["stream 0: rejected on the called leg only"]);
+}
+
+/// A relay answering an offer before the other leg agreed any session (no
+/// description to answer with) rejects every stream: no occasion.
+#[test]
+fn a_relay_refusing_an_offer_with_nothing_to_answer_is_no_occasion() {
+    let msgs = vec![
+        on(req(1, ALICE, RELAY, "INVITE", 1, None, None), "a", "at", None),
+        on(req(2, RELAY, BOB, "INVITE", 1, None, None), "b", "rt", None),
+        on(resp(3, BOB, RELAY, 200, 1, "INVITE", Some(OFFER_1AUDIO)), "b", "rt", Some("bt")),
+        on(
+            req(4, RELAY, BOB, "ACK", 1, Some("bt"), Some(RELAY_REJECTS_ALL)),
+            "b",
+            "rt",
+            Some("bt"),
+        ),
+        on(resp(5, RELAY, ALICE, 200, 1, "INVITE", Some(OFFER_1AUDIO)), "a", "at", Some("ra")),
+        on(req(6, ALICE, RELAY, "ACK", 1, Some("ra"), Some(ANSWER_1AUDIO)), "a", "at", Some("ra")),
+        on(req(7, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(8, RELAY, BOB, "BYE", 2, Some("bt"), None), "b", "rt", Some("bt")),
+    ];
+    let all = run(&RelayedSessionPlanAgrees, &msgs);
+    assert!(all.is_empty(), "{all:?}");
 }
 
 /// `m` with `extra` header lines: a reliable provisional's `Require` and
@@ -274,4 +324,31 @@ fn a_rest_beginning_as_a_second_leg_ends_is_judged() {
         differences(&msgs),
         ["stream 0: opus/48000/2 agreed on the calling leg, not on the called leg"]
     );
+}
+
+/// The same release while the relay's bodyless re-INVITE realigning Bob is
+/// in flight: no rest holds until the round it opened closes, and the plan it
+/// closes on agrees.
+#[test]
+fn a_rest_the_relays_realignment_holds_open_is_not_judged() {
+    let msgs = vec![
+        on(req(1, ALICE, RELAY, "INVITE", 1, None, Some(OFFER_1AUDIO)), "a", "at", None),
+        on(req(2, RELAY, CAROL, "INVITE", 1, None, Some(OFFER_1AUDIO)), "c", "rc", None),
+        on(resp(3, CAROL, RELAY, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "c", "rc", Some("ct")),
+        on(req(4, RELAY, CAROL, "ACK", 1, Some("ct"), None), "c", "rc", Some("ct")),
+        on(req(5, RELAY, BOB, "INVITE", 1, None, Some(OFFER_1AUDIO)), "b", "rt", None),
+        on(resp(6, BOB, RELAY, 200, 1, "INVITE", Some(ANSWER_PCMU)), "b", "rt", Some("bt")),
+        on(req(7, RELAY, BOB, "ACK", 1, Some("bt"), None), "b", "rt", Some("bt")),
+        on(resp(8, RELAY, ALICE, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "a", "at", Some("ra")),
+        on(req(9, ALICE, RELAY, "ACK", 1, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(10, RELAY, BOB, "INVITE", 2, Some("bt"), None), "b", "rt", Some("bt")),
+        on(req(11, RELAY, CAROL, "BYE", 2, Some("ct"), None), "c", "rc", Some("ct")),
+        on(resp(12, BOB, RELAY, 200, 2, "INVITE", Some(OFFER_1AUDIO)), "b", "rt", Some("bt")),
+        on(req(13, RELAY, BOB, "ACK", 2, Some("bt"), Some(ANSWER_1AUDIO)), "b", "rt", Some("bt")),
+        on(req(14, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(15, RELAY, BOB, "BYE", 3, Some("bt"), None), "b", "rt", Some("bt")),
+    ];
+    let all = run(&RelayedSessionPlanAgrees, &msgs);
+    assert_eq!(all.len(), 1, "only the rest after the realignment: {all:?}");
+    assert!(differences(&msgs).is_empty());
 }

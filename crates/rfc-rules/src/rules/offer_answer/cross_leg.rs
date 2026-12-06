@@ -7,8 +7,8 @@
 //! another. Its inbound dialog is live from the 2xx it sent to that INVITE, an
 //! outbound one from the 2xx it took to its own INVITE, each keyed by its 2xx's
 //! tags (so forks, early dialogs that never confirmed and parties sharing a
-//! socket stay apart) and live until a BYE on it. A relay judges only with its inbound dialog live and exactly ONE
-//! outbound dialog live: with two (a held party beside a media resource, a
+//! socket stay apart) and live until a BYE on it. A relay judges only with its
+//! inbound dialog live and exactly ONE outbound dialog live: with two (a held party beside a media resource, a
 //! transfer in flight) the wire does not say which one the session follows.
 //!
 //! A rest can begin as a round closes, as a leg confirms, or as another
@@ -20,19 +20,25 @@
 //! an `INVITE` or `UPDATE` answered in the response (§13.2.1, RFC 3311), an
 //! offer in a 2xx answered in the ACK (§13.2.1), or an offer in a reliable
 //! provisional to an `INVITE` that carried none, answered in the PRACK (RFC
-//! 3262 §5). The two legs are at rest when both rounds
-//! are closed and no later offer is open on either; a rest is judged when it
-//! ends, unless the relay's own offer ends it: a relay updating one leg after
-//! the other passes through a rest where the legs legitimately differ.
+//! 3262 §5). The two legs are at rest when both rounds are closed and no
+//! request opening a round (a re-INVITE, with or without an offer, or an
+//! `UPDATE` carrying one) awaits its final on either; a rest is judged when it
+//! ends, unless the relay's own offer or opening request ends it: a relay
+//! updating one leg after the other passes through a rest where the legs
+//! legitimately differ, whether its update closes a round or is refused.
 //!
 //! **What agrees:** at each position both agreed answers hold, the same media
 //! type, a stream rejected (port 0) on one leg rejected on the other, and, on a
 //! stream live on both, the same payload formats: a format agreed on one leg
 //! only has no counterpart to flow to. A position only one leg holds is
 //! rejected there: a leg keeps every `m=` line it ever carried (§8), so a
-//! stream the other leg never had stays as a rejected slot. A relay giving a
-//! leg up (its own answer rejecting every stream, then its own BYE ending that
-//! leg) passes through a rest that is no occasion.
+//! stream the other leg never had stays as a rejected slot. The relay's own
+//! answer rejecting every stream (§6) leaves its leg no plan to agree with in
+//! two cases, whose rests are no occasion: it gives the call up (the rest ends
+//! with its own BYE), or the other leg had agreed no session yet when it
+//! answered, so it had no description to answer with. Otherwise it dropped a
+//! session it could have carried, and the rest is judged; a peer's rejection
+//! of every stream always is.
 
 use std::collections::BTreeSet;
 
@@ -73,14 +79,34 @@ struct Round {
     answer: usize,
 }
 
-/// One dialog of the relay: when it is live and the rounds closed on it.
+/// One request opening a round on a dialog, whatever its fate: its index and
+/// its final's (the view's length while it has none).
+#[derive(Debug, Clone, Copy)]
+struct Opening {
+    at: usize,
+    until: usize,
+}
+
+/// One dialog of the relay: when it is live, the rounds closed on it, the
+/// requests that opened a round on it, and the relay's own tag on it.
 struct Leg {
     confirmed: usize,
     ended: usize,
     rounds: Vec<Round>,
+    openings: Vec<Opening>,
+    own: String,
 }
 
 impl Leg {
+    /// Whether the relay's side sent `m` on this dialog: a request under its
+    /// From tag, a response under its To tag. Tags, not addresses, so a relay
+    /// answering from another address (a node taking over its dialogs, a
+    /// proxy between) is still the relay.
+    fn relay_sent(&self, m: &Msg) -> bool {
+        let tag = if m.status().is_none() { &m.from_tag } else { &m.to_tag };
+        tag.as_deref() == Some(self.own.as_str())
+    }
+
     fn live_at(&self, t: usize) -> bool {
         self.confirmed <= t && t < self.ended
     }
@@ -90,8 +116,11 @@ impl Leg {
         self.rounds.iter().filter(|r| r.answer <= t).max_by_key(|r| r.answer).copied()
     }
 
+    /// Whether a round is in flight at `t`: an opening request awaiting its
+    /// final, or a closed round between its offer and its answer.
     fn open_at(&self, t: usize) -> bool {
         self.rounds.iter().any(|r| r.offer <= t && t < r.answer)
+            || self.openings.iter().any(|o| o.at <= t && t < o.until)
     }
 }
 
@@ -166,6 +195,31 @@ fn early_offer_answered_by(msgs: &[Msg], at: usize, m: &Msg) -> Option<usize> {
     })
 }
 
+/// Every request opening a round on the dialog of `call` and the tags `a`
+/// and `b`: a re-INVITE, with or without an offer, or an UPDATE carrying one.
+fn openings(msgs: &[Msg], call: &str, a: &str, b: &str) -> Vec<Opening> {
+    msgs.iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            !m.repeat
+                && (m.is_request("INVITE") || (m.is_request("UPDATE") && m.sdp().is_some()))
+                && on_dialog(m, call, a, b)
+        })
+        .map(|(at, req)| {
+            let until = msgs[at..]
+                .iter()
+                .position(|r| {
+                    r.status().is_some_and(|s| s >= 200)
+                        && r.call_id == req.call_id
+                        && r.cseq == req.cseq
+                        && r.cseq_method.eq_ignore_ascii_case(&req.cseq_method)
+                })
+                .map_or(msgs.len(), |i| at + i);
+            Opening { at, until }
+        })
+        .collect()
+}
+
 /// Every relay of `msgs` with a confirmed inbound leg.
 fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec<Relay<'m>> {
     let closed = closed_rounds(msgs, seen);
@@ -201,6 +255,8 @@ fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec
             confirmed,
             ended: ended(call, own, peer),
             rounds: rounds_where(&|m: &Msg| on_dialog(m, call, own, peer)),
+            openings: openings(msgs, call, own, peer),
+            own: own.to_string(),
         };
         let mut outbound = Vec::new();
         for placed in msgs
@@ -222,6 +278,8 @@ fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec
                 confirmed: at,
                 ended: ended(y, own, peer),
                 rounds: rounds_where(&|m: &Msg| on_dialog(m, y, own, peer)),
+                openings: openings(msgs, y, own, peer),
+                own: own.to_string(),
             });
         }
         if !outbound.is_empty() {
@@ -255,15 +313,24 @@ impl Relay<'_> {
                 continue;
             }
             let end = self.rest_end(t, other, msgs.len());
-            let own_offer = self.offers(other).contains(&end)
-                && msgs.get(end).is_some_and(|m| parties.sent_by(m) == self.agent);
-            let gave_up = |r: Round, leg: &Leg| {
-                leg.ended == end
-                    && parties.sent_by(&msgs[r.answer]) == self.agent
-                    && msgs.get(end).is_some_and(|m| parties.sent_by(m) == self.agent)
+            let own_offer = msgs.get(end).is_some_and(|m| {
+                [&self.inbound, *other]
+                    .iter()
+                    .any(|l| l.relay_sent(m) && l.openings.iter().any(|o| o.at == end))
+                    || (self.offers(other).contains(&end) && parties.sent_by(m) == self.agent)
+            });
+            let hangs_up = msgs.get(end).is_some_and(|m| {
+                m.is_request("BYE") && (self.inbound.relay_sent(m) || other.relay_sent(m))
+            });
+            let refused = |r: Round, leg: &Leg, across: &Leg| {
+                leg.relay_sent(&msgs[r.answer])
                     && seen.docs[r.answer].as_ref().is_some_and(rejects_every_stream)
+                    && (hangs_up || across.agreed_at(r.answer).is_none())
             };
-            if own_offer || gave_up(inr, &self.inbound) || gave_up(outr, other) {
+            if own_offer
+                || refused(inr, &self.inbound, other)
+                || refused(outr, other, &self.inbound)
+            {
                 continue;
             }
             out.push(self.verdict(msgs, seen, parties, inr, outr));
@@ -276,10 +343,13 @@ impl Relay<'_> {
         self.inbound.rounds.iter().chain(&other.rounds).map(|r| r.offer).collect()
     }
 
-    /// Where the rest that holds at `t` ends: the next offer on either leg, a
-    /// leg ending, another outbound leg going live, or the view's end.
+    /// Where the rest that holds at `t` ends: the next offer or opening
+    /// request on either leg, a leg ending, another outbound leg going live,
+    /// or the view's end.
     fn rest_end(&self, t: usize, other: &Leg, len: usize) -> usize {
-        let offers = self.offers(other).into_iter().filter(|&o| o > t);
+        let opened =
+            [&self.inbound, other].into_iter().flat_map(|l| l.openings.iter().map(|o| o.at));
+        let offers = self.offers(other).into_iter().chain(opened).filter(|&o| o > t);
         let changes = [self.inbound.ended, other.ended]
             .into_iter()
             .chain(self.outbound.iter().map(|l| l.confirmed))
