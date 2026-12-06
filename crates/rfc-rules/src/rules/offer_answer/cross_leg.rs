@@ -34,8 +34,8 @@
 //! rejected there: a leg keeps every `m=` line it ever carried (§8), so a
 //! stream the other leg never had stays as a rejected slot. The relay's own
 //! answer rejecting every stream (§6) leaves its leg no plan to agree with in
-//! two cases, whose rests are no occasion: it gives the call up (the rest ends
-//! with its own BYE), or the other leg had agreed no session yet when it
+//! two cases, whose rests are no occasion: it gives the leg up (its own BYE on
+//! that leg within T1, §13.2.2.4), or the other leg had agreed no session yet when it
 //! answered, so it had no description to answer with. Otherwise it dropped a
 //! session it could have carried, and the rest is judged; a peer's rejection
 //! of every stream always is.
@@ -72,6 +72,9 @@ impl Obligation for RelayedSessionPlanAgrees {
     }
 }
 
+/// RFC 3261 T1, the bound on "at once" for a relay giving a leg up.
+const T1_US: u64 = 500_000;
+
 /// One closed offer/answer round: the indexes of its offer and its answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Round {
@@ -105,6 +108,16 @@ impl Leg {
     fn relay_sent(&self, m: &Msg) -> bool {
         let tag = if m.status().is_none() { &m.from_tag } else { &m.to_tag };
         tag.as_deref() == Some(self.own.as_str())
+    }
+
+    /// Whether the relay ends this dialog with its BYE within T1 of its
+    /// answer at `at` (RFC 3261 §13.2.2.4: a valid answer, then a BYE at once).
+    fn given_up_after(&self, msgs: &[Msg], at: usize) -> bool {
+        let since = msgs[at].at_us;
+        msgs[at..]
+            .iter()
+            .take_while(|m| m.at_us <= since + T1_US)
+            .any(|m| m.is_request("BYE") && self.relay_sent(m) && self.ended < msgs.len())
     }
 
     fn live_at(&self, t: usize) -> bool {
@@ -319,13 +332,10 @@ impl Relay<'_> {
                     .any(|l| l.relay_sent(m) && l.openings.iter().any(|o| o.at == end))
                     || (self.offers(other).contains(&end) && parties.sent_by(m) == self.agent)
             });
-            let hangs_up = msgs.get(end).is_some_and(|m| {
-                m.is_request("BYE") && (self.inbound.relay_sent(m) || other.relay_sent(m))
-            });
             let refused = |r: Round, leg: &Leg, across: &Leg| {
                 leg.relay_sent(&msgs[r.answer])
                     && seen.docs[r.answer].as_ref().is_some_and(rejects_every_stream)
-                    && (hangs_up || across.agreed_at(r.answer).is_none())
+                    && (leg.given_up_after(msgs, r.answer) || across.agreed_at(r.answer).is_none())
             };
             if own_offer
                 || refused(inr, &self.inbound, other)

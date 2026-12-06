@@ -176,7 +176,8 @@ fn a_relay_giving_a_leg_up_is_no_occasion() {
 }
 
 /// The same refusal while Alice's session was there to answer with, the call
-/// going on: the relay dropped a session it could have carried.
+/// going on past T1 and ending later: the relay dropped a session it could
+/// have carried.
 #[test]
 fn a_relay_refusing_a_session_it_could_carry_is_flagged() {
     let msgs = vec![
@@ -191,8 +192,8 @@ fn a_relay_refusing_a_session_it_could_carry_is_flagged() {
             "rt",
             Some("bt"),
         ),
-        on(req(7, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
-        on(req(8, RELAY, BOB, "BYE", 2, Some("bt"), None), "b", "rt", Some("bt")),
+        on(req(2_000_007, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(2_000_008, RELAY, BOB, "BYE", 2, Some("bt"), None), "b", "rt", Some("bt")),
     ];
     assert_eq!(differences(&msgs), ["stream 0: rejected on the called leg only"]);
 }
