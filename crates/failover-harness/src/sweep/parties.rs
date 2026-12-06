@@ -24,6 +24,19 @@ pub const CHARLIE: &str = "127.0.0.1:5090";
 /// The callee role a media server answers as in a [`CallEnv`].
 pub const MEDIA_ROLE: &str = "media";
 
+/// Every party's name and address; the callee roles a shape shares on
+/// bob's address are bob.
+pub fn addresses() -> [(&'static str, SocketAddr); 5] {
+    let at = |a: &str| a.parse().expect("a party's address");
+    [
+        ("alice", at(ALICE)),
+        ("bob", at(BOB)),
+        ("bob2", at(BOB2)),
+        (MEDIA_ROLE, at(MEDIA)),
+        ("charlie", at(CHARLIE)),
+    ]
+}
+
 /// Every party of a cell.
 pub struct Parties {
     pub alice: Agent,

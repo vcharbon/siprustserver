@@ -54,7 +54,7 @@ impl Observation {
     /// it into the previous token when it is that datagram again (a rung).
     /// Returns whether a token was appended.
     pub fn resp(&mut self, who: Who, r: &SipResponse) -> bool {
-        let tok = format!("RESP {} cseq={}", r.status(), r.cseq().seq());
+        let tok = response_token(r.status(), r.cseq().seq());
         self.observe(who, r.image(), tok)
     }
 
@@ -63,8 +63,7 @@ impl Observation {
     /// previous token when it is that datagram again (a rung). Returns whether
     /// a token was appended.
     pub fn req(&mut self, who: Who, r: &SipRequest) -> bool {
-        let tok = format!(
-            "REQ {} cseq={} from={} to={}",
+        let tok = request_token(
             r.method().as_str(),
             r.cseq().seq(),
             r.from().tag().unwrap_or_default(),
@@ -89,6 +88,17 @@ impl Observation {
         }
         true
     }
+}
+
+/// The token of a response a UA observed: `RESP <status> cseq=<n>`.
+pub fn response_token(status: u16, cseq: u32) -> String {
+    format!("RESP {status} cseq={cseq}")
+}
+
+/// The token of a request a UA observed, with its dialog identifiers:
+/// `REQ <method> cseq=<n> from=<tag> to=<tag>`.
+pub fn request_token(method: &str, cseq: u32, from_tag: &str, to_tag: &str) -> String {
+    format!("REQ {method} cseq={cseq} from={from_tag} to={to_tag}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

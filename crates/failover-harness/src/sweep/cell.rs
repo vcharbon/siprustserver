@@ -19,7 +19,8 @@ use scenario_harness::realcall::CallCtx;
 use sip_net_testkit::CaptureIndex;
 
 use super::aftermath::Aftermath;
-use super::parties::Parties;
+use super::parties::{self, Parties};
+use super::uncut::Observed;
 use super::window::{self, Windows};
 use super::SweepShape;
 use crate::cluster::Cluster;
@@ -60,6 +61,8 @@ pub struct CellReport {
     /// The nodes whose transaction layer sent held messages at their bound
     /// in the run, before the strike or after it, once each.
     pub bound_passed_on: Vec<String>,
+    /// What the parties observed and the CDRs the call left.
+    pub observed: Observed,
 }
 
 impl CellReport {
@@ -165,7 +168,8 @@ pub async fn run_cell(
         .filter(|r| r.call_ref == call_ref)
         .collect();
 
-    let mut cell = CellReport { tier: cluster.fh.tier(), ..CellReport::default() };
+    let observed = Observed::of(cluster.fh.sip_entries(), &parties::addresses(), &cdrs);
+    let mut cell = CellReport { tier: cluster.fh.tier(), observed, ..CellReport::default() };
     for pass in turn_points.all_bound_passes() {
         if !cell.bound_passed_on.contains(&pass.node) {
             cell.bound_passed_on.push(pass.node);

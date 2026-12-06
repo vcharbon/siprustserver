@@ -7,7 +7,9 @@
 //! dies (§5). What an incident may cause beyond that is the window table's
 //! ([`crate::windows`]): the cell strikes its incident on the harness, is
 //! given the incident's rows, and its measured tier decides which of the
-//! rows that fired it accepts — none in the Guaranteed tier.
+//! rows that fired it accepts — none in the Guaranteed tier, where what the
+//! parties observed and the CDRs also equal the uncut run's but for what
+//! losing one worker may add ([`uncut`]).
 //!
 //! A cell is named `<shape>/<level>/<incident>/t<k>-<point>`. The cells that
 //! fail before their correction lands are listed in a [`Ratchet`] with the
@@ -32,6 +34,7 @@ mod cell;
 mod parties;
 mod ratchet;
 pub mod report;
+pub mod uncut;
 pub mod window;
 mod witness;
 
@@ -45,6 +48,7 @@ use scenario_harness::realcall::CallEnv;
 pub use cell::{run_cell, CellReport, Cut, PRIMARY};
 pub use parties::{Parties, ALICE, BOB, BOB2, CHARLIE, MEDIA, MEDIA_ROLE};
 pub use ratchet::Ratchet;
+pub use uncut::Observed;
 
 use crate::cluster::ClusterRecipe;
 pub use crate::incident::Incident;
@@ -115,6 +119,8 @@ pub fn test_prefix(shape: &str, level: SyncLevel, incident: Incident) -> String 
 pub struct Baseline {
     pub turns: Vec<crate::turn_points::Turn>,
     pub windows: window::Windows,
+    /// What the parties observed and the CDRs the call left.
+    pub observed: Observed,
 }
 
 /// Run `shape` with no incident at `level`: the call must pass every check
@@ -125,8 +131,31 @@ pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
     let turns = in_cell(&name, || run_cell(shape, &name, None, level, false, &sink))
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
     assert!(!turns.is_empty(), "[{name}] the call took no turn at its primary");
-    let windows = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner).windows;
-    Baseline { turns, windows }
+    let report = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    Baseline { turns, windows: report.windows, observed: report.observed }
+}
+
+/// The finding of a cell that passed every other check and stands in the
+/// Guaranteed tier, struck by `incident`, whose parties or CDRs depart from
+/// the uncut run's beyond R1's exceptions ([`uncut`]).
+fn uncut_finding(
+    name: &str,
+    incident: Incident,
+    uncut: &Observed,
+    measured: &CellReport,
+) -> Option<String> {
+    if measured.tier != Some(Tier::Guaranteed) {
+        return None;
+    }
+    let found = uncut::differences(uncut, &measured.observed, uncut::serving_changes(incident));
+    let heads: Vec<&str> = found.iter().filter_map(|f| f.lines().next()).collect();
+    (!found.is_empty()).then(|| {
+        format!(
+            "[{name}] guaranteed tier: differs from the uncut run: {}\n{}",
+            heads.join("; "),
+            found.join("\n")
+        )
+    })
 }
 
 /// One cell the sweep ran: its name, what it measured, its cut point's
@@ -156,7 +185,7 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
     if incident == Incident::Split && !shape.splits_unhealed() {
         eprintln!("{prefix}: no cell, the shape is not cut by a split that never heals");
     } else {
-        let Baseline { turns, windows } = baseline(shape, level);
+        let Baseline { turns, windows, observed: uncut } = baseline(shape, level);
         for (i, turn) in turns.iter().enumerate() {
             let points = turn
                 .points()
@@ -168,8 +197,12 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
                 let cut = Some(Cut { at, incident });
                 let sink = Mutex::default();
                 let outcome = in_cell(&name, || run_cell(shape, &name, cut, level, false, &sink));
-                let failure = outcome.err().map(|payload| panic_text(payload.as_ref()));
                 let measured = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let failure = match outcome {
+                    Err(payload) => Some(panic_text(payload.as_ref())),
+                    Ok(_) => uncut_finding(&name, incident, &uncut, &measured)
+                        .inspect(|finding| eprintln!("{finding}")),
+                };
                 let window = windows.get(&at).copied().unwrap_or_default();
                 ran.push(Ran { name, at, measured, window, failure });
             }
@@ -191,11 +224,16 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
 /// unified report kept under `target/seq-reports/`: the reproduction of a
 /// failing cell. Panics on any finding.
 pub fn replay(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, at: TurnAt) {
+    let uncut = baseline(shape, level).observed;
     let name = cell_name(shape.id(), level, incident, at);
     let sink = Mutex::default();
     let cut = Some(Cut { at, incident });
     in_cell(&name, || run_cell(shape, &name, cut, level, true, &sink))
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+    let measured = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(finding) = uncut_finding(&name, incident, &uncut, &measured) {
+        panic!("{finding}");
+    }
 }
 
 /// The stack a cell runs on: a whole cluster's futures nest deep.
