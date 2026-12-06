@@ -439,9 +439,9 @@ impl Owner {
                     return true;
                 }
                 if resp.status() < 200 {
-                    // Provisional 1xx>100 — Proceeding. Ignore once Accepted (a
-                    // late provisional must not downgrade a txn that took its
-                    // final). INVITE stops retransmitting (§17.1.1.2);
+                    // Provisional 1xx>100 — Proceeding. Ignore once Completed or
+                    // Accepted (a late provisional must not downgrade a txn that
+                    // took its final). INVITE stops retransmitting (§17.1.1.2);
                     // non-INVITE continues at T2 (§17.1.2.2).
                     if state.is_active() {
                         let key = match self.clients.get_mut(branch) {
