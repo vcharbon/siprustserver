@@ -22,12 +22,16 @@ pub struct Joined {
     pub undrawn: Vec<Drawn>,
     /// Records by `<shape>/<ending>/<producer_verdict>`.
     pub classes: BTreeMap<String, u64>,
+    /// The records judged against the bound their draw states on the
+    /// caller's final ([`late_final`]).
+    pub bounded: u64,
 }
 
 /// Whether `record` ran its call to an ending the call accepts
 /// (`producer_verdict` `ok:<branch>`, or `degraded:<branch>` for one with a
 /// failed exchange) with no failure in it but the refused in-dialog requests
-/// its draw asked for ([`Drawn::refusals`]).
+/// its draw asked for ([`Drawn::refusals`]), its final inside the bound its
+/// draw states ([`late_final`]).
 pub fn record_passed(record: &Value, draw: Option<&Drawn>) -> bool {
     let side = |f: &Value, r: Requester| match r {
         Requester::Caller => f["leg"].is_null(),
@@ -46,6 +50,23 @@ pub fn record_passed(record: &Value, draw: Option<&Drawn>) -> bool {
         && record["producer_verdict"]
             .as_str()
             .is_some_and(|v| v.starts_with("ok:") || v.starts_with("degraded:"))
+        && late_final(record, draw).is_none()
+}
+
+/// The caller's final, or the instant it stopped waiting for one, past the
+/// bound `draw` states ([`Drawn::final_within`]): `(took_ms, bound_ms)`, both
+/// from the INVITE. Only a call the platform answered 100 is judged.
+pub fn late_final(record: &Value, draw: Option<&Drawn>) -> Option<(i64, i64)> {
+    let bound = i64::try_from(draw?.final_within?.as_millis()).ok()?;
+    let (started, ended) = bounded_setup(record)?;
+    let took = ended - started;
+    (took > bound).then_some((took, bound))
+}
+
+/// The INVITE's and the final's instants of a call the platform answered 100.
+fn bounded_setup(record: &Value) -> Option<(i64, i64)> {
+    record["trying_at_ms"].as_i64()?;
+    Some((record["started_at_ms"].as_i64()?, record["setup_ended_at_ms"].as_i64()?))
 }
 
 /// Join `records` to `draws` (by token, as [`crate::drawn`] holds them), each
@@ -60,10 +81,15 @@ pub fn join(records: &[Value], draws: &BTreeMap<String, Drawn>) -> Joined {
         let text = |k: &str| r[k].as_str().unwrap_or("?").to_string();
         let class = format!("{}/{}/{}", text("shape"), text("ending"), text("producer_verdict"));
         *joined.classes.entry(class).or_default() += 1;
+        if draw.is_some_and(|d| d.final_within.is_some()) && bounded_setup(r).is_some() {
+            joined.bounded += 1;
+        }
+        let late = late_final(r, draw);
         let line = json!({
             "record": r,
             "seed": draw.map(|d| format!("{:#x}", d.seed)),
             "draw": draw.map(|d| d.desc.clone()),
+            "late_final": late.map(|(took, bound)| json!({"took_ms": took, "bound_ms": bound})),
         });
         match draw {
             Some(d) => {
@@ -105,6 +131,7 @@ mod tests {
             call_id: call_id.into(),
             desc: format!("draw {seed:#x}"),
             refusals: vec![(Requester::Caller, "INVITE", 488)],
+            final_within: None,
         }
     }
 
@@ -191,5 +218,35 @@ mod tests {
         assert!(!record_passed(&refused("INVITE", 500), Some(&d)));
         assert!(!record_passed(&refused("UPDATE", 488), Some(&d)));
         assert!(!record_passed(&refused("INVITE", 488), None));
+    }
+
+    /// A call whose draw bounds its final fails when the final, or the
+    /// instant the caller stopped waiting, comes past the bound from its
+    /// INVITE; at the bound it passes. A call the platform never answered 100
+    /// is not judged on it, and a draw stating no bound judges none.
+    #[test]
+    fn a_final_past_the_bound_its_draw_states_fails_the_call() {
+        let id = "fz-0000000000000001-0-1@x";
+        let bounded =
+            Drawn { final_within: Some(std::time::Duration::from_millis(900)), ..draw(1, id) };
+        let draws = BTreeMap::from([("t1".to_string(), bounded.clone())]);
+        let timed = |trying: Value, ended: i64| {
+            let mut r = record(id, "rejected", "ok:rejected");
+            r["started_at_ms"] = json!(100);
+            r["trying_at_ms"] = trying;
+            r["setup_ended_at_ms"] = json!(ended);
+            r
+        };
+        let late = join(&[timed(json!(101), 1001)], &draws);
+        assert_eq!(late.failed.len(), 1);
+        assert_eq!(late.failed[0]["late_final"], json!({"took_ms": 901, "bound_ms": 900}));
+        assert_eq!(late.bounded, 1);
+        let at_bound = join(&[timed(json!(101), 1000)], &draws);
+        assert!(at_bound.failed.is_empty() && at_bound.bounded == 1);
+        let no_trying = join(&[timed(Value::Null, 5000)], &draws);
+        assert!(no_trying.failed.is_empty() && no_trying.bounded == 0);
+        let unbounded = BTreeMap::from([("t1".to_string(), draw(1, id))]);
+        let free = join(&[timed(json!(101), 5000)], &unbounded);
+        assert!(free.failed.is_empty() && free.bounded == 0);
     }
 }

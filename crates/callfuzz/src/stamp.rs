@@ -24,6 +24,9 @@ pub struct Drawn {
     /// (§14.1); and `420` to the sender of a request requiring an extension no
     /// party implements, of its UAS (§8.2.2.3) or of a proxy (§16.3).
     pub refusals: Vec<(Requester, &'static str, u16)>,
+    /// The bound the caller's final to its INVITE arrives within, counted
+    /// from the INVITE, when the draw states one ([`seal_bounded`]).
+    pub final_within: Option<std::time::Duration>,
 }
 
 /// Whose in-dialog request a drawn final answers.
@@ -72,6 +75,9 @@ pub(crate) fn refusals(call: &ActorCall) -> Vec<(Requester, &'static str, u16)> 
     out
 }
 
+/// The draw's token stating the bound on the caller's final, before its ms.
+pub const FINAL_BOUND: &str = "final<=";
+
 /// The prefix of a stamped Call-ID; the seed's 16 hex digits follow it.
 pub const STAMP_PREFIX: &str = "fz-";
 
@@ -118,6 +124,24 @@ pub fn seed_of_call_id(call_id: &str) -> Option<u64> {
 /// `FUZZ-DRAW <call-id user> seed=… <desc>` line on stderr. An INVITE that
 /// states its own Call-ID keeps it, and the log names it.
 pub fn seal(call: &mut ActorCall, seed: u64, token: &str, desc: String, log: bool) {
+    seal_bounded(call, seed, token, desc, log, None);
+}
+
+/// [`seal`], the caller's final to the call's INVITE bound to `final_within`
+/// of it when stated: the draw ends in `final<=<ms>ms`, which a judge reading
+/// only the `FUZZ-DRAW` line finds there too.
+pub fn seal_bounded(
+    call: &mut ActorCall,
+    seed: u64,
+    token: &str,
+    desc: String,
+    log: bool,
+    final_within: Option<std::time::Duration>,
+) {
+    let desc = match final_within {
+        Some(b) => format!("{desc} {FINAL_BOUND}{}ms", b.as_millis()),
+        None => desc,
+    };
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let mut used = format!("{STAMP_PREFIX}{seed:016x}-{n}-{}@fuzz.invalid", run_nonce());
     for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
@@ -132,7 +156,7 @@ pub fn seal(call: &mut ActorCall, seed: u64, token: &str, desc: String, log: boo
         let id = used.split('@').next().unwrap_or(&used);
         eprintln!("FUZZ-DRAW {id} seed={seed:#018x} {desc}");
     }
-    let draw = Drawn { seed, call_id: used, desc, refusals: refusals(call) };
+    let draw = Drawn { seed, call_id: used, desc, refusals: refusals(call), final_within };
     drawn().lock().unwrap_or_else(PoisonError::into_inner).insert(token.to_string(), draw);
 }
 
