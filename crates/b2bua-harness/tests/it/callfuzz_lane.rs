@@ -14,17 +14,19 @@
 //! `CALLFUZZ_ALL_CHARS=1` draws the all-chars values (`FuzzConfig::all_chars`).
 //! A failure names each failing call's seed and draw.
 //!
-//! `CALLFUZZ_DROP` and `CALLFUZZ_LATE` (percent of datagrams, default 0) put
+//! `CALLFUZZ_DROP` and `CALLFUZZ_LATE` (percent of datagrams, default 2) put
 //! the call on a lossy network ([`faults`]); a call replays with its faults,
 //! which its draw counts. A call one of whose requests a later one overtook
 //! after a loss, refused 500 for it, may fail on that request's transaction
 //! or its direct consequence on the request's leg; the other nets judge it
 //! still ([`overtaken`]).
 //!
-//! `CALLFUZZ_ECHO` (percent of calls, default 0) makes one drawn party of the
+//! `CALLFUZZ_ECHO` (percent of calls, default 5) makes one drawn party of the
 //! call an echo peer at a drawn pace ([`Harness::echo_party`]), with or
 //! without the lossy network. The B2BUA drawing an echo peer's copies of one
 //! message past [`ECHO_CAP`](scenario_harness::echo::ECHO_CAP) fails the call.
+//! `CALLFUZZ_CLEAN=1` sets all three to 0 and refuses a rate stated beside it;
+//! a seed a clean run failed replays with it.
 
 mod faults;
 mod overtaken;
@@ -59,6 +61,16 @@ const ECHO_PARTIES: [&str; 3] = ["alice", "bob", "charlie"];
 fn echo_of(seed: u64, pct: u64) -> Option<(&'static str, std::time::Duration)> {
     let mut rng = Rng::new(seed ^ ECHO_SALT);
     rng.chance(pct).then(|| (*rng.pick(&ECHO_PARTIES), *rng.pick(&ECHO_PACES)))
+}
+
+/// The fault rate `name`, percent: `default` when unset, 0 on a clean run,
+/// which refuses a rate stated beside it.
+fn fault(name: &str, default: u64, clean: bool) -> u64 {
+    match (knob(name), clean) {
+        (Some(_), true) => panic!("{name} with CALLFUZZ_CLEAN=1: a clean run has no faults"),
+        (None, true) => 0,
+        (n, false) => n.unwrap_or(default),
+    }
 }
 
 fn knob(name: &str) -> Option<u64> {
@@ -205,11 +217,10 @@ async fn fuzzed_calls_through_the_b2bua() {
     };
     let calls = if config.call_seed.is_some() { 1 } else { calls };
     let from = knob("CALLFUZZ_FROM").unwrap_or(0);
-    let faults = Faults {
-        drop: knob("CALLFUZZ_DROP").unwrap_or(0),
-        late: knob("CALLFUZZ_LATE").unwrap_or(0),
-    };
-    let echo = knob("CALLFUZZ_ECHO").unwrap_or(0);
+    let clean = knob("CALLFUZZ_CLEAN") == Some(1);
+    let faults =
+        Faults { drop: fault("CALLFUZZ_DROP", 2, clean), late: fault("CALLFUZZ_LATE", 2, clean) };
+    let echo = fault("CALLFUZZ_ECHO", 5, clean);
     let mut failed = Vec::new();
     for i in from..from + calls {
         if let Err(why) = fuzz_one(config, faults, echo, i).await {
