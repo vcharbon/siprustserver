@@ -35,7 +35,6 @@ crates/http-net-testkit/tests/it/scripted.rs 921
 crates/loadgen/tests/it/fake_net.rs 869
 crates/loadgen/tests/it/smoke.rs 2656
 crates/pivot-interpreter/src/plan.rs 1493
-crates/pivot-interpreter/src/render/tests.rs 856
 crates/pivot-schema/tests/it/lint.rs 2890
 crates/rfc-rules/src/rules/cseq/tests.rs 815
 crates/rfc-rules/src/verdict/evidence.rs 1659
