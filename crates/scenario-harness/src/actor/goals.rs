@@ -101,7 +101,10 @@ pub enum FinalAssert {
 /// observed so far: a request that echoes one it took (an MSCML response
 /// naming its command's id, RFC 5022 §4).
 #[derive(Clone)]
-pub struct BodyFrom(pub std::sync::Arc<dyn Fn(&StateInner) -> Vec<u8> + Send + Sync>);
+pub struct BodyFrom(pub std::sync::Arc<BodyFn>);
+
+/// What a [`BodyFrom`] runs: the call's observed state in, the body out.
+pub type BodyFn = dyn Fn(&StateInner) -> Vec<u8> + Send + Sync;
 
 impl std::fmt::Debug for BodyFrom {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

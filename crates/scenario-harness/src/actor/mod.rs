@@ -112,8 +112,8 @@ pub use delta::{
 };
 pub use ending::{Branch, Ending, Expect};
 pub use goals::{
-    Barrier, BodyExpect, BodyFrom, EarlyId, FinalAssert, Goal, GoalCursor, GoalStep, HeldFinal,
-    Provisional, RequestKind,
+    Barrier, BodyExpect, BodyFn, BodyFrom, EarlyId, FinalAssert, Goal, GoalCursor, GoalStep,
+    HeldFinal, Provisional, RequestKind,
 };
 pub use ledger::{CseqStreamKey, ObligationKey, ObligationKind, ObligationLedger};
 pub use lost_provisional::provisional_lost;
