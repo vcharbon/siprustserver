@@ -30,6 +30,29 @@ fn a_missing_ack_is_explained_by_its_loss_or_the_2xx_s() {
     }
 }
 
+/// §13.2.2.4: the UAC ACKs every copy of the 2xx it takes, a retransmission
+/// included, after its own BYE too: one lost ACK explains one copy taken.
+#[test]
+fn each_copy_of_the_2xx_taken_owes_its_ack() {
+    let ack = |at: u64| taken(&request(A, B, "ACK", 1, "z9hG4bK-a"), Fate::Lost, at);
+    let at_alice = |places: &[u64]| -> Vec<Datagram> {
+        places.iter().map(|&at| taken(&ok(), Fate::Delivered, at)).collect()
+    };
+    let explain = |lost: Vec<Datagram>, repeated| ack_missing(&facts_with(lost, repeated), &ok());
+    assert_eq!(explain(vec![ack(2)], at_alice(&[1, 3])), Explanation::NotExplained, "two taken");
+    assert_eq!(explain(vec![ack(2), ack(4)], at_alice(&[1, 3])), Explanation::Explained);
+    let sent_by_bob = |fates: &[Fate]| -> Vec<Datagram> {
+        fates.iter().enumerate().map(|(at, &fate)| sent(&ok(), fate, 10 + at as u64)).collect()
+    };
+    let one_lost_two_taken =
+        [sent_by_bob(&[Fate::Delivered, Fate::Lost, Fate::Delivered]), vec![ack(11)]];
+    assert_eq!(
+        ack_missing(&facts(one_lost_two_taken.concat()), &ok()),
+        Explanation::NotExplained,
+        "a 2xx copy lost, two taken, one ACK lost"
+    );
+}
+
 /// RFC 3262 §4: a missing PRACK is explained by a PRACK naming the
 /// provisional lost toward the UAS, or by every copy of the provisional lost.
 #[test]

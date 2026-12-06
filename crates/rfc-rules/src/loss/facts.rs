@@ -140,13 +140,58 @@ pub struct Datagram {
 #[derive(Debug, Clone, Default)]
 pub struct LossFacts {
     pub datagrams: Vec<Datagram>,
+    /// Every copy of each message a record states more than one copy of and
+    /// no loss or hold touched: what counts the copies a taker took of a
+    /// re-sent message. A provider that states none
+    /// leaves it empty, and each such message reads as taken once.
+    pub repeated: Vec<Datagram>,
 }
 
 impl LossFacts {
     /// Whether a copy the loss model dropped, travelling from `src` to `dst`,
     /// is one `which` admits.
     pub(super) fn lost(&self, src: &str, dst: &str, which: impl Fn(&Datagram) -> bool) -> bool {
-        self.datagrams.iter().any(|d| d.fate == Fate::Lost && d.ident.between(src, dst) && which(d))
+        self.lost_count(src, dst, which) > 0
+    }
+
+    /// How many copies the loss model dropped, travelling from `src` to `dst`,
+    /// `which` admits.
+    pub(super) fn lost_count(
+        &self,
+        src: &str,
+        dst: &str,
+        which: impl Fn(&Datagram) -> bool,
+    ) -> usize {
+        let lost = |d: &&Datagram| d.fate == Fate::Lost && d.ident.between(src, dst) && which(d);
+        self.datagrams.iter().filter(lost).count()
+    }
+
+    /// The place of the first copy any record states travelling from `src`
+    /// to `dst` that `which` admits, lost, held or delivered.
+    pub(super) fn first_at(
+        &self,
+        src: &str,
+        dst: &str,
+        which: impl Fn(&Datagram) -> bool,
+    ) -> Option<u64> {
+        let all = self.datagrams.iter().chain(&self.repeated);
+        all.filter(|d| d.ident.between(src, dst) && which(d)).map(|d| d.at).min()
+    }
+
+    /// The places of the copies of `m` its taker took: as its taker's record
+    /// states them where it states any, else its sender's copies the loss
+    /// model kept, a held copy taken late. `None` where no record states a
+    /// copy: it went once and arrived.
+    pub(super) fn taken(&self, m: &Ident) -> Option<Vec<u64>> {
+        let stated = |side: Side| -> Vec<&Datagram> {
+            let all = self.datagrams.iter().chain(&self.repeated);
+            all.filter(|d| d.side == side && m.copied_by(&d.ident)).collect()
+        };
+        [Side::Taker, Side::Sender]
+            .into_iter()
+            .map(stated)
+            .find(|c| !c.is_empty())
+            .map(|c| c.into_iter().filter(|d| d.fate != Fate::Lost).map(|d| d.at).collect())
     }
 
     /// The copies of `m` one record states: its sender's where that record

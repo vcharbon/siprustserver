@@ -9,3 +9,11 @@ In `crates/`: `rfc-rules/src/loss.rs` and `loss/` (the loss-fact view, the expla
 of `sip-net-testkit/src/rfc_audit/wire_adapter/`, `loadgen/src/loss_store.rs` and
 `loss_store/` (a load call's store), `scenario-harness/src/dialogs/loss_vantage.rs` (a dialog
 table's view), `sip-net-testkit/src/hold.rs` (which datagrams a random fault model may hold).
+
+## Providers agree
+
+On the same call, run on one thread with no copy held or duplicated and every copy of a message
+within 64·T1 of the one before, the two providers state the same copies of the lost messages in
+the same order, so every explanation answers alike (`loadgen` `tests/it/loss_views.rs`). The
+copies of a message sent more than once that no loss touched are stated by the recording alone:
+the store states none, and each such message reads as taken once.

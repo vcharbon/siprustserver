@@ -46,6 +46,23 @@ fn only_the_owed_rejection_lost_explains_its_absence() {
     );
 }
 
+/// §17.2.2: a copy of the request Bob took after the rejection's first copy
+/// owes the rejection again; one taken before it, the transaction absorbs.
+#[test]
+fn each_copy_taken_after_the_rejection_owes_one_more() {
+    let owed = (405, Owed::Allow);
+    let rejection = |at: u64| Datagram { at, ..lost_final(405, ("FROBNICATE", 1), true) };
+    let copies = |places: &[u64]| -> Vec<Datagram> {
+        places.iter().map(|&at| taken(&frobnicate(), Fate::Delivered, at)).collect()
+    };
+    let explain = |lost: Vec<Datagram>, places: &[u64]| {
+        owed_final_lost(&facts_with(lost, copies(places)), &frobnicate(), owed)
+    };
+    assert_eq!(explain(vec![rejection(2)], &[1, 1]), Explanation::Explained, "absorbed");
+    assert_eq!(explain(vec![rejection(2)], &[1, 3]), Explanation::NotExplained, "not re-sent");
+    assert_eq!(explain(vec![rejection(2), rejection(4)], &[1, 3]), Explanation::Explained);
+}
+
 /// Alice's BYE (CSeq 2) on the request's dialog.
 fn bye() -> Ident {
     request(A, B, "BYE", 2, "z9hG4bK-b")

@@ -102,7 +102,12 @@ impl LossVantage {
         let datagrams = self.lane.facts().datagrams.into_iter().filter(on_dialog).collect();
         let ends = (ident.src.as_str(), ident.dst.as_str());
         let numbers = (last, ident.cseq);
-        loss::cseq_gap(&LossFacts { datagrams }, ends, &ident.call_id, numbers)
+        loss::cseq_gap(
+            &LossFacts { datagrams, ..LossFacts::default() },
+            ends,
+            &ident.call_id,
+            numbers,
+        )
     }
 
     /// **RFC 3261 §15.1.1, §12.2.2.** `request`, taken from `sender`, on a

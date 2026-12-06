@@ -53,7 +53,13 @@ fn taken(ident: &Ident, fate: Fate, at: u64) -> Datagram {
 }
 
 fn facts(datagrams: Vec<Datagram>) -> LossFacts {
-    LossFacts { datagrams }
+    LossFacts { datagrams, ..LossFacts::default() }
+}
+
+/// `datagrams` stated as copies, and `repeated` as the copies of messages
+/// sent more than once that no loss touched.
+fn facts_with(datagrams: Vec<Datagram>, repeated: Vec<Datagram>) -> LossFacts {
+    LossFacts { datagrams, repeated }
 }
 
 /// Endpoints match by socket where one side names no lane label, and by

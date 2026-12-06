@@ -31,7 +31,8 @@ struct Recorded<'e> {
 }
 
 /// The loss facts of `events`: every copy of every message one record shows a
-/// copy of lost, in event order. A send whose own call recorded its loss is one
+/// copy of lost, in event order, and apart every copy of each message one
+/// record shows more than once and none lost. A send whose own call recorded its loss is one
 /// lost copy; a `SendLost` no send claims is a lost re-send; a `ReEmit` a
 /// delivered one.
 pub(crate) fn of(events: &[Stamped<SignalingNetworkEvent>]) -> LossFacts {
@@ -86,10 +87,19 @@ pub(crate) fn of(events: &[Stamped<SignalingNetworkEvent>]) -> LossFacts {
             chain.push(copy);
         }
     }
+    let (touched, repeated): (Vec<_>, Vec<_>) = chains
+        .into_iter()
+        .filter(|chain| chain.len() > 1 || chain.iter().any(|c| c.fate != Fate::Delivered))
+        .partition(|chain| chain.iter().any(|c| c.fate != Fate::Delivered));
+    LossFacts { datagrams: stated(touched), repeated: stated(repeated) }
+}
+
+/// Every copy of `chains`, each with its message's identity and marks, in
+/// event order.
+fn stated(chains: Vec<Vec<Recorded<'_>>>) -> Vec<Datagram> {
     let parser = crate::rfc_audit::lenient_parser();
     let mut datagrams: Vec<Datagram> = chains
         .into_iter()
-        .filter(|chain| chain.iter().any(|c| c.fate != Fate::Delivered))
         .filter_map(|chain| {
             let first = chain.first()?;
             let parsed = parser.parse(first.raw).ok()?;
@@ -105,7 +115,7 @@ pub(crate) fn of(events: &[Stamped<SignalingNetworkEvent>]) -> LossFacts {
         .flatten()
         .collect();
     datagrams.sort_by_key(|d| d.at);
-    LossFacts { datagrams }
+    datagrams
 }
 
 /// The identity of `copy`, read off its parsed bytes as the message view

@@ -34,7 +34,8 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
    (its ends, kind, Call-ID, CSeq, branch, tags), the header marks the explanations read
    (`Allow`, `Unsupported`, `RSeq`, `RAck`, via `sip-message`), the copy's fate (delivered,
    lost, held), its record (sender's or taker's) and its place in that record's total order.
-   `Msg` and its repeat mark are unchanged. No rule reads the view. The capture census
+   The recording also states apart the copies of a message re-sent with no loss: a missing ACK or owed final is explained only where the lost answers cover every
+   trigger copy that owed one. `Msg` and its repeat mark are unchanged. No rule reads the view. The capture census
    supplies none: its output cannot move.
 3. **Three answers.** Explained, not explained, or can't tell from this vantage. Can't tell is
    returned only where a recorded loss of the message the finding rests on stands and the
@@ -54,10 +55,8 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
    record, ends and bytes; a delivered copy older than a transaction's lifetime (64·T1) is not
    in a later lost copy's chain. It keeps a UA's departures only while one of the UA's own
    early dialogs is open, plus the departure of any request with a lost copy sent under a tag
-   that opened an early dialog. On the same call, run on one thread with no copy held or
-   duplicated and every copy of a message within 64·T1 of the one before, the two providers
-   state the same copies in the same order, so every explanation answers alike (`loadgen`
-   `tests/it/loss_views.rs`).
+   that opened an early dialog. Where the two providers agree: the
+   [appendix](appendix/0071-loss-is-explained-in-rfc-rules-beside-the-rules.md#providers-agree).
 5. **Rules stay batch.** A rule judges a call's whole stream after its traffic, an explanation
    reads the whole call's facts; an in-run judge (§7) reads them as they stand when it judges.
    An unsampled load call runs no rules.

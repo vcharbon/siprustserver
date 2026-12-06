@@ -164,7 +164,7 @@ impl Copies {
             })
             .collect();
         datagrams.sort_by_key(|d| d.at);
-        LossFacts { datagrams }
+        LossFacts { datagrams, ..LossFacts::default() }
     }
 }
 

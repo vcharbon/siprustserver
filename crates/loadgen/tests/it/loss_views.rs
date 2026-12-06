@@ -41,7 +41,7 @@ fn by_order(facts: &LossFacts) -> LossFacts {
     for (rank, d) in datagrams.iter_mut().enumerate() {
         d.at = 2 * (rank as u64 + 1);
     }
-    LossFacts { datagrams }
+    LossFacts { datagrams, ..LossFacts::default() }
 }
 
 /// Every field of a copy.

@@ -56,7 +56,10 @@ impl LaneLosses for Lane {
             side: Side::Taker,
             at: at as u64,
         };
-        LossFacts { datagrams: self.lost.iter().enumerate().map(copy).collect() }
+        LossFacts {
+            datagrams: self.lost.iter().enumerate().map(copy).collect(),
+            ..LossFacts::default()
+        }
     }
 
     fn stamp(&self) -> Option<u64> {
