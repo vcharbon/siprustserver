@@ -137,7 +137,7 @@ pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
 
 /// The finding of a cell that passed every other check and stands in the
 /// Guaranteed tier, struck by `incident`, whose parties or CDRs depart from
-/// the uncut run's beyond R1's exceptions ([`uncut`]).
+/// the uncut run's beyond what losing one worker may add ([`uncut`]).
 fn uncut_finding(
     name: &str,
     incident: Incident,

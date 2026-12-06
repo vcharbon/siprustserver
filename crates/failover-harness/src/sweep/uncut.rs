@@ -121,9 +121,9 @@ pub fn serving_changes(incident: Incident) -> usize {
     }
 }
 
-/// How `cut` departs from `uncut` beyond R1's exceptions, `serving_changes`
-/// changes of serving node granting each party as many extra 100 Trying;
-/// one line per difference, empty when none.
+/// How `cut` departs from `uncut` beyond what losing one worker may add,
+/// `serving_changes` changes of serving node granting each party as many
+/// extra 100 Trying; one line per difference, empty when none.
 pub fn differences(uncut: &Observed, cut: &Observed, serving_changes: usize) -> Vec<String> {
     let mut found = Vec::new();
     let mut twice_left = 1;
@@ -174,8 +174,8 @@ fn name_of<'a>(tag: &'a str, tags: &mut HashMap<&'a str, String>) -> String {
     tags.entry(tag).or_insert_with(|| format!("t{next}")).clone()
 }
 
-/// Where a party's `cut` tokens depart from its `uncut` ones beyond R1's
-/// exceptions: an extra 100 Trying, up to `trying_left`; an unreliable
+/// Where a party's `cut` tokens depart from its `uncut` ones beyond what
+/// losing one worker may add: an extra 100 Trying, up to `trying_left`; an unreliable
 /// provisional missing; a request again, up to `twice_left` over the cell.
 fn party_difference(
     uncut: &[(String, &Seen)],
