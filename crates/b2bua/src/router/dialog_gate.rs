@@ -5,8 +5,8 @@
 //! each under the call's stated headers — and whether another owner served
 //! the call is read off this node's topology for the ACK the verdict asks it
 //! of. An ACK that proves nothing on a call no other owner served is counted,
-//! and so is a 2xx to an INVITE whose round ended; a 1xx past its INVITE's
-//! non-2xx final is dropped uncounted.
+//! and so is a 2xx to an INVITE whose round ended; a 1xx to a leg's dialling
+//! INVITE past its non-2xx final is dropped uncounted.
 
 use call::helpers::Resolved;
 use call::Call;

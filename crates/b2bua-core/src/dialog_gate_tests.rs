@@ -510,10 +510,13 @@ fn a_callee_1xx_after_its_invites_non_2xx_final_reaches_no_rule() {
         assert!(matches!(before, Verdict::Pass(_)), "ringing, a 180 under {tag}: {before:?}");
     }
     let rejected = call_with_callee_rung(Some(603));
-    let passed: Vec<(&str, Verdict)> = [RING_TAG, FORK_TAG]
+    let after: Vec<(&str, Verdict)> = [RING_TAG, FORK_TAG]
         .into_iter()
         .map(|tag| (tag, callee_180_verdict(&rejected, tag)))
-        .filter(|(_, after)| matches!(after, Verdict::Pass(_)))
         .collect();
-    assert!(passed.is_empty(), "after the 603, these 180s reach the rules: {passed:?}");
+    assert_eq!(
+        after,
+        [(RING_TAG, Verdict::LateProvisional), (FORK_TAG, Verdict::LateProvisional)],
+        "after the 603, each 180 is a late provisional"
+    );
 }
