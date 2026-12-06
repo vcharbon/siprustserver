@@ -79,6 +79,52 @@ fn a_report_closes_the_older_plays_it_superseded() {
     );
 }
 
+/// Two reports other than `stopped` before the type's next request answer
+/// the two open plays, oldest first.
+#[test]
+fn reports_before_the_next_request_answer_the_newest_plays_oldest_first() {
+    assert_eq!(
+        answered(vec![
+            request("s1", "play"),
+            request("s2", "play"),
+            response("r1", "play", false),
+            response("r2", "play", false),
+        ]),
+        answers(&[("r1", Some("s1")), ("r2", Some("s2"))])
+    );
+}
+
+/// Two such reports with three plays open answer the newest two, oldest
+/// first, and close the oldest.
+#[test]
+fn reports_fewer_than_the_open_plays_close_the_oldest() {
+    assert_eq!(
+        answered(vec![
+            request("s1", "play"),
+            request("s2", "play"),
+            request("s3", "play"),
+            response("r1", "play", false),
+            response("r2", "play", false),
+            response("r3", "play", true),
+        ]),
+        answers(&[("r1", Some("s2")), ("r2", Some("s3")), ("r3", None)])
+    );
+}
+
+/// Two reports of one step, in body order, pair like two steps' reports.
+#[test]
+fn two_reports_of_one_step_answer_the_newest_plays_oldest_first() {
+    let paired = pair(vec![
+        request("s1", "play"),
+        request("s2", "play"),
+        response("r1", "play", false),
+        response("r1", "play", false),
+    ]);
+    let steps: Vec<Option<&str>> =
+        paired["r1"].iter().map(|at| at.as_ref().map(|at| at.step.as_str())).collect();
+    assert_eq!(steps, [Some("s1"), Some("s2")]);
+}
+
 /// Each command type pairs on its own: a stop's response answers the stop,
 /// the stopped play's answers the play, whatever their order.
 #[test]

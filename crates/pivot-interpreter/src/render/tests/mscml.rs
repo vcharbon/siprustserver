@@ -526,3 +526,61 @@ fn a_counterpart_the_response_cannot_answer_falls_back_to_the_oldest() {
         "the play is answered and nothing else is open"
     );
 }
+
+/// Two end-of-file reports in one body, after two plays the steps took: the
+/// capture's pairing gives them the two plays in order, as the replay sends
+/// them.
+#[test]
+fn two_paired_reports_in_one_body_answer_their_plays_in_order() {
+    use crate::mscml::pairing::{pair, Recorded};
+    let dir = std::env::temp_dir().join(format!("pivot-render-mscml-mp4-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let report = |n: u8| {
+        mscml_body(&format!(r#"<response request="play" code="200" reason="EOF" n="{n}"/>"#))
+    };
+    std::fs::write(dir.join("first.xml"), report(1)).unwrap();
+    std::fs::write(dir.join("second.xml"), report(2)).unwrap();
+    let part = |reference: &str| pivot_schema::body::Part {
+        content_type: MSCML.into(),
+        reference: reference.into(),
+        rewrite: vec![],
+        mode: Some(pivot_schema::body::BodyMode::Frozen),
+        compare: None,
+        content_id: None,
+        headers: vec![],
+        cid_linked: vec![],
+    };
+    let body = Body::Multipart(pivot_schema::body::MultipartBody {
+        multipart: pivot_schema::body::Multipart {
+            content_type: "multipart/mixed".into(),
+            parts: vec![part("first.xml"), part("second.xml")],
+        },
+    });
+    let requests = taken(&[
+        ("s1", r#"<request><play id="p-1"/></request>"#),
+        ("s2", r#"<request><play id="p-2"/></request>"#),
+    ]);
+    let play = |step: &str| Recorded::Request {
+        at: crate::mscml::RecordedRequest { step: step.into(), nth: 0 },
+        command: "play".into(),
+    };
+    let ended = || Recorded::Response { step: "s3".into(), request: "play".into(), stopped: false };
+    let paired = pair([play("s1"), play("s2"), ended(), ended()]);
+    let (bytes, _) = load_body(
+        &body,
+        &dir,
+        &Booking::new("127.0.0.1", 40000),
+        "B",
+        &mut Echo::new(&requests, &paired["s3"]),
+    )
+    .unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    let first = text.find(r#"id="p-1""#).expect("the first report echoes p-1");
+    let second = text.find(r#"id="p-2""#).expect("the second report echoes p-2");
+    assert!(first < second, "the plays are answered in order:\n{text}");
+    assert!(
+        text.contains(r#"<response id="p-1" request="play" code="200" reason="EOF" n="1"/>"#),
+        "{text}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

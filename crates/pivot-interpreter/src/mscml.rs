@@ -15,7 +15,7 @@
 //! one. Any other response rides as recorded. The MSCML reading and writing
 //! is `sip_message::mscml`'s; this module binds it to run state.
 
-mod pairing;
+pub(crate) mod pairing;
 
 pub use pairing::{Counterparts, RecordedRequest};
 
