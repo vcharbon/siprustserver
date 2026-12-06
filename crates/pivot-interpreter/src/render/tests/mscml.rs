@@ -471,6 +471,25 @@ fn a_response_answers_the_request_standing_for_its_counterpart() {
     );
 }
 
+/// The counterpart names neither the oldest nor the latest open request: the
+/// response answers the one the step took, whatever its place.
+#[test]
+fn a_counterpart_between_two_open_requests_is_answered() {
+    let mut requests = taken(&[
+        ("s1", r#"<request><play id="p-1"/></request>"#),
+        ("s2", r#"<request><play id="p-2"/></request>"#),
+        ("s3", r#"<request><play id="p-3"/></request>"#),
+    ]);
+    assert_eq!(
+        emitted_answering(
+            &mscml_body(r#"<response request="play" code="200" reason="stopped"/>"#),
+            &mut requests,
+            Some("s2")
+        ),
+        mscml_body(r#"<response id="p-2" request="play" code="200" reason="stopped"/>"#)
+    );
+}
+
 /// The live client played with the other clip command at the step the
 /// counterpart names: the response names that command and takes its id.
 #[test]
