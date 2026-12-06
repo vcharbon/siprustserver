@@ -279,6 +279,23 @@ fn an_invite_server_transaction_ends_with_its_own_timers() {
     assert!(past.is_empty(), "past 64·T1, a new INVITE: {past:?}");
 }
 
+/// §17.2.1: the first ACK of a non-2xx final moves the transaction to
+/// Confirmed, and Timer I ends it T4 after that ACK. Later ACK copies are
+/// absorbed and restart nothing. A copy of the INVITE arriving past that end
+/// opens a new transaction, whose final is its own.
+#[test]
+fn an_acked_invite_server_transaction_ends_t4_after_its_first_ack() {
+    let copy = |at_us| req(at_us, "z9hG4bK-1", "INVITE");
+    let ack = |at_us| req(at_us, "z9hG4bK-1", "ACK");
+    let ends = 200_000 + T4_US;
+    let inside = eval(&[inv(1_000, 491), ack(200_000), copy(ends - 1), inv(ends, 500)]);
+    assert!(inside.len() == 1 && inside[0].violated(), "inside Timer I: {inside:?}");
+    let past = eval(&[inv(1_000, 491), ack(200_000), copy(ends), inv(ends + 1_000, 500)]);
+    assert!(past.is_empty(), "past Timer I, a new INVITE: {past:?}");
+    let acks = [inv(1_000, 491), ack(200_000), ack(4_000_000), copy(ends), inv(ends + 1_000, 500)];
+    assert!(eval(&acks).is_empty(), "an ACK copy restarts no Timer I: {:?}", eval(&acks));
+}
+
 /// Without a branch the finals cannot be split into transactions, so an
 /// endpoint that answered more than once at this vantage is UNDECIDABLE —
 /// the rule never guesses which answers belonged together.
