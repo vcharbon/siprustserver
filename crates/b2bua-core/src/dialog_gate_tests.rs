@@ -1,13 +1,15 @@
 //! The dialog gate's table (ADR-0041): which dialog state takes which request,
-//! what a caller-facing dialog the caller was never shown names, and the 420
-//! to a request requiring an option tag this stack does not understand.
+//! what a caller-facing dialog the caller was never shown names, the 420 to a
+//! request requiring an option tag this stack does not understand, and a
+//! callee's 1xx past its INVITE's final.
 
 use b2bua_sdk::event::CallEvent;
 use call::{Call, CallModelState, Dialog, DialogEnd, DialogState, EndingBy};
 use sip_message::header::{HeaderName, HeaderValue};
-use sip_message::{Method, SipMessage, SipRequest};
+use sip_message::parser::custom::CustomParser;
+use sip_message::{Method, SipMessage, SipParser, SipRequest};
 
-use super::{admission, note_in_order, request_verdict, Admission, Verdict};
+use super::{admission, note_in_order, request_verdict, verdict, Admission, Verdict};
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::test_call::{invite, src};
@@ -449,4 +451,69 @@ fn an_ending_dialog_refuses_the_extension_before_its_answer_and_the_order_check(
     let late = requiring(caller_request(Method::Info, 4), "x-nonexistent");
     assert_eq!(request_verdict(&call, "a", &late).status(), Some(420));
     assert_eq!(request_verdict(&call, "a", &caller_request(Method::Info, 4)), Verdict::OutOfOrder);
+}
+
+/// The To-tag the callee on `b-1` rang under first.
+const RING_TAG: &str = "ring-a";
+/// The To-tag of a second early dialog the callee's INVITE forked to.
+const FORK_TAG: &str = "fork-b";
+
+/// The callee's 180 under To-tag `tag` to the INVITE that dialled `b-1`
+/// ([`call::testkit::dialled_leg`]: From-tag `ours`, CSeq 1).
+fn callee_180(tag: &str) -> SipMessage {
+    let raw = format!(
+        "SIP/2.0 180 Ringing\r\n\
+         Via: SIP/2.0/UDP 192.0.2.2:5060;branch=z9hG4bK-dial\r\n\
+         From: <sip:5550100@192.0.2.2>;tag=ours\r\n\
+         To: <sip:5550100@192.0.2.20>;tag={tag}\r\n\
+         Call-ID: b-1-call-id\r\n\
+         CSeq: 1 INVITE\r\n\
+         Contact: <sip:5550100@192.0.2.20:5060>\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
+    CustomParser::new().parse(raw.as_bytes()).expect("a readable 180")
+}
+
+/// A call whose callee leg `b-1` rang under [`RING_TAG`] and whose dialling
+/// INVITE took `final_status`, if any: that final ended the early dialog
+/// (RFC 3261 §12.3).
+fn call_with_callee_rung(final_status: Option<u16>) -> Call {
+    let mut call = call_with_caller_dialog(true);
+    let mut leg = call::testkit::dialled_leg("b-1", "ours");
+    let state = match final_status {
+        Some(status) => DialogState::Ended(DialogEnd::Rejected(status)),
+        None => DialogState::Early,
+    };
+    leg.dialogs.insert(Dialog::new("ours", RING_TAG, state, 1));
+    if let Some(status) = final_status {
+        leg.outbound_invite_mut().expect("the dialling INVITE").record_final(status);
+    }
+    call::helpers::add_originated_b_leg(&mut call, leg, 0);
+    call
+}
+
+/// What the gate makes of the callee's 180 under `tag` on `b-1` of `call`.
+fn callee_180_verdict(call: &Call, tag: &str) -> Verdict {
+    let event = CallEvent::sip(callee_180(tag), src());
+    verdict(call, "b-1", &event, &B2buaConfig::default(), || false)
+}
+
+/// A 1xx to the dialling INVITE reaches the rules while that INVITE rings,
+/// under the tag it rang under or a fork's. Once a non-2xx final ended the
+/// INVITE and every early dialog it created (RFC 3261 §12.3, §13.2.2.3), a
+/// late one reaches no rule, under either tag.
+#[test]
+fn a_callee_1xx_after_its_invites_non_2xx_final_reaches_no_rule() {
+    let ringing = call_with_callee_rung(None);
+    for tag in [RING_TAG, FORK_TAG] {
+        let before = callee_180_verdict(&ringing, tag);
+        assert!(matches!(before, Verdict::Pass(_)), "ringing, a 180 under {tag}: {before:?}");
+    }
+    let rejected = call_with_callee_rung(Some(603));
+    let passed: Vec<(&str, Verdict)> = [RING_TAG, FORK_TAG]
+        .into_iter()
+        .map(|tag| (tag, callee_180_verdict(&rejected, tag)))
+        .filter(|(_, after)| matches!(after, Verdict::Pass(_)))
+        .collect();
+    assert!(passed.is_empty(), "after the 603, these 180s reach the rules: {passed:?}");
 }

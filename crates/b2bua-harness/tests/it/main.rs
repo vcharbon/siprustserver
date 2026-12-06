@@ -186,6 +186,7 @@ mod prack_sibling_fork_after_2xx;
 mod prack_update_forking;
 mod promote_pem;
 mod promote_pem_answers;
+mod provisional_after_a_non_2xx_final;
 mod provisional_after_answer;
 mod proxy_b2bua;
 mod reack_bounded;
