@@ -40,8 +40,30 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::SdpBodyParseable, sdp_body_parseable),
     Live::emitter(RuleId::C0PortNonZero, c0_port_non_zero).roles(&[UaRole::Uac]),
-    Live::emitter(RuleId::RelayedSessionPlanAgrees, relayed_session_plan_agrees).whole_call(),
+    Live::emitter_unless(
+        RuleId::RelayedSessionPlanAgrees,
+        other_leg_released,
+        relayed_session_plan_agrees,
+    )
+    .whole_call(),
 ];
+
+/// A divergence the loss facts explain
+/// ([`rfc_rules::loss::other_leg_released_over_a_loss`]): the relay's BYE on
+/// the other leg was lost, so the view shows that leg live past its release.
+fn other_leg_released(
+    facts: &LossFacts,
+    view: &view::BindView,
+    f: &rfc_rules::Finding,
+) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::RelayedPlanDiverged(plan)) = &f.decision else {
+        return Explanation::NotExplained;
+    };
+    let Some(other) = view.ident(plan.other_leg_msg) else {
+        return Explanation::NotExplained;
+    };
+    rfc_rules::loss::other_leg_released_over_a_loss(facts, &other)
+}
 
 fn relayed_session_plan_agrees(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::RelayedPlanDiverged(rfc_rules::RelayedPlan {

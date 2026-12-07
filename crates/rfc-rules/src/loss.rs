@@ -22,7 +22,7 @@ pub use peer_charged::{
     cseq_backwards, cseq_gap, final_tag_of_a_lost_provisional, re_invite_over_a_lost_ack,
     reliable_1xx_retransmitted_over_a_loss, request_on_an_ended_dialog, DialogEnd,
 };
-pub use relayed::relayed_refusal;
+pub use relayed::{other_leg_released_over_a_loss, relayed_refusal};
 
 /// What a vantage's loss facts say of a finding that may rest on a lost copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

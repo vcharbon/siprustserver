@@ -50,9 +50,15 @@ impl Live {
         let recorded = pass.recorded().scoped(scoped_out);
         let (view, obs) = pass.whole_call();
         let positions = pass.positions();
+        let explained = |f: &rfc_rules::Finding| match self.vantage {
+            Vantage::EmitterUnlessLost(explained) => {
+                explained(pass.loss_facts(), view, f).excuses()
+            }
+            _ => false,
+        };
         let mut out = Vec::new();
         for f in self.id.rule().body.eval(&WireView { msgs: &view.msgs, obs }) {
-            if f.relayed || !(self.admits)(&f) {
+            if f.relayed || !(self.admits)(&f) || (f.violated() && explained(&f)) {
                 continue;
             }
             let lane = if recorded.holds(&f.taker) { &f.taker } else { &f.emitter };

@@ -1,6 +1,7 @@
 //! A refusal one side's loss explains, relayed by the system in between to
 //! another side as the failure of that side's request.
 
+use super::facts::{Ident, LossFacts};
 use super::Explanation;
 
 /// A refusal whose own explanation is `refusal`, left its side at
@@ -19,4 +20,16 @@ pub fn relayed_refusal(
     } else {
         Explanation::NotExplained
     }
+}
+
+/// **RFC 3264 §5-6, RFC 7092 §3: a back-to-back user agent's two legs agree
+/// one session plan.** The plan the relay stated on the leg it took the call on
+/// disagrees with `other`'s, the agreed answer of the one other leg the view
+/// shows live. Explained where a BYE on `other`'s dialog, from the relay toward
+/// that leg, was lost: the relay had released it, and the leg it bridged is
+/// another.
+pub fn other_leg_released_over_a_loss(facts: &LossFacts, other: &Ident) -> Explanation {
+    Explanation::told(facts.lost(&other.dst, &other.src, |d| {
+        d.ident.is_request("BYE") && d.ident.call_id == other.call_id
+    }))
 }

@@ -12,3 +12,26 @@ fn a_relayed_refusal_explains_a_failure_it_could_have_caused() {
     assert_eq!(relayed_refusal(Explained, 10, (12, 15)), NotExplained, "the request left after");
     assert_eq!(relayed_refusal(Explained, 10, (5, 8)), NotExplained, "it failed before");
 }
+
+/// RFC 3264 §5-6, RFC 7092 §3: the other leg's plan, answered by B to the relay
+/// A, no longer binds where A's BYE on B's dialog was lost toward B.
+#[test]
+fn a_diverged_plan_is_explained_by_the_relays_lost_bye_on_the_other_leg() {
+    let answer = response(B, A, 200, ("INVITE", 1), "z9hG4bK-i");
+    let explain = |lost: Ident| {
+        other_leg_released_over_a_loss(&facts(vec![taken(&lost, Fate::Lost, 1)]), &answer)
+    };
+    assert_eq!(explain(request(A, B, "BYE", 2, "z9hG4bK-b")), Explanation::Explained);
+    assert_eq!(
+        explain(request(A, B, "INFO", 2, "z9hG4bK-n")),
+        Explanation::NotExplained,
+        "another request"
+    );
+    assert_eq!(
+        explain(request(B, A, "BYE", 2, "z9hG4bK-b")),
+        Explanation::NotExplained,
+        "the leg's own BYE"
+    );
+    let other_call = Ident { call_id: "other".to_string(), ..request(A, B, "BYE", 2, "z9hG4bK-b") };
+    assert_eq!(explain(other_call), Explanation::NotExplained, "another call");
+}
