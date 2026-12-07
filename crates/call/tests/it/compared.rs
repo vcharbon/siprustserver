@@ -6,7 +6,7 @@
 use crate::common;
 use call::helpers::{merge_exempt, same_state};
 use call::model::{
-    AckAhead, Call, CdrEvent, CdrEventType, DialogState, DialogUsage, EndingBy, HostPort,
+    Call, CdrEvent, CdrEventType, DialogState, DialogUsage, EarlierAck, EndingBy, HostPort,
     MessageDirection, MessageEntry, ReAckedCopy, Repeated, RequestRecord, RetainedEmission,
     SentRequest, TimerEntry, TimerKey, TimerType,
 };
@@ -212,64 +212,79 @@ fn a_re_acked_copy_is_exempt_and_merges_to_the_later() {
     assert_eq!(read(&merge_exempt(early_high, &late_low)), latest, "over the higher copy");
 }
 
-/// The ACK of the 2xx to the INVITE numbered `invite_cseq`, carried ahead with
-/// `copies` of that 2xx counted, the last re-ACKed at `at_ms`.
-fn ack_ahead(invite_cseq: i64, copies: u32, at_ms: i64) -> Box<AckAhead> {
-    Box::new(AckAhead {
+/// The ACK of the 2xx to the INVITE numbered `invite_cseq`, kept as an
+/// earlier ACK with `copies` of that 2xx counted, the last re-ACKed at
+/// `at_ms`.
+fn earlier_ack(invite_cseq: i64, copies: u32, at_ms: i64) -> EarlierAck {
+    EarlierAck {
         ack: RetainedEmission::on_trigger(
-            b"ACK sip:bob@192.0.2.20 SIP/2.0\r\n\r\n".to_vec(),
+            format!("ACK sip:bob@192.0.2.20 SIP/2.0\r\nCSeq: {invite_cseq} ACK\r\n\r\n")
+                .into_bytes(),
             ("192.0.2.20".into(), 5060),
             Repeated::request("ACK"),
         ),
         invite_cseq,
-        ack_branch: "z9hG4bKack-ahead".into(),
+        ack_branch: format!("z9hG4bKack-{invite_cseq}"),
+        acked_at_ms: 100,
         copies_received: copies,
         re_acked_copy: Some(ReAckedCopy { copy: copies, at_ms }),
-    })
+    }
 }
 
-/// The copies of the 2xx before the INVITE a dialog last sent, counted on the
-/// ACK that INVITE carries ahead, are exempt as that INVITE's own are, and a
-/// merge keeps the higher count and the later re-ACKed copy; the ACK itself
-/// is compared.
-#[test]
-fn the_count_carried_ahead_is_exempt_and_merges_to_the_higher() {
-    let ahead = |call: &mut Call, copies: u32, at_ms: i64| {
-        let d = call.b_legs[0].dialogs.confirmed_mut().expect("the confirmed dialog");
-        let record = d.sent_invite.as_mut().expect("the INVITE's record");
-        let invite_cseq = record.outbound_cseq - 1;
-        let x = record.invite.as_mut().expect("the INVITE's exchange");
-        x.ack_ahead = Some(ack_ahead(invite_cseq, copies, at_ms));
-    };
-    let read = |call: &Call| {
-        let d = call.b_legs[0].dialogs.confirmed().expect("the confirmed dialog");
-        let x = call::helpers::sent_exchange(d).expect("the INVITE's exchange");
-        x.ack_ahead.as_ref().map(|a| (a.copies_received, a.re_acked_copy))
-    };
-    let mut before = call();
-    ahead(&mut before, 0, 0);
-    let mut counted = before.clone();
-    ahead(&mut counted, 4, 1_500);
-    assert!(same_state(&before, &counted), "the count carried ahead");
-    let mut dropped = before.clone();
-    let d = dropped.b_legs[0].dialogs.confirmed_mut().expect("the confirmed dialog");
-    call::helpers::sent_exchange_mut(d).expect("the INVITE's exchange").ack_ahead = None;
-    assert!(!same_state(&before, &dropped), "the ACK carried ahead");
+/// The earlier ACKs `call`'s b-leg confirmed dialog keeps on its last INVITE.
+fn earlier_acks_mut(call: &mut Call) -> &mut Vec<EarlierAck> {
+    let d = call.b_legs[0].dialogs.confirmed_mut().expect("the confirmed dialog");
+    &mut call::helpers::sent_exchange_mut(d).expect("the INVITE's exchange").earlier_acks
+}
 
-    let mut container = call();
-    ahead(&mut container, 2, 1_000);
-    let mut other = call();
-    ahead(&mut other, 7, 9_000);
+/// The count and last re-ACKed copy of the 2xx to the INVITE numbered `cseq`
+/// as `call`'s b-leg confirmed dialog keeps them among its earlier ACKs.
+fn earlier_count(call: &Call, cseq: i64) -> Option<(u32, Option<ReAckedCopy>)> {
+    let d = call.b_legs[0].dialogs.confirmed().expect("the confirmed dialog");
+    let x = call::helpers::sent_exchange(d).expect("the INVITE's exchange");
+    call::helpers::earlier_ack(x, cseq).map(|a| (a.copies_received, a.re_acked_copy))
+}
+
+/// The copies of a 2xx to an INVITE before the one a dialog last sent,
+/// counted on the earlier ACK that INVITE keeps, are exempt as that INVITE's
+/// own are, and a merge keeps the higher count and the later re-ACKed copy;
+/// the ACK itself, its branch and the instant it left are compared.
+#[test]
+fn the_count_on_an_earlier_ack_is_exempt_and_merges_to_the_higher() {
+    let with_earlier = |copies: u32, at_ms: i64| {
+        let mut call = call();
+        let cseq = call.b_legs[0].dialogs.confirmed().and_then(|d| d.sent_invite.as_ref());
+        let cseq = cseq.expect("the INVITE's record").outbound_cseq;
+        *earlier_acks_mut(&mut call) =
+            vec![earlier_ack(cseq - 1, 0, 0), earlier_ack(cseq - 2, copies, at_ms)];
+        (call, cseq - 2)
+    };
+    let (before, oldest) = with_earlier(0, 0);
+    let (counted, _) = with_earlier(4, 1_500);
+    assert!(same_state(&before, &counted), "the count on an earlier ACK");
+    let mut dropped = before.clone();
+    earlier_acks_mut(&mut dropped).pop();
+    assert!(!same_state(&before, &dropped), "an earlier ACK kept");
+    let mut later = before.clone();
+    earlier_acks_mut(&mut later)[1].acked_at_ms += 1;
+    assert!(!same_state(&before, &later), "the instant an earlier ACK left");
+
+    let (container, _) = with_earlier(2, 1_000);
+    let (other, _) = with_earlier(7, 9_000);
     let higher = Some((7, Some(ReAckedCopy { copy: 7, at_ms: 9_000 })));
-    assert_eq!(read(&merge_exempt(container.clone(), &other)), higher, "the other's higher");
+    assert_eq!(
+        earlier_count(&merge_exempt(container, &other), oldest),
+        higher,
+        "the other's higher"
+    );
 }
 
 /// A copy that sent the dialog's next INVITE counts the 2xx before it on the
-/// ACK it carries ahead; a copy still on that earlier INVITE counts the same
+/// earlier ACK it keeps; a copy still on that earlier INVITE counts the same
 /// 2xx on its own exchange. A merge keeps the higher count of that one 2xx
 /// and its later re-ACKed copy, whichever of the two is the container.
 #[test]
-fn the_count_carried_ahead_merges_with_the_count_on_the_invite_it_left() {
+fn the_count_on_an_earlier_ack_merges_with_the_count_on_the_invite_it_left() {
     let earlier = |copies: u32, at_ms: i64| {
         let mut call = call();
         let d = call.b_legs[0].dialogs.confirmed_mut().expect("the confirmed dialog");
@@ -278,22 +293,21 @@ fn the_count_carried_ahead_merges_with_the_count_on_the_invite_it_left() {
         x.re_acked_copy = Some(ReAckedCopy { copy: copies, at_ms });
         call
     };
+    let invite_cseq = |call: &Call| {
+        let d = call.b_legs[0].dialogs.confirmed().expect("the confirmed dialog");
+        d.sent_invite.as_ref().expect("the INVITE's record").outbound_cseq
+    };
+    let cseq = invite_cseq(&call());
     let next = |copies: u32, at_ms: i64| {
         let mut call = call();
         let d = call.b_legs[0].dialogs.confirmed_mut().expect("the confirmed dialog");
         let record = d.sent_invite.as_mut().expect("the INVITE's record");
-        let invite_cseq = record.outbound_cseq;
         record.outbound_cseq += 1;
         let x = record.invite.as_mut().expect("the INVITE's exchange");
         x.copies_received = 0;
         x.re_acked_copy = None;
-        x.ack_ahead = Some(ack_ahead(invite_cseq, copies, at_ms));
+        x.earlier_acks = vec![earlier_ack(cseq, copies, at_ms)];
         call
-    };
-    let ahead = |call: &Call| {
-        let d = call.b_legs[0].dialogs.confirmed().expect("the confirmed dialog");
-        let x = call::helpers::sent_exchange(d).expect("the INVITE's exchange");
-        x.ack_ahead.as_ref().map(|a| (a.copies_received, a.re_acked_copy))
     };
     let own = |call: &Call| {
         let d = call.b_legs[0].dialogs.confirmed().expect("the confirmed dialog");
@@ -302,19 +316,55 @@ fn the_count_carried_ahead_merges_with_the_count_on_the_invite_it_left() {
     };
 
     assert_eq!(
-        ahead(&merge_exempt(next(2, 1_000), &earlier(7, 9_000))),
+        earlier_count(&merge_exempt(next(2, 1_000), &earlier(7, 9_000)), cseq),
         Some((7, Some(ReAckedCopy { copy: 7, at_ms: 9_000 }))),
-        "the count ahead rises to the earlier INVITE's own"
+        "the count on the earlier ACK rises to the earlier INVITE's own"
     );
     assert_eq!(
         own(&merge_exempt(earlier(7, 9_000), &next(9, 12_000))),
         (9, Some(ReAckedCopy { copy: 9, at_ms: 12_000 })),
-        "the earlier INVITE's own count rises to the one carried ahead"
+        "the earlier INVITE's own count rises to the one on its earlier ACK"
     );
     assert_eq!(
-        ahead(&merge_exempt(next(9, 12_000), &earlier(7, 9_000))),
+        earlier_count(&merge_exempt(next(9, 12_000), &earlier(7, 9_000)), cseq),
         Some((9, Some(ReAckedCopy { copy: 9, at_ms: 12_000 }))),
-        "a higher count ahead stays"
+        "a higher count on the earlier ACK stays"
+    );
+}
+
+/// A copy that sent two more INVITEs keeps the ACK of the 2xx two back
+/// second among its earlier ACKs; a copy that sent one keeps it first. A
+/// merge matches the two by that 2xx's CSeq, wherever each keeps it, and
+/// keeps the higher count and the later re-ACKed copy.
+#[test]
+fn the_counts_on_earlier_acks_merge_by_cseq_wherever_each_copy_keeps_them() {
+    let base = {
+        let call = call();
+        let d = call.b_legs[0].dialogs.confirmed().expect("the confirmed dialog");
+        d.sent_invite.as_ref().expect("the INVITE's record").outbound_cseq
+    };
+    let after = |more: i64, copies: u32, at_ms: i64| {
+        let mut call = call();
+        let d = call.b_legs[0].dialogs.confirmed_mut().expect("the confirmed dialog");
+        let record = d.sent_invite.as_mut().expect("the INVITE's record");
+        record.outbound_cseq = base + more;
+        let older = (1..more).rev().map(|n| earlier_ack(base + n, 0, 0));
+        let mut acks: Vec<EarlierAck> = older.collect();
+        acks.push(earlier_ack(base, copies, at_ms));
+        record.invite.as_mut().expect("the INVITE's exchange").earlier_acks = acks;
+        call
+    };
+    let one_more = after(1, 3, 2_000);
+    let two_more = after(2, 6, 5_000);
+    assert_eq!(
+        earlier_count(&merge_exempt(two_more.clone(), &one_more), base),
+        Some((6, Some(ReAckedCopy { copy: 6, at_ms: 5_000 }))),
+        "the container's higher stays"
+    );
+    assert_eq!(
+        earlier_count(&merge_exempt(one_more, &two_more), base),
+        Some((6, Some(ReAckedCopy { copy: 6, at_ms: 5_000 }))),
+        "the count kept first rises to the one kept second"
     );
 }
 

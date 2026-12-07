@@ -16,6 +16,7 @@ mod codec_roundtrip;
 mod compared;
 mod counted_body;
 mod decode_bounds;
+mod earlier_acks;
 mod index_key;
 mod instants;
 mod invite_glare;

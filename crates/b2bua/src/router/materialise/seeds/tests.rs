@@ -401,9 +401,10 @@ fn a_reinvite_seed_carries_the_ack_of_the_2xx_before_it() {
         call::Repeated::request("ACK"),
     );
     call::helpers::retain_emitted_ack(&mut call, "b-1", retained, 1);
+    call::helpers::retain_ack_branch(&mut call, "b-1", "z9hG4bKack-1", 1, 0);
     let id = call.b_legs[0].dialogs.confirmed().expect("the confirmed dialog").id();
     let reinvite = own_reinvite(2, b_handle(REINVITE_BRANCH, 2));
-    call::helpers::open_sent_invite(&mut call, "b-1", &id, reinvite);
+    call::helpers::open_sent_invite(&mut call, "b-1", &id, reinvite, 0);
     let ahead = seeds_for(&call, 0).into_iter().find_map(|s| match s {
         TxnSeed::ClientInvite { ack_ahead, .. } => ack_ahead,
         _ => None,

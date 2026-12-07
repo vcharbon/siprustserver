@@ -32,14 +32,15 @@ pub(super) fn re_ack_retransmitted_2xx() -> RuleDefinition {
     )
 }
 
-/// `re-ack-2xx-ahead` — a copy of the 2xx to the INVITE before the dialog's
-/// last (§13.3.1.4), arriving once that last INVITE left, answers nothing
+/// `re-ack-earlier-2xx` — a copy of the 2xx to an INVITE before the dialog's
+/// last (§13.3.1.4), arriving once a later INVITE left, answers nothing
 /// pending (§12.2.1.2): it is re-ACKed with the ACK that 2xx drew, which the
-/// last INVITE's record carries ahead, on that 2xx's own count (ADR-0057 §10).
-/// A Terminated leg still owes it, as above.
-pub(super) fn re_ack_2xx_ahead() -> RuleDefinition {
+/// last INVITE's record keeps among its earlier ACKs, on that 2xx's own count
+/// and inside that ACK's window (ADR-0057 §10). A Terminated leg still owes
+/// it, as above.
+pub(super) fn re_ack_earlier_2xx() -> RuleDefinition {
     rule(
-        "re-ack-2xx-ahead",
+        "re-ack-earlier-2xx",
         &[],
         Match::response()
             .method("INVITE")
@@ -49,8 +50,8 @@ pub(super) fn re_ack_2xx_ahead() -> RuleDefinition {
                 let (Some(d), Some(resp)) = (ctx.dialog(), ctx.response()) else { return false };
                 crate::rules::relay::copy_of_earlier_2xx(d, resp)
                     && call::helpers::sent_exchange(d)
-                        .is_some_and(|x| crate::rules::relay::copy_of_2xx_ahead(x, resp))
+                        .is_some_and(|x| crate::rules::relay::copy_of_kept_earlier_2xx(x, resp))
             }),
-        |ctx| ok(vec![RuleAction::ReAckAhead { leg_id: ctx.source_leg_id.to_string() }]),
+        |ctx| ok(vec![RuleAction::ReAckEarlier { leg_id: ctx.source_leg_id.to_string() }]),
     )
 }

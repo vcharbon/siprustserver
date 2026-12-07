@@ -133,6 +133,7 @@ impl ActionExecutor<'_> {
             .get_or_insert_with(Default::default);
         exchange.ack_branch = Some(ack_branch);
         exchange.emitted_ack = Some(retained);
+        exchange.acked_at_ms = Some(self.now_ms);
         // Retired with the requests still open in it, whose finals still reach
         // their originators (§8.1.3.3).
         straggler.state = DialogState::Retired;

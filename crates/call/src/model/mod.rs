@@ -90,7 +90,10 @@ pub use decision_log::{DecisionKind, DecisionMark};
 pub use dialog::{Dialog, DialogEnd, DialogId, DialogState, Direction, EndingBy, PeerDialog};
 pub use dialogs::Dialogs;
 pub use emission::{Repeat, Repeated, RetainedEmission};
-pub use invite_exchange::{AckAhead, InviteExchange, ReAckedCopy, Unacked2xx};
+pub use invite_exchange::{
+    EarlierAck, InviteExchange, ReAckedCopy, Unacked2xx, EARLIER_ACKS_PER_CALL,
+    EARLIER_ACKS_PER_DIALOG, EARLIER_ACK_WINDOW_MS,
+};
 pub use leg::{Leg, LegKind, RemoteInfo, Ring};
 pub use leg_space::LegSpace;
 pub use leg_state::{ByeDisposition, LegDisposition, LegState};

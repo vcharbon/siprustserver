@@ -234,8 +234,9 @@ fn rejected_seed_reading(leg: &Leg, reads: &ImageReads) -> Option<TxnSeed> {
 /// The client seed of the INVITE `leg`'s `dialog` last sent, `record`: while
 /// the leg's dialling INVITE has no final, or it awaits its final (no 2xx
 /// taken, not ended at Timer B) and, for a relay, its originator holds no
-/// final yet. A re-INVITE records no provisional, and carries the ACK of the
-/// 2xx before it, and the CANCEL its originator's CANCEL relayed
+/// final yet. A re-INVITE records no provisional, and carries the newest
+/// earlier ACK its record keeps (the older ones are record state the rules
+/// read), and the CANCEL its originator's CANCEL relayed
 /// (`cancel_relayed`, ADR-0065), held until a provisional as the dialling
 /// INVITE's is (RFC 3261 §9.1).
 fn sent_invite_seed(
@@ -255,9 +256,9 @@ fn sent_invite_seed(
     let mut seed = client_seed(sent, provisional, cancel, reads)?;
     if let TxnSeed::ClientInvite { ack_ahead, .. } = &mut seed {
         *ack_ahead = call::helpers::sent_exchange(dialog)
-            .and_then(|x| x.ack_ahead.as_ref())
-            .and_then(|ahead| {
-                let (bytes, (host, port)) = ahead.ack.wire();
+            .and_then(|x| x.earlier_acks.first())
+            .and_then(|newest| {
+                let (bytes, (host, port)) = newest.ack.wire();
                 Some((bytes.to_vec(), sip_net::ip_socket_addr(host, port)?))
             });
     }

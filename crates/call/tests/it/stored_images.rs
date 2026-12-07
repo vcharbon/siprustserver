@@ -50,17 +50,20 @@ fn the_record_lists_every_image_it_holds() {
     let dialog = leg.dialogs.by_tags_mut(B_LOCAL_TAG, B_TAG).expect("its dialog");
     let exchange = InviteExchange {
         emitted_ack: Some(emission("sent-ack")),
-        ack_ahead: Some(Box::new(AckAhead {
-            ack: emission("sent-ack-ahead"),
-            invite_cseq: 1,
-            ack_branch: "z9hG4bKack-ahead".into(),
-            copies_received: 0,
-            re_acked_copy: None,
-        })),
+        earlier_acks: [(2, "sent-ack-earlier"), (1, "sent-ack-oldest")]
+            .map(|(invite_cseq, image)| EarlierAck {
+                ack: emission(image),
+                invite_cseq,
+                ack_branch: format!("z9hG4bKack-{invite_cseq}"),
+                acked_at_ms: 0,
+                copies_received: 0,
+                re_acked_copy: None,
+            })
+            .into(),
         ..InviteExchange::default()
     };
-    dialog.sent_invite = Some(invite_record(2, "sent-invite", exchange));
-    expected.extend(["sent-invite", "sent-ack", "sent-ack-ahead"]);
+    dialog.sent_invite = Some(invite_record(3, "sent-invite", exchange));
+    expected.extend(["sent-invite", "sent-ack", "sent-ack-earlier", "sent-ack-oldest"]);
 
     let exchange = InviteExchange {
         answered_2xx: Some(Unacked2xx {

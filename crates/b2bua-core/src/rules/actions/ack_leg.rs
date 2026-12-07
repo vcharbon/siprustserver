@@ -3,8 +3,8 @@
 //! retained for the 2xx's retransmissions, and the answer a delayed offer is
 //! owed in it (RFC 3264 §4). A retained ACK is sent again only for the copy
 //! of its final the count marked owed (ADR-0057 §10, [`re_ack_copy`]),
-//! whichever rule asks; the ACK carried ahead of a dialog's last INVITE, only
-//! for such a copy of the 2xx before it ([`re_ack_ahead`]).
+//! whichever rule asks; an earlier ACK a dialog's last INVITE keeps, only for
+//! such a copy of the 2xx it acknowledges ([`re_ack_earlier`]).
 
 use call::{Call, InviteExchange, RetainedEmission};
 use sip_message::header::MediaType;
@@ -34,23 +34,27 @@ pub(super) fn re_ack_copy(
     fx.quiet = Some(QuietTurn::ReAck);
 }
 
-/// The ACK `leg_id`'s dialog named by `ctx` carries ahead of its last INVITE
-/// ([`call::AckAhead`]), re-passed to the transport as it left, when `ctx`'s
-/// event is a copy of the 2xx that ACK acknowledges ([`relay::copy_of_2xx_ahead`])
-/// the count marked owed it ([`relay::re_ack_ahead_owed`]); nothing otherwise.
-pub(super) fn re_ack_ahead(call: &Call, fx: &mut HandlerEffects, ctx: &RuleContext, leg_id: &str) {
+/// The earlier ACK `leg_id`'s dialog named by `ctx` keeps on its last
+/// INVITE's record ([`call::EarlierAck`]) of the 2xx `ctx`'s event, a copy of
+/// that 2xx ([`relay::kept_earlier_ack`]), repeats, re-passed to the transport
+/// as it left, when the count marked the copy owed it
+/// ([`relay::re_ack_earlier_owed`]); nothing otherwise.
+pub(super) fn re_ack_earlier(
+    call: &Call,
+    fx: &mut HandlerEffects,
+    ctx: &RuleContext,
+    leg_id: &str,
+) {
     let (Some(resp), Some(id)) = (ctx.response(), ctx.resolved.dialog.as_ref()) else { return };
-    let x = call::helpers::find_leg(call, leg_id)
+    let earlier = call::helpers::find_leg(call, leg_id)
         .and_then(|leg| leg.dialogs.by_tags(&id.our_tag, &id.peer_tag))
         .filter(|d| relay::copy_of_earlier_2xx(d, resp))
         .and_then(call::helpers::sent_exchange)
-        .filter(|x| relay::copy_of_2xx_ahead(x, resp));
-    let Some(ahead) = x.and_then(|x| x.ack_ahead.as_ref()).filter(|a| relay::re_ack_ahead_owed(a))
-    else {
-        return;
-    };
+        .and_then(|x| relay::kept_earlier_ack(x, resp))
+        .filter(|a| relay::re_ack_earlier_owed(a));
+    let Some(earlier) = earlier else { return };
     let label = format!("ACK (re-ACK, earlier INVITE's 2xx) → {leg_id}");
-    fx.outbound.push(super::ladder::repeat_of(&ahead.ack, label, leg_id));
+    fx.outbound.push(super::ladder::repeat_of(&earlier.ack, label, leg_id));
     fx.quiet = Some(QuietTurn::ReAck);
 }
 
@@ -147,7 +151,7 @@ impl ActionExecutor<'_> {
             fx.outbound.push(e);
             // Retain the ACK branch so a retransmitted 2xx is re-ACKed on the
             // SAME transaction (§13.2.2.4 — `re-ack-retransmitted-2xx`).
-            call::helpers::retain_ack_branch(call, leg_id, &branch, cseq);
+            call::helpers::retain_ack_branch(call, leg_id, &branch, cseq, self.now_ms);
             // The ACK this dialog owed is on the wire, so the §13.2.2.4
             // obligation is discharged HERE — by the emission, whoever composed
             // it. A peer ACK for the same 2xx is then absorbed rather than

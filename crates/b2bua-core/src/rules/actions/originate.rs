@@ -256,7 +256,7 @@ impl ActionExecutor<'_> {
             author: self.turn.rule.map(str::to_string),
             ..call::RequestRecord::relayed("INVITE", i64::from(out_req.cseq().seq()), 0)
         };
-        call::helpers::open_sent_invite(call, leg_id, &t_id, record);
+        call::helpers::open_sent_invite(call, leg_id, &t_id, record, self.now_ms);
 
         fx.outbound.push(OutboundSipEffect {
             body: OutboundBody::Request(out_req),

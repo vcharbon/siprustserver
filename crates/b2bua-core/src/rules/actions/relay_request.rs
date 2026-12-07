@@ -306,7 +306,7 @@ impl ActionExecutor<'_> {
                         sent: Some(super::request_record::sent_request(&out_req, &dest)),
                         ..received
                     };
-                    call::helpers::open_sent_invite(call, target_leg, &t_id, record)
+                    call::helpers::open_sent_invite(call, target_leg, &t_id, record, self.now_ms)
                 }
                 _ => {
                     let record = self.relayed_sent_half(received, &out_req, &dest);

@@ -122,13 +122,13 @@ fn the_next_invite_notes_an_unclosed_invite_untaken() {
     let dialog = |call: &Call| call.b_legs[0].dialogs.confirmed().expect("confirmed").clone();
     call.b_legs[0].dialogs.confirmed_mut().expect("confirmed").sent_invite =
         Some(RequestRecord::relayed("INVITE", 5, 3));
-    open_sent_invite(&mut call, "b-1", &id, RequestRecord::relayed("INVITE", 6, 4));
+    open_sent_invite(&mut call, "b-1", &id, RequestRecord::relayed("INVITE", 6, 4), 0);
     assert_eq!(dialog(&call).untaken_invite, Some(5), "the unclosed INVITE is noted");
 
     let taken = InviteExchange { ack_branch: Some("z9hG4bK-ack".into()), ..Default::default() };
     call.b_legs[0].dialogs.confirmed_mut().expect("confirmed").sent_invite =
         Some(RequestRecord { invite: Some(taken), ..RequestRecord::relayed("INVITE", 6, 4) });
-    open_sent_invite(&mut call, "b-1", &id, RequestRecord::relayed("INVITE", 7, 5));
+    open_sent_invite(&mut call, "b-1", &id, RequestRecord::relayed("INVITE", 7, 5), 0);
     assert_eq!(dialog(&call).untaken_invite, Some(5), "a taken INVITE is not noted");
 }
 
@@ -145,13 +145,13 @@ fn a_round_ends_rejected_replaced_or_at_timer_b_never_awaiting_or_taken() {
         origin: RequestOrigin::Own,
         ..RequestRecord::relayed("INVITE", cseq, 0)
     };
-    open_sent_invite(&mut call, "b-1", &id, own(5));
+    open_sent_invite(&mut call, "b-1", &id, own(5), 0);
     assert!(!invite_round_ended(&dialog(&call), 5), "awaiting its final");
 
     end_invite_at_timer_b(&mut call, "b-1", &id);
     assert!(invite_round_ended(&dialog(&call), 5), "ended at Timer B");
 
-    open_sent_invite(&mut call, "b-1", &id, own(6));
+    open_sent_invite(&mut call, "b-1", &id, own(6), 0);
     assert!(invite_round_ended(&dialog(&call), 5), "replaced untaken");
     assert!(!invite_round_ended(&dialog(&call), 6), "the next one awaits its final");
 

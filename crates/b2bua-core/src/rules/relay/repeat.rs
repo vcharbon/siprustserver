@@ -12,7 +12,7 @@
 
 use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::model::{RuleAction, RuleContext};
-use call::{AckAhead, Call, Dialog, DialogId, InviteExchange, Leg, ReAckedCopy};
+use call::{Call, Dialog, DialogId, EarlierAck, InviteExchange, Leg, ReAckedCopy};
 use sip_message::{Method, SipMessage, SipResponse};
 use sip_retransmit::Class;
 
@@ -59,18 +59,28 @@ pub(crate) fn copy_of_taken_2xx(leg: &Leg, dialog: &Dialog, resp: &SipResponse) 
 /// rules: the dialog gate drops it (RFC 6026 §7.2). An earlier untaken INVITE
 /// is read as taken: the record keeps no history of it. Every INVITE before
 /// the last was settled before it left (§14.1), so the copy answers nothing
-/// pending; only the one whose ACK the last INVITE carries ahead
-/// ([`copy_of_2xx_ahead`]) is re-ACKed.
+/// pending; only one whose ACK the last INVITE keeps
+/// ([`copy_of_kept_earlier_2xx`]) is re-ACKed.
 pub(crate) fn copy_of_earlier_2xx(dialog: &Dialog, resp: &SipResponse) -> bool {
     let Some(last) = dialog.sent_invite.as_ref() else { return false };
     invite_2xx_on(dialog, resp) && i64::from(resp.cseq().seq()) < last.outbound_cseq
 }
 
+/// The earlier ACK `x`, the exchange of the dialog's last INVITE, keeps
+/// ([`InviteExchange::earlier_acks`]) of the 2xx `resp`, a
+/// [`copy_of_earlier_2xx`], repeats: the one echoing `resp`'s CSeq.
+pub(crate) fn kept_earlier_ack<'a>(
+    x: &'a InviteExchange,
+    resp: &SipResponse,
+) -> Option<&'a EarlierAck> {
+    call::helpers::earlier_ack(x, i64::from(resp.cseq().seq()))
+}
+
 /// Whether `resp`, a [`copy_of_earlier_2xx`] on the dialog whose last INVITE's
-/// exchange is `x`, is a copy of the 2xx whose ACK `x` carries ahead
-/// ([`InviteExchange::ack_ahead`]): it echoes that ACK's CSeq.
-pub(crate) fn copy_of_2xx_ahead(x: &InviteExchange, resp: &SipResponse) -> bool {
-    x.ack_ahead.as_ref().is_some_and(|ahead| ahead.invite_cseq == i64::from(resp.cseq().seq()))
+/// exchange is `x`, is a copy of a 2xx `x` keeps the ACK of
+/// ([`kept_earlier_ack`]).
+pub(crate) fn copy_of_kept_earlier_2xx(x: &InviteExchange, resp: &SipResponse) -> bool {
+    kept_earlier_ack(x, resp).is_some()
 }
 
 /// Whether `resp` is a copy of a non-2xx INVITE final `leg`'s `dialog` ACKed
@@ -108,20 +118,21 @@ enum CopyOf {
     /// The dialog's last INVITE: a [`copy_of_taken_2xx`] or a
     /// [`copy_of_acked_failure`].
     Last,
-    /// The INVITE before it, whose ACK the last carries ahead.
-    Ahead,
+    /// An INVITE before it, numbered so, whose ACK the last keeps.
+    Earlier(i64),
 }
 
 /// Count `event`, received at `now_ms` on `leg_id`'s dialog `named`, before
 /// the rules read it, and mark it owed its re-ACK or not: the re-ACK reads the
-/// mark ([`re_ack_owed`], [`re_ack_ahead_owed`]). A [`copy_of_taken_2xx`] or a
-/// [`copy_of_acked_failure`] counts on the dialog's INVITE record, a
-/// [`copy_of_2xx_ahead`] on the ACK that record carries ahead. Every copy the
-/// answerer sends counts toward its ladder (§13.3.1.4, §17.2.1), also one no
-/// rule re-ACKs: a copy arriving before this side's ACK left (no `ack_branch`
-/// yet), or one on a retired a-leg dialog (a fork release is a b-leg's). Any
-/// other [`copy_of_earlier_2xx`] is absorbed: the record holds no ACK of it.
-/// `None` when `event` is no such copy.
+/// mark ([`re_ack_owed`], [`re_ack_earlier_owed`]). A [`copy_of_taken_2xx`] or
+/// a [`copy_of_acked_failure`] counts on the dialog's INVITE record, a
+/// [`copy_of_kept_earlier_2xx`] on the earlier ACK that record keeps of it,
+/// owed nothing past that ACK's window ([`call::EarlierAck::answers_at`]).
+/// Every copy the answerer sends counts toward its ladder (§13.3.1.4,
+/// §17.2.1), also one no rule re-ACKs: a copy arriving before this side's ACK
+/// left (no `ack_branch` yet), or one on a retired a-leg dialog (a fork
+/// release is a b-leg's). Any other [`copy_of_earlier_2xx`] is absorbed: the
+/// record holds no ACK of it. `None` when `event` is no such copy.
 pub(crate) fn count_copy(
     call: &mut Call,
     leg_id: &str,
@@ -139,38 +150,41 @@ pub(crate) fn count_copy(
         CopyOf::Last
     } else if !copy_of_earlier_2xx(d, resp) {
         return None;
-    } else if call::helpers::sent_exchange(d).is_some_and(|x| copy_of_2xx_ahead(x, resp)) {
-        CopyOf::Ahead
+    } else if call::helpers::sent_exchange(d).is_some_and(|x| copy_of_kept_earlier_2xx(x, resp)) {
+        CopyOf::Earlier(i64::from(resp.cseq().seq()))
     } else {
         return Some(CountedCopy::Absorbed(class));
     };
     let mut counted = None;
     call::helpers::update_dialog(call, leg_id, id, |d| {
         let Some(x) = call::helpers::sent_exchange_mut(d) else { return };
-        let (received, re_acked) = match copy {
-            CopyOf::Last => (&mut x.copies_received, &mut x.re_acked_copy),
-            CopyOf::Ahead => match x.ack_ahead.as_mut() {
-                Some(ahead) => (&mut ahead.copies_received, &mut ahead.re_acked_copy),
+        let (received, re_acked, answerable) = match copy {
+            CopyOf::Last => (&mut x.copies_received, &mut x.re_acked_copy, true),
+            CopyOf::Earlier(cseq) => match call::helpers::earlier_ack_mut(x, cseq) {
+                Some(a) => {
+                    let answerable = a.answers_at(now_ms);
+                    (&mut a.copies_received, &mut a.re_acked_copy, answerable)
+                }
                 None => return,
             },
         };
-        counted = Some(count_on(received, re_acked, class, now_ms));
+        counted = Some(count_on(received, re_acked, (class, answerable), now_ms));
     });
     counted
 }
 
 /// Count one more copy of a final of `class` on `received`, arrived at
-/// `now_ms`, marking it `re_acked` when owed its re-ACK
+/// `now_ms`, marking it `re_acked` when `answerable` and owed its re-ACK
 /// ([`copy_schedule::owed`]).
 fn count_on(
     received: &mut u32,
     re_acked: &mut Option<ReAckedCopy>,
-    class: Class,
+    (class, answerable): (Class, bool),
     now_ms: i64,
 ) -> CountedCopy {
     *received = received.saturating_add(1);
     let since = re_acked.map(|last| now_ms.saturating_sub(last.at_ms));
-    if copy_schedule::owed(class, *received, since) {
+    if answerable && copy_schedule::owed(class, *received, since) {
         *re_acked = Some(ReAckedCopy { copy: *received, at_ms: now_ms });
         CountedCopy::Owed
     } else {
@@ -191,8 +205,8 @@ pub(crate) fn re_ack_owed(x: &InviteExchange) -> bool {
     x.re_acked_copy.is_some_and(|last| last.copy == x.copies_received)
 }
 
-/// [`re_ack_owed`] for the ACK `ahead` the dialog's last INVITE carries ahead:
-/// the copy of its 2xx [`count_copy`] counted last is owed it.
-pub(crate) fn re_ack_ahead_owed(ahead: &AckAhead) -> bool {
-    ahead.re_acked_copy.is_some_and(|last| last.copy == ahead.copies_received)
+/// [`re_ack_owed`] for an earlier ACK `a` the dialog's last INVITE keeps: the
+/// copy of its 2xx [`count_copy`] counted last is owed it.
+pub(crate) fn re_ack_earlier_owed(a: &EarlierAck) -> bool {
+    a.re_acked_copy.is_some_and(|last| last.copy == a.copies_received)
 }

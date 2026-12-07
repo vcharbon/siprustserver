@@ -4,8 +4,7 @@
 //! the image of a leg's dialling INVITE, which every dialog it created reads.
 
 use crate::model::{
-    AckAhead, Call, Dialog, DialogId, InviteExchange, Leg, RequestRecord, RetainedEmission,
-    SentRequest,
+    Call, Dialog, DialogId, InviteExchange, Leg, RequestRecord, RetainedEmission, SentRequest,
 };
 
 use super::lens::{update_dialog, update_leg};
@@ -86,21 +85,30 @@ pub fn relayed_invite_pending(d: &Dialog) -> bool {
     invite_relay(d).is_some_and(|r| !r.cancelled)
 }
 
-/// `record`, an INVITE this side sends on `leg_id`'s dialog `id`, becomes the
-/// dialog's last: the ACK the previous one's 2xx drew belongs to that
-/// transaction alone (§13.2.2.4), and `record` carries it as the ACK ahead of
-/// it ([`InviteExchange::ack_ahead`]), with the count of that 2xx's copies,
-/// when it answered a 2xx; when no 2xx to it was taken, the dialog notes it
-/// untaken ([`Dialog::untaken_invite`]).
-pub fn open_sent_invite(call: &mut Call, leg_id: &str, id: &DialogId, mut record: RequestRecord) {
+/// `record`, an INVITE this side sends at `now_ms` on `leg_id`'s dialog `id`,
+/// becomes the dialog's last: the ACK the previous one's 2xx drew belongs to
+/// that transaction alone (§13.2.2.4), and `record` carries it newest among
+/// its earlier ACKs ([`InviteExchange::earlier_acks`]), ahead of those the
+/// previous one carried, each with the count of its 2xx's copies; the call's
+/// earlier ACKs are then held to their bounds (ADR-0057 §10). When no 2xx to
+/// the previous one was taken, the dialog notes it untaken
+/// ([`Dialog::untaken_invite`]).
+pub fn open_sent_invite(
+    call: &mut Call,
+    leg_id: &str,
+    id: &DialogId,
+    mut record: RequestRecord,
+    now_ms: i64,
+) {
     update_dialog(call, leg_id, id, |d| {
-        if let Some(ahead) = d.sent_invite.as_ref().and_then(AckAhead::of) {
-            record.invite.get_or_insert_with(InviteExchange::default).ack_ahead =
-                Some(Box::new(ahead));
+        let earlier = super::earlier_acks::behind(d.sent_invite.as_ref());
+        if !earlier.is_empty() {
+            record.invite.get_or_insert_with(InviteExchange::default).earlier_acks = earlier;
         }
         note_untaken(d);
         d.sent_invite = Some(record);
-    })
+    });
+    super::earlier_acks::bound(call, now_ms);
 }
 
 /// Note `d`'s last INVITE untaken ([`Dialog::untaken_invite`]) when no 2xx
@@ -112,16 +120,17 @@ fn note_untaken(d: &mut Dialog) {
     }
 }
 
-/// Retain the Via branch of the ACK-for-2xx just sent on `leg_id`'s
-/// established dialog, so a re-ACK of a **retransmitted** 2xx reuses the SAME
-/// branch (RFC 3261 §13.2.2.4): a fresh branch would mint a new client
-/// transaction and never quiesce the answerer's INVITE server transaction.
-/// The first write stands. A dialog holding no INVITE of its own takes a
-/// record numbered `cseq`, the ACK's: a round the record never held.
-pub fn retain_ack_branch(call: &mut Call, leg_id: &str, branch: &str, cseq: i64) {
+/// Retain the Via branch of the ACK-for-2xx sent at `now_ms` on `leg_id`'s
+/// established dialog, and that instant, so a re-ACK of a **retransmitted**
+/// 2xx reuses the SAME branch (RFC 3261 §13.2.2.4): a fresh branch would mint
+/// a new client transaction and never quiesce the answerer's INVITE server
+/// transaction. The first write stands. A dialog holding no INVITE of its own
+/// takes a record numbered `cseq`, the ACK's: a round the record never held.
+pub fn retain_ack_branch(call: &mut Call, leg_id: &str, branch: &str, cseq: i64, now_ms: i64) {
     update_leg(call, leg_id, |leg| {
         if let Some(x) = leg.dialogs.established_mut().map(|d| ensure_sent(d, cseq)) {
             x.ack_branch.get_or_insert_with(|| branch.to_string());
+            x.acked_at_ms.get_or_insert(now_ms);
         }
     })
 }
@@ -174,7 +183,7 @@ pub fn relayed_ack_owed(leg: &Leg, cseq: i64) -> bool {
 /// `branch`, which a non-2xx final answered (RFC 3261 §17.1.1.3: the
 /// transaction ends with that final, hop-ACKed below the TU), so the record
 /// names nothing in flight for it and holds again the INVITE before it, from
-/// the ACK the closed one carried ahead. Only an INVITE no 2xx was taken for is
+/// the newest earlier ACK the closed one carried. Only an INVITE no 2xx was taken for is
 /// closed: one taken stays for the ACK and its re-ACKs, whatever a later
 /// final on the same branch says; the dialling INVITE of a leg holding no
 /// confirmed dialog stays for the CANCEL.
@@ -203,9 +212,9 @@ pub fn close_rejected_invite_round(call: &mut Call, leg_id: &str, branch: &str) 
 
 /// Close `d`'s last INVITE, which no 2xx was taken for, noted untaken
 /// ([`Dialog::untaken_invite`]): the dialog holds again the INVITE before it,
-/// as the ACK the closed one carried ahead states it, so a copy of that
-/// INVITE's 2xx still draws its ACK (§13.2.2.4) on its own count; nothing
-/// when it carried none.
+/// as the newest earlier ACK the closed one carried states it, with the older
+/// ones, so a copy of any of their 2xx still draws its ACK (§13.2.2.4) on its
+/// own count; nothing when it carried none.
 pub fn close_untaken_invite(d: &mut Dialog) {
     note_untaken(d);
     hold_invite_before(d);
@@ -220,11 +229,13 @@ pub fn leave_invite_relay(d: &mut Dialog) {
     hold_invite_before(d);
 }
 
-/// `d` holds again the INVITE before its last, as the ACK the last carried
-/// ahead states it; nothing when it carried none.
+/// `d` holds again the INVITE before its last, as the newest earlier ACK the
+/// last carried states it, carrying the older ones; nothing when it carried
+/// none.
 fn hold_invite_before(d: &mut Dialog) {
-    let before = d.sent_invite.as_ref().and_then(|r| r.invite.as_ref()?.ack_ahead.as_ref());
-    d.sent_invite = before.map(|ahead| ahead.restored());
+    let earlier = sent_exchange_mut(d).map(|x| std::mem::take(&mut x.earlier_acks));
+    let mut earlier = earlier.unwrap_or_default().into_iter();
+    d.sent_invite = earlier.next().map(|newest| newest.restored(earlier.collect()));
 }
 
 /// The 2xx `d` answered an INVITE with that awaits its ACK.
