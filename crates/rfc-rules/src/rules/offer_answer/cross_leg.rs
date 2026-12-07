@@ -14,7 +14,9 @@
 //! A rest can begin as a round closes, as a request opening a round takes a
 //! final that closes none (a refused update), as a leg confirms, or as another
 //! outbound leg ends (the relay releasing a media resource once the called
-//! party answered).
+//! party answered). A rest that begins as the far end's BYE ends an outbound
+//! leg is no occasion when the relay's own BYE gives the inbound leg up within
+//! T1 (§15): the session its last round mirrors ended with that leg.
 //!
 //! **A session plan is judged at rest.** Each dialog's agreed session is its
 //! last closed offer/answer round, whichever messages carried it: an offer in
@@ -327,6 +329,10 @@ impl Relay<'_> {
                 continue;
             };
             if self.inbound.open_at(t) || other.open_at(t) || judged.contains(&(inr, outr)) {
+                continue;
+            }
+            let hung_up = self.outbound.iter().any(|l| l.ended == t && !l.relay_sent(&msgs[t]));
+            if hung_up && self.inbound.given_up_after(msgs, t) {
                 continue;
             }
             let end = self.rest_end(t, other, msgs.len());

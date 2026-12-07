@@ -345,6 +345,38 @@ fn a_rest_beginning_as_a_second_leg_ends_is_judged() {
     );
 }
 
+/// The relay bridged Alice to Bob, the party Carol had it reach (RFC 3515),
+/// while Carol's leg stays up; Bob hangs up, and the relay's BYE gives Alice
+/// up `after_us` later. Alice agreed Bob's plan, Carol another one.
+fn hung_up_beside_a_held_leg(after_us: u64) -> Vec<Msg> {
+    vec![
+        on(req(1, ALICE, RELAY, "INVITE", 1, None, Some(OFFER_1AUDIO)), "a", "at", None),
+        on(req(2, RELAY, CAROL, "INVITE", 1, None, Some(OFFER_1AUDIO)), "c", "rc", None),
+        on(resp(3, CAROL, RELAY, 200, 1, "INVITE", Some(ANSWER_PCMU)), "c", "rc", Some("ct")),
+        on(req(4, RELAY, CAROL, "ACK", 1, Some("ct"), None), "c", "rc", Some("ct")),
+        on(req(5, RELAY, BOB, "INVITE", 1, None, Some(OFFER_1AUDIO)), "b", "rt", None),
+        on(resp(6, BOB, RELAY, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "b", "rt", Some("bt")),
+        on(req(7, RELAY, BOB, "ACK", 1, Some("bt"), None), "b", "rt", Some("bt")),
+        on(resp(8, RELAY, ALICE, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "a", "at", Some("ra")),
+        on(req(9, ALICE, RELAY, "ACK", 1, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(10, BOB, RELAY, "BYE", 1, Some("rt"), None), "b", "bt", Some("rt")),
+        on(req(10 + after_us, RELAY, ALICE, "BYE", 1, Some("at"), None), "a", "ra", Some("at")),
+        on(req(11 + after_us, RELAY, CAROL, "BYE", 2, Some("ct"), None), "c", "rc", Some("ct")),
+    ]
+}
+
+/// RFC 3261 §15: the far end's BYE ends the leg Alice's plan mirrors, and the
+/// relay gives Alice up within T1: the rest beside Carol's leg is no occasion.
+/// Kept past T1, Alice is the relay's to carry, and the rest is judged.
+#[test]
+fn a_rest_the_relay_ends_with_the_callers_leg_is_no_occasion() {
+    assert_eq!(differences(&hung_up_beside_a_held_leg(100_000)), Vec::<String>::new());
+    assert_eq!(
+        differences(&hung_up_beside_a_held_leg(500_001)),
+        ["stream 0: opus/48000/2 agreed on the calling leg, not on the called leg"]
+    );
+}
+
 /// The same release while the relay's bodyless re-INVITE realigning Bob is
 /// in flight: no rest holds until the round it opened closes, and the plan it
 /// closes on agrees.
