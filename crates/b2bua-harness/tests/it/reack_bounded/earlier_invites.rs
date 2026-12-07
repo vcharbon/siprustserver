@@ -2,10 +2,9 @@
 //! transaction ends at its 2xx (§17.1.1.2), so the next INVITE may leave
 //! (§14.1) while the answerer still repeats that 2xx, its ACK lost, for 64·T1
 //! (§13.3.1.4). A copy echoes its own INVITE's CSeq and draws the ACK that 2xx
-//! drew, as it left, on that 2xx's own count (ADR-0057 §10), as long as the
-//! dialog keeps the ACK: for the [`EARLIER_ACKS`] INVITEs before its last,
-//! within 64·T1 of the ACK leaving. A copy past either is absorbed and
-//! counted.
+//! drew, as it left, on that 2xx's own count and pace (ADR-0057 §10), as long
+//! as the dialog keeps the ACK: for the [`EARLIER_ACKS`] INVITEs before its
+//! last, however long ago. A copy of an older 2xx is absorbed and counted.
 //!
 //! Each round sends its copies, then reads after a settled advance of a few
 //! transits. The verdict so depends on no in-order draining of the paused
@@ -18,15 +17,15 @@ use b2bua_harness::B2buaSut;
 use scenario_harness::{Agent, Harness, ServerTxn};
 
 use super::{
-    acks_sent, hang_up, ping_pong, send_copy, ANSWER, COMPLIANT_COPIES, OFFER, ROUND_MS, T1,
-    TRANSIT_MS,
+    acks_sent, hang_up, ping_pong, send_copy, spaced_copies, ANSWER, COMPLIANT_COPIES,
+    LARGER_T1_SCHEDULE_MS, OFFER, ROUND_MS, T1, TRANSIT_MS,
 };
 
 /// The ACKs of earlier INVITEs a dialog keeps, besides its last INVITE's own.
 const EARLIER_ACKS: u32 = 4;
 
-/// The callee's retransmission window: a compliant answerer repeats a 2xx
-/// for 64·T1 (RFC 3261 §13.3.1.4).
+/// How long a compliant answerer with this stack's T1 repeats a 2xx: 64·T1
+/// (RFC 3261 §13.3.1.4).
 const WINDOW: Duration = Duration::from_millis(64 * 500);
 
 /// `party`'s session description at `version` (RFC 3264 §8: each new offer
@@ -236,14 +235,16 @@ async fn a_copy_of_a_2xx_past_the_kept_acks_is_absorbed() {
     hang_up(h, &b2bua, &bob, &mut dialog).await;
 }
 
-/// Two re-INVITEs follow the caller's first; every ACK sent to the callee is
-/// lost. A copy of the first re-INVITE's 200 a second inside the callee's
-/// 64·T1 window draws the ACK that 200 drew; copies of it and of the second
-/// re-INVITE's 200 a second past that window, which no compliant answerer
-/// sends, draw nothing and are counted absorbed.
+/// The callee runs a larger T1 (RFC 3261 §17.1.1.1: T1 = 1 s, T2 = 4 s) and
+/// the path drops every ACK for 40 s. The caller re-INVITEs four times inside
+/// T1, then once more past this stack's 64·T1, so the first re-INVITE is four
+/// INVITEs back. Each copy of its 200 on the callee's schedule, those past
+/// this stack's 64·T1 and past the count included, arrives at least T1 after
+/// the last re-ACK and draws the ACK that 200 drew (ADR-0057 §10): the call
+/// stays up.
 #[tokio::test(start_paused = true)]
-async fn a_copy_of_an_earlier_2xx_past_its_window_is_absorbed() {
-    let h = Harness::with_transit_delay("b2bua-reack-past-the-window", TRANSIT_MS);
+async fn a_larger_t1_answerers_copies_of_a_2xx_four_invites_back_draw_their_re_acks() {
+    let h = Harness::with_transit_delay("b2bua-reack-four-back-larger-t1", TRANSIT_MS);
     let alice = h.agent_auto("alice").await;
     let bob = h.agent_auto("bob").await;
     let at = h.next_addr().to_string();
@@ -253,31 +254,28 @@ async fn a_copy_of_an_earlier_2xx_past_its_window_is_absorbed() {
         .await;
     let (mut dialog, _) = established(&alice, &bob, b2bua.addr).await;
 
-    let answered = tokio::time::Instant::now();
+    let sent = tokio::time::Instant::now();
     let (mut first, first_ack) = answered_reinvite(&h, b2bua.addr, &bob, &mut dialog, 2).await;
-    let (mut second, _) = answered_reinvite(&h, b2bua.addr, &bob, &mut dialog, 3).await;
-    answered_reinvite(&h, b2bua.addr, &bob, &mut dialog, 4).await;
+    for version in 3..=5 {
+        answered_reinvite(&h, b2bua.addr, &bob, &mut dialog, version).await;
+    }
+    assert!(sent.elapsed() < T1, "the four re-INVITEs complete inside T1");
 
-    advance_to(&h, answered + WINDOW - Duration::from_secs(1)).await;
+    let (inside, past) = LARGER_T1_SCHEDULE_MS.split_at(9);
+    spaced_copies(&h, b2bua.addr, &bob, &mut first, (&bob_at(2), sent), inside).await;
+    advance_to(&h, sent + WINDOW + Duration::from_secs(1)).await;
+    answered_reinvite(&h, b2bua.addr, &bob, &mut dialog, 6).await;
+
+    let (next, later) = past.split_first().expect("copies past this stack's 64·T1");
+    advance_to(&h, sent + Duration::from_millis(*next)).await;
     assert_eq!(
         acks_for_copy(&h, b2bua.addr, &bob, &mut first, &bob_at(2)).await,
         vec![first_ack],
-        "a copy inside the window draws the ACK the 200 drew"
+        "a copy past this stack's 64·T1 draws the ACK the 200 drew (RFC 3261 §13.2.2.4)"
     );
-
-    advance_to(&h, answered + WINDOW + Duration::from_secs(1)).await;
-    let before = h.wire_entries().len();
-    send_copy(&mut first, &bob_at(2), None).await;
-    send_copy(&mut second, &bob_at(3), None).await;
-    h.advance(Duration::from_millis(ROUND_MS)).await;
-    bob.drain().await;
-    let sent = h.wire_entries().into_iter().skip(before).filter(|e| e.from == b2bua.addr).count();
-    assert_eq!(sent, 0, "copies past the window draw nothing");
-    assert_eq!(
-        b2bua.metrics().copies_past_schedule_total("2xx"),
-        2,
-        "both copies past the window are counted"
-    );
+    spaced_copies(&h, b2bua.addr, &bob, &mut first, (&bob_at(2), sent), later).await;
+    assert_eq!(b2bua.metrics().copies_past_schedule_total("2xx"), 0, "no copy is absorbed");
+    assert_eq!(b2bua.active_calls(), 1, "the call is still up");
 
     hang_up(h, &b2bua, &bob, &mut dialog).await;
 }
