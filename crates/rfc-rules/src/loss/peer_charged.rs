@@ -138,3 +138,21 @@ pub fn final_tag_of_a_lost_provisional(
             && d.ident.to_tag.as_deref() == Some(final_tag)
     }))
 }
+
+/// **RFC 3262 §3: no new reliable provisional after the final; its
+/// retransmission is not a new one.** The taker first holds `stray`, a
+/// reliable provisional of RSeq `rseq`, after the final. Explained where a
+/// copy of that RSeq on the same early dialog was lost toward the taker: the
+/// copy it took is a retransmission of one sent before.
+pub fn reliable_1xx_retransmitted_over_a_loss(
+    facts: &LossFacts,
+    stray: &Ident,
+    rseq: u64,
+) -> Explanation {
+    Explanation::told(facts.lost(&stray.src, &stray.dst, |d| {
+        d.ident.call_id == stray.call_id
+            && d.ident.cseq == stray.cseq
+            && d.ident.to_tag == stray.to_tag
+            && d.marks.rseq == Some(rseq)
+    }))
+}

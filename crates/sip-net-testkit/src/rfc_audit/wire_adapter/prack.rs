@@ -32,8 +32,12 @@ pub(super) const LIVE: &[Live] = &[
         delay_2xx_on_unacked_reliable_1xx_with_sdp,
     )
     .skip(Skip::RelayLanes),
-    Live::emitter(RuleId::NoNewReliable1xxAfterFinal, no_new_reliable_1xx_after_final)
-        .skip(Skip::RelayLanes),
+    Live::emitter_unless(
+        RuleId::NoNewReliable1xxAfterFinal,
+        retransmitted_over_a_loss,
+        no_new_reliable_1xx_after_final,
+    )
+    .skip(Skip::RelayLanes),
     Live::emitter(RuleId::NoPrackOf100Trying, no_prack_of_100_trying).skip(Skip::RelayLanes),
     // Gates: each offer is read within its own call and early dialog, so a B2BUA's two legs never
     // meet in it.
@@ -271,6 +275,26 @@ fn delay_2xx_on_unacked_reliable_1xx_with_sdp(f: &rfc_rules::Finding, cid: &str)
         "Sent 2xx INVITE response while reliable 1xx (RSeq={rseqs}) with SDP still \
              unacked (callId {cid}, branch {branch}) — RFC 3262 §3 / RFC3262-MUST-014",
     )
+}
+
+/// A reliable provisional first held after the final that the loss facts
+/// explain ([`rfc_rules::loss::reliable_1xx_retransmitted_over_a_loss`]): an
+/// earlier copy of its RSeq was lost on its way to the lane.
+fn retransmitted_over_a_loss(
+    facts: &LossFacts,
+    view: &view::BindView,
+    f: &rfc_rules::Finding,
+) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::Reliable1xxAfterFinal {
+        stray_1xx_msg, rseq, ..
+    }) = &f.decision
+    else {
+        return Explanation::NotExplained;
+    };
+    let Some(stray) = view.ident(*stray_1xx_msg) else {
+        return Explanation::NotExplained;
+    };
+    rfc_rules::loss::reliable_1xx_retransmitted_over_a_loss(facts, &stray, *rseq)
 }
 
 fn no_new_reliable_1xx_after_final(f: &rfc_rules::Finding, cid: &str) -> String {

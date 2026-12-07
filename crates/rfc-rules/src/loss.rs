@@ -20,7 +20,7 @@ pub use owed_final::{owed_final_answered_481, owed_final_lost, Owed};
 pub use own_request::{refused_on_an_ended_dialog, refused_out_of_order};
 pub use peer_charged::{
     cseq_backwards, cseq_gap, final_tag_of_a_lost_provisional, re_invite_over_a_lost_ack,
-    request_on_an_ended_dialog, DialogEnd,
+    reliable_1xx_retransmitted_over_a_loss, request_on_an_ended_dialog, DialogEnd,
 };
 pub use relayed::relayed_refusal;
 

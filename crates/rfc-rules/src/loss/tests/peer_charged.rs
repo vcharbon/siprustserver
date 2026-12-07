@@ -159,3 +159,23 @@ fn a_final_tag_is_explained_by_a_lost_provisional_that_showed_it() {
     assert_eq!(explain(180, "tx", (B, A)), Explanation::NotExplained, "another tag");
     assert_eq!(explain(180, "tb", (A, B)), Explanation::NotExplained, "the taker's own");
 }
+
+/// RFC 3262 §3: a reliable provisional first held after the final is a
+/// retransmission where a copy of its RSeq on its early dialog was lost
+/// toward the taker.
+#[test]
+fn a_reliable_provisional_after_the_final_is_explained_by_a_lost_copy_of_its_rseq() {
+    let stray =
+        Ident { to_tag: Some("tb".to_string()), ..response(B, A, 180, ("INVITE", 1), "z9hG4bK-i") };
+    let explain = |copy: Ident, rseq: u64, at_rseq: u64| {
+        let mut lost = taken(&copy, Fate::Lost, 1);
+        lost.marks.rseq = Some(at_rseq);
+        reliable_1xx_retransmitted_over_a_loss(&facts(vec![lost]), &stray, rseq)
+    };
+    assert_eq!(explain(stray.clone(), 7, 7), Explanation::Explained);
+    assert_eq!(explain(stray.clone(), 7, 6), Explanation::NotExplained, "another RSeq");
+    let other_dialog = Ident { to_tag: Some("tx".to_string()), ..stray.clone() };
+    assert_eq!(explain(other_dialog, 7, 7), Explanation::NotExplained, "another early dialog");
+    let toward_emitter = Ident { src: stray.dst.clone(), dst: stray.src.clone(), ..stray.clone() };
+    assert_eq!(explain(toward_emitter, 7, 7), Explanation::NotExplained, "the other way");
+}
