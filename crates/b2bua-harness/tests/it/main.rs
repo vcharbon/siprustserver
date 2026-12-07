@@ -117,6 +117,7 @@ mod keepalive_via_proxy;
 mod keyless_worker_probe;
 mod late_first_reinvite_2xx;
 mod late_invite_copy_on_schedule;
+mod late_prack_behind_the_release;
 mod lifecycle_terminal_turn;
 mod lifetime_message_cap;
 mod limit_cases;
