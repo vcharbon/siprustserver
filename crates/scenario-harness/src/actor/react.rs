@@ -335,7 +335,7 @@ pub(super) async fn react_in_dialog_request(
             uas.respond(200, "OK").try_send().await?;
             cancel_pending_initial(st, now, true).await?;
         }
-        // In-dialog non-offer requests: 200 (a probe's echoing its mark) and fold the CSeq into the dialog's
+        // In-dialog non-offer requests: 200 and fold the CSeq into the dialog's
         // gap detector (all methods share the dialog CSeq space, §12.2.1.1).
         // A NOTIFY ending her own subscription is a clean end too.
         "NOTIFY" | "OPTIONS" | "INFO" | "MESSAGE" => {

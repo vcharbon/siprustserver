@@ -46,7 +46,7 @@ impl B2buaSut {
         self.shell.declared.store(true, Ordering::Relaxed);
     }
 
-    /// Checks 1–5 and 8 of [`assert_fully_reaped`](Self::assert_fully_reaped): every
+    /// Checks 1–5 and 8–10 of [`assert_fully_reaped`](Self::assert_fully_reaped): every
     /// call created was reaped and no per-call state survives, the limiter
     /// aside. For a caller that judges the calls at one instant and the
     /// limiter after a later settle, which a release still in flight needs.
@@ -100,7 +100,6 @@ impl B2buaSut {
         );
         let residue = self._core.state_residue();
         assert!(residue.is_empty(), "index leak: per-call indexes left non-empty: {residue:?}");
-        // No call's timer outlives it, nor its tombstone in the timer queue.
         let (queue, live) = (self.metrics.timer_queue_len(), self.metrics.timer_live());
         assert_eq!(
             (queue, live),

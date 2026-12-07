@@ -685,10 +685,11 @@ impl B2buaSut {
     ///   8. the store's sweep corrected nothing, and no lock was poisoned
     ///      nor supervised task restarted since the SUT started, unless the
     ///      test declared it ([`expect_shell_faults`](Self::expect_shell_faults)).
+    ///   9. every per-call index of the worker's state is empty.
+    ///  10. the timer service holds no live timer and no tombstone.
     ///
-    /// A new leak dimension (e.g. the `b2bua_timer_queue_len − b2bua_timer_live`
-    /// tombstone gap from the CLAUDE.md timer hazard) is added here once and is
-    /// then checked by every reap test — the locality this oracle exists for.
+    /// A new leak dimension is added here once and is then checked by every
+    /// reap test — the locality this oracle exists for.
     ///
     /// Call it *after* the teardown has drained: settle on
     /// [`is_reaped`](Self::is_reaped) (see [`settle_until`]), which waits for
