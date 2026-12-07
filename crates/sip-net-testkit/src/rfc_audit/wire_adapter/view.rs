@@ -91,8 +91,13 @@ impl Facts {
     }
 }
 
-/// Project the (audit-visible) events into per-bind views, in event order.
-pub(super) fn bind_views(events: &[Stamped<SignalingNetworkEvent>]) -> Vec<BindView> {
+/// Project the (audit-visible) events into per-bind views, in event order. A
+/// request re-sent below the recording (`ReEmit`) among them stands as a send
+/// of its sender, marked a repeat as any send is; a response re-sent there
+/// stays out.
+pub(super) fn bind_views<'e>(
+    events: impl IntoIterator<Item = &'e Stamped<SignalingNetworkEvent>>,
+) -> Vec<BindView> {
     let mut order: Vec<LaneKey> = Vec::new();
     let mut views: HashMap<LaneKey, BindView> = HashMap::new();
     let mut send_tables: HashMap<LaneKey, crate::repeat::RepeatTables> = HashMap::new();
@@ -140,7 +145,12 @@ pub(super) fn bind_views(events: &[Stamped<SignalingNetworkEvent>]) -> Vec<BindV
                     packet.raw.to_vec(),
                 )
             }
-            SignalingNetworkEvent::SendCalled { bind_key, to, msg } => {
+            SignalingNetworkEvent::SendCalled { bind_key, to, msg }
+            | SignalingNetworkEvent::ReEmit { bind_key, to, msg, .. } => {
+                let resent = matches!(s.event, SignalingNetworkEvent::ReEmit { .. });
+                if resent && sniff::identity(msg).method.is_none() {
+                    continue;
+                }
                 let (facts, repeat) = match parser.parse(msg) {
                     Ok(parsed) => {
                         let repeat = send_tables

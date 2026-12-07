@@ -48,9 +48,11 @@ pub enum SignalingNetworkEvent {
         packet: UdpPacket,
     },
     /// An outbound datagram the endpoint's retransmit engine re-emitted below
-    /// the recording layer (loadgen `--auto-retransmit`). Projection-only — it
-    /// renders on the ladder as a tagged outbound frame but is invisible to the
-    /// RFC audit (a re-emit is a byte-identical retransmission the rules dedup).
+    /// the recording layer (loadgen `--auto-retransmit`). It renders on the
+    /// ladder as a tagged outbound frame and no rule judges it (a re-emit is a
+    /// byte-identical retransmission the rules dedup); a re-emitted request
+    /// states only when that copy reached its taker, which the one-final rule
+    /// reads to tell a server transaction from the next.
     ReEmit {
         bind_key: LaneKey,
         to: SocketAddr,

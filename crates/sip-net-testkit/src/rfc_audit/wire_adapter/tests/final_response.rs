@@ -151,26 +151,28 @@ fn a_late_provisional_fires_at_the_uas_lane_and_not_on_a_relay() {
 /// §17.2.1, §17.2.3 at a caller that re-sends below the recording: its INVITE
 /// answered 491 and ACKed at 3 ms is Confirmed until Timer I, 5003 ms. A copy
 /// of that INVITE re-sent past then opens a new transaction, whose 500 is its
-/// one final; a 500 before then, or with no copy before it, is the old
-/// transaction's second final.
+/// one final; a 500 before then, after a copy the loss model dropped, or with
+/// no copy before it, is the old transaction's second final.
 #[test]
 fn a_request_re_sent_below_the_recording_opens_the_next_transaction() {
     let invite = || req("INVITE", "z9hG4bK-i", 1, None);
-    let answered = |copy_at: Option<u64>, final_at: u64| {
+    let answered = |copy: Option<Stamped<SignalingNetworkEvent>>, final_at: u64| {
         let mut evs = vec![
             sent(ALICE, invite(), SUT, 1),
             recv(ALICE, resp(491, 1, "INVITE", "bt", "z9hG4bK-i"), SUT, 2),
             sent(ALICE, req("ACK", "z9hG4bK-i", 1, Some("bt")), SUT, 3),
         ];
-        evs.extend(copy_at.map(|at| re_emit(ALICE, invite(), SUT, at)));
+        evs.extend(copy);
         evs.push(recv(ALICE, resp(500, 1, "INVITE", "bt", "z9hG4bK-i"), SUT, final_at));
         live(RuleId::SingleFinalPerServerTxn).check(&evs)
     };
-    let past = answered(Some(5_100), 5_101);
+    let past = answered(Some(re_emit(ALICE, invite(), SUT, 5_100)), 5_101);
     assert!(past.is_empty(), "two transactions, each answered once: {past:?}");
-    let inside = answered(Some(4_900), 4_901);
+    let inside = answered(Some(re_emit(ALICE, invite(), SUT, 4_900)), 4_901);
     assert_eq!(inside.len(), 1, "a copy inside Timer I is absorbed: {inside:?}");
     assert_eq!(inside[0].0, ALICE, "reported where the finals were taken");
+    let lost = answered(Some(lost_send(ALICE, invite(), SUT, 5_100)), 5_101);
+    assert_eq!(lost.len(), 1, "a dropped copy reached no one: {lost:?}");
     let unasked = answered(None, 5_101);
     assert_eq!(unasked.len(), 1, "no copy opened a transaction: {unasked:?}");
 }

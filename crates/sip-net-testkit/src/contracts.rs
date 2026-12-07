@@ -159,7 +159,7 @@ impl RecordingSignalingNetwork {
 
     /// The send-side twin of the bind `bind_key`'s delivery tap: what its
     /// endpoint does below this decorator goes on the channel, a re-emitted
-    /// recovery frame as `ReEmit` (on the ladder, invisible to the audit), a
+    /// recovery frame as `ReEmit` (on the ladder, judged by no rule), a
     /// datagram its loss model dropped as `SendLost`, then handed to the loss
     /// watch.
     fn send_tap(&self, bind_key: LaneKey) -> SendTap {

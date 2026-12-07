@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::SingleFinalPerServerTxn, single_final_per_server_txn)
+        .with_resent_requests()
         .roles(&[UaRole::Uas])
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::No1xxAfterFinal, no_1xx_after_final)

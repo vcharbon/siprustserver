@@ -47,6 +47,7 @@ fn each_once() -> builds::Built {
         "proxy_only_lanes",
         "recorded",
         "relay_lanes",
+        "resent_views",
         "views",
         "whole_call",
     ]

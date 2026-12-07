@@ -29,6 +29,7 @@ pub struct AuditPass<'e> {
     visible: Cow<'e, [Stamped<SignalingNetworkEvent>]>,
     positions: OnceCell<HashMap<u64, usize>>,
     views: OnceCell<Vec<(BindView, Observation)>>,
+    resent_views: OnceCell<Vec<(BindView, Observation)>>,
     party_views: OnceCell<Vec<Option<(BindView, Observation)>>>,
     whole_call: OnceCell<(BindView, Observation)>,
     recorded: OnceCell<Recorded>,
@@ -40,7 +41,8 @@ pub struct AuditPass<'e> {
 impl<'e> AuditPass<'e> {
     /// The pass over `events`. The rules judge the audit-visible events; the
     /// arrivals the loss model dropped and the re-sends below the recording
-    /// stay readable as loss facts only.
+    /// stay readable as loss facts, and the re-sent requests in the views
+    /// the one-final rule reads.
     pub fn new(events: &'e [Stamped<SignalingNetworkEvent>]) -> AuditPass<'e> {
         let visible = if events.iter().all(|s| audit_visible_event(&s.event)) {
             Cow::Borrowed(events)
@@ -52,6 +54,7 @@ impl<'e> AuditPass<'e> {
             visible,
             positions: OnceCell::new(),
             views: OnceCell::new(),
+            resent_views: OnceCell::new(),
             party_views: OnceCell::new(),
             whole_call: OnceCell::new(),
             recorded: OnceCell::new(),
@@ -79,7 +82,7 @@ impl<'e> AuditPass<'e> {
     pub(super) fn views(&self) -> &[(BindView, Observation)] {
         self.views.get_or_init(|| {
             built("views");
-            bind_views(&self.visible)
+            bind_views(self.visible.iter())
                 .into_iter()
                 .map(|view| {
                     let obs = observation(&view.msgs);
@@ -87,6 +90,27 @@ impl<'e> AuditPass<'e> {
                 })
                 .collect()
         })
+    }
+
+    /// Every bind's view as [`views`](Self::views), with the requests each
+    /// bind re-sent below the recording: when every copy of a request
+    /// reached its taker, which no audit-visible event states.
+    pub(super) fn resent_views(&self) -> Vec<(&BindView, &Observation)> {
+        let views = self.resent_views.get_or_init(|| {
+            built("resent_views");
+            let resent =
+                |e: &SignalingNetworkEvent| matches!(e, SignalingNetworkEvent::ReEmit { .. });
+            bind_views(
+                self.all.iter().filter(|s| audit_visible_event(&s.event) || resent(&s.event)),
+            )
+            .into_iter()
+            .map(|view| {
+                let obs = observation(&view.msgs);
+                (view, obs)
+            })
+            .collect()
+        });
+        views.iter().map(|(v, o)| (v, o)).collect()
     }
 
     /// Every bind's view, merged with the views of the binds one party holds

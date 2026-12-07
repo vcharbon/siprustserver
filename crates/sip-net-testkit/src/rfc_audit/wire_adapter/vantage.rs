@@ -76,7 +76,8 @@ impl Live {
     /// recorded parties: a consumer took their traffic out of the events, so
     /// what they sent is never judged at the lane that took it. The rules
     /// judge the audit-visible events; the loss facts are read only by the
-    /// `…UnlessLost` vantages' explanations.
+    /// `…UnlessLost` vantages' explanations, and the requests re-sent below
+    /// the recording only by a row [`with_resent_requests`](Live::with_resent_requests).
     pub(super) fn found(
         &self,
         pass: &AuditPass<'_>,
@@ -89,6 +90,8 @@ impl Live {
         }
         let views = if self.per_party {
             pass.party_views()
+        } else if self.resent {
+            pass.resent_views()
         } else {
             pass.views().iter().map(|(v, o)| (v, o)).collect()
         };
