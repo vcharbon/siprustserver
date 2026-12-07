@@ -207,6 +207,7 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
             if peer_ended_dialog(st) {
                 return Ok(());
             }
+            st.probes.none_unanswered(st.role)?;
             // This leg is hanging up: any HELD ACK goes out first (§15 — the
             // renegotiation completes before the dialog ends), then discharge
             // any in-dialog ack it still awaits (a re-INVITE/realign it
@@ -240,6 +241,7 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
             if st.dialogs.confirmed.is_none() {
                 return Ok(());
             }
+            st.probes.none_unanswered(st.role)?;
             let now = Instant::now();
             super::held_acks::flush_held_acks(st).await?;
             super::answers::fire(st, None).await?; // see GoalStep::Bye
@@ -255,6 +257,7 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
             st.obs.record(Observation::RequestSent { key, detail: "hangup".to_string() }, now);
         }
         GoalStep::ByeWith { headers } => {
+            st.probes.none_unanswered(st.role)?;
             let now = Instant::now();
             super::held_acks::flush_held_acks(st).await?;
             super::answers::fire(st, None).await?; // see GoalStep::Bye

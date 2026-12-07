@@ -1,7 +1,9 @@
 //! The in-dialog probe: an OPTIONS marked with [`PROBE_HEADER`], whose
-//! answerer echoes the mark in its 2xx. The sender holds the peer to have
+//! answerer echoes the mark in its 2xx. A strict probe holds the peer to have
 //! taken it: a final that is not 2xx, or a 2xx without the echo (a relay
-//! answering on the peer's behalf), fails the sender's actor.
+//! answering on the peer's behalf), fails the sender's actor. A lenient one
+//! ([`probe_mark`] with `strict` false) takes any final. Either fails its
+//! sender when the sender hangs up before its final arrived.
 
 use std::collections::BTreeMap;
 
@@ -12,6 +14,15 @@ use crate::StepError;
 
 /// The header marking a probe; its value names the probe.
 pub const PROBE_HEADER: &str = "X-Probe";
+
+/// The suffix of a lenient probe's mark.
+const ANY_FINAL: &str = ";any";
+
+/// The header of probe `name`: strict, or lenient (any final answers it).
+pub fn probe_mark(name: &str, strict: bool) -> (String, String) {
+    let value = if strict { name.to_string() } else { format!("{name}{ANY_FINAL}") };
+    (PROBE_HEADER.to_string(), value)
+}
 
 /// The probe `req` is, `None` when unmarked.
 pub(super) fn mark_of_request(req: &SipRequest) -> Option<String> {
@@ -42,6 +53,9 @@ impl Probes {
             return Ok(());
         }
         let Some(mark) = self.0.remove(&resp.cseq().seq()) else { return Ok(()) };
+        if mark.ends_with(ANY_FINAL) {
+            return Ok(());
+        }
         if !(200..300).contains(&resp.status()) {
             return Err(StepError::WrongStatus {
                 who: who.to_string(),
@@ -59,6 +73,17 @@ impl Probes {
                      the peer never took it",
                     resp.status()
                 ),
+            }),
+        }
+    }
+
+    /// Fail when a probe this actor sent awaits its final as it hangs up.
+    pub(super) fn none_unanswered(&self, who: &str) -> Result<(), StepError> {
+        match self.0.values().next() {
+            None => Ok(()),
+            Some(mark) => Err(StepError::UnexpectedKind {
+                who: who.to_string(),
+                detail: format!("probe {mark} unanswered as its sender hung up"),
             }),
         }
     }
