@@ -24,7 +24,7 @@ pub(in crate::mux) struct SocketRegistry {
     released: HashMap<Arc<str>, Instant>,
     /// The same holds in deadline order, so expiry pops only what expired.
     released_order: VecDeque<(Instant, Arc<str>)>,
-    /// The INVITE a released caller dialog last sent, held with its Call-ID:
+    /// The INVITE a released dialog last sent, held with its Call-ID:
     /// a non-2xx final to it is still ACKed (RFC 3261 §17.1.1.3).
     released_invites: HashMap<Arc<str>, Held>,
     /// The answers a released dialog's agent sent, held with its Call-ID: a

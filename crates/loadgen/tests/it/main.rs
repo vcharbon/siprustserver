@@ -9,6 +9,7 @@
 //! Select one (the workspace build `just test` made, no rebuild):
 //! `cargo nextest run --workspace -E 'package(=loadgen) & binary(it)' --run-ignored only <module>::`.
 
+mod callee_reinvite_net;
 mod drain;
 mod fake_net;
 mod fake_rig;

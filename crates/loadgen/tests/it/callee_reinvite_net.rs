@@ -1,0 +1,112 @@
+//! A callee's re-INVITE client transaction outlives the call that released it
+//! (RFC 3261 §17.1.1.3): a non-2xx final to it arriving after the callee
+//! endpoint dropped is ACKed from the mux, each retransmission of it too, and
+//! none is an orphan. A raw peer plays the SUT over the simulated fabric under
+//! a paused clock.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use loadgen::{CallRouting, Correlation, EndpointSpec, MuxCore, Role};
+use sip_message::sniff::{call_id, cseq_value, via_branch};
+use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use sip_net_testkit::SimulatedSignalingNetwork;
+
+use crate::fake_rig::*;
+
+const BOB: u16 = 46511;
+const SUT: u16 = 46519;
+const CID: &str = "cid-callee-reinvite";
+const REINVITE_BRANCH: &str = "z9hG4bK-bob-reinvite";
+
+/// The SUT's initial INVITE to the callee endpoint.
+fn sut_invite() -> Vec<u8> {
+    format!(
+        "INVITE sip:bob@127.0.0.1:{BOB} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:{SUT};branch=z9hG4bK-sut-1\r\n\
+         Max-Forwards: 70\r\nCall-ID: {CID}\r\nX-Loadgen-Id: tok-{CID}\r\n\
+         From: <sip:sut@h>;tag=s1\r\nTo: <sip:bob@h>\r\nCSeq: 1 INVITE\r\n\
+         Contact: <sip:sut@127.0.0.1:{SUT}>\r\nContent-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// bob's 200 to it, To tag `b1`.
+fn bob_200() -> Vec<u8> {
+    format!(
+        "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:{SUT};branch=z9hG4bK-sut-1\r\n\
+         Call-ID: {CID}\r\nFrom: <sip:sut@h>;tag=s1\r\nTo: <sip:bob@h>;tag=b1\r\n\
+         CSeq: 1 INVITE\r\nContact: <sip:bob@127.0.0.1:{BOB}>\r\nContent-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// bob's re-INVITE on the dialog.
+fn bob_reinvite() -> Vec<u8> {
+    format!(
+        "INVITE sip:sut@127.0.0.1:{SUT} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:{BOB};branch={REINVITE_BRANCH}\r\n\
+         Max-Forwards: 70\r\nCall-ID: {CID}\r\nFrom: <sip:bob@h>;tag=b1\r\nTo: <sip:sut@h>;tag=s1\r\n\
+         CSeq: 2 INVITE\r\nContact: <sip:bob@127.0.0.1:{BOB}>\r\nContent-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// The SUT's 500 to bob's re-INVITE.
+fn sut_500() -> Vec<u8> {
+    format!(
+        "SIP/2.0 500 Server Internal Error\r\nVia: SIP/2.0/UDP 127.0.0.1:{BOB};branch={REINVITE_BRANCH}\r\n\
+         Call-ID: {CID}\r\nFrom: <sip:bob@h>;tag=b1\r\nTo: <sip:sut@h>;tag=s1\r\n\
+         CSeq: 2 INVITE\r\nContent-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+async fn bind() -> (Arc<SimulatedSignalingNetwork>, Arc<MuxCore>, Box<dyn UdpEndpoint>) {
+    let sim = Arc::new(SimulatedSignalingNetwork::new(1));
+    let core = MuxCore::bind_on(
+        sim.as_ref(),
+        vec![EndpointSpec { addr: addr(BOB), role: Role::Callee }],
+        Correlation::header("X-Loadgen-Id"),
+        64,
+        8,
+        RECV,
+        sip_clock::Clock::test_at(0),
+    )
+    .await
+    .unwrap();
+    let sut = sim.bind_udp(BindUdpOpts::new(addr(SUT), 64)).await.unwrap();
+    (sim, core, sut)
+}
+
+async fn recv(sut: &dyn UdpEndpoint) -> Option<Vec<u8>> {
+    let p = tokio::time::timeout(Duration::from_secs(2), sut.recv()).await.ok().flatten();
+    p.map(|p| p.raw.to_vec())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_late_final_to_a_released_callees_reinvite_is_acked_and_never_an_orphan() {
+    let (_sim, core, sut) = bind().await;
+    {
+        let net = core.network(CallRouting::new(format!("tok-{CID}")).leg(addr(BOB), "bob"));
+        let bob = net.bind_udp(BindUdpOpts::new(addr(BOB), 16)).await.unwrap();
+        sut.send_to(&sut_invite(), addr(BOB)).await.unwrap();
+        let got = tokio::time::timeout(RECV, bob.recv()).await.unwrap().unwrap();
+        assert!(got.raw.starts_with(b"INVITE "));
+        bob.send_to(&bob_200(), addr(SUT)).await.unwrap();
+        assert_eq!(recv(sut.as_ref()).await, Some(bob_200()));
+        bob.send_to(&bob_reinvite(), addr(SUT)).await.unwrap();
+        assert_eq!(recv(sut.as_ref()).await, Some(bob_reinvite()));
+    }
+
+    sut.send_to(&sut_500(), addr(BOB)).await.unwrap();
+    let ack = recv(sut.as_ref()).await.expect("the late 500 is ACKed");
+    let text = String::from_utf8_lossy(&ack).to_string();
+    assert!(text.starts_with("ACK "), "{text}");
+    assert_eq!(via_branch(&ack).as_deref(), Some(REINVITE_BRANCH), "the re-INVITE's branch");
+    assert_eq!(cseq_value(&ack), "CSeq: 2 ACK");
+    assert_eq!(call_id(&ack).as_deref(), Some(CID));
+
+    sut.send_to(&sut_500(), addr(BOB)).await.unwrap();
+    assert_eq!(recv(sut.as_ref()).await, Some(ack), "a retransmission draws the same ACK");
+    assert_eq!(core.stats().orphans_total(), 0, "no orphan: {:?}", core.stats().samples());
+}

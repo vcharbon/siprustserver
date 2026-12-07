@@ -1,5 +1,5 @@
 //! The INVITE client transaction outlives its call (RFC 3261 §17.1.1.3,
-//! §13.2.2.4): a caller endpoint holds what each dialog's latest INVITE may
+//! §13.2.2.4): an endpoint holds what each dialog's latest INVITE may
 //! still owe a final, hands it to the socket registry when it drops, and a
 //! final arriving after the call has gone draws what it is owed from the mux:
 //!
@@ -136,7 +136,8 @@ impl Held {
     }
 }
 
-/// A caller endpoint's holds, one per dialog (Call-ID, hashed).
+/// An endpoint's holds, one per dialog (Call-ID, hashed): a caller's INVITEs
+/// and a callee's re-INVITEs.
 #[derive(Default)]
 pub(in crate::mux) struct SentInvites(Mutex<Vec<(u64, Held)>>);
 

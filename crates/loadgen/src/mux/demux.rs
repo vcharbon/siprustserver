@@ -202,7 +202,7 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
                 drop: recv.drop.clone(),
                 txns: recv.txns.clone(),
                 taps: recv.taps.clone(),
-                invites: None,
+                invites: Some(recv.invites.clone()),
                 answers: recv.answers.clone(),
             }
         };
@@ -250,6 +250,7 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
 /// app is handed the received bytes themselves, not a copy, with the place the
 /// call's copy tap gave their arrival.
 fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPacket) {
+    let _gate = d.txns.as_ref().map(|txns| txns.inbound_gate());
     if d.drop.drops_inbound(dg.id()) {
         mux.stats.dropped_in.fetch_add(1, Ordering::Relaxed);
         // A recorded (sampled) call still shows the arrival on its ladder,

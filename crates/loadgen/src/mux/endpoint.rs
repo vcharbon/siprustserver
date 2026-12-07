@@ -156,6 +156,7 @@ impl SignalingNetwork for MuxNetwork {
             self.engines.lock().unwrap().push(txns.clone());
         }
         let answers = Arc::new(SentAnswers::default());
+        let invites = Arc::new(SentInvites::default());
 
         if let Some((label, claim)) = uas {
             let claim_mode = claim.is_some();
@@ -240,6 +241,7 @@ impl SignalingNetwork for MuxNetwork {
                 txns: txns.clone(),
                 taps: taps.clone(),
                 answers: answers.clone(),
+                invites: invites.clone(),
                 claim,
                 claimed: false,
             });
@@ -262,7 +264,7 @@ impl SignalingNetwork for MuxNetwork {
             drop,
             txns,
             taps,
-            invites: (role == Role::Caller).then(Default::default),
+            invites: Some(invites),
             answers,
             sendtap: OnceLock::new(),
         }))

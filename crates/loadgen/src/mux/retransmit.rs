@@ -58,6 +58,10 @@ pub(super) struct CallTxns {
     drop: Arc<DropModel>,
     stats: Arc<MuxStats>,
     inner: Mutex<TxnInner>,
+    /// Held by the demux while it hands one inbound datagram through the
+    /// engine to the endpoint's inbox: an exchange that datagram ends has
+    /// settled only once the datagram is delivered and recorded.
+    inbound: Mutex<()>,
     /// Send-time recording tap for re-emissions (installed by the recording
     /// decorator on sampled calls; `None` on the non-recording path). Shared as
     /// an `Arc<OnceLock>` so the detached resender tasks can read it at fire
@@ -161,6 +165,7 @@ impl CallTxns {
             drop,
             stats,
             inner: Mutex::new(inner),
+            inbound: Mutex::new(()),
             sendtap: Arc::new(OnceLock::new()),
             taps,
             live: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -437,7 +442,8 @@ impl CallTxns {
     /// transaction's final arrived or Timer B/F expired, our 2xx ACKed or
     /// given up. Retransmission runs meanwhile, so a teardown CANCEL or BYE
     /// lost on the wire still reaches its peer, and the peer's ACK to a 2xx
-    /// re-sent at the call's end is still taken.
+    /// re-sent at the call's end is still taken. It returns once the datagram
+    /// that ended the last of them is in the endpoint's inbox.
     pub(super) async fn peer_settled(&self) {
         let open: Vec<Arc<ResendCtl>> = {
             let g = self.inner.lock().unwrap();
@@ -446,6 +452,13 @@ impl CallTxns {
         for ctl in open {
             ctl.ended().await;
         }
+        drop(self.inbound.lock().unwrap());
+    }
+
+    /// The gate the demux holds while it hands one inbound datagram to the
+    /// endpoint ([`Self::peer_settled`]).
+    pub(super) fn inbound_gate(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.inbound.lock().unwrap()
     }
 
     /// Stop every resender and drop tracked state (call ended).
