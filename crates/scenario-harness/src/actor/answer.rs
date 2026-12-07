@@ -47,7 +47,7 @@ pub(super) fn arm_reject_final(st: &mut ActorState<'_>, uas: &ServerTxn, code: u
         Observation::RequestSent { key, detail: format!("{code} final awaiting hop-ACK") },
         Instant::now(),
     );
-    st.pending_reject_ack = Some(PendingRejectAck { key, call_id: call_id.to_string(), branch });
+    st.pending_reject_acks.push(PendingRejectAck { key, call_id: call_id.to_string(), branch });
 }
 
 /// The forking-UAS answer plan carried from the 18x emission to the moment the

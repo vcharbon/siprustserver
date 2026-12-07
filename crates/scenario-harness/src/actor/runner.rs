@@ -167,11 +167,11 @@ pub struct ActorState<'c> {
     /// once it advertised `Supported: 100rel`): the `expected` of the
     /// incidental `WrongStatus` a shed or reject of that INVITE surfaces.
     pub(super) expected_provisional: u16,
-    /// A sent non-2xx initial-INVITE final whose hop-ACK is outstanding — its
-    /// own `select!` arm closes the `reject-final` obligation on fulfilment.
-    /// At most one per leg (a leg rejects its initial INVITE once, or 487s its
-    /// one CANCELled ring).
-    pub(super) pending_reject_ack: Option<PendingRejectAck>,
+    /// The non-2xx INVITE finals sent whose hop-ACK is outstanding, the
+    /// initial INVITE's and each refused re-INVITE's: their `select!` arm
+    /// closes each one's `reject-final` obligation on its own fulfilment, so a
+    /// refusal sent while an earlier one's ACK is lost leaves both watched.
+    pub(super) pending_reject_acks: Vec<PendingRejectAck>,
     /// The deferred-auth adapter (RFC 3261 §22.2) on this caller's establishing INVITE
     /// ([`CallEnv::challenge_responder`]): a `401`/`407` to it is ACKed, the responder asked for a
     /// credential and the INVITE resent once ([`crate::ClientInvite::ack_and_resend_with_auth`]).
@@ -328,7 +328,7 @@ impl<'c> ActorState<'c> {
             saw_options_200: false,
             probes: Default::default(),
             expected_provisional: 180,
-            pending_reject_ack: None,
+            pending_reject_acks: Vec::new(),
             auth_retries_left: if challenge_responder.is_some() { 1 } else { 0 },
             challenge_responder,
             parked: Vec::new(),
@@ -473,10 +473,9 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // it below `recv_any`, so it never surfaces as an inbound) — close
             // the reject-final obligation. This arm is also the wake that lets
             // the exit check below run once the ledger closes.
-            _ = wait_reject_ack(&agent, &st.pending_reject_ack), if st.pending_reject_ack.is_some() => {
-                if let Some(p) = st.pending_reject_ack.take() {
-                    st.obs.record(Observation::ResponseObserved { key: p.key }, Instant::now());
-                }
+            i = wait_reject_ack(&agent, &st.pending_reject_acks), if !st.pending_reject_acks.is_empty() => {
+                let p = st.pending_reject_acks.remove(i);
+                st.obs.record(Observation::ResponseObserved { key: p.key }, Instant::now());
             }
             // The §14.1 re-INVITE glare retry deadline (C4/S5): re-originate the
             // re-INVITE now the owner/non-owner back-off has elapsed — the peer's
@@ -538,11 +537,13 @@ async fn wait_timed_answer(pending: Option<&TimedAnswer>) {
     }
 }
 
-/// Park until the pending reject-final's hop-ACK is sighted (or forever if
-/// none) — the fulfilment arm for the obligation [`arm_reject_final`] opened.
-async fn wait_reject_ack(agent: &Agent, pending: &Option<PendingRejectAck>) {
-    match pending {
-        Some(p) => agent.hop_ack_fulfilled(&p.call_id, &p.branch).await,
-        None => std::future::pending().await,
+/// Park until one of the pending reject-finals' hop-ACKs is sighted (forever
+/// if none), and name it by its index — the fulfilment arm for the
+/// obligations [`arm_reject_final`] opened.
+async fn wait_reject_ack(agent: &Agent, pending: &[PendingRejectAck]) -> usize {
+    if pending.is_empty() {
+        return std::future::pending().await;
     }
+    let waits = pending.iter().map(|p| Box::pin(agent.hop_ack_fulfilled(&p.call_id, &p.branch)));
+    futures::future::select_all(waits).await.1
 }

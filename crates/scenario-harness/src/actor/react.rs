@@ -270,9 +270,7 @@ pub(super) async fn react_in_dialog_request(
                     },
                     now,
                 );
-                if st.pending_reject_ack.as_ref().is_some_and(|p| p.key.cseq == cseq) {
-                    st.pending_reject_ack = None;
-                }
+                st.pending_reject_acks.retain(|p| p.key.cseq != cseq);
                 return Ok(());
             }
             st.obs.record(
