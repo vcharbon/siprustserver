@@ -58,6 +58,7 @@ async fn absorb_establishing_provisional(
                 return Ok(());
             }
             let (_txn, req) = inv.try_prack_carrying(resp, answer).await?;
+            st.offers.prack_sent(resp, req.cseq().seq());
             st.obs.record(
                 Observation::RequestSent {
                     key: ObligationKey::new(st.role, ObligationKind::Prack, req.cseq().seq()),
@@ -403,7 +404,10 @@ pub(super) async fn react_response(
                 }
                 // The 200 to our PRACK — the 100rel flows' `pracked` /
                 // `time_to_prack_200` (the reliable provisional is acknowledged).
-                ObligationKind::Prack => st.feed.on_prack_ok.stamp(st.ctx),
+                ObligationKind::Prack => {
+                    st.offers.prack_answered(tag, resp.cseq().seq());
+                    st.feed.on_prack_ok.stamp(st.ctx);
+                }
                 // The 200 to our in-dialog UPDATE — the `prack_update` flow's
                 // `updated` / `time_to_update_200` (no ACK; the 200 completes it).
                 // Advance the caller's `reneg` sub-flow so the teardown barrier

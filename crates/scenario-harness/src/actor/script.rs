@@ -20,6 +20,7 @@ use super::runner::ActorState;
 use super::select::{body_facts, parked_matches, select_parked};
 use super::state::{Observation, ResponseFact, SubflowState};
 use crate::{EmitOpts, MatchOpts, MessageTemplate, StepError};
+use sip_message::generators::InDialogMethod;
 use sip_message::{SipMessage, SipRequest};
 
 /// Whether the goal arm may fire the NEXT pending goal: a reception (or
@@ -47,6 +48,9 @@ pub(super) fn goal_arm_enabled(st: &ActorState<'_>) -> bool {
         Some(GoalStep::EarlyRequest { fork, .. }) if st.dialogs.pending_invite.is_none() => {
             super::held::early_request_ready(st, *fork)
         }
+        Some(
+            GoalStep::EarlyRequest { method: InDialogMethod::Update, .. } | GoalStep::UpdateEarly,
+        ) => early_update_ready(st),
         Some(
             GoalStep::ObserveFinal { cseq_method, .. } | GoalStep::ExpectFinal { cseq_method, .. },
         ) => {
@@ -530,4 +534,12 @@ pub(super) fn confront_body_expect(
         },
         Instant::now(),
     );
+}
+
+/// Whether the caller's early UPDATE may fire: the early dialog it names, the
+/// one her first provisional opened, settled its offer and answer (RFC 3311
+/// §5.1).
+fn early_update_ready(st: &ActorState<'_>) -> bool {
+    let tag = st.dialogs.pending_invite.as_ref().map(|inv| inv.early_remote_tag());
+    tag.is_some_and(|t| st.offers.early_update_may_offer(t))
 }

@@ -98,6 +98,7 @@ async fn send(st: &mut ActorState<'_>, held: HeldPrack) -> Result<(), StepError>
         }
         req.try_send_with_request().await?.1
     };
+    st.offers.prack_sent(&resp, request.cseq().seq());
     let now = Instant::now();
     st.obs.record(
         Observation::RequestSent {

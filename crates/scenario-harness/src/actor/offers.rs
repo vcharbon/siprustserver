@@ -21,12 +21,49 @@ pub(super) struct Offers {
     /// The early dialogs whose offer a reliable provisional carried: by the
     /// callee's tag on both sides, the caller's PRACK having answered it.
     early: HashSet<String>,
+    /// Caller: each early dialog's offer and answer, as far as an UPDATE
+    /// offer waits on them. Boxed: the endpoint holds its state for the call.
+    settling: Box<Settling>,
+}
+
+/// Caller: the early dialogs where an UPDATE may carry an offer.
+#[derive(Debug, Default)]
+struct Settling {
+    /// The PRACKs, by their early dialog's tag and CSeq, to a reliable
+    /// provisional that carried a description.
+    described_pracks: HashSet<(String, u32)>,
+    /// The early dialogs whose described reliable provisional's PRACK drew a
+    /// 2xx: an UPDATE there may carry an offer (RFC 3311 §5.1).
+    settled: HashSet<String>,
 }
 
 impl Offers {
     /// Forget the early dialogs of a previous INVITE.
     pub(super) fn reset(&mut self) {
         self.early.clear();
+        *self.settling = Settling::default();
+    }
+
+    /// Caller: the PRACK `cseq` acknowledges the reliable provisional `resp`.
+    pub(super) fn prack_sent(&mut self, resp: &SipResponse, cseq: u32) {
+        if resp.sdp().is_some() {
+            self.settling.described_pracks.insert((tag_of(resp), cseq));
+        }
+    }
+
+    /// Caller: the PRACK `cseq` on the early dialog `tag` drew a 2xx.
+    pub(super) fn prack_answered(&mut self, tag: &str, cseq: u32) {
+        if self.settling.described_pracks.remove(&(tag.to_string(), cseq)) {
+            self.settling.settled.insert(tag.to_string());
+        }
+    }
+
+    /// Caller: whether an UPDATE on the early dialog `tag` may carry an offer:
+    /// a reliable provisional of that dialog carried a description and its
+    /// PRACK drew a 2xx, so neither side holds an offer unanswered (RFC 3311
+    /// §5.1).
+    pub(super) fn early_update_may_offer(&self, tag: &str) -> bool {
+        self.settling.settled.contains(tag)
     }
 
     /// Caller: whether the PRACK to the reliable provisional `resp` answers
@@ -82,6 +119,18 @@ mod tests {
         assert!(o.provisional_carries(false, "b", true, false), "each dialog its own");
         assert!(!o.final_carries(false, "a"));
         assert!(o.final_carries(false, "c"), "a dialog with no early offer: the 2xx offers");
+    }
+
+    #[test]
+    fn an_early_update_may_offer_on_a_dialog_whose_described_prack_was_answered() {
+        let mut o = Offers::default();
+        o.settling.described_pracks.insert(("a".to_string(), 2));
+        assert!(!o.early_update_may_offer("a"), "PRACK unanswered");
+        o.prack_answered("b", 2);
+        assert!(!o.early_update_may_offer("a"), "another fork's PRACK at the same CSeq");
+        o.prack_answered("a", 2);
+        assert!(o.early_update_may_offer("a"));
+        assert!(!o.early_update_may_offer("b"), "each dialog its own");
     }
 
     #[test]
