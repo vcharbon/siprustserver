@@ -41,12 +41,19 @@ pub struct ReAckedCopy {
     pub at_ms: i64,
 }
 
-/// The ACK the 2xx to the INVITE a dialog sent before its last drew, as it
+/// The earlier ACKs one dialog keeps ([`InviteExchange::earlier_acks`]).
+pub const EARLIER_ACKS_PER_DIALOG: usize = 4;
+
+/// The earlier ACKs one call keeps over its dialogs, beyond each dialog's
+/// newest, which the dialog caps bound (ADR-0057 §10).
+pub const EARLIER_ACKS_PER_CALL: usize = 16;
+
+/// The ACK the 2xx to an INVITE a dialog sent before its last drew, as it
 /// left (§13.2.2.4), with the copies of that 2xx counted on that exchange
-/// (ADR-0057 §10): a copy arriving once the next INVITE left is answered by
-/// this ACK alone, under the same bound.
+/// (ADR-0057 §10): a copy arriving once a later INVITE left is answered by
+/// this ACK alone, under the same bound, for as long as the dialog keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AckAhead {
+pub struct EarlierAck {
     /// The ACK, as the exact datagram that left.
     pub ack: RetainedEmission,
     /// The CSeq of the INVITE whose 2xx the ACK acknowledges, which the ACK
@@ -55,7 +62,7 @@ pub struct AckAhead {
     /// The Via branch of the ACK's client transaction.
     pub ack_branch: String,
     /// The copies of the 2xx it acknowledges received since that 2xx
-    /// (§13.3.1.4), those counted before the next INVITE left included.
+    /// (§13.3.1.4), those counted before a later INVITE left included.
     #[serde(default)]
     pub copies_received: u32,
     /// The last of those copies owed its re-ACK.
@@ -63,13 +70,13 @@ pub struct AckAhead {
     pub re_acked_copy: Option<ReAckedCopy>,
 }
 
-impl AckAhead {
-    /// The ACK ahead of the INVITE following `record`, the INVITE before it:
-    /// the ACK `record`'s 2xx drew, with its copies' count. `None` when this
-    /// stack sent no ACK for a 2xx to it.
+impl EarlierAck {
+    /// The ACK `record`'s 2xx drew, with its copies' count, once a later
+    /// INVITE replaces `record`. `None` when this stack sent no ACK for a 2xx
+    /// to it.
     pub fn of(record: &RequestRecord) -> Option<Self> {
         let x = record.invite.as_ref()?;
-        Some(AckAhead {
+        Some(EarlierAck {
             ack: x.emitted_ack.clone()?,
             invite_cseq: record.outbound_cseq,
             ack_branch: x.ack_branch.clone()?,
@@ -80,14 +87,15 @@ impl AckAhead {
 
     /// The record of the INVITE this ACK acknowledges, as it stood once its
     /// ACK left: its CSeq, the ACK and its client transaction, the copies'
-    /// count. A round the record holds no image of, as
-    /// [`crate::helpers::retain_emitted_ack`] opens one.
-    pub fn restored(&self) -> RequestRecord {
+    /// count, and `older`, the earlier ACKs it carried. A round the record
+    /// holds no image of, as [`crate::helpers::retain_emitted_ack`] opens one.
+    pub fn restored(self, older: Vec<EarlierAck>) -> RequestRecord {
         RequestRecord {
             origin: RequestOrigin::Own,
             invite: Some(InviteExchange {
-                ack_branch: Some(self.ack_branch.clone()),
-                emitted_ack: Some(self.ack.clone()),
+                ack_branch: Some(self.ack_branch),
+                emitted_ack: Some(self.ack),
+                earlier_acks: older,
                 copies_received: self.copies_received,
                 re_acked_copy: self.re_acked_copy,
                 ..InviteExchange::default()
@@ -110,13 +118,14 @@ pub struct InviteExchange {
     /// the ACK of its non-2xx too, which no transaction here re-sends
     /// (ADR-0047).
     pub emitted_ack: Option<RetainedEmission>,
-    /// Sent: the ACK the 2xx to the INVITE the dialog sent before this one
-    /// drew, as it left. A node re-sending this INVITE from the record sends
-    /// that ACK first: the peer sees no new INVITE while the one before is
-    /// unacknowledged (RFC 3261 §14.1, RFC 6026 §7.1), and a repeated ACK is
-    /// absorbed (§13.2.2.4). A copy of that 2xx is re-ACKed with it. Boxed:
-    /// every turn future holding a record carries its size.
-    pub ack_ahead: Option<Box<AckAhead>>,
+    /// Sent: the ACKs the 2xx to the INVITEs the dialog sent before this one
+    /// drew, newest first, at most [`EARLIER_ACKS_PER_DIALOG`]; a copy of one
+    /// of those 2xx is re-ACKed with its own (ADR-0057 §10). A node re-sending
+    /// this INVITE from the record sends the newest first: the peer sees no
+    /// new INVITE while the one before is unacknowledged (RFC 3261 §14.1, RFC
+    /// 6026 §7.1), and a repeated ACK is absorbed (§13.2.2.4).
+    #[serde(default)]
+    pub earlier_acks: Vec<EarlierAck>,
     /// Sent: the copies of the 2xx the INVITE took received since
     /// (§13.3.1.4), each counted before the rules read it. A copy past the
     /// re-sends a compliant answerer makes draws a re-ACK only T1 after the

@@ -92,7 +92,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
 }
 
 /// Any INVITE exchange: the ACK its 2xx drew or awaits, the copies of that 2xx
-/// counted and the last re-ACKed, the ACK ahead of it, the non-2xx it
+/// counted and the last re-ACKed, the earlier ACKs it keeps, the non-2xx it
 /// answered, the 2xx it answered, the dialling facts or the final sent.
 fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
     (
@@ -109,11 +109,14 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
             any::<bool>(),
         ),
         (
-            proptest::option::of((
-                (arb_retained_emission(), any::<i64>(), arb_tag()),
-                any::<u32>(),
-                proptest::option::of((any::<u32>(), any::<i64>())),
-            )),
+            proptest::collection::vec(
+                (
+                    (arb_retained_emission(), any::<i64>(), arb_tag()),
+                    any::<u32>(),
+                    proptest::option::of((any::<u32>(), any::<i64>())),
+                ),
+                0..3,
+            ),
             proptest::option::of(arb_retained_emission()),
             proptest::option::of(arb_retained_emission()),
             any::<u32>(),
@@ -124,22 +127,20 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
             |(
                 (ack_branch, emitted_ack, awaited_ack_cseq, answered_2xx),
                 (dialled, final_sent, answer_preempted, ended_at_timer_b),
-                (ack_ahead, rejection, provisional, copies_received, re_acked),
+                (earlier_acks, rejection, provisional, copies_received, re_acked),
             )| InviteExchange {
                 ack_branch,
                 emitted_ack,
-                ack_ahead: ack_ahead.map(
-                    |((ack, invite_cseq, ack_branch), copies_received, re_acked)| {
-                        Box::new(AckAhead {
-                            ack,
-                            invite_cseq,
-                            ack_branch,
-                            copies_received,
-                            re_acked_copy: re_acked
-                                .map(|(copy, at_ms)| ReAckedCopy { copy, at_ms }),
-                        })
-                    },
-                ),
+                earlier_acks: earlier_acks
+                    .into_iter()
+                    .map(|((ack, invite_cseq, ack_branch), copies_received, re_acked)| EarlierAck {
+                        ack,
+                        invite_cseq,
+                        ack_branch,
+                        copies_received,
+                        re_acked_copy: re_acked.map(|(copy, at_ms)| ReAckedCopy { copy, at_ms }),
+                    })
+                    .collect(),
                 copies_received,
                 re_acked_copy: re_acked.map(|(copy, at_ms)| ReAckedCopy { copy, at_ms }),
                 awaited_ack_cseq,

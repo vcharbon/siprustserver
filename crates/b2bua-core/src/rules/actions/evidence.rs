@@ -74,8 +74,9 @@ impl ActionExecutor<'_> {
     /// at the turn's instant, the first this record knows of the answer, so
     /// the teardown BYEs it instead of cancelling an answered INVITE; a BYE's
     /// final ends its dialog. A relayed INVITE the dialog holds open under
-    /// another branch stays open on top of that round, its ACK carried ahead,
-    /// so the teardown answers its originator and CANCELs it (§15.1.2).
+    /// another branch stays open on top of that round, keeping its ACK with
+    /// the earlier ACKs the relay kept, so the teardown answers its
+    /// originator and CANCELs it (§15.1.2).
     fn take_evidence_final(
         &mut self,
         call: &mut Call,

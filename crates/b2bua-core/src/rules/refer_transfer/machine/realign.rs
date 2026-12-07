@@ -24,7 +24,7 @@ const HELD_ACK_BOUND_MS: u64 = (64 - 4) * sip_retransmit::timers::T1;
 /// Distinguished from `transfer-c-200-initial` by `legState: confirmed`
 /// (the initial INVITE answered trying/early). A copy of the 2xx to C's
 /// first INVITE (RFC 3261 §13.3.1.4) answers nothing pending
-/// ([`RuleContext::answers_last_sent_invite`]); it is `re-ack-2xx-ahead`'s.
+/// ([`RuleContext::answers_last_sent_invite`]); it is `re-ack-earlier-2xx`'s.
 /// Where the re-INVITE carried no offer and C offers in its 2xx, C's ACK
 /// waits for A's answer to the a-realign re-INVITE, which carries C's offer
 /// (RFC 3725 §4.1, flow I), and A's watchdog runs at most
@@ -300,7 +300,7 @@ fn c_realign_rollback(
 /// a BYE of B's crossing it is `resolve-cross-bye`'s), CDR answer
 /// "transfer-completed", and clear the slice. A copy of an earlier 2xx of A's
 /// answers nothing pending: once the a-realign re-INVITE has left it is
-/// `re-ack-2xx-ahead`'s; while that re-INVITE still waits for an ACK
+/// `re-ack-earlier-2xx`'s; while that re-INVITE still waits for an ACK
 /// ([`a_realign_sent`]), the copy is of the 2xx to her dialog's last INVITE,
 /// `re-ack-retransmitted-2xx`'s once its ACK left.
 /// C's ACK held for A's answer leaves after A's, carrying it (RFC 3725 §4.1).

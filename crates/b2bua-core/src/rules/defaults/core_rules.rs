@@ -282,7 +282,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
             |_ctx| ok(vec![RuleAction::RelayToPeer { transform: no_transform() }]),
         ),
         super::re_ack::re_ack_retransmitted_2xx(),
-        super::re_ack::re_ack_2xx_ahead(),
+        super::re_ack::re_ack_earlier_2xx(),
         rule(
             "release-fork-straggler-2xx",
             &[],

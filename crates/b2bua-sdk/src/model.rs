@@ -117,11 +117,11 @@ pub enum RuleAction {
     ReleaseStraggler2xx {
         leg_id: String,
     },
-    /// Re-send toward `leg_id` the ACK the 2xx to the INVITE before its
-    /// dialog's last drew (RFC 3261 §13.2.2.4), carried ahead on the last
-    /// one's record, when the current event is a copy of that 2xx the count
+    /// Re-send toward `leg_id` the ACK the 2xx to an INVITE before its
+    /// dialog's last drew (RFC 3261 §13.2.2.4), kept among the last one's
+    /// earlier ACKs, when the current event is a copy of that 2xx the count
     /// marked owed its re-ACK (ADR-0057 §10); nothing otherwise.
-    ReAckAhead {
+    ReAckEarlier {
         leg_id: String,
     },
     ConfirmDialog {
