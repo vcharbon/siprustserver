@@ -292,6 +292,10 @@ fn an_acked_invite_server_transaction_ends_t4_after_its_first_ack() {
     assert!(inside.len() == 1 && inside[0].violated(), "inside Timer I: {inside:?}");
     let past = eval(&[inv(1_000, 491), ack(200_000), copy(ends), inv(ends + 1_000, 500)]);
     assert!(past.is_empty(), "past Timer I, a new INVITE: {past:?}");
+    let marked = eval(&[inv(1_000, 491), ack(200_000), again(copy(ends)), inv(ends + 1_000, 500)]);
+    assert!(marked.is_empty(), "a copy marked a repeat still opens one: {marked:?}");
+    let marked = eval(&[inv(1_000, 491), ack(200_000), again(copy(ends - 1)), inv(ends, 500)]);
+    assert!(marked.len() == 1 && marked[0].violated(), "a marked copy inside I: {marked:?}");
     let acks = [inv(1_000, 491), ack(200_000), ack(4_000_000), copy(ends), inv(ends + 1_000, 500)];
     assert!(eval(&acks).is_empty(), "an ACK copy restarts no Timer I: {:?}", eval(&acks));
 }
