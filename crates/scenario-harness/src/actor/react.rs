@@ -279,6 +279,7 @@ pub(super) async fn react_in_dialog_request(
                 },
                 now,
             );
+            st.offered_in_2xx.remove(&cseq);
             if st.answered_reinvites.remove(&cseq) {
                 // The ACK to a realign re-INVITE we answered — the sub-flow the
                 // refer `merged` barrier conjuncts over is confirmed.
@@ -365,7 +366,10 @@ pub(super) async fn react_in_dialog_request(
             // offer/answer rounds on one dialog). Hop-ACK obligation armed like
             // any non-2xx INVITE final; the peer closes it, backs off, and
             // retries. No realign sub-flow advances (the round did not complete).
-            if !st.sent_reinvites.is_empty() || !st.sent_updates.is_empty() {
+            if !st.sent_reinvites.is_empty()
+                || !st.sent_updates.is_empty()
+                || !st.offered_in_2xx.is_empty()
+            {
                 uas.respond(491, "Request Pending").try_send().await?;
                 arm_reject_final(st, &uas, 491);
                 st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
@@ -383,7 +387,10 @@ pub(super) async fn react_in_dialog_request(
         // takes NO hop-ACK (UPDATE is a non-INVITE transaction), so no
         // reject-final obligation is armed.
         "UPDATE" => {
-            if !st.sent_reinvites.is_empty() || !st.sent_updates.is_empty() {
+            if !st.sent_reinvites.is_empty()
+                || !st.sent_updates.is_empty()
+                || !st.offered_in_2xx.is_empty()
+            {
                 uas.respond(491, "Request Pending").try_send().await?;
                 st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
                 return Ok(());
@@ -484,6 +491,9 @@ pub(super) async fn answer_reoffer(
     }
     let cseq = uas.request().cseq().seq();
     st.answered_reinvites.insert(cseq);
+    if uas.request().body().is_empty() {
+        st.offered_in_2xx.insert(cseq);
+    }
     st.obs.record(
         Observation::RequestSent {
             key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),

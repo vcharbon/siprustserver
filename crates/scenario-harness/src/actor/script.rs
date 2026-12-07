@@ -267,6 +267,9 @@ pub(super) async fn drive_respond(
             // A scripted 200 to a re-INVITE — same realign bookkeeping as the
             // reactive answer (the ACK confirms the sub-flow).
             st.answered_reinvites.insert(cseq);
+            if txn.request().body().is_empty() {
+                st.offered_in_2xx.insert(cseq);
+            }
             st.obs.record(
                 Observation::RequestSent {
                     key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),

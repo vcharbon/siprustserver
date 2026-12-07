@@ -162,3 +162,46 @@ async fn a_bye_requiring_an_unknown_extension_is_refused_420_and_the_dialog_stay
     bob_task.await.expect("bob's demanding BYE drew 420, his plain one 200");
     h.finish().await;
 }
+
+/// RFC 3264 §4, RFC 3261 §14.2: alice's offer rides her 2xx to bob's bodyless
+/// re-INVITE, so until his ACK brings the answer she has an offer outstanding
+/// and refuses his next re-INVITE 491. The ACK then closes her round.
+#[tokio::test(start_paused = true)]
+async fn an_offer_in_her_2xx_awaiting_its_ack_refuses_his_next_reinvite_491() {
+    let held_ack: sip_net_testkit::SendDelay = std::sync::Arc::new(|_, _, raw: &[u8]| {
+        (raw.starts_with(b"ACK ") && raw.windows(5).any(|w| w == b"v=0\r\n"))
+            .then_some(Duration::from_secs(1))
+    });
+    let h = Harness::with_transit_delay_and_send_delay("actor-offer-in-2xx-491", 100, held_ack)
+        .describe(
+            "bob re-INVITEs bodyless, alice offers in her 200; his ACK with the answer is held \
+             1 s, his offer-carrying re-INVITE overtakes it and is refused 491; the ACK then \
+             closes her round, then her BYE",
+        );
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let bob_task = {
+        let bob = bob.clone();
+        tokio::spawn(async move {
+            let mut invite = bob.receive("INVITE").await;
+            invite.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+            let mut dialog = invite.dialog();
+            bob.receive("ACK").await;
+            let mut delayed = dialog.reinvite(None).await;
+            let offered = delayed.expect(200).await;
+            assert!(!offered.body().is_empty(), "her 200 carries her offer");
+            dialog.ack_for(offered.cseq().seq(), Some(BOB_V2)).await;
+            let mut second = dialog.reinvite(Some(BOB_V3)).await;
+            second.expect(491).await;
+            bob.receive("BYE").await.respond(200, "OK").await;
+        })
+    };
+    let goals = vec![Goal::new(Barrier::received("got_his", "alice", "INVITE"), GoalStep::Bye)
+        .after(Duration::from_secs(3))];
+    let verdict =
+        run_call(alice_calls(&alice, &bob, Answers::default(), goals), Duration::from_secs(20))
+            .await;
+    assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
+    bob_task.await.expect("bob's side completes");
+    h.finish().await;
+}
