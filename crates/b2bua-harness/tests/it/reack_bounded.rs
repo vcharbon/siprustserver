@@ -10,8 +10,8 @@
 //! ping-pong stops, and the call still ends with a BYE, one CDR and is fully
 //! reaped. The cases drive the ping-pong on the initial INVITE's 2xx (b-leg),
 //! on a re-INVITE's 2xx in each direction, on a fork straggler's 2xx, and on
-//! the initial INVITE's 2xx while a re-INVITE is pending; a copy of a 2xx two
-//! INVITEs back finds no ACK to repeat and is absorbed.
+//! the initial INVITE's 2xx while a re-INVITE is pending; the 2xx of an INVITE
+//! further back is [`earlier_invites`]'.
 //!
 //! The spaced answerers never see an ACK (each is lost): one re-sends on this
 //! stack's own schedule, then past the count just within and at T1 of the last
@@ -20,6 +20,8 @@
 //!
 //! Each round sends one copy, then reads after a settled advance of a few
 //! transits: the verdict depends on no in-order draining of the paused runtime.
+
+mod earlier_invites;
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -32,8 +34,6 @@ const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 const ALICE_V2: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\n";
 const BOB_V2: &str = "v=0\r\no=bob 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20002 RTP/AVP 0\r\n";
-const ALICE_V3: &str = "v=0\r\no=alice 1 3 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10004 RTP/AVP 0\r\n";
-const BOB_V3: &str = "v=0\r\no=bob 1 3 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20006 RTP/AVP 0\r\n";
 const STRAGGLER_ANSWER: &str = "v=0\r\no=bob 2 1 IN IP4 192.0.2.21\r\ns=-\r\nc=IN IP4 192.0.2.21\r\nt=0 0\r\nm=audio 20004 RTP/AVP 0\r\n";
 
 /// The To-tag of the fork that wins the call.
@@ -121,11 +121,18 @@ async fn send_copy(uas: &mut ServerTxn, answer: &str, to_tag: Option<&str>) {
 
 /// The ACKs the SUT at `b2bua` sent to `to` in the wire entries past `from`.
 fn acks_to(h: &Harness, b2bua: SocketAddr, to: SocketAddr, from: usize) -> usize {
+    acks_sent(h, b2bua, to, from).len()
+}
+
+/// The ACKs the SUT at `b2bua` sent to `to` in the wire entries past `from`,
+/// as they left.
+fn acks_sent(h: &Harness, b2bua: SocketAddr, to: SocketAddr, from: usize) -> Vec<String> {
     h.wire_entries()
         .into_iter()
         .skip(from)
         .filter(|e| e.from == b2bua && e.to == to && e.raw.starts_with(b"ACK "))
-        .count()
+        .map(|e| String::from_utf8_lossy(&e.raw).into_owned())
+        .collect()
 }
 
 /// Plays the broken answerer: re-sends `answer`'s 2xx on `uas` (under
@@ -361,51 +368,6 @@ async fn an_earlier_2xx_repeated_on_every_ack_while_a_reinvite_is_pending_draws_
     reinvite.expect(200).await;
     dialog.ack_for(reinvite_cseq, None).await;
     bob.receive("ACK").await;
-
-    hang_up(h, &b2bua, &bob, &mut dialog).await;
-}
-
-/// Two re-INVITEs after the initial INVITE, a copy of the 200 to that INVITE
-/// finds no ACK of it on the record: it answers nothing pending, draws nothing
-/// and is counted absorbed.
-#[tokio::test(start_paused = true)]
-async fn a_copy_of_a_2xx_two_invites_back_is_absorbed() {
-    let h = Harness::with_transit_delay("b2bua-reack-two-invites-back", TRANSIT_MS);
-    let alice = h.agent_auto("alice").await;
-    let bob = h.agent_auto("bob").await;
-    let at = h.next_addr().to_string();
-    let b2bua =
-        B2buaSut::route_all_to("127.0.0.1", bob.addr().port()).start(&h, "b2bua", &at).await;
-
-    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
-    let mut uas = bob.receive("INVITE").await;
-    uas.respond(180, "Ringing").await;
-    call.expect(180).await;
-    uas.respond(200, "OK").with_sdp(ANSWER).await;
-    call.expect(200).await;
-    let mut dialog = call.ack().await;
-    bob.receive("ACK").await;
-    for (offer, answer) in [(ALICE_V2, BOB_V2), (ALICE_V3, BOB_V3)] {
-        let mut reinvite = dialog.reinvite(Some(offer)).await;
-        let reinvite_cseq = dialog.local_cseq();
-        bob.receive("INVITE").await.respond(200, "OK").with_sdp(answer).await;
-        reinvite.expect(200).await;
-        dialog.ack_for(reinvite_cseq, None).await;
-        bob.receive("ACK").await;
-    }
-
-    let before = h.wire_entries().len();
-    send_copy(&mut uas, ANSWER, None).await;
-    h.advance(Duration::from_millis(ROUND_MS)).await;
-    bob.drain().await;
-    let sent = h.wire_entries().into_iter().skip(before).filter(|e| e.from == b2bua.addr).count();
-    assert_eq!(sent, 0, "the copy answers nothing pending and draws nothing");
-    assert_eq!(
-        b2bua.metrics().copies_past_schedule_total("2xx"),
-        1,
-        "the absorbed copy is counted"
-    );
-    assert_eq!(b2bua.metrics().repl_quiet_turns_total("absorbed-copy"), 1, "a quiet turn");
 
     hang_up(h, &b2bua, &bob, &mut dialog).await;
 }
