@@ -344,6 +344,12 @@ impl StateInner {
         self.ledger.is_closed()
     }
 
+    /// Whether `role` awaits the final of a request it sent on its dialog
+    /// ([`ObligationLedger::awaits_own_final`]).
+    pub fn leg_awaits_own_final(&self, role: &'static str) -> bool {
+        self.ledger.awaits_own_final(role)
+    }
+
     /// Human descriptions of the still-open obligations (the settle FAIL detail).
     pub fn describe_open(&self) -> Vec<String> {
         self.ledger.describe_open()

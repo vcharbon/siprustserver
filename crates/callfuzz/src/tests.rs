@@ -179,7 +179,7 @@ async fn a_quiet_party_sends_no_odd_info() {
 /// odd INFO beside it: the network holding that request would let the INFO
 /// overtake it.
 #[tokio::test(start_paused = true)]
-async fn a_party_sending_its_own_request_sends_no_odd_info() {
+async fn a_party_sending_its_own_request_sends_its_odd_info_once_answered() {
     let (h, alice, bob) = agents("callfuzz-own-request").await;
     let env = env(&alice, &bob, "t");
     let options = || Goal::new(Barrier::None, GoalStep::Options);
@@ -189,10 +189,23 @@ async fn a_party_sending_its_own_request_sends_no_odd_info() {
             let caller = call.actors.iter_mut().find(|a| a.role == "alice").unwrap();
             caller.goals.insert(0, options());
             perturb(&mut Rng::new(seed), &mut call, &payloads_always(), &mut Vec::new());
-            info_types(&call).len()
+            let caller = call.actors.iter().find(|a| a.role == "alice").unwrap();
+            let info = caller.goals.iter().find(|g| {
+                matches!(
+                    g.step,
+                    GoalStep::InDialog {
+                        method: sip_message::generators::InDialogMethod::Info,
+                        ..
+                    }
+                )
+            });
+            if let Some(info) = info {
+                assert_eq!(info.guard.name(), "fz_confirmed_quiet", "seed {seed}");
+            }
+            usize::from(info.is_some())
         })
         .sum::<usize>();
-    assert_eq!(infos, 0);
+    assert!(infos > 50, "a party with its own request still draws odd INFO: {infos}");
     h.finish().await;
 }
 

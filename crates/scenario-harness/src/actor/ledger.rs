@@ -237,6 +237,26 @@ impl ObligationLedger {
         }
     }
 
+    /// Whether `leg` awaits the final of a request it sent on its dialog, in
+    /// that dialog's CSeq space: a request it sends now would go out beside
+    /// it, and a network holding the earlier one lets the later overtake it
+    /// (RFC 3261 §12.2.2).
+    pub fn awaits_own_final(&self, leg: &'static str) -> bool {
+        let on_dialog = |k: &ObligationKind| {
+            matches!(
+                k,
+                ObligationKind::ReInvite
+                    | ObligationKind::Notify
+                    | ObligationKind::Bye
+                    | ObligationKind::Refer
+                    | ObligationKind::Prack
+                    | ObligationKind::Update
+                    | ObligationKind::InDialog
+            )
+        };
+        self.opened.keys().any(|k| k.leg == leg && on_dialog(&k.kind) && !self.closed.contains(k))
+    }
+
     /// Record a received request's CSeq on the stream `key` names: the
     /// dialog-creating INVITE's (the baseline, so the first in-dialog request
     /// is not a hole above an empty stream) or any in-dialog method's (BYE,
@@ -381,6 +401,19 @@ mod tests {
         assert!(!led.is_closed(), "the CANCEL still awaits its final");
         led.close(k);
         assert!(led.is_closed());
+    }
+
+    #[test]
+    fn a_leg_awaits_its_own_final_until_it_lands() {
+        let mut led = ObligationLedger::default();
+        let ping = ObligationKey::new("alice", ObligationKind::InDialog, 2);
+        led.open(ping, t0(), "OPTIONS awaiting 2xx");
+        led.open(ObligationKey::new("bob", ObligationKind::RejectFinal, 1), t0(), "486");
+        led.open(ObligationKey::new("bob", ObligationKind::Cancel, 1), t0(), "CANCEL");
+        assert!(led.awaits_own_final("alice"));
+        assert!(!led.awaits_own_final("bob"), "a hop-ACK or a CANCEL rides no dialog CSeq");
+        led.close(ping);
+        assert!(!led.awaits_own_final("alice"));
     }
 
     #[test]
