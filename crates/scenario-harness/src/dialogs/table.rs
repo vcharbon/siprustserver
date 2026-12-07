@@ -555,11 +555,11 @@ impl DialogTable {
                         stamp(d);
                     }
                 }
-                if !self.dialogs.contains_key(&id) {
+                self.dialogs.entry(id).or_insert_with(|| {
                     let mut d = fresh(DialogState::EndedByFinal(status));
                     stamp(&mut d);
-                    self.dialogs.insert(id, d);
-                }
+                    d
+                });
             }
             _ => {}
         }
