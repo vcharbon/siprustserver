@@ -396,9 +396,10 @@ impl<'c> ActorState<'c> {
 }
 
 /// Drive one endpoint, reacting and progressing its goals in one `select!`, so a goal parked on
-/// a barrier never blocks the reactor. `Ok(())` once the call is torn down and the goals are
-/// exhausted, `Err` on a fatal step naming the pending goal. The state rides boxed: the call-long
-/// future holds a pointer.
+/// a barrier never blocks the reactor. The UA outlives the call: it reacts until the controller's
+/// verdict drops it, so a re-emitted final is consumed and a request re-sent on an ended dialog
+/// answered (RFC 3261 §12.2.2, §15, §17.1.1.3). `Ok(())` once its inbox closes, `Err` on a fatal
+/// step naming the pending goal. The state rides boxed: the call-long future holds a pointer.
 pub async fn run_actor(mut st: Box<ActorState<'_>>) -> Result<(), ActorFailure> {
     match react_until_done(&mut st).await {
         Ok(()) => Ok(()),
@@ -516,20 +517,6 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             _ = super::re_ring::wait(&obs, role, re_ring.as_ref()), if re_ring.is_some() => {
                 Box::pin(super::re_ring::fire(st)).await?;
             }
-        }
-        // An open obligation or a re-INVITE of this leg still unanswered keeps
-        // it REACTIVE through the settle window: the UA outlives the call, so a
-        // re-emitted final is consumed and one crossing the BYE ACKed (RFC 3261
-        // §15, §17.1.1.3). Bounded: the controller's settle ceiling (64·T1)
-        // wins the outer `select!` and drops still-parked actors either way.
-        let settled = obs.all_terminated() && st.goals.is_exhausted() && obs.ledger_closed();
-        if settled
-            && st.sent_reinvites.is_empty()
-            && st.trains.held_200s.is_empty()
-            && st.holds.answered.is_empty()
-            && st.holds.pracks.is_empty()
-        {
-            return Ok(());
         }
     }
 }
