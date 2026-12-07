@@ -124,8 +124,7 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let e2e = ctx.elapsed();
     let failed = !matches!(result, Ok(ScenarioVerdict::Success { .. }));
     let awaits = wire.as_ref().is_some_and(CallWire::awaits);
-    let end =
-        hold::CallEnd { failed, open: net.client_txn_open(), recorded: binder.is_recording() };
+    let end = hold::CallEnd { failed, open: net.awaits_peer(), recorded: binder.is_recording() };
     let agents = (&caller, &callees[..]);
     let quiesce = run.call.teardown_quiesce;
     let (tail, held) = hold::hold(end, permit, run.tails.clone(), net, agents, quiesce).await;

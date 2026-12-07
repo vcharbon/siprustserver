@@ -425,18 +425,24 @@ impl CallTxns {
         true
     }
 
-    /// Whether a client transaction is still open: its final not arrived and
-    /// Timer B/F not expired.
-    pub(super) fn client_open(&self) -> bool {
-        self.inner.lock().unwrap().client.values().any(|ctl| ctl.open())
+    /// Whether an exchange still awaits the peer: a client transaction its
+    /// final (Timer B/F not expired), or our INVITE 2xx its ACK (RFC 3261
+    /// §13.3.1.4, not past 64·T1).
+    pub(super) fn awaits_peer(&self) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.client.values().chain(g.invite_2xx.values().map(|(ctl, _)| ctl)).any(|ctl| ctl.open())
     }
 
-    /// Park until every client transaction open now has ended: its final
-    /// arrived, or Timer B/F expired. Retransmission runs meanwhile, so a
-    /// teardown CANCEL or BYE lost on the wire still reaches its peer.
-    pub(super) async fn clients_ended(&self) {
-        let open: Vec<Arc<ResendCtl>> =
-            self.inner.lock().unwrap().client.values().cloned().collect();
+    /// Park until every exchange awaiting the peer now has ended: a client
+    /// transaction's final arrived or Timer B/F expired, our 2xx ACKed or
+    /// given up. Retransmission runs meanwhile, so a teardown CANCEL or BYE
+    /// lost on the wire still reaches its peer, and the peer's ACK to a 2xx
+    /// re-sent at the call's end is still taken.
+    pub(super) async fn peer_settled(&self) {
+        let open: Vec<Arc<ResendCtl>> = {
+            let g = self.inner.lock().unwrap();
+            g.client.values().chain(g.invite_2xx.values().map(|(ctl, _)| ctl)).cloned().collect()
+        };
         for ctl in open {
             ctl.ended().await;
         }

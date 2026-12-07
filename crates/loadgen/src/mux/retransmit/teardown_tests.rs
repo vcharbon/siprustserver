@@ -4,7 +4,8 @@
 //! ends its reliable provisionals (RFC 3262 §3), a retransmitted CANCEL or
 //! INVITE draws its own transaction's final again, an ACKed INVITE final
 //! is not re-sent, the hop-ACK of a non-2xx touching no other transaction,
-//! and a PRACK ends the reliable provisional of its own early dialog only.
+//! a PRACK ends the reliable provisional of its own early dialog only, and
+//! our 2xx awaits the peer until its ACK.
 
 use super::*;
 use sip_net::{BindUdpOpts, SignalingNetwork};
@@ -76,7 +77,7 @@ async fn a_cancel_retransmits_until_its_own_final_not_an_invite_provisional() {
         "the CANCEL is retransmitted (Timer E) past the 183: {sent:?}"
     );
     let ended = txns.clone();
-    let ended = tokio::spawn(async move { ended.clients_ended().await });
+    let ended = tokio::spawn(async move { ended.peer_settled().await });
     tokio::time::sleep(TokioDuration::from_millis(10)).await;
     assert!(!ended.is_finished(), "the CANCEL's transaction is still open");
 
@@ -103,7 +104,7 @@ async fn a_cancels_200_after_the_invites_200_reaches_the_call() {
         txns.on_inbound(&Datagram::sniff(&response(200, "1 CANCEL", "")), peer_addr),
         "the CANCEL's 200 is delivered, not absorbed as the INVITE 200's retransmission"
     );
-    timeout(TokioDuration::from_millis(10), txns.clients_ended())
+    timeout(TokioDuration::from_millis(10), txns.peer_settled())
         .await
         .expect("the CANCEL's 200 ends its transaction");
     txns.shutdown();
@@ -131,8 +132,32 @@ async fn an_unanswered_request_ends_at_timer_f() {
     let (txns, _peer, peer_addr) = sim_rig().await;
     let start = tokio::time::Instant::now();
     txns.on_outbound(&Datagram::sniff(&request("CANCEL", "1 CANCEL")), peer_addr);
-    txns.clients_ended().await;
+    txns.peer_settled().await;
     assert_eq!(start.elapsed(), TXN_TIMEOUT, "the CANCEL's transaction ends at Timer F");
+    txns.shutdown();
+}
+
+/// Our 2xx to an INVITE awaits the peer until its ACK (RFC 3261 §13.3.1.4):
+/// a call ending meanwhile is held for the ACK a re-sent 2xx draws.
+#[tokio::test(start_paused = true)]
+async fn our_2xx_awaits_the_peer_until_its_ack() {
+    let (txns, _peer, peer_addr) = sim_rig().await;
+    txns.on_inbound(&Datagram::sniff(&request("INVITE", "1 INVITE")), peer_addr);
+    txns.on_outbound(&Datagram::sniff(&response(200, "1 INVITE", "")), peer_addr);
+    assert!(txns.awaits_peer(), "the 2xx awaits its ACK");
+    let settled = txns.clone();
+    let settled = tokio::spawn(async move { settled.peer_settled().await });
+    tokio::time::sleep(TokioDuration::from_millis(700)).await;
+    assert!(!settled.is_finished(), "the 2xx is still unacknowledged");
+
+    let ack =
+        String::from_utf8(request("ACK", "1 ACK")).unwrap().replace("z9hG4bK-c1", "z9hG4bK-a1");
+    txns.on_inbound(&Datagram::sniff(ack.as_bytes()), peer_addr);
+    assert!(!txns.awaits_peer(), "the ACK, a transaction of its own (§17.1.1.3), ends the wait");
+    timeout(TokioDuration::from_millis(10), settled)
+        .await
+        .expect("the ACK settles the exchange")
+        .unwrap();
     txns.shutdown();
 }
 
