@@ -145,7 +145,7 @@ plain_counters! {
     ) => going_away_absorbed, bump_going_away_absorbed, going_away_absorbed_total;
     LATE_PRACK_ANSWERED = (
         "b2bua_late_prack_answered_total",
-        "PRACKs that reached this node after their call's release and named a reliable provisional it showed, answered 200 (RFC 3262 §3); the caller's PRACK crossing the final",
+        "PRACKs that reached this node after their call's release and named a reliable provisional it showed, answered 200 (RFC 3262 §3), each PRACK transaction once, its copies not counted; the caller's PRACK crossing the final",
     ) => late_prack_answered, bump_late_prack_answered, late_prack_answered_total;
     // An initial INVITE the front proxy placed here as another primary's
     // backup (its cookie names that primary) that is no copy of a replica

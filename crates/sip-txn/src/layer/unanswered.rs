@@ -35,8 +35,8 @@ impl Owner {
 
     /// Forget every non-INVITE server transaction of `call_ref` that has sent
     /// no final (`Trying`, or `Proceeding` on a provisional): the consumer
-    /// released the call, so no answer comes through it, and one the consumer
-    /// still sends leaves outside any transaction. Counted; returns how many.
+    /// released the call, so an answer to one of them has no transaction to
+    /// ride unless a copy of its request reopened it. Counted; returns how many.
     pub(super) fn forget_unanswered_of_call(&mut self, call_ref: &str) -> usize {
         let unanswered: Vec<ServerTxnKey> = self
             .txn_index

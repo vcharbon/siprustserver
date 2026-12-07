@@ -330,10 +330,10 @@ impl TransactionLayer {
         self.cmd_tx.send(attach).await.map_err(|_| TransactionLayerClosed)
     }
 
-    /// The consumer released `call_ref` for good: no answer to a request of it
-    /// comes through a transaction any more, and one it still sends leaves
-    /// outside any. Every non-INVITE server transaction attributed to it
-    /// that has sent no final is forgotten, so the UAC's retransmission
+    /// The consumer released `call_ref` for good. Every non-INVITE server
+    /// transaction attributed to it that has sent no final is forgotten: an
+    /// answer to one of them has no transaction to ride unless a copy of its
+    /// request reopened it. The UAC's retransmission
     /// (RFC 3261 §17.1.2.2) is admitted afresh — and meets no call — instead
     /// of being absorbed until its Timer F. INVITE transactions are kept.
     /// Returns how many were forgotten.

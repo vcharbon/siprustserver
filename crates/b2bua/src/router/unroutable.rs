@@ -7,7 +7,8 @@
 //!   transaction absorbs a copy, so each copy reaches the router, draws the
 //!   same answer and counts again.
 //! - A PRACK a released call still answers draws 200 instead, and so does
-//!   each copy of it ([`super::late_prack`], `b2bua_late_prack_answered_total`).
+//!   each copy of it ([`super::late_prack`]); `b2bua_late_prack_answered_total`
+//!   counts each PRACK transaction once, its copies not.
 //! - An ACK or a response is owed nothing and is dropped
 //!   (`b2bua_unroutable_dropped_total{kind}`).
 //! - This node's own event — a client transaction released from its call
