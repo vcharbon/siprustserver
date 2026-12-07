@@ -88,9 +88,9 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
   order, which no hold explains (§3).
 - On a load call a verdict a loss explains is no finding to the table, so a scripted receive
   does not fail on it; one it can't tell of fails the receive, a failure the call's end
-  excuses. The store keeps no record of the peer: a request on a dialog a final ended is never
-  explained there; the peer's BYE ends the dialog at its first copy, lost or not, the UA's own
-  at its first copy delivered. A request crossing a BYE is judged on the dialog before it, a
+  excuses. The store keeps no record of the peer: the peer's BYE or non-2xx final ends the dialog
+  at its first copy the UA met, lost or not, the UA's own at its first copy delivered, where it
+  left when none is recorded. A request crossing a BYE is judged on the dialog before it, a
   rule it broke there a finding. A 481 that left before the peer's lost BYE copy is a failure,
   as on a lossless call.
 - Failover windows, ADR-0055 §11 promises, waivers and `allowViolations` stay rule-id filters

@@ -40,8 +40,8 @@ mod explained;
 mod held;
 mod stamps;
 
-pub(super) use stamps::StampedBye;
 use stamps::Stamps;
+pub(super) use stamps::{StampedBye, StampedEnd, StampedFinal};
 
 /// What a CSeq below the last remote CSeq draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -361,7 +361,8 @@ impl DialogTable {
                 let initial =
                     self.invites.get(&key).is_some_and(|i| i.cseq == response.cseq().seq());
                 if initial {
-                    self.invite_response(key, id, status, now_us);
+                    let ended = StampedFinal::of(response, self.stamp());
+                    self.invite_response(key, id, (status, ended), now_us);
                 } else if status >= 300 && !self.dialogs.contains_key(&id) {
                     self.refused.insert(id);
                 }
@@ -392,6 +393,17 @@ impl DialogTable {
         &mut self,
         response: &SipResponse,
         now_us: u64,
+    ) -> Option<DialogVerdict> {
+        self.note_received_response_at(response, now_us, None)
+    }
+
+    /// [`Self::note_received_response`] for a response whose arrival carried
+    /// the lane's place `place`, where the table stamps places.
+    pub fn note_received_response_at(
+        &mut self,
+        response: &SipResponse,
+        now_us: u64,
+        place: Option<u64>,
     ) -> Option<DialogVerdict> {
         let (Some(local), Some(remote)) =
             (tag_of(response.from().tag()), tag_of(response.to().tag()))
@@ -435,7 +447,13 @@ impl DialogTable {
                     caller_tag: id.local.clone(),
                     role: Role::Uac,
                 };
-                self.invite_response(key, id, status, now_us);
+                let arrived = self.stamp().map(|now| place.unwrap_or(now));
+                self.invite_response(
+                    key,
+                    id,
+                    (status, StampedFinal::of(response, arrived)),
+                    now_us,
+                );
             }
             "BYE" if status >= 200 => {
                 if let Some(d) = self.dialogs.get_mut(&id) {
@@ -477,7 +495,14 @@ impl DialogTable {
     /// A response to an initial INVITE, sent or received under the dialog ID
     /// `id`: a 1xx opens an early dialog, a 2xx confirms one, a non-2xx final
     /// ends the INVITE's early dialogs (RFC 3261 §12.1, §13.2.2.4).
-    fn invite_response(&mut self, key: InviteKey, id: DialogId, status: u16, now_us: u64) {
+    /// A non-2xx final carries `ended`, its stamp where the lane takes them.
+    fn invite_response(
+        &mut self,
+        key: InviteKey,
+        id: DialogId,
+        (status, ended): (u16, Option<StampedFinal>),
+        now_us: u64,
+    ) {
         let Some(invite) = self.invites.get_mut(&key) else { return };
         // As UAS the remote sequence starts at the INVITE's CSeq; as UAC it
         // starts empty (§12.1.1, §12.1.2).
@@ -516,14 +541,25 @@ impl DialogTable {
                 }
             }
             300.. => {
+                let stamp = |d: &mut Dialog| {
+                    let Some(f) = &ended else { return };
+                    if let Some((stamps, _)) = Stamps::at(&mut d.stamps, Some(f.at)) {
+                        stamps.final_ended(f.clone());
+                    }
+                };
                 for d in self.dialogs.values_mut() {
                     if d.invite == key && d.state == DialogState::Early {
                         d.state = DialogState::EndedByFinal(status);
                         d.end = Some(final_end);
                         d.final_unseen = key.role == Role::Uas;
+                        stamp(d);
                     }
                 }
-                self.dialogs.entry(id).or_insert_with(|| fresh(DialogState::EndedByFinal(status)));
+                if !self.dialogs.contains_key(&id) {
+                    let mut d = fresh(DialogState::EndedByFinal(status));
+                    stamp(&mut d);
+                    self.dialogs.insert(id, d);
+                }
             }
             _ => {}
         }
