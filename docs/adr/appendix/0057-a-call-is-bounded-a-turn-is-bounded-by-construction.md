@@ -351,8 +351,8 @@ earlier ACKs the previous record kept, each with its 2xx's count and last
 re-ACK, at most `EARLIER_ACKS_PER_DIALOG` (4): the dialog re-ACKs the 2xx of
 any of its last five INVITEs. A copy of one of those 2xx arriving once a later
 INVITE left echoes its own CSeq (RFC 3261 §12.2.1.2) and answers nothing
-pending: it is re-ACKed with that 2xx's ACK, on that count and at the pace
-above, the same as a copy of the last INVITE's 2xx. A copy of a 2xx older than
+pending: it is re-ACKed with that 2xx's ACK, on that count and at the pace of
+a copy of the last INVITE's 2xx (ADR-0057 §10). A copy of a 2xx older than
 the dialog keeps draws nothing and is absorbed, counted under `kind="2xx"`.
 
 An earlier ACK has no time limit. A compliant answerer stops at its own 64·T1
