@@ -170,9 +170,9 @@ fn orphan_origins(ctx: &RouterCtx, call_ref: &str) -> Vec<sip_txn::OrphanOrigin>
 /// that has no final. No turn of the call answers it: its handler ran and
 /// died (ADR-0020), or its answer rode an effect that will not come, and the
 /// releasing turn's own answers already left. A request still queued behind
-/// the release draws the answer of a request naming no call, outside the
-/// transaction forgotten here, and each of its copies draws that same answer
-/// ([`super::unroutable`], [`super::late_prack`]).
+/// the release and served here draws the answer of a request naming no call,
+/// outside the transaction forgotten here, and each of its copies draws that
+/// same answer ([`super::unroutable`], [`super::late_prack`]).
 async fn forget_unanswered(ctx: &RouterCtx, call_ref: &str) {
     let _ = ctx.txn.forget_unanswered_of_call(call_ref).await;
 }
