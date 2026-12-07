@@ -348,7 +348,7 @@ impl Relay<'_> {
                 continue;
             }
             judged.insert((inr, outr));
-            out.push(self.verdict(msgs, seen, parties, inr, outr));
+            out.push(self.verdict(msgs, seen, parties, (inr, outr), t));
         }
         out
     }
@@ -377,8 +377,8 @@ impl Relay<'_> {
         msgs: &[Msg],
         seen: &Reading<'_>,
         parties: &Parties<'_>,
-        inr: Round,
-        outr: Round,
+        (inr, outr): (Round, Round),
+        judged_msg: usize,
     ) -> Finding {
         let sent = |i: usize| parties.sent_by(&msgs[i]) == self.agent;
         let own_in = if sent(inr.offer) { inr.offer } else { inr.answer };
@@ -408,6 +408,7 @@ impl Relay<'_> {
             relayed_plan_hop: m.hop,
             relayed_plan_ts_us: m.at_us,
             other_leg_msg: outr.answer,
+            judged_msg,
             plan_differences: differences,
         })))
     }

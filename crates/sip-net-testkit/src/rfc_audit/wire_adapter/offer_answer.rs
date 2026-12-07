@@ -50,7 +50,8 @@ pub(super) const LIVE: &[Live] = &[
 
 /// A divergence the loss facts explain
 /// ([`rfc_rules::loss::other_leg_released_over_a_loss`]): the relay's BYE on
-/// the other leg was lost, so the view shows that leg live past its release.
+/// the other leg was lost before the plans were compared, so the view shows
+/// that leg live past its release.
 fn other_leg_released(
     facts: &LossFacts,
     view: &view::BindView,
@@ -59,10 +60,12 @@ fn other_leg_released(
     let Decision::Violated(rfc_rules::Evidence::RelayedPlanDiverged(plan)) = &f.decision else {
         return Explanation::NotExplained;
     };
-    let Some(other) = view.ident(plan.other_leg_msg) else {
+    let (Some(other), Some(judged_at)) =
+        (view.ident(plan.other_leg_msg), view.order(plan.judged_msg))
+    else {
         return Explanation::NotExplained;
     };
-    rfc_rules::loss::other_leg_released_over_a_loss(facts, &other)
+    rfc_rules::loss::other_leg_released_over_a_loss(facts, &other, judged_at)
 }
 
 fn relayed_session_plan_agrees(f: &rfc_rules::Finding, cid: &str) -> String {
