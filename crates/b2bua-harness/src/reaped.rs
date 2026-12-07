@@ -98,6 +98,16 @@ impl B2buaSut {
             "watch leak: {} setup-CANCEL watch(es) outlived their turn",
             self._core.setup_cancel_watch_count()
         );
+        let residue = self._core.state_residue();
+        assert!(residue.is_empty(), "index leak: per-call indexes left non-empty: {residue:?}");
+        // No call's timer outlives it, nor its tombstone in the timer queue.
+        let (queue, live) = (self.metrics.timer_queue_len(), self.metrics.timer_live());
+        assert_eq!(
+            (queue, live),
+            (0, 0),
+            "timer leak: {live} live timer(s), {} tombstone(s) left queued",
+            queue.saturating_sub(live)
+        );
         // 8. the store's sweep corrected nothing, and no lock was poisoned nor
         //    a supervised task restarted: each is a defect unless declared.
         self.shell.assert_none(&self.metrics);

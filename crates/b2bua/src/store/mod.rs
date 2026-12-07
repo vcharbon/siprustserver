@@ -736,6 +736,29 @@ impl CallState {
         self.locked().touched.len()
     }
 
+    /// Every per-call index still holding an entry, by name, with its size
+    /// (`uncounted` its count of calls): empty once every call is reaped.
+    pub fn residue(&self) -> Vec<(&'static str, usize)> {
+        let i = self.locked();
+        [
+            ("calls", i.calls.len()),
+            ("topologies", i.topologies.len()),
+            ("sip_index", i.sip_index.len()),
+            ("indexed", i.indexed.len()),
+            ("locks", i.locks.len()),
+            ("takeover", i.takeover.len()),
+            ("parked", i.parked.len()),
+            ("discharging", i.discharging.len()),
+            ("touched", i.touched.len()),
+            ("setup_cancelled", i.setup_cancelled.len()),
+            ("setup_cancel_watches", i.setup_cancel_watches.len()),
+            ("uncounted", usize::try_from(i.uncounted).unwrap_or(usize::MAX)),
+        ]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .collect()
+    }
+
     /// Push the store's map lengths into the memory-attribution gauges, and
     /// the census of the calls they count (`census`). `calls.len()` is the
     /// TRUE live call-map size — compare to `b2bua_active_calls` (creations -
