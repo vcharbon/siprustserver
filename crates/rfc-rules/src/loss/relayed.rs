@@ -37,3 +37,18 @@ pub fn other_leg_released_over_a_loss(
         d.ident.is_request("BYE") && d.ident.call_id == other.call_id && d.at < judged_at
     }))
 }
+
+/// The same divergence, `other` being the agreed answer the one other leg sent
+/// toward the relay: explained where a copy of it was lost and none reached
+/// the relay before `rest_end`, the place the rest the plans were compared in
+/// ended. The relay held no answer from that leg while the rest lasted, which
+/// the view shows only for the loss (RFC 3261 §13.3.1.4: the answerer re-sends
+/// its 2xx until the ACK).
+pub fn other_leg_answer_unseen_over_a_loss(
+    facts: &LossFacts,
+    other: &Ident,
+    rest_end: u64,
+) -> Explanation {
+    let copies = facts.copies_of(other);
+    Explanation::told(copies.any_lost() && copies.first_taken().is_none_or(|t| t >= rest_end))
+}

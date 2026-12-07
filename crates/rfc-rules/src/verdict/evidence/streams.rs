@@ -47,6 +47,8 @@ pub struct RelayedPlan {
     /// Index into the view's `msgs` of the event the two plans were compared
     /// at: the leg the relay took the call on and the other leg alone live.
     pub judged_msg: usize,
+    /// The message that ended that rest (the stream's length when none did).
+    pub rest_end_msg: usize,
     /// Each disagreement, one line each, never empty on a hit.
     pub plan_differences: Vec<String>,
 }

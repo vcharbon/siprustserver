@@ -9,6 +9,7 @@ use super::*;
 use crate::types::RecvDisposition::LossModel;
 
 const MRF: &str = "127.0.0.1:5072";
+const MRF2: &str = "127.0.0.1:5073";
 
 const OFFER: &str = "v=0\r\n\
 o=alice 1 1 IN IP4 127.0.0.1\r\n\
@@ -110,6 +111,7 @@ impl Leg<'_> {
 }
 
 const MEDIA: Leg = Leg { peer: MRF, user: "mrf", cid: "cid-m@127.0.0.1", tag: "mt" };
+const MEDIA2: Leg = Leg { peer: MRF2, user: "mrf2", cid: "cid-m2@127.0.0.1", tag: "m2t" };
 const CALLEE: Leg = Leg { peer: BOB, user: "bob", cid: "cid-b@127.0.0.1", tag: "bt" };
 const CALLER_CID: &str = "cid-a@127.0.0.1";
 
@@ -261,5 +263,115 @@ fn the_same_divergence_with_no_loss_recorded_is_flagged() {
 #[test]
 fn a_bye_lost_after_the_plans_were_compared_explains_nothing() {
     let found = diverged(&bridged(Some(25)));
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+/// The relay answers alice from a media resource (PCMA), releases it, then
+/// calls bob, who answers PCMU at 11; a second resource confirms at 19, and
+/// alice hangs up at 600. With `lost`, bob's 200 is lost on its way and his
+/// re-send reaches the relay at `taken_at`, which ACKs it.
+fn answered_unseen(lost: bool, taken_at: u64) -> Vec<Stamped<SignalingNetworkEvent>> {
+    let alice = ("alice", "at");
+    let mut evs = vec![
+        sent(
+            ALICE,
+            caller(
+                "INVITE sip:relay@127.0.0.1:5080 SIP/2.0",
+                (1, "INVITE"),
+                alice,
+                ("relay", None),
+                OFFER,
+            ),
+            SUT,
+            1,
+        ),
+        recv(MRF, MEDIA.invite(), SUT, 2),
+        sent(MRF, MEDIA.ok(8), SUT, 3),
+        recv(MRF, MEDIA.request("ACK", 1, "z9hG4bK-ma"), SUT, 4),
+        recv(
+            ALICE,
+            caller(
+                "SIP/2.0 200 OK",
+                (1, "INVITE"),
+                alice,
+                ("relay", Some("rt")),
+                &answer("relay", 8),
+            ),
+            SUT,
+            5,
+        ),
+        sent(
+            ALICE,
+            caller(
+                "ACK sip:relay@127.0.0.1:5080 SIP/2.0",
+                (1, "ACK"),
+                alice,
+                ("relay", Some("rt")),
+                "",
+            ),
+            SUT,
+            6,
+        ),
+        recv(MRF, MEDIA.request("BYE", 2, "z9hG4bK-b"), SUT, 7),
+        sent(MRF, MEDIA.bye_ok(), SUT, 8),
+        recv(BOB, CALLEE.invite(), SUT, 10),
+        sent(BOB, CALLEE.ok(0), SUT, 11),
+        recv(MRF2, MEDIA2.invite(), SUT, 17),
+        sent(MRF2, MEDIA2.ok(0), SUT, 18),
+        recv(MRF2, MEDIA2.request("ACK", 1, "z9hG4bK-m2a"), SUT, 19),
+        recv(BOB, CALLEE.request("ACK", 1, "z9hG4bK-ba"), SUT, taken_at + 1),
+        sent(
+            ALICE,
+            caller(
+                "BYE sip:relay@127.0.0.1:5080 SIP/2.0",
+                (2, "BYE"),
+                alice,
+                ("relay", Some("rt")),
+                "",
+            ),
+            SUT,
+            600,
+        ),
+        recv(
+            ALICE,
+            caller("SIP/2.0 200 OK", (2, "BYE"), alice, ("relay", Some("rt")), ""),
+            SUT,
+            601,
+        ),
+        recv(BOB, CALLEE.request("BYE", 2, "z9hG4bK-b"), SUT, 602),
+        sent(BOB, CALLEE.bye_ok(), SUT, 603),
+        recv(MRF2, MEDIA2.request("BYE", 2, "z9hG4bK-b"), SUT, 604),
+        sent(MRF2, MEDIA2.bye_ok(), SUT, 605),
+    ];
+    if lost {
+        evs.push(lost_send(BOB, CALLEE.ok(0), SUT, 11));
+        evs.push(re_emit(BOB, CALLEE.ok(0), SUT, taken_at));
+    }
+    evs.sort_by_key(|e| e.seq);
+    evs
+}
+
+/// RFC 3261 §13.3.1.4: bob's 200 lost on its way, the relay takes his re-send
+/// only after the second resource confirmed; the rest the view shows between
+/// his 200 and that confirmation is no rest of the relay's, and the loss facts
+/// explain the divergence.
+#[test]
+fn a_divergence_over_the_other_legs_lost_answer_is_explained() {
+    assert_eq!(diverged(&answered_unseen(true, 511)), Vec::new());
+}
+
+/// The same wire with bob's 200 delivered: the relay held a PCMU leg beside
+/// alice's PCMA, and the divergence is flagged.
+#[test]
+fn the_same_divergence_with_the_answer_delivered_is_flagged() {
+    let found = diverged(&answered_unseen(false, 12));
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+/// bob's re-send reaches the relay before the second resource confirms: the
+/// relay held bob's answer in that rest, and the loss explains nothing.
+#[test]
+fn an_answer_taken_again_inside_the_rest_explains_nothing() {
+    let found = diverged(&answered_unseen(true, 14));
     assert_eq!(found.len(), 1, "{found:?}");
 }

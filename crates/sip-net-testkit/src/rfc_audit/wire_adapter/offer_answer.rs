@@ -48,10 +48,12 @@ pub(super) const LIVE: &[Live] = &[
     .whole_call(),
 ];
 
-/// A divergence the loss facts explain
-/// ([`rfc_rules::loss::other_leg_released_over_a_loss`]): the relay's BYE on
-/// the other leg was lost before the plans were compared, so the view shows
-/// that leg live past its release.
+/// A divergence the loss facts explain: the relay's BYE on the other leg was
+/// lost before the plans were compared, so the view shows that leg live past
+/// its release ([`rfc_rules::loss::other_leg_released_over_a_loss`]); or that
+/// leg's agreed answer was lost and reached the relay only after the rest, so
+/// the view shows a round the relay had not closed
+/// ([`rfc_rules::loss::other_leg_answer_unseen_over_a_loss`]).
 fn other_leg_released(
     facts: &LossFacts,
     view: &view::BindView,
@@ -65,7 +67,12 @@ fn other_leg_released(
     else {
         return Explanation::NotExplained;
     };
-    rfc_rules::loss::other_leg_released_over_a_loss(facts, &other, judged_at)
+    let released = rfc_rules::loss::other_leg_released_over_a_loss(facts, &other, judged_at);
+    if released.excuses() {
+        return released;
+    }
+    let rest_end = view.order(plan.rest_end_msg).unwrap_or(u64::MAX);
+    rfc_rules::loss::other_leg_answer_unseen_over_a_loss(facts, &other, rest_end)
 }
 
 fn relayed_session_plan_agrees(f: &rfc_rules::Finding, cid: &str) -> String {
