@@ -37,6 +37,39 @@ fn the_cap_bounds_the_faulted_copies_of_one_exchange() {
     assert!(drops(&info(3, None)), "another exchange, its own count");
 }
 
+/// A copy of the 2xx to INVITE CSeq 1 on the dialog with To tag `tag`, or of
+/// its ACK, on a branch of its own as an ACK to a 2xx is (RFC 3261 §13.2.2.4).
+fn handshake(tag: &str, ack: bool) -> Vec<u8> {
+    let (start, method, branch) = if ack {
+        ("ACK sip:b@192.0.2.2 SIP/2.0", "ACK", "z9hG4bK-ack")
+    } else {
+        ("SIP/2.0 200 OK", "INVITE", "z9hG4bK-inv")
+    };
+    format!(
+        "{start}\r\n\
+         Via: SIP/2.0/UDP 192.0.2.1:5060;branch={branch}\r\n\
+         From: <sip:a@192.0.2.1>;tag=a1\r\n\
+         To: <sip:b@192.0.2.2>;tag={tag}\r\n\
+         Call-ID: c1@192.0.2.1\r\n\
+         CSeq: 1 {method}\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// An INVITE's 2xx and the ACK it draws are one exchange (RFC 3261
+/// §13.3.1.4): under a cap of 2, a lost 2xx and a lost ACK spend it, and the
+/// 2xx's next copy and the ACK's pass; another fork's dialog has its own count.
+#[test]
+fn a_2xx_and_its_ack_share_one_count() {
+    let faults = NetFaults { exchange_faults_max: 2, ..NetFaults::default() };
+    let model = DropModel::new(1.0, 7, None).with_faults(faults, 9);
+    let drops = |bytes: &[u8]| model.drops(&identity(bytes));
+    let (ok, ack) = (handshake("b1", false), handshake("b1", true));
+    assert_eq!([drops(&ok), drops(&ack), drops(&ok), drops(&ack)], [true, true, false, false]);
+    assert!(drops(&handshake("b2", true)), "another dialog, its own count");
+}
+
 /// A held copy spends the exchange's count as a lost one does: past the cap,
 /// a copy is neither held nor lost.
 #[test]

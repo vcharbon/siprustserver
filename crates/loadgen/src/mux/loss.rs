@@ -158,8 +158,9 @@ pub struct NetFaults {
 /// The copies of each exchange the random loss dropped or the hold delayed at
 /// one endpoint, held under `max`. An exchange is a transaction's request and
 /// every response to it (RFC 3261 §17.1.3, §17.2.3: Call-ID, CSeq, Via
-/// branch), its retransmissions included; an ACK to a 2xx and a CANCEL are
-/// exchanges of their own.
+/// branch), its retransmissions included; a CANCEL is an exchange of its own.
+/// An INVITE's 2xx and the ACK it draws are one exchange per dialog, since
+/// the 2xx is re-sent until its ACK arrives (§13.3.1.4).
 struct ExchangeFaults {
     max: u8,
     faulted: Mutex<HashMap<ExchangeKey, u8>>,
@@ -171,16 +172,31 @@ struct ExchangeKey {
     cseq: Option<u32>,
     cseq_method: Option<String>,
     branch: Option<String>,
+    /// The To tag of a 2xx to an INVITE or an ACK: the dialog its handshake
+    /// is on.
+    handshake: Option<String>,
 }
 
 impl ExchangeKey {
     fn of(id: &Identity<'_>) -> Self {
         let own = |s: Option<&str>| s.map(str::to_string);
+        let two_xx =
+            id.cseq_method == Some("INVITE") && id.status.is_some_and(|s| (200..300).contains(&s));
+        if two_xx || id.method == Some("ACK") {
+            return ExchangeKey {
+                call_id: own(id.call_id),
+                cseq: id.cseq,
+                cseq_method: Some("INVITE".to_string()),
+                branch: None,
+                handshake: Some(id.to_tag.unwrap_or_default().to_string()),
+            };
+        }
         ExchangeKey {
             call_id: own(id.call_id),
             cseq: id.cseq,
             cseq_method: own(id.cseq_method),
             branch: own(id.branch),
+            handshake: None,
         }
     }
 }
