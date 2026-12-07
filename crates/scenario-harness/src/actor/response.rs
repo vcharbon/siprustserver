@@ -374,6 +374,7 @@ pub(super) async fn react_response(
         let kind = if fork_teardown { ObligationKind::ForkBye } else { kind };
         let key = ObligationKey::new(st.role, kind, resp.cseq().seq());
         st.obs.record(Observation::ResponseObserved { key }, now);
+        st.probes.answered(st.role, &resp)?;
         if kind != ObligationKind::ForkBye {
             super::refused_dialog::end_refused_dialog(st, &resp, now);
         }

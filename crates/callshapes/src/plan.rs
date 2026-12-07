@@ -26,12 +26,12 @@ use scenario_harness::actor::{
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
-use sip_message::generators::InDialogMethod;
 
 use crate::binder::{RouteBinder, RouteIntent};
 
 mod barriers;
 mod glare;
+mod probe;
 mod transfer;
 pub use transfer::Hangup;
 
@@ -205,8 +205,10 @@ pub enum Script {
     /// elapses (both env knobs). Gate unchanged; the goal cursor advances only
     /// after the hold, so a following teardown is naturally held back.
     KeepaliveLoop,
-    /// ONE in-dialog OPTIONS whose final the reactor observes. Replaces the
-    /// gate with `pinged`.
+    /// ONE in-dialog OPTIONS probe whose final the reactor observes: the
+    /// peer's own 2xx, echoing the probe's mark
+    /// ([`PROBE_HEADER`](scenario_harness::actor::PROBE_HEADER)), or the
+    /// sender fails. Replaces the gate with `pinged`.
     Ping,
 }
 
@@ -1046,15 +1048,10 @@ impl ShapePlan {
                 }
             }
             Script::Ping => {
-                let step = GoalStep::InDialog {
-                    method: InDialogMethod::Options,
-                    content_type: None,
-                    body: None,
-                    headers: Vec::new(),
-                };
-                let goal = Goal::new(b.gate.clone(), step).after(env.reinvite_gap);
+                let n = b.add_ping(role);
+                let goal = Goal::new(b.gate.clone(), probe::probe(role, n)).after(env.reinvite_gap);
                 b.goals_mut(role).push(goal);
-                b.gate = finalled("pinged", role, "OPTIONS", b.add_ping(role));
+                b.gate = finalled("pinged", role, "OPTIONS", n);
             }
         }
     }

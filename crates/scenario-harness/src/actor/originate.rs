@@ -56,6 +56,7 @@ pub(super) async fn originate_in_dialog(
         // The 2xx arrives through the reactor (recv_any); the returned
         // transaction handle is not awaited on here.
         let (_txn, request) = req.try_send_with_request().await?;
+        st.probes.sent(&request);
         // INFO/MESSAGE map to InDialog; any other method routed through this
         // goal opens under its own kind so its final still matches.
         let kind =

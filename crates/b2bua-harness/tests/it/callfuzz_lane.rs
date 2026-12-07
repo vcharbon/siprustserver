@@ -3,7 +3,9 @@
 //! call draws a compatible cell, then everything [`FuzzWrap`] draws: held
 //! callees with forks, 100rel and provisional trains, a caller CANCEL,
 //! jittered dwells, hostile headers, odd INFO bodies, the offer in the INVITE
-//! or not, and descriptions framed in multipart bodies. Every call is judged
+//! or not, and descriptions framed in multipart bodies. Each party of an
+//! answered call probes its dialog after the answer and after each episode
+//! ([`generator::probed_plan`]): the peer's own 2xx must answer it. Every call is judged
 //! as a cell is ([`super::call_shape_cells`]): its accepted ending, the RFC
 //! audit, the SUT's per-turn model invariants, the leak and reap checks.
 //!
@@ -101,7 +103,7 @@ fn cell_of(seed: u64) -> generator::Cell {
 async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: Harness) {
     let wrap = FuzzWrap {
         id: "fz_cell",
-        inner: Arc::new(generator::plan(&cell, default_binder())),
+        inner: Arc::new(generator::probed_plan(&cell, default_binder())),
         policy: Policy {
             cancel_endings: Some(CANCEL_ENDINGS),
             callee_reliable: true,

@@ -342,6 +342,42 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
     }
 }
 
+/// [`plan`] with a probe ([`Script::Ping`]) from each party after the answer
+/// and after each episode the call plays on its dialog (a script other than a
+/// probe, or a glare),
+/// up to a transfer, which moves the dialog. A cancelled call is unanswered
+/// and probes nothing.
+pub fn probed_plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
+    let mut plan = plan(cell, binder);
+    if matches!(cell.ending, Ending::Cancel(_)) {
+        return plan;
+    }
+    let probes = || [Stage::Script(Script::Ping), Stage::Callee(Script::Ping)];
+    let mut stages = Vec::new();
+    let (mut answered, mut moved) = (false, false);
+    for stage in plan.stages {
+        let early = matches!(stage, Stage::Early { .. });
+        if !early && !answered {
+            answered = true;
+            stages.extend(probes());
+        }
+        moved |= matches!(stage, Stage::Transfer(_));
+        let probe = matches!(stage, Stage::Script(Script::Ping) | Stage::Callee(Script::Ping));
+        let episode = !moved
+            && !probe
+            && matches!(stage, Stage::Script(_) | Stage::Callee(_) | Stage::Glare { .. });
+        stages.push(stage);
+        if episode {
+            stages.extend(probes());
+        }
+    }
+    if !answered {
+        stages.extend(probes());
+    }
+    plan.stages = stages;
+    plan
+}
+
 impl fmt::Display for Cell {
     /// Every dimension's value, in one line: `by=… early=… then=… win=…
     /// 1xx=… end=… talk=… xfer=…`.
@@ -418,6 +454,47 @@ mod tests {
         for cell in all.iter().filter(|c| compatible(c).is_ok()) {
             plan(cell, default_binder()).validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
         }
+    }
+
+    /// Each party probes once answered and after each episode on its dialog,
+    /// never after a transfer moved it, and a cancelled call probes nothing.
+    #[test]
+    fn a_probed_plan_probes_after_the_answer_and_each_episode() {
+        let kind = |s: &Stage| match s {
+            Stage::Script(Script::Ping) | Stage::Callee(Script::Ping) => 'p',
+            Stage::Early { .. } => 'e',
+            Stage::Transfer(_) => 't',
+            Stage::Script(_) | Stage::Callee(_) | Stage::Glare { .. } => 's',
+        };
+        let mut seen = HashSet::new();
+        for cell in cells().iter().filter(|c| compatible(c).is_ok()) {
+            let probed = probed_plan(cell, default_binder());
+            probed.validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
+            let bare: String = plan(cell, default_binder()).stages.iter().map(kind).collect();
+            let got: String = probed.stages.iter().map(kind).collect();
+            let want = if matches!(cell.ending, Ending::Cancel(_)) {
+                bare.clone()
+            } else {
+                let early = bare.chars().take_while(|c| *c == 'e').count();
+                let (head, tail) = bare.split_at(early);
+                let mut moved = false;
+                let tail: String = tail
+                    .chars()
+                    .map(|c| {
+                        moved |= c == 't';
+                        if c == 's' && !moved {
+                            "spp".to_string()
+                        } else {
+                            c.to_string()
+                        }
+                    })
+                    .collect();
+                format!("{head}pp{tail}")
+            };
+            assert_eq!(got, want, "{cell}");
+            seen.insert(got);
+        }
+        assert!(seen.iter().any(|s| s.contains("sppt")), "a probe precedes a transfer");
     }
 
     /// The sample starts with the reality-check cell, holds every value of

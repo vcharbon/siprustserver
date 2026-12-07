@@ -161,6 +161,8 @@ pub struct ActorState<'c> {
     /// Whether this caller has already stamped the first-OPTIONS-ping feed —
     /// so the looped `options_hold` pings stamp `keepalive_ack` exactly once.
     pub(super) saw_options_200: bool,
+    /// The probes this actor sent still awaiting their final.
+    pub(super) probes: super::probe::Probes,
     /// The provisional this caller's establishing INVITE awaits (`180`, `183`
     /// once it advertised `Supported: 100rel`): the `expected` of the
     /// incidental `WrongStatus` a shed or reject of that INVITE surfaces.
@@ -324,6 +326,7 @@ impl<'c> ActorState<'c> {
             early_pracked: false,
             early_updated: false,
             saw_options_200: false,
+            probes: Default::default(),
             expected_provisional: 180,
             pending_reject_ack: None,
             auth_retries_left: if challenge_responder.is_some() { 1 } else { 0 },

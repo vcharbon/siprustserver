@@ -71,6 +71,7 @@ mod originate;
 mod pacing;
 mod prack_hold;
 mod prack_rx;
+mod probe;
 mod provisional;
 mod re_ring;
 mod react;
@@ -119,6 +120,7 @@ pub use ledger::{CseqStreamKey, ObligationKey, ObligationKind, ObligationLedger}
 pub use lost_provisional::provisional_lost;
 pub use observe::{ReceivedMessage, ReceptionContext, ReceptionObserver};
 pub use pacing::{Dwell, Pacing};
+pub use probe::PROBE_HEADER;
 pub use settle::{SettleBarrier, SettleVerdict, T1};
 pub use spec::{
     originating_role, run_actor_scenario, run_actor_scenario_observed, run_built_actor_call,
