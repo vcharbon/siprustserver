@@ -230,8 +230,6 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
         }
         Reply::NotHeld => {}
     }
-    // A final to a released dialog's non-INVITE request: its client
-    // transaction absorbs it (RFC 3261 §17.1.2.2, Timer K).
     let non_invite = dg.id().cseq_method.is_some_and(|m| m != "INVITE");
     if dg.final_status().is_some()
         && non_invite
