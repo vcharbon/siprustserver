@@ -225,7 +225,6 @@ fn earlier_ack(invite_cseq: i64, copies: u32, at_ms: i64) -> EarlierAck {
         ),
         invite_cseq,
         ack_branch: format!("z9hG4bKack-{invite_cseq}"),
-        acked_at_ms: 100,
         copies_received: copies,
         re_acked_copy: Some(ReAckedCopy { copy: copies, at_ms }),
     }
@@ -248,7 +247,7 @@ fn earlier_count(call: &Call, cseq: i64) -> Option<(u32, Option<ReAckedCopy>)> {
 /// The copies of a 2xx to an INVITE before the one a dialog last sent,
 /// counted on the earlier ACK that INVITE keeps, are exempt as that INVITE's
 /// own are, and a merge keeps the higher count and the later re-ACKed copy;
-/// the ACK itself, its branch and the instant it left are compared.
+/// the ACK itself and its branch are compared.
 #[test]
 fn the_count_on_an_earlier_ack_is_exempt_and_merges_to_the_higher() {
     let with_earlier = |copies: u32, at_ms: i64| {
@@ -265,9 +264,9 @@ fn the_count_on_an_earlier_ack_is_exempt_and_merges_to_the_higher() {
     let mut dropped = before.clone();
     earlier_acks_mut(&mut dropped).pop();
     assert!(!same_state(&before, &dropped), "an earlier ACK kept");
-    let mut later = before.clone();
-    earlier_acks_mut(&mut later)[1].acked_at_ms += 1;
-    assert!(!same_state(&before, &later), "the instant an earlier ACK left");
+    let mut rebranched = before.clone();
+    earlier_acks_mut(&mut rebranched)[1].ack_branch.push_str("-other");
+    assert!(!same_state(&before, &rebranched), "an earlier ACK's branch");
 
     let (container, _) = with_earlier(2, 1_000);
     let (other, _) = with_earlier(7, 9_000);

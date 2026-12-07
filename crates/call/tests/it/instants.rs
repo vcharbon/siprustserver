@@ -44,7 +44,6 @@ fn every_instant_present() -> Call {
         }];
         if let Some(x) = call::helpers::sent_exchange_mut(dialog) {
             x.re_acked_copy = Some(ReAckedCopy { copy: 11, at_ms: 1_779_440_066_000 });
-            x.acked_at_ms = Some(1_779_440_065_500);
             x.earlier_acks = vec![EarlierAck {
                 ack: RetainedEmission::on_trigger(
                     b"ACK sip:bob@192.0.2.20 SIP/2.0\r\n\r\n".to_vec(),
@@ -53,7 +52,6 @@ fn every_instant_present() -> Call {
                 ),
                 invite_cseq: 1,
                 ack_branch: "z9hG4bKack-earlier".into(),
-                acked_at_ms: 1_779_440_063_000,
                 copies_received: 4,
                 re_acked_copy: Some(ReAckedCopy { copy: 4, at_ms: 1_779_440_064_000 }),
             }];
@@ -138,7 +136,6 @@ fn every_instant_moves_by_the_offset_and_nothing_else_moves() {
         "sent_at_ms",
         "subscriptions",
         "messages",
-        "acked_at_ms",
         "earlier_acks",
     ] {
         assert!(

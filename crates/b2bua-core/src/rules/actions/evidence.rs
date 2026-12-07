@@ -115,7 +115,7 @@ impl ActionExecutor<'_> {
             Method::Invite => {
                 self.ack_evidence_invite(call, fx, leg_id, &id, resp);
                 if let Some(relay) = open_relay {
-                    call::helpers::open_sent_invite(call, leg_id, &id, relay, self.now_ms);
+                    call::helpers::open_sent_invite(call, leg_id, &id, relay);
                 }
             }
             Method::Bye => {

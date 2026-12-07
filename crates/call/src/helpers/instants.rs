@@ -74,9 +74,9 @@ pub fn shift_instants(call: &mut Call, offset_ms: i64) {
 }
 
 /// The instants one leg holds: its INVITE's send time, its message ring, each
-/// dialog's NOTIFYs in flight, when the ACK of the 2xx its last sent INVITE
-/// took left and of each earlier ACK it keeps, the last re-ACKed copy of each
-/// of those 2xx, and the deadline of each request record.
+/// dialog's NOTIFYs in flight, the last re-ACKed copy of the 2xx its last
+/// sent INVITE took and of each 2xx whose earlier ACK it keeps, and the
+/// deadline of each request record.
 fn shift_leg(leg: &mut Leg, offset_ms: i64) {
     if let Some(invite) = leg.outbound_invite_mut() {
         invite.sent_at_ms = invite.sent_at_ms.saturating_add(offset_ms);
@@ -92,29 +92,14 @@ fn shift_leg(leg: &mut Leg, offset_ms: i64) {
             notify.sent_at_ms = notify.sent_at_ms.saturating_add(offset_ms);
         }
         if let Some(x) = super::sent_exchange_mut(dialog) {
-            shift_acked(x.acked_at_ms.as_mut(), x.re_acked_copy.as_mut(), offset_ms);
-            for a in &mut x.earlier_acks {
-                shift_acked(Some(&mut a.acked_at_ms), a.re_acked_copy.as_mut(), offset_ms);
+            let earlier = x.earlier_acks.iter_mut().filter_map(|a| a.re_acked_copy.as_mut());
+            for copy in x.re_acked_copy.iter_mut().chain(earlier) {
+                copy.at_ms = copy.at_ms.saturating_add(offset_ms);
             }
         }
         for record in dialog.requests.iter_mut() {
             shift_deadline(record, offset_ms);
         }
-    }
-}
-
-/// Move by `offset_ms` when an ACK left, `acked_at`, and the last copy of its
-/// 2xx re-ACKed, `re_acked`.
-fn shift_acked(
-    acked_at: Option<&mut i64>,
-    re_acked: Option<&mut crate::model::ReAckedCopy>,
-    offset_ms: i64,
-) {
-    if let Some(at) = acked_at {
-        *at = at.saturating_add(offset_ms);
-    }
-    if let Some(copy) = re_acked {
-        copy.at_ms = copy.at_ms.saturating_add(offset_ms);
     }
 }
 

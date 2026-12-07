@@ -55,7 +55,6 @@ fn the_record_lists_every_image_it_holds() {
                 ack: emission(image),
                 invite_cseq,
                 ack_branch: format!("z9hG4bKack-{invite_cseq}"),
-                acked_at_ms: 0,
                 copies_received: 0,
                 re_acked_copy: None,
             })

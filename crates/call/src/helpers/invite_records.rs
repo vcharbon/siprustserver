@@ -85,22 +85,15 @@ pub fn relayed_invite_pending(d: &Dialog) -> bool {
     invite_relay(d).is_some_and(|r| !r.cancelled)
 }
 
-/// `record`, an INVITE this side sends at `now_ms` on `leg_id`'s dialog `id`,
-/// becomes the dialog's last: the ACK the previous one's 2xx drew belongs to
-/// that transaction alone (§13.2.2.4), and `record` keeps it among its
-/// earlier ACKs ([`InviteExchange::earlier_acks`]) with those the previous one
-/// kept and those `record` already carried, newest first, each with the count
-/// of its 2xx's copies; the call's
-/// earlier ACKs are then held to their bounds (ADR-0057 §10). When no 2xx to
-/// the previous one was taken, the dialog notes it untaken
-/// ([`Dialog::untaken_invite`]).
-pub fn open_sent_invite(
-    call: &mut Call,
-    leg_id: &str,
-    id: &DialogId,
-    mut record: RequestRecord,
-    now_ms: i64,
-) {
+/// `record`, an INVITE this side sends on `leg_id`'s dialog `id`, becomes the
+/// dialog's last: the ACK the previous one's 2xx drew belongs to that
+/// transaction alone (§13.2.2.4), and `record` keeps it among its earlier
+/// ACKs ([`InviteExchange::earlier_acks`]) with those the previous one kept
+/// and those `record` already carried, newest first, each with the count of
+/// its 2xx's copies; the call's earlier ACKs are then held to their caps
+/// (ADR-0057 §10). When no 2xx to the previous one was taken, the dialog
+/// notes it untaken ([`Dialog::untaken_invite`]).
+pub fn open_sent_invite(call: &mut Call, leg_id: &str, id: &DialogId, mut record: RequestRecord) {
     update_dialog(call, leg_id, id, |d| {
         let carried = record.invite.as_mut().map(|x| std::mem::take(&mut x.earlier_acks));
         let earlier =
@@ -111,7 +104,7 @@ pub fn open_sent_invite(
         note_untaken(d);
         d.sent_invite = Some(record);
     });
-    super::earlier_acks::bound(call, now_ms);
+    super::earlier_acks::bound(call);
 }
 
 /// Note `d`'s last INVITE untaken ([`Dialog::untaken_invite`]) when no 2xx
@@ -123,17 +116,16 @@ fn note_untaken(d: &mut Dialog) {
     }
 }
 
-/// Retain the Via branch of the ACK-for-2xx sent at `now_ms` on `leg_id`'s
-/// established dialog, and that instant, so a re-ACK of a **retransmitted**
-/// 2xx reuses the SAME branch (RFC 3261 §13.2.2.4): a fresh branch would mint
-/// a new client transaction and never quiesce the answerer's INVITE server
-/// transaction. The first write stands. A dialog holding no INVITE of its own
-/// takes a record numbered `cseq`, the ACK's: a round the record never held.
-pub fn retain_ack_branch(call: &mut Call, leg_id: &str, branch: &str, cseq: i64, now_ms: i64) {
+/// Retain the Via branch of the ACK-for-2xx just sent on `leg_id`'s
+/// established dialog, so a re-ACK of a **retransmitted** 2xx reuses the SAME
+/// branch (RFC 3261 §13.2.2.4): a fresh branch would mint a new client
+/// transaction and never quiesce the answerer's INVITE server transaction.
+/// The first write stands. A dialog holding no INVITE of its own takes a
+/// record numbered `cseq`, the ACK's: a round the record never held.
+pub fn retain_ack_branch(call: &mut Call, leg_id: &str, branch: &str, cseq: i64) {
     update_leg(call, leg_id, |leg| {
         if let Some(x) = leg.dialogs.established_mut().map(|d| ensure_sent(d, cseq)) {
             x.ack_branch.get_or_insert_with(|| branch.to_string());
-            x.acked_at_ms.get_or_insert(now_ms);
         }
     })
 }

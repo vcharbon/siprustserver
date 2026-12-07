@@ -48,16 +48,10 @@ pub const EARLIER_ACKS_PER_DIALOG: usize = 4;
 /// newest, which the dialog caps bound (ADR-0057 §10).
 pub const EARLIER_ACKS_PER_CALL: usize = 16;
 
-/// How long after its ACK left an earlier ACK answers a copy of its 2xx: the
-/// answerer's 64·T1 retransmission window (RFC 3261 §13.3.1.4), counted from
-/// the ACK, which leaves at or after the 2xx.
-pub const EARLIER_ACK_WINDOW_MS: i64 = 64 * sip_retransmit::timers::T1.cast_signed();
-
 /// The ACK the 2xx to an INVITE a dialog sent before its last drew, as it
 /// left (§13.2.2.4), with the copies of that 2xx counted on that exchange
 /// (ADR-0057 §10): a copy arriving once a later INVITE left is answered by
-/// this ACK alone, under the same bound, while
-/// [`EarlierAck::answers_at`].
+/// this ACK alone, under the same bound, for as long as the dialog keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EarlierAck {
     /// The ACK, as the exact datagram that left.
@@ -67,8 +61,6 @@ pub struct EarlierAck {
     pub invite_cseq: i64,
     /// The Via branch of the ACK's client transaction.
     pub ack_branch: String,
-    /// When the ACK left, in ms on the turn clock.
-    pub acked_at_ms: i64,
     /// The copies of the 2xx it acknowledges received since that 2xx
     /// (§13.3.1.4), those counted before a later INVITE left included.
     #[serde(default)]
@@ -88,16 +80,9 @@ impl EarlierAck {
             ack: x.emitted_ack.clone()?,
             invite_cseq: record.outbound_cseq,
             ack_branch: x.ack_branch.clone()?,
-            acked_at_ms: x.acked_at_ms?,
             copies_received: x.copies_received,
             re_acked_copy: x.re_acked_copy,
         })
-    }
-
-    /// Whether a copy of the 2xx this ACK acknowledges arriving at `now_ms`
-    /// is inside [`EARLIER_ACK_WINDOW_MS`] of the ACK leaving.
-    pub fn answers_at(&self, now_ms: i64) -> bool {
-        now_ms < self.acked_at_ms.saturating_add(EARLIER_ACK_WINDOW_MS)
     }
 
     /// The record of the INVITE this ACK acknowledges, as it stood once its
@@ -110,7 +95,6 @@ impl EarlierAck {
             invite: Some(InviteExchange {
                 ack_branch: Some(self.ack_branch),
                 emitted_ack: Some(self.ack),
-                acked_at_ms: Some(self.acked_at_ms),
                 earlier_acks: older,
                 copies_received: self.copies_received,
                 re_acked_copy: self.re_acked_copy,
@@ -134,10 +118,6 @@ pub struct InviteExchange {
     /// the ACK of its non-2xx too, which no transaction here re-sends
     /// (ADR-0047).
     pub emitted_ack: Option<RetainedEmission>,
-    /// Sent: when the ACK the INVITE's 2xx drew left, in ms on the turn
-    /// clock; the first write stands.
-    #[serde(default)]
-    pub acked_at_ms: Option<i64>,
     /// Sent: the ACKs the 2xx to the INVITEs the dialog sent before this one
     /// drew, newest first, at most [`EARLIER_ACKS_PER_DIALOG`]; a copy of one
     /// of those 2xx is re-ACKed with its own (ADR-0057 §10). A node re-sending

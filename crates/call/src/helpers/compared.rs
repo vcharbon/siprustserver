@@ -268,7 +268,6 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
     let InviteExchange {
         ack_branch,
         emitted_ack,
-        acked_at_ms,
         earlier_acks,
         copies_received: _,
         re_acked_copy: _,
@@ -287,7 +286,6 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
     };
     *ack_branch == b.ack_branch
         && *emitted_ack == b.emitted_ack
-        && *acked_at_ms == b.acked_at_ms
         && earlier_acks.len() == b.earlier_acks.len()
         && earlier_acks.iter().zip(&b.earlier_acks).all(|(x, y)| same_earlier_ack(x, y))
         && *awaited_ack_cseq == b.awaited_ack_cseq
@@ -303,18 +301,8 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
 /// An earlier ACK, its 2xx's copy count and last re-ACKed copy left out
 /// (exempt, ADR-0055 §7).
 fn same_earlier_ack(a: &EarlierAck, b: &EarlierAck) -> bool {
-    let EarlierAck {
-        ack,
-        invite_cseq,
-        ack_branch,
-        acked_at_ms,
-        copies_received: _,
-        re_acked_copy: _,
-    } = a;
-    *ack == b.ack
-        && *invite_cseq == b.invite_cseq
-        && *ack_branch == b.ack_branch
-        && *acked_at_ms == b.acked_at_ms
+    let EarlierAck { ack, invite_cseq, ack_branch, copies_received: _, re_acked_copy: _ } = a;
+    *ack == b.ack && *invite_cseq == b.invite_cseq && *ack_branch == b.ack_branch
 }
 
 /// A reliable provisional, the rung of its shown ladder left out.

@@ -82,7 +82,7 @@ pub use model::{
     ByeDisposition, Dialog, DialogEnd, DialogId, DialogState, Dialogs, Direction, EarlierAck,
     EndingBy, HostPort, InviteExchange, LegDisposition, LegKind, LegSdpSession, LegSpace, LegState,
     OutboundInvite, PeerDialog, ReAckedCopy, RelayOwner, RemoteInfo, Ring, Unacked2xx,
-    EARLIER_ACKS_PER_CALL, EARLIER_ACKS_PER_DIALOG, EARLIER_ACK_WINDOW_MS,
+    EARLIER_ACKS_PER_CALL, EARLIER_ACKS_PER_DIALOG,
 };
 // The request records a call's dialogs hold (ADR-0055 §2).
 pub use model::{DialogUsage, RequestOrigin, RequestRecord, SentRequest, KEEPALIVE_AUTHOR};

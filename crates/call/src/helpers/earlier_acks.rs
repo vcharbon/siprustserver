@@ -1,10 +1,11 @@
 //! The ACKs a dialog keeps of the INVITEs it sent before its last
 //! ([`InviteExchange::earlier_acks`], RFC 3261 §13.2.2.4), and their bounds
-//! (ADR-0057 §10): [`EARLIER_ACKS_PER_DIALOG`] per dialog, newest first; an
-//! older one is dropped once past [`crate::model::EARLIER_ACK_WINDOW_MS`], and past
-//! [`EARLIER_ACKS_PER_CALL`] older ones in the call the oldest go first. A
-//! dialog's newest stays: it is the record of the INVITE before its last.
+//! (ADR-0057 §10): [`EARLIER_ACKS_PER_DIALOG`] per dialog, newest first, and
+//! past [`EARLIER_ACKS_PER_CALL`] older ones in the call those furthest back
+//! go first. A dialog's newest stays: it is the record of the INVITE before
+//! its last. No entry is dropped for its age.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use crate::model::{
@@ -41,23 +42,13 @@ pub(super) fn behind(
     acks
 }
 
-/// Hold `call`'s earlier ACKs at `now_ms` to their bounds: every dialog's
-/// older ones past their window dropped, then the oldest of the call's older
-/// ones past [`EARLIER_ACKS_PER_CALL`], by the instant their ACK left.
-pub(super) fn bound(call: &mut Call, now_ms: i64) {
-    for x in exchanges_mut(call) {
-        let mut position = 0;
-        x.earlier_acks.retain(|a| {
-            let keep = position == 0 || a.answers_at(now_ms);
-            position += 1;
-            keep
-        });
-    }
-    let mut older: Vec<(i64, usize, usize)> = exchanges_mut(call)
+/// Hold `call`'s earlier ACKs to [`EARLIER_ACKS_PER_CALL`] older ones over
+/// its dialogs, dropping the excess furthest back in its own dialog first
+/// and, among those as far back, a dialog earlier in record order first.
+pub(super) fn bound(call: &mut Call) {
+    let mut older: Vec<(Reverse<usize>, usize)> = exchanges_mut(call)
         .enumerate()
-        .flat_map(|(n, x)| {
-            x.earlier_acks.iter().enumerate().skip(1).map(move |(p, a)| (a.acked_at_ms, n, p))
-        })
+        .flat_map(|(n, x)| (1..x.earlier_acks.len()).map(move |p| (Reverse(p), n)))
         .collect();
     let excess = older.len().saturating_sub(EARLIER_ACKS_PER_CALL);
     if excess == 0 {
@@ -65,7 +56,7 @@ pub(super) fn bound(call: &mut Call, now_ms: i64) {
     }
     older.sort_unstable();
     let dropped: BTreeSet<(usize, usize)> =
-        older.iter().take(excess).map(|&(_, n, p)| (n, p)).collect();
+        older.iter().take(excess).map(|&(Reverse(p), n)| (n, p)).collect();
     for (n, x) in exchanges_mut(call).enumerate() {
         let mut position = 0;
         x.earlier_acks.retain(|_| {

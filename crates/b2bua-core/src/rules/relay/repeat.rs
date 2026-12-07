@@ -126,8 +126,7 @@ enum CopyOf {
 /// the rules read it, and mark it owed its re-ACK or not: the re-ACK reads the
 /// mark ([`re_ack_owed`], [`re_ack_earlier_owed`]). A [`copy_of_taken_2xx`] or
 /// a [`copy_of_acked_failure`] counts on the dialog's INVITE record, a
-/// [`copy_of_kept_earlier_2xx`] on the earlier ACK that record keeps of it,
-/// owed nothing past that ACK's window ([`call::EarlierAck::answers_at`]).
+/// [`copy_of_kept_earlier_2xx`] on the earlier ACK that record keeps of it.
 /// Every copy the answerer sends counts toward its ladder (§13.3.1.4,
 /// §17.2.1), also one no rule re-ACKs: a copy arriving before this side's ACK
 /// left (no `ack_branch` yet), or one on a retired a-leg dialog (a fork
@@ -158,33 +157,30 @@ pub(crate) fn count_copy(
     let mut counted = None;
     call::helpers::update_dialog(call, leg_id, id, |d| {
         let Some(x) = call::helpers::sent_exchange_mut(d) else { return };
-        let (received, re_acked, answerable) = match copy {
-            CopyOf::Last => (&mut x.copies_received, &mut x.re_acked_copy, true),
+        let (received, re_acked) = match copy {
+            CopyOf::Last => (&mut x.copies_received, &mut x.re_acked_copy),
             CopyOf::Earlier(cseq) => match call::helpers::earlier_ack_mut(x, cseq) {
-                Some(a) => {
-                    let answerable = a.answers_at(now_ms);
-                    (&mut a.copies_received, &mut a.re_acked_copy, answerable)
-                }
+                Some(a) => (&mut a.copies_received, &mut a.re_acked_copy),
                 None => return,
             },
         };
-        counted = Some(count_on(received, re_acked, (class, answerable), now_ms));
+        counted = Some(count_on(received, re_acked, class, now_ms));
     });
     counted
 }
 
 /// Count one more copy of a final of `class` on `received`, arrived at
-/// `now_ms`, marking it `re_acked` when `answerable` and owed its re-ACK
+/// `now_ms`, marking it `re_acked` when owed its re-ACK
 /// ([`copy_schedule::owed`]).
 fn count_on(
     received: &mut u32,
     re_acked: &mut Option<ReAckedCopy>,
-    (class, answerable): (Class, bool),
+    class: Class,
     now_ms: i64,
 ) -> CountedCopy {
     *received = received.saturating_add(1);
     let since = re_acked.map(|last| now_ms.saturating_sub(last.at_ms));
-    if answerable && copy_schedule::owed(class, *received, since) {
+    if copy_schedule::owed(class, *received, since) {
         *re_acked = Some(ReAckedCopy { copy: *received, at_ms: now_ms });
         CountedCopy::Owed
     } else {

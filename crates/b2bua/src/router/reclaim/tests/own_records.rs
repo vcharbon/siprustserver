@@ -11,8 +11,7 @@ use super::super::diverged::own_records;
 use super::answered;
 
 /// The ACK of the caller's 2xx to the INVITE numbered `invite_cseq`, as it
-/// left at 8 s, with three copies of that 2xx counted, the last re-ACKed at
-/// 9 s.
+/// left, with three copies of that 2xx counted, the last re-ACKed at 9 s.
 fn ack_of_the_2xx_to(invite_cseq: i64) -> EarlierAck {
     EarlierAck {
         ack: RetainedEmission::on_trigger(
@@ -23,7 +22,6 @@ fn ack_of_the_2xx_to(invite_cseq: i64) -> EarlierAck {
         ),
         invite_cseq,
         ack_branch: format!("z9hG4bKack-{invite_cseq}"),
-        acked_at_ms: 8_000,
         copies_received: 3,
         re_acked_copy: Some(ReAckedCopy { copy: 3, at_ms: 9_000 }),
     }
@@ -61,7 +59,6 @@ fn a_dropped_invite_relay_gives_back_the_invite_before_it() {
     let before = ack_of_the_2xx_to(2);
     assert_eq!(x.emitted_ack.as_ref(), Some(&before.ack), "its ACK, as it left");
     assert_eq!(x.ack_branch.as_deref(), Some("z9hG4bKack-2"), "its ACK's transaction");
-    assert_eq!(x.acked_at_ms, Some(8_000), "when its ACK left");
     assert_eq!(x.copies_received, 3, "the copies counted");
     assert_eq!(x.re_acked_copy, before.re_acked_copy, "the last copy re-ACKed");
     assert_eq!(x.earlier_acks, vec![ack_of_the_2xx_to(1)], "the older ACK it keeps");

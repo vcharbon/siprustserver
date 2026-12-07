@@ -93,8 +93,8 @@ Detail: [appendix §9](appendix/0057-a-call-is-bounded-a-turn-is-bounded-by-cons
 A copy of a taken 2xx, or of a non-2xx ACKed on this stack's account, is re-ACKed at any pace
 up to the re-sends a compliant answerer makes (RFC 3261 §13.3.1.4, §17.2.1); a later one only
 T1 or more after the last re-ACK (§17.1.1.1). A dialog also keeps the ACKs of the four INVITEs
-before its last, and a call at most 16 of them past each dialog's newest. A copy of an earlier
-INVITE's 2xx draws its ACK up to 64·T1 after that ACK left. Any other copy is absorbed, a quiet
+before its last, a call at most 16 past each dialog's newest, with no time limit: a copy of
+their 2xx is re-ACKed on the same pacing. Any other copy is absorbed, a quiet
 turn on an Active call, counted on `b2bua_copies_past_schedule_total{kind}`. The count is
 exempt (ADR-0055 §7).
 Detail: [appendix §10](appendix/0057-a-call-is-bounded-a-turn-is-bounded-by-construction.md#10-a-peers-repeat-draws-a-bounded-answer).

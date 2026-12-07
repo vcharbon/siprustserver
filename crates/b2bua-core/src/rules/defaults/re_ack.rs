@@ -36,8 +36,7 @@ pub(super) fn re_ack_retransmitted_2xx() -> RuleDefinition {
 /// last (§13.3.1.4), arriving once a later INVITE left, answers nothing
 /// pending (§12.2.1.2): it is re-ACKed with the ACK that 2xx drew, which the
 /// last INVITE's record keeps among its earlier ACKs, on that 2xx's own count
-/// and inside that ACK's window (ADR-0057 §10). A Terminated leg still owes
-/// it, as above.
+/// and pace (ADR-0057 §10). A Terminated leg still owes it, as above.
 pub(super) fn re_ack_earlier_2xx() -> RuleDefinition {
     rule(
         "re-ack-earlier-2xx",

@@ -335,7 +335,8 @@ each its factor times the largest measured, since captures truncate long calls.
 The measurement also states the memory one call holds with every cap reached at
 once; past what the sizing formula counts, admission (ADR-0037) refuses new
 calls before the node grows further. The ACKs a call keeps for repeated 2xx are
-bounded by count, not measured: two per dialog and 16 more per call (§10).
+bounded by count, not measured: two per dialog that sent a re-INVITE, one per
+other dialog, and 16 more per call (§10).
 
 ### 10. A peer's repeat draws a bounded answer
 
@@ -350,28 +351,31 @@ earlier ACKs the previous record kept, each with its 2xx's count and last
 re-ACK, at most `EARLIER_ACKS_PER_DIALOG` (4): the dialog re-ACKs the 2xx of
 any of its last five INVITEs. A copy of one of those 2xx arriving once a later
 INVITE left echoes its own CSeq (RFC 3261 §12.2.1.2) and answers nothing
-pending: it is re-ACKed with that 2xx's ACK, on that count, while within
-`EARLIER_ACK_WINDOW_MS` (64·T1) of that ACK leaving. The ACK leaves at or
-after its 2xx, so the window covers the answerer's retransmissions
-(§13.3.1.4), past which the UAC holds the INVITE transaction completed
-(§13.2.2.4). A copy past the window, or of a 2xx older than the dialog keeps,
-draws nothing and is absorbed, counted under `kind="2xx"`.
+pending: it is re-ACKed with that 2xx's ACK, on that count and at the pace
+above, the same as a copy of the last INVITE's 2xx. A copy of a 2xx older than
+the dialog keeps draws nothing and is absorbed, counted under `kind="2xx"`.
 
-The bounds drop entries; they never trip. When a dialog sends an INVITE, the
-call drops every older earlier ACK past its window, then, past
-`EARLIER_ACKS_PER_CALL` (16) older ones over all its dialogs, the oldest by the
-instant its ACK left. A dialog's newest earlier ACK is never dropped: it is the
-record of the INVITE before its last, which the dialog caps bound as they bound
-its last INVITE's own. A call so holds at most two ACK datagrams per dialog and
-16 more: an ACK is a few hundred bytes, a few kilobytes with a delayed offer's
-answer, so tens of kilobytes, far inside `B2BUA_CAP_RECORD_BYTES`.
+An earlier ACK has no time limit. A compliant answerer stops at its own 64·T1
+(§13.3.1.4), and that T1 may be larger than this stack's (§17.1.1.1), so a
+limit at this stack's 64·T1 would absorb the late copies of such an answerer,
+which would end the call at its give-up. The pacing bounds the turns instead:
+past the count, a copy draws a re-ACK only T1 or more after the last one.
+
+The caps drop entries; they never trip. When a dialog sends an INVITE, its
+chain keeps the four newest; past `EARLIER_ACKS_PER_CALL` (16) older ones
+over all the call's dialogs, the entries furthest back in their own dialog
+go first, a dialog earlier in record order first among those as far back. A
+dialog's newest earlier ACK is never dropped: it is the record of the INVITE
+before its last, as the last INVITE's own ACK is. A call so holds at most two
+ACK datagrams per dialog that sent a re-INVITE, one per other dialog, and 16
+more. An ACK is a few hundred bytes, a few kilobytes with a delayed offer's
+answer; with the dialogs capped, that stays inside `B2BUA_CAP_RECORD_BYTES`.
 
 A next INVITE closed with no 2xx taken (a rejection) gives the dialog back the
 record of the INVITE before it, rebuilt from its newest earlier ACK with its
 count, keeping the older ones. A takeover seed sends the newest earlier ACK
 ahead of a re-sent INVITE (§14.1); the older ones are record state the rules
-read. The earlier ACKs, their branches and the instants they left are compared
-state. A meeting of two copies keeps, per CSeq, the higher count and the later
+read. The earlier ACKs and their branches are compared state. A meeting of two copies keeps, per CSeq, the higher count and the later
 re-ACK of one 2xx wherever each copy holds it: on that INVITE's own record or
 among the earlier ACKs of a later one.
 

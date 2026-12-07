@@ -151,7 +151,7 @@ impl ActionExecutor<'_> {
             fx.outbound.push(e);
             // Retain the ACK branch so a retransmitted 2xx is re-ACKed on the
             // SAME transaction (§13.2.2.4 — `re-ack-retransmitted-2xx`).
-            call::helpers::retain_ack_branch(call, leg_id, &branch, cseq, self.now_ms);
+            call::helpers::retain_ack_branch(call, leg_id, &branch, cseq);
             // The ACK this dialog owed is on the wire, so the §13.2.2.4
             // obligation is discharged HERE — by the emission, whoever composed
             // it. A peer ACK for the same 2xx is then absorbed rather than
