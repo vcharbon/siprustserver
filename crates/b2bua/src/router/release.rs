@@ -22,8 +22,8 @@ pub(super) enum ReleaseKind {
     /// terminal state. Local-only — **no** store mutation, **no** delete
     /// propagation: the `bak:{primary}` replica and the reverse-flushed deltas
     /// remain, so the call lives on at its reclaiming primary. `ended`: the
-    /// copy terminated here, so no request it served will be answered — as for
-    /// `Terminated`, what has no final is forgotten or answered. A live copy
+    /// copy terminated here, so no turn of it answers a request it served — as
+    /// for `Terminated`, what has no final is forgotten or answered. A live copy
     /// shed at quiescence holds no open transaction, and touches none: a
     /// request crossing the shed is still served, and a copy of it forgotten
     /// or answered here would be served twice. Its Accepted INVITE client
@@ -90,13 +90,7 @@ pub(super) async fn release_call(ctx: &Arc<RouterCtx>, call_ref: &str, kind: Rel
             // frees EVERY timer slot it owns now, not at its deadline.
             ctx.timers.cancel_all(call_ref.to_string()).await;
             let _ = ctx.txn.cancel_txns_for_call_with_origins(call_ref, origins).await;
-            // Nothing answers a request of this call any more: its handler ran
-            // and died (ADR-0020), or the answer rode an effect that will not
-            // come. This turn's own answers are already sent (the commit
-            // releases the call once its outbox drained), so what still has
-            // no final is forgotten and its retransmission meets the orphan
-            // path.
-            let _ = ctx.txn.forget_unanswered_of_call(call_ref).await;
+            forget_unanswered(ctx, call_ref).await;
             answer_unanswered_invites(ctx, call_ref).await;
             // Release the per-call dispatch queue; its worker exits and bumps
             // `removal` exactly once (`dispatch::worker`). We deliberately do
@@ -117,7 +111,7 @@ pub(super) async fn release_call(ctx: &Arc<RouterCtx>, call_ref: &str, kind: Rel
                 }
                 let _ = ctx.txn.cancel_txns_for_call_with_origins(call_ref, origins).await;
                 if ended {
-                    let _ = ctx.txn.forget_unanswered_of_call(call_ref).await;
+                    forget_unanswered(ctx, call_ref).await;
                     answer_unanswered_invites(ctx, call_ref).await;
                 }
                 ctx.dispatcher.release(call_ref, RemovalClass::SelfRelease);
@@ -170,6 +164,17 @@ fn orphan_origins(ctx: &RouterCtx, call_ref: &str) -> Vec<sip_txn::OrphanOrigin>
     let Some(call) = ctx.state.resident(call_ref) else { return Vec::new() };
     let origins = b2bua_core::rules::relay::sent_reinvite_origins(&call);
     origins.into_iter().map(|(branch, origin)| sip_txn::OrphanOrigin { branch, origin }).collect()
+}
+
+/// Forget every non-INVITE server transaction of the ended call `call_ref`
+/// that has no final. No turn of the call answers it: its handler ran and
+/// died (ADR-0020), or its answer rode an effect that will not come, and the
+/// releasing turn's own answers already left. A request still queued behind
+/// the release draws the answer of a request naming no call, outside the
+/// transaction forgotten here, and each of its copies draws that same answer
+/// ([`super::unroutable`], [`super::late_prack`]).
+async fn forget_unanswered(ctx: &RouterCtx, call_ref: &str) {
+    let _ = ctx.txn.forget_unanswered_of_call(call_ref).await;
 }
 
 /// Answer 481 every in-dialog INVITE of the ended call `call_ref` that has no
