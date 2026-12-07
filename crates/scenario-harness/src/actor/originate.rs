@@ -61,7 +61,8 @@ pub(super) async fn originate_in_dialog(
         // goal opens under its own kind so its final still matches.
         let kind =
             ObligationKind::from_cseq_method(method.as_str()).unwrap_or(ObligationKind::InDialog);
-        (ObligationKey::new(st.role, kind, request.cseq().seq()), dialog.clone())
+        let tag = request.to().tag().unwrap_or_default();
+        (ObligationKey::on_dialog(st.role, kind, request.cseq().seq(), tag), dialog.clone())
     };
     st.scope.set_confirmed(dialog_clone); // refresh so a teardown BYE stays valid
     st.obs.record(
@@ -220,7 +221,7 @@ pub(super) async fn send_request_template(
     }
     st.obs.record(
         Observation::RequestSent {
-            key: ObligationKey::new(st.role, kind, cseq),
+            key: ObligationKey::on_dialog(st.role, kind, cseq, req.to().tag().unwrap_or_default()),
             detail: format!("templated {} awaiting final", method.as_str()),
         },
         now,
@@ -260,7 +261,7 @@ pub(super) async fn originate_early(
     }
     st.obs.record(
         Observation::RequestSent {
-            key: ObligationKey::new(st.role, kind, cseq),
+            key: ObligationKey::on_dialog(st.role, kind, cseq, req.to().tag().unwrap_or_default()),
             detail: format!("early {} awaiting 2xx", method.as_str()),
         },
         now,

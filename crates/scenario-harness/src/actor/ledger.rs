@@ -137,18 +137,37 @@ impl ObligationKind {
 }
 
 /// Identifies one outstanding acknowledgement: the leg that owns it, its kind,
-/// and the CSeq number of the request. Bounded-cardinality (`leg` is a
-/// `&'static str` role, `kind` an enum, `cseq` a number).
+/// the CSeq number of the request and, for an [`ObligationKind::InDialog`]
+/// request, its dialog: each dialog numbers its requests on its own (RFC 3261
+/// §12.1.2), so a forked early dialog and the dialog the answer confirmed may
+/// each carry one CSeq. Bounded-cardinality (`leg` is a `&'static str` role,
+/// `kind` an enum, `cseq` a number, `dialog` a digest of the To tag).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ObligationKey {
     pub leg: &'static str,
     pub kind: ObligationKind,
     pub cseq: u32,
+    pub dialog: u64,
 }
 
 impl ObligationKey {
     pub fn new(leg: &'static str, kind: ObligationKind, cseq: u32) -> Self {
-        Self { leg, kind, cseq }
+        Self { leg, kind, cseq, dialog: 0 }
+    }
+
+    /// The key of a request `leg` sent, or of the final answering it, whose To
+    /// tag is `to_tag`: the dialog is part of an in-dialog request's key alone.
+    pub fn on_dialog(leg: &'static str, kind: ObligationKind, cseq: u32, to_tag: &str) -> Self {
+        use std::hash::{Hash, Hasher};
+        let dialog = match kind {
+            ObligationKind::InDialog => {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                to_tag.hash(&mut h);
+                h.finish()
+            }
+            _ => 0,
+        };
+        Self { leg, kind, cseq, dialog }
     }
 }
 
@@ -413,6 +432,22 @@ mod tests {
         assert!(led.awaits_own_final("alice"));
         assert!(!led.awaits_own_final("bob"), "a hop-ACK or a CANCEL rides no dialog CSeq");
         led.close(ping);
+        assert!(!led.awaits_own_final("alice"));
+    }
+
+    /// An early dialog's request and one on the dialog the answer confirmed
+    /// may carry one CSeq (RFC 3261 §12.1.2): closing the first leaves the
+    /// second awaited.
+    #[test]
+    fn one_cseq_on_two_dialogs_is_two_obligations() {
+        let mut led = ObligationLedger::default();
+        let early = ObligationKey::on_dialog("alice", ObligationKind::InDialog, 1002, "fork-a");
+        let confirmed = ObligationKey::on_dialog("alice", ObligationKind::InDialog, 1002, "won");
+        led.open(early, t0(), "INFO awaiting 2xx");
+        led.close(early);
+        led.open(confirmed, t0(), "OPTIONS awaiting 2xx");
+        assert!(led.awaits_own_final("alice"), "the confirmed dialog's request is still open");
+        led.close(confirmed);
         assert!(!led.awaits_own_final("alice"));
     }
 

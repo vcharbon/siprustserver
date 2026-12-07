@@ -372,7 +372,8 @@ pub(super) async fn react_response(
                 .zip(resp.to().tag().as_ref())
                 .is_some_and(|(d, t)| d.remote_tag() != *t);
         let kind = if fork_teardown { ObligationKind::ForkBye } else { kind };
-        let key = ObligationKey::new(st.role, kind, resp.cseq().seq());
+        let tag = resp.to().tag().unwrap_or_default();
+        let key = ObligationKey::on_dialog(st.role, kind, resp.cseq().seq(), tag);
         st.obs.record(Observation::ResponseObserved { key }, now);
         st.probes.answered(st.role, &resp)?;
         if kind != ObligationKind::ForkBye {

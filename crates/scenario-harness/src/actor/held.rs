@@ -201,7 +201,12 @@ pub(super) async fn callee_early_request(
     }
     st.obs.record(
         Observation::RequestSent {
-            key: ObligationKey::new(st.role, kind, cseq),
+            key: ObligationKey::on_dialog(
+                st.role,
+                kind,
+                cseq,
+                request.to().tag().unwrap_or_default(),
+            ),
             detail: format!("early {} awaiting 2xx", method.as_str()),
         },
         now,
