@@ -1,7 +1,7 @@
-//! A callee's re-INVITE client transaction outlives the call that released it
-//! (RFC 3261 §17.1.1.3): a non-2xx final to it arriving after the callee
-//! endpoint dropped is ACKed from the mux, each retransmission of it too, and
-//! none is an orphan. A raw peer plays the SUT over the simulated fabric under
+//! A callee's client transactions outlive the call that released it: a
+//! non-2xx final to its re-INVITE arriving after the callee endpoint dropped is
+//! ACKed from the mux, each retransmission of it too (RFC 3261 §17.1.1.3), a
+//! repeated final to its INFO is absorbed (§17.1.2.2), and none is an orphan. A raw peer plays the SUT over the simulated fabric under
 //! a paused clock.
 
 use std::sync::Arc;
@@ -108,5 +108,48 @@ async fn a_late_final_to_a_released_callees_reinvite_is_acked_and_never_an_orpha
 
     sut.send_to(&sut_500(), addr(BOB)).await.unwrap();
     assert_eq!(recv(sut.as_ref()).await, Some(ack), "a retransmission draws the same ACK");
+    assert_eq!(core.stats().orphans_total(), 0, "no orphan: {:?}", core.stats().samples());
+}
+
+/// bob's INFO on the dialog.
+fn bob_info() -> Vec<u8> {
+    format!(
+        "INFO sip:sut@127.0.0.1:{SUT} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:{BOB};branch=z9hG4bK-bob-info\r\n\
+         Max-Forwards: 70\r\nCall-ID: {CID}\r\nFrom: <sip:bob@h>;tag=b1\r\nTo: <sip:sut@h>;tag=s1\r\n\
+         CSeq: 3 INFO\r\nContent-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// The SUT's 487 to bob's INFO, ended by the call's release.
+fn sut_info_487() -> Vec<u8> {
+    format!(
+        "SIP/2.0 487 Request Terminated\r\nVia: SIP/2.0/UDP 127.0.0.1:{BOB};branch=z9hG4bK-bob-info\r\n\
+         Call-ID: {CID}\r\nFrom: <sip:bob@h>;tag=b1\r\nTo: <sip:sut@h>;tag=s1\r\n\
+         CSeq: 3 INFO\r\nContent-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_repeated_final_to_a_released_callees_info_is_absorbed_and_never_an_orphan() {
+    let (_sim, core, sut) = bind().await;
+    {
+        let net = core.network(CallRouting::new(format!("tok-{CID}")).leg(addr(BOB), "bob"));
+        let bob = net.bind_udp(BindUdpOpts::new(addr(BOB), 16)).await.unwrap();
+        sut.send_to(&sut_invite(), addr(BOB)).await.unwrap();
+        let got = tokio::time::timeout(RECV, bob.recv()).await.unwrap().unwrap();
+        assert!(got.raw.starts_with(b"INVITE "));
+        bob.send_to(&bob_200(), addr(SUT)).await.unwrap();
+        assert_eq!(recv(sut.as_ref()).await, Some(bob_200()));
+        bob.send_to(&bob_info(), addr(SUT)).await.unwrap();
+        assert_eq!(recv(sut.as_ref()).await, Some(bob_info()));
+    }
+
+    for _ in 0..2 {
+        sut.send_to(&sut_info_487(), addr(BOB)).await.unwrap();
+    }
+    assert_eq!(recv(sut.as_ref()).await, None, "a final to an INFO draws nothing");
     assert_eq!(core.stats().orphans_total(), 0, "no orphan: {:?}", core.stats().samples());
 }

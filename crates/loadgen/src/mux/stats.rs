@@ -40,6 +40,10 @@ pub struct MuxStats {
     /// each answered with its ACK, the first with the BYE ending the dialog
     /// (RFC 3261 §13.2.2.4, §15) — never an orphan.
     pub late_answer_ended: AtomicU64,
+    /// Finals to a non-INVITE request of a dialog its call already released,
+    /// absorbed as its completed client transaction absorbs a retransmitted
+    /// final (RFC 3261 §17.1.2.2, Timer K) — never an orphan.
+    pub late_final_absorbed: AtomicU64,
     /// Requests the mux answers for a call it no longer runs: a
     /// retransmission on a released dialog, answered again with the final its
     /// agent sent (RFC 3261 §17.2.2), and a CANCEL no agent answers (§9.2).
