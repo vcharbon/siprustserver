@@ -67,10 +67,13 @@ fn heard_and(gate: Barrier) -> Barrier {
     Barrier::pred(gate.name(), move |s| gate.holds(s) && s.leg("alice").heard_provisional())
 }
 
-/// `gate`, once the caller also rang: her early request names the early
-/// dialog her ringing opened (RFC 3261 §12.1.2).
+/// `gate`, once the caller also rang, her ringing not lost first: her early
+/// request names the early dialog her ringing opened (RFC 3261 §12.1.2), and
+/// a lost first ringing skips it for both parties ([`ring_unheard`]), even
+/// when a later fork's ringing reaches her.
 fn rang_and(gate: Barrier) -> Barrier {
-    Barrier::pred(gate.name(), move |s| gate.holds(s) && s.leg_rang("alice"))
+    let unheard = ring_unheard();
+    Barrier::pred(gate.name(), move |s| gate.holds(s) && s.leg_rang("alice") && !unheard.holds(s))
 }
 
 /// The caller's ringing was lost before she rang: she knows no early dialog
