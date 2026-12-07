@@ -26,9 +26,7 @@ Detail: [appendix](appendix/0057-a-call-is-bounded-a-turn-is-bounded-by-construc
 ### 1. A cap is a failsafe
 
 A cap sits well above any valid call (§9). It can be raised, never switched off. A **defect
-cap** is reached only by a defect, a **peer cap** by a peer's traffic (§2). A `Keepalive` is
-armed exactly one interval out, and `Rung`, `NotifyAnswerCap` and `HeldAnswer` are
-framework-only timer types.
+cap** is reached only by a defect, a **peer cap** by a peer's traffic (§2).
 Detail: [appendix §1](appendix/0057-a-call-is-bounded-a-turn-is-bounded-by-construction.md#1-a-cap-is-a-failsafe).
 
 ### 2. The call record's collections are capped at the insert
@@ -66,8 +64,7 @@ Detail: [appendix §5](appendix/0057-a-call-is-bounded-a-turn-is-bounded-by-cons
 A watchdog thread reads each polling thread's slot and CPU time (`schedstat`). A poll is
 **stuck** when it stayed in one poll while its thread spent more than `B2BUA_STUCK_POLL_CPU_MS`
 (10 000) of CPU; wall time is never read. A stuck call body's call is discharged (its parties
-left connected), then the process exits, with a hard `std::process::exit` as backstop. The
-proxy carries the same watchdog (`PROXY_STUCK_POLL_CPU_MS`).
+left connected), then the process exits, with a hard `std::process::exit` as backstop.
 Detail: [appendix §6](appendix/0057-a-call-is-bounded-a-turn-is-bounded-by-construction.md#6-a-poll-stuck-on-the-cpu-ends-the-process).
 
 ### 7. Detection
@@ -94,10 +91,12 @@ Detail: [appendix §9](appendix/0057-a-call-is-bounded-a-turn-is-bounded-by-cons
 ### 10. A peer's repeat draws a bounded answer
 
 A copy of a taken 2xx, or of a non-2xx ACKed on this stack's account, is re-ACKed at any pace
-up to a compliant answerer's re-sends (RFC 3261 §13.3.1.4, §17.2.1), later only T1 or more
-after the last re-ACK (§17.1.1.1). Earlier INVITEs' ACKs stay 64·T1, 4 a dialog, 16 more a
-call. Others are absorbed, quiet if Active, on `b2bua_copies_past_schedule_total{kind}`.
-Counts are exempt (ADR-0055 §7).
+up to the re-sends a compliant answerer makes (RFC 3261 §13.3.1.4, §17.2.1); a later one only
+T1 or more after the last re-ACK (§17.1.1.1). A dialog also keeps the ACKs of the four INVITEs
+before its last, and a call at most 16 of them past each dialog's newest. A copy of an earlier
+INVITE's 2xx draws its ACK up to 64·T1 after that ACK left. Any other copy is absorbed, a quiet
+turn on an Active call, counted on `b2bua_copies_past_schedule_total{kind}`. The count is
+exempt (ADR-0055 §7).
 Detail: [appendix §10](appendix/0057-a-call-is-bounded-a-turn-is-bounded-by-construction.md#10-a-peers-repeat-draws-a-bounded-answer).
 
 ## Consequences

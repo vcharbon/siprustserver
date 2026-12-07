@@ -70,6 +70,35 @@ fn an_older_ack_past_its_window_is_dropped_and_the_newest_kept() {
     assert_eq!(kept(&call, "b-1"), vec![4], "past their windows, the newest stays");
 }
 
+/// An INVITE relay re-opened on top of a round the record never held keeps
+/// the earlier ACKs it carried behind that round's, newest first, each CSeq
+/// once.
+#[test]
+fn a_reopened_relay_keeps_its_own_earlier_acks_behind_the_round_under_it() {
+    let mut call = call();
+    acked_round(&mut call, 6, 0, 1);
+    let carried = |cseq: i64| EarlierAck {
+        ack: ack(cseq),
+        invite_cseq: cseq,
+        ack_branch: format!("z9hG4bKack-{cseq}"),
+        acked_at_ms: 0,
+        copies_received: 0,
+        re_acked_copy: None,
+    };
+    let relay = RequestRecord {
+        invite: Some(InviteExchange {
+            earlier_acks: vec![carried(6), carried(5), carried(4)],
+            ..InviteExchange::default()
+        }),
+        ..RequestRecord::relayed("INVITE", 7, 3)
+    };
+    open_sent_invite(&mut call, "b-1", &b1(), relay, 2);
+    assert_eq!(kept(&call, "b-1"), vec![6, 5, 4], "the round's ACK first, the relay's behind");
+    let d = call.b_legs[0].dialogs.confirmed().expect("b-1's dialog");
+    let newest = sent_exchange(d).and_then(|x| x.earlier_acks.first()).expect("an earlier ACK");
+    assert_eq!(newest.acked_at_ms, 1, "of the CSeq both hold, the round's own ACK");
+}
+
 /// Six dialogs each keep four earlier ACKs, three past their newest: the
 /// next INVITE on b-1 brings the call's older ones to eighteen, and the two
 /// whose ACKs left first go.

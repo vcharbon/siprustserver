@@ -22,13 +22,23 @@ pub fn earlier_ack_mut(x: &mut InviteExchange, cseq: i64) -> Option<&mut Earlier
     x.earlier_acks.iter_mut().find(|a| a.invite_cseq == cseq)
 }
 
-/// The earlier ACKs the INVITE following `previous`, a dialog's last, carries:
-/// the ACK `previous`'s 2xx drew, then those `previous` carried, up to
-/// [`EARLIER_ACKS_PER_DIALOG`].
-pub(super) fn behind(previous: Option<&RequestRecord>) -> Vec<EarlierAck> {
-    let Some(previous) = previous else { return Vec::new() };
-    let older = previous.invite.iter().flat_map(|x| x.earlier_acks.iter().cloned());
-    EarlierAck::of(previous).into_iter().chain(older).take(EARLIER_ACKS_PER_DIALOG).collect()
+/// The earlier ACKs an INVITE carrying `carried` keeps once it follows
+/// `previous`, a dialog's last: the ACK `previous`'s 2xx drew, those
+/// `previous` kept and `carried`, newest first by CSeq, each CSeq once, up to
+/// [`EARLIER_ACKS_PER_DIALOG`]. Only an INVITE relay re-opened on top of a
+/// round the record never held carries any.
+pub(super) fn behind(
+    previous: Option<&RequestRecord>,
+    carried: Vec<EarlierAck>,
+) -> Vec<EarlierAck> {
+    let own = previous.and_then(EarlierAck::of);
+    let kept = previous.and_then(|p| p.invite.as_ref()).map(|x| x.earlier_acks.iter().cloned());
+    let mut acks: Vec<EarlierAck> = own.into_iter().chain(kept.into_iter().flatten()).collect();
+    acks.extend(carried);
+    acks.sort_by_key(|a| std::cmp::Reverse(a.invite_cseq));
+    acks.dedup_by_key(|a| a.invite_cseq);
+    acks.truncate(EARLIER_ACKS_PER_DIALOG);
+    acks
 }
 
 /// Hold `call`'s earlier ACKs at `now_ms` to their bounds: every dialog's

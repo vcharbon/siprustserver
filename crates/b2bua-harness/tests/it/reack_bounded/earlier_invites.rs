@@ -7,8 +7,9 @@
 //! within 64·T1 of the ACK leaving. A copy past either is absorbed and
 //! counted.
 //!
-//! Each round sends one copy, then reads after a settled advance of a few
-//! transits: the verdict depends on no in-order draining of the paused runtime.
+//! Each round sends its copies, then reads after a settled advance of a few
+//! transits. The verdict so depends on no in-order draining of the paused
+//! runtime.
 
 use std::net::SocketAddr;
 use std::time::Duration;

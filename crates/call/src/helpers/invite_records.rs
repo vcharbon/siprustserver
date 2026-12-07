@@ -87,9 +87,10 @@ pub fn relayed_invite_pending(d: &Dialog) -> bool {
 
 /// `record`, an INVITE this side sends at `now_ms` on `leg_id`'s dialog `id`,
 /// becomes the dialog's last: the ACK the previous one's 2xx drew belongs to
-/// that transaction alone (§13.2.2.4), and `record` carries it newest among
-/// its earlier ACKs ([`InviteExchange::earlier_acks`]), ahead of those the
-/// previous one carried, each with the count of its 2xx's copies; the call's
+/// that transaction alone (§13.2.2.4), and `record` keeps it among its
+/// earlier ACKs ([`InviteExchange::earlier_acks`]) with those the previous one
+/// kept and those `record` already carried, newest first, each with the count
+/// of its 2xx's copies; the call's
 /// earlier ACKs are then held to their bounds (ADR-0057 §10). When no 2xx to
 /// the previous one was taken, the dialog notes it untaken
 /// ([`Dialog::untaken_invite`]).
@@ -101,7 +102,9 @@ pub fn open_sent_invite(
     now_ms: i64,
 ) {
     update_dialog(call, leg_id, id, |d| {
-        let earlier = super::earlier_acks::behind(d.sent_invite.as_ref());
+        let carried = record.invite.as_mut().map(|x| std::mem::take(&mut x.earlier_acks));
+        let earlier =
+            super::earlier_acks::behind(d.sent_invite.as_ref(), carried.unwrap_or_default());
         if !earlier.is_empty() {
             record.invite.get_or_insert_with(InviteExchange::default).earlier_acks = earlier;
         }

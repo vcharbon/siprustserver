@@ -92,7 +92,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
 }
 
 /// Any INVITE exchange: the ACK its 2xx drew or awaits, the copies of that 2xx
-/// counted and the last re-ACKed, the ACK ahead of it, the non-2xx it
+/// counted and the last re-ACKed, the earlier ACKs it keeps, the non-2xx it
 /// answered, the 2xx it answered, the dialling facts or the final sent.
 fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
     (
