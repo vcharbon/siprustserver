@@ -401,9 +401,17 @@ when present: `step`, `expected`, `seen`, `side`. Two marks: `informative` (it n
 cell) and `waived` (a failure the lane file lists as a known bug). An expected failure a case
 declares is a `pass` of the line that expected it.
 
+An answer `not-checked` is a check the cell's lane states it does not make (its `[not_checked]`,
+§11): the line's message is the lane's reason, whatever its source answered, and the base adds
+the line, source `lane`, where no source wrote it, so the cell's details list every check left
+out. It never decides the cell: a cell whose other lines pass is `pass`, JUnit passed. A
+collector or judge whose every line the lane does not check is not planned there, a `required`
+one included, and a claim of it is answered by that line, never *not requested*. Only the
+declaration does this: a source the lane names that cannot be read stays `not checkable`.
+
 A cell that ran:
 
-| Its lines, informative and waived ones aside | Final status | JUnit |
+| Its lines, informative, waived and not-checked ones aside | Final status | JUnit |
 |---|---|---|
 | all `pass` | `pass` | passed |
 | one `fail`, none pending | `fail` | failure, typed by `side` |
@@ -497,6 +505,8 @@ timing_tolerance_ms = 20
 [timers]                       # the system's own timers a case may name, in ms
 keepalive_ms = 30000
 known_bugs = ["…"]             # failures this lane waives
+[not_checked]                  # the checks this lane does not make, each with its reason
+call-records = "this lab keeps no call record"
 [parts]
 records-store = "lab-a"        # targets/records-store/lab-a.toml
 [tags]
@@ -527,6 +537,14 @@ serves the backend or the lane is simulated, `routing-visible` where it also rel
 `real-clock` or `paused-clock`), from its parts, and `operation:<name>` for each name its
 `[operations]` binds. A binding to an operation the path does not define, or whose `needs` the
 lane's parts lack, refuses the lane.
+
+`[not_checked]` names verification lines, each with a non-empty reason, that read `not-checked`
+on the lane's cells and batches (§8). A name is one a collector or judge of the path answers,
+or one the pack's lanes answer in process (the pack's lane reading states them; the plain
+replay binary's is `cleanup`). The lane is refused, naming the file and `not_checked.<name>`,
+for any other name and for `call`, `rfc-audit` and the base's own lines (`run`,
+`reclassifier`, `end-gate`, `input`). Unlike `[collectors] exclude`, it may name a `required`
+collector or pre-check: the lane says so, and the details show it.
 
 ## 13. The registration seam
 

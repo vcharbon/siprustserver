@@ -234,6 +234,30 @@ describe.skipIf(!served || skipping)("the reference campaign", () => {
     }
   })
 
+  it("passes both cases on a simulated lane not checking the call records, the line not-checked for its reason and no judge run", async () => {
+    const reason = "this lane keeps no call record"
+    const workspace = path.join(work, "unrecorded")
+    fs.mkdirSync(path.join(workspace, "lanes"), { recursive: true })
+    const simulated = fs.readFileSync(path.join(PACK, "lanes", "simulated.toml"), "utf8")
+    fs.writeFileSync(path.join(workspace, "lanes", "simulated.toml"), `${simulated}\n[not_checked]\ncall-records = "${reason}"\n`)
+    const { code, run } = await Effect.runPromise(reference("simulated", workspace))
+    expect(code).toBe(0)
+    const results = run!.lanes[0]!.results
+    expect(results.map((result) => [CampaignResults.caseNameOf(result.caseId).ref, result.skipped, CampaignResults.statusOf(result)])).toEqual([
+      ["alice calls bob", null, "pass"],
+      ["bob is busy", null, "pass"]
+    ])
+    for (const result of results) {
+      const judged = result.verifications.filter((line) => line.name === "call-records")
+      expect(judged.map((line) => [line.source, line.answer, line.message])).toEqual([["lane", "not-checked", reason]])
+      const bundle = path.join(run!.lanes[0]!.bundlePath, result.cell!)
+      expect(fs.existsSync(path.join(bundle, "joined", "call-records.jsonl")), "no judge joined a record to the cell").toBe(false)
+      const attached = path.join(bundle, "attachments.jsonl")
+      const attachments = fs.existsSync(attached) ? linesOf(attached) : []
+      expect(attachments.filter((line) => line["source"] === "call-records"), "no judge attached the cell anything").toEqual([])
+    }
+  })
+
   it("injects the setup operations it is given before its cells and heals them after, each phase an event of its job", async () => {
     const { code, run, events, out } = await Effect.runPromise(reference("simulated", notingWorkspace(path.join(work, "noting")), ["note"]))
     expect(code).toBe(0)
@@ -327,6 +351,32 @@ describe.skipIf(!served || skipping)("the reference campaign", () => {
       expect(answered.map((line) => [line.source, line.answer])).toEqual([["calls-ended", "pass"]])
       const bundle = path.join(run!.lanes[0]!.bundlePath, result.cell!)
       expectEnded(bundle, linesOf(path.join(bundle, "attachments.jsonl")))
+    }
+  })
+
+  it("passes both cases on the reference lane not checking calls-ended nor the cleanup, neither line deciding, no calls-ended run", async () => {
+    const unended = "this lane reads no live call"
+    const unswept = "this lane reads no held call"
+    const written = writtenUnder(path.join(work, "unended"), "b2bua-runner")
+    const tail = `\n[not_checked]\ncalls-ended = "${unended}"\ncleanup = "${unswept}"\n`
+    const workspace = await hostedWorkspace(PACK, path.join(work, "unended-workspace"), written, false, tail)
+    const { code, run } = await Effect.runPromise(reference("reference", workspace))
+    expect(code).toBe(0)
+    const results = run!.lanes[0]!.results
+    expect(results.map((result) => [CampaignResults.caseNameOf(result.caseId).ref, CampaignResults.statusOf(result)])).toEqual([
+      ["alice calls bob", "pass"],
+      ["bob is busy", "pass"]
+    ])
+    for (const result of results) {
+      const answered = Object.fromEntries(result.verifications.map((line) => [line.name, [line.answer, line.message ?? null]]))
+      expect(answered["call"]).toEqual(["pass", null])
+      expect(answered["calls-ended"]).toEqual(["not-checked", unended])
+      expect(answered["cleanup"]).toEqual(["not-checked", unswept])
+      expect(answered["call-records"]?.[0], "the other checks still made").toBe("pass")
+      expect(result.verifications.filter((line) => line.name === "calls-ended" || line.name === "cleanup")).toHaveLength(2)
+      const bundle = path.join(run!.lanes[0]!.bundlePath, result.cell!)
+      const attachments = linesOf(path.join(bundle, "attachments.jsonl"))
+      expect(attachments.filter((line) => line["source"] === "calls-ended"), "calls-ended was not run").toEqual([])
     }
   })
 

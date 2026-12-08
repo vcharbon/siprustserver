@@ -291,7 +291,7 @@ Definitions: [rig.md](docs/glossary/rig.md).
 - **Setup**: the operations a named campaign injects after provisioning and heals in reverse when its job ends, however it ends.
 - **Job event**: an operation's phase on a job (`inject`, `heal`, `recovered`, …), on the runner's and wall clock; a `job_events` row.
 - **Verification**: one named line of a cell, a batch or a job, with a source and an answer. Avoid: check (the RFC audit's), finding.
-- **Answer**: `pass`, `fail`, `not checkable` or `pending`.
+- **Answer**: `pass`, `fail`, `not checkable`, `pending` or `not checked` (the lane states it does not make the check; it decides nothing).
 - **Not requested**: a verification the collection level or the lane did not ask for. It is no line.
 - **Final status**: what a cell's verifications come to: `pass`, `fail`, `fail, still verifying`, `ok so far`, `unverified`.
 - **Attachment**: a kinded file on a job, a batch or a cell, in its holder's `attachments.jsonl`; an `attachments` row. Avoid: evidence (ADR-0055's).
