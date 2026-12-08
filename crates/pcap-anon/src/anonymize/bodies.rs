@@ -133,7 +133,8 @@ mod tests {
             "--b\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n--b\r\n\
              Content-Type: application/vnd.example.order\r\nContent-Length: 13\r\n\
              Content-ID: <order1@b.zz>\r\nContent-Disposition: render;handling=optional\r\n\
-             Content-Encoding: identity\r\nX-Note: Zorblat\r\n Wendeline\r\n\r\n\
+             Content-Encoding: identity\r\nX-Note: Zorblat\r\n Wendeline\r\n\
+             X-Link: <http://b.zz/%4A?q=1> \"a \\\"q\\\"\"\r\n\r\n\
              order 5550100\r\n--b--\r\n",
         );
         let (text, redacted) = redacted_parsing(&raw);
@@ -144,6 +145,7 @@ mod tests {
             "Content-Disposition: xxxxxx;xxxxxxxx=xxxxxxxx\r\n",
             "Content-Encoding: identity\r\n",
             "X-Note: xxxxxxx\r\n xxxxxxxxx\r\n",
+            "X-Link: <xxxx://x.xx/%0x?x=0> \"x \\\"x\\\"\"\r\n",
             "\r\n\r\nxxxxx 0000000\r\n--b--",
         ] {
             assert!(text.contains(kept), "{kept:?} in {text}");
@@ -169,6 +171,24 @@ mod tests {
         ] {
             assert!(text.contains(kept), "{kept:?} in {text}");
         }
+    }
+
+    /// A part stating a coding the anonymiser does not decode is not
+    /// understood, whatever its type: a rendered description under gzip is
+    /// redacted whole, its codings kept.
+    #[test]
+    fn a_coded_part_is_redacted_whole() {
+        let raw = message_with(
+            "--b\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n--b\r\n\
+             Content-Type: application/sdp\r\nContent-Disposition: render;handling=optional\r\n\
+             Content-Encoding: gzip\r\n\r\ns=Zorblat 5550100\r\n--b--\r\n",
+        );
+        let (text, redacted) = redacted_parsing(&raw);
+        assert_eq!(redacted, 1);
+        assert!(
+            text.contains("Content-Encoding: gzip\r\n\r\nx=xxxxxxx 0000000\r\n--b--"),
+            "{text}"
+        );
     }
 
     /// A redacted line never starts like a delimiter, though the boundary is

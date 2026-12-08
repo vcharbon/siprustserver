@@ -12,23 +12,52 @@ use std::ops::Range;
 
 use bytes::Bytes;
 use sip_message::header::MediaType;
-use sip_message::multipart::{Multipart, MultipartRefusal, Part};
+use sip_message::multipart::{Multipart, MultipartRefusal, Part, SingleField};
 use sip_message::sdp_text::{attributes, text_fields};
-use sip_message::{sipfrag, sniff, SipHeader, SipMessage, SipStr};
+use sip_message::{sipfrag, sniff, HeaderName, SipHeader, SipMessage, SipStr};
 
 use super::body_types::{BodyReading, BodyTypes};
 use super::Harvested;
 use crate::rewrite::fields::MEDIA_ATTRIBUTES;
 
 /// One body part: its media type (`type/subtype`, lowercase, parameters
-/// left out), where its content sits in the datagram, and every entity
-/// header of a MIME part with where its value sits.
+/// left out), where its content sits in the datagram, every entity header
+/// of a MIME part with where its value sits, and whether it states a coding
+/// ([`is_coded`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyPart {
     pub media_type: String,
     pub start: usize,
     pub end: usize,
     pub headers: Vec<(String, Range<usize>)>,
+    pub coded: bool,
+}
+
+/// Whether a body or part stating the `Content-Encoding` values
+/// `content_codings` and the `Content-Transfer-Encoding` `transfer` is coded:
+/// a content coding other than `identity`, a transfer encoding other than
+/// `7bit`, `8bit` or `binary`. Its content is then data the anonymiser does
+/// not decode.
+fn is_coded<'a>(
+    content_codings: impl IntoIterator<Item = &'a str>,
+    transfer: Option<&str>,
+) -> bool {
+    let mut codings = content_codings.into_iter().flat_map(|value| value.split(','));
+    let content =
+        codings.any(|c| !c.trim().is_empty() && !c.trim().eq_ignore_ascii_case("identity"));
+    let identity = ["7bit", "8bit", "binary"];
+    content || transfer.is_some_and(|t| !identity.iter().any(|i| t.trim().eq_ignore_ascii_case(i)))
+}
+
+/// Whether the body of `msg` is coded ([`is_coded`]), by its message head.
+fn body_coded(msg: &SipMessage) -> bool {
+    let named = |wanted: HeaderName| {
+        msg.headers()
+            .iter()
+            .filter(move |h| HeaderName::from(h.name.as_str()) == wanted)
+            .map(|h| h.value.as_str())
+    };
+    is_coded(named(HeaderName::ContentEncoding), named(HeaderName::ContentTransferEncoding).next())
 }
 
 /// The control documents an RFC defines, whose data harvest reads
@@ -66,11 +95,14 @@ pub fn is_control(media_type: &str, types: &BodyTypes) -> bool {
     reading(media_type, types) == Some(BodyReading::Control)
 }
 
-/// Whether the anonymiser understands a body part: a type of `BUILT_IN`, a
-/// control document that reads as an XML document
-/// ([`crate::xml::is_document`]), and a digit-run body written as text — a
-/// binary one is encoded data it does not read.
+/// Whether the anonymiser understands a body part that is not coded
+/// ([`is_coded`]): a type of `BUILT_IN`, a control document that reads as an
+/// XML document ([`crate::xml::is_document`]), and a digit-run body written
+/// as text — a binary one is encoded data it does not read.
 pub fn understood(part: &BodyPart, raw: &[u8], types: &BodyTypes) -> bool {
+    if part.coded {
+        return false;
+    }
     let content = &raw[part.start..part.end];
     let text =
         || content.iter().all(|b| (0x20..0x7f).contains(b) || matches!(b, b'\r' | b'\n' | b'\t'));
@@ -130,7 +162,8 @@ pub(super) fn parts_of(msg: &SipMessage, raw: &[u8]) -> Vec<BodyPart> {
         return parts;
     }
     let media_type = media.map(|m| media_of(m.token())).unwrap_or_default();
-    vec![BodyPart { media_type, start: base, end: raw.len(), headers: Vec::new() }]
+    let coded = body_coded(msg);
+    vec![BodyPart { media_type, start: base, end: raw.len(), headers: Vec::new(), coded }]
 }
 
 /// Each part of `read`, a body starting at `base` of its datagram, pushed
@@ -163,6 +196,10 @@ fn part_at(base: usize, part: &Part) -> BodyPart {
             .iter()
             .map(|f| (f.name().to_string(), shift(f.span())))
             .collect(),
+        coded: is_coded(
+            part.head().values("Content-Encoding"),
+            part.head().get(SingleField::ContentTransferEncoding),
+        ),
     }
 }
 
