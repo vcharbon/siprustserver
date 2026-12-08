@@ -4,25 +4,29 @@
 //! above it left on the dialog before its final came, the 500 says it was
 //! never processed: it leaves once more, the same request as a new client
 //! transaction under the dialog's next CSeq (§12.2.1.1), and no rule reads the
-//! 500. A 500 to that resend, any other final, and a 500 with no later request
-//! sent are the request's answer.
+//! 500. A 500 to that resend, any other final, a 500 with no later request
+//! sent, and a 500 to a request a later own one of its method and usage left
+//! after are the request's answer: sent again, that one would land after the
+//! later one.
 //!
 //! Only a request that carries no session state is sent again: INFO, MESSAGE,
 //! NOTIFY, and an OPTIONS other than the keepalive probe, whose answer of any
 //! kind is what it asked for. A BYE ends its dialog, a PRACK acknowledges its
 //! provisional under RFC 3262's own rules, an UPDATE is an offer.
 
-use call::helpers::{add_record, bump_our_cseq, close_record, RecordHolder, Resolved};
-use call::{Call, Dialog, DialogId, DialogState, RequestRecord, TxnKind};
+use call::helpers::{
+    add_record, bump_our_cseq, close_record, leg_is_going_away, update_dialog, RecordHolder,
+    Resolved,
+};
+use call::{Call, DialogId, RequestRecord, TxnKind};
 use sip_message::header::{CSeq, Via};
 use sip_message::{Method, SipMessage, SipRequest};
 
-use crate::effects::{
-    HandlerEffects, OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance,
-};
+use crate::effects::{HandlerEffects, OutboundBody, OutboundSipEffect, OutboundTxnMode};
 use crate::rules::relay;
 use b2bua_sdk::event::CallEvent;
 
+use super::originate::own_provenance;
 use super::request_record::sent_request;
 use super::select::leg_at;
 use super::ActionExecutor;
@@ -33,8 +37,8 @@ const RESENT: [&str; 4] = ["INFO", "MESSAGE", "NOTIFY", "OPTIONS"];
 impl ActionExecutor<'_> {
     /// Send again the own request `event`'s final refused out of order on
     /// `leg_id` (module doc): its record is replaced by the resend's, marked
-    /// [`RequestRecord::resent`], and taken off `resolved`. Whether it was
-    /// sent again: the rules then read nothing of `event`.
+    /// [`RequestRecord::resend_barred`], and taken off `resolved`. Whether it
+    /// was sent again: the rules then read nothing of `event`.
     pub(crate) fn resend_overtaken(
         &mut self,
         call: &mut Call,
@@ -58,12 +62,13 @@ impl ActionExecutor<'_> {
             sent: Some(sent_request(&request, &destination)),
             deadline_ms: Some(self.now_ms.saturating_add(RequestRecord::TIMER_F_MS)),
             relayed_by: self.owners.this.clone(),
-            resent: true,
+            resend_barred: true,
             ..record.clone()
         };
         let cseq = resent.outbound_cseq;
         close_record(call, leg_id, &RecordHolder::Dialog(id.clone()), record.outbound_cseq);
         bump_our_cseq(call, leg_id, &id, 1);
+        bar_earlier(call, leg_id, &id, &resent);
         add_record(call, leg_id, &id, resent);
         if record.method == "NOTIFY" {
             self.notify_resent(call, fx, leg_id, &id, record.outbound_cseq, cseq);
@@ -74,7 +79,7 @@ impl ActionExecutor<'_> {
             destination,
             label: format!("{} again → {leg_id}", record.method),
             leg_id: Some(leg_id.to_string()),
-            provenance: Provenance::Authored,
+            provenance: own_provenance(&record.method),
         });
         resolved.record = None;
         true
@@ -106,29 +111,38 @@ impl ActionExecutor<'_> {
     }
 }
 
+/// `later`, this stack's own request, leaves on `leg_id`'s dialog `id`: the
+/// own requests of its method and usage still awaiting their final there,
+/// numbered below it, are [`RequestRecord::resend_barred`].
+pub(super) fn bar_earlier(call: &mut Call, leg_id: &str, id: &DialogId, later: &RequestRecord) {
+    let earlier = |r: &RequestRecord| {
+        r.is_own()
+            && r.method == later.method
+            && r.usage == later.usage
+            && r.outbound_cseq < later.outbound_cseq
+    };
+    update_dialog(call, leg_id, id, |d| {
+        for r in d.requests.iter_mut().filter(|r| earlier(r)) {
+            r.resend_barred = true;
+        }
+    });
+}
+
 /// Whether `record`, kept on `leg_id`'s dialog `id`, is an own request of a
-/// [`RESENT`] method, neither the keepalive probe nor itself a resend, on a
-/// confirmed dialog of a leg not going away, that a request numbered above
-/// it on that dialog left after. A NOTIFY is one while its subscription's
-/// last NOTIFY is still it: a later report of that subscription that left
-/// past the wait's cap stands over it.
+/// [`RESENT`] method, neither the keepalive probe nor barred from a resend,
+/// on a leg not going away, that a request numbered above it on that dialog
+/// left after.
 fn overtaken(call: &Call, leg_id: &str, id: &DialogId, record: &RequestRecord) -> bool {
     let resendable = record.is_own()
         && RESENT.contains(&record.method.as_str())
         && !record.is_keepalive()
-        && !record.resent;
+        && !record.resend_barred;
     let Some(leg) = leg_at(call, leg_id).filter(|_| resendable) else { return false };
-    if call::helpers::leg_is_going_away(call.state, leg) {
-        return false;
-    }
-    let cseq = record.outbound_cseq;
-    let last_report =
-        |d: &Dialog| d.subscriptions.iter().any(|s| s.notify.is_some_and(|n| n.cseq == cseq));
-    leg.dialogs.by_tags(&id.our_tag, &id.peer_tag).is_some_and(|d| {
-        matches!(d.state, DialogState::Confirmed)
-            && d.our_cseq > cseq
-            && (record.method != "NOTIFY" || last_report(d))
-    })
+    !leg_is_going_away(call.state, leg)
+        && leg
+            .dialogs
+            .by_tags(&id.our_tag, &id.peer_tag)
+            .is_some_and(|d| d.our_cseq > record.outbound_cseq)
 }
 
 /// Whether `event` is a 500 final to a non-INVITE request.

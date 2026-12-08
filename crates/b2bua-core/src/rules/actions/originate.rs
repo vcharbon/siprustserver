@@ -412,16 +412,13 @@ impl ActionExecutor<'_> {
             res.request,
             dest,
         );
-        // The one in-dialog OPTIONS this stack originates is the keepalive.
-        let provenance =
-            if m == InDialogMethod::Options { Provenance::Probe } else { Provenance::Authored };
         let request = OutboundSipEffect {
             body: OutboundBody::Request(out_req),
             mode: OutboundTxnMode::NewClient(TxnKind::NonInvite),
             destination: dest,
             label: format!("{method} → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
-            provenance,
+            provenance: own_provenance(method),
         };
         self.record_own_effect(call, leg_id, &t_id, &request);
         fx.outbound.push(request);
@@ -438,6 +435,16 @@ impl ActionExecutor<'_> {
                 now_ms: self.now_ms,
             },
         )
+    }
+}
+
+/// The provenance of this stack's own in-dialog request of `method`: the
+/// one OPTIONS it originates in a dialog is the keepalive probe.
+pub(super) fn own_provenance(method: &str) -> Provenance {
+    if method == "OPTIONS" {
+        Provenance::Probe
+    } else {
+        Provenance::Authored
     }
 }
 

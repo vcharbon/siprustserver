@@ -70,7 +70,9 @@ pub(super) fn sent_request(req: &SipRequest, dest: &(String, u16)) -> SentReques
 
 impl ActionExecutor<'_> {
     /// Record this stack's own non-INVITE `req`, leaving toward `dest` on
-    /// `leg_id`'s dialog `id`: it awaits its final until Timer F.
+    /// `leg_id`'s dialog `id`: it awaits its final until Timer F, and bars
+    /// the earlier own requests of its kind there from a resend
+    /// ([`super::resend_overtaken::bar_earlier`]).
     fn record_own(
         &mut self,
         call: &mut Call,
@@ -90,6 +92,7 @@ impl ActionExecutor<'_> {
                 usage_of(req),
             )
         };
+        super::resend_overtaken::bar_earlier(call, leg_id, id, &record);
         add_record(call, leg_id, id, record);
     }
 
