@@ -59,6 +59,9 @@ pub struct FuzzConfig {
     /// A drawn framing may be a hand-framed multipart body under lawful
     /// oddities ([`scenario_harness::actor::ugly_framing`]).
     pub ugly_bodies: bool,
+    /// A payload call's INVITE may spell its header block under lawful
+    /// oddities ([`scenario_harness::head_quirks`]).
+    pub odd_heads: bool,
     /// The network loses copies: a drawn instant that must follow a delivery
     /// waits past its recovery (a CANCEL past [`crate::CANCEL_AFTER_LOSS`]).
     pub lossy: bool,
@@ -115,7 +118,7 @@ impl Default for FuzzConfig {
     /// framings on half, a held ACK on a fifth, a 6000-byte
     /// header budget, legal messages only, no trains unless asked (30 at most),
     /// every target, `P-Asserted-Identity` as the name-addr header, no
-    /// free-text header, no all-chars values, hand-framed multipart bodies,
+    /// free-text header, no all-chars values, hand-framed multipart bodies, odd header blocks,
     /// every party free to send an odd INFO, a network that loses nothing.
     fn default() -> Self {
         FuzzConfig {
@@ -140,6 +143,7 @@ impl Default for FuzzConfig {
             text_headers: &[],
             all_chars: false,
             ugly_bodies: true,
+            odd_heads: true,
             lossy: false,
         }
     }

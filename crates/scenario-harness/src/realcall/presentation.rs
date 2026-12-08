@@ -9,12 +9,15 @@ use crate::agent::Invite;
 /// headers the stack writes. A display name is raw text: the writer quotes it
 /// and escapes `"`, `\` and controls (RFC 3261 §25.1 `quoted-pair`). A name
 /// form `(canonical, wire)` spells every header named `canonical` as `wire` on
-/// the datagram only; the transaction keeps the canonical spelling.
+/// the datagram only; the transaction keeps the canonical spelling, and so it
+/// does under the head quirks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Presentation {
     pub from_display: Option<String>,
     pub to_display: Option<String>,
     pub name_forms: Vec<(String, String)>,
+    /// The lawful oddities the INVITE's header block is spelled with.
+    pub head_quirks: crate::head_quirks::HeadQuirks,
 }
 
 impl Presentation {
@@ -33,7 +36,7 @@ impl Presentation {
         if let Some(display) = &self.to_display {
             inv = inv.to_display(display);
         }
-        inv.with_name_forms(&self.name_forms)
+        inv.with_name_forms(&self.name_forms).with_head_quirks(self.head_quirks)
     }
 }
 

@@ -23,6 +23,7 @@ pub mod claim;
 pub mod dialogs;
 pub mod dsl;
 pub mod egress;
+pub mod head_quirks;
 pub mod held;
 pub mod legpick;
 pub mod loadbind;

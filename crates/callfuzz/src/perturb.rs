@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use callshapes::plan::TRANSIT;
 use scenario_harness::actor::{ActorCall, Barrier, Goal, GoalStep, LegPhase};
+use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
 use scenario_harness::realcall::InvitePlan;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
@@ -25,7 +26,9 @@ pub(crate) fn header_bytes(name: &str, value: &str) -> usize {
 /// `config.payload_pct` percent, every INVITE gains up to four hostile headers
 /// (one per name, compact forms counted as their long name, inside
 /// `config.header_budget`), an initial INVITE the draws of its identity fields
-/// ([`crate::identity`]), and up to two parties
+/// ([`crate::identity`]) and, with `config.odd_heads`, half the time a drawn
+/// set of header-block oddities ([`scenario_harness::head_quirks`]), and up
+/// to two parties
 /// send an INFO with an odd body once both they and the caller are confirmed,
 /// before their BYE; with `config.offer_pct` percent, the offer mode and the
 /// framings ([`crate::media`]); with `config.hold_pct` percent, a held ACK,
@@ -40,6 +43,11 @@ pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: 
             if let GoalStep::Invite { plan: Some(plan), .. } = &mut g.step {
                 hostile_headers(rng, plan, config, notes);
                 crate::identity::draw(rng, plan, config, notes);
+                if config.odd_heads && rng.chance(50) {
+                    let bits = rng.below(1 << HeadQuirk::ALL.len()) as u8;
+                    plan.presentation.head_quirks = HeadQuirks::from_bits(bits);
+                    notes.push(format!("head:{}", plan.presentation.head_quirks.label()));
+                }
             }
         }
         for _ in 0..rng.below(MAX_INFOS + 1) {
