@@ -6,7 +6,9 @@
 //! (§12.2.2). The 500 says the INFO was never processed, so this stack sends
 //! it once more under the dialog's next CSeq; so is the final NOTIFY of a
 //! REFER's subscription. A 500 to an INFO no later request overtook, any
-//! other refusal, and a second 500 stay the answer.
+//! other refusal, a second 500, a 500 to a request a later one of its kind
+//! left after, to the keepalive probe, or on a call going away stay the
+//! answer.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -19,11 +21,17 @@ use sip_message::generators::InDialogMethod;
 use sip_message::header::SubscriptionState;
 use sip_message::sniff;
 use sip_net_testkit::{Fate, SendFate};
+use tokio::time::Instant;
 
 /// The body of the service's INFO.
 const PROBE_BODY: &str = "probe=1\r\n";
 /// Its media type.
 const PROBE_TYPE: &str = "application/x-probe";
+/// How long past an exchange a scenario looks for a request it must not
+/// see: clear of the fabric's transit, so no timer ties with it.
+const LOOK: Duration = Duration::from_millis(300);
+/// The wait of a request queued behind this stack's NOTIFY: 8·T1.
+const NOTIFY_CAP: Duration = Duration::from_secs(4);
 
 /// A service that answers the caller's MESSAGE itself and sends the callee
 /// an INFO of its own carrying [`PROBE_BODY`].
@@ -78,23 +86,32 @@ mod probe {
     }
 }
 
-/// The CSeq number of every copy of a request of one method the B2BUA sent,
-/// in send order.
-type Sends = Arc<Mutex<Vec<u32>>>;
+/// One copy of a request the B2BUA sent: toward whom, the CSeq number it
+/// carried and when it left.
+#[derive(Clone, Copy)]
+struct Sent {
+    to: SocketAddr,
+    cseq: u32,
+    at: Instant,
+}
+
+/// Every copy of a request of one method the B2BUA sent, in send order.
+type Sends = Arc<Mutex<Vec<Sent>>>;
 
 /// A fabric that notes on `sends` each copy of a `method` request the B2BUA
-/// sends and loses the one numbered `lose` from 0 in that order, if any;
+/// sends and loses those whose place from 0 in that order `lose` holds;
 /// every other datagram arrives.
-fn noting_sends(sends: &Sends, method: &'static str, lose: Option<usize>) -> SendFate {
+fn noting_sends(sends: &Sends, method: &'static str, lose: &'static [usize]) -> SendFate {
     let b2bua: SocketAddr = format!("127.0.0.1:{B2BUA_PORT}").parse().unwrap();
     let sends = Arc::clone(sends);
-    Arc::new(move |src, _dst, raw| {
+    Arc::new(move |src, dst, raw| {
         if src != b2bua || sniff::req_method(raw).as_deref() != Some(method) {
             return Fate::Deliver;
         }
         let mut sent = sends.lock().unwrap();
-        sent.push(sniff::cseq_number(raw).expect("a request states its CSeq"));
-        if lose == Some(sent.len() - 1) {
+        let cseq = sniff::cseq_number(raw).expect("a request states its CSeq");
+        sent.push(Sent { to: dst, cseq, at: Instant::now() });
+        if lose.contains(&(sent.len() - 1)) {
             Fate::Lose
         } else {
             Fate::Deliver
@@ -102,21 +119,29 @@ fn noting_sends(sends: &Sends, method: &'static str, lose: Option<usize>) -> Sen
     })
 }
 
-/// The distinct CSeq numbers the noted copies carried, in send order.
-fn numbers(sends: &Sends) -> Vec<u32> {
-    let mut numbers = sends.lock().unwrap().clone();
+/// The CSeq numbers the noted copies toward `to` carried, in send order, a
+/// run of copies of one number counted once.
+fn numbers(sends: &Sends, to: SocketAddr) -> Vec<u32> {
+    let mut numbers: Vec<u32> =
+        sends.lock().unwrap().iter().filter(|s| s.to == to).map(|s| s.cseq).collect();
     numbers.dedup();
     numbers
+}
+
+/// When the first noted copy left.
+fn first_sent_at(sends: &Sends) -> Instant {
+    sends.lock().unwrap().first().expect("a copy left").at
 }
 
 /// The scene over a fabric noting the B2BUA's INFO copies, losing the first
 /// with `lose_first`, the probe service running and no keepalive inside the
 /// scenario.
 async fn scene(name: &str, sends: &Sends, lose_first: bool) -> B2buaScene {
+    let lose: &'static [usize] = if lose_first { &[0] } else { &[] };
     let h = Harness::with_transit_delay_and_send_fate(
         name,
         SIMULATED_TRANSIT_DELAY_MS,
-        noting_sends(sends, "INFO", lose_first.then_some(0)),
+        noting_sends(sends, "INFO", lose),
     );
     B2buaScene::on_harness(h, |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port)
@@ -185,7 +210,7 @@ async fn an_own_request_refused_500_behind_a_later_cseq_is_sent_again_under_the_
     );
     assert_eq!(req.body().as_ref(), PROBE_BODY.as_bytes(), "the same INFO");
     resent.respond(200, "OK").await;
-    assert_eq!(numbers(&sends), vec![refused.cseq, cseq]);
+    assert_eq!(numbers(&sends, s.bob.addr()), vec![refused.cseq, cseq]);
 
     s.hangup(&mut refused.dialog).await;
     s.finish().await;
@@ -204,8 +229,8 @@ async fn an_own_request_is_sent_again_once_only() {
     let second_overtaker = options_relayed(&s, &mut refused.dialog).await;
     assert!(resent_cseq < second_overtaker, "a later request left before the resend's final");
     resent.respond(500, "Server Internal Error").await;
-    s.h.advance(Duration::from_millis(100)).await;
-    assert_eq!(numbers(&sends), vec![refused.cseq, resent_cseq]);
+    s.h.advance(LOOK).await;
+    assert_eq!(numbers(&sends, s.bob.addr()), vec![refused.cseq, resent_cseq]);
 
     s.hangup(&mut refused.dialog).await;
     s.finish().await;
@@ -222,8 +247,8 @@ async fn an_own_request_refused_500_with_no_later_cseq_is_not_sent_again() {
     let mut info = s.bob.receive("INFO").await;
     let cseq = info.request().cseq().seq();
     info.respond(500, "Server Internal Error").await;
-    s.h.advance(Duration::from_millis(100)).await;
-    assert_eq!(numbers(&sends), vec![cseq]);
+    s.h.advance(LOOK).await;
+    assert_eq!(numbers(&sends, s.bob.addr()), vec![cseq]);
 
     s.hangup(&mut dialog).await;
     s.finish().await;
@@ -241,21 +266,51 @@ async fn an_own_request_refused_otherwise_behind_a_later_cseq_is_not_sent_again(
     let cseq = info.request().cseq().seq();
     options_relayed(&s, &mut dialog).await;
     info.respond(403, "Forbidden").await;
-    s.h.advance(Duration::from_millis(100)).await;
-    assert_eq!(numbers(&sends), vec![cseq]);
+    s.h.advance(LOOK).await;
+    assert_eq!(numbers(&sends, s.bob.addr()), vec![cseq]);
 
     s.hangup(&mut dialog).await;
     s.finish().await;
 }
 
-/// The scene over a fabric noting the B2BUA's NOTIFY copies and losing the
-/// one numbered `lose` from 0, the call up, and the callee's REFER accepted
-/// for an authorization that refuses it 403. Returns the caller's dialog.
-async fn refer_refused(name: &str, sends: &Sends, lose: usize) -> (B2buaScene, Dialog) {
+/// The keepalive probe the callee holds while the caller's OPTIONS is
+/// relayed past it, then refuses 500: any answer is what the probe asked,
+/// and nothing is sent again.
+#[tokio::test(start_paused = true)]
+async fn the_keepalive_probe_refused_500_behind_a_later_cseq_is_not_sent_again() {
+    let sends = Sends::default();
+    let h = Harness::with_transit_delay_and_send_fate(
+        "keepalive-overtaken",
+        SIMULATED_TRANSIT_DELAY_MS,
+        noting_sends(&sends, "OPTIONS", &[]),
+    );
+    let s =
+        B2buaScene::on_harness(h, |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port)).await;
+    let mut dialog = s.establish().await;
+    s.h.advance(Duration::from_secs(30)).await;
+    s.alice.receive("OPTIONS").await.respond(200, "OK").await;
+    let mut probe = s.bob.receive("OPTIONS").await;
+    let cseq = probe.request().cseq().seq();
+    let overtaker_cseq = options_relayed(&s, &mut dialog).await;
+    assert!(cseq < overtaker_cseq, "the caller's OPTIONS left after the probe");
+    probe.respond(500, "Server Internal Error").await;
+    s.h.advance(LOOK).await;
+    let highest = numbers(&sends, s.bob.addr()).into_iter().max();
+    assert_eq!(highest, Some(overtaker_cseq), "no OPTIONS numbered past the caller's");
+
+    s.hangup(&mut dialog).await;
+    s.finish().await;
+}
+
+/// The scene over a fabric noting the B2BUA's NOTIFY copies and losing
+/// those whose place from 0 `lose` holds, the call up, and the callee's
+/// REFER accepted for an authorization that refuses it 403. Returns the
+/// caller's dialog.
+async fn refer_refused(name: &str, sends: &Sends, lose: &'static [usize]) -> (B2buaScene, Dialog) {
     let h = Harness::with_transit_delay_and_send_fate(
         name,
         SIMULATED_TRANSIT_DELAY_MS,
-        noting_sends(sends, "NOTIFY", Some(lose)),
+        noting_sends(sends, "NOTIFY", lose),
     );
     let s = B2buaScene::on_harness(h, |bob_port| {
         B2buaSut::route_all_with_refer("127.0.0.1", bob_port)
@@ -293,7 +348,7 @@ fn report(txn: &ServerTxn) -> (String, bool) {
 #[tokio::test(start_paused = true)]
 async fn an_own_notify_refused_500_behind_a_later_cseq_is_sent_again_under_the_next() {
     let sends = Sends::default();
-    let (s, mut dialog) = refer_refused("own-notify-overtaken-resent", &sends, 1).await;
+    let (s, mut dialog) = refer_refused("own-notify-overtaken-resent", &sends, &[1]).await;
     s.bob.receive("NOTIFY").await.respond(200, "OK").await;
     settle_until(|| sends.lock().unwrap().len() == 2).await;
     let overtaker_cseq = options_relayed(&s, &mut dialog).await;
@@ -307,31 +362,66 @@ async fn an_own_notify_refused_500_behind_a_later_cseq_is_sent_again_under_the_n
     assert_eq!(resent_cseq, overtaker_cseq + 1, "the CSeq after the overtaking OPTIONS's");
     assert_eq!(report(&resent), ("terminated".into(), true), "the same final report");
     resent.respond(200, "OK").await;
-    assert_eq!(numbers(&sends)[1..], [cseq, resent_cseq]);
+    assert_eq!(numbers(&sends, s.bob.addr())[1..], [cseq, resent_cseq]);
 
     s.hangup(&mut dialog).await;
     s.finish().await;
 }
 
-/// The REFER's first NOTIFY, whose first copy is lost, is refused 500
-/// behind the caller's OPTIONS while the final one waits behind it: the
-/// first leaves again under the dialog's next CSeq, and the final one only
-/// once the resend is answered, numbered after it.
-#[tokio::test(start_paused = true)]
-async fn an_own_notify_sent_again_keeps_the_notify_queued_behind_it_waiting() {
-    let sends = Sends::default();
-    let (s, mut dialog) = refer_refused("own-notify-overtaken-queue", &sends, 0).await;
-    let overtaker_cseq = options_relayed(&s, &mut dialog).await;
+/// The REFER's first NOTIFY, whose first copy is lost, refused 500 behind
+/// the caller's OPTIONS while the final one waits behind it, and left again
+/// under the dialog's next CSeq. Returns the caller's dialog, the refused
+/// NOTIFY's number, and the resend.
+async fn first_notify_resent(s: &B2buaScene, mut dialog: Dialog) -> (Dialog, u32, ServerTxn) {
+    let overtaker_cseq = options_relayed(s, &mut dialog).await;
     let mut refused = s.bob.receive("NOTIFY").await;
     let cseq = refused.request().cseq().seq();
     assert!(cseq < overtaker_cseq, "the NOTIFY arrives behind the OPTIONS");
     refused.respond(500, "Server Internal Error").await;
 
-    let mut resent = s.bob.receive("NOTIFY").await;
+    let resent = s.bob.receive("NOTIFY").await;
     let resent_cseq = resent.request().cseq().seq();
     assert_eq!(resent_cseq, overtaker_cseq + 1, "the CSeq after the overtaking OPTIONS's");
     assert_eq!(report(&resent), ("active".into(), false), "the first report again");
-    assert_eq!(numbers(&sends), vec![cseq, resent_cseq], "the final NOTIFY still waits");
+    (dialog, cseq, resent)
+}
+
+/// The final NOTIFY waiting behind a resent one leaves on the resend's
+/// final, numbered after it, well before the wait the first copy began
+/// would end.
+#[tokio::test(start_paused = true)]
+async fn an_own_notify_sent_again_keeps_the_notify_queued_behind_it_waiting() {
+    let sends = Sends::default();
+    let (s, dialog) = refer_refused("own-notify-overtaken-queue", &sends, &[0]).await;
+    let (mut dialog, cseq, mut resent) = first_notify_resent(&s, dialog).await;
+    let resent_cseq = resent.request().cseq().seq();
+    let bob = s.bob.addr();
+    assert_eq!(numbers(&sends, bob), vec![cseq, resent_cseq], "the final NOTIFY still waits");
+    resent.respond(200, "OK").await;
+    s.h.advance(LOOK).await;
+    assert!(Instant::now() < first_sent_at(&sends) + NOTIFY_CAP);
+    assert_eq!(numbers(&sends, bob), vec![cseq, resent_cseq, resent_cseq + 1], "on the final");
+
+    let mut last = s.bob.receive("NOTIFY").await;
+    assert_eq!(report(&last), ("terminated".into(), true), "the final report");
+    last.respond(200, "OK").await;
+
+    s.hangup(&mut dialog).await;
+    s.finish().await;
+}
+
+/// The wait behind a resent NOTIFY begins when the resend leaves: past the
+/// cap of the wait the first copy began, the final NOTIFY still waits.
+#[tokio::test(start_paused = true)]
+async fn the_wait_behind_a_resent_notify_begins_with_the_resend() {
+    let sends = Sends::default();
+    let (s, dialog) = refer_refused("own-notify-overtaken-wait", &sends, &[0]).await;
+    let (mut dialog, cseq, mut resent) = first_notify_resent(&s, dialog).await;
+    let resent_cseq = resent.request().cseq().seq();
+    let past_first_cap = first_sent_at(&sends) + NOTIFY_CAP + LOOK;
+    s.h.advance(past_first_cap - Instant::now()).await;
+    let bob = s.bob.addr();
+    assert_eq!(numbers(&sends, bob), vec![cseq, resent_cseq], "the final NOTIFY still waits");
     resent.respond(200, "OK").await;
 
     let mut last = s.bob.receive("NOTIFY").await;
@@ -340,5 +430,55 @@ async fn an_own_notify_sent_again_keeps_the_notify_queued_behind_it_waiting() {
     last.respond(200, "OK").await;
 
     s.hangup(&mut dialog).await;
+    s.finish().await;
+}
+
+/// The REFER's first NOTIFY loses its first four copies: the wait's cap
+/// releases the final one, which the callee takes, and the first one's next
+/// copy, refused 500 behind it, is not sent again to land after the final
+/// report.
+#[tokio::test(start_paused = true)]
+async fn an_own_notify_a_later_report_left_after_is_not_sent_again() {
+    let sends = Sends::default();
+    let (s, mut dialog) = refer_refused("own-notify-superseded", &sends, &[0, 1, 2, 3]).await;
+    let mut last = s.bob.receive("NOTIFY").await;
+    let last_cseq = last.request().cseq().seq();
+    assert_eq!(report(&last), ("terminated".into(), true), "the cap released the final report");
+    last.respond(200, "OK").await;
+    let mut first = s.bob.receive("NOTIFY").await;
+    let cseq = first.request().cseq().seq();
+    assert_eq!(report(&first), ("active".into(), false), "the first report's next copy");
+    first.respond(500, "Server Internal Error").await;
+    s.h.advance(LOOK).await;
+    assert_eq!(numbers(&sends, s.bob.addr()), vec![cseq, last_cseq, cseq]);
+
+    s.hangup(&mut dialog).await;
+    s.finish().await;
+}
+
+/// The caller hangs up while the REFER's first NOTIFY, whose first two
+/// copies are lost, waits for its final, the callee's BYE queued behind the
+/// final NOTIFY; the first one, refused 500 behind the caller's OPTIONS, is
+/// not sent again on the call going away: the final report leaves next,
+/// then the BYE.
+#[tokio::test(start_paused = true)]
+async fn an_own_request_on_a_call_going_away_is_not_sent_again() {
+    let sends = Sends::default();
+    let (s, mut dialog) = refer_refused("own-notify-going-away", &sends, &[0, 1]).await;
+    let overtaker_cseq = options_relayed(&s, &mut dialog).await;
+    let mut bye = dialog.bye().await;
+    bye.expect(200).await;
+    let mut refused = s.bob.receive("NOTIFY").await;
+    let cseq = refused.request().cseq().seq();
+    assert!(cseq < overtaker_cseq, "the NOTIFY arrives behind the OPTIONS");
+    refused.respond(500, "Server Internal Error").await;
+
+    let mut last = s.bob.receive("NOTIFY").await;
+    assert_eq!(last.request().cseq().seq(), overtaker_cseq + 1, "the next CSeq");
+    assert_eq!(report(&last), ("terminated".into(), true), "the final report, not the first");
+    last.respond(200, "OK").await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    assert_eq!(numbers(&sends, s.bob.addr()), vec![cseq, overtaker_cseq + 1]);
+
     s.finish().await;
 }
