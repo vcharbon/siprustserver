@@ -222,9 +222,11 @@ const sayStdinError = (e: Error) => void process.stderr.write(`[replay batch] st
 
 /**
  * The protocol over a spawned `<interpreter> batch`. A `ready` that fails —
- * the process exited, stayed silent past its bound, or the stand was
- * interrupted — has killed the process by the time it does, so a stand that
- * hands no host over leaves no process holding the lane's addresses.
+ * the process exited (its error naming the last line the process wrote on
+ * stderr, which states why its stand was refused), stayed silent past its
+ * bound, or the stand was interrupted — has killed the process by the time it
+ * does, so a stand that hands no host over leaves no process holding the
+ * lane's addresses.
  */
 export const attach = (child: ChildProcessWithoutNullStreams, lane: string, options: AttachOptions) => {
   const pending = new Map<string, (report: ReplayCli.RunReport) => void>()
@@ -281,7 +283,21 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
       onLine(line)
     }
   })
-  child.stderr.on("data", (chunk: Buffer) => process.stderr.write(`[replay batch] ${chunk.toString()}`))
+  /** The process's stderr since its last complete line, and the last non-blank line it wrote. */
+  let stderrPartial = ""
+  let lastSaid: string | undefined
+  child.stderr.on("data", (chunk: Buffer) => {
+    const text = chunk.toString()
+    process.stderr.write(`[replay batch] ${text}`)
+    const lines = (stderrPartial + text).split("\n")
+    stderrPartial = lines.pop() ?? ""
+    lastSaid = lines.findLast((line) => line.trim() !== "")?.trim() ?? lastSaid
+  })
+  /** `exit` and, where the process said one, its last stderr line: why a process that never got ready ended. */
+  const exitSaid = (exit: string) => {
+    const said = stderrPartial.trim() !== "" ? stderrPartial.trim() : lastSaid
+    return said === undefined ? exit : `${exit}: ${said}`
+  }
   child.stdin.on("error", sayStdinError)
 
   /**
@@ -376,7 +392,10 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     clearInterval(ticker)
     exit = `the ${lane} batch process exited ${signal ?? code}`
     lost(exit)
-    if (!isReady) readied?.(new Error(`${exit} before it served the backend`))
+    if (!isReady) {
+      unready ??= new Error(exitSaid(`${exit} before it served the backend`))
+      readied?.(unready)
+    }
     if (endLine === undefined) ended?.(exit)
   }
   child.on("close", onClose)
