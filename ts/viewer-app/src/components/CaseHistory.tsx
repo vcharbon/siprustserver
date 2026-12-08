@@ -23,6 +23,9 @@ const LATEST = 12
 
 const MARK: Readonly<Record<string, string>> = { pass: "✓", failure: "✗", error: "!", "not-checked": "–", none: "—" }
 
+/** What a check's mark says on hover, where its glyph alone is ambiguous. */
+const TITLE: Readonly<Record<string, string>> = { "not-checked": "not checked on this lane", none: "not judged on this lane" }
+
 /** A run's column head: its id, a partial run's marked with `°` and its scope as the tooltip. */
 const RunHead = ({ id, scope }: { readonly id: number; readonly scope: string | null }): JSX.Element => (
   <th title={scope === null ? undefined : `partial: ${scope}`}>#{id}{scope === null ? "" : "°"}</th>
@@ -187,7 +190,9 @@ export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
                     </td>
                     {lanes.map((lane) => (
                       <td key={lane}>
-                        <span className={`cp-dot ${row.marks[lane]}`}>{MARK[row.marks[lane] ?? "none"]}</span>
+                        <span className={`cp-dot ${row.marks[lane]}`} title={TITLE[row.marks[lane] ?? "none"]}>
+                          {MARK[row.marks[lane] ?? "none"]}
+                        </span>
                       </td>
                     ))}
                   </tr>
