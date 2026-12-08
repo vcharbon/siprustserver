@@ -102,3 +102,29 @@ impl fmt::Display for MultipartRefusal {
 }
 
 impl std::error::Error for MultipartRefusal {}
+
+#[cfg(test)]
+mod tests {
+    use super::super::entity::PartHead;
+    use super::*;
+    use crate::error::reason_key;
+
+    fn head_refusal(block: &[u8]) -> String {
+        let refused = PartHead::split(block, 0..block.len()).expect_err("the head does not read");
+        reason_key(&refused.to_string())
+    }
+
+    /// A refusal counts under its rule alone: heads broken the same way under
+    /// other names, values and offsets, and boundaries off form, share a key.
+    #[test]
+    fn a_refusal_counts_under_its_rule_alone() {
+        assert_eq!(head_refusal(b"X-A: a\0b\r\n\r\n"), head_refusal(b"Other-Name: zzz\0\r\n\r\n"));
+        assert_eq!(head_refusal(b"X B: 1\r\n\r\n"), head_refusal(b"Y Z: 22\r\n\r\n"));
+        let at = |at| reason_key(&MultipartRefusal::NotADelimiter { at }.to_string());
+        assert_eq!(at(5), at(5000));
+        let form = |b: &str| {
+            reason_key(&MultipartRefusal::BoundaryForm { boundary: b.into() }.to_string())
+        };
+        assert_eq!(form("b "), form(&"z".repeat(80)));
+    }
+}

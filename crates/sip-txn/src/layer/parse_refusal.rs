@@ -1,7 +1,7 @@
-//! The owner's answer to a datagram the parser refused: the stateless 400 of
-//! [`crate::parse_refusal`] sent to the datagram's source, opening no
+//! The owner's answer to a datagram the parser refused: the stateless 400 or
+//! 415 of [`crate::parse_refusal`] sent to the datagram's source, opening no
 //! transaction, so every copy of the request is answered again; or nothing.
-//! Each outcome is counted. The ACK to such a 400 ends here.
+//! Each outcome is counted. The ACK to such an answer ends here.
 
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
@@ -17,10 +17,11 @@ use crate::StatelessTagger;
 
 use super::owner::Owner;
 
-/// The owner's cap on its 400s, on a timeline starting at `origin`; the
-/// tagger deriving each 400's To-tag from the refused request, so every copy
-/// draws the same tag (RFC 3261 §8.2.6.2); and the `hostport` the 400's
-/// Warning names, the address it leaves from when `None`.
+/// The owner's cap on its answers to refused requests, on a timeline starting
+/// at `origin`; the tagger deriving each answer's To-tag from the refused
+/// request, so every copy draws the same tag (RFC 3261 §8.2.6.2); and the
+/// `hostport` the answer's Warning names, the address it leaves from when
+/// `None`.
 pub(super) struct ParseRefusals {
     cap: ParseRefusalCap,
     origin: Instant,
@@ -72,8 +73,8 @@ impl Owner {
         }
     }
 
-    /// Whether the ACK `ack` acknowledges a 400 this owner answered a refused
-    /// INVITE with (§17.1.1.3).
+    /// Whether the ACK `ack` acknowledges the answer this owner gave a
+    /// refused INVITE (§17.1.1.3).
     pub(super) fn acknowledges_parse_refusal(&self, ack: &SipRequest) -> bool {
         self.parse_refusals.tagger.acknowledges_own_final(ack)
     }

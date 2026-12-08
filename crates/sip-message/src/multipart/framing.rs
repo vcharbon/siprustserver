@@ -168,8 +168,7 @@ mod tests {
         assert_eq!(read("--b\r\none\r\n--b"), Err(MultipartRefusal::NoClose));
     }
 
-    /// The scan visits each line start once: a datagram's worth of delimiter
-    /// lines, and twice that, read in time linear in the lines.
+    /// A datagram's worth of delimiter lines frames one part per line.
     #[test]
     fn framing_a_body_of_delimiter_lines_reads_every_part() {
         let lines = 65_535 / "--b\r\n\r\n".len();
