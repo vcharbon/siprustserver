@@ -396,6 +396,31 @@ fn a_bare_415_and_a_bare_421_are_flagged_on_their_sender() {
     assert!(live(RuleId::UnsupportedExtension421).check_positioned(&listed).is_empty());
 }
 
+/// §21.4.2 at the sender: the lane that SENT a bare 401 to an in-dialog request
+/// is charged; one carrying its challenge, or answering an initial INVITE, is
+/// not.
+#[test]
+fn a_bare_in_dialog_401_is_flagged_on_its_sender() {
+    let update = recv(SUT, req("UPDATE", "z9hG4bK-u", 2, Some("bt")), ALICE, 0);
+    let bare =
+        vec![update.clone(), sent(SUT, resp_with(401, 2, "UPDATE", "z9hG4bK-u", ""), ALICE, 1)];
+    let out = live(RuleId::ChallengeCarriesAuthenticate).check_positioned(&bare);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, SUT);
+    assert!(out[0].1.contains("WWW-Authenticate"), "{}", out[0].1);
+
+    let challenge = "WWW-Authenticate: Digest realm=\"b\", nonce=\"n\"\r\n";
+    let carried =
+        vec![update, sent(SUT, resp_with(401, 2, "UPDATE", "z9hG4bK-u", challenge), ALICE, 1)];
+    assert!(live(RuleId::ChallengeCarriesAuthenticate).check_positioned(&carried).is_empty());
+
+    let initial = vec![
+        recv(SUT, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0),
+        sent(SUT, resp_with(401, 1, "INVITE", "z9hG4bK-i", ""), ALICE, 1),
+    ];
+    assert!(live(RuleId::ChallengeCarriesAuthenticate).check_positioned(&initial).is_empty());
+}
+
 /// §11.2 gates at the sender of the 2xx.
 #[test]
 fn a_bare_options_200_gates_at_its_sender() {

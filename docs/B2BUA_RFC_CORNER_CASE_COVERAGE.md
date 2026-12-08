@@ -146,7 +146,8 @@ Severity = operational risk if the behaviour is wrong.
 | OOD-2 | 8.2.1 | Unknown method on a leg | 405 + Allow | med | ✅ | rfc-audit `unsupported-method-405-allow` |
 | HDR-1 | 8.2.2 | Unsupported Require/Proxy-Require | 420 + Unsupported, don't forward | high | ✅ | rfc-audit `unsupported-extension-420` |
 | HDR-3 | 20.2 | Allow/Supported reflect B2BUA | Advertise own caps, not peer's | med | ❌ | add `capabilities_reflect_b2bua_not_peer` |
-| AUTH-1 | 22.1 | B-leg 401/407 | Answer locally with creds or map; don't leak nonce | high | ⛔ | non-goal: auth challenge / relay |
+| AUTH-1 | 22.1 | B-leg 401/407 to the initial INVITE | Answer locally with creds or map; don't leak nonce | high | ⛔ | non-goal: auth challenge / relay |
+| AUTH-5 | 21.4.2/21.4.8/21.4.4 | Peer 401/407 to an in-dialog request | The challenge stays behind; the final relayed without it leaves as 403 | med | ✅ | `in_dialog_challenge_relay::*`, rfc-audit `challenge-carries-authenticate` |
 | AUTH-2 | 22.2 | B2BUA challenges A-leg | Validate credentialed retry before B-leg | med | ⛔ | non-goal: auth challenge / relay |
 | AUTH-3 | 22.3 | Auth retry CSeq++ | Increment per leg | high | ⛔ | non-goal: auth challenge / relay |
 | AUTH-4 | 22.1 | Repeated 401 | Bounded retries | med | ⛔ | non-goal: auth challenge / relay |
@@ -353,5 +354,5 @@ reconsidered.
 | Area | RFC | Current behaviour | Decision |
 |------|-----|-------------------|----------|
 | **Attended transfer / Replaces** | 3515 + 3891 | REFER carrying `Replaces=` is rejected **501**; no dialog-replacement flow | Not supported on purpose. Blind transfer only. |
-| **Auth challenge / relay** | 3261 §22 | No 401/407 generation, no Digest challenge-response, no credentialed B-leg retry | Not supported on purpose for now. |
+| **Auth challenge / relay** | 3261 §22 | No challenge of its own, no Digest challenge-response, no credentialed B-leg retry. A peer's `WWW-Authenticate` / `Proxy-Authenticate` is never relayed; its in-dialog 401/407 reaches the requester as 403 (AUTH-5) | Not supported on purpose for now. |
 | **Session timers (Session-Expires / Min-SE)** | 4028 | Transparent: the negotiation and the refreshes are relayed end to end; no timer of our own, no 422 of our own, no refresh of our own. Liveness handled by the B2BUA's own OPTIONS keepalive | Own timer out of scope for now; keepalive is the liveness mechanism. Revisit if a strict-ST peer facing a non-ST peer is required. |
