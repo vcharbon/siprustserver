@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut, ANSWER_SDP, B2BUA_PORT, OFFER_SDP};
+use scenario_harness::agent::ServerTxn;
 use scenario_harness::{Dialog, Harness, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::SubscriptionState;
@@ -190,17 +191,21 @@ async fn an_own_request_refused_500_behind_a_later_cseq_is_sent_again_under_the_
     s.finish().await;
 }
 
-/// A second 500 is the answer: the INFO is sent again once only.
+/// A second 500 is the answer, a later request of the dialog sent before it
+/// too: the INFO is sent again once only.
 #[tokio::test(start_paused = true)]
 async fn an_own_request_is_sent_again_once_only() {
     let sends = Sends::default();
     let s = scene("own-request-overtaken-once", &sends, true).await;
     let mut refused = info_overtaken_and_refused(&s).await;
 
-    s.bob.receive("INFO").await.respond(500, "Server Internal Error").await;
+    let mut resent = s.bob.receive("INFO").await;
+    let resent_cseq = resent.request().cseq().seq();
+    let second_overtaker = options_relayed(&s, &mut refused.dialog).await;
+    assert!(resent_cseq < second_overtaker, "a later request left before the resend's final");
+    resent.respond(500, "Server Internal Error").await;
     s.h.advance(Duration::from_millis(100)).await;
-    let resent = refused.overtaker_cseq + 1;
-    assert_eq!(numbers(&sends), vec![refused.cseq, resent]);
+    assert_eq!(numbers(&sends), vec![refused.cseq, resent_cseq]);
 
     s.hangup(&mut refused.dialog).await;
     s.finish().await;
@@ -243,16 +248,14 @@ async fn an_own_request_refused_otherwise_behind_a_later_cseq_is_not_sent_again(
     s.finish().await;
 }
 
-/// The callee's REFER is refused by its authorization: its final NOTIFY,
-/// whose first copy is lost, is refused 500 behind the caller's OPTIONS and
-/// leaves again under the dialog's next CSeq, reporting the same refusal.
-#[tokio::test(start_paused = true)]
-async fn an_own_notify_refused_500_behind_a_later_cseq_is_sent_again_under_the_next() {
-    let sends = Sends::default();
+/// The scene over a fabric noting the B2BUA's NOTIFY copies and losing the
+/// one numbered `lose` from 0, the call up, and the callee's REFER accepted
+/// for an authorization that refuses it 403. Returns the caller's dialog.
+async fn refer_refused(name: &str, sends: &Sends, lose: usize) -> (B2buaScene, Dialog) {
     let h = Harness::with_transit_delay_and_send_fate(
-        "own-notify-overtaken-resent",
+        name,
         SIMULATED_TRANSIT_DELAY_MS,
-        noting_sends(&sends, "NOTIFY", Some(1)),
+        noting_sends(sends, "NOTIFY", Some(lose)),
     );
     let s = B2buaScene::on_harness(h, |bob_port| {
         B2buaSut::route_all_with_refer("127.0.0.1", bob_port)
@@ -263,10 +266,9 @@ async fn an_own_notify_refused_500_behind_a_later_cseq_is_sent_again_under_the_n
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
     call.expect(200).await;
-    let mut dialog = call.ack().await;
+    let dialog = call.ack().await;
     s.bob.receive("ACK").await;
     let mut transferor = uas.dialog();
-
     let mut refer = transferor
         .send_request(InDialogMethod::Refer)
         .with_header("Refer-To", "<sip:carol@example.com>")
@@ -274,6 +276,24 @@ async fn an_own_notify_refused_500_behind_a_later_cseq_is_sent_again_under_the_n
         .send()
         .await;
     refer.expect(202).await;
+    (s, dialog)
+}
+
+/// The `Subscription-State` token of the NOTIFY `txn` holds, and whether its
+/// sipfrag reports the authorization's 403.
+fn report(txn: &ServerTxn) -> (String, bool) {
+    let req = txn.request();
+    let state = req.header::<SubscriptionState>().expect("a Subscription-State").unwrap();
+    (state.token().to_string(), String::from_utf8_lossy(req.body()).contains("SIP/2.0 403"))
+}
+
+/// The REFER's final NOTIFY, whose first copy is lost, is refused 500
+/// behind the caller's OPTIONS and leaves again under the dialog's next
+/// CSeq, reporting the same refusal.
+#[tokio::test(start_paused = true)]
+async fn an_own_notify_refused_500_behind_a_later_cseq_is_sent_again_under_the_next() {
+    let sends = Sends::default();
+    let (s, mut dialog) = refer_refused("own-notify-overtaken-resent", &sends, 1).await;
     s.bob.receive("NOTIFY").await.respond(200, "OK").await;
     settle_until(|| sends.lock().unwrap().len() == 2).await;
     let overtaker_cseq = options_relayed(&s, &mut dialog).await;
@@ -283,14 +303,41 @@ async fn an_own_notify_refused_500_behind_a_later_cseq_is_sent_again_under_the_n
     refused.respond(500, "Server Internal Error").await;
 
     let mut resent = s.bob.receive("NOTIFY").await;
-    let req = resent.request();
-    let resent_cseq = req.cseq().seq();
+    let resent_cseq = resent.request().cseq().seq();
     assert_eq!(resent_cseq, overtaker_cseq + 1, "the CSeq after the overtaking OPTIONS's");
-    let state = req.header::<SubscriptionState>().expect("a Subscription-State").unwrap();
-    assert!(state.is("terminated"), "the final NOTIFY");
-    assert!(String::from_utf8_lossy(req.body()).contains("SIP/2.0 403"), "the same report");
+    assert_eq!(report(&resent), ("terminated".into(), true), "the same final report");
     resent.respond(200, "OK").await;
     assert_eq!(numbers(&sends)[1..], [cseq, resent_cseq]);
+
+    s.hangup(&mut dialog).await;
+    s.finish().await;
+}
+
+/// The REFER's first NOTIFY, whose first copy is lost, is refused 500
+/// behind the caller's OPTIONS while the final one waits behind it: the
+/// first leaves again under the dialog's next CSeq, and the final one only
+/// once the resend is answered, numbered after it.
+#[tokio::test(start_paused = true)]
+async fn an_own_notify_sent_again_keeps_the_notify_queued_behind_it_waiting() {
+    let sends = Sends::default();
+    let (s, mut dialog) = refer_refused("own-notify-overtaken-queue", &sends, 0).await;
+    let overtaker_cseq = options_relayed(&s, &mut dialog).await;
+    let mut refused = s.bob.receive("NOTIFY").await;
+    let cseq = refused.request().cseq().seq();
+    assert!(cseq < overtaker_cseq, "the NOTIFY arrives behind the OPTIONS");
+    refused.respond(500, "Server Internal Error").await;
+
+    let mut resent = s.bob.receive("NOTIFY").await;
+    let resent_cseq = resent.request().cseq().seq();
+    assert_eq!(resent_cseq, overtaker_cseq + 1, "the CSeq after the overtaking OPTIONS's");
+    assert_eq!(report(&resent), ("active".into(), false), "the first report again");
+    assert_eq!(numbers(&sends), vec![cseq, resent_cseq], "the final NOTIFY still waits");
+    resent.respond(200, "OK").await;
+
+    let mut last = s.bob.receive("NOTIFY").await;
+    assert_eq!(last.request().cseq().seq(), resent_cseq + 1, "numbered after the resend");
+    assert_eq!(report(&last), ("terminated".into(), true), "the final report");
+    last.respond(200, "OK").await;
 
     s.hangup(&mut dialog).await;
     s.finish().await;
