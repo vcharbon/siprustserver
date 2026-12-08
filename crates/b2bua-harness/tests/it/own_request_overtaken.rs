@@ -273,6 +273,31 @@ async fn an_own_request_refused_otherwise_behind_a_later_cseq_is_not_sent_again(
     s.finish().await;
 }
 
+/// The service's first INFO loses its first copy and its second, sent
+/// after it, reaches the callee and is taken: the first one's
+/// retransmission, refused 500 behind the second, is not sent again to land
+/// after it.
+#[tokio::test(start_paused = true)]
+async fn an_own_request_a_later_one_of_its_method_left_after_is_not_sent_again() {
+    let sends = Sends::default();
+    let s = scene("own-request-superseded", &sends, true).await;
+    let mut dialog = s.establish().await;
+    message(&mut dialog).await;
+    message(&mut dialog).await;
+    let mut later = s.bob.receive("INFO").await;
+    let later_cseq = later.request().cseq().seq();
+    later.respond(200, "OK").await;
+    let mut first = s.bob.receive("INFO").await;
+    let cseq = first.request().cseq().seq();
+    assert!(cseq < later_cseq, "the first INFO arrives behind the second");
+    first.respond(500, "Server Internal Error").await;
+    s.h.advance(LOOK).await;
+    assert_eq!(numbers(&sends, s.bob.addr()), vec![cseq, later_cseq, cseq]);
+
+    s.hangup(&mut dialog).await;
+    s.finish().await;
+}
+
 /// The keepalive probe the callee holds while the caller's OPTIONS is
 /// relayed past it, then refuses 500: any answer is what the probe asked,
 /// and nothing is sent again.
@@ -472,13 +497,15 @@ async fn an_own_request_on_a_call_going_away_is_not_sent_again() {
     let cseq = refused.request().cseq().seq();
     assert!(cseq < overtaker_cseq, "the NOTIFY arrives behind the OPTIONS");
     refused.respond(500, "Server Internal Error").await;
+    s.h.advance(LOOK).await;
+    let bob = s.bob.addr();
+    assert_eq!(numbers(&sends, bob), vec![cseq, overtaker_cseq + 1], "on the 500, next CSeq");
 
     let mut last = s.bob.receive("NOTIFY").await;
-    assert_eq!(last.request().cseq().seq(), overtaker_cseq + 1, "the next CSeq");
     assert_eq!(report(&last), ("terminated".into(), true), "the final report, not the first");
     last.respond(200, "OK").await;
     s.bob.receive("BYE").await.respond(200, "OK").await;
-    assert_eq!(numbers(&sends, s.bob.addr()), vec![cseq, overtaker_cseq + 1]);
+    assert_eq!(numbers(&sends, bob), vec![cseq, overtaker_cseq + 1]);
 
     s.finish().await;
 }
