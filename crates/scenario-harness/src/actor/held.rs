@@ -160,7 +160,11 @@ fn reject_ready(st: &ActorState<'_>) -> bool {
 
 /// `GoalStep::Reject`: the non-2xx final `status` on the held INVITE, which
 /// ends the leg and awaits its hop-ACK.
-pub(super) async fn reject_held(st: &mut ActorState<'_>, status: u16) -> Result<(), StepError> {
+pub(super) async fn reject_held(
+    st: &mut ActorState<'_>,
+    status: u16,
+    retry_after: Option<u32>,
+) -> Result<(), StepError> {
     if status < 300 {
         return Err(StepError::UnexpectedKind {
             who: st.role.to_string(),
@@ -170,7 +174,7 @@ pub(super) async fn reject_held(st: &mut ActorState<'_>, status: u16) -> Result<
     let Some(txn) = st.held.take().map(|t| *t) else {
         return Err(no_held_invite(st.role, "Reject"));
     };
-    reject_initial(st, txn, status).await
+    reject_initial(st, txn, status, retry_after).await
 }
 
 /// Whether a callee's `GoalStep::EarlyRequest` on `fork` may fire: the

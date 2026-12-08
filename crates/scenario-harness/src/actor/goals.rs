@@ -171,8 +171,9 @@ pub enum GoalStep {
     /// with the non-2xx final `status`. RFC 3262 §3 allows a non-2xx final
     /// before the PRACK; the goal is stricter and waits until every reliable
     /// provisional the INVITE drew is PRACKed, so no PRACK crosses the final.
-    /// The final then awaits its hop-ACK (RFC 3261 §17.2.1).
-    Reject { status: u16 },
+    /// The final then awaits its hop-ACK (RFC 3261 §17.2.1). `retry_after`
+    /// states a `Retry-After` of that many seconds (RFC 3261 §20.33).
+    Reject { status: u16, retry_after: Option<u32> },
     /// Send ONE in-dialog OPTIONS keepalive ping on the confirmed dialog — the
     /// `long_call` single ping. The goal ends once the ping is sent; its final
     /// arrives through the reactor, and the first 200 stamps the

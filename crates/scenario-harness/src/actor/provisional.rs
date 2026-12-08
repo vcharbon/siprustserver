@@ -210,6 +210,6 @@ pub(super) async fn send_final(st: &mut ActorState<'_>, f: HeldFinal) -> Result<
     if (200..300).contains(&f.status) {
         answer_held(st, f.winner, None).await
     } else {
-        reject_held(st, f.status).await
+        reject_held(st, f.status, None).await
     }
 }

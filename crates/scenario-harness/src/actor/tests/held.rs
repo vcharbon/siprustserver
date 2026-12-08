@@ -157,7 +157,7 @@ async fn a_held_callee_rejects_after_its_reliable_provisional_is_pracked() {
             &bob,
             vec![
                 Goal::new(Barrier::None, GoalStep::Ring { forks: &[], reliable: true }),
-                Goal::new(Barrier::None, GoalStep::Reject { status: 486 }),
+                Goal::new(Barrier::None, GoalStep::Reject { status: 486, retry_after: None }),
             ],
         )],
         vec![],
@@ -170,14 +170,16 @@ async fn a_held_callee_rejects_after_its_reliable_provisional_is_pracked() {
 }
 
 /// A held callee's reject carries the header its status requires: a 3xx its
-/// Contact, a 401 its challenge, a 415 its Accept (RFC 3261 §21).
+/// Contact, a 401 its challenge, a 415 its Accept (RFC 3261 §21), and a
+/// drawn Retry-After its seconds (§20.33).
 #[tokio::test(start_paused = true)]
 async fn a_reject_carries_the_header_its_status_requires() {
-    for (status, name, value) in [
-        (302, "Contact", "sip:moved@192.0.2.9"),
-        (401, "WWW-Authenticate", "Digest realm="),
-        (407, "Proxy-Authenticate", "Digest realm="),
-        (415, "Accept", "application/sdp"),
+    for (status, retry_after, name, value) in [
+        (302, None, "Contact", "sip:moved@192.0.2.9"),
+        (401, None, "WWW-Authenticate", "Digest realm="),
+        (407, None, "Proxy-Authenticate", "Digest realm="),
+        (415, None, "Accept", "application/sdp"),
+        (503, Some(120), "Retry-After", "120"),
     ] {
         let h = Harness::new("actor-held-reject-required-header");
         let alice = h.agent("alice", "127.0.0.1:5060").await;
@@ -193,7 +195,10 @@ async fn a_reject_carries_the_header_its_status_requires() {
             })
         };
         let call = plan(
-            vec![held_bob(&bob, vec![Goal::new(Barrier::None, GoalStep::Reject { status })])],
+            vec![held_bob(
+                &bob,
+                vec![Goal::new(Barrier::None, GoalStep::Reject { status, retry_after })],
+            )],
             vec![],
         );
         let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -235,7 +240,7 @@ async fn a_prack_after_the_callee_s_reject_draws_481() {
             &bob,
             vec![
                 Goal::new(Barrier::None, GoalStep::Ring { forks: &[], reliable: true }),
-                Goal::new(Barrier::None, GoalStep::Reject { status: 486 }),
+                Goal::new(Barrier::None, GoalStep::Reject { status: 486, retry_after: None }),
             ],
         )],
         vec![],

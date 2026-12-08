@@ -62,5 +62,5 @@ async fn reject(st: &mut ActorState<'_>) -> Result<(), StepError> {
     if matches!(st.disposition, Disposition::Held) {
         st.goals.abandon();
     }
-    reject_initial(st, uas, 504).await
+    reject_initial(st, uas, 504, None).await
 }

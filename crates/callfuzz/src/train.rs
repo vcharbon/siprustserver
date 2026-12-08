@@ -177,7 +177,7 @@ fn train_goals(train: Vec<Elem>, ring: &Goal) -> Vec<Goal> {
 fn race(g: &mut Goal) -> bool {
     g.step = match g.step {
         GoalStep::Answer { winner, .. } => GoalStep::Final(HeldFinal { status: 200, winner }),
-        GoalStep::Reject { status } => GoalStep::Final(HeldFinal { status, winner: None }),
+        GoalStep::Reject { status, .. } => GoalStep::Final(HeldFinal { status, winner: None }),
         _ => return false,
     };
     true

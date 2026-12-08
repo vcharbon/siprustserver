@@ -76,15 +76,19 @@ impl ForkAnswer {
 }
 
 /// Send the non-2xx final `code` on the initial INVITE `uas`: the leg ends
-/// and the final awaits its hop-ACK.
+/// and the final awaits its hop-ACK; `retry_after` states its Retry-After.
 pub(super) async fn reject_initial(
     st: &mut ActorState<'_>,
     mut uas: ServerTxn,
     code: u16,
+    retry_after: Option<u32>,
 ) -> Result<(), StepError> {
     let mut final_ = uas.respond(code, reject_reason(code));
     for (name, value) in super::status_headers::required(code) {
         final_ = final_.with_header(name, value);
+    }
+    if let Some(seconds) = retry_after {
+        final_ = final_.with_header("Retry-After", &seconds.to_string());
     }
     if (300..400).contains(&code) {
         final_ = final_.with_contact(super::status_headers::REDIRECT_CONTACT);
@@ -336,7 +340,7 @@ pub(super) async fn apply_disposition(
                 st.pending_answer = Some(Box::new(TimedAnswer { at, uas, fork: Some(fork) }));
             }
         }
-        Disposition::Reject(code) => reject_initial(st, uas, code).await?,
+        Disposition::Reject(code) => reject_initial(st, uas, code, None).await?,
         // RFC 3262: answer RELIABLY with a 183 (Require:100rel + RSeq:1 + the
         // answer SDP) and HOLD the INVITE txn — the 200 to the INVITE waits for
         // the PRACK (MUST-014, fired from the PRACK arm of `react_request`).

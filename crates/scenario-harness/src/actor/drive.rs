@@ -152,7 +152,7 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         GoalStep::Answer { winner, loser_late_200 } => {
             answer_held(st, winner, loser_late_200).await?
         }
-        GoalStep::Reject { status } => reject_held(st, status).await?,
+        GoalStep::Reject { status, retry_after } => reject_held(st, status, retry_after).await?,
         GoalStep::Provisional(p) => super::provisional::send_provisional(st, p).await?,
         GoalStep::Final(f) => super::provisional::send_final(st, f).await?,
         // One in-dialog OPTIONS keepalive ping; its 200 arrives through the
