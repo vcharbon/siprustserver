@@ -114,6 +114,10 @@ pub struct ActorState<'c> {
     /// The To-tags of reliable provisionals no PRACK has acknowledged yet,
     /// each with when it was first sent (RFC 3262 §3, [`super::give_up`]).
     pub(super) unpracked: HashMap<String, Instant>,
+    /// The answered INVITE a losing fork's late 200 still owes, and that
+    /// fork's tag: sent once the winner's ACK confirms the leg, so the peer
+    /// meets it as the later dialog whatever the network loses.
+    pub(super) late_loser: Option<(Box<ServerTxn>, &'static str)>,
     /// The early dialogs this callee sent requests on, by local tag: the dialog its 2xx confirms
     /// continues that dialog's CSeq (RFC 3261 §12.2.1.1).
     pub(super) early_dialogs: HashMap<String, Dialog>,
@@ -313,6 +317,7 @@ impl<'c> ActorState<'c> {
             held: None,
             rerung: 0,
             unpracked: HashMap::new(),
+            late_loser: None,
             early_dialogs: HashMap::new(),
             pracked_rseqs: HashSet::new(),
             trains: Default::default(),

@@ -86,8 +86,8 @@ pub enum Disposition {
     /// 18x is a reliable `183` (`Require:100rel`, `RSeq:1`, the answer SDP) and
     /// the `200` waits for the WINNER fork's PRACK (`ring` is unused).
     /// `loser_late_200: Some(tag)` additionally emits a LATE `200` under that
-    /// losing tag right after the winner's — the §13.2.2.4 loser the caller
-    /// must ACK then BYE. A [`ForkWinner::Tag`] winner (and the late-200 loser,
+    /// losing tag once the winner's ACK arrives — the §13.2.2.4 loser the
+    /// caller must ACK then BYE. A [`ForkWinner::Tag`] winner (and the late-200 loser,
     /// distinct from the winner) must be members of `tags` — enforced at INVITE
     /// time. A [`ForkWinner::Unrung`] winner answers under a fresh To-tag after
     /// every declared fork rang; reliable, its `200` waits for every fork's

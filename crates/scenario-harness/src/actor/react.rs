@@ -304,6 +304,10 @@ pub(super) async fn react_in_dialog_request(
                 st.obs.record(Observation::LegConfirmed { leg: st.role }, now);
                 st.ctx.anchor(&st.agent, "ack", uas.request());
                 st.feed.on_ack_rx.stamp(st.ctx);
+                let loser = st.late_loser.as_ref().map(|(_, tag)| *tag);
+                if loser.is_some_and(|l| uas.request().to().tag() != Some(l)) {
+                    super::answer::send_late_loser(st).await?;
+                }
             }
         }
         // A BYE tears this leg down — UNLESS it names a dialog other than the

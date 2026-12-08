@@ -150,14 +150,47 @@ async fn our_2xx_awaits_the_peer_until_its_ack() {
     tokio::time::sleep(TokioDuration::from_millis(700)).await;
     assert!(!settled.is_finished(), "the 2xx is still unacknowledged");
 
-    let ack =
-        String::from_utf8(request("ACK", "1 ACK")).unwrap().replace("z9hG4bK-c1", "z9hG4bK-a1");
+    let ack = String::from_utf8(request("ACK", "1 ACK"))
+        .unwrap()
+        .replace("z9hG4bK-c1", "z9hG4bK-a1")
+        .replace("To: <sip:b@h>", "To: <sip:b@h>;tag=2");
     txns.on_inbound(&Datagram::sniff(ack.as_bytes()), peer_addr);
     assert!(!txns.awaits_peer(), "the ACK, a transaction of its own (§17.1.1.3), ends the wait");
     timeout(TokioDuration::from_millis(10), settled)
         .await
         .expect("the ACK settles the exchange")
         .unwrap();
+    txns.shutdown();
+}
+
+/// Each fork's 2xx goes again until the ACK of its own dialog (RFC 3261
+/// §13.3.1.4): the ACK of f2's leaves f1's retransmitted, and f1's own ends
+/// the wait.
+#[tokio::test(start_paused = true)]
+async fn each_forked_2xx_goes_again_until_its_own_ack() {
+    let (txns, peer, peer_addr) = sim_rig().await;
+    let tagged = |raw: Vec<u8>, tag: &str| {
+        String::from_utf8(raw).unwrap().replace("tag=2", &format!("tag={tag}")).into_bytes()
+    };
+    txns.on_inbound(&Datagram::sniff(&request("INVITE", "1 INVITE")), peer_addr);
+    for tag in ["f1", "f2"] {
+        txns.on_outbound(&Datagram::sniff(&tagged(response(200, "1 INVITE", ""), tag)), peer_addr);
+    }
+    let ack = |tag: &str| {
+        let raw = String::from_utf8(request("ACK", "1 ACK")).unwrap();
+        raw.replace("z9hG4bK-c1", &format!("z9hG4bK-a{tag}"))
+            .replace("To: <sip:b@h>", &format!("To: <sip:b@h>;tag={tag}"))
+    };
+    txns.on_inbound(&Datagram::sniff(ack("f2").as_bytes()), peer_addr);
+    assert!(txns.awaits_peer(), "f1's 2xx still awaits its ACK");
+    let mut resent = Vec::new();
+    let deadline = tokio::time::Instant::now() + TokioDuration::from_secs(2);
+    while let Ok(Some(pkt)) = timeout(deadline - tokio::time::Instant::now(), peer.recv()).await {
+        resent.push(String::from_utf8_lossy(&pkt.raw).to_string());
+    }
+    assert!(resent.iter().any(|m| m.contains("tag=f1")), "f1's 2xx goes again: {resent:?}");
+    txns.on_inbound(&Datagram::sniff(ack("f1").as_bytes()), peer_addr);
+    assert!(!txns.awaits_peer(), "f1's own ACK ends the wait");
     txns.shutdown();
 }
 

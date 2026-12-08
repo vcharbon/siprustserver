@@ -139,8 +139,9 @@ pub(super) async fn respond_200_sdp(
 ///
 /// A forking callee (`fork: Some`) answers under the WINNER fork's tag, or a
 /// fresh tag for an unrung winner (adopted as the txn's dialog tag, so
-/// `uas.dialog()` keys the confirmed dialog under it), then optionally emits a losing fork's LATE `200` (distinct tag on the
-/// same transaction — §13.2.2.4: the caller ACKs then BYEs it). Both 200s share
+/// `uas.dialog()` keys the confirmed dialog under it), then optionally owes a
+/// losing fork's LATE `200` ([`send_late_loser`], distinct tag on the same
+/// transaction — §13.2.2.4: the caller ACKs then BYEs it). Both 200s share
 /// the INVITE's CSeq, so the ONE answered-awaiting-ACK obligation covers them
 /// (the wire-level per-fork ACK completeness is the RFC audit's to judge).
 pub(super) async fn answer_initial_invite(
@@ -169,16 +170,25 @@ pub(super) async fn answer_initial_invite(
     ok.try_send().await?;
     note_uas_answered(st, &uas);
     if let Some(loser) = fork.and_then(|f| f.loser_late_200) {
-        // The losing fork's LATE 200 — after the winner's, under the losing
-        // fork's own tag (the txn's sticky tag stays the winner's).
-        let mut late = uas.respond(200, "OK").with_to_tag(loser);
-        if st.offers.final_carries(offered, loser) {
-            late = late.framed(framing, sdp);
-        }
-        late.try_send().await?;
+        st.late_loser = Some((Box::new(uas), loser));
     }
     st.feed.on_answer_sent.stamp(st.ctx);
     Ok(())
+}
+
+/// The losing fork's LATE 200 the answer left owed, once the winner's ACK
+/// arrived: under the losing fork's own tag on the same transaction, the
+/// txn's sticky tag staying the winner's (RFC 3261 §13.2.2.4).
+pub(super) async fn send_late_loser(st: &mut ActorState<'_>) -> Result<(), StepError> {
+    let Some((mut uas, loser)) = st.late_loser.take() else { return Ok(()) };
+    let sdp = st.answer_body();
+    let framing = st.media.framing();
+    let offered = uas.request().sdp().is_some();
+    let mut late = uas.respond(200, "OK").with_to_tag(loser);
+    if st.offers.final_carries(offered, loser) {
+        late = late.framed(framing, sdp);
+    }
+    late.try_send().await
 }
 
 /// The bookkeeping a 2xx to a dialog-creating INVITE requires, response

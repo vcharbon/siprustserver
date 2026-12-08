@@ -27,7 +27,7 @@ fn plain_answer(d: &Disposition) -> Option<bool> {
 /// 400 ms, reliably when it answered reliably or, `reliable_ok` (the leg is
 /// offered 100rel), with 40 % chance, then answers within 1.2 s on a drawn
 /// fork or on one that never rang; with two or more forks, a losing rung fork
-/// answers right after it a fifth of the time (RFC 3261 §13.2.2.4). Returns
+/// answers once the winner is ACKed a fifth of the time (RFC 3261 §13.2.2.4). Returns
 /// whether any held callee rings reliably.
 pub fn hold_callees(
     rng: &mut Rng,

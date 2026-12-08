@@ -82,9 +82,12 @@ fn txn_key(branch: &str, method: &str) -> u64 {
     key_of((branch, method))
 }
 
-/// A dialog-scoped key: the Call-ID, hashed, and a sequence number.
-fn cid_key<N>(call_id: &str, n: N) -> (u64, N) {
-    (key_of(call_id), n)
+/// An INVITE 2xx's key: its Call-ID, hashed, and its dialog's To-tag with
+/// the CSeq number, hashed. Each fork's 2xx is a dialog of its own, its ACK
+/// carrying its To-tag (RFC 3261 §12.1.2, §13.2.2.4), so each goes again until
+/// its own ACK (§13.3.1.4).
+fn answer_key(call_id: &str, to_tag: &str, cseq: u32) -> (u64, u64) {
+    (key_of(call_id), key_of((to_tag, cseq)))
 }
 
 /// A reliable provisional's key: its Call-ID, hashed, and its early dialog's
@@ -103,9 +106,10 @@ struct TxnInner {
     /// Our in-flight client transactions, by [`txn_key`] → its resender
     /// (stopped when the response arrives).
     client: HashMap<u64, Arc<ResendCtl>>,
-    /// Our proactive 2xx (INVITE server txn) resenders, keyed by (Call-ID, CSeq
-    /// number) so the inbound ACK — which carries a *different* branch — can stop them.
-    invite_2xx: HashMap<(u64, u32), FinalResend>,
+    /// Our proactive 2xx (INVITE server txn) resenders, keyed by
+    /// [`answer_key`] so the inbound ACK — which carries a *different* branch —
+    /// stops the one of its dialog.
+    invite_2xx: HashMap<(u64, u64), FinalResend>,
     /// Our proactive NON-2xx INVITE-final resenders (RFC 3261 §17.2.1: a real UAS
     /// retransmits its non-2xx final via Timer G until the ACK arrives, giving up
     /// at Timer H = 64·T1), keyed by the INVITE's [`txn_key`]: the hop-ACK is on
@@ -123,8 +127,8 @@ struct TxnInner {
     /// with its ACK: a retransmitted INVITE is then absorbed (RFC 3261
     /// §17.2.1 Confirmed, RFC 6026 Accepted).
     server: HashMap<u64, Sent>,
-    /// ACKs we sent, keyed by (Call-ID, CSeq number), for re-ACK on a duplicate 2xx.
-    acks: HashMap<(u64, u32), Sent>,
+    /// ACKs we sent, keyed by [`answer_key`], for re-ACK on a duplicate 2xx.
+    acks: HashMap<(u64, u64), Sent>,
     /// Inbound datagrams already delivered, by branch and discriminator,
     /// hashed — duplicate detection.
     seen_in: HashSet<u64>,
@@ -264,7 +268,7 @@ impl CallTxns {
             // Proactive 2xx-until-ACK for an INVITE answer (Timer G).
             if (200..300).contains(&status) {
                 g.invite_2xx
-                    .entry(cid_key(cid, cseq))
+                    .entry(answer_key(cid, id.to_tag.unwrap_or_default(), cseq))
                     .or_insert_with(|| (self.spawn_response_resender(d, dst), server));
             }
             // Proactive non-2xx-until-ACK for an INVITE reject (Timer G, §17.2.1):
@@ -297,7 +301,10 @@ impl CallTxns {
         if method == "ACK" {
             // ACK is not a retransmitting transaction; remember it for re-ACK.
             if let (Some(cid), Some(cseq)) = (id.call_id, id.cseq) {
-                g.acks.insert(cid_key(cid, cseq), self.sent(d, dst));
+                g.acks.insert(
+                    answer_key(cid, id.to_tag.unwrap_or_default(), cseq),
+                    self.sent(d, dst),
+                );
             }
             return;
         }
@@ -387,7 +394,8 @@ impl CallTxns {
             if !g.seen_in.insert(key) {
                 if status >= 200 && is_invite {
                     if let (Some(cid), Some(cseq)) = (id.call_id, id.cseq) {
-                        if let Some(ack) = g.acks.get(&cid_key(cid, cseq)).cloned() {
+                        let key = answer_key(cid, id.to_tag.unwrap_or_default(), cseq);
+                        if let Some(ack) = g.acks.get(&key).cloned() {
                             self.send(ack, ReEmitKind::ReAck);
                         }
                     }
@@ -408,7 +416,8 @@ impl CallTxns {
                 let server = txn_key(branch, "INVITE");
                 g.invite_non2xx.remove(&server).map(|ctl| (ctl, server))
             } else {
-                let key = id.call_id.zip(id.cseq).map(|(cid, cseq)| cid_key(cid, cseq));
+                let to_tag = id.to_tag.unwrap_or_default();
+                let key = id.call_id.zip(id.cseq).map(|(cid, cseq)| answer_key(cid, to_tag, cseq));
                 key.and_then(|key| g.invite_2xx.remove(&key))
             };
             if let Some((ctl, server)) = acked {
