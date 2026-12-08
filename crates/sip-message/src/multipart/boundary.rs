@@ -36,6 +36,13 @@ impl Boundary {
         [b"--".as_slice(), self.0.as_bytes()].concat()
     }
 
+    /// Whether `text` holds the boundary, case aside, as a derived one is
+    /// held by no part in any case.
+    pub(super) fn is_held_in(&self, text: &[u8]) -> bool {
+        let boundary = self.0.to_ascii_lowercase();
+        memchr::memmem::find(&text.to_ascii_lowercase(), boundary.as_bytes()).is_some()
+    }
+
     /// A boundary no part holds, case aside, in its type, a head line or its
     /// content, and the same for the same parts: `boundary-` and the number
     /// of one `u64` as 16 lowercase hex digits, 25 of the 70 `bchars` RFC

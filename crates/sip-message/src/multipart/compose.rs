@@ -32,8 +32,8 @@ pub enum MultipartError {
     /// The caller stated a boundary off RFC 2046 §5.1.1's form, or stated
     /// the parameter with no value.
     BoundaryForm { boundary: String },
-    /// The caller stated a boundary that occurs inside a part, in a head line
-    /// or the content (RFC 2046 §5.1.1: it must not), so a line of the part
+    /// The caller stated a boundary that occurs inside a part, case aside, in
+    /// a head line or the content (RFC 2046 §5.1.1: it must not), so a line of the part
     /// could start like a delimiter that is none, or the delimiter would
     /// split a part rather than separate two.
     BoundaryInPart { boundary: String },
@@ -84,7 +84,7 @@ impl std::error::Error for MultipartError {}
 ///
 /// A container type that already names a `boundary` uses it: refused when it
 /// is off RFC 2046 §5.1.1's form or a part (a head line or its content)
-/// contains it. Otherwise the boundary is derived from the parts
+/// contains it in any case. Otherwise the boundary is derived from the parts
 /// ([`Boundary::derive`]), one no part holds.
 pub fn compose(container_type: &str, drafts: &[MultipartPart]) -> Result<Composed, MultipartError> {
     let media = MediaType::parse(&SipStr::owned(container_type)).ok();
@@ -115,17 +115,23 @@ pub(super) fn framed(content_type: &str, parts: &[Part]) -> Result<Vec<u8>, Mult
     let boundary = Boundary::parse(stated)
         .map_err(|_| MultipartError::BoundaryForm { boundary: stated.to_string() })?;
     let blocks: Vec<Vec<u8>> = parts.iter().map(block_of).collect();
-    let held = |block: &Vec<u8>| memchr::memmem::find(block, boundary.as_str().as_bytes());
-    if blocks.iter().any(|block| held(block).is_some()) {
+    if blocks.iter().any(|block| boundary.is_held_in(block)) {
         return Err(MultipartError::BoundaryInPart { boundary: stated.to_string() });
     }
     let body = Bytes::from(frame(&boundary, &blocks));
-    let read = Multipart::read(&media, &body).map_err(MultipartError::ReadBack)?;
-    if !same_parts(read.parts(), parts) {
-        return Err(MultipartError::OtherParts);
-    }
-    drop(read);
+    read_back(&media, &body, parts)?;
     Ok(Vec::from(body))
+}
+
+/// Whether `body` reads under `media` to `parts`: the same head fields, in
+/// order, and the same content; the refusal that says why not.
+fn read_back(media: &MediaType, body: &Bytes, parts: &[Part]) -> Result<(), MultipartError> {
+    let read = Multipart::read(media, body).map_err(MultipartError::ReadBack)?;
+    if same_parts(read.parts(), parts) {
+        Ok(())
+    } else {
+        Err(MultipartError::OtherParts)
+    }
 }
 
 /// `draft` as a part: each of its lines written whole

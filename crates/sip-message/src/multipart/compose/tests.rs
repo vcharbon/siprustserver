@@ -40,6 +40,64 @@ fn a_stated_boundary_held_across_a_head_line_is_refused() {
     );
 }
 
+/// A stated boundary held by a part in another case is refused, as a derived
+/// one is held by no part in any case.
+#[test]
+fn a_stated_boundary_held_in_another_case_is_refused() {
+    let shouting = note("a\r\n--X\r\nb");
+    assert_eq!(
+        compose("multipart/mixed;boundary=x", &[shouting]),
+        Err(MultipartError::BoundaryInPart { boundary: "x".into() })
+    );
+    let header = note("a").with_header("X-Note", "Bnd");
+    assert_eq!(
+        compose("multipart/mixed;boundary=bND", &[header]),
+        Err(MultipartError::BoundaryInPart { boundary: "bND".into() })
+    );
+}
+
+/// The read-back gate: framed bytes that read to other parts than those
+/// framed, or that do not read, are refused, each by its own variant.
+#[test]
+fn a_body_that_does_not_read_back_to_its_parts_is_refused() {
+    let media = MediaType::parse(&SipStr::owned("multipart/mixed;boundary=b")).unwrap();
+    let parts = [Part::try_from(&note("first")).unwrap()];
+    let body = |text: &str| Bytes::copy_from_slice(text.as_bytes());
+    let framed = "--b\r\nContent-Type: text/plain\r\n\r\nfirst\r\n--b--\r\n";
+    assert_eq!(read_back(&media, &body(framed), &parts), Ok(()));
+    let other_content = "--b\r\nContent-Type: text/plain\r\n\r\nother\r\n--b--\r\n";
+    assert_eq!(read_back(&media, &body(other_content), &parts), Err(MultipartError::OtherParts));
+    let other_head = "--b\r\nContent-Type: text/plain\r\nX-A: 1\r\n\r\nfirst\r\n--b--\r\n";
+    assert_eq!(read_back(&media, &body(other_head), &parts), Err(MultipartError::OtherParts));
+    let two = "--b\r\nContent-Type: text/plain\r\n\r\nfirst\r\n--b\r\n\r\nfirst\r\n--b--\r\n";
+    assert_eq!(read_back(&media, &body(two), &parts), Err(MultipartError::OtherParts));
+    let unclosed = "--b\r\nContent-Type: text/plain\r\n\r\nfirst\r\n";
+    assert_eq!(
+        read_back(&media, &body(unclosed), &parts),
+        Err(MultipartError::ReadBack(MultipartRefusal::NoClose))
+    );
+}
+
+/// A coded part the stack does not read, a rendered description or another
+/// type, frames as opaque content; a coded session description does not.
+#[test]
+fn only_a_part_the_stack_reads_is_held_to_identity_codings() {
+    let rendered = sdp()
+        .with_header("Content-Disposition", "render;handling=optional")
+        .with_header("Content-Encoding", "gzip");
+    let opaque = note("aGk=").with_header("Content-Transfer-Encoding", "base64");
+    let composed = compose("multipart/mixed", &[rendered.clone(), opaque.clone()]).unwrap();
+    let read = entity_parts(Some(&composed.content_type), &[], &composed.body);
+    assert_eq!(read, [rendered, opaque]);
+    let optional_session = sdp()
+        .with_header("Content-Disposition", "session;handling=optional")
+        .with_header("Content-Encoding", "gzip");
+    assert_eq!(
+        compose("multipart/mixed", &[optional_session]),
+        Err(MultipartError::Part(MultipartRefusal::ContentEncoding { coding: "gzip".into() }))
+    );
+}
+
 /// A part reads as a part of a read body would, or is never framed: a
 /// `multipart/…` content that does not read, a field stated twice that a
 /// part states once, a coded description.

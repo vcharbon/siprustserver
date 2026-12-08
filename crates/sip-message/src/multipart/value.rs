@@ -9,7 +9,7 @@
 //!   §5.1.1's form ([`Boundary::parse`]);
 //! - its delimiter lines frame it ([`framing`]): a first
 //!   delimiter opening a part, a close delimiter, no other line starting with
-//!   the delimiter;
+//!   the delimiter, and no delimiter after a bare LF or CR;
 //! - each part's head reads ([`PartHead`]), and a stated `Content-Type` is a
 //!   media type;
 //! - a part the stack reads is coded as it is read ([`coding`]);
@@ -52,7 +52,9 @@ pub struct Part {
     media: MediaType,
     content: Bytes,
     offset: usize,
-    nested: Option<Multipart>,
+    /// Boxed, so a part that frames no body holds a pointer, not an empty
+    /// [`Multipart`].
+    nested: Option<Box<Multipart>>,
 }
 
 impl Multipart {
@@ -119,7 +121,7 @@ impl Part {
 
     /// What the content reads as, when the part is `multipart/…`.
     pub fn nested(&self) -> Option<&Multipart> {
-        self.nested.as_ref()
+        self.nested.as_deref()
     }
 }
 
@@ -157,11 +159,10 @@ fn read_at(
     let shift =
         |range: Range<usize>| base.saturating_add(range.start)..base.saturating_add(range.end);
     let default = default_part_type(media);
-    let parts = framed
-        .blocks
-        .into_iter()
-        .map(|block| part_at(body, shift(block), default, &inner))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut parts = Vec::with_capacity(framed.blocks.len());
+    for block in framed.blocks {
+        parts.push(part_at(body, shift(block), default, &inner)?);
+    }
     Ok(Multipart {
         media: media.clone(),
         parts,
@@ -189,7 +190,7 @@ pub(super) fn part_at(
     let content =
         crate::checked::slice(body, content_range.clone()).ok_or(MultipartRefusal::NoPart)?;
     let nested = if media.is_multipart() {
-        Some(read_at(&media, body, content_range.clone(), depth)?)
+        Some(Box::new(read_at(&media, body, content_range.clone(), depth)?))
     } else {
         None
     };

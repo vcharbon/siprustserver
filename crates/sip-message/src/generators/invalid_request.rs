@@ -13,11 +13,12 @@ use crate::parser::custom::partial::RequestPartial;
 use crate::sip_str::SipStr;
 use crate::types::SipResponse;
 
-/// The status of the answer to a refused request.
-pub const INVALID_REQUEST_STATUS: u16 = 400;
+/// The status of the answer to a refused request whose refusal names no
+/// other.
+const INVALID_REQUEST_STATUS: u16 = 400;
 
-/// The reason phrase of the answer to a refused request.
-pub const INVALID_REQUEST_REASON: &str = "Invalid Request";
+/// The reason phrase of [`INVALID_REQUEST_STATUS`].
+const INVALID_REQUEST_REASON: &str = "Invalid Request";
 
 /// The status of the answer to a request whose body is coded in an encoding
 /// the stack does not decode.
@@ -30,7 +31,8 @@ const UNSUPPORTED_MEDIA_TYPE_REASON: &str = "Unsupported Media Type";
 /// (RFC 3261 §20.43).
 const MISCELLANEOUS_WARNING: u16 = 399;
 
-/// The answer `answer` names to the request `partial` holds: Via, From, To,
+/// The answer `answer` names, `400 Invalid Request` or `415 Unsupported
+/// Media Type`, to the request `partial` holds: Via, From, To,
 /// Call-ID and CSeq echoed as received, the top Via stamped with the packet's
 /// `source` host and port (§18.2.1, RFC 3581 §4), `to_tag` added to a To that
 /// has none (§8.2.6.2), and `Warning: 399 <warn_agent> "<reason>"` naming the
