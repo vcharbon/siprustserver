@@ -576,3 +576,43 @@ From: <sip:b@h>;tag=fb\r\nTo: <sip:a@h>;tag=ta\r\nCall-ID: c1\r\nCSeq: 5 CANCEL\
     assert_eq!(identity(&r).to_tag, Some("ta"), "the dialog's tag stands");
     assert!(response_to(&r, 200, "OK", "t9").is_none(), "a response draws none");
 }
+
+/// A header block folded and spaced as RFC 3261 §7.3.1 and §25.1 allow reads
+/// as its tidy form: the fold is one SP, and `SEMI` and `EQUAL` take
+/// whitespace around them.
+#[test]
+fn a_folded_and_spaced_head_reads_as_its_tidy_form() {
+    let raw = b"INVITE sip:bob@h SIP/2.0\r\n\
+Via \t:  SIP/2.0/UDP h:5060 \r\n\t; branch = z9hG4bK-1 \r\n\t; rport\r\n\
+From:  \"a;tag=no\" <sip:alice@h;transport=udp> \r\n\t; tag = t1\r\n\
+To: <sip:bob@h>\r\n\
+Call-ID: c1@h\r\n\
+CSeq :\t1 INVITE\r\n\
+Supported: 100rel\r\n\
+Supported: timer\r\n\r\nv=0\r\n";
+    assert_eq!(via_branch(raw).as_deref(), Some("z9hG4bK-1"));
+    assert_eq!(via_branches(raw), vec!["z9hG4bK-1".to_string()]);
+    assert_eq!(from_tag(raw), "t1");
+    assert_eq!(to_tag(raw), "");
+    assert_eq!(call_id(raw).as_deref(), Some("c1@h"));
+    assert_eq!(cseq_number(raw), Some(1));
+    assert_eq!(cseq_method_token(raw).as_deref(), Some("INVITE"));
+    assert_eq!(header_values(raw, "supported"), vec!["100rel".to_string(), "timer".to_string()]);
+}
+
+/// A datagram's identity reads through folded rows: the top Via's branch on
+/// its continuation line, the From and To tags past spaced parameters.
+#[test]
+fn an_identity_reads_through_folded_rows() {
+    let raw = b"SIP/2.0 180 Ringing\r\n\
+Via \t:  SIP/2.0/UDP h:5060 \r\n\t; branch = z9hG4bK-1 \r\n\t; rport\r\n\
+To: <sip:bob@h> \r\n\t; tag = b1\r\n\
+Call-ID:\r\n c1@h\r\n\
+CSeq :\t7\r\n INVITE\r\n\r\nv=0\r\n";
+    let id = identity(raw);
+    assert_eq!(id.status, Some(180));
+    assert_eq!(id.branch, Some("z9hG4bK-1"));
+    assert_eq!(id.to_tag, Some("b1"));
+    assert_eq!(id.call_id, Some("c1@h"));
+    assert_eq!((id.cseq, id.cseq_method), (Some(7), Some("INVITE")));
+}
