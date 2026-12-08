@@ -196,26 +196,28 @@ const WITHHELD: &[HeaderName] = &[
     // so relaying one offers it for replay in a domain that never challenged.
     HeaderName::Authorization,
     HeaderName::ProxyAuthorization,
-    // RFC 3261 §22.2 / §22.3, RFC 2617 §3.2.3: a challenge and its outcome
-    // belong to an authentication exchange this stack takes no part in; a
-    // relayed final that loses its challenge leaves as [`relayed_final`] says.
-    HeaderName::AuthenticationInfo,
-    HeaderName::WwwAuthenticate,
-    HeaderName::ProxyAuthenticate,
     // RFC 3891 §3 names a dialog by Call-ID and both tags, all of which a
     // back-to-back UA re-mints per leg: a relayed Replaces names a dialog the
     // peer never had (481).
     HeaderName::Replaces,
 ];
 
+/// A challenge and its outcome (RFC 3261 §22.2 / §22.3, RFC 2617 §3.2.3), not
+/// the peer's to receive either: each belongs to an authentication exchange
+/// this stack takes no part in. A final to an in-dialog request that loses its
+/// challenge leaves as [`relayed_final`] says.
+const WITHHELD_CHALLENGE: &[HeaderName] =
+    &[HeaderName::AuthenticationInfo, HeaderName::WwwAuthenticate, HeaderName::ProxyAuthenticate];
+
 /// The statuses whose final is defined by its challenge ([`HeaderName::defining`]).
 const CHALLENGES: [u16; 2] = [401, 407];
 
-/// The status and reason a relayed final leaves with, read on the lines it
-/// carries. A 401 or 407 carrying no line of the challenge its status is
-/// defined by leaves as 403 Forbidden: a 401 MUST carry `WWW-Authenticate` and
-/// a 407 `Proxy-Authenticate` (RFC 3261 §21.4.2, §21.4.8), and a 403 refuses
-/// where authorization will not help (§21.4.4). Any other final leaves as is.
+/// The status and reason a final relayed to the originator of an in-dialog
+/// request leaves with, read on the lines it carries. A 401 or 407 carrying no
+/// line of the challenge its status is defined by leaves as 403 Forbidden: a
+/// 401 MUST carry `WWW-Authenticate` and a 407 `Proxy-Authenticate` (RFC 3261
+/// §21.4.2, §21.4.8), and a 403 refuses where authorization will not help
+/// (§21.4.4). Any other final leaves as is.
 pub fn relayed_final<'r>(status: u16, reason: &'r str, carried: &[SipHeader]) -> (u16, &'r str) {
     let challenge = HeaderName::defining(status).filter(|_| CHALLENGES.contains(&status));
     match challenge {
@@ -367,7 +369,10 @@ pub fn relayable(name: &str, scope: RelayScope<'_>) -> bool {
     let Some(known) = HeaderName::known(name) else {
         return true;
     };
-    if known == HeaderName::Timestamp || WITHHELD.contains(&known) {
+    if known == HeaderName::Timestamp
+        || WITHHELD.contains(&known)
+        || WITHHELD_CHALLENGE.contains(&known)
+    {
         return false;
     }
     if scope.target == RelayTarget::Request && WITHHELD_ON_REQUEST.contains(&known) {
