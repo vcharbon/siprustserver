@@ -56,6 +56,9 @@ pub struct FuzzConfig {
     /// The drawn names and values may hold every character their grammar
     /// slot allows ([`crate::chars`]).
     pub all_chars: bool,
+    /// A drawn framing may be a hand-framed multipart body under lawful
+    /// oddities ([`scenario_harness::actor::ugly_framing`]).
+    pub ugly_bodies: bool,
     /// The network loses copies: a drawn instant that must follow a delivery
     /// waits past its recovery (a CANCEL past [`crate::CANCEL_AFTER_LOSS`]).
     pub lossy: bool,
@@ -112,7 +115,7 @@ impl Default for FuzzConfig {
     /// framings on half, a held ACK on a fifth, a 6000-byte
     /// header budget, legal messages only, no trains unless asked (30 at most),
     /// every target, `P-Asserted-Identity` as the name-addr header, no
-    /// free-text header, no all-chars values,
+    /// free-text header, no all-chars values, hand-framed multipart bodies,
     /// every party free to send an odd INFO, a network that loses nothing.
     fn default() -> Self {
         FuzzConfig {
@@ -136,6 +139,7 @@ impl Default for FuzzConfig {
             addr_headers: &["P-Asserted-Identity"],
             text_headers: &[],
             all_chars: false,
+            ugly_bodies: true,
             lossy: false,
         }
     }

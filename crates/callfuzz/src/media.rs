@@ -8,6 +8,7 @@
 //! parts optional to handle.
 
 use scenario_harness::actor::framing::{Extra, Framing, NoOffer};
+use scenario_harness::actor::ugly_framing::{Quirk, Quirks};
 use scenario_harness::actor::{originating_role, ActorCall};
 
 use crate::{FuzzConfig, Rng};
@@ -38,8 +39,14 @@ pub fn offer_mode(rng: &mut Rng) -> OfferMode {
     }
 }
 
-/// One drawn framing: bare four times in ten, else a multipart variant.
-pub fn framing(rng: &mut Rng) -> Framing {
+/// One drawn framing: bare four times in ten, else a multipart variant; with
+/// `ugly`, two in ten of the multipart ones are framed by hand under a drawn
+/// set of quirks.
+pub fn framing(rng: &mut Rng, ugly: bool) -> Framing {
+    if ugly && rng.chance(12) {
+        let quirks = Quirks::from_bits(rng.below(1 << Quirk::ALL.len()) as u16);
+        return Framing::Ugly { extra: extra(rng), quirks };
+    }
     match rng.below(10) {
         0..=3 => Framing::Bare,
         4..=5 => Framing::Mixed { extra: extra(rng), sdp_first: rng.chance(50) },
@@ -71,7 +78,7 @@ pub fn draw_media(
             }
             notes.push(format!("offer:{}", label(mode)));
         }
-        let f = framing(rng);
+        let f = framing(rng, config.ugly_bodies);
         if f != Framing::Bare {
             actor.media = actor.media.framed(f);
             notes.push(format!("frame({}):{}", actor.role, f.label()));

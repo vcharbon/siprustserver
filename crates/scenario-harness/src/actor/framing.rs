@@ -11,6 +11,8 @@
 
 use sip_message::multipart::{compose, MultipartPart};
 
+use super::ugly_framing::{self, Quirks};
+
 use crate::agent::{InDialogRequest, Invite, Respond};
 
 /// A part beside the description that no receiver needs to read.
@@ -65,7 +67,7 @@ impl Extra {
             .with_header("Content-Disposition", self.disposition())
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Extra::Text => "text",
             Extra::Binary => "binary",
@@ -90,6 +92,9 @@ pub enum Framing {
     /// `multipart/mixed` holding `extra` and a `multipart/alternative` whose
     /// last part is the description.
     Nested { extra: Extra },
+    /// A `multipart/mixed` body framed by hand under `quirks`
+    /// ([`super::ugly_framing`]).
+    Ugly { extra: Extra, quirks: Quirks },
 }
 
 /// A body as it goes on the wire.
@@ -116,6 +121,10 @@ impl Framing {
         let description = || MultipartPart::new("application/sdp", sdp.as_bytes().to_vec());
         let composed = match self {
             Framing::Bare => return Framed::Sdp(sdp),
+            Framing::Ugly { extra, quirks } => {
+                let (content_type, bytes) = ugly_framing::frame(extra, quirks, sdp);
+                return Framed::Body { content_type, bytes };
+            }
             Framing::Mixed { extra, sdp_first } => {
                 let mut parts = vec![extra.part(), description()];
                 if sdp_first {
@@ -150,6 +159,7 @@ impl Framing {
             }
             Framing::Alternative { extra } => format!("alt-{}", extra.label()),
             Framing::Nested { extra } => format!("nested-{}", extra.label()),
+            Framing::Ugly { extra, quirks } => format!("ugly-{}-{}", extra.label(), quirks.label()),
         }
     }
 }
@@ -241,6 +251,10 @@ mod tests {
             all.push(Framing::Mixed { extra, sdp_first: false });
             all.push(Framing::Alternative { extra });
             all.push(Framing::Nested { extra });
+            for q in super::ugly_framing::Quirk::ALL {
+                all.push(Framing::Ugly { extra, quirks: Quirks::of(&[q]) });
+            }
+            all.push(Framing::Ugly { extra, quirks: Quirks::from_bits(u16::MAX) });
         }
         all
     }
