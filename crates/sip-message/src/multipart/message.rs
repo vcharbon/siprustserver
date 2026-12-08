@@ -117,9 +117,10 @@ pub fn entity_parts(
 ///   RFC 5621 §6.1). The disposition of a multipart body or part never hides
 ///   what it frames, and a body that does not read holds none.
 ///
-/// The message's own codings are not among its inputs: a parsed message
-/// states none the stack does not decode (ingress refuses it), and a reader
-/// of a message head checks them ([`head_sdp_range`], [`description_entity`]).
+/// The message's own codings are not among its inputs: a parsed message's
+/// body that may be a description states none the stack does not decode
+/// (ingress refuses it), and a reader of a message head checks them
+/// ([`head_sdp_range`], [`description_entity`]).
 pub fn sdp_range(
     content_type: &MediaType,
     disposition: Option<&str>,

@@ -5,9 +5,9 @@
 
 use std::fmt;
 
-/// Why [`Multipart::read`](super::Multipart::read) refused a body, or why an
-/// `application/sdp` or `multipart/…` message body is refused for the codings
-/// its message states.
+/// Why [`Multipart::read`](super::Multipart::read) refused a body, or why a
+/// message body the stack reads (a `multipart/…` one, a session description
+/// candidate) is refused for the codings its message states.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MultipartRefusal {
     /// The media type read is no `multipart/…` type.
@@ -21,8 +21,8 @@ pub enum MultipartRefusal {
     NoPart,
     /// The line starting at byte `at` of the outermost body read starts with
     /// `--` and the boundary and is
-    /// neither a delimiter nor the close delimiter, or shares its CRLF with
-    /// the delimiter before it.
+    /// neither a delimiter nor the close delimiter, shares its CRLF with
+    /// the delimiter before it, or follows a bare LF or CR.
     NotADelimiter { at: usize },
     /// No close delimiter ends the body.
     NoClose,
@@ -35,8 +35,9 @@ pub enum MultipartRefusal {
     /// A `multipart/…` body or part states a `Content-Transfer-Encoding`
     /// other than `7bit`, `8bit` or `binary`.
     MultipartTransferEncoding { encoding: String },
-    /// An `application/sdp` body or part states a `Content-Transfer-Encoding`
-    /// other than an identity one, `7bit`, `8bit` or `binary`.
+    /// A session description candidate, an `application/sdp` body or part
+    /// disposed as a session's, states a `Content-Transfer-Encoding` other
+    /// than an identity one, `7bit`, `8bit` or `binary`.
     SdpTransferEncoding { encoding: String },
     /// A body or part the stack reads states a `Content-Encoding` other than
     /// `identity`, which the stack does not decode. A request refused for it
@@ -71,7 +72,7 @@ impl fmt::Display for MultipartRefusal {
             MultipartRefusal::NotADelimiter { at } => write!(
                 f,
                 "the line at byte {at} starts with `--` and the boundary and is no delimiter \
-                 line of its own (RFC 2046 §5.1.1)"
+                 line of its own, or follows a bare LF or CR (RFC 2046 §5.1.1)"
             ),
             MultipartRefusal::NoClose => {
                 write!(f, "no close delimiter ends the multipart body (RFC 2046 §5.1.1)")
@@ -89,8 +90,8 @@ impl fmt::Display for MultipartRefusal {
             ),
             MultipartRefusal::SdpTransferEncoding { encoding } => write!(
                 f,
-                "an application/sdp body or part states Content-Transfer-Encoding {encoding:?}, \
-                 not an identity encoding (RFC 2045 §6.2, RFC 5621 §3.2)"
+                "a session description body or part states Content-Transfer-Encoding \
+                 {encoding:?}, not an identity encoding (RFC 2045 §6.2, RFC 5621 §3.2)"
             ),
             MultipartRefusal::ContentEncoding { coding } => write!(
                 f,
