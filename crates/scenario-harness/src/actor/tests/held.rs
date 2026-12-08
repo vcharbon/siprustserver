@@ -166,6 +166,40 @@ async fn a_held_callee_rejects_after_its_reliable_provisional_is_pracked() {
     h.finish().await;
 }
 
+/// A held callee's reject carries the header its status requires: a 3xx its
+/// Contact, a 401 its challenge, a 415 its Accept (RFC 3261 §21).
+#[tokio::test(start_paused = true)]
+async fn a_reject_carries_the_header_its_status_requires() {
+    for (status, name, value) in [
+        (302, "Contact", "sip:moved@192.0.2.9"),
+        (401, "WWW-Authenticate", "Digest realm="),
+        (407, "Proxy-Authenticate", "Digest realm="),
+        (415, "Accept", "application/sdp"),
+    ] {
+        let h = Harness::new("actor-held-reject-required-header");
+        let alice = h.agent("alice", "127.0.0.1:5060").await;
+        let bob = h.agent("bob", "127.0.0.1:5070").await;
+        let alice_task = {
+            let (alice, bob) = (alice.clone(), bob.clone());
+            tokio::spawn(async move {
+                let mut call = alice.invite(&bob).with_sdp(OFFER_SDP).send().await;
+                let fin = call.expect(status).await;
+                let image = String::from_utf8_lossy(fin.image()).into_owned();
+                let line = image.lines().find(|l| l.starts_with(&format!("{name}:")));
+                assert!(line.is_some_and(|l| l.contains(value)), "{status} lacks {name}:\n{image}");
+            })
+        };
+        let call = plan(
+            vec![held_bob(&bob, vec![Goal::new(Barrier::None, GoalStep::Reject { status })])],
+            vec![],
+        );
+        let verdict = run_call(call, Duration::from_secs(5)).await;
+        assert!(verdict.is_ok(), "the {status} call settles, got {verdict:?}");
+        alice_task.await.expect("alice's side");
+        h.finish().await;
+    }
+}
+
 /// A PRACK that reaches a callee after its own non-2xx final names an early
 /// dialog the final ended: it draws 481.
 #[tokio::test(start_paused = true)]

@@ -87,6 +87,7 @@ mod settle;
 pub mod shared_endpoint;
 mod spec;
 mod state;
+mod status_headers;
 pub mod ugly_framing;
 mod verdict;
 

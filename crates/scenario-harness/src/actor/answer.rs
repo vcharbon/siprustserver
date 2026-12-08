@@ -82,7 +82,14 @@ pub(super) async fn reject_initial(
     mut uas: ServerTxn,
     code: u16,
 ) -> Result<(), StepError> {
-    uas.respond(code, reject_reason(code)).try_send().await?;
+    let mut final_ = uas.respond(code, reject_reason(code));
+    for (name, value) in super::status_headers::required(code) {
+        final_ = final_.with_header(name, value);
+    }
+    if (300..400).contains(&code) {
+        final_ = final_.with_contact(super::status_headers::REDIRECT_CONTACT);
+    }
+    final_.try_send().await?;
     arm_reject_final(st, &uas, code);
     st.obs.record(Observation::LegTerminated { leg: st.role }, Instant::now());
     st.scope.mark_terminated();
@@ -394,12 +401,5 @@ pub(super) fn provisional_reason(status: u16) -> &'static str {
 
 /// The stock reason phrase for a rejection disposition's status code.
 pub(super) fn reject_reason(code: u16) -> &'static str {
-    match code {
-        486 => "Busy Here",
-        603 => "Decline",
-        487 => "Request Terminated",
-        480 => "Temporarily Unavailable",
-        504 => "Server Time-out",
-        _ => "Error",
-    }
+    super::status_headers::reason(code)
 }
