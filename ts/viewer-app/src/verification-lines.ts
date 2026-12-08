@@ -1,18 +1,27 @@
 /**
  * How the pages read verification lines and cell statuses: an answer's mark,
  * a status's tone, the key a line is filtered by (its name, its answer and its
- * mark), the statuses in the order the pages list them, and the four detail
- * fields a line may state.
+ * mark), what a line says, the statuses in the order the pages list them, and
+ * the four detail fields a line may state.
  */
 import type { CellStatus, VerificationAnswer, VerificationLine } from "./api.ts"
 
-/** Each answer's mark: `✓ pass · ✗ fail · ? not checkable · … pending`. */
+/** Each answer's mark: `✓ pass · ✗ fail · ? not checkable · … pending · – not checked`. */
 export const ANSWER_MARK: Readonly<Record<VerificationAnswer, string>> = {
   pass: "✓",
   fail: "✗",
   "not-checkable": "?",
-  pending: "…"
+  pending: "…",
+  "not-checked": "–"
 }
+
+/** Whether `line` decides nothing: a waived or informative one, or one its lane does not check. */
+export const isAside = (line: Pick<VerificationLine, "answer" | "waived" | "informative">): boolean =>
+  line.waived === true || line.informative === true || line.answer === "not-checked"
+
+/** What a line says: its message, a line its lane does not check as `not checked: <the lane's reason>`. */
+export const messageOf = (line: Pick<VerificationLine, "answer" | "message">): string =>
+  line.answer === "not-checked" ? `not checked: ${line.message ?? "no reason stated"}` : line.message ?? ""
 
 /** Every status, in the order the pages list them. */
 export const STATUSES: readonly CellStatus[] = [

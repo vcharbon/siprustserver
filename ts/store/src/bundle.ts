@@ -24,7 +24,7 @@
  * it fails nothing — it is the case's `sourceFault`, passed or failed, and
  * stands beside a failing case's main error.
  */
-import { Bundle, Confrontation as Records, MainError, StepOrder } from "@sip/contracts"
+import { Bundle, Confrontation as Records, MainError, StepOrder, type Verification } from "@sip/contracts"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
@@ -57,6 +57,8 @@ export type Charges = (
 
 export interface Options {
   readonly charges?: Charges
+  /** The checks the bundle's lane does not make, each with its reason: its cells' lines say so (`cell-lines.ts`). */
+  readonly notChecked?: Verification.NotChecked
 }
 
 /** Every gating finding stands. */
@@ -315,7 +317,7 @@ export const read = Effect.fn("Bundle.read")(function*(runDir: string, options?:
             charged: restated === null ? charged : findings.filter((finding) => finding.gating),
             answered: answeredOf(yield* readJson(path.join(dir, VERIFICATIONS_FILE))),
             restated
-          })
+          }, options?.notChecked)
         }
         : {})
     })

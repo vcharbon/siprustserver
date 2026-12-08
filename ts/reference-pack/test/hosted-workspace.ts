@@ -149,14 +149,14 @@ export const CALLS_ENDED_DELAY_S = 5
  * The workspace `dir` holding the reference lane of the pack at `pack` on
  * free addresses: its runner logging, naming its pid, capturing and writing
  * its records where `written` says, `calls-ended` read
- * {@link CALLS_ENDED_DELAY_S} after each call, and the `fail-busy` collector
- * where `failing` is set.
+ * {@link CALLS_ENDED_DELAY_S} after each call, the `fail-busy` collector
+ * where `failing` is set, and the lane file ending with `tail`'s tables.
  */
-export const hostedWorkspace = async (pack: string, dir: string, written: Written, failing = false): Promise<string> => {
+export const hostedWorkspace = async (pack: string, dir: string, written: Written, failing = false, tail = ""): Promise<string> => {
   const [ingress, metrics, admin] = await freeAddresses(["udp", "tcp", "tcp"])
   const lane = fs.readFileSync(path.join(pack, "lanes", "reference.toml"), "utf8")
     .replace(`ingress = "127.0.0.1:5160"`, `ingress = "${ingress}"`) +
-    `\n[collectors.calls-ended]\ndelay_s = ${CALLS_ENDED_DELAY_S}\n`
+    `\n[collectors.calls-ended]\ndelay_s = ${CALLS_ENDED_DELAY_S}\n${tail}`
   fs.mkdirSync(path.join(dir, "lanes"), { recursive: true })
   fs.writeFileSync(path.join(dir, "lanes", "reference.toml"), lane)
   const target = (kind: string, content: string) => {

@@ -11,7 +11,11 @@
  * A required pre-check that a real-clock lane does not wire, for lack of a
  * part it needs, refuses before any pre-check runs: leaving a part out never
  * skips what a required pre-check reads of the lab. So does a pre-check the
- * job asks for that a lane excludes though it has the parts it needs.
+ * job asks for that a lane excludes though it has the parts it needs. A lane
+ * stating every check a pre-check answers among those it does not make
+ * (`[not_checked]`) runs it nowhere and is refused for it never; where no lane
+ * of the scope makes them, its lines are the scope's `not-checked` ones
+ * (`CollectorPlan.notCheckedIn`).
  */
 import type { Verification } from "@sip/contracts"
 import * as Clock from "effect/Clock"
@@ -19,7 +23,7 @@ import * as Effect from "effect/Effect"
 import * as Collector from "./collector.js"
 import type * as CollectorRun from "./collector-run.js"
 import * as CollectorPlan from "./collector-plan.js"
-import { opened } from "./collector-run.js"
+import { opened, scopeNotChecked } from "./collector-run.js"
 import type * as Lanes from "./lanes.js"
 import type * as RigPath from "./rig-path.js"
 
@@ -37,10 +41,14 @@ type Defined = RigPath.Defined<Collector.Collector>
 
 const byName = (a: Defined, b: Defined): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 
-/** Why the required pre-check `defined` is unwired on `lane`: a real-clock lane naming no part it needs; none otherwise. */
+/**
+ * Why the required pre-check `defined` is unwired on `lane`: a real-clock
+ * lane naming no part it needs and stating none of its checks among those it
+ * does not make; none otherwise.
+ */
 const lackedOn = (defined: Defined, lane: Lanes.Loaded): ReadonlyArray<Unwired> => {
   const lacks = (defined.manifest.needs ?? []).filter((kind) => !lane.parts.has(kind))
-  return lane.lane.clock !== "real" || lacks.length === 0 ? [] : [{
+  return lane.lane.clock !== "real" || lacks.length === 0 || CollectorPlan.isNotCheckedOn(defined, lane) ? [] : [{
     collector: defined.name,
     lane: lane.id,
     message: `${lane.id} names no ${lacks.join(", ")} part, which the required pre-check ${defined.name} needs (${lane.file})`
@@ -122,7 +130,9 @@ const refusalOf = (label: string, instance: CollectorRun.Instance | undefined, l
  * Runs the pre-checks `instances` of one scope, with `options`' sink and
  * locker (no judge of exports runs over a pre-check), where `unwired` is
  * empty; refuses with `unwired`'s messages, running none, otherwise. Each
- * answered entry is matched to its instance by label.
+ * answered entry is matched to its instance by label, its lines of a check
+ * its lanes do not make `not-checked` (`CollectorRun.scopeNotChecked`), which
+ * refuse nothing.
  */
 export const run = (
   instances: ReadonlyArray<CollectorRun.Instance>,
@@ -143,10 +153,11 @@ export const run = (
     }
     if (instances.length === 0) return NOTHING
     let scope: CollectorRun.Opened | undefined
-    const collected = yield* Effect.scoped(Effect.flatMap(opened(instances, { sink: options.sink, locker: options.locker }), (one) => {
+    const answered = yield* Effect.scoped(Effect.flatMap(opened(instances, { sink: options.sink, locker: options.locker }), (one) => {
       scope = one
       return one.collect({ cells: [], unread: [], failed: [] })
     }))
+    const collected = scopeNotChecked(answered, instances)
     const byLabel = new Map(instances.map((instance) => [instance.label, instance]))
     const failed: Array<string> = []
     for (const one of collected) {

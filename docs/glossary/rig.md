@@ -147,20 +147,21 @@ lane file lists).
 _Avoid_: **Check** (a declared assertion of the RFC audit), "finding".
 
 **Answer**:
-`pass`, `fail`, `not checkable` or `pending`. A collector or a judge that fails or times out
-answers `not checkable`; a verification its manifest names and nobody answered is `not
-checkable`.
-_Avoid_: "missing": whoever looked states `fail` or `not checkable`.
+`pass`, `fail`, `not checkable`, `pending` or `not checked`. A collector or a judge that fails or
+times out answers `not checkable`; a verification its manifest names and nobody answered is `not
+checkable`. A verification the lane file states it does not make (`[not_checked]`) is `not
+checked`, with the lane's reason, and never decides the cell.
+_Avoid_: "missing": whoever looked states `fail` or `not checkable`; "skipped" for `not checked`.
 
 **Not requested**:
 A verification the job's collection level or the lane did not ask for. It is no line and does not
 affect the final status; the job says why.
 
 **Final status**:
-What the verifications of a cell that ran come to, informative and waived ones aside: `pass`
-(all pass), `fail` (one fails, none pending), `fail, still verifying`, `ok so far` (none fails,
-some pending) or `unverified` (none fails or is pending, one is not checkable, or no line decides
-the cell).
+What the verifications of a cell that ran come to, informative, waived and not checked ones
+aside: `pass` (all pass), `fail` (one fails, none pending), `fail, still verifying`, `ok so far`
+(none fails, some pending) or `unverified` (none fails or is pending, one is not checkable, or no
+line decides the cell).
 
 **Cell status**:
 A cell's final status, or why it did not run: `excluded`, `not runnable`, `not ported` or `error`

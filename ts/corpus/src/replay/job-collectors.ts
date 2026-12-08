@@ -8,7 +8,8 @@
  * merged into the landed cell (`collected-cells.ts`), or handed to a caller
  * that lands its cells after them; of the job itself are the job's lines,
  * after those its pre-checks answered (`pre-checks.ts`, which run them), and
- * attachments. Their events are the job's, where a `lab-left-changed` one
+ * attachments, a line of a check every lane of its instance does not make
+ * `not-checked` (`CollectorRun.scopeNotChecked`) for the caller too. Their events are the job's, where a `lab-left-changed` one
  * marks it, and the caller is told who left the lab changed.
  *
  * A cell the work ran twice (a repeated request's passes) is read once per
@@ -94,7 +95,7 @@ export const around = <A, E, R>(request: Request<A>, work: Effect.Effect<A, E, R
       const value = yield* work
       const cells = distinct(request.cells(value))
       const over = yield* CollectedCells.describe(cells, path.basename(dir))
-      const collected = yield* scope.collect(over)
+      const collected = CollectorRun.scopeNotChecked(yield* scope.collect(over), instances)
       yield* request.answered === undefined
         ? CollectedCells.merge(CollectedCells.pendingOf(collected, cells))
         : request.answered(cells, collected)
