@@ -217,7 +217,8 @@ fn take_invite(st: &mut ActorState<'_>, uas: &ServerTxn) -> bool {
 /// requeue-on-advance auto-react (a re-recorded `InDialogRequest` observation
 /// is idempotent, so re-entry for a previously parked request is harmless).
 /// A request requiring an extension this UA does not implement is refused 420
-/// (RFC 3261 §8.2.2.3), an ACK or CANCEL aside. A BYE ending the dialog sends the
+/// (RFC 3261 §8.2.2.3), one whose body it cannot process 415 (§8.2.3), an ACK
+/// or CANCEL aside. A BYE ending the dialog sends the
 /// held PRACKs of sibling forks' reliable provisionals (RFC 3262 §4).
 pub(super) async fn react_in_dialog_request(
     st: &mut ActorState<'_>,
@@ -235,6 +236,14 @@ pub(super) async fn react_in_dialog_request(
                 .await?;
             if method == "INVITE" {
                 arm_reject_final(st, &uas, 420);
+            }
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+            return Ok(());
+        }
+        if let Some((name, value)) = super::media_types::refusal_of(uas.request()) {
+            uas.respond(415, "Unsupported Media Type").with_header(name, value).try_send().await?;
+            if method == "INVITE" {
+                arm_reject_final(st, &uas, 415);
             }
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
             return Ok(());

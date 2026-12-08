@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use callshapes::plan::TRANSIT;
+use scenario_harness::actor::media_types;
 use scenario_harness::actor::{ActorCall, Barrier, Goal, GoalStep, LegPhase};
 use scenario_harness::decoration::Decoration;
 use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
@@ -147,6 +148,32 @@ const REASONS: &[&str] = &[
     "Long reason phrase that goes on and on for well past what any status line needs to say about a plain answer",
 ];
 
+/// A body the peer's UA cannot process, so refuses 415 (RFC 3261 §8.2.3,
+/// [`media_types`]): the drawn one under an unsupported coding, a body of the
+/// unsupported type, or a multipart holding a required part of it.
+fn unprocessable(
+    rng: &mut Rng,
+    content_type: String,
+    body: Vec<u8>,
+    headers: &mut Vec<(String, String)>,
+) -> ((String, Vec<u8>), &'static str) {
+    match rng.below(3) {
+        0 => {
+            headers.push(("Content-Encoding".into(), media_types::UNSUPPORTED_ENCODING.into()));
+            ((content_type, body), "415-coding")
+        }
+        1 => ((media_types::UNSUPPORTED_TYPE.into(), b"\x00\x01fuzz\xff".to_vec()), "415-type"),
+        _ => {
+            let multipart = format!(
+                "--fz415\r\nContent-Type: text/plain\r\n\r\nread me\r\n--fz415\r\nContent-Type: \
+                 {}\r\nContent-Disposition: render;handling=required\r\n\r\n\x01\x00\r\n--fz415--\r\n",
+                media_types::UNSUPPORTED_TYPE
+            );
+            (("multipart/mixed;boundary=fz415".into(), multipart.into_bytes()), "415-part")
+        }
+    }
+}
+
 /// One drawn party sends an INFO with an odd body on its confirmed dialog,
 /// ahead of its BYE, requiring an extension no party implements of its UAS
 /// or of a proxy on the path with `config.unknown_require_pct` percent; a
@@ -166,8 +193,17 @@ fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mu
     else {
         return;
     };
-    let (content_type, body, label) = payload::body(rng, config.illegal);
+    let (mut content_type, mut body, mut label) = payload::body(rng, config.illegal);
     let mut headers = Vec::new();
+    if rng.chance(config.unprocessable_pct) {
+        let (refused, l) = unprocessable(rng, content_type, body, &mut headers);
+        (content_type, body, label) = (refused.0, refused.1, l);
+    }
+    if rng.chance(25) {
+        let lang = *rng.pick(&["fr", "en-GB, x-klingon", "zh-Hant-TW", "i-default"]);
+        headers.push(("Content-Language".to_string(), lang.to_string()));
+        notes.push("info-lang".to_string());
+    }
     if rng.chance(50) {
         let (name, value, l) = payload::header(rng, config.all_chars);
         headers.push((name, value));

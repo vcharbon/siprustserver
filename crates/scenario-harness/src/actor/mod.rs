@@ -64,6 +64,7 @@ mod held_acks;
 mod held_pracks;
 mod ledger;
 mod lost_provisional;
+pub mod media_types;
 mod observation;
 mod observe;
 mod offers;

@@ -58,6 +58,9 @@ pub(crate) fn refusals(call: &ActorCall) -> Vec<(Requester, &'static str, u16)> 
         if requires_unknown {
             out.push((own, "INFO", 420));
         }
+        if a.goals.iter().any(|g| unprocessable(&g.step)) {
+            out.push((own, "INFO", 415));
+        }
         let mut holds = !a.delayed.is_empty();
         for (method, answer) in [("INVITE", a.answers.reinvite), ("UPDATE", a.answers.update)] {
             out.extend(answer.refuse.map(|code| (peer, method, code)));
@@ -160,6 +163,20 @@ pub fn seal_bounded(
     drawn().lock().unwrap_or_else(PoisonError::into_inner).insert(token.to_string(), draw);
 }
 
+/// Whether `step` is an in-dialog request whose body the peer's UA refuses
+/// 415 ([`scenario_harness::actor::media_types::refusal`]).
+fn unprocessable(step: &GoalStep) -> bool {
+    let GoalStep::InDialog { content_type: Some(ct), body, headers, .. } = step else {
+        return false;
+    };
+    let named =
+        |name: &'static str| headers.iter().filter(move |(n, _)| n.eq_ignore_ascii_case(name));
+    let disposition = named("Content-Disposition").next().map(|(_, v)| v.as_str());
+    let codings = named("Content-Encoding").flat_map(|(_, v)| v.split(','));
+    let body = body.as_deref().unwrap_or_default();
+    scenario_harness::actor::media_types::refusal(ct, disposition, codings, body).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +187,28 @@ mod tests {
         assert_eq!(seed_of_call_id("term1-fz-0123456789abcdef-0-1@x"), Some(0x0123_4567_89ab_cdef));
         assert_eq!(seed_of_call_id("fz-00ff-3-77@fuzz.invalid"), None);
         assert_eq!(seed_of_call_id("plain@host"), None);
+    }
+
+    fn info(content_type: &str, body: &[u8], headers: &[(&str, &str)]) -> GoalStep {
+        GoalStep::InDialog {
+            method: sip_message::generators::InDialogMethod::Info,
+            content_type: Some(content_type.into()),
+            body: Some(body.to_vec()),
+            headers: headers.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
+        }
+    }
+
+    #[test]
+    fn a_body_the_peer_cannot_process_is_owed_its_415() {
+        use scenario_harness::actor::media_types::{UNSUPPORTED_ENCODING, UNSUPPORTED_TYPE};
+        assert!(unprocessable(&info(
+            "text/plain",
+            b"x",
+            &[("Content-Encoding", UNSUPPORTED_ENCODING)]
+        )));
+        assert!(unprocessable(&info(UNSUPPORTED_TYPE, b"\x00", &[])));
+        let optional = [("Content-Disposition", "render;handling=optional")];
+        assert!(!unprocessable(&info(UNSUPPORTED_TYPE, b"\x00", &optional)));
+        assert!(!unprocessable(&info("text/plain", b"x", &[("Content-Language", "fr")])));
     }
 }
