@@ -261,4 +261,13 @@ describe("a required pre-check a lane names no part of", () => {
     expect(PreCheck.unwiredOf(rig, [declared])).toEqual([])
     expect(CollectorPlan.jobPlanOf(rig, [declared], "/j", "/j").map((instance) => instance.id)).not.toContain("required-check")
   })
+
+  it("states its check not-checked of the job where no lane of the job makes it, and not where one does", async () => {
+    const { rig } = await samples()
+    const declared: Lanes.Loaded = { ...real(laneOf("bare")), notChecked: new Map([["required-check", "no store on this lane"]]) }
+    const making = real(laneOf("stored", { [STORE]: "targets/x.toml" }))
+    expect([...PreCheck.unmadeOn(rig, [declared], "job")]).toEqual([["required-check", "no store on this lane"]])
+    expect([...PreCheck.unmadeOn(rig, [declared, making], "job")]).toEqual([])
+    expect([...PreCheck.unmadeOn(rig, [declared], "batch")]).toEqual([])
+  })
 })

@@ -16,7 +16,7 @@
  * lane it did not load wires no collector.
  */
 import { Verification } from "@sip/contracts"
-import { Collection, CollectorPlan, type CollectorRun, JudgePlan, Lanes, PreCheck, type RigPath, type ScopeJudging } from "@sip/rig"
+import { Collection, type Collector, CollectorPlan, type CollectorRun, JudgePlan, Lanes, PreCheck, type RigPath, type ScopeJudging } from "@sip/rig"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -63,11 +63,17 @@ export interface Interface {
   readonly onDemandOn: (lane: string) => Effect.Effect<ReadonlyArray<string>>
   /** The checks `lane` does not make, each with its reason (`[not_checked]`); none where absent or the lane states none. */
   readonly notChecked?: (lane: string) => Verification.NotChecked
+  /** The checks of the pre-checks of `scope` that none of `lanes` makes (`PreCheck.unmadeOn`); none where absent. */
+  readonly unmade?: (lanes: ReadonlyArray<string>, scope: Collector.Scope) => Verification.NotChecked
 }
 
 /** The checks `lane` does not make as `seam` states them: none where it states none. */
 export const notCheckedOn = (seam: Interface, lane: string): Verification.NotChecked =>
   seam.notChecked?.(lane) ?? Verification.CHECKS_ALL
+
+/** The checks of `seam`'s pre-checks of `scope` that none of `lanes` makes: none where it states none. */
+export const unmadeOn = (seam: Interface, lanes: ReadonlyArray<string>, scope: Collector.Scope): Verification.NotChecked =>
+  seam.unmade?.(lanes, scope) ?? Verification.CHECKS_ALL
 
 export class Service extends Context.Service<Service, Interface>()("@sip/corpus/Collectors") {}
 
@@ -159,7 +165,8 @@ export const of = (
     notChecked: (lane) => {
       const found = byId.get(lane)
       return found === undefined ? Verification.CHECKS_ALL : Lanes.notCheckedOf(found)
-    }
+    },
+    unmade: (named, scope) => PreCheck.unmadeOn(rig, loaded(named), scope)
   }
 }
 

@@ -13,7 +13,9 @@
  * skips what a required pre-check reads of the lab. So does a pre-check the
  * job asks for that a lane excludes though it has the parts it needs. A lane
  * stating every check a pre-check answers among those it does not make
- * (`[not_checked]`) runs it nowhere and is refused for it never.
+ * (`[not_checked]`) runs it nowhere and is refused for it never; where no lane
+ * of the scope makes them, its lines are the scope's `not-checked` ones
+ * ({@link unmadeOn}).
  */
 import type { Verification } from "@sip/contracts"
 import * as Clock from "effect/Clock"
@@ -22,7 +24,7 @@ import * as Collector from "./collector.js"
 import type * as CollectorRun from "./collector-run.js"
 import * as CollectorPlan from "./collector-plan.js"
 import { opened } from "./collector-run.js"
-import type * as Lanes from "./lanes.js"
+import * as Lanes from "./lanes.js"
 import type * as RigPath from "./rig-path.js"
 
 /** Whether `instance` is a pre-check: `at = "before"`. */
@@ -78,6 +80,26 @@ export const unwiredOf = (
     ...required.flatMap((defined) => lackedOn(defined, lane)),
     ...askedFor.flatMap((defined) => excludedOn(defined, lane))
   ])
+}
+
+/**
+ * The checks of the pre-checks of `scope` that none of `lanes` makes, each
+ * with the first lane's reason: the lines the scope states `not-checked`
+ * (`Verification.withNotChecked`), as no pre-check runs to answer them.
+ */
+export const unmadeOn = (
+  rig: RigPath.RigPath,
+  lanes: ReadonlyArray<Lanes.Loaded>,
+  scope: Collector.Scope
+): Verification.NotChecked => {
+  const first = lanes[0]
+  if (first === undefined) return new Map()
+  const reasons = Lanes.notCheckedOf(first)
+  const unmade = [...rig.collectors.values()]
+    .filter((defined) => defined.manifest.at === "before" && defined.manifest.scope === scope)
+    .filter((defined) => lanes.every((lane) => CollectorPlan.isNotCheckedOn(defined, lane)))
+    .sort(byName)
+  return new Map(unmade.flatMap((defined) => Collector.answeredBy(defined.manifest).map((name) => [name, reasons.get(name)!] as const)))
 }
 
 /** What a scope's pre-checks came to. */

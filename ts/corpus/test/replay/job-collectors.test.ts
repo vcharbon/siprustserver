@@ -69,6 +69,7 @@ const labOf = async (steps: {
   readonly clock?: "real" | "simulated"
   readonly exclude?: ReadonlyArray<string>
   readonly claimed?: boolean
+  readonly notChecked?: ReadonlyMap<string, string>
 }) => {
   const root = fs.mkdtempSync(path.join(TREE, "rig-"))
   const dir = path.join(root, "collectors", "lab")
@@ -109,7 +110,8 @@ const labOf = async (steps: {
     },
     parts: new Map(),
     operations: new Map(),
-    capabilities: new Set()
+    capabilities: new Set(),
+    ...(steps.notChecked === undefined ? {} : { notChecked: steps.notChecked })
   }
   return {
     layer: Collectors.layerOf(rig, [lane]),
@@ -277,6 +279,32 @@ describe.skipIf(!served)("a job's pre-checks", () => {
       return yield* PreChecks.job({ job, dir: path.join(TREE, `job${job}`), lanes: [LANE] })
     }))
     expect(refused).toBe(`${LANE} names no records-store part, which the required pre-check lab-own needs (lanes/${LANE}.toml)`)
+    expect(lab.trace()).toEqual([])
+  })
+
+  it("run nowhere and refuse nothing where the lane does not make a required one's check, the job's line of it not-checked", async () => {
+    const reason = "this lab keeps no record store"
+    const lab = await labOf({
+      collect: "exit 0",
+      close: "exit 0",
+      preCheck: "exit 0",
+      needs: "records-store",
+      clock: "real",
+      notChecked: new Map([["lab-own", reason]])
+    })
+    const { refused, jobLines, stated } = await withStore(lab.layer, Effect.gen(function*() {
+      const job = yield* jobOf
+      const refused = yield* PreChecks.job({ job, dir: path.join(TREE, `job${job}`), lanes: [LANE] })
+      const seam = yield* Collectors.Service
+      return {
+        refused,
+        jobLines: yield* Effect.flatMap(Verifications.Service, (lines) => lines.of({ scope: "job", jobId: job })),
+        stated: [[...Collectors.notCheckedOn(seam, LANE)], [...Collectors.notCheckedOn(seam, "elsewhere")]]
+      }
+    }))
+    expect(refused).toBeUndefined()
+    expect(jobLines).toEqual([{ name: "lab-own", source: "lane", answer: "not-checked", message: reason }])
+    expect(stated).toEqual([[["lab-own", reason]], []])
     expect(lab.trace()).toEqual([])
   })
 

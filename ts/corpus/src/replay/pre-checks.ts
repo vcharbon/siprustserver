@@ -7,13 +7,15 @@
  * and attachments, after any it holds; their events are the job's. A refusal
  * of theirs (`PreCheck.run`) refuses the job with its message, as does a
  * required pre-check, of either scope, that a real-clock lane of the job
- * names no part of, and one the job asks for that a lane excludes.
+ * names no part of, and one the job asks for that a lane excludes. A
+ * pre-check none of the job's lanes makes runs nowhere, and its lines are the
+ * job's `not-checked` ones (`PreCheck.unmadeOn`).
  *
  * A capture replay runs them once its lane is held ({@link forReplay}, from
  * `build.ts` `session`), so nothing it checked changes before its first call.
  * A batch's own pre-checks run in the batch driver (`lane-batch.ts`).
  */
-import type { Attachment, Verification } from "@sip/contracts"
+import { type Attachment, Verification } from "@sip/contracts"
 import { PreCheck } from "@sip/rig"
 import { Attachments, JobEvents, Verifications } from "@sip/store"
 import * as Cause from "effect/Cause"
@@ -77,6 +79,8 @@ export const job = (request: Request) =>
     const instances = (yield* seam.job(request.lanes, path.join(dir, "collectors"), dir, request.asked))
       .filter(PreCheck.isPreCheck)
     const unwired = yield* seam.unwired(request.lanes, request.asked)
+    const unmade = Verification.withNotChecked([], Collectors.unmadeOn(seam, request.lanes, "job"))
+    if (request.job !== undefined) yield* answerJob(request.job, dir, { verifications: unmade, attachments: [] })
     if (instances.length === 0 && unwired.length === 0) return undefined
     const events = yield* JobEvents.Service
     const checked = yield* PreCheck.run(instances, unwired, {

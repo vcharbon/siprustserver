@@ -18,7 +18,8 @@
  * process stood for holds one verification line per gate its end read, and
  * one for its end itself where that says what no gate does ({@link linesOf});
  * a line of a check its lane does not make reads `not-checked` for the lane's
- * reason (`Verification.notCheckedOf`).
+ * reason (`Verification.notCheckedOf`), and each of its pre-checks' it holds
+ * no line of is added so.
  *
  * The rig's batch-scope collectors (`@sip/rig` `CollectorRun`, ADR-0060
  * appendix §3) open once the lane stood, collect over the batch's cells once
@@ -157,6 +158,8 @@ export interface Request<A, E, R, EC = never, RO = never, RC = never> {
   readonly collectors?: Collectors<A, RC>
   /** The checks the lane does not make, each with its reason: the batch's lines of them read `not-checked`. */
   readonly notChecked?: Verification.NotChecked
+  /** Of those, the batch's pre-checks' (`PreCheck.unmadeOn`): a `not-checked` line each, as no pre-check answers them. */
+  readonly unmade?: Verification.NotChecked
   /** Drives the batch's cells on what the lane stood. */
   readonly drive: (stood: Stood) => Effect.Effect<Driven<A>, E, R>
 }
@@ -283,7 +286,10 @@ export const run = <A, E, R, EC = never, RO = never, RC = never>(
     }
     const batches = yield* Batches.Service
     const stated = (lines: ReadonlyArray<Verification.Verification>) =>
-      Verification.notCheckedOf(lines, request.notChecked ?? Verification.CHECKS_ALL)
+      Verification.withNotChecked(
+        Verification.notCheckedOf(lines, request.notChecked ?? Verification.CHECKS_ALL),
+        request.unmade ?? Verification.CHECKS_ALL
+      )
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function*() {
         const id = yield* batches.open(row)

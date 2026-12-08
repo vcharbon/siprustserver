@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
-import { CellHost } from "../deployment/index.js"
+import { CellHost, Collectors } from "../deployment/index.js"
 
 interface BundleOnDisk {
   readonly capture: string
@@ -86,11 +86,21 @@ const timestamps = Effect.fn("BundleImport.timestamps")(function*(dir: string) {
   }
 })
 
-/** Every bundle under `sessions` no row records yet, imported; a bundle stating no lane is `lane`'s. */
+/**
+ * Every bundle under `sessions` no row records yet, imported; a bundle stating
+ * no lane is `lane`'s, and the lines of each check its lane does not make
+ * read `not-checked` (`Collectors.notCheckedOn`).
+ */
 export const importBundles = Effect.fn("BundleImport.importBundles")(function*(sessions: string, lane: string) {
   const runs = yield* Runs.Service
   const host = yield* CellHost.Service
+  const seam = yield* Collectors.Service
   const path = yield* Path.Path
+  const readOf = (dir: string, fallback: string) =>
+    Effect.flatMap(Bundle.read(dir, { charges: host.charges }), (read) => {
+      const notChecked = Collectors.notCheckedOn(seam, read.lane ?? fallback)
+      return notChecked.size === 0 ? Effect.succeed(read) : Bundle.read(dir, { charges: host.charges, notChecked })
+    })
   const known = new Set((yield* runs.allBundles).map((row) => row.bundlePath))
   const bundles = yield* listBundles(sessions)
   let imported = 0
@@ -100,7 +110,7 @@ export const importBundles = Effect.fn("BundleImport.importBundles")(function*(s
       alreadyRecorded += 1
       continue
     }
-    const reading = yield* Bundle.read(bundle.dir, { charges: host.charges })
+    const reading = yield* readOf(bundle.dir, lane)
     const capture = yield* captureOf(
       path.dirname(bundle.dir),
       bundle.capture,

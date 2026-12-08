@@ -39,7 +39,7 @@
  * its own directory, each cell's bundle its own (`attempts.ts`).
  */
 import { Verification } from "@sip/contracts"
-import { type CellCollectors, CollectorPlan, type LaneCatalog, Lanes, type LaneView } from "@sip/rig"
+import { type CellCollectors, CollectorPlan, type LaneCatalog, Lanes, type LaneView, PreCheck } from "@sip/rig"
 import { ReplayCli } from "@sip/toolchain"
 import { CollectedCells, CollectorIo, Collectors } from "@sip/corpus"
 import * as LaneBatch from "@sip/corpus/replay/lane-batch"
@@ -373,6 +373,7 @@ const simulated = <C extends Cell, L extends LaneView.View, R>(
       lane: found.id,
       stand: undefined,
       notChecked,
+      unmade: PreCheck.unmadeOn(context.catalog.rig, [found.loaded], "batch"),
       ...(yield* rigCollectorsOf(pack, lane, found, placed, context, (ended: ReadonlyArray<Ended>) => ended)),
       drive: () =>
         Effect.map(
@@ -438,6 +439,7 @@ const replayed = <C extends Cell, L extends LaneView.View, R>(
     const batch = yield* inBatch(context, placed.map((p) => p.cell), {
       lane: name,
       notChecked: Lanes.notCheckedOf(found.loaded),
+      unmade: PreCheck.unmadeOn(context.catalog.rig, [found.loaded], "batch"),
       stand: {
         under: batchDirOf(context.root, lane, context.attempt),
         memoryMax: CELL_MEMORY_MAX,

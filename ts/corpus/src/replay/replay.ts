@@ -513,6 +513,7 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
   const ended = yield* LaneBatch.run({
     lane: options.lane,
     notChecked: yield* Effect.map(Collectors.Service, (seam) => Collectors.notCheckedOn(seam, options.lane)),
+    unmade: yield* Effect.map(Collectors.Service, (seam) => Collectors.unmadeOn(seam, [options.lane], "batch")),
     ...(cells.length === 0 ? {} : { row: { ...request.owner, lane: options.lane, cells: cells.map(cellName) } }),
     stand: merged === undefined
       ? undefined

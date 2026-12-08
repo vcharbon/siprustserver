@@ -569,6 +569,33 @@ describe.skipIf(!served)("the pre-checks of a batch", () => {
     expect(lines.map((line) => `${line.name} ${line.answer}`)).toEqual(["target-up pass", "lab-check pass"])
   })
 
+  it("leave the batch a not-checked line of each check its lane does not make: one answered, one no pre-check ran for", async () => {
+    endingAs({})
+    const collectors = await labCollectors(false, "up")
+    const lines = await withStore(Effect.gen(function*() {
+      const job = yield* jobOf
+      yield* LaneBatch.run({
+        lane: STANDS,
+        row: { jobId: job, lane: STANDS, cells: ["a"] },
+        stand,
+        collectors,
+        notChecked: new Map([["lab-check", "no lab here"], ["store-check", "no store here"]]),
+        unmade: new Map([["store-check", "no store here"]]),
+        drive: driveOn(STANDS)
+      })
+      const [row] = yield* Effect.flatMap(Batches.Service, (batches) => batches.ofJob(job))
+      const sql = yield* SqlClient
+      return yield* sql<{ name: string; source: string; answer: string; message: string | null }>`
+        SELECT name, source, answer, message FROM verifications WHERE scope = 'batch' AND batch_id = ${row!.id} ORDER BY ordinal
+      `
+    }))
+    expect(lines.map((line) => [line.name, line.source, line.answer, line.message])).toEqual([
+      ["target-up", "target-up", "pass", null],
+      ["lab-check", "lab", "not-checked", "no lab here"],
+      ["store-check", "lane", "not-checked", "no store here"]
+    ])
+  })
+
   it("close the row of a batch interrupted while they run, standing nothing", async () => {
     endingAs({})
     const collectors = await labCollectors(false, "slow")
