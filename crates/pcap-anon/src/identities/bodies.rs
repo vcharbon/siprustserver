@@ -1,7 +1,7 @@
 //! What a datagram's body carries, read through the `sip-message` seam: every
 //! part's media type, the byte span of its content and of each of its entity
 //! header values within the datagram — one part for a single body, each MIME
-//! part of a multipart one. The anonymiser understands some media types
+//! part of a multipart one, nested ones part by part. The anonymiser understands some media types
 //! ([`understood`]), and those the deployment states ([`BodyTypes`]); it
 //! redacts every other part whole. From an understood part harvest reads its
 //! entity headers as a message's, an SDP part's free-form fields and its
@@ -117,23 +117,42 @@ fn framed(msg: &SipMessage, raw: &[u8]) -> Option<Framed> {
 }
 
 /// Every body part of a parsed datagram, `raw` being its bytes: each part of
-/// a multipart body that reads, and otherwise the whole body as one part of
-/// the type it states (none when it states none), so a multipart body that
-/// does not read is one part of its container type, understood by no reader.
+/// a multipart body that reads, a nested multipart part as its head (its
+/// content empty) followed by its own parts, at every level; otherwise the
+/// whole body as one part of the type it states (none when it states none),
+/// so a multipart body that does not read is one part of its container type,
+/// understood by no reader.
 pub(super) fn parts_of(msg: &SipMessage, raw: &[u8]) -> Vec<BodyPart> {
     let Some(Framed { base, media, read }) = framed(msg, raw) else { return Vec::new() };
     if let Some(Ok(read)) = read {
-        return read.parts().iter().map(|p| part_at(base, p)).collect();
+        let mut parts = Vec::new();
+        flatten_into(base, &read, &mut parts);
+        return parts;
     }
     let media_type = media.map(|m| media_of(m.token())).unwrap_or_default();
     vec![BodyPart { media_type, start: base, end: raw.len(), headers: Vec::new() }]
 }
 
+/// Each part of `read`, a body starting at `base` of its datagram, pushed
+/// onto `out` in wire order: a nested multipart one as its head, then its
+/// parts.
+fn flatten_into(base: usize, read: &Multipart, out: &mut Vec<BodyPart>) {
+    for part in read.parts() {
+        out.push(part_at(base, part));
+        if let Some(nested) = part.nested() {
+            flatten_into(base, nested, out);
+        }
+    }
+}
+
 /// `part` of a body starting at `base` of its datagram, its spans the
-/// datagram's.
+/// datagram's; the content of a nested multipart part is empty, its parts
+/// and what lies outside them being read on their own.
 fn part_at(base: usize, part: &Part) -> BodyPart {
     let shift = |span: Range<usize>| base + span.start..base + span.end;
-    let content = shift(part.range());
+    let range = part.range();
+    let content =
+        if part.nested().is_some() { shift(range.start..range.start) } else { shift(range) };
     BodyPart {
         media_type: media_of(part.media().token()),
         start: content.start,
@@ -149,13 +168,25 @@ fn part_at(base: usize, part: &Part) -> BodyPart {
 
 /// The byte ranges of a parsed datagram's multipart body, `raw` being its
 /// bytes, that no part and no delimiter line covers: the preamble and what
-/// follows the close delimiter ([`Multipart::epilogue`]), or the whole body
-/// when it does not read. Nothing for a single body.
+/// follows the close delimiter ([`Multipart::epilogue`]) of the body and of
+/// every nested multipart part, or the whole body when it does not read.
+/// Nothing for a single body.
 pub(super) fn outside_parts_of(msg: &SipMessage, raw: &[u8]) -> Vec<Range<usize>> {
     let Some(Framed { base, read: Some(read), .. }) = framed(msg, raw) else { return Vec::new() };
     let Ok(read) = read else { return std::iter::once(base..raw.len()).collect() };
-    let spans = [read.preamble(), read.epilogue()].into_iter().filter(|r| !r.is_empty());
-    spans.map(|r| base + r.start..base + r.end).collect()
+    let mut spans = Vec::new();
+    outside_into(&read, &mut spans);
+    spans.into_iter().filter(|r| !r.is_empty()).map(|r| base + r.start..base + r.end).collect()
+}
+
+/// The preamble and epilogue of `read` and of every nested multipart part,
+/// pushed onto `out` in wire order.
+fn outside_into(read: &Multipart, out: &mut Vec<Range<usize>>) {
+    out.push(read.preamble());
+    for nested in read.parts().iter().filter_map(Part::nested) {
+        outside_into(nested, out);
+    }
+    out.push(read.epilogue());
 }
 
 /// Harvest the names and numbers the understood parts of `msg` carry.

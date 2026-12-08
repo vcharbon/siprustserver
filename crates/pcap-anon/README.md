@@ -69,8 +69,10 @@ sipflow --to-pcap capture.anon.flows.json --out capture.anon.pcap
   `Replaces` and the related ones. Each word is mapped one to one, so no
   two dialogs merge.
 - **Bodies.** It reads SDP, sipfrag, media-server control (MSCML), DTMF
-  relay and eCall control, plus the types that the profile states. It
-  redacts any other part whole to `x` and keeps its framing and line
+  relay and eCall control, plus the types that the profile states, and a
+  nested multipart body part by part. It redacts any other part whole:
+  letters become `x` and digits `0`, and spaces, line breaks and
+  punctuation stay, so the message still parses with its framing and line
   lengths.
 - **Base64 text.** A base64 run (one alphabet, eight characters or more, a
   letter in it, not hex digits alone) whose decoding is UTF-8 text with no
@@ -209,7 +211,8 @@ These are documented and not handled:
   reason phrase.
 - A value that is hex-encoded outside a User-to-User payload, and the
   letters of a text User-to-User payload.
-- The length of each line of a redacted part.
+- The shape of each line of a redacted part: its length, and where its
+  spaces, digits and punctuation stand.
 - The path of a URL.
 - The free words of a vendor header value outside a quoted string.
 - In a header the tool does not know, a number written with separators
