@@ -178,58 +178,6 @@ fn cseq_line(raw: &[u8]) -> Option<String> {
     None
 }
 
-/// Selective intake-shed classifier: whether a raw datagram is a NEW-DIALOG,
-/// NON-EMERGENCY INVITE — the only class a depth-watermarked pre-ingress hook
-/// may drop under overload. Called per-datagram at the socket pump, zero
-/// allocation; `false` = admit.
-///
-/// `true` requires ALL of: the canonical `INVITE ` request line
-/// ([`crate::preparse::is_invite_request_buffer`]), a To header (full or
-/// compact `t` form, like [`to_tag`]) WITHOUT a `tag=` parameter (new
-/// dialog), and no emergency Resource-Priority — any `Resource-Priority`
-/// header (case-insensitive name, comma-separated r-values) carrying an
-/// emergency r-value classifies exactly as [`crate::emergency`]'s
-/// parsed-side check. Everything else — in-dialog requests, responses,
-/// other methods, emergency INVITEs, truncated/garbage datagrams — is
-/// admitted (garbage is cheap to admit; the parse layer discards it).
-pub fn is_sheddable_new_invite(raw: &[u8]) -> bool {
-    if !crate::preparse::is_invite_request_buffer(raw) {
-        return false;
-    }
-    let mut lines = raw.split(|&b| b == b'\n');
-    lines.next(); // request line
-    let mut tagless_to_seen = false;
-    for line in lines {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.is_empty() {
-            break; // end of headers
-        }
-        let Some((name, value)) = field(line) else { continue };
-        let name = name.trim_ascii();
-        if name.eq_ignore_ascii_case(b"to") || name.eq_ignore_ascii_case(b"t") {
-            if contains_ignore_ascii_case(value, b"tag=") {
-                return false; // in-dialog
-            }
-            tagless_to_seen = true;
-        } else if name.eq_ignore_ascii_case(b"resource-priority")
-            && value.split(|&b| b == b',').any(|rv| {
-                crate::emergency::EMERGENCY_RPH_TOKENS
-                    .iter()
-                    .any(|tok| rv.trim_ascii().eq_ignore_ascii_case(tok.as_bytes()))
-            })
-        {
-            return false; // emergency
-        }
-    }
-    tagless_to_seen
-}
-
-/// ASCII-case-insensitive substring search, allocation-free. `needle` must be
-/// non-empty.
-fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
-}
-
 /// The longest `X-Trace-Sample` value [`trace_sample_rate`] reads. A rate is a
 /// short float; anything longer states something this reader will not act on.
 pub const TRACE_SAMPLE_VALUE_CAP: usize = 32;

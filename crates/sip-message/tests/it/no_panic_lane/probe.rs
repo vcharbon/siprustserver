@@ -455,7 +455,6 @@ fn sniffs(raw: &[u8], d: &mut Digest) {
             sniff::rack_cseq(raw),
         ),
     );
-    d.note("sheddable", &sniff::is_sheddable_new_invite(raw));
     d.note("trace-rate", &sniff::trace_sample_rate(raw));
     d.note("branches", &(sniff::via_branch(raw), sniff::via_branches(raw)));
     for at in
