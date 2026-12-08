@@ -22,7 +22,9 @@ that content: a report the peer must get, such as the end of a transfer, was los
    leaves again as it left, as a new client transaction (a new branch, a Via stamped afresh)
    under the dialog's next CSeq. The resend's record carries `resent`: its 500 is its answer.
 2. **The 500 is the framework's.** No rule reads it, as no rule reads a ladder rung. A NOTIFY
-   resent keeps the requests queued behind it waiting for the resend's final.
+   resent keeps the requests queued behind it waiting for the resend's final. A NOTIFY whose
+   subscription sent a later report, past the wait's cap, is not resent: it would land after
+   that report.
 3. **Only requests that carry no session state.** INFO, MESSAGE, NOTIFY and an OPTIONS other
    than the keepalive probe. A BYE ends its dialog, a PRACK acknowledges its provisional under
    RFC 3262, an UPDATE is an offer. The keepalive probe's answer, any answer, is what it asked.

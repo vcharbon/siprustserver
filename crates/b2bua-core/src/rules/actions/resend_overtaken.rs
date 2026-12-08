@@ -13,7 +13,7 @@
 //! provisional under RFC 3262's own rules, an UPDATE is an offer.
 
 use call::helpers::{add_record, bump_our_cseq, close_record, RecordHolder, Resolved};
-use call::{Call, DialogId, DialogState, RequestRecord, TxnKind};
+use call::{Call, Dialog, DialogId, DialogState, RequestRecord, TxnKind};
 use sip_message::header::{CSeq, Via};
 use sip_message::{Method, SipMessage, SipRequest};
 
@@ -109,7 +109,9 @@ impl ActionExecutor<'_> {
 /// Whether `record`, kept on `leg_id`'s dialog `id`, is an own request of a
 /// [`RESENT`] method, neither the keepalive probe nor itself a resend, on a
 /// confirmed dialog of a leg not going away, that a request numbered above
-/// it on that dialog left after.
+/// it on that dialog left after. A NOTIFY is one while its subscription's
+/// last NOTIFY is still it: a later report of that subscription that left
+/// past the wait's cap stands over it.
 fn overtaken(call: &Call, leg_id: &str, id: &DialogId, record: &RequestRecord) -> bool {
     let resendable = record.is_own()
         && RESENT.contains(&record.method.as_str())
@@ -119,8 +121,13 @@ fn overtaken(call: &Call, leg_id: &str, id: &DialogId, record: &RequestRecord) -
     if call::helpers::leg_is_going_away(call.state, leg) {
         return false;
     }
+    let cseq = record.outbound_cseq;
+    let last_report =
+        |d: &Dialog| d.subscriptions.iter().any(|s| s.notify.is_some_and(|n| n.cseq == cseq));
     leg.dialogs.by_tags(&id.our_tag, &id.peer_tag).is_some_and(|d| {
-        matches!(d.state, DialogState::Confirmed) && d.our_cseq > record.outbound_cseq
+        matches!(d.state, DialogState::Confirmed)
+            && d.our_cseq > cseq
+            && (record.method != "NOTIFY" || last_report(d))
     })
 }
 
