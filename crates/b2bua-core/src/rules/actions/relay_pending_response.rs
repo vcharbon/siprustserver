@@ -27,7 +27,8 @@ impl ActionExecutor<'_> {
     /// this stack's own `RSeq` where RFC 3262 admits one at all. A 2xx to a
     /// re-INVITE advertises this face's capability set (RFC 3261 §13.2.1); a
     /// 2xx to OPTIONS advertises what `relayed_options_advertisement` names
-    /// (§11.2).
+    /// (§11.2). A 401 or 407 whose challenge the relay withholds leaves as 403
+    /// ([`generators::relayed_final`]).
     pub(super) fn relay_pending_response(
         &mut self,
         call: &mut Call,
@@ -93,6 +94,7 @@ impl ActionExecutor<'_> {
                 &self.config.node_capabilities,
             );
         }
+        let (status, reason) = generators::relayed_final(status, &r.reason, &transparent_headers);
         // A reliable provisional leaves toward the originator under
         // THIS stack's number — it is the UAS of that face, and RFC
         // 3262 §3 makes the sequence the sender's, per transaction —
@@ -157,8 +159,7 @@ impl ActionExecutor<'_> {
             transparent_headers,
             contact,
         );
-        let Ok(mut relayed) = generators::generate_relayed_response(status, &r.reason, &opts)
-        else {
+        let Ok(mut relayed) = generators::generate_relayed_response(status, reason, &opts) else {
             tracing::warn!(
                 call_ref = %call.call_ref,
                 leg_id = %source_leg_id,

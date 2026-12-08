@@ -109,6 +109,14 @@ impl HeaderName {
         Err(WriteRefusal { position: Position::HeaderName, reason: format!("{name} {class}") })
     }
 
+    /// The bound header a final of `status` is defined by, which its author
+    /// states: a 401's `WWW-Authenticate`, a 407's `Proxy-Authenticate`, a
+    /// 420's `Unsupported`, a 421's `Require`, a 422's `Min-SE`; `None` for
+    /// any other status.
+    pub fn defining(status: u16) -> Option<HeaderName> {
+        DEFINING.iter().find(|(defined, _)| *defined == status).map(|(_, n)| HeaderName::from(*n))
+    }
+
     /// Whether a request the stack sends on a service's behalf, the service
     /// its author, takes the service's line naming `name` (any casing,
     /// compact or long form): every name but a structural one, which the
@@ -227,6 +235,14 @@ mod tests {
         }
         assert!(HeaderName::stated_at_mint("Proxy-Authenticate", Minted::Final(401)).is_err());
         assert!(HeaderName::stated_at_mint("Content-Length", Minted::Final(401)).is_err());
+    }
+
+    #[test]
+    fn a_final_names_the_header_its_status_is_defined_by() {
+        assert_eq!(HeaderName::defining(401), Some(HeaderName::WwwAuthenticate));
+        assert_eq!(HeaderName::defining(407), Some(HeaderName::ProxyAuthenticate));
+        assert_eq!(HeaderName::defining(422), Some(HeaderName::MinSe));
+        assert_eq!(HeaderName::defining(403), None);
     }
 
     #[test]

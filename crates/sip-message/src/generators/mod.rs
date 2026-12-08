@@ -73,7 +73,7 @@ pub use methods::{InDialogMethod, OutOfDialogMethod};
 pub use out_of_dialog::{generate_out_of_dialog_request, GenerateOutOfDialogRequestOpts};
 pub use relay::{
     body_descriptors, body_media_type, describes_body, generate_relayed_response, relayable,
-    relayable_from, relayable_headers, relayable_request_headers, stated_timestamp,
+    relayable_from, relayable_headers, relayable_request_headers, relayed_final, stated_timestamp,
     states_send_time, timestamp_value, GenerateRelayedResponseOpts, IdentityPrivacy, RelayScope,
     RelayTarget, SourceBody, SourceMoment,
 };
