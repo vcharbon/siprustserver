@@ -23,7 +23,9 @@ use crate::rewrite::fields::MEDIA_ATTRIBUTES;
 /// One body part: its media type (`type/subtype`, lowercase, parameters
 /// left out), where its content sits in the datagram, every entity header
 /// of a MIME part with where its value sits, and whether it states a coding
-/// ([`is_coded`]).
+/// the anonymiser does not decode (a `Content-Encoding` other than
+/// `identity`, a `Content-Transfer-Encoding` other than `7bit`, `8bit` or
+/// `binary`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyPart {
     pub media_type: String,
@@ -96,7 +98,7 @@ pub fn is_control(media_type: &str, types: &BodyTypes) -> bool {
 }
 
 /// Whether the anonymiser understands a body part that is not coded
-/// ([`is_coded`]): a type of `BUILT_IN`, a control document that reads as an
+/// ([`BodyPart::coded`]): a type of `BUILT_IN`, a control document that reads as an
 /// XML document ([`crate::xml::is_document`]), and a digit-run body written
 /// as text — a binary one is encoded data it does not read.
 pub fn understood(part: &BodyPart, raw: &[u8], types: &BodyTypes) -> bool {
