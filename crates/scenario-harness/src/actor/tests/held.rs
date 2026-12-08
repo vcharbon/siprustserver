@@ -106,7 +106,10 @@ async fn a_held_callee_numbers_its_requests_on_across_the_answer() {
                     answered("bob", "UPDATE", 1),
                     GoalStep::EarlyRequest { method: InDialogMethod::Update, fork: None },
                 ),
-                Goal::new(answered("bob", "UPDATE", 2), GoalStep::Answer { winner: None }),
+                Goal::new(
+                    answered("bob", "UPDATE", 2),
+                    GoalStep::Answer { winner: None, loser_late_200: None },
+                ),
                 Goal::new(confirmed, GoalStep::Reinvite),
                 Goal::new(reinvited, GoalStep::Bye),
             ],
@@ -270,7 +273,7 @@ async fn a_cancel_before_the_ring_drops_the_held_goals() {
             vec![
                 Goal::new(Barrier::None, GoalStep::Ring { forks: &[], reliable: false })
                     .after(Duration::from_secs(1)),
-                Goal::new(Barrier::None, GoalStep::Answer { winner: None })
+                Goal::new(Barrier::None, GoalStep::Answer { winner: None, loser_late_200: None })
                     .after(Duration::from_secs(1)),
             ],
         )],
@@ -278,6 +281,78 @@ async fn a_cancel_before_the_ring_drops_the_held_goals() {
     );
     let verdict = run_call(call, Duration::from_secs(5)).await;
     assert!(verdict.is_ok(), "the cancelled held call settles, got {verdict:?}");
+    alice_task.await.expect("alice's side");
+
+    h.finish().await;
+}
+
+/// A held callee rings two reliable forks, answers under f2 and then sends
+/// f1's late 200 (RFC 3261 §13.2.2.4): neither 200 leaves before f1's PRACK,
+/// whose 183 carried SDP (RFC 3262 §3). Alice ACKs both, BYEs the loser, and
+/// the call settles.
+#[tokio::test(start_paused = true)]
+async fn a_held_callee_sends_a_losing_fork_s_late_200_after_its_prack() {
+    let h = Harness::new("actor-held-loser-late-200");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+
+    let alice_task = {
+        let alice = alice.clone();
+        let bob = bob.clone();
+        tokio::spawn(async move {
+            let mut call = alice
+                .invite(&bob)
+                .with_sdp(OFFER_SDP)
+                .with_header("Supported", "100rel")
+                .send()
+                .await;
+            let mut tags = Vec::new();
+            for _ in 0..2 {
+                let p = call.expect(183).await;
+                tags.push(p.to().tag().map(str::to_owned).expect("a fork tag"));
+            }
+            tags.sort();
+            assert_eq!(tags, ["f1", "f2"]);
+            let cseq = call.invite_cseq();
+            for (tag, pause) in [("f2", 0), ("f1", 1000)] {
+                tokio::time::sleep(Duration::from_millis(pause)).await;
+                let mut prack = call
+                    .send_request(InDialogMethod::Prack)
+                    .with_to_tag(tag)
+                    .with_rack(&format!("1 {cseq} INVITE"))
+                    .send()
+                    .await;
+                prack.expect(200).await;
+            }
+            let ok = call.expect(200).await;
+            assert_eq!(ok.to().tag(), Some("f2"), "answered under the winner");
+            let mut winner = call.ack().await;
+            let late = call.expect(200).await;
+            assert_eq!(late.to().tag(), Some("f1"), "the late 200 is the loser's");
+            let mut loser = call.ack().await;
+            loser.bye().await.expect(200).await;
+            winner.bye().await.expect(200).await;
+        })
+    };
+
+    let call = plan(
+        vec![held_bob(
+            &bob,
+            vec![
+                Goal::new(Barrier::None, GoalStep::Ring { forks: &["f1", "f2"], reliable: true }),
+                Goal::new(
+                    Barrier::None,
+                    GoalStep::Answer {
+                        winner: Some(ForkWinner::Tag("f2")),
+                        loser_late_200: Some("f1"),
+                    },
+                ),
+            ],
+        )],
+        vec![],
+    );
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "the forked held call settles, got {verdict:?}");
     alice_task.await.expect("alice's side");
 
     h.finish().await;

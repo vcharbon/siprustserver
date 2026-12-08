@@ -96,7 +96,7 @@ pub(super) async fn ring(
 pub(super) fn held_step_ready(st: &ActorState<'_>, step: &GoalStep) -> bool {
     match step {
         GoalStep::Ring { .. } => ring_ready(st),
-        GoalStep::Answer { winner } => answer_ready(st, *winner),
+        GoalStep::Answer { winner, loser_late_200 } => answer_ready(st, *winner, *loser_late_200),
         GoalStep::Reject { .. } => reject_ready(st),
         GoalStep::Provisional(p) => provisional_ready(st, p),
         GoalStep::Final(f) => final_ready(st, f),
@@ -110,11 +110,15 @@ fn ring_ready(st: &ActorState<'_>) -> bool {
     st.held.is_some()
 }
 
-/// Whether `GoalStep::Answer { winner }` may fire: the INVITE is held and the
-/// answering early dialog's reliable provisional is PRACKed, every fork's for
-/// an unrung winner.
-fn answer_ready(st: &ActorState<'_>, winner: Option<ForkWinner>) -> bool {
-    if st.held.is_none() {
+/// Whether `GoalStep::Answer { winner, loser_late_200 }` may fire: the INVITE
+/// is held and the answering early dialog's reliable provisional is PRACKed,
+/// every fork's for an unrung winner, and the late loser's too.
+fn answer_ready(
+    st: &ActorState<'_>,
+    winner: Option<ForkWinner>,
+    loser_late_200: Option<&'static str>,
+) -> bool {
+    if st.held.is_none() || loser_late_200.is_some_and(|l| st.unpracked.contains_key(l)) {
         return false;
     }
     match winner {
@@ -123,19 +127,28 @@ fn answer_ready(st: &ActorState<'_>, winner: Option<ForkWinner>) -> bool {
     }
 }
 
-/// `GoalStep::Answer`: `200` + SDP on the held INVITE under `winner`.
+/// `GoalStep::Answer`: `200` + SDP on the held INVITE under `winner`, then
+/// the late loser's `200`. A loser that is the winner, or that never rang, is
+/// refused.
 pub(super) async fn answer_held(
     st: &mut ActorState<'_>,
     winner: Option<ForkWinner>,
+    loser_late_200: Option<&'static str>,
 ) -> Result<(), StepError> {
+    if let Some(loser) = loser_late_200 {
+        let rang = st.early_provisionals.rang(loser);
+        if !rang || winner == Some(ForkWinner::Tag(loser)) {
+            return Err(StepError::UnexpectedKind {
+                who: st.role.to_string(),
+                detail: format!("Answer goal's late 200 under {loser}, not a rung, losing fork"),
+            });
+        }
+    }
     let Some(txn) = st.held.take().map(|t| *t) else {
         return Err(no_held_invite(st.role, "Answer"));
     };
-    let fork = winner.map(|winner| ForkAnswer {
-        winner,
-        loser_late_200: None,
-        unpracked: Default::default(),
-    });
+    let fork =
+        winner.map(|winner| ForkAnswer { winner, loser_late_200, unpracked: Default::default() });
     answer_initial_invite(st, txn, fork).await
 }
 

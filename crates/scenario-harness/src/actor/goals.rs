@@ -162,8 +162,11 @@ pub enum GoalStep {
     /// Answer a [`Disposition::Held`](super::Disposition::Held) callee's INVITE `200` + SDP under
     /// `winner` (`None`: the transaction's own tag). The goal waits until the
     /// answering early dialog's reliable provisional is PRACKed, and every
-    /// fork's for an unrung winner (RFC 3262 §3).
-    Answer { winner: Option<ForkWinner> },
+    /// fork's for an unrung winner (RFC 3262 §3). `loser_late_200: Some(tag)`
+    /// then sends a LATE `200` under that rung, losing fork's tag, the
+    /// §13.2.2.4 loser its requester ACKs then BYEs; the goal also waits for
+    /// that fork's PRACK.
+    Answer { winner: Option<ForkWinner>, loser_late_200: Option<&'static str> },
     /// Reject a [`Disposition::Held`](super::Disposition::Held) callee's INVITE
     /// with the non-2xx final `status`. RFC 3262 §3 allows a non-2xx final
     /// before the PRACK; the goal is stricter and waits until every reliable

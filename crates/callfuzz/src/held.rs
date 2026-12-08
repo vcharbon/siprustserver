@@ -26,8 +26,9 @@ fn plain_answer(d: &Disposition) -> Option<bool> {
 /// own, each with 60 % chance: it rings (unforked, two or three forks) within
 /// 400 ms, reliably when it answered reliably or, `reliable_ok` (the leg is
 /// offered 100rel), with 40 % chance, then answers within 1.2 s on a drawn
-/// fork or on one that never rang. Returns whether any held callee rings
-/// reliably.
+/// fork or on one that never rang; with two or more forks, a losing rung fork
+/// answers right after it a fifth of the time (RFC 3261 §13.2.2.4). Returns
+/// whether any held callee rings reliably.
 pub fn hold_callees(
     rng: &mut Rng,
     call: &mut ActorCall,
@@ -53,15 +54,18 @@ pub fn hold_callees(
             _ if rng.chance(25) => Some(ForkWinner::Unrung),
             _ => Some(ForkWinner::Tag(rng.pick(tags))),
         };
+        let losers: Vec<&'static str> =
+            tags.iter().copied().filter(|t| winner != Some(ForkWinner::Tag(t))).collect();
+        let loser_late_200 = (tags.len() >= 2 && rng.chance(20)).then(|| *rng.pick(&losers));
         actor.disposition = Disposition::Held;
         actor.goals = vec![
             Goal::new(Barrier::None, GoalStep::Ring { forks: tags, reliable })
                 .after(Duration::from_millis(rng.below(400))),
-            Goal::new(Barrier::None, GoalStep::Answer { winner })
+            Goal::new(Barrier::None, GoalStep::Answer { winner, loser_late_200 })
                 .after(Duration::from_millis(rng.below(1200))),
         ];
         notes.push(format!(
-            "held({}):forks={} reliable={reliable} winner={winner:?}",
+            "held({}):forks={} reliable={reliable} winner={winner:?} late200={loser_late_200:?}",
             actor.role,
             tags.len()
         ));

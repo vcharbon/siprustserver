@@ -176,7 +176,7 @@ fn train_goals(train: Vec<Elem>, ring: &Goal) -> Vec<Goal> {
 /// Turn the held final `g` into one sent without waiting for the PRACKs.
 fn race(g: &mut Goal) -> bool {
     g.step = match g.step {
-        GoalStep::Answer { winner } => GoalStep::Final(HeldFinal { status: 200, winner }),
+        GoalStep::Answer { winner, .. } => GoalStep::Final(HeldFinal { status: 200, winner }),
         GoalStep::Reject { status } => GoalStep::Final(HeldFinal { status, winner: None }),
         _ => return false,
     };

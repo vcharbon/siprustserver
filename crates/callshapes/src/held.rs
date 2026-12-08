@@ -136,9 +136,9 @@ pub(crate) fn compile_early(
 pub(crate) fn place_answer(env: &CallEnv<'_>, b: &mut Build) {
     let Some(winner) = b.held_answer.take() else { return };
     let gate = b.gate.clone();
-    b.callee_mut(b.winner)
-        .goals
-        .push(Goal::new(gate, GoalStep::Answer { winner }).after(env.ring_delay));
+    b.callee_mut(b.winner).goals.push(
+        Goal::new(gate, GoalStep::Answer { winner, loser_late_200: None }).after(env.ring_delay),
+    );
     let est = established_pred(b.winner);
     b.phases.push(phase("established", est.clone()));
     b.gate = Barrier::pred("established", est);
@@ -209,7 +209,9 @@ pub(crate) fn compile_cancel(env: &CallEnv<'_>, b: &mut Build, at: CancelAt) {
         .push(Goal::new(Barrier::pred("answered", answered_or_ended), GoalStep::ByeIfConfirmed));
     if let Some(winner) = b.held_answer.take() {
         let gate = b.gate.clone();
-        b.callee_mut(b.winner).goals.push(Goal::new(gate, GoalStep::Answer { winner }).after(ring));
+        b.callee_mut(b.winner)
+            .goals
+            .push(Goal::new(gate, GoalStep::Answer { winner, loser_late_200: None }).after(ring));
     }
     b.expect = expect;
 }

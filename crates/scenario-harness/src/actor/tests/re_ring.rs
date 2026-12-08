@@ -118,7 +118,8 @@ async fn a_callee_whose_every_ring_is_lost_rings_again_once_per_t1() {
     held.disposition = Disposition::Held;
     held.goals = vec![
         Goal::new(Barrier::None, GoalStep::Ring { forks: &[], reliable: false }),
-        Goal::new(Barrier::None, GoalStep::Answer { winner: None }).after(RING_FOR),
+        Goal::new(Barrier::None, GoalStep::Answer { winner: None, loser_late_200: None })
+            .after(RING_FOR),
     ];
     let call = ActorCall::new(
         vec![caller_spec("alice", &alice, ("bob", bob.clone()), goals), held],
@@ -270,7 +271,7 @@ async fn a_ring_lost_on_a_challenged_invite_never_rings_its_retry() {
         Goal::new(Barrier::None, GoalStep::Final(HeldFinal { status: 401, winner: None }))
             .after(Duration::from_millis(200)),
         ring(),
-        Goal::new(Barrier::None, GoalStep::Answer { winner: None })
+        Goal::new(Barrier::None, GoalStep::Answer { winner: None, loser_late_200: None })
             .after(Duration::from_millis(1250)),
     ];
     let call = ActorCall::new(

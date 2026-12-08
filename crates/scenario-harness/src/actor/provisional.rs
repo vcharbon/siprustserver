@@ -208,7 +208,7 @@ pub(super) fn final_ready(st: &ActorState<'_>, f: &HeldFinal) -> bool {
 /// `GoalStep::Final`: the 2xx under the winner, or the non-2xx final.
 pub(super) async fn send_final(st: &mut ActorState<'_>, f: HeldFinal) -> Result<(), StepError> {
     if (200..300).contains(&f.status) {
-        answer_held(st, f.winner).await
+        answer_held(st, f.winner, None).await
     } else {
         reject_held(st, f.status).await
     }

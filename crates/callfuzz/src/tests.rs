@@ -236,6 +236,35 @@ async fn a_held_callee_rings_reliably_only_where_100rel_is_offered() {
     h.finish().await;
 }
 
+/// A held callee's late loser is a rung fork other than its winner.
+#[tokio::test(start_paused = true)]
+async fn a_held_callee_s_late_loser_is_a_rung_losing_fork() {
+    let (h, alice, bob) = agents("callfuzz-late-loser").await;
+    let env = env(&alice, &bob, "l");
+    let mut drawn = 0;
+    for seed in 0..300 {
+        let mut call = basic(&env);
+        hold_callees(&mut Rng::new(seed), &mut call, &["bob"], false, &mut Vec::new());
+        let bob = call.actors.iter().find(|a| a.role == "bob").expect("bob");
+        let forks = bob.goals.iter().find_map(|g| match g.step {
+            GoalStep::Ring { forks, .. } => Some(forks),
+            _ => None,
+        });
+        for g in &bob.goals {
+            let GoalStep::Answer { winner, loser_late_200: Some(loser) } = g.step else { continue };
+            assert!(forks.is_some_and(|f| f.contains(&loser)), "seed {seed}: {loser} never rang");
+            assert_ne!(
+                winner,
+                Some(scenario_harness::actor::ForkWinner::Tag(loser)),
+                "seed {seed}: the loser won"
+            );
+            drawn += 1;
+        }
+    }
+    assert!(drawn > 0, "no late loser drawn");
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_train_replaces_the_ring_and_a_reliable_one_offers_100rel() {
     let (h, alice, bob) = agents("callfuzz-train").await;

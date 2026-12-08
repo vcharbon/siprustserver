@@ -31,6 +31,11 @@ impl EarlyProvisionals {
         self.last_sent
     }
 
+    /// Whether a provisional went under `tag`.
+    pub(super) fn rang(&self, tag: &str) -> bool {
+        self.tags.contains(tag)
+    }
+
     /// How many distinct early dialogs were rung.
     pub(super) fn len(&self) -> usize {
         self.tags.len()
