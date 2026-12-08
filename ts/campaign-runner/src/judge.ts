@@ -16,6 +16,7 @@
  * of a collector no part of the lane answers is skipped where it would pass,
  * naming the claims not requested (`claims.ts`).
  */
+import { Verification } from "@sip/contracts"
 import { answeredOf, VERIFICATIONS_FILE } from "@sip/store/cell-lines"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -80,8 +81,21 @@ export const readJson = <S extends Schema.Top>(file: string, schema: S) =>
 export const readAny = (file: string, fallback: unknown) =>
   readJson(file, Schema.Unknown).pipe(Effect.map((read) => (read._tag === "Some" ? read.value : fallback)))
 
-/** The cell's result on `lane` from the tool's `exit` code, its `summary` line and its `bundle`, a failure's checks typed by `typer`. */
-export const judge = <C extends Cell>(typer: Typer, lane: Lane, cell: C, exit: number, summary: string, bundle: string) =>
+/**
+ * The cell's result on `lane` from the tool's `exit` code, its `summary` line
+ * and its `bundle`, a failure's checks typed by `typer`; each line of a check
+ * the lane does not make (`notChecked`) `not-checked` for its reason, the
+ * result holding them for its lines to come.
+ */
+export const judge = <C extends Cell>(
+  typer: Typer,
+  lane: Lane,
+  cell: C,
+  exit: number,
+  summary: string,
+  bundle: string,
+  notChecked: Verification.NotChecked = Verification.CHECKS_ALL
+) =>
   Effect.gen(function*() {
     const base = { ...errored(lane, cell, ""), bundle }
     if (exit >= 2) {
@@ -109,7 +123,8 @@ export const judge = <C extends Cell>(typer: Typer, lane: Lane, cell: C, exit: n
     )
     const result = {
       ...base,
-      ...(answered === null ? {} : { answered }),
+      ...(answered === null ? {} : { answered: Verification.notCheckedOf(answered, notChecked) }),
+      ...(notChecked.size === 0 ? {} : { notChecked }),
       ...(audit === undefined ? {} : { audit }),
       verdict: verdict.value.status,
       failedStep: verdict.value.failed_step ?? null,

@@ -16,7 +16,9 @@
  * end line is unjudged, and its row says so. A batch that fails or is
  * interrupted still closes its row, the failure as its detail. A batch a
  * process stood for holds one verification line per gate its end read, and
- * one for its end itself where that says what no gate does ({@link linesOf}).
+ * one for its end itself where that says what no gate does ({@link linesOf});
+ * a line of a check its lane does not make reads `not-checked` for the lane's
+ * reason (`Verification.notCheckedOf`).
  *
  * The rig's batch-scope collectors (`@sip/rig` `CollectorRun`, ADR-0060
  * appendix §3) open once the lane stood, collect over the batch's cells once
@@ -153,6 +155,8 @@ export interface Request<A, E, R, EC = never, RO = never, RC = never> {
   readonly collect?: Effect.Effect<Effect.Effect<void, never, RC>, EC, RO>
   /** The rig's collectors of the batch; none runs where absent. */
   readonly collectors?: Collectors<A, RC>
+  /** The checks the lane does not make, each with its reason: the batch's lines of them read `not-checked`. */
+  readonly notChecked?: Verification.NotChecked
   /** Drives the batch's cells on what the lane stood. */
   readonly drive: (stood: Stood) => Effect.Effect<Driven<A>, E, R>
 }
@@ -278,6 +282,8 @@ export const run = <A, E, R, EC = never, RO = never, RC = never>(
       return outcome._tag === "Refused" ? yield* unready(refusedDetailOf(outcome)) : outcome.ended
     }
     const batches = yield* Batches.Service
+    const stated = (lines: ReadonlyArray<Verification.Verification>) =>
+      Verification.notCheckedOf(lines, request.notChecked ?? Verification.CHECKS_ALL)
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function*() {
         const id = yield* batches.open(row)
@@ -286,13 +292,13 @@ export const run = <A, E, R, EC = never, RO = never, RC = never>(
         )
         if (outcome._tag === "Refused") {
           const detail = refusedDetailOf(outcome)
-          yield* batches.close(id, detail, outcome.answers.verifications)
+          yield* batches.close(id, detail, stated(outcome.answers.verifications))
           yield* attach(request.collectors, id, outcome.answers.attachments)
           return yield* unready(detail)
         }
         const ended = outcome.ended
         const answered = scopeAnswersOf(ended.collected)
-        yield* batches.close(id, detailOf(ended), [...linesOf(ended), ...answered.verifications])
+        yield* batches.close(id, detailOf(ended), stated([...linesOf(ended), ...answered.verifications]))
         yield* attach(request.collectors, id, answered.attachments)
         return ended
       })

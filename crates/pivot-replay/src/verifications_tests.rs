@@ -77,6 +77,31 @@ fn with_no_gate_registered_every_failure_is_the_calls() {
     assert_eq!(lines[0].detail.as_ref().and_then(|d| d.side.as_deref()), None);
 }
 
+/// A gate the lane does not check is `not-checked` for its reason, a failure
+/// charged to it and a rewrite of its lines included; its reference states no
+/// line, and the batch's end does not settle it.
+#[test]
+fn a_gate_not_checked_keeps_its_reason_through_a_charge_a_rewrite_and_the_end() {
+    let dir = cell("not-checked");
+    crate::verdict::write(&dir, &RunVerdict::ok("case", "lane"), &TABLE).unwrap();
+    let standing = [
+        (DRAIN, Standing::Judged),
+        (RECORDS, Standing::NotChecked("no record source on this lane".into())),
+        (RECORDS_REFERENCE, Standing::Unchecked("no reference stated".into())),
+    ];
+    declare(&dir, &RunVerdict::ok("case", "lane"), &standing, &TABLE).unwrap();
+    let mismatch = Finding::CdrMismatch { expected: "1 record".into(), observed: "none".into() };
+    crate::verdict::charge(&dir, mismatch, &TABLE).unwrap();
+    settle(&dir, &[(RECORDS, Standing::Judged)], &TABLE).unwrap();
+    let lines = written(&dir);
+    assert_eq!(
+        answers(&lines),
+        ["call interpreter Pass", "drain lane gate Pass", "records records-judge NotChecked"]
+    );
+    assert_eq!(lines[2].message.as_deref(), Some("no record source on this lane"));
+    assert_eq!(lines[2].detail, None);
+}
+
 /// A reference left uncompared qualifies its gate's pass and stands beside
 /// it, informative, under the gate's source; the batch's end settles a
 /// pending gate and leaves an answered one as it is.

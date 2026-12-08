@@ -72,8 +72,15 @@ const SIMULATED = (extra = ""): string => `schema = "lane.v1"\nclock = "simulate
 
 const STORE_A = `address = "192.0.2.20:6379"\nmode = "append"\n[reader]\nuser = "reader"\n`
 
-const loaded = (dir: string) =>
-  run(Effect.flatMap(RigPath.load({ workspace: dir }), (rig) => Effect.map(Lanes.load(rig, dir), (lanes) => ({ rig, lanes }))))
+const loaded = (dir: string, inProcess: ReadonlyArray<string> = []) =>
+  run(Effect.flatMap(RigPath.load({ workspace: dir }), (rig) => Effect.map(Lanes.load(rig, dir, inProcess), (lanes) => ({ rig, lanes }))))
+
+/** A batch collector answering `records`, as a workspace holds it. */
+const RECORDS_COLLECTOR: Readonly<Record<string, Entry>> = {
+  "collectors/records/collector.toml":
+    `schema = "collector.v1"\nname = "records"\nscope = "batch"\nanswers = ["records"]\n[run]\ncollect = "./collect"\n`,
+  "collectors/records/collect": SCRIPT
+}
 
 const refusalOf = async (dir: string): Promise<Refusal | undefined> => {
   const result = await loaded(dir)
@@ -248,6 +255,37 @@ describe("the lanes of a root", () => {
   it("refuses a lane id that is not a name", async () => {
     const dir = workspace({ "lanes/Lab_A.toml": SIMULATED() })
     expect((await refusalOf(dir))?.reason).toBe("a lane id is lower-case letters, digits and dashes")
+  })
+})
+
+describe("the checks a lane does not make", () => {
+  const declaring = (table: string) => workspace({ ...RECORDS_COLLECTOR, "lanes/one.toml": SIMULATED(`[not_checked]\n${table}`) })
+
+  it("are each line a collector or an in-process gate answers, with its reason", async () => {
+    const dir = declaring(`records = "no record source on this lane"\ncleanup = "no contexts view"`)
+    const result = await loaded(dir, ["cleanup"])
+    if (Result.isFailure(result)) throw new Error(result.failure.message)
+    expect([...Lanes.notCheckedOf(result.success.lanes[0]!)]).toEqual([
+      ["records", "no record source on this lane"],
+      ["cleanup", "no contexts view"]
+    ])
+    const plain = await lanesOf(workspace({ "lanes/one.toml": SIMULATED() }))
+    expect(Lanes.notCheckedOf(plain.lanes[0]!).size).toBe(0)
+  })
+
+  it("refuse the call, the audit, a name nothing of the rig answers and an empty reason, naming the file and the key", async () => {
+    const reasonOf = async (table: string, inProcess: ReadonlyArray<string> = []) => {
+      const dir = declaring(table)
+      const result = await loaded(dir, inProcess)
+      if (Result.isSuccess(result)) return undefined
+      expect(result.failure.files).toEqual([path.join(dir, "lanes/one.toml")])
+      return result.failure.reason
+    }
+    expect(await reasonOf(`call = "no interpreter"`)).toBe("not_checked.call: every lane checks call")
+    expect(await reasonOf(`rfc-audit = "no wire"`)).toBe("not_checked.rfc-audit: every lane checks rfc-audit")
+    expect(await reasonOf(`recods = "a typo"`)).toBe("not_checked.recods: no collector, judge or in-process gate of the rig answers recods")
+    expect(await reasonOf(`cleanup = "no contexts view"`)).toMatch(/^not_checked\.cleanup: no collector/)
+    expect(await reasonOf(`records = ""`)).toMatch(/^not_checked\.records: /)
   })
 })
 

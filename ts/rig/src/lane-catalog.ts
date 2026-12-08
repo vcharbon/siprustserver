@@ -43,6 +43,8 @@ export interface Reading<F extends Simulated, R extends Hosted, E> {
   readonly simulatedId: string
   /** Its in-process SUT's timers. */
   readonly simulatedTimers: Timers
+  /** The lines its lanes answer in process beside the call (its replay's gates), which a lane may state it does not make; none where absent. */
+  readonly inProcess?: ReadonlyArray<string>
   /** The simulated lane the pack drives, from its view; run on {@link simulatedBuiltIn} where no file states it. */
   readonly simulated: (lane: Simulated, env: Env) => Effect.Effect<F, E>
   /** A hosted lane the pack drives, from its view. */
@@ -79,7 +81,7 @@ export const load = <F extends Simulated, R extends Hosted, E>(
     const rig = yield* RigPath.load({ pack: reading.pack, workspace: dirs.root })
     let simulated: F | undefined
     const hosted: Array<R> = []
-    for (const lane of yield* Lanes.load(rig, dirs.root)) {
+    for (const lane of yield* Lanes.load(rig, dirs.root, reading.inProcess)) {
       if (lane.id === reading.simulatedId) {
         simulated = yield* reading.simulated(yield* Effect.fromResult(simulatedOf(lane, reading.simulatedTimers)), env)
       } else {

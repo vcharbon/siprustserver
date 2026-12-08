@@ -48,6 +48,14 @@ describe("a cell's verification lines", () => {
     expect(html).toContain(`<span class="cp-dot vl-status failure" title="status">fail</span>`)
   })
 
+  it("set a check the lane does not make aside, its own mark and the lane's reason its message", () => {
+    const lines = [line("call", "pass"), line("cdr", "not-checked", { source: "lane", message: "no record source on this lane" })]
+    const shown = renderToStaticMarkup(<VerificationLines lines={lines} status="pass" />)
+    expect(shown).toContain(`<tr class="vl-aside"><td><span class="cp-dot none" title="not-checked">–</span>`)
+    expect(shown).toContain(">not checked: no record source on this lane<")
+    expect(shown).toContain(`<span class="cp-dot vl-status pass" title="status">pass</span>`)
+  })
+
   it("say none where the holder holds no line", () => {
     expect(renderToStaticMarkup(<VerificationLines lines={[]} />)).toContain(`<p class="muted">none</p>`)
   })

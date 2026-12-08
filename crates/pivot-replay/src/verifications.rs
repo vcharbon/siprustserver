@@ -8,6 +8,9 @@
 //!   how it stands on it ([`declare`]) or charged a failure to it; a gate the
 //!   batch's end answers is `pending` until the end settles it ([`settle`]);
 //! - the table's [`Reference`], informative: why a gate compared no reference;
+//! - a gate the lane declares it does not check ([`Standing::NotChecked`]):
+//!   `not-checked` for the lane's reason, whatever was charged to it, with no
+//!   reference line and no waived or informative finding of its own;
 //! - a lane's known bug ([`RunVerdict::waived`]) is a `waived` failure of the
 //!   line its finding belongs to, an informative check one marked
 //!   `informative`: neither decides the cell.
@@ -93,7 +96,8 @@ impl Gates {
     }
 }
 
-/// What a line answered.
+/// What a line answered. `NotChecked`: the lane declares it does not make the
+/// check; the line never decides the cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Answer {
@@ -101,6 +105,7 @@ pub enum Answer {
     Fail,
     NotCheckable,
     Pending,
+    NotChecked,
 }
 
 /// How a lane stands on a gate it answers for a cell.
@@ -114,6 +119,9 @@ pub enum Standing {
     /// Not checked, for the reason given: `not-checkable` unless a failure was
     /// charged to it.
     Unchecked(String),
+    /// Not checked on purpose, the lane's reason given (its `[not_checked]`):
+    /// `not-checked` whatever was charged to it, and never settled.
+    NotChecked(String),
 }
 
 /// Where a failing line points.
@@ -223,6 +231,7 @@ impl Writer<'_> {
         match standing {
             Standing::Pending => self.bare(gate, Answer::Pending, None),
             Standing::Unchecked(why) => self.bare(gate, Answer::NotCheckable, Some(why.clone())),
+            Standing::NotChecked(why) => self.bare(gate, Answer::NotChecked, Some(why.clone())),
             Standing::Judged => self.bare(
                 gate,
                 Answer::Pass,
@@ -253,11 +262,14 @@ impl Writer<'_> {
                 self.bare(CALL, Answer::Pass, None)
             }
         });
+        let not_checked = |name: &str| matches!(standings.get(name), Some(Standing::NotChecked(_)));
         let reference =
-            self.gates.reference.and_then(|reference| match standings.get(reference.name) {
-                Some(Standing::Unchecked(why)) => Some((reference, why.as_str())),
-                _ => None,
-            });
+            self.gates.reference.filter(|reference| !not_checked(reference.gate)).and_then(
+                |reference| match standings.get(reference.name) {
+                    Some(Standing::Unchecked(why)) => Some((reference, why.as_str())),
+                    _ => None,
+                },
+            );
         let mut lines = vec![call];
         for gate in self.gates.gates {
             let unmatched = reference.filter(|(r, _)| r.gate == gate.name).map(|(_, why)| why);
@@ -265,6 +277,9 @@ impl Writer<'_> {
                 self.failed(gate.name, &charged(gate.name), failed_step),
                 standings.get(gate.name),
             ) {
+                (_, Some(standing @ Standing::NotChecked(_))) => {
+                    self.uncharged(gate.name, standing, None)
+                }
                 (Some(line), _) => line,
                 (None, Some(standing)) => self.uncharged(gate.name, standing, unmatched),
                 (None, None) => continue,
@@ -282,17 +297,22 @@ impl Writer<'_> {
                 ..self.bare(name, Answer::Fail, Some(message))
             }
         };
-        lines.extend(verdict.waived.iter().map(|waived| Line {
-            waived: true,
-            ..marked(&waived.finding, format!("known bug {}: {}", waived.bug, waived.finding))
-        }));
-        lines.extend(verdict.informative.iter().map(|informative| Line {
-            informative: true,
-            ..marked(
-                &informative.finding,
-                format!("{}: {}", informative.class, informative.finding),
-            )
-        }));
+        let checked = |finding: &Finding| !not_checked(self.gates.line_of(finding));
+        lines.extend(verdict.waived.iter().filter(|waived| checked(&waived.finding)).map(
+            |waived| Line {
+                waived: true,
+                ..marked(&waived.finding, format!("known bug {}: {}", waived.bug, waived.finding))
+            },
+        ));
+        lines.extend(verdict.informative.iter().filter(|one| checked(&one.finding)).map(
+            |informative| Line {
+                informative: true,
+                ..marked(
+                    &informative.finding,
+                    format!("{}: {}", informative.class, informative.finding),
+                )
+            },
+        ));
         lines
     }
 }
@@ -310,7 +330,8 @@ pub fn lines_of(
 
 /// How the lane stands on each gate of `gates` the cell's `verifications.json`
 /// already states, the reference included: a `pending` line pending, a
-/// `not-checkable` one unchecked for its message, any other answered. Empty
+/// `not-checkable` one unchecked for its message, a `not-checked` one not
+/// checked for it, any other answered. Empty
 /// where the file is absent or unreadable.
 fn standings_in(out_dir: &Path, gates: &Gates) -> BTreeMap<String, Standing> {
     std::fs::read_to_string(out_dir.join(FILE))
@@ -327,6 +348,7 @@ fn standings_in(out_dir: &Path, gates: &Gates) -> BTreeMap<String, Standing> {
             let standing = match line.answer {
                 Answer::Pending => Standing::Pending,
                 Answer::NotCheckable => Standing::Unchecked(line.message.unwrap_or_default()),
+                Answer::NotChecked => Standing::NotChecked(line.message.unwrap_or_default()),
                 Answer::Pass | Answer::Fail => Standing::Judged,
             };
             (line.name, standing)

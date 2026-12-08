@@ -1076,8 +1076,8 @@ export interface CampaignCheck {
   readonly step?: string | null
 }
 
-/** What a verification line answered. */
-export type VerificationAnswer = "pass" | "fail" | "not-checkable" | "pending"
+/** What a verification line answered; `not-checked`, a check its lane does not make, decides nothing. */
+export type VerificationAnswer = "pass" | "fail" | "not-checkable" | "pending" | "not-checked"
 
 /**
  * One verification line of a cell, a batch or a job: a named question, who

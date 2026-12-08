@@ -1087,6 +1087,38 @@ const ingestFailureKind = Effect.gen(function*() {
 export const INGEST_FAILURE_KIND = "23_ingest_failure_kind"
 
 /**
+ * A verification line may answer `not-checked`: its lane declares it does
+ * not make the check. Such a line never decides its cell, in `cell_statuses`
+ * as in `Verification.finalStatusOf`.
+ */
+const notChecked = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  yield* sql`ALTER TABLE verifications DROP CONSTRAINT verifications_answer_check`
+  yield* sql`
+    ALTER TABLE verifications ADD CONSTRAINT verifications_answer_check
+      CHECK (answer IN ('pass', 'fail', 'not-checkable', 'pending', 'not-checked'))
+  `
+  yield* sql`
+    CREATE OR REPLACE VIEW cell_statuses AS
+    SELECT run_id, case_id,
+           CASE
+             WHEN bool_or(answer = 'fail') FILTER (WHERE deciding) THEN
+               CASE WHEN bool_or(answer = 'pending') FILTER (WHERE deciding) THEN 'fail, still verifying' ELSE 'fail' END
+             WHEN bool_or(answer = 'pending') FILTER (WHERE deciding) THEN 'ok so far'
+             WHEN bool_or(answer = 'not-checkable') FILTER (WHERE deciding) THEN 'unverified'
+             WHEN bool_and(NOT deciding) THEN 'unverified'
+             ELSE 'pass'
+           END AS status
+    FROM (SELECT run_id, case_id, answer, NOT informative AND NOT waived AND answer <> 'not-checked' AS deciding
+          FROM verifications WHERE scope = 'cell') lines
+    GROUP BY run_id, case_id
+  `
+})
+
+/** The key of the migration that admits the `not-checked` answer. */
+export const NOT_CHECKED = "24_not_checked"
+
+/**
  * The migration record, static so `tsx` and a bundler both resolve it: the
  * filesystem loader would make the package's own layout a runtime dependency.
  */
@@ -1113,7 +1145,8 @@ export const record: Record<string, Effect.Effect<void, unknown, SqlClient>> = {
   [EVERY_BRANCH]: everyBranch,
   [DIRTY_RUNS_CURRENT]: dirtyRunsCurrent,
   [FOREIGN_KEY_INDEXES]: foreignKeyIndexes,
-  [INGEST_FAILURE_KIND]: ingestFailureKind
+  [INGEST_FAILURE_KIND]: ingestFailureKind,
+  [NOT_CHECKED]: notChecked
 }
 
 export const loader: Migrator.Loader = Migrator.fromRecord(record)

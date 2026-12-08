@@ -132,4 +132,16 @@ describe.skipIf(!Server.served)("a landed cell answered later", () => {
       expect(yield* lines.of({ scope: "cell", runId, caseId: "a" })).toEqual([failedCall, AUDIT, passing])
       expect(yield* statusOf(runId)).toBe("fail")
     })))
+
+  it("drops a line of a check the cell's lane does not make: its not-checked line stands alone, the cell still a pass", () =>
+    withStore(Effect.gen(function*() {
+      const answers = yield* CellAnswers.Service
+      const lines = yield* Verifications.Service
+      const notChecked: Verifications.Line = { name: "lab-log", source: "lane", answer: "not-checked", message: "no lab log here" }
+      const runId = yield* landedWith([CALL, AUDIT, notChecked])
+      const failed: Verifications.Line = { name: "lab-log", source: "lab-log", answer: "fail", message: "a late finding" }
+      yield* answers.merge(runId, "a", { verifications: [failed], held: { dir: "/w/answers/a", attachments: [] } })
+      expect(yield* lines.of({ scope: "cell", runId, caseId: "a" })).toEqual([CALL, AUDIT, notChecked])
+      expect(yield* statusOf(runId)).toBe("pass")
+    })))
 })

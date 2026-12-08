@@ -19,12 +19,13 @@
  * with a lane timer its lane states otherwise (`timers.ts`); and where the
  * pack's target does not run it. A cell's claims are answered on a lane by
  * the collectors of their names it wires (`claims.ts` `requestedOn`), a quick
- * run's beside those its level never runs. A lane's batch whose runnable
+ * run's beside those its level never runs, and by the `not-checked` lines of
+ * those whose every check the lane does not make. A lane's batch whose runnable
  * cells claim of a `required` collector nothing on the lane answers is
  * refused before any call (`claims.ts`).
  */
 import { Collectors } from "@sip/corpus"
-import type { LaneCatalog, LaneView, OperationRun } from "@sip/rig"
+import { CollectorPlan, type LaneCatalog, type LaneView, type OperationRun } from "@sip/rig"
 import * as Cause from "effect/Cause"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
@@ -162,13 +163,15 @@ export const phases = <C extends Cell, L extends LaneView.View, X extends Result
     refused === undefined ? Effect.void : Effect.fail(new PhaseFailed({ phase: "pre-checks", reason: refused })))
   const replay = (lane: Lane, stated: ReadonlyArray<C>, attempt: number) =>
     Effect.flatMap(wiredOn(idOf(lane)), (wired) => {
-      const asked = options.quick ? new Set([...wired, ...campaign.quickUnrun]) : wired
+      const found = catalogLane(hosting.prefix, options.catalog, lane)
+      const claimed = stated.flatMap((cell) => cell.notRequested ?? [])
+      const unmade = found === undefined ? [] : CollectorPlan.notCheckedNamesOn(options.catalog.rig, found.loaded, claimed)
+      const asked = new Set([...wired, ...(options.quick ? campaign.quickUnrun : []), ...unmade])
       const cells = stated.map((cell) => requestedOn(cell, asked))
       const statedOf = new Map(cells.map((cell, at) => [cell, stated[at]!]))
       const asStated = (result: CellResult<C>): CellResult<C> => ({ ...result, cell: statedOf.get(result.cell) ?? result.cell })
       const row = options.record.lanes.find((r) => r.lane === lane)
       if (row === undefined) return Effect.fail(new PhaseFailed({ phase: `replay ${lane}`, reason: "no run row" }))
-      const found = catalogLane(hosting.prefix, options.catalog, lane)
       const unrunnable = cells.flatMap((cell) => {
         const why = skipReasonOf(filled, campaign.timerKeys, options, found, cell)
         return why === undefined ? [] : [skippedOf(errored(lane, cell, why), why)]

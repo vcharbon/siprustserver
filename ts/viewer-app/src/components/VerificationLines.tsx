@@ -2,12 +2,12 @@
  * The verification lines of a cell, a batch or a job as a table: each line's
  * answer, name, source, message, and the step, expected, seen and side its
  * detail states, each text on one line with its whole in the tooltip, a
- * waived or informative line marked; the cell's status in the head where
- * there is one.
+ * waived or informative line marked, one its lane does not check set aside
+ * with the lane's reason; the cell's status in the head where there is one.
  */
 import type { JSX } from "react"
 import type { CellStatus, VerificationLine } from "../api.ts"
-import { ANSWER_MARK, answerTone, detailOf, statusTone } from "../verification-lines.ts"
+import { ANSWER_MARK, answerTone, detailOf, isAside, messageOf, statusTone } from "../verification-lines.ts"
 import { SideTag } from "./CheckCard.tsx"
 
 /** A cell's status as a chip toned like its dot. */
@@ -47,7 +47,7 @@ export const VerificationLines = ({ lines, status, sides = [], title = "Lines", 
           {lines.map((line, at) => {
             const detail = detailOf(line)
             return (
-              <tr key={at} className={line.waived || line.informative ? "vl-aside" : undefined}>
+              <tr key={at} className={isAside(line) ? "vl-aside" : undefined}>
                 <td>
                   <span className={`cp-dot ${answerTone(line)}`} title={line.answer}>{ANSWER_MARK[line.answer]}</span>
                 </td>
@@ -57,7 +57,7 @@ export const VerificationLines = ({ lines, status, sides = [], title = "Lines", 
                   {line.informative && <> <span className="cp-tag" title="decides nothing">informative</span></>}
                 </td>
                 <td className="muted">{line.source}</td>
-                <td className="mono vl-text" title={line.message ?? undefined}>{line.message ?? ""}</td>
+                <td className="mono vl-text" title={messageOf(line)}>{messageOf(line)}</td>
                 <td className="mono">{detail.step ?? ""}</td>
                 <td className="mono cp-expected vl-text" title={detail.expected ?? undefined}>{detail.expected ?? ""}</td>
                 <td className="mono vl-text" title={detail.seen ?? undefined}>{detail.seen ?? ""}</td>

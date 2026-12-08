@@ -254,6 +254,24 @@ describe("Bundle.read", () => {
     expect(Verification.finalStatusOf(waived)).toBe("pass")
   })
 
+  it("states each check the lane does not make not-checked for its reason, one no line holds added, deciding nothing", async () => {
+    const notChecked = new Map([["cleanup", "no contexts view on this lane"], ["lab-log", "no lab log here"]])
+    const reading = await readOf(path.join(import.meta.dirname, "fixtures", "run-lines"), { notChecked })
+    const cells = new Map(reading.cases.map((entry) => [entry.caseId.split("-").at(-1), entry]))
+    const answered = cells.get("answered")!.verifications!
+    expect(answered.map((line) => [line.name, line.source, line.answer, line.message ?? null])).toEqual([
+      ["call", "interpreter", "pass", null],
+      ["cleanup", "lane gate", "not-checked", "no contexts view on this lane"],
+      ["call-records", "judge", "fail", "call records: count eq 1, observed 2"],
+      ["rfc-audit", "rfc audit", "pass", null],
+      ["lab-log", "lane", "not-checked", "no lab log here"]
+    ])
+    expect(Verification.finalStatusOf(answered)).toBe("fail")
+    const waived = cells.get("waived")!.verifications!
+    expect(waived.filter((line) => line.answer === "not-checked").map((line) => line.name)).toEqual(["cleanup", "lab-log"])
+    expect(Verification.finalStatusOf(waived)).toBe("pass")
+  })
+
   it("states an audit that did not run as a not-checkable rfc-audit line, never a pass", async () => {
     const reading = await readOf(path.join(import.meta.dirname, "fixtures", "run-lines"))
     const unaudited = reading.cases.find((entry) => entry.caseId.endsWith("-unaudited"))!

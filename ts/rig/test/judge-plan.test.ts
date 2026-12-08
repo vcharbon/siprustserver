@@ -48,4 +48,10 @@ describe("the judges of a batch's exports alone", () => {
     expect(names(REAL)).toEqual(["orphan"])
     expect(names(laneOf("lane-s"))).toEqual(["orphan", "probe"])
   })
+
+  it("judge no name whose every check the lane does not make", async () => {
+    const { root, rig } = await loaded()
+    const lane: Lanes.Loaded = { ...laneOf("lane-s"), notChecked: new Map([["probe", "no probe on this lane"]]) }
+    expect(JudgePlan.exportJudgesOn(rig, lane, path.join(root, "batch")).judges.map((one) => one.judge.name)).toEqual(["orphan"])
+  })
 })

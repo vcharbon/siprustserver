@@ -106,6 +106,8 @@ export interface CellResult<C extends Cell = Cell> {
   readonly unchecked?: Verification.Verification
   /** What the rig's collectors answered of the cell, where they answered anything (`withCollected`). */
   readonly collected?: ReadonlyArray<Verification.Verification>
+  /** The checks the cell's lane does not make, each with its reason, where it states any: its lines say so. */
+  readonly notChecked?: Verification.NotChecked
   /** Why a skipped cell was skipped (`not-runnable: …`, `not-checkable: …`, `excluded: …`). */
   readonly skipped?: string
   /** Every attempt of a cell replayed more than once on the lane, in order, the kept one marked; absent for one attempt. */
@@ -134,18 +136,20 @@ export const skippedOf = <C extends Cell>(
 })
 
 /**
- * `result` with `lines`, what one scope's rig collectors answered of its cell:
+ * `result` with `answers`, what one scope's rig collectors answered of its cell:
  * a line answering one of the cell's own `pending` lines of its name and
  * source takes its place (the store's `CellAnswers.merged`), any other is
  * stored after what earlier scopes answered, beside its own lines
  * (`record.ts`); a pass one of them fails is a failure, its message naming
- * each failing line.
+ * each failing line. A line of a check the cell's lane does not make is
+ * `not-checked` (`Verification.notCheckedOf`), and fails nothing.
  */
 export const withCollected = <C extends Cell>(
   result: CellResult<C>,
-  lines: ReadonlyArray<Verification.Verification>
+  answers: ReadonlyArray<Verification.Verification>
 ): CellResult<C> => {
-  if (lines.length === 0) return result
+  if (answers.length === 0) return result
+  const lines = Verification.notCheckedOf(answers, result.notChecked ?? Verification.CHECKS_ALL)
   const answered = [...(result.answered ?? [])]
   const beside: Array<Verification.Verification> = []
   for (const line of lines) {

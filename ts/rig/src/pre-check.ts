@@ -11,7 +11,9 @@
  * A required pre-check that a real-clock lane does not wire, for lack of a
  * part it needs, refuses before any pre-check runs: leaving a part out never
  * skips what a required pre-check reads of the lab. So does a pre-check the
- * job asks for that a lane excludes though it has the parts it needs.
+ * job asks for that a lane excludes though it has the parts it needs. A lane
+ * stating every check a pre-check answers among those it does not make
+ * (`[not_checked]`) runs it nowhere and is refused for it never.
  */
 import type { Verification } from "@sip/contracts"
 import * as Clock from "effect/Clock"
@@ -37,10 +39,14 @@ type Defined = RigPath.Defined<Collector.Collector>
 
 const byName = (a: Defined, b: Defined): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 
-/** Why the required pre-check `defined` is unwired on `lane`: a real-clock lane naming no part it needs; none otherwise. */
+/**
+ * Why the required pre-check `defined` is unwired on `lane`: a real-clock
+ * lane naming no part it needs and stating none of its checks among those it
+ * does not make; none otherwise.
+ */
 const lackedOn = (defined: Defined, lane: Lanes.Loaded): ReadonlyArray<Unwired> => {
   const lacks = (defined.manifest.needs ?? []).filter((kind) => !lane.parts.has(kind))
-  return lane.lane.clock !== "real" || lacks.length === 0 ? [] : [{
+  return lane.lane.clock !== "real" || lacks.length === 0 || CollectorPlan.isNotCheckedOn(defined, lane) ? [] : [{
     collector: defined.name,
     lane: lane.id,
     message: `${lane.id} names no ${lacks.join(", ")} part, which the required pre-check ${defined.name} needs (${lane.file})`

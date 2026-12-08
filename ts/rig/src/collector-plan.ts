@@ -1,7 +1,9 @@
 /**
  * Which collectors run for a job and for a batch (ADR-0060 appendix §5, §10),
  * and as which instances. A collector is wired on a lane that has every part
- * it needs and does not exclude it (`[collectors]`); the job's collection
+ * it needs and does not exclude it (`[collectors]`); it is planned on a lane
+ * that wires it and makes one of the checks it answers ({@link isNotCheckedOn},
+ * the lane's `[not_checked]`, a required one included); the job's collection
  * level (`Collection.Settings`) sets each one, a required one `always`. The
  * ones planned here are those set `always`, run over their scope's cells
  * where `at = "after"` and before any call of it where a pre-check
@@ -33,7 +35,7 @@ import * as Collector from "./collector.js"
 import * as CollectorOrder from "./collector-order.js"
 import type * as CollectorRun from "./collector-run.js"
 import type * as Context from "./context.js"
-import type * as Lanes from "./lanes.js"
+import * as Lanes from "./lanes.js"
 import type * as RigPath from "./rig-path.js"
 
 type Defined = RigPath.Defined<Collector.Collector>
@@ -64,6 +66,30 @@ export const excludes = (lane: Lanes.Loaded, defined: Defined): boolean => laneW
 /** Whether `defined` is wired on `lane`: the lane has every part it needs and does not exclude it. */
 export const isWiredOn = (defined: Defined, lane: Lanes.Loaded): boolean => hasPartsFor(defined, lane) && !excludes(lane, defined)
 
+/** Whether `lane` makes none of `answers`: it states each among the checks it does not make. */
+const makesNoneOf = (answers: ReadonlyArray<string>, lane: Lanes.Loaded): boolean => {
+  const notChecked = Lanes.notCheckedOf(lane)
+  return notChecked.size > 0 && answers.every((name) => notChecked.has(name))
+}
+
+/**
+ * Whether `lane` makes none of the checks `defined`, or its judge, answers
+ * (`Collector.answeredBy`): it is never planned there, a required one
+ * included, its lines `not-checked`.
+ */
+export const isNotCheckedOn = (defined: Defined, lane: Lanes.Loaded): boolean =>
+  makesNoneOf(Collector.answeredBy(defined.manifest), lane)
+
+/** The lines the collector of the path named `name` answers (`Collector.answeredBy`), else the name, which its judge answers. */
+const answersOfName = (rig: RigPath.RigPath, name: string): ReadonlyArray<string> => {
+  const defined = rig.collectors.get(name)
+  return defined === undefined ? [name] : Collector.answeredBy(defined.manifest)
+}
+
+/** The names among `names`, of collectors or judges of `rig`, whose every check `lane` does not make. */
+export const notCheckedNamesOn = (rig: RigPath.RigPath, lane: Lanes.Loaded, names: Iterable<string>): ReadonlyArray<string> =>
+  [...names].filter((name) => makesNoneOf(answersOfName(rig, name), lane))
+
 /** Whether `defined` runs because its scope asked for it: named in `asked`, whatever the level sets it. */
 const isAsked = (defined: Defined, asked: ReadonlyArray<string>): boolean => asked.includes(defined.name)
 
@@ -84,7 +110,8 @@ export const plannedOn = (
       .filter((defined) =>
         defined.manifest.scope === scope &&
         (runsOnItsOwn(defined.manifest, settings) || isAsked(defined, asked)) &&
-        isWiredOn(defined, lane)
+        isWiredOn(defined, lane) &&
+        !isNotCheckedOn(defined, lane)
       )
   )
 
@@ -212,7 +239,7 @@ export const jobPlanOf = (
     const isAskedFor = isAsked(defined, asked)
     const onFailure = !isAskedFor && settings(defined.manifest) === "on-failure"
     const groups = new Map<string, Array<Lanes.Loaded>>()
-    for (const lane of lanes.filter((lane) => isWiredOn(defined, lane))) {
+    for (const lane of lanes.filter((lane) => isWiredOn(defined, lane) && !isNotCheckedOn(defined, lane))) {
       const key = needs.map((kind) => lane.parts.get(kind)!.file).join("\n")
       groups.set(key, [...(groups.get(key) ?? []), lane])
     }

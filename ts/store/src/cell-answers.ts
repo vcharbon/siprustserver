@@ -25,14 +25,18 @@ export interface Answers {
 /**
  * `held` with `answered` merged in: each answered line in place of the held
  * `pending` one of its name and source, else after them; a held line that
- * answered stands.
+ * answered stands. An answered line of a name `held` answers `not-checked`
+ * is dropped: the cell's lane does not make that check, and said so as the
+ * cell landed.
  */
 export const merged = (
   held: ReadonlyArray<Verifications.Line>,
   answered: ReadonlyArray<Verifications.Line>
 ): ReadonlyArray<Verifications.Line> => {
   const out = [...held]
+  const notChecked = new Set(held.filter((one) => one.answer === "not-checked").map((one) => one.name))
   for (const line of answered) {
+    if (notChecked.has(line.name)) continue
     const at = out.findIndex((one) => one.name === line.name && one.source === line.source && one.answer === "pending")
     if (at >= 0) out[at] = line
     else out.push(line)

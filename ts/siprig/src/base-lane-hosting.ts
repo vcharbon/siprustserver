@@ -41,11 +41,19 @@ export const replayBinaryOf = (env: NodeJS.ProcessEnv, checkout: string): string
   return path.join(checkout, "target", "release", "pivot-replay")
 }
 
-/** How the base reads the lanes of the pack at `pack`: every lane as its view states it, no timer of an in-process system. */
+/** The lines the plain replay binary answers in process beside the call: its `cleanup` gate. */
+export const IN_PROCESS: ReadonlyArray<string> = ["cleanup"]
+
+/**
+ * How the base reads the lanes of the pack at `pack`: every lane as its view
+ * states it, no timer of an in-process system, the plain binary's
+ * {@link IN_PROCESS} lines its own.
+ */
 export const readingOf = (pack: string): LaneCatalog.Reading<LaneView.Simulated, LaneView.Hosted, never> => ({
   pack,
   simulatedId: SIMULATED,
   simulatedTimers: {},
+  inProcess: IN_PROCESS,
   simulated: (lane) => Effect.succeed(lane),
   hosted: (lane) => Effect.succeed(lane)
 })

@@ -254,4 +254,11 @@ describe("a required pre-check a lane names no part of", () => {
     expect(events).toEqual([`refused required-check: ${said}`])
     expect(traceOf(root)).toEqual([])
   })
+
+  it("refuses nothing on a lane stating its check among those it does not make, and runs nowhere there", async () => {
+    const { rig } = await samples()
+    const declared: Lanes.Loaded = { ...real(laneOf("bare")), notChecked: new Map([["required-check", "no store on this lane"]]) }
+    expect(PreCheck.unwiredOf(rig, [declared])).toEqual([])
+    expect(CollectorPlan.jobPlanOf(rig, [declared], "/j", "/j").map((instance) => instance.id)).not.toContain("required-check")
+  })
 })

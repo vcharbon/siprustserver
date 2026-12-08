@@ -117,6 +117,17 @@ describe("the collectors a batch runs", () => {
     expect(excluded.map((instance) => instance.id)).not.toContain("tidy")
     expect(tuned.find((instance) => instance.id === "tidy")?.params).toEqual({ poll_s: 5 })
   })
+
+  it("leaves out a collector whose every check its lane does not make, a required one included, and runs one it makes some of", async () => {
+    const rig = await samples()
+    const notChecked = new Map([["tidy", "no tidy view"], ["records", "no record source"], ["lab-reachable", "no lab view"]])
+    const lane: Lanes.Loaded = { ...laneOf("a", { [STORE]: "targets/x.toml" }), notChecked }
+    const ids = CollectorPlan.batchPlanOf(rig, lane, "/b", "/b").map((instance) => instance.id)
+    expect(ids).not.toContain("tidy")
+    expect(ids).not.toContain("required-blind")
+    expect(ids, "it answers count too").toContain("failing-collect")
+    expect(CollectorPlan.notCheckedNamesOn(rig, lane, ["tidy", "failing-collect", "records"])).toEqual(["tidy", "records"])
+  })
 })
 
 describe("a collection level", () => {
