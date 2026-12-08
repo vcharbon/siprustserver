@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use callshapes::plan::TRANSIT;
 use scenario_harness::actor::{ActorCall, Barrier, Goal, GoalStep, LegPhase};
+use scenario_harness::decoration::Decoration;
 use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
 use scenario_harness::realcall::InvitePlan;
 use sip_message::generators::InDialogMethod;
@@ -33,7 +34,10 @@ pub(crate) fn header_bytes(name: &str, value: &str) -> usize {
 /// before their BYE; with `config.offer_pct` percent, the offer mode and the
 /// framings ([`crate::media`]); with `config.hold_pct` percent, a held ACK,
 /// held or refused renegotiation finals and a held PRACK ([`crate::holds`]).
-/// A call's draws are a function of `rng` alone.
+/// With `config.decorations`, each party with `config.payload_pct` percent
+/// decorates its in-dialog requests and its responses
+/// ([`scenario_harness::decoration`]); every other party's decoration is
+/// cleared. A call's draws are a function of `rng` alone.
 pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mut Vec<String>) {
     if rng.chance(config.jitter_pct) {
         jitter(rng, call, notes);
@@ -53,6 +57,17 @@ pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: 
         for _ in 0..rng.below(MAX_INFOS + 1) {
             odd_info(rng, call, config, notes);
         }
+    }
+    for actor in &mut call.actors {
+        let decoration = if config.decorations && rng.chance(config.payload_pct) {
+            decoration(rng, config)
+        } else {
+            Decoration::default()
+        };
+        if !decoration.is_empty() {
+            notes.push(format!("decor({}):{}", actor.role, decoration.label()));
+        }
+        actor.agent.decorate(decoration);
     }
     crate::media::draw_media(rng, call, config, notes);
     crate::holds::hold_acks(rng, call, config.hold_pct, notes);
@@ -98,6 +113,26 @@ fn hostile_headers(
         plan.headers.push((name, value));
         notes.push(format!("hdr:{label}"));
     }
+}
+
+/// One party's decoration of its in-dialog requests and its responses: up to
+/// three drawn extension headers inside half the header budget, and a drawn
+/// set of head quirks.
+fn decoration(rng: &mut Rng, config: &FuzzConfig) -> Decoration {
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for _ in 0..rng.below(4) {
+        let (name, value, _) = payload::header(rng, config.all_chars);
+        let extension = name.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("x-"));
+        if !extension || headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        let used: usize = headers.iter().map(|(n, v)| header_bytes(n, v)).sum();
+        if used + header_bytes(&name, &value) <= config.header_budget / 2 {
+            headers.push((name, value));
+        }
+    }
+    let quirks = HeadQuirks::from_bits(rng.below(1 << HeadQuirk::ALL.len()) as u8);
+    Decoration { headers, quirks }
 }
 
 /// One drawn party sends an INFO with an odd body on its confirmed dialog,

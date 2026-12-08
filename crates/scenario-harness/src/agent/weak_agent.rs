@@ -16,6 +16,7 @@ use super::rr_fold::RecordRouteFold;
 use super::step::{StepCounter, StepError};
 use super::Agent;
 use crate::absorption::{Absorption, TwoXxAcks};
+use crate::decoration::Decoration;
 use crate::dialogs::DialogJudge;
 
 /// An [`Agent`] that does not keep its socket bound: what a harness holds so
@@ -36,6 +37,7 @@ pub(crate) struct WeakAgent {
     answers_as: Party,
     advertised: Option<SocketAddr>,
     arrivals: Option<Clock>,
+    decoration: Arc<Mutex<Decoration>>,
 }
 
 impl WeakAgent {
@@ -57,6 +59,7 @@ impl WeakAgent {
             answers_as: self.answers_as,
             advertised: self.advertised,
             arrivals: self.arrivals.clone(),
+            decoration: self.decoration.clone(),
         })
     }
 }
@@ -80,6 +83,7 @@ impl Agent {
             answers_as: self.answers_as,
             advertised: self.advertised,
             arrivals: self.arrivals.clone(),
+            decoration: self.decoration.clone(),
         }
     }
 }

@@ -62,6 +62,10 @@ pub struct FuzzConfig {
     /// A payload call's INVITE may spell its header block under lawful
     /// oddities ([`scenario_harness::head_quirks`]).
     pub odd_heads: bool,
+    /// Each party may decorate its in-dialog requests and its responses with
+    /// extension headers and an odd header block
+    /// ([`scenario_harness::decoration`]).
+    pub decorations: bool,
     /// The network loses copies: a drawn instant that must follow a delivery
     /// waits past its recovery (a CANCEL past [`crate::CANCEL_AFTER_LOSS`]).
     pub lossy: bool,
@@ -118,7 +122,7 @@ impl Default for FuzzConfig {
     /// framings on half, a held ACK on a fifth, a 6000-byte
     /// header budget, legal messages only, no trains unless asked (30 at most),
     /// every target, `P-Asserted-Identity` as the name-addr header, no
-    /// free-text header, no all-chars values, hand-framed multipart bodies, odd header blocks,
+    /// free-text header, no all-chars values, hand-framed multipart bodies, odd header blocks, decorated dialogs,
     /// every party free to send an odd INFO, a network that loses nothing.
     fn default() -> Self {
         FuzzConfig {
@@ -144,6 +148,7 @@ impl Default for FuzzConfig {
             all_chars: false,
             ugly_bodies: true,
             odd_heads: true,
+            decorations: true,
             lossy: false,
         }
     }

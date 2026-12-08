@@ -436,6 +436,7 @@ impl Harness {
             answers_as: Party::Callee,
             advertised: None,
             arrivals: Some(arrivals),
+            decoration: Default::default(),
         };
         self.keep_bound(&agent);
         agent

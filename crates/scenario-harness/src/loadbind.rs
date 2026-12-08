@@ -342,6 +342,7 @@ impl AgentBinder {
             answers_as: crate::Party::Callee,
             advertised: None,
             arrivals: None,
+            decoration: Default::default(),
         })
     }
 
