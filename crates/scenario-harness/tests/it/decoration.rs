@@ -13,6 +13,7 @@ fn decoration(name: &str) -> Decoration {
     Decoration {
         headers: vec![(name.into(), "a; b=c, \"d\" 😀".into())],
         quirks: HeadQuirks::from_bits(u8::MAX),
+        reason: Some(String::new()),
     }
 }
 
@@ -35,6 +36,7 @@ async fn a_decorated_dialog_carries_its_headers_both_ways_and_completes() {
     uas.respond(200, "OK").with_sdp(ANSWER).send().await;
     let ok = call.expect(200).await;
     let ok = String::from_utf8_lossy(ok.image()).into_owned();
+    assert!(ok.starts_with("SIP/2.0 200 \r\n"), "bob's 200 has an empty reason:\n{ok}");
     assert!(ok.contains("X-Fz-Bob \t:  "), "bob's 200 is decorated:\n{ok}");
     let mut dialog = call.ack().await;
     bob.receive("ACK").await;

@@ -1,6 +1,7 @@
-//! What a UA adds to every message it sends on a dialog: extension headers
-//! and a spelling of the header block ([`HeadQuirks`]), both lawful, neither
-//! read by any peer (RFC 3261 §7.3.1, §8.1.1, §8.2.2.3 on unknown headers).
+//! What a UA adds to every message it sends on a dialog: extension headers,
+//! a spelling of the header block ([`HeadQuirks`]) and its responses' reason
+//! phrase, all lawful, none read by any peer (RFC 3261 §7.3.1, §8.1.1,
+//! §21 on the reason phrase, §25.1).
 //! A request with no To tag, a dialog's initial INVITE or its CANCEL, is left
 //! as built: its own plan decorates it.
 
@@ -13,23 +14,27 @@ pub struct Decoration {
     /// Extension headers, each name `X-` prefixed.
     pub headers: Vec<(String, String)>,
     pub quirks: HeadQuirks,
+    /// The reason phrase of every response, in place of the one built.
+    pub reason: Option<String>,
 }
 
 impl Decoration {
     pub fn is_empty(&self) -> bool {
-        self.headers.is_empty() && self.quirks.is_empty()
+        self.headers.is_empty() && self.quirks.is_empty() && self.reason.is_none()
     }
 
     /// The labels of the decoration for a draw log: each header's name, then
     /// the quirks.
     pub fn label(&self) -> String {
         let names: Vec<&str> = self.headers.iter().map(|(n, _)| n.as_str()).collect();
-        format!("{}|{}", names.join(","), self.quirks.label())
+        let reason = if self.reason.is_some() { "|reason" } else { "" };
+        format!("{}|{}{reason}", names.join(","), self.quirks.label())
     }
 
-    /// `datagram` decorated: the headers after its last header line, then the
-    /// block spelled under the quirks. A request with no To tag, and a
-    /// datagram with no header block, is returned as it is.
+    /// `datagram` decorated: a response's reason phrase replaced, the headers
+    /// after its last header line, then the block spelled under the quirks. A
+    /// request with no To tag, and a datagram with no header block, is
+    /// returned as it is.
     pub fn apply(&self, datagram: Vec<u8>) -> Vec<u8> {
         if self.is_empty() {
             return datagram;
@@ -42,7 +47,19 @@ impl Decoration {
             return datagram;
         };
         let mut out = Vec::with_capacity(datagram.len() + 256);
-        out.extend_from_slice(datagram.get(..end).unwrap_or_default());
+        let head = datagram.get(..end).unwrap_or_default();
+        match (&self.reason, request) {
+            (Some(reason), false) => {
+                let line = head.iter().position(|b| *b == b'\r').unwrap_or(head.len());
+                let spaces = head.get(..line).unwrap_or_default().iter().enumerate();
+                let code_end = spaces.filter(|(_, b)| **b == b' ').nth(1).map_or(line, |(i, _)| i);
+                out.extend_from_slice(head.get(..code_end).unwrap_or_default());
+                out.extend_from_slice(b" ");
+                out.extend_from_slice(reason.as_bytes());
+                out.extend_from_slice(head.get(line..).unwrap_or_default());
+            }
+            _ => out.extend_from_slice(head),
+        }
         for (name, value) in &self.headers {
             out.extend_from_slice(format!("\r\n{name}: {value}").as_bytes());
         }
@@ -68,6 +85,7 @@ Content-Length: 0\r\n\r\n";
         Decoration {
             headers: vec![("X-Fuzz-Emoji".into(), "😀".into())],
             quirks: HeadQuirks::of(&[HeadQuirk::ColonSpace]),
+            reason: Some("\tr\u{e9}ussi %41 \u{1f600}".into()),
         }
     }
 
@@ -88,6 +106,13 @@ Content-Length: 0\r\n\r\n";
     fn a_response_carries_them() {
         let ok = BYE.replace("BYE sip:bob@192.0.2.2 SIP/2.0", "SIP/2.0 200 OK");
         let out = String::from_utf8(decoration().apply(ok.into_bytes())).expect("utf-8");
-        assert!(out.starts_with("SIP/2.0 200 OK\r\n") && out.contains("X-Fuzz-Emoji"), "{out}");
+        assert!(out.starts_with("SIP/2.0 200 \tréussi %41 😀\r\n"), "{out:?}");
+        assert!(out.contains("X-Fuzz-Emoji"), "{out}");
+    }
+
+    #[test]
+    fn a_request_keeps_its_request_line() {
+        let out = String::from_utf8(decoration().apply(BYE.as_bytes().to_vec())).expect("utf-8");
+        assert!(out.starts_with("BYE sip:bob@192.0.2.2 SIP/2.0\r\n"), "{out}");
     }
 }

@@ -116,8 +116,8 @@ fn hostile_headers(
 }
 
 /// One party's decoration of its in-dialog requests and its responses: up to
-/// three drawn extension headers inside half the header budget, and a drawn
-/// set of head quirks.
+/// three drawn extension headers inside half the header budget, a drawn set of
+/// head quirks, and half the time a drawn reason phrase.
 fn decoration(rng: &mut Rng, config: &FuzzConfig) -> Decoration {
     let mut headers: Vec<(String, String)> = Vec::new();
     for _ in 0..rng.below(4) {
@@ -132,8 +132,20 @@ fn decoration(rng: &mut Rng, config: &FuzzConfig) -> Decoration {
         }
     }
     let quirks = HeadQuirks::from_bits(rng.below(1 << HeadQuirk::ALL.len()) as u8);
-    Decoration { headers, quirks }
+    let reason = rng.chance(50).then(|| rng.pick(REASONS).to_string());
+    Decoration { headers, quirks, reason }
 }
+
+/// Reason phrases the grammar allows and a tidy UA never writes: empty,
+/// whitespace, escapes, UTF-8, reserved marks, long (RFC 3261 §25.1).
+const REASONS: &[&str] = &[
+    "",
+    " \t ",
+    "%4F%4B %25 escaped",
+    "réussi \u{1f600} 成功",
+    "a;b=c, d @:/?&+$ (e) 'f' ~*!",
+    "Long reason phrase that goes on and on for well past what any status line needs to say about a plain answer",
+];
 
 /// One drawn party sends an INFO with an odd body on its confirmed dialog,
 /// ahead of its BYE, requiring an extension no party implements of its UAS
