@@ -79,3 +79,19 @@ fn verify_reads_the_text_outside_every_part() {
     let unframed = multipart(&format!("--zz\r\n\r\n{}\r\n--zz--\r\n", NAMES[0]));
     assert!(verify_reads(&unframed, NAMES[0]), "verify misses the unframed body");
 }
+
+/// The dialog check reads a datagram whose multipart body does not read: two
+/// such dialogs merged into one are counted.
+#[test]
+fn the_dialog_check_reads_a_datagram_whose_body_does_not_read() {
+    let mut raw = multipart(&format!("--zz\r\n\r\n{}\r\n--zz--\r\n", NAMES[0]));
+    let first = wire(&raw);
+    let mut second = raw.legs[0].msgs[0].clone();
+    crate::model::set_wire(&mut second, first.replacen("c1@cidhost", "c2@cidhost", 1).as_bytes());
+    raw.legs[0].msgs.push(second);
+    let mut merged = raw.clone();
+    crate::model::set_wire(&mut merged.legs[0].msgs[1], first.as_bytes());
+    let reading = crate::testflow::reading();
+    assert_eq!(crate::verify::dialogs::merged(&raw, &raw, &reading), 0);
+    assert!(crate::verify::dialogs::merged(&raw, &merged, &reading) > 0);
+}
