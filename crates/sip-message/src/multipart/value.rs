@@ -72,6 +72,11 @@ impl Multipart {
         &self.parts
     }
 
+    /// The parts, owned.
+    pub fn into_parts(self) -> Vec<Part> {
+        self.parts
+    }
+
     /// What precedes the CRLF before the first delimiter line.
     pub fn preamble(&self) -> Range<usize> {
         self.preamble.clone()
@@ -168,7 +173,7 @@ fn read_at(
 
 /// The part whose block lies at `block` of `body`, typed `default` when it
 /// states no type, its nested body read `depth` levels down.
-fn part_at(
+pub(super) fn part_at(
     body: &Bytes,
     block: Range<usize>,
     default: &'static str,
@@ -193,4 +198,5 @@ fn part_at(
 }
 
 #[cfg(test)]
+#[allow(clippy::arithmetic_side_effects)]
 mod tests;

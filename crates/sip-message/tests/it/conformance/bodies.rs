@@ -211,7 +211,9 @@ fn part_content(body: &str, content: &str) -> Result<(), String> {
 
 fn part_type(body: &str, content_type: &str) -> Result<(), String> {
     let part = the_part(body)?;
-    (part.content_type == content_type).then_some(()).ok_or(format!("type {:?}", part.content_type))
+    (part.content_type() == content_type)
+        .then_some(())
+        .ok_or(format!("type {:?}", part.content_type()))
 }
 
 /// A line of the description holding the delimiter's text ends no part.

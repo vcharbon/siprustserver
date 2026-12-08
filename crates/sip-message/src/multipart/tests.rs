@@ -1,5 +1,6 @@
 use super::*;
-use crate::header::ParamValue;
+use crate::header::{HeaderValue, MediaType, ParamValue};
+use crate::sip_str::SipStr;
 
 fn media(raw: &str) -> MediaType {
     MediaType::parse(&SipStr::owned(raw)).unwrap()
@@ -41,8 +42,9 @@ fn indata() -> MultipartPart {
 }
 
 /// The framing a capture shows (RFC 2046 §5.1): a delimiter line per part,
-/// the part's entity headers, a blank line, the content, and a closing
-/// delimiter.
+/// the part's `Content-Type`, then its further entity headers in the order
+/// the caller stated them (RFC 2045 §3), a blank line, the content, and a
+/// closing delimiter.
 #[test]
 fn parts_frame_into_the_shape_a_capture_carries() {
     let composed = compose("multipart/mixed", &[sdp(), indata()]).unwrap();
@@ -54,8 +56,6 @@ fn parts_frame_into_the_shape_a_capture_carries() {
         .to_string();
     let text = String::from_utf8_lossy(&composed.body).into_owned();
     assert!(text.starts_with(&format!("--{boundary}\r\nContent-Type: application/sdp\r\n\r\n")));
-    // The entity headers ride in the order the caller stated them, under
-    // the part's own Content-Type (RFC 2045 §3).
     assert!(text.contains(
         "Content-Type: application/vnd.example.indata\r\n\
              Content-ID: <indata@example.invalid>\r\n\
@@ -66,12 +66,13 @@ fn parts_frame_into_the_shape_a_capture_carries() {
 }
 
 /// The property the replay depends on: a payload goes out byte for byte,
-/// trailing newline included, because the delimiter brings its own CRLF.
+/// trailing newline included, because the delimiter brings its own CRLF. The
+/// body is split here the way an extractor does, each part's content read
+/// back.
 #[test]
 fn a_part_payload_rides_byte_exact_including_a_trailing_newline() {
     let composed = compose("multipart/mixed", &[sdp(), indata()]).unwrap();
     let boundary = composed.content_type.split("boundary=").nth(1).unwrap().as_bytes().to_vec();
-    // Split the way an extractor does and read each part's content back.
     let delim = [b"--".as_slice(), &boundary].concat();
     let text = composed.body.clone();
     let mut contents: Vec<Vec<u8>> = Vec::new();
@@ -127,10 +128,10 @@ fn a_derived_boundary_is_a_boundary_whatever_a_part_head_holds() {
     assert_eq!(entity_parts(Some(&composed.content_type), &[], &composed.body), parts);
 
     let source = "multipart/mixed;boundary=source";
-    let seed = attach(Some(source), &[], &frame("source", &[sdp()]), &[data()]);
+    let seed = attach(Some(source), &[], &compose(source, &[sdp()]).unwrap().body, &[data()]);
     let note = planted(&seed.content_type.expect("a body"));
-    let framed = frame("source", &[sdp().with_header("X-Note", note.clone())]);
-    let attached = attach(Some(source), &[], &framed, &[data()]);
+    let framed = compose(source, &[sdp().with_header("X-Note", note.clone())]).unwrap();
+    let attached = attach(Some(source), &[], &framed.body, &[data()]);
     let content_type = attached.content_type.expect("a body");
     let used = content_type.split("boundary=").nth(1).unwrap();
     assert!(Boundary::parse(used).is_ok(), "{used} is no RFC 2046 boundary");
@@ -165,7 +166,9 @@ fn a_stated_boundary_is_honoured_and_a_colliding_one_is_refused() {
 /// carries a `Content-ID`, and a binary payload ending in 0x0a — decomposes
 /// and recomposes to the SAME BYTES. The container's boundary is the ONE
 /// substitution (a replay regenerates it); the equality then leaves nothing
-/// else free to move.
+/// else free to move. The parts recompose as a replay does: the located
+/// content, the part's own content type with its parameters, its id, then
+/// its other entity headers in the order the walk read them.
 #[test]
 fn a_captured_multipart_body_recomposes_byte_identically_bar_its_boundary() {
     let mut body: Vec<u8> = Vec::new();
@@ -189,19 +192,16 @@ fn a_captured_multipart_body_recomposes_byte_identically_bar_its_boundary() {
 
     let located = decompose(&body, "unique-boundary-1");
     assert_eq!(located.len(), 3);
-    // Recompose exactly as a replay does: the located content, the part's
-    // own content type with its parameters, its id, then its other entity
-    // headers in the order the walk read them.
     let parts: Vec<MultipartPart> = located
         .iter()
         .map(|p| {
             let payload = body[p.offset..p.offset + p.len].to_vec();
-            let mut part = MultipartPart::new(p.content_type.clone(), payload);
-            if let Some(id) = &p.content_id {
-                part = part.with_header("Content-ID", id.clone());
+            let mut part = MultipartPart::new(p.content_type(), payload);
+            if let Some(id) = p.content_id() {
+                part = part.with_header("Content-ID", id);
             }
-            for (name, value) in &p.headers {
-                part = part.with_header(name.clone(), value.clone());
+            for (name, value) in p.headers() {
+                part = part.with_header(name, value);
             }
             part
         })
@@ -273,10 +273,10 @@ fn a_bare_description_and_parts_frame_as_multipart_mixed() {
     let boundary = media(ct).param("boundary").and_then(ParamValue::as_str).unwrap().to_string();
     let parts = decompose(&attached.body, &boundary);
     assert_eq!(parts.len(), 2);
-    assert_eq!(parts[0].content_type, "application/sdp");
+    assert_eq!(parts[0].content_type(), "application/sdp");
     assert_eq!(&attached.body[parts[0].offset..][..parts[0].len], sdp().payload.as_slice());
-    assert_eq!(parts[1].content_type, "application/vnd.example.data");
-    assert_eq!(parts[1].content_id.as_deref(), Some("<data@example.invalid>"));
+    assert_eq!(parts[1].content_type(), "application/vnd.example.data");
+    assert_eq!(parts[1].content_id(), Some("<data@example.invalid>"));
     assert_eq!(&attached.body[parts[1].offset..][..parts[1].len], data().payload.as_slice());
 }
 
@@ -293,9 +293,9 @@ fn the_parts_replace_the_sources_other_parts() {
     let ct = attached.content_type.unwrap();
     let boundary = media(&ct).param("boundary").and_then(ParamValue::as_str).unwrap().to_string();
     let parts = decompose(&attached.body, &boundary);
-    let types: Vec<&str> = parts.iter().map(|p| p.content_type.as_str()).collect();
+    let types: Vec<&str> = parts.iter().map(LocatedPart::content_type).collect();
     assert_eq!(types, ["application/sdp", "application/vnd.example.data"]);
-    assert_eq!(parts[0].headers, [("Content-Disposition".to_string(), "session".to_string())]);
+    assert_eq!(parts[0].headers(), [("Content-Disposition".to_string(), "session".to_string())]);
 }
 
 /// Without a description one part is the body, its entity headers and
@@ -363,9 +363,9 @@ fn a_parts_message_level_headers_are_filtered() {
     let ct = media(framed.content_type.as_deref().unwrap());
     let boundary = ct.param("boundary").and_then(ParamValue::as_str).unwrap().to_string();
     let parts = decompose(&framed.body, &boundary);
-    assert_eq!(parts[1].content_type, "application/vnd.example.data");
+    assert_eq!(parts[1].content_type(), "application/vnd.example.data");
     assert_eq!(
-        parts[1].entity_headers,
+        parts[1].entity_headers(),
         [("Content-ID".to_string(), "<d@example.invalid>".to_string())]
     );
 }
@@ -398,7 +398,8 @@ fn a_lifted_part_lifts_only_its_entity_headers() {
     let ct = media(framed.content_type.as_deref().unwrap());
     let boundary = ct.param("boundary").and_then(ParamValue::as_str).unwrap().to_string();
     let parts = decompose(&framed.body, &boundary);
-    let names: Vec<&str> = parts[1].entity_headers.iter().map(|(n, _)| n.as_str()).collect();
+    let entity_headers = parts[1].entity_headers();
+    let names: Vec<&str> = entity_headers.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["Content-ID", "Replaces", "Authorization", "Content-Disposition"]);
 }
 
@@ -443,7 +444,7 @@ fn the_description_keeps_its_entity_headers_in_order() {
         .to_string();
     let parts = decompose(&attached.body, &boundary);
     assert_eq!(
-        parts[0].entity_headers,
+        parts[0].entity_headers(),
         [
             ("Content-Disposition".to_string(), "session".to_string()),
             ("Content-ID".to_string(), "<s@example.invalid>".to_string())
@@ -463,7 +464,7 @@ fn the_description_keeps_its_entity_headers_in_order() {
         .to_string();
     let parts = decompose(&bare.body, &boundary);
     assert_eq!(
-        parts[0].entity_headers,
+        parts[0].entity_headers(),
         [("Content-Disposition".to_string(), "session".to_string())]
     );
 }
@@ -488,7 +489,7 @@ fn attach_lifts_the_description_sdp_range_locates() {
     let parts = decompose(&attached.body, &boundary);
     assert_eq!(parts.len(), 2, "{parts:?}");
     assert_eq!(&attached.body[parts[0].offset..][..parts[0].len], sdp().payload.as_slice());
-    assert_eq!(parts[0].entity_headers, [("Content-ID".to_string(), "<s@x>".to_string())]);
+    assert_eq!(parts[0].entity_headers(), [("Content-ID".to_string(), "<s@x>".to_string())]);
 
     let inner = compose("multipart/alternative", &[location(), sdp()]).unwrap();
     let nested = compose(
@@ -518,21 +519,20 @@ fn a_bare_description_counts_only_as_a_sessions() {
     assert_eq!(attached.content_type.as_deref(), Some("application/vnd.example.data"));
 }
 
-/// The search goes four multipart levels down, the message's own included.
+/// The search goes four multipart levels down, the message's own included;
+/// a fifth level is never composed.
 #[test]
 fn the_search_stops_at_the_depth_cap() {
-    let nest = |levels: usize| {
-        let mut part = sdp();
-        for _ in 0..levels {
-            let framed = compose("multipart/mixed", &[part]).unwrap();
-            part = MultipartPart::new(framed.content_type, framed.body);
-        }
-        part
-    };
-    let at_cap = nest(4);
-    assert!(sdp_range(&media(&at_cap.content_type), None, &at_cap.payload).is_some());
-    let past = nest(5);
-    assert_eq!(sdp_range(&media(&past.content_type), None, &past.payload), None);
+    let mut part = sdp();
+    for _ in 0..4 {
+        let framed = compose("multipart/mixed", &[part]).unwrap();
+        part = MultipartPart::new(framed.content_type, framed.body);
+    }
+    assert!(sdp_range(&media(&part.content_type), None, &part.payload).is_some());
+    assert_eq!(
+        compose("multipart/mixed", &[part]),
+        Err(MultipartError::Part(MultipartRefusal::TooDeep { max: 4 }))
+    );
 }
 
 /// A part with no head is `text/plain` and keeps every byte; a part head's
@@ -543,9 +543,9 @@ fn a_part_reads_its_head_and_keeps_its_content() {
                  Content-Length: 4\r\n\r\nv=0\n\r\n--b--\r\n";
     let parts = decompose(body, "b");
     assert_eq!(parts.len(), 2);
-    assert_eq!(parts[0].content_type, "text/plain");
+    assert_eq!(parts[0].content_type(), "text/plain");
     assert_eq!(&body[parts[0].offset..][..parts[0].len], b"line one");
-    assert_eq!(parts[1].entity_headers, [("Content-Length".to_string(), "4".to_string())]);
+    assert_eq!(parts[1].entity_headers(), [("Content-Length".to_string(), "4".to_string())]);
     assert_eq!(&body[parts[1].offset..][..parts[1].len], b"v=0\n", "the 0x0a is content");
 }
 
@@ -666,8 +666,9 @@ fn every_entity_header_value_is_located_in_the_body() {
     let body =
         b"--b\r\nContent-Type: text/plain\r\nContent-ID:  <x@example.com> \r\n\r\nhi\r\n--b--\r\n";
     let parts = decompose(body, "b");
+    let entity_spans = parts[0].entity_spans();
     let spans: Vec<(&str, &[u8])> =
-        parts[0].entity_spans.iter().map(|(n, r)| (n.as_str(), &body[r.clone()])).collect();
+        entity_spans.iter().map(|(n, r)| (n.as_str(), &body[r.clone()])).collect();
     assert_eq!(
         spans,
         [("Content-Type", &b"text/plain"[..]), ("Content-ID", &b"<x@example.com>"[..])]

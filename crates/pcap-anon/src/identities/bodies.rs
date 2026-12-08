@@ -111,11 +111,11 @@ pub(super) fn parts_of(msg: &SipMessage, raw: &[u8]) -> Vec<BodyPart> {
         Some(boundary) => decompose(body, &boundary)
             .into_iter()
             .map(|p| BodyPart {
-                media_type: media_of(&p.content_type),
+                media_type: media_of(p.content_type()),
                 start: base + p.offset,
                 end: base + p.offset + p.len,
                 headers: p
-                    .entity_spans
+                    .entity_spans()
                     .into_iter()
                     .map(|(name, span)| (name, base + span.start..base + span.end))
                     .collect(),
