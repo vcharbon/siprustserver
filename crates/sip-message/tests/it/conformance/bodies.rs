@@ -94,7 +94,8 @@ fn sdp_part() -> String {
 /// header line a writer could write (RFC 2045 §3, RFC 2046 §5.1), stating
 /// its type, disposition and transfer encoding once; a body or part the
 /// stack reads coded as it is read (RFC 2045 §6.2, §6.4, RFC 5621 §3.2); no content
-/// coding decoded (RFC 3261 §8.2.3).
+/// coding decoded, and none of a body or part the stack does not read refused (RFC 3261
+/// §8.2.3).
 fn body_rows() -> Vec<Row> {
     let part = sdp_part();
     let long = "b".repeat(80);
@@ -130,6 +131,9 @@ fn body_rows() -> Vec<Row> {
         answered("line-starting-with-the-delimiter", NO_DELIMITER, mixed(&format!("--b\r\nContent-Type: application/sdp\r\n\r\n{SDP}--bb\r\n\r\n--b--\r\n"))),
         answered("text-after-a-close-before-the-close", NO_DELIMITER, alternative(&format!("--b\r\n{part}\r\n--b--x\r\n--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
         answered("delimiter-line-ended-by-lf", NO_DELIMITER, mixed(&format!("--b\nContent-Type: application/sdp\n\n{SDP}\n--b--\n"))),
+        answered("delimiter-after-a-bare-lf", NO_DELIMITER, alternative(&format!("--b\r\n{part}\n--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
+        answered("delimiter-after-a-bare-cr", NO_DELIMITER, alternative(&format!("--b\r\n{part}\r--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
+        answered("nested-delimiter-after-a-bare-lf", NO_DELIMITER, nested_under_c(&format!("--c\r\n{part}\n--c\r\n{part}\r\n--c--\r\n"))),
         answered("first-delimiter-closes", "opens a part", mixed(&format!("--b--\r\n--b\r\n{part}\r\n--b--\r\n"))),
         answered("two-delimiters-on-one-crlf", NO_DELIMITER, mixed(&format!("--b\r\n--b\r\n{part}\r\n--b--\r\n"))),
         answered("no-closing-delimiter", "no close delimiter", mixed(&format!("--b\r\n{part}"))),
@@ -180,6 +184,12 @@ fn body_rows() -> Vec<Row> {
         answered_415("sdp-body-compact-content-encoding", invite("application/sdp", &["e: identity, gzip"], SDP)),
         answered_415("sdp-part-content-encoding-gzip", head_line("Content-Encoding: gzip")),
         offers("sdp-body-identity-encoding", invite("application/sdp", &["Content-Encoding: identity"], SDP)),
+        answered_415("nested-multipart-content-encoding-gzip", mixed(&format!("--b\r\nContent-Type: multipart/mixed;boundary=c\r\nContent-Encoding: gzip\r\n\r\n--c\r\n{part}\r\n--c--\r\n\r\n--b--\r\n"))),
+        answered_415("optional-session-part-content-encoding-gzip", head_line("Content-Disposition: session;handling=optional\r\nContent-Encoding: gzip")),
+        offers("coded-optional-render-part", mixed(&format!("--b\r\n{part}\r\n--b\r\nContent-Type: application/sdp\r\nContent-Disposition: render;handling=optional\r\nContent-Encoding: gzip\r\n\r\nzz\r\n--b--\r\n"))),
+        offers("coded-early-session-part", mixed(&format!("--b\r\nContent-Disposition: early-session\r\nContent-Transfer-Encoding: base64\r\nContent-Type: application/sdp\r\n\r\ndj0w\r\n--b\r\n{part}\r\n--b--\r\n"))),
+        offers("coded-opaque-part", mixed(&format!("--b\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Transfer-Encoding: base64\r\n\r\naGk=\r\n--b\r\n{part}\r\n--b--\r\n"))),
+        offers_nothing("coded-bare-render", invite("application/sdp", &["Content-Disposition: render", "Content-Encoding: gzip"], SDP)),
         // RFC 3261 §20.15, RFC 2046 §5.1.1: ingress refuses what no reader frames.
         answered("no-content-type", "no Content-Type", Template::request("INVITE").body(SDP)),
         answered("content-type-with-no-subtype", HEADER_READ, invite("application", &[], SDP)),

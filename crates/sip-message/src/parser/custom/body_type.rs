@@ -1,11 +1,11 @@
 //! What ingress vouches for of a message's body: that the stack reads it as
-//! its type says. A body states its Content-Type (RFC 3261 §20.15); a body the
-//! stack reads, `application/sdp` or `multipart/…`, states no
-//! Content-Encoding but `identity`, since the stack decodes none
-//! (RFC 3261 §8.2.3), and no Content-Transfer-Encoding but an identity one
-//! (RFC 2045 §6.2, §6.4); and a `multipart/…` one reads whole
-//! ([`Multipart::read`]: RFC 2045, RFC 2046 §5.1). A request refused for an
-//! encoding is answered `415`, any other refusal here `400`.
+//! its type says. A body states its Content-Type (RFC 3261 §20.15); a body
+//! or part the stack reads, a `multipart/…` one or a session description
+//! candidate ([`coding`]), states no Content-Encoding but `identity`, since
+//! the stack decodes none (RFC 3261 §8.2.3), and no Content-Transfer-Encoding
+//! but an identity one (RFC 2045 §6.2, §6.4); and a `multipart/…` one reads
+//! whole ([`Multipart::read`]: RFC 2045, RFC 2046 §5.1). A request refused
+//! for an encoding is answered `415`, any other refusal here `400`.
 
 use bytes::Bytes;
 
@@ -35,9 +35,6 @@ pub(super) fn body_type_refusal(
         return Some(SipParseError::new("A message body with no Content-Type (RFC 3261 §20.15)"));
     };
     let media = MediaType::parse(&line.value).ok()?;
-    if !coding::is_read(&media) {
-        return None;
-    }
     let read = coding::message_coding(headers, &media).and_then(|()| {
         if media.is_multipart() {
             Multipart::read(&media, body).map(drop)

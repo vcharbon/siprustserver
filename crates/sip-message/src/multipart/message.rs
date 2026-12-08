@@ -33,7 +33,7 @@ pub(super) fn message_body(
     let media = MediaType::parse(&SipStr::owned(content_type?)).ok()?;
     let codings = values_of(entity_headers, &HeaderName::ContentEncoding);
     let transfer = values_of(entity_headers, &HeaderName::ContentTransferEncoding).next();
-    coding::body_coding(&media, codings, transfer).ok()?;
+    coding::body_coding(&media, disposition_of(entity_headers), codings, transfer).ok()?;
     let framed = if media.is_multipart() {
         Some(Multipart::read(&media, &Bytes::copy_from_slice(body)).ok()?)
     } else {

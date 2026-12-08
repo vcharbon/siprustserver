@@ -8,7 +8,9 @@
 //! - a delimiter is `--boundary`, transport padding (SP / HTAB), then a CRLF
 //!   or the body's end;
 //! - the close delimiter is `--boundary--`, transport padding, then a CRLF or
-//!   the body's end.
+//!   the body's end;
+//! - a `--boundary` right after a bare LF or a bare CR is refused, since a
+//!   reader that takes either for a line end reads a delimiter there.
 //!
 //! The first delimiter line opens a part, and a close delimiter ends the
 //! body. The CRLF before a delimiter line belongs to it, never to the part it
@@ -46,14 +48,14 @@ enum Line {
 /// it breaks.
 pub(super) fn framing(text: &[u8], boundary: &Boundary) -> Result<Framing, MultipartRefusal> {
     let dash = boundary.dash();
-    let line_starts = std::iter::once(0)
-        .chain(memchr::memmem::find_iter(text, b"\r\n").map(|at| at.saturating_add(2)));
     let mut preamble = None;
     let mut blocks = Vec::new();
     let mut open = None;
-    for start in line_starts {
-        if !text.get(start..).is_some_and(|rest| rest.starts_with(&dash)) {
-            continue;
+    for start in memchr::memmem::find_iter(text, &dash) {
+        match preceded_by(text, start) {
+            Before::LineStart => {}
+            Before::Text => continue,
+            Before::BareLineBreak => return Err(MultipartRefusal::NotADelimiter { at: start }),
         }
         let line = line_at(text, start, dash.len())?;
         let Some(block_start) = open else {
@@ -79,6 +81,29 @@ pub(super) fn framing(text: &[u8], boundary: &Boundary) -> Result<Framing, Multi
         }
     }
     Err(if open.is_some() { MultipartRefusal::NoClose } else { MultipartRefusal::NoPart })
+}
+
+/// What precedes an occurrence of `--boundary` in a body.
+enum Before {
+    /// The body's start or a CRLF: the occurrence starts a line.
+    LineStart,
+    /// A LF with no CR before it, or a CR with no LF after it.
+    BareLineBreak,
+    /// Any other byte: the occurrence lies inside a line.
+    Text,
+}
+
+/// What precedes the byte at `at` of `text`. An occurrence of `--boundary`
+/// that overlaps an earlier one is preceded by a byte of it, never a line
+/// break, since a boundary holds neither CR nor LF.
+fn preceded_by(text: &[u8], at: usize) -> Before {
+    let Some(last) = at.checked_sub(1) else { return Before::LineStart };
+    let before_last = last.checked_sub(1).and_then(|i| text.get(i));
+    match (before_last, text.get(last)) {
+        (Some(b'\r'), Some(b'\n')) => Before::LineStart,
+        (_, Some(b'\n' | b'\r')) => Before::BareLineBreak,
+        _ => Before::Text,
+    }
 }
 
 /// What the line at `start` of `text`, which starts with the `dash_len`
@@ -153,6 +178,20 @@ mod tests {
         assert_eq!(read("--bb\r\n--b\r\none\r\n--b--"), at(0), "in the preamble");
         assert_eq!(read("--b\r\n--b--\r\n"), at(5), "one CRLF for two lines");
         assert_eq!(read("--b\none\n--b--\n"), at(0), "LF alone");
+    }
+
+    /// A `--boundary` after a line break that is no CRLF is refused before
+    /// the close, preamble included, and read as text past it.
+    #[test]
+    fn a_delimiter_after_a_bare_line_break_is_refused() {
+        let at = |at| Err(MultipartRefusal::NotADelimiter { at });
+        assert_eq!(read("--b\r\none\n--b\r\ntwo\r\n--b--"), at(9), "a bare LF");
+        assert_eq!(read("--b\r\none\r--b\r\ntwo\r\n--b--"), at(9), "a bare CR");
+        assert_eq!(read("--b\r\none\n--b--"), at(9), "a bare LF before the close");
+        assert_eq!(read("pre\n--b\r\none\r\n--b--"), at(4), "in the preamble");
+        assert_eq!(read("\n--b\r\none\r\n--b--"), at(1), "a bare LF opening the body");
+        assert_eq!(block_texts("--b\r\none\r\n--b--\r\nepi\n--b\r\n"), ["one"], "past the close");
+        assert_eq!(block_texts("--b\r\none \n x--b\r\n--b--"), ["one \n x--b"], "mid-line");
     }
 
     #[test]

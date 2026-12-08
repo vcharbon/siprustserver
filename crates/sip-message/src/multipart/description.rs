@@ -27,10 +27,17 @@ fn is_session(disposition: Option<&str>) -> bool {
     })
 }
 
+/// Whether a body or part typed `media` and disposed `disposition` may be a
+/// session description: `application/sdp`, its disposition a session's
+/// whatever its `handling`.
+pub(super) fn is_candidate(media: &MediaType, disposition: Option<&str>) -> bool {
+    media.is_sdp() && is_session(disposition)
+}
+
 /// Whether a body typed `media`, disposed `disposition` and holding `content`
-/// is a session description itself.
+/// is a session description itself: a non-empty candidate.
 pub(super) fn is_description(media: &MediaType, disposition: Option<&str>, content: &[u8]) -> bool {
-    media.is_sdp() && !content.is_empty() && is_session(disposition)
+    is_candidate(media, disposition) && !content.is_empty()
 }
 
 impl Multipart {
