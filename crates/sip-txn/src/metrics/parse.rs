@@ -11,12 +11,13 @@ impl TransactionMetrics {
         self.inner.parse_errors.load(Ordering::Relaxed)
     }
 
-    /// Refused requests answered with a stateless 400 (counter).
+    /// Refused requests answered with a stateless 400 or 415 (counter).
     pub fn parse_refusals_answered(&self) -> u64 {
         self.inner.parse_refusals_answered.load(Ordering::Relaxed)
     }
 
-    /// Answerable refused requests dropped by the cap on 400s (counter).
+    /// Answerable refused requests dropped by the cap on those answers
+    /// (counter).
     pub fn parse_refusals_capped(&self) -> u64 {
         self.inner.parse_refusals_capped.load(Ordering::Relaxed)
     }

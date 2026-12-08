@@ -1,5 +1,6 @@
 //! The datagrams the parser refused or panicked on: dropped unanswered,
-//! answered with a stateless 400, or dropped by the cap on those 400s.
+//! answered with a stateless 400 or 415, or dropped by the cap on those
+//! answers.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -43,7 +44,7 @@ impl ProxyMetrics {
         self.parse.errors.load(Ordering::Relaxed)
     }
 
-    /// One refused request answered with a stateless 400.
+    /// One refused request answered with a stateless 400 or 415.
     pub fn record_parse_refusal_answered(&self) {
         self.parse.answered.fetch_add(1, Ordering::Relaxed);
     }
@@ -52,7 +53,7 @@ impl ProxyMetrics {
         self.parse.answered.load(Ordering::Relaxed)
     }
 
-    /// One answerable refused request dropped by the cap on 400s.
+    /// One answerable refused request dropped by the cap on those answers.
     pub fn record_parse_refusal_capped(&self) {
         self.parse.capped.fetch_add(1, Ordering::Relaxed);
     }

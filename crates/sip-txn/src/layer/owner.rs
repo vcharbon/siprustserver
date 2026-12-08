@@ -155,7 +155,7 @@ pub(super) struct Owner {
     pub(super) stateless_options: bool,
     /// [`TransactionConfig::keepalive_key`](crate::TransactionConfig).
     pub(super) keepalive_key: Option<SigningKey>,
-    /// The cap and the To-tags of the 400s answering refused requests.
+    /// The cap and the To-tags of the answers to refused requests.
     pub(super) parse_refusals: ParseRefusals,
     /// The entry of each Call-ID: its count against
     /// [`TransactionConfig::call_id_budget`](crate::TransactionConfig) when

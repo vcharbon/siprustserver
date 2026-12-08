@@ -1,9 +1,9 @@
 //! [`ParseRefusals`]: the proxy's answers to datagrams the parser refused, one
 //! instance shared by every recv shard. A request whose refusal carries a
-//! partial draws a stateless 400 (RFC 3261 §16.3) under a To-tag derived from
-//! the request, so every copy draws the same tag (§8.2.6.2), never
-//! remembered; the process's one cap ([`sip_txn::parse_refusal`]) bounds
-//! those 400s.
+//! partial draws the stateless answer the refusal names, a 400 or a 415
+//! (RFC 3261 §8.2.3, §16.3), under a To-tag derived from the request, so
+//! every copy draws the same tag (§8.2.6.2), never remembered; the
+//! process's one cap ([`sip_txn::parse_refusal`]) bounds those answers.
 
 use std::net::SocketAddr;
 use std::sync::Mutex;
@@ -13,11 +13,12 @@ use sip_message::SipParseError;
 use sip_txn::parse_refusal::{refuse, ParseRefusal, ParseRefusalCap};
 use sip_txn::{IdGen, StatelessTagger};
 
-/// The process's cap on the 400s answering refused requests, and the tagger
+/// The process's cap on the answers to refused requests, and the tagger
 /// of their To-tags.
 ///
 /// Concurrency: one mutex guards the cap, held only to take a token: a
-/// datagram with no partial never takes it, and the 400 is built outside it.
+/// datagram with no partial never takes it, and the answer is built outside
+/// it.
 pub struct ParseRefusals {
     cap: Mutex<ParseRefusalCap>,
     tagger: StatelessTagger,
@@ -36,14 +37,15 @@ impl ParseRefusals {
         Self { cap: Mutex::new(ParseRefusalCap::new(Duration::ZERO)), tagger }
     }
 
-    /// Whether `ack` acknowledges a 400 this proxy answered an INVITE with
+    /// Whether `ack` acknowledges the final this proxy answered a refused
+    /// INVITE with
     /// (RFC 3261 §17.1.1.3).
     pub fn acknowledges_own_final(&self, ack: &sip_message::SipRequest) -> bool {
         self.tagger.acknowledges_own_final(ack)
     }
 
     /// The fate at `now_ms` of the datagram from `src` the parser refused
-    /// with `error`; its 400 names `agent()` in the Warning.
+    /// with `error`; its answer names `agent()` in the Warning.
     pub fn refuse(
         &self,
         error: &SipParseError,

@@ -49,13 +49,13 @@ impl IntakeFace {
 ///
 /// - a new non-emergency INVITE (`is_sheddable`) that `face` sheds, counted
 ///   in [`ProxyMetrics::intake_shed`];
-/// - a datagram no response can answer — refused with nothing a 400 could
+/// - a datagram no response can answer — refused with nothing an answer could
 ///   echo, or a parser panic — counted in
 ///   [`ProxyMetrics::intake_unanswerable`] and as the parse error or panic
 ///   the core would have counted, on every face.
 ///
 /// In-dialog traffic, responses, other methods, emergency INVITEs and
-/// answerable refusals (the core answers them with its capped 400) are
+/// answerable refusals (the core answers them with its capped 400 or 415) are
 /// always queued. A worker's new INVITE is queued on a `Single` face (by its
 /// worker sign) and a `WorkersOnly` face; an `External` face sheds it. A
 /// worker sign is what the core reads as worker-outbound; a worker's INVITE
