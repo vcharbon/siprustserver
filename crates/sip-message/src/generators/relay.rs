@@ -205,7 +205,7 @@ const WITHHELD: &[HeaderName] = &[
 /// A challenge and its outcome (RFC 3261 §22.2 / §22.3, RFC 2617 §3.2.3), not
 /// the peer's to receive either: each belongs to an authentication exchange
 /// this stack takes no part in. A final to an in-dialog request that loses its
-/// challenge leaves as [`relayed_final`] says.
+/// challenge leaves as [`challenge_less_as_forbidden`] says.
 const WITHHELD_CHALLENGE: &[HeaderName] =
     &[HeaderName::AuthenticationInfo, HeaderName::WwwAuthenticate, HeaderName::ProxyAuthenticate];
 
@@ -218,7 +218,11 @@ const CHALLENGES: [u16; 2] = [401, 407];
 /// 401 MUST carry `WWW-Authenticate` and a 407 `Proxy-Authenticate` (RFC 3261
 /// §21.4.2, §21.4.8), and a 403 refuses where authorization will not help
 /// (§21.4.4). Any other final leaves as is.
-pub fn relayed_final<'r>(status: u16, reason: &'r str, carried: &[SipHeader]) -> (u16, &'r str) {
+pub fn challenge_less_as_forbidden<'r>(
+    status: u16,
+    reason: &'r str,
+    carried: &[SipHeader],
+) -> (u16, &'r str) {
     let challenge = HeaderName::defining(status).filter(|_| CHALLENGES.contains(&status));
     match challenge {
         Some(name) if !carried.iter().any(|h| name.matches(&h.name)) => (403, "Forbidden"),
