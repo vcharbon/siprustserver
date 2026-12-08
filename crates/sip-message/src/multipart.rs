@@ -2,7 +2,8 @@
 //! value: a [`Multipart`] exists only once a body has read under every rule
 //! at every nesting level ([`Multipart::read`]). Every reader here is a view
 //! of it, and a body that does not read holds no parts and no description,
-//! and lies outside every part. Every writer ([`compose`], [`attach`]) checks
+//! and lies outside every part. Every writer ([`compose`](fn@compose),
+//! [`attach`](fn@attach)) checks
 //! its drafts as parts ([`Part`]'s `TryFrom<&MultipartPart>`), frames them,
 //! and reads the bytes back to the same parts before they leave.
 //!

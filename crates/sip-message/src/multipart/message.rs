@@ -53,7 +53,7 @@ pub(super) fn disposition_of(entity_headers: &[(String, String)]) -> Option<&str
 
 /// Which of the [`entity_parts`] of a message body holds the session
 /// description [`sdp_range`] locates, nested or not: the part
-/// [`attach`](super::attach) lifts. `None` where the body holds none.
+/// [`attach`](fn@super::attach) lifts. `None` where the body holds none.
 pub fn description_entity(
     content_type: Option<&str>,
     entity_headers: &[(String, String)],

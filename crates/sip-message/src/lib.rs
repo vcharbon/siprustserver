@@ -29,6 +29,7 @@
 )]
 
 mod access;
+mod base64_text;
 pub mod capture;
 pub mod char_class;
 mod checked;

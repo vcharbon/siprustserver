@@ -7,17 +7,17 @@
 //!
 //! - the media type is `multipart/…` and names a boundary of RFC 2046
 //!   §5.1.1's form ([`Boundary::parse`]);
-//! - its delimiter lines frame it ([`framing`](super::framing)): a first
+//! - its delimiter lines frame it ([`framing`]): a first
 //!   delimiter opening a part, a close delimiter, no other line starting with
 //!   the delimiter;
 //! - each part's head reads ([`PartHead`]), and a stated `Content-Type` is a
 //!   media type;
-//! - a part the stack reads is coded as it is read ([`coding`](super::coding));
+//! - a part the stack reads is coded as it is read ([`coding`]);
 //! - a `multipart/…` part reads by the same rules, down to [`MAX_DEPTH`]
 //!   levels, the outermost included; deeper is refused.
 //!
 //! A [`Part`] is made only by reading a block: a part of a body read, or a
-//! draft's own block ([`compose`](super::compose)).
+//! draft's own block ([`compose`](fn@super::compose)).
 
 use std::ops::Range;
 

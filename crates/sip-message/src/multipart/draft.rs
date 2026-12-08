@@ -25,7 +25,7 @@ pub struct MultipartPart {
 mod payload_base64 {
     use serde::{Deserialize, Deserializer, Serializer};
 
-    use crate::payload::{base64, unbase64};
+    use crate::base64_text::{base64, unbase64};
 
     pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&base64(bytes))

@@ -37,7 +37,7 @@ impl Boundary {
     }
 
     /// A boundary no part holds, case aside, in its type, a head line or its
-    /// content, and the same for the same parts: [`PREFIX`] and the number
+    /// content, and the same for the same parts: `boundary-` and the number
     /// of one `u64` as 16 lowercase hex digits, 25 of the 70 `bchars` RFC
     /// 2046 §5.1.1 allows. It holds no `:`, SP, CR or LF, so no occurrence
     /// straddles two fields the framing joins. The number starts at a hash

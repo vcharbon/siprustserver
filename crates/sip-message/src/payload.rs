@@ -160,17 +160,7 @@ pub struct PartHeader {
     pub value: String,
 }
 
-/// Standard base64 (RFC 4648 §4, padded) of `bytes`.
-pub fn base64(bytes: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
-/// The bytes a standard base64 text encodes.
-pub fn unbase64(text: &str) -> Result<Vec<u8>, String> {
-    use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| e.to_string())
-}
+pub use crate::base64_text::{base64, unbase64};
 
 #[cfg(test)]
 mod tests {
