@@ -2,8 +2,9 @@
 //! a spelling of the header block ([`HeadQuirks`]) and its responses' reason
 //! phrase, all lawful, none read by any peer (RFC 3261 §7.3.1, §8.1.1,
 //! §21 on the reason phrase, §25.1).
-//! A request with no To tag, a dialog's initial INVITE or its CANCEL, is left
-//! as built: its own plan decorates it.
+//! A dialog's initial INVITE is left as built: its own plan decorates it. Its
+//! CANCEL, the other request with no To tag, carries the decoration
+//! (RFC 3261 §9.1 names the fields it copies, not the only ones it may hold).
 
 use crate::head_quirks::HeadQuirks;
 
@@ -33,14 +34,15 @@ impl Decoration {
 
     /// `datagram` decorated: a response's reason phrase replaced, the headers
     /// after its last header line, then the block spelled under the quirks. A
-    /// request with no To tag, and a datagram with no header block, is
-    /// returned as it is.
+    /// request with no To tag other than a CANCEL, and a datagram with no
+    /// header block, is returned as it is.
     pub fn apply(&self, datagram: Vec<u8>) -> Vec<u8> {
         if self.is_empty() {
             return datagram;
         }
         let request = !sip_message::sniff::is_response(&datagram);
-        if request && sip_message::sniff::to_tag(&datagram).is_empty() {
+        let cancel = datagram.starts_with(b"CANCEL ");
+        if request && !cancel && sip_message::sniff::to_tag(&datagram).is_empty() {
             return datagram;
         }
         let Some(end) = datagram.windows(4).position(|w| w == b"\r\n\r\n") else {
@@ -100,6 +102,15 @@ Content-Length: 0\r\n\r\n";
     fn a_request_with_no_to_tag_is_left_as_built() {
         let initial = BYE.replace(";tag=b1", "");
         assert_eq!(decoration().apply(initial.clone().into_bytes()), initial.into_bytes());
+    }
+
+    #[test]
+    fn a_cancel_carries_them() {
+        let cancel =
+            BYE.replace(";tag=b1", "").replace("BYE", "CANCEL").replace("2 CANCEL", "1 CANCEL");
+        let out = String::from_utf8(decoration().apply(cancel.into_bytes())).expect("utf-8");
+        assert!(out.starts_with("CANCEL sip:bob@192.0.2.2 SIP/2.0\r\n"), "{out}");
+        assert!(out.contains("X-Fuzz-Emoji"), "{out}");
     }
 
     #[test]
