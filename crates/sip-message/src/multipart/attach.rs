@@ -45,10 +45,11 @@ pub struct Attached {
 /// types it; its `MIME-Version` and any structural header never ride, the
 /// description's included. A framed part keeps every other head line; a part
 /// lifted to be the body lifts only its `Content-` lines, any other is left
-/// out. A part header line of `parts` that cannot be written whole is left
-/// out, and so is a part whose `Content-Type` cannot be written or that does
-/// not read as a part ([`Part`]'s `TryFrom<&MultipartPart>`); each left out
-/// is named in [`Attached::refused`]. The description's head was read whole
+/// out. A part header line that cannot be written whole is left out, and so
+/// is a part, the description included, whose `Content-Type` cannot be
+/// written or that does not read as a part ([`Part`]'s
+/// `TryFrom<&MultipartPart>`); each left out is named in
+/// [`Attached::refused`]. A framed description's head was read whole
 /// ([`Multipart::read`](super::Multipart::read)), so each of its lines can be
 /// written. A framed body that does not read back to its parts leaves no
 /// body, its refusal named.
@@ -60,8 +61,11 @@ pub fn attach(
 ) -> Attached {
     let mut refused = Vec::new();
     let description = description_part(content_type, entity_headers, body);
-    let stated = parts.iter().filter_map(|part| writable(normalized(part), &mut refused));
-    let drafts: Vec<MultipartPart> = description.into_iter().chain(stated).collect();
+    let drafts: Vec<MultipartPart> = description
+        .into_iter()
+        .chain(parts.iter().map(normalized))
+        .filter_map(|draft| writable(draft, &mut refused))
+        .collect();
     let checked: Vec<Part> =
         drafts.iter().filter_map(|draft| checked(draft, &mut refused)).collect();
     let mime = if parts.is_empty() { Vec::new() } else { vec![mime_version()] };

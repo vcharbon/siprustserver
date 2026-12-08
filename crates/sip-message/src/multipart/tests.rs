@@ -708,6 +708,25 @@ fn attach_leaves_out_a_part_that_does_not_read() {
     assert_eq!(parts, [sdp(), data()]);
 }
 
+/// A bare description is checked as a part like any other: a line of the
+/// message's that cannot be written whole is left out and the description
+/// rides; a transfer encoding it would not read as leaves it out, named.
+#[test]
+fn a_bare_description_is_checked_as_a_part() {
+    let message = |name: &str, value: &str| [(name.to_string(), value.to_string())];
+    let unwritable = message("Content-ID", "<a\u{7}b@example.invalid>");
+    let attached = attach(Some("application/sdp"), &unwritable, &sdp().payload, &[data()]);
+    assert_eq!(attached.refused.len(), 1, "{:?}", attached.refused);
+    let parts = entity_parts(attached.content_type.as_deref(), &[], &attached.body);
+    assert_eq!(parts, [sdp(), data()]);
+
+    let coded = message("Content-Transfer-Encoding", "base64");
+    let attached = attach(Some("application/sdp"), &coded, &sdp().payload, &[data()]);
+    let positions: Vec<_> = attached.refused.iter().map(|r| r.position).collect();
+    assert_eq!(positions, [crate::write_check::Position::BodyPart]);
+    assert_eq!(attached.content_type.as_deref(), Some("application/vnd.example.data"));
+}
+
 /// A part line the wire cannot carry whole — a CR or LF in a value, a name
 /// off `token` — is never framed: compose refuses it, attach leaves it out
 /// and names it.
