@@ -24,7 +24,7 @@ use crate::lanes::{recorded, Ran};
 use crate::plain::{CLEANUP, GATES};
 use crate::plain_batch::PlainBatch;
 use crate::verifications::Standing;
-use crate::{audit, verdict, verifications, Case, Failure, RunSummary};
+use crate::{audit, verdict, verifications, Case, Cleaned, Failure, RunSummary};
 
 /// The header a dial carries its b-leg's destination in.
 pub const DESTINATION_HEADER: &str = "X-Api-Call";
@@ -108,7 +108,7 @@ impl HostedRun for PlainHostedRun<'_> {
         Ok(RunSummary {
             verdict: verdict.status,
             failures: verdict.failures.len(),
-            cleanup: Ok(()),
+            cleanup: Ok(Cleaned::Checked),
             rfc,
             bundle: out_dir.to_path_buf(),
         })

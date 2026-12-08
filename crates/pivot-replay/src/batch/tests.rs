@@ -88,7 +88,7 @@ impl Registered for Toy {
         Ok(RunSummary {
             verdict: VerdictStatus::Ok,
             failures: 0,
-            cleanup: Ok(()),
+            cleanup: Ok(crate::Cleaned::Checked),
             rfc: RunRfcAudit::NotAudited { reason: "a toy".into() },
             bundle: path.to_path_buf(),
         })

@@ -107,10 +107,10 @@ pub struct RunSummary {
     pub verdict: pivot_schema::bundle::VerdictStatus,
     pub failures: usize,
     /// The lane's own post-run cleanup gate: `Err` holds what the system under
-    /// test still held. Never disabled: where the system is shared by a whole
-    /// batch the gate is the batch's, because a gauge counting every cell in
-    /// flight cannot answer for one call.
-    pub cleanup: Result<(), String>,
+    /// test still held, `Ok` how far the run's cleanup was checked. Where the
+    /// system is shared by a whole batch the gate is the batch's, because a
+    /// gauge counting every cell in flight cannot answer for one call.
+    pub cleanup: Result<Cleaned, String>,
     /// The post-run RFC audit over the lane's recorded wire (`rfc.json`). A
     /// gating finding fails the run: the scripted peers answer whatever they
     /// are handed, so this is the one instrument that sees a violation of the
@@ -120,9 +120,19 @@ pub struct RunSummary {
     pub bundle: PathBuf,
 }
 
+/// A run whose system under test was found holding nothing of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cleaned {
+    /// The lane checked the run's cleanup, or its batch's end does.
+    Checked,
+    /// The lane states it does not check the run's cleanup, for this reason
+    /// (its lane file's `[not_checked]`): nothing was read.
+    NotChecked(String),
+}
+
 impl RunSummary {
-    /// The run passed: green verdict, clean post-run state, no gating RFC
-    /// finding.
+    /// The run passed: green verdict, nothing found held after it, no gating
+    /// RFC finding.
     pub fn passed(&self) -> bool {
         use pivot_schema::bundle::VerdictStatus;
         matches!(self.verdict, VerdictStatus::Ok | VerdictStatus::OkNegative)
@@ -146,7 +156,8 @@ pub fn exit_code(result: &Result<RunSummary, Failure>) -> i32 {
 /// The one line a finished run is summarised in, `label` naming it.
 pub fn summary_line(label: &str, summary: &RunSummary) -> String {
     let cleanup = match &summary.cleanup {
-        Ok(()) => "clean".to_string(),
+        Ok(Cleaned::Checked) => "clean".to_string(),
+        Ok(Cleaned::NotChecked(why)) => format!("not checked ({why})"),
         Err(held) => format!("DIRTY ({held})"),
     };
     let rfc = match &summary.rfc {
