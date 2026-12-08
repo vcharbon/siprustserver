@@ -296,7 +296,7 @@ const close = Effect.fn("Replay.close")(function*(tally: Tally, options: Options
     path.join(run.bundlePath, "campaign.json"),
     E2e.emitCampaignIndex({ campaign: `triage-${run.name}`, ts: stamp(), cells })
   )
-  const notChecked = yield* Effect.map(Collectors.Service, (seam) => Collectors.notCheckedOn(seam, options.lane))
+  const notChecked = yield* Effect.map(Collectors.Service, (seam) => Collectors.notCheckedOn(seam, [options.lane], "cell"))
   const bundle = yield* Bundle.read(run.bundlePath, { charges: host.charges, notChecked })
   const stopped = `interrupted after ${tally.landed} of ${tally.planned} cell(s)`
   yield* runs.finish({
@@ -512,8 +512,7 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
   const touched = () => driven.map((ref) => tallyOf(ref.capture))
   const ended = yield* LaneBatch.run({
     lane: options.lane,
-    notChecked: yield* Effect.map(Collectors.Service, (seam) => Collectors.notCheckedOn(seam, options.lane)),
-    unmade: yield* Effect.map(Collectors.Service, (seam) => Collectors.unmadeOn(seam, [options.lane], "batch")),
+    notChecked: yield* Effect.map(Collectors.Service, (seam) => Collectors.notCheckedOn(seam, [options.lane], "batch")),
     ...(cells.length === 0 ? {} : { row: { ...request.owner, lane: options.lane, cells: cells.map(cellName) } }),
     stand: merged === undefined
       ? undefined

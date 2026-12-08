@@ -8,8 +8,10 @@
  * of theirs (`PreCheck.run`) refuses the job with its message, as does a
  * required pre-check, of either scope, that a real-clock lane of the job
  * names no part of, and one the job asks for that a lane excludes. A
- * pre-check none of the job's lanes makes runs nowhere, and its lines are the
- * job's `not-checked` ones (`PreCheck.unmadeOn`).
+ * pre-check none of the job's lanes makes runs nowhere. The job's first lines
+ * are a `not-checked` one of each check no lane of it makes whose lines stand
+ * on the job (`Collectors.notCheckedOn`), its pre-checks' and its
+ * collectors' then, each listed once.
  *
  * A capture replay runs them once its lane is held ({@link forReplay}, from
  * `build.ts` `session`), so nothing it checked changes before its first call.
@@ -53,10 +55,28 @@ export class Refused extends Schema.TaggedError<Refused>()("PreChecks.Refused", 
   }
 }
 
-/** `lines` written after those job `job` holds; nothing where none is given. */
+/**
+ * `lines` written after those job `job` holds; nothing where none is given. A
+ * `not-checked` line of a name the job states `not-checked` already is not
+ * written again: the job lists each check its lanes do not make once.
+ */
 export const appendJobLines = (job: number, lines: ReadonlyArray<Verification.Verification>) =>
   lines.length === 0 ? Effect.void : Effect.flatMap(Verifications.Service, (store) =>
-    Effect.flatMap(store.of({ scope: "job", jobId: job }), (held) => store.writeJob(job, [...held, ...lines])))
+    Effect.flatMap(store.of({ scope: "job", jobId: job }), (held) => store.writeJob(job, [...held, ...unrepeatedOf(held, lines)])))
+
+/** `lines` without each `not-checked` one of a name `held`, or an earlier one of `lines`, states `not-checked`. */
+const unrepeatedOf = (
+  held: ReadonlyArray<Verification.Verification>,
+  lines: ReadonlyArray<Verification.Verification>
+): ReadonlyArray<Verification.Verification> => {
+  const stated = new Set(held.filter((line) => line.answer === "not-checked").map((line) => line.name))
+  return lines.filter((line) => {
+    if (line.answer !== "not-checked") return true
+    if (stated.has(line.name)) return false
+    stated.add(line.name)
+    return true
+  })
+}
 
 /** `answers` as job `job`'s lines and attachments, `dir` holding the attached files; a store refusing them is said, never the job's failure. */
 const answerJob = (
@@ -79,7 +99,7 @@ export const job = (request: Request) =>
     const instances = (yield* seam.job(request.lanes, path.join(dir, "collectors"), dir, request.asked))
       .filter(PreCheck.isPreCheck)
     const unwired = yield* seam.unwired(request.lanes, request.asked)
-    const unmade = Verification.withNotChecked([], Collectors.unmadeOn(seam, request.lanes, "job"))
+    const unmade = Verification.withNotChecked([], Collectors.notCheckedOn(seam, request.lanes, "job"))
     if (request.job !== undefined) yield* answerJob(request.job, dir, { verifications: unmade, attachments: [] })
     if (instances.length === 0 && unwired.length === 0) return undefined
     const events = yield* JobEvents.Service

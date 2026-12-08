@@ -39,7 +39,7 @@
  * its own directory, each cell's bundle its own (`attempts.ts`).
  */
 import { Verification } from "@sip/contracts"
-import { type CellCollectors, CollectorPlan, type LaneCatalog, Lanes, type LaneView, PreCheck } from "@sip/rig"
+import { type CellCollectors, CollectorPlan, type LaneCatalog, type LaneView } from "@sip/rig"
 import { ReplayCli } from "@sip/toolchain"
 import { CollectedCells, CollectorIo, Collectors } from "@sip/corpus"
 import * as LaneBatch from "@sip/corpus/replay/lane-batch"
@@ -213,15 +213,9 @@ const describedOf = <C extends Cell>(
  * batch's collectors see it: its judgement as it stands, the rig's
  * collectors still to come (`judge.ts`).
  */
-const failedOwn = <C extends Cell>(
-  pack: Pick<CampaignPack<C>, "typer">,
-  lane: Lane,
-  found: LaneView.View,
-  p: Placed<C>,
-  exited: Exited
-) =>
+const failedOwn = <C extends Cell>(pack: Pick<CampaignPack<C>, "typer">, lane: Lane, p: Placed<C>, exited: Exited) =>
   Effect.map(
-    judge(pack.typer, lane, p.cell, exited.code, exited.summary, p.bundle, Lanes.notCheckedOf(found.loaded)),
+    judge(pack.typer, lane, p.cell, exited.code, exited.summary, p.bundle),
     (result) => result.status === "failure" || result.status === "error"
   )
 
@@ -264,7 +258,7 @@ export const rigCollectorsOf = <A, C extends Cell>(
       },
       cells: (value, end) =>
         Effect.flatMap(
-          Effect.forEach(placed, (p, at) => (end.judged ? failedOwn(pack, lane, found, p, exitedOf(value)[at]!) : Effect.succeed(true))),
+          Effect.forEach(placed, (p, at) => (end.judged ? failedOwn(pack, lane, p, exitedOf(value)[at]!) : Effect.succeed(true))),
           (failed) =>
             CollectedCells.describe(
               placed.flatMap((p, at) => unrun.has(p.cell.id) ? [] : [describedOf(pack, found, p, context.attempt, failed[at]!)]),
@@ -286,7 +280,7 @@ const describedAlone = <C extends Cell>(
   exited: Exited
 ) =>
   Effect.flatMap(
-    failedOwn(pack, lane, found, p, exited),
+    failedOwn(pack, lane, p, exited),
     (failed) => CollectedCells.describe([describedOf(pack, found, p, attempt, failed)], batchNameOf(lane, attempt))
   )
 
@@ -322,7 +316,8 @@ export interface Ended {
  * rig's collectors answered of it joined (`cell.ts` `withCollected`), and
  * handed to `landed`; every one an error where the batch's end did not run to
  * its end (`batch.ts` `unjudgedOf`). Each line of a check the lane does not
- * make (`notChecked`) reads `not-checked`.
+ * make whose lines stand on a cell (`notChecked`, `CollectorPlan.notCheckedIn`)
+ * reads `not-checked`.
  */
 export const judgeAll = <C extends Cell>(
   pack: Pick<CampaignPack<C>, "typer">,
@@ -368,12 +363,10 @@ const simulated = <C extends Cell, L extends LaneView.View, R>(
 ) =>
   Effect.gen(function*() {
     const box = yield* hosting.box(CELL_MEMORY_MAX)
-    const notChecked = Lanes.notCheckedOf(found.loaded)
     const batch = yield* inBatch(context, placed.map((p) => p.cell), {
       lane: found.id,
       stand: undefined,
-      notChecked,
-      unmade: PreCheck.unmadeOn(context.catalog.rig, [found.loaded], "batch"),
+      notChecked: CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "batch"),
       ...(yield* rigCollectorsOf(pack, lane, found, placed, context, (ended: ReadonlyArray<Ended>) => ended)),
       drive: () =>
         Effect.map(
@@ -387,7 +380,7 @@ const simulated = <C extends Cell, L extends LaneView.View, R>(
           (ended) => ({ value: ended, interrupted: 0 })
         )
     }).pipe(Effect.mapError(driverFailed(lane)))
-    const results = yield* judgeAll(pack, hosting, lane, placed, batch, context, notChecked)
+    const results = yield* judgeAll(pack, hosting, lane, placed, batch, context, CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "cell"))
     return { results, ...dirtyOf(batch) } satisfies LaneOutcome<C>
   })
 
@@ -438,8 +431,7 @@ const replayed = <C extends Cell, L extends LaneView.View, R>(
       })
     const batch = yield* inBatch(context, placed.map((p) => p.cell), {
       lane: name,
-      notChecked: Lanes.notCheckedOf(found.loaded),
-      unmade: PreCheck.unmadeOn(context.catalog.rig, [found.loaded], "batch"),
+      notChecked: CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "batch"),
       stand: {
         under: batchDirOf(context.root, lane, context.attempt),
         memoryMax: CELL_MEMORY_MAX,
@@ -488,7 +480,7 @@ const hosted = <C extends Cell, L extends LaneView.View, R>(
     const left: Array<string> = []
     return Effect.flatMap(Effect.scoped(replayed(pack, hosting, lane, found, placed, context, left)), (batch) =>
       Effect.map(
-        judgeAll(pack, hosting, lane, placed, batch, context, Lanes.notCheckedOf(found.loaded)),
+        judgeAll(pack, hosting, lane, placed, batch, context, CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "cell")),
         (results) => ({ results, ...dirtyOf(batch, stepsLeftChangedOf(left)) } satisfies LaneOutcome<C>)
       ))
   })

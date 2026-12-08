@@ -580,7 +580,6 @@ describe.skipIf(!served)("the pre-checks of a batch", () => {
         stand,
         collectors,
         notChecked: new Map([["lab-check", "no lab here"], ["store-check", "no store here"]]),
-        unmade: new Map([["store-check", "no store here"]]),
         drive: driveOn(STANDS)
       })
       const [row] = yield* Effect.flatMap(Batches.Service, (batches) => batches.ofJob(job))

@@ -87,6 +87,20 @@ describe("a scope's pre-checks", () => {
     expect(traceOf(root)).toEqual(["collect refusing-check", "collect unsure-check", "close refusing-check"])
   })
 
+  it("refuse nothing for a fail of a check their instance's lanes do not make, its line not-checked for the lane's reason", async () => {
+    const { root, rig } = await samples()
+    const { events, sink } = collecting()
+    const reason = "this lab has no SIP target"
+    const instances = batchChecks(rig, root, laneOf("a"), ["refusing-check"]).map((instance) => ({
+      ...instance,
+      notChecked: new Map([["target-up", reason]])
+    }))
+    const checked = await Effect.runPromise(PreCheck.run(instances, [], { sink, locker: memoryLocker() }))
+    expect(checked.refusal).toBeUndefined()
+    expect(checked.answers.verifications).toEqual([{ name: "target-up", source: "refusing-check", answer: "not-checked", message: reason }])
+    expect(events.some((event) => event.startsWith("refused"))).toBe(false)
+  })
+
   it("refuse nothing where none fails", async () => {
     const { root, rig } = await samples()
     const { events, sink } = collecting()
@@ -255,19 +269,26 @@ describe("a required pre-check a lane names no part of", () => {
     expect(traceOf(root)).toEqual([])
   })
 
-  it("refuses nothing on a lane stating its check among those it does not make, and runs nowhere there", async () => {
+  it("refuses nothing on a lane stating its check among those it does not make, and runs nowhere there, the part named or not", async () => {
     const { rig } = await samples()
-    const declared: Lanes.Loaded = { ...real(laneOf("bare")), notChecked: new Map([["required-check", "no store on this lane"]]) }
-    expect(PreCheck.unwiredOf(rig, [declared])).toEqual([])
-    expect(CollectorPlan.jobPlanOf(rig, [declared], "/j", "/j").map((instance) => instance.id)).not.toContain("required-check")
+    const declaring = { notChecked: new Map([["required-check", "no store on this lane"]]) }
+    const bare: Lanes.Loaded = { ...real(laneOf("bare")), ...declaring }
+    const stored: Lanes.Loaded = { ...real(laneOf("stored", { [STORE]: "targets/x.toml" })), ...declaring }
+    const making = real(laneOf("making", { [STORE]: "targets/x.toml" }))
+    const plannedOver = (lanes: ReadonlyArray<Lanes.Loaded>) =>
+      CollectorPlan.jobPlanOf(rig, lanes, "/j", "/j").filter((instance) => instance.collector.name === "required-check").map((instance) => instance.lanes)
+    expect(PreCheck.unwiredOf(rig, [bare, stored])).toEqual([])
+    expect(plannedOver([bare, stored])).toEqual([])
+    expect(plannedOver([stored, making]), "over the lane making it alone").toEqual([["making"]])
   })
 
-  it("states its check not-checked of the job where no lane of the job makes it, and not where one does", async () => {
+  it("states its check not-checked of the job where no lane of the job makes it, and not where one does, nor of a batch or a cell", async () => {
     const { rig } = await samples()
     const declared: Lanes.Loaded = { ...real(laneOf("bare")), notChecked: new Map([["required-check", "no store on this lane"]]) }
     const making = real(laneOf("stored", { [STORE]: "targets/x.toml" }))
-    expect([...PreCheck.unmadeOn(rig, [declared], "job")]).toEqual([["required-check", "no store on this lane"]])
-    expect([...PreCheck.unmadeOn(rig, [declared, making], "job")]).toEqual([])
-    expect([...PreCheck.unmadeOn(rig, [declared], "batch")]).toEqual([])
+    expect([...CollectorPlan.notCheckedIn(rig, [declared], "job")]).toEqual([["required-check", "no store on this lane"]])
+    expect([...CollectorPlan.notCheckedIn(rig, [declared, making], "job")]).toEqual([])
+    expect([...CollectorPlan.notCheckedIn(rig, [declared], "batch")]).toEqual([])
+    expect([...CollectorPlan.notCheckedIn(rig, [declared], "cell")]).toEqual([])
   })
 })

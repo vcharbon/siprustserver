@@ -29,9 +29,14 @@ pub fn read(bundle: &Path) -> Result<RunVerdict, Failure> {
 }
 
 /// Fails the verdict the bundle at `bundle` holds with `finding`, written
-/// back under `gates`, and answers the verdict as written.
+/// back under `gates`, and answers the verdict as written. A finding of a gate
+/// the lane does not check ([`verifications::Standing::NotChecked`]) fails
+/// nothing: the verdict is answered as it stands.
 pub fn charge(bundle: &Path, finding: Finding, gates: &Gates) -> Result<RunVerdict, Failure> {
     let mut verdict = read(bundle)?;
+    if verifications::is_not_checked(bundle, gates.line_of(&finding), gates) {
+        return Ok(verdict);
+    }
     verdict.fail(finding);
     write(bundle, &verdict, gates)?;
     Ok(verdict)

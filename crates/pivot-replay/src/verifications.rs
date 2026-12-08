@@ -9,8 +9,9 @@
 //!   batch's end answers is `pending` until the end settles it ([`settle`]);
 //! - the table's [`Reference`], informative: why a gate compared no reference;
 //! - a gate the lane declares it does not check ([`Standing::NotChecked`]):
-//!   `not-checked` for the lane's reason, whatever was charged to it, with no
-//!   reference line and no waived or informative finding of its own;
+//!   `not-checked` for the lane's reason, a failure charged to it failing
+//!   nothing, with no reference line and no waived or informative finding of
+//!   its own;
 //! - a lane's known bug ([`RunVerdict::waived`]) is a `waived` failure of the
 //!   line its finding belongs to, an informative check one marked
 //!   `informative`: neither decides the cell.
@@ -120,7 +121,8 @@ pub enum Standing {
     /// charged to it.
     Unchecked(String),
     /// Not checked on purpose, the lane's reason given (its `[not_checked]`):
-    /// `not-checked` whatever was charged to it, and never settled.
+    /// `not-checked` whatever the verdict holds of it, never settled, and a
+    /// failure charged to it fails nothing ([`crate::verdict::charge`]).
     NotChecked(String),
 }
 
@@ -366,6 +368,12 @@ fn write(
         .map_err(|e| Failure::Environment(format!("serialize {FILE}: {e}")))?;
     std::fs::write(out_dir.join(FILE), text + "\n")
         .map_err(|e| Failure::Environment(format!("write {FILE}: {e}")))
+}
+
+/// Whether the cell's lines state the gate `name` not checked by its lane
+/// ([`Standing::NotChecked`]).
+pub fn is_not_checked(out_dir: &Path, name: &str, gates: &Gates) -> bool {
+    matches!(standings_in(out_dir, gates).get(name), Some(Standing::NotChecked(_)))
 }
 
 /// Rewrites the cell's lines from `verdict`, keeping how the lane stands on each gate.

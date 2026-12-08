@@ -43,7 +43,11 @@ export interface Reading<F extends Simulated, R extends Hosted, E> {
   readonly simulatedId: string
   /** Its in-process SUT's timers. */
   readonly simulatedTimers: Timers
-  /** The lines its lanes answer in process beside the call (its replay's gates), which a lane may state it does not make; none where absent. */
+  /**
+   * The lines its lanes answer in process beside the call (its replay's
+   * gates) that a lane may state it does not make: those its replay neither
+   * runs nor charges a failure to on such a lane. None where absent.
+   */
   readonly inProcess?: ReadonlyArray<string>
   /** The simulated lane the pack drives, from its view; run on {@link simulatedBuiltIn} where no file states it. */
   readonly simulated: (lane: Simulated, env: Env) => Effect.Effect<F, E>

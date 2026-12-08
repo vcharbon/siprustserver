@@ -55,8 +55,10 @@ afterAll(async () => {
  * steps the scripts given, its default `setting` where one is given, its
  * trace file; and, where `preCheck` is given, the job pre-check `lab-own`
  * whose collect runs it, required and needing the part `needs` where one is
- * named, the lane's clock `clock`, the lane excluding the collectors
- * `exclude`; `lab` runs only for a planned cell claiming under its name where
+ * named, the lane naming that part where `named`, the lane's clock `clock`,
+ * the lane excluding the collectors `exclude` and stating `notChecked` the
+ * checks it does not make; `lab` answers `answers` (`lab-check` alone where
+ * absent), and runs only for a planned cell claiming under its name where
  * `claimed`.
  */
 const labOf = async (steps: {
@@ -70,6 +72,8 @@ const labOf = async (steps: {
   readonly exclude?: ReadonlyArray<string>
   readonly claimed?: boolean
   readonly notChecked?: ReadonlyMap<string, string>
+  readonly named?: boolean
+  readonly answers?: ReadonlyArray<string>
 }) => {
   const root = fs.mkdtempSync(path.join(TREE, "rig-"))
   const dir = path.join(root, "collectors", "lab")
@@ -88,7 +92,7 @@ const labOf = async (steps: {
   }
   fs.writeFileSync(
     path.join(dir, "collector.toml"),
-    `schema = "collector.v1"\nname = "lab"\nscope = "job"\nanswers = ["lab-check"]\n` +
+    `schema = "collector.v1"\nname = "lab"\nscope = "job"\nanswers = ${JSON.stringify(steps.answers ?? ["lab-check"])}\n` +
       (steps.locks === undefined ? "" : `locks = ${JSON.stringify(steps.locks)}\n`) +
       (steps.setting === undefined ? "" : `default = "${steps.setting}"\n`) +
       (steps.claimed === true ? "claimed = true\n" : "") +
@@ -108,7 +112,9 @@ const labOf = async (steps: {
       clock: steps.clock ?? "simulated",
       ...(steps.exclude === undefined ? {} : { collectors: { exclude: steps.exclude } as never })
     },
-    parts: new Map(),
+    parts: steps.named === true && steps.needs !== undefined
+      ? new Map([[steps.needs, { kind: steps.needs, name: "x", file: `targets/${steps.needs}/x.toml`, value: {} }]])
+      : new Map(),
     operations: new Map(),
     capabilities: new Set(),
     ...(steps.notChecked === undefined ? {} : { notChecked: steps.notChecked })
@@ -282,31 +288,39 @@ describe.skipIf(!served)("a job's pre-checks", () => {
     expect(lab.trace()).toEqual([])
   })
 
-  it("run nowhere and refuse nothing where the lane does not make a required one's check, the job's line of it not-checked", async () => {
-    const reason = "this lab keeps no record store"
-    const lab = await labOf({
-      collect: "exit 0",
-      close: "exit 0",
-      preCheck: "exit 0",
-      needs: "records-store",
-      clock: "real",
-      notChecked: new Map([["lab-own", reason]])
-    })
-    const { refused, jobLines, stated } = await withStore(lab.layer, Effect.gen(function*() {
-      const job = yield* jobOf
-      const refused = yield* PreChecks.job({ job, dir: path.join(TREE, `job${job}`), lanes: [LANE] })
-      const seam = yield* Collectors.Service
-      return {
-        refused,
-        jobLines: yield* Effect.flatMap(Verifications.Service, (lines) => lines.of({ scope: "job", jobId: job })),
-        stated: [[...Collectors.notCheckedOn(seam, LANE)], [...Collectors.notCheckedOn(seam, "elsewhere")]]
-      }
-    }))
-    expect(refused).toBeUndefined()
-    expect(jobLines).toEqual([{ name: "lab-own", source: "lane", answer: "not-checked", message: reason }])
-    expect(stated).toEqual([[["lab-own", reason]], []])
-    expect(lab.trace()).toEqual([])
-  })
+  it.each([false, true])(
+    "run nowhere and refuse nothing where the lane does not make a required one's check, the job's line of it not-checked (part named: %s)",
+    async (named) => {
+      const reason = "this lab keeps no record store"
+      const lab = await labOf({
+        collect: "exit 0",
+        close: "exit 0",
+        preCheck: "exit 0",
+        needs: "records-store",
+        named,
+        clock: "real",
+        notChecked: new Map([["lab-own", reason]])
+      })
+      const { refused, jobLines, stated } = await withStore(lab.layer, Effect.gen(function*() {
+        const job = yield* jobOf
+        const refused = yield* PreChecks.job({ job, dir: path.join(TREE, `job${job}`), lanes: [LANE] })
+        const seam = yield* Collectors.Service
+        return {
+          refused,
+          jobLines: yield* Effect.flatMap(Verifications.Service, (lines) => lines.of({ scope: "job", jobId: job })),
+          stated: [
+            [...Collectors.notCheckedOn(seam, [LANE], "job")],
+            [...Collectors.notCheckedOn(seam, [LANE], "cell")],
+            [...Collectors.notCheckedOn(seam, [LANE, "elsewhere"], "job")]
+          ]
+        }
+      }))
+      expect(refused).toBeUndefined()
+      expect(jobLines).toEqual([{ name: "lab-own", source: "lane", answer: "not-checked", message: reason }])
+      expect(stated, "a job's line, made by every lane of the job but one the deployment did not load").toEqual([[["lab-own", reason]], [], []])
+      expect(lab.trace()).toEqual([])
+    }
+  )
 
   it("refuse a job asking for a pre-check its lane excludes, running none", async () => {
     const lab = await labOf({ collect: "exit 0", close: "exit 0", preCheck: "exit 0", exclude: ["lab-own"] })
@@ -343,6 +357,40 @@ describe.skipIf(!served)("a job's collectors", () => {
       { name: "lab-check", source: "lab", answer: "fail", message: "the lab saw it" }
     ])
     expect(jobLines).toEqual([{ name: "lab-check", source: "lab", answer: "pass" }])
+    expect(lab.trace()).toEqual(["open", "collect", "close"])
+  })
+
+  it("answer the job a check its lane does not make not-checked, listed once, to the caller as to the store", async () => {
+    const reason = "this lab keeps no check"
+    const lab = await labOf({
+      collect: [
+        `echo '{"verification":"lab-check","answer":"fail","message":"the lab saw it"}'`,
+        `echo '{"verification":"lab-reach","answer":"pass"}'`
+      ].join("\n"),
+      close: "exit 0",
+      answers: ["lab-check", "lab-reach"],
+      notChecked: new Map([["lab-check", reason]])
+    })
+    const { told, jobLines } = await withStore(lab.layer, Effect.gen(function*() {
+      const job = yield* jobOf
+      const dir = path.join(TREE, `job${job}`)
+      let told: ReadonlyArray<string> = []
+      yield* PreChecks.job({ job, dir, lanes: [LANE] })
+      yield* JobCollectors.around({
+        job,
+        dir,
+        lanes: [LANE],
+        cells: () => [],
+        answered: (_, collected) =>
+          Effect.sync(() => void (told = collected.flatMap((one) => one.scope.verifications).map((line) => `${line.name} ${line.answer}`)))
+      }, Effect.void)
+      return { told, jobLines: yield* Effect.flatMap(Verifications.Service, (lines) => lines.of({ scope: "job", jobId: job })) }
+    }))
+    expect(told).toEqual(["lab-check not-checked", "lab-reach pass"])
+    expect(jobLines).toEqual([
+      { name: "lab-check", source: "lane", answer: "not-checked", message: reason },
+      { name: "lab-reach", source: "lab", answer: "pass" }
+    ])
     expect(lab.trace()).toEqual(["open", "collect", "close"])
   })
 

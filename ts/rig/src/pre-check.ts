@@ -15,7 +15,7 @@
  * stating every check a pre-check answers among those it does not make
  * (`[not_checked]`) runs it nowhere and is refused for it never; where no lane
  * of the scope makes them, its lines are the scope's `not-checked` ones
- * ({@link unmadeOn}).
+ * (`CollectorPlan.notCheckedIn`).
  */
 import type { Verification } from "@sip/contracts"
 import * as Clock from "effect/Clock"
@@ -23,8 +23,8 @@ import * as Effect from "effect/Effect"
 import * as Collector from "./collector.js"
 import type * as CollectorRun from "./collector-run.js"
 import * as CollectorPlan from "./collector-plan.js"
-import { opened } from "./collector-run.js"
-import * as Lanes from "./lanes.js"
+import { opened, scopeNotChecked } from "./collector-run.js"
+import type * as Lanes from "./lanes.js"
 import type * as RigPath from "./rig-path.js"
 
 /** Whether `instance` is a pre-check: `at = "before"`. */
@@ -82,26 +82,6 @@ export const unwiredOf = (
   ])
 }
 
-/**
- * The checks of the pre-checks of `scope` that none of `lanes` makes, each
- * with the first lane's reason: the lines the scope states `not-checked`
- * (`Verification.withNotChecked`), as no pre-check runs to answer them.
- */
-export const unmadeOn = (
-  rig: RigPath.RigPath,
-  lanes: ReadonlyArray<Lanes.Loaded>,
-  scope: Collector.Scope
-): Verification.NotChecked => {
-  const first = lanes[0]
-  if (first === undefined) return new Map()
-  const reasons = Lanes.notCheckedOf(first)
-  const unmade = [...rig.collectors.values()]
-    .filter((defined) => defined.manifest.at === "before" && defined.manifest.scope === scope)
-    .filter((defined) => lanes.every((lane) => CollectorPlan.isNotCheckedOn(defined, lane)))
-    .sort(byName)
-  return new Map(unmade.flatMap((defined) => Collector.answeredBy(defined.manifest).map((name) => [name, reasons.get(name)!] as const)))
-}
-
 /** What a scope's pre-checks came to. */
 export interface Checked {
   readonly collected: ReadonlyArray<CollectorRun.Collected>
@@ -150,7 +130,9 @@ const refusalOf = (label: string, instance: CollectorRun.Instance | undefined, l
  * Runs the pre-checks `instances` of one scope, with `options`' sink and
  * locker (no judge of exports runs over a pre-check), where `unwired` is
  * empty; refuses with `unwired`'s messages, running none, otherwise. Each
- * answered entry is matched to its instance by label.
+ * answered entry is matched to its instance by label, its lines of a check
+ * its lanes do not make `not-checked` (`CollectorRun.scopeNotChecked`), which
+ * refuse nothing.
  */
 export const run = (
   instances: ReadonlyArray<CollectorRun.Instance>,
@@ -171,10 +153,11 @@ export const run = (
     }
     if (instances.length === 0) return NOTHING
     let scope: CollectorRun.Opened | undefined
-    const collected = yield* Effect.scoped(Effect.flatMap(opened(instances, { sink: options.sink, locker: options.locker }), (one) => {
+    const answered = yield* Effect.scoped(Effect.flatMap(opened(instances, { sink: options.sink, locker: options.locker }), (one) => {
       scope = one
       return one.collect({ cells: [], unread: [], failed: [] })
     }))
+    const collected = scopeNotChecked(answered, instances)
     const byLabel = new Map(instances.map((instance) => [instance.label, instance]))
     const failed: Array<string> = []
     for (const one of collected) {

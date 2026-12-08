@@ -403,8 +403,11 @@ declares is a `pass` of the line that expected it.
 
 An answer `not-checked` is a check the cell's lane states it does not make (its `[not_checked]`,
 §11): the line's message is the lane's reason, whatever its source answered, and the base adds
-the line, source `lane`, where no source wrote it, so the cell's details list every check left
-out. It never decides the cell: a cell whose other lines pass is `pass`, JUnit passed. A
+the line, source `lane`, where no source wrote it, in each scope the check's lines stand in (a
+cell, and a batch or a job where a collector of that scope answers it, a pre-check and a
+scope-only collector on their scope alone), so the details list every check left out. A job
+line is `not-checked` where every lane of its collector's instance states it. It never decides
+the cell nor refuses a scope: a cell whose other lines pass is `pass`, JUnit passed. A
 collector or judge whose every line the lane does not check is not planned there, a `required`
 one included, and a claim of it is answered by that line, never *not requested*. Only the
 declaration does this: a source the lane names that cannot be read stays `not checkable`.
@@ -540,8 +543,9 @@ lane's parts lack, refuses the lane.
 
 `[not_checked]` names verification lines, each with a non-empty reason, that read `not-checked`
 on the lane's cells and batches (§8). A name is one a collector or judge of the path answers,
-or one the pack's lanes answer in process (the pack's lane reading states them; the plain
-replay binary's is `cleanup`). The lane is refused, naming the file and `not_checked.<name>`,
+or one the pack's lanes answer in process that its replay neither runs nor charges on such a
+lane (the pack's lane reading states them; the plain replay binary runs its `cleanup` on every
+lane and states none). The lane is refused, naming the file and `not_checked.<name>`,
 for any other name and for `call`, `rfc-audit` and the base's own lines (`run`,
 `reclassifier`, `end-gate`, `input`). Unlike `[collectors] exclude`, it may name a `required`
 collector or pre-check: the lane says so, and the details show it.

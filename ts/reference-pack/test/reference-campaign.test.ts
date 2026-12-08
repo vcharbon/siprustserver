@@ -354,11 +354,10 @@ describe.skipIf(!served || skipping)("the reference campaign", () => {
     }
   })
 
-  it("passes both cases on the reference lane not checking calls-ended nor the cleanup, neither line deciding, no calls-ended run", async () => {
+  it("passes both cases on the reference lane not checking calls-ended, its line deciding nothing, no calls-ended run", async () => {
     const unended = "this lane reads no live call"
-    const unswept = "this lane reads no held call"
     const written = writtenUnder(path.join(work, "unended"), "b2bua-runner")
-    const tail = `\n[not_checked]\ncalls-ended = "${unended}"\ncleanup = "${unswept}"\n`
+    const tail = `\n[not_checked]\ncalls-ended = "${unended}"\n`
     const workspace = await hostedWorkspace(PACK, path.join(work, "unended-workspace"), written, false, tail)
     const { code, run } = await Effect.runPromise(reference("reference", workspace))
     expect(code).toBe(0)
@@ -371,9 +370,9 @@ describe.skipIf(!served || skipping)("the reference campaign", () => {
       const answered = Object.fromEntries(result.verifications.map((line) => [line.name, [line.answer, line.message ?? null]]))
       expect(answered["call"]).toEqual(["pass", null])
       expect(answered["calls-ended"]).toEqual(["not-checked", unended])
-      expect(answered["cleanup"]).toEqual(["not-checked", unswept])
-      expect(answered["call-records"]?.[0], "the other checks still made").toBe("pass")
-      expect(result.verifications.filter((line) => line.name === "calls-ended" || line.name === "cleanup")).toHaveLength(2)
+      expect(answered["cleanup"]?.[0], "the other checks still made").toBe("pass")
+      expect(answered["call-records"]?.[0]).toBe("pass")
+      expect(result.verifications.filter((line) => line.name === "calls-ended")).toHaveLength(1)
       const bundle = path.join(run!.lanes[0]!.bundlePath, result.cell!)
       const attachments = linesOf(path.join(bundle, "attachments.jsonl"))
       expect(attachments.filter((line) => line["source"] === "calls-ended"), "calls-ended was not run").toEqual([])

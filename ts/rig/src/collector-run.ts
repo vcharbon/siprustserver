@@ -109,6 +109,30 @@ export interface Instance {
    * not run where none failed.
    */
   readonly onFailure?: boolean
+  /**
+   * The checks every lane whose cells it collects does not make
+   * (`[not_checked]`), each with the first lane's reason: its scope's lines
+   * of them read `not-checked` ({@link scopeNotChecked}); none where absent.
+   */
+  readonly notChecked?: Verification.NotChecked
+}
+
+/**
+ * `collected` with each entry's scope lines of a check its instance's lanes
+ * do not make `not-checked` (`Verification.notCheckedOf`), the instance
+ * matched by label; an entry no instance bears (a judge's run) as it is.
+ */
+export const scopeNotChecked = (
+  collected: ReadonlyArray<Collected>,
+  instances: ReadonlyArray<Instance>
+): ReadonlyArray<Collected> => {
+  const byLabel = new Map(instances.map((instance) => [instance.label, instance.notChecked]))
+  return collected.map((one) => {
+    const notChecked = byLabel.get(one.label)
+    return notChecked === undefined
+      ? one
+      : { ...one, scope: { ...one.scope, verifications: Verification.notCheckedOf(one.scope.verifications, notChecked) } }
+  })
 }
 
 /** What one holder was answered: its verification lines, the last per name, and its attachments, already listed in its directory. */

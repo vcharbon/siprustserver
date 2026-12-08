@@ -98,7 +98,7 @@ export const importBundles = Effect.fn("BundleImport.importBundles")(function*(s
   const path = yield* Path.Path
   const readOf = (dir: string, fallback: string) =>
     Effect.flatMap(Bundle.read(dir, { charges: host.charges }), (read) => {
-      const notChecked = Collectors.notCheckedOn(seam, read.lane ?? fallback)
+      const notChecked = Collectors.notCheckedOn(seam, [read.lane ?? fallback], "cell")
       return notChecked.size === 0 ? Effect.succeed(read) : Bundle.read(dir, { charges: host.charges, notChecked })
     })
   const known = new Set((yield* runs.allBundles).map((row) => row.bundlePath))
