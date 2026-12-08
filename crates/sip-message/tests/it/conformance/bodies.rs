@@ -92,8 +92,8 @@ fn sdp_part() -> String {
 /// a line, recognised by its start, so a line that starts with one and is
 /// none leaves no reading, and a body closes); part heads of fields, each a
 /// header line a writer could write (RFC 2045 §3, RFC 2046 §5.1), stating
-/// its type, disposition and transfer encoding once; a part the stack reads
-/// coded as it is read (RFC 2045 §6.2, §6.4, RFC 5621 §3.2); no content
+/// its type, disposition and transfer encoding once; a body or part the
+/// stack reads coded as it is read (RFC 2045 §6.2, §6.4, RFC 5621 §3.2); no content
 /// coding decoded (RFC 3261 §8.2.3).
 fn body_rows() -> Vec<Row> {
     let part = sdp_part();
@@ -170,6 +170,11 @@ fn body_rows() -> Vec<Row> {
         offers("sdp-part-8bit", sdp_coded("8bit")),
         answered("sdp-part-base64", "not an identity encoding", sdp_coded("base64")),
         answered("sdp-part-quoted-printable", "not an identity encoding", sdp_coded("quoted-printable")),
+        offers("sdp-body-binary", invite("application/sdp", &["Content-Transfer-Encoding: binary"], SDP)),
+        offers("sdp-body-8bit", invite("application/sdp", &["Content-Transfer-Encoding: 8bit"], SDP)),
+        answered("sdp-body-base64", "not an identity encoding", invite("application/sdp", &["Content-Transfer-Encoding: base64"], SDP)),
+        answered("sdp-body-quoted-printable", "not an identity encoding", invite("application/sdp", &["Content-Transfer-Encoding: quoted-printable"], SDP)),
+        answered("multipart-body-base64", "not 7bit, 8bit or binary", invite("multipart/mixed;boundary=b", &["Content-Transfer-Encoding: base64"], format!("--b\r\n{}\r\n--b--\r\n", sdp_part()))),
         answered("multipart-part-base64", "not 7bit, 8bit or binary", mixed(&format!("--b\r\nContent-Type: multipart/mixed;boundary=c\r\nContent-Transfer-Encoding: base64\r\n\r\n--c\r\n{part}\r\n--c--\r\n\r\n--b--\r\n"))),
         answered_415("sdp-body-content-encoding-gzip", invite("application/sdp", &["Content-Encoding: gzip"], SDP)),
         answered_415("sdp-body-compact-content-encoding", invite("application/sdp", &["e: identity, gzip"], SDP)),

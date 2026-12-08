@@ -2,7 +2,8 @@
 //! its type says. A body states its Content-Type (RFC 3261 §20.15); a body the
 //! stack reads, `application/sdp` or `multipart/…`, states no
 //! Content-Encoding but `identity`, since the stack decodes none
-//! (RFC 3261 §8.2.3); and a `multipart/…` one reads whole
+//! (RFC 3261 §8.2.3), and no Content-Transfer-Encoding but an identity one
+//! (RFC 2045 §6.2, §6.4); and a `multipart/…` one reads whole
 //! ([`Multipart::read`]: RFC 2045, RFC 2046 §5.1). A request refused for an
 //! encoding is answered `415`, any other refusal here `400`.
 
@@ -37,8 +38,7 @@ pub(super) fn body_type_refusal(
     if !coding::is_read(&media) {
         return None;
     }
-    let codings = headers.of_id(HeaderId::ContentEncoding).map(|line| line.value.as_str());
-    let read = coding::identity_only(codings).and_then(|()| {
+    let read = coding::message_coding(headers, &media).and_then(|()| {
         if media.is_multipart() {
             Multipart::read(&media, body).map(drop)
         } else {

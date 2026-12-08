@@ -29,11 +29,11 @@ pub enum MultipartRefusal {
     /// `Content-Disposition`, `Content-Transfer-Encoding`, `Content-ID`) more
     /// than once.
     Repeated { name: &'static str },
-    /// A `multipart/…` part states a `Content-Transfer-Encoding` other than
-    /// `7bit`, `8bit` or `binary`.
+    /// A `multipart/…` body or part states a `Content-Transfer-Encoding`
+    /// other than `7bit`, `8bit` or `binary`.
     MultipartTransferEncoding { encoding: String },
-    /// An `application/sdp` part states a `Content-Transfer-Encoding` other
-    /// than an identity one, `7bit`, `8bit` or `binary`.
+    /// An `application/sdp` body or part states a `Content-Transfer-Encoding`
+    /// other than an identity one, `7bit`, `8bit` or `binary`.
     SdpTransferEncoding { encoding: String },
     /// A body or part the stack reads states a `Content-Encoding` other than
     /// `identity`, which the stack does not decode. A request refused for it
@@ -81,13 +81,13 @@ impl fmt::Display for MultipartRefusal {
             }
             MultipartRefusal::MultipartTransferEncoding { encoding } => write!(
                 f,
-                "a multipart part states Content-Transfer-Encoding {encoding:?}, not 7bit, 8bit \
-                 or binary (RFC 2045 §6.4)"
+                "a multipart body or part states Content-Transfer-Encoding {encoding:?}, not \
+                 7bit, 8bit or binary (RFC 2045 §6.4)"
             ),
             MultipartRefusal::SdpTransferEncoding { encoding } => write!(
                 f,
-                "an application/sdp part states Content-Transfer-Encoding {encoding:?}, not an \
-                 identity encoding (RFC 2045 §6.2, RFC 5621 §3.2)"
+                "an application/sdp body or part states Content-Transfer-Encoding {encoding:?}, \
+                 not an identity encoding (RFC 2045 §6.2, RFC 5621 §3.2)"
             ),
             MultipartRefusal::ContentEncoding { coding } => write!(
                 f,

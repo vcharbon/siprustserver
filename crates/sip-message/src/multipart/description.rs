@@ -21,7 +21,7 @@ use super::{Multipart, Part};
 /// Whether a body of disposition `disposition` (a `Content-Disposition`
 /// value, `None` when none is stated) is a session's: absent, or one that
 /// reads as `session`.
-pub(super) fn is_session(disposition: Option<&str>) -> bool {
+fn is_session(disposition: Option<&str>) -> bool {
     disposition.is_none_or(|text| {
         ContentDisposition::parse(&SipStr::owned(text)).is_ok_and(|d| d.is("session"))
     })

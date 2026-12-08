@@ -665,10 +665,11 @@ fn a_part_serializes_its_bytes_as_base64() {
 fn every_entity_header_value_is_located_in_the_body() {
     let body =
         b"--b\r\nContent-Type: text/plain\r\nContent-ID:  <x@example.com> \r\n\r\nhi\r\n--b--\r\n";
-    let parts = decompose(body, "b");
-    let entity_spans = parts[0].entity_spans();
-    let spans: Vec<(&str, &[u8])> =
-        entity_spans.iter().map(|(n, r)| (n.as_str(), &body[r.clone()])).collect();
+    let read =
+        Multipart::read(&media("multipart/mixed;boundary=b"), &bytes::Bytes::from_static(body))
+            .unwrap();
+    let fields = read.parts()[0].head().fields();
+    let spans: Vec<(&str, &[u8])> = fields.iter().map(|f| (f.name(), &body[f.span()])).collect();
     assert_eq!(
         spans,
         [("Content-Type", &b"text/plain"[..]), ("Content-ID", &b"<x@example.com>"[..])]
@@ -676,7 +677,7 @@ fn every_entity_header_value_is_located_in_the_body() {
 }
 
 /// RFC 2046 §5.1.1: a boundary is 1 to 70 characters; under a longer one a
-/// body frames nothing and lies outside every part.
+/// body frames nothing.
 #[test]
 fn a_boundary_of_70_characters_frames_its_parts_and_a_longer_one_none() {
     let framed = |boundary: &str| {
@@ -687,8 +688,6 @@ fn a_boundary_of_70_characters_frames_its_parts_and_a_longer_one_none() {
     for boundary in ["b".repeat(71), "b".repeat(2000)] {
         let body = framed(&boundary);
         assert!(decompose(body.as_bytes(), &boundary).is_empty());
-        let outside = outside_parts(body.as_bytes(), &boundary);
-        assert_eq!((outside.len(), outside.first()), (1, Some(&(0..body.len()))));
     }
 }
 
@@ -710,21 +709,37 @@ fn attach_leaves_out_a_part_that_does_not_read() {
 
 /// A bare description is checked as a part like any other: a line of the
 /// message's that cannot be written whole is left out and the description
-/// rides; a transfer encoding it would not read as leaves it out, named.
+/// rides.
 #[test]
 fn a_bare_description_is_checked_as_a_part() {
-    let message = |name: &str, value: &str| [(name.to_string(), value.to_string())];
-    let unwritable = message("Content-ID", "<a\u{7}b@example.invalid>");
-    let attached = attach(Some("application/sdp"), &unwritable, &sdp().payload, &[data()]);
+    let message = [("Content-ID".to_string(), "<a\u{7}b@example.invalid>".to_string())];
+    let attached = attach(Some("application/sdp"), &message, &sdp().payload, &[data()]);
     assert_eq!(attached.refused.len(), 1, "{:?}", attached.refused);
     let parts = entity_parts(attached.content_type.as_deref(), &[], &attached.body);
     assert_eq!(parts, [sdp(), data()]);
+}
 
-    let coded = message("Content-Transfer-Encoding", "base64");
-    let attached = attach(Some("application/sdp"), &coded, &sdp().payload, &[data()]);
-    let positions: Vec<_> = attached.refused.iter().map(|r| r.position).collect();
-    assert_eq!(positions, [crate::write_check::Position::BodyPart]);
-    assert_eq!(attached.content_type.as_deref(), Some("application/vnd.example.data"));
+/// A bare SDP body the message states a transfer encoding of that is no
+/// identity one (RFC 2045 §6.2, RFC 5621 §3.2) holds no description, as
+/// ingress refuses it: no reader locates one and `attach` lifts none.
+#[test]
+fn a_bare_description_coded_in_no_identity_encoding_is_none() {
+    for (encoding, holds) in [("base64", false), ("quoted-printable", false), ("8bit", true)] {
+        let coded = [("Content-Transfer-Encoding".to_string(), encoding.to_string())];
+        let body = &sdp().payload;
+        let found = description_entity(Some("application/sdp"), &coded, body);
+        assert_eq!(found.is_some(), holds, "{encoding}");
+        let head = format!(
+            "INVITE sip:b@example.invalid SIP/2.0\r\nContent-Type: application/sdp\r\n\
+             Content-Transfer-Encoding: {encoding}\r\n\r\n"
+        );
+        assert_eq!(head_sdp_range(head.as_bytes(), body).is_some(), holds, "{encoding}");
+        let attached = attach(Some("application/sdp"), &coded, body, &[data()]);
+        assert!(attached.refused.is_empty(), "{:?}", attached.refused);
+        let parts = entity_parts(attached.content_type.as_deref(), &[], &attached.body);
+        let lifted = parts.first().is_some_and(|p| p.content_type == "application/sdp");
+        assert_eq!(lifted, holds, "{encoding}: {parts:?}");
+    }
 }
 
 /// A part line the wire cannot carry whole — a CR or LF in a value, a name

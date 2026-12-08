@@ -96,8 +96,8 @@ pub use header::{canonical_header_items, header_forms_equivalent, HeaderClass, H
 pub use method::Method;
 pub use multipart::{
     attach as attach_parts, compose as compose_multipart, decompose as decompose_multipart,
-    description_entity, entity_parts, head_sdp_range, is_entity_header, sdp_range, Attached,
-    Composed, LocatedPart, MultipartError, MultipartPart,
+    description_entity, entity_parts, head_sdp_range, is_entity_header, sdp_range, Composed,
+    LocatedPart, MultipartPart,
 };
 /// RFC 3261 §7.3.3 compact-form expansion, probed one name at a time.
 pub use parser::custom::compact_forms::compact_form_canonical;

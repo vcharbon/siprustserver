@@ -22,8 +22,8 @@ pub(super) struct MessageBody {
 }
 
 /// The body `body` of a message typed `content_type` and described by
-/// `entity_headers`, or `None` where the type does not read, a
-/// `Content-Encoding` the stack does not decode is stated, or a multipart
+/// `entity_headers`, or `None` where the type does not read, a coding the
+/// stack does not decode is stated ([`coding::body_coding`]), or a multipart
 /// body does not read ([`Multipart::read`]).
 pub(super) fn message_body(
     content_type: Option<&str>,
@@ -31,16 +31,27 @@ pub(super) fn message_body(
     body: &[u8],
 ) -> Option<MessageBody> {
     let media = MediaType::parse(&SipStr::owned(content_type?)).ok()?;
-    let codings = entity_headers.iter().filter(|(name, _)| {
-        HeaderName::known(whitespace::trim(name)) == Some(HeaderName::ContentEncoding)
-    });
-    coding::identity_only(codings.map(|(_, value)| value.as_str())).ok()?;
+    let codings = values_of(entity_headers, &HeaderName::ContentEncoding);
+    let transfer = values_of(entity_headers, &HeaderName::ContentTransferEncoding).next();
+    coding::body_coding(&media, codings, transfer).ok()?;
     let framed = if media.is_multipart() {
         Some(Multipart::read(&media, &Bytes::copy_from_slice(body)).ok()?)
     } else {
         None
     };
     Some(MessageBody { media, framed })
+}
+
+/// The values of the `header` lines among a message's `entity_headers`, in
+/// order.
+fn values_of<'a>(
+    entity_headers: &'a [(String, String)],
+    header: &'a HeaderName,
+) -> impl Iterator<Item = &'a str> + 'a {
+    let named = entity_headers.iter().filter(move |(name, _)| {
+        HeaderName::known(whitespace::trim(name)).as_ref() == Some(header)
+    });
+    named.map(|(_, value)| value.as_str())
 }
 
 /// The `Content-Disposition` value among a message's `entity_headers`.
@@ -105,6 +116,10 @@ pub fn entity_parts(
 ///   (or any other) body, the last in an `alternative` one (RFC 2046 §5.1.4,
 ///   RFC 5621 §6.1). The disposition of a multipart body or part never hides
 ///   what it frames, and a body that does not read holds none.
+///
+/// The message's own codings are not among its inputs: a parsed message
+/// states none the stack does not decode (ingress refuses it), and a reader
+/// of a message head checks them ([`head_sdp_range`], [`description_entity`]).
 pub fn sdp_range(
     content_type: &MediaType,
     disposition: Option<&str>,
@@ -125,15 +140,14 @@ fn framed_description(media: &MediaType, body: &Bytes) -> Option<Range<usize>> {
 /// Where the body of the message `headers` head holds its session
 /// description, by its `Content-Type` and `Content-Disposition`
 /// ([`sdp_range`]); `None` where the type does not read or names none, or a
-/// `Content-Encoding` the stack does not decode is stated.
+/// coding the stack does not decode is stated ([`coding::message_coding`]).
 pub(crate) fn message_sdp_range(headers: &HeaderTable, body: &Bytes) -> Option<Range<usize>> {
     if body.is_empty() {
         return None;
     }
     let line = headers.of_id(HeaderId::ContentType).next()?;
     let content_type = MediaType::parse(&line.value).ok()?;
-    let codings = headers.of_id(HeaderId::ContentEncoding).map(|line| line.value.as_str());
-    coding::identity_only(codings).ok()?;
+    coding::message_coding(headers, &content_type).ok()?;
     if content_type.is_multipart() {
         return framed_description(&content_type, body);
     }

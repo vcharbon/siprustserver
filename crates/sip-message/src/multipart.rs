@@ -48,7 +48,7 @@ pub use entity_headers::is_entity_header;
 mod framing;
 
 mod located;
-pub use located::{decompose, outside_parts, LocatedPart};
+pub use located::{decompose, LocatedPart};
 
 mod message;
 pub(crate) use message::message_sdp_range;
