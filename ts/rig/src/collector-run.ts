@@ -35,6 +35,7 @@ import * as Lines from "./collector-lines.js"
 import * as Context from "./context.js"
 import * as Executable from "./executable.js"
 import type * as Judge from "./judge.js"
+import * as JudgeRun from "./judge-run.js"
 import type * as Lanes from "./lanes.js"
 import type * as RigPath from "./rig-path.js"
 import * as ScopeJudging from "./scope-judging.js"
@@ -118,15 +119,23 @@ export interface Instance {
 }
 
 /**
- * `collected` with each entry's scope lines of a check its instance's lanes
- * do not make `not-checked` (`Verification.notCheckedOf`), the instance
- * matched by label; an entry no instance bears (a judge's run) as it is.
+ * `collected` with each entry's scope lines of a check its instances' lanes
+ * do not make `not-checked` (`Verification.notCheckedOf`): an instance's
+ * entry matched by its label, a judge's run by `JudgeRun.labelOf`, over the
+ * checks every instance of the name it judged does not make; any other entry
+ * (exports judged alone) as it is.
  */
 export const scopeNotChecked = (
   collected: ReadonlyArray<Collected>,
   instances: ReadonlyArray<Instance>
 ): ReadonlyArray<Collected> => {
-  const byLabel = new Map(instances.map((instance) => [instance.label, instance.notChecked]))
+  const byLabel = new Map<string, Verification.NotChecked | undefined>(instances.map((instance) => [instance.label, instance.notChecked]))
+  for (const instance of instances) {
+    if (instance.judge === undefined) continue
+    const label = JudgeRun.labelOf(instance.judge.name, instance.collector.name)
+    const held = byLabel.has(label) ? byLabel.get(label) : instance.notChecked
+    byLabel.set(label, new Map([...(held ?? [])].filter(([name]) => instance.notChecked?.has(name) === true)))
+  }
   return collected.map((one) => {
     const notChecked = byLabel.get(one.label)
     return notChecked === undefined

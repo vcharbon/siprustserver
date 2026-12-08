@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import * as Collection from "../src/collection.js"
 import type * as Collector from "../src/collector.js"
 import * as CollectorPlan from "../src/collector-plan.js"
+import * as CollectorRun from "../src/collector-run.js"
 import type * as Lanes from "../src/lanes.js"
 import * as RigPath from "../src/rig-path.js"
 import { SAMPLES } from "./collectors.js"
@@ -128,6 +129,21 @@ describe("the collectors a batch runs", () => {
     expect(ids, "it answers count too").toContain("failing-collect")
     const partly = CollectorPlan.batchPlanOf(rig, lane, "/b", "/b").find((instance) => instance.id === "failing-collect")
     expect(partly?.notChecked, "its lines of records not-checked").toEqual(notChecked)
+    const judged = { ...partly!, judge: { name: "records-judge" } as CollectorRun.Instance["judge"] }
+    const entry = (label: string): CollectorRun.Collected => ({
+      label,
+      scope: { verifications: [{ name: "records", source: "records-judge", answer: "fail" }], attachments: [] },
+      cells: new Map(),
+      keyed: [],
+      assigned: [],
+      keys: []
+    })
+    const rewritten = CollectorRun.scopeNotChecked([entry("failing-collect"), entry("judge records-judge of failing-collect"), entry("exports x")], [judged])
+    expect(rewritten.map((one) => one.scope.verifications.map((line) => `${one.label}: ${line.answer}`))).toEqual([
+      ["failing-collect: not-checked"],
+      ["judge records-judge of failing-collect: not-checked"],
+      ["exports x: fail"]
+    ])
     expect(CollectorPlan.notCheckedNamesOn(rig, lane, ["tidy", "failing-collect", "records"])).toEqual(["tidy", "records"])
   })
 
