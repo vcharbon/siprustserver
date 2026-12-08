@@ -44,7 +44,7 @@ fn head_text(raw: &[u8]) -> Cow<'_, str> {
         head.get(i..i + 2) == Some(b"\r\n".as_slice())
             && head.get(i + 2).is_some_and(|&b| b == b' ' || b == b'\t')
     };
-    if !(0..head.len()).any(fold_at) {
+    if !memchr::memmem::find_iter(head, b"\r\n").any(fold_at) {
         return as_str(raw);
     }
     let mut out = Vec::with_capacity(raw.len());

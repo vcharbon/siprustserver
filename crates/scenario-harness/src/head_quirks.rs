@@ -129,9 +129,10 @@ fn named(name: &str, long: &str, compact: Option<&str>) -> bool {
 }
 
 /// Whether `name`'s grammar separates its values and parameters with `SEMI`
-/// and `COMMA` (§25.1, RFC 3325 §9.1, RFC 4028 §4).
+/// and `COMMA` and whose values are name-addrs or tokens, never a bare URI
+/// a fold would split (§25.1, RFC 4028 §4).
 fn separated(name: &str) -> bool {
-    const NAMES: [(&str, Option<&str>); 11] = [
+    const NAMES: [(&str, Option<&str>); 10] = [
         ("Via", Some("v")),
         ("From", Some("f")),
         ("To", Some("t")),
@@ -141,7 +142,6 @@ fn separated(name: &str) -> bool {
         ("Allow", None),
         ("Accept", None),
         ("Content-Type", Some("c")),
-        ("P-Asserted-Identity", None),
         ("Session-Expires", Some("x")),
     ];
     NAMES.iter().any(|(long, compact)| named(name, long, *compact))
