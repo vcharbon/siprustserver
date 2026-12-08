@@ -10,8 +10,9 @@
 
 use std::ops::Range;
 
+use bytes::Bytes;
 use sip_message::header::MediaType;
-use sip_message::multipart::{decompose, outside_parts};
+use sip_message::multipart::{Multipart, MultipartRefusal, Part};
 use sip_message::sdp_text::{attributes, text_fields};
 use sip_message::{sipfrag, sniff, SipHeader, SipMessage, SipStr};
 
@@ -94,56 +95,67 @@ fn media_of(content_type: &str) -> String {
     content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase()
 }
 
-/// Every body part of a parsed datagram, `raw` being its bytes.
-pub(super) fn parts_of(msg: &SipMessage, raw: &[u8]) -> Vec<BodyPart> {
-    let Some(body) = sniff::body(raw).filter(|b| !b.is_empty()) else { return Vec::new() };
+/// A datagram's non-empty body as its `Content-Type` frames it: where it
+/// starts in the datagram, its media type, and, under `multipart/…`, the body
+/// read ([`Multipart::read`]).
+struct Framed {
+    base: usize,
+    media: Option<MediaType>,
+    read: Option<Result<Multipart, MultipartRefusal>>,
+}
+
+/// The body of a parsed datagram, `raw` being its bytes; `None` for no body.
+fn framed(msg: &SipMessage, raw: &[u8]) -> Option<Framed> {
+    let body = sniff::body(raw).filter(|b| !b.is_empty())?;
     let base = raw.len() - body.len();
-    let whole = |media_type: String| BodyPart {
-        media_type,
-        start: base,
-        end: raw.len(),
-        headers: Vec::new(),
-    };
-    let Some(media) = msg.header::<MediaType>().and_then(Result::ok) else {
-        return vec![whole(String::new())];
-    };
-    match boundary_of(&media) {
-        Some(boundary) => decompose(body, &boundary)
-            .into_iter()
-            .map(|p| BodyPart {
-                media_type: media_of(p.content_type()),
-                start: base + p.offset,
-                end: base + p.offset + p.len,
-                headers: p
-                    .entity_spans()
-                    .into_iter()
-                    .map(|(name, span)| (name, base + span.start..base + span.end))
-                    .collect(),
-            })
+    let media = msg.header::<MediaType>().and_then(Result::ok);
+    let read = media
+        .as_ref()
+        .filter(|m| m.is_multipart())
+        .map(|m| Multipart::read(m, &Bytes::copy_from_slice(body)));
+    Some(Framed { base, media, read })
+}
+
+/// Every body part of a parsed datagram, `raw` being its bytes: each part of
+/// a multipart body that reads, and otherwise the whole body as one part of
+/// the type it states (none when it states none), so a multipart body that
+/// does not read is one part of its container type, understood by no reader.
+pub(super) fn parts_of(msg: &SipMessage, raw: &[u8]) -> Vec<BodyPart> {
+    let Some(Framed { base, media, read }) = framed(msg, raw) else { return Vec::new() };
+    if let Some(Ok(read)) = read {
+        return read.parts().iter().map(|p| part_at(base, p)).collect();
+    }
+    let media_type = media.map(|m| media_of(m.token())).unwrap_or_default();
+    vec![BodyPart { media_type, start: base, end: raw.len(), headers: Vec::new() }]
+}
+
+/// `part` of a body starting at `base` of its datagram, its spans the
+/// datagram's.
+fn part_at(base: usize, part: &Part) -> BodyPart {
+    let shift = |span: Range<usize>| base + span.start..base + span.end;
+    let content = shift(part.range());
+    BodyPart {
+        media_type: media_of(part.media().token()),
+        start: content.start,
+        end: content.end,
+        headers: part
+            .head()
+            .fields()
+            .iter()
+            .map(|f| (f.name().to_string(), shift(f.span())))
             .collect(),
-        None => vec![whole(media_of(media.token()))],
     }
 }
 
-/// The boundary of a multipart media type.
-fn boundary_of(media: &MediaType) -> Option<String> {
-    media
-        .is_multipart()
-        .then(|| media.param("boundary").and_then(|b| b.as_str().map(str::to_string)))
-        .flatten()
-}
-
 /// The byte ranges of a parsed datagram's multipart body, `raw` being its
-/// bytes, that no part and no delimiter line covers: the preamble, the
-/// epilogue, the whole body when its boundary frames none of it
-/// ([`sip_message::multipart::outside_parts`]). Nothing for a single body.
+/// bytes, that no part and no delimiter line covers: the preamble and what
+/// follows the close delimiter ([`Multipart::epilogue`]), or the whole body
+/// when it does not read. Nothing for a single body.
 pub(super) fn outside_parts_of(msg: &SipMessage, raw: &[u8]) -> Vec<Range<usize>> {
-    let Some(body) = sniff::body(raw).filter(|b| !b.is_empty()) else { return Vec::new() };
-    let base = raw.len() - body.len();
-    let boundary = msg.header::<MediaType>().and_then(Result::ok).and_then(|m| boundary_of(&m));
-    boundary.map_or_else(Vec::new, |boundary| {
-        outside_parts(body, &boundary).into_iter().map(|r| base + r.start..base + r.end).collect()
-    })
+    let Some(Framed { base, read: Some(read), .. }) = framed(msg, raw) else { return Vec::new() };
+    let Ok(read) = read else { return std::iter::once(base..raw.len()).collect() };
+    let spans = [read.preamble(), read.epilogue()].into_iter().filter(|r| !r.is_empty());
+    spans.map(|r| base + r.start..base + r.end).collect()
 }
 
 /// Harvest the names and numbers the understood parts of `msg` carry.

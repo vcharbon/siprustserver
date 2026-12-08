@@ -20,6 +20,7 @@ path = "src/bin/pcap-anon.rs"
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = { workspace = true }
+bytes = { workspace = true }
 sip-message = { path = "../sip-message", features = ["sniff"] }
 # The flows-document contract: a rewritten document is re-enriched through it
 # instead of carrying a stale projection.

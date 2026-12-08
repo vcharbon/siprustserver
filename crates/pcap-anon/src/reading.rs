@@ -30,6 +30,14 @@ impl Reading {
     pub fn parse(&self, raw: &[u8]) -> Result<SipMessage, SipParseError> {
         self.sip.parse(raw)
     }
+
+    /// `raw` as this reading reads it or, where it refuses it (a multipart
+    /// body that does not read among other shapes), as the anonymiser reads
+    /// every datagram ([`sip_message::read_stored`]): what a check reads to
+    /// cover every datagram the anonymiser rewrote.
+    pub fn parse_or_stored(&self, raw: &[u8]) -> Result<SipMessage, SipParseError> {
+        self.parse(raw).or_else(|_| sip_message::read_stored(raw))
+    }
 }
 
 #[cfg(test)]

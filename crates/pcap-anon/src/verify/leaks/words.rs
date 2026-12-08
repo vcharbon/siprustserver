@@ -41,9 +41,10 @@ const VOCABULARY_HEADERS: &[&str] = &[
 ];
 
 /// Every piece of free text of `raw`, read under `reading`, the network's
-/// body `types` among those understood.
+/// body `types` among those understood; a datagram `reading` refuses is read
+/// as the anonymiser reads it ([`Reading::parse_or_stored`]).
 pub(super) fn free_text(raw: &[u8], reading: &Reading, types: &BodyTypes) -> Vec<String> {
-    let Ok(msg) = reading.parse(raw) else { return Vec::new() };
+    let Ok(msg) = reading.parse_or_stored(raw) else { return Vec::new() };
     let mut out = Vec::new();
     headers(msg.headers(), &mut out);
     for part in crate::identities::body_parts(raw) {
