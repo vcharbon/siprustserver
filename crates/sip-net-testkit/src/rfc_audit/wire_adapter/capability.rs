@@ -19,6 +19,7 @@ pub(super) const LIVE: &[Live] = &[
     ),
     Live::emitter(RuleId::Unsupported415Accepts, unsupported_415_accepts),
     Live::emitter(RuleId::UnsupportedExtension421, unsupported_extension_421),
+    Live::emitter(RuleId::ChallengeCarriesAuthenticate, challenge_carries_authenticate),
     Live::emitter(RuleId::OptionsResponseEchoes, options_response_echoes),
     Live::emitter(RuleId::NoRequireOnCancelOrAck, no_require_on_cancel_or_ack),
 ];
@@ -194,6 +195,23 @@ fn unsupported_extension_421(f: &rfc_rules::Finding, cid: &str) -> String {
     format!(
         "Sent 421 response (callId {cid}, branch {branch}) lacks Require header listing \
          required extensions — {{Uas}} RFC 3261 §21.4.15 / RFC3261-MUST-182",
+    )
+}
+
+fn challenge_carries_authenticate(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::ResponseHeadersMissing {
+        status,
+        missing,
+        branch,
+        ..
+    }) = &f.decision
+    else {
+        return String::new();
+    };
+    format!(
+        "Sent in-dialog {status} response (callId {cid}, branch {branch}) carries no {} \
+         challenge — {{Uas}} RFC 3261 §21.4.2 / §21.4.8 (MUST)",
+        missing.join(" / "),
     )
 }
 

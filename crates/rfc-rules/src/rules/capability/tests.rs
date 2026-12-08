@@ -14,6 +14,7 @@ use super::{
 };
 
 mod answers;
+mod challenges;
 mod relayed;
 
 const ALICE: &str = "127.0.0.1:5060";

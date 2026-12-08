@@ -38,6 +38,7 @@ export const RFC_RULES = [
   "cancel-request-uri",
   "cancel-route-echoes-invite",
   "cancel-via-branch",
+  "challenge-carries-authenticate",
   "concurrent-re-invite-500-or-491",
   "contact-presence",
   "content-length",
