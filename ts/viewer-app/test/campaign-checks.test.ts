@@ -1,10 +1,10 @@
 /**
  * A case's checks as its details list them: the list of the newest run that
- * judged the case, each check marked per lane by its own failures only, the
- * failures no listed check owns after.
+ * judged the case, each check marked per lane by its own failures only, a gate
+ * a lane does not check marked so, the failures no listed check owns after.
  */
 import { describe, expect, it } from "vitest"
-import type { Campaign, CampaignCheck, CampaignChecked, CampaignResult } from "../src/api.ts"
+import type { Campaign, CampaignCheck, CampaignChecked, CampaignResult, VerificationAnswer } from "../src/api.ts"
 import { checkList } from "../src/campaign-checks.ts"
 
 const failed = (anchor: string, field: string, step: string | null, expected = "e"): CampaignCheck => ({
@@ -133,6 +133,21 @@ describe("a case's check list", () => {
       ["call", "timing", { x: "failure", y: "pass" }],
       ["call", "verdict", { x: "pass", y: "failure" }]
     ])
+  })
+
+  it("marks a gate not checked on a lane whose line answering it reads not-checked, and passed on one checking it", () => {
+    const gate: CampaignChecked = { ...at(null, "post-run cleanup", "sut.reaped", "reaped", "every call removed"), line: "cleanup" }
+    const answering = (answer: VerificationAnswer): CampaignResult => ({
+      ...result("pass"),
+      lines: [{ name: "cleanup", source: "lane gate", answer, message: null, detail: null, informative: false, waived: false }]
+    })
+    const list = checkList(
+      view({ id: 2, lanes: [lane("x", [answering("not-checked")]), lane("y", [answering("pass")])], checked: [...LISTED, gate] }),
+      "c",
+      ["x", "y"]
+    )
+    expect(list.rows.at(-1)!.marks).toEqual({ x: "not-checked", y: "pass" })
+    expect(list.rows.slice(0, LISTED.length).every((r) => r.marks["x"] === "pass")).toBe(true)
   })
 
   it("reads the list in the run whose marks it shows, not a newer run that judged nothing", () => {

@@ -21,7 +21,7 @@ import { sourceLines } from "../source-lines.ts"
 /** How many of the runs the case ran in the drawer shows before "show all". */
 const LATEST = 12
 
-const MARK: Readonly<Record<string, string>> = { pass: "✓", failure: "✗", error: "!", none: "—" }
+const MARK: Readonly<Record<string, string>> = { pass: "✓", failure: "✗", error: "!", "not-checked": "–", none: "—" }
 
 /** A run's column head: its id, a partial run's marked with `°` and its scope as the tooltip. */
 const RunHead = ({ id, scope }: { readonly id: number; readonly scope: string | null }): JSX.Element => (
