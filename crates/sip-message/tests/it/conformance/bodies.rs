@@ -88,6 +88,13 @@ fn sdp_part() -> String {
     format!("Content-Type: application/sdp\r\n\r\n{SDP}")
 }
 
+/// The body rows, in groups: the framing of RFC 2046 §5.1.1 (a delimiter is
+/// a line, recognised by its start, so a line that starts with one and is
+/// none leaves no reading, and a body closes); part heads of fields, each a
+/// header line a writer could write (RFC 2045 §3, RFC 2046 §5.1), stating
+/// its type, disposition and transfer encoding once; a part the stack reads
+/// coded as it is read (RFC 2045 §6.2, §6.4, RFC 5621 §3.2); no content
+/// coding decoded (RFC 3261 §8.2.3).
 fn body_rows() -> Vec<Row> {
     let part = sdp_part();
     let long = "b".repeat(80);
@@ -119,9 +126,6 @@ fn body_rows() -> Vec<Row> {
         // RFC 3261 §25.1: SLASH = SWS "/" SWS.
         offers("spaces-around-the-slash", invite("application / sdp", &[], SDP)),
         offers("media-type-case", invite("APPLICATION/SDP", &[], SDP)),
-        // RFC 2046 §5.1.1: a delimiter is a line, recognised by its start, so
-        // a line that starts with one and is none leaves no reading; a body
-        // closes.
         Row::new("body/delimiter-text-inside-a-line".to_string(), inside_a_line()),
         answered("line-starting-with-the-delimiter", NO_DELIMITER, mixed(&format!("--b\r\nContent-Type: application/sdp\r\n\r\n{SDP}--bb\r\n\r\n--b--\r\n"))),
         answered("text-after-a-close-before-the-close", NO_DELIMITER, alternative(&format!("--b\r\n{part}\r\n--b--x\r\n--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
@@ -130,8 +134,6 @@ fn body_rows() -> Vec<Row> {
         answered("two-delimiters-on-one-crlf", NO_DELIMITER, mixed(&format!("--b\r\n--b\r\n{part}\r\n--b--\r\n"))),
         answered("no-closing-delimiter", "no close delimiter", mixed(&format!("--b\r\n{part}"))),
         offers_nothing("description-in-the-epilogue", mixed(&format!("--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n--b--\r\n--b\r\n{part}"))),
-        // RFC 2045 §3, RFC 2046 §5.1: a part's head is fields, each line a
-        // header line a writer could write.
         offers("folded-part-header", mixed(&format!("--b\r\nContent-Type:\r\n application/sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
         offers("folded-part-subtype", mixed(&format!("--b\r\nContent-Type: application/\r\n sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
         offers("part-content-length", mixed(&format!("--b\r\nContent-Length: {}\r\n{part}\r\n--b--\r\n", SDP.len()))),
@@ -160,20 +162,15 @@ fn body_rows() -> Vec<Row> {
         offers_nothing("early-session-part", mixed(&format!("--b\r\nContent-Disposition: early-session\r\n{part}\r\n--b--\r\n"))),
         offers("session-after-an-early-session-part", mixed(&format!("--b\r\nContent-Disposition: early-session\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b\r\n{part}\r\n--b--\r\n"))),
         offers("session-on-a-bare-description", invite("application/sdp", &["Content-Disposition: session;handling=required"], SDP)),
-        // A part stating its type, disposition or transfer encoding twice has
-        // no one reading.
         answered("part-content-type-twice", TWICE, head_line("Content-Type: text/plain")),
         answered("part-content-type-twice-sdp-first", TWICE, mixed(&format!("--b\r\nContent-Type: application/sdp\r\nContent-Type: text/plain\r\n\r\n{SDP}\r\n--b--\r\n"))),
         answered("part-disposition-twice", TWICE, mixed(&format!("--b\r\nContent-Disposition: session\r\nContent-Disposition: render\r\n{part}\r\n--b--\r\n"))),
         answered("part-transfer-encoding-twice", TWICE, mixed(&format!("--b\r\nContent-Transfer-Encoding: binary\r\nContent-Transfer-Encoding: 8bit\r\n{part}\r\n--b--\r\n"))),
-        // RFC 2045 §6.2, §6.4, RFC 5621 §3.2: a part the stack reads is coded
-        // as it is read.
         offers("sdp-part-binary", sdp_coded("binary")),
         offers("sdp-part-8bit", sdp_coded("8bit")),
         answered("sdp-part-base64", "not an identity encoding", sdp_coded("base64")),
         answered("sdp-part-quoted-printable", "not an identity encoding", sdp_coded("quoted-printable")),
         answered("multipart-part-base64", "not 7bit, 8bit or binary", mixed(&format!("--b\r\nContent-Type: multipart/mixed;boundary=c\r\nContent-Transfer-Encoding: base64\r\n\r\n--c\r\n{part}\r\n--c--\r\n\r\n--b--\r\n"))),
-        // RFC 3261 §8.2.3: the stack decodes no content coding.
         answered_415("sdp-body-content-encoding-gzip", invite("application/sdp", &["Content-Encoding: gzip"], SDP)),
         answered_415("sdp-body-compact-content-encoding", invite("application/sdp", &["e: identity, gzip"], SDP)),
         answered_415("sdp-part-content-encoding-gzip", head_line("Content-Encoding: gzip")),
