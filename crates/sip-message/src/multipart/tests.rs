@@ -123,8 +123,7 @@ fn a_derived_boundary_is_a_boundary_whatever_a_part_head_holds() {
     let parts = [sdp(), data().with_header("X-Note", planted(&seed.content_type))];
     let composed = compose("multipart/mixed", &parts).unwrap();
     let used = composed.content_type.split("boundary=").nth(1).unwrap();
-    assert!(is_boundary(used), "{used} is no RFC 2046 boundary");
-    assert!(framing::frames_cleanly(&composed.body, used), "{used} frames the composed body");
+    assert!(Boundary::parse(used).is_ok(), "{used} is no RFC 2046 boundary");
     assert_eq!(entity_parts(Some(&composed.content_type), &[], &composed.body), parts);
 
     let source = "multipart/mixed;boundary=source";
@@ -134,8 +133,7 @@ fn a_derived_boundary_is_a_boundary_whatever_a_part_head_holds() {
     let attached = attach(Some(source), &[], &framed, &[data()]);
     let content_type = attached.content_type.expect("a body");
     let used = content_type.split("boundary=").nth(1).unwrap();
-    assert!(is_boundary(used), "{used} is no RFC 2046 boundary");
-    assert!(framing::frames_cleanly(&attached.body, used), "{used} frames the attached body");
+    assert!(Boundary::parse(used).is_ok(), "{used} is no RFC 2046 boundary");
     let lifted = entity_parts(Some(&content_type), &[], &attached.body);
     assert_eq!(lifted.len(), 2, "{}", String::from_utf8_lossy(&attached.body));
     assert_eq!(lifted[0].headers, [("X-Note".to_string(), note)]);
@@ -552,24 +550,56 @@ fn a_part_reads_its_head_and_keeps_its_content() {
 }
 
 /// The description `attach` lifts keeps no `Content-Length` or `MIME-Version`
-/// of its head, and a head line that was not UTF-8 is left out as refused,
-/// never re-framed with a replacement character.
+/// of its head. A head holding a line no writer could frame (a control byte,
+/// a line break in a value, a name off `token`, bytes that are not UTF-8)
+/// does not read, so no line of it reaches the body `attach` builds.
 #[test]
 fn attach_lifts_a_description_head_it_can_write() {
     let sdp_text = String::from_utf8(sdp().payload).unwrap();
-    let body = [
-        b"--b\r\nContent-Type: application/sdp\r\nContent-Length: 4\r\nMIME-Version: 1.0\r\n\
-          Content-Description: caf\xe9\r\nContent-ID: <s@x>\r\n\r\n"
-            .as_slice(),
-        sdp_text.as_bytes(),
-        b"\r\n--b--\r\n",
-    ]
-    .concat();
-    let attached = attach(Some("multipart/mixed;boundary=b"), &[], &body, &[]);
+    let framed = |line: &[u8]| {
+        [
+            b"--b\r\nContent-Type: application/sdp\r\nContent-Length: 4\r\nMIME-Version: 1.0\r\n"
+                .as_slice(),
+            line,
+            b"Content-ID: <s@x>\r\n\r\n",
+            sdp_text.as_bytes(),
+            b"\r\n--b--\r\n",
+        ]
+        .concat()
+    };
+    let attached = attach(
+        Some("multipart/mixed;boundary=b"),
+        &[],
+        &framed(b"Content-Description: cafe\r\n"),
+        &[],
+    );
     assert_eq!(attached.content_type.as_deref(), Some("application/sdp"));
-    assert_eq!(attached.headers, [("Content-ID".to_string(), "<s@x>".to_string())]);
-    assert_eq!(attached.refused.len(), 1, "{:?}", attached.refused);
-    assert!(attached.refused[0].reason.contains("Content-Description"));
+    assert_eq!(
+        attached.headers,
+        [
+            ("Content-Description".to_string(), "cafe".to_string()),
+            ("Content-ID".to_string(), "<s@x>".to_string())
+        ]
+    );
+    assert!(attached.refused.is_empty(), "{:?}", attached.refused);
+
+    for unwritable in [
+        b"Content-Description: caf\xe9\r\n".as_slice(),
+        b"X-N: a\x00b\r\n",
+        b"X-N: a\x07b\r\n",
+        b"X-A: a\nInjected: 1\r\n",
+        b"X B: 2\r\n",
+    ] {
+        let attached =
+            attach(Some("multipart/mixed;boundary=b"), &[], &framed(unwritable), &[data()]);
+        assert_eq!(
+            attached.content_type.as_deref(),
+            Some("application/vnd.example.data"),
+            "{:?}: no description lifted",
+            String::from_utf8_lossy(unwritable)
+        );
+        assert_eq!(attached.body, data().payload);
+    }
 }
 
 /// Which entity part holds the description: the one `attach` lifts, nested or
@@ -644,13 +674,20 @@ fn every_entity_header_value_is_located_in_the_body() {
     );
 }
 
+/// RFC 2046 §5.1.1: a boundary is 1 to 70 characters; under a longer one a
+/// body frames nothing and lies outside every part.
 #[test]
-fn a_boundary_of_any_length_frames_its_parts() {
+fn a_boundary_of_70_characters_frames_its_parts_and_a_longer_one_none() {
     let framed = |boundary: &str| {
         format!("--{boundary}\r\nContent-Type: text/plain\r\n\r\nhi\r\n--{boundary}--\r\n")
     };
-    for boundary in ["b".repeat(70), "b".repeat(2000)] {
-        assert_eq!(decompose(framed(&boundary).as_bytes(), &boundary).len(), 1);
+    let longest = "b".repeat(70);
+    assert_eq!(decompose(framed(&longest).as_bytes(), &longest).len(), 1);
+    for boundary in ["b".repeat(71), "b".repeat(2000)] {
+        let body = framed(&boundary);
+        assert!(decompose(body.as_bytes(), &boundary).is_empty());
+        let outside = outside_parts(body.as_bytes(), &boundary);
+        assert_eq!((outside.len(), outside.first()), (1, Some(&(0..body.len()))));
     }
 }
 

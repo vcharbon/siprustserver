@@ -1,12 +1,12 @@
 //! The stateless answer to a refused request (RFC 3261 §8.2.6): `400 Invalid
-//! Request`, Via / From / To / Call-ID / CSeq echoed as received, a To-tag
+//! Request`, or `415` for a coded body, Via / From / To / Call-ID / CSeq echoed as received, a To-tag
 //! added when the To has none, and a Warning naming the refusal whose
 //! warn-text keeps letters, digits, space and plain punctuation, every other
 //! byte replaced, and is capped.
 
 use sip_message::generators::generate_invalid_request;
 use sip_message::header::{warning_value, WARN_TEXT_MAX};
-use sip_message::{CustomParser, HeaderName, SipMessage, SipParseError, SipParser};
+use sip_message::{CustomParser, HeaderName, RefusalAnswer, SipMessage, SipParseError, SipParser};
 
 const AGENT: &str = "192.0.2.1:5060";
 
@@ -29,10 +29,52 @@ fn answer(to: &str) -> Vec<u8> {
     let err = refusal(to);
     let partial = err.partial().expect("the five read: a partial");
     let source = ("198.51.100.7".to_string(), 40000);
-    generate_invalid_request(partial, &err.reason, AGENT, "t400", &source)
+    generate_invalid_request(partial, err.answer, &err.reason, AGENT, "t400", &source)
         .expect("built")
         .image()
         .to_vec()
+}
+
+/// RFC 3261 §8.2.3, §21.4.13: a request whose SDP body is coded in an
+/// encoding the stack does not decode is answered `415`, listing the one
+/// encoding it reads, the four echoed as for a 400.
+#[test]
+fn a_coded_body_is_answered_415_accepting_identity() {
+    let sdp = "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\n";
+    let raw = format!(
+        "INVITE sip:bob@example.com SIP/2.0\r\n\
+         Via: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-coded\r\n\
+         Max-Forwards: 70\r\n\
+         From: <sip:alice@example.com>;tag=a1\r\n\
+         To: <sip:bob@example.com>\r\n\
+         Call-ID: coded-1@192.0.2.10\r\n\
+         CSeq: 1 INVITE\r\n\
+         Contact: <sip:alice@192.0.2.10>\r\n\
+         Content-Type: application/sdp\r\n\
+         Content-Encoding: gzip\r\n\
+         Content-Length: {}\r\n\r\n{sdp}",
+        sdp.len()
+    );
+    let err = CustomParser::new().parse(raw.as_bytes()).expect_err("the coding refuses it");
+    assert_eq!(err.answer, RefusalAnswer::UnsupportedEncoding, "{}", err.reason);
+    let partial = err.partial().expect("the five read: a partial");
+    let source = ("198.51.100.7".to_string(), 40000);
+    let answer = generate_invalid_request(partial, err.answer, &err.reason, AGENT, "t415", &source)
+        .expect("built");
+    let image = String::from_utf8(answer.image().to_vec()).expect("text");
+    assert_eq!(
+        image,
+        "SIP/2.0 415 Unsupported Media Type\r\n\
+         Via: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-coded;received=198.51.100.7\r\n\
+         From: <sip:alice@example.com>;tag=a1\r\n\
+         To: <sip:bob@example.com>;tag=t415\r\n\
+         Call-ID: coded-1@192.0.2.10\r\n\
+         CSeq: 1 INVITE\r\n\
+         Accept-Encoding: identity\r\n\
+         Warning: 399 192.0.2.1:5060 \"Content-Type ?application/sdp? body: states \
+         Content-Encoding ?gzip?, which the stack does not decode (RFC 3261 ??8.2.3, ??20.12)\"\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
 }
 
 /// The top Via records the packet's source (RFC 3261 §18.2.1, RFC 3581 §4).

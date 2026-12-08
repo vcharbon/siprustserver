@@ -1,20 +1,26 @@
-//! What ingress vouches for of a message's body: that a reader can frame it.
-//! A body states its Content-Type (RFC 3261 §20.15), and a `multipart/…` one
-//! names one boundary of RFC 2046 §5.1.1's form, which no reader could split
-//! by otherwise, and holds no line starting with its delimiter that is none.
+//! What ingress vouches for of a message's body: that the stack reads it as
+//! its type says. A body states its Content-Type (RFC 3261 §20.15); a body the
+//! stack reads, `application/sdp` or `multipart/…`, states no
+//! Content-Encoding but `identity`, since the stack decodes none
+//! (RFC 3261 §8.2.3); and a `multipart/…` one reads whole
+//! ([`Multipart::read`]: RFC 2045, RFC 2046 §5.1). A request refused for an
+//! encoding is answered `415`, any other refusal here `400`.
 
-use crate::error::SipParseError;
-use crate::header::{HeaderId, HeaderValue as _, MediaType, ParamValue};
+use bytes::Bytes;
+
+use crate::error::{RefusalAnswer, SipParseError};
+use crate::header::{HeaderId, HeaderValue as _, MediaType};
 use crate::header_table::HeaderTable;
-use crate::multipart::{frames_cleanly, is_boundary};
+use crate::multipart::{coding, Multipart};
 use crate::parser::{Exemption, SipParserLimits};
 
 /// Why a message whose head is `headers` cannot carry `body`, `None` when it
 /// can. `options_200` says the message is a 200 to OPTIONS, which
-/// `options-body-no-type` lets carry an untyped body.
+/// `options-body-no-type` lets carry an untyped body. A Content-Type line
+/// that does not read is refused where the line is read, never here.
 pub(super) fn body_type_refusal(
     headers: &HeaderTable,
-    body: &[u8],
+    body: &Bytes,
     options_200: bool,
     limits: &SipParserLimits,
 ) -> Option<SipParseError> {
@@ -27,26 +33,24 @@ pub(super) fn body_type_refusal(
         }
         return Some(SipParseError::new("A message body with no Content-Type (RFC 3261 §20.15)"));
     };
-    // An unreadable Content-Type line is refused where the line is read.
     let media = MediaType::parse(&line.value).ok()?;
-    if !media.is_multipart() {
+    if !coding::is_read(&media) {
         return None;
     }
-    match media.param("boundary").and_then(ParamValue::as_str) {
-        Some(boundary) if is_boundary(boundary) && frames_cleanly(body, boundary) => None,
-        Some(boundary) if is_boundary(boundary) => Some(SipParseError::new(format!(
-            "Content-Type {:?} body holds a line starting with `--` and the boundary \
-             {boundary:?} that is no delimiter (RFC 2046 §5.1.1)",
-            media.token()
-        ))),
-        Some(boundary) => Some(SipParseError::new(format!(
-            "Content-Type {:?} boundary {boundary:?} is not 1 to 70 bchars ending in no space \
-             (RFC 2046 §5.1.1)",
-            media.token()
-        ))),
-        None => Some(SipParseError::new(format!(
-            "Content-Type {:?} states no boundary (RFC 2046 §5.1.1)",
-            media.token()
-        ))),
-    }
+    let codings = headers.of_id(HeaderId::ContentEncoding).map(|line| line.value.as_str());
+    let read = coding::identity_only(codings).and_then(|()| {
+        if media.is_multipart() {
+            Multipart::read(&media, body).map(drop)
+        } else {
+            Ok(())
+        }
+    });
+    let refusal = read.err()?;
+    let answer = if refusal.is_encoding() {
+        RefusalAnswer::UnsupportedEncoding
+    } else {
+        RefusalAnswer::InvalidRequest
+    };
+    let reason = format!("Content-Type {:?} body: {refusal}", media.token());
+    Some(SipParseError::new(reason).with_answer(answer))
 }

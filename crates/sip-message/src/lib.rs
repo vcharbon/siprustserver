@@ -89,14 +89,14 @@ pub use bytes::Bytes;
 pub use deviation::{
     Automatic, CseqDeviation, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic, DeviationError,
 };
-pub use error::SipParseError;
+pub use error::{RefusalAnswer, SipParseError};
 /// Header identity and the one ownership table (ADR-0025).
 pub use header::{canonical_header_items, header_forms_equivalent, HeaderClass, HeaderName};
 pub use method::Method;
 pub use multipart::{
     attach as attach_parts, compose as compose_multipart, decompose as decompose_multipart,
     description_entity, entity_parts, head_sdp_range, is_entity_header, sdp_range, Attached,
-    Composed, LocatedPart, MultipartError, MultipartPart,
+    Composed, LocatedPart, Multipart, MultipartError, MultipartPart, MultipartRefusal,
 };
 /// RFC 3261 §7.3.3 compact-form expansion, probed one name at a time.
 pub use parser::custom::compact_forms::compact_form_canonical;

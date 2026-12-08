@@ -1,13 +1,15 @@
-//! Multipart body framing, both directions (RFC 2046 §5.1): [`compose`] frames
-//! entity parts into one body plus the `Content-Type` that describes it, and
-//! [`decompose`] walks a framed body's boundaries back into located parts. One
-//! module owns the framing rules, so the two can never disagree.
+//! Multipart bodies (RFC 2045, RFC 2046 §5.1), both directions: a body is
+//! read only as a [`Multipart`], the one value that exists once the body has
+//! read under every rule at every nesting level ([`Multipart::read`]), and
+//! every reader here is a view of it; [`compose`] frames entity parts into
+//! one body plus the `Content-Type` that describes it. A body that does not
+//! read holds no parts and no description, and lies outside every part.
 //!
-//! Two properties the callers depend on:
+//! Three properties the callers depend on:
 //!
 //! - **A part's payload rides byte-exact.** The framing adds the delimiter's
-//!   own CRLF and never a byte of the content, so a decomposed part recomposes
-//!   to the same bytes.
+//!   own CRLF and never a byte of the content, so a read part recomposes to
+//!   the same bytes.
 //! - **The boundary is derived from the parts.** A body composed twice from the
 //!   same parts frames identically, so a replay is reproducible; the derived
 //!   boundary has one length, 25 of RFC 2046 §5.1.1's 70 characters, and no
@@ -16,9 +18,10 @@
 //!   `token` and its value holds no CR, LF or NUL (RFC 2045 §3), or the line
 //!   is refused, never framed.
 
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-use crate::header::{HeaderId, HeaderValue, MediaType};
+use crate::header::{HeaderId, HeaderName, HeaderValue, MediaType, ParamValue};
 use crate::header_table::HeaderTable;
 use crate::sip_str::SipStr;
 use crate::whitespace;
@@ -64,6 +67,19 @@ impl MultipartPart {
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.push((name.into(), value.into()));
         self
+    }
+}
+
+/// A read part as a draft: its type as written (its container's default when
+/// it states none), every other field of its head in wire order, its content.
+impl From<&Part> for MultipartPart {
+    fn from(part: &Part) -> Self {
+        let headers = part.head().fields_but(&[SingleField::ContentType]);
+        MultipartPart {
+            content_type: part.content_type().to_string(),
+            headers: headers.map(|f| (f.name().to_string(), f.value().to_string())).collect(),
+            payload: part.content().to_vec(),
+        }
     }
 }
 
@@ -176,19 +192,41 @@ fn frame(boundary: &str, parts: &[MultipartPart]) -> Vec<u8> {
     body
 }
 
-/// The description a message body typed `content_type` and described by
-/// `entity_headers` holds, as [`sdp_range`] reads it.
-fn find_description(
+/// A message body as the readers of its description take it: its media type
+/// and, under `multipart/…`, the body read.
+struct MessageBody {
+    media: MediaType,
+    framed: Option<Multipart>,
+}
+
+/// The body `body` of a message typed `content_type` and described by
+/// `entity_headers`, or `None` where the type does not read, a
+/// `Content-Encoding` the stack does not decode is stated, or a multipart
+/// body does not read ([`Multipart::read`]).
+fn message_body(
     content_type: Option<&str>,
     entity_headers: &[(String, String)],
     body: &[u8],
-) -> Option<description::Found> {
+) -> Option<MessageBody> {
     let media = MediaType::parse(&SipStr::owned(content_type?)).ok()?;
-    let disposition = entity_headers
-        .iter()
-        .find(|(name, _)| whitespace::trim(name).eq_ignore_ascii_case("Content-Disposition"))
-        .map(|(_, value)| value.as_str());
-    description::find(&media, disposition, body, &description::top())
+    let codings = entity_headers.iter().filter(|(name, _)| {
+        HeaderName::known(whitespace::trim(name)) == Some(HeaderName::ContentEncoding)
+    });
+    coding::identity_only(codings.map(|(_, value)| value.as_str())).ok()?;
+    let framed = if media.is_multipart() {
+        Some(Multipart::read(&media, &Bytes::copy_from_slice(body)).ok()?)
+    } else {
+        None
+    };
+    Some(MessageBody { media, framed })
+}
+
+/// The `Content-Disposition` value among a message's `entity_headers`.
+fn disposition_of(entity_headers: &[(String, String)]) -> Option<&str> {
+    let mut found = entity_headers.iter().filter(|(name, _)| {
+        whitespace::trim(name).eq_ignore_ascii_case(SingleField::ContentDisposition.name())
+    });
+    found.next().map(|(_, value)| value.as_str())
 }
 
 /// Which of the [`entity_parts`] of a message body holds the session
@@ -199,12 +237,18 @@ pub fn description_entity(
     entity_headers: &[(String, String)],
     body: &[u8],
 ) -> Option<usize> {
-    find_description(content_type, entity_headers, body).map(|found| found.index)
+    let read = message_body(content_type, entity_headers, body)?;
+    match &read.framed {
+        Some(multipart) => multipart.description().map(|(index, _)| index),
+        None => description::is_description(&read.media, disposition_of(entity_headers), body)
+            .then_some(0),
+    }
 }
 
 /// The entity parts a message body carries (RFC 2045 §2.4): each part of a
-/// `multipart/…` body with its entity headers in wire order; any other
-/// non-empty body is one part typed `content_type`, its headers the message's
+/// `multipart/…` body that reads ([`Multipart::read`]) with its entity
+/// headers in wire order, none of one that does not; any other non-empty body
+/// is one part typed `content_type`, its headers the message's
 /// `entity_headers` that describe it (every `Content-` field but
 /// `Content-Type` and `Content-Length`). No body, or no type, carries none.
 pub fn entity_parts(
@@ -216,21 +260,9 @@ pub fn entity_parts(
         return Vec::new();
     };
     let media = MediaType::parse(&SipStr::owned(text)).ok();
-    let framing = media.as_ref().filter(|m| m.is_multipart()).and_then(|m| {
-        let boundary = m.param("boundary")?.as_str()?.to_string();
-        Some((boundary, default_part_type(m)))
-    });
-    if let Some((boundary, default)) = framing {
-        return located(body, &boundary, default)
-            .into_iter()
-            .filter_map(|part| {
-                Some(MultipartPart {
-                    payload: body.get(part.offset..part.offset + part.len)?.to_vec(),
-                    content_type: part.content_type,
-                    headers: part.entity_headers,
-                })
-            })
-            .collect();
+    if media.as_ref().is_some_and(MediaType::is_multipart) {
+        let read = message_body(content_type, entity_headers, body).and_then(|read| read.framed);
+        return read.map_or_else(Vec::new, |read| read.parts().iter().map(Into::into).collect());
     }
     let headers = describing_entity_headers(entity_headers);
     vec![MultipartPart {
@@ -248,12 +280,16 @@ fn describing_entity_headers(entity_headers: &[(String, String)]) -> Vec<(String
         .filter(|(name, _)| {
             let name = whitespace::trim(name);
             is_entity_header(name)
-                && !name.eq_ignore_ascii_case("Content-Type")
+                && !is_content_type(name)
                 && !name.eq_ignore_ascii_case("Content-Length")
                 && !name.eq_ignore_ascii_case("MIME-Version")
         })
         .cloned()
         .collect()
+}
+
+fn is_content_type(name: &str) -> bool {
+    name.eq_ignore_ascii_case(SingleField::ContentType.name())
 }
 
 /// Whether `name` is a MIME entity header (RFC 2045 §9: `MIME-Version` and every
@@ -265,16 +301,6 @@ pub fn is_entity_header(name: &str) -> bool {
     whitespace::trim(name).eq_ignore_ascii_case("MIME-Version")
         || (bytes.len() > CONTENT.len()
             && bytes.get(..CONTENT.len()).is_some_and(|head| head.eq_ignore_ascii_case(CONTENT)))
-}
-
-/// Whether `boundary` has RFC 2046 §5.1.1's form: 1 to 70 `bchars`, the last
-/// no space.
-pub(crate) fn is_boundary(boundary: &str) -> bool {
-    let bcharsnospace = |b: u8| b.is_ascii_alphanumeric() || b"'()+_,-./:=?".contains(&b);
-    let bytes = boundary.as_bytes();
-    (1..=70).contains(&bytes.len())
-        && bytes.iter().all(|&b| b == b' ' || bcharsnospace(b))
-        && bytes.last().is_some_and(|&b| bcharsnospace(b))
 }
 
 /// What `part` is framed from: its type, each head line's name and value, its
@@ -298,8 +324,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocatedPart {
     /// The part's `Content-Type`, parameters included — `text/plain` where the
-    /// block states none (RFC 2045 §5.2), `message/rfc822` in a
-    /// `multipart/digest` (RFC 2046 §5.1.5).
+    /// block states none (RFC 2045 §5.2).
     pub content_type: String,
     /// The part's `Content-ID`, where it states one.
     pub content_id: Option<String>,
@@ -320,46 +345,53 @@ pub struct LocatedPart {
     pub len: usize,
 }
 
-/// Locate each MIME part of `body` framed under `boundary` (RFC 2046 §5.1):
-/// the delimiter lines found, the preamble and the epilogue dropped, then each
-/// part's head read and the offsets of its content. A part stating no type is
-/// `text/plain`, a `multipart/digest`'s aside ([`entity_parts`] reads those).
-pub fn decompose(body: &[u8], boundary: &str) -> Vec<LocatedPart> {
-    located(body, boundary, "text/plain")
-}
-
-/// The ranges of `body` that no delimiter line and no part [`decompose`]
-/// locates under `boundary` cover, in order: the preamble, what follows the
-/// close delimiter's `--` (the epilogue), and the whole body when the
-/// boundary frames none of it (RFC 2046 §5.1.1).
-pub fn outside_parts(body: &[u8], boundary: &str) -> Vec<std::ops::Range<usize>> {
-    framing::outside_parts(body, boundary)
-}
-
-/// The type of a part of `container` that states none (RFC 2045 §5.2, RFC
-/// 2046 §5.1.5).
-fn default_part_type(container: &MediaType) -> &'static str {
-    if container.subtype().eq_ignore_ascii_case("digest") {
-        "message/rfc822"
-    } else {
-        "text/plain"
+impl From<&Part> for LocatedPart {
+    fn from(part: &Part) -> Self {
+        let head = part.head();
+        let beyond = |own: &[SingleField]| -> Vec<(String, String)> {
+            let kept = head.fields_but(own);
+            kept.map(|f| (f.name().to_string(), f.value().to_string())).collect()
+        };
+        LocatedPart {
+            content_type: part.content_type().to_string(),
+            content_id: head.get(SingleField::ContentId).map(str::to_string),
+            headers: beyond(&[SingleField::ContentType, SingleField::ContentId]),
+            entity_headers: beyond(&[SingleField::ContentType]),
+            entity_spans: head.fields().iter().map(|f| (f.name().to_string(), f.span())).collect(),
+            offset: part.range().start,
+            len: part.content().len(),
+        }
     }
 }
 
-/// [`decompose`], a part stating no type typed `default`.
-fn located(body: &[u8], boundary: &str, default: &str) -> Vec<LocatedPart> {
-    framed_parts(body, boundary)
-        .into_iter()
-        .map(|part| LocatedPart {
-            content_type: part.head.get("content-type").unwrap_or(default).to_string(),
-            content_id: part.head.get("content-id").map(str::to_string),
-            headers: part.head.beyond(&["content-type", "content-id"]),
-            entity_headers: part.head.beyond(&["content-type"]),
-            entity_spans: part.head.spans(),
-            offset: part.offset,
-            len: part.len,
-        })
-        .collect()
+/// `body` read as a `multipart/mixed` body framed under `boundary`.
+fn read_under(body: &[u8], boundary: &str) -> Result<Multipart, MultipartRefusal> {
+    let media = MediaType::new("multipart/mixed")
+        .with_param("boundary", ParamValue::Quoted(SipStr::owned(boundary)));
+    Multipart::read(&media, &Bytes::copy_from_slice(body))
+}
+
+/// Each part of `body` framed under `boundary` (RFC 2046 §5.1), as
+/// [`Multipart::read`] reads it under `multipart/mixed`: its head read and
+/// the offsets of its content. A part stating no type is `text/plain`. A body
+/// that does not read locates none.
+pub fn decompose(body: &[u8], boundary: &str) -> Vec<LocatedPart> {
+    read_under(body, boundary)
+        .map_or_else(|_| Vec::new(), |read| read.parts().iter().map(LocatedPart::from).collect())
+}
+
+/// The ranges of `body` that no delimiter line and no part [`decompose`]
+/// locates under `boundary` cover, in order: the preamble and what follows
+/// the close delimiter's `--` (the epilogue), and the whole body when it does
+/// not read (RFC 2046 §5.1.1).
+pub fn outside_parts(body: &[u8], boundary: &str) -> Vec<std::ops::Range<usize>> {
+    match read_under(body, boundary) {
+        Ok(read) => {
+            [read.preamble(), read.epilogue()].into_iter().filter(|r| !r.is_empty()).collect()
+        }
+        Err(_) if body.is_empty() => Vec::new(),
+        Err(_) => std::iter::once(0..body.len()).collect(),
+    }
 }
 
 /// The session description a body typed `content_type` carries, as the range
@@ -368,33 +400,50 @@ fn located(body: &[u8], boundary: &str, default: &str) -> Vec<LocatedPart> {
 /// - the whole body under `application/sdp`, when `disposition` (the body's
 ///   `Content-Disposition` value, `None` when none is stated) is absent or
 ///   `session`, SDP's default (RFC 3261 §20.11, RFC 5621 §8.2);
-/// - under `multipart/…`, a part read by the same rule with its own head,
-///   nested multiparts searched four levels down, the message's own included:
-///   the first found in a `mixed` (or any other) body, the last in an
-///   `alternative` one (RFC 2046 §5.1.4, RFC 5621 §6.1). The disposition of a
-///   multipart body or part never hides what it frames.
+/// - under `multipart/…`, the body read ([`Multipart::read`]), its
+///   [`description`](Multipart::description): a part read by the same rule
+///   with its own head, nested ones included, the first found in a `mixed`
+///   (or any other) body, the last in an `alternative` one (RFC 2046 §5.1.4,
+///   RFC 5621 §6.1). The disposition of a multipart body or part never hides
+///   what it frames, and a body that does not read holds none.
 pub fn sdp_range(
     content_type: &MediaType,
     disposition: Option<&str>,
     body: &[u8],
 ) -> Option<std::ops::Range<usize>> {
-    description::find(content_type, disposition, body, &description::top()).map(|found| found.range)
+    if content_type.is_multipart() {
+        return framed_description(content_type, &Bytes::copy_from_slice(body));
+    }
+    description::is_description(content_type, disposition, body).then_some(0..body.len())
+}
+
+/// Where the multipart `body` typed `media` holds its description.
+fn framed_description(media: &MediaType, body: &Bytes) -> Option<std::ops::Range<usize>> {
+    let read = Multipart::read(media, body).ok()?;
+    read.description().map(|(_, part)| part.range())
 }
 
 /// Where the body of the message `headers` head holds its session
 /// description, by its `Content-Type` and `Content-Disposition`
-/// ([`sdp_range`]); `None` where the type does not read or names none.
+/// ([`sdp_range`]); `None` where the type does not read or names none, or a
+/// `Content-Encoding` the stack does not decode is stated.
 pub(crate) fn message_sdp_range(
     headers: &HeaderTable,
-    body: &[u8],
+    body: &Bytes,
 ) -> Option<std::ops::Range<usize>> {
     if body.is_empty() {
         return None;
     }
     let line = headers.of_id(HeaderId::ContentType).next()?;
     let content_type = MediaType::parse(&line.value).ok()?;
+    let codings = headers.of_id(HeaderId::ContentEncoding).map(|line| line.value.as_str());
+    coding::identity_only(codings).ok()?;
+    if content_type.is_multipart() {
+        return framed_description(&content_type, body);
+    }
     let disposition = headers.of_id(HeaderId::ContentDisposition).next();
-    sdp_range(&content_type, disposition.map(|d| d.value.as_str()), body)
+    description::is_description(&content_type, disposition.map(|d| d.value.as_str()), body)
+        .then_some(0..body.len())
 }
 
 /// Where `body` holds the session description of the message whose start
@@ -407,7 +456,7 @@ pub fn head_sdp_range(head: &[u8], body: &[u8]) -> Option<std::ops::Range<usize>
         return None;
     }
     let lines = crate::parser::lenient_header_fields(head).ok()?;
-    message_sdp_range(&HeaderTable::new(lines), body)
+    message_sdp_range(&HeaderTable::new(lines), &Bytes::copy_from_slice(body))
 }
 
 mod attach;
@@ -415,16 +464,24 @@ pub use attach::{attach, Attached};
 
 mod boundary;
 use boundary::derive_boundary;
+pub use boundary::Boundary;
 
+pub(crate) mod coding;
 mod description;
+
 mod entity;
+pub use entity::{PartField, PartHead, SingleField};
 
 mod framing;
-use framing::framed_parts;
-pub(crate) use framing::frames_cleanly;
 
 mod part_lines;
 use part_lines::part_refusal;
+
+mod refusal;
+pub use refusal::MultipartRefusal;
+
+mod value;
+pub use value::{Multipart, Part};
 
 #[cfg(test)]
 mod tests;

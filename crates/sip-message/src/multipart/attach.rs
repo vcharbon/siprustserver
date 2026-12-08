@@ -2,10 +2,11 @@
 //! description [`sdp_range`](super::sdp_range) locates, lifted with its own
 //! head, beside the parts a caller states.
 
+use super::description::is_description;
 use super::part_lines::writable;
 use super::{
-    derive_boundary, describing_entity_headers, find_description, frame, is_entity_header,
-    MultipartPart,
+    derive_boundary, describing_entity_headers, disposition_of, frame, is_entity_header,
+    message_body, MultipartPart, SingleField,
 };
 use crate::header::{HeaderClass, HeaderName};
 use crate::whitespace;
@@ -42,10 +43,11 @@ pub struct Attached {
 /// types it; its `MIME-Version` and any structural header never ride, the
 /// description's included. A framed part keeps every other head line; a part
 /// lifted to be the body lifts only its `Content-` lines, any other is left
-/// out. A part header line that cannot be written whole, or that was not
-/// UTF-8 as the description's head wrote it, is left out, and so is a part
-/// whose `Content-Type` cannot be written; each left out is named in
-/// [`Attached::refused`].
+/// out. A part header line of `parts` that cannot be written whole is left
+/// out, and so is a part whose `Content-Type` cannot be written; each left
+/// out is named in [`Attached::refused`]. The description's head was read
+/// whole ([`Multipart::read`](super::Multipart::read)), so each of its lines
+/// can be written.
 pub fn attach(
     content_type: Option<&str>,
     entity_headers: &[(String, String)],
@@ -54,7 +56,7 @@ pub fn attach(
 ) -> Attached {
     let mut refused = Vec::new();
     let mut all: Vec<MultipartPart> = Vec::with_capacity(parts.len() + 1);
-    all.extend(description_part(content_type, entity_headers, body, &mut refused));
+    all.extend(description_part(content_type, entity_headers, body));
     all.extend(parts.iter().filter_map(|part| writable(normalized(part), &mut refused)));
     let mime = if parts.is_empty() { Vec::new() } else { vec![mime_version()] };
     match all.as_slice() {
@@ -105,34 +107,26 @@ fn mime_version() -> (String, String) {
 /// The session description `body` carries ([`sdp_range`](super::sdp_range)) as one part: a
 /// framed one with its own head, a bare one typed `content_type` and described
 /// by the message's `entity_headers`. Its `MIME-Version` and structural headers
-/// never ride; a head line that is not UTF-8 as written is left out and pushed
-/// onto `refused`.
+/// never ride.
 fn description_part(
     content_type: Option<&str>,
     entity_headers: &[(String, String)],
     body: &[u8],
-    refused: &mut Vec<WriteRefusal>,
 ) -> Option<MultipartPart> {
-    let text = content_type?;
-    let found = find_description(content_type, entity_headers, body)?;
-    let payload = body.get(found.range)?.to_vec();
-    let Some(head) = found.part else {
-        let headers = describing_entity_headers(entity_headers);
-        return Some(MultipartPart {
-            content_type: whitespace::trim(text).to_string(),
-            headers,
-            payload,
+    let read = message_body(content_type, entity_headers, body)?;
+    let Some(multipart) = &read.framed else {
+        let bare = is_description(&read.media, disposition_of(entity_headers), body);
+        return bare.then(|| MultipartPart {
+            content_type: whitespace::trim(content_type.unwrap_or_default()).to_string(),
+            headers: describing_entity_headers(entity_headers),
+            payload: body.to_vec(),
         });
     };
-    let mut part = MultipartPart::new(head.get("content-type").unwrap_or_default(), payload);
-    for (name, value, utf8) in head.written() {
-        if !utf8 {
-            let reason = format!("{name}: not UTF-8 as written");
-            refused.push(WriteRefusal { position: Position::HeaderValue, reason });
-        } else if !name.eq_ignore_ascii_case("Content-Type") && rides_with_a_part(name) {
-            part.headers.push((name.to_string(), value.to_string()));
-        }
-    }
+    let (_, found) = multipart.description()?;
+    let mut part = MultipartPart::new(found.content_type(), found.content().to_vec());
+    let head = found.head().fields_but(&[SingleField::ContentType]);
+    let rides = head.filter(|f| rides_with_a_part(f.name()));
+    part.headers = rides.map(|f| (f.name().to_string(), f.value().to_string())).collect();
     Some(part)
 }
 

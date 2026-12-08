@@ -10,7 +10,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::header::{MediaType, ParamValue};
+use crate::header::MediaType;
+use crate::multipart::{Multipart, Part, SingleField};
 use crate::SipMessage;
 
 /// Exact wire bytes, in EXACTLY ONE of three forms chosen purely from the
@@ -92,8 +93,8 @@ pub struct BodyLayout {
 
 impl BodyLayout {
     /// The layout of a parsed message's body; `None` when it carries none.
-    /// Parts are located by [`crate::decompose_multipart`] under the
-    /// `boundary` the `Content-Type` states.
+    /// Parts are those the body reads as under the `Content-Type` it states
+    /// ([`Multipart::read`]): none for a body that does not read.
     pub fn of(msg: &SipMessage) -> Option<Self> {
         let body = msg.body();
         if body.is_empty() {
@@ -101,18 +102,12 @@ impl BodyLayout {
         }
         let content_type = msg.header::<MediaType>().and_then(Result::ok);
         let media_type = content_type.as_ref().map(|ct| ct.token().to_string()).unwrap_or_default();
-        let boundary = content_type
-            .as_ref()
-            .and_then(|ct| ct.param("boundary"))
-            .and_then(ParamValue::as_str)
-            .map(str::to_string);
+        let read = content_type.as_ref().and_then(|ct| Multipart::read(ct, body).ok());
         Some(BodyLayout {
             content_type: media_type,
             len: body.len(),
-            parts: boundary
-                .map(|b| {
-                    crate::decompose_multipart(body, &b).into_iter().map(PartLayout::from).collect()
-                })
+            parts: read
+                .map(|read| read.parts().iter().map(PartLayout::from).collect())
                 .unwrap_or_default(),
         })
     }
@@ -123,8 +118,8 @@ impl BodyLayout {
 /// a transformed body cannot disagree with its parts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PartLayout {
-    /// The part's own `Content-Type`, parameters included; `text/plain` when
-    /// the part declares none (RFC 2045 §5.2).
+    /// The part's own `Content-Type`, parameters included; its container's
+    /// default when the part declares none (RFC 2045 §5.2, RFC 2046 §5.1.5).
     pub content_type: String,
     /// The part's `Content-ID`, angle brackets as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,18 +135,18 @@ pub struct PartLayout {
     pub len: usize,
 }
 
-impl From<crate::LocatedPart> for PartLayout {
-    fn from(part: crate::LocatedPart) -> Self {
+impl From<&Part> for PartLayout {
+    fn from(part: &Part) -> Self {
+        let head = part.head();
+        let rest = head.fields_but(&[SingleField::ContentType, SingleField::ContentId]);
         PartLayout {
-            content_type: part.content_type,
-            content_id: part.content_id,
-            headers: part
-                .headers
-                .into_iter()
-                .map(|(name, value)| PartHeader { name, value })
+            content_type: part.content_type().to_string(),
+            content_id: head.get(SingleField::ContentId).map(str::to_string),
+            headers: rest
+                .map(|f| PartHeader { name: f.name().to_string(), value: f.value().to_string() })
                 .collect(),
-            offset: part.offset,
-            len: part.len,
+            offset: part.range().start,
+            len: part.content().len(),
         }
     }
 }

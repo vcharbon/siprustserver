@@ -13,15 +13,34 @@ pub use reason_key::reason_key;
 /// A message the parser refused. `reason` names the first rule it broke.
 /// `partial` holds what a response to a refused request echoes; it is present
 /// only when that response can be built correctly (see [`RequestPartial`]).
+/// `answer` is the response that answers a refused request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SipParseError {
     pub reason: String,
     pub partial: Option<Box<RequestPartial>>,
+    pub answer: RefusalAnswer,
+}
+
+/// The response that answers a refused request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RefusalAnswer {
+    /// `400 Invalid Request` (RFC 3261 §8.2.6, §16.3).
+    #[default]
+    InvalidRequest,
+    /// `415 Unsupported Media Type` stating `Accept-Encoding: identity`: the
+    /// request's body is coded in an encoding the stack does not decode
+    /// (RFC 3261 §8.2.3, §21.4.13).
+    UnsupportedEncoding,
 }
 
 impl SipParseError {
     pub fn new(reason: impl Into<String>) -> Self {
-        Self { reason: reason.into(), partial: None }
+        Self { reason: reason.into(), partial: None, answer: RefusalAnswer::default() }
+    }
+
+    /// The same refusal, answered by `answer`.
+    pub fn with_answer(self, answer: RefusalAnswer) -> Self {
+        Self { answer, ..self }
     }
 
     /// What a response to the refused request echoes; `None` when no response

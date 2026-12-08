@@ -1,11 +1,41 @@
-//! The boundary of a body the stack frames itself (RFC 2046 §5.1.1): derived
-//! from the parts, so the same parts always frame the same way, of one fixed
-//! length, and held by no part.
+//! The boundary of a multipart body (RFC 2046 §5.1.1): its form, and the one
+//! the stack derives for a body it frames itself, from the parts, so the same
+//! parts always frame the same way, of one fixed length, and held by no part.
 
 use lookup_map::LookupSet;
 use memchr::memmem;
 
-use super::{fields, MultipartPart};
+use super::{fields, MultipartPart, MultipartRefusal};
+
+/// A boundary of RFC 2046 §5.1.1's form: 1 to 70 `bchars`, the last no
+/// space. [`Boundary::parse`] is its only constructor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Boundary(String);
+
+impl Boundary {
+    /// `text` as a boundary, or the refusal of a text off the form.
+    pub fn parse(text: &str) -> Result<Boundary, MultipartRefusal> {
+        let bcharsnospace = |b: u8| b.is_ascii_alphanumeric() || b"'()+_,-./:=?".contains(&b);
+        let bytes = text.as_bytes();
+        let formed = (1..=70).contains(&bytes.len())
+            && bytes.iter().all(|&b| b == b' ' || bcharsnospace(b))
+            && bytes.last().is_some_and(|&b| bcharsnospace(b));
+        if formed {
+            Ok(Boundary(text.to_string()))
+        } else {
+            Err(MultipartRefusal::BoundaryForm { boundary: text.to_string() })
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// `--` and the boundary: what every delimiter line starts with.
+    pub(super) fn dash(&self) -> Vec<u8> {
+        [b"--".as_slice(), self.0.as_bytes()].concat()
+    }
+}
 
 /// What every derived boundary starts with. No proper prefix of it is a
 /// suffix of it, so its occurrences in a text never overlap.
@@ -101,9 +131,34 @@ mod tests {
     use insn_counter::InsnCounter;
     use proptest::prelude::*;
 
-    use super::super::framing::frames_cleanly;
-    use super::super::{entity_parts, frame, holds, is_boundary};
+    use super::super::{entity_parts, frame, holds, Multipart};
     use super::*;
+    use crate::header::{HeaderValue, MediaType};
+    use crate::sip_str::SipStr;
+
+    fn is_boundary(text: &str) -> bool {
+        Boundary::parse(text).is_ok()
+    }
+
+    /// Whether `body` reads as a multipart body under `boundary`.
+    fn reads(body: &[u8], boundary: &str) -> bool {
+        let media =
+            MediaType::parse(&SipStr::owned(&format!("multipart/mixed;boundary={boundary}")));
+        Multipart::read(&media.expect("a media type"), &bytes::Bytes::copy_from_slice(body)).is_ok()
+    }
+
+    #[test]
+    fn a_boundary_is_1_to_70_bchars_ending_in_no_space() {
+        for formed in ["b", "unique-boundary-1", "a b", "'()+_,-./:=?", &"z".repeat(70)] {
+            assert_eq!(Boundary::parse(formed).map(|b| b.as_str().to_string()), Ok(formed.into()));
+        }
+        for off_form in ["", "b ", "a;b", "a\tb", "caf\u{e9}", &"z".repeat(71)] {
+            assert_eq!(
+                Boundary::parse(off_form),
+                Err(MultipartRefusal::BoundaryForm { boundary: off_form.to_string() })
+            );
+        }
+    }
 
     /// The boundary the derivation spells for `number`.
     fn spelled(number: u64) -> String {
@@ -141,7 +196,7 @@ mod tests {
             let boundary = boundary_from(start, &parts);
             assert_eq!(boundary, spelled(start + 1), "{parts:?}");
             let body = frame(&boundary, &parts);
-            assert!(frames_cleanly(&body, &boundary), "{}", String::from_utf8_lossy(&body));
+            assert!(reads(&body, &boundary), "{}", String::from_utf8_lossy(&body));
             let content_type = format!("multipart/mixed;boundary={boundary}");
             assert_eq!(entity_parts(Some(&content_type), &[], &body), parts);
         }

@@ -1,4 +1,5 @@
-//! A request the parser refuses is answered `400 Invalid Request` at ingress
+//! A request the parser refuses is answered `400 Invalid Request` at ingress,
+//! `415` for a body coded in an encoding the stack does not decode (§8.2.3),
 //! when its Via / From / To / Call-ID / CSeq read (RFC 3261 §8.2.6): to the
 //! packet's source, with no server transaction, every copy answered again,
 //! and the ACK to the 400 drawing nothing. A response, an ACK and a request
@@ -100,6 +101,43 @@ async fn a_malformed_invite_is_answered_400_each_copy_and_its_ack_draws_nothing(
     assert_eq!(m.parse_refusals_answered(), 2);
     assert_eq!(m.parse_refusals_capped(), 0);
     assert_eq!(m.parse_errors(), 0, "no refusal dropped");
+}
+
+/// RFC 3261 §8.2.3: an INVITE whose session description is coded in an
+/// encoding the stack does not decode is answered `415` listing the one it
+/// reads, and its ACK draws nothing.
+#[tokio::test(start_paused = true)]
+async fn a_coded_description_is_answered_415_accepting_identity() {
+    let mut stack = stack().await;
+    let sdp = "v=0\r\no=- 1 1 IN IP4 10.0.0.1\r\ns=-\r\nc=IN IP4 10.0.0.1\r\nt=0 0\r\n";
+    let invite = String::from_utf8(malformed_invite("z9hG4bK-coded", FROM))
+        .unwrap()
+        .replace("Max-Forwards: abc", "Max-Forwards: 70")
+        .replace(
+            "Content-Length: 0\r\n\r\n",
+            &format!(
+                "Content-Type: application/sdp\r\nContent-Encoding: gzip\r\n\
+                 Content-Length: {}\r\n\r\n{sdp}",
+                sdp.len()
+            ),
+        );
+    stack.inject(invite.as_bytes()).await;
+    elapse_ms(2 * TRANSIT + 1).await;
+    let sent = drain_raw(&stack);
+    assert_eq!(sent.len(), 1, "one answer");
+    let resp = response(&sent[0]);
+    assert_eq!((resp.status(), resp.reason()), (415, "Unsupported Media Type"));
+    let accepted: Vec<String> =
+        resp.raw_text(HeaderName::AcceptEncoding).map(|v| v.as_str().to_string()).collect();
+    assert_eq!(accepted, ["identity"]);
+    assert!(stack.drain_events().is_empty(), "the INVITE reaches no consumer");
+
+    let to_tag = resp.to().tag().expect("a To-tag").to_string();
+    stack.inject(&ack_to_400("z9hG4bK-coded", &to_tag)).await;
+    elapse_ms(2 * TRANSIT + 1).await;
+    assert!(drain_raw(&stack).is_empty(), "the ACK draws nothing");
+    assert!(stack.drain_events().is_empty(), "the ACK to the layer's own 415 ends here");
+    assert_eq!(stack.txn.metrics().parse_refusals_answered(), 1);
 }
 
 /// The warn-agent is the advertised address, not the bind address; the top
