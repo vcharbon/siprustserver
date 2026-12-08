@@ -692,6 +692,22 @@ fn a_boundary_of_70_characters_frames_its_parts_and_a_longer_one_none() {
     }
 }
 
+/// A stated part that does not read as a part (a field it may state once
+/// stated twice, a `multipart/…` content that does not read) is left out
+/// whole and named; the description and the other parts ride.
+#[test]
+fn attach_leaves_out_a_part_that_does_not_read() {
+    let twice = location().with_header("content-id", "<again@example.invalid>");
+    let inner = compose("multipart/mixed;boundary=inner", &[location()]).unwrap();
+    let unclosed = inner.body.strip_suffix(b"--inner--\r\n").unwrap().to_vec();
+    let nested = MultipartPart::new(inner.content_type, unclosed);
+    let attached = attach(Some("application/sdp"), &[], &sdp().payload, &[twice, nested, data()]);
+    let positions: Vec<_> = attached.refused.iter().map(|r| r.position).collect();
+    assert_eq!(positions, [crate::write_check::Position::BodyPart; 2], "{:?}", attached.refused);
+    let parts = entity_parts(attached.content_type.as_deref(), &[], &attached.body);
+    assert_eq!(parts, [sdp(), data()]);
+}
+
 /// A part line the wire cannot carry whole — a CR or LF in a value, a name
 /// off `token` — is never framed: compose refuses it, attach leaves it out
 /// and names it.

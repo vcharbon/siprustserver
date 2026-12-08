@@ -28,7 +28,6 @@ fn a_body_reads_into_its_parts() {
                 v=0\r\n--b\r\n\r\nplain\r\n--b--\r\nepi";
     let shared = Bytes::copy_from_slice(body.as_bytes());
     let read = Multipart::read(&media("multipart/mixed;boundary=b"), &shared).unwrap();
-    assert_eq!(read.boundary().as_str(), "b");
     assert_eq!(&body[read.preamble()], "pre");
     assert_eq!(&body[read.epilogue()], "\r\nepi");
     let [sdp, plain] = read.parts() else { panic!("two parts: {read:?}") };
@@ -61,7 +60,7 @@ fn a_nested_body_reads_by_the_same_rules() {
     );
     let read = read("multipart/mixed;boundary=b", &body).unwrap();
     let nested = read.parts()[0].nested().expect("the part reads as multipart");
-    assert_eq!(nested.boundary().as_str(), "c");
+    assert!(nested.media().is("multipart/alternative"));
     assert_eq!(&body[nested.parts()[1].range()], SDP);
     assert_eq!(&body[nested.epilogue()], "\r\n");
 

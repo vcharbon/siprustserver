@@ -15,6 +15,9 @@
 //! - a part the stack reads is coded as it is read ([`coding`](super::coding));
 //! - a `multipart/…` part reads by the same rules, down to [`MAX_DEPTH`]
 //!   levels, the outermost included; deeper is refused.
+//!
+//! A [`Part`] is made only by reading a block: a part of a body read, or a
+//! draft's own block ([`compose`](super::compose)).
 
 use std::ops::Range;
 
@@ -29,20 +32,20 @@ use crate::sip_str::SipStr;
 /// How many multipart levels a body may nest, its own included.
 pub(super) const MAX_DEPTH: usize = 4;
 
-/// A multipart body read whole: its media type, its boundary, its parts in
-/// order (at least one), and where its preamble and what follows its close
-/// lie. Every range is one of the outermost body read.
+/// A multipart body read whole: its media type, which names its boundary,
+/// its parts in order (at least one), and where its preamble and what
+/// follows its close lie. Every range is one of the outermost body read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Multipart {
     media: MediaType,
-    boundary: Boundary,
     parts: Vec<Part>,
     preamble: Range<usize>,
     epilogue: Range<usize>,
 }
 
-/// One part of a [`Multipart`]: its head, its media type, its content and,
-/// when it is itself multipart, what that content reads as.
+/// One part of a [`Multipart`], or a draft checked into one: its head, its
+/// media type, its content and, when it is itself multipart, what that
+/// content reads as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
     head: PartHead,
@@ -62,10 +65,6 @@ impl Multipart {
 
     pub fn media(&self) -> &MediaType {
         &self.media
-    }
-
-    pub fn boundary(&self) -> &Boundary {
-        &self.boundary
     }
 
     pub fn parts(&self) -> &[Part] {
@@ -112,7 +111,8 @@ impl Part {
         &self.content
     }
 
-    /// Where [`content`](Self::content) lies in the outermost body read.
+    /// Where [`content`](Self::content) lies in the outermost body read, or
+    /// in a draft's own block.
     pub fn range(&self) -> Range<usize> {
         self.offset..self.offset.saturating_add(self.content.len())
     }
@@ -164,7 +164,6 @@ fn read_at(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Multipart {
         media: media.clone(),
-        boundary,
         parts,
         preamble: shift(framed.preamble),
         epilogue: shift(framed.epilogue),
