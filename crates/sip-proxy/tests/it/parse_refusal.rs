@@ -1,10 +1,11 @@
-//! A request the parser refuses is answered `400 Invalid Request` by the
+//! A request the parser refuses is answered `400 Invalid Request`, or `415
+//! Unsupported Media Type` for a body coding it does not decode, by the
 //! proxy's stateless path when its Via / From / To / Call-ID / CSeq read
 //! (RFC 3261 §16.3): to its stamped top Via's response target, every copy
-//! answered again, the ACK to the 400 absorbed (the proxy is that INVITE's UAS) and nothing
-//! forwarded. A response, an ACK and a request no response can echo are
-//! dropped unanswered; the 400s are capped by a token bucket, an answer it
-//! refuses dropped and counted.
+//! answered again, the ACK to the answer absorbed (the proxy is that INVITE's
+//! UAS) and nothing forwarded. A response, an ACK and a request no response
+//! can echo are dropped unanswered; the answers are capped by a token bucket,
+//! an answer it refuses dropped and counted.
 
 use crate::common::call_end::{ack_final, busy_at_callee};
 use crate::common::retransmits::{timer_a_copies, TIMER_B};
@@ -183,6 +184,52 @@ async fn a_malformed_invite_is_answered_400_each_copy_and_its_ack_is_absorbed() 
     assert!(rig.to_caller().is_empty(), "the ACK draws nothing");
     assert!(rig.to_worker().is_empty(), "the ACK to the proxy's own 400 ends here");
     assert_eq!(rig.counters(), (0, 2, 0));
+}
+
+/// An INVITE offering a session description under `content_encoding`; its
+/// other lines read.
+fn coded_offer(content_encoding: &str) -> Vec<u8> {
+    let sdp = "v=0\r\no=- 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\n\
+               m=audio 49170 RTP/AVP 0\r\n";
+    format!(
+        "INVITE sip:bob@192.0.2.30 SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {CALLER};branch=z9hG4bK-coded-1\r\n\
+         Max-Forwards: 70\r\n\
+         From: {FROM}\r\n\
+         To: <sip:bob@192.0.2.30>\r\n\
+         Call-ID: coded@192.0.2.20\r\n\
+         CSeq: 1 INVITE\r\n\
+         Contact: <sip:alice@{CALLER}>\r\n\
+         Content-Type: application/sdp\r\n\
+         Content-Encoding: {content_encoding}\r\n\
+         Content-Length: {}\r\n\r\n{sdp}",
+        sdp.len()
+    )
+    .into_bytes()
+}
+
+/// RFC 3261 §8.2.3: a session description under a content coding the proxy
+/// does not decode draws `415 Unsupported Media Type` listing the one it
+/// reads, `Accept-Encoding: identity`; nothing is forwarded and the ACK is
+/// absorbed.
+#[tokio::test(start_paused = true)]
+async fn a_coded_offer_is_answered_415_listing_identity_and_its_ack_is_absorbed() {
+    let rig = Rig::new().await;
+    rig.send(&coded_offer("gzip")).await;
+    rig.settle().await;
+    let [answer] = rig.to_caller().try_into().expect("one answer");
+    let refusal = response(&answer);
+    assert_eq!((refusal.status(), refusal.reason()), (415, "Unsupported Media Type"));
+    let accepted: Vec<_> = refusal.raw_text(HeaderName::AcceptEncoding).collect();
+    assert_eq!(accepted.len(), 1, "one Accept-Encoding");
+    assert_eq!(accepted[0].as_str(), "identity");
+    assert_eq!(refusal.top_via().branch(), Some("z9hG4bK-coded-1"));
+    assert!(rig.to_worker().is_empty(), "the INVITE is not forwarded");
+    assert_eq!(rig.counters(), (0, 1, 0));
+    ack_final(addr(PROXY), &*rig.caller, &coded_offer("identity"), &refusal).await;
+    rig.settle().await;
+    assert!(rig.to_caller().is_empty(), "the ACK draws nothing");
+    assert!(rig.to_worker().is_empty(), "the ACK to the proxy's own 415 ends here");
 }
 
 #[tokio::test(start_paused = true)]
