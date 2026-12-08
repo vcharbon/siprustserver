@@ -50,6 +50,20 @@ fn only_a_cell_that_drove_a_routed_case_judges_and_reads_the_exchanges_once() {
     assert_eq!(reads.get(), 1);
 }
 
+/// A cell finding the lane miswired, even after the backend double was
+/// called, names the error every later cell is refused with, opening with the
+/// prefix the client stops on; a later finding keeps the first.
+#[test]
+fn a_cell_refusing_the_lane_names_the_one_error_every_later_cell_is_refused_with() {
+    let wiring = Wiring::default();
+    assert_eq!(wiring.after_cell(true, true, || 2, INGRESS, BACKEND), None);
+    let named = wiring.refuse("the gate reads no source");
+    assert_eq!(named, "lane wiring: the gate reads no source");
+    assert_eq!(wiring.refusal(), Some(named.clone()));
+    assert_eq!(wiring.refuse("another source"), named);
+    assert_eq!(wiring.refusal(), Some(named));
+}
+
 /// The cell line the batch writes opens with the prefix the batch client
 /// stops on (`replay-batch.ts` `MISWIRED`).
 #[test]
