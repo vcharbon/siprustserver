@@ -140,6 +140,10 @@ pub struct RequestRecord {
     /// for a request no rule's action sent (a relay, a held request, the
     /// engine's own PRACK).
     pub author: Option<String>,
+    /// This stack's own request sent once more after a 500 refused it behind
+    /// a later request of its dialog (RFC 3261 §12.2.2): a 500 to it is its
+    /// answer.
+    pub resent: bool,
     /// An INVITE's exchange beyond its final; `None` on any other method.
     pub invite: Option<InviteExchange>,
 }
@@ -179,6 +183,7 @@ impl RequestRecord {
             source_timestamp: None,
             relayed_by: RelayOwner::default(),
             author: None,
+            resent: false,
             invite: (method == "INVITE").then(InviteExchange::default),
         }
     }

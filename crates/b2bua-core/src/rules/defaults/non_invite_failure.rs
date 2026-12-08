@@ -73,7 +73,8 @@ pub(super) fn relay_offered_prack_failure_rule() -> RuleDefinition {
 /// the dialog: a PRACK's 481 is RFC 3262 §3's ordinary answer once the
 /// responder no longer holds that provisional unacknowledged; a NOTIFY's that
 /// removes its subscription ended it before the rules (RFC 6665 §4.2.2).
-/// Nothing is owed and nothing moves.
+/// Nothing is owed and nothing moves. A NOTIFY's 500 behind a later CSeq
+/// never reaches it: the NOTIFY is sent again (ADR-0073).
 pub(super) fn absorb_own_request_failure_rule() -> RuleDefinition {
     rule(
         "absorb-own-request-failure",

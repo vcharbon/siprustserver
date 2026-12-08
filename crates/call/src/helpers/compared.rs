@@ -241,6 +241,7 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         source_timestamp,
         relayed_by,
         author,
+        resent,
         invite,
     } = a;
     *method == b.method
@@ -261,6 +262,7 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         && *source_timestamp == b.source_timestamp
         && *relayed_by == b.relayed_by
         && *author == b.author
+        && *resent == b.resent
         && same_option(invite, &b.invite, same_exchange)
 }
 

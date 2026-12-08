@@ -195,6 +195,9 @@ fn chain_turn(
     // its scope is read as the call stands at the fire.
     let rules_read = rules_read && !screened && !setup_spent(event, &call);
     let discharged = exec.discharge(&mut call, &mut ladder_fx, event, source_leg_id);
+    let fx = &mut ladder_fx;
+    let resent = exec.resend_overtaken(&mut call, fx, event, source_leg_id, &mut resolved);
+    let rules_read = rules_read && !resent;
     if let CallEvent::Sip { message, .. } = event {
         if let SipMessage::Response(resp) = message.as_ref() {
             let leg = source_leg_id;

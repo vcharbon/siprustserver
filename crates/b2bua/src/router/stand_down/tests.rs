@@ -145,6 +145,7 @@ fn relaying(mut copy: Enveloped, by: RelayOwner) -> Enveloped {
         source_timestamp: None,
         relayed_by: by,
         author: None,
+        resent: false,
         invite: None,
     });
     copy

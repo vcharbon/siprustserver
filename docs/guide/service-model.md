@@ -118,6 +118,9 @@ A handler returns actions. These are the ones a service uses most.
 
 The rule owns the meaning of a message: the method, the body, the target leg and the headers it
 needs. The engine fills the mechanical part: Via, CSeq, tags, Contact, and the retransmissions.
+A peer can refuse an INFO, MESSAGE, NOTIFY or OPTIONS of the service with 500 when a later
+request of the dialog got to it first. In that case the engine sends the request one more time,
+with the next CSeq, and no rule gets that 500 (ADR-0073).
 
 A rule declares the kinds of effects it can have (`effects`): a message on a leg, a command on
 the life of the call, a timer. The engine compares the actions of each turn with the

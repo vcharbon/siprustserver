@@ -1,0 +1,132 @@
+//! This stack's own in-dialog request refused 500 behind a later request of
+//! its dialog (ADR-0073). A receiver refuses 500 a request whose CSeq falls
+//! behind one it already took (RFC 3261 §12.2.2), so where a request numbered
+//! above it left on the dialog before its final came, the 500 says it was
+//! never processed: it leaves once more, the same request as a new client
+//! transaction under the dialog's next CSeq (§12.2.1.1), and no rule reads the
+//! 500. A 500 to that resend, any other final, and a 500 with no later request
+//! sent are the request's answer.
+//!
+//! Only a request that carries no session state is sent again: INFO, MESSAGE,
+//! NOTIFY, and an OPTIONS other than the keepalive probe, whose answer of any
+//! kind is what it asked for. A BYE ends its dialog, a PRACK acknowledges its
+//! provisional under RFC 3262's own rules, an UPDATE is an offer.
+
+use call::helpers::{add_record, bump_our_cseq, close_record, RecordHolder, Resolved};
+use call::{Call, DialogId, DialogState, RequestRecord, TxnKind};
+use sip_message::header::{CSeq, Via};
+use sip_message::{Method, SipMessage, SipRequest};
+
+use crate::effects::{
+    HandlerEffects, OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance,
+};
+use crate::rules::relay;
+use b2bua_sdk::event::CallEvent;
+
+use super::request_record::sent_request;
+use super::select::leg_at;
+use super::ActionExecutor;
+
+/// The methods an own request refused out of order is sent again under.
+const RESENT: [&str; 4] = ["INFO", "MESSAGE", "NOTIFY", "OPTIONS"];
+
+impl ActionExecutor<'_> {
+    /// Send again the own request `event`'s final refused out of order on
+    /// `leg_id` (module doc): its record is replaced by the resend's, marked
+    /// [`RequestRecord::resent`], and taken off `resolved`. Whether it was
+    /// sent again: the rules then read nothing of `event`.
+    pub(crate) fn resend_overtaken(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        event: &CallEvent,
+        leg_id: &str,
+        resolved: &mut Resolved,
+    ) -> bool {
+        let Some((RecordHolder::Dialog(id), record)) = resolved.record.as_deref() else {
+            return false;
+        };
+        if !refused_500(event) || !overtaken(call, leg_id, id, record) {
+            return false;
+        }
+        let Some((request, destination)) = self.resend(call, leg_id, id, record) else {
+            return false;
+        };
+        let (id, record) = (id.clone(), record.clone());
+        let resent = RequestRecord {
+            outbound_cseq: i64::from(request.cseq().seq()),
+            sent: Some(sent_request(&request, &destination)),
+            deadline_ms: Some(self.now_ms.saturating_add(RequestRecord::TIMER_F_MS)),
+            relayed_by: self.owners.this.clone(),
+            resent: true,
+            ..record.clone()
+        };
+        let cseq = resent.outbound_cseq;
+        close_record(call, leg_id, &RecordHolder::Dialog(id.clone()), record.outbound_cseq);
+        bump_our_cseq(call, leg_id, &id, 1);
+        add_record(call, leg_id, &id, resent);
+        if record.method == "NOTIFY" {
+            self.notify_resent(call, fx, leg_id, &id, record.outbound_cseq, cseq);
+        }
+        fx.outbound.push(OutboundSipEffect {
+            body: OutboundBody::Request(request),
+            mode: OutboundTxnMode::NewClient(TxnKind::NonInvite),
+            destination,
+            label: format!("{} again → {leg_id}", record.method),
+            leg_id: Some(leg_id.to_string()),
+            provenance: Provenance::Authored,
+        });
+        resolved.record = None;
+        true
+    }
+
+    /// `record`'s request as it left, under the next CSeq of `leg_id`'s
+    /// dialog `id` and a Via of a new branch stamped as that leg's are, with
+    /// the destination it left toward; `None` where its image does not read
+    /// or the edit does not freeze.
+    fn resend(
+        &mut self,
+        call: &Call,
+        leg_id: &str,
+        id: &DialogId,
+        record: &RequestRecord,
+    ) -> Option<(SipRequest, (String, u16))> {
+        let sent = record.sent.as_ref()?;
+        let notes = &mut self.turn.notes;
+        let image = crate::stored_image::request_noted(&sent.image, call, "resend", notes)?;
+        let our_cseq = leg_at(call, leg_id)?.dialogs.by_tags(&id.our_tag, &id.peer_tag)?.our_cseq;
+        let cseq = CSeq::new(relay::wire_cseq(our_cseq + 1), image.method().clone());
+        let uri = image.request_uri().to_string();
+        let facts =
+            relay::RequestFacts { method: &record.method, uri: &uri, route: "", offer: false };
+        let branch = self.turn.ids.new_branch();
+        let via = relay::leg_via(self.config, self.marks(call), leg_id, Some(facts), branch);
+        let request = image.thaw().set(cseq).update_top::<Via>(|_| via).ok()?.freeze().ok()?;
+        Some((request, (sent.destination.host.clone(), sent.destination.port)))
+    }
+}
+
+/// Whether `record`, kept on `leg_id`'s dialog `id`, is an own request of a
+/// [`RESENT`] method, neither the keepalive probe nor itself a resend, on a
+/// confirmed dialog of a leg not going away, that a request numbered above
+/// it on that dialog left after.
+fn overtaken(call: &Call, leg_id: &str, id: &DialogId, record: &RequestRecord) -> bool {
+    let resendable = record.is_own()
+        && RESENT.contains(&record.method.as_str())
+        && !record.is_keepalive()
+        && !record.resent;
+    let Some(leg) = leg_at(call, leg_id).filter(|_| resendable) else { return false };
+    if call::helpers::leg_is_going_away(call.state, leg) {
+        return false;
+    }
+    leg.dialogs.by_tags(&id.our_tag, &id.peer_tag).is_some_and(|d| {
+        matches!(d.state, DialogState::Confirmed) && d.our_cseq > record.outbound_cseq
+    })
+}
+
+/// Whether `event` is a 500 final to a non-INVITE request.
+fn refused_500(event: &CallEvent) -> bool {
+    let CallEvent::Sip { message, .. } = event else { return false };
+    let SipMessage::Response(resp) = message.as_ref() else { return false };
+    resp.status() == 500 && resp.cseq().method() != Method::Invite
+}

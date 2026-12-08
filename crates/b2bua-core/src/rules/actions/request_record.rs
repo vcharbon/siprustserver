@@ -5,7 +5,7 @@
 //!
 //! | settled by | relay | own | held |
 //! |---|---|---|---|
-//! | its final | the final is relayed to the originator | nothing more | — |
+//! | its final | the final is relayed to the originator | nothing more; a 500 behind a later CSeq sends it once more (ADR-0073) | — |
 //! | its timeout (RFC 3261 §17.1.2.2) | nothing: no 408 to a non-INVITE (RFC 4320 §4.2) | the method table's own timeout, read by `handle-timeout` | — |
 //! | its leg's end | the method table's owed final (RFC 3261 §8.2.6) | stays until its final or timeout | 487 (§15.1.2) |
 //! | the call's release | as its leg's end | as its leg's end | 487 |
@@ -13,7 +13,9 @@
 //! | a service's answer | — | — | that answer |
 //!
 //! A relay's final settles it as it is relayed
-//! ([`super::relay_pending_response`]); every other final and every timeout
+//! ([`super::relay_pending_response`]); an own request refused 500 behind a
+//! later CSeq is replaced by its resend, and no rule reads the 500
+//! ([`super::resend_overtaken`]); every other final and every timeout
 //! settles its record before the rules read the event, which they read
 //! through [`call::helpers::Resolved::record`].
 //!
