@@ -1,10 +1,13 @@
-//! Why a multipart body does not read (RFC 2045, RFC 2046 §5.1): each
-//! refusal names the rule the body breaks. Every value it quotes is written
-//! as a debug string, so a refusal's reason key holds its rule alone.
+//! Why a multipart body does not read (RFC 2045, RFC 2046 §5.1), or why a
+//! message body the stack reads is coded in a way it does not decode: each
+//! refusal names the rule the body breaks. Every value it quotes is written as a debug
+//! string, so a refusal's reason key holds its rule alone.
 
 use std::fmt;
 
-/// Why [`Multipart::read`](super::Multipart::read) refused a body.
+/// Why [`Multipart::read`](super::Multipart::read) refused a body, or why an
+/// `application/sdp` or `multipart/…` message body is refused for the codings
+/// its message states.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MultipartRefusal {
     /// The media type read is no `multipart/…` type.

@@ -69,7 +69,6 @@ pub use error::GenerateError;
 pub use in_dialog::{generate_in_dialog_request, GenerateInDialogRequestOpts, InDialogResult};
 pub use invalid_request::{
     generate_invalid_request, INVALID_REQUEST_REASON, INVALID_REQUEST_STATUS,
-    UNSUPPORTED_MEDIA_TYPE_REASON, UNSUPPORTED_MEDIA_TYPE_STATUS,
 };
 pub use methods::{InDialogMethod, OutOfDialogMethod};
 pub use out_of_dialog::{generate_out_of_dialog_request, GenerateOutOfDialogRequestOpts};

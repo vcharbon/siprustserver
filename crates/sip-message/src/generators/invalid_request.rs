@@ -21,10 +21,10 @@ pub const INVALID_REQUEST_REASON: &str = "Invalid Request";
 
 /// The status of the answer to a request whose body is coded in an encoding
 /// the stack does not decode.
-pub const UNSUPPORTED_MEDIA_TYPE_STATUS: u16 = 415;
+const UNSUPPORTED_MEDIA_TYPE_STATUS: u16 = 415;
 
 /// The reason phrase of [`UNSUPPORTED_MEDIA_TYPE_STATUS`].
-pub const UNSUPPORTED_MEDIA_TYPE_REASON: &str = "Unsupported Media Type";
+const UNSUPPORTED_MEDIA_TYPE_REASON: &str = "Unsupported Media Type";
 
 /// The warn-code a refusal's Warning carries: miscellaneous warning
 /// (RFC 3261 §20.43).
