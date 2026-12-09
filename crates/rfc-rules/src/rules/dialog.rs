@@ -66,6 +66,7 @@ mod message_facts;
 mod reading;
 mod record_route;
 mod remote_target;
+mod target;
 mod unknown_dialog;
 
 pub use record_route::RecordRoutePlacement;

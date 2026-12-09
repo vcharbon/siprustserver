@@ -121,3 +121,34 @@ Content-Length: 0\r\n\r\n";
         panic!("{}", e.reason);
     }
 }
+
+fn reproduces(a: &str, b: &str) -> bool {
+    let (a, b) = (uri(a), uri(b));
+    let forward = a.reproduces(&b);
+    assert_eq!(forward, b.reproduces(&a), "symmetric");
+    forward
+}
+
+/// Reproducing a URI takes §19.1.4's freedoms of order, case and escaping,
+/// and none of its leave to ignore a parameter one side carries alone.
+#[test]
+fn a_reproduced_uri_keeps_every_parameter() {
+    for (a, b) in [
+        ("sip:192.0.2.1:5060;transport=udp;ob", "sip:192.0.2.1:5060;ob;transport=UDP"),
+        ("sip:%61lice@atlanta.com;transport=TCP", "sip:alice@AtLanTa.CoM;Transport=tcp"),
+        ("sip:carol@chicago.com;lr", "sip:carol@chicago.com;LR"),
+    ] {
+        assert!(reproduces(a, b), "{a} reproduces {b}");
+    }
+    for (a, b) in [
+        ("sip:carol@chicago.com", "sip:carol@chicago.com;newparam=5"),
+        ("sip:192.0.2.1:5060;ob", "sip:192.0.2.1:5060"),
+        ("sip:192.0.2.1:5060;transport=udp", "sip:192.0.2.1:5060"),
+        ("sip:192.0.2.1:5060", "sip:192.0.2.1"),
+        ("sip:192.0.2.1:5060;user=phone", "sip:192.0.2.1:5060"),
+        ("sip:192.0.2.1;node=1", "sip:192.0.2.1;node=2"),
+        ("sip:alice@192.0.2.1", "sip:192.0.2.1"),
+    ] {
+        assert!(!reproduces(a, b), "{a} does not reproduce {b}");
+    }
+}

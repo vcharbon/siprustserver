@@ -3,13 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sip_message::sniff::{self, UriFacts};
+use sip_message::sniff::UriFacts;
 
 use crate::rules::correlation::Parties;
 use crate::verdict::{Decision, Finding, RuleId};
 use crate::wire::{Kind, Msg};
 
 use super::message_facts::{record_route_set, remote_tag_of, set_if_empty};
+use super::target::PendingTarget;
 
 /// One user agent's view of ONE dialog. Spelled out as a struct so the three
 /// parts can never swap places.
@@ -64,114 +65,17 @@ pub(super) struct Dialog {
     /// §12.1.2): `None` until a message fixes it, and wherever the message
     /// that would fix or replace it carried no Contact this vantage can read.
     pub(super) remote_target: Option<String>,
-    /// Target refreshes the agent took and has not yet answered with a final.
+    /// Contacts of later copies of the 2xx that fixed the target, which named
+    /// another URI: the responder's own inconsistency, so either is owed.
+    pub(super) alternate_targets: Vec<String>,
+    /// Dialog-creating INVITEs and target refreshes the agent took and has
+    /// not yet answered with a response that settles their Contact.
     pub(super) pending_targets: Vec<PendingTarget>,
     /// CSeqs of the INVITEs on this dialog the agent took a 2xx for: the ACKs
     /// that go to the remote target (§13.2.2.4).
     pub(super) invite_2xx_taken: BTreeSet<u32>,
     /// The agent sent a 2xx to an INVITE on this dialog.
     pub(super) sent_invite_2xx: bool,
-}
-
-/// A target refresh (§12.2.2) the agent took: the Contact URI its 2xx makes
-/// the remote target, `None` where this vantage carried no header block.
-#[derive(Debug, Clone)]
-pub(super) struct PendingTarget {
-    pub(super) cseq: u32,
-    pub(super) method: String,
-    pub(super) uri: Option<String>,
-}
-
-impl Dialog {
-    /// The dialog is still early at this agent: as UAC it took no 2xx to the
-    /// INVITE, as UAS it sent none.
-    pub(super) fn early(&self) -> bool {
-        if self.is_uac {
-            self.invite_2xx_taken.is_empty()
-        } else {
-            !self.sent_invite_2xx
-        }
-    }
-
-    /// Advance the remote target by one message the agent sent or took:
-    /// the establishing INVITE it took (§12.1.1), a dialog-creating response
-    /// or a 2xx to a target refresh it took (§12.1.2 / §12.2.1.2), and a
-    /// target refresh it took, which only the 2xx it sends makes the target
-    /// (§12.2.2). A request the agent sends changes nothing here.
-    fn advance_target(&mut self, msg: &Msg, sent: bool, establishing: bool) {
-        let contact = || msg.head.as_deref().map(|h| sniff::name_addr_uri(h, "Contact"));
-        let tagged = msg.to_tag.as_deref().is_some_and(|t| !t.is_empty());
-        let refresh = msg.cseq_method.eq_ignore_ascii_case("UPDATE")
-            || (msg.cseq_method.eq_ignore_ascii_case("INVITE") && tagged);
-        match (&msg.kind, sent) {
-            (Kind::Request { .. }, true) => {}
-            (Kind::Request { .. }, false) if establishing => {
-                if !self.sent_invite_2xx {
-                    self.remote_target = contact().flatten();
-                }
-            }
-            (Kind::Request { .. }, false) => {
-                if !refresh || msg.repeat {
-                    return;
-                }
-                let uri = match contact() {
-                    None => None,
-                    Some(None) => return,
-                    Some(Some(uri)) => Some(uri),
-                };
-                self.pending_targets.retain(|p| !p.names(msg));
-                self.pending_targets.push(PendingTarget {
-                    cseq: msg.cseq,
-                    method: msg.cseq_method.clone(),
-                    uri,
-                });
-            }
-            (Kind::Response { status }, true) => {
-                if *status < 200 {
-                    return;
-                }
-                let ok = (200..300).contains(status);
-                if ok && msg.cseq_method.eq_ignore_ascii_case("INVITE") {
-                    self.sent_invite_2xx = true;
-                }
-                let Some(at) = self.pending_targets.iter().position(|p| p.names(msg)) else {
-                    return;
-                };
-                let pending = self.pending_targets.remove(at);
-                if ok {
-                    self.remote_target = pending.uri;
-                }
-            }
-            (Kind::Response { status }, false) => {
-                let invite = msg.cseq_method.eq_ignore_ascii_case("INVITE");
-                if !tagged || msg.repeat {
-                    return;
-                }
-                if (200..300).contains(status) && invite {
-                    self.invite_2xx_taken.insert(msg.cseq);
-                }
-                if (200..300).contains(status) && refresh {
-                    match contact() {
-                        Some(None) if !invite => {}
-                        read => self.remote_target = read.flatten(),
-                    }
-                } else if (101..200).contains(status)
-                    && invite
-                    && self.invite_2xx_taken.is_empty()
-                    && self.remote_target.is_none()
-                {
-                    self.remote_target = contact().flatten();
-                }
-            }
-        }
-    }
-}
-
-impl PendingTarget {
-    /// `msg` is the refresh itself, a copy of it, or a response to it.
-    fn names(&self, msg: &Msg) -> bool {
-        self.cseq == msg.cseq && self.method.eq_ignore_ascii_case(&msg.cseq_method)
-    }
 }
 
 /// One request an agent SENT, with the dialog state that held when it went.

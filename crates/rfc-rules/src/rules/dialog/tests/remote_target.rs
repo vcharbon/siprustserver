@@ -371,3 +371,148 @@ fn a_2xx_with_no_contact_leaves_the_target_undecidable() {
     assert_eq!(all.len(), 1, "{all:?}");
     assert!(matches!(all[0], Decision::Undecidable(_)), "{all:?}");
 }
+
+/// §19.1.4 compares the parts: parameter order and the case of a token value
+/// are no divergence.
+#[test]
+fn a_request_uri_reordering_or_recasing_the_contact_s_parameters_is_compliant() {
+    let mut msgs = established();
+    msgs.push(request(
+        4_000,
+        Side::Alice,
+        "BYE",
+        "sip:bob@192.0.2.20:5070;ob;transport=UDP",
+        "z9hG4bK-b",
+        2,
+    ));
+    let all = decisions(&msgs);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(all.iter().all(|d| matches!(d, Decision::Compliant)), "{all:?}");
+}
+
+/// What §19.1.4 itself tells apart stays a divergence: a port the Contact
+/// stated, and a parameter only the Request-URI carries.
+#[test]
+fn a_request_uri_dropping_the_port_or_adding_a_parameter_is_violated() {
+    for sent in ["sip:bob@192.0.2.20;transport=udp;ob", &format!("{B_CONTACT};user=phone")] {
+        let mut msgs = established();
+        msgs.push(request(4_000, Side::Alice, "BYE", sent, "z9hG4bK-b", 2));
+        assert_eq!(the_violation(&hits(&MidDialogRemoteTarget, &msgs)).request_uri, sent);
+    }
+}
+
+/// A later copy of the 2xx that fixed the target, naming another Contact, is
+/// the responder's inconsistency (§13.2.2.4 makes it a retransmission): the
+/// first Contact stays owed and the later one is owed too.
+#[test]
+fn a_later_copy_of_the_2xx_naming_another_contact_leaves_both_owed() {
+    let invite = Kind::Request { method: "INVITE".to_string() };
+    let opening = vec![
+        msg(
+            1_000,
+            Side::Alice,
+            invite,
+            1,
+            "INVITE",
+            "z9hG4bK-i",
+            false,
+            Some(A_CONTACT),
+            B_URI,
+            "",
+        ),
+        response(2_000, Side::Bob, 200, 1, "INVITE", "z9hG4bK-i", Some(B_CONTACT), ""),
+        response(2_100, Side::Bob, 200, 1, "INVITE", "z9hG4bK-i", Some(B_CONTACT_MOVED), ""),
+    ];
+    for target in [B_CONTACT, B_CONTACT_MOVED] {
+        let mut msgs = opening.clone();
+        msgs.push(request(3_000, Side::Alice, "ACK", target, "z9hG4bK-a", 1));
+        msgs.push(request(4_000, Side::Alice, "BYE", target, "z9hG4bK-b", 2));
+        assert!(hits(&MidDialogRemoteTarget, &msgs).is_empty(), "{:?}", decisions(&msgs));
+    }
+}
+
+/// The UAS's target is the Contact of the INVITE it answers with a
+/// dialog-creating response (§12.1.1): a second establishing INVITE it refuses
+/// moves nothing.
+#[test]
+fn a_refused_second_establishing_invite_leaves_the_uas_target() {
+    let invite = || Kind::Request { method: "INVITE".to_string() };
+    let other = "sip:alice@192.0.2.11:5060";
+    let mut msgs = vec![
+        msg(
+            1_000,
+            Side::Alice,
+            invite(),
+            1,
+            "INVITE",
+            "z9hG4bK-i",
+            false,
+            Some(A_CONTACT),
+            B_URI,
+            "",
+        ),
+        response(1_500, Side::Bob, 180, 1, "INVITE", "z9hG4bK-i", Some(B_CONTACT), ""),
+        msg(2_000, Side::Alice, invite(), 2, "INVITE", "z9hG4bK-i2", false, Some(other), B_URI, ""),
+        response(2_500, Side::Bob, 481, 2, "INVITE", "z9hG4bK-i2", None, ""),
+        response(3_000, Side::Bob, 200, 1, "INVITE", "z9hG4bK-i", Some(B_CONTACT), ""),
+    ];
+    let mut kept = msgs.clone();
+    kept.push(request(4_000, Side::Bob, "BYE", A_CONTACT, "z9hG4bK-b", 1));
+    assert!(hits(&MidDialogRemoteTarget, &kept).is_empty(), "{:?}", decisions(&kept));
+
+    msgs.push(request(4_000, Side::Bob, "BYE", other, "z9hG4bK-b", 1));
+    assert_eq!(the_violation(&hits(&MidDialogRemoteTarget, &msgs)).remote_target, A_CONTACT);
+}
+
+/// A request alice sends to the Contact of a refresh she took makes it her
+/// target, and her error to the refresh does not undo that (RFC 6141 §4.6).
+#[test]
+fn a_request_to_an_unsettled_refresh_s_contact_adopts_it() {
+    let mut msgs = established();
+    msgs.push(refresh(4_000, Side::Bob, "INVITE", A_CONTACT, 1, B_CONTACT_MOVED));
+    msgs.push(request(5_000, Side::Alice, "INFO", B_CONTACT_MOVED, "z9hG4bK-n", 2));
+    msgs.push(response(6_000, Side::Alice, 488, 1, "INVITE", "z9hG4bK-r", None, ""));
+    let mut moved = msgs.clone();
+    moved.push(request(7_000, Side::Alice, "BYE", B_CONTACT_MOVED, "z9hG4bK-b", 3));
+    assert!(hits(&MidDialogRemoteTarget, &moved).is_empty(), "{:?}", decisions(&moved));
+
+    msgs.push(request(7_000, Side::Alice, "BYE", B_CONTACT, "z9hG4bK-b", 3));
+    assert_eq!(the_violation(&hits(&MidDialogRemoteTarget, &msgs)).remote_target, B_CONTACT_MOVED);
+}
+
+/// A reliable provisional to a refresh moves the target, both for the agent
+/// that takes it and the one that sends it (RFC 6141 §4.6-4.7); an unreliable
+/// one moves nothing.
+#[test]
+fn a_reliable_provisional_to_a_refresh_moves_the_target() {
+    let reliable = "RSeq: 1\r\nRequire: 100rel\r\n";
+    let mut msgs = established();
+    msgs.push(refresh(4_000, Side::Alice, "INVITE", B_CONTACT, 2, A_CONTACT));
+    msgs.push(response(
+        4_500,
+        Side::Bob,
+        180,
+        2,
+        "INVITE",
+        "z9hG4bK-r",
+        Some("sip:bob@192.0.2.29"),
+        "",
+    ));
+    msgs.push(request(4_700, Side::Alice, "INFO", B_CONTACT, "z9hG4bK-n", 3));
+    msgs.push(response(
+        5_000,
+        Side::Bob,
+        183,
+        2,
+        "INVITE",
+        "z9hG4bK-r",
+        Some(B_CONTACT_MOVED),
+        reliable,
+    ));
+    msgs.push(request(6_000, Side::Alice, "PRACK", B_CONTACT_MOVED, "z9hG4bK-p", 4));
+    msgs.push(request(7_000, Side::Bob, "INFO", A_CONTACT, "z9hG4bK-bn", 1));
+    assert!(hits(&MidDialogRemoteTarget, &msgs).is_empty(), "{:?}", decisions(&msgs));
+
+    msgs.push(request(8_000, Side::Alice, "INFO", B_CONTACT, "z9hG4bK-n2", 5));
+    assert_eq!(the_violation(&hits(&MidDialogRemoteTarget, &msgs)).remote_target, B_CONTACT_MOVED);
+}

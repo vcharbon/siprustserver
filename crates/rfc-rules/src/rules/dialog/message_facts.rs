@@ -51,3 +51,13 @@ pub(super) fn request_uri_target(head: &[u8]) -> Option<UriFacts> {
     let uri = Uri::parse(&SipStr::owned(&sniff::request_uri(head)?)).ok()?;
     uri.opaque_part().is_none().then(|| sniff::request_uri_facts(head)).flatten()
 }
+
+/// Whether `sent` reproduces the URI `stated` names: RFC 3261 §19.1.4 compares
+/// each part, with no parameter of either left out ([`Uri::reproduces`]). Two
+/// texts no reader accepts compare as written.
+pub(super) fn reproduces(sent: &str, stated: &str) -> bool {
+    match (Uri::parse(&SipStr::owned(sent)), Uri::parse(&SipStr::owned(stated))) {
+        (Ok(sent), Ok(stated)) => sent.reproduces(&stated),
+        _ => sent == stated,
+    }
+}
