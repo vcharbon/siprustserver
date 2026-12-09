@@ -12,7 +12,8 @@
 //!   source is a registry worker, or when its top Via sent-by is one, unless two
 //!   or more whole pairs lead its Route and the last one's cookie verifies for
 //!   the call: that request re-enters through a later pass. A loose Route past
-//!   the proxy's own is its next hop. The three signs are read by
+//!   the proxy's own is its next hop; one naming no host is answered 416. The
+//!   three signs are read by
 //!   [`WorkerSigns`](crate::worker_signs::WorkerSigns), as the intake shed
 //!   reads them.
 //! - **External face**: none of these claims holds. Each one is ignored and
@@ -46,8 +47,10 @@ pub(super) struct Classified {
     /// The registry worker the top Via names, internal face only: the
     /// originator a worker-outbound dialog's cookie is minted for.
     pub(super) via_worker: Option<ProxyAddr>,
-    /// The loose Route past the proxy's own, internal face only.
-    pub(super) loose_route_next_hop: Option<ProxyAddr>,
+    /// The loose Route past the proxy's own, internal face only: the
+    /// destination it names, `None` when its scheme names none (`tel` …),
+    /// which the request is answered 416 for (RFC 3261 §16.3 item 2).
+    pub(super) loose_route_next_hop: Option<Option<ProxyAddr>>,
     /// The Request-URI as forwarded, when its `maddr` named this proxy.
     pub(super) request_uri_past_own_maddr: Option<Uri>,
     /// The request re-enters through a later pass, internal face only: its

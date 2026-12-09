@@ -134,10 +134,14 @@ fn uri_value(value: &str) -> ParamValue {
 /// The transport destination a Route / Record-Route entry names, its `maddr`
 /// where it has one ([`Uri::next_hop`]). The port defaults to 5060 (RFC 3261
 /// §19.1.2); an out-of-range one never reaches here, because a URI that states
-/// it does not parse.
-pub fn route_target(uri: &Uri) -> ProxyAddr {
+/// it does not parse. `None` for a URI whose scheme names no host (`tel`, `urn`
+/// …): no destination this hop resolves (RFC 3261 §16.3 item 2).
+pub fn route_target(uri: &Uri) -> Option<ProxyAddr> {
+    if !uri.is_sip_or_sips() {
+        return None;
+    }
     let (host, port) = uri.next_hop();
-    ProxyAddr::new(host, port)
+    Some(ProxyAddr::new(host, port))
 }
 
 #[cfg(test)]
@@ -184,7 +188,7 @@ mod tests {
         assert_eq!(read_back.get("v").map(String::as_str), Some("3"));
         assert_eq!(read_back.get("w_pri").map(String::as_str), Some("b2b-1"));
         assert!(read_back.contains_key("lr"));
-        assert_eq!(route_target(written.uri()), adv);
+        assert_eq!(route_target(written.uri()), Some(adv));
     }
 
     #[test]
