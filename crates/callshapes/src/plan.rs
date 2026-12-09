@@ -163,6 +163,10 @@ pub enum EarlyMethod {
     /// crosses it toward the SUT (RFC 3262 §3, RFC 3311 §5.1). The callee's
     /// alone.
     UpdateCrossingPrack,
+    /// The caller's and the callee's UPDATE offers on the one gate, crossing
+    /// on the early dialog: each refused `491` is re-sent after its dwell
+    /// (RFC 3311 §5.2). The stage's `by` is moot.
+    UpdateGlare,
 }
 
 /// An in-dialog script or a dialog-changing transfer — the chainable stages

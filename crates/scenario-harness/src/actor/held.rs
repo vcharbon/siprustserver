@@ -208,6 +208,12 @@ pub(super) async fn callee_early_request(
         return Err(no_held_invite(st.role, "EarlyRequest"));
     };
     let tag = early_tag(txn, fork);
+    if method == InDialogMethod::Update {
+        st.early_update_fork = fork;
+    }
+    let Some(txn) = st.held.as_ref() else {
+        return Err(no_held_invite(st.role, "EarlyRequest"));
+    };
     let session = DialogKey::of(txn.request().from().tag().unwrap_or_default(), &tag);
     let offer = (method == InDialogMethod::Update).then(|| st.reoffer(session, crate::ANSWER_SDP));
     let Some(txn) = st.held.as_mut() else {

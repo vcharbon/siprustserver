@@ -60,6 +60,8 @@ pub enum Early {
     /// The callee's two UPDATE offers, the first crossing the caller's PRACK
     /// of a second reliable provisional.
     UpdateCrossingPrack,
+    /// One UPDATE offer from each party at once.
+    UpdateGlare,
 }
 
 /// The request sent once the call is answered; a BYE there means the
@@ -174,7 +176,8 @@ pub struct Cell {
 }
 
 const SENDERS: [Sender; 2] = [Sender::Caller, Sender::Callee];
-const EARLIES: [Early; 4] = [Early::None, Early::Update, Early::Info, Early::UpdateCrossingPrack];
+const EARLIES: [Early; 5] =
+    [Early::None, Early::Update, Early::Info, Early::UpdateCrossingPrack, Early::UpdateGlare];
 const AFTERS: [AfterAnswer; 15] = [
     AfterAnswer::Reinvite,
     AfterAnswer::Update,
@@ -336,7 +339,13 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
     if cell.early == Early::UpdateCrossingPrack && cell.sender == Sender::Caller {
         return Err("the PRACK an UPDATE crosses is the caller's, so the UPDATE is the callee's");
     }
-    if matches!(cell.early, Early::Update | Early::UpdateCrossingPrack) && !cell.reliable {
+    if cell.early == Early::UpdateGlare && cell.sender == Sender::Callee {
+        return Err("both parties send the early UPDATE, so the sender is moot \
+                    (the caller's cell stands for it)");
+    }
+    if matches!(cell.early, Early::Update | Early::UpdateCrossingPrack | Early::UpdateGlare)
+        && !cell.reliable
+    {
         return Err("RFC 3311 §5.1: an early UPDATE offer needs the INVITE's answer, \
                     which only a reliable provisional carries");
     }
@@ -386,6 +395,9 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         }
         Early::Info => {
             stages.push(Stage::Early { by, method: EarlyMethod::Info, count: EARLY_COUNT })
+        }
+        Early::UpdateGlare => {
+            stages.push(Stage::Early { by, method: EarlyMethod::UpdateGlare, count: 1 })
         }
         Early::UpdateCrossingPrack => stages.push(Stage::Early {
             by,
@@ -540,6 +552,7 @@ impl fmt::Display for Cell {
             Early::Update => "update",
             Early::Info => "info",
             Early::UpdateCrossingPrack => "update-x-prack",
+            Early::UpdateGlare => "update-glare",
         };
         let after = match self.after {
             AfterAnswer::Reinvite => "reinvite",

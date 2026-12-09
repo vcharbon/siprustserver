@@ -356,6 +356,19 @@ pub(super) async fn originate_update(st: &mut ActorState<'_>) -> Result<(), Step
     Ok(())
 }
 
+/// Re-send an UPDATE refused `491` on the dialog it rode: the confirmed one,
+/// else a held callee's early dialog, else the caller's (RFC 3311 §5.2).
+pub(super) async fn retry_update(st: &mut ActorState<'_>) -> Result<(), StepError> {
+    if st.dialogs.confirmed.is_some() {
+        originate_update(st).await
+    } else if st.held.is_some() {
+        let fork = st.early_update_fork;
+        super::held::callee_early_request(st, InDialogMethod::Update, fork).await
+    } else {
+        originate_early(st, InDialogMethod::Update).await
+    }
+}
+
 /// Park until the pending S6 UPDATE-collision retry is due (or forever if none).
 pub(super) async fn wait_update_retry(retry: &Option<Instant>) {
     match retry {

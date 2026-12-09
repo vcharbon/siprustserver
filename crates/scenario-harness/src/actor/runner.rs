@@ -32,9 +32,7 @@ use super::goals::{GoalCursor, GoalStep, RequestKind};
 use super::held_acks::HeldAck;
 use super::ledger::ObligationKey;
 use super::observe::ReceptionObserver;
-use super::originate::{
-    originate_reinvite, originate_update, wait_reinvite_retry, wait_update_retry,
-};
+use super::originate::{originate_reinvite, retry_update, wait_reinvite_retry, wait_update_retry};
 use super::react::{default_react, react_queued};
 use super::script::{goal_arm_enabled, requeue_parked};
 use super::session::DialogKey;
@@ -165,6 +163,9 @@ pub struct ActorState<'c> {
     /// fires after the §14.1-style back-off to re-originate it (UPDATE has no
     /// ACK, so the 491 alone completes its transaction).
     pub(super) update_retry: Option<Instant>,
+    /// The early dialog a held callee's last early UPDATE rode (`None`: the
+    /// INVITE's own tag): where a refused one is re-sent.
+    pub(super) early_update_fork: Option<&'static str>,
     /// C5: a [`Disposition::ReliableAnswerEarlyUpdate`] callee HOLDS the INVITE
     /// 200 across the PRACK, answering it only after an early UPDATE is 200'd
     /// (RFC 3311 §5.1). `true` only for that disposition.
@@ -342,6 +343,7 @@ impl<'c> ActorState<'c> {
             reinvite_retry_offers: false,
             sent_updates: HashSet::new(),
             update_retry: None,
+            early_update_fork: None,
             hold_for_early_update: matches!(
                 spec.disposition,
                 Disposition::ReliableAnswerEarlyUpdate
@@ -565,7 +567,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // UPDATE now the peer's colliding offer has cleared.
             _ = wait_update_retry(&st.update_retry), if st.update_retry.is_some() && may_renegotiate(st) => {
                 st.update_retry = None;
-                Box::pin(originate_update(st)).await?;
+                Box::pin(retry_update(st)).await?;
             }
             // A held ACK-to-2xx (a declared delayed automatic) coming due: send
             // it and complete the bookkeeping the hold deferred — the eventual
