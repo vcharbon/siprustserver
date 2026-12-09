@@ -7,6 +7,7 @@
 
 pub mod held_acks;
 pub mod late_2xx;
+pub mod reinvite_retry;
 pub mod release_callee;
 pub mod sdp;
 pub mod spiral;

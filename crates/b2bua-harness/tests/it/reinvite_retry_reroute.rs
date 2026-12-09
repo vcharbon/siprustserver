@@ -1,0 +1,194 @@
+//! An established call's reroute whose a-realign re-INVITE the caller A
+//! refuses for now: 491 Request Pending, or 500 with a `Retry-After` (RFC
+//! 3261 §14.1, §20.33; RFC 6337 §3.3). The reroute holds its phase and the
+//! stack sends the re-INVITE again, as a new transaction, after §14.1's wait
+//! for a UAC that does not own the dialog's Call-ID (0 to 2 s: A's INVITE made
+//! her dialog), or after the `Retry-After`. A re-INVITE of the replacement
+//! leg meanwhile draws 491, as during the phase. The original and three
+//! retries all refused 491 take the reroute's failure teardown.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use b2bua::decision::test_adapter::route_to;
+use b2bua::decision::{
+    CallReleaseResponse, NewCallResponse, ReleaseOutcome, ScriptedDecisionEngine,
+};
+use b2bua_harness::{settle_until, B2buaSut};
+use call::{CdrEventType, ReleaseEventKind};
+
+use crate::common::reinvite_retry::{
+    request_pending, retry_after, retry_of, waited_ms, NON_OWNER_WAIT_MS, RETRIES,
+};
+use crate::common::sdp::apart_from_origin;
+use scenario_harness::{Agent, Dialog, Harness, ServerTxn};
+use sip_message::generators::InDialogMethod;
+
+/// A's offer in her INVITE.
+const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
+/// B's answer to [`OFFER`].
+const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
+/// The replacement leg's answer to the INVITE carrying [`OFFER`]: what the
+/// a-realign re-INVITE offers A.
+const CAROL_ANSWER: &str = "v=0\r\no=carol 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
+/// The replacement leg's offer in its own re-INVITE in the wait, its session
+/// one version up.
+const CAROL_SECOND: &str = "v=0\r\no=carol 7 8 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30002 RTP/AVP 0\r\n";
+/// A's answer to the a-realign re-INVITE, her session one version up.
+const ALICE_REALIGN: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
+
+/// The maximum duration of the A↔B route, whose expiry raises the release
+/// consult.
+const CAP: Duration = Duration::from_secs(60);
+
+/// The parties once the replacement leg C answered and A holds the a-realign
+/// re-INVITE carrying C's answer.
+struct ARealigning {
+    h: Harness,
+    b2bua: B2buaSut,
+    alice: Agent,
+    bob: Agent,
+    carol: Agent,
+    alice_dialog: Dialog,
+    carol_dialog: Dialog,
+    a_realign: ServerTxn,
+}
+
+/// A calls B on a route capped at [`CAP`] and subscribed to its expiry; the
+/// release consult answers with a route to C, which answers; A receives the
+/// a-realign re-INVITE.
+async fn a_realigning(name: &str) -> ARealigning {
+    let h = Harness::with_transit_delay(name, 1);
+    let alice = h.agent("alice", "127.0.0.1:5062").await;
+    let bob = h.agent("bob", "127.0.0.1:5072").await;
+    let carol = h.agent("carol", "127.0.0.1:5092").await;
+    let decision = Arc::new(
+        ScriptedDecisionEngine::builder()
+            .fallback(|_req| {
+                let mut r = route_to("127.0.0.1", 5072);
+                r.features.platform.max_duration_ms = i64::try_from(CAP.as_millis()).unwrap();
+                r.callback_context = Some("ctx-release".into());
+                r.subscriptions = vec![ReleaseEventKind::MaxCallDuration];
+                NewCallResponse::Route(r)
+            })
+            .on_release(|_req| {
+                ReleaseOutcome::Respond(CallReleaseResponse::Route(route_to("127.0.0.1", 5092)))
+            })
+            .build(),
+    );
+    let b2bua = B2buaSut::builder(decision)
+        .tune(|c| c.keepalive_interval_sec = 3_600)
+        .start(&h, "b2bua", "127.0.0.1:5082")
+        .await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let alice_dialog = call.ack().await;
+    bob.receive("ACK").await;
+
+    h.advance(CAP + Duration::from_secs(1)).await;
+    let mut carol_uas = carol.receive("INVITE").await;
+    carol_uas.respond(200, "OK").with_sdp(CAROL_ANSWER).await;
+    carol.receive("ACK").await;
+    let a_realign = alice.receive("INVITE").await;
+    assert_eq!(
+        apart_from_origin(&String::from_utf8_lossy(a_realign.request().body())),
+        apart_from_origin(CAROL_ANSWER),
+        "the a-realign re-INVITE offers the replacement leg's answer"
+    );
+    let carol_dialog = carol_uas.dialog();
+    ARealigning { h, b2bua, alice, bob, carol, alice_dialog, carol_dialog, a_realign }
+}
+
+impl ARealigning {
+    /// The wait before the stack's last re-INVITE to A.
+    fn waited(&self) -> u64 {
+        waited_ms(&self.h, self.b2bua.addr, self.alice.addr())
+    }
+
+    /// The call's CDR holds an event of `event_type` stating `reason`.
+    fn assert_cdr(&self, event_type: CdrEventType, reason: &str) {
+        let records = self.b2bua.cdr_records();
+        let events: Vec<(CdrEventType, Option<String>)> = records
+            .iter()
+            .flat_map(|r| r.events.iter().map(|e| (e.event_type, e.reason.clone())))
+            .collect();
+        assert!(
+            events.iter().any(|(e, r)| *e == event_type && r.as_deref() == Some(reason)),
+            "the CDR states {event_type:?} {reason}: {events:?}"
+        );
+    }
+}
+
+/// A answers `retry`: the reroute completes (B BYE'd), A's BYE ends the call,
+/// which reaps.
+async fn completes(mut t: ARealigning, mut retry: ServerTxn) {
+    retry.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
+    t.alice.receive("ACK").await;
+    t.bob.receive("BYE").await.respond(200, "OK").await;
+    let mut alice_bye = t.alice_dialog.bye().await;
+    t.carol.receive("BYE").await.respond(200, "OK").await;
+    alice_bye.expect(200).await;
+    settle_until(|| t.b2bua.is_reaped()).await;
+    t.b2bua.assert_fully_reaped();
+    t.assert_cdr(CdrEventType::Answer, "release-reroute-completed");
+    let _ = t.h.finish().await;
+}
+
+/// A's 491 holds the reroute: the replacement leg's re-INVITE in the wait
+/// draws 491, and the a-realign re-INVITE leaves again within 2 s. A's 2xx to
+/// it completes the reroute.
+#[tokio::test(start_paused = true)]
+async fn the_callers_491_is_retried_within_2_s_and_the_reroute_completes() {
+    let mut t = a_realigning("reinvite-retry-reroute-491").await;
+    request_pending(&mut t.a_realign, &t.alice).await;
+
+    let mut carol_reinvite =
+        t.carol_dialog.request(InDialogMethod::Invite, Some(CAROL_SECOND)).await;
+    carol_reinvite.expect(491).await;
+
+    let retry = retry_of(&t.a_realign, &t.alice).await;
+    let waited = t.waited();
+    assert!(
+        NON_OWNER_WAIT_MS.contains(&waited),
+        "A's INVITE made her dialog, so the stack waits at most 2 s (RFC 3261 §14.1): {waited} ms"
+    );
+    completes(t, retry).await;
+}
+
+/// A's 500 with `Retry-After: 1` holds the reroute: the a-realign re-INVITE
+/// leaves again one second on, and A's 2xx to it completes the reroute.
+#[tokio::test(start_paused = true)]
+async fn the_callers_500_with_retry_after_is_retried_after_it_and_the_reroute_completes() {
+    let mut t = a_realigning("reinvite-retry-reroute-500").await;
+    retry_after(&mut t.a_realign, &t.alice, 1).await;
+
+    let retry = retry_of(&t.a_realign, &t.alice).await;
+    assert_eq!(t.waited(), 1000, "the retry leaves after the Retry-After (RFC 3261 §20.33)");
+    completes(t, retry).await;
+}
+
+/// A refuses the a-realign re-INVITE and each of its three retries 491: the
+/// fourth 491 is its answer, and the reroute fails as on any refusal (A, B and
+/// C BYE'd).
+#[tokio::test(start_paused = true)]
+async fn the_callers_491_to_the_third_retry_fails_the_reroute() {
+    let mut t = a_realigning("reinvite-retry-reroute-491-x4").await;
+    for _ in 0..RETRIES {
+        request_pending(&mut t.a_realign, &t.alice).await;
+        let retry = retry_of(&t.a_realign, &t.alice).await;
+        t.a_realign = retry;
+        assert!(NON_OWNER_WAIT_MS.contains(&t.waited()), "each retry waits at most 2 s");
+    }
+    request_pending(&mut t.a_realign, &t.alice).await;
+
+    t.alice.receive("BYE").await.respond(200, "OK").await;
+    t.bob.receive("BYE").await.respond(200, "OK").await;
+    t.carol.receive("BYE").await.respond(200, "OK").await;
+    settle_until(|| t.b2bua.is_reaped()).await;
+    t.b2bua.assert_fully_reaped();
+    t.assert_cdr(CdrEventType::Reject, "release-reroute-failed");
+    let _ = t.h.finish().await;
+}
