@@ -8,15 +8,19 @@
 //! party's own description states a later one. An answer is computed from the
 //! offer it answers ([`answer::answer`]); an offer is the party's own
 //! description, fitted to the streams of its previous one on that dialog
-//! ([`streams::fit`]).
+//! ([`streams::fit`]). A party drawn to break its `o=` continuity does so once
+//! ([`OriginBreak`]).
 
 mod answer;
 mod codecs;
+mod origin;
 mod streams;
 
 use std::collections::{HashMap, HashSet};
 
 pub use codecs::{CodecChange, Codecs};
+pub use origin::OriginBreak;
+use origin::{restamped, split_origin};
 
 use crate::ServerTxn;
 
@@ -84,12 +88,14 @@ pub enum Reoffer {
 }
 
 /// One description a party sent: its `sess-version`, the text other than its
-/// `o=` line, and the offer it answers where it is an answer.
+/// `o=` line, the offer it answers where it is an answer, and the identity
+/// field its `o=` line moved by a break.
 #[derive(Debug, Clone)]
 struct Sent {
     version: u64,
     rest: String,
     answers: Option<Vec<u8>>,
+    moved: Option<OriginBreak>,
 }
 
 /// The descriptions one party sent: its initial INVITE's offer, and the last
@@ -108,6 +114,8 @@ pub(super) struct Sessions {
     /// The audio codecs it started the call with, and the ones it states now.
     initial_codecs: Codecs,
     codecs: Codecs,
+    /// The break the party has yet to make.
+    origin_break: Option<OriginBreak>,
 }
 
 impl Sessions {
@@ -117,12 +125,18 @@ impl Sessions {
         Self { video, initial_codecs: codecs, codecs, ..Self::default() }
     }
 
+    /// The same party, to make `origin_break` on the first description it
+    /// can be made on.
+    pub(super) fn breaking(self, origin_break: Option<OriginBreak>) -> Self {
+        Self { origin_break, ..self }
+    }
+
     /// The party's INVITE offering `own`, before any dialog exists.
     pub(super) fn invite(&mut self, own: &str) -> String {
         let own = self.with_video(&codecs::applied(own, self.codecs), self.video.offers);
         let (version, rest) = split_origin(&own);
         let version = version.unwrap_or(0);
-        self.invite = Some(Sent { version, rest, answers: None });
+        self.invite = Some(Sent { version, rest, answers: None, moved: None });
         own
     }
 
@@ -143,8 +157,20 @@ impl Sessions {
         self.stance = stance;
     }
 
-    /// The party's own description `own`, sent as an offer on `dialog`.
+    /// The party's own description `own`, sent as an offer on `dialog` in a
+    /// response or an ACK or PRACK.
     pub(super) fn offer(&mut self, dialog: DialogKey, own: &str) -> String {
+        self.offered(dialog, own, false)
+    }
+
+    /// The party's own description `own`, sent as an offer on `dialog` in a
+    /// request of its own: a new exchange, where a drawn break may be made.
+    pub(super) fn reoffer(&mut self, dialog: DialogKey, own: &str) -> String {
+        self.offered(dialog, own, true)
+    }
+
+    /// `own` as the party's offer on `dialog`, breakable where `fresh`.
+    fn offered(&mut self, dialog: DialogKey, own: &str, fresh: bool) -> String {
         let previous = self.dialogs.get(&dialog).or(self.invite.as_ref());
         let layout = previous.map(|p| streams::slots(&p.rest)).unwrap_or_default();
         let own = &codecs::applied(own, self.codecs);
@@ -156,17 +182,19 @@ impl Sessions {
             }
         };
         let own = self.stated(&own);
-        self.stamp(dialog, own, None)
+        self.stamp(dialog, own, None, fresh)
     }
 
     /// The party's answer on `dialog` to `offer`, out of its own description
     /// `own`; `own` itself where the offer does not read as a description.
+    /// Its first answer to `offer` there may carry a drawn break; a repeat
+    /// never does.
     pub(super) fn answer(&mut self, dialog: DialogKey, own: &str, offer: &[u8]) -> String {
         let own = &codecs::applied(own, self.codecs);
         let own = self.stated(&self.with_video(own, self.wants_video()));
         let text = answer::answer(&own, offer).unwrap_or(own);
-        self.answered.insert((dialog.clone(), offer.to_vec()));
-        self.stamp(dialog, text, Some(offer.to_vec()))
+        let fresh = self.answered.insert((dialog.clone(), offer.to_vec()));
+        self.stamp(dialog, text, Some(offer.to_vec()), fresh)
     }
 
     /// Whether the party answered `offer` on `dialog` and a later exchange
@@ -218,18 +246,38 @@ impl Sessions {
 
     /// `text` under the `sess-version` that continues `dialog`'s previous
     /// description, recorded as its latest, answering `answers` where it is an
-    /// answer.
-    fn stamp(&mut self, dialog: DialogKey, text: String, answers: Option<Vec<u8>>) -> String {
+    /// answer. Where `fresh` and the party has a break yet to make that this
+    /// description can carry, it carries it instead, and the break is spent.
+    fn stamp(
+        &mut self,
+        dialog: DialogKey,
+        text: String,
+        answers: Option<Vec<u8>>,
+        fresh: bool,
+    ) -> String {
         let (stated, rest) = split_origin(&text);
         let Some(stated) = stated else { return text };
         let previous = self.dialogs.get(&dialog).or(self.invite.as_ref());
-        let version = match previous {
+        let mut moved = previous.and_then(|p| p.moved);
+        let mut version = match previous {
             None => stated,
             Some(p) if p.rest == rest && stated <= p.version => p.version,
             Some(p) => p.version + 1,
         };
-        let text = if version == stated { text } else { with_version(&text, version) };
-        self.dialogs.insert(dialog, Sent { version, rest, answers });
+        let broken = match (self.origin_break, previous) {
+            (Some(b), Some(p)) if fresh => b.version(p.version, p.rest != rest).map(|v| (b, v)),
+            _ => None,
+        };
+        if let Some((b, v)) = broken {
+            version = v;
+            moved = if b.moves() { Some(b) } else { moved };
+            self.origin_break = None;
+        }
+        let text = match version == stated && moved.is_none() {
+            true => text,
+            false => restamped(&text, version, moved),
+        };
+        self.dialogs.insert(dialog, Sent { version, rest, answers, moved });
         text
     }
 }
@@ -240,45 +288,6 @@ fn video_section(own: &str) -> String {
     let base = streams::slots(own).first().map_or(0, streams::Slot::port);
     let port = if base == 0 { 0 } else { base + 10 };
     format!("m=video {port} RTP/AVP 31 34\r\na=rtpmap:31 H261/90000\r\na=rtpmap:34 H263/90000\r\n")
-}
-
-/// `text`'s `o=` `sess-version`, where it reads, and the text other than its
-/// `o=` line.
-fn split_origin(text: &str) -> (Option<u64>, String) {
-    let mut version = None;
-    let mut rest = String::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        match line.strip_prefix("o=") {
-            Some(origin) if version.is_none() => {
-                version = origin.split_whitespace().nth(2).and_then(|v| v.parse().ok());
-            }
-            _ => rest.push_str(line),
-        }
-    }
-    (version, rest)
-}
-
-/// `text` with its `o=` `sess-version` set to `version`.
-fn with_version(text: &str, version: u64) -> String {
-    let mut out = String::with_capacity(text.len() + 4);
-    let mut done = false;
-    for line in text.split_inclusive('\n') {
-        match line.strip_prefix("o=") {
-            Some(origin) if !done => {
-                done = true;
-                let end = &origin[origin.trim_end_matches(['\r', '\n']).len()..];
-                let mut fields: Vec<&str> =
-                    origin.trim_end_matches(['\r', '\n']).split(' ').collect();
-                let stamped = version.to_string();
-                if let Some(v) = fields.get_mut(2) {
-                    *v = &stamped;
-                }
-                out.push_str(&format!("o={}{end}", fields.join(" ")));
-            }
-            _ => out.push_str(line),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

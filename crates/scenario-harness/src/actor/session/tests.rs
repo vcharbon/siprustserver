@@ -155,3 +155,54 @@ fn a_party_narrows_its_codecs_then_restores_them_each_a_new_version() {
     assert_eq!(m_lines(&restored), ["m=audio 20000 RTP/AVP 0 8 101"]);
     assert!(restored.contains("a=rtpmap:101 telephone-event/8000\r\n"), "{restored}");
 }
+
+fn origin(sdp: &str) -> &str {
+    sdp.lines().find_map(|l| l.strip_prefix("o=")).expect("o=")
+}
+
+fn breaking(b: super::OriginBreak) -> Sessions {
+    Sessions::default().breaking(Some(b))
+}
+
+#[test]
+fn a_version_back_break_is_made_once_on_the_party_s_second_description_then_continued() {
+    let mut s = breaking(super::OriginBreak::VersionBack);
+    let d = || DialogKey::of("t1", "t2");
+    assert_eq!(version(&s.reoffer(d(), OWN)), "1", "a dialog's first description breaks nothing");
+    assert_eq!(version(&s.reoffer(d(), OWN)), "0");
+    assert_eq!(version(&s.answer(d(), OWN, &offer("8"))), "1");
+    assert_eq!(version(&s.reoffer(d(), OWN)), "2");
+}
+
+#[test]
+fn a_same_version_break_waits_for_a_changed_description() {
+    let mut s = breaking(super::OriginBreak::SameVersion);
+    let d = || DialogKey::of("t1", "t2");
+    s.answer(d(), OWN, &offer("0 8"));
+    assert_eq!(version(&s.reoffer(d(), OWN)), "1", "a repeat keeps its version lawfully");
+    assert_eq!(version(&s.answer(d(), OWN, &offer("8"))), "1");
+    assert_eq!(version(&s.answer(d(), OWN, &offer("0"))), "2");
+}
+
+#[test]
+fn a_moved_username_or_address_is_kept_on_every_later_description_of_the_dialog() {
+    let d = || DialogKey::of("t1", "t2");
+    let mut s = breaking(super::OriginBreak::Username);
+    s.reoffer(d(), OWN);
+    assert_eq!(origin(&s.reoffer(d(), OWN)), "bob-moved 7 1 IN IP4 192.0.2.2");
+    assert_eq!(origin(&s.answer(d(), OWN, &offer("8"))), "bob-moved 7 2 IN IP4 192.0.2.2");
+    assert_eq!(origin(&s.reoffer(DialogKey::of("t1", "t3"), OWN)), "bob 7 1 IN IP4 192.0.2.2");
+    let mut s = breaking(super::OriginBreak::Address);
+    s.reoffer(d(), OWN);
+    assert_eq!(origin(&s.answer(d(), OWN, &offer("8"))), "bob 7 2 IN IP4 198.51.100.1");
+}
+
+#[test]
+fn neither_a_repeated_answer_nor_an_offer_in_a_response_carries_a_break() {
+    let mut s = breaking(super::OriginBreak::VersionBack);
+    let d = || DialogKey::of("t1", "t2");
+    s.answer(d(), OWN, &offer("0 8"));
+    assert_eq!(version(&s.answer(d(), OWN, &offer("0 8"))), "1", "a repeat");
+    assert_eq!(version(&s.offer(d(), OWN)), "1", "an offer in a response");
+    assert_eq!(version(&s.reoffer(d(), OWN)), "0", "the party's own request");
+}

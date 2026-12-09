@@ -72,6 +72,10 @@ pub struct FuzzConfig {
     /// its reliable provisional answered the offer
     /// ([`scenario_harness::actor::MediaState::with_bare_final`]).
     pub bare_final_pct: u64,
+    /// The chance in a hundred one party of the call breaks its own `o=`
+    /// continuity once ([`scenario_harness::actor::OriginBreak`]): a
+    /// non-compliance the audit waives on that party alone.
+    pub origin_break_pct: u64,
     /// A payload call's INVITE may spell its header block under lawful
     /// oddities ([`scenario_harness::head_quirks`]).
     pub odd_heads: bool,
@@ -136,7 +140,8 @@ impl Targets {
 
 impl Default for FuzzConfig {
     /// Run seed 1, payloads on half the calls, jitter on 70 %, offer modes and
-    /// framings on half, a held ACK on a fifth, a 6000-byte
+    /// framings on half, a held ACK on a fifth, an `o=` break on one call in
+    /// twenty, a 6000-byte
     /// header budget, legal messages only, no trains unless asked (30 at most),
     /// every target, `P-Asserted-Identity` as the name-addr header, no
     /// free-text header, no all-chars values, hand-framed multipart bodies, odd header blocks, decorated dialogs,
@@ -168,6 +173,7 @@ impl Default for FuzzConfig {
             video_pct: 20,
             codec_pct: 20,
             bare_final_pct: 30,
+            origin_break_pct: 5,
             odd_heads: true,
             decorations: true,
             lossy: false,

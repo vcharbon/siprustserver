@@ -155,6 +155,8 @@ pub struct MediaState {
     /// A callee's 2xx states no description where its reliable provisional
     /// answered the INVITE's offer.
     bare_final: bool,
+    /// The break of its own `o=` continuity the endpoint makes once.
+    origin_break: Option<super::session::OriginBreak>,
 }
 
 impl MediaState {
@@ -237,6 +239,18 @@ impl MediaState {
     /// Whether the endpoint's 2xx omits an answer its reliable provisional gave.
     pub(super) fn bare_final(&self) -> bool {
         self.bare_final
+    }
+
+    /// The same endpoint breaking its own `o=` continuity once, by
+    /// `origin_break`, on the first description of a new exchange it can make
+    /// it on (RFC 3264 §8): a non-compliance of its own.
+    pub fn with_origin_break(self, origin_break: super::session::OriginBreak) -> Self {
+        Self { origin_break: Some(origin_break), ..self }
+    }
+
+    /// The break of its own `o=` continuity the endpoint makes once.
+    pub(super) fn origin_break(&self) -> Option<super::session::OriginBreak> {
+        self.origin_break
     }
 
     /// Whether this endpoint negotiates a session: it has an offer or an answer.

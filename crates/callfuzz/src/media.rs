@@ -9,7 +9,8 @@
 
 use scenario_harness::actor::framing::{Extra, Framing, NoOffer};
 use scenario_harness::actor::ugly_framing::{Quirk, Quirks};
-use scenario_harness::actor::{originating_role, ActorCall, Codecs, Video};
+use scenario_harness::actor::{originating_role, ActorCall, Codecs, OriginBreak, Video};
+use scenario_harness::WaiverScope;
 
 use crate::{FuzzConfig, Rng};
 
@@ -57,7 +58,7 @@ pub fn framing(rng: &mut Rng, ugly: bool) -> Framing {
 
 /// Draw each party's video stream, audio codecs and bare 2xx on `call` at
 /// `config.video_pct`, `config.codec_pct` and `config.bare_final_pct`
-/// percent, then, with
+/// percent, one party's `o=` break at `config.origin_break_pct`, then, with
 /// `config.offer_pct` percent, the caller's offer mode and each party's
 /// framing, each change named in `notes`. Only a caller whose INVITE offers
 /// is given another offer mode.
@@ -82,6 +83,9 @@ pub fn draw_media(
             notes.push(format!("bare-final({})", actor.role));
         }
     }
+    if rng.chance(config.origin_break_pct) {
+        draw_origin_break(rng, call, notes);
+    }
     if !rng.chance(config.offer_pct) {
         return;
     }
@@ -102,6 +106,32 @@ pub fn draw_media(
             notes.push(format!("frame({}):{}", actor.role, f.label()));
         }
     }
+}
+
+/// One party of `call` with media, drawn, breaks its own `o=` continuity once
+/// by a drawn [`OriginBreak`] (RFC 3264 §8), named in `notes`. Its own
+/// `sdp-origin-continuity` finding is waived on it alone, conditionally: a
+/// call may end before it sends a description the break can ride. What the
+/// far party receives stays judged.
+fn draw_origin_break(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) {
+    let parties = call.actors.iter().filter(|a| a.media.has_media()).count() as u64;
+    if parties == 0 {
+        return;
+    }
+    let pick = rng.below(parties) as usize;
+    let origin_break = *rng.pick(&OriginBreak::ALL);
+    let Some(actor) = call.actors.iter_mut().filter(|a| a.media.has_media()).nth(pick) else {
+        return;
+    };
+    actor.media = actor.media.with_origin_break(origin_break);
+    notes.push(format!("o-break({}):{}", actor.role, origin_break.label()));
+    let waiver = WaiverScope::rule(
+        "sdp-origin-continuity",
+        format!("{} breaks its own o= continuity on purpose (RFC 3264 §8)", actor.role),
+    )
+    .on_party(actor.role)
+    .conditional();
+    call.waivers.push(waiver);
 }
 
 fn video_label(video: Video) -> &'static str {

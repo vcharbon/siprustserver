@@ -326,10 +326,10 @@ impl<'c> ActorState<'c> {
             rerung: 0,
             unpracked: HashMap::new(),
             late_loser: None,
-            sessions: Box::new(super::session::Sessions::new(
-                spec.media.video(),
-                spec.media.codecs(),
-            )),
+            sessions: Box::new(
+                super::session::Sessions::new(spec.media.video(), spec.media.codecs())
+                    .breaking(spec.media.origin_break()),
+            ),
             early_dialogs: HashMap::new(),
             pracked_rseqs: HashSet::new(),
             trains: Default::default(),
@@ -461,7 +461,7 @@ impl<'c> ActorState<'c> {
     /// session description, else `fallback`.
     pub(super) fn reoffer(&mut self, dialog: DialogKey, fallback: &'static str) -> String {
         let own = self.media.reoffer_sdp().unwrap_or(fallback);
-        self.sessions.offer(dialog, own)
+        self.sessions.reoffer(dialog, own)
     }
 }
 

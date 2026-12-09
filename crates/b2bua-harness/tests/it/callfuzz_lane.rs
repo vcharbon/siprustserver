@@ -13,8 +13,11 @@
 //! unset the test returns at once. `CALLFUZZ_SEED` is the run seed (default
 //! 1); `CALLFUZZ_FROM` the first call's index (default 0), so a campaign runs
 //! as batches under the test timeout; `CALLFUZZ_CALL_SEED` replays one call;
-//! `CALLFUZZ_ALL_CHARS=1` draws the all-chars values (`FuzzConfig::all_chars`).
-//! A failure names each failing call's seed and draw.
+//! `CALLFUZZ_ALL_CHARS=1` draws the all-chars values (`FuzzConfig::all_chars`);
+//! `CALLFUZZ_ORIGIN_BREAK` is the percent of calls one party of which breaks
+//! its own `o=` continuity (`FuzzConfig::origin_break_pct`, default 5). The
+//! audit waives each call's own waivers, its plan's and its draw's, on this
+//! call alone. A failure names each failing call's seed and draw.
 //!
 //! `CALLFUZZ_DROP` and `CALLFUZZ_LATE` (percent of datagrams, default 2) put
 //! the call on a lossy network ([`faults`]); a call replays with its faults,
@@ -42,7 +45,7 @@ use callfuzz::{FuzzConfig, FuzzWrap, Policy, Rng, CANCEL_ENDINGS};
 use callshapes::generator;
 use callshapes::shapes::default_binder;
 use futures::FutureExt;
-use scenario_harness::actor::{run_actor_scenario, ScenarioVerdict};
+use scenario_harness::actor::{run_built_actor_call, ActorScenario, ScenarioVerdict};
 use scenario_harness::echo::ECHO_PACES;
 use scenario_harness::realcall::{CallCtx, CallEnv};
 use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
@@ -103,7 +106,6 @@ fn cell_of(seed: u64) -> generator::Cell {
 /// each party's dialog ended by a BYE, is such a consequence, accepted.
 async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: Harness) {
     let plan = generator::probed_plan(&cell, default_binder());
-    let waivers = plan.waivers();
     let wrap = FuzzWrap {
         id: "fz_cell",
         inner: Arc::new(plan),
@@ -125,10 +127,16 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
         "X-Loadgen-Id",
         token,
     );
-    waivers.into_iter().for_each(|w| scene.h.waive(w));
-    let ctx = CallCtx::new();
-    scene.h.note_losses(ctx.loss_notes(), &scene.alice, &[&scene.bob, &charlie]);
-    if let ScenarioVerdict::Failure { at, cause } = run_actor_scenario(&wrap, &env, &ctx).await {
+    let verdict = match wrap.build(&env) {
+        Ok(call) => {
+            call.waivers.iter().cloned().for_each(|w| scene.h.waive(w));
+            let ctx = CallCtx::new();
+            scene.h.note_losses(ctx.loss_notes(), &scene.alice, &[&scene.bob, &charlie]);
+            run_built_actor_call(call, &env, &ctx).await
+        }
+        Err(cause) => ScenarioVerdict::build_failure(cause),
+    };
+    if let ScenarioVerdict::Failure { at, cause } = verdict {
         let broken = model_gate::first_violation(since)
             .map(|b| format!("red because {}; then ", b.lines().next().unwrap_or_default()));
         let events = scene.h.recording().channel().snapshot();
@@ -227,6 +235,8 @@ async fn fuzzed_calls_through_the_b2bua() {
         call_seed: knob("CALLFUZZ_CALL_SEED"),
         train: true,
         all_chars: knob("CALLFUZZ_ALL_CHARS") == Some(1),
+        origin_break_pct: knob("CALLFUZZ_ORIGIN_BREAK")
+            .unwrap_or(FuzzConfig::default().origin_break_pct),
         ..FuzzConfig::default()
     };
     let calls = if config.call_seed.is_some() { 1 } else { calls };

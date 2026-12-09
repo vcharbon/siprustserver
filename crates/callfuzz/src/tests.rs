@@ -552,3 +552,27 @@ async fn a_caller_withholding_its_prack_draws_no_cancel_and_no_prack_hold() {
     }
     h.finish().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_origin_break_waives_its_own_party_alone_and_only_where_drawn() {
+    let (h, alice, bob) = agents("callfuzz-origin-break").await;
+    let env = env(&alice, &bob, "t");
+    let drawn = |pct, seed| {
+        let mut call = basic(&env);
+        let mut notes = Vec::new();
+        let config = FuzzConfig { origin_break_pct: pct, ..direct() };
+        crate::media::draw_media(&mut Rng::new(seed), &mut call, &config, &mut notes);
+        let breaks: Vec<String> = notes.into_iter().filter(|n| n.starts_with("o-break(")).collect();
+        (breaks, call.waivers)
+    };
+    for seed in 0..32 {
+        let (breaks, waivers) = drawn(100, seed);
+        assert_eq!(breaks.len(), 1, "seed {seed}: {breaks:?}");
+        let [w] = waivers.as_slice() else { panic!("seed {seed}: {waivers:?}") };
+        let party = w.party.as_deref().expect("a party-scoped waiver");
+        assert!(breaks[0].starts_with(&format!("o-break({party}):")), "seed {seed}: {breaks:?}");
+        assert_eq!((w.rule.as_str(), w.conditional), ("sdp-origin-continuity", true));
+        assert_eq!(drawn(0, seed), (Vec::new(), Vec::new()), "seed {seed}");
+    }
+    h.finish().await;
+}
