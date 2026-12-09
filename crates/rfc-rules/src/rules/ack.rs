@@ -28,8 +28,9 @@
 //!
 //! **Dialog-creating, and nothing else** (UAC rule). The 2xx must answer an
 //! INVITE the view carried WITHOUT a To tag, and must carry a To tag itself.
-//! A re-INVITE's 2xx is answered inside a dialog that already exists — its
-//! absence is the UAS rule's business, not this one's.
+//! A re-INVITE's 2xx is answered inside a dialog that already exists: its UAC
+//! half is [`NoAckToReinvite2xx`], whose occasion is a re-INVITE the view saw
+//! its UAC send.
 //!
 //! **A side of a transaction is named by the socket its INVITE used**
 //! (`Sides`): the UAC by the socket the INVITE left from, wherever its sent-by
@@ -74,6 +75,10 @@ crate::registry::rules! {
     /// an ACK on that dialog. Charges the UAC; a BYE is corroboration that the dialog died
     /// unconfirmed, never a discharge.
     NoAckToDialogCreating2xx = "no-ack-to-dialog-creating-2xx";
+    /// RFC 3261 §13.2.2.4, §14.1: a UAC that took a 2xx to its own re-INVITE answers it with an
+    /// ACK on that dialog. Charges the UAC; a BYE either party sent is corroboration, never a
+    /// discharge.
+    NoAckToReinvite2xx = "no-ack-to-reinvite-2xx";
     /// RFC 3261 §13.3.1.4: a UAS whose 2xx to an INVITE is never ACKed clears the dialog with a
     /// BYE. Charges the UAS; the ACK or any BYE on the dialog discharges it.
     Unacked2xxNotCleared = "unacked-2xx-not-cleared";
@@ -170,6 +175,75 @@ impl Obligation for NoAckToDialogCreating2xx {
                 status: f.status,
                 retransmits: f.retransmits,
                 window_us,
+                emitter_window_us: wire.obs.last_seen(uac).saturating_sub(f.ts_us),
+                bye_after_us: bye.map(|b| b.ts_us - f.ts_us),
+                bye_by: bye.map(|b| b.src.to_string()),
+            })));
+        }
+        out.sort_by_key(|f| f.anchor);
+        out
+    }
+}
+
+/// §13.2.2.4 for a re-INVITE (§14.1): the UAC half of a 2xx answered inside a
+/// dialog. The occasion is a 2xx the view saw its UAC take to a re-INVITE the
+/// view saw that UAC send; the gates are the dialog-creating rule's, a B2BUA's
+/// ACK waiting on its caller's ACK of the 2xx it relayed included.
+pub struct NoAckToReinvite2xx;
+
+impl Obligation for NoAckToReinvite2xx {
+    fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
+        let seen = Reading::of(wire.msgs);
+        let mut out = Vec::new();
+        for (key, f) in &seen.owed {
+            let ObligationKey { party: uac, call, cseq, dialog } = *key;
+            if seen.invite_first_us.contains_key(&(call, cseq))
+                || !seen.reinvite.contains_key(&(uac, call, cseq))
+            {
+                continue;
+            }
+            let head = |decision| Finding {
+                rule: RuleId::NoAckToReinvite2xx,
+                emitter: uac.to_string(),
+                taker: f.peer.to_string(),
+                cseq,
+                relayed: false,
+                anchor: f.msg,
+                decision,
+            };
+            if seen.acked.contains(&(call, cseq, dialog)) {
+                out.push(head(Decision::Compliant));
+                continue;
+            }
+            let forwarded_it =
+                seen.propagated.get(&(call, cseq, dialog)).is_some_and(|last| f.ts_us < *last);
+            let relayed_unacked = seen
+                .relayed_upstream([uac, f.took_at], call, f.ts_us)
+                .is_some_and(|up| !seen.acked.contains(&(up.call, up.cseq, up.dialog)));
+            let undecidable = if forwarded_it {
+                Some("the endpoint passed the 2xx on (a hop is not a UAC)")
+            } else if relayed_unacked {
+                Some("the endpoint relayed the 2xx to a party that never ACKed it (a B2BUA's ACK waits on its caller's)")
+            } else if seen.untagged_ack.contains(&(f.uac_agent, call)) {
+                Some("an ACK the emitter sent names no dialog — it may be the one")
+            } else if !wire.obs.absence_decidable(f.ts_us, ACK_WINDOW_US) {
+                Some("the observation stopped inside the window — truncation, not absence")
+            } else {
+                None
+            };
+            if let Some(reason) = undecidable {
+                out.push(head(Decision::Undecidable(reason)));
+                continue;
+            }
+            let bye = seen.byes.iter().find(|b| b.ts_us > f.ts_us && b.on_dialog(call, dialog));
+            out.push(head(Decision::Violated(Evidence::NoAck {
+                final_msg: f.msg,
+                final_hop: f.hop,
+                final_ts_us: f.ts_us,
+                to_tag: dialog.to_string(),
+                status: f.status,
+                retransmits: f.retransmits,
+                window_us: wire.obs.last_us.saturating_sub(f.ts_us),
                 emitter_window_us: wire.obs.last_seen(uac).saturating_sub(f.ts_us),
                 bye_after_us: bye.map(|b| b.ts_us - f.ts_us),
                 bye_by: bye.map(|b| b.src.to_string()),

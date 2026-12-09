@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) const LIVE: &[Live] = &[
     Live::emitter_unless(RuleId::NoAckToDialogCreating2xx, ack_lost, no_ack_to_dialog_creating_2xx),
+    Live::emitter_unless(RuleId::NoAckToReinvite2xx, ack_lost, no_ack_to_reinvite_2xx),
     Live::emitter(RuleId::Unacked2xxNotCleared, unacked_2xx_not_cleared),
     Live::emitter(RuleId::AckRequireSubsetOfInvite, ack_require_subset_of_invite)
         .skip(Skip::RelayLanes),
@@ -39,6 +40,16 @@ fn no_ack_to_dialog_creating_2xx(f: &rfc_rules::Finding, cid: &str) -> String {
         "Took a 2xx confirming the dialog (callId {cid}, To-tag {tt}) to its own \
          INVITE (CSeq {cseq}) and never ACKed it; RFC 3261 §13.2.2.4 has the UAC \
          core ACK every 2xx received",
+        tt = evidence_to_tag(f),
+        cseq = f.cseq,
+    )
+}
+
+fn no_ack_to_reinvite_2xx(f: &rfc_rules::Finding, cid: &str) -> String {
+    format!(
+        "Took a 2xx (callId {cid}, To-tag {tt}) to its own re-INVITE (CSeq {cseq}) \
+         and never ACKed it; RFC 3261 §13.2.2.4 has the UAC core ACK every 2xx \
+         received, a re-INVITE's included (§14.1)",
         tt = evidence_to_tag(f),
         cseq = f.cseq,
     )

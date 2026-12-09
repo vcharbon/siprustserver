@@ -62,6 +62,7 @@ export const RFC_RULES = [
   "no-1xx-after-final",
   "no-200-after-cancel",
   "no-ack-to-dialog-creating-2xx",
+  "no-ack-to-reinvite-2xx",
   "no-bye-outside-or-early-dialog",
   "no-cancel-after-final",
   "no-contact-on-bye",

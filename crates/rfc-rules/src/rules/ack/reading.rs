@@ -30,6 +30,9 @@ pub(super) struct Reading<'a> {
     /// (endpoint, Call-ID, INVITE CSeq number) → when that endpoint SENT the
     /// dialog-creating INVITE.
     pub(super) invite: BTreeMap<(&'a str, &'a str, u32), u64>,
+    /// (endpoint, Call-ID, INVITE CSeq number) → when that endpoint SENT an
+    /// INVITE inside a dialog (a re-INVITE, RFC 3261 §14.1).
+    pub(super) reinvite: BTreeMap<(&'a str, &'a str, u32), u64>,
     /// (endpoint, Call-ID) → when that endpoint first TOOK a dialog-creating
     /// INVITE on that call: the dial a B2BUA relays onto another call.
     pub(super) invite_taken: BTreeMap<(&'a str, &'a str), u64>,
@@ -200,6 +203,8 @@ impl<'a> Reading<'a> {
             *first = (*first).min(msg.at_us);
             self.invite.entry((msg.src.as_str(), call, msg.cseq)).or_insert(msg.at_us);
             self.invite_taken.entry((msg.dst.as_str(), call)).or_insert(msg.at_us);
+        } else if fresh && msg.is_request("INVITE") {
+            self.reinvite.entry((msg.src.as_str(), call, msg.cseq)).or_insert(msg.at_us);
         } else if let Some(status) = msg.status() {
             if !(200..300).contains(&status) || !msg.cseq_method.eq_ignore_ascii_case("INVITE") {
                 return;
