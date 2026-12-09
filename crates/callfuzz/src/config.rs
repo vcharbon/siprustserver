@@ -94,6 +94,9 @@ pub struct FuzzConfig {
     /// name, user-part parameter, URI and header parameters, which the stack
     /// carries back unchanged as their remote target (`crate::contact`).
     pub contact_pct: u64,
+    /// Percent of calls whose fields that accept a tel URI may each take one
+    /// (`crate::tel`).
+    pub tel_pct: u64,
 }
 
 /// The fields of an initial INVITE the fuzzer may draw into, beyond its
@@ -183,6 +186,7 @@ impl Default for FuzzConfig {
             lossy: false,
             nat_pct: 20,
             contact_pct: 30,
+            tel_pct: 20,
         }
     }
 }

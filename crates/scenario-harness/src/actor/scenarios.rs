@@ -136,7 +136,7 @@ impl ActorScenario for Refer {
                 media: MediaState::answer(ANSWER_SDP),
                 goals: vec![Goal::new(
                     Barrier::AllConfirmed(&["alice", "bob"]),
-                    GoalStep::Refer { refer_to, authorization },
+                    GoalStep::Refer { refer_to, authorization, referred_by: None },
                 )
                 .after(env.reinvite_gap)],
                 invite_targets: vec![],
@@ -281,7 +281,7 @@ impl ActorScenario for ReferCharlieReject {
                 media: MediaState::answer(ANSWER_SDP),
                 goals: vec![Goal::new(
                     Barrier::AllConfirmed(&["alice", "bob"]),
-                    GoalStep::Refer { refer_to, authorization },
+                    GoalStep::Refer { refer_to, authorization, referred_by: None },
                 )
                 .after(env.reinvite_gap)],
                 invite_targets: vec![],

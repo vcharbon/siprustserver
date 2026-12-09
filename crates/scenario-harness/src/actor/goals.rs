@@ -126,8 +126,9 @@ pub enum GoalStep {
     /// Send a REFER on the confirmed dialog (the blind transfer). `refer_to` is
     /// the `Refer-To` value; `authorization` the optional `X-Api-Call` payload
     /// the SUT's REFER backend authorizes. Both are extracted OWNED from the
-    /// `CallEnv` at build time.
-    Refer { refer_to: String, authorization: Option<String> },
+    /// `CallEnv` at build time. `referred_by` the optional `Referred-By` value
+    /// (RFC 3892 §3).
+    Refer { refer_to: String, authorization: Option<String>, referred_by: Option<String> },
     /// Send a DELAYED-OFFER (bodyless) re-INVITE on the confirmed dialog (the
     /// `reinvite` renegotiation). Opens a `ReInvite` obligation keyed on its
     /// CSeq; the reactor ACKs the 2xx WITH the answer SDP (RFC 3264 §4) and

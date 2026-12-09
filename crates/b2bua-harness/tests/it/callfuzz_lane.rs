@@ -17,7 +17,9 @@
 //! `CALLFUZZ_ORIGIN_BREAK` is the percent of calls one party of which breaks
 //! its own `o=` continuity (`FuzzConfig::origin_break_pct`, default 5);
 //! `CALLFUZZ_CONTACT` the percent of parties whose Contact takes a drawn form
-//! (`FuzzConfig::contact_pct`, default 30). The
+//! (`FuzzConfig::contact_pct`, default 30); `CALLFUZZ_TEL` the percent of
+//! calls whose fields may take tel URIs (`FuzzConfig::tel_pct`, default 20).
+//! The
 //! audit waives each call's own waivers, its plan's and its draw's, on this
 //! call alone. A failure names each failing call's seed and draw.
 //!
@@ -36,6 +38,7 @@
 //! a seed a clean run failed replays with it.
 
 mod faults;
+mod identity;
 mod overtaken;
 
 use std::net::SocketAddr;
@@ -97,7 +100,8 @@ fn cell_of(seed: u64) -> generator::Cell {
     cells[Rng::new(seed ^ CELL_SALT).below(cells.len() as u64) as usize]
 }
 
-/// Drive the call of `token` to its end and run every net over it; a failure
+/// Drive the call of `token` to its end and run every net over it, the
+/// caller's identity on every leg included ([`identity::kept`]); a failure
 /// panics with why, naming the model invariant a SUT turn broke first. The
 /// call's goals and endings read the datagrams the fabric loses
 /// ([`Harness::note_losses`]). A scenario that failed on an overtaken
@@ -156,6 +160,11 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
         }
         let seed = config.seed_of(token);
         eprintln!("[callfuzz {token}] seed {seed:#018x} overtaken, its 500 met at {at}: {cause:?}");
+    }
+    let events = scene.h.recording().channel().snapshot();
+    let (callee, transferee) = (scene.bob.addr(), charlie.addr());
+    if let Err(why) = identity::kept(&events, scene.b2bua.addr, callee, transferee) {
+        panic!("the caller's identity was not kept: {why}");
     }
     for (party, tally) in scene.h.end_echoes() {
         eprintln!("[callfuzz {token}] {party} echoed {} times", tally.echoes);
@@ -240,6 +249,7 @@ async fn fuzzed_calls_through_the_b2bua() {
         origin_break_pct: knob("CALLFUZZ_ORIGIN_BREAK")
             .unwrap_or(FuzzConfig::default().origin_break_pct),
         contact_pct: knob("CALLFUZZ_CONTACT").unwrap_or(FuzzConfig::default().contact_pct),
+        tel_pct: knob("CALLFUZZ_TEL").unwrap_or(FuzzConfig::default().tel_pct),
         ..FuzzConfig::default()
     };
     let calls = if config.call_seed.is_some() { 1 } else { calls };

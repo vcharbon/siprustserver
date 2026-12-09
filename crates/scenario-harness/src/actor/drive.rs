@@ -94,7 +94,7 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
                 });
             }
         }
-        GoalStep::Refer { refer_to, authorization } => {
+        GoalStep::Refer { refer_to, authorization, referred_by } => {
             let now = Instant::now();
             let (key, dialog_clone, request) = {
                 let dialog =
@@ -106,6 +106,9 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
                     dialog.send_request(InDialogMethod::Refer).with_header("Refer-To", &refer_to);
                 if let Some(api) = &authorization {
                     refer = refer.with_header("X-Api-Call", api);
+                }
+                if let Some(referrer) = &referred_by {
+                    refer = refer.with_header("Referred-By", referrer);
                 }
                 // The 202 arrives through the reactor (recv_any) — the returned
                 // transaction handle is not awaited on.

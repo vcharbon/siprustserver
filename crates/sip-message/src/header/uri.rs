@@ -88,6 +88,26 @@ impl Uri {
         Self::new(SIP_SCHEME, Some(user), HostPort::new(host, None))
     }
 
+    /// The sip URI at `host:port` naming this URI's user: a sip or sips URI's
+    /// user part, or a tel URI's whole telephone-subscriber with its
+    /// parameters in the user part and `user=phone` (RFC 3261 §19.1.6);
+    /// `sip:host:port` where this URI names no user.
+    pub fn sip_at(&self, host: &str, port: u16) -> Uri {
+        let at = Uri::sip(SipStr::owned(host)).with_port(port);
+        if self.scheme.eq_ignore_ascii_case("tel") {
+            let mut user = Wire::new();
+            user.str(self.authority.host());
+            self.params.render(&mut user);
+            return at
+                .with_user(SipStr::owned(user.as_str()))
+                .with_param("user", ParamValue::Token(SipStr::from_static("phone")));
+        }
+        match self.user().filter(|user| !user.is_empty()) {
+            Some(user) => at.with_user(SipStr::owned(user)),
+            None => at,
+        }
+    }
+
     pub fn new(
         scheme: impl Into<SipStr>,
         user: Option<impl Into<SipStr>>,

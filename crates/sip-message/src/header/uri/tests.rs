@@ -343,3 +343,18 @@ fn a_whole_hostport_reads_by_the_uri_host_grammar() {
         assert!(HostPort::parse(refused).is_err(), "{refused:?} reads");
     }
 }
+
+#[test]
+fn a_uri_at_another_host_keeps_its_user_and_a_tel_subscriber_rides_the_user_part() {
+    let at = |s: &str| uri(s).sip_at("192.0.2.5", 5070).to_string();
+    assert_eq!(
+        at("tel:+1-555-0100;isub=12;phone-context=+1"),
+        "sip:+1-555-0100;isub=12;phone-context=+1@192.0.2.5:5070;user=phone"
+    );
+    assert_eq!(
+        at("tel:5550100;phone-context=example.com"),
+        "sip:5550100;phone-context=example.com@192.0.2.5:5070;user=phone"
+    );
+    assert_eq!(at("sip:bob;x=1@example.com;transport=udp"), "sip:bob;x=1@192.0.2.5:5070");
+    assert_eq!(at("sip:example.com"), "sip:192.0.2.5:5070");
+}

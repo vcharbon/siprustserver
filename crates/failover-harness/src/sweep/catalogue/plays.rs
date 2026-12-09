@@ -157,7 +157,7 @@ impl ActorScenario for ByeCrossing {
                     detail: "no transfer target bound".to_string(),
                 })?;
                 let authorization = env.refer_authorization(REFER_KEY);
-                (GoalStep::Bye, GoalStep::Refer { refer_to, authorization })
+                (GoalStep::Bye, GoalStep::Refer { refer_to, authorization, referred_by: None })
             }
         };
         let alice = caller(env, vec![Goal::new(gate(), alice_goal).after(env.talk_time)]);

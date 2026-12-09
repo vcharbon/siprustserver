@@ -26,9 +26,10 @@ fn basic(env: &CallEnv<'_>) -> ActorCall {
 
 /// The defaults on a call with no stack between the parties: each answers at
 /// the Via's sent-by, implementing no RFC 3581, so no party sits behind a NAT;
-/// and these calls register no drawn waiver, so no party breaks its `o=`.
+/// and these calls register no drawn waiver, so no party breaks its `o=`;
+/// their URIs stay sip, as the identity reads assert ([`tel`] draws tel).
 fn direct() -> FuzzConfig {
-    FuzzConfig { nat_pct: 0, origin_break_pct: 0, ..FuzzConfig::default() }
+    FuzzConfig { nat_pct: 0, origin_break_pct: 0, tel_pct: 0, ..FuzzConfig::default() }
 }
 
 fn payloads_always() -> FuzzConfig {
@@ -516,6 +517,7 @@ async fn proxy_require_is_drawn_only_on_a_proxied_path() {
 }
 
 mod identity;
+mod tel;
 
 /// A caller withholding its ACK draws no CANCEL, no odd INFO and no ACK hold:
 /// the system's give-up alone ends its call (RFC 3261 §13.3.1.4).

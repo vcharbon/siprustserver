@@ -34,7 +34,8 @@ pub(crate) fn header_bytes(name: &str, value: &str) -> usize {
 /// send an INFO with an odd body once both they and the caller are confirmed,
 /// before their BYE; with `config.offer_pct` percent, the offer mode and the
 /// framings ([`crate::media`]); with `config.hold_pct` percent, a held ACK,
-/// held or refused renegotiation finals and a held PRACK ([`crate::holds`]).
+/// held or refused renegotiation finals and a held PRACK ([`crate::holds`]);
+/// with `config.tel_pct` percent, tel URIs ([`crate::tel`]).
 /// A call whose caller withholds its ACK draws no odd INFO: its caller's
 /// dialog carries nothing but the system's give-up BYE.
 /// With `config.decorations`, each party with `config.payload_pct` percent
@@ -77,6 +78,7 @@ pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: 
     }
     crate::nat::draw(rng, call, config, notes);
     crate::contact::draw(rng, call, config, notes);
+    crate::tel::draw(rng, call, config, notes);
     crate::media::draw_media(rng, call, config, notes);
     crate::holds::hold_acks(rng, call, config.hold_pct, notes);
     crate::holds::hold_answers(rng, call, config, notes);

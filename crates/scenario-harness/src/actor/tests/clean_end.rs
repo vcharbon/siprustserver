@@ -133,8 +133,11 @@ fn call_referring(alice: &crate::Agent, bob: &crate::Agent) -> CallPlan {
     let informed = |s: &StateInner| {
         s.leg("alice").responses().iter().any(|r| r.cseq_method == "INFO" && r.status == 200)
     };
-    let refer =
-        GoalStep::Refer { refer_to: "<sip:charlie@127.0.0.1:5080>".into(), authorization: None };
+    let refer = GoalStep::Refer {
+        refer_to: "<sip:charlie@127.0.0.1:5080>".into(),
+        authorization: None,
+        referred_by: None,
+    };
     let info = GoalStep::InDialog {
         method: sip_message::generators::InDialogMethod::Info,
         content_type: None,
