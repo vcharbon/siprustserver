@@ -84,14 +84,10 @@ async fn the_service_policy_forms_descriptions_after_the_calls_restatement() {
     charlie.receive("ACK").await;
     bob.receive("NOTIFY").await.respond(200, "OK").await;
 
-    // The c-realign restates A's offer toward C: its direction after a=ptime.
+    // The c-realign carries no offer: C offers in its 2xx.
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_eq!(
-        after_origin(&String::from_utf8_lossy(c_realign.request().body())),
-        "v=0\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=ptime:20\r\na=sendrecv\r\n",
-    );
+    assert!(c_realign.request().body().is_empty(), "the c-realign re-INVITE carries no offer");
     c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE).await;
-    charlie.receive("ACK").await;
 
     // The a-realign carries C's description with its direction stated.
     let mut a_realign = alice.receive("INVITE").await;
@@ -101,6 +97,13 @@ async fn the_service_policy_forms_descriptions_after_the_calls_restatement() {
     );
     a_realign.respond(200, "OK").with_sdp(ALICE_REALIGNED).await;
     alice.receive("ACK").await;
+
+    // The ACK to C restates A's answer: its direction after a=ptime.
+    let ack = charlie.receive("ACK").await;
+    assert_eq!(
+        after_origin(&String::from_utf8_lossy(ack.request().body())),
+        "v=0\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10004 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=ptime:20\r\na=sendrecv\r\n",
+    );
 
     let mut alice_bye = alice_dialog.bye().await;
     charlie.receive("BYE").await.respond(200, "OK").await;

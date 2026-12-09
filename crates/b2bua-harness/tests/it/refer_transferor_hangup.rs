@@ -10,13 +10,15 @@ use b2bua::config::{B2buaConfig, Cap};
 use b2bua_harness::{settle_until, B2buaSut};
 use call::{CallModelState, CdrEventType, MsgpackCodec};
 
+use crate::common::transfer::transferee_answers;
 use scenario_harness::{Agent, Dialog, Harness, InDialogTxn, ServerTxn};
 use sip_message::generators::InDialogMethod;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const CHARLIE_FIRST_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
-const CHARLIE_ACTIVE_ANSWER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
+/// C's offer in its 2xx to the offerless c-realign re-INVITE.
+const CHARLIE_REALIGN_OFFER: &str ="v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const ALICE_REALIGN_ANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
 const CHARLIE_PORT: u16 = 4867;
@@ -112,17 +114,17 @@ async fn transfer_reported_under(
     }
 }
 
-/// C answers the session-continuing re-INVITE, then A answers hers: A↔C bridged.
+/// C offers in its 2xx to the session-continuing re-INVITE, and A receives the
+/// re-INVITE carrying that offer.
 async fn realign(t: &mut Transferred) -> ServerTxn {
-    t.c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    t.charlie.receive("ACK").await;
+    t.c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
     t.alice.receive("INVITE").await
 }
 
+/// [`realign`], then A answers and C's ACK carries her answer: A↔C bridged.
 async fn bridge(t: &mut Transferred) {
     let mut a_realign = realign(t).await;
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    t.alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &t.alice, &t.charlie, ALICE_REALIGN_ANSWER).await;
 }
 
 /// C hangs up the transferred call: the BYE reaches A, the call ends. Returns
@@ -193,8 +195,7 @@ async fn the_transferor_hanging_up_while_the_transferee_is_realigned_leaves_the_
     let mut bob_bye = t.bob_dialog.bye().await;
     bob_bye.expect(200).await;
 
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    t.alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &t.alice, &t.charlie, ALICE_REALIGN_ANSWER).await;
     charlie_hangs_up(t).await;
 }
 
@@ -282,7 +283,7 @@ async fn the_transferors_bye_past_the_record_size_cap_lands_and_the_next_write_e
     let live = t.b2bua.live_call(&call_ref()).map(|c| c.state);
     assert_eq!(live, Some(CallModelState::Active), "B's BYE leaves the call up");
 
-    t.c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
+    t.c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
     t.alice.receive("BYE").await.respond(200, "OK").await;
     t.charlie.receive("BYE").await.respond(200, "OK").await;
     settle_until(|| t.b2bua.is_reaped()).await;

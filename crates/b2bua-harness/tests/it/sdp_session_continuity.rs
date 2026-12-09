@@ -125,15 +125,10 @@ async fn a_spliced_peer_continues_each_dialog_session() {
     bob.receive("NOTIFY").await.respond(200, "OK").await;
     let mut charlie_dialog = charlie_uas.dialog();
 
-    // The c-realign re-INVITE carries A's description under C's session.
+    // The c-realign re-INVITE carries no description: C offers in its 2xx.
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_eq!(
-        body_of(&c_realign),
-        continued(ALICE_OFFER, &c_session(held_version + 1)),
-        "A's description reaches C under the session C already holds, one version up",
-    );
+    assert_eq!(body_of(&c_realign), "", "the c-realign re-INVITE carries no offer");
     c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE).await;
-    charlie.receive("ACK").await;
 
     // The a-realign re-INVITE carries C's description under B's session.
     let mut a_realign = alice.receive("INVITE").await;
@@ -144,6 +139,14 @@ async fn a_spliced_peer_continues_each_dialog_session() {
     );
     a_realign.respond(200, "OK").with_sdp(ALICE_REALIGNED).await;
     alice.receive("ACK").await;
+
+    // The ACK of C's 2xx carries A's answer under C's session.
+    let ack = charlie.receive("ACK").await;
+    assert_eq!(
+        String::from_utf8_lossy(ack.request().body()),
+        continued(ALICE_REALIGNED, &c_session(held_version + 1)),
+        "A's description reaches C under the session C already holds, one version up",
+    );
 
     // ── A↔C: both directions continue, an unchanged re-send included. ──
     for (a_version, c_version) in [(4, held_version + 2), (5, held_version + 3)] {
@@ -550,13 +553,14 @@ async fn each_offerless_reinvite_after_a_splice_is_a_new_version() {
     let mut charlie_dialog = charlie_uas.dialog();
 
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_eq!(body_of(&c_realign), continued(ALICE_OFFER, &c_session(held_version + 1)));
+    assert_eq!(body_of(&c_realign), "", "the c-realign re-INVITE carries no offer");
     c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE).await;
-    charlie.receive("ACK").await;
     let mut a_realign = alice.receive("INVITE").await;
     assert_eq!(body_of(&a_realign), continued(CHARLIE_ACTIVE, "bob 202 2 IN IP4 127.0.0.2"));
     a_realign.respond(200, "OK").with_sdp(&realigned).await;
     alice.receive("ACK").await;
+    let ack = charlie.receive("ACK").await;
+    assert_eq!(body_of(&ack), continued(&realigned, &c_session(held_version + 1)));
 
     // ── C's offerless re-INVITEs: A offers the same description each time. ──
     for (c_version, a_version) in [(held_version + 2, 3), (held_version + 3, 4)] {

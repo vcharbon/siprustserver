@@ -437,9 +437,9 @@ async fn a_refresh_requiring_timer_toward_a_transfer_target_is_refused_420() {
     charlie.receive("ACK").await;
     bob.receive("NOTIFY").await.respond(200, "OK").await;
     charlie.receive("INVITE").await.respond(200, "OK").with_sdp(CHARLIE_ANSWER).await;
-    charlie.receive("ACK").await;
     alice.receive("INVITE").await.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
     alice.receive("ACK").await;
+    charlie.receive("ACK").await;
 
     let mut refused = refresh(&mut alice_dialog).with_header("Require", "timer").send().await;
     h.advance(RELAY_WINDOW).await;

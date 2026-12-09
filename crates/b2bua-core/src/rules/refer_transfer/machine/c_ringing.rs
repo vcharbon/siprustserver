@@ -12,9 +12,7 @@ use crate::rules::refer_transfer::notify::{
 };
 use crate::rules::refer_transfer::ok;
 use crate::rules::Terminal;
-use b2bua_sdk::model::{
-    Body, Effect, Match, RuleAction, RuleContext, RuleDefinition, RuleHandleResult, TimerDelay,
-};
+use b2bua_sdk::model::{Effect, Match, RuleAction, RuleContext, RuleDefinition, TimerDelay};
 use call::TimerKey;
 
 /// Whether the event is C's response to the INVITE that dialled it: one at
@@ -58,7 +56,10 @@ pub(super) fn c_1xx_absorb() -> RuleDefinition {
     }
 }
 
-/// transfer-c-200-initial — C answers its initial INVITE.
+/// transfer-c-200-initial — C answers its initial INVITE: the c-realign
+/// re-INVITE leaves with no offer, so C offers in its 2xx and A answers that
+/// offer from the session she holds now, whatever she changed since her INVITE
+/// (RFC 3725 §4.1, flow I; RFC 3264 §5.1).
 pub(super) fn c_200_initial() -> RuleDefinition {
     sm_rule! {
         id: "transfer-c-200-initial",
@@ -68,7 +69,7 @@ pub(super) fn c_200_initial() -> RuleDefinition {
         effects: [
             Effect::Originate { method: Method::Ack, label: "ACK → C (answer initial INVITE)" },
             Effect::Originate { method: Method::Notify, label: "NOTIFY terminated → referrer" },
-            Effect::Originate { method: Method::Invite, label: "re-INVITE → C (c-realign, A's SDP)" },
+            Effect::Originate { method: Method::Invite, label: "re-INVITE → C (c-realign, offerless)" },
             Effect::GuardTimer { timer: call::TimerType::ReferReinviteAnswer, scope: call::TimerScopeKind::Leg, label: "arm c-realign re-INVITE watchdog" },
             Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
             Effect::GuardTimer { timer: call::TimerType::NoAnswer, scope: call::TimerScopeKind::Leg, label: "cancel C no-answer" },
@@ -84,24 +85,9 @@ pub(super) fn c_200_initial() -> RuleDefinition {
             let resp = ctx.response()?;
             let c_leg_id = st.c_leg_id.clone()?;
 
-            // Capture C's 200 SDP (drives the a-realign re-INVITE).
-            let c_initial_sdp = resp.sdp().map(<[u8]>::to_vec);
-            // A's SDP for the c-realign re-INVITE-C offer.
-            let Some(a_leg) = ctx.caller_invite() else {
-                return Some(RuleHandleResult::unrecoverable());
-            };
-            let a_sdp = a_leg.sdp().unwrap_or_default();
-            // A's lines describe the offer only where it is her whole body.
-            let a_offer = Body::from_leg(a_sdp.to_vec(), ctx.call.a_leg().leg_id.to_string());
-            let a_offer = if a_sdp == a_leg.body().as_ref() {
-                a_offer.described_by(a_leg.headers())
-            } else {
-                a_offer
-            };
-
             let mut new_state = st.clone();
             new_state.phase = TransferPhase::CRealigning;
-            new_state.c_initial_sdp = c_initial_sdp;
+            new_state.c_initial_sdp = resp.sdp().map(<[u8]>::to_vec);
 
             let mut actions = vec![
                 RuleAction::ConfirmDialog { leg_id: c_leg_id.clone() },
@@ -115,11 +101,7 @@ pub(super) fn c_200_initial() -> RuleDefinition {
                     TimerKey::leg(call::TimerType::ReferReinviteAnswer, &c_leg_id),
                     TimerDelay::secs(ctx.config.refer_reinvite_answer_sec),
                 ),
-                RuleAction::SendReinvite {
-                    leg_id: c_leg_id.clone(),
-                    body: Some(a_offer),
-                    add_headers: vec![],
-                },
+                RuleAction::SendReinvite { leg_id: c_leg_id.clone(), body: None, add_headers: vec![] },
                 RuleAction::AddCdrEvent {
                     event_type: CdrEventType::Answer,
                     leg_id: c_leg_id,

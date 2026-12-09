@@ -19,7 +19,7 @@ stateDiagram-v2
     ARealigning --> ARealigning : timer ReferOverallSafety ⇒ cancel subscription-expiry · cancel both re-INVITE watchdogs · terminate (overall-safety watchdog rollback)
     ARealigning --> ARealigning : timer ReferReinviteAnswer [guard] ⇒ cancel overall-safety · terminate (a-realign timeout rollback)
     ARealigning --> [*] : INVITE 2xx (A) [guard] ⇒ ACK → A (a-realign answered) · ACK → C carrying A's answer (when held) · cancel A re-INVITE watchdog · cancel overall · merge A↔C (transfer complete) · BYE → B (release the referrer)
-    CRealigning --> ARealigning : INVITE 2xx (B) [leg Confirmed] [guard] ⇒ ACK → C (c-realign answered, held for A's answer when C offers) · re-INVITE → A (a-realign, C's active SDP, parked while A's dialog awaits an ACK) · cancel C / arm A re-INVITE watchdog
+    CRealigning --> ARealigning : INVITE 2xx (B) [leg Confirmed] [guard] ⇒ ACK → C (c-realign answered, held for A's answer when C offers) · re-INVITE → A (a-realign, C's offer, parked while A's dialog awaits an ACK) · cancel C / arm A re-INVITE watchdog
     CRealigning --> CRealigning : BYE (B) [guard] ⇒ 200 → B (the referrer leaves, the transfer goes on)
     CRealigning --> CRealigning : INVITE (A) ⇒ 491 → A (glare during realign)
     CRealigning --> CRealigning : INVITE (B) [guard] ⇒ 491 → C (glare during realign)
@@ -29,7 +29,7 @@ stateDiagram-v2
     CRealigning --> CRealigning : timeout  [guard] ⇒ cancel the re-INVITE watchdog · cancel overall-safety · terminate (c-realign timeout rollback)
     CRealigning --> CRealigning : timer ReferOverallSafety ⇒ cancel subscription-expiry · cancel both re-INVITE watchdogs · terminate (overall-safety watchdog rollback)
     CRealigning --> CRealigning : timer ReferReinviteAnswer ⇒ cancel overall-safety · terminate (c-realign timeout rollback)
-    CRinging --> CRealigning : INVITE 2xx (B) [leg Trying/Early] [guard] ⇒ ACK → C (answer initial INVITE) · NOTIFY terminated → referrer · re-INVITE → C (c-realign, A's SDP) · arm c-realign re-INVITE watchdog · cancel subscription-expiry · cancel C no-answer
+    CRinging --> CRealigning : INVITE 2xx (B) [leg Trying/Early] [guard] ⇒ ACK → C (answer initial INVITE) · NOTIFY terminated → referrer · re-INVITE → C (c-realign, offerless) · arm c-realign re-INVITE watchdog · cancel subscription-expiry · cancel C no-answer
     CRinging --> CRinging : INVITE 1xx (B) [guard]
     CRinging --> CRinging : REFER (B) ⇒ 491 → B (second REFER pending)
     CRinging --> CRinging : timer ReferOverallSafety ⇒ cancel subscription-expiry · cancel both re-INVITE watchdogs · terminate (overall-safety watchdog rollback)

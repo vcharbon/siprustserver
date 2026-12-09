@@ -10,6 +10,8 @@ use std::sync::Arc;
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{BodyUpdate, NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{settle_until, B2buaSut};
+
+use crate::common::transfer::transferee_answers;
 use scenario_harness::Harness;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::MediaType;
@@ -87,10 +89,8 @@ async fn the_transfer_targets_invite_is_typed_by_its_own_bytes() {
     bob.receive("NOTIFY").await.respond(200, "OK").await;
     let mut c_realign = charlie.receive("INVITE").await;
     c_realign.respond(200, "OK").with_sdp(CHARLIE_ANSWER).await;
-    charlie.receive("ACK").await;
     let mut a_realign = alice.receive("INVITE").await;
-    a_realign.respond(200, "OK").with_sdp(OFFER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, OFFER).await;
 
     let mut bye = alice_dialog.bye().await;
     charlie.receive("BYE").await.respond(200, "OK").await;

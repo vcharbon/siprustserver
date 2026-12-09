@@ -19,6 +19,8 @@
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
+
+use crate::common::transfer::transferee_answers;
 use scenario_harness::agent::ServerTxn;
 use scenario_harness::Harness;
 use sip_message::generators::InDialogMethod;
@@ -32,7 +34,8 @@ const CHARLIE_FIRST_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 127.0.0.1\r\ns=-
 // A's re-INVITE offer (a distinct media port so the relayed body is recognisable).
 const AREINVITE: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const AREINVITE_ANSWER: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20002 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
-const CHARLIE_ACTIVE_ANSWER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
+/// C's offer in its 2xx to the offerless c-realign re-INVITE.
+const CHARLIE_REALIGN_OFFER: &str ="v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const DTMF: &str = "Signal=5\r\nDuration=160\r\n";
 
 const CHARLIE_PORT: u16 = 5667;
@@ -272,7 +275,7 @@ async fn refer_gating_a_reinvite_c_realigning() {
 
     // Observe the c-realign re-INVITE toward C — pins us in c-realigning.
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
+    assert_reinvite(c_realign.request(), "", "b-2");
 
     // A glares during c-realigning — transfer-a-glare-reinvite returns 491.
     let mut a_glare =
@@ -280,13 +283,11 @@ async fn refer_gating_a_reinvite_c_realigning() {
     a_glare.expect(491).await;
 
     // Resume the c-realign exchange → a-realign re-INVITE toward A.
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
     // A answers with her own session's last description, the glared offer.
-    a_realign.respond(200, "OK").with_sdp(AREINVITE).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, AREINVITE).await;
 
     // Merge complete — A BYE tears down both peers.
     let mut alice_bye = alice_dialog.bye().await;
@@ -616,7 +617,7 @@ async fn refer_gating_second_refer_c_realigning() {
 
     // Observe the c-realign re-INVITE → pinned in c-realigning.
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
+    assert_reinvite(c_realign.request(), "", "b-2");
 
     // Second REFER mid c-realigning → 491 (transfer-reject-second-refer).
     let mut second_refer = bob_dialog
@@ -627,12 +628,10 @@ async fn refer_gating_second_refer_c_realigning() {
     second_refer.expect(491).await;
 
     // Resume and complete the transfer.
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
-    a_realign.respond(200, "OK").with_sdp(OFFER).await;
-    alice.receive("ACK").await;
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
+    transferee_answers(&mut a_realign, &alice, &charlie, OFFER).await;
 
     let mut alice_bye = alice_dialog.bye().await;
     charlie.receive("BYE").await.respond(200, "OK").await;

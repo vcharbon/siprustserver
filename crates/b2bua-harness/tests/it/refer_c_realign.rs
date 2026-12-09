@@ -1,13 +1,14 @@
 //! REFER c-realigning scenarios.
 //!
 //! Builds on the C-leg lifecycle of `refer_allow.rs` by adding the B2BUA-originated
-//! re-INVITE to C carrying A's SDP (the c-realign re-INVITE). The charlie UA
-//! therefore plays a UAS role for that re-INVITE. Once C answers 200 and the
-//! B2BUA ACKs, the phase advances to `a-realigning` and the B2BUA fires the
-//! a-realign re-INVITE toward A. These scenarios STOP once that a-realign INVITE
-//! lands (verifying its body is C's active answer and Contact carries `leg=a`);
-//! the a-realign 200 / merge live in `refer_full_transfer.rs`, and
-//! a happy case here answers it only to end the call.
+//! re-INVITE to C with no offer (the c-realign re-INVITE, RFC 3725 §4.1 flow I).
+//! The charlie UA therefore plays a UAS role for that re-INVITE and offers in
+//! its 2xx. The phase then advances to `a-realigning` and the B2BUA fires the
+//! a-realign re-INVITE toward A carrying C's offer; the ACK of C's 2xx waits
+//! for A's answer and carries it. These scenarios check that a-realign INVITE
+//! (its body is C's offer and its Contact carries `leg=a`); the a-realign 200 /
+//! merge live in `refer_full_transfer.rs`, and a happy case here answers it
+//! only to end the call.
 //!
 //! The rollback cases (CReject488, CTimeout) drive `begin-termination`, which
 //! BYEs all three confirmed legs (alice, bob, charlie).
@@ -17,6 +18,7 @@ use std::time::Duration;
 use b2bua_harness::{settle_until, B2buaSut};
 
 use crate::common::sdp::apart_from_origin;
+use crate::common::transfer::transferee_answers;
 use scenario_harness::agent::ServerTxn;
 use scenario_harness::{Agent, Dialog, Harness};
 use sip_message::generators::InDialogMethod;
@@ -27,12 +29,15 @@ const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0
 /// The transfer target's answer to its INVITE: its own session, which its
 /// later answers on that dialog continue (RFC 3264 §8).
 const CHARLIE_FIRST_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
-// C's active answer to the c-realign re-INVITE (sendrecv on C's real port). The
-// a-realign re-INVITE toward A must carry *this* body (not the initial held
-// answer) — the one-way-audio guard.
-const CHARLIE_ACTIVE_ANSWER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
+/// C's offer in its 2xx to the offerless c-realign re-INVITE (sendrecv on C's
+/// real port). The a-realign re-INVITE toward A carries this body, not C's
+/// held first answer, which would leave A inactive.
+const CHARLIE_REALIGN_OFFER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
-// A's answer to the a-realign re-INVITE.
+/// The body of the c-realign re-INVITE: none, C makes the offer.
+const OFFERLESS: &str = "";
+
+/// A's answer to the a-realign re-INVITE.
 const ALICE_REALIGN_ANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
 const CHARLIE_PORT: u16 = 5667;
@@ -145,20 +150,17 @@ async fn refer_allow_c_realign_happy() {
     assert_notify(&nterm, "terminated", "SIP/2.0 200");
     nterm.respond(200, "OK").await;
 
-    // B2BUA re-INVITEs C with A's exact SDP, CSeq bumped, Contact tagged leg=b-2.
+    // B2BUA re-INVITEs C with no offer, CSeq bumped, Contact tagged leg=b-2.
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
-    // C answers the c-realign re-INVITE with its active sendrecv answer.
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
+    // C offers its active sendrecv session in its 2xx.
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
-    // Phase → a-realigning: B2BUA re-INVITEs A with C's active answer, Contact
-    // leg=a.
+    // Phase → a-realigning: B2BUA re-INVITEs A with C's offer, Contact leg=a.
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
     end_transferred_call(&mut alice_dialog, &bob, &charlie).await;
 
     settle_until(|| b2bua.is_reaped()).await;
@@ -210,7 +212,7 @@ async fn refer_allow_c_realign_c_reject_488() {
 
     // C rejects the c-realign re-INVITE with 488; the UAC txn layer auto-ACKs.
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
     c_realign.respond(488, "Not Acceptable Here").await;
     charlie.receive("ACK").await;
 
@@ -276,7 +278,7 @@ async fn refer_allow_c_realign_c_timeout() {
 
     // Observe the c-realign re-INVITE arrival but never answer it.
     let c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
 
     // Advance past the 32s refer_reinvite_answer watchdog → rollback.
     h.advance(Duration::from_secs(33)).await;
@@ -346,26 +348,24 @@ async fn refer_allow_c_realign_c_glare() {
 
     // Receive the B2BUA's c-realign re-INVITE so we are firmly in c-realigning.
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
 
     // Before answering, C fires its own re-INVITE — glare. B2BUA replies 491.
     let mut c_glare = charlie_dialog
         .send_request(InDialogMethod::Invite)
-        .with_sdp(CHARLIE_ACTIVE_ANSWER)
+        .with_sdp(CHARLIE_REALIGN_OFFER)
         .send()
         .await;
     c_glare.expect(491).await;
 
     // Resume the B2BUA-originated c-realign exchange.
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
-    // Phase → a-realigning: B2BUA re-INVITEs A with C's active answer, leg=a.
+    // Phase → a-realigning: B2BUA re-INVITEs A with C's offer, leg=a.
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
     end_transferred_call(&mut alice_dialog, &bob, &charlie).await;
 
     settle_until(|| b2bua.is_reaped()).await;
@@ -417,7 +417,7 @@ async fn refer_allow_c_realign_b_non_bye() {
 
     // Receive the B2BUA's c-realign re-INVITE so we are firmly in c-realigning.
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
 
     // B sends an in-dialog INFO during c-realigning → rejected 481.
     let mut b_info = bob_dialog
@@ -427,15 +427,13 @@ async fn refer_allow_c_realign_b_non_bye() {
         .await;
     b_info.expect(481).await;
 
-    // Finish the c-realign exchange — C 200 → ACK → phase a-realigning.
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    // Finish the c-realign exchange — C's offering 200 → phase a-realigning.
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
     end_transferred_call(&mut alice_dialog, &bob, &charlie).await;
 
     settle_until(|| b2bua.is_reaped()).await;
@@ -443,14 +441,14 @@ async fn refer_allow_c_realign_b_non_bye() {
     let _ = h.finish().await;
 }
 
-// ── 6. The answer C gives the c-realign reaches A whole ─────────────────
+// ── 6. The offer C gives the c-realign reaches A whole ──────────────────
 
 /// C answers the c-realign re-INVITE with a `multipart/mixed` body framing its
-/// active answer beside another part, stating its MIME framing and the body's
-/// role. The a-realign re-INVITE carries that body as C sent it: the same media
+/// offer beside another part, stating its MIME framing and the body's role.
+/// The a-realign re-INVITE carries that body as C sent it: the same media
 /// type, the same lines describing it (RFC 3261 §20.11 / §20.15, RFC 2045 §4).
 #[tokio::test]
-async fn refer_allow_c_realign_carries_the_answer_whole() {
+async fn refer_allow_c_realign_carries_the_offer_whole() {
     let h = Harness::with_transit_delay("refer-allow-c-realign-whole-answer", 1);
     let alice = h.agent("alice", "127.0.0.1:5936").await;
     let bob = h.agent("bob", "127.0.0.1:5946").await;
@@ -485,12 +483,12 @@ async fn refer_allow_c_realign_carries_the_answer_whole() {
         &[
             sip_message::MultipartPart::new(
                 "application/sdp",
-                CHARLIE_ACTIVE_ANSWER.as_bytes().to_vec(),
+                CHARLIE_REALIGN_OFFER.as_bytes().to_vec(),
             ),
             sip_message::MultipartPart::new("application/vnd.example.data", b"AB".to_vec()),
         ],
     )
-    .expect("the answer frames");
+    .expect("the offer frames");
     let mut c_realign = charlie.receive("INVITE").await;
     c_realign
         .respond(200, "OK")
@@ -498,7 +496,6 @@ async fn refer_allow_c_realign_carries_the_answer_whole() {
         .with_header("Content-Disposition", "session;handling=required")
         .with_body(&framed.content_type, framed.body.clone())
         .await;
-    charlie.receive("ACK").await;
 
     let mut a_realign = alice.receive("INVITE").await;
     let req = a_realign.request().clone();
@@ -515,8 +512,7 @@ async fn refer_allow_c_realign_carries_the_answer_whole() {
     let body = String::from_utf8_lossy(req.body()).into_owned();
     assert!(body.contains("application/vnd.example.data"), "the body whole: {body}");
 
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
     end_transferred_call(&mut alice_dialog, &bob, &charlie).await;
 
     settle_until(|| b2bua.is_reaped()).await;
@@ -529,8 +525,8 @@ async fn refer_allow_c_realign_carries_the_answer_whole() {
 /// C re-sends the 2xx to the INVITE that dialled it (§13.3.1.4, its ACK in
 /// flight) while the c-realign re-INVITE is pending. The copy answers the
 /// earlier CSeq, not the re-INVITE (RFC 3261 §12.2.1.2): the realign waits
-/// for C's own answer to the re-INVITE, and the a-realign re-INVITE toward A
-/// carries that active answer, never the held first one. The copy draws its
+/// for C's own 2xx to the re-INVITE, and the a-realign re-INVITE toward A
+/// carries the offer of that 2xx, never the held first answer. The copy draws its
 /// re-ACK (§13.2.2.4): the ACK of that first 2xx, the same datagram.
 #[tokio::test(start_paused = true)]
 async fn refer_allow_c_realign_ignores_a_copy_of_the_first_2xx() {
@@ -564,7 +560,7 @@ async fn refer_allow_c_realign_ignores_a_copy_of_the_first_2xx() {
     bob.receive("NOTIFY").await.respond(200, "OK").await;
 
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
 
     let acks_to_charlie = |from: usize| -> Vec<Vec<u8>> {
         h.wire_entries()
@@ -597,14 +593,12 @@ async fn refer_allow_c_realign_ignores_a_copy_of_the_first_2xx() {
     );
     charlie.drain().await;
 
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
     end_transferred_call(&mut alice_dialog, &bob, &charlie).await;
 
     settle_until(|| b2bua.is_reaped()).await;
@@ -666,10 +660,9 @@ async fn refer_allow_a_realign_ignores_a_copy_of_an_earlier_2xx() {
     charlie.receive("ACK").await;
     bob.receive("NOTIFY").await.respond(200, "OK").await;
     let mut c_realign = charlie.receive("INVITE").await;
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
     let acks_to_alice = |from: usize| -> Vec<Vec<u8>> {
         h.wire_entries()
@@ -700,8 +693,7 @@ async fn refer_allow_a_realign_ignores_a_copy_of_an_earlier_2xx() {
     );
     alice.drain().await;
 
-    a_realign.respond(200, "OK").with_sdp(ALICE_LATER_REALIGN_ANSWER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_LATER_REALIGN_ANSWER).await;
     end_transferred_call(&mut alice_dialog, &bob, &charlie).await;
 
     settle_until(|| b2bua.is_reaped()).await;

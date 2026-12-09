@@ -12,6 +12,8 @@
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
+
+use crate::common::transfer::transferee_answers;
 use scenario_harness::agent::ServerTxn;
 use scenario_harness::Harness;
 use sip_message::generators::InDialogMethod;
@@ -22,7 +24,8 @@ const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0
 /// The transfer target's answer to its INVITE: its own session, which its
 /// later answers on that dialog continue (RFC 3264 §8).
 const CHARLIE_FIRST_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
-const CHARLIE_ACTIVE_ANSWER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
+/// C's offer in its 2xx to the offerless c-realign re-INVITE.
+const CHARLIE_REALIGN_OFFER: &str ="v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const ALICE_REALIGN_ANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
 const CHARLIE_PORT: u16 = 6093;
@@ -149,11 +152,9 @@ async fn unanswered_notify_ends_the_subscription() {
     charlie_uas.respond(200, "OK").with_sdp(CHARLIE_FIRST_ANSWER).await;
     charlie.receive("ACK").await;
     let mut c_realign = charlie.receive("INVITE").await;
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
     let mut a_realign = alice.receive("INVITE").await;
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
     bob.receive("BYE").await.respond(200, "OK").await;
     tokio::time::sleep(Duration::from_millis(50)).await;
 

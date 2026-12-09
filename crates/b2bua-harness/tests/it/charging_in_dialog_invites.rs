@@ -11,6 +11,8 @@ use std::sync::Arc;
 use b2bua::decision::test_adapter::{route_to, route_to_processing_refer, route_to_with_18x};
 use b2bua::decision::{default_call_refer, HeaderUpdate, NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{hangup, settle_until, B2buaSut};
+
+use crate::common::transfer::transferee_answers;
 use call::features::{ChargingVectorFeature, RelayFirst18xStrategy, StatedHeaders};
 use scenario_harness::{Agent, Dialog, Harness};
 use sip_message::generators::InDialogMethod;
@@ -22,7 +24,8 @@ const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0
 /// The transfer target's answer to its INVITE: its own session, which its
 /// later answers on that dialog continue (RFC 3264 §8).
 const CHARLIE_FIRST_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
-const CHARLIE_ANSWER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
+/// C's offer in its 2xx to the offerless c-realign re-INVITE.
+const CHARLIE_OFFER: &str ="v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const ALICE_REANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
 const ORIGINATOR_OWN: &str = "icid-value=edge-0001;icid-generated-at=edge.example.com";
@@ -114,13 +117,11 @@ async fn transfer_stating(
 
     let mut c_realign = charlie.receive("INVITE").await;
     let charlie_reinvite = vectors(c_realign.request());
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ANSWER).await;
-    charlie.receive("ACK").await;
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_OFFER).await;
 
     let mut a_realign = alice.receive("INVITE").await;
     let alice_reinvite = a_realign.request().clone();
-    a_realign.respond(200, "OK").with_sdp(ALICE_REANSWER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REANSWER).await;
     hang_up(&mut alice_dialog, &bob, &charlie).await;
 
     settle_until(|| b2bua.is_reaped()).await;

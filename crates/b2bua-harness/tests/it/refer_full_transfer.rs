@@ -1,21 +1,27 @@
 //! REFER full-transfer scenarios.
 //!
 //! Drive the complete A↔B↔C transfer through both re-INVITEs to completion
-//! (`merge(a, c)`) or to rollback on any failure in the a-realign phase. Slices
-//! 5a+5b established everything up to the a-realign re-INVITE toward A; this
-//! file exercises A's RESPONSE to that re-INVITE and the merge/teardown:
+//! (`merge(a, c)`) or to rollback on any failure in the a-realign phase. The
+//! c-realign re-INVITE carries no offer, C offers in its 2xx, and the ACK of
+//! that 2xx waits for A's answer to the a-realign re-INVITE (RFC 3725 §4.1);
+//! this file exercises A's RESPONSE to that re-INVITE and the merge/teardown:
 //!
-//!   1. FullHappy        — A 200 → ACK A, merge(a, c), BYE B; A's BYE reaches C.
-//!   2. FullARejectRealign — A 488 → rollback BYEs all three legs.
+//!   1. FullHappy        — A 200 → ACK A, ACK C with her answer, merge(a, c),
+//!      BYE B; A's BYE reaches C.
+//!   2. FullARejectRealign — A 488 → C's ACK rejects its offer, rollback BYEs
+//!      all three legs.
 //!   3. FullAGlareReinvite — A glares (re-INVITE) mid a-realigning → 491, resume.
-//!   4. FullABye         — A BYEs before answering → relay-bye BYEs B + C.
-//!   5. FullATimeout     — A never answers (32s watchdog) → rollback BYEs all 3.
+//!   4. FullABye         — A BYEs before answering → C's ACK rejects its offer,
+//!      relay-bye BYEs B + C.
+//!   5. FullATimeout     — A never answers (watchdog bounded to 60·T1 while
+//!      C's ACK waits) → rollback BYEs all 3.
 
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
 
 use crate::common::sdp::apart_from_origin;
+use crate::common::transfer::{target_released, transferee_answers};
 use scenario_harness::agent::ServerTxn;
 use scenario_harness::Harness;
 use sip_message::generators::InDialogMethod;
@@ -26,10 +32,12 @@ const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0
 /// The transfer target's answer to its INVITE: its own session, which its
 /// later answers on that dialog continue (RFC 3264 §8).
 const CHARLIE_FIRST_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
-// C's active answer to the c-realign re-INVITE (sendrecv on C's real port). The
-// a-realign re-INVITE toward A must carry *this* body (the one-way-audio guard).
-const CHARLIE_ACTIVE_ANSWER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
-// A's answer to the a-realign re-INVITE (A accepts C's media).
+/// C's offer in its 2xx to the offerless c-realign re-INVITE (sendrecv on C's
+/// real port). The a-realign re-INVITE toward A carries this body.
+const CHARLIE_REALIGN_OFFER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
+/// The body of the c-realign re-INVITE: none, C makes the offer.
+const OFFERLESS: &str = "";
+/// A's answer to the a-realign re-INVITE (A accepts C's media).
 const ALICE_REALIGN_ANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
 const CHARLIE_PORT: u16 = 5667;
@@ -126,17 +134,15 @@ async fn refer_allow_full_happy() {
     assert_notify(&nterm, "terminated", "SIP/2.0 200");
     nterm.respond(200, "OK").await;
 
-    // c-realign re-INVITE C with A's SDP; C answers its active sendrecv answer.
+    // c-realign re-INVITE C with no offer; C offers its active sendrecv session.
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
-    // a-realign re-INVITE A carries C's active answer, Contact leg=a.
+    // a-realign re-INVITE A carries C's offer, Contact leg=a.
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    alice.receive("ACK").await;
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
     bob.receive("BYE").await.respond(200, "OK").await;
 
     let mut alice_bye = alice_dialog.bye().await;
@@ -214,14 +220,12 @@ async fn refer_allow_full_c_reliable_provisional_is_acknowledged_by_the_stack() 
     nterm.respond(200, "OK").await;
 
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    alice.receive("ACK").await;
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
     bob.receive("BYE").await.respond(200, "OK").await;
 
     let mut alice_bye = alice_dialog.bye().await;
@@ -281,21 +285,21 @@ async fn refer_allow_full_a_reject_realign() {
     nterm.respond(200, "OK").await;
 
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
     // A rejects the a-realign re-INVITE 488; the UAC txn layer auto-ACKs.
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
     a_realign.respond(488, "Not Acceptable Here").await;
     // B2BUA (the re-INVITE UAC) ACKs A's 488.
     alice.receive("ACK").await;
 
-    // Rollback — begin-termination BYEs alice, bob and charlie.
+    // Rollback — C's ACK rejects its offer, begin-termination BYEs alice, bob
+    // and charlie.
     alice.receive("BYE").await.respond(200, "OK").await;
     bob.receive("BYE").await.respond(200, "OK").await;
-    charlie.receive("BYE").await.respond(200, "OK").await;
+    target_released(&charlie).await;
 
     let _ = &mut alice_dialog;
     settle_until(|| b2bua.is_reaped()).await;
@@ -346,13 +350,12 @@ async fn refer_allow_full_a_glare_reinvite() {
     nterm.respond(200, "OK").await;
 
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
     // Observe the a-realign re-INVITE before answering.
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
     // A glares — fires its own re-INVITE mid a-realigning. B2BUA replies 491.
     let mut a_glare = alice_dialog
@@ -362,8 +365,7 @@ async fn refer_allow_full_a_glare_reinvite() {
         .await;
     a_glare.expect(491).await;
 
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
     bob.receive("BYE").await.respond(200, "OK").await;
 
     let mut alice_bye = alice_dialog.bye().await;
@@ -420,19 +422,18 @@ async fn refer_allow_full_a_bye_during_a_realign() {
     nterm.respond(200, "OK").await;
 
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
     // Observe the a-realign re-INVITE but A hangs up instead of answering.
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
     let mut alice_bye = alice_dialog.bye().await;
     alice_bye.expect(200).await;
 
     bob.receive("BYE").await.respond(200, "OK").await;
-    charlie.receive("BYE").await.respond(200, "OK").await;
+    target_released(&charlie).await;
 
     let _ = &mut a_realign;
     settle_until(|| b2bua.is_reaped()).await;
@@ -440,12 +441,13 @@ async fn refer_allow_full_a_bye_during_a_realign() {
     let _ = h.finish().await;
 }
 
-// ── 5. A never answers the a-realign re-INVITE → 32s watchdog rollback ───
+// ── 5. A never answers the a-realign re-INVITE → watchdog rollback ───────
 //
-// We drive the exact 32s `refer_reinvite_answer` deadline and tolerate the
-// INVITE/CANCEL/BYE retransmits the crossed deadline emits (the watchdog rule
-// and the INVITE Timer B can both fire near 32s). The assertion that all three
-// legs are BYE'd is NOT relaxed.
+// C's ACK waits for A's answer, so the `refer_reinvite_answer` watchdog runs
+// 60·T1 (30 s) from C's 2xx, inside C's 64·T1 give-up and ahead of the
+// a-realign INVITE's Timer B (32 s). We drive that deadline and tolerate the
+// INVITE/CANCEL/BYE retransmits it emits. C's ACK rejects its offer before
+// the BYE; the assertion that all three legs are BYE'd is NOT relaxed.
 
 #[tokio::test(start_paused = true)]
 async fn refer_allow_full_a_reinvite_timeout() {
@@ -488,16 +490,15 @@ async fn refer_allow_full_a_reinvite_timeout() {
     nterm.respond(200, "OK").await;
 
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFER, "b-2");
-    c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE_ANSWER).await;
-    charlie.receive("ACK").await;
+    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
     // Observe the a-realign re-INVITE arrival but never answer it.
     let a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_ACTIVE_ANSWER, "a");
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
-    // Advance past the 32s refer_reinvite_answer watchdog → rollback.
-    h.advance(Duration::from_secs(33)).await;
+    // Advance past the 30s held-ACK bound of the watchdog → rollback.
+    h.advance(Duration::from_secs(30)).await;
 
     // begin-termination BYEs alice + bob + charlie. Tolerate the re-INVITE /
     // CANCEL / BYE retransmits the crossed deadline emits.
@@ -507,11 +508,7 @@ async fn refer_allow_full_a_reinvite_timeout() {
         .respond(200, "OK")
         .await;
     bob.receive_tolerating("BYE", &["INVITE", "CANCEL", "OPTIONS"]).await.respond(200, "OK").await;
-    charlie
-        .receive_tolerating("BYE", &["INVITE", "CANCEL", "OPTIONS"])
-        .await
-        .respond(200, "OK")
-        .await;
+    target_released(&charlie).await;
 
     let _ = &mut alice_dialog;
     settle_until(|| b2bua.is_reaped()).await;

@@ -1,7 +1,8 @@
-//! CRealigning / ARealigning phases: re-INVITE C onto A's SDP, then re-INVITE
-//! A onto C's active answer, and merge A↔C on success. Each realign step has a
-//! 200 / fail / timeout triple; failures roll the whole call back
-//! (begin-termination BYEs A, B and C).
+//! CRealigning / ARealigning phases (RFC 3725 §4.1, flow I): an offerless
+//! re-INVITE draws C's offer in its 2xx, the a-realign re-INVITE carries that
+//! offer to A, and the ACK of C's 2xx carries A's answer; A↔C merge on
+//! success. Each realign step has a 200 / fail / timeout triple; failures roll
+//! the whole call back (begin-termination BYEs A, B and C).
 
 use b2bua_sdk::sm_rule;
 use call::{CdrEventType, Direction, LegState, TerminationCause, TimeoutKind, TransferPhase};
@@ -25,9 +26,9 @@ const HELD_ACK_BOUND_MS: u64 = (64 - 4) * sip_retransmit::timers::T1;
 /// (the initial INVITE answered trying/early). A copy of the 2xx to C's
 /// first INVITE (RFC 3261 §13.3.1.4) answers nothing pending
 /// ([`RuleContext::answers_last_sent_invite`]); it is `re-ack-earlier-2xx`'s.
-/// Where the re-INVITE carried no offer and C offers in its 2xx, C's ACK
-/// waits for A's answer to the a-realign re-INVITE, which carries C's offer
-/// (RFC 3725 §4.1, flow I), and A's watchdog runs at most
+/// The a-realign re-INVITE carries C's 2xx description to A. Where that 2xx
+/// makes the offer (the re-INVITE carried none, RFC 3264 §4), C's ACK waits
+/// for A's answer (RFC 3725 §4.1, flow I), and A's watchdog runs at most
 /// [`HELD_ACK_BOUND_MS`]; otherwise C is ACKed bare now. While A's dialog
 /// awaits an ACK, hers or B's of her 2xx, the a-realign re-INVITE waits in
 /// the transfer state and leaves on that ACK ([`a_realign_on_ack`]), under
@@ -42,7 +43,7 @@ pub(super) fn c_realign_200() -> RuleDefinition {
         transitions: [ Phase::CRealigning => Phase::ARealigning ],
         effects: [
             Effect::Originate { method: Method::Ack, label: "ACK → C (c-realign answered; held for A's answer when C offers)" },
-            Effect::Originate { method: Method::Invite, label: "re-INVITE → A (a-realign, C's active SDP; parked while A's dialog awaits an ACK)" },
+            Effect::Originate { method: Method::Invite, label: "re-INVITE → A (a-realign, C's offer; parked while A's dialog awaits an ACK)" },
             Effect::GuardTimer { timer: call::TimerType::ReferReinviteAnswer, scope: call::TimerScopeKind::Leg, label: "cancel C / arm A re-INVITE watchdog" },
         ],
         matcher: Match::response()
@@ -58,11 +59,6 @@ pub(super) fn c_realign_200() -> RuleDefinition {
             let st = state(ctx)?.clone();
             let resp = ctx.response()?;
             let c_leg_id = st.c_leg_id.clone()?;
-
-            // Offer A the active SDP C just answered on the c-realign
-            // re-INVITE (sendrecv, C's real port/codec) so A enables its
-            // send path. C's *initial* held answer would leave A inactive →
-            // one-way audio.
             let c_realign_sdp = resp.body().clone();
             let watchdog = TimerDelay::secs(ctx.config.refer_reinvite_answer_sec);
             let watchdog = if offers_to_its_ack(ctx, &c_leg_id) {
