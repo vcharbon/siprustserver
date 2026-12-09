@@ -139,8 +139,8 @@ pub enum Ending {
     /// The callee never answers the caller's PRACK; the caller BYEs once every
     /// PRACK transaction timed out (RFC 3261 §17.1.2.2).
     PrackUnanswered,
-    /// The transferor never answers its REFER's NOTIFYs; the caller BYEs the
-    /// target once every NOTIFY transaction timed out (RFC 6665 §4.1.2.2).
+    /// The transferor never answers its REFER's NOTIFYs; the caller BYEs once
+    /// every NOTIFY transaction timed out (RFC 6665 §4.1.2.2).
     NotifyUnanswered,
 }
 
@@ -291,8 +291,9 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
         return Err("a silent PRACK needs one reliable early dialog with nothing sent on it");
     }
     let notify = cell.ending == Ending::NotifyUnanswered;
-    if notify && (cell.transfer != Transferred::Blind || cell.after != AfterAnswer::Bye) {
-        return Err("an unanswered NOTIFY needs a plain blind transfer and nothing else");
+    let plain = matches!(cell.transfer, Transferred::Blind | Transferred::Declined);
+    if notify && (!plain || cell.after != AfterAnswer::Bye) {
+        return Err("an unanswered NOTIFY needs a transfer with no hang-up, and nothing else");
     }
     if notify && cell.talk != Talk::Short {
         return Err("an unanswered NOTIFY's call talks past its timeout on its own");

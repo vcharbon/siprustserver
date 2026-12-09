@@ -44,8 +44,9 @@ pub enum Teardown {
     PrackUnanswered { after: DwellKnob },
     /// The transferor never answers the NOTIFYs of its REFER's subscription:
     /// each NOTIFY's Timer F ends the subscription alone (RFC 6665 §4.1.2.2),
-    /// and the caller, merged with the target, BYEs after the dwell. Only a
-    /// plain blind transfer precedes it.
+    /// and the caller BYEs after the dwell: to the target she was merged with,
+    /// or, the target declining, to the transferor whose dialog carries the
+    /// call still. Only a transfer with no hang-up precedes it.
     NotifyUnanswered { after: DwellKnob },
     /// No teardown goal — only legal for terminal establishments.
     None,
