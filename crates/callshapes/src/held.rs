@@ -82,8 +82,17 @@ fn ring_unheard() -> Barrier {
     Barrier::pred("ring_unheard", |s| s.leg("alice").ring_lost_unheard())
 }
 
+/// `guard`, once `role` awaits no final of a request of its own on the dialog:
+/// sent beside an earlier one (a PRACK), a network holding that one lets the
+/// later overtake it, and the earlier is refused for its lower CSeq (RFC 3261
+/// §12.2.2).
+fn own_finals_in(guard: Barrier, role: &'static str) -> Barrier {
+    Barrier::pred(guard.name(), move |s| guard.holds(s) && !s.leg_awaits_own_final(role))
+}
+
 /// `count` early requests `by` sends one after another, each on the previous
-/// one's 2xx; the gate becomes "all answered". Under unreliable provisionals
+/// one's 2xx and once its sender awaits no other final; the gate becomes "all
+/// answered". Under unreliable provisionals
 /// the caller's wait for her own ringing, and are skipped when it was lost
 /// before she rang ([`ring_unheard`]); the gate then holds too.
 pub(crate) fn compile_early(
@@ -110,6 +119,7 @@ pub(crate) fn compile_early(
     for i in 0..count {
         let guard =
             if i == 0 { b.gate.clone() } else { answered("early_exchanged", role, name, base + i) };
+        let guard = own_finals_in(guard, role);
         let step = GoalStep::EarlyRequest { method, fork };
         let goal = if unheard {
             Goal::new(rang_and(guard), step).unless(ring_unheard())
