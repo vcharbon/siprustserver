@@ -3,7 +3,7 @@
 //! are the readers every emission site shares.
 
 use sip_message::header::{HeaderName, HeaderValue, MediaType};
-use sip_message::{DescriptionAt, SipHeader, SipRequest, SipStr};
+use sip_message::{generators, DescriptionAt, SipHeader, SipRequest, SipResponse, SipStr};
 
 use b2bua_sdk::model::Body;
 
@@ -88,6 +88,25 @@ pub fn describe_body(headers: &mut Vec<SipHeader>, sent: &[u8], descriptors: &[S
     headers.extend(
         descriptors.iter().filter(|d| !stated.iter().any(|name| name.matches(&d.name))).cloned(),
     );
+}
+
+/// `resp`'s body with its session description left out
+/// ([`sip_message::detach_description`]): the bytes, their media type, and the
+/// lines the relayed message states to describe them. A part line that is no
+/// entity header of the message is left out.
+pub fn without_description(resp: &SipResponse) -> (Vec<u8>, Option<MediaType>, Vec<SipHeader>) {
+    let described: Vec<(String, String)> = generators::body_descriptors(resp.headers())
+        .into_iter()
+        .map(|h| (h.name.to_string(), h.value.to_string()))
+        .collect();
+    let content_type = resp.raw(HeaderName::ContentType).next();
+    let rest = sip_message::detach_description(content_type, &described, resp.body());
+    let lines = rest
+        .headers
+        .into_iter()
+        .map(|(name, value)| SipHeader { name: name.into(), value: value.into() })
+        .collect();
+    (rest.body, rest.content_type.as_deref().and_then(media_type), lines)
 }
 
 /// Whether the INVITE minted from `a_invite` under `body_override` makes an

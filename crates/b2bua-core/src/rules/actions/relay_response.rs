@@ -29,12 +29,15 @@ pub(super) struct Relaying<'a> {
     pub source_leg_id: String,
     pub status: u16,
     pub reason: String,
-    /// The body relayed toward alice: dropped (bare-180 downgrade, a
-    /// provisional describing an older version of her session), replaced by a
-    /// staged policy body (fake-prack cached SDP on the 200 OK), or the
-    /// response's own body verbatim.
+    /// The body relayed toward alice: dropped (bare-180 downgrade), its
+    /// description left out (a provisional describing an older version of her
+    /// session), replaced by a staged policy body (fake-prack cached SDP on the
+    /// 200 OK), or the response's own body verbatim.
     pub body: Vec<u8>,
     pub content_type: Option<MediaType>,
+    /// The lines describing a body left without its description, stated on
+    /// the relayed message in place of the source's.
+    pub descriptors: Vec<SipHeader>,
     /// What the relayed message carries where THIS response had a body, which
     /// decides how much of the set describing it travels (§16.6): a staged
     /// body of the same role keeps the header stating that role, a dropped
@@ -61,8 +64,13 @@ impl<'a> Relaying<'a> {
         transform: &'a MessageTransform,
         resp: &'a SipResponse,
     ) -> Self {
+        let mut descriptors = Vec::new();
         let (body, content_type, source_body) = if transform.drop_body {
             (vec![], None, SourceBody::Dropped)
+        } else if transform.drop_description {
+            let (body, content_type, lines) = relay::without_description(resp);
+            descriptors = lines;
+            (body, content_type, SourceBody::Dropped)
         } else if let Some(call::PolicyUpdateBody::Bytes(b)) = call.policy_update_body.take() {
             (b, Some(relay::sdp()), SourceBody::Replaced)
         } else {
@@ -75,7 +83,10 @@ impl<'a> Relaying<'a> {
         };
         let disposition = match source_body {
             SourceBody::Verbatim => resp.raw(HeaderName::ContentDisposition).next(),
-            SourceBody::Replaced | SourceBody::Dropped => None,
+            SourceBody::Replaced | SourceBody::Dropped => descriptors
+                .iter()
+                .find(|line| HeaderName::ContentDisposition.matches(&line.name))
+                .map(|line| line.value.as_str()),
         };
         let carried_sdp = content_type
             .as_ref()
@@ -95,6 +106,7 @@ impl<'a> Relaying<'a> {
             reason: transform.reason.clone().unwrap_or_else(|| resp.reason().to_string()),
             body,
             content_type,
+            descriptors,
             source_body,
             carried_sdp,
             cseq_num: cseq.seq() as i64,
@@ -106,9 +118,10 @@ impl<'a> Relaying<'a> {
     /// Passthrough headers minus any the transform suppresses (e.g.
     /// Require/RSeq on a bare-180 downgrade), plus any the transform stamps
     /// with replace semantics (Allow/Supported on the synthetic 200 / resync
-    /// re-INVITE, `promote18xPemTo200`). A stamped line the wire cannot carry,
-    /// or a single-valued header stamped twice, is left out as though never
-    /// stated, the skip reported on `fx`.
+    /// re-INVITE, `promote18xPemTo200`), plus the [`Self::descriptors`] of a
+    /// body left without its description. A stamped line the wire cannot
+    /// carry, or a single-valued header stamped twice, is left out as though
+    /// never stated, the skip reported on `fx`.
     pub(super) fn passthrough(
         &self,
         fx: &mut HandlerEffects,
@@ -129,6 +142,7 @@ impl<'a> Relaying<'a> {
             })
             .collect();
         out.extend(stamped);
+        relay::describe_body(&mut out, &self.body, &self.descriptors);
         out
     }
 }
@@ -409,7 +423,7 @@ impl ActionExecutor<'_> {
             reason: Some("Ringing".to_string()),
             drop_body: true,
             remove_headers: vec![HeaderName::Require, HeaderName::RSeq, HeaderName::PEarlyMedia],
-            add_headers: vec![],
+            ..MessageTransform::default()
         };
         if let call::helpers::RelayPeer::Leg { leg_id, dialog } = resolve_peer(call, ctx) {
             self.relay_to(call, fx, ctx, &leg_id, &transform, dialog);

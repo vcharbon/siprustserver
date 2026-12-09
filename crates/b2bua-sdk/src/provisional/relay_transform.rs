@@ -10,7 +10,7 @@ use crate::model::{MessageTransform, RuleContext};
 /// without its session description where [`goes_back_a_version`], as it came
 /// otherwise. The provisional itself still goes, reliable or not (RFC 3262 §5).
 pub fn relay_transform(ctx: &RuleContext) -> MessageTransform {
-    MessageTransform { drop_body: goes_back_a_version(ctx), ..MessageTransform::default() }
+    MessageTransform { drop_description: goes_back_a_version(ctx), ..MessageTransform::default() }
 }
 
 /// Whether the event's response describes the session this stack last sent on

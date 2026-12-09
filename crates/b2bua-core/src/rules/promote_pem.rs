@@ -160,6 +160,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                     status: Some(200),
                     reason: Some("OK".to_string()),
                     drop_body: false,
+                    drop_description: false,
                     remove_headers: vec![
                         HeaderName::Require,
                         HeaderName::RSeq,

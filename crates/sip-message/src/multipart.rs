@@ -3,7 +3,7 @@
 //! at every nesting level ([`Multipart::read`]). Every reader here is a view
 //! of it, and a body that does not read holds no parts and no description,
 //! and lies outside every part. Every writer ([`compose`](fn@compose),
-//! [`attach`](fn@attach)) checks
+//! [`attach`](fn@attach), [`detach`](fn@detach)) checks
 //! its drafts as parts ([`Part`]'s `TryFrom<&MultipartPart>`), frames them,
 //! and reads the bytes back to the same parts before they leave.
 //!
@@ -38,6 +38,11 @@ pub(crate) mod coding;
 
 mod compose;
 pub use compose::{compose, Composed, MultipartError};
+
+mod detach;
+pub use detach::detach;
+#[cfg(test)]
+mod detach_tests;
 
 mod description;
 
