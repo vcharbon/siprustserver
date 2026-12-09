@@ -150,13 +150,10 @@ async fn refer_allow_c_realign_happy() {
     assert_notify(&nterm, "terminated", "SIP/2.0 200");
     nterm.respond(200, "OK").await;
 
-    // B2BUA re-INVITEs C with no offer, CSeq bumped, Contact tagged leg=b-2.
     let mut c_realign = charlie.receive("INVITE").await;
     assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
-    // C offers its active sendrecv session in its 2xx.
     c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
-    // Phase → a-realigning: B2BUA re-INVITEs A with C's offer, Contact leg=a.
     let mut a_realign = alice.receive("INVITE").await;
     assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
@@ -361,7 +358,6 @@ async fn refer_allow_c_realign_c_glare() {
     // Resume the B2BUA-originated c-realign exchange.
     c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
-    // Phase → a-realigning: B2BUA re-INVITEs A with C's offer, leg=a.
     let mut a_realign = alice.receive("INVITE").await;
     assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
@@ -427,7 +423,6 @@ async fn refer_allow_c_realign_b_non_bye() {
         .await;
     b_info.expect(481).await;
 
-    // Finish the c-realign exchange — C's offering 200 → phase a-realigning.
     c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
     let mut a_realign = alice.receive("INVITE").await;

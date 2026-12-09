@@ -134,12 +134,10 @@ async fn refer_allow_full_happy() {
     assert_notify(&nterm, "terminated", "SIP/2.0 200");
     nterm.respond(200, "OK").await;
 
-    // c-realign re-INVITE C with no offer; C offers its active sendrecv session.
     let mut c_realign = charlie.receive("INVITE").await;
     assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
     c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
 
-    // a-realign re-INVITE A carries C's offer, Contact leg=a.
     let mut a_realign = alice.receive("INVITE").await;
     assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
     transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
@@ -295,8 +293,6 @@ async fn refer_allow_full_a_reject_realign() {
     // B2BUA (the re-INVITE UAC) ACKs A's 488.
     alice.receive("ACK").await;
 
-    // Rollback — C's ACK rejects its offer, begin-termination BYEs alice, bob
-    // and charlie.
     alice.receive("BYE").await.respond(200, "OK").await;
     bob.receive("BYE").await.respond(200, "OK").await;
     target_released(&charlie).await;
@@ -497,7 +493,6 @@ async fn refer_allow_full_a_reinvite_timeout() {
     let a_realign = alice.receive("INVITE").await;
     assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
 
-    // Advance past the 30s held-ACK bound of the watchdog → rollback.
     h.advance(Duration::from_secs(30)).await;
 
     // begin-termination BYEs alice + bob + charlie. Tolerate the re-INVITE /

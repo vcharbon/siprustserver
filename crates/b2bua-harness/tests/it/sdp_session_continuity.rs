@@ -125,7 +125,6 @@ async fn a_spliced_peer_continues_each_dialog_session() {
     bob.receive("NOTIFY").await.respond(200, "OK").await;
     let mut charlie_dialog = charlie_uas.dialog();
 
-    // The c-realign re-INVITE carries no description: C offers in its 2xx.
     let mut c_realign = charlie.receive("INVITE").await;
     assert_eq!(body_of(&c_realign), "", "the c-realign re-INVITE carries no offer");
     c_realign.respond(200, "OK").with_sdp(CHARLIE_ACTIVE).await;
@@ -140,7 +139,6 @@ async fn a_spliced_peer_continues_each_dialog_session() {
     a_realign.respond(200, "OK").with_sdp(ALICE_REALIGNED).await;
     alice.receive("ACK").await;
 
-    // The ACK of C's 2xx carries A's answer under C's session.
     let ack = charlie.receive("ACK").await;
     assert_eq!(
         String::from_utf8_lossy(ack.request().body()),
