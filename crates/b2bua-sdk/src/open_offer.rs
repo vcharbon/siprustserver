@@ -4,15 +4,17 @@
 //! on a dialog. Only a reliable provisional carrying a description answers an
 //! INVITE offer before the final (§5.1); an unreliable one answers nothing.
 //! An offer a 2xx made to an offerless INVITE is open until the ACK carrying
-//! its answer.
+//! its answer: the sender's own where she sent that 2xx, this stack's where it
+//! sent it to her or took it on the dialog its relay would ride.
 
-use call::{Call, Dialog, DialogId, Ladder, Leg, LegState, OwedAnswer, RequestRecord, Shown};
+use call::{Call, Dialog, DialogId, Ladder, Leg, LegState, RequestRecord, Shown};
 use sip_message::SipMessage;
 
 /// The owner of the INVITE offer open on the sender's dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenOffer {
-    /// The sender's own offer: its INVITE carried one that is unanswered.
+    /// The sender's own offer: its INVITE carried one that is unanswered, or
+    /// its 2xx made one this stack has not ACKed.
     Sender,
     /// An offer of this stack's: shown to the sender in a reliable provisional
     /// and not yet PRACKed, or in a 2xx whose ACK has not brought its answer,
@@ -21,23 +23,27 @@ pub enum OpenOffer {
 }
 
 /// The INVITE offer open when `source_leg_id`'s peer sends a request on its
-/// dialog `source`, if any: its relayed re-INVITE, the 2xx offer of the peer
-/// dialog's last INVITE, the call's initial INVITE (the caller) or the INVITE
-/// this stack dialled it with (a callee). An offerless INVITE whose offer this
-/// stack showed in a reliable provisional is open until the PRACK; one whose
-/// 2xx offer the peer dialog took is open until the ACK answering it leaves
-/// there.
+/// dialog `source`, if any: the 2xx offers of the last INVITEs on either
+/// dialog, its relayed re-INVITE, the call's initial INVITE (the caller) or
+/// the INVITE this stack dialled it with (a callee). An offerless INVITE whose
+/// offer this stack showed in a reliable provisional is open until the PRACK;
+/// one whose offer a 2xx made is open until the ACK answering it.
 pub fn open_offer(
     call: &Call,
     source_leg_id: &str,
     source: Option<&DialogId>,
 ) -> Option<OpenOffer> {
     let shown = source.map_or("", |id| id.our_tag.as_str());
+    let own = named_dialog(call, source_leg_id, source);
+    if own.and_then(call::helpers::offer_owed_in_ack).is_some() {
+        return Some(OpenOffer::Sender);
+    }
     let peer = call::helpers::relay_peer_dialog(call, source_leg_id, source);
     if let Some(p) = peer.and_then(|(_, d)| pending_invite(d)) {
         return relayed(call, shown, p);
     }
-    if peer.is_some_and(|(_, d)| answer_owed_in_ack(d)) {
+    let taken_offer = peer.and_then(|(_, d)| call::helpers::offer_owed_in_ack(d)).is_some();
+    if taken_offer || own.is_some_and(|d| answered_with_offer(call, source_leg_id, d, peer)) {
         return Some(OpenOffer::Stack);
     }
     if source_leg_id == call.a_leg.leg_id {
@@ -47,17 +53,52 @@ pub fn open_offer(
     dialled(call, leg, source.map_or("", |id| id.peer_tag.as_str()))
 }
 
+/// The dialog of `leg_id` that `id` names.
+fn named_dialog<'a>(call: &'a Call, leg_id: &str, id: Option<&DialogId>) -> Option<&'a Dialog> {
+    let id = id?;
+    call::helpers::find_leg(call, leg_id)?.dialogs.by_tags(&id.our_tag, &id.peer_tag)
+}
+
 /// The re-INVITE relayed onto `dialog` still awaiting its final.
 fn pending_invite(dialog: &Dialog) -> Option<&RequestRecord> {
     call::helpers::invite_relay(dialog)
 }
 
-/// `dialog` took a 2xx making the offer its INVITE left to it, and the ACK
-/// carrying the answer has not left (RFC 3264 §4, [`OwedAnswer::InAck`]): this
-/// stack holds that offer unanswered, so no new offer goes onto `dialog`.
-fn answer_owed_in_ack(dialog: &Dialog) -> bool {
-    matches!(dialog.owed_answer, Some(OwedAnswer::InAck { .. }))
-        && call::helpers::sent_exchange(dialog).is_some_and(|x| x.awaited_ack_cseq.is_some())
+/// The 2xx this stack sent on `dialog`, the sender's, awaits her ACK and made
+/// an offer (RFC 3264 §4): it carries a description, and neither the INVITE it
+/// answers nor a reliable provisional shown in `dialog` for it carried one
+/// (RFC 3262 §5).
+fn answered_with_offer(
+    call: &Call,
+    source_leg_id: &str,
+    dialog: &Dialog,
+    peer: Option<(&Leg, &Dialog)>,
+) -> bool {
+    let Some(answer) = call::helpers::answered_2xx(dialog) else { return false };
+    let Ok(SipMessage::Response(resp)) = sip_message::read_stored(answer.emission.wire().0) else {
+        return false;
+    };
+    resp.sdp().is_some()
+        && !invite_offered(call, source_leg_id, answer.cseq, peer)
+        && !shown_answer(call, &dialog.our_tag, answer.cseq)
+}
+
+/// Whether the INVITE of CSeq `cseq` that `source_leg_id`'s peer sent carried
+/// an offer: the call's initial INVITE as the caller sent it, else the
+/// re-INVITE as its relay onto the peer dialog records it. `true` for an
+/// INVITE neither names.
+fn invite_offered(
+    call: &Call,
+    source_leg_id: &str,
+    cseq: i64,
+    peer: Option<(&Leg, &Dialog)>,
+) -> bool {
+    let invite = &call.a_leg_invite;
+    if source_leg_id == call.a_leg.leg_id && cseq == i64::from(invite.cseq) {
+        return crate::caller_invite::description(invite).is_some();
+    }
+    let relay = peer.and_then(|(_, d)| d.sent_invite.as_ref());
+    relay.filter(|r| r.is_relay() && r.inbound_cseq == cseq).is_none_or(|r| r.offered)
 }
 
 /// A relayed re-INVITE: its offer is the sender's until answered, this stack's
