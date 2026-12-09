@@ -59,14 +59,14 @@ fn a_lower_version_repeating_what_is_held_keeps_the_held_version() {
 }
 
 /// Once broken, the dialog stays restated: the author's next description,
-/// one above its own last, continues the version the far party holds — on a
-/// node that took the call over from its replica too.
+/// one above its own last, continues the version the far party holds — in
+/// the call decoded from its encoded body too.
 #[test]
-fn the_authors_next_description_after_a_break_stays_restated_across_a_replica() {
+fn the_authors_next_description_after_a_break_stays_restated_in_the_decoded_call() {
     let mut c = held();
     from_bob(&mut c, "bob 202 3 IN IP4 192.0.2.2", 20002);
     let codec = MsgpackCodec::new();
-    let mut replica = codec.decode(&codec.encode(&c).unwrap()).unwrap();
-    let out = from_bob(&mut replica, "bob 202 4 IN IP4 192.0.2.2", 20004);
+    let mut decoded = codec.decode(&codec.encode(&c).unwrap()).unwrap();
+    let out = from_bob(&mut decoded, "bob 202 4 IN IP4 192.0.2.2", 20004);
     assert_eq!(out, sdp("bob 202 7 IN IP4 192.0.2.2", 20004));
 }
