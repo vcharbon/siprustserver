@@ -82,8 +82,9 @@ pub struct FuzzConfig {
     /// The network loses copies: a drawn instant that must follow a delivery
     /// waits past its recovery (a CANCEL past [`crate::CANCEL_AFTER_LOSS`]).
     pub lossy: bool,
-    /// Percent of parties behind a port-translating NAT ([`crate::nat`]); the
-    /// stack they reach answers at the source (RFC 3581 §4).
+    /// Percent of parties behind a port-translating NAT: each names a sent-by
+    /// port it does not listen on and asks for `rport`, so the stack they reach
+    /// answers at the source (RFC 3581 §4).
     pub nat_pct: u64,
 }
 
