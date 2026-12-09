@@ -343,6 +343,7 @@ impl AgentBinder {
             advertised: Arc::default(),
             arrivals: None,
             decoration: Default::default(),
+            contact_form: Default::default(),
         })
     }
 

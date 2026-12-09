@@ -437,6 +437,7 @@ impl Harness {
             advertised: Arc::default(),
             arrivals: Some(arrivals),
             decoration: Default::default(),
+            contact_form: Default::default(),
         };
         self.keep_bound(&agent);
         agent

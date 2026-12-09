@@ -1,13 +1,15 @@
 //! What an [`Agent`] mints on what it sends: branch, tag, Via and Contact,
-//! and the sent-by its Via names ([`Agent::behind_nat`]).
+//! the sent-by its Via names ([`Agent::behind_nat`]) and the form its Contact
+//! takes ([`Agent::contact_in`]).
 
 use std::net::SocketAddr;
 use std::sync::PoisonError;
 
-use sip_message::header::{self, Uri, Via};
+use sip_message::header::{self, Via};
 use sip_message::SipStr;
 
 use super::Agent;
+use crate::contact_form::ContactForm;
 
 impl Agent {
     /// This UA behind a port-translating NAT: its requests name `advertised`
@@ -44,10 +46,14 @@ impl Agent {
                 .with_branch(branch),
         }
     }
+    /// This UA and every clone of it state their Contact under `form` on the
+    /// messages they send from now on.
+    pub fn contact_in(&self, form: ContactForm) {
+        *self.contact_form.lock().unwrap_or_else(PoisonError::into_inner) = form;
+    }
+
     pub(super) fn contact(&self) -> header::Contact {
-        header::Contact::from_uri(
-            Uri::sip_user(SipStr::owned(&self.name), SipStr::owned(&self.addr.ip().to_string()))
-                .with_port(self.addr.port()),
-        )
+        let form = self.contact_form.lock().unwrap_or_else(PoisonError::into_inner);
+        form.contact(&self.name, self.addr)
     }
 }

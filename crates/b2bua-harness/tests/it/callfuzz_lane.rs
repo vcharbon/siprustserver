@@ -15,7 +15,9 @@
 //! as batches under the test timeout; `CALLFUZZ_CALL_SEED` replays one call;
 //! `CALLFUZZ_ALL_CHARS=1` draws the all-chars values (`FuzzConfig::all_chars`);
 //! `CALLFUZZ_ORIGIN_BREAK` is the percent of calls one party of which breaks
-//! its own `o=` continuity (`FuzzConfig::origin_break_pct`, default 5). The
+//! its own `o=` continuity (`FuzzConfig::origin_break_pct`, default 5);
+//! `CALLFUZZ_CONTACT` the percent of parties whose Contact takes a drawn form
+//! (`FuzzConfig::contact_pct`, default 30). The
 //! audit waives each call's own waivers, its plan's and its draw's, on this
 //! call alone. A failure names each failing call's seed and draw.
 //!
@@ -237,6 +239,7 @@ async fn fuzzed_calls_through_the_b2bua() {
         all_chars: knob("CALLFUZZ_ALL_CHARS") == Some(1),
         origin_break_pct: knob("CALLFUZZ_ORIGIN_BREAK")
             .unwrap_or(FuzzConfig::default().origin_break_pct),
+        contact_pct: knob("CALLFUZZ_CONTACT").unwrap_or(FuzzConfig::default().contact_pct),
         ..FuzzConfig::default()
     };
     let calls = if config.call_seed.is_some() { 1 } else { calls };

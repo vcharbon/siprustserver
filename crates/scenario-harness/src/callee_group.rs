@@ -372,6 +372,7 @@ impl<'h> CalleeGroupBuilder<'h> {
                 advertised: std::sync::Arc::default(),
                 arrivals: Some(arrivals.clone()),
                 decoration: Default::default(),
+                contact_form: Default::default(),
             };
             self.harness.keep_bound(&agent);
             agents.insert(name.clone(), agent);

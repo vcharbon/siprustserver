@@ -125,6 +125,9 @@ pub struct Agent {
     /// What this UA adds to every message it sends on a dialog
     /// ([`Decoration`]). Shared across clones.
     pub(crate) decoration: Arc<Mutex<Decoration>>,
+    /// The form its Contact takes ([`ContactForm`](crate::contact_form::ContactForm)).
+    /// Shared across clones.
+    pub(crate) contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
 }
 
 impl Agent {

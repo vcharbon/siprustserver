@@ -38,6 +38,7 @@ pub(crate) struct WeakAgent {
     advertised: Arc<Mutex<Option<SocketAddr>>>,
     arrivals: Option<Clock>,
     decoration: Arc<Mutex<Decoration>>,
+    contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
 }
 
 impl WeakAgent {
@@ -60,6 +61,7 @@ impl WeakAgent {
             advertised: self.advertised.clone(),
             arrivals: self.arrivals.clone(),
             decoration: self.decoration.clone(),
+            contact_form: self.contact_form.clone(),
         })
     }
 }
@@ -84,6 +86,7 @@ impl Agent {
             advertised: self.advertised.clone(),
             arrivals: self.arrivals.clone(),
             decoration: self.decoration.clone(),
+            contact_form: self.contact_form.clone(),
         }
     }
 }

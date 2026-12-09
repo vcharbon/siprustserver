@@ -90,6 +90,10 @@ pub struct FuzzConfig {
     /// port it does not listen on and asks for `rport`, so the stack they reach
     /// answers at the source (RFC 3581 §4).
     pub nat_pct: u64,
+    /// Percent of parties stating their Contact under a drawn form: display
+    /// name, user-part parameter, URI and header parameters, which the stack
+    /// carries back unchanged as their remote target (`crate::contact`).
+    pub contact_pct: u64,
 }
 
 /// The fields of an initial INVITE the fuzzer may draw into, beyond its
@@ -178,6 +182,7 @@ impl Default for FuzzConfig {
             decorations: true,
             lossy: false,
             nat_pct: 20,
+            contact_pct: 30,
         }
     }
 }

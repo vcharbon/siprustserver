@@ -20,6 +20,7 @@ pub mod anchors;
 pub mod callee_group;
 pub mod callflow;
 pub mod claim;
+pub mod contact_form;
 pub mod decoration;
 pub mod dialogs;
 pub mod dsl;
