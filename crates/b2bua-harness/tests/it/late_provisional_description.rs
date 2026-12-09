@@ -23,13 +23,16 @@ use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::{Agent, ClientInvite, Harness, ServerTxn, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
-use sip_message::{sniff, SipResponse};
+use sip_message::{compose_multipart, sniff, MultipartPart, SipResponse};
 use sip_net_testkit::SendDelay;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\na=sendrecv\r\n";
 const ANSWER: &str = "v=0\r\no=bob 7 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\na=sendrecv\r\n";
 const BOB_REOFFER: &str = "v=0\r\no=bob 7 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\na=sendonly\r\n";
 const ALICE_REANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\na=recvonly\r\n";
+
+const SIGNAL_CT: &str = "application/vnd.example.signal";
+const SIGNAL: &[u8] = b"\x01\x02signal\x00\x03";
 
 const ALICE: &str = "127.0.0.1:6411";
 const BOB_PORT: u16 = 6412;
@@ -155,6 +158,51 @@ async fn a_reliable_provisional_overtaken_by_an_early_reoffer_rings_without_its_
     prack.expect(200).await;
     s.answer_and_hang_up().await;
     assert!(!states_a_body(&ringing), "the superseded description stays off alice's dialog");
+}
+
+/// The part bob's 180 carries beside his answer: signalling data the session
+/// description does not touch.
+fn signal_part() -> MultipartPart {
+    MultipartPart::new(SIGNAL_CT, SIGNAL.to_vec())
+        .with_header("Content-Disposition", "signal;handling=optional")
+}
+
+/// bob's 180 framing his answer (version 1) beside [`signal_part`] lands after
+/// his UPDATE exchange moved the session to version 2: alice receives the
+/// signal part alone, as the whole body with its own disposition (RFC 2045
+/// §2.4), and no description.
+#[tokio::test(start_paused = true)]
+async fn a_provisional_overtaken_by_an_early_reoffer_keeps_its_other_parts() {
+    let h = Harness::with_transit_delay_and_send_delay(
+        "late-multipart-provisional-description",
+        SIMULATED_TRANSIT_DELAY_MS,
+        hold_bobs_180(),
+    );
+    let mut s = Scene::answered_reliably(h).await;
+    let framed = compose_multipart(
+        "multipart/mixed",
+        &[MultipartPart::new("application/sdp", ANSWER.as_bytes().to_vec()), signal_part()],
+    )
+    .expect("the 180's body frames");
+    s.uas
+        .respond(180, "Ringing")
+        .with_header("MIME-Version", "1.0")
+        .with_body(&framed.content_type, framed.body)
+        .await;
+    s.bob_reoffers().await;
+    s.h.advance(HELD).await;
+
+    let ringing = s.call.expect(180).await;
+    s.answer_and_hang_up().await;
+    assert_eq!(ringing.sdp(), None, "the superseded description stays off alice's dialog");
+    assert_eq!(lines(&ringing, HeaderName::ContentType), [SIGNAL_CT]);
+    assert_eq!(lines(&ringing, HeaderName::ContentDisposition), ["signal;handling=optional"]);
+    assert_eq!(ringing.body(), SIGNAL, "the signal part byte-exact");
+}
+
+/// Every `name` line `resp` states, in order.
+fn lines(resp: &SipResponse, name: HeaderName) -> Vec<String> {
+    resp.raw(name).map(str::to_string).collect()
 }
 
 /// bob's 180 repeating his answer lands before his UPDATE: alice holds
