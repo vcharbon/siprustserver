@@ -140,10 +140,9 @@ fn placed(
     placement: Placement,
 ) -> Option<Vec<Option<u32>>> {
     if let Placement::OwnSlots = placement {
-        let slots = described.len().max(stated_media.len());
-        return (0..slots)
-            .map(|i| if i < described.len() { u32::try_from(i).ok().map(Some) } else { Some(None) })
-            .collect();
+        let own = described.iter().enumerate().map(|(j, _)| u32::try_from(j).ok().map(Some));
+        let past = stated_media.iter().skip(described.len()).map(|_| Some(None));
+        return own.chain(past).collect();
     }
     // The stated slots by preference, each queue in stated order; a slot taken
     // through one queue is passed over by the others.
