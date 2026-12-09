@@ -140,8 +140,9 @@ async fn completes(mut t: ARealigning, mut retry: ServerTxn) {
 }
 
 /// A's 491 holds the reroute: the replacement leg's re-INVITE in the wait
-/// draws 491, and the a-realign re-INVITE leaves again within 2 s. A's 2xx to
-/// it completes the reroute.
+/// draws 491 from `reroute-glare-reinvite`, as before the refusal, and the
+/// a-realign re-INVITE leaves again within 2 s. A's 2xx to it completes the
+/// reroute.
 #[tokio::test(start_paused = true)]
 async fn the_callers_491_is_retried_within_2_s_and_the_reroute_completes() {
     let mut t = a_realigning("reinvite-retry-reroute-491").await;

@@ -163,8 +163,9 @@ fn waited_for_charlie(t: &CRealigning) -> u64 {
     waited_ms(&t.h, t.b2bua.addr, t.charlie.addr())
 }
 
-/// C's 491 holds the transfer: A's re-INVITE in the wait draws 491, and the
-/// c-realign re-INVITE leaves again after the Call-ID owner's wait, a new
+/// C's 491 holds the transfer: A's re-INVITE in the wait draws 491 from
+/// `transfer-a-glare-reinvite`, as before the refusal, and the c-realign
+/// re-INVITE leaves again after the Call-ID owner's wait, a new
 /// transaction offering nothing again. C's 2xx to it completes the transfer.
 #[tokio::test(start_paused = true)]
 async fn the_targets_491_is_retried_after_the_owners_wait_and_the_transfer_merges() {
@@ -326,8 +327,8 @@ async fn a_realigning(name: &str) -> (CRealigning, ServerTxn) {
     (t, a_realign)
 }
 
-/// A's 491 holds the transfer: her own re-INVITE in the wait draws 491, and
-/// the a-realign re-INVITE leaves again within 2 s, the stack not owning her
+/// A's 491 holds the transfer: her own re-INVITE in the wait draws 491 from
+/// `transfer-a-glare-reinvite`, as before the refusal, and the a-realign re-INVITE leaves again within 2 s, the stack not owning her
 /// dialog's Call-ID, offering C's offer again. Her 2xx to it completes the
 /// transfer.
 #[tokio::test(start_paused = true)]

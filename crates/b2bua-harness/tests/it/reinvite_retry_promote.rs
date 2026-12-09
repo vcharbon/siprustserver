@@ -113,8 +113,10 @@ async fn resynced(mut t: Resyncing, mut retry: ServerTxn) {
     let _ = t.h.finish().await;
 }
 
-/// A's 491 holds the promotion: B's re-INVITE in the wait draws 491, and the
-/// resync re-INVITE leaves again within 2 s. A's 2xx to it closes the window.
+/// A's 491 holds the promotion: B's re-INVITE in the wait draws 491, its relay
+/// meeting the re-INVITE that waits on A's dialog (no rule of the window's
+/// answers it), and the resync re-INVITE leaves again within 2 s. A's 2xx to
+/// it closes the window.
 #[tokio::test(start_paused = true)]
 async fn the_callers_491_is_retried_within_2_s_and_the_resync_completes() {
     let mut t = resyncing("reinvite-retry-promote-491").await;

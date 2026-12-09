@@ -65,7 +65,7 @@ fn named_dialog<'a>(call: &'a Call, leg_id: &str, id: Option<&DialogId>) -> Opti
 
 /// Whether this stack's own re-INVITE waits on `dialog` to leave again after
 /// a refusal for now ([`call::Dialog::retry_waits`]): its offer is this
-/// stack's, open until the retry is answered (ADR-0075 §5).
+/// stack's, open for as long as the wait lasts (ADR-0075 §5).
 fn retry_waits(dialog: &Dialog) -> bool {
     dialog.retry_waits.is_some()
 }
