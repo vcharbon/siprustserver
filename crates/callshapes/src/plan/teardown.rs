@@ -1,9 +1,11 @@
 //! The teardown a plan compiles after its stages.
 
-use scenario_harness::actor::{Feed, Goal, GoalStep};
+use scenario_harness::actor::{Barrier, Feed, Goal, GoalStep};
 use scenario_harness::realcall::CallEnv;
 
-use super::{silent, Build, ByeFeed, CancelAt, DwellKnob, Hangup, ShapePlan, Stage, Transfer};
+use super::{
+    silent, Build, ByeFeed, CancelAt, DwellKnob, Hangup, Script, ShapePlan, Stage, Transfer,
+};
 
 /// How the call ends. Terminal establishments take [`Teardown::None`]; every
 /// other chain MUST hang up (the repo-wide "properly terminated" rule).
@@ -48,6 +50,11 @@ pub enum Teardown {
     /// or, the target declining, to the transferor whose dialog carries the
     /// call still. Only a transfer with no hang-up precedes it.
     NotifyUnanswered { after: DwellKnob },
+    /// The party that answered the call's one re-INVITE BYEs right after its
+    /// 2xx: the BYE reaches the system under test before the ACK to that 2xx,
+    /// which the system still owes the answerer (RFC 3261 §13.3.1.4, §15).
+    /// Only early stages and that re-INVITE precede it.
+    ReinviteAnswererBye,
     /// No teardown goal — only legal for terminal establishments.
     None,
 }
@@ -117,6 +124,22 @@ impl ShapePlan {
             Teardown::AckWithheld { bye: Some(after) } => {
                 let bye = Goal::new(silent::caller_answered(), GoalStep::Bye);
                 b.caller_goals.push(bye.after(after.resolve(env)));
+            }
+            Teardown::ReinviteAnswererBye => {
+                let by_caller = self
+                    .stages
+                    .iter()
+                    .any(|st| matches!(st, Stage::Script(Script::Reinvite { .. })));
+                let answerer = if by_caller { b.winner } else { "alice" };
+                let gate = Barrier::pred("reinvite_answered", move |s| {
+                    s.leg_received_method(answerer, "INVITE")
+                });
+                let bye = Goal::new(gate, GoalStep::Bye);
+                if by_caller {
+                    b.callee_mut(answerer).goals.push(bye);
+                } else {
+                    b.caller_goals.push(bye);
+                }
             }
             Teardown::Cancel(_)
             | Teardown::AckWithheld { bye: None }

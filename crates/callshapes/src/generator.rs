@@ -142,8 +142,8 @@ pub enum Ending {
     /// The transferor never answers its REFER's NOTIFYs; the caller BYEs once
     /// every NOTIFY transaction timed out (RFC 6665 §4.1.2.2).
     NotifyUnanswered,
-    /// The party that answered the re-INVITE BYEs the instant the ACK to its
-    /// 2xx leaves: the BYE and the ACK cross (RFC 3261 §13.3.1.4, §15).
+    /// The party that answered the re-INVITE BYEs right after its 2xx: the
+    /// BYE and the ACK to that 2xx cross (RFC 3261 §13.3.1.4, §15).
     ByeCrossingAck,
 }
 
@@ -448,13 +448,7 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         Ending::NotifyUnanswered => {
             Teardown::NotifyUnanswered { after: DwellKnob::Fixed(PAST_TIMER_F) }
         }
-        Ending::ByeCrossingAck => match cell.sender {
-            Sender::Caller => Teardown::CalleeBye { after: DwellKnob::Fixed(Duration::ZERO) },
-            Sender::Callee => Teardown::CallerBye {
-                after: DwellKnob::Fixed(Duration::ZERO),
-                feed: ByeFeed::NoFeed,
-            },
-        },
+        Ending::ByeCrossingAck => Teardown::ReinviteAnswererBye,
     };
     ShapePlan {
         id: "generated_cell",

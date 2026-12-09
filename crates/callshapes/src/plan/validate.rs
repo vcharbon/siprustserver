@@ -149,6 +149,20 @@ impl ShapePlan {
                 return Err(err("an unanswered NOTIFY needs one transfer, with no hang-up"));
             }
         }
+        if matches!(self.teardown, Teardown::ReinviteAnswererBye) {
+            let reinvite = |st: &&Stage| {
+                matches!(
+                    st,
+                    Stage::Script(Script::Reinvite { n: 1 })
+                        | Stage::Callee(Script::Reinvite { n: 1 })
+                )
+            };
+            let after: Vec<_> =
+                self.stages.iter().filter(|st| !matches!(st, Stage::Early { .. })).collect();
+            if after.len() != 1 || !after.iter().all(reinvite) {
+                return Err(err("a re-INVITE answerer's BYE follows that one re-INVITE alone"));
+            }
+        }
         if matches!(self.teardown, Teardown::KeepaliveUnanswered) && answered {
             return Err(err("a callee leaving the keepalive unanswered is scripted nothing"));
         }
