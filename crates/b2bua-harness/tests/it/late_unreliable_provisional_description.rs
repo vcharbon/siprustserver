@@ -132,6 +132,31 @@ async fn a_provisional_overtaken_by_an_early_reoffer_rings_without_its_descripti
     assert!(!states_a_body(&ringing), "the superseded description stays off alice's dialog");
 }
 
+/// bob's reliable 180 repeating his answer lands after his UPDATE exchange
+/// moved the session to version 2: alice is rung without a description, still
+/// PRACKs the 180, and every description on her dialog continues the version
+/// before it (RFC 3262 §5: a reliable provisional after the answer need carry
+/// none).
+#[tokio::test(start_paused = true)]
+async fn a_reliable_provisional_overtaken_by_an_early_reoffer_rings_without_its_description() {
+    let h = Harness::with_transit_delay_and_send_delay(
+        "late-reliable-provisional-description",
+        SIMULATED_TRANSIT_DELAY_MS,
+        hold_bobs_180(),
+    );
+    let mut s = Scene::answered_reliably(h).await;
+    s.uas.respond(180, "Ringing").reliable(2).with_sdp(ANSWER).await;
+    s.bob_reoffers().await;
+    s.h.advance(HELD).await;
+
+    let ringing = s.call.expect(180).await;
+    let mut prack = s.call.try_prack(&ringing).await.expect("the 180 is still reliable");
+    s.bob.receive("PRACK").await.respond(200, "OK").await;
+    prack.expect(200).await;
+    s.answer_and_hang_up().await;
+    assert!(!states_a_body(&ringing), "the superseded description stays off alice's dialog");
+}
+
 /// bob's 180 repeating his answer lands before his UPDATE: alice holds
 /// version 1 then, and the 180 reaches her with it.
 #[tokio::test(start_paused = true)]
