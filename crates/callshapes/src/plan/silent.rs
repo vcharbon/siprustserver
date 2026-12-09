@@ -1,6 +1,6 @@
 //! The plan's silent parties: a caller withholding her ACK (RFC 3261
-//! §13.3.1.4) or her PRACK (RFC 3262 §3), a callee leaving the keepalive or
-//! a PRACK unanswered (RFC 3261 §17.1.2.2).
+//! §13.3.1.4) or her PRACK (RFC 3262 §3), a callee leaving the keepalive, a
+//! PRACK or its REFER's NOTIFYs unanswered (RFC 3261 §17.1.2.2).
 
 use std::time::Duration;
 
@@ -21,9 +21,9 @@ const PRACK_GIVE_UP: u16 = 504;
 /// 3261 §13.3.1.4, RFC 3262 §3) twice over.
 const GIVE_UP_CEILING: Duration = Duration::from_secs(64);
 
-/// The wait a call outliving an unanswered PRACK allows: its 64·T1 timeout
-/// (32 s, RFC 3261 §17.1.2.2) and the talk past it, twice over.
-const PRACK_TIMEOUT_CEILING: Duration = Duration::from_secs(96);
+/// The wait a call outliving an unanswered PRACK or NOTIFY allows: its
+/// 64·T1 timeout (32 s, RFC 3261 §17.1.2.2) and the talk past it, twice over.
+const TIMER_F_CEILING: Duration = Duration::from_secs(96);
 
 /// The wait a callee leaving the keepalive unanswered allows for the system
 /// under test's give-up: the harness B2BUA's 30 s keepalive interval and its
@@ -81,7 +81,8 @@ impl ShapePlan {
 
     /// The teardown's silent party, `actors[0]` the caller and `winner` the
     /// answering callee: the caller withholds her ACK or PRACK, or the callee
-    /// leaves in-dialog OPTIONS or PRACKs unanswered. The call's wait ceiling is then the
+    /// leaves in-dialog OPTIONS or PRACKs unanswered, or the transferor its
+    /// NOTIFYs. The call's wait ceiling is then the
     /// system's give-up, unless the caller's own BYE ends the call.
     pub(super) fn silence(&self, actors: &mut [ActorSpec], winner: &str) -> Option<Duration> {
         match self.teardown {
@@ -97,7 +98,13 @@ impl ShapePlan {
                 for callee in actors.iter_mut().filter(|a| a.role == winner) {
                     callee.answers.prack_unanswered = true;
                 }
-                Some(PRACK_TIMEOUT_CEILING)
+                Some(TIMER_F_CEILING)
+            }
+            Teardown::NotifyUnanswered { .. } => {
+                for transferor in actors.iter_mut().filter(|a| a.role == "bob") {
+                    transferor.answers.notify_unanswered = true;
+                }
+                Some(TIMER_F_CEILING)
             }
             Teardown::KeepaliveUnanswered => {
                 for callee in actors.iter_mut().filter(|a| a.role == winner) {

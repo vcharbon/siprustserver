@@ -355,6 +355,13 @@ pub(super) async fn react_in_dialog_request(
         "OPTIONS" if st.holds.answers.options_unanswered => {
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
         }
+        "NOTIFY" if st.holds.answers.notify_unanswered => {
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+            if super::clean_end::ends_own_subscription(st, uas.request()) {
+                super::clean_end::end_cleanly(st, Ending::Notify, now);
+            }
+            st.holds.unanswered.push(Box::new(uas));
+        }
         "NOTIFY" | "OPTIONS" | "INFO" | "MESSAGE" => {
             let mark = super::probe::mark_of_request(uas.request());
             let mut ok = uas.respond(200, "OK");

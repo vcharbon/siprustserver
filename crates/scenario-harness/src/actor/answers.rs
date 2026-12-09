@@ -40,7 +40,9 @@ impl Answer {
 /// with `prack_withheld`, until the INVITE's final: the answerer gives up on
 /// the PRACK at 64·T1 with a 5xx (RFC 3262 §3). A callee with
 /// `prack_unanswered` takes each PRACK and never answers it: the asker's
-/// Timer F ends that transaction alone (RFC 3261 §17.1.2.2). With `options_unanswered`, the
+/// Timer F ends that transaction alone (RFC 3261 §17.1.2.2); with
+/// `notify_unanswered`, each NOTIFY of its subscriptions alike, which ends
+/// only the subscription (RFC 6665 §4.1.2.2). With `options_unanswered`, the
 /// endpoint never answers an in-dialog OPTIONS: the asker's Timer F ends that
 /// transaction (RFC 3261 §17.1.2.2), and the dialog's teardown is the asker's
 /// (§12.2.1.2).
@@ -51,6 +53,7 @@ pub struct Answers {
     pub prack: Duration,
     pub prack_withheld: bool,
     pub prack_unanswered: bool,
+    pub notify_unanswered: bool,
     pub options_unanswered: bool,
 }
 
@@ -62,8 +65,8 @@ pub(super) struct Holds {
     pub(super) answered: Vec<Held>,
     pub(super) opened: u32,
     pub(super) pracks: Vec<super::held_pracks::HeldPrack>,
-    /// The PRACKs taken and never answered, kept so their retransmissions
-    /// meet their own transaction.
+    /// The PRACKs and NOTIFYs taken and never answered, kept so their
+    /// retransmissions meet their own transaction.
     pub(super) unanswered: Vec<Box<ServerTxn>>,
 }
 

@@ -5,6 +5,7 @@ use scenario_harness::StepError;
 use super::{glare, Script};
 use super::{
     CancelAt, EarlyMethod, Establishment, ForkWinner, Forks, Party, ShapePlan, Stage, Teardown,
+    Transfer,
 };
 
 /// The fork wiring every forked establishment shares: at least two tags, a
@@ -137,6 +138,13 @@ impl ShapePlan {
             );
             if !sole || !self.stages.is_empty() {
                 return Err(err("a silent PRACK needs one reliable early dialog and no stage"));
+            }
+        }
+        if matches!(self.teardown, Teardown::NotifyUnanswered { .. }) {
+            let blind =
+                |st: &Stage| matches!(st, Stage::Transfer(Transfer::Blind { hangup: None, .. }));
+            if self.stages.len() != 1 || !self.stages.iter().all(blind) {
+                return Err(err("an unanswered NOTIFY needs one plain blind transfer"));
             }
         }
         if matches!(self.teardown, Teardown::KeepaliveUnanswered) && answered {

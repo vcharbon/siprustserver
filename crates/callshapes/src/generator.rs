@@ -36,9 +36,9 @@ const SHORT_TALK: Duration = Duration::from_secs(1);
 /// the SUT's keepalive requests reach both parties mid-call.
 const PAST_KEEPALIVE: Duration = Duration::from_secs(35);
 
-/// A talk past the 64·T1 (32 s) timeout of every PRACK an unanswering callee
-/// leaves open, so the call outlives it (RFC 3261 §17.1.2.2).
-const PAST_PRACK_TIMEOUT: Duration = Duration::from_secs(40);
+/// A talk past the 64·T1 (32 s) timeout of every PRACK or NOTIFY a silent
+/// party leaves open, so the call outlives it (RFC 3261 §17.1.2.2).
+const PAST_TIMER_F: Duration = Duration::from_secs(40);
 
 /// Who sends the in-dialog requests of the cell (the early ones and the one
 /// after the answer).
@@ -139,6 +139,9 @@ pub enum Ending {
     /// The callee never answers the caller's PRACK; the caller BYEs once every
     /// PRACK transaction timed out (RFC 3261 §17.1.2.2).
     PrackUnanswered,
+    /// The transferor never answers its REFER's NOTIFYs; the caller BYEs the
+    /// target once every NOTIFY transaction timed out (RFC 6665 §4.1.2.2).
+    NotifyUnanswered,
 }
 
 /// How long the parties talk before the teardown.
@@ -182,7 +185,7 @@ const AFTERS: [AfterAnswer; 14] = [
 ];
 const WINNERS: [Winner; 4] = [Winner::Sole, Winner::First, Winner::Later, Winner::Unrung];
 const RELIABLES: [bool; 2] = [false, true];
-const ENDINGS: [Ending; 13] = [
+const ENDINGS: [Ending; 14] = [
     Ending::CallerBye,
     Ending::CalleeBye,
     Ending::Cancel(CancelAt::BeforeProvisional),
@@ -196,6 +199,7 @@ const ENDINGS: [Ending; 13] = [
     Ending::KeepaliveUnanswered,
     Ending::PrackWithheld,
     Ending::PrackUnanswered,
+    Ending::NotifyUnanswered,
 ];
 const TALKS: [Talk; 2] = [Talk::Short, Talk::PastKeepalive];
 const TRANSFERS: [Transferred; 7] = [
@@ -285,6 +289,13 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
         && (!cell.reliable || cell.early != Early::None || cell.winner != Winner::Sole)
     {
         return Err("a silent PRACK needs one reliable early dialog with nothing sent on it");
+    }
+    let notify = cell.ending == Ending::NotifyUnanswered;
+    if notify && (cell.transfer != Transferred::Blind || cell.after != AfterAnswer::Bye) {
+        return Err("an unanswered NOTIFY needs a plain blind transfer and nothing else");
+    }
+    if notify && cell.talk != Talk::Short {
+        return Err("an unanswered NOTIFY's call talks past its timeout on its own");
     }
     if cancelled && cell.transfer != Transferred::None {
         return Err("a cancelled call is never answered, so nothing is transferred");
@@ -420,7 +431,10 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         Ending::KeepaliveUnanswered => Teardown::KeepaliveUnanswered,
         Ending::PrackWithheld => Teardown::PrackWithheld,
         Ending::PrackUnanswered => {
-            Teardown::PrackUnanswered { after: DwellKnob::Fixed(PAST_PRACK_TIMEOUT) }
+            Teardown::PrackUnanswered { after: DwellKnob::Fixed(PAST_TIMER_F) }
+        }
+        Ending::NotifyUnanswered => {
+            Teardown::NotifyUnanswered { after: DwellKnob::Fixed(PAST_TIMER_F) }
         }
     };
     ShapePlan {
@@ -442,7 +456,8 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
 /// probes.
 pub fn probed_plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
     let mut plan = plan(cell, binder);
-    if matches!(cell.ending, Ending::Cancel(_)) || SILENT.contains(&cell.ending) {
+    let unprobed = SILENT.contains(&cell.ending) || cell.ending == Ending::NotifyUnanswered;
+    if matches!(cell.ending, Ending::Cancel(_)) || unprobed {
         return plan;
     }
     let probes = || [Stage::Script(Script::Ping), Stage::Callee(Script::Ping)];
@@ -521,6 +536,7 @@ impl fmt::Display for Cell {
             Ending::KeepaliveUnanswered => "keepalive-unanswered",
             Ending::PrackWithheld => "prack-withheld",
             Ending::PrackUnanswered => "prack-unanswered",
+            Ending::NotifyUnanswered => "notify-unanswered",
         };
         let talk = match self.talk {
             Talk::Short => "short",
@@ -579,7 +595,7 @@ mod tests {
             probed.validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
             let bare: String = plan(cell, default_binder()).stages.iter().map(kind).collect();
             let got: String = probed.stages.iter().map(kind).collect();
-            let unprobed = SILENT.contains(&cell.ending);
+            let unprobed = SILENT.contains(&cell.ending) || cell.ending == Ending::NotifyUnanswered;
             let want = if matches!(cell.ending, Ending::Cancel(_)) || unprobed {
                 bare.clone()
             } else {

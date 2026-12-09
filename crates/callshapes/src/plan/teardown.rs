@@ -42,6 +42,11 @@ pub enum Teardown {
     /// asker's Timer F ends its own PRACK transaction alone (RFC 3261
     /// §17.1.2.2), and the caller BYEs after the dwell. No stage precedes it.
     PrackUnanswered { after: DwellKnob },
+    /// The transferor never answers the NOTIFYs of its REFER's subscription:
+    /// each NOTIFY's Timer F ends the subscription alone (RFC 6665 §4.1.2.2),
+    /// and the caller, merged with the target, BYEs after the dwell. Only a
+    /// plain blind transfer precedes it.
+    NotifyUnanswered { after: DwellKnob },
     /// No teardown goal — only legal for terminal establishments.
     None,
 }
@@ -103,7 +108,7 @@ impl ShapePlan {
                     .goals
                     .push(Goal::new(gate, GoalStep::Bye).after(after.resolve(env)));
             }
-            Teardown::PrackUnanswered { after } => {
+            Teardown::PrackUnanswered { after } | Teardown::NotifyUnanswered { after } => {
                 let bye = Goal::new(b.gate.clone(), GoalStep::Bye);
                 b.caller_goals.push(bye.after(after.resolve(env)));
                 b.phases.push(silent::caller_hung_up());
