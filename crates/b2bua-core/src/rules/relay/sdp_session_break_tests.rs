@@ -58,15 +58,30 @@ fn a_lower_version_repeating_what_is_held_keeps_the_held_version() {
     assert_eq!(out, sdp("bob 202 5 IN IP4 192.0.2.2", 20000));
 }
 
-/// Once broken, the dialog stays restated: the author's next description,
-/// one above its own last, continues the version the far party holds — in
-/// the call decoded from its encoded body too.
+/// Once broken, the dialog stays restated: the author's next description
+/// continues the version the far party holds, one above its own last, and so
+/// does one past that version, which an unbroken dialog would leave as
+/// written.
 #[test]
-fn the_authors_next_description_after_a_break_stays_restated_in_the_decoded_call() {
+fn the_authors_next_descriptions_after_a_break_stay_restated() {
+    let mut c = held();
+    from_bob(&mut c, "bob 202 3 IN IP4 192.0.2.2", 20002);
+    let next = from_bob(&mut c, "bob 202 4 IN IP4 192.0.2.2", 20004);
+    assert_eq!(next, sdp("bob 202 7 IN IP4 192.0.2.2", 20004));
+    let past = from_bob(&mut c, "bob 202 9 IN IP4 192.0.2.2", 20006);
+    assert_eq!(past, sdp("bob 202 8 IN IP4 192.0.2.2", 20006));
+}
+
+/// The call decoded from its encoded body after a break holds the dialog's
+/// session state as it stood, and restates the author's next description
+/// past the held version as the undecoded call does.
+#[test]
+fn the_decoded_call_keeps_the_dialog_restated_after_a_break() {
     let mut c = held();
     from_bob(&mut c, "bob 202 3 IN IP4 192.0.2.2", 20002);
     let codec = MsgpackCodec::new();
     let mut decoded = codec.decode(&codec.encode(&c).unwrap()).unwrap();
-    let out = from_bob(&mut decoded, "bob 202 4 IN IP4 192.0.2.2", 20004);
+    assert_eq!(decoded.a_leg.sdp_session, c.a_leg.sdp_session);
+    let out = from_bob(&mut decoded, "bob 202 9 IN IP4 192.0.2.2", 20004);
     assert_eq!(out, sdp("bob 202 7 IN IP4 192.0.2.2", 20004));
 }
