@@ -38,6 +38,10 @@ pub enum Teardown {
     /// `504` at 64·T1 (RFC 3262 §3); the caller's PRACK leaves at that final.
     /// No stage precedes it.
     PrackWithheld,
+    /// The sole callee takes the caller's PRACK and never answers it: each
+    /// asker's Timer F ends its own PRACK transaction alone (RFC 3261
+    /// §17.1.2.2), and the caller BYEs after the dwell. No stage precedes it.
+    PrackUnanswered { after: DwellKnob },
     /// No teardown goal — only legal for terminal establishments.
     None,
 }
@@ -81,6 +85,10 @@ impl ShapePlan {
                 b.callee_mut(b.winner)
                     .goals
                     .push(Goal::new(gate, GoalStep::Bye).after(after.resolve(env)));
+            }
+            Teardown::PrackUnanswered { after } => {
+                let bye = Goal::new(b.gate.clone(), GoalStep::Bye);
+                b.caller_goals.push(bye.after(after.resolve(env)));
             }
             Teardown::AckWithheld { bye: Some(after) } => {
                 let bye = Goal::new(silent::caller_answered(), GoalStep::Bye);

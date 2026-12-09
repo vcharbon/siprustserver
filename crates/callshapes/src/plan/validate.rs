@@ -130,13 +130,13 @@ impl ShapePlan {
         if matches!(self.teardown, Teardown::AckWithheld { .. }) && answered {
             return Err(err("a withheld ACK leaves no acknowledged dialog to script on"));
         }
-        if matches!(self.teardown, Teardown::PrackWithheld) {
+        if matches!(self.teardown, Teardown::PrackWithheld | Teardown::PrackUnanswered { .. }) {
             let sole = matches!(
                 self.establish,
                 Establishment::Held { forks: Forks::Sole, reliable: true }
             );
             if !sole || !self.stages.is_empty() {
-                return Err(err("a withheld PRACK needs one reliable early dialog and no stage"));
+                return Err(err("a silent PRACK needs one reliable early dialog and no stage"));
             }
         }
         if matches!(self.teardown, Teardown::KeepaliveUnanswered) && answered {

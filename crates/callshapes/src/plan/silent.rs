@@ -1,6 +1,6 @@
 //! The plan's silent parties: a caller withholding her ACK (RFC 3261
-//! §13.3.1.4) or her PRACK (RFC 3262 §3), a callee leaving the keepalive
-//! unanswered (RFC 3261 §17.1.2.2).
+//! §13.3.1.4) or her PRACK (RFC 3262 §3), a callee leaving the keepalive or
+//! a PRACK unanswered (RFC 3261 §17.1.2.2).
 
 use std::time::Duration;
 
@@ -17,8 +17,8 @@ use super::{Build, ShapePlan, Teardown};
 /// unacknowledged, as the harness callee sends it.
 const PRACK_GIVE_UP: u16 = 504;
 
-/// The wait a withheld ACK or PRACK allows for the give-up: 64·T1 (32 s, RFC
-/// 3261 §13.3.1.4, RFC 3262 §3) twice over.
+/// The wait a withheld ACK or PRACK, or an unanswered PRACK, allows for the
+/// give-up: 64·T1 (32 s, RFC 3261 §13.3.1.4, §17.1.2.2) twice over.
 const GIVE_UP_CEILING: Duration = Duration::from_secs(64);
 
 /// The wait a callee leaving the keepalive unanswered allows for the system
@@ -61,8 +61,8 @@ impl ShapePlan {
     }
 
     /// The teardown's silent party, `actors[0]` the caller and `winner` the
-    /// answering callee: the caller withholds her ACK or PRACK, or the callee leaves
-    /// in-dialog OPTIONS unanswered. The call's wait ceiling is then the
+    /// answering callee: the caller withholds her ACK or PRACK, or the callee
+    /// leaves in-dialog OPTIONS or PRACKs unanswered. The call's wait ceiling is then the
     /// system's give-up, unless the caller's own BYE ends the call.
     pub(super) fn silence(&self, actors: &mut [ActorSpec], winner: &str) -> Option<Duration> {
         match self.teardown {
@@ -72,6 +72,12 @@ impl ShapePlan {
             }
             Teardown::PrackWithheld => {
                 actors[0].answers.prack_withheld = true;
+                Some(GIVE_UP_CEILING)
+            }
+            Teardown::PrackUnanswered { .. } => {
+                for callee in actors.iter_mut().filter(|a| a.role == winner) {
+                    callee.answers.prack_unanswered = true;
+                }
                 Some(GIVE_UP_CEILING)
             }
             Teardown::KeepaliveUnanswered => {
