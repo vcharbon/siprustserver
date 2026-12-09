@@ -82,12 +82,10 @@ pub(super) fn c_200_initial() -> RuleDefinition {
             .filter(from_c_to_its_invite),
         handle: |ctx| {
             let st = state(ctx)?.clone();
-            let resp = ctx.response()?;
             let c_leg_id = st.c_leg_id.clone()?;
 
             let mut new_state = st.clone();
             new_state.phase = TransferPhase::CRealigning;
-            new_state.c_initial_sdp = resp.sdp().map(<[u8]>::to_vec);
 
             let mut actions = vec![
                 RuleAction::ConfirmDialog { leg_id: c_leg_id.clone() },

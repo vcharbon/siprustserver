@@ -649,7 +649,7 @@ fn leg_kind_absent_decodes_absent() {
 // A codec that JSON-stringifies `ext` would corrupt raw bytes into a
 // numeric-keyed object, so the base64 string is the at-rest form that survives.
 // `ExtMap` values are `serde_json::Value`, and the at-rest slice stores
-// `promotedSdp` / `cInitialSdp` as `Value::String(<base64>)`. These cases assert
+// `promotedSdp` as `Value::String(<base64>)`. These cases assert
 // the base64 string survives encode→decode **as a string** through the
 // positional msgpack codec AND re-decodes (base64 → bytes) to the original SDP
 // bytes.
@@ -657,10 +657,6 @@ fn leg_kind_absent_decodes_absent() {
 /// The PEM promote service's SDP — base64 is the at-rest form.
 const PEM_SDP: &[u8] =
     b"v=0\r\no=- 200 1 IN IP4 10.20.0.1\r\ns=-\r\nc=IN IP4 10.20.0.1\r\nt=0 0\r\nm=audio 40000 RTP/AVP 0\r\n";
-/// The transfer C-leg initial SDP — same bytes/base64 trap as PEM's
-/// `promotedSdp`.
-const TRANSFER_C_SDP: &[u8] =
-    b"v=0\r\no=- 9001 1 IN IP4 10.30.0.7\r\ns=-\r\nc=IN IP4 10.30.0.7\r\nt=0 0\r\nm=audio 50000 RTP/AVP 8\r\n";
 
 /// The encoded `promote-pem` call-ext slice: `promotedSdp` as a base64 *string*
 /// (the at-rest form), the rest as plain JSON.
@@ -673,31 +669,12 @@ fn pem_call_ext_encoded() -> serde_json::Value {
     })
 }
 
-/// The encoded `transfer` call-ext slice: `cInitialSdp` as a base64 *string*.
-fn transfer_call_ext_encoded() -> serde_json::Value {
-    serde_json::json!({
-        "phase": "c-realigning",
-        "referrerLegId": "b-1",
-        "referToUri": "sip:carol@example.com",
-        "effectiveReferToUri": "sip:carol@10.30.0.7",
-        "callbackContext": "xfer-ctx-77",
-        "cLegId": "b-2",
-        "referCSeq": 7,
-        "startedAtMs": 1_779_440_099_000_i64,
-        "lastCLegNotifiedStatus": 180,
-        "cInitialSdp": BASE64.encode(TRANSFER_C_SDP),
-    })
-}
-
-/// A `Call` carrying both service call-ext slices plus a typed leg-ext entry on
-/// the a-leg.
+/// A `Call` carrying the `promote-pem` call-ext slice plus a synthetic
+/// `demo-leg-service` leg-ext entry on the a-leg.
 fn call_with_ext() -> call::Call {
     let mut call = representative_call();
     let ext = call.ext.get_or_insert_with(Default::default);
     ext.insert("promote-pem".into(), pem_call_ext_encoded());
-    ext.insert("transfer".into(), transfer_call_ext_encoded());
-    // The transfer service addresses legs by id (no leg-ext); a synthetic
-    // `demo-leg-service` exercises the generic leg-ext capability on the a-leg.
     call.a_leg
         .ext
         .get_or_insert_with(Default::default)
@@ -737,25 +714,6 @@ fn service_ext_leg_ext_entry_survives() {
         decoded.a_leg.ext.as_ref().and_then(|e| e.get("demo-leg-service")),
         Some(&serde_json::json!({ "role": "media" }))
     );
-}
-
-/// The transfer call-ext `cInitialSdp` base64 survives and re-decodes to
-/// bytes.
-#[test]
-fn service_ext_transfer_c_initial_sdp_base64_survives() {
-    let codec = MsgpackCodec::new();
-    let call = call_with_ext();
-    let decoded = codec.decode(&codec.encode(&call).unwrap()).unwrap();
-
-    let slice =
-        decoded.ext.as_ref().and_then(|e| e.get("transfer")).expect("transfer call-ext present");
-    assert_eq!(slice, &transfer_call_ext_encoded(), "slice survives verbatim");
-    // cInitialSdp is a base64 string at rest, never raw bytes.
-    assert!(slice["cInitialSdp"].is_string(), "cInitialSdp is a base64 string at rest, not bytes");
-    let re_decoded = BASE64.decode(slice["cInitialSdp"].as_str().unwrap()).expect("base64 decodes");
-    assert_eq!(re_decoded, TRANSFER_C_SDP, "re-decodes to the original bytes");
-    assert_eq!(slice["phase"], "c-realigning");
-    assert_eq!(slice["cLegId"], "b-2");
 }
 
 proptest! {
