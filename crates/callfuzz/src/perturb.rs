@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use callshapes::plan::TRANSIT;
 use scenario_harness::actor::media_types;
-use scenario_harness::actor::{ActorCall, Barrier, Goal, GoalStep, LegPhase};
+use scenario_harness::actor::{ActorCall, ActorSpec, Barrier, Goal, GoalStep, LegPhase};
 use scenario_harness::decoration::Decoration;
 use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
 use scenario_harness::realcall::InvitePlan;
@@ -17,6 +17,8 @@ use crate::{payload, FuzzConfig, Rng};
 
 /// INFOs one perturbed call carries, at most.
 const MAX_INFOS: u64 = 2;
+/// Percent of payload-drawn calls whose caller and a callee send crossing INFOs.
+const CROSSING_INFOS_PCT: u64 = 25;
 
 /// The bytes one header takes on the wire: name, `": "` and CRLF.
 pub(crate) fn header_bytes(name: &str, value: &str) -> usize {
@@ -62,6 +64,9 @@ pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: 
             if !withheld {
                 odd_info(rng, call, config, notes);
             }
+        }
+        if !withheld && rng.chance(CROSSING_INFOS_PCT) {
+            crossing_infos(rng, call, config, notes);
         }
     }
     for actor in &mut call.actors {
@@ -192,7 +197,61 @@ fn unprocessable(
 fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mut Vec<String>) {
     let idx = rng.below(call.actors.len() as u64) as usize;
     let caller = scenario_harness::actor::originating_role(&call.actors);
-    let actor = &mut call.actors[idx];
+    let sender = call.actors[idx].role;
+    let confirmed = Barrier::pred("fz_confirmed_quiet", move |s| {
+        s.leg_at_least(caller, LegPhase::Confirmed)
+            && s.leg(sender).phase() == LegPhase::Confirmed
+            && !s.leg_awaits_own_final(sender)
+    });
+    add_info(rng, &mut call.actors[idx], config, confirmed, notes);
+}
+
+/// The caller and one other party each send an odd INFO the moment both
+/// their legs are confirmed and neither awaits a final of its own, so the two
+/// cross in the B2BUA: each is a transaction of its own, answered on its own
+/// dialog whatever the other's fate (RFC 6086 §4.2, RFC 3261 §17.2.2).
+fn crossing_infos(
+    rng: &mut Rng,
+    call: &mut ActorCall,
+    config: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
+    let caller = scenario_harness::actor::originating_role(&call.actors);
+    let peers: Vec<usize> = (0..call.actors.len())
+        .filter(|&i| call.actors[i].role != caller && has_bye(&call.actors[i]))
+        .collect();
+    let Some(&callee_idx) = (!peers.is_empty()).then(|| rng.pick(&peers)) else {
+        return;
+    };
+    let Some(caller_idx) = call.actors.iter().position(|a| a.role == caller) else {
+        return;
+    };
+    let callee = call.actors[callee_idx].role;
+    for idx in [caller_idx, callee_idx] {
+        let sender = call.actors[idx].role;
+        let both = Barrier::pred("fz_infos_cross", move |s| {
+            s.leg(caller).phase() == LegPhase::Confirmed
+                && s.leg(callee).phase() == LegPhase::Confirmed
+                && !s.leg_awaits_own_final(sender)
+        });
+        add_info(rng, &mut call.actors[idx], config, both, notes);
+    }
+    notes.push(format!("infos-cross({caller},{callee})"));
+}
+
+fn has_bye(actor: &ActorSpec) -> bool {
+    actor.goals.iter().any(|g| matches!(g.step, GoalStep::Bye | GoalStep::ByeWith { .. }))
+}
+
+/// `actor`'s odd INFO on `guard`, ahead of its BYE; none for a party with no
+/// BYE goal or one of `config.quiet`.
+fn add_info(
+    rng: &mut Rng,
+    actor: &mut ActorSpec,
+    config: &FuzzConfig,
+    guard: Barrier,
+    notes: &mut Vec<String>,
+) {
     if config.quiet.contains(&actor.role) {
         return;
     }
@@ -225,11 +284,6 @@ fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mu
         notes.push(format!("info-{}", name.to_ascii_lowercase()));
     }
     let sender = actor.role;
-    let confirmed = Barrier::pred("fz_confirmed_quiet", move |s| {
-        s.leg_at_least(caller, LegPhase::Confirmed)
-            && s.leg(sender).phase() == LegPhase::Confirmed
-            && !s.leg_awaits_own_final(sender)
-    });
     let ended =
         Barrier::pred("fz_leg_ended", move |s| s.leg(sender).phase() == LegPhase::Terminated);
     let step = GoalStep::InDialog {
@@ -238,7 +292,7 @@ fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mu
         body: Some(body),
         headers,
     };
-    actor.goals.insert(pos, Goal::new(confirmed, step).unless(ended));
+    actor.goals.insert(pos, Goal::new(guard, step).unless(ended));
     notes.push(format!("info({sender}):{label}"));
 }
 

@@ -209,6 +209,43 @@ async fn a_party_sending_its_own_request_sends_its_odd_info_once_answered() {
     h.finish().await;
 }
 
+/// Crossing INFOs: where the callee has a BYE of its own, some draws give the
+/// caller and the callee each an INFO on the one shared gate.
+#[tokio::test(start_paused = true)]
+async fn crossing_infos_go_from_both_legs_on_one_gate() {
+    let (h, alice, bob) = agents("callfuzz-crossing-infos").await;
+    let env = env(&alice, &bob, "t");
+    let crossing = (0..200)
+        .filter(|&seed| {
+            let mut call = basic(&env);
+            let callee = call.actors.iter_mut().find(|a| a.role == "bob").unwrap();
+            callee.goals.push(Goal::new(Barrier::None, GoalStep::Bye));
+            let mut notes = Vec::new();
+            perturb(&mut Rng::new(seed), &mut call, &payloads_always(), &mut notes);
+            if !notes.iter().any(|n| n == "infos-cross(alice,bob)") {
+                return false;
+            }
+            for role in ["alice", "bob"] {
+                let actor = call.actors.iter().find(|a| a.role == role).unwrap();
+                let gated = actor.goals.iter().any(|g| {
+                    g.guard.name() == "fz_infos_cross"
+                        && matches!(
+                            g.step,
+                            GoalStep::InDialog {
+                                method: sip_message::generators::InDialogMethod::Info,
+                                ..
+                            }
+                        )
+                });
+                assert!(gated, "seed {seed}: {role} sends its crossing INFO: {notes:?}");
+            }
+            true
+        })
+        .count();
+    assert!((20..120).contains(&crossing), "about a quarter of draws cross: {crossing}");
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_held_callee_rings_reliably_only_where_100rel_is_offered() {
     let (h, alice, bob) = agents("callfuzz-held").await;
