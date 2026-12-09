@@ -167,6 +167,18 @@ pub fn set_awaited_ack_cseq(call: &mut Call, leg_id: &str, cseq: Option<i64>) {
     })
 }
 
+/// The offer the 2xx `d` took made, which the ACK `d` still owes answers
+/// ([`crate::OwedAnswer::InAck`], RFC 3264 §4): the §13.2.2.4 obligation is
+/// armed and that ACK has not left. `None` once it left, and where the 2xx
+/// made no offer.
+pub fn offer_owed_in_ack(d: &Dialog) -> Option<&[u8]> {
+    sent_exchange(d)?.awaited_ack_cseq?;
+    match d.owed_answer.as_ref()? {
+        crate::OwedAnswer::InAck { offer, .. } => Some(offer),
+        _ => None,
+    }
+}
+
 /// Whether `leg`'s established dialog owes the ACK numbered `cseq` that a
 /// peer's relayed ACK discharges: a 2xx in hand that nothing has ACKed yet,
 /// armed under that number ([`set_awaited_ack_cseq`], RFC 3261 §13.2.2.4).

@@ -172,14 +172,10 @@ pub fn owe_ack_of_untaken_2xx(call: &mut Call, leg_id: &str, resp: &SipResponse)
 }
 
 /// The offer `leg`'s confirmed dialog left to the ACK its 2xx still awaits
-/// ([`OwedAnswer::InAck`]): the ACK owes its answer (RFC 3264 §4).
+/// ([`call::helpers::offer_owed_in_ack`]): the ACK owes its answer (RFC 3264
+/// §4).
 pub(crate) fn offer_owed_in_ack(leg: &Leg) -> Option<&[u8]> {
-    let d = leg.dialogs.confirmed()?;
-    call::helpers::sent_exchange(d)?.awaited_ack_cseq?;
-    match d.owed_answer.as_ref()? {
-        OwedAnswer::InAck { offer, .. } => Some(offer),
-        _ => None,
-    }
+    call::helpers::offer_owed_in_ack(leg.dialogs.confirmed()?)
 }
 
 /// [`bare_ack_owed`] for `leg_id` of `call`.
