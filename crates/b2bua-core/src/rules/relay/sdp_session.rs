@@ -147,9 +147,9 @@ impl Carried {
 /// [`adopt_confirmed_dialog`](super::adopt_confirmed_dialog) /
 /// [`adopt_answered_caller_dialog`](super::adopt_answered_caller_dialog) hand it
 /// the confirming dialog's. A body that carries no session description leaves as
-/// it is, and so does one whose restated multipart body does not read back
-/// to its parts ([`DescriptionAt::restated`]), the leg's session state left
-/// as it stood.
+/// it is. A framed description is restated through
+/// [`DescriptionAt::restated`]; a body it refuses leaves as it is, the leg's
+/// session state as it stood.
 /// A version at the top of its range has no next one: a description that would
 /// be restated above it leaves as written, and opens the session anew where the
 /// stack had stated no version of its own (RFC 3264 §8 — never a wrapped one).

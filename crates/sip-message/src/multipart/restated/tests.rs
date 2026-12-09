@@ -93,3 +93,29 @@ fn a_description_at_the_depth_cap_is_restated() {
     let restated = at.restated(body.as_bytes(), NEW.as_bytes()).unwrap();
     assert_eq!(String::from_utf8(restated).unwrap(), body.replace(OLD, NEW));
 }
+
+/// An inner `Content-Length` restated to more digits grows the content of
+/// every part enclosing it by those digits too.
+#[test]
+fn an_inner_length_gaining_a_digit_grows_the_outer_one() {
+    let old = format!("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns={}\r\n", "x".repeat(64));
+    let new = format!("v=0\r\no=- 1 2 IN IP4 192.0.2.1\r\ns={}\r\n", "x".repeat(69));
+    assert_eq!((old.len(), new.len()), (99, 104));
+    let framed_in = |sdp: &str| {
+        format!(
+            "--c\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}\r\n--c--",
+            sdp.len()
+        )
+    };
+    let framed_out = |inner: &str| {
+        format!(
+            "--b\r\nContent-Type: multipart/mixed;boundary=c\r\nContent-Length: {}\r\n\r\n\
+             {inner}\r\n--b--\r\n",
+            inner.len()
+        )
+    };
+    let body = framed_out(&framed_in(&old));
+    let at = described("multipart/mixed;boundary=b", &body);
+    let restated = at.restated(body.as_bytes(), new.as_bytes()).unwrap();
+    assert_eq!(String::from_utf8(restated).unwrap(), framed_out(&framed_in(&new)));
+}

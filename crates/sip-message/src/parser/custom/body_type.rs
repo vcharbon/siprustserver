@@ -5,9 +5,10 @@
 //! the stack decodes none (RFC 3261 §8.2.3), and no Content-Transfer-Encoding
 //! but an identity one (RFC 2045 §6.2, §6.4); and a `multipart/…` one reads
 //! whole ([`Multipart::read`]: RFC 2045, RFC 2046 §5.1). A request refused
-//! for an encoding is answered `415`, any other refusal here `400`. A message
-//! the stack sends is held to the same reading ([`typed_body_refusal`]), so
-//! it never sends a body its own ingress refuses.
+//! for an encoding is answered `415`, any other refusal here `400`. A typed
+//! body the stack sends is held to the same reading ([`typed_body_refusal`]);
+//! an untyped one leaves as the draft holds it, which a 200 to OPTIONS under
+//! `options-body-no-type` relays.
 
 use bytes::Bytes;
 

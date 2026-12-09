@@ -83,6 +83,13 @@ fn a_nested_body_reads_by_the_same_rules() {
         MultipartRefusal::Delimiter { at, fault: DelimiterFault::PastClose },
         "a nested epilogue, at the offset of the outermost body"
     );
+    let rung = body.replace("--c--\r\n", "--c--\r\n\x07");
+    let at = rung.find('\x07').unwrap();
+    assert_eq!(
+        refusal("multipart/mixed;boundary=b", &rung),
+        MultipartRefusal::DiscardText { at },
+        "a control byte of a nested epilogue, at the offset of the outermost body"
+    );
     let unclosed = body.replace("--c--\r\n", "");
     assert_eq!(refusal("multipart/mixed;boundary=b", &unclosed), MultipartRefusal::NoClose);
 }

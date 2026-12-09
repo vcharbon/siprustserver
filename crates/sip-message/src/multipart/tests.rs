@@ -771,3 +771,15 @@ fn a_part_line_with_a_line_break_is_never_framed() {
     assert_eq!(one.refused.len(), 1);
     assert!(one.headers.iter().all(|(name, _)| name != "X/Bad"), "{:?}", one.headers);
 }
+
+/// RFC 2045 §4: `MIME-Version` is stated for a part of the caller's that the
+/// body carries; a caller's part refused leaves a lone description bare,
+/// stating none.
+#[test]
+fn mime_version_rides_only_with_a_callers_part() {
+    let refused = MultipartPart::new("bad\0", b"x".to_vec());
+    let bare = attach(Some("application/sdp"), &[], &sdp().payload, &[refused]);
+    assert_eq!(bare.content_type.as_deref(), Some("application/sdp"));
+    assert!(bare.headers.iter().all(|(name, _)| name != "MIME-Version"), "{:?}", bare.headers);
+    assert_eq!(bare.refused.len(), 1, "{:?}", bare.refused);
+}

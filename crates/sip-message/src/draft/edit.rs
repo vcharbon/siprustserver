@@ -43,6 +43,10 @@ pub enum IncompleteDraft {
     /// A single-valued header (`header::SINGLE_VALUED`) is on two lines
     /// (RFC 3261 §7.3.1).
     Repeated(HeaderName),
+    /// The body does not read as the lines describing it say: a coding the
+    /// stack does not decode, or a `multipart/…` body that does not read
+    /// (RFC 2045, RFC 2046 §5.1, RFC 3261 §8.2.3).
+    UnreadableBody(SipParseError),
 }
 
 impl std::fmt::Display for IncompleteDraft {
@@ -59,6 +63,9 @@ impl std::fmt::Display for IncompleteDraft {
             IncompleteDraft::Unwritable(e) => write!(f, "draft line is unwritable: {e}"),
             IncompleteDraft::Repeated(name) => {
                 write!(f, "draft carries {name} twice (RFC 3261 §7.3.1 — one value)")
+            }
+            IncompleteDraft::UnreadableBody(e) => {
+                write!(f, "draft body is unreadable: {}", e.reason)
             }
         }
     }
@@ -330,7 +337,8 @@ impl<S: StartKind> Draft<S> {
 
     /// The message. Fails only when a mandatory header is absent, when a
     /// header present on the draft cannot be read as the value its name
-    /// promises, or when a line cannot be written whole.
+    /// promises, when a line cannot be written whole, or when the body does
+    /// not read as its type says.
     pub fn freeze(self) -> Result<S::Message, IncompleteDraft> {
         self.complete()?.rendered()
     }
@@ -339,7 +347,8 @@ impl<S: StartKind> Draft<S> {
     /// keeps the header lines the peer sent, so the mandatory set of a message
     /// this stack mints is not asked of it, and its body is the one received.
     /// Fails, as [`freeze`](Self::freeze), on a header that cannot be read
-    /// as its name promises or a line that cannot be written whole.
+    /// as its name promises, a line that cannot be written whole or a body
+    /// that does not read as its type says.
     pub(crate) fn refreeze_received(self) -> Result<S::Message, IncompleteDraft> {
         self.rendered()
     }
@@ -437,7 +446,7 @@ impl<S: StartKind> Draft<S> {
             first(&HeaderName::ContentTransferEncoding).as_deref(),
         );
         match typed_body_refusal(&media, coded, &self.body) {
-            Some(refusal) => Err(IncompleteDraft::Unreadable(refusal)),
+            Some(refusal) => Err(IncompleteDraft::UnreadableBody(refusal)),
             None => Ok(self),
         }
     }

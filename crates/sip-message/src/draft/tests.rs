@@ -274,3 +274,28 @@ fn a_frozen_message_answers_the_typed_read_surface() {
     assert_eq!(msg.raw(HeaderName::ContentType).next(), Some("application/sdp"));
     let _ = SipStr::EMPTY;
 }
+
+/// RFC 2046 §5.1.1: a draft whose `multipart/…` body does not read freezes
+/// to no message, nor to bytes; a body stating no coding and no multipart
+/// type freezes unread.
+#[test]
+fn a_body_that_does_not_read_as_its_type_does_not_freeze() {
+    let multipart = || {
+        let media = MediaType::parse(&SipStr::from_static("multipart/mixed;boundary=b")).unwrap();
+        invite().thaw().body(Bytes::from_static(b"--b\r\n\r\nx\r\n--b--\r\nepi\0"), media)
+    };
+    assert!(matches!(multipart().freeze(), Err(IncompleteDraft::UnreadableBody(_))));
+    assert!(matches!(multipart().freeze_bytes(), Err(IncompleteDraft::UnreadableBody(_))));
+
+    let plain = MediaType::parse(&SipStr::from_static("text/plain")).unwrap();
+    let draft = invite().thaw().body(Bytes::from_static(b"--b\r\nepi\0"), plain);
+    assert!(draft.freeze().is_ok());
+}
+
+/// RFC 3261 §8.2.3: a session description stating a content coding the
+/// stack does not decode does not freeze.
+#[test]
+fn a_coded_description_does_not_freeze() {
+    let draft = invite().thaw().push_raw(HeaderName::ContentEncoding, "gzip");
+    assert!(matches!(draft.freeze(), Err(IncompleteDraft::UnreadableBody(_))));
+}

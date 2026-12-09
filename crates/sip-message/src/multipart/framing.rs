@@ -54,12 +54,16 @@ enum Line {
 /// it breaks.
 pub(super) fn framing(text: &[u8], boundary: &Boundary) -> Result<Framing, MultipartRefusal> {
     let dash = boundary.dash();
-    let folded = text.to_ascii_lowercase();
     let mut preamble = None;
     let mut blocks = Vec::new();
     let mut open = None;
     let mut epilogue = None;
-    for start in memchr::memmem::find_iter(&folded, &dash.to_ascii_lowercase()) {
+    let after_breaks = memchr::memchr2_iter(b'\r', b'\n', text).map(|at| at.saturating_add(1));
+    for start in std::iter::once(0).chain(after_breaks) {
+        let starts_dash = text.get(start..).and_then(|rest| rest.get(..dash.len()));
+        if !starts_dash.is_some_and(|head| head.eq_ignore_ascii_case(&dash)) {
+            continue;
+        }
         let refused = |fault| MultipartRefusal::Delimiter { at: start, fault };
         let before = preceded_by(text, start);
         match (before, &epilogue) {
@@ -122,9 +126,7 @@ enum Before {
     Text,
 }
 
-/// What precedes the byte at `at` of `text`. An occurrence of `--boundary`
-/// that overlaps an earlier one is preceded by a byte of it, never a line
-/// break, since a boundary holds neither CR nor LF.
+/// What precedes the byte at `at` of `text`.
 fn preceded_by(text: &[u8], at: usize) -> Before {
     let Some(last) = at.checked_sub(1) else { return Before::LineStart };
     let before_last = last.checked_sub(1).and_then(|i| text.get(i));

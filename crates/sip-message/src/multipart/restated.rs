@@ -44,7 +44,8 @@ impl DescriptionAt {
 
     /// `body` with `sdp` in place of its description. A bare description is
     /// `sdp` itself. A framed one is its part's content replaced, the
-    /// `Content-Length` its part and every part enclosing it state restated,
+    /// `Content-Length` its part and every part enclosing it state restated
+    /// (each counting the lengths restated inside it),
     /// and the body read back under its type to the same parts, nested ones
     /// included, holding the same content but `sdp` in the description's
     /// place; a body that does not is refused, never returned.
@@ -55,16 +56,20 @@ impl DescriptionAt {
         let path = path_to(&read, &self.range, &Depth::new(MAX_DEPTH));
         let path = path.ok_or(MultipartError::NotAPart)?;
         let mut edits = vec![(self.range.clone(), sdp.to_vec())];
+        let (mut removed, mut added) = (self.range.len(), sdp.len());
         for part in path {
             let Some(field) =
                 part.head().fields().iter().find(|f| SingleField::ContentLength.is(f.name()))
             else {
                 continue;
             };
-            let length = (part.content().len().checked_sub(self.range.len()))
-                .and_then(|kept| kept.checked_add(sdp.len()))
+            let length = (part.content().len().checked_sub(removed))
+                .and_then(|kept| kept.checked_add(added))
                 .ok_or(MultipartError::NotAPart)?;
-            edits.push((field.span(), length.to_string().into_bytes()));
+            let stated = length.to_string().into_bytes();
+            removed = removed.checked_add(field.span().len()).ok_or(MultipartError::NotAPart)?;
+            added = added.checked_add(stated.len()).ok_or(MultipartError::NotAPart)?;
+            edits.push((field.span(), stated));
         }
         edits.sort_by_key(|(range, _)| range.start);
         let out = Bytes::from(spliced(body, &edits).ok_or(MultipartError::NotAPart)?);

@@ -735,10 +735,11 @@ fn a_framed_description_restated_restates_its_parts_length() {
     assert_eq!(out, framed(&restated));
 }
 
-/// A framed body that would not read back to its parts once restated leaves
-/// as it came, the leg's session state as it stood.
+/// A description located in another body than the one leaving is no part's
+/// content there: the body leaves as it came, the leg's session state as it
+/// stood.
 #[test]
-fn a_restated_body_that_does_not_read_back_leaves_as_written() {
+fn a_description_located_in_another_body_leaves_it_as_written() {
     let mut c = call();
     send(
         &mut c,
