@@ -303,13 +303,18 @@ describe.skipIf(!Server.served)("the campaign record", () => {
         detail: { step: "s1" }
       }
       const one = CampaignResults.caseIdOf("cases/one", "a")
+      const long = "x".repeat(CampaignRuns.THIN_DETAIL + 10)
       const sibling = CampaignResults.caseIdOf("cases/one", "b")
       const prefixed = CampaignResults.caseIdOf("cases/one-more", "a")
       yield* runs.finish({
         id: lane.id,
         status: "done",
         cases: [
-          result(one, { passed: false, verifications: [passing, failing("call", PAI)] }),
+          result(one, {
+            passed: false,
+            verifications: [passing, failing("call", PAI)],
+            mainError: { kind: "failed", rule: CampaignResults.ERROR_RULE, rfc: null, step: null, expected: null, detail: long }
+          }),
           result(sibling, { verifications: [passing] }),
           result(prefixed, { verifications: [passing] })
         ]
@@ -326,11 +331,13 @@ describe.skipIf(!Server.served)("the campaign record", () => {
         { name: "call", source: "interpreter", answer: "fail", detail: CampaignResults.detailOf(PAI) }
       ])
       expect([CampaignResults.statusOf(cell!), cell!.checks]).toEqual(["fail", [PAI]])
+      expect(cell!.errorDetail).toBe(long.slice(0, CampaignRuns.THIN_DETAIL))
       expect(Object.keys(thin!.about)).toEqual(["cases/one"])
 
       const [ref] = yield* store.read("scoped", { ids: [id], ref: "cases/one", about: { omit: ["source"] } })
       expect(ref!.lanes[0]!.results.map((r) => r.caseId)).toEqual([one, sibling])
       expect(ref!.lanes[0]!.results[1]!.verifications).toEqual([passing])
+      expect(ref!.lanes[0]!.results[0]!.errorDetail).toBe(long)
       expect(ref!.about).toEqual({ "cases/one": { title: "one" } })
 
       const [bareRun] = yield* store.read("scoped", { ids: [id], results: false, about: false })

@@ -113,6 +113,23 @@ describe("a campaign landing", () => {
     ])
   })
 
+  it("reads a streak over the cases that failed a check, each run holding only the results that judged a call", () => {
+    const errored: Results.Result = { ...result("fam-a/three", false), passed: false, errorKind: "refused", errorDetail: "cap" }
+    const runs = [run(3, [result("fam-a/one", true), result("fam-a/two", false), errored])]
+    expect(Results.outcomeOf(errored)).toBe("error")
+    expect(CampaignLanding.failingOf(outcomesOf(runs))).toEqual(["fam-a/one"])
+    const streak = CampaignLanding.streaksOf(runs).runs[0]!.lanes[0]!.results
+    expect(streak.map((r) => [r.caseId, r.outcome])).toEqual([["fam-a/one", "failure"], ["fam-a/two", "pass"]])
+  })
+
+  it("lists its cases without what only the case read shows", () => {
+    const landing = CampaignLanding.overviewOf(FACTS, IDENTITY, [], {
+      run: { ...run(1, [result("fam-a/one", false)]), about: { "fam-a/one": { title: "One", description: "d", groups: [], tags: [], source: { file: "f", text: "t" }, uses: [], checked: {} } } },
+      vs: undefined
+    }, [], undefined)
+    expect(landing.cases.map((c) => [c.title, c.description, c.links, c.source])).toEqual([["One", null, [], null]])
+  })
+
   it("keys each line once, so its bytes grow with the cases of the two runs it carries, not with the runs retained", () => {
     const bytesOf = (cases: number, retained: number) => {
       const results = casesOf(cases).map((caseId, at) => result(caseId, at % 5 === 0))

@@ -75,10 +75,14 @@ export interface KeptCell {
  * How much of each run a read loads. Absent, everything: every line in full,
  * every result, every case's about whole.
  */
+/** The characters of a result's error detail a thin read keeps. */
+export const THIN_DETAIL = 4000
+
 export interface ReadScope {
   /**
-   * `thin`: every line's name, source, answer and marks, and the detail of a
-   * `fail` line only (what the result's status and failed checks read);
+   * `thin`: every line's name, source, answer and marks, the detail of a
+   * `fail` line only (what the result's status and failed checks read), and
+   * each result's error detail cut to its first `THIN_DETAIL` characters;
    * `full`: every column.
    */
   readonly lines?: "full" | "thin"
@@ -451,7 +455,8 @@ export const layer = Layer.effect(
       const runIds = options.results === false ? [] : lanes.map((lane) => lane.run_id)
       const results = runIds.length === 0 ? [] : yield* sql<ResultRow>`
         SELECT x.run_id, x.case_id, c.cell, c.log_records, c.log_missing, c.attempts,
-               x.passed, x.skipped, x.verdict, x.error_kind, x.error_rule, x.error_detail
+               x.passed, x.skipped, x.verdict, x.error_kind, x.error_rule,
+               ${options.lines === "thin" ? sql`left(x.error_detail, ${THIN_DETAIL})` : sql`x.error_detail`} AS error_detail
         FROM case_results x
         LEFT JOIN campaign_cells c ON c.run_id = x.run_id AND c.case_id = x.case_id
         WHERE x.run_id = ANY(${runIds}::bigint[]) AND ${casesOf(options)}
