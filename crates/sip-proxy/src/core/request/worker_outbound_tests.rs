@@ -157,6 +157,21 @@ Content-Length: 0\r\n\r\n"
 /// 416, never forwarded.
 #[tokio::test]
 async fn a_worker_outbound_request_uri_naming_no_host_is_refused() {
+    assert_refused_416("urn:service:sos").await;
+}
+
+/// RFC 3261 §16.3 item 2, RFC 3966: a `tel` Request-URI names a subscriber,
+/// no host, so a hop with nothing else to route by answers 416 rather than
+/// resolve the number as a host name.
+#[tokio::test]
+async fn a_worker_outbound_tel_request_uri_is_refused() {
+    assert_refused_416("tel:+15555550100").await;
+    assert_refused_416("tel:5550100;phone-context=+1").await;
+}
+
+/// A worker-outbound OPTIONS to `request_uri`, with no loose Route past the
+/// proxy's own, is refused 416 and counted, never forwarded.
+async fn assert_refused_416(request_uri: &str) {
     let reg: Arc<dyn WorkerRegistry> =
         Arc::new(StaticWorkerRegistry::from_entries(vec![WorkerEntry::alive(
             "w1",
@@ -175,12 +190,12 @@ async fn a_worker_outbound_request_uri_naming_no_host_is_refused() {
         .metrics(metrics.clone())
         .build(ep);
     let raw = format!(
-        "OPTIONS urn:service:sos SIP/2.0\r\n\
-Via: SIP/2.0/UDP {W1_POD}:5060;branch=z9hG4bKurn;lg=a;rport\r\n\
+        "OPTIONS {request_uri} SIP/2.0\r\n\
+Via: SIP/2.0/UDP {W1_POD}:5060;branch=z9hG4bKnohost;lg=a;rport\r\n\
 Max-Forwards: 70\r\n\
 From: <sip:service@{PROXY_VIP}:5060>;tag=svc\r\n\
-To: <sip:sos@example.com>\r\n\
-Call-ID: urn-1@{W1_POD}\r\n\
+To: <sip:target@example.com>\r\n\
+Call-ID: nohost-1@{W1_POD}\r\n\
 CSeq: 2 OPTIONS\r\n\
 Route: <sip:{PROXY_VIP}:5060;outbound;lr>\r\n\
 Content-Length: 0\r\n\r\n"
@@ -188,9 +203,9 @@ Content-Length: 0\r\n\r\n"
     let msg = CustomParser::new().parse(raw.as_bytes()).unwrap();
 
     let outcome = core.route_request_from(&msg, format!("{W1_POD}:5060").parse().unwrap()).await;
-    assert_eq!(outcome.decision, RoutingDecisionKind::Reject);
-    assert_eq!(outcome.target, None);
-    assert_eq!(metrics.reject_count("unsupported_uri_scheme"), 1);
+    assert_eq!(outcome.decision, RoutingDecisionKind::Reject, "{request_uri}");
+    assert_eq!(outcome.target, None, "{request_uri}");
+    assert_eq!(metrics.reject_count("unsupported_uri_scheme"), 1, "{request_uri}");
 }
 
 #[tokio::test]

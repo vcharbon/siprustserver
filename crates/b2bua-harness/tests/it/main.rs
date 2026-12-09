@@ -307,6 +307,7 @@ mod tagless_request_on_a_live_call;
 mod teardown_advertisement_relay;
 mod teardown_header_relay;
 mod teardown_races;
+mod tel_request_uri_behind_the_proxy;
 mod termination;
 mod timed_out_invite_cancel;
 mod timer_scope;
