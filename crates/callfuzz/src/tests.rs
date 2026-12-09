@@ -25,9 +25,10 @@ fn basic(env: &CallEnv<'_>) -> ActorCall {
 }
 
 /// The defaults on a call with no stack between the parties: each answers at
-/// the Via's sent-by, implementing no RFC 3581, so no party sits behind a NAT.
+/// the Via's sent-by, implementing no RFC 3581, so no party sits behind a NAT;
+/// and these calls register no drawn waiver, so no party breaks its `o=`.
 fn direct() -> FuzzConfig {
-    FuzzConfig { nat_pct: 0, ..FuzzConfig::default() }
+    FuzzConfig { nat_pct: 0, origin_break_pct: 0, ..FuzzConfig::default() }
 }
 
 fn payloads_always() -> FuzzConfig {
