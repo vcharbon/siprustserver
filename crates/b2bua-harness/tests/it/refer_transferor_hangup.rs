@@ -10,7 +10,7 @@ use b2bua::config::{B2buaConfig, Cap};
 use b2bua_harness::{settle_until, B2buaSut};
 use call::{CallModelState, CdrEventType, MsgpackCodec};
 
-use crate::common::transfer::transferee_answers;
+use crate::common::transfer::{target_released, transferee_answers};
 use scenario_harness::{Agent, Dialog, Harness, InDialogTxn, ServerTxn};
 use sip_message::generators::InDialogMethod;
 
@@ -18,7 +18,7 @@ const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const CHARLIE_FIRST_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 /// C's offer in its 2xx to the offerless c-realign re-INVITE.
-const CHARLIE_REALIGN_OFFER: &str ="v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
+const CHARLIE_REALIGN_OFFER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const ALICE_REALIGN_ANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
 const CHARLIE_PORT: u16 = 4867;
@@ -285,7 +285,7 @@ async fn the_transferors_bye_past_the_record_size_cap_lands_and_the_next_write_e
 
     t.c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
     t.alice.receive("BYE").await.respond(200, "OK").await;
-    t.charlie.receive("BYE").await.respond(200, "OK").await;
+    target_released(&t.charlie).await;
     settle_until(|| t.b2bua.is_reaped()).await;
     t.b2bua.assert_fully_reaped();
     assert_eq!(t.b2bua.cdr_records().len(), 1, "one CDR");
