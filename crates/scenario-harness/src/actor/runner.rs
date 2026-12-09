@@ -127,7 +127,7 @@ pub struct ActorState<'c> {
     /// once per fork (C1/E3); a callee answers a second PRACK of one 481 (RFC 3262 §3).
     pub(super) pracked_rseqs: HashSet<(String, u32)>,
     /// A held callee's `RSeq` per early dialog and its held PRACK answers.
-    pub(super) trains: super::provisional::Trains,
+    pub(super) trains: Box<super::provisional::Trains>,
     /// Where the offer of the INVITE transaction rides.
     pub(super) offers: super::offers::Offers,
     /// What this endpoint holds back or refuses, boxed: most calls hold

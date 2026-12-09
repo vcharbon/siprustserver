@@ -628,7 +628,7 @@ mod tests {
     #[test]
     fn every_compatible_cell_is_a_valid_plan() {
         let all = cells();
-        let n = 2 * 3 * AFTERS.len() * 4 * 2 * ENDINGS.len() * 2 * TRANSFERS.len();
+        let n = 2 * EARLIES.len() * AFTERS.len() * 4 * 2 * ENDINGS.len() * 2 * TRANSFERS.len();
         assert_eq!(all.len(), n);
         for cell in all.iter().filter(|c| compatible(c).is_ok()) {
             plan(cell, default_binder()).validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
