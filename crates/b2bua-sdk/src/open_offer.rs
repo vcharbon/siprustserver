@@ -3,8 +3,10 @@
 //! overlaps its own, or this stack's, so relaying one would put a second offer
 //! on a dialog. Only a reliable provisional carrying a description answers an
 //! INVITE offer before the final (§5.1); an unreliable one answers nothing.
+//! An offer a 2xx made to an offerless INVITE is open until the ACK carrying
+//! its answer.
 
-use call::{Call, Dialog, DialogId, Ladder, Leg, LegState, RequestRecord, Shown};
+use call::{Call, Dialog, DialogId, Ladder, Leg, LegState, OwedAnswer, RequestRecord, Shown};
 use sip_message::SipMessage;
 
 /// The owner of the INVITE offer open on the sender's dialog.
@@ -13,15 +15,18 @@ pub enum OpenOffer {
     /// The sender's own offer: its INVITE carried one that is unanswered.
     Sender,
     /// An offer of this stack's: shown to the sender in a reliable provisional
-    /// and not yet PRACKed, or sent toward a peer that has not answered it.
+    /// and not yet PRACKed, or in a 2xx whose ACK has not brought its answer,
+    /// or sent toward a peer that has not answered it.
     Stack,
 }
 
 /// The INVITE offer open when `source_leg_id`'s peer sends a request on its
-/// dialog `source`, if any: its relayed re-INVITE, the call's initial INVITE
-/// (the caller) or the INVITE this stack dialled it with (a callee). An
-/// offerless INVITE whose offer this stack showed in a reliable provisional is
-/// open until the PRACK.
+/// dialog `source`, if any: its relayed re-INVITE, the 2xx offer of the peer
+/// dialog's last INVITE, the call's initial INVITE (the caller) or the INVITE
+/// this stack dialled it with (a callee). An offerless INVITE whose offer this
+/// stack showed in a reliable provisional is open until the PRACK; one whose
+/// 2xx offer the peer dialog took is open until the ACK answering it leaves
+/// there.
 pub fn open_offer(
     call: &Call,
     source_leg_id: &str,
@@ -31,6 +36,9 @@ pub fn open_offer(
     let peer = call::helpers::relay_peer_dialog(call, source_leg_id, source);
     if let Some(p) = peer.and_then(|(_, d)| pending_invite(d)) {
         return relayed(call, shown, p);
+    }
+    if peer.is_some_and(|(_, d)| answer_owed_in_ack(d)) {
+        return Some(OpenOffer::Stack);
     }
     if source_leg_id == call.a_leg.leg_id {
         return initial(call, shown, peer);
@@ -42,6 +50,14 @@ pub fn open_offer(
 /// The re-INVITE relayed onto `dialog` still awaiting its final.
 fn pending_invite(dialog: &Dialog) -> Option<&RequestRecord> {
     call::helpers::invite_relay(dialog)
+}
+
+/// `dialog` took a 2xx making the offer its INVITE left to it, and the ACK
+/// carrying the answer has not left (RFC 3264 §4, [`OwedAnswer::InAck`]): this
+/// stack holds that offer unanswered, so no new offer goes onto `dialog`.
+fn answer_owed_in_ack(dialog: &Dialog) -> bool {
+    matches!(dialog.owed_answer, Some(OwedAnswer::InAck { .. }))
+        && call::helpers::sent_exchange(dialog).is_some_and(|x| x.awaited_ack_cseq.is_some())
 }
 
 /// A relayed re-INVITE: its offer is the sender's until answered, this stack's
