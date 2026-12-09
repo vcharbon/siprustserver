@@ -5,6 +5,7 @@ use scenario_harness::actor::{
     SUBFLOW_EARLY,
 };
 use scenario_harness::realcall::CallEnv;
+use sip_message::generators::InDialogMethod;
 
 use super::barriers::{finalled, renegs_reached};
 use super::{probe, Build, Party, ShapePlan};
@@ -56,6 +57,9 @@ pub enum Script {
     /// ([`PROBE_HEADER`](scenario_harness::actor::PROBE_HEADER)), or the
     /// sender fails. Replaces the gate with `pinged`.
     Ping,
+    /// ONE bodiless in-dialog INFO (RFC 6086), whose final the reactor
+    /// observes. Replaces the gate with `informed`.
+    Info,
 }
 
 impl ShapePlan {
@@ -157,6 +161,22 @@ impl ShapePlan {
                 let goal = Goal::new(b.gate.clone(), probe::probe(role, n)).after(env.reinvite_gap);
                 b.goals_mut(role).push(goal);
                 b.gate = finalled("pinged", role, "OPTIONS", n);
+            }
+            Script::Info => {
+                let info = |g: &Goal| {
+                    matches!(g.step, GoalStep::InDialog { method: InDialogMethod::Info, .. })
+                };
+                let sent = b.goals_mut(role).iter().filter(|g| info(g)).count();
+                let n = u32::try_from(sent).unwrap_or(u32::MAX).saturating_add(1);
+                let step = GoalStep::InDialog {
+                    method: InDialogMethod::Info,
+                    content_type: None,
+                    body: None,
+                    headers: Vec::new(),
+                };
+                let goal = Goal::new(b.gate.clone(), step).after(env.reinvite_gap);
+                b.goals_mut(role).push(goal);
+                b.gate = finalled("informed", role, "INFO", n);
             }
         }
     }

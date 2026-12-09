@@ -73,6 +73,8 @@ pub enum AfterAnswer {
     GlareUpdate,
     /// The caller re-INVITEs while the callee UPDATEs.
     GlareMixed,
+    /// Both parties send an INFO at once (RFC 6086).
+    GlareInfo,
     /// The sender holds the call by a send-only re-INVITE, then resumes it.
     Hold,
     /// The sender holds the call by an inactive UPDATE, then resumes it.
@@ -170,7 +172,7 @@ pub struct Cell {
 
 const SENDERS: [Sender; 2] = [Sender::Caller, Sender::Callee];
 const EARLIES: [Early; 3] = [Early::None, Early::Update, Early::Info];
-const AFTERS: [AfterAnswer; 14] = [
+const AFTERS: [AfterAnswer; 15] = [
     AfterAnswer::Reinvite,
     AfterAnswer::Update,
     AfterAnswer::Options,
@@ -178,6 +180,7 @@ const AFTERS: [AfterAnswer; 14] = [
     AfterAnswer::GlareReinvite,
     AfterAnswer::GlareUpdate,
     AfterAnswer::GlareMixed,
+    AfterAnswer::GlareInfo,
     AfterAnswer::Hold,
     AfterAnswer::HoldUpdate,
     AfterAnswer::Video,
@@ -221,7 +224,10 @@ impl AfterAnswer {
     pub fn both_send(self) -> bool {
         matches!(
             self,
-            AfterAnswer::GlareReinvite | AfterAnswer::GlareUpdate | AfterAnswer::GlareMixed
+            AfterAnswer::GlareReinvite
+                | AfterAnswer::GlareUpdate
+                | AfterAnswer::GlareMixed
+                | AfterAnswer::GlareInfo
         )
     }
 }
@@ -410,6 +416,10 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
             stages.push(glare(reinvite, update));
             None
         }
+        AfterAnswer::GlareInfo => {
+            stages.push(glare(Script::Info, Script::Info));
+            None
+        }
     };
     if let Some(script) = script {
         stages.push(match by {
@@ -526,6 +536,7 @@ impl fmt::Display for Cell {
             AfterAnswer::Bye => "bye",
             AfterAnswer::GlareReinvite => "glare-reinvite",
             AfterAnswer::GlareUpdate => "glare-update",
+            AfterAnswer::GlareInfo => "glare-info",
             AfterAnswer::GlareMixed => "glare-mixed",
             AfterAnswer::Hold => "hold",
             AfterAnswer::HoldUpdate => "hold-update",

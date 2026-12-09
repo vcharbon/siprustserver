@@ -112,8 +112,10 @@ impl ShapePlan {
                 return Err(err("UpdateEarly is the caller's; a callee's is Stage::Early"));
             }
             if let Stage::Glare { caller, callee } = stage {
-                if !glare::crossable(*caller) || !glare::crossable(*callee) {
-                    return Err(err("a Glare stage crosses one re-INVITE or UPDATE per party"));
+                if !glare::crossable(*caller, *callee) {
+                    return Err(err(
+                        "a Glare stage crosses one re-INVITE or UPDATE per party, or one INFO each",
+                    ));
                 }
             }
             if let Stage::Early { by, method, count } = stage {
