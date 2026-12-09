@@ -141,9 +141,11 @@ impl ShapePlan {
             }
         }
         if matches!(self.teardown, Teardown::NotifyUnanswered { .. }) {
+            let transfers: Vec<_> =
+                self.stages.iter().filter(|st| matches!(st, Stage::Transfer(_))).collect();
             let blind =
-                |st: &Stage| matches!(st, Stage::Transfer(Transfer::Blind { hangup: None, .. }));
-            if self.stages.len() != 1 || !self.stages.iter().all(blind) {
+                |st: &&Stage| matches!(st, Stage::Transfer(Transfer::Blind { hangup: None, .. }));
+            if transfers.len() != 1 || !transfers.iter().all(blind) {
                 return Err(err("an unanswered NOTIFY needs one plain blind transfer"));
             }
         }
