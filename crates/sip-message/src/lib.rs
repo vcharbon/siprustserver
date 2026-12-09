@@ -88,7 +88,8 @@ pub mod write_check;
 /// The body and image type the public surface hands out and takes back.
 pub use bytes::Bytes;
 pub use deviation::{
-    Automatic, CseqDeviation, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic, DeviationError,
+    Automatic, AutomaticHold, CseqDeviation, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic,
+    DeviationError,
 };
 pub use error::{RefusalAnswer, SipParseError};
 /// Header identity and the one ownership table (ADR-0025).

@@ -396,13 +396,25 @@ impl<'c> ActorState<'c> {
 
     /// The declared hold for the `ordinal`-th INVITE transaction this actor
     /// originates: a deviation scoped to that ordinal wins over an unscoped one
-    /// (which holds every ACK-to-2xx). `None` = the ACK fires promptly.
+    /// (which holds every ACK-to-2xx). `None` = no timed hold: the ACK fires
+    /// promptly, or never where [`Self::ack_withheld_for`] says so.
     pub(super) fn ack_hold_for(&self, ordinal: usize) -> Option<Duration> {
         let acks = || self.delayed.iter().filter(|d| d.which == sip_message::Automatic::AckTo2xx);
         acks()
             .find(|d| d.invite_ordinal == Some(ordinal))
             .or_else(|| acks().find(|d| d.invite_ordinal.is_none()))
-            .map(|d| Duration::from_millis(d.delay_ms))
+            .and_then(|d| d.delay_ms())
+            .map(Duration::from_millis)
+    }
+
+    /// Whether a declared automatic withholds the ACK to the 2xx of this
+    /// actor's `ordinal`-th originated INVITE (RFC 3261 §13.3.1.4).
+    pub(super) fn ack_withheld_for(&self, ordinal: usize) -> bool {
+        self.delayed.iter().any(|d| {
+            d.which == sip_message::Automatic::AckTo2xx
+                && d.invite_ordinal == Some(ordinal)
+                && d.hold == sip_message::AutomaticHold::Withheld
+        })
     }
 
     /// The description this endpoint sends on `dialog` in a response or an

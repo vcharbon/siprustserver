@@ -26,6 +26,7 @@ use scenario_harness::actor::{
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
+use sip_message::DelayedAutomatic;
 
 use crate::binder::{RouteBinder, RouteIntent};
 
@@ -35,6 +36,7 @@ mod glare;
 mod probe;
 mod script;
 mod transfer;
+mod validate;
 pub(crate) use build::Build;
 pub use script::Script;
 pub use transfer::Hangup;
@@ -248,9 +250,17 @@ pub enum Teardown {
     /// §9.1); an answer that crossed the CANCEL is ACKed and BYEd. Only early
     /// stages precede it.
     Cancel(CancelAt),
+    /// The caller never ACKs the answer (RFC 3261 §13.3.1.4): the system under
+    /// test re-sends its 2xx, gives up at 64·T1 and ends both dialogs with a
+    /// BYE each party answers. Only early stages precede it.
+    AckWithheld,
     /// No teardown goal — only legal for terminal establishments.
     None,
 }
+
+/// The wait a withheld ACK allows for the system under test's give-up: its
+/// 64·T1 (32 s, RFC 3261 §13.3.1.4) twice over.
+const GIVE_UP_CEILING: Duration = Duration::from_secs(64);
 
 /// Where the caller's CANCEL meets the callee's responses. The callee rings
 /// and answers on its own clock, so each value is a deterministic timing on
@@ -304,141 +314,7 @@ pub struct ShapePlan {
 /// original call tore down.
 const TRANSFER_DECLINED: Branch = Branch::new("transfer_declined", Ending::Observed(declined));
 
-/// The fork wiring every forked establishment shares: at least two tags, a
-/// tagged winner among them.
-fn validate_forks(tags: &[&str], winner: ForkWinner) -> Result<(), &'static str> {
-    if tags.len() < 2 {
-        return Err("Forked needs >= 2 distinct fork tags");
-    }
-    if let ForkWinner::Tag(w) = winner {
-        if !tags.contains(&w) {
-            return Err("Forked winner must be one of the declared tags");
-        }
-    }
-    Ok(())
-}
-
-/// An early stage of a Held establishment (`held_reliable`: whether its
-/// provisionals are reliable; `None`: not Held), before any answered stage.
-fn validate_early(
-    held_reliable: Option<bool>,
-    answered: bool,
-    by: Party,
-    method: EarlyMethod,
-    count: u32,
-) -> Result<(), &'static str> {
-    let Some(reliable) = held_reliable else {
-        return Err("an Early stage needs a Held establishment");
-    };
-    if answered {
-        return Err("an Early stage must precede every answered stage");
-    }
-    if count == 0 {
-        return Err("Early count must be >= 1");
-    }
-    // RFC 3311 §5.1: an UPDATE offer needs the INVITE's answer first, which
-    // only a reliable provisional carries.
-    if method == EarlyMethod::Update && !reliable {
-        return Err("an early UPDATE needs reliable provisionals");
-    }
-    // The callee learns that the caller holds its early dialog only from the
-    // PRACK (RFC 3262).
-    if by == Party::Callee && !reliable {
-        return Err("a callee's early request needs reliable provisionals");
-    }
-    Ok(())
-}
-
 impl ShapePlan {
-    /// Whether the establishment terminates the call by itself (no dialog to
-    /// script or tear down).
-    fn is_terminal(&self) -> bool {
-        matches!(
-            self.establish,
-            Establishment::RejectTerminal { .. }
-                | Establishment::AbandonAfterRinging
-                | Establishment::CancelAnswerCrossing
-        )
-    }
-
-    /// Structural validity, independent of any call env: a terminal
-    /// establishment admits no stages and no teardown; every other chain MUST
-    /// tear down (the repo-wide "properly terminated" rule).
-    pub fn validate(&self) -> Result<(), StepError> {
-        let err = |detail: &str| StepError::UnexpectedKind {
-            who: self.id.to_string(),
-            detail: detail.to_string(),
-        };
-        if self.is_terminal() {
-            if !self.stages.is_empty() {
-                return Err(err("stage chained after a terminal establishment"));
-            }
-            if !matches!(self.teardown, Teardown::None) {
-                return Err(err("teardown declared on a terminal establishment"));
-            }
-        } else if matches!(self.teardown, Teardown::None) {
-            return Err(err("non-terminal shape with no teardown (calls must terminate)"));
-        }
-        if let Establishment::Forked { tags, winner, loser_late_200, .. } = self.establish {
-            validate_forks(tags, winner).map_err(&err)?;
-            if let Some(loser) = loser_late_200 {
-                if winner == ForkWinner::Tag(loser) || !tags.contains(&loser) {
-                    return Err(err("Forked loser_late_200 must be a declared tag != winner"));
-                }
-            }
-        }
-        if let Establishment::Held { forks: Forks::Forked { tags, winner }, .. } = self.establish {
-            validate_forks(tags, winner).map_err(&err)?;
-        }
-        let held_reliable = match self.establish {
-            Establishment::Held { reliable, .. } => Some(reliable),
-            _ => None,
-        };
-        let mut answered = false;
-        for stage in &self.stages {
-            if let Stage::Script(Script::Reinvite { n }) | Stage::Callee(Script::Reinvite { n }) =
-                stage
-            {
-                if *n == 0 {
-                    return Err(err("Reinvite n must be >= 1"));
-                }
-            }
-            // C5: an early UPDATE needs a reliable early dialog to attach to
-            // (RFC 3311 §5.1 requires a PRACKed reliable provisional first).
-            if matches!(stage, Stage::Script(Script::UpdateEarly))
-                && !matches!(self.establish, Establishment::Reliable)
-            {
-                return Err(err("UpdateEarly requires a reliable establishment (early dialog)"));
-            }
-            if matches!(stage, Stage::Callee(Script::UpdateEarly)) {
-                return Err(err("UpdateEarly is the caller's; a callee's is Stage::Early"));
-            }
-            if let Stage::Glare { caller, callee } = stage {
-                if !glare::crossable(*caller) || !glare::crossable(*callee) {
-                    return Err(err("a Glare stage crosses one re-INVITE or UPDATE per party"));
-                }
-            }
-            if let Stage::Early { by, method, count } = stage {
-                validate_early(held_reliable, answered, *by, *method, *count).map_err(&err)?;
-            } else {
-                answered = true;
-            }
-        }
-        if let Teardown::Cancel(at) = self.teardown {
-            if held_reliable.is_none() {
-                return Err(err("a Cancel teardown needs a Held establishment"));
-            }
-            if answered {
-                return Err(err("a Cancel teardown follows early stages only"));
-            }
-            let early = !self.stages.is_empty();
-            if early && matches!(at, CancelAt::BeforeProvisional | CancelAt::CrossingProvisional) {
-                return Err(err("a CANCEL before the provisional leaves no early dialog to use"));
-            }
-        }
-        Ok(())
-    }
-
     fn compile(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         self.validate()?;
         let mut b = Build {
@@ -509,7 +385,7 @@ impl ShapePlan {
                     .push(Goal::new(gate, GoalStep::Bye).after(after.resolve(env)));
             }
             // Compiled with the answer above.
-            Teardown::Cancel(_) => {}
+            Teardown::Cancel(_) | Teardown::AckWithheld => {}
             Teardown::None => {} // legal only for terminals — validate() gates
         }
 
@@ -531,6 +407,10 @@ impl ShapePlan {
             claim: None,
         }];
         actors.extend(b.callees);
+        let withheld = matches!(self.teardown, Teardown::AckWithheld);
+        if withheld {
+            actors[0].delayed.push(DelayedAutomatic::establishing_ack_withheld());
+        }
 
         Ok(ActorCall {
             actors,
@@ -540,7 +420,7 @@ impl ShapePlan {
 
             waivers: Vec::new(),
             automatics: Default::default(),
-            ceiling: None,
+            ceiling: withheld.then_some(GIVE_UP_CEILING),
             delta_policy: None,
             reception_observer: None,
         })

@@ -173,6 +173,18 @@ pub(super) async fn react_response(
         );
         return Ok(());
     }
+    if withheld_final_retransmitted(st, &resp) {
+        st.obs.record(
+            Observation::HeldFinalRetransmitted {
+                leg: st.role,
+                status: resp.status(),
+                cseq_method: resp.cseq().method().as_str().to_string(),
+                cseq: resp.cseq().seq(),
+            },
+            now,
+        );
+        return Ok(());
+    }
     super::facts::record_response_fact(st, &resp, now);
     // A response to our still-pending caller INVITE drives the establish flow —
     // but ONLY a response whose CSeq method is INVITE. A PRACK's 200 (or any
@@ -198,11 +210,14 @@ pub(super) async fn react_response(
                     st.feed.on_answer_rx.stamp(st.ctx);
                     // ACK the 2xx and register the confirmed dialog with NO await
                     // between (the drop-safety rule).
-                    let answer = st.offers.ack_answers(&resp).then(|| delayed_answer(st, &resp));
-                    let (ct, body) = answer.unzip();
-                    let (mut dialog, ack_sent) = inv
-                        .ack_typed_reporting(ct.as_deref(), &body.unwrap_or_default(), &[])
-                        .await;
+                    let (mut dialog, ack_sent) = if st.ack_withheld_for(0) {
+                        (inv.confirmed_unacked(), Ok(()))
+                    } else {
+                        let answer =
+                            st.offers.ack_answers(&resp).then(|| delayed_answer(st, &resp));
+                        let (ct, body) = answer.unzip();
+                        inv.ack_typed_reporting(ct.as_deref(), &body.unwrap_or_default(), &[]).await
+                    };
                     // Dialog-formation point: attach this leg's shared CSeq counter
                     // BEFORE the scope-refresh clone, so both share ONE step counter
                     // (ADR-0024 §6 — the teardown BYE never re-consumes an op).
@@ -515,4 +530,20 @@ fn delayed_answer(st: &mut ActorState<'_>, resp: &SipResponse) -> (String, Vec<u
 /// carries a parseable `RSeq` header (marking it PRACK-required), else `None`.
 fn reliable_rseq(resp: &SipResponse) -> Option<u32> {
     Some(resp.header::<sip_message::header::RSeq>()?.ok()?.value())
+}
+
+/// Whether `resp` re-sends the 2xx that confirmed this leg's dialog while a
+/// declared automatic withholds its ACK (RFC 3261 §13.3.1.4): absorbed, never
+/// ACKed, so the answerer's own give-up ends the dialog.
+fn withheld_final_retransmitted(st: &ActorState<'_>, resp: &SipResponse) -> bool {
+    (200..300).contains(&resp.status())
+        && resp.cseq().method() == "INVITE"
+        && st.ack_withheld_for(0)
+        && st.dialogs.won_invite.as_ref().is_some_and(|w| w.invite_cseq() == resp.cseq().seq())
+        && st
+            .dialogs
+            .confirmed
+            .as_ref()
+            .zip(resp.to().tag().as_ref())
+            .is_some_and(|(d, t)| d.remote_tag() == *t)
 }

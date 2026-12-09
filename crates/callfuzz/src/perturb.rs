@@ -12,6 +12,7 @@ use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
 use scenario_harness::realcall::InvitePlan;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
+use sip_message::AutomaticHold;
 
 use crate::{payload, FuzzConfig, Rng};
 
@@ -35,11 +36,15 @@ pub(crate) fn header_bytes(name: &str, value: &str) -> usize {
 /// before their BYE; with `config.offer_pct` percent, the offer mode and the
 /// framings ([`crate::media`]); with `config.hold_pct` percent, a held ACK,
 /// held or refused renegotiation finals and a held PRACK ([`crate::holds`]).
+/// A call whose caller withholds its ACK draws neither INFO nor ACK hold: its
+/// caller's dialog carries nothing but the system's give-up BYE.
 /// With `config.decorations`, each party with `config.payload_pct` percent
 /// decorates its in-dialog requests and its responses
 /// ([`scenario_harness::decoration`]); every other party's decoration is
 /// cleared. A call's draws are a function of `rng` alone.
 pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mut Vec<String>) {
+    let withheld =
+        call.actors.iter().any(|a| a.delayed.iter().any(|d| d.hold == AutomaticHold::Withheld));
     if rng.chance(config.jitter_pct) {
         jitter(rng, call, notes);
     }
@@ -56,7 +61,9 @@ pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: 
             }
         }
         for _ in 0..rng.below(MAX_INFOS + 1) {
-            odd_info(rng, call, config, notes);
+            if !withheld {
+                odd_info(rng, call, config, notes);
+            }
         }
     }
     for actor in &mut call.actors {
@@ -71,7 +78,8 @@ pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: 
         actor.agent.decorate(decoration);
     }
     crate::media::draw_media(rng, call, config, notes);
-    crate::holds::hold_acks(rng, call, config.hold_pct, notes);
+    let hold_pct = if withheld { 0 } else { config.hold_pct };
+    crate::holds::hold_acks(rng, call, hold_pct, notes);
     crate::holds::hold_answers(rng, call, config, notes);
     crate::holds::hold_pracks(rng, call, config, notes);
 }

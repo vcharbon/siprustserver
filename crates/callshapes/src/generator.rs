@@ -121,6 +121,9 @@ pub enum Ending {
     CallerBye,
     CalleeBye,
     Cancel(CancelAt),
+    /// The caller never ACKs the answer; the system under test gives up and
+    /// BYEs both parties (RFC 3261 §13.3.1.4).
+    AckWithheld,
 }
 
 /// How long the parties talk before the teardown.
@@ -164,7 +167,7 @@ const AFTERS: [AfterAnswer; 14] = [
 ];
 const WINNERS: [Winner; 4] = [Winner::Sole, Winner::First, Winner::Later, Winner::Unrung];
 const RELIABLES: [bool; 2] = [false, true];
-const ENDINGS: [Ending; 8] = [
+const ENDINGS: [Ending; 9] = [
     Ending::CallerBye,
     Ending::CalleeBye,
     Ending::Cancel(CancelAt::BeforeProvisional),
@@ -173,6 +176,7 @@ const ENDINGS: [Ending; 8] = [
     Ending::Cancel(CancelAt::AfterProvisionalThenEarlyBye),
     Ending::Cancel(CancelAt::CrossingFinal),
     Ending::Cancel(CancelAt::AfterFinal),
+    Ending::AckWithheld,
 ];
 const TALKS: [Talk; 2] = [Talk::Short, Talk::PastKeepalive];
 const TRANSFERS: [Transferred; 7] = [
@@ -250,6 +254,15 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
     }
     if cancelled && cell.talk != Talk::Short {
         return Err("a cancelled call has no talk phase to hold");
+    }
+    let withheld = cell.ending == Ending::AckWithheld;
+    if withheld && (cell.after != AfterAnswer::Bye || cell.talk != Talk::Short) {
+        return Err(
+            "a withheld ACK ends the call by the system's give-up: nothing follows the answer",
+        );
+    }
+    if withheld && cell.transfer != Transferred::None {
+        return Err("a withheld ACK leaves no acknowledged dialog to transfer");
     }
     if cancelled && cell.transfer != Transferred::None {
         return Err("a cancelled call is never answered, so nothing is transferred");
@@ -370,6 +383,7 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         Ending::CallerBye => Teardown::CallerBye { after: talk, feed: ByeFeed::NoFeed },
         Ending::CalleeBye => Teardown::CalleeBye { after: talk },
         Ending::Cancel(at) => Teardown::Cancel(at),
+        Ending::AckWithheld => Teardown::AckWithheld,
     };
     ShapePlan {
         id: "generated_cell",
@@ -385,11 +399,11 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
 /// [`plan`] with a probe ([`Script::Ping`]) from each party after the answer
 /// and after each episode the call plays on its dialog (a script other than a
 /// probe, or a glare),
-/// up to a transfer, which moves the dialog. A cancelled call is unanswered
-/// and probes nothing.
+/// up to a transfer, which moves the dialog. A cancelled call is unanswered,
+/// and a withheld ACK leaves the caller no acknowledged dialog: neither probes.
 pub fn probed_plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
     let mut plan = plan(cell, binder);
-    if matches!(cell.ending, Ending::Cancel(_)) {
+    if matches!(cell.ending, Ending::Cancel(_) | Ending::AckWithheld) {
         return plan;
     }
     let probes = || [Stage::Script(Script::Ping), Stage::Callee(Script::Ping)];
@@ -463,6 +477,7 @@ impl fmt::Display for Cell {
             Ending::Cancel(CancelAt::AfterProvisionalThenEarlyBye) => "cancel-then-early-bye",
             Ending::Cancel(CancelAt::CrossingFinal) => "cancel-crossing-final",
             Ending::Cancel(CancelAt::AfterFinal) => "cancel-after-final",
+            Ending::AckWithheld => "ack-withheld",
         };
         let talk = match self.talk {
             Talk::Short => "short",
@@ -497,14 +512,16 @@ mod tests {
     #[test]
     fn every_compatible_cell_is_a_valid_plan() {
         let all = cells();
-        assert_eq!(all.len(), 2 * 3 * AFTERS.len() * 4 * 2 * 8 * 2 * TRANSFERS.len());
+        let n = 2 * 3 * AFTERS.len() * 4 * 2 * ENDINGS.len() * 2 * TRANSFERS.len();
+        assert_eq!(all.len(), n);
         for cell in all.iter().filter(|c| compatible(c).is_ok()) {
             plan(cell, default_binder()).validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
         }
     }
 
     /// Each party probes once answered and after each episode on its dialog,
-    /// never after a transfer moved it, and a cancelled call probes nothing.
+    /// never after a transfer moved it, and a cancelled call or one whose ACK
+    /// is withheld probes nothing.
     #[test]
     fn a_probed_plan_probes_after_the_answer_and_each_episode() {
         let kind = |s: &Stage| match s {
@@ -519,7 +536,7 @@ mod tests {
             probed.validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
             let bare: String = plan(cell, default_binder()).stages.iter().map(kind).collect();
             let got: String = probed.stages.iter().map(kind).collect();
-            let want = if matches!(cell.ending, Ending::Cancel(_)) {
+            let want = if matches!(cell.ending, Ending::Cancel(_) | Ending::AckWithheld) {
                 bare.clone()
             } else {
                 let early = bare.chars().take_while(|c| *c == 'e').count();
