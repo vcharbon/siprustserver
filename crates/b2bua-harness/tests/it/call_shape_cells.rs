@@ -173,14 +173,55 @@ macro_rules! slow_slice {
     };
 }
 
-slow_slice!(caller_bye_sole, Ending::CallerBye, Some(Winner::Sole));
-slow_slice!(caller_bye_first_fork, Ending::CallerBye, Some(Winner::First));
-slow_slice!(caller_bye_later_fork, Ending::CallerBye, Some(Winner::Later));
-slow_slice!(caller_bye_unrung_fork, Ending::CallerBye, Some(Winner::Unrung));
-slow_slice!(callee_bye_sole, Ending::CalleeBye, Some(Winner::Sole));
-slow_slice!(callee_bye_first_fork, Ending::CalleeBye, Some(Winner::First));
-slow_slice!(callee_bye_later_fork, Ending::CalleeBye, Some(Winner::Later));
-slow_slice!(callee_bye_unrung_fork, Ending::CalleeBye, Some(Winner::Unrung));
+/// A slice too large for one slow-lane test, as [`SLOW_PARTS`] tests: part
+/// `p` holds the cells from `len * p / SLOW_PARTS` up to the next part's.
+macro_rules! slow_parts {
+    ($name:ident, $ending:expr, $winner:expr) => {
+        mod $name {
+            use super::*;
+
+            fn part(p: usize) -> Vec<Cell> {
+                let all = cells_of($ending, $winner);
+                let len = all.len();
+                all.into_iter()
+                    .skip(len * p / SLOW_PARTS)
+                    .take(len * (p + 1) / SLOW_PARTS - len * p / SLOW_PARTS)
+                    .collect()
+            }
+
+            slow_part!(part_0, 0);
+            slow_part!(part_1, 1);
+            slow_part!(part_2, 2);
+            slow_part!(part_3, 3);
+            slow_part!(part_4, 4);
+            slow_part!(part_5, 5);
+        }
+    };
+}
+
+/// One part of a [`slow_parts`] slice.
+macro_rules! slow_part {
+    ($name:ident, $p:expr) => {
+        #[tokio::test(start_paused = true)]
+        #[ignore = "slow lane: every generated call shape"]
+        async fn $name() {
+            run_cells(part($p)).await;
+        }
+    };
+}
+
+/// The parts a [`slow_parts`] slice is cut into, each well inside the slow
+/// lane's per-test limit.
+const SLOW_PARTS: usize = 6;
+
+slow_parts!(caller_bye_sole, Ending::CallerBye, Some(Winner::Sole));
+slow_parts!(caller_bye_first_fork, Ending::CallerBye, Some(Winner::First));
+slow_parts!(caller_bye_later_fork, Ending::CallerBye, Some(Winner::Later));
+slow_parts!(caller_bye_unrung_fork, Ending::CallerBye, Some(Winner::Unrung));
+slow_parts!(callee_bye_sole, Ending::CalleeBye, Some(Winner::Sole));
+slow_parts!(callee_bye_first_fork, Ending::CalleeBye, Some(Winner::First));
+slow_parts!(callee_bye_later_fork, Ending::CalleeBye, Some(Winner::Later));
+slow_parts!(callee_bye_unrung_fork, Ending::CalleeBye, Some(Winner::Unrung));
 slow_slice!(cancel_before_1xx, Ending::Cancel(CancelAt::BeforeProvisional), None);
 slow_slice!(cancel_crossing_1xx, Ending::Cancel(CancelAt::CrossingProvisional), None);
 slow_slice!(cancel_after_1xx, Ending::Cancel(CancelAt::AfterProvisional), None);
