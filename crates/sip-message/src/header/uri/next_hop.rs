@@ -8,6 +8,8 @@ impl Uri {
     /// its [`maddr`](Self::maddr), else its host, at its own port or the
     /// default. Target-role parsing refuses a `maddr` that names no host, so
     /// this never fails. [`host_port`](Self::host_port) stays the authority.
+    /// Only a sip or sips URI names a host: a router checks
+    /// [`is_sip_or_sips`](Self::is_sip_or_sips) first.
     pub fn next_hop(&self) -> (&str, u16) {
         let port = self.authority.port_or_default();
         (self.maddr().unwrap_or_else(|| self.authority.host()), port)

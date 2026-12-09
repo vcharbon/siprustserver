@@ -165,8 +165,9 @@ impl Uri {
 
     /// The scheme-specific part of a URI whose scheme is neither sip, sips nor
     /// tel, kept whole; `None` for those three, whose parts the other
-    /// accessors read. Such a URI names no host, so a router that resolves a
-    /// URI checks this beside [`is_opaque`](Self::is_opaque).
+    /// accessors read. Such a URI names no host, nor does a tel one, whose
+    /// number is a subscriber (RFC 3966): a router resolves only a URI that
+    /// [`is_sip_or_sips`](Self::is_sip_or_sips).
     pub fn opaque_part(&self) -> Option<&str> {
         self.opaque_part.as_ref().map(SipStr::as_str)
     }
