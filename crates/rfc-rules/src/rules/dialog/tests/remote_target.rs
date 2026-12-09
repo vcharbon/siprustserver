@@ -516,3 +516,32 @@ fn a_reliable_provisional_to_a_refresh_moves_the_target() {
     msgs.push(request(8_000, Side::Alice, "INFO", B_CONTACT, "z9hG4bK-n2", 5));
     assert_eq!(the_violation(&hits(&MidDialogRemoteTarget, &msgs)).remote_target, B_CONTACT_MOVED);
 }
+
+/// An unreliable provisional to a refresh fixes no target, even where none
+/// was fixed yet (RFC 6141 §4.6): the refresh refused, nothing is owed.
+#[test]
+fn an_unreliable_provisional_to_a_refresh_fixes_no_target() {
+    let invite = Kind::Request { method: "INVITE".to_string() };
+    let msgs = [
+        msg(
+            1_000,
+            Side::Alice,
+            invite,
+            1,
+            "INVITE",
+            "z9hG4bK-i",
+            false,
+            Some(A_CONTACT),
+            B_URI,
+            "",
+        ),
+        response(2_000, Side::Bob, 200, 1, "INVITE", "z9hG4bK-i", None, ""),
+        refresh(3_000, Side::Bob, "INVITE", A_CONTACT, 1, B_CONTACT_MOVED),
+        response(3_500, Side::Alice, 180, 1, "INVITE", "z9hG4bK-r", Some(A_CONTACT), ""),
+        response(4_000, Side::Alice, 488, 1, "INVITE", "z9hG4bK-r", None, ""),
+        request(5_000, Side::Alice, "BYE", B_CONTACT_MOVED, "z9hG4bK-b", 2),
+    ];
+    let all = decisions(&msgs);
+    assert_eq!(all.len(), 2, "bob's re-INVITE and alice's BYE: {all:?}");
+    assert!(matches!(all[1], Decision::Undecidable(_)), "{all:?}");
+}

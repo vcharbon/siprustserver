@@ -17,6 +17,9 @@ pub(super) struct PendingTarget {
     pub(super) cseq: u32,
     pub(super) method: String,
     pub(super) uri: Option<String>,
+    /// The request is a dialog-creating INVITE, whose tagged provisional fixes
+    /// a target none fixed yet (§12.1.1); a refresh's never does (RFC 6141).
+    pub(super) establishing: bool,
 }
 
 impl PendingTarget {
@@ -78,6 +81,7 @@ impl Dialog {
                     cseq: msg.cseq,
                     method: msg.cseq_method.clone(),
                     uri,
+                    establishing,
                 });
             }
             (Kind::Response { status }, true) => {
@@ -92,7 +96,11 @@ impl Dialog {
                         let settled = self.pending_targets.remove(at);
                         self.replace_target(settled.uri);
                     }
-                    101..=199 if tagged && self.remote_target.is_none() => {
+                    101..=199
+                        if tagged
+                            && self.pending_targets[at].establishing
+                            && self.remote_target.is_none() =>
+                    {
                         self.remote_target = self.pending_targets[at].uri.clone();
                     }
                     200..=299 => {
