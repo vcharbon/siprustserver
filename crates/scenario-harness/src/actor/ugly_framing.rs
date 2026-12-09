@@ -322,7 +322,8 @@ mod tests {
             let boundary =
                 media(&ct).param("boundary").and_then(ParamValue::as_str).map(str::to_string);
             let boundary = boundary.expect("a boundary");
-            let parts = decompose(&body, &boundary);
+            let parts = decompose(&body, &boundary)
+                .unwrap_or_else(|r| panic!("{}: refused {r:?}", quirks.label()));
             let more = usize::from(quirks.has(Quirk::Headless))
                 + if quirks.has(Quirk::Many) { 8 } else { 0 }
                 + usize::from(quirks.has(Quirk::MidLine));
