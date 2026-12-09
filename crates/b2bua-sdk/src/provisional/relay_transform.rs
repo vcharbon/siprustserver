@@ -7,8 +7,9 @@ use sip_message::{parse_origin, parse_origin_value};
 use crate::model::{MessageTransform, RuleContext};
 
 /// The transform relaying the event's INVITE provisional toward the caller:
-/// without its session description where [`goes_back_a_version`], as it came
-/// otherwise. The provisional itself still goes, reliable or not (RFC 3262 §5).
+/// without its session description where its `o=` names the session last sent
+/// on the caller-facing dialog fronting the callee's, at a lower version; as it
+/// came otherwise. The provisional itself goes, reliable or not (RFC 3262 §5).
 pub fn relay_transform(ctx: &RuleContext) -> MessageTransform {
     MessageTransform { drop_description: goes_back_a_version(ctx), ..MessageTransform::default() }
 }
