@@ -433,10 +433,26 @@ async fn a_broken_descriptions_streams_keep_their_own_slots() {
     hang_up(s, alice_dialog).await;
 }
 
-/// bob's early UPDATE, after his reliable 183 at version 5, is his version 3
-/// over a changed description, which alice receives as version 6; his next
-/// reliable 180 offers his version 4: alice receives that offer as version 7
-/// and answers it in her PRACK, which reaches bob as written (RFC 3262 §5).
+/// What alice answers in her PRACK to `reliable`, an offer, as `answer`: it
+/// reaches bob as written (RFC 3262 §5).
+async fn prack_answering(
+    s: &B2buaScene,
+    call: &mut scenario_harness::ClientInvite,
+    reliable: &sip_message::SipResponse,
+    answer: &str,
+) {
+    let carried = Some(("application/sdp".to_string(), answer.as_bytes().to_vec()));
+    let (mut prack, _) = call.try_prack_carrying(reliable, carried).await.expect("reliable");
+    let mut at_bob = s.bob.receive("PRACK").await;
+    assert_eq!(body_of(&at_bob), answer, "alice's answer as written");
+    at_bob.respond(200, "OK").await;
+    prack.expect(200).await;
+}
+
+/// alice's INVITE offers nothing; bob offers in his reliable 183 at version 5.
+/// His early UPDATE is his version 3 over a changed description, which alice
+/// receives as version 6; his next reliable 180 offers his version 4: alice
+/// receives that offer as version 7 and answers it in her PRACK.
 #[tokio::test(start_paused = true)]
 async fn a_callee_reliable_offer_after_its_early_break_is_answered() {
     let s = B2buaScene::new("sdp-origin-break-early-reliable-offer").await;
@@ -444,7 +460,6 @@ async fn a_callee_reliable_offer_after_its_early_break_is_answered() {
     let mut call = s
         .alice
         .invite(&s.bob)
-        .with_sdp(&alice(1, 10000))
         .with_header("Supported", "100rel")
         .through(s.b2bua.addr)
         .send()
@@ -452,9 +467,7 @@ async fn a_callee_reliable_offer_after_its_early_break_is_answered() {
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(183, "Session Progress").reliable(1).with_sdp(&bob(5, 20000)).await;
     let p183 = call.expect(183).await;
-    let mut prack = call.try_prack(&p183).await.expect("the 183 is reliable");
-    s.bob.receive("PRACK").await.respond(200, "OK").await;
-    prack.expect(200).await;
+    prack_answering(&s, &mut call, &p183, &alice(1, 10000)).await;
 
     let lower = bob(3, 20002);
     let mut bob_early = uas.dialog();
@@ -466,13 +479,7 @@ async fn a_callee_reliable_offer_after_its_early_break_is_answered() {
     let ringing = call.expect(180).await;
     let restated = continued(&offer, "bob 7 7 IN IP4 192.0.2.20");
     assert_eq!(ringing.sdp(), Some(restated.as_bytes()), "bob's offer under alice's session");
-    let answer = alice(3, 10004);
-    let carried = Some(("application/sdp".to_string(), answer.clone().into_bytes()));
-    let (mut prack, _) = call.try_prack_carrying(&ringing, carried).await.expect("reliable 180");
-    let mut at_bob = s.bob.receive("PRACK").await;
-    assert_eq!(body_of(&at_bob), answer, "alice's answer as written");
-    at_bob.respond(200, "OK").await;
-    prack.expect(200).await;
+    prack_answering(&s, &mut call, &ringing, &alice(3, 10004)).await;
 
     uas.respond(200, "OK").await;
     call.expect(200).await;
