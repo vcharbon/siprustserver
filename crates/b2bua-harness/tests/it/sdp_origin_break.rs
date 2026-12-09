@@ -13,7 +13,12 @@ use sip_message::generators::InDialogMethod;
 /// A description of one audio stream on `port`, under the `o=` value
 /// `origin`, its media at the origin's address.
 fn described(origin: &str, port: u16) -> String {
-    let at = origin.rsplit(' ').next().unwrap_or_default();
+    described_at(origin, origin.rsplit(' ').next().unwrap_or_default(), port)
+}
+
+/// A description of one audio stream at `at`:`port`, under the `o=` value
+/// `origin`.
+fn described_at(origin: &str, at: &str, port: u16) -> String {
     format!(
         "v=0\r\no={origin}\r\ns=-\r\nc=IN IP4 {at}\r\nt=0 0\r\nm=audio {port} RTP/AVP 0\r\na=sendrecv\r\n"
     )
@@ -118,15 +123,11 @@ async fn update(
     assert_eq!(ok.sdp(), Some(answered.as_bytes()), "the answer as the offerer receives it");
 }
 
-/// bob previews his answer in an unreliable 183 at version 1, rings with the
-/// same description at version 2, and answers with it at version 1 again
-/// (RFC 3264 §8: a lower version). alice receives the 200 at the version she
-/// holds, the description unchanged; bob's next re-offer, his version 2,
-/// reaches her as version 3.
-#[tokio::test(start_paused = true)]
-async fn a_callee_final_back_at_its_preview_version_keeps_the_version_the_caller_holds() {
-    let s = B2buaScene::new("sdp-origin-break-callee-preview").await;
-    waive_breaks_of(&s.h, "bob");
+/// alice offers; bob previews his answer in an unreliable 183 at version 1
+/// and rings with the same description at version 2, each reaching alice as
+/// written, then answers with `final_`, which alice receives as `expected`,
+/// and she ACKs: her dialog and his.
+async fn callee_opening(s: &B2buaScene, final_: &str, expected: &str) -> (Dialog, Dialog) {
     let mut call =
         s.alice.invite(&s.bob).with_sdp(&alice(1, 10000)).through(s.b2bua.addr).send().await;
     let mut uas = s.bob.receive("INVITE").await;
@@ -136,17 +137,50 @@ async fn a_callee_final_back_at_its_preview_version_keeps_the_version_the_caller
     uas.respond(180, "Ringing").with_sdp(&bob(2, 20000)).await;
     let ringing = call.expect(180).await;
     assert_eq!(ringing.sdp(), Some(bob(2, 20000).as_bytes()), "the ringing as written");
-    uas.respond(200, "OK").with_sdp(&bob(1, 20000)).await;
+    uas.respond(200, "OK").with_sdp(final_).await;
     let ok = call.expect(200).await;
-    assert_eq!(ok.sdp(), Some(bob(2, 20000).as_bytes()), "the final at the version alice holds");
+    assert_eq!(ok.sdp(), Some(expected.as_bytes()), "the final as alice receives it");
     let alice_dialog = call.ack().await;
     s.bob.receive("ACK").await;
-    let mut bob_dialog = uas.dialog();
+    (alice_dialog, uas.dialog())
+}
+
+/// bob's final repeats his preview's description at the preview's version 1,
+/// below the version 2 his ringing stated (RFC 3264 §8): alice receives it at
+/// the version she holds, the description unchanged; bob's next re-offer, his
+/// version 2, reaches her as version 3.
+#[tokio::test(start_paused = true)]
+async fn a_callee_final_back_at_its_preview_version_keeps_the_version_the_caller_holds() {
+    let s = B2buaScene::new("sdp-origin-break-callee-preview").await;
+    waive_breaks_of(&s.h, "bob");
+    let (alice_dialog, mut bob_dialog) = callee_opening(&s, &bob(1, 20000), &bob(2, 20000)).await;
 
     let reoffer = bob(2, 20002);
     let expected = continued(&reoffer, "bob 7 3 IN IP4 192.0.2.20");
     reinvite(&mut bob_dialog, &s.alice, &reoffer, &expected, &alice(2, 10002), &alice(2, 10002))
         .await;
+    hang_up(s, alice_dialog).await;
+}
+
+/// bob's final states his ringing's version 2 over another description:
+/// alice receives it as version 3.
+#[tokio::test(start_paused = true)]
+async fn a_callee_final_changed_under_its_ringing_version_reaches_the_caller_one_version_up() {
+    let s = B2buaScene::new("sdp-origin-break-callee-final-same-version").await;
+    waive_breaks_of(&s.h, "bob");
+    let (alice_dialog, _bob_dialog) = callee_opening(&s, &bob(2, 20002), &bob(3, 20002)).await;
+    hang_up(s, alice_dialog).await;
+}
+
+/// bob's final repeats his ringing's description and version from another
+/// `o=` address: alice receives it under the origin she holds, at the version
+/// she holds.
+#[tokio::test(start_paused = true)]
+async fn a_callee_final_from_another_origin_address_keeps_the_origin_the_caller_holds() {
+    let s = B2buaScene::new("sdp-origin-break-callee-final-address").await;
+    waive_breaks_of(&s.h, "bob");
+    let moved = described_at("bob 7 2 IN IP4 192.0.2.21", "192.0.2.20", 20000);
+    let (alice_dialog, _bob_dialog) = callee_opening(&s, &moved, &bob(2, 20000)).await;
     hang_up(s, alice_dialog).await;
 }
 
@@ -203,17 +237,14 @@ async fn a_callee_reoffer_from_another_address_keeps_the_origin_the_caller_holds
     hang_up(s, alice_dialog).await;
 }
 
-/// alice's early UPDATE, after bob's reliable 183 answered her INVITE, offers
-/// a changed description under the version her INVITE stated: bob receives it
-/// as her version 2.
-#[tokio::test(start_paused = true)]
-async fn a_caller_early_offer_changed_under_its_version_reaches_the_callee_one_version_up() {
-    let s = B2buaScene::new("sdp-origin-break-caller-early-same-version").await;
-    waive_breaks_of(&s.h, "alice");
+/// alice offers `offer` with 100rel and PRACKs bob's reliable 183 answering
+/// it; her early UPDATE offering `update` reaches bob as `expected`, and his
+/// answer reaches her as written; bob's 200 confirms the call and alice ACKs.
+async fn caller_early_update(s: &B2buaScene, offer: &str, update: &str, expected: &str) -> Dialog {
     let mut call = s
         .alice
         .invite(&s.bob)
-        .with_sdp(&alice(1, 10000))
+        .with_sdp(offer)
         .with_header("Supported", "100rel")
         .through(s.b2bua.addr)
         .send()
@@ -225,14 +256,9 @@ async fn a_caller_early_offer_changed_under_its_version_reaches_the_callee_one_v
     s.bob.receive("PRACK").await.respond(200, "OK").await;
     prack.expect(200).await;
 
-    let changed = alice(1, 10002);
-    let mut early = call.send_request(InDialogMethod::Update).with_sdp(&changed).send().await;
+    let mut early = call.send_request(InDialogMethod::Update).with_sdp(update).send().await;
     let mut at_bob = s.bob.receive("UPDATE").await;
-    assert_eq!(
-        body_of(&at_bob),
-        continued(&changed, "alice 1 2 IN IP4 192.0.2.10"),
-        "the early re-offer as bob receives it",
-    );
+    assert_eq!(body_of(&at_bob), expected, "the early re-offer as bob receives it");
     at_bob.respond(200, "OK").with_sdp(&bob(2, 20002)).await;
     let answered = early.expect(200).await;
     assert_eq!(answered.sdp(), Some(bob(2, 20002).as_bytes()), "bob's answer as written");
@@ -241,6 +267,56 @@ async fn a_caller_early_offer_changed_under_its_version_reaches_the_callee_one_v
     call.expect(200).await;
     let alice_dialog = call.ack().await;
     s.bob.receive("ACK").await;
+    alice_dialog
+}
+
+/// alice's early UPDATE offers a changed description under the version her
+/// INVITE stated: bob receives it as her version 2.
+#[tokio::test(start_paused = true)]
+async fn a_caller_early_offer_changed_under_its_version_reaches_the_callee_one_version_up() {
+    let s = B2buaScene::new("sdp-origin-break-caller-early-same-version").await;
+    waive_breaks_of(&s.h, "alice");
+    let changed = alice(1, 10002);
+    let expected = continued(&changed, "alice 1 2 IN IP4 192.0.2.10");
+    let alice_dialog = caller_early_update(&s, &alice(1, 10000), &changed, &expected).await;
+    hang_up(s, alice_dialog).await;
+}
+
+/// alice's INVITE states version 4, her early UPDATE version 2 over a changed
+/// description: bob receives it as version 5.
+#[tokio::test(start_paused = true)]
+async fn a_caller_early_offer_below_its_version_continues_the_callees_session() {
+    let s = B2buaScene::new("sdp-origin-break-caller-early-lower").await;
+    waive_breaks_of(&s.h, "alice");
+    let lower = alice(2, 10002);
+    let expected = continued(&lower, "alice 1 5 IN IP4 192.0.2.10");
+    let alice_dialog = caller_early_update(&s, &alice(4, 10000), &lower, &expected).await;
+    hang_up(s, alice_dialog).await;
+}
+
+/// alice's early UPDATE offers from another address under her sess-id: bob
+/// receives it under the origin he holds, one version up.
+#[tokio::test(start_paused = true)]
+async fn a_caller_early_offer_from_another_address_keeps_the_origin_the_callee_holds() {
+    let s = B2buaScene::new("sdp-origin-break-caller-early-address").await;
+    waive_breaks_of(&s.h, "alice");
+    let moved = described("alice 1 2 IN IP4 192.0.2.11", 10002);
+    let expected = continued(&moved, "alice 1 2 IN IP4 192.0.2.10");
+    let alice_dialog = caller_early_update(&s, &alice(1, 10000), &moved, &expected).await;
+    hang_up(s, alice_dialog).await;
+}
+
+/// alice re-offers a changed description under the version her INVITE
+/// stated: bob receives it as her version 2.
+#[tokio::test(start_paused = true)]
+async fn a_caller_reoffer_changed_under_its_version_reaches_the_callee_one_version_up() {
+    let s = B2buaScene::new("sdp-origin-break-caller-same-version").await;
+    waive_breaks_of(&s.h, "alice");
+    let (mut alice_dialog, _bob_dialog) = establish(&s, &alice(1, 10000), &bob(1, 20000)).await;
+
+    let changed = alice(1, 10002);
+    let expected = continued(&changed, "alice 1 2 IN IP4 192.0.2.10");
+    reinvite(&mut alice_dialog, &s.bob, &changed, &expected, &bob(2, 20002), &bob(2, 20002)).await;
     hang_up(s, alice_dialog).await;
 }
 
