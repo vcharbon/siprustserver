@@ -15,6 +15,7 @@
 //!   …_of_the_calls_2xx_offer_…            the call's offerless INVITE, her ACK held
 //!   the_callees_…_of_a_reinvite_2xx_offer_…  his offerless re-INVITE, his ACK held
 //!   the_callers_…_of_a_reinvite_2xx_offer_…  her offerless re-INVITE, her ACK held
+//!   …_of_a_2xx_answer_is_relayed          her INVITE offers: no offer is open
 //! ```
 
 use std::net::SocketAddr;
@@ -243,5 +244,37 @@ async fn the_callers_update_across_her_held_ack_of_a_reinvite_2xx_offer_is_refus
         ["ACK", "UPDATE"],
         "after the call's ACK, bob gets the answer to his offer before any new offer, and the \
          refused UPDATE never"
+    );
+}
+
+/// The call's INVITE offers and bob's 200 answers: the held ACK owes no
+/// answer, so no offer is open across it. Alice's UPDATE offer, arriving
+/// ahead of her ACK, is relayed to bob and answered.
+#[tokio::test(start_paused = true)]
+async fn the_callers_update_across_her_held_ack_of_a_2xx_answer_is_relayed() {
+    let s = Scene::new("b2bua-update-across-2xx-answer", 6790, |alice, _| {
+        acks_held(alice, &[ACK_HELD])
+    })
+    .await;
+
+    let invite = s.alice.invite(&s.bob).with_sdp(ALICE_FIRST).through(s.b2bua.addr);
+    let mut call = invite.send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(BOB_FIRST).await;
+    call.expect(200).await;
+    let mut alice_dialog = call.ack().await;
+
+    let mut update = alice_dialog.request(InDialogMethod::Update, Some(ALICE_SECOND)).await;
+    let mut relayed = s.bob.receive("UPDATE").await;
+    relayed.respond(200, "OK").with_sdp(BOB_SECOND).await;
+    update.expect(200).await;
+    s.bob.receive("ACK").await;
+
+    let bob_addr = s.bob.addr();
+    let (report, sut) = s.end(alice_dialog).await;
+    assert_eq!(
+        acks_and_updates_to(&report, sut, bob_addr),
+        ["UPDATE", "ACK"],
+        "an offer across a 2xx answer awaiting its ACK is relayed at once"
     );
 }
