@@ -36,7 +36,8 @@ pub struct NameSite {
     pub name: Vec<u8>,
 }
 
-/// Every occurrence of a surviving name ([`name_survivors`]).
+/// Every occurrence of a surviving name ([`name_survivors`]), protocol text
+/// and media types left unread ([`super::without_vocabulary`]).
 pub fn name_survivor_sites(raw: &Flows, anonymised: &Flows, scope: &Scope) -> Vec<NameSite> {
     let needles = needles(raw, scope);
     let search = BoundedSubs::new(needles.iter().map(|(n, _)| (n.clone(), n.clone())).collect());
@@ -49,7 +50,7 @@ pub fn name_survivor_sites(raw: &Flows, anonymised: &Flows, scope: &Scope) -> Ve
                 [crate::model::wire(m), m.src.clone().into_bytes(), m.dst.clone().into_bytes()]
             };
             let before = before.map(pieces);
-            // Protocol text and media types are never anonymised, so never read.
+            // Protocol text is never anonymised, so never read.
             let [datagram, src, dst] = pieces(msg);
             let out = [super::without_vocabulary(&datagram, scope.bodies()), src, dst];
             for (k, bytes) in out.iter().enumerate() {

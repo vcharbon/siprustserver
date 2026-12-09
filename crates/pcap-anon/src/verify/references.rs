@@ -2,7 +2,7 @@
 //! its parts as the raw one did, and map every message id.
 //!
 //! - **Framing.** Datagram by datagram, the message head and every body part
-//!   keep what a reader decides on ([`decides`]): the media type and its
+//!   keep what a reader decides on (`part_heads::decides`): the media type and its
 //!   vocabulary parameters, the length, the codings, the MIME version, the
 //!   language tags, the disposition's registered words. A datagram that lost
 //!   or gained a part counts each part.

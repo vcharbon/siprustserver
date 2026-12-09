@@ -79,7 +79,7 @@
 //! product text and addresses — go through the [`names`] pass, applied after
 //! this one to the same bytes and strings, under the same seed and a
 //! [`Scope`] that says which addresses map. The left side of a message or
-//! content id is no pass's but the [`message_ids`] one's, applied last.
+//! content id is no pass's but the message-id one's, applied last.
 
 use std::collections::{HashMap, HashSet};
 
