@@ -7,7 +7,7 @@ use scenario_harness::actor::{
 use scenario_harness::realcall::CallEnv;
 use sip_message::generators::InDialogMethod;
 
-use super::barriers::{finalled, renegs_reached};
+use super::barriers::{answered, finalled, renegs_reached};
 use super::{probe, Build, Party, ShapePlan};
 
 /// A deliberate in-dialog sequence a party drives on the CURRENT dialog (the
@@ -57,8 +57,9 @@ pub enum Script {
     /// ([`PROBE_HEADER`](scenario_harness::actor::PROBE_HEADER)), or the
     /// sender fails. Replaces the gate with `pinged`.
     Ping,
-    /// ONE bodiless in-dialog INFO (RFC 6086), whose final the reactor
-    /// observes. Replaces the gate with `informed`.
+    /// ONE bodiless in-dialog INFO (RFC 6086), which a compliant peer
+    /// accepts: replaces the gate with `informed`, its 2xx, so a refusal
+    /// leaves the call unfinished.
     Info,
 }
 
@@ -176,7 +177,7 @@ impl ShapePlan {
                 };
                 let goal = Goal::new(b.gate.clone(), step).after(env.reinvite_gap);
                 b.goals_mut(role).push(goal);
-                b.gate = finalled("informed", role, "INFO", n);
+                b.gate = answered("informed", role, "INFO", n);
             }
         }
     }
