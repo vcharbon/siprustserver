@@ -44,6 +44,7 @@ define_service! {
         c_ringing::c_fail_initial(),
         c_ringing::c_no_answer(),
         realign::c_realign_200(),
+        realign::c_realign_200_without_offer(),
         realign::c_realign_fail(),
         realign::c_realign_timeout(),
         realign::c_realign_txn_timeout(),

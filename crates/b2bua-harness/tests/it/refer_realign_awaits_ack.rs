@@ -11,7 +11,7 @@
 //! Where B re-INVITEs instead and his ACK of A's 2xx is in flight, her dialog
 //! awaits that ACK: the a-realign re-INVITE leaves once the stack relayed it
 //! to her. Where her ACK never comes, the a-realign watchdog rolls the
-//! transfer back; a C whose c-realign 2xx offered gets its held ACK answering
+//! transfer back; C gets the held ACK of its offering c-realign 2xx answering
 //! that offer rejecting every stream ahead of the rollback's BYE.
 
 use std::net::SocketAddr;
@@ -22,6 +22,7 @@ use call::CdrEventType;
 
 use crate::common::held_acks::{acks_held, reinvite_acks_held};
 use crate::common::sdp::apart_from_origin;
+use crate::common::transfer::transferee_answers;
 use scenario_harness::{Agent, Dialog, Harness, ServerTxn};
 use sip_message::generators::InDialogMethod;
 use sip_net_testkit::RecordedSipEntry;
@@ -44,8 +45,6 @@ const BOB_SECOND: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 1
 const CHARLIE_FIRST_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 /// C's offer in the 2xx to the offerless INVITE that dials it.
 const CHARLIE_FIRST_OFFER: &str = "v=0\r\no=charlie 9 8 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
-/// C's active answer to the c-realign re-INVITE carrying A's offer.
-const CHARLIE_REALIGN_ANSWER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30002 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 /// C's offer in the 2xx to the offerless c-realign re-INVITE.
 const CHARLIE_REALIGN_OFFER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30002 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 /// A's answer to the a-realign re-INVITE, her session one version past
@@ -73,7 +72,7 @@ const REPEAT_HELD: Duration = Duration::from_millis(200);
 /// [`ACK_HELD`].
 const PAST_THE_TRANSFERS_ROUND_TRIPS: Duration = Duration::from_millis(20);
 
-/// The a-realign watchdog where C's c-realign 2xx offers: 60·T1, four T1
+/// The a-realign watchdog, C's c-realign 2xx offering: 60·T1, four T1
 /// inside C's 64·T1 give-up on that 2xx (RFC 3261 §13.3.1.4), and inside the
 /// stack's own 64·T1 wait for A's ACK.
 const HOLD_BOUND: Duration = Duration::from_secs(30);
@@ -81,14 +80,15 @@ const HOLD_BOUND: Duration = Duration::from_secs(30);
 /// The defect the one-INVITE guard reports for a refused re-INVITE (ADR-0064).
 const DEFECT: &str = "one-invite-in-progress-per-dialog";
 
-/// Who makes the first offer of the A↔B call.
+/// Who makes the first offer of the A↔B call. Either way the c-realign
+/// re-INVITE carries none, C offers in its 2xx and the ACK of that 2xx waits
+/// for A's answer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FirstOffer {
-    /// A's INVITE carries it: the c-realign re-INVITE re-offers it and C
-    /// answers in its 2xx.
+    /// A's INVITE carries it: C is dialled on a held offer and answers it.
     Transferee,
-    /// A's INVITE carries none: the c-realign re-INVITE carries none either,
-    /// C offers in its 2xx and the ACK of that 2xx waits for A's answer.
+    /// A's INVITE carries none: C is dialled with no offer and offers in its
+    /// 2xx.
     Callee,
 }
 
@@ -239,8 +239,8 @@ impl Setup {
 /// names re-INVITEs with an offer, the other party answers 200 and the
 /// re-inviter receives it and ACKs it as `setup` says. B REFERs A to C right
 /// after that 200; the stack dials C, C answers and B is told the transfer
-/// succeeded; C answers the c-realign re-INVITE (and, where it answered A's
-/// offer, receives its ACK at once). The stack runs its production keepalive
+/// succeeded; C offers in its 2xx to the c-realign re-INVITE, whose ACK waits
+/// for A's answer. The stack runs its production keepalive
 /// interval, past every scenario's span.
 async fn a_realign_due(name: &str, n: u16, setup: Setup) -> ARealignDue {
     let Setup { first, reinviter, holds, acks, refresh, c_answers_after } = setup;
@@ -338,15 +338,8 @@ async fn a_realign_due(name: &str, n: u16, setup: Setup) -> ARealignDue {
     if let Some(wait) = c_answers_after {
         h.advance(wait).await;
     }
-    match first {
-        FirstOffer::Transferee => {
-            c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_ANSWER).await;
-            charlie.receive("ACK").await;
-        }
-        FirstOffer::Callee => {
-            c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
-        }
-    }
+    assert!(c_realign.request().body().is_empty(), "the c-realign re-INVITE carries no offer");
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
     ARealignDue {
         h,
         b2bua,
@@ -379,32 +372,18 @@ fn rejects_every_stream(sdp: &str) -> bool {
     !ports.is_empty() && ports.iter().all(|p| *p == "0")
 }
 
-/// A receives the a-realign re-INVITE, carrying C's description of the
-/// c-realign 2xx (its answer, or its offer as `first` has it), and answers
-/// it: the stack ACKs her, ACKs C carrying her answer where C offered,
+/// A receives the a-realign re-INVITE, carrying C's offer of the c-realign
+/// 2xx, and answers it: the stack ACKs her, ACKs C carrying her answer,
 /// releases B and the transfer completes. A's BYE then ends the call on C,
 /// and the call reaps fully.
-async fn transfer_completes(mut t: ARealignDue, mut a_realign: ServerTxn, first: FirstOffer) {
-    let c_description = match first {
-        FirstOffer::Transferee => CHARLIE_REALIGN_ANSWER,
-        FirstOffer::Callee => CHARLIE_REALIGN_OFFER,
-    };
+async fn transfer_completes(mut t: ARealignDue, mut a_realign: ServerTxn) {
     assert_eq!(
         apart_from_origin(&String::from_utf8_lossy(a_realign.request().body())),
-        apart_from_origin(c_description),
-        "the a-realign re-INVITE carries C's description of its c-realign 2xx"
+        apart_from_origin(CHARLIE_REALIGN_OFFER),
+        "the a-realign re-INVITE carries C's offer of its c-realign 2xx"
     );
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    t.alice.receive("ACK").await;
-    if first == FirstOffer::Callee {
-        let ack = t.charlie.receive("ACK").await;
-        assert_eq!(
-            apart_from_origin(&String::from_utf8_lossy(ack.request().body())),
-            apart_from_origin(ALICE_REALIGN_ANSWER),
-            "C's 2xx offered: its ACK carries A's answer (RFC 3261 §13.2.2.4, RFC 3725 §4.1)"
-        );
-        assert_eq!(t.c_realign_acks().len(), 1, "one ACK of C's c-realign 2xx");
-    }
+    transferee_answers(&mut a_realign, &t.alice, &t.charlie, ALICE_REALIGN_ANSWER).await;
+    assert_eq!(t.c_realign_acks().len(), 1, "one ACK of C's c-realign 2xx");
     t.bob.receive("BYE").await.respond(200, "OK").await;
     let mut alice_bye = t.alice_dialog.bye().await;
     t.charlie.receive("BYE").await.respond(200, "OK").await;
@@ -431,12 +410,7 @@ async fn the_a_realign_leaves_on_the_transferees_ack(name: &str, n: u16, first: 
     t.h.advance(PAST_THE_TRANSFERS_ROUND_TRIPS).await;
     t.assert_no_refusal();
     assert!(t.invites_to_alice().is_empty(), "no a-realign re-INVITE before A's ACK arrives");
-    let acked_at_once = usize::from(first == FirstOffer::Transferee);
-    assert_eq!(
-        t.c_realign_acks().len(),
-        acked_at_once,
-        "C's ACK waits for A's answer when C offers"
-    );
+    assert!(t.c_realign_acks().is_empty(), "C's ACK waits for A's answer");
 
     t.bob.receive("ACK").await;
     let a_realign = t.alice.receive("INVITE").await;
@@ -449,22 +423,22 @@ async fn the_a_realign_leaves_on_the_transferees_ack(name: &str, n: u16, first: 
         "the a-realign re-INVITE leaves on A's ACK: sent at {} ms, the ACK arrived at {arrived_ms} ms",
         invites[0].1.sent_ms
     );
-    transfer_completes(t, a_realign, first).await;
+    transfer_completes(t, a_realign).await;
 }
 
 /// [`the_a_realign_leaves_on_the_transferees_ack`] where A's INVITE made the
-/// first offer: C answers it in the c-realign 2xx, ACKed bare at once.
+/// first offer: C offers in the c-realign 2xx, the parked a-realign re-INVITE
+/// carries that offer, and C's ACK, held for A's answer, carries it.
 #[tokio::test(start_paused = true)]
-async fn the_a_realign_leaves_on_the_transferees_ack_c_answering() {
+async fn the_a_realign_leaves_on_the_transferees_ack_her_invite_offering() {
     let name = "refer-realign-awaits-ack";
     the_a_realign_leaves_on_the_transferees_ack(name, 0, FirstOffer::Transferee).await;
 }
 
 /// [`the_a_realign_leaves_on_the_transferees_ack`] where B made the first
-/// offer: C offers in the c-realign 2xx, the parked a-realign re-INVITE
-/// carries that offer, and C's ACK, held for A's answer, carries it.
+/// offer: the same, C dialled with no offer.
 #[tokio::test(start_paused = true)]
-async fn the_a_realign_leaves_on_the_transferees_ack_c_offering() {
+async fn the_a_realign_leaves_on_the_transferees_ack_her_invite_offerless() {
     let name = "refer-realign-awaits-ack-c-offers";
     the_a_realign_leaves_on_the_transferees_ack(name, 3, FirstOffer::Callee).await;
 }
@@ -495,7 +469,7 @@ async fn the_a_realign_leaves_on_the_referrers_ack_relayed_to_the_transferee() {
         relayed_at < invites[0].0,
         "the a-realign re-INVITE leaves after B's ACK, relayed to A"
     );
-    transfer_completes(t, a_realign, FirstOffer::Transferee).await;
+    transfer_completes(t, a_realign).await;
 }
 
 /// B re-INVITEs before his REFER, and his ACK of A's 2xx reaches the stack
@@ -528,7 +502,7 @@ async fn the_referrers_ack_arriving_while_c_realigns_is_relayed_to_the_transfere
     );
     t.alice.receive("ACK").await;
     let a_realign = t.alice.receive("INVITE").await;
-    transfer_completes(t, a_realign, FirstOffer::Transferee).await;
+    transfer_completes(t, a_realign).await;
 }
 
 /// B re-INVITEs before his REFER and the fabric holds his ACK past T1: the
@@ -562,7 +536,7 @@ async fn a_repeated_referrers_ack_releases_the_a_realign_once() {
         "B's repeated ACK draws no response, is not relayed to A again and releases no second \
          re-INVITE"
     );
-    transfer_completes(t, a_realign, FirstOffer::Transferee).await;
+    transfer_completes(t, a_realign).await;
 }
 
 /// While A's ACK of her re-INVITE's 2xx is in flight, the fabric delivers a
@@ -586,7 +560,7 @@ async fn a_copy_of_an_earlier_ack_releases_nothing() {
     let a_realign = t.alice.receive("INVITE").await;
     assert_eq!(t.invites_to_alice().len(), 1, "the held ACK releases the a-realign re-INVITE");
     t.bob.drain().await;
-    transfer_completes(t, a_realign, FirstOffer::Transferee).await;
+    transfer_completes(t, a_realign).await;
 }
 
 /// B refreshed the session earlier. While A's ACK of her re-INVITE's 2xx is
@@ -614,7 +588,7 @@ async fn a_copy_of_an_earlier_2xx_completes_no_transfer() {
     t.bob.receive("ACK").await;
     let a_realign = t.alice.receive("INVITE").await;
     assert_eq!(t.invites_to_alice().len(), 1, "the held ACK releases the a-realign re-INVITE");
-    transfer_completes(t, a_realign, FirstOffer::Transferee).await;
+    transfer_completes(t, a_realign).await;
 }
 
 /// The fabric holds A's ACK past T1: the stack re-sends its 2xx, A ACKs the
@@ -639,7 +613,7 @@ async fn a_repeated_ack_releases_the_a_realign_once() {
     t.assert_no_refusal();
     assert_eq!(t.invites_to_alice().len(), 1, "A's repeated ACK releases no second re-INVITE");
     t.bob.drain().await;
-    transfer_completes(t, a_realign, FirstOffer::Transferee).await;
+    transfer_completes(t, a_realign).await;
 }
 
 /// A's ACK of her re-INVITE's 2xx never comes, and C's c-realign 2xx offers:
