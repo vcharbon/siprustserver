@@ -10,7 +10,8 @@
 //! identities a
 //! header of package, feature or service names carries among its
 //! vocabulary, the device id of every `+sip.instance`, the free text of the
-//! product, organisation, network and subject headers, every parameter of
+//! product, organisation, network, subject and part description headers,
+//! the domain of a media type's `start` (RFC 2387), every parameter of
 //! `P-Access-Network-Info` (cell and location ids), and the PASSporT of an
 //! `Identity` header, redacted whole.
 //! Every host is read without its port, which names no one. URI hosts, user
@@ -102,6 +103,9 @@ pub(super) fn harvest(headers: &[SipHeader], out: &mut Names) {
             | HeaderName::Subject => {
                 out.texts.push(text());
             }
+            _ if h.name.as_str().eq_ignore_ascii_case("Content-Description") => {
+                out.texts.push(text());
+            }
             HeaderName::Authorization => realm::<kind::Authorization>(value, out),
             HeaderName::ProxyAuthorization => realm::<kind::ProxyAuthorization>(value, out),
             HeaderName::WwwAuthenticate => realm::<kind::WwwAuthenticate>(value, out),
@@ -169,14 +173,17 @@ pub(super) fn network_hosts(value: &str, out: &mut Names) {
     }
 }
 
-/// The domain of every `cid:` or `mid:` URI a header value holds.
+/// The domain of every `cid:` URI a header value holds, and of both ids of
+/// every `mid:` URI (`mid:message-id/content-id`, RFC 2392).
 pub(super) fn message_ids(value: &str, out: &mut Names) {
     for token in value.split(|c: char| c.is_whitespace() || "<>,;\"".contains(c)) {
-        if token
-            .get(..4)
-            .is_some_and(|s| s.eq_ignore_ascii_case("cid:") || s.eq_ignore_ascii_case("mid:"))
-        {
+        let scheme = |s: &str| token.get(..4).is_some_and(|t| t.eq_ignore_ascii_case(s));
+        if scheme("cid:") {
             out.hosts.extend(message_id_domain(token).map(str::to_string));
+        } else if scheme("mid:") {
+            for id in token[4..].split('/') {
+                out.hosts.extend(message_id_domain(id).map(str::to_string));
+            }
         }
     }
 }
@@ -198,7 +205,7 @@ pub(super) fn node_names(value: &str, out: &mut Names) {
         let urn = bytes[word_start..].get(..4).is_some_and(|s| s.eq_ignore_ascii_case(b"urn:"));
         // Behind a single `/`: a media subtype or a path, never a host (`//` opens one).
         let subtype = at > 0 && bytes[at - 1] == b'/' && !(at > 1 && bytes[at - 2] == b'/');
-        if urn || subtype || (at > 0 && bytes[at - 1] == b'+') {
+        if urn || subtype || (at > 0 && bytes[at - 1] == b'+') || registered(token) {
             continue;
         }
         let token = token.trim_matches(['.', '-', '_']);
@@ -213,6 +220,13 @@ pub(super) fn node_names(value: &str, out: &mut Names) {
             out.hosts.push(token.to_string());
         }
     }
+}
+
+/// Whether a dotted token is a name of an IANA registry that SIP carries as
+/// vocabulary: an emergency call data type (RFC 7852 §11.1.9), which names a
+/// `Call-Info` purpose, a media type and an info package (RFC 8147).
+fn registered(token: &str) -> bool {
+    token.split('.').next().is_some_and(|first| first.eq_ignore_ascii_case("EmergencyCallData"))
 }
 
 /// The identities a header of package, feature or service names carries
@@ -230,10 +244,16 @@ fn vocabulary_values(value: &str, media_type: bool, out: &mut Names) {
         let (name, val) = element.split_once('=').unwrap_or((element, ""));
         let name = name.trim();
         if val.is_empty() {
-            let tree = matches!(name.split('.').next(), Some("g" | "sip" | "3gpp" | "vnd"));
+            let tree = matches!(name.split('.').next(), Some("g" | "sip" | "3gpp" | "vnd"))
+                || registered(name);
             if !tree && !media_type {
                 node_names(name, out);
             }
+            continue;
+        }
+        if media_type && name.eq_ignore_ascii_case("start") {
+            let id = val.trim().trim_matches('"');
+            out.hosts.extend(message_id_domain(id).map(str::to_string));
             continue;
         }
         if media_type && FRAMING.iter().any(|f| f.eq_ignore_ascii_case(name)) {

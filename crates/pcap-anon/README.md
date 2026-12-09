@@ -67,13 +67,20 @@ sipflow --to-pcap capture.anon.flows.json --out capture.anon.pcap
   and `240.0.0.0/4`, or `fd00::/8`.
 - **Dialog and transaction identifiers.** Call-ID, tags, branches,
   `Replaces` and the related ones. Each word is mapped one to one, so no
-  two dialogs merge.
+  two dialogs merge. A body part's `Content-ID` and every reference to it
+  (a `cid:` or `mid:` URI, RFC 2392, wherever it stands; a media type's
+  `start`, RFC 2387) are identifiers too: the reference still names the
+  part it named.
 - **Bodies.** It reads SDP, sipfrag, media-server control (MSCML), DTMF
   relay and eCall control, plus the types that the profile states, and a
   nested multipart body part by part. It redacts any other part whole:
   letters become `x` and digits `0`, and spaces, line breaks and
   punctuation stay, so the message still parses with its framing and line
-  lengths.
+  lengths. Such a part keeps what a reader of it decides on: its media
+  type, length, codings, MIME version and language whole, its disposition
+  type and `handling`, and its `Content-ID`, mapped as an identifier. Its
+  other head values are redacted. A part head speaks MIME, which has no
+  compact forms: a one-letter field there is redacted in every part.
 - **Base64 text.** A base64 run (one alphabet, eight characters or more, a
   letter in it, not hex digits alone) whose decoding is UTF-8 text with no
   control character is that text standing in clear at the same place. Every
@@ -94,7 +101,10 @@ sipflow --to-pcap capture.anon.flows.json --out capture.anon.pcap
 The protocol counters (CSeq, RSeq/RAck, Content-Length, Expires and the
 other counter fields, the SDP `o=` session id and version, ports), the
 protocol text (a reason phrase, a Reason or Warning text, media-server
-control values), the protocol vocabulary, a one-character name, the special-use host names
+control values), the media types of the message and of every part, the
+protocol vocabulary (an emergency call data type of RFC 7852 included,
+wherever it names a purpose, a media type or an info package), a
+one-character name, the special-use host names
 (`invalid`, `test`, `example`, `localhost`) and the documentation addresses.
 It also keeps the addresses and texts that the profile keeps (see below).
 The seed is never written in the output.
@@ -198,6 +208,11 @@ counts is not zero:
   bytes held it.
 - **dialog identifiers merge**: the output has fewer distinct Call-IDs,
   branches or tags than the raw document.
+- **body parts are reframed**: a part lost its media type, or a framing
+  parameter, length, coding, MIME version, language, disposition type or
+  `handling` it had, or a datagram lost or gained a part.
+- **part references break**: a `cid:`/`mid:` URI or a `start` that named a
+  part's `Content-ID` no longer names one, or distinct Content-IDs merged.
 - **domains, addresses, words, non-ASCII words and digit runs no fake
   explains**: the output is checked alone, against the set of fakes that
   the run wrote. A token that is not a fake, not protocol vocabulary, not a
@@ -219,6 +234,10 @@ These are documented and not handled:
   between its digit groups, or a private number shorter than six digits: it
   is neither mapped nor reported, in clear or in base64.
 - The words of an identifier that are shorter than four characters.
+- A percent escape inside a word of a `cid:` URI (`ab%41cd`) splits that
+  word, so it maps apart from the `Content-ID` that spells it whole.
+- A media type's parameters other than `start` stay as written, a free-text
+  `name` included.
 - A datagram that the parser refuses: only its addresses and digit runs are
   rewritten. The leak check still reads all of it.
 

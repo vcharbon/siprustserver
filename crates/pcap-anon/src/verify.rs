@@ -46,6 +46,7 @@ use std::collections::{HashMap, HashSet};
 pub mod dialogs;
 pub mod leaks;
 pub mod names;
+pub mod references;
 pub mod verdict;
 
 mod haystack;

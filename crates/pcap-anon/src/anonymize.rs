@@ -98,6 +98,7 @@ pub mod fakes;
 mod guard;
 mod identifiers;
 pub mod names;
+mod part_heads;
 mod payload_rewrite;
 mod separated;
 mod stretches;
@@ -376,12 +377,13 @@ pub fn anonymize_in(
     let passes = |raw: &[u8], keep: Option<(&[u8], &[u8])>| -> Vec<u8> {
         let (head, tail) = raw.split_at(crate::rewrite::fields::status_code_end(raw));
         let at = |r: std::ops::Range<usize>| r.start - head.len()..r.end - head.len();
-        // Protocol text is never anonymised: no pass reaches it.
-        let protocol: Vec<_> = crate::rewrite::protocol_spans::protocol_spans(raw, scope.bodies())
-            .into_iter()
-            .filter(|p| p.start >= head.len())
-            .map(at)
-            .collect();
+        // Protocol text and media types are never anonymised: no pass
+        // reaches them.
+        let mut kept = crate::rewrite::protocol_spans::protocol_spans(raw, scope.bodies());
+        kept.extend(crate::rewrite::media_types::media_types(raw));
+        kept.sort_by_key(|r| r.start);
+        kept.dedup_by(|later, earlier| later.start < earlier.end);
+        let protocol: Vec<_> = kept.into_iter().filter(|p| p.start >= head.len()).map(at).collect();
         let (masked, displays) = display_subs.apply_spans(tail);
         let mut digits = outside(&masked, &displays, |stretch| raw_subs.apply(stretch, keep));
         assert_eq!(digits.len(), tail.len(), "the masks and the number fakes keep every width");
@@ -474,6 +476,8 @@ mod framing_probe_tests;
 mod kept_text_probe_tests;
 #[cfg(test)]
 mod protocol_text_probe_tests;
+#[cfg(test)]
+mod reference_probe_tests;
 #[cfg(test)]
 mod refusal_probe_tests;
 #[cfg(test)]

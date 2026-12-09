@@ -228,17 +228,25 @@ fn outside_into(read: &Multipart, out: &mut Vec<Range<usize>>) {
     out.push(read.epilogue());
 }
 
-/// Harvest the names and numbers the understood parts of `msg` carry.
+/// Harvest the names and numbers the understood parts of `msg` carry, and
+/// the domain of the `Content-ID` of every other part, which the rewrite
+/// keeps for the passes to map.
 pub(super) fn harvest(msg: &SipMessage, raw: &[u8], types: &BodyTypes, out: &mut Harvested) {
-    for part in parts_of(msg, raw).into_iter().filter(|p| understood(p, raw, types)) {
+    for part in parts_of(msg, raw) {
+        let understood = understood(&part, raw, types);
         let headers: Vec<SipHeader> = part
             .headers
             .iter()
+            .filter(|(name, _)| mime_field(name, understood))
             .map(|(name, span)| SipHeader {
                 name: SipStr::owned(name),
                 value: SipStr::owned(&String::from_utf8_lossy(&raw[span.clone()])),
             })
             .collect();
+        if !understood {
+            super::names::harvest(&headers, &mut out.names);
+            continue;
+        }
         super::harvest_headers(&headers, out);
         let bytes = &raw[part.start..part.end];
         match part.media_type.as_str() {
@@ -252,6 +260,14 @@ pub(super) fn harvest(msg: &SipMessage, raw: &[u8], types: &BodyTypes, out: &mut
             },
         }
     }
+}
+
+/// Whether a part head field is read for identities: a field MIME defines,
+/// so never a one-letter name (MIME has no compact forms; the rewrite
+/// redacts such a field), and in a part the anonymiser does not understand
+/// only the `Content-ID` it keeps.
+fn mime_field(name: &str, understood: bool) -> bool {
+    name.len() > 1 && (understood || name.eq_ignore_ascii_case("Content-ID"))
 }
 
 /// The free-form fields of an SDP part — the origin username, the session

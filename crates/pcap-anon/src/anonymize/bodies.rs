@@ -2,25 +2,22 @@
 //! ([`identities::bodies::understood`], under the network's body types; a
 //! control type's part that is no XML document among them) are
 //! redacted whole: in the part's content, and in the value of each of its
-//! entity headers but its framing ([`FRAMING`]), every letter and every other
-//! byte becomes `x` and every digit `0`. SP, HTAB, CR, LF and ASCII
-//! punctuation stay, but a `-` that starts a line becomes `x`. The datagram
-//! keeps its length and reads as it did under the strict multipart reading: a
-//! number stays a number, a folded line a fold, and no line of a redacted part
-//! starts like a delimiter. A nested multipart part is redacted part by part,
-//! its delimiter lines kept. A multipart body's bytes outside its parts and
-//! its delimiter lines (preamble, epilogue, a body its boundary frames nothing
-//! of) are redacted the same way.
+//! head fields but what a reader of the part decides on
+//! ([`super::part_heads`]), every letter and every other byte becomes `x`
+//! and every digit `0`. SP, HTAB, CR, LF and ASCII punctuation stay, but a
+//! `-` that starts a line becomes `x`. The datagram keeps its length and
+//! reads as it did under the strict multipart reading: a number stays a
+//! number, a folded line a fold, and no line of a redacted part starts like
+//! a delimiter. A nested multipart part is redacted part by part, its
+//! delimiter lines kept. A multipart body's bytes outside its parts and its
+//! delimiter lines (preamble, epilogue, a body its boundary frames nothing
+//! of) are redacted the same way. In an understood part, only a head field
+//! MIME does not define is.
 
 use std::ops::Range;
 
+use super::part_heads;
 use crate::identities::{self, BodyTypes};
-
-/// The entity headers a redacted part keeps: its framing (its type, and the
-/// length of its content, which the strict reading holds to the framed one)
-/// and its codings.
-const FRAMING: &[&str] =
-    &["content-type", "content-length", "content-transfer-encoding", "content-encoding"];
 
 /// `raw` with every part of a media type the anonymiser does not understand
 /// redacted, and every stretch of a multipart body outside its parts and its
@@ -31,17 +28,15 @@ pub(super) fn redact_unknown(raw: &[u8], types: &BodyTypes) -> (Vec<u8>, usize) 
     let mut out = raw.to_vec();
     let mut stretches = identities::outside_parts(raw);
     for part in identities::body_parts(raw) {
-        if identities::bodies::understood(&part, raw, types) {
-            continue;
+        let understood = identities::bodies::understood(&part, raw, types);
+        for (name, value) in &part.headers {
+            for span in part_heads::redacted(name, value.clone(), raw, understood) {
+                redact(&mut out[span]);
+            }
         }
-        let headers = part
-            .headers
-            .iter()
-            .filter(|(n, _)| !FRAMING.contains(&n.to_ascii_lowercase().as_str()));
-        for (_, span) in headers {
-            redact(&mut out[span.clone()]);
+        if !understood {
+            stretches.push(part.start..part.end);
         }
-        stretches.push(part.start..part.end);
     }
     let stretches = merged(stretches);
     for span in &stretches {
@@ -127,16 +122,18 @@ mod tests {
         (text, redacted)
     }
 
-    /// A redacted head keeps what the strict reading needs: the length of the
-    /// content and the codings as written, a folded line a fold, a
-    /// disposition and a Content-ID their form.
+    /// A redacted head keeps what a reader of the part decides on: the
+    /// length of the content, the codings, the MIME version, the language,
+    /// the disposition type and its handling, and the Content-ID for the
+    /// passes to map; any other value is redacted, a folded line a fold.
     #[test]
     fn a_redacted_part_head_reads_as_it_did() {
         let raw = message_with(
             "--b\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n--b\r\n\
              Content-Type: application/vnd.example.order\r\nContent-Length: 13\r\n\
-             Content-ID: <order1@b.zz>\r\nContent-Disposition: render;handling=optional\r\n\
-             Content-Encoding: identity\r\nX-Note: Zorblat\r\n Wendeline\r\n\
+             Content-ID: <order1@b.zz>\r\nContent-Disposition: render;handling=optional;name=Zorblat\r\n\
+             Content-Encoding: identity\r\nMIME-Version: 1.0\r\nContent-Language: fr\r\n\
+             l: 5550100\r\nX-Note: Zorblat\r\n Wendeline\r\n\
              X-Link: <http://b.zz/%4A?q=1> \"a \\\"q\\\"\"\r\n\r\n\
              order 5550100\r\n--b--\r\n",
         );
@@ -144,9 +141,10 @@ mod tests {
         assert_eq!(redacted, 1);
         for kept in [
             "Content-Length: 13\r\n",
-            "Content-ID: <xxxxx0@x.xx>\r\n",
-            "Content-Disposition: xxxxxx;xxxxxxxx=xxxxxxxx\r\n",
-            "Content-Encoding: identity\r\n",
+            "Content-ID: <order1@b.zz>\r\n",
+            "Content-Disposition: render;handling=optional;name=xxxxxxx\r\n",
+            "Content-Encoding: identity\r\nMIME-Version: 1.0\r\nContent-Language: fr\r\n",
+            "l: 0000000\r\n",
             "X-Note: xxxxxxx\r\n xxxxxxxxx\r\n",
             "X-Link: <xxxx://x.xx/%0x?x=0> \"x \\\"x\\\"\"\r\n",
             "\r\n\r\nxxxxx 0000000\r\n--b--",
@@ -155,9 +153,9 @@ mod tests {
         }
     }
 
-    /// A nested multipart part is redacted part by part: its delimiter lines
-    /// and its type stay, its other head values, the parts not understood and
-    /// its preamble and epilogue are redacted, and an understood part stays.
+    /// A nested multipart part is redacted part by part: its delimiter lines,
+    /// its type and its Content-ID stay, the parts not understood and its
+    /// preamble and epilogue are redacted, and an understood part stays.
     #[test]
     fn a_nested_multipart_part_is_redacted_part_by_part() {
         let raw = message_with(
@@ -168,7 +166,7 @@ mod tests {
         let (text, redacted) = redacted_parsing(&raw);
         assert_eq!(redacted, 3, "the preamble, the text part and the epilogue");
         for kept in [
-            "Content-Type: multipart/alternative;boundary=c\r\nContent-ID: <xxxx@x.xx>\r\n",
+            "Content-Type: multipart/alternative;boundary=c\r\nContent-ID: <nest@b.zz>\r\n",
             "\r\n\r\nxxxxxxx\r\n--c\r\nContent-Type: text/plain\r\n\r\nxxxxxxxxx\r\n--c\r\n",
             "Content-Type: application/sdp\r\n\r\nv=0\r\n--c--\r\nxxxxxxx\r\n--b--",
         ] {
@@ -215,6 +213,18 @@ mod tests {
         let sdp = "--b\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n--b--";
         assert_eq!(redacted_parsing(&message_with(&format!("xxx\r\n{sdp}\r\n"))).1, 1);
         assert_eq!(redacted_parsing(&message_with(&format!("\r\n{sdp}\r\n"))).1, 0);
+    }
+
+    /// A one-letter field of an understood part is no compact form in a
+    /// MIME head: its value is redacted, the part's content kept.
+    #[test]
+    fn a_one_letter_field_of_an_understood_part_is_redacted() {
+        let raw = message_with(
+            "--b\r\nContent-Type: application/sdp\r\ni: Zorblat 5550100\r\n\r\nv=0\r\n--b--\r\n",
+        );
+        let (text, redacted) = redacted_parsing(&raw);
+        assert_eq!(redacted, 0);
+        assert!(text.contains("i: xxxxxxx 0000000\r\n\r\nv=0\r\n"), "{text}");
     }
 
     #[test]
