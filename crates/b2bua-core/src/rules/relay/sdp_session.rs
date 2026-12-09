@@ -3,11 +3,11 @@
 //! session whoever authored what crosses it (RFC 3264 §8).
 //!
 //! A dialog carries the session of the author whose description opened it.
-//! That author's own later descriptions leave as written while the stack has
-//! stated no version of its own in that session, so a plain relay stays
-//! byte-transparent. Once the leg is confirmed (its dialog answered), any
-//! other description is
-//! restated under the session the dialog carries
+//! That author's own later descriptions continuing what the peer holds leave
+//! as written while the stack has stated no version of its own in that
+//! session, so a plain relay stays byte-transparent. Once the leg is confirmed
+//! (its dialog answered), any other description is restated under the session
+//! the dialog carries
 //! ([`sip_message::restate_session`]): another leg's (a transfer target, a
 //! rerouted destination, a media server), one of the stack's own, the
 //! author's under a new sess-id, and the author's own once the stack has

@@ -15,7 +15,8 @@ pub struct LegSdpSession {
     pub sent_media: Vec<String>,
     /// A digest (64-bit FNV-1a) of that description apart from its `o=`
     /// line, as composed before its form: a later one with the same digest
-    /// repeats it (RFC 3264 §8 keeps a repeat at its version).
+    /// repeats it (RFC 3264 §8 keeps a repeat at its version), and one under
+    /// the same version with another digest breaks the session's sequence.
     #[serde(default)]
     pub sent_digest: Option<u64>,
     /// That description left re-serialized in canonical form rather than as
