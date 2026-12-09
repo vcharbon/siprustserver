@@ -46,19 +46,14 @@ pub(super) fn place_unpracked_answer(env: &CallEnv<'_>, b: &mut Build) {
 
 impl ShapePlan {
     /// The audit waivers the plan's own non-compliant party needs: the caller
-    /// withholding its ACK (RFC 3261 §13.2.2.4) or its PRACK (RFC 3262 §4) on
-    /// purpose.
+    /// withholding its ACK never ACKs the 2xx (RFC 3261 §13.2.2.4) on purpose.
+    /// A withheld PRACK needs none: it leaves at the INVITE's final.
     /// A lane that registers waivers itself registers these.
     pub fn waivers(&self) -> Vec<WaiverScope> {
         match self.teardown {
             Teardown::AckWithheld { .. } => vec![WaiverScope::rule(
                 "no-ack-to-dialog-creating-2xx",
                 "the caller withholds its ACK: the system's give-up is under test",
-            )
-            .on_party("alice")],
-            Teardown::PrackWithheld => vec![WaiverScope::rule(
-                "unacked-reliable-provisional",
-                "the caller withholds its PRACK: the callee's give-up is under test",
             )
             .on_party("alice")],
             _ => Vec::new(),
