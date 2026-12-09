@@ -9,7 +9,7 @@
 
 use scenario_harness::actor::framing::{Extra, Framing, NoOffer};
 use scenario_harness::actor::ugly_framing::{Quirk, Quirks};
-use scenario_harness::actor::{originating_role, ActorCall};
+use scenario_harness::actor::{originating_role, ActorCall, Video};
 
 use crate::{FuzzConfig, Rng};
 
@@ -64,6 +64,13 @@ pub fn draw_media(
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
+    for actor in &mut call.actors {
+        if actor.media.has_media() && rng.chance(config.video_pct) {
+            let video = Video { offers: rng.chance(50), accepts: rng.chance(70) };
+            actor.media = actor.media.with_video(video);
+            notes.push(format!("video({}):{}", actor.role, video_label(video)));
+        }
+    }
     if !rng.chance(config.offer_pct) {
         return;
     }
@@ -83,6 +90,15 @@ pub fn draw_media(
             actor.media = actor.media.framed(f);
             notes.push(format!("frame({}):{}", actor.role, f.label()));
         }
+    }
+}
+
+fn video_label(video: Video) -> &'static str {
+    match (video.offers, video.accepts) {
+        (true, true) => "offers+accepts",
+        (true, false) => "offers",
+        (false, true) => "accepts",
+        (false, false) => "refuses",
     }
 }
 

@@ -73,6 +73,10 @@ pub enum AfterAnswer {
     Hold,
     /// The sender holds the call by an inactive UPDATE, then resumes it.
     HoldUpdate,
+    /// The sender adds a video stream by re-INVITE, then takes it down.
+    Video,
+    /// The sender adds a video stream by UPDATE, then takes it down.
+    VideoUpdate,
 }
 
 /// The blind transfer (RFC 3515) the callee makes once the call is answered
@@ -133,7 +137,7 @@ pub struct Cell {
 
 const SENDERS: [Sender; 2] = [Sender::Caller, Sender::Callee];
 const EARLIES: [Early; 3] = [Early::None, Early::Update, Early::Info];
-const AFTERS: [AfterAnswer; 9] = [
+const AFTERS: [AfterAnswer; 11] = [
     AfterAnswer::Reinvite,
     AfterAnswer::Update,
     AfterAnswer::Options,
@@ -143,6 +147,8 @@ const AFTERS: [AfterAnswer; 9] = [
     AfterAnswer::GlareMixed,
     AfterAnswer::Hold,
     AfterAnswer::HoldUpdate,
+    AfterAnswer::Video,
+    AfterAnswer::VideoUpdate,
 ];
 const WINNERS: [Winner; 4] = [Winner::Sole, Winner::First, Winner::Later, Winner::Unrung];
 const RELIABLES: [bool; 2] = [false, true];
@@ -300,6 +306,8 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         AfterAnswer::HoldUpdate => {
             Some(Script::Hold { stance: Stance::Inactive, by: Reoffer::Update })
         }
+        AfterAnswer::Video => Some(Script::Video { by: Reoffer::Reinvite }),
+        AfterAnswer::VideoUpdate => Some(Script::Video { by: Reoffer::Update }),
         AfterAnswer::Bye => None,
         AfterAnswer::GlareReinvite => {
             stages.push(glare(reinvite, reinvite));
@@ -412,6 +420,8 @@ impl fmt::Display for Cell {
             AfterAnswer::GlareMixed => "glare-mixed",
             AfterAnswer::Hold => "hold",
             AfterAnswer::HoldUpdate => "hold-update",
+            AfterAnswer::Video => "video",
+            AfterAnswer::VideoUpdate => "video-update",
         };
         let winner = match self.winner {
             Winner::Sole => "sole",

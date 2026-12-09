@@ -148,6 +148,8 @@ pub struct MediaState {
     framing: super::framing::Framing,
     /// What an originated INVITE with no offer carries instead.
     no_offer: Option<super::framing::NoOffer>,
+    /// The endpoint's video stream.
+    video: super::session::Video,
 }
 
 impl MediaState {
@@ -199,6 +201,21 @@ impl MediaState {
     /// delayed-offer answer and a scripted policy 2xx go as bare SDP.
     pub fn framed(self, framing: super::framing::Framing) -> Self {
         Self { framing, ..self }
+    }
+
+    /// The same endpoint with `video` as its video stream.
+    pub fn with_video(self, video: super::session::Video) -> Self {
+        Self { video, ..self }
+    }
+
+    /// The endpoint's video stream.
+    pub(super) fn video(&self) -> super::session::Video {
+        self.video
+    }
+
+    /// Whether this endpoint negotiates a session: it has an offer or an answer.
+    pub fn has_media(&self) -> bool {
+        self.offer.is_some() || self.answer.is_some()
     }
 
     /// Whether this endpoint's originated INVITEs carry an offer.

@@ -7,9 +7,11 @@
 //! description identical to the previous one keeps its version, unless the
 //! party's own description states a later one. An answer is computed from the
 //! offer it answers ([`answer::answer`]); an offer is the party's own
-//! description.
+//! description, fitted to the streams of its previous one on that dialog
+//! ([`streams::fit`]).
 
 mod answer;
+mod streams;
 
 use std::collections::HashMap;
 
@@ -58,6 +60,17 @@ pub enum Stance {
     Inactive,
 }
 
+/// A party's video stream: whether it offers one, and whether it accepts one
+/// offered to it (RFC 3264 §6, §8.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Video {
+    /// Its descriptions carry a video stream: its initial offer, and every
+    /// offer it makes, which adds the stream where the dialog has none.
+    pub offers: bool,
+    /// It answers an offered video stream with its own.
+    pub accepts: bool,
+}
+
 /// The request a party re-offers its session in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reoffer {
@@ -82,14 +95,31 @@ pub(super) struct Sessions {
     invite: Option<Sent>,
     dialogs: HashMap<DialogKey, Sent>,
     stance: Stance,
+    video: Video,
+    /// The party took its video stream down: it offers it disabled and
+    /// answers an offered one disabled.
+    video_removed: bool,
 }
 
 impl Sessions {
+    /// A party whose video stream starts as `video`.
+    pub(super) fn new(video: Video) -> Self {
+        Self { video, ..Self::default() }
+    }
+
     /// The party's INVITE offering `own`, before any dialog exists.
     pub(super) fn invite(&mut self, own: &str) -> String {
-        let (version, rest) = split_origin(own);
+        let own = self.with_video(own);
+        let (version, rest) = split_origin(&own);
         self.invite = Some(Sent { version: version.unwrap_or(0), rest });
-        own.to_string()
+        own
+    }
+
+    /// The party adds its video stream (`add`) or takes it down from here
+    /// (RFC 3264 §8.1, §8.2).
+    pub(super) fn stream(&mut self, add: bool) {
+        self.video.offers = add;
+        self.video_removed = !add;
     }
 
     /// The party holds its session as `stance` from here.
@@ -99,16 +129,46 @@ impl Sessions {
 
     /// The party's own description `own`, sent as an offer on `dialog`.
     pub(super) fn offer(&mut self, dialog: DialogKey, own: &str) -> String {
-        let own = self.stated(own);
+        let own = self.with_video(own);
+        let layout =
+            self.dialogs.get(&dialog).or(self.invite.as_ref()).map(|p| streams::slots(&p.rest));
+        let own = match layout {
+            Some(layout) if !layout.is_empty() => {
+                streams::fit(&own, &layout, |m, live| self.keeps(m, live))
+            }
+            _ => own,
+        };
+        let own = self.stated(&own);
         self.stamp(dialog, own)
     }
 
     /// The party's answer on `dialog` to `offer`, out of its own description
     /// `own`; `own` itself where the offer does not read as a description.
     pub(super) fn answer(&mut self, dialog: DialogKey, own: &str, offer: &[u8]) -> String {
-        let own = self.stated(own);
+        let own = self.stated(&self.with_video(own));
         let text = answer::answer(&own, offer).unwrap_or(own);
         self.stamp(dialog, text)
+    }
+
+    /// `own` with the party's video section below its own where it has none
+    /// and offers or accepts one, unless it took video down.
+    fn with_video(&self, own: &str) -> String {
+        let wants = self.video.offers || (self.video.accepts && !self.video_removed);
+        match wants && !streams::slots(own).iter().any(|s| s.media == "video") {
+            true => format!("{own}{}", video_section(own)),
+            false => own.to_string(),
+        }
+    }
+
+    /// Whether the party's offer keeps its `media` stream enabled in a slot
+    /// that was `live`: video while it offers it, or accepted it there and
+    /// still accepts it; any other stream where it was enabled.
+    fn keeps(&self, media: &str, live: bool) -> bool {
+        match media {
+            "video" if self.video_removed => false,
+            "video" => self.video.offers || (live && self.video.accepts),
+            _ => live,
+        }
     }
 
     /// `own` under the party's stance.
@@ -142,6 +202,14 @@ impl Sessions {
             with_version(&text, version)
         }
     }
+}
+
+/// The party's video section: H.261 and H.263 (RFC 3551 §6), ten ports above
+/// its first stream's.
+fn video_section(own: &str) -> String {
+    let base = streams::slots(own).first().map_or(0, streams::Slot::port);
+    let port = if base == 0 { 0 } else { base + 10 };
+    format!("m=video {port} RTP/AVP 31 34\r\na=rtpmap:31 H261/90000\r\na=rtpmap:34 H263/90000\r\n")
 }
 
 /// `text`'s `o=` `sess-version`, where it reads, and the text other than its

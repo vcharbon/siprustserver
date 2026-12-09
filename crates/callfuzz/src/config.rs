@@ -62,6 +62,9 @@ pub struct FuzzConfig {
     /// A drawn framing may be a hand-framed multipart body under lawful
     /// oddities ([`scenario_harness::actor::ugly_framing`]).
     pub ugly_bodies: bool,
+    /// The chance in a hundred each party has a video stream it offers or
+    /// accepts ([`scenario_harness::actor::Video`]).
+    pub video_pct: u64,
     /// A payload call's INVITE may spell its header block under lawful
     /// oddities ([`scenario_harness::head_quirks`]).
     pub odd_heads: bool,
@@ -151,6 +154,7 @@ impl Default for FuzzConfig {
             text_headers: &[],
             all_chars: false,
             ugly_bodies: true,
+            video_pct: 20,
             odd_heads: true,
             decorations: true,
             lossy: false,

@@ -49,7 +49,7 @@ struct Party<'a> {
 }
 
 /// `own`'s text up to its first `m=` line, and each media section's text.
-fn split(own: &str) -> (&str, Vec<&str>) {
+pub(super) fn split(own: &str) -> (&str, Vec<&str>) {
     let starts: Vec<usize> = own
         .match_indices("m=")
         .map(|(at, _)| at)

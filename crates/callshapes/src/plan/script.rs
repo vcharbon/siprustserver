@@ -33,6 +33,10 @@ pub enum Script {
     /// that is answered, resumes it the same way (RFC 3264 §8.4). Replaces
     /// the gate with `resumed`.
     Hold { stance: Stance, by: Reoffer },
+    /// The party adds a video stream to the session by `by`, then, once that
+    /// is answered, takes it down the same way (RFC 3264 §8.1, §8.2).
+    /// Replaces the gate with `video-removed`.
+    Video { by: Reoffer },
     /// ONE in-dialog OPTIONS probe whose final the reactor observes: the
     /// peer's own 2xx, echoing the probe's mark
     /// ([`PROBE_HEADER`](scenario_harness::actor::PROBE_HEADER)), or the

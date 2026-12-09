@@ -130,10 +130,11 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         }
         GoalStep::Hold { stance, by } => {
             st.sessions.hold(stance);
-            match by {
-                Reoffer::Reinvite => originate_reinvite(st, true).await?,
-                Reoffer::Update => originate_update(st).await?,
-            }
+            reoffer(st, by).await?;
+        }
+        GoalStep::Stream { add, by } => {
+            st.sessions.stream(add);
+            reoffer(st, by).await?;
         }
         // An in-dialog UPDATE (RFC 3311) carrying this leg's offer: send it, open
         // the Update obligation; its 200 closes it (no ACK) and stamps
@@ -295,4 +296,12 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         }
     }
     Ok(())
+}
+
+/// Re-offer the session on the confirmed dialog by `by`.
+async fn reoffer(st: &mut ActorState<'_>, by: Reoffer) -> Result<(), StepError> {
+    match by {
+        Reoffer::Reinvite => originate_reinvite(st, true).await,
+        Reoffer::Update => originate_update(st).await,
+    }
 }

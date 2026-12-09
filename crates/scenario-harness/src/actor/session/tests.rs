@@ -59,3 +59,62 @@ fn a_hold_then_a_resume_each_raise_the_version_and_a_held_party_answers_send_onl
     s.hold(super::Stance::Active);
     assert_eq!(s.offer(d(), OWN), OWN.replace("o=bob 7 1", "o=bob 7 3"));
 }
+
+fn av_offer(video_port: u32) -> Vec<u8> {
+    let mut o = String::from_utf8(offer("0")).unwrap();
+    o.push_str(&format!("m=video {video_port} RTP/AVP 31\r\na=rtpmap:31 H261/90000\r\n"));
+    o.into_bytes()
+}
+
+fn m_lines(sdp: &str) -> Vec<&str> {
+    sdp.lines().filter(|l| l.starts_with("m=")).collect()
+}
+
+#[test]
+fn a_party_that_accepts_video_answers_it_and_keeps_it_in_its_next_offer() {
+    let mut s = Sessions::new(super::Video { offers: false, accepts: true });
+    let d = || DialogKey::of("t1", "t2");
+    let answer = s.answer(d(), OWN, &av_offer(10010));
+    assert_eq!(m_lines(&answer), ["m=audio 20000 RTP/AVP 0", "m=video 20010 RTP/AVP 31"]);
+    let next = s.offer(d(), OWN);
+    assert_eq!(m_lines(&next), ["m=audio 20000 RTP/AVP 0 8", "m=video 20010 RTP/AVP 31 34"]);
+}
+
+#[test]
+fn a_party_that_refuses_video_keeps_its_slot_disabled_in_its_next_offer() {
+    let mut s = Sessions::default();
+    let d = || DialogKey::of("t1", "t2");
+    let answer = s.answer(d(), OWN, &av_offer(10010));
+    assert_eq!(m_lines(&answer), ["m=audio 20000 RTP/AVP 0", "m=video 0 RTP/AVP 31"]);
+    let next = s.offer(d(), OWN);
+    assert_eq!(m_lines(&next), ["m=audio 20000 RTP/AVP 0 8", "m=video 0 RTP/AVP 31"]);
+}
+
+#[test]
+fn a_party_adds_its_video_then_takes_it_down_in_the_same_slot() {
+    let mut s = Sessions::default();
+    let d = || DialogKey::of("t1", "t2");
+    s.answer(d(), OWN, &offer("0"));
+    s.stream(true);
+    let added = s.offer(d(), OWN);
+    assert_eq!(m_lines(&added), ["m=audio 20000 RTP/AVP 0 8", "m=video 20010 RTP/AVP 31 34"]);
+    assert_eq!(version(&added), "2");
+    assert_eq!(s.offer(d(), OWN), added, "a re-sent offer is the same bytes, the same version");
+    s.stream(false);
+    let removed = s.offer(d(), OWN);
+    assert_eq!(m_lines(&removed), ["m=audio 20000 RTP/AVP 0 8", "m=video 0 RTP/AVP 31 34"]);
+    assert_eq!(version(&removed), "3");
+    let refused = s.answer(d(), OWN, &av_offer(10010));
+    assert_eq!(m_lines(&refused)[1], "m=video 0 RTP/AVP 31", "{refused}");
+}
+
+#[test]
+fn a_video_offering_party_s_invite_carries_both_streams_on_distinct_ports() {
+    let mut s = Sessions::new(super::Video { offers: true, accepts: true });
+    let invite = s.invite(OWN);
+    assert_eq!(m_lines(&invite), ["m=audio 20000 RTP/AVP 0 8", "m=video 20010 RTP/AVP 31 34"]);
+    let two_audio =
+        format!("{}m=audio 10002 RTP/AVP 0\r\n", String::from_utf8(offer("0")).unwrap());
+    let answer = s.answer(DialogKey::of("a", "b"), OWN, two_audio.as_bytes());
+    assert_eq!(m_lines(&answer), ["m=audio 20000 RTP/AVP 0", "m=audio 20002 RTP/AVP 0"]);
+}

@@ -20,9 +20,9 @@ use std::time::Duration;
 
 pub use scenario_harness::actor::ForkWinner;
 use scenario_harness::actor::{
-    phase, provisional_lost, ActorCall, ActorScenario, ActorSpec, Barrier, BarrierPhase, Branch,
-    CtxFeed, Disposition, Ending, Expect, Feed, Goal, GoalStep, LegPhase, MediaState,
-    SettleBarrier, Stance, StateInner, SUBFLOW_EARLY,
+    phase, provisional_lost, ActorCall, ActorScenario, ActorSpec, Barrier, Branch, CtxFeed,
+    Disposition, Ending, Expect, Feed, Goal, GoalStep, LegPhase, MediaState, SettleBarrier, Stance,
+    StateInner, SUBFLOW_EARLY,
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
@@ -30,10 +30,12 @@ use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
 use crate::binder::{RouteBinder, RouteIntent};
 
 mod barriers;
+mod build;
 mod glare;
 mod probe;
 mod script;
 mod transfer;
+pub(crate) use build::Build;
 pub use script::Script;
 pub use transfer::Hangup;
 
@@ -296,77 +298,6 @@ pub struct ShapePlan {
     /// Stamp `connected` on the answering callee's ACK receipt (the shared
     /// establishment's phase; the refer family's contract has no `connected`).
     pub stamp_connected: bool,
-}
-
-/// The compile fold's accumulator.
-pub(crate) struct Build {
-    pub(crate) caller_goals: Vec<Goal>,
-    pub(crate) caller_feed: CtxFeed,
-    pub(crate) callees: Vec<ActorSpec>,
-    pub(crate) phases: Vec<BarrierPhase>,
-    pub(crate) expect: Expect,
-    /// The barrier gating the next deliberate action on the current dialog.
-    pub(crate) gate: Barrier,
-    /// The winning callee role (`"bob"`, or `"bob2"` after a reroute) — the leg
-    /// a crossing-BYE teardown gives its own BYE goal to.
-    pub(crate) winner: &'static str,
-    /// A [`Establishment::Held`] answer not yet placed: the winner it answers
-    /// under. Placed by [`crate::held::place_answer`].
-    pub(crate) held_answer: Option<Option<ForkWinner>>,
-    /// The renegotiations each role completed so far (its early UPDATEs
-    /// included), which its next renegotiation gate counts on from.
-    renegs: Vec<(&'static str, u32)>,
-    /// The in-dialog OPTIONS each role had answered so far.
-    pings: Vec<(&'static str, u32)>,
-}
-
-impl Build {
-    pub(crate) fn callee_mut(&mut self, role: &'static str) -> &mut ActorSpec {
-        self.callees
-            .iter_mut()
-            .find(|a| a.role == role)
-            .expect("stage references an undeclared callee role")
-    }
-
-    /// The role a party names on the current dialog.
-    pub(crate) fn role(&self, party: Party) -> &'static str {
-        match party {
-            Party::Caller => "alice",
-            Party::Callee => self.winner,
-        }
-    }
-
-    pub(crate) fn goals_mut(&mut self, role: &'static str) -> &mut Vec<Goal> {
-        if role == "alice" {
-            &mut self.caller_goals
-        } else {
-            &mut self.callee_mut(role).goals
-        }
-    }
-
-    /// Count `n` more completed renegotiations for `role`; the new total.
-    pub(crate) fn add_renegs(&mut self, role: &'static str, n: u32) -> u32 {
-        bump(&mut self.renegs, role, n)
-    }
-
-    /// Count one more answered OPTIONS for `role`; the new total.
-    fn add_ping(&mut self, role: &'static str) -> u32 {
-        bump(&mut self.pings, role, 1)
-    }
-}
-
-/// Add `n` to `role`'s counter in `counts`; the new value.
-fn bump(counts: &mut Vec<(&'static str, u32)>, role: &'static str, n: u32) -> u32 {
-    match counts.iter_mut().find(|(r, _)| *r == role) {
-        Some((_, c)) => {
-            *c += n;
-            *c
-        }
-        None => {
-            counts.push((role, n));
-            n
-        }
-    }
 }
 
 /// The declined transfer's accepted ending: the target refused, and the
@@ -1017,13 +948,13 @@ impl ShapePlan {
                 }
             }
             Script::Hold { stance, by } => {
-                let base = b.add_renegs(role, 0);
-                let hold = Goal::new(b.gate.clone(), GoalStep::Hold { stance, by });
-                b.goals_mut(role).push(hold.after(env.reinvite_gap));
-                let held = renegs_reached("held", role, base + 1);
-                let resume = Goal::new(held, GoalStep::Hold { stance: Stance::Active, by });
-                b.goals_mut(role).push(resume.after(env.reinvite_gap));
-                b.gate = renegs_reached("resumed", role, b.add_renegs(role, 2));
+                let resume = GoalStep::Hold { stance: Stance::Active, by };
+                b.and_back(role, env, GoalStep::Hold { stance, by }, resume, ["held", "resumed"]);
+            }
+            Script::Video { by } => {
+                let (add, remove) =
+                    (GoalStep::Stream { add: true, by }, GoalStep::Stream { add: false, by });
+                b.and_back(role, env, add, remove, ["video-added", "video-removed"]);
             }
             Script::Ping => {
                 let n = b.add_ping(role);
