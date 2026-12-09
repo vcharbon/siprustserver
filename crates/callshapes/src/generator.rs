@@ -129,6 +129,9 @@ pub enum Ending {
     /// The callee never answers the system's keepalive OPTIONS; the system
     /// gives up on it and BYEs both parties (RFC 3261 §12.2.1.2).
     KeepaliveUnanswered,
+    /// The caller never PRACKs the callee's reliable provisional; the callee
+    /// rejects the INVITE at 64·T1 (RFC 3262 §3).
+    PrackWithheld,
 }
 
 /// How long the parties talk before the teardown.
@@ -172,7 +175,7 @@ const AFTERS: [AfterAnswer; 14] = [
 ];
 const WINNERS: [Winner; 4] = [Winner::Sole, Winner::First, Winner::Later, Winner::Unrung];
 const RELIABLES: [bool; 2] = [false, true];
-const ENDINGS: [Ending; 11] = [
+const ENDINGS: [Ending; 12] = [
     Ending::CallerBye,
     Ending::CalleeBye,
     Ending::Cancel(CancelAt::BeforeProvisional),
@@ -184,6 +187,7 @@ const ENDINGS: [Ending; 11] = [
     Ending::AckWithheld,
     Ending::ByeBeforeAck,
     Ending::KeepaliveUnanswered,
+    Ending::PrackWithheld,
 ];
 const TALKS: [Talk; 2] = [Talk::Short, Talk::PastKeepalive];
 const TRANSFERS: [Transferred; 7] = [
@@ -262,15 +266,17 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
     if cancelled && cell.talk != Talk::Short {
         return Err("a cancelled call has no talk phase to hold");
     }
-    let silent = matches!(
-        cell.ending,
-        Ending::AckWithheld | Ending::ByeBeforeAck | Ending::KeepaliveUnanswered
-    );
+    let silent = SILENT.contains(&cell.ending);
     if silent && (cell.after != AfterAnswer::Bye || cell.talk != Talk::Short) {
         return Err("a silent party's call plays nothing but its ending after the answer");
     }
     if silent && cell.transfer != Transferred::None {
         return Err("a silent party's call ends by its silence: nothing is transferred");
+    }
+    if cell.ending == Ending::PrackWithheld
+        && (!cell.reliable || cell.early != Early::None || cell.winner != Winner::Sole)
+    {
+        return Err("a withheld PRACK needs one reliable early dialog with nothing sent on it");
     }
     if cancelled && cell.transfer != Transferred::None {
         return Err("a cancelled call is never answered, so nothing is transferred");
@@ -306,6 +312,11 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+/// The endings that leave a party silent: its call plays only that ending after
+/// the answer, and no probe follows.
+const SILENT: [Ending; 4] =
+    [Ending::AckWithheld, Ending::ByeBeforeAck, Ending::KeepaliveUnanswered, Ending::PrackWithheld];
 
 /// The [`ShapePlan`] of a [`compatible`] cell, routed through `binder`.
 pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
@@ -394,6 +405,7 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         Ending::AckWithheld => Teardown::AckWithheld { bye: None },
         Ending::ByeBeforeAck => Teardown::AckWithheld { bye: Some(talk) },
         Ending::KeepaliveUnanswered => Teardown::KeepaliveUnanswered,
+        Ending::PrackWithheld => Teardown::PrackWithheld,
     };
     ShapePlan {
         id: "generated_cell",
@@ -414,8 +426,7 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
 /// probes.
 pub fn probed_plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
     let mut plan = plan(cell, binder);
-    let silent = [Ending::AckWithheld, Ending::ByeBeforeAck, Ending::KeepaliveUnanswered];
-    if matches!(cell.ending, Ending::Cancel(_)) || silent.contains(&cell.ending) {
+    if matches!(cell.ending, Ending::Cancel(_)) || SILENT.contains(&cell.ending) {
         return plan;
     }
     let probes = || [Stage::Script(Script::Ping), Stage::Callee(Script::Ping)];
@@ -492,6 +503,7 @@ impl fmt::Display for Cell {
             Ending::AckWithheld => "ack-withheld",
             Ending::ByeBeforeAck => "bye-before-ack",
             Ending::KeepaliveUnanswered => "keepalive-unanswered",
+            Ending::PrackWithheld => "prack-withheld",
         };
         let talk = match self.talk {
             Talk::Short => "short",
@@ -550,8 +562,7 @@ mod tests {
             probed.validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
             let bare: String = plan(cell, default_binder()).stages.iter().map(kind).collect();
             let got: String = probed.stages.iter().map(kind).collect();
-            let silent = [Ending::AckWithheld, Ending::ByeBeforeAck, Ending::KeepaliveUnanswered];
-            let unprobed = silent.contains(&cell.ending);
+            let unprobed = SILENT.contains(&cell.ending);
             let want = if matches!(cell.ending, Ending::Cancel(_)) || unprobed {
                 bare.clone()
             } else {

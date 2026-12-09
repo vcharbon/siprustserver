@@ -529,3 +529,20 @@ async fn a_caller_withholding_its_ack_draws_nothing_that_ends_or_uses_its_dialog
     }
     h.finish().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_withholding_its_prack_draws_no_cancel_and_no_prack_hold() {
+    let (h, alice, bob) = agents("callfuzz-prack-withheld").await;
+    let env = env(&alice, &bob, "t");
+    let config = FuzzConfig { hold_pct: 100, ..payloads_always() };
+    for seed in 0..200u64 {
+        let mut call = basic(&env);
+        let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("the caller");
+        caller.answers.prack_withheld = true;
+        let (rng, mut notes) = (&mut Rng::new(seed), Vec::new());
+        assert!(!inject_cancel(rng, &mut call, false, &mut notes), "seed {seed}");
+        perturb(rng, &mut call, &config, &mut notes);
+        assert!(!notes.iter().any(|n| n.starts_with("prack-hold")), "seed {seed}: {notes:?}");
+    }
+    h.finish().await;
+}

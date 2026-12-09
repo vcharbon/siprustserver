@@ -5,6 +5,8 @@
 //! sibling fork's early dialog, which lives on for 64·T1 (RFC 3261
 //! §13.2.2.4); one whose INVITE ended with no dialog is dropped.
 
+use std::time::Duration;
+
 use sip_message::generators::InDialogMethod;
 use sip_message::SipResponse;
 use tokio::time::Instant;
@@ -23,9 +25,14 @@ pub(super) struct HeldPrack {
     answer: Option<(String, Vec<u8>)>,
 }
 
+/// The hold of a withheld PRACK: past every give-up, so only the INVITE's
+/// final sends it.
+const WITHHELD: Duration = Duration::from_secs(3600);
+
 /// Hold the PRACK of `resp`, carrying `answer`, for the endpoint's drawn time.
 pub(super) fn hold(st: &mut ActorState<'_>, resp: SipResponse, answer: Option<(String, Vec<u8>)>) {
-    let at = Instant::now() + st.holds.answers.prack;
+    let hold = if st.holds.answers.prack_withheld { WITHHELD } else { st.holds.answers.prack };
+    let at = Instant::now() + hold;
     st.holds.pracks.push(HeldPrack { at, resp, answer });
 }
 

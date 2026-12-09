@@ -36,6 +36,7 @@ mod probe;
 mod script;
 mod silent;
 mod teardown;
+pub use teardown::Teardown;
 mod transfer;
 mod validate;
 pub(crate) use build::Build;
@@ -231,38 +232,6 @@ pub enum ByeFeed {
     CheckpointAndPhase,
     CheckpointOnly,
     NoFeed,
-}
-
-/// How the call ends. Terminal establishments take [`Teardown::None`]; every
-/// other chain MUST hang up (the repo-wide "properly terminated" rule).
-#[derive(Debug, Clone, Copy)]
-pub enum Teardown {
-    /// The caller BYEs once the final gate holds, after the dwell.
-    CallerBye { after: DwellKnob, feed: ByeFeed },
-    /// CROSSING BYE (C3/S3, RFC 3261 §15.1.2): the caller AND the winning callee
-    /// both BYE on the final gate at the same instant, so each BYE is in flight
-    /// when the peer's arrives. Each reactor 200s the inbound BYE while its own
-    /// is outstanding; both legs terminate. The caller stamps the same
-    /// checkpoint/phase feed as a plain `CallerBye`.
-    CrossingBye { after: DwellKnob },
-    /// The answering callee BYEs once the final gate holds, after the dwell.
-    CalleeBye { after: DwellKnob },
-    /// The caller CANCELs the [`Establishment::Held`] call at `at` (RFC 3261
-    /// §9.1); an answer that crossed the CANCEL is ACKed and BYEd. Only early
-    /// stages precede it.
-    Cancel(CancelAt),
-    /// The caller never ACKs the answer (RFC 3261 §13.3.1.4): the system under
-    /// test re-sends its 2xx, gives up at 64·T1 and ends both dialogs with a
-    /// BYE each party answers; with `bye`, the caller BYEs after that dwell
-    /// instead, her 2xx still unacknowledged. Only early stages precede it.
-    AckWithheld { bye: Option<DwellKnob> },
-    /// The answering callee never answers an in-dialog OPTIONS: the system
-    /// under test's keepalive times out (Timer F, RFC 3261 §17.1.2.2) and it
-    /// ends the call with a BYE each party answers (§12.2.1.2). Only early
-    /// stages precede it.
-    KeepaliveUnanswered,
-    /// No teardown goal — only legal for terminal establishments.
-    None,
 }
 
 /// Where the caller's CANCEL meets the callee's responses. The callee rings

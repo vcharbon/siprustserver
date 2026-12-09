@@ -1,16 +1,24 @@
 //! The plan's silent parties: a caller withholding her ACK (RFC 3261
-//! §13.3.1.4), a callee leaving the keepalive unanswered (§17.1.2.2).
+//! §13.3.1.4) or her PRACK (RFC 3262 §3), a callee leaving the keepalive
+//! unanswered (RFC 3261 §17.1.2.2).
 
 use std::time::Duration;
 
-use scenario_harness::actor::{ActorSpec, Barrier, LegPhase};
+use scenario_harness::actor::{
+    phase, ActorSpec, Barrier, Branch, Expect, Goal, GoalStep, LegPhase,
+};
+use scenario_harness::realcall::CallEnv;
 use scenario_harness::WaiverScope;
 use sip_message::DelayedAutomatic;
 
-use super::{ShapePlan, Teardown};
+use super::{Build, ShapePlan, Teardown};
 
-/// The wait a withheld ACK allows for the system under test's give-up: its
-/// 64·T1 (32 s, RFC 3261 §13.3.1.4) twice over.
+/// The callee's reject of an INVITE whose reliable provisional went 64·T1
+/// unacknowledged, as the harness callee sends it.
+const PRACK_GIVE_UP: u16 = 504;
+
+/// The wait a withheld ACK or PRACK allows for the give-up: 64·T1 (32 s, RFC
+/// 3261 §13.3.1.4, RFC 3262 §3) twice over.
 const GIVE_UP_CEILING: Duration = Duration::from_secs(64);
 
 /// The wait a callee leaving the keepalive unanswered allows for the system
@@ -24,9 +32,22 @@ pub(super) fn caller_answered() -> Barrier {
     Barrier::pred("caller_answered", |s| s.leg_at_least("alice", LegPhase::Confirmed))
 }
 
+/// The held callee's answer, which waits on the PRACK the caller withholds:
+/// the callee gives up with [`PRACK_GIVE_UP`], which ends the call.
+pub(super) fn place_unpracked_answer(env: &CallEnv<'_>, b: &mut Build) {
+    let Some(winner) = b.held_answer.take() else { return };
+    let answer = GoalStep::Answer { winner, loser_late_200: None };
+    let gate = b.gate.clone();
+    b.callee_mut(b.winner).goals.push(Goal::new(gate, answer).after(env.ring_delay));
+    let callee = b.winner;
+    b.phases.push(phase("rejected", move |s| s.leg_at_least(callee, LegPhase::Terminated)));
+    b.expect = Expect::one(Branch::rejected(PRACK_GIVE_UP));
+}
+
 impl ShapePlan {
     /// The audit waivers the plan's own non-compliant party needs: the caller
-    /// withholding its ACK never ACKs the 2xx (RFC 3261 §13.2.2.4) on purpose.
+    /// withholding its ACK (RFC 3261 §13.2.2.4) or its PRACK (RFC 3262 §4) on
+    /// purpose.
     /// A lane that registers waivers itself registers these.
     pub fn waivers(&self) -> Vec<WaiverScope> {
         match self.teardown {
@@ -35,12 +56,17 @@ impl ShapePlan {
                 "the caller withholds its ACK: the system's give-up is under test",
             )
             .on_party("alice")],
+            Teardown::PrackWithheld => vec![WaiverScope::rule(
+                "unacked-reliable-provisional",
+                "the caller withholds its PRACK: the callee's give-up is under test",
+            )
+            .on_party("alice")],
             _ => Vec::new(),
         }
     }
 
     /// The teardown's silent party, `actors[0]` the caller and `winner` the
-    /// answering callee: the caller withholds her ACK, or the callee leaves
+    /// answering callee: the caller withholds her ACK or PRACK, or the callee leaves
     /// in-dialog OPTIONS unanswered. The call's wait ceiling is then the
     /// system's give-up, unless the caller's own BYE ends the call.
     pub(super) fn silence(&self, actors: &mut [ActorSpec], winner: &str) -> Option<Duration> {
@@ -48,6 +74,10 @@ impl ShapePlan {
             Teardown::AckWithheld { bye } => {
                 actors[0].delayed.push(DelayedAutomatic::establishing_ack_withheld());
                 bye.is_none().then_some(GIVE_UP_CEILING)
+            }
+            Teardown::PrackWithheld => {
+                actors[0].answers.prack_withheld = true;
+                Some(GIVE_UP_CEILING)
             }
             Teardown::KeepaliveUnanswered => {
                 for callee in actors.iter_mut().filter(|a| a.role == winner) {

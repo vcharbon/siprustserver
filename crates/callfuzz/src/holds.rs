@@ -13,11 +13,14 @@ use sip_message::{AutomaticHold, DelayedAutomatic};
 
 use crate::{FuzzConfig, Rng};
 
-/// Whether a party of `call` withholds its ACK (RFC 3261 §13.3.1.4): the
-/// call ends by the system's give-up, so no draw may end it sooner or put a
-/// request on the dialog the ACK never confirmed.
+/// Whether a party of `call` withholds its ACK (RFC 3261 §13.3.1.4) or its
+/// PRACK (RFC 3262 §3): the call ends by the far end's give-up, so no draw may
+/// end it sooner, change what is withheld, or put a request on a dialog the
+/// withheld request never confirmed.
 pub(crate) fn withheld(call: &ActorCall) -> bool {
-    call.actors.iter().any(|a| a.delayed.iter().any(|d| d.hold == AutomaticHold::Withheld))
+    call.actors.iter().any(|a| {
+        a.answers.prack_withheld || a.delayed.iter().any(|d| d.hold == AutomaticHold::Withheld)
+    })
 }
 
 /// The longest drawn ACK hold: past the answerer's third 2xx re-send at T1 =
@@ -101,14 +104,14 @@ pub fn hold_answers(
 /// With `config.hold_pct` percent, the caller holds the PRACK of each reliable
 /// provisional it takes for a drawn time up to `config.prack_hold_max_ms`, so
 /// the provisional is re-sent, and a sibling fork's PRACK may cross the 2xx of
-/// another (RFC 3261 §13.2.2.4).
+/// another (RFC 3261 §13.2.2.4); never on a call whose party withholds one.
 pub fn hold_pracks(
     rng: &mut Rng,
     call: &mut ActorCall,
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    if !rng.chance(config.hold_pct) {
+    if !rng.chance(config.hold_pct) || withheld(call) {
         return;
     }
     let caller = originating_role(&call.actors);

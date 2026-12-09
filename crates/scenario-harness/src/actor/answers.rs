@@ -36,15 +36,18 @@ impl Answer {
 
 /// How the endpoint answers each renegotiation method; one [`Answer`] serves
 /// every request of its method. A caller also holds the PRACK of each
-/// reliable provisional it takes for `prack` (the `held_pracks` module). With
-/// `options_unanswered`, the endpoint never answers an in-dialog OPTIONS: the
-/// asker's Timer F ends that transaction (RFC 3261 §17.1.2.2), and the
-/// dialog's teardown is the asker's (§12.2.1.2).
+/// reliable provisional it takes for `prack` (the `held_pracks` module), or,
+/// with `prack_withheld`, until the INVITE's final: the answerer gives up on
+/// the PRACK at 64·T1 with a 5xx (RFC 3262 §3). With `options_unanswered`, the
+/// endpoint never answers an in-dialog OPTIONS: the asker's Timer F ends that
+/// transaction (RFC 3261 §17.1.2.2), and the dialog's teardown is the asker's
+/// (§12.2.1.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Answers {
     pub reinvite: Answer,
     pub update: Answer,
     pub prack: Duration,
+    pub prack_withheld: bool,
     pub options_unanswered: bool,
 }
 
