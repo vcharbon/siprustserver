@@ -212,6 +212,7 @@ mod refer_notify_481;
 mod refer_notify_order;
 mod refer_notify_timeout;
 mod refer_realign_awaits_ack;
+mod refer_realign_current_session;
 mod refer_reject;
 mod refer_timers;
 mod refer_transferor_hangup;
