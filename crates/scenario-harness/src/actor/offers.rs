@@ -26,15 +26,13 @@ pub(super) struct Offers {
     /// Callee: its 2xx states no description on a dialog whose reliable
     /// provisional answered the INVITE's offer.
     bare_final: bool,
-    /// Callee: the early dialogs whose reliable provisional carried the answer
-    /// to the INVITE's offer.
-    answered_early: HashSet<String>,
-    /// Caller: each early dialog's offer and answer, as far as an UPDATE
-    /// offer waits on them. Boxed: the endpoint holds its state for the call.
+    /// Each early dialog's offer and answer as far as a later message depends
+    /// on them. Boxed: the endpoint holds its state for the call.
     settling: Box<Settling>,
 }
 
-/// Caller: the early dialogs where an UPDATE may carry an offer.
+/// The early dialogs' offers and answers: where a caller's UPDATE may carry an
+/// offer, and where a callee's reliable provisional answered.
 #[derive(Debug, Default)]
 struct Settling {
     /// The PRACKs, by their early dialog's tag and CSeq, to a reliable
@@ -43,6 +41,9 @@ struct Settling {
     /// The early dialogs whose described reliable provisional's PRACK drew a
     /// 2xx: an UPDATE there may carry an offer (RFC 3311 §5.1).
     settled: HashSet<String>,
+    /// Callee: the early dialogs whose reliable provisional carried the answer
+    /// to the INVITE's offer.
+    answered: HashSet<String>,
 }
 
 impl Offers {
@@ -54,7 +55,6 @@ impl Offers {
     /// Forget the early dialogs of a previous INVITE.
     pub(super) fn reset(&mut self) {
         self.early.clear();
-        self.answered_early.clear();
         *self.settling = Settling::default();
     }
 
@@ -103,7 +103,7 @@ impl Offers {
     ) -> bool {
         if invite_offered {
             if reliable && wanted {
-                self.answered_early.insert(tag.to_string());
+                self.settling.answered.insert(tag.to_string());
             }
             return wanted;
         }
@@ -115,7 +115,7 @@ impl Offers {
     /// there gave it, or the offer no reliable provisional of that dialog made.
     pub(super) fn final_carries(&self, invite_offered: bool, tag: &str) -> bool {
         match invite_offered {
-            true => !(self.bare_final && self.answered_early.contains(tag)),
+            true => !(self.bare_final && self.settling.answered.contains(tag)),
             false => !self.early.contains(tag),
         }
     }
