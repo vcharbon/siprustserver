@@ -124,7 +124,9 @@ fn tokens(anonymised: &Flows, scope: &Scope, fakes: &Fakes, reading: &Reading) -
                     }
                 }
             }
-            out.digits.extend(digits::unexplained(&raw, fakes));
+            let read = decoded.as_ref().unwrap_or(&written);
+            let unmedia = super::without_vocabulary(read, scope.bodies());
+            out.digits.extend(digits::unexplained(&unmedia, fakes));
             for run in raw.split(|b| b.is_ascii()).filter(|r| !r.is_empty()) {
                 out.non_ascii.insert(run.to_vec());
             }

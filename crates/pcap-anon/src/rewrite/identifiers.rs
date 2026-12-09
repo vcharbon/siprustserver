@@ -4,28 +4,17 @@
 //! `branch`, `call-id`, `from-tag`, `to-tag`, `local-tag`, `remote-tag` or
 //! escaped `Replaces` parameter wherever it stands — an `Event` dialog
 //! package's, a URI's escaped header — its host part aside (the names
-//! pass's, as every host is). A body part's `Content-ID` is one too, and so
-//! is every reference to it: a `cid:` or `mid:` URI (RFC 2392) wherever it
-//! stands, and the `start` parameter of a media type (RFC 2387). The
-//! anonymiser maps the words of these identifiers one to one
-//! ([`crate::anonymize::identifiers`]) and nothing else touches them, so no
-//! two identifiers ever merge and a reference names the part it named.
+//! pass's, as every host is). The anonymiser maps the words of these
+//! identifiers one to one ([`crate::anonymize::identifiers`]) and nothing
+//! else touches them, so no two identifiers ever merge.
 
 use std::ops::Range;
 
 use super::fields::header_name;
 
 /// Headers whose whole value is an identifier.
-const IDENTIFIER_HEADERS: &[&str] = &[
-    "call-id",
-    "i",
-    "in-reply-to",
-    "replaces",
-    "join",
-    "target-dialog",
-    "session-id",
-    "content-id",
-];
+const IDENTIFIER_HEADERS: &[&str] =
+    &["call-id", "i", "in-reply-to", "replaces", "join", "target-dialog", "session-id"];
 
 /// Parameters whose value is an identifier.
 const IDENTIFIER_PARAMS: &[&str] =
@@ -39,44 +28,9 @@ pub(crate) fn is_identifier(input: &[u8], start: usize, end: usize) -> bool {
     let _ = end;
     let line_start = input[..start].iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1);
     let in_value = input[line_start..start].contains(&b':');
-    let name = header_name(input, start);
-    let whole = in_value && name.as_deref().is_some_and(|n| IDENTIFIER_HEADERS.contains(&n));
-    let start_param = in_value
-        && name.as_deref().is_some_and(is_media_type_header)
-        && start_value(input, line_start).is_some_and(|v| v.contains(&start));
-    whole
-        || start_param
-        || in_message_id_uri(input, start)
-        || param_name(input, start).is_some_and(|n| IDENTIFIER_PARAMS.contains(&n.as_str()))
-}
-
-/// Whether a header of this lowercase name states a media type (compact `c`
-/// included).
-fn is_media_type_header(name: &str) -> bool {
-    name == "content-type" || name == "c"
-}
-
-/// Where the value of the `start` parameter of the media type on the line
-/// opening at `line_start` stands, in `input`.
-fn start_value(input: &[u8], line_start: usize) -> Option<Range<usize>> {
-    let line = super::fields::line_at(input, line_start);
-    let colon = line.iter().position(|b| *b == b':')?;
-    let value = &line[colon + 1..];
-    let at = line_start + colon + 1;
-    let span = super::params::spanned(value).value_of(value, "start")?;
-    Some(at + span.start..at + span.end)
-}
-
-/// Whether the word at `start` stands inside a `cid:` or `mid:` URI
-/// (RFC 2392): the token around it, up to a blank, an angle bracket, a
-/// quote, a comma or a `;`, opens with that scheme before the word.
-fn in_message_id_uri(input: &[u8], start: usize) -> bool {
-    let delimiter =
-        |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'<' | b'>' | b'"' | b',' | b';');
-    let token_start = input[..start].iter().rposition(delimiter).map_or(0, |p| p + 1);
-    let scheme =
-        |s: &[u8]| input[token_start..].get(..4).is_some_and(|t| t.eq_ignore_ascii_case(s));
-    start >= token_start + 4 && (scheme(b"cid:") || scheme(b"mid:"))
+    let whole = in_value
+        && header_name(input, start).is_some_and(|n| IDENTIFIER_HEADERS.contains(&n.as_str()));
+    whole || param_name(input, start).is_some_and(|n| IDENTIFIER_PARAMS.contains(&n.as_str()))
 }
 
 /// Every word of `input` an identifier holds: a run of ASCII letters and
@@ -100,10 +54,9 @@ fn every_word(input: &[u8]) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     // An address literal is the names pass's, whole.
     let literals = super::addresses::literals(input);
-    // The line the scan stands on: where its value starts, whether its
-    // header is an identifier header, and where the `start` parameter of a
-    // media type stands, read once per line.
-    let mut line: Option<(usize, Option<usize>, bool, Option<Range<usize>>)> = None;
+    // The line the scan stands on: where its value starts, and whether its
+    // header is an identifier header, read once per line.
+    let mut line: Option<(usize, Option<usize>, bool)> = None;
     let mut i = 0;
     while i < input.len() {
         if !input[i].is_ascii_alphanumeric() {
@@ -125,24 +78,20 @@ fn every_word(input: &[u8]) -> Vec<Range<usize>> {
             continue;
         }
         let line_start = input[..start].iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1);
-        if line.as_ref().is_none_or(|(at, _, _, _)| *at != line_start) {
+        if line.is_none_or(|(at, _, _)| at != line_start) {
             let end = input[line_start..]
                 .iter()
                 .position(|b| matches!(b, b'\r' | b'\n'))
                 .map_or(input.len(), |p| line_start + p);
             let colon =
                 input[line_start..end].iter().position(|b| *b == b':').map(|c| line_start + c);
-            let name = colon.and_then(|_| header_name(input, line_start));
-            let whole = name.as_deref().is_some_and(|n| IDENTIFIER_HEADERS.contains(&n));
-            let media = name.as_deref().is_some_and(is_media_type_header);
-            let start_param = media.then(|| start_value(input, line_start)).flatten();
-            line = Some((line_start, colon, whole, start_param));
+            let whole = colon.is_some()
+                && header_name(input, line_start)
+                    .is_some_and(|n| IDENTIFIER_HEADERS.contains(&n.as_str()));
+            line = Some((line_start, colon, whole));
         }
-        let (_, colon, whole, start_param) = line.clone().expect("the line is read");
-        let in_value = colon.is_some_and(|c| c < start);
-        let identifier = (whole && in_value)
-            || (in_value && start_param.is_some_and(|v| v.contains(&start)))
-            || in_message_id_uri(input, start)
+        let (_, colon, whole) = line.expect("the line is read");
+        let identifier = (whole && colon.is_some_and(|c| c < start))
             || param_name(input, start).is_some_and(|n| IDENTIFIER_PARAMS.contains(&n.as_str()));
         if !identifier {
             continue;

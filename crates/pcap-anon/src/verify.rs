@@ -72,6 +72,17 @@ pub(crate) fn without_protocol_text(raw: &[u8], types: &BodyTypes) -> Vec<u8> {
     out
 }
 
+/// [`without_protocol_text`] with the media types blanked too
+/// ([`crate::rewrite::media_types`]): vocabulary the rewrite never reaches,
+/// read by no check that names a name or a digit run, whatever it spells.
+pub(crate) fn without_vocabulary(raw: &[u8], types: &BodyTypes) -> Vec<u8> {
+    let mut out = without_protocol_text(raw, types);
+    for span in crate::rewrite::media_types::media_types(raw) {
+        out[span].fill(b' ');
+    }
+    out
+}
+
 /// The distinct number-bearing user-parts of `raw` that survive in
 /// `anonymised`, both read under `scope`'s body types.
 pub fn survivors(raw: &Flows, anonymised: &Flows, plan: &Plan, scope: &Scope) -> usize {

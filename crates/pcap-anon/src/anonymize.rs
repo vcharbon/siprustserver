@@ -78,7 +78,8 @@
 //! The identities that are not numbers — host names, realms, charging ids,
 //! product text and addresses — go through the [`names`] pass, applied after
 //! this one to the same bytes and strings, under the same seed and a
-//! [`Scope`] that says which addresses map.
+//! [`Scope`] that says which addresses map. The left side of a message or
+//! content id is no pass's but the [`message_ids`] one's, applied last.
 
 use std::collections::{HashMap, HashSet};
 
@@ -89,7 +90,7 @@ use crate::plan::{Plan, MIN_KEY_WIDTH};
 use crate::rewrite::{DigitSubs, DisplaySubs};
 use stretches::outside;
 
-mod bodies;
+pub(crate) mod bodies;
 mod collisions;
 mod discover;
 mod display;
@@ -97,8 +98,9 @@ mod document;
 pub mod fakes;
 mod guard;
 mod identifiers;
+mod message_ids;
 pub mod names;
-mod part_heads;
+pub(crate) mod part_heads;
 mod payload_rewrite;
 mod separated;
 mod stretches;
@@ -246,6 +248,7 @@ pub fn anonymize_in(
         names,
         identifier_words,
         short_identifier_words,
+        message_ids,
         zero_numbers,
         cx,
     } = discover(flows, plan, seed, scope.bodies());
@@ -363,6 +366,9 @@ pub fn anonymize_in(
     let name_pass =
         names::NamePass::new(names, seed, scope, &number_keys, |name| raw_subs.apply(name, None));
 
+    let message_id_pass =
+        message_ids::MessageIdPass::new(&message_ids, |left| raw_subs.apply(left, None), seed);
+
     let id_pass = identifiers::IdentifierPass::new(
         &identifier_words,
         &short_identifier_words,
@@ -377,13 +383,9 @@ pub fn anonymize_in(
     let passes = |raw: &[u8], keep: Option<(&[u8], &[u8])>| -> Vec<u8> {
         let (head, tail) = raw.split_at(crate::rewrite::fields::status_code_end(raw));
         let at = |r: std::ops::Range<usize>| r.start - head.len()..r.end - head.len();
-        // Protocol text and media types are never anonymised: no pass
-        // reaches them.
-        let mut kept = crate::rewrite::protocol_spans::protocol_spans(raw, scope.bodies());
-        kept.extend(crate::rewrite::media_types::media_types(raw));
-        kept.sort_by_key(|r| r.start);
-        kept.dedup_by(|later, earlier| later.start < earlier.end);
-        let protocol: Vec<_> = kept.into_iter().filter(|p| p.start >= head.len()).map(at).collect();
+        let untouched = crate::rewrite::media_types::untouched(raw, scope.bodies());
+        let protocol: Vec<_> =
+            untouched.into_iter().filter(|p| p.start >= head.len()).map(at).collect();
         let (masked, displays) = display_subs.apply_spans(tail);
         let mut digits = outside(&masked, &displays, |stretch| raw_subs.apply(stretch, keep));
         assert_eq!(digits.len(), tail.len(), "the masks and the number fakes keep every width");
@@ -409,6 +411,7 @@ pub fn anonymize_in(
             moved.into_iter().zip(&spans).filter(|(_, (_, p))| *p).map(|(m, _)| m).collect();
         let mut out = head.to_vec();
         out.extend(id_pass.apply_outside(&named, &protected));
+        message_id_pass.apply(&mut out);
         out
     };
     let rw_bytes = |raw: &[u8], keep: Option<(&[u8], &[u8])>| -> Vec<u8> {
@@ -434,7 +437,9 @@ pub fn anonymize_in(
     guard_numeric_fields(flows)?;
     let merged_call_ids = count_merged_call_ids(&original_call_ids, flows);
     let (names, name_collisions) = (name_pass.entries(), name_pass.collisions());
-    let names_written = [name_pass.fakes(), id_pass.fakes().to_vec()].concat();
+    let names_written =
+        [name_pass.fakes(), id_pass.fakes().to_vec(), message_id_pass.fakes().cloned().collect()]
+            .concat();
     let fakes = Fakes::of(&entries, &names_written, &written, &spellings);
     flows.rewritten = Some("anonymised".to_string());
     Ok(Report {

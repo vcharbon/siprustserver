@@ -1,68 +1,120 @@
-//! The body checks: the anonymised document must frame its body parts and
-//! name them as the raw one did.
+//! The body checks: the anonymised document must frame its bodies and name
+//! its parts as the raw one did, and map every message id.
 //!
-//! - **Framing.** Datagram by datagram, every body part keeps its media type
-//!   and, as written, the fields a reader of it decides on: its framing
-//!   parameters (`boundary`, `charset`, `type`, `version`), its length, its
-//!   codings, its MIME version, its language, its disposition type and
-//!   `handling`. A part whose datagram lost or gained a part counts too.
-//! - **References.** Every `cid:` or `mid:` URI and every media type `start`
-//!   that named a part's `Content-ID` in the raw datagram names one of its
-//!   parts in the anonymised datagram, and the document's distinct
-//!   Content-IDs stay as many.
+//! - **Framing.** Datagram by datagram, the message head and every body part
+//!   keep what a reader decides on ([`decides`]): the media type and its
+//!   vocabulary parameters, the length, the codings, the MIME version, the
+//!   language tags, the disposition's registered words. A datagram that lost
+//!   or gained a part counts each part.
+//! - **References.** Every `cid:`/`mid:` URI and every `start` that named a
+//!   `Content-ID` of its datagram in the raw document names, in the
+//!   anonymised one, the anonymised copy of that same `Content-ID`; and the
+//!   document's distinct Content-IDs stay as many.
+//! - **Ids in place.** No message id keeps its left side, letters and digits
+//!   as the raw one wrote them.
 //!
+//! The ids read are those of the raw datagram as the redaction leaves it: an
+//! id inside a part the anonymiser redacts is redacted, expected nowhere.
 //! Each defect is counted, never shown.
 
 use std::collections::HashSet;
 
-use crate::identities::{self, bodies::BodyPart};
-use crate::model::Flows;
-use crate::rewrite::params;
+use sip_message::sniff::header_row_spans;
 
-/// The head fields compared whole.
-const WHOLE: &[&str] = &[
+use crate::anonymize::bodies::redact_unknown;
+use crate::anonymize::part_heads::decides;
+use crate::identities::{self, BodyTypes};
+use crate::model::Flows;
+use crate::rewrite::message_ids::{sites, Site};
+
+/// The message head fields a reader decides on, by their full names (the
+/// compact forms read as these).
+const HEAD_FIELDS: &[&str] = &[
+    "content-type",
     "content-length",
-    "content-transfer-encoding",
     "content-encoding",
+    "content-transfer-encoding",
     "mime-version",
     "content-language",
+    "content-disposition",
 ];
 
-/// The media type parameters compared.
-const FRAMING: &[&str] = &["boundary", "charset", "type", "version"];
-
-/// How many body parts lost a field a reader decides on, datagram by
-/// datagram of `raw` against `anonymised`.
+/// How many heads lost something a reader decides on, datagram by datagram
+/// of `raw` against `anonymised`.
 pub fn framing_changed(raw: &Flows, anonymised: &Flows) -> usize {
     pairs(raw, anonymised)
         .map(|(before, after)| {
+            let head = usize::from(head_framing(&before) != head_framing(&after));
             let (a, b) = (identities::body_parts(&before), identities::body_parts(&after));
             let unpaired = a.len().abs_diff(b.len());
-            let changed =
-                a.iter().zip(&b).filter(|(x, y)| framing(x, &before) != framing(y, &after)).count();
-            unpaired + changed
+            let changed = a
+                .iter()
+                .zip(&b)
+                .filter(|(x, y)| part_framing(x, &before) != part_framing(y, &after))
+                .count();
+            head + unpaired + changed
         })
         .sum()
 }
 
-/// How many references no longer name the part they named, and whether the
-/// document's distinct Content-IDs dropped (counted once).
-pub fn broken(raw: &Flows, anonymised: &Flows) -> usize {
-    let (mut ids_before, mut ids_after) = (HashSet::new(), HashSet::new());
+/// How many references no longer name the part they named, ids gained or
+/// lost included, and whether the document's distinct Content-IDs dropped
+/// (counted once); the raw datagrams read as the redaction of `types` leaves
+/// them.
+pub fn broken(raw: &Flows, anonymised: &Flows, types: &BodyTypes) -> usize {
+    let (mut targets_before, mut targets_after) = (HashSet::new(), HashSet::new());
     let mut broken = 0;
     for (before, after) in pairs(raw, anonymised) {
-        let (named_before, refs_before) = names_and_references(&before);
-        let (named_after, refs_after) = names_and_references(&after);
-        broken += refs_before.len().abs_diff(refs_after.len());
-        broken += refs_before
-            .iter()
-            .zip(&refs_after)
-            .filter(|(b, a)| named_before.contains(*b) && !named_after.contains(*a))
-            .count();
-        ids_before.extend(named_before);
-        ids_after.extend(named_after);
+        let before = redact_unknown(&before, types).0;
+        let (b, a) = (Ids::of(&before), Ids::of(&after));
+        broken += b.references.len().abs_diff(a.references.len());
+        broken += b.targets.len().abs_diff(a.targets.len());
+        for (reference, mapped) in b.references.iter().zip(&a.references) {
+            let Some(k) = b.targets.iter().position(|t| t == reference) else { continue };
+            if a.targets.get(k) != Some(mapped) {
+                broken += 1;
+            }
+        }
+        targets_before.extend(b.targets);
+        targets_after.extend(a.targets);
     }
-    broken + usize::from(ids_after.len() < ids_before.len())
+    broken + usize::from(targets_after.len() < targets_before.len())
+}
+
+/// How many message ids keep the left side the raw one wrote, a letter or a
+/// digit in it, and how many ids one side holds that the other lacks.
+pub fn ids_in_place(raw: &Flows, anonymised: &Flows, types: &BodyTypes) -> usize {
+    pairs(raw, anonymised)
+        .map(|(before, after)| {
+            let before = redact_unknown(&before, types).0;
+            let (b, a) = (sites(&before), sites(&after));
+            let kept = b
+                .iter()
+                .zip(&a)
+                .filter(|(x, y)| {
+                    let left = x.decoded_left(&before);
+                    left.iter().any(u8::is_ascii_alphanumeric) && left == y.decoded_left(&after)
+                })
+                .count();
+            kept + b.len().abs_diff(a.len())
+        })
+        .sum()
+}
+
+/// A datagram's Content-IDs and references, in wire order, each the id it
+/// spells ([`Site::id`]).
+struct Ids {
+    targets: Vec<Vec<u8>>,
+    references: Vec<Vec<u8>>,
+}
+
+impl Ids {
+    fn of(raw: &[u8]) -> Ids {
+        let all: Vec<Site> = sites(raw);
+        let ids =
+            |target: bool| all.iter().filter(|s| s.target == target).map(|s| s.id(raw)).collect();
+        Ids { targets: ids(true), references: ids(false) }
+    }
 }
 
 /// Every datagram of `raw` beside its anonymised copy.
@@ -77,134 +129,29 @@ fn pairs<'a>(
         .map(|(b, a)| (crate::model::wire(b), crate::model::wire(a)))
 }
 
-/// What a reader of `part` decides on, as written in `raw` (module doc).
-fn framing(part: &BodyPart, raw: &[u8]) -> Vec<Vec<u8>> {
+/// What a reader decides on in the message head of `raw`.
+fn head_framing(raw: &[u8]) -> Vec<Option<Vec<u8>>> {
+    HEAD_FIELDS
+        .iter()
+        .flat_map(|name| {
+            header_row_spans(raw, name).into_iter().map(move |row| {
+                let line = &raw[row];
+                let colon = line.iter().position(|b| *b == b':').map_or(0, |c| c + 1);
+                decides(name, line[colon..].trim_ascii())
+            })
+        })
+        .collect()
+}
+
+/// What a reader decides on in `part`, as written in `raw`: its media type
+/// and every field MIME defines (a one-letter one is none).
+fn part_framing(part: &identities::bodies::BodyPart, raw: &[u8]) -> Vec<Vec<u8>> {
     let mut out = vec![part.media_type.clone().into_bytes()];
-    for (name, span) in &part.headers {
-        let value = &raw[span.clone()];
-        let name = name.to_ascii_lowercase();
-        if WHOLE.contains(&name.as_str()) {
-            out.push(value.to_vec());
-        } else if name == "content-type" {
-            let read = params::spanned(value);
-            for p in FRAMING {
-                out.push(read.value_of(value, p).map_or_else(Vec::new, |r| value[r].to_vec()));
-            }
-        } else if name == "content-disposition" {
-            let read = params::spanned(value);
-            out.push(value[read.lead.clone()].to_ascii_lowercase());
-            out.push(read.value_of(value, "handling").map_or_else(Vec::new, |r| value[r].to_vec()));
+    for (name, span) in part.headers.iter().filter(|(name, _)| name.len() > 1) {
+        if let Some(decided) = decides(name, &raw[span.clone()]) {
+            out.push(name.to_ascii_lowercase().into_bytes());
+            out.push(decided);
         }
     }
     out
-}
-
-/// The Content-IDs of a datagram's parts, and its references in wire order,
-/// each as the id it names: angle brackets and quotes aside, a URI
-/// percent-decoded (RFC 2392 §2).
-fn names_and_references(raw: &[u8]) -> (HashSet<Vec<u8>>, Vec<Vec<u8>>) {
-    let mut named = HashSet::new();
-    let mut references = Vec::new();
-    for part in identities::body_parts(raw) {
-        for (name, span) in &part.headers {
-            if name.eq_ignore_ascii_case("Content-ID") {
-                named.insert(bare(&raw[span.clone()]).to_vec());
-            }
-        }
-    }
-    // The media type of the message and of every part head.
-    for line in raw.split(|b| *b == b'\n') {
-        let lower = line.to_ascii_lowercase();
-        let is_type = lower.starts_with(b"content-type:") || lower.starts_with(b"c:");
-        if is_type {
-            let value = &line[line.iter().position(|b| *b == b':').map_or(0, |c| c + 1)..];
-            references.extend(start_of(value));
-        }
-    }
-    references.extend(uris(raw));
-    (named, references)
-}
-
-/// The id a media type's `start` parameter names, if stated.
-fn start_of(value: &[u8]) -> Option<Vec<u8>> {
-    params::spanned(value).value_of(value, "start").map(|r| bare(&value[r]).to_vec())
-}
-
-/// Every `cid:` URI of `raw` and the content part of every `mid:` URI, as
-/// the ids they name.
-fn uris(raw: &[u8]) -> Vec<Vec<u8>> {
-    let lower = raw.to_ascii_lowercase();
-    let delimiter =
-        |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'<' | b'>' | b'"' | b',' | b';');
-    let mut out = Vec::new();
-    let mut at = 0;
-    while let Some(p) = lower[at..].windows(3).position(|w| w == b"id:").map(|p| at + p) {
-        at = p + 3;
-        let scheme = p.checked_sub(1).map(|s| lower[s]);
-        let opens = p < 2 || delimiter(&lower[p - 2]);
-        if !opens || !matches!(scheme, Some(b'c' | b'm')) {
-            continue;
-        }
-        let end = raw[at..].iter().position(delimiter).map_or(raw.len(), |e| at + e);
-        let id = &raw[at..end];
-        let id = if scheme == Some(b'm') {
-            match id.iter().position(|b| *b == b'/') {
-                Some(slash) => &id[slash + 1..],
-                None => continue,
-            }
-        } else {
-            id
-        };
-        out.push(percent_decoded(id));
-    }
-    out
-}
-
-/// `value` without blanks, quotes and angle brackets around it.
-fn bare(value: &[u8]) -> &[u8] {
-    let value = value.trim_ascii();
-    let value = value.strip_prefix(b"\"").and_then(|v| v.strip_suffix(b"\"")).unwrap_or(value);
-    value.strip_prefix(b"<").and_then(|v| v.strip_suffix(b">")).unwrap_or(value)
-}
-
-/// `id` with every `%XX` escape decoded.
-fn percent_decoded(id: &[u8]) -> Vec<u8> {
-    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
-    let mut out = Vec::with_capacity(id.len());
-    let mut i = 0;
-    while i < id.len() {
-        let escape =
-            (id[i] == b'%').then(|| Some((hex(*id.get(i + 1)?)?, hex(*id.get(i + 2)?)?))).flatten();
-        match escape {
-            Some((hi, lo)) => {
-                out.push((hi << 4) | lo);
-                i += 3;
-            }
-            None => {
-                out.push(id[i]);
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_reference_names_the_id_it_spells_percent_decoded() {
-        let raw = b"Geolocation: <cid:loc%40one@h.zz>\r\nCall-Info: <mid:m1@h.zz/part%31@h.zz>\r\n\
-                    X-Acid: id:nothing\r\n";
-        assert_eq!(uris(raw), [b"loc@one@h.zz".to_vec(), b"part1@h.zz".to_vec()]);
-    }
-
-    #[test]
-    fn a_start_names_the_bare_id() {
-        assert_eq!(
-            start_of(b" multipart/related;type=\"application/sdp\";start=\"<root@h.zz>\""),
-            Some(b"root@h.zz".to_vec())
-        );
-    }
 }

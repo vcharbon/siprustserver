@@ -369,14 +369,15 @@ fn verified_text(verdict: Option<verify::verdict::Verdict>) -> String {
     verdict.map_or(String::new(), |v| {
         format!(
             ", verified: {} survivors, {} unmasked display names, {} surviving names, {} merged \
-             identifiers, {} reframed parts, {} broken part references, {} tokens no fake \
-             explains",
+             identifiers, {} reframed parts, {} broken part references, {} message ids in place, \
+             {} tokens no fake explains",
             v.survivors,
             v.unmasked_displays,
             v.name_survivors,
             v.merged_identifiers,
             v.reframed_parts,
             v.broken_references,
+            v.ids_in_place,
             v.leaks.total()
         )
     })

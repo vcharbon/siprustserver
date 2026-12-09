@@ -37,6 +37,7 @@ pub mod bounded;
 pub(crate) mod fields;
 pub(crate) mod identifiers;
 pub(crate) mod media_types;
+pub mod message_ids;
 pub(crate) mod params;
 pub(crate) mod protocol_spans;
 

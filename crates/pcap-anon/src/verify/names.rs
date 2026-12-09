@@ -49,9 +49,9 @@ pub fn name_survivor_sites(raw: &Flows, anonymised: &Flows, scope: &Scope) -> Ve
                 [crate::model::wire(m), m.src.clone().into_bytes(), m.dst.clone().into_bytes()]
             };
             let before = before.map(pieces);
-            // Protocol text is never anonymised, so never read.
+            // Protocol text and media types are never anonymised, so never read.
             let [datagram, src, dst] = pieces(msg);
-            let out = [super::without_protocol_text(&datagram, scope.bodies()), src, dst];
+            let out = [super::without_vocabulary(&datagram, scope.bodies()), src, dst];
             for (k, bytes) in out.iter().enumerate() {
                 let origins =
                     if k == 0 { crate::rewrite::origin_numbers(bytes) } else { Vec::new() };

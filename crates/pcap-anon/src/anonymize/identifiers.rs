@@ -157,8 +157,16 @@ fn keeps_a_digit_run(word: &[u8], fake: &[u8]) -> bool {
 /// Draw `draw` of a word's fake: in its own shape for the first draws, over
 /// letters and digits after.
 fn fake_word(seed: &Seed, word: &[u8], draw: u32) -> Vec<u8> {
+    shaped(seed, b"identifier", word, draw)
+}
+
+/// Draw `draw` of the fake of `word` in the class `class`: each letter or
+/// digit in its own shape for the first draws, over letters and digits
+/// after; every other byte kept.
+pub(super) fn shaped(seed: &Seed, class: &[u8], word: &[u8], draw: u32) -> Vec<u8> {
     let hex = word.iter().all(u8::is_ascii_hexdigit);
-    let mut message = b"identifier\0".to_vec();
+    let mut message = class.to_vec();
+    message.push(0);
     message.extend_from_slice(word);
     message.extend_from_slice(format!("#{draw}").as_bytes());
     let mut hash = Vec::with_capacity(word.len());

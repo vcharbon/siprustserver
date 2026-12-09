@@ -11,10 +11,13 @@
 //! a delimiter. A nested multipart part is redacted part by part, its
 //! delimiter lines kept. A multipart body's bytes outside its parts and its
 //! delimiter lines (preamble, epilogue, a body its boundary frames nothing
-//! of) are redacted the same way. In an understood part, only a head field
-//! MIME does not define is.
+//! of) are redacted the same way. In the message head and an understood
+//! part, only a one-letter part field and the words a MIME version, a
+//! language or a disposition does not register are ([`part_heads::PROJECTED`]).
 
 use std::ops::Range;
+
+use sip_message::sniff::header_row_spans;
 
 use super::part_heads;
 use crate::identities::{self, BodyTypes};
@@ -24,8 +27,15 @@ use crate::identities::{self, BodyTypes};
 /// delimiter lines ([`identities::outside_parts`]); how many stretches,
 /// contents and outside stretches together, each counted once, holding more
 /// than line breaks were.
-pub(super) fn redact_unknown(raw: &[u8], types: &BodyTypes) -> (Vec<u8>, usize) {
+pub(crate) fn redact_unknown(raw: &[u8], types: &BodyTypes) -> (Vec<u8>, usize) {
     let mut out = raw.to_vec();
+    for name in part_heads::PROJECTED {
+        for value in header_row_spans(raw, name).into_iter().filter_map(|row| row_value(raw, row)) {
+            for span in part_heads::redacted(name, value, raw, true) {
+                redact(&mut out[span]);
+            }
+        }
+    }
     let mut stretches = identities::outside_parts(raw);
     for part in identities::body_parts(raw) {
         let understood = identities::bodies::understood(&part, raw, types);
@@ -47,6 +57,16 @@ pub(super) fn redact_unknown(raw: &[u8], types: &BodyTypes) -> (Vec<u8>, usize) 
         .filter(|span| raw[(*span).clone()].iter().any(|b| !matches!(b, b'\r' | b'\n')))
         .count();
     (out, redacted)
+}
+
+/// The value of the header row `row` of `raw`: after its `:`, its line
+/// ending left out.
+fn row_value(raw: &[u8], row: Range<usize>) -> Option<Range<usize>> {
+    let colon = raw[row.clone()].iter().position(|b| *b == b':')?;
+    let line = &raw[row.clone()];
+    let end = row.start + line.len()
+        - line.iter().rev().take_while(|b| matches!(b, b'\r' | b'\n')).count();
+    Some(row.start + colon + 1..end)
 }
 
 /// `spans` in order, overlapping ones joined.
@@ -124,7 +144,7 @@ mod tests {
 
     /// A redacted head keeps what a reader of the part decides on: the
     /// length of the content, the codings, the MIME version, the language,
-    /// the disposition type and its handling, and the Content-ID for the
+    /// the disposition's registered words, and the Content-ID for the
     /// passes to map; any other value is redacted, a folded line a fold.
     #[test]
     fn a_redacted_part_head_reads_as_it_did() {
