@@ -25,9 +25,10 @@ pub(crate) fn withheld(call: &ActorCall) -> bool {
 const ACK_HOLD_MAX_MS: u64 = 4000;
 
 /// With `pct` percent, the caller holds the ACK of its establishing 2xx, or
-/// of every 2xx it owes, for a drawn time.
+/// of every 2xx it owes, for a drawn time; never on a call whose caller
+/// withholds it.
 pub fn hold_acks(rng: &mut Rng, call: &mut ActorCall, pct: u64, notes: &mut Vec<String>) {
-    if !rng.chance(pct) {
+    if !rng.chance(pct) || withheld(call) {
         return;
     }
     let caller = originating_role(&call.actors);

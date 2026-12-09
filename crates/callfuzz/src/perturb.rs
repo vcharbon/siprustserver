@@ -35,8 +35,8 @@ pub(crate) fn header_bytes(name: &str, value: &str) -> usize {
 /// before their BYE; with `config.offer_pct` percent, the offer mode and the
 /// framings ([`crate::media`]); with `config.hold_pct` percent, a held ACK,
 /// held or refused renegotiation finals and a held PRACK ([`crate::holds`]).
-/// A call whose caller withholds its ACK draws neither INFO nor ACK hold: its
-/// caller's dialog carries nothing but the system's give-up BYE.
+/// A call whose caller withholds its ACK draws no odd INFO: its caller's
+/// dialog carries nothing but the system's give-up BYE.
 /// With `config.decorations`, each party with `config.payload_pct` percent
 /// decorates its in-dialog requests and its responses
 /// ([`scenario_harness::decoration`]); every other party's decoration is
@@ -76,8 +76,7 @@ pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: 
         actor.agent.decorate(decoration);
     }
     crate::media::draw_media(rng, call, config, notes);
-    let hold_pct = if withheld { 0 } else { config.hold_pct };
-    crate::holds::hold_acks(rng, call, hold_pct, notes);
+    crate::holds::hold_acks(rng, call, config.hold_pct, notes);
     crate::holds::hold_answers(rng, call, config, notes);
     crate::holds::hold_pracks(rng, call, config, notes);
 }
