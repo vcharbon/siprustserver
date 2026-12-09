@@ -5,9 +5,10 @@
 //! client transaction completed and ACKed (RFC 3261 §17.1.1.3); an INVITE's
 //! `Response` timeout (nothing answered it), whose CANCEL the transaction
 //! holds unsent (§9.1); the caller's CANCEL, answered 200 with her INVITE's
-//! 487 (§9.2).
+//! 487 (§9.2); a 2xx to the INVITE this side last sent on a confirmed dialog,
+//! whose ACK the teardown sends ahead of its BYE (§13.2.2.4, §15).
 
-use b2bua_core::rules::relay::cancelled_final;
+use b2bua_core::rules::relay::{cancelled_final, owe_ack_of_untaken_2xx};
 use b2bua_core::turn_notes::TurnNotes;
 use b2bua_sdk::event::CallEvent;
 use call::{Call, TxnTimeoutKind};
@@ -20,6 +21,7 @@ pub(super) fn record(call: &mut Call, event: &CallEvent, now_ms: i64) {
         CallEvent::Sip { message, .. } => {
             if let SipMessage::Response(resp) = message.as_ref() {
                 record_completed_invite(call, resp, now_ms);
+                record_untaken_2xx(call, resp);
             }
         }
         CallEvent::Timeout {
@@ -56,6 +58,30 @@ fn record_completed_invite(call: &mut Call, resp: &SipResponse, now_ms: i64) {
     let Some(leg_id) = call.b_legs.iter().find(dialled).map(|l| l.leg_id.clone()) else { return };
     let cseq = i64::from(resp.cseq().seq());
     call::helpers::record_dialled_invite_final(call, &leg_id, cseq, resp.status(), now_ms);
+}
+
+/// Write on `call` that `resp`, a 2xx to the INVITE this side last sent on
+/// one of its legs' confirmed dialogs, awaits this side's ACK
+/// ([`owe_ack_of_untaken_2xx`]).
+fn record_untaken_2xx(call: &mut Call, resp: &SipResponse) {
+    if !(200..300).contains(&resp.status()) || resp.cseq().method() != Method::Invite {
+        return;
+    }
+    let call_id = resp.call_id().as_str();
+    let tags = (resp.from().tag(), resp.to().tag());
+    let on_dialog = |leg: &&call::Leg| {
+        leg.call_id == call_id
+            && leg
+                .dialogs
+                .confirmed()
+                .is_some_and(|d| tags == (Some(d.our_tag.as_str()), Some(d.peer_tag.as_str())))
+    };
+    let Some(leg_id) =
+        call.b_legs.iter().chain([&call.a_leg]).find(on_dialog).map(|l| l.leg_id.clone())
+    else {
+        return;
+    };
+    owe_ack_of_untaken_2xx(call, &leg_id, resp);
 }
 
 /// Write on `call` the 487 the transaction layer answered the caller's
