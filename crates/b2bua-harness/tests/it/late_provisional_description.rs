@@ -20,7 +20,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
-use scenario_harness::{Agent, ClientInvite, Harness, ServerTxn, SIMULATED_TRANSIT_DELAY_MS};
+use scenario_harness::{
+    Agent, ClientInvite, Harness, ServerTxn, WaiverScope, SIMULATED_TRANSIT_DELAY_MS,
+};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 use sip_message::{compose_multipart, sniff, MultipartPart, SipResponse};
@@ -31,6 +33,7 @@ const ANSWER: &str = "v=0\r\no=bob 7 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.
 const BOB_REOFFER: &str = "v=0\r\no=bob 7 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\na=sendonly\r\n";
 const ALICE_REANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\na=recvonly\r\n";
 
+const BOB_OTHER_SESSION: &str = "v=0\r\no=bob 9 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\na=sendonly\r\n";
 const SIGNAL_CT: &str = "application/vnd.example.signal";
 const SIGNAL: &[u8] = b"\x01\x02signal\x00\x03";
 
@@ -203,6 +206,34 @@ async fn a_provisional_overtaken_by_an_early_reoffer_keeps_its_other_parts() {
 /// Every `name` line `resp` states, in order.
 fn lines(resp: &SipResponse, name: HeaderName) -> Vec<String> {
     resp.raw(name).map(str::to_string).collect()
+}
+
+/// bob's 180 after his UPDATE exchange describes another session (sess-id 9)
+/// at version 1, below the version 2 alice holds: no older version of HER
+/// session, so it reaches her with its description, restated as the next
+/// version of the session her dialog carries (RFC 3264 §8).
+#[tokio::test(start_paused = true)]
+async fn a_provisional_describing_another_session_keeps_its_description() {
+    let h = Harness::with_transit_delay(
+        "provisional-description-of-another-session",
+        SIMULATED_TRANSIT_DELAY_MS,
+    );
+    h.waive(
+        WaiverScope::rule(
+            "sdp-origin-continuity",
+            "bob deliberately moves to another session id: what alice receives of it is what \
+             this test asserts",
+        )
+        .on_party("bob"),
+    );
+    let mut s = Scene::answered_reliably(h).await;
+    s.bob_reoffers().await;
+    s.uas.respond(180, "Ringing").with_sdp(BOB_OTHER_SESSION).await;
+
+    let ringing = s.call.expect(180).await;
+    s.answer_and_hang_up().await;
+    let restated = BOB_OTHER_SESSION.replace("o=bob 9 1 ", "o=bob 7 3 ");
+    assert_eq!(ringing.sdp(), Some(restated.as_bytes()), "restated under alice's session");
 }
 
 /// bob's 180 repeating his answer lands before his UPDATE: alice holds
