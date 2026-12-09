@@ -155,26 +155,29 @@ const REASONS: &[&str] = &[
 
 /// A body the peer's UA cannot process, so refuses 415 (RFC 3261 §8.2.3,
 /// [`media_types`]): the drawn one under an unsupported coding, a body of the
-/// unsupported type, or a multipart holding a required part of it.
+/// unsupported type, or a multipart holding a required part of it. A drawn
+/// multipart is never coded: no element, the sender's stack included, reads
+/// its parts then, so none could build it.
 fn unprocessable(
     rng: &mut Rng,
     content_type: String,
     body: Vec<u8>,
     headers: &mut Vec<(String, String)>,
 ) -> ((String, Vec<u8>), &'static str) {
+    let multipart = content_type.trim_start().to_ascii_lowercase().starts_with("multipart/");
     match rng.below(3) {
-        0 => {
+        0 if !multipart => {
             headers.push(("Content-Encoding".into(), media_types::UNSUPPORTED_ENCODING.into()));
             ((content_type, body), "415-coding")
         }
         1 => ((media_types::UNSUPPORTED_TYPE.into(), b"\x00\x01fuzz\xff".to_vec()), "415-type"),
         _ => {
-            let multipart = format!(
+            let parts = format!(
                 "--fz415\r\nContent-Type: text/plain\r\n\r\nread me\r\n--fz415\r\nContent-Type: \
                  {}\r\nContent-Disposition: render;handling=required\r\n\r\n\x01\x00\r\n--fz415--\r\n",
                 media_types::UNSUPPORTED_TYPE
             );
-            (("multipart/mixed;boundary=fz415".into(), multipart.into_bytes()), "415-part")
+            (("multipart/mixed;boundary=fz415".into(), parts.into_bytes()), "415-part")
         }
     }
 }
@@ -237,4 +240,22 @@ fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mu
     };
     actor.goals.insert(pos, Goal::new(confirmed, step).unless(ended));
     notes.push(format!("info({sender}):{label}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_multipart_body_is_never_coded() {
+        let mut rng = Rng::new(7);
+        for _ in 0..300 {
+            let mut headers = Vec::new();
+            let ct = "multipart/mixed;boundary=bnd42".to_string();
+            let ((ct, _), label) =
+                unprocessable(&mut rng, ct, b"--bnd42--\r\n".to_vec(), &mut headers);
+            assert_ne!(label, "415-coding", "{ct}");
+            assert!(headers.iter().all(|(n, _)| n != "Content-Encoding"), "{ct}: {headers:?}");
+        }
+    }
 }
