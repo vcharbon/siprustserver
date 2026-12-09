@@ -352,6 +352,9 @@ pub(super) async fn react_in_dialog_request(
         // In-dialog non-offer requests: 200 and fold the CSeq into the dialog's
         // gap detector (all methods share the dialog CSeq space, §12.2.1.1).
         // A NOTIFY ending her own subscription is a clean end too.
+        "OPTIONS" if st.holds.answers.options_unanswered => {
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+        }
         "NOTIFY" | "OPTIONS" | "INFO" | "MESSAGE" => {
             let mark = super::probe::mark_of_request(uas.request());
             let mut ok = uas.respond(200, "OK");

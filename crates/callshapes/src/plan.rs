@@ -34,9 +34,10 @@ mod build;
 mod glare;
 mod probe;
 mod script;
+mod silent;
+mod teardown;
 mod transfer;
 mod validate;
-mod withheld;
 pub(crate) use build::Build;
 pub use script::Script;
 pub use transfer::Hangup;
@@ -255,6 +256,11 @@ pub enum Teardown {
     /// BYE each party answers; with `bye`, the caller BYEs after that dwell
     /// instead, her 2xx still unacknowledged. Only early stages precede it.
     AckWithheld { bye: Option<DwellKnob> },
+    /// The answering callee never answers an in-dialog OPTIONS: the system
+    /// under test's keepalive times out (Timer F, RFC 3261 §17.1.2.2) and it
+    /// ends the call with a BYE each party answers (§12.2.1.2). Only early
+    /// stages precede it.
+    KeepaliveUnanswered,
     /// No teardown goal — only legal for terminal establishments.
     None,
 }
@@ -346,49 +352,7 @@ impl ShapePlan {
             }
         }
 
-        if let Teardown::Cancel(at) = self.teardown {
-            crate::held::compile_cancel(env, &mut b, at);
-        } else {
-            crate::held::place_answer(env, &mut b);
-        }
-        match self.teardown {
-            Teardown::CallerBye { after, feed } => {
-                b.caller_goals
-                    .push(Goal::new(b.gate.clone(), GoalStep::Bye).after(after.resolve(env)));
-                b.caller_feed.on_bye_ok = match feed {
-                    ByeFeed::CheckpointAndPhase => {
-                        Feed::new(Some("time_to_bye_200"), Some("bye_200"))
-                    }
-                    ByeFeed::CheckpointOnly => Feed::new(Some("time_to_bye_200"), None),
-                    ByeFeed::NoFeed => Feed::default(),
-                };
-            }
-            Teardown::CrossingBye { after } => {
-                let dwell = after.resolve(env);
-                // The caller AND the winning callee both BYE on the SAME final
-                // gate, dwelling identically, so the two BYEs cross (RFC 3261
-                // §15.1.2). Each reactor 200s the peer's inbound BYE while its
-                // own is in flight — verified order-independent in the actor
-                // machinery test `two_actor_crossing_bye_both_terminate`.
-                b.caller_goals.push(Goal::new(b.gate.clone(), GoalStep::Bye).after(dwell));
-                b.caller_feed.on_bye_ok = Feed::new(Some("time_to_bye_200"), Some("bye_200"));
-                let gate = b.gate.clone();
-                b.callee_mut(b.winner).goals.push(Goal::new(gate, GoalStep::Bye).after(dwell));
-            }
-            Teardown::CalleeBye { after } => {
-                let gate = b.gate.clone();
-                b.callee_mut(b.winner)
-                    .goals
-                    .push(Goal::new(gate, GoalStep::Bye).after(after.resolve(env)));
-            }
-            Teardown::AckWithheld { bye: Some(after) } => {
-                let bye = Goal::new(withheld::caller_answered(), GoalStep::Bye);
-                b.caller_goals.push(bye.after(after.resolve(env)));
-            }
-            // Compiled with the answer above.
-            Teardown::Cancel(_) | Teardown::AckWithheld { bye: None } => {}
-            Teardown::None => {} // legal only for terminals — validate() gates
-        }
+        self.compile_teardown(env, &mut b);
 
         // The caller answers every renegotiation with its own session (RFC
         // 3264 §8): the description its INVITE offered.
@@ -408,7 +372,7 @@ impl ShapePlan {
             claim: None,
         }];
         actors.extend(b.callees);
-        let ceiling = self.withhold_ack(&mut actors[0]);
+        let ceiling = self.silence(&mut actors, b.winner);
 
         Ok(ActorCall {
             actors,
