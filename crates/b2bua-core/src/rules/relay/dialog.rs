@@ -54,9 +54,9 @@ pub fn uas_addresses(invite: &SipRequest) -> (String, String) {
 /// sets as text (it has no sip-message dependency by design, ADR-0008), so
 /// reading one back is a parse; a URI no reader accepts, or whose scheme names
 /// no host (`tel` included: its number is no host name, RFC 3966), falls back
-/// to its own text on the default port, and says so. The text of a URI with a
-/// scheme is no IP literal, so a request toward it does not leave the worker:
-/// one opening a client transaction reports its timeout at once (`b2bua`
+/// to its own text on the default port, and says so. A `tel` target's text is
+/// no IP literal, so a request toward it does not leave the worker: one
+/// opening a client transaction reports its timeout at once (`b2bua`
 /// `cannot_leave`).
 pub fn target_dest(target: &str) -> (String, u16) {
     let read = Uri::parse(&SipStr::owned(target)).map_err(|e| e.reason).and_then(|uri| {

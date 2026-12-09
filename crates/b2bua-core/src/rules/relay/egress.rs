@@ -337,9 +337,9 @@ Content-Length: 0\r\n\r\n",
         );
     }
 
-    // A first route whose scheme names no host (a `tel` number, even dotted
-    // digits) is no wire destination: the request goes neither to the number
-    // nor past the route set to the remote target (RFC 3261 §16.3 item 2).
+    /// A first route whose scheme names no host (a `tel` number, even dotted
+    /// digits) is no wire destination: the request goes neither to the number
+    /// nor past the route set to the remote target (RFC 3261 §16.3 item 2).
     #[test]
     fn a_first_route_naming_no_host_is_no_wire_destination() {
         let route = "<tel:10.0.0.1;phone-context=example.com;lr>";
