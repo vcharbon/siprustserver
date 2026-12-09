@@ -53,13 +53,16 @@ pub fn uas_addresses(invite: &SipRequest) -> (String, String) {
 /// The `call` crate keeps dialog targets and route
 /// sets as text (it has no sip-message dependency by design, ADR-0008), so
 /// reading one back is a parse; a URI no reader accepts, or whose scheme names
-/// no host, falls back to its own text on the default port, and says so — the
-/// fallback resolves a host nothing routes to, so it must not pass unnamed.
+/// no host (`tel` included: its number is no host name, RFC 3966), falls back
+/// to its own text on the default port, and says so. The text of a URI with a
+/// scheme is no IP literal, so a request toward it does not leave the worker:
+/// one opening a client transaction reports its timeout at once (`b2bua`
+/// `cannot_leave`).
 pub fn target_dest(target: &str) -> (String, u16) {
     let read = Uri::parse(&SipStr::owned(target)).map_err(|e| e.reason).and_then(|uri| {
-        match uri.opaque_part() {
-            None => Ok(uri),
-            Some(_) => Err(format!("a {} URI names no host", uri.scheme())),
+        match uri.is_sip_or_sips() {
+            true => Ok(uri),
+            false => Err(format!("a {} URI names no host", uri.scheme())),
         }
     });
     match read {

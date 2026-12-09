@@ -105,8 +105,10 @@ impl ProxyCore {
         }
         let Some(found) = invite.cloned() else {
             self.metrics.record_cancel_lookup(CancelLookup::Miss);
-            if let Some(next) = &c.loose_route_next_hop {
-                return Ok(next.clone());
+            match &c.loose_route_next_hop {
+                Some(Some(next)) => return Ok(next.clone()),
+                Some(None) => return Err(self.reply_unsupported_scheme(req, arrival).await),
+                None => {}
             }
             if c.worker_outbound {
                 return self.request_uri_target(req, arrival, c).await;

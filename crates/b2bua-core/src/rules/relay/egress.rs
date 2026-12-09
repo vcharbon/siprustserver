@@ -117,7 +117,9 @@ pub fn outbound_proxy_route_set(config: &B2buaConfig) -> Vec<String> {
 
 /// The wire destination of a request on a non-empty `route_set`: the front
 /// proxy, else the first route's next hop, else `base_dest` when that does not
-/// read.
+/// read. A first route whose scheme names no host is no destination: it
+/// resolves as a dialog target naming none does ([`super::target_dest`]), never
+/// to `base_dest` past the route set.
 fn route_set_dest(
     config: &B2buaConfig,
     route_set: &[String],
@@ -127,10 +129,7 @@ fn route_set_dest(
         return proxy.clone();
     }
     match route_set.first().and_then(|first| route_uri(first)) {
-        Some(uri) => {
-            let (host, port) = uri.next_hop();
-            (host.to_string(), port)
-        }
+        Some(uri) => super::target_dest(&uri.to_string()),
         None => base_dest,
     }
 }
