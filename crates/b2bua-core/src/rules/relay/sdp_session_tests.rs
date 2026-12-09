@@ -2,8 +2,9 @@
 //! each named by the leg its author spoke on.
 
 use call::{Call, LegState};
+use sip_message::header::{HeaderValue, MediaType};
 use sip_message::parser::custom::CustomParser;
-use sip_message::{Method, SipMessage, SipParser};
+use sip_message::{description_at, DescriptionAt, Method, SipMessage, SipParser, SipStr};
 
 use super::{continue_on_leg, Author, Carried};
 use crate::config::{AsWritten, B2buaConfig, SdpCrossing, SdpForm, SdpFormPolicy};
@@ -75,7 +76,7 @@ fn send_in(
         author,
         carried,
         body.as_bytes().to_vec(),
-        Some(0..body.len()),
+        Some(DescriptionAt::whole(body.len())),
         policy(form),
     );
     String::from_utf8(out).unwrap()
@@ -86,7 +87,7 @@ fn send_in(
 fn in_f1(c: &mut Call, author: Author<'_>, carried: Carried, body: &str) -> String {
     let f1 = call::DialogId { our_tag: String::new(), peer_tag: "f1".into() };
     let body = body.as_bytes().to_vec();
-    let whole = Some(0..body.len());
+    let whole = Some(DescriptionAt::whole(body.len()));
     let out = continue_on_leg(c, "b-1", Some(&f1), author, carried, body, whole, &AsWritten);
     String::from_utf8(out).unwrap()
 }
@@ -692,3 +693,75 @@ mod composed;
 
 #[path = "sdp_session_form_tests.rs"]
 mod form;
+
+/// `sdp` as the second part of a `multipart/mixed;boundary=b` body, its part
+/// stating its `Content-Length`.
+fn framed(sdp: &str) -> String {
+    format!(
+        "--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n--b\r\nContent-Type: application/sdp\r\n\
+         Content-Length: {}\r\n\r\n{sdp}\r\n--b--\r\n",
+        sdp.len()
+    )
+}
+
+/// What reaches leg `to` of the framed `body`, its description located as
+/// the message's own reading locates it.
+fn send_framed(call: &mut Call, to: &str, carried: Carried, body: &str) -> String {
+    let at = description_at(&mixed(), None, body.as_bytes());
+    let bytes = body.as_bytes().to_vec();
+    let out = continue_on_leg(call, to, None, Author::Leg("b-2"), carried, bytes, at, &AsWritten);
+    String::from_utf8(out).unwrap()
+}
+
+fn mixed() -> MediaType {
+    MediaType::parse(&SipStr::from_static("multipart/mixed;boundary=b")).unwrap()
+}
+
+/// RFC 2046 §5.1.1: a description restated inside its part keeps the body
+/// framed, the part's `Content-Length` restated with it.
+#[test]
+fn a_framed_description_restated_restates_its_parts_length() {
+    let mut c = call();
+    send(
+        &mut c,
+        "a",
+        Author::Leg("b-1"),
+        Carried::Opening,
+        &sdp("bob 202 1 IN IP4 192.0.2.2", 20000),
+    );
+    let carol = sdp("carol 303 1 IN IP4 192.0.2.3", 30000);
+    let out = send_framed(&mut c, "a", Carried::InDialog, &framed(&carol));
+    let restated = sdp("bob 202 2 IN IP4 192.0.2.2", 30000);
+    assert_eq!(out, framed(&restated));
+}
+
+/// A framed body that would not read back to its parts once restated leaves
+/// as it came, the leg's session state as it stood.
+#[test]
+fn a_restated_body_that_does_not_read_back_leaves_as_written() {
+    let mut c = call();
+    send(
+        &mut c,
+        "a",
+        Author::Leg("b-1"),
+        Carried::Opening,
+        &sdp("bob 202 1 IN IP4 192.0.2.2", 20000),
+    );
+    let held = c.a_leg.sdp_session.clone();
+    let carol = framed(&sdp("carol 303 1 IN IP4 192.0.2.3", 30000));
+    let at = description_at(&mixed(), None, carol.as_bytes());
+    let unread = format!("{carol}--b\r\n");
+    let bytes = unread.as_bytes().to_vec();
+    let out = continue_on_leg(
+        &mut c,
+        "a",
+        None,
+        Author::Leg("b-2"),
+        Carried::InDialog,
+        bytes,
+        at,
+        &AsWritten,
+    );
+    assert_eq!(String::from_utf8(out).unwrap(), unread);
+    assert_eq!(c.a_leg.sdp_session, held);
+}

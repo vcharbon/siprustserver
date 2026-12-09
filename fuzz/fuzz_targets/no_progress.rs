@@ -24,7 +24,7 @@ fuzz_target!(|data: &[u8]| {
     on_lane_stack(move || {
         message(&data, &mut Digest::new());
         let (boundary, body) = multipart_case(&data);
-        decompose_multipart(body, &String::from_utf8_lossy(boundary));
+        drop(decompose_multipart(body, &String::from_utf8_lossy(boundary)));
         for line in String::from_utf8_lossy(&data).lines() {
             message(&in_request(line), &mut Digest::new());
             text_readers(line);

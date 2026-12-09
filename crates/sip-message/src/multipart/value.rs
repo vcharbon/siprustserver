@@ -24,8 +24,8 @@ use std::ops::Range;
 use bounds::Depth;
 use bytes::Bytes;
 
-use super::entity::{PartHead, SingleField};
-use super::{coding, framing, Boundary, MultipartRefusal};
+use super::entity::PartHead;
+use super::{coding, framing, Boundary, MultipartRefusal, SingleField};
 use crate::header::{HeaderValue, MediaType, ParamValue};
 use crate::sip_str::SipStr;
 
@@ -148,11 +148,14 @@ fn read_at(
     let inner = depth.descend().map_err(|_| MultipartRefusal::TooDeep { max: MAX_DEPTH })?;
     let stated = media.param("boundary").and_then(ParamValue::as_str);
     let boundary = Boundary::parse(stated.ok_or(MultipartRefusal::NoBoundary)?)?;
-    let text = body.get(window.clone()).ok_or(MultipartRefusal::NoPart)?;
+    let text = body.get(window.clone()).ok_or(MultipartRefusal::OutsideBody)?;
     let base = window.start;
     let framed = framing::framing(text, &boundary).map_err(|refused| match refused {
-        MultipartRefusal::NotADelimiter { at } => {
-            MultipartRefusal::NotADelimiter { at: base.saturating_add(at) }
+        MultipartRefusal::Delimiter { at, fault } => {
+            MultipartRefusal::Delimiter { at: base.saturating_add(at), fault }
+        }
+        MultipartRefusal::DiscardText { at } => {
+            MultipartRefusal::DiscardText { at: base.saturating_add(at) }
         }
         other => other,
     })?;
@@ -188,7 +191,7 @@ pub(super) fn part_at(
     };
     coding::part_coding(&media, &head)?;
     let content =
-        crate::checked::slice(body, content_range.clone()).ok_or(MultipartRefusal::NoPart)?;
+        crate::checked::slice(body, content_range.clone()).ok_or(MultipartRefusal::OutsideBody)?;
     let nested = if media.is_multipart() {
         Some(Box::new(read_at(&media, body, content_range.clone(), depth)?))
     } else {

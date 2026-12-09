@@ -1,16 +1,17 @@
 //! Whether a part's lines can be framed whole: its `Content-Type` value and
-//! each of its header lines, a `token` name and a value holding no CR, LF or
-//! NUL (RFC 2045 §3, ADR-0053).
+//! each of its header lines, a part field [`mime_names`] passes (RFC 2045
+//! §3, ADR-0053).
 
+use super::mime_names::{self, SingleField};
 use super::MultipartPart;
-use crate::write_check::{self, WriteRefusal};
+use crate::write_check::WriteRefusal;
 
 /// The first line of `part` that cannot be written whole: its `Content-Type`
 /// value, or one of its header lines.
 pub(super) fn part_refusal(part: &MultipartPart) -> Option<WriteRefusal> {
-    write_check::header_line("Content-Type", &part.content_type)
+    content_type_refusal(part)
         .and_then(|()| {
-            part.headers.iter().try_for_each(|(name, value)| write_check::header_line(name, value))
+            part.headers.iter().try_for_each(|(name, value)| mime_names::field_refusal(name, value))
         })
         .err()
 }
@@ -21,11 +22,11 @@ pub(super) fn writable(
     mut part: MultipartPart,
     refused: &mut Vec<WriteRefusal>,
 ) -> Option<MultipartPart> {
-    if let Err(refusal) = write_check::header_line("Content-Type", &part.content_type) {
+    if let Err(refusal) = content_type_refusal(&part) {
         refused.push(refusal);
         return None;
     }
-    part.headers.retain(|(name, value)| match write_check::header_line(name, value) {
+    part.headers.retain(|(name, value)| match mime_names::field_refusal(name, value) {
         Ok(()) => true,
         Err(refusal) => {
             refused.push(refusal);
@@ -33,4 +34,8 @@ pub(super) fn writable(
         }
     });
     Some(part)
+}
+
+fn content_type_refusal(part: &MultipartPart) -> Result<(), WriteRefusal> {
+    mime_names::field_refusal(SingleField::ContentType.name(), &part.content_type)
 }

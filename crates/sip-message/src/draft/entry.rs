@@ -142,6 +142,15 @@ impl Entry {
         H::parse_line(&self.text())
     }
 
+    /// The `H` this line holds typed, borrowed; `None` for a raw line or one
+    /// holding another type.
+    pub(crate) fn typed_as<H: HeaderValue>(&self) -> Option<&H> {
+        match &self.value {
+            Value::Typed(value) => value.as_any().downcast_ref::<H>(),
+            Value::Raw(_) => None,
+        }
+    }
+
     /// The one value this line of a single-valued header carries.
     pub(crate) fn read_one<H: SingleHeader>(&self) -> Result<H, SipParseError> {
         if let Value::Typed(value) = &self.value {

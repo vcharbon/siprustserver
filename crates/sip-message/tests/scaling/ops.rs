@@ -392,7 +392,7 @@ pub fn sdp_answer_attributes_kib(kib: usize) -> Op {
 pub fn multipart_decompose_kib(kib: usize) -> Op {
     let body = wire::multipart(kib * 1024);
     Box::new(move || {
-        black_box(decompose_multipart(&body, wire::BOUNDARY));
+        drop(black_box(decompose_multipart(&body, wire::BOUNDARY)));
     })
 }
 

@@ -1,3 +1,4 @@
+use super::super::DelimiterFault;
 use super::*;
 
 const SDP: &str = "v=0\r\nc=IN IP4 192.0.2.1\r\n";
@@ -73,7 +74,14 @@ fn a_nested_body_reads_by_the_same_rules() {
         body.replacen("--c\r\nContent-Type: application", "--cc\r\nContent-Type: application", 1);
     assert_eq!(
         refusal("multipart/mixed;boundary=b", &longer),
-        MultipartRefusal::NotADelimiter { at }
+        MultipartRefusal::Delimiter { at, fault: DelimiterFault::NotWhole }
+    );
+    let past = body.replace("--c--\r\n", "--c--\r\n--c\r\n");
+    let at = past.find("--c--\r\n").unwrap() + "--c--\r\n".len();
+    assert_eq!(
+        refusal("multipart/mixed;boundary=b", &past),
+        MultipartRefusal::Delimiter { at, fault: DelimiterFault::PastClose },
+        "a nested epilogue, at the offset of the outermost body"
     );
     let unclosed = body.replace("--c--\r\n", "");
     assert_eq!(refusal("multipart/mixed;boundary=b", &unclosed), MultipartRefusal::NoClose);

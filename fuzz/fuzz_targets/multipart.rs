@@ -21,7 +21,7 @@ fuzz_target!(|data: &[u8]| {
     on_lane_stack(move || {
         let (boundary, body) = multipart_case(&data);
         let boundary = String::from_utf8_lossy(boundary);
-        let located = decompose_multipart(body, &boundary);
+        let located = decompose_multipart(body, &boundary).unwrap_or_default();
         if Boundary::parse(&boundary).is_err() {
             assert!(located.is_empty(), "a boundary off RFC 2046 §5.1.1's form frames nothing");
             return;

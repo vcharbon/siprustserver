@@ -190,7 +190,7 @@ fn a_captured_multipart_body_recomposes_byte_identically_bar_its_boundary() {
     body.extend_from_slice(&[0x77, 0x15, 0x47, 0x00, 0x83, 0x11, 0x89, 0x07, 0x0a]);
     body.extend_from_slice(b"\r\n--unique-boundary-1--\r\n");
 
-    let located = decompose(&body, "unique-boundary-1");
+    let located = decompose(&body, "unique-boundary-1").expect("the body reads");
     assert_eq!(located.len(), 3);
     let parts: Vec<MultipartPart> = located
         .iter()
@@ -271,7 +271,7 @@ fn a_bare_description_and_parts_frame_as_multipart_mixed() {
     assert!(media(ct).is("multipart/mixed"), "{ct}");
     assert_eq!(attached.headers, [("MIME-Version".to_string(), "1.0".to_string())]);
     let boundary = media(ct).param("boundary").and_then(ParamValue::as_str).unwrap().to_string();
-    let parts = decompose(&attached.body, &boundary);
+    let parts = decompose(&attached.body, &boundary).expect("the body reads");
     assert_eq!(parts.len(), 2);
     assert_eq!(parts[0].content_type(), "application/sdp");
     assert_eq!(&attached.body[parts[0].offset..][..parts[0].len], sdp().payload.as_slice());
@@ -292,7 +292,7 @@ fn the_parts_replace_the_sources_other_parts() {
     let attached = attach(Some(&source.content_type), &[], &source.body, &[data()]);
     let ct = attached.content_type.unwrap();
     let boundary = media(&ct).param("boundary").and_then(ParamValue::as_str).unwrap().to_string();
-    let parts = decompose(&attached.body, &boundary);
+    let parts = decompose(&attached.body, &boundary).expect("the body reads");
     let types: Vec<&str> = parts.iter().map(LocatedPart::content_type).collect();
     assert_eq!(types, ["application/sdp", "application/vnd.example.data"]);
     assert_eq!(parts[0].headers(), [("Content-Disposition".to_string(), "session".to_string())]);
@@ -362,7 +362,7 @@ fn a_parts_message_level_headers_are_filtered() {
     let framed = attach(Some("application/sdp"), &[], &sdp().payload, &[stated]);
     let ct = media(framed.content_type.as_deref().unwrap());
     let boundary = ct.param("boundary").and_then(ParamValue::as_str).unwrap().to_string();
-    let parts = decompose(&framed.body, &boundary);
+    let parts = decompose(&framed.body, &boundary).expect("the body reads");
     assert_eq!(parts[1].content_type(), "application/vnd.example.data");
     assert_eq!(
         parts[1].entity_headers(),
@@ -397,7 +397,7 @@ fn a_lifted_part_lifts_only_its_entity_headers() {
     assert!(framed.refused.is_empty(), "{:?}", framed.refused);
     let ct = media(framed.content_type.as_deref().unwrap());
     let boundary = ct.param("boundary").and_then(ParamValue::as_str).unwrap().to_string();
-    let parts = decompose(&framed.body, &boundary);
+    let parts = decompose(&framed.body, &boundary).expect("the body reads");
     let entity_headers = parts[1].entity_headers();
     let names: Vec<&str> = entity_headers.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["Content-ID", "Replaces", "Authorization", "Content-Disposition"]);
@@ -442,7 +442,7 @@ fn the_description_keeps_its_entity_headers_in_order() {
         .and_then(ParamValue::as_str)
         .unwrap()
         .to_string();
-    let parts = decompose(&attached.body, &boundary);
+    let parts = decompose(&attached.body, &boundary).expect("the body reads");
     assert_eq!(
         parts[0].entity_headers(),
         [
@@ -462,7 +462,7 @@ fn the_description_keeps_its_entity_headers_in_order() {
         .and_then(ParamValue::as_str)
         .unwrap()
         .to_string();
-    let parts = decompose(&bare.body, &boundary);
+    let parts = decompose(&bare.body, &boundary).expect("the body reads");
     assert_eq!(
         parts[0].entity_headers(),
         [("Content-Disposition".to_string(), "session".to_string())]
@@ -486,7 +486,7 @@ fn attach_lifts_the_description_sdp_range_locates() {
         .and_then(ParamValue::as_str)
         .unwrap()
         .to_string();
-    let parts = decompose(&attached.body, &boundary);
+    let parts = decompose(&attached.body, &boundary).expect("the body reads");
     assert_eq!(parts.len(), 2, "{parts:?}");
     assert_eq!(&attached.body[parts[0].offset..][..parts[0].len], sdp().payload.as_slice());
     assert_eq!(parts[0].entity_headers(), [("Content-ID".to_string(), "<s@x>".to_string())]);
@@ -541,7 +541,7 @@ fn the_search_stops_at_the_depth_cap() {
 fn a_part_reads_its_head_and_keeps_its_content() {
     let body = b"--b\r\n\r\nline one\r\n--b\r\nContent-Type: application/sdp\r\n\
                  Content-Length: 4\r\n\r\nv=0\n\r\n--b--\r\n";
-    let parts = decompose(body, "b");
+    let parts = decompose(body, "b").expect("the body reads");
     assert_eq!(parts.len(), 2);
     assert_eq!(parts[0].content_type(), "text/plain");
     assert_eq!(&body[parts[0].offset..][..parts[0].len], b"line one");
@@ -556,10 +556,12 @@ fn a_part_reads_its_head_and_keeps_its_content() {
 #[test]
 fn attach_lifts_a_description_head_it_can_write() {
     let sdp_text = String::from_utf8(sdp().payload).unwrap();
+    let length = format!("Content-Length: {}\r\n", sdp_text.len());
     let framed = |line: &[u8]| {
         [
-            b"--b\r\nContent-Type: application/sdp\r\nContent-Length: 4\r\nMIME-Version: 1.0\r\n"
-                .as_slice(),
+            b"--b\r\nContent-Type: application/sdp\r\n".as_slice(),
+            length.as_bytes(),
+            b"MIME-Version: 1.0\r\n",
             line,
             b"Content-ID: <s@x>\r\n\r\n",
             sdp_text.as_bytes(),
@@ -684,10 +686,11 @@ fn a_boundary_of_70_characters_frames_its_parts_and_a_longer_one_none() {
         format!("--{boundary}\r\nContent-Type: text/plain\r\n\r\nhi\r\n--{boundary}--\r\n")
     };
     let longest = "b".repeat(70);
-    assert_eq!(decompose(framed(&longest).as_bytes(), &longest).len(), 1);
+    assert_eq!(decompose(framed(&longest).as_bytes(), &longest).map(|parts| parts.len()), Ok(1));
     for boundary in ["b".repeat(71), "b".repeat(2000)] {
         let body = framed(&boundary);
-        assert!(decompose(body.as_bytes(), &boundary).is_empty());
+        let refused = decompose(body.as_bytes(), &boundary);
+        assert!(matches!(refused, Err(MultipartRefusal::BoundaryForm { .. })), "{refused:?}");
     }
 }
 

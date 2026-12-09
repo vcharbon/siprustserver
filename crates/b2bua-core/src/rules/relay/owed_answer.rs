@@ -5,6 +5,7 @@
 //! the ACK that answers an offer the 2xx left to it.
 
 use call::{Call, Leg, OwedAnswer};
+use sip_message::DescriptionAt;
 use sip_message::{SipRequest, SipResponse};
 
 use super::ack::{acked_invite_carries_offer, parse_request};
@@ -85,7 +86,7 @@ pub(crate) fn ack_answer_on_leg(
         author,
         Carried::InDialog,
         sdp.to_vec(),
-        Some(0..sdp.len()),
+        Some(DescriptionAt::whole(sdp.len())),
         policy,
     ))
 }

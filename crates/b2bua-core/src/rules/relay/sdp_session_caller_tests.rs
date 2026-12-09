@@ -2,6 +2,7 @@
 //! the versions a peer receives (RFC 3264 §8).
 
 use super::*;
+use sip_message::DescriptionAt;
 
 /// A caller leg `a` still in setup, holding the caller-facing early dialogs
 /// `x` and `y`, and legs `b-1`, `b-2`, `b-3` of its own.
@@ -36,7 +37,7 @@ fn to_caller(c: &mut Call, tag: &str, author: Author<'_>, carried: Carried, body
         author,
         carried,
         body.as_bytes().to_vec(),
-        Some(0..body.len()),
+        Some(DescriptionAt::whole(body.len())),
         policy(SdpForm::AsWritten),
     );
     String::from_utf8(out).unwrap()

@@ -7,8 +7,8 @@ use std::ops::Range;
 use bytes::Bytes;
 
 use super::description::is_description;
-use super::entity_headers::describing_entity_headers;
-use super::{coding, Multipart, MultipartPart, SingleField};
+use super::entity_headers::{describing_entity_headers, disposition_of, values_of};
+use super::{coding, DescriptionAt, Multipart, MultipartPart};
 use crate::header::{HeaderId, HeaderName, HeaderValue, MediaType};
 use crate::header_table::HeaderTable;
 use crate::sip_str::SipStr;
@@ -40,26 +40,6 @@ pub(super) fn message_body(
         None
     };
     Some(MessageBody { media, framed })
-}
-
-/// The values of the `header` lines among a message's `entity_headers`, in
-/// order.
-fn values_of<'a>(
-    entity_headers: &'a [(String, String)],
-    header: &'a HeaderName,
-) -> impl Iterator<Item = &'a str> + 'a {
-    let named = entity_headers.iter().filter(move |(name, _)| {
-        HeaderName::known(whitespace::trim(name)).as_ref() == Some(header)
-    });
-    named.map(|(_, value)| value.as_str())
-}
-
-/// The `Content-Disposition` value among a message's `entity_headers`.
-pub(super) fn disposition_of(entity_headers: &[(String, String)]) -> Option<&str> {
-    let mut found = entity_headers.iter().filter(|(name, _)| {
-        whitespace::trim(name).eq_ignore_ascii_case(SingleField::ContentDisposition.name())
-    });
-    found.next().map(|(_, value)| value.as_str())
 }
 
 /// Which of the [`entity_parts`] of a message body holds the session
@@ -126,10 +106,22 @@ pub fn sdp_range(
     disposition: Option<&str>,
     body: &[u8],
 ) -> Option<Range<usize>> {
+    description_at(content_type, disposition, body).map(|at| at.range())
+}
+
+/// [`sdp_range`] with the framing it reads the description under, what a
+/// writer restating the description goes through
+/// ([`DescriptionAt::restated`]).
+pub fn description_at(
+    content_type: &MediaType,
+    disposition: Option<&str>,
+    body: &[u8],
+) -> Option<DescriptionAt> {
     if content_type.is_multipart() {
-        return framed_description(content_type, &Bytes::copy_from_slice(body));
+        let range = framed_description(content_type, &Bytes::copy_from_slice(body))?;
+        return Some(DescriptionAt::framed(range, content_type.clone()));
     }
-    is_description(content_type, disposition, body).then_some(0..body.len())
+    is_description(content_type, disposition, body).then(|| DescriptionAt::whole(body.len()))
 }
 
 /// Where the multipart `body` typed `media` holds its description.

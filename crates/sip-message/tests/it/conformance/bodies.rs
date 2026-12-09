@@ -75,6 +75,10 @@ fn answered_415(name: &str, template: Template) -> Row {
 
 /// The reason words of each body rule ingress applies.
 const NO_DELIMITER: &str = "is no delimiter line";
+const BARE_BREAK: &str = "follows a bare lf or cr";
+const SHARED_BREAK: &str = "shares its crlf";
+const PAST_CLOSE: &str = "past the close delimiter";
+const OTHER_CASE: &str = "boundary in another case";
 const PART_HEAD: &str = "part header line is no field";
 const TWICE: &str = "more than once";
 const BOUNDARY_FORM: &str = "1 to 70 bchars";
@@ -131,16 +135,23 @@ fn body_rows() -> Vec<Row> {
         answered("line-starting-with-the-delimiter", NO_DELIMITER, mixed(&format!("--b\r\nContent-Type: application/sdp\r\n\r\n{SDP}--bb\r\n\r\n--b--\r\n"))),
         answered("text-after-a-close-before-the-close", NO_DELIMITER, alternative(&format!("--b\r\n{part}\r\n--b--x\r\n--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
         answered("delimiter-line-ended-by-lf", NO_DELIMITER, mixed(&format!("--b\nContent-Type: application/sdp\n\n{SDP}\n--b--\n"))),
-        answered("delimiter-after-a-bare-lf", NO_DELIMITER, alternative(&format!("--b\r\n{part}\n--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
-        answered("delimiter-after-a-bare-cr", NO_DELIMITER, alternative(&format!("--b\r\n{part}\r--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
-        answered("nested-delimiter-after-a-bare-lf", NO_DELIMITER, nested_under_c(&format!("--c\r\n{part}\n--c\r\n{part}\r\n--c--\r\n"))),
+        answered("delimiter-after-a-bare-lf", BARE_BREAK, alternative(&format!("--b\r\n{part}\n--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
+        answered("delimiter-after-a-bare-cr", BARE_BREAK, alternative(&format!("--b\r\n{part}\r--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
+        answered("nested-delimiter-after-a-bare-lf", BARE_BREAK, nested_under_c(&format!("--c\r\n{part}\n--c\r\n{part}\r\n--c--\r\n"))),
         answered("first-delimiter-closes", "opens a part", mixed(&format!("--b--\r\n--b\r\n{part}\r\n--b--\r\n"))),
-        answered("two-delimiters-on-one-crlf", NO_DELIMITER, mixed(&format!("--b\r\n--b\r\n{part}\r\n--b--\r\n"))),
+        answered("two-delimiters-on-one-crlf", SHARED_BREAK, mixed(&format!("--b\r\n--b\r\n{part}\r\n--b--\r\n"))),
         answered("no-closing-delimiter", "no close delimiter", mixed(&format!("--b\r\n{part}"))),
-        offers_nothing("description-in-the-epilogue", mixed(&format!("--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n--b--\r\n--b\r\n{part}"))),
+        answered("description-in-the-epilogue", PAST_CLOSE, mixed(&format!("--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n--b--\r\n--b\r\n{part}"))),
+        answered("close-in-the-epilogue", PAST_CLOSE, mixed(&format!("--b\r\n{part}\r\n--b--\r\n--b--\r\n"))),
+        offers("delimiter-text-in-the-epilogue", mixed(&format!("--b\r\n{part}\r\n--b--\r\nsee --b\r\n"))),
+        answered("delimiter-in-another-case", OTHER_CASE, invite("multipart/mixed;boundary=Ab", &[], format!("--Ab\r\nContent-Type: text/plain\r\n\r\nhi\r\n--AB\r\n{part}\r\n--Ab--\r\n"))),
+        answered("control-byte-in-the-preamble", "control byte", mixed(&format!("pre\0amble\r\n--b\r\n{part}\r\n--b--\r\n"))),
+        answered("control-byte-in-the-epilogue", "control byte", mixed(&format!("--b\r\n{part}\r\n--b--\r\nepi\x07logue\r\n"))),
         offers("folded-part-header", mixed(&format!("--b\r\nContent-Type:\r\n application/sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
         offers("folded-part-subtype", mixed(&format!("--b\r\nContent-Type: application/\r\n sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
         offers("part-content-length", mixed(&format!("--b\r\nContent-Length: {}\r\n{part}\r\n--b--\r\n", SDP.len()))),
+        answered("part-content-length-off-the-framing", "content-length", mixed(&format!("--b\r\nContent-Length: {}\r\n{part}\r\n--b--\r\n", SDP.len() + 1))),
+        offers_nothing("part-compact-type-is-opaque", mixed(&format!("--b\r\nc: application/sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
         offers("part-mime-version", head_line("MIME-Version: 1.0")),
         offers_nothing("continuation-is-no-header", mixed(&format!("--b\r\nX-Note: first\r\n Content-Type: application/sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
         offers_nothing("part-with-no-headers-is-text", mixed(&format!("--b\r\n\r\nContent-Type: application/sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
@@ -209,7 +220,7 @@ fn body_rows() -> Vec<Row> {
 
 /// The one part of `body` under boundary `b`, as `decompose` reads it.
 fn the_part(body: &str) -> Result<LocatedPart, String> {
-    let parts = decompose_multipart(body.as_bytes(), "b");
+    let parts = decompose_multipart(body.as_bytes(), "b").expect("the body reads");
     let mut parts = parts.into_iter();
     parts.next().ok_or("no part".to_string())
 }

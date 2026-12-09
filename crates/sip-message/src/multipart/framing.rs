@@ -10,16 +10,22 @@
 //! - the close delimiter is `--boundary--`, transport padding, then a CRLF or
 //!   the body's end;
 //! - a `--boundary` right after a bare LF or a bare CR is refused, since a
-//!   reader that takes either for a line end reads a delimiter there.
+//!   reader that takes either for a line end reads a delimiter there;
+//! - a line starting with the boundary in another case is refused, since a
+//!   reader comparing case aside reads a delimiter there.
 //!
-//! The first delimiter line opens a part, and a close delimiter ends the
+//! The first delimiter line opens a part, and the close delimiter ends the
 //! body. The CRLF before a delimiter line belongs to it, never to the part it
 //! ends, so two delimiter lines never share one. What follows the close is
-//! the epilogue, never read.
+//! the epilogue: it holds no line starting with `--boundary` in any case and
+//! no `--boundary` after a bare line break, so a reader that does not stop at
+//! the close reads no further part. The preamble and the epilogue hold no
+//! control byte but HTAB, CR and LF.
 
 use std::ops::Range;
 
-use super::{Boundary, MultipartRefusal};
+use super::{Boundary, DelimiterFault, MultipartRefusal};
+use crate::control_bytes::is_control;
 use crate::whitespace::is_wsp;
 
 /// Where the pieces of a framed body lie, each as a range of the text
@@ -48,14 +54,22 @@ enum Line {
 /// it breaks.
 pub(super) fn framing(text: &[u8], boundary: &Boundary) -> Result<Framing, MultipartRefusal> {
     let dash = boundary.dash();
+    let folded = text.to_ascii_lowercase();
     let mut preamble = None;
     let mut blocks = Vec::new();
     let mut open = None;
-    for start in memchr::memmem::find_iter(text, &dash) {
-        match preceded_by(text, start) {
-            Before::LineStart => {}
-            Before::Text => continue,
-            Before::BareLineBreak => return Err(MultipartRefusal::NotADelimiter { at: start }),
+    let mut epilogue = None;
+    for start in memchr::memmem::find_iter(&folded, &dash.to_ascii_lowercase()) {
+        let refused = |fault| MultipartRefusal::Delimiter { at: start, fault };
+        let before = preceded_by(text, start);
+        match (before, &epilogue) {
+            (Before::Text, _) => continue,
+            (_, Some(_)) => return Err(refused(DelimiterFault::PastClose)),
+            (Before::BareLineBreak, None) => return Err(refused(DelimiterFault::BareLineBreak)),
+            (Before::LineStart, None) => {}
+        }
+        if !text.get(start..).is_some_and(|line| line.starts_with(&dash)) {
+            return Err(refused(DelimiterFault::OtherCase));
         }
         let line = line_at(text, start, dash.len())?;
         let Some(block_start) = open else {
@@ -67,23 +81,38 @@ pub(super) fn framing(text: &[u8], boundary: &Boundary) -> Result<Framing, Multi
         let block_end = start
             .checked_sub(2)
             .filter(|&end| end >= block_start)
-            .ok_or(MultipartRefusal::NotADelimiter { at: start })?;
+            .ok_or(refused(DelimiterFault::SharedLineBreak))?;
         blocks.push(block_start..block_end);
         match line {
             Line::Open { next } => open = Some(next),
-            Line::Close { after } => {
-                return Ok(Framing {
-                    preamble: preamble.unwrap_or_default(),
-                    blocks,
-                    epilogue: after..text.len(),
-                });
-            }
+            Line::Close { after } => epilogue = Some(after..text.len()),
         }
     }
-    Err(if open.is_some() { MultipartRefusal::NoClose } else { MultipartRefusal::NoPart })
+    let Some(epilogue) = epilogue else {
+        return Err(if open.is_some() {
+            MultipartRefusal::NoClose
+        } else {
+            MultipartRefusal::NoPart
+        });
+    };
+    let framed = Framing { preamble: preamble.unwrap_or_default(), blocks, epilogue };
+    discard_text(text, &framed.preamble)?;
+    discard_text(text, &framed.epilogue)?;
+    Ok(framed)
+}
+
+/// Whether the preamble or the epilogue lying at `range` of `text` holds no
+/// control byte but HTAB, CR and LF.
+fn discard_text(text: &[u8], range: &Range<usize>) -> Result<(), MultipartRefusal> {
+    let bytes = text.get(range.clone()).unwrap_or_default();
+    match bytes.iter().position(|&b| is_control(b) && b != b'\r' && b != b'\n') {
+        Some(at) => Err(MultipartRefusal::DiscardText { at: range.start.saturating_add(at) }),
+        None => Ok(()),
+    }
 }
 
 /// What precedes an occurrence of `--boundary` in a body.
+#[derive(Clone, Copy)]
 enum Before {
     /// The body's start or a CRLF: the occurrence starts a line.
     LineStart,
@@ -109,7 +138,7 @@ fn preceded_by(text: &[u8], at: usize) -> Before {
 /// What the line at `start` of `text`, which starts with the `dash_len`
 /// bytes of `--boundary`, is: a delimiter, the close delimiter, or refused.
 fn line_at(text: &[u8], start: usize, dash_len: usize) -> Result<Line, MultipartRefusal> {
-    let refused = MultipartRefusal::NotADelimiter { at: start };
+    let refused = MultipartRefusal::Delimiter { at: start, fault: DelimiterFault::NotWhole };
     let after_dash = start.saturating_add(dash_len);
     let rest = text.get(after_dash..).unwrap_or_default();
     let (closes, rest) = match rest.strip_prefix(b"--") {
@@ -151,8 +180,12 @@ mod tests {
         assert_eq!(block_texts("\r\n--b\r\none\r\n--b--"), ["one"], "a blank preamble");
         assert_eq!(block_texts("--b \t\r\none\r\n--b-- \t\r\n"), ["one"], "transport padding");
         assert_eq!(block_texts("--b\r\nx--b\r\n--b--"), ["x--b"], "mid-line text");
-        assert_eq!(block_texts("pre --b\r\n--b\r\none\r\n--b--\r\nepi\r\n--bb"), ["one"]);
+        assert_eq!(block_texts("pre --b\r\n--b\r\none\r\n--b--\r\nepi --b\r\n"), ["one"]);
         assert_eq!(block_texts("--b\r\n\r\n--b--"), [""], "an empty part");
+    }
+
+    fn at(at: usize, fault: DelimiterFault) -> Result<Framing, MultipartRefusal> {
+        Err(MultipartRefusal::Delimiter { at, fault })
     }
 
     #[test]
@@ -170,28 +203,70 @@ mod tests {
     /// reading.
     #[test]
     fn a_line_starting_with_the_delimiter_is_one() {
-        let at = |at| Err(MultipartRefusal::NotADelimiter { at });
-        assert_eq!(read("--b\r\none\r\n--bb\r\n--b--"), at(10), "a longer line");
-        assert_eq!(read("--b\r\none\r\n--b x\r\n--b--"), at(10), "text after it");
-        assert_eq!(read("--b\r\none\r\n--b--x\r\n--b--"), at(10), "text after the close");
-        assert_eq!(read("--b\r\none\r\n--b-- trailing"), at(10), "text after the padding");
-        assert_eq!(read("--bb\r\n--b\r\none\r\n--b--"), at(0), "in the preamble");
-        assert_eq!(read("--b\r\n--b--\r\n"), at(5), "one CRLF for two lines");
-        assert_eq!(read("--b\none\n--b--\n"), at(0), "LF alone");
+        use DelimiterFault::{NotWhole, SharedLineBreak};
+        assert_eq!(read("--b\r\none\r\n--bb\r\n--b--"), at(10, NotWhole), "a longer line");
+        assert_eq!(read("--b\r\none\r\n--b x\r\n--b--"), at(10, NotWhole), "text after it");
+        assert_eq!(read("--b\r\none\r\n--b--x\r\n--b--"), at(10, NotWhole), "after the close");
+        assert_eq!(read("--b\r\none\r\n--b-- trailing"), at(10, NotWhole), "after the padding");
+        assert_eq!(read("--bb\r\n--b\r\none\r\n--b--"), at(0, NotWhole), "in the preamble");
+        assert_eq!(read("--b\r\n--b--\r\n"), at(5, SharedLineBreak), "one CRLF for two lines");
+        assert_eq!(read("--b\none\n--b--\n"), at(0, NotWhole), "LF alone");
     }
 
-    /// A `--boundary` after a line break that is no CRLF is refused before
-    /// the close, preamble included, and read as text past it.
+    /// A `--boundary` after a line break that is no CRLF is refused, preamble
+    /// and epilogue included; mid-line it is text.
     #[test]
     fn a_delimiter_after_a_bare_line_break_is_refused() {
-        let at = |at| Err(MultipartRefusal::NotADelimiter { at });
-        assert_eq!(read("--b\r\none\n--b\r\ntwo\r\n--b--"), at(9), "a bare LF");
-        assert_eq!(read("--b\r\none\r--b\r\ntwo\r\n--b--"), at(9), "a bare CR");
-        assert_eq!(read("--b\r\none\n--b--"), at(9), "a bare LF before the close");
-        assert_eq!(read("pre\n--b\r\none\r\n--b--"), at(4), "in the preamble");
-        assert_eq!(read("\n--b\r\none\r\n--b--"), at(1), "a bare LF opening the body");
-        assert_eq!(block_texts("--b\r\none\r\n--b--\r\nepi\n--b\r\n"), ["one"], "past the close");
+        use DelimiterFault::{BareLineBreak, PastClose};
+        assert_eq!(read("--b\r\none\n--b\r\ntwo\r\n--b--"), at(9, BareLineBreak), "a bare LF");
+        assert_eq!(read("--b\r\none\r--b\r\ntwo\r\n--b--"), at(9, BareLineBreak), "a bare CR");
+        assert_eq!(read("--b\r\none\n--b--"), at(9, BareLineBreak), "a bare LF before the close");
+        assert_eq!(read("pre\n--b\r\none\r\n--b--"), at(4, BareLineBreak), "in the preamble");
+        assert_eq!(read("\n--b\r\none\r\n--b--"), at(1, BareLineBreak), "a bare LF opening it");
+        assert_eq!(
+            read("--b\r\none\r\n--b--\r\nepi\n--b\r\n"),
+            at(21, PastClose),
+            "past the close"
+        );
         assert_eq!(block_texts("--b\r\none \n x--b\r\n--b--"), ["one \n x--b"], "mid-line");
+    }
+
+    /// A reader that does not stop at the close reads no further part: the
+    /// epilogue holds no line starting with the delimiter, a whole delimiter
+    /// line included.
+    #[test]
+    fn nothing_past_the_close_reads_as_a_delimiter() {
+        use DelimiterFault::PastClose;
+        let extra =
+            "--b\r\none\r\n--b--\r\n--b\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n--b--\r\n";
+        assert_eq!(read(extra), at(17, PastClose), "a part framed past the close");
+        assert_eq!(read("--b\r\none\r\n--b--\r\n--b--\r\n"), at(17, PastClose), "a second close");
+        assert_eq!(read("--b\r\none\r\n--b--\r\n--bb\r\n"), at(17, PastClose), "a longer line");
+        assert_eq!(read("--b\r\none\r\n--b--\r\n--B\r\n"), at(17, PastClose), "in another case");
+    }
+
+    /// A reader comparing the boundary case aside reads a delimiter wherever
+    /// a line starts with it in another case, so such a line is refused.
+    #[test]
+    fn a_line_starting_with_the_boundary_in_another_case_is_refused() {
+        use DelimiterFault::OtherCase;
+        let upper = |body: &str| framing(body.as_bytes(), &Boundary::parse("Ab").unwrap());
+        assert_eq!(upper("--Ab\r\none\r\n--AB\r\n--Ab--"), at(11, OtherCase), "inside a part");
+        assert_eq!(upper("--ab\r\n--Ab\r\none\r\n--Ab--"), at(0, OtherCase), "in the preamble");
+        assert_eq!(upper("--Ab\r\none\r\n--aB--"), at(11, OtherCase), "the close");
+        let framed = upper("--Ab\r\nx--aB\r\n--Ab--").map(|framed| framed.blocks.len());
+        assert_eq!(framed, Ok(1), "mid-line, in any case, it is text");
+    }
+
+    /// The preamble and the epilogue hold text: no control byte but HTAB, CR
+    /// and LF, so no reader stops at a NUL there.
+    #[test]
+    fn the_preamble_and_the_epilogue_hold_no_control_byte() {
+        let text = |at| Err(MultipartRefusal::DiscardText { at });
+        assert_eq!(read("p\0\r\n--b\r\none\r\n--b--"), text(1), "in the preamble");
+        assert_eq!(read("--b\r\none\r\n--b--\r\nepi\x7f"), text(20), "in the epilogue");
+        assert_eq!(read("--b\r\none\r\n--b-- \t\r\n\x01"), text(19), "after the padding");
+        assert!(read("p\tre\r\n--b\r\none\0\r\n--b--\r\ne\tpi\r\n").is_ok(), "content is not text");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! are the readers every emission site shares.
 
 use sip_message::header::{HeaderName, HeaderValue, MediaType};
-use sip_message::{SipHeader, SipRequest, SipStr};
+use sip_message::{DescriptionAt, SipHeader, SipRequest, SipStr};
 
 use b2bua_sdk::model::Body;
 
@@ -24,19 +24,19 @@ pub fn sdp() -> MediaType {
 }
 
 /// Where `body`, typed `content_type` and leaving beside `lines`, holds its
-/// session description: [`sip_message::sdp_range`] under the
+/// session description: [`sip_message::description_at`] under the
 /// `Content-Disposition` among `lines`, the one reading `sdp()` makes of the
 /// message the body leaves on.
 pub fn description_in(
     body: &[u8],
     content_type: Option<&MediaType>,
     lines: &[SipHeader],
-) -> Option<std::ops::Range<usize>> {
+) -> Option<DescriptionAt> {
     let disposition = lines
         .iter()
         .find(|line| HeaderName::ContentDisposition.matches(&line.name))
         .map(|line| line.value.as_str());
-    sip_message::sdp_range(content_type?, disposition, body)
+    sip_message::description_at(content_type?, disposition, body)
 }
 
 /// The session description `body` holds, typed `content_type` and leaving
@@ -46,7 +46,7 @@ pub fn description_of<'b>(
     content_type: Option<&MediaType>,
     lines: &[SipHeader],
 ) -> Option<&'b [u8]> {
-    body.get(description_in(body, content_type, lines)?)
+    body.get(description_in(body, content_type, lines)?.range())
 }
 
 /// True iff `req` carries a session description: a body typed

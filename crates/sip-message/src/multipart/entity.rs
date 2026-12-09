@@ -7,15 +7,15 @@
 //! a head is a field, `name: value`, or a continuation of the field before
 //! it, starting with SP or HTAB; a value reads unfolded, its SP and HTAB edges
 //! left out. Line ends are CRLF only. A field's name and value are UTF-8 and
-//! pass the header-line check a writer runs ([`write_check::header_line`]), so
-//! every field read can be written back whole. A part states each
-//! [`SingleField`] at most once.
+//! pass the part-field check a writer runs ([`mime_names`]), so every field
+//! read can be written back whole. A part states each [`SingleField`] at most
+//! once, and a `Content-Length` it states is its content's length.
 
 use std::ops::Range;
 
+use super::mime_names::{self, SingleField};
 use super::MultipartRefusal;
 use crate::whitespace::{is_wsp, trim_bytes};
-use crate::write_check;
 
 /// One field of a part's head, as read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,34 +41,10 @@ impl PartField {
     pub fn span(&self) -> Range<usize> {
         self.span.clone()
     }
-}
 
-/// A field a part states at most once: a second statement would leave the
-/// part with no one reading.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SingleField {
-    ContentType,
-    ContentDisposition,
-    ContentTransferEncoding,
-    ContentId,
-}
-
-impl SingleField {
-    const ALL: [SingleField; 4] = [
-        SingleField::ContentType,
-        SingleField::ContentDisposition,
-        SingleField::ContentTransferEncoding,
-        SingleField::ContentId,
-    ];
-
-    /// The field's canonical name.
-    pub fn name(self) -> &'static str {
-        match self {
-            SingleField::ContentType => "Content-Type",
-            SingleField::ContentDisposition => "Content-Disposition",
-            SingleField::ContentTransferEncoding => "Content-Transfer-Encoding",
-            SingleField::ContentId => "Content-ID",
-        }
+    /// The name and the value, owned.
+    pub fn pair(&self) -> (String, String) {
+        (self.name.clone(), self.value.clone())
     }
 }
 
@@ -85,7 +61,7 @@ impl PartHead {
         body: &[u8],
         block: Range<usize>,
     ) -> Result<(PartHead, Range<usize>), MultipartRefusal> {
-        let bytes = body.get(block.clone()).ok_or(MultipartRefusal::NoPart)?;
+        let bytes = body.get(block.clone()).ok_or(MultipartRefusal::OutsideBody)?;
         if bytes.starts_with(b"\r\n") {
             return Ok((PartHead::default(), block.start.saturating_add(2)..block.end));
         }
@@ -99,7 +75,20 @@ impl PartHead {
                 (block.start..block.end.saturating_sub(last_crlf), block.end..block.end)
             }
         };
-        Ok((PartHead::read(body, head)?, content))
+        let head = PartHead::read(body, head)?;
+        head.frames(content.len())?;
+        Ok((head, content))
+    }
+
+    /// Whether a `Content-Length` the head states is `framed`, the length its
+    /// delimiters give the content: a reader that frames a part by it reads
+    /// the same content.
+    fn frames(&self, framed: usize) -> Result<(), MultipartRefusal> {
+        let Some(stated) = self.get(SingleField::ContentLength) else { return Ok(()) };
+        if stated.parse::<usize>().ok() == Some(framed) {
+            return Ok(());
+        }
+        Err(MultipartRefusal::ContentLength { stated: stated.to_string(), framed })
     }
 
     /// The fields of the head lying at `head` of `body`, or the refusal of
@@ -141,7 +130,8 @@ impl PartHead {
         self.values(field.name()).next()
     }
 
-    /// The value of every field named `name`, case aside, in wire order.
+    /// The value of every field named `name` in full, case aside, in wire
+    /// order.
     pub fn values<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
         let named = self.fields.iter().filter(move |f| f.name.eq_ignore_ascii_case(name));
         named.map(|f| f.value.as_str())
@@ -154,8 +144,13 @@ impl PartHead {
 
     /// Every field but those of `own`, in wire order.
     pub fn fields_but<'a>(&'a self, own: &'a [SingleField]) -> impl Iterator<Item = &'a PartField> {
-        let is_own = |f: &PartField| own.iter().any(|s| f.name.eq_ignore_ascii_case(s.name()));
+        let is_own = |f: &PartField| own.iter().any(|s| s.is(&f.name));
         self.fields.iter().filter(move |f| !is_own(f))
+    }
+
+    /// [`fields_but`](Self::fields_but) as owned `(name, value)` pairs.
+    pub fn pairs_but(&self, own: &[SingleField]) -> Vec<(String, String)> {
+        self.fields_but(own).map(PartField::pair).collect()
     }
 }
 
@@ -184,7 +179,7 @@ fn lines(bytes: &[u8], range: Range<usize>) -> Vec<Range<usize>> {
 
 /// The field whose name lies at `name` of `body` and whose raw value, folds
 /// included, lies at `raw`, or why it is none: a name or value that is not
-/// UTF-8, or a line [`write_check::header_line`] refuses.
+/// UTF-8, or a field [`mime_names::field_refusal`] refuses.
 fn field(
     body: &[u8],
     name: Range<usize>,
@@ -208,7 +203,7 @@ fn field(
     else {
         return Err(head_line("a name or value that is not UTF-8"));
     };
-    write_check::header_line(name, value).map_err(|refused| head_line(&refused.to_string()))?;
+    mime_names::field_refusal(name, value).map_err(|refused| head_line(&refused.to_string()))?;
     Ok(PartField { name: name.to_string(), value: value.to_string(), span })
 }
 
@@ -305,7 +300,7 @@ mod tests {
 
     #[test]
     fn a_field_stated_once_is_refused_twice() {
-        let values = ["text/plain", "render", "binary", "<p1@example.invalid>"];
+        let values = ["text/plain", "render", "binary", "<p1@example.invalid>", "0"];
         for (field, value) in SingleField::ALL.into_iter().zip(values) {
             let name = field.name();
             let block =
@@ -314,5 +309,35 @@ mod tests {
         }
         let (head, _) = split("X-A: 1\r\nX-A: 2\r\n\r\n");
         assert_eq!(head.values("X-A").collect::<Vec<_>>(), ["1", "2"], "any other field repeats");
+    }
+
+    /// A reader that frames a part by its `Content-Length` reads the content
+    /// the delimiters frame, or the part is refused.
+    #[test]
+    fn a_stated_content_length_is_the_framed_one() {
+        let (_, content) = split("Content-Length: 5\r\n\r\nhello");
+        assert_eq!(content, "hello");
+        let (_, content) = split("Content-ID: <p1>\r\nContent-Length: 0");
+        assert_eq!(content, "", "a block with no empty line holds no content");
+        assert_eq!(
+            refusal(b"content-length: 2\r\n\r\nhello"),
+            MultipartRefusal::ContentLength { stated: "2".into(), framed: 5 }
+        );
+        assert!(matches!(
+            refusal(b"Content-Length: five\r\n\r\nhello"),
+            MultipartRefusal::HeadLine { .. }
+        ));
+    }
+
+    /// RFC 2045 §3: a part head knows no SIP compact form; `c` and `l` are
+    /// opaque fields, neither typing nor framing the part.
+    #[test]
+    fn a_compact_form_is_an_opaque_field() {
+        let (head, content) = split("c: application/sdp\r\nl: 2\r\n\r\nv=0");
+        assert_eq!(head.get(SingleField::ContentType), None);
+        assert_eq!(head.values("c").collect::<Vec<_>>(), ["application/sdp"]);
+        assert_eq!(content, "v=0");
+        let (head, _) = split("c: no media type\r\n\r\n");
+        assert_eq!(names(&head), ["c"]);
     }
 }

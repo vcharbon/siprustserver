@@ -61,10 +61,9 @@ use sip_message::SdpOrigin;
 use crate::config::{SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use sip_message::{
-    canonical_form, in_author_order, parse_origin, restate_session, restate_session_again, Method,
-    SipRequest, StatedSession,
+    canonical_form, in_author_order, parse_origin, restate_session, restate_session_again,
+    DescriptionAt, Method, SipRequest, StatedSession,
 };
-use std::ops::Range;
 
 /// Who wrote a description the stack sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +136,7 @@ impl Carried {
 
 /// `body`, written by `author` and holding its session description at
 /// `description` (`None`: it holds none; [`description_in`](super::description_in)
-/// or the message's own `sdp_range` reads it), as it leaves on
+/// or the message's own `description_at` reads it), as it leaves on
 /// `leg_id` inside its dialog `dialog` (`None`: the leg's one dialog, or none
 /// yet) where it stands `carried`, with that dialog's session state updated to
 /// what it says. While `leg_id` is unconfirmed, each of its early dialogs
@@ -148,7 +147,9 @@ impl Carried {
 /// [`adopt_confirmed_dialog`](super::adopt_confirmed_dialog) /
 /// [`adopt_answered_caller_dialog`](super::adopt_answered_caller_dialog) hand it
 /// the confirming dialog's. A body that carries no session description leaves as
-/// it is.
+/// it is, and so does one whose restated multipart body does not read back
+/// to its parts ([`DescriptionAt::restated`]), the leg's session state left
+/// as it stood.
 /// A version at the top of its range has no next one: a description that would
 /// be restated above it leaves as written, and opens the session anew where the
 /// stack had stated no version of its own (RFC 3264 §8 — never a wrapped one).
@@ -163,7 +164,7 @@ pub fn continue_on_leg(
     author: Author<'_>,
     carried: Carried,
     body: Vec<u8>,
-    description: Option<Range<usize>>,
+    description: Option<DescriptionAt>,
     policy: &dyn SdpFormPolicy,
 ) -> Vec<u8> {
     let call_restated = has_restated(call);
@@ -191,16 +192,16 @@ fn continue_session(
     author: Author<'_>,
     carried: Carried,
     body: Vec<u8>,
-    description: Option<Range<usize>>,
+    description: Option<DescriptionAt>,
     formed: Formed<'_>,
 ) -> Vec<u8> {
     if carried == Carried::Outside {
         return body;
     }
-    let Some(range) = description else {
+    let Some(at) = description else {
         return body;
     };
-    let Some(sdp) = body.get(range.clone()) else {
+    let Some(sdp) = body.get(at.range()) else {
         return body;
     };
     let Some(session_id) = parse_origin(sdp).map(|o| o.session_id) else {
@@ -259,6 +260,7 @@ fn continue_session(
             }
         });
     let restating = restated.is_some();
+    let held = at.is_framed().then(|| leg.sdp_session.clone());
     let state = &mut leg.sdp_session;
     let out = match restated {
         Some(r) => {
@@ -308,11 +310,15 @@ fn continue_session(
     if matches!(out, Cow::Borrowed(_)) && reordered.is_none() {
         return body;
     }
-    let mut joined = Vec::with_capacity(body.len().saturating_sub(range.len()) + out.len());
-    joined.extend(body.iter().take(range.start));
-    joined.extend_from_slice(&out);
-    joined.extend(body.iter().skip(range.end));
-    joined
+    match at.restated(&body, &out) {
+        Ok(joined) => joined,
+        Err(_) => {
+            if let Some(held) = held {
+                leg.sdp_session = held;
+            }
+            body
+        }
+    }
 }
 
 /// Count the offer/answer exchange `req`, received from `leg_id`'s peer,

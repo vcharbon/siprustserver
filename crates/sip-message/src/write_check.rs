@@ -108,7 +108,8 @@ pub fn header_value(value: &str) -> Result<(), WriteRefusal> {
 /// ingress of a next hop refuses: a line past the datagram and a value a gate
 /// of its known header refuses (ADR-0001).
 pub fn header_line(name: &str, value: &str) -> Result<(), WriteRefusal> {
-    line_within(name, value, SipParserLimits::DEFAULT.max_header_length)
+    let max_length = SipParserLimits::DEFAULT.max_header_length;
+    line_read_as(name, HeaderName::known(name).as_ref(), value, max_length)
 }
 
 /// [`header_line`] on a new request (one with no To-tag), which its next hop
@@ -118,13 +119,22 @@ pub fn new_request_line(
     value: &str,
     bound: &FirstIngressBound,
 ) -> Result<(), WriteRefusal> {
-    line_within(name, value, bound.header_length)
+    line_read_as(name, HeaderName::known(name).as_ref(), value, bound.header_length)
 }
 
-fn line_within(name: &str, value: &str, max_length: usize) -> Result<(), WriteRefusal> {
+/// [`header_line`] with the name read as the header `known` (`None`: an
+/// extension header), whatever SIP resolves `name` to: a reader with a
+/// vocabulary of its own, a MIME part head's, states which grammar a name
+/// takes.
+pub(crate) fn line_read_as(
+    name: &str,
+    known: Option<&HeaderName>,
+    value: &str,
+    max_length: usize,
+) -> Result<(), WriteRefusal> {
     header_name(name)?;
-    let reason = value_refusal(value, Escapes::of(HeaderName::known(name).as_ref()))
-        .or_else(|| Some(line_refusal(name, value, max_length)?.reason));
+    let reason = value_refusal(value, Escapes::of(known))
+        .or_else(|| Some(line_refusal(name, known, value, max_length)?.reason));
     match reason {
         Some(reason) => Err(refusal(Position::HeaderValue, format!("{name}: {reason}"))),
         None => Ok(()),

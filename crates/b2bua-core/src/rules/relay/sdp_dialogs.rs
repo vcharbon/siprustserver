@@ -5,6 +5,7 @@
 //! none.
 
 use call::{Call, Dialog, DialogId, Leg, LegSdpSession, LegState};
+use sip_message::DescriptionAt;
 
 use super::sdp_session::{continue_on_leg, leg_mut, leg_ref, origin_of, Author, Carried};
 use crate::config::SdpFormPolicy;
@@ -151,7 +152,7 @@ pub fn composed_on_dialog(
         Some(origin) => sip_message::under_origin(&sdp, &origin).unwrap_or(sdp),
         None => sdp,
     };
-    let whole = 0..sdp.len();
+    let whole = DescriptionAt::whole(sdp.len());
     continue_on_leg(
         call,
         leg_id,

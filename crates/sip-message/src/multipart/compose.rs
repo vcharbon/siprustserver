@@ -24,7 +24,7 @@ pub struct Composed {
 /// Why a multipart body could not be composed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MultipartError {
-    /// The container type is not a `multipart/…` type.
+    /// The container type does not read as a `multipart/…` media type.
     NotMultipart { content_type: String },
     /// A multipart body with no parts frames nothing (RFC 2046 §5.1.1 requires
     /// at least one encapsulation).
@@ -48,13 +48,16 @@ pub enum MultipartError {
     ReadBack(MultipartRefusal),
     /// The framed body reads back to other parts than those framed.
     OtherParts,
+    /// The body does not read under its type to a part whose content lies
+    /// at the range named ([`DescriptionAt`](super::DescriptionAt)).
+    NotAPart,
 }
 
 impl std::fmt::Display for MultipartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             MultipartError::NotMultipart { content_type } => {
-                write!(f, "{content_type:?} is not a multipart media type")
+                write!(f, "{content_type:?} does not read as a multipart media type")
             }
             MultipartError::NoParts => write!(f, "a multipart body states no parts"),
             MultipartError::BoundaryForm { boundary } => write!(
@@ -72,6 +75,9 @@ impl std::fmt::Display for MultipartError {
             }
             MultipartError::OtherParts => {
                 write!(f, "the framed body reads back to other parts than those framed")
+            }
+            MultipartError::NotAPart => {
+                write!(f, "the range named is no part's content in the body read")
             }
         }
     }

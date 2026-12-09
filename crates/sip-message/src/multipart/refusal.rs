@@ -19,19 +19,24 @@ pub enum MultipartRefusal {
     /// No delimiter line opens a part before a close delimiter or the body's
     /// end.
     NoPart,
-    /// The line starting at byte `at` of the outermost body read starts with
-    /// `--` and the boundary and is
-    /// neither a delimiter nor the close delimiter, shares its CRLF with
-    /// the delimiter before it, or follows a bare LF or CR.
-    NotADelimiter { at: usize },
+    /// The occurrence of `--` and the boundary at byte `at` of the outermost
+    /// body read breaks `fault`'s rule.
+    Delimiter { at: usize, fault: DelimiterFault },
     /// No close delimiter ends the body.
     NoClose,
+    /// The preamble or the epilogue holds, at byte `at` of the outermost
+    /// body read, a control byte other than HTAB, CR or LF.
+    DiscardText { at: usize },
     /// A line of a part's head is no field: `reason` says why.
     HeadLine { reason: String },
-    /// A part states a field it may state once (`Content-Type`,
-    /// `Content-Disposition`, `Content-Transfer-Encoding`, `Content-ID`) more
-    /// than once.
+    /// A part states a field it may state once
+    /// ([`SingleField`](super::SingleField)) more than once.
     Repeated { name: &'static str },
+    /// A part states a `Content-Length` that is not `framed`, the length its
+    /// delimiters give its content.
+    ContentLength { stated: String, framed: usize },
+    /// A range a reader was handed lies outside the body it reads.
+    OutsideBody,
     /// A `multipart/…` body or part states a `Content-Transfer-Encoding`
     /// other than `7bit`, `8bit` or `binary`.
     MultipartTransferEncoding { encoding: String },
@@ -47,11 +52,44 @@ pub enum MultipartRefusal {
     TooDeep { max: usize },
 }
 
+/// The rule an occurrence of `--` and the boundary breaks (RFC 2046
+/// §5.1.1): before the close, every one starting a line is a delimiter line
+/// whole, and nothing past the close reads as one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DelimiterFault {
+    /// It starts a line that is neither a delimiter nor the close delimiter:
+    /// `--boundary`, `--` for the close, transport padding, then a CRLF or
+    /// the body's end.
+    NotWhole,
+    /// Its line's CRLF is the one ending the delimiter line before it.
+    SharedLineBreak,
+    /// It follows a bare LF or a bare CR, where a reader taking either for a
+    /// line end reads a delimiter.
+    BareLineBreak,
+    /// It starts a line with the boundary in another case, where a reader
+    /// comparing case aside reads a delimiter.
+    OtherCase,
+    /// It starts a line, or follows a bare line break, past the close.
+    PastClose,
+}
+
 impl MultipartRefusal {
     /// Whether the refusal is of an encoding the stack does not decode, the
     /// one a request is answered `415 Unsupported Media Type` for.
     pub fn is_encoding(&self) -> bool {
         matches!(self, MultipartRefusal::ContentEncoding { .. })
+    }
+}
+
+impl fmt::Display for DelimiterFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            DelimiterFault::NotWhole => "starts a line that is no delimiter line of its own",
+            DelimiterFault::SharedLineBreak => "shares its CRLF with the delimiter line before it",
+            DelimiterFault::BareLineBreak => "follows a bare LF or CR",
+            DelimiterFault::OtherCase => "starts a line with the boundary in another case",
+            DelimiterFault::PastClose => "starts a line past the close delimiter",
+        })
     }
 }
 
@@ -69,20 +107,27 @@ impl fmt::Display for MultipartRefusal {
             MultipartRefusal::NoPart => {
                 write!(f, "no delimiter line opens a part before the close (RFC 2046 §5.1.1)")
             }
-            MultipartRefusal::NotADelimiter { at } => write!(
-                f,
-                "the line at byte {at} starts with `--` and the boundary and is no delimiter \
-                 line of its own, or follows a bare LF or CR (RFC 2046 §5.1.1)"
-            ),
+            MultipartRefusal::Delimiter { at, fault } => {
+                write!(f, "the delimiter at byte {at} {fault} (RFC 2046 §5.1.1)")
+            }
             MultipartRefusal::NoClose => {
                 write!(f, "no close delimiter ends the multipart body (RFC 2046 §5.1.1)")
             }
+            MultipartRefusal::DiscardText { at } => write!(
+                f,
+                "the preamble or the epilogue holds a control byte at byte {at} (RFC 2046 §5.1.1)"
+            ),
             MultipartRefusal::HeadLine { reason } => {
                 write!(f, "a part header line is no field: {reason:?} (RFC 2045 §3, RFC 2046 §5.1)")
             }
             MultipartRefusal::Repeated { name } => {
                 write!(f, "a part states {name} more than once (RFC 2045 §3)")
             }
+            MultipartRefusal::ContentLength { stated, framed } => write!(
+                f,
+                "a part states Content-Length {stated:?} over {framed} framed bytes (RFC 2046 §5.1.1)"
+            ),
+            MultipartRefusal::OutsideBody => write!(f, "a range read lies outside the body"),
             MultipartRefusal::MultipartTransferEncoding { encoding } => write!(
                 f,
                 "a multipart body or part states Content-Transfer-Encoding {encoding:?}, not \
@@ -124,8 +169,18 @@ mod tests {
     fn a_refusal_counts_under_its_rule_alone() {
         assert_eq!(head_refusal(b"X-A: a\0b\r\n\r\n"), head_refusal(b"Other-Name: zzz\0\r\n\r\n"));
         assert_eq!(head_refusal(b"X B: 1\r\n\r\n"), head_refusal(b"Y Z: 22\r\n\r\n"));
-        let at = |at| reason_key(&MultipartRefusal::NotADelimiter { at }.to_string());
+        let at = |at| {
+            let fault = DelimiterFault::NotWhole;
+            reason_key(&MultipartRefusal::Delimiter { at, fault }.to_string())
+        };
         assert_eq!(at(5), at(5000));
+        let length = |stated: &str, framed| {
+            let refused = MultipartRefusal::ContentLength { stated: stated.into(), framed };
+            reason_key(&refused.to_string())
+        };
+        assert_eq!(length("2", 5), length("90", 7));
+        let text = |at| reason_key(&MultipartRefusal::DiscardText { at }.to_string());
+        assert_eq!(text(0), text(123));
         let form = |b: &str| {
             reason_key(&MultipartRefusal::BoundaryForm { boundary: b.into() }.to_string())
         };

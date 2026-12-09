@@ -4,7 +4,7 @@
 
 use bytes::Bytes;
 
-use super::{Multipart, Part, SingleField};
+use super::{Multipart, MultipartRefusal, Part, SingleField};
 use crate::header::{MediaType, ParamValue};
 use crate::sip_str::SipStr;
 
@@ -36,18 +36,13 @@ impl LocatedPart {
     /// the part's own spelling, `Content-Type` and `Content-ID` aside — what
     /// a byte-exact replay has to put back (RFC 2045 §3).
     pub fn headers(&self) -> Vec<(String, String)> {
-        self.pairs_but(&[SingleField::ContentType, SingleField::ContentId])
+        self.part.head().pairs_but(&[SingleField::ContentType, SingleField::ContentId])
     }
 
     /// Every entity header but `Content-Type`, `Content-ID` included, in wire
     /// order and with the part's own spelling.
     pub fn entity_headers(&self) -> Vec<(String, String)> {
-        self.pairs_but(&[SingleField::ContentType])
-    }
-
-    fn pairs_but(&self, own: &[SingleField]) -> Vec<(String, String)> {
-        let kept = self.part.head().fields_but(own);
-        kept.map(|f| (f.name().to_string(), f.value().to_string())).collect()
+        self.part.head().pairs_but(&[SingleField::ContentType])
     }
 }
 
@@ -60,13 +55,11 @@ impl From<Part> for LocatedPart {
 
 /// Each part of `body` framed under `boundary` (RFC 2046 §5.1), as
 /// [`Multipart::read`] reads it under `multipart/mixed`: its head read and
-/// the offsets of its content. A part stating no type is `text/plain`. A body
-/// that does not read locates none.
-pub fn decompose(body: &[u8], boundary: &str) -> Vec<LocatedPart> {
+/// the offsets of its content, or the refusal of a body that does not read. A
+/// part stating no type is `text/plain`.
+pub fn decompose(body: &[u8], boundary: &str) -> Result<Vec<LocatedPart>, MultipartRefusal> {
     let media = MediaType::new("multipart/mixed")
         .with_param("boundary", ParamValue::Quoted(SipStr::owned(boundary)));
-    Multipart::read(&media, &Bytes::copy_from_slice(body)).map_or_else(
-        |_| Vec::new(),
-        |read| read.into_parts().into_iter().map(LocatedPart::from).collect(),
-    )
+    let read = Multipart::read(&media, &Bytes::copy_from_slice(body))?;
+    Ok(read.into_parts().into_iter().map(LocatedPart::from).collect())
 }

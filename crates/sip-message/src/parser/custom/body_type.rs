@@ -5,14 +5,16 @@
 //! the stack decodes none (RFC 3261 §8.2.3), and no Content-Transfer-Encoding
 //! but an identity one (RFC 2045 §6.2, §6.4); and a `multipart/…` one reads
 //! whole ([`Multipart::read`]: RFC 2045, RFC 2046 §5.1). A request refused
-//! for an encoding is answered `415`, any other refusal here `400`.
+//! for an encoding is answered `415`, any other refusal here `400`. A message
+//! the stack sends is held to the same reading ([`typed_body_refusal`]), so
+//! it never sends a body its own ingress refuses.
 
 use bytes::Bytes;
 
 use crate::error::{RefusalAnswer, SipParseError};
 use crate::header::{HeaderId, HeaderValue as _, MediaType};
 use crate::header_table::HeaderTable;
-use crate::multipart::{coding, Multipart};
+use crate::multipart::{coding, Multipart, MultipartRefusal};
 use crate::parser::{Exemption, SipParserLimits};
 
 /// Why a message whose head is `headers` cannot carry `body`, `None` when it
@@ -28,16 +30,32 @@ pub(super) fn body_type_refusal(
     if body.is_empty() {
         return None;
     }
-    let Some(line) = headers.of_id(HeaderId::ContentType).next() else {
+    if headers.of_id(HeaderId::ContentType).next().is_none() {
         if options_200 && limits.exemptions.holds(&Exemption::OptionsBodyNoType) {
             return None;
         }
         return Some(SipParseError::new("A message body with no Content-Type (RFC 3261 §20.15)"));
-    };
+    }
+    let line = headers.of_id(HeaderId::ContentType).next()?;
     let media = MediaType::parse(&line.value).ok()?;
-    let read = coding::message_coding(headers, &media).and_then(|()| {
+    typed_body_refusal(&media, coding::message_coding(headers, &media), body)
+}
+
+/// Why `body`, typed `media` and coded as `coded` says
+/// ([`coding::body_coding`]), does not read: a coding the stack does not
+/// decode, or a `multipart/…` body that does not read. The reading the
+/// ingress runs, and the one a message the stack sends is held to.
+pub(crate) fn typed_body_refusal(
+    media: &MediaType,
+    coded: Result<(), MultipartRefusal>,
+    body: &Bytes,
+) -> Option<SipParseError> {
+    if body.is_empty() {
+        return None;
+    }
+    let read = coded.and_then(|()| {
         if media.is_multipart() {
-            Multipart::read(&media, body).map(drop)
+            Multipart::read(media, body).map(drop)
         } else {
             Ok(())
         }
