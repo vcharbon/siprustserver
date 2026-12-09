@@ -57,6 +57,15 @@ pub enum Script {
 
 impl ShapePlan {
     /// Compile `script`, driven by `by`, into `b`'s goals and gate.
+    ///
+    /// `Reinvite { n }` serializes N delayed-offer re-INVITE cycles: cycle 0
+    /// fires on the incoming gate, cycle `i` once the leg completed `i`
+    /// renegotiations past the ones before this script, so no two re-INVITEs
+    /// are ever in flight to glare into a 491.
+    ///
+    /// `UpdateEarly` (RFC 3311 §5.1) has the caller UPDATE the reliable early
+    /// dialog once it is Early, with bob holding its INVITE 200 until the UPDATE
+    /// completes; the gate stays `established`.
     pub(super) fn compile_script(
         &self,
         env: &CallEnv<'_>,
@@ -68,13 +77,6 @@ impl ShapePlan {
         let caller = by == Party::Caller;
         match *script {
             Script::Reinvite { n } => {
-                // C6: serialize N delayed-offer re-INVITE cycles. Cycle 0 fires
-                // on the incoming gate; cycle `i` (i>=1) waits until the leg has
-                // COMPLETED i prior renegotiations, counted on from the ones it
-                // completed before this script (its early UPDATEs included), so
-                // no two re-INVITEs are ever in flight (that would glare into a
-                // 491). `reneg_count` is the cardinality of the leg's grow-only
-                // completed-reneg set (state.rs `RenegCompleted`).
                 let base = b.add_renegs(role, 0);
                 for i in 0..n {
                     let guard = if i == 0 {
@@ -100,12 +102,6 @@ impl ShapePlan {
                 }
                 b.gate = renegs_reached("updated", role, b.add_renegs(role, 1));
             }
-            // C5 (RFC 3311 §5.1): the caller UPDATEs the reliable EARLY dialog
-            // BEFORE the final 200 (validate() guarantees a caller script on
-            // Establishment::Reliable — bob is a ReliableAnswer callee we upgrade
-            // to hold its INVITE 200 until the UPDATE completes). The UPDATE
-            // fires once the caller is Early (the 183 is in + PRACKed); the gate
-            // stays `established`.
             Script::UpdateEarly => {
                 let early = |s: &StateInner| s.leg("alice").subflow(SUBFLOW_EARLY).is_some();
                 b.caller_goals
