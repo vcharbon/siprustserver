@@ -160,9 +160,15 @@ pub(crate) enum Attribution<'a> {
     /// Load lane: the `from_lane` sub-lane suffix (`ip:port#name` → `name`). Mux
     /// sockets carry SEVERAL logical legs, so the addr→first-name map would
     /// mis-attribute every co-socketed leg to the first bind — the sub-lane key
-    /// is the leg's true identity. Every sub-lane is a simulated party.
+    /// is the leg's true identity. Every sub-lane is a simulated party; a peer
+    /// the recording never bound is the system under test ([`UNRECORDED`]).
     SubLane,
 }
+
+/// The party a load-lane finding names when its charged address, or its
+/// offending entry's sender, is an end of that entry with no recorded lane:
+/// the system under test, the far end of every mux leg.
+const UNRECORDED: &str = "(unrecorded)";
 
 impl Attribution<'_> {
     /// Whether `party` is a simulated party: named, and not a SUT lane. An
@@ -171,7 +177,7 @@ impl Attribution<'_> {
         match (party, self) {
             (None, _) => false,
             (Some(p), Attribution::AddrNames { sut, .. }) => !sut.contains(p),
-            (Some(_), Attribution::SubLane) => true,
+            (Some(p), Attribution::SubLane) => p != UNRECORDED,
         }
     }
 
@@ -179,6 +185,7 @@ impl Attribution<'_> {
     fn is_sut(&self, party: Option<&str>) -> bool {
         match (party, self) {
             (Some(p), Attribution::AddrNames { sut, .. }) => sut.contains(p),
+            (Some(p), Attribution::SubLane) => p == UNRECORDED,
             _ => false,
         }
     }
@@ -209,9 +216,27 @@ fn finding_party(
 ) -> Option<String> {
     let entry = f.offending.and_then(|idx| entries.get(idx.checked_sub(1)?));
     if let Some(charged) = &f.charged {
-        return party_of(&Some(charged_lane(charged, entry)?), attr);
+        return bind_party(charged, entry, attr);
     }
-    party_of(&entry?.from_lane, attr)
+    let entry = entry?;
+    match (&entry.from_lane, attr) {
+        (None, Attribution::SubLane) => Some(UNRECORDED.to_string()),
+        (lane, _) => party_of(lane, attr),
+    }
+}
+
+/// The party a charged bind names at the offending `entry`: its lane's
+/// party, or on the load lane [`UNRECORDED`] when it is an end of the entry
+/// the recording never bound.
+fn bind_party(bind: &str, entry: Option<&RecordedSipEntry>, attr: &Attribution) -> Option<String> {
+    let unrecorded = entry.is_some_and(|e| {
+        (e.from_lane.is_none() && e.from.to_string() == bind)
+            || (e.to_lane.is_none() && e.to.to_string() == bind)
+    });
+    match attr {
+        Attribution::SubLane if unrecorded => Some(UNRECORDED.to_string()),
+        _ => party_of(&Some(charged_lane(bind, entry)?), attr),
+    }
 }
 
 /// The bind key a `charged` value names. A rule judged at the taker charges
@@ -241,10 +266,7 @@ fn charged_lane(charged: &str, entry: Option<&RecordedSipEntry>) -> Option<Strin
 /// resolve to lanes bound as SUT.
 fn inside_sut(f: &RfcFinding, entries: &[RecordedSipEntry], attr: &Attribution) -> bool {
     let entry = f.offending.and_then(|idx| entries.get(idx.checked_sub(1)?));
-    f.inside_sut(|bind| {
-        let party = charged_lane(bind, entry).and_then(|lane| party_of(&Some(lane), attr));
-        attr.is_sut(party.as_deref())
-    })
+    f.inside_sut(|bind| attr.is_sut(bind_party(bind, entry, attr).as_deref()))
 }
 
 /// Whether `w` covers `finding`, charged to `party`: the rule matches, the

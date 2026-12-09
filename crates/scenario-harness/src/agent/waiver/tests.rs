@@ -206,3 +206,37 @@ fn waived_sut_findings_are_counted_per_rule() {
     assert_eq!(out.simulated, BTreeMap::from([(RULE.to_string(), 1)]));
     assert_eq!(out.sut, BTreeMap::from([(RULE.to_string(), 2)]));
 }
+
+/// The load lane records only its simulated legs: a finding charged to the
+/// peer at an end of its offending entry with no recorded lane is the system
+/// under test's, so an advisory rule that gates the SUT gates it, and a
+/// party-less waiver never covers it; the same rule charged to a recorded
+/// leg stays advisory.
+#[test]
+fn on_the_load_lane_the_unrecorded_peer_is_the_sut() {
+    let sut = "10.0.0.9:5070";
+    let mut from_sut = entry("unused");
+    from_sut.from_lane = None;
+    from_sut.to_lane = Some("10.0.0.1:5060#alice".into());
+    let mut from_alice = entry("10.0.0.1:5060#alice");
+    (from_alice.from, from_alice.to) = (from_alice.to, from_alice.from);
+    from_alice.to_lane = None;
+    let entries = vec![from_sut, from_alice];
+    let attr = Attribution::SubLane;
+    let rule = "direction-pair-valid";
+    assert!(sip_net_testkit::rfc_rule_gates_sut(rule));
+    let advisory = |offending, charged: &str| RfcFinding {
+        advisory: true,
+        charged: Some(charged.into()),
+        ..finding(rule, offending)
+    };
+    let by_sut = advisory(1, sut);
+    let by_alice = advisory(2, "10.0.0.1:5060");
+    let uncharged = RfcFinding { advisory: true, ..finding(rule, 1) };
+
+    let out = waive(&[by_sut.clone(), by_alice, uncharged], &entries, &[], &attr);
+    assert_eq!(out.gating.len(), 2, "the SUT's findings gate, alice's stays advisory");
+    assert!(!covered(&WaiverScope::rule(rule, "any"), &by_sut, &entries, &attr));
+    let named = WaiverScope::rule(rule, "the SUT").on_party(UNRECORDED);
+    assert!(covered(&named, &by_sut, &entries, &attr));
+}
