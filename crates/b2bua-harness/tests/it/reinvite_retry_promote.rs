@@ -3,9 +3,13 @@
 //! §20.33; RFC 6337 §3.3). The promotion window holds and the stack sends the
 //! re-INVITE again, as a new transaction, after §14.1's wait for a UAC that
 //! does not own the dialog's Call-ID (0 to 2 s: A's INVITE made her dialog),
-//! or after the `Retry-After`. A re-INVITE of the callee B meanwhile draws
-//! 491, as during the resync. The original and three retries all refused 491
-//! end the call as a refused resync does.
+//! or after a 500's `Retry-After`. A re-INVITE or an UPDATE offer of the
+//! callee B meanwhile draws 491: its relay would ride A's dialog, where the
+//! stack's re-INVITE waits. The original and three retries all refused 491, a
+//! 500 with no `Retry-After` or one past 10 s end the call as a refused resync
+//! does.
+
+use std::time::Duration;
 
 use b2bua_harness::{hangup, settle_until, B2buaSut};
 use call::features::RelayFirst18xStrategy;
@@ -47,6 +51,7 @@ async fn resyncing(name: &str) -> Resyncing {
     let bob = h.agent("bob", "127.0.0.1:5812").await;
     let b2bua =
         B2buaSut::route_all_to_with_18x("127.0.0.1", 5812, RelayFirst18xStrategy::PromotePemTo200)
+            .tune(|c| c.keepalive_interval_sec = 3_600)
             .start(&h, "b2bua", "127.0.0.1:5822")
             .await;
 
@@ -139,6 +144,104 @@ async fn the_callers_500_with_retry_after_is_retried_after_it_and_the_resync_com
     resynced(t, retry).await;
 }
 
+/// B's UPDATE offer in the wait of the resync A refused draws 491 (RFC 3311
+/// §5.2): its relay would ride A's dialog, where the resync's offer is still
+/// the stack's, so A never answers a description the retry then offers her
+/// stale (RFC 3264 §8). The retry then closes the window.
+#[tokio::test(start_paused = true)]
+async fn the_callees_update_offer_in_the_wait_draws_491_and_the_resync_completes() {
+    let mut t = resyncing("reinvite-retry-promote-b-update").await;
+    request_pending(&mut t.resync, &t.alice).await;
+
+    let mut bob_update = t.bob_dialog.request(InDialogMethod::Update, Some(BOB_SECOND)).await;
+    bob_update.expect(491).await;
+
+    let retry = retry_of(&t.resync, &t.alice).await;
+    assert!(NON_OWNER_WAIT_MS.contains(&t.waited()), "the retry waits at most 2 s");
+    resynced(t, retry).await;
+}
+
+/// A's 500 with `Retry-After: 0` holds the promotion: the resync leaves
+/// again after the shortest wait, 10 ms, never on the refusal's own instant.
+#[tokio::test(start_paused = true)]
+async fn the_callers_500_with_retry_after_0_is_retried_after_10_ms() {
+    let mut t = resyncing("reinvite-retry-promote-500-ra0").await;
+    retry_after(&mut t.resync, &t.alice, 0).await;
+
+    let retry = retry_of(&t.resync, &t.alice).await;
+    assert_eq!(t.waited(), 10, "the retry waits the shortest wait, 10 ms");
+    resynced(t, retry).await;
+}
+
+/// A's 491 stating a `Retry-After` holds the promotion all the same: a 491's
+/// wait is §14.1's, so the resync leaves again within 2 s.
+#[tokio::test(start_paused = true)]
+async fn the_callers_491_stating_a_retry_after_is_retried_after_the_14_1_wait() {
+    let mut t = resyncing("reinvite-retry-promote-491-ra").await;
+    t.resync.respond(491, "Request Pending").with_header("Retry-After", "30").await;
+    t.alice.receive("ACK").await;
+
+    let retry = retry_of(&t.resync, &t.alice).await;
+    let waited = t.waited();
+    assert!(NON_OWNER_WAIT_MS.contains(&waited), "the §14.1 wait, at most 2 s: {waited} ms");
+    resynced(t, retry).await;
+}
+
+/// The call ends as on a refused resync: A and B BYE'd.
+async fn resync_fails(t: Resyncing) {
+    t.alice.receive("BYE").await.respond(200, "OK").await;
+    t.bob.receive("BYE").await.respond(200, "OK").await;
+    settle_until(|| t.b2bua.is_reaped()).await;
+    t.b2bua.assert_fully_reaped();
+    t.assert_cdr(CdrEventType::Reject, "promote-pem-to-200:resync-failed");
+    let _ = t.h.finish().await;
+}
+
+/// A's 500 asking a `Retry-After` of 11 s, past the longest wait, is the
+/// resync's answer: no retry, and the call ends as on a refused resync.
+#[tokio::test(start_paused = true)]
+async fn the_callers_500_with_a_retry_after_past_10_s_ends_the_call() {
+    let mut t = resyncing("reinvite-retry-promote-500-ra11").await;
+    retry_after(&mut t.resync, &t.alice, 11).await;
+    resync_fails(t).await;
+}
+
+/// A's 500 stating no `Retry-After` refuses the resync for good: no retry,
+/// and the call ends as on a refused resync.
+#[tokio::test(start_paused = true)]
+async fn the_callers_500_without_retry_after_ends_the_call() {
+    let mut t = resyncing("reinvite-retry-promote-500-bare").await;
+    t.resync.respond(500, "Server Internal Error").await;
+    t.alice.receive("ACK").await;
+    resync_fails(t).await;
+}
+
+/// A copy of A's 491 to the resync reaches the stack once the transaction it
+/// answered is gone (RFC 3261 §17.1.1.2, Timer D), while the retry, one CSeq
+/// up, rings: it refuses a send the retry replaced and is no answer. No
+/// retry leaves, the call is not ended, and A's 2xx to the retry closes the
+/// window.
+#[tokio::test(start_paused = true)]
+async fn a_late_copy_of_the_491_to_the_replaced_send_is_no_answer() {
+    let mut t = resyncing("reinvite-retry-promote-late-491").await;
+    request_pending(&mut t.resync, &t.alice).await;
+    let (alice, b2bua) = (t.alice.addr(), t.b2bua.addr);
+    let refusal =
+        t.h.wire_entries()
+            .into_iter()
+            .rfind(|e| e.from == alice && e.to == b2bua && e.raw.starts_with(b"SIP/2.0 491"))
+            .expect("A's 491 on the wire");
+
+    let mut retry = retry_of(&t.resync, &t.alice).await;
+    retry.respond(180, "Ringing").await;
+    t.h.advance(Duration::from_secs(33)).await;
+    t.alice.try_send_datagram(&refusal.raw, b2bua).await.expect("the copy leaves");
+    t.h.advance(Duration::from_millis(100)).await;
+    assert_eq!(t.alice.drain_tu().await, 0, "no retry and no BYE reach A");
+    assert_eq!(t.bob.drain_tu().await, 0, "no BYE reaches B");
+    resynced(t, retry).await;
+}
+
 /// A refuses the resync re-INVITE and each of its three retries 491: the
 /// fourth 491 is its answer, and the call ends as on a refused resync (A and
 /// B BYE'd).
@@ -152,11 +255,5 @@ async fn the_callers_491_to_the_third_retry_ends_the_call() {
         assert!(NON_OWNER_WAIT_MS.contains(&t.waited()), "each retry waits at most 2 s");
     }
     request_pending(&mut t.resync, &t.alice).await;
-
-    t.alice.receive("BYE").await.respond(200, "OK").await;
-    t.bob.receive("BYE").await.respond(200, "OK").await;
-    settle_until(|| t.b2bua.is_reaped()).await;
-    t.b2bua.assert_fully_reaped();
-    t.assert_cdr(CdrEventType::Reject, "promote-pem-to-200:resync-failed");
-    let _ = t.h.finish().await;
+    resync_fails(t).await;
 }

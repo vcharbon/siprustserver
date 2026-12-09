@@ -4,7 +4,9 @@
 //! stack sends the re-INVITE again, as a new transaction, after §14.1's wait
 //! for a UAC that does not own the dialog's Call-ID (0 to 2 s: A's INVITE made
 //! her dialog), or after the `Retry-After`. A re-INVITE of the replacement
-//! leg meanwhile draws 491, as during the phase. The original and three
+//! leg meanwhile draws 491 from the reroute's own glare rule, as during the
+//! phase; an UPDATE offer of either party draws 491 since the waiting
+//! re-INVITE's offer is the stack's (RFC 3311 §5.2). The original and three
 //! retries all refused 491 take the reroute's failure teardown.
 
 use std::sync::Arc;
@@ -155,6 +157,40 @@ async fn the_callers_491_is_retried_within_2_s_and_the_reroute_completes() {
         NON_OWNER_WAIT_MS.contains(&waited),
         "A's INVITE made her dialog, so the stack waits at most 2 s (RFC 3261 §14.1): {waited} ms"
     );
+    completes(t, retry).await;
+}
+
+/// A's UPDATE offer in the wait of the a-realign re-INVITE she refused draws
+/// 491 (RFC 3311 §5.2): the re-INVITE's offer is still the stack's, so no
+/// answer restates her session before the retry offers it again (RFC 3264
+/// §8). The retry then completes the reroute.
+#[tokio::test(start_paused = true)]
+async fn the_callers_update_offer_in_the_wait_draws_491_and_the_reroute_completes() {
+    let mut t = a_realigning("reinvite-retry-reroute-a-update").await;
+    request_pending(&mut t.a_realign, &t.alice).await;
+
+    let mut alice_update =
+        t.alice_dialog.request(InDialogMethod::Update, Some(ALICE_REALIGN)).await;
+    alice_update.expect(491).await;
+
+    let retry = retry_of(&t.a_realign, &t.alice).await;
+    assert!(NON_OWNER_WAIT_MS.contains(&t.waited()), "the retry waits at most 2 s");
+    completes(t, retry).await;
+}
+
+/// The replacement leg's UPDATE offer in the wait draws 491: its relay would
+/// ride A's dialog, where the stack's offer waits to leave again. The retry
+/// then completes the reroute.
+#[tokio::test(start_paused = true)]
+async fn the_replacement_legs_update_offer_in_the_wait_draws_491_and_the_reroute_completes() {
+    let mut t = a_realigning("reinvite-retry-reroute-c-update").await;
+    request_pending(&mut t.a_realign, &t.alice).await;
+
+    let mut carol_update = t.carol_dialog.request(InDialogMethod::Update, Some(CAROL_SECOND)).await;
+    carol_update.expect(491).await;
+
+    let retry = retry_of(&t.a_realign, &t.alice).await;
+    assert!(NON_OWNER_WAIT_MS.contains(&t.waited()), "the retry waits at most 2 s");
     completes(t, retry).await;
 }
 

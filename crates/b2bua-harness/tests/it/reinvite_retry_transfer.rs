@@ -5,9 +5,11 @@
 //! `Retry-After`. The offerless c-realign re-INVITE toward the target C waits
 //! as the owner of the dialog's Call-ID does (2.1 to 4 s: the stack dialled
 //! C); the a-realign re-INVITE toward the transferee A as one that is not (0 to
-//! 2 s: A's INVITE made her dialog). A re-INVITE of A meanwhile draws 491, as
-//! during the phase. The original and three retries all refused 491 take the
-//! rollback; A's BYE in the wait ends the call with no retry sent.
+//! 2 s: A's INVITE made her dialog). A re-INVITE of A meanwhile draws 491 from
+//! the transfer's own realign guard, as during the phase; an UPDATE offer of
+//! the refusing party in the wait draws 491 since the stack's re-INVITE is
+//! still in progress on its dialog (RFC 3311 §5.2). The original and three retries all refused 491 take
+//! the rollback; A's BYE in the wait ends the call with no retry sent.
 //!
 //! The lost-ACK flow: C's 2xx to the INVITE that dials it offers, the stack's
 //! ACK carrying the answer is lost, and C refuses the c-realign re-INVITE 491
@@ -182,6 +184,26 @@ async fn the_targets_491_is_retried_after_the_owners_wait_and_the_transfer_merge
     merges(t, retry).await;
 }
 
+/// C's UPDATE offer in the wait of the c-realign re-INVITE it refused draws
+/// 491 (RFC 3311 §5.2): the stack's re-INVITE is still in progress on C's
+/// dialog, so the offer is never relayed. The retry then completes the
+/// transfer, C offering in its 2xx what its UPDATE offered.
+#[tokio::test(start_paused = true)]
+async fn the_targets_update_offer_in_the_wait_draws_491_and_the_retry_merges() {
+    let h = Harness::with_transit_delay("reinvite-retry-c-update", 1);
+    let mut t = c_realigning(h, false).await;
+    request_pending(&mut t.c_realign, &t.charlie).await;
+
+    let mut charlie_dialog = t.charlie_uas.dialog();
+    let mut update =
+        charlie_dialog.request(InDialogMethod::Update, Some(CHARLIE_REALIGN_OFFER)).await;
+    update.expect(491).await;
+
+    let retry = retry_of(&t.c_realign, &t.charlie).await;
+    assert!(OWNER_WAIT_MS.contains(&waited_for_charlie(&t)), "the retry waits 2.1 to 4 s");
+    merges(t, retry).await;
+}
+
 /// C's 500 with `Retry-After: 1` holds the transfer: the c-realign re-INVITE
 /// leaves again one second on, and C's 2xx to it completes the transfer.
 #[tokio::test(start_paused = true)]
@@ -323,6 +345,23 @@ async fn the_transferees_491_is_retried_within_2_s_and_the_transfer_merges() {
         NON_OWNER_WAIT_MS.contains(&waited),
         "A's INVITE made her dialog, so the stack waits at most 2 s (RFC 3261 §14.1): {waited} ms"
     );
+    a_answers_and_merges(t, retry).await;
+}
+
+/// A's UPDATE offer in the wait of the a-realign re-INVITE she refused draws
+/// 491 (RFC 3311 §5.2): the re-INVITE's offer is still the stack's, so her
+/// offer reaches no one and no answer restates her session before the retry
+/// offers it again (RFC 3264 §8). The retry then completes the transfer.
+#[tokio::test(start_paused = true)]
+async fn the_transferees_update_offer_in_the_wait_draws_491_and_the_retry_merges() {
+    let (mut t, mut a_realign) = a_realigning("reinvite-retry-a-update").await;
+    request_pending(&mut a_realign, &t.alice).await;
+
+    let mut alice_update = t.alice_dialog.request(InDialogMethod::Update, Some(ALICE_SECOND)).await;
+    alice_update.expect(491).await;
+
+    let retry = retry_of(&a_realign, &t.alice).await;
+    assert!(NON_OWNER_WAIT_MS.contains(&waited_for_alice(&t)), "the retry waits at most 2 s");
     a_answers_and_merges(t, retry).await;
 }
 
