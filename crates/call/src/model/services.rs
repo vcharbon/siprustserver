@@ -22,9 +22,9 @@ pub enum TransferPhase {
     ReferAuthorizing,
     /// C-leg INVITE sent, awaiting its final response.
     CRinging,
-    /// Re-INVITE toward C with A's SDP in flight.
+    /// Offerless re-INVITE toward C in flight.
     CRealigning,
-    /// Re-INVITE toward A with C's endpoint in flight.
+    /// Re-INVITE toward A with C's offer in flight.
     ARealigning,
 }
 

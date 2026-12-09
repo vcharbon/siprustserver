@@ -1,6 +1,7 @@
 //! `referTransfer` — the REFER-driven blind-transfer service. A bridged B leg
 //! REFERs; `/call/refer` authorizes; the B2BUA dials the transfer target C on
-//! held SDP, realigns C to A's SDP, realigns A to C's answer, then merges A↔C
+//! held SDP, asks C for an offer by an offerless re-INVITE, carries it to A and
+//! A's answer back to C in the ACK (ADR-0074), then merges A↔C
 //! and releases B. Once told of C's answer (sipfrag 200), B's BYE ends B alone.
 //!
 //! - `seed` — the CORE_LAYER rules that run BEFORE the transfer slice exists

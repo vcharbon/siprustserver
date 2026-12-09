@@ -24,5 +24,3 @@ Rejected: offering C A's INVITE description, which is stale once she has changed
 - While C's ACK is held, A's realign watchdog runs at most 60·T1 (30 s), inside C's 64·T1
   give-up (§13.3.1.4): `refer_reinvite_answer_sec` above 30 s does not lengthen it.
 - A rollback while C's ACK is held ACKs C with every stream rejected, then BYEs it.
-- The release reroute still dials its replacement from A's INVITE body and offers A the new
-  leg's answer; it does not follow this decision.
