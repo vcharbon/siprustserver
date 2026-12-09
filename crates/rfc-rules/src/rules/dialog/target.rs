@@ -59,7 +59,10 @@ impl Dialog {
     /// target refresh the agent took moves the target once it sends a
     /// reliable provisional, a 2xx, or a request to the refresh's Contact, and
     /// never on an error (RFC 6141 §4.6); a refresh it sent moves it on the
-    /// reliable provisional or 2xx it takes (§4.7, §12.2.1.2).
+    /// reliable provisional or 2xx it takes (§4.7, §12.2.1.2). An ACK the
+    /// agent sends for an INVITE whose final this vantage never carried shows
+    /// a transaction it missed, whose 2xx may have moved the target: the
+    /// target is unknown from there.
     pub(super) fn advance_target(&mut self, msg: &Msg, sent: bool, establishing: bool) {
         let contact = || msg.head.as_deref().map(|h| sniff::name_addr_uri(h, "Contact"));
         let reliable = || msg.head.as_deref().and_then(sniff::rseq_of).is_some();
@@ -67,7 +70,14 @@ impl Dialog {
         let invite = msg.cseq_method.eq_ignore_ascii_case("INVITE");
         let refresh = msg.cseq_method.eq_ignore_ascii_case("UPDATE") || (invite && tagged);
         match (&msg.kind, sent) {
-            (Kind::Request { .. }, true) => self.adopt_addressed_refresh(msg),
+            (Kind::Request { .. }, true) => {
+                let ack = msg.cseq_method.eq_ignore_ascii_case("ACK");
+                if ack && !self.invite_finals_taken.contains(&msg.cseq) {
+                    self.replace_target(None);
+                } else {
+                    self.adopt_addressed_refresh(msg);
+                }
+            }
             (Kind::Request { .. }, false) => {
                 if !(establishing || refresh) || msg.repeat {
                     return;
@@ -114,6 +124,9 @@ impl Dialog {
                 }
             }
             (Kind::Response { status }, false) => {
+                if tagged && invite && *status >= 200 {
+                    self.invite_finals_taken.insert(msg.cseq);
+                }
                 if !tagged || msg.repeat {
                     return;
                 }

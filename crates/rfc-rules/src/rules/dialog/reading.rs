@@ -74,6 +74,8 @@ pub(super) struct Dialog {
     /// CSeqs of the INVITEs on this dialog the agent took a 2xx for: the ACKs
     /// that go to the remote target (§13.2.2.4).
     pub(super) invite_2xx_taken: BTreeSet<u32>,
+    /// CSeqs of the INVITEs on this dialog the agent took a final for.
+    pub(super) invite_finals_taken: BTreeSet<u32>,
     /// The agent sent a 2xx to an INVITE on this dialog.
     pub(super) sent_invite_2xx: bool,
 }

@@ -545,3 +545,16 @@ fn an_unreliable_provisional_to_a_refresh_fixes_no_target() {
     assert_eq!(all.len(), 2, "bob's re-INVITE and alice's BYE: {all:?}");
     assert!(matches!(all[1], Decision::Undecidable(_)), "{all:?}");
 }
+
+/// An ACK for an INVITE this vantage never saw answered shows a missed
+/// transaction whose 2xx may have moved the target: nothing after it is
+/// judged until a message fixes the target again.
+#[test]
+fn an_ack_for_an_unseen_invite_leaves_the_target_unknown() {
+    let elsewhere = "sip:bob@192.0.2.29:5060";
+    let mut msgs = established();
+    msgs.push(request(4_000, Side::Alice, "ACK", elsewhere, "z9hG4bK-a5", 5));
+    msgs.push(request(5_000, Side::Alice, "BYE", elsewhere, "z9hG4bK-b", 6));
+    let all = decisions(&msgs);
+    assert!(matches!(all.last(), Some(Decision::Undecidable(_))), "{all:?}");
+}
