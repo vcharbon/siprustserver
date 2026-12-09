@@ -360,7 +360,7 @@ pub(super) async fn react_in_dialog_request(
             if super::clean_end::ends_own_subscription(st, uas.request()) {
                 super::clean_end::end_cleanly(st, Ending::Notify, now);
             }
-            st.holds.unanswered.push(Box::new(uas));
+            st.holds.unanswered.push(uas);
         }
         "NOTIFY" | "OPTIONS" | "INFO" | "MESSAGE" => {
             let mark = super::probe::mark_of_request(uas.request());

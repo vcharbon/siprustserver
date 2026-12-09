@@ -40,15 +40,11 @@ fn validate_early(
     if count == 0 {
         return Err("Early count must be >= 1");
     }
-    // RFC 3311 §5.1: an UPDATE offer needs the INVITE's answer first, which
-    // only a reliable provisional carries.
     if method == EarlyMethod::Update && !reliable {
-        return Err("an early UPDATE needs reliable provisionals");
+        return Err("an early UPDATE needs reliable provisionals: only they carry the INVITE's answer (RFC 3311 §5.1)");
     }
-    // The callee learns that the caller holds its early dialog only from the
-    // PRACK (RFC 3262).
     if by == Party::Callee && !reliable {
-        return Err("a callee's early request needs reliable provisionals");
+        return Err("a callee's early request needs reliable provisionals: only the PRACK tells it the caller holds its early dialog (RFC 3262)");
     }
     Ok(())
 }
@@ -107,8 +103,6 @@ impl ShapePlan {
                     return Err(err("Reinvite n must be >= 1"));
                 }
             }
-            // C5: an early UPDATE needs a reliable early dialog to attach to
-            // (RFC 3311 §5.1 requires a PRACKed reliable provisional first).
             if matches!(stage, Stage::Script(Script::UpdateEarly))
                 && !matches!(self.establish, Establishment::Reliable)
             {

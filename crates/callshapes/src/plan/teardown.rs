@@ -19,7 +19,7 @@ pub enum Teardown {
     CrossingBye { after: DwellKnob },
     /// The answering callee BYEs once the final gate holds, after the dwell.
     CalleeBye { after: DwellKnob },
-    /// The caller CANCELs the [`Establishment::Held`] call at `at` (RFC 3261
+    /// The caller CANCELs the [`Establishment::Held`](super::Establishment::Held) call at `at` (RFC 3261
     /// §9.1); an answer that crossed the CANCEL is ACKed and BYEd. Only early
     /// stages precede it.
     Cancel(CancelAt),

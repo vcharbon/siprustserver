@@ -67,7 +67,7 @@ pub(super) struct Holds {
     pub(super) pracks: Vec<super::held_pracks::HeldPrack>,
     /// The PRACKs and NOTIFYs taken and never answered, kept so their
     /// retransmissions meet their own transaction.
-    pub(super) unanswered: Vec<Box<ServerTxn>>,
+    pub(super) unanswered: Vec<ServerTxn>,
 }
 
 impl Holds {

@@ -134,6 +134,7 @@ async fn call_shapes() -> Vec<Seed> {
             "cell-tok",
         );
         let plan = generator::plan(&cell, default_binder());
+        plan.waivers().into_iter().for_each(|w| scene.h.waive(w));
         if let ScenarioVerdict::Failure { at, cause } = run_actor_collecting(&plan, &env).await {
             panic!("cell {cell}: failed at {at}: {cause:?}");
         }

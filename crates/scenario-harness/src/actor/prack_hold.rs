@@ -17,7 +17,7 @@ use crate::{ServerTxn, StepError};
 /// becomes of the dialog: the call settles only once it is sent.
 pub(super) async fn answer(st: &mut ActorState<'_>, mut uas: ServerTxn) -> Result<(), StepError> {
     if st.holds.answers.prack_unanswered {
-        st.holds.unanswered.push(Box::new(uas));
+        st.holds.unanswered.push(uas);
         return Ok(());
     }
     let tag = uas.request().to().tag().unwrap_or_default().to_string();
