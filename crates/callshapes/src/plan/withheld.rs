@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use scenario_harness::actor::ActorSpec;
+use scenario_harness::actor::{ActorSpec, Barrier, LegPhase};
 use scenario_harness::WaiverScope;
 use sip_message::DelayedAutomatic;
 
@@ -11,6 +11,12 @@ use super::{ShapePlan, Teardown};
 /// The wait a withheld ACK allows for the system under test's give-up: its
 /// 64·T1 (32 s, RFC 3261 §13.3.1.4) twice over.
 const GIVE_UP_CEILING: Duration = Duration::from_secs(64);
+
+/// The caller took the answer: the gate of her BYE, since the callee's leg,
+/// never acknowledged, confirms only when the system gives up on her ACK.
+pub(super) fn caller_answered() -> Barrier {
+    Barrier::pred("caller_answered", |s| s.leg_at_least("alice", LegPhase::Confirmed))
+}
 
 impl ShapePlan {
     /// The audit waivers the plan's own non-compliant party needs: the caller

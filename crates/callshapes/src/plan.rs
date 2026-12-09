@@ -382,8 +382,8 @@ impl ShapePlan {
                     .push(Goal::new(gate, GoalStep::Bye).after(after.resolve(env)));
             }
             Teardown::AckWithheld { bye: Some(after) } => {
-                b.caller_goals
-                    .push(Goal::new(b.gate.clone(), GoalStep::Bye).after(after.resolve(env)));
+                let bye = Goal::new(withheld::caller_answered(), GoalStep::Bye);
+                b.caller_goals.push(bye.after(after.resolve(env)));
             }
             // Compiled with the answer above.
             Teardown::Cancel(_) | Teardown::AckWithheld { bye: None } => {}
