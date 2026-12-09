@@ -28,8 +28,12 @@
 //! answered an offer of the author itself — refused it or answered it locally
 //! ([`note_absorbed_offer`]) — the author's own next description, stating a
 //! version past that offer's, is restated — a repeat of what the peer holds at
-//! that version, a change at the next. A version the author skipped on its own
-//! account leaves as written: the skip is the author's.
+//! that version, a change at the next. So is the author's own description that
+//! breaks what the peer holds (RFC 3264 §8), early dialog or confirmed: another
+//! username, nettype, addrtype or address under the same sess-id, a version
+//! below the held one, or the held version over another description; the
+//! stack never refuses it. A version the author skipped on its own account
+//! leaves as written: the skip is the author's.
 //!
 //! Inside an early dialog, a description of the stack's own that already
 //! states the next version of the session the dialog carries (an answer it
@@ -233,20 +237,21 @@ fn continue_session(
         && stated(leg).is_some_and(|s| states_next_version(sdp, &s.origin));
     let own = continues_itself(&leg.sdp_session, author, &session_id);
     let skips = own && skips_absorbed(&leg.sdp_session, sdp, absorbed.as_deref());
+    let breaks = own && breaks_what_was_held(&leg.sdp_session, sdp);
     let in_session = match carried {
         Carried::Opening => leg.sdp_session.sent_origin.is_some(),
         _ if carried.in_dialog() => match leg.state() {
             LegState::Confirmed => true,
-            LegState::Trying | LegState::Early => leg.sdp_session.restated || skips,
+            LegState::Trying | LegState::Early => leg.sdp_session.restated || skips || breaks,
             LegState::Terminated => false,
         },
         _ => false,
     };
-    let restated = (in_session && !already_stated && (!own || skips))
+    let restated = (in_session && !already_stated && (!own || skips || breaks))
         .then(|| stated(leg))
         .flatten()
         .and_then(|stated| {
-            let repeat = if skips {
+            let repeat = if skips || breaks {
                 repeats_what_was_held(&leg.sdp_session, sdp)
             } else {
                 carried == Carried::Answering
@@ -356,6 +361,7 @@ pub fn opened(invite: &OutboundSipEffect, author: Author<'_>) -> LegSdpSession {
     LegSdpSession {
         sent_origin: Some(stated.origin),
         sent_media: stated.media,
+        sent_digest: Some(digest(&origin.body_excluding_origin)),
         session_author: match author {
             Author::Leg(from) => Some(from.to_string()),
             Author::Stack => None,
@@ -408,6 +414,24 @@ fn skips_absorbed(state: &LegSdpSession, sdp: &[u8], absorbed: Option<&str>) -> 
         && absorbed.identifies_same_session(&held)
         && held.session_version < absorbed.session_version
         && absorbed.session_version < now.session_version
+}
+
+/// Whether `sdp`, its author's own continuation of the session `state`
+/// carries, breaks what the peer holds under it (RFC 3264 §8): another
+/// username, nettype, addrtype or address under the same sess-id, a version
+/// below the held one, or the held version over another description. The peer
+/// receives it restated: a repeat of what it holds at that version, a change
+/// at the next.
+fn breaks_what_was_held(state: &LegSdpSession, sdp: &[u8]) -> bool {
+    let (Some(now), Some(held)) =
+        (parse_origin(sdp), state.sent_origin.as_deref().and_then(parse_origin_value))
+    else {
+        return false;
+    };
+    let changed = state.sent_digest.is_some_and(|d| d != digest(&now.body_excluding_origin));
+    !now.identifies_same_session(&held)
+        || now.session_version < held.session_version
+        || (now.session_version == held.session_version && changed)
 }
 
 /// Whether `sdp` states the version of the session the peer last received
