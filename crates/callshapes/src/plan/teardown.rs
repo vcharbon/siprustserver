@@ -58,6 +58,9 @@ impl ShapePlan {
             crate::held::compile_cancel(env, b, at);
         } else if let Teardown::PrackWithheld = self.teardown {
             silent::place_unpracked_answer(env, b);
+        } else if let Teardown::PrackUnanswered { .. } = self.teardown {
+            b.gate = silent::caller_rang();
+            crate::held::place_answer(env, b);
         } else {
             crate::held::place_answer(env, b);
         }

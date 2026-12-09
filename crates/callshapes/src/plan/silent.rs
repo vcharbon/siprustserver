@@ -26,6 +26,12 @@ const GIVE_UP_CEILING: Duration = Duration::from_secs(64);
 /// 64·T1 Timer F (32 s), half as much again.
 const KEEPALIVE_GIVE_UP_CEILING: Duration = Duration::from_secs(96);
 
+/// The caller rang: the gate of an answer whose PRACK is never answered, the
+/// callee holding its 2xx until the PRACK arrives (RFC 3262 §3).
+pub(super) fn caller_rang() -> Barrier {
+    Barrier::pred("ringing", |s| s.leg_rang("alice"))
+}
+
 /// The caller took the answer: the gate of her BYE, since the callee's leg,
 /// never acknowledged, confirms only when the system gives up on her ACK.
 pub(super) fn caller_answered() -> Barrier {
