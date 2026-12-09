@@ -245,6 +245,10 @@ pub(super) async fn drive_respond(
     let is_initial = req_method == "INVITE" && txn.request().to().tag().is_none();
     let cseq = txn.request().cseq().seq();
 
+    let policy_answer = (template.is_none()
+        && (200..300).contains(&status)
+        && (req_method == "INVITE" || req_method == "UPDATE"))
+        .then(|| st.uas_answer(&mut txn, None));
     {
         // `respond_template` derives status from the template; an early winner
         // tag was adopted above, so no per-response tag is needed here.
@@ -255,7 +259,7 @@ pub(super) async fn drive_respond(
             {
                 // A policy 2xx to an offer is never bodyless (RFC 3264 §5).
                 txn.respond(status, "OK")
-                    .with_sdp(st.media.answer_sdp().unwrap_or(crate::ANSWER_SDP))
+                    .with_sdp(policy_answer.as_deref().unwrap_or(crate::ANSWER_SDP))
             }
             None if (200..300).contains(&status) => txn.respond(status, "OK"),
             None => txn.respond(status, reject_reason(status)),

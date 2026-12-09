@@ -16,6 +16,7 @@ use super::goals::GoalStep;
 use super::ledger::{ObligationKey, ObligationKind};
 use super::provisional::{final_ready, provisional_ready, reliable_allowed};
 use super::runner::ActorState;
+use super::session::DialogKey;
 use super::state::Observation;
 use crate::{ServerTxn, StepError};
 
@@ -52,7 +53,6 @@ pub(super) async fn ring(
     forks: &'static [&'static str],
     reliable: bool,
 ) -> Result<(), StepError> {
-    let sdp = st.answer_body();
     let framing = st.media.framing();
     let Some(txn) = st.held.as_mut() else {
         return Err(no_held_invite(st.role, "Ring"));
@@ -62,7 +62,9 @@ pub(super) async fn ring(
     let tags: Vec<Option<&'static str>> =
         if forks.is_empty() { vec![None] } else { forks.iter().copied().map(Some).collect() };
     for fork in tags {
-        let mut r = if reliable {
+        let sdp = if reliable { st.held_answer(fork) } else { None };
+        let Some(txn) = st.held.as_mut() else { break };
+        let mut r = if let Some(sdp) = &sdp {
             let key = fork.unwrap_or_default();
             st.offers.provisional_carries(offered, key, true, true);
             txn.respond(183, "Session Progress").reliable(1).framed(framing, sdp)
@@ -82,7 +84,7 @@ pub(super) async fn ring(
     }
     // A non-2xx final of a forked transaction is one rung fork's, as the
     // forking proxy forwards one branch's final (RFC 3261 §16.7): the first's.
-    if let Some(first) = forks.first() {
+    if let (Some(first), Some(txn)) = (forks.first(), st.held.as_mut()) {
         txn.adopt_to_tag(first);
     }
     st.obs.record(Observation::LegEarly { leg: st.role }, Instant::now());
@@ -193,12 +195,16 @@ pub(super) async fn callee_early_request(
     fork: Option<&'static str>,
 ) -> Result<(), StepError> {
     let now = Instant::now();
-    let offer = st.media.reoffer_sdp().unwrap_or(crate::ANSWER_SDP);
     let framing = st.media.framing();
     let Some(txn) = st.held.as_mut() else {
         return Err(no_held_invite(st.role, "EarlyRequest"));
     };
     let tag = early_tag(txn, fork);
+    let session = DialogKey::of(txn.request().from().tag().unwrap_or_default(), &tag);
+    let offer = (method == InDialogMethod::Update).then(|| st.reoffer(session, crate::ANSWER_SDP));
+    let Some(txn) = st.held.as_mut() else {
+        return Err(no_held_invite(st.role, "EarlyRequest"));
+    };
     let dialog = st.early_dialogs.entry(tag.clone()).or_insert_with(|| {
         if fork.is_some() {
             txn.adopt_to_tag(&tag);
@@ -206,7 +212,7 @@ pub(super) async fn callee_early_request(
         txn.dialog()
     });
     let mut req = dialog.send_request(method);
-    if method == InDialogMethod::Update {
+    if let Some(offer) = &offer {
         req = req.framed(framing, offer);
     }
     let (_txn, request) = req.try_send_with_request().await?;

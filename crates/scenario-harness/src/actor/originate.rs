@@ -18,6 +18,7 @@ use super::framing::CarriesBody;
 use super::ledger::{ObligationKey, ObligationKind};
 use super::pacing::Dwell;
 use super::runner::ActorState;
+use super::session::DialogKey;
 use super::state::Observation;
 use crate::StepError;
 
@@ -87,7 +88,8 @@ pub(super) async fn originate_initial_invite(
         })?;
     let mut builder = st.agent.invite(&target);
     if let Some(offer) = st.media.offer_sdp() {
-        builder = builder.framed(st.media.framing(), offer);
+        let offer = st.sessions.invite(offer);
+        builder = builder.framed(st.media.framing(), &offer);
     } else if let Some(body) = st.media.no_offer() {
         let (content_type, bytes, disposition) = body.body();
         builder = builder.with_body(&content_type, bytes);
@@ -239,15 +241,21 @@ pub(super) async fn originate_early(
     method: InDialogMethod,
 ) -> Result<(), StepError> {
     let now = Instant::now();
-    let offer = st.media.reoffer_sdp().unwrap_or(crate::OFFER_SDP);
-    let inv = st.dialogs.pending_invite.as_mut().ok_or_else(|| StepError::UnexpectedKind {
+    let framing = st.media.framing();
+    let no_early = || StepError::UnexpectedKind {
         who: st.role.to_string(),
         detail: format!("early {} with no pending early dialog", method.as_str()),
-    })?;
-    let tag = inv.early_remote_tag().to_string();
+    };
+    let inv = st.dialogs.pending_invite.as_ref().ok_or_else(no_early)?;
+    let (tag, dialog) = (
+        inv.early_remote_tag().to_string(),
+        DialogKey::of(inv.local_tag(), inv.early_remote_tag()),
+    );
+    let offer = (method == InDialogMethod::Update).then(|| st.reoffer(dialog, crate::OFFER_SDP));
+    let inv = st.dialogs.pending_invite.as_mut().ok_or_else(no_early)?;
     let mut req = inv.send_request(method);
-    if method == InDialogMethod::Update {
-        req = req.framed(st.media.framing(), offer);
+    if let Some(offer) = &offer {
+        req = req.framed(framing, offer);
     }
     if !tag.is_empty() {
         req = req.with_to_tag(&tag);
@@ -314,15 +322,18 @@ pub(super) async fn wait_reinvite_retry(retry: &Option<Instant>) {
 /// Shared by [`GoalStep::Update`] and the S6 collision RETRY arm.
 pub(super) async fn originate_update(st: &mut ActorState<'_>) -> Result<(), StepError> {
     let now = Instant::now();
-    let offer = st.media.reoffer_sdp().unwrap_or(crate::OFFER_SDP);
+    let no_dialog = || StepError::UnexpectedKind {
+        who: st.role.to_string(),
+        detail: "Update with no confirmed dialog".to_string(),
+    };
+    let confirmed = st.dialogs.confirmed.as_ref().ok_or_else(no_dialog)?;
+    let session = DialogKey::of(confirmed.local_tag(), confirmed.remote_tag());
+    let offer = st.reoffer(session, crate::OFFER_SDP);
     let (key, dialog_clone) = {
-        let dialog = st.dialogs.confirmed.as_mut().ok_or_else(|| StepError::UnexpectedKind {
-            who: st.role.to_string(),
-            detail: "Update with no confirmed dialog".to_string(),
-        })?;
+        let dialog = st.dialogs.confirmed.as_mut().ok_or_else(no_dialog)?;
         let framing = st.media.framing();
         let _upd =
-            dialog.send_request(InDialogMethod::Update).framed(framing, offer).try_send().await?;
+            dialog.send_request(InDialogMethod::Update).framed(framing, &offer).try_send().await?;
         let cseq = dialog.local_cseq();
         (ObligationKey::new(st.role, ObligationKind::Update, cseq), dialog.clone())
     };

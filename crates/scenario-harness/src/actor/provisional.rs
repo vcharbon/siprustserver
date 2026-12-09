@@ -137,7 +137,6 @@ pub(super) async fn send_provisional(
     st: &mut ActorState<'_>,
     p: Provisional,
 ) -> Result<(), StepError> {
-    let sdp = st.answer_body();
     let framing = st.media.framing();
     let first_on_txn = st.early_provisionals.is_empty();
     let known = st.held.as_deref().and_then(|txn| known_tag(st, txn, p.fork));
@@ -157,12 +156,14 @@ pub(super) async fn send_provisional(
     let key = p.fork.unwrap_or_default();
     let wanted = p.sdp || (reliable && next.is_none());
     let body = st.offers.provisional_carries(offered, key, reliable, wanted);
+    let sdp = if body { st.held_answer(p.fork) } else { None };
+    let Some(txn) = st.held.as_deref_mut() else { return Ok(()) };
     let reason = if p.status == 180 { "Ringing" } else { "Session Progress" };
     let mut r = txn.respond(p.status, reason);
     if let Some(tag) = p.fork {
         r = r.with_to_tag(tag);
     }
-    if body {
+    if let Some(sdp) = &sdp {
         r = r.framed(framing, sdp);
     }
     if let Some(rseq) = rseq {

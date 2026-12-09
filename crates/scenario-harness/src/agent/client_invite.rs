@@ -275,6 +275,11 @@ impl ClientInvite {
         &self.dialog.remote_tag
     }
 
+    /// The INVITE's own (From) tag: this end's tag on every dialog it creates.
+    pub fn local_tag(&self) -> &str {
+        &self.dialog.local_tag
+    }
+
     /// The confirmed [`Dialog`] a FORK's 2xx establishes, keyed by the
     /// response's OWN To-tag rather than the shared dialog state (which tracks
     /// the §13.2.2.4 winner): a losing fork's late 2xx is ACKed and BYE'd on

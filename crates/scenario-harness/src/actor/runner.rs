@@ -37,6 +37,7 @@ use super::originate::{
 };
 use super::react::{default_react, react_queued};
 use super::script::{goal_arm_enabled, requeue_parked};
+use super::session::DialogKey;
 use super::shared_endpoint::{EndpointHandle, Inbox};
 use super::state::{Observation, ObservedState};
 use crate::realcall::{CallCtx, CallScope, ChallengeResponder};
@@ -117,7 +118,10 @@ pub struct ActorState<'c> {
     /// The answered INVITE a losing fork's late 200 still owes, and that
     /// fork's tag: sent once the winner's ACK confirms the leg, so the peer
     /// meets it as the later dialog whatever the network loses.
-    pub(super) late_loser: Option<(Box<ServerTxn>, &'static str)>,
+    pub(super) late_loser: Option<Box<(ServerTxn, &'static str)>>,
+    /// The session descriptions this endpoint sent, per dialog. Boxed: the
+    /// endpoint holds its state for the call.
+    pub(super) sessions: Box<super::session::Sessions>,
     /// The early dialogs this callee sent requests on, by local tag: the dialog its 2xx confirms
     /// continues that dialog's CSeq (RFC 3261 §12.2.1.1).
     pub(super) early_dialogs: HashMap<String, Dialog>,
@@ -318,6 +322,7 @@ impl<'c> ActorState<'c> {
             rerung: 0,
             unpracked: HashMap::new(),
             late_loser: None,
+            sessions: Default::default(),
             early_dialogs: HashMap::new(),
             pracked_rseqs: HashSet::new(),
             trains: Default::default(),
@@ -393,10 +398,42 @@ impl<'c> ActorState<'c> {
             .map(|d| Duration::from_millis(d.delay_ms))
     }
 
-    /// The SDP an INVITE/UPDATE is answered with: this endpoint's media, else the crate default,
-    /// so an answer to an INVITE is never bodyless (RFC 3264 §5), [`MediaState::none`] included.
-    pub(super) fn answer_body(&self) -> &'static str {
-        self.media.answer_sdp().unwrap_or(crate::ANSWER_SDP)
+    /// The description this endpoint sends on `dialog` in a response or an
+    /// ACK or PRACK: its answer to `offer`, or, where the request it answers
+    /// made none, its own description as the offer. Out of its media, else the
+    /// crate default, so an answer to an INVITE is never bodyless (RFC 3264
+    /// §5), [`MediaState::none`] included.
+    pub(super) fn answer_to(&mut self, dialog: DialogKey, offer: Option<&[u8]>) -> String {
+        let own = self.media.answer_sdp().unwrap_or(crate::ANSWER_SDP);
+        match offer {
+            Some(offer) => self.sessions.answer(dialog, own, offer),
+            None => self.sessions.offer(dialog, own),
+        }
+    }
+
+    /// The description `uas`'s response under `tag` carries, under its own tag
+    /// where `tag` is `None`.
+    pub(super) fn uas_answer(&mut self, uas: &mut ServerTxn, tag: Option<&str>) -> String {
+        let dialog = DialogKey::of_uas(uas, tag);
+        let offer = uas.request().sdp().map(<[u8]>::to_vec);
+        self.answer_to(dialog, offer.as_deref())
+    }
+
+    /// The description the held INVITE's response under `fork` carries, under
+    /// the transaction's own tag where `fork` is `None`; `None` with no held
+    /// INVITE.
+    pub(super) fn held_answer(&mut self, fork: Option<&str>) -> Option<String> {
+        let txn = self.held.as_deref_mut()?;
+        let dialog = DialogKey::of_uas(txn, fork);
+        let offer = txn.request().sdp().map(<[u8]>::to_vec);
+        Some(self.answer_to(dialog, offer.as_deref()))
+    }
+
+    /// The offer this endpoint makes on `dialog` in a request of its own: its
+    /// session description, else `fallback`.
+    pub(super) fn reoffer(&mut self, dialog: DialogKey, fallback: &'static str) -> String {
+        let own = self.media.reoffer_sdp().unwrap_or(fallback);
+        self.sessions.offer(dialog, own)
     }
 }
 

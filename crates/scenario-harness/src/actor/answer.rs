@@ -125,7 +125,7 @@ pub(super) fn discharge_on_teardown(st: &mut ActorState<'_>, now: Instant) {
 /// respond-200 path shared by the timed answer, the reactive re-INVITE/UPDATE
 /// arm, and the immediate-answer disposition. Always carries SDP on an
 /// answer-to-INVITE/UPDATE (never a bodyless 200, RFC 3264 §5); callers pass the
-/// media-resolved answer via [`ActorState::answer_body`].
+/// media-resolved answer via [`ActorState::uas_answer`].
 pub(super) async fn respond_200_sdp(
     uas: &mut ServerTxn,
     framing: Framing,
@@ -153,7 +153,6 @@ pub(super) async fn answer_initial_invite(
     mut uas: ServerTxn,
     fork: Option<ForkAnswer>,
 ) -> Result<(), StepError> {
-    let sdp = st.answer_body();
     let framing = st.media.framing();
     let offered = uas.request().sdp().is_some();
     let key = match fork.as_ref().map(|f| f.winner) {
@@ -167,14 +166,16 @@ pub(super) async fn answer_initial_invite(
         }
         None => Some(""),
     };
+    let carries = key.is_none_or(|k| st.offers.final_carries(offered, k));
+    let sdp = carries.then(|| st.uas_answer(&mut uas, None));
     let mut ok = uas.respond(200, "OK");
-    if key.is_none_or(|k| st.offers.final_carries(offered, k)) {
+    if let Some(sdp) = &sdp {
         ok = ok.framed(framing, sdp);
     }
     ok.try_send().await?;
     note_uas_answered(st, &uas);
     if let Some(loser) = fork.and_then(|f| f.loser_late_200) {
-        st.late_loser = Some((Box::new(uas), loser));
+        st.late_loser = Some(Box::new((uas, loser)));
     }
     st.feed.on_answer_sent.stamp(st.ctx);
     Ok(())
@@ -184,12 +185,13 @@ pub(super) async fn answer_initial_invite(
 /// arrived: under the losing fork's own tag on the same transaction, the
 /// txn's sticky tag staying the winner's (RFC 3261 §13.2.2.4).
 pub(super) async fn send_late_loser(st: &mut ActorState<'_>) -> Result<(), StepError> {
-    let Some((mut uas, loser)) = st.late_loser.take() else { return Ok(()) };
-    let sdp = st.answer_body();
+    let Some(late) = st.late_loser.take() else { return Ok(()) };
+    let (mut uas, loser) = *late;
     let framing = st.media.framing();
     let offered = uas.request().sdp().is_some();
+    let sdp = st.offers.final_carries(offered, loser).then(|| st.uas_answer(&mut uas, Some(loser)));
     let mut late = uas.respond(200, "OK").with_to_tag(loser);
-    if st.offers.final_carries(offered, loser) {
+    if let Some(sdp) = &sdp {
         late = late.framed(framing, sdp);
     }
     late.try_send().await
@@ -301,7 +303,6 @@ pub(super) async fn apply_disposition(
                         .to_string(),
                 });
             }
-            let sdp = st.answer_body();
             let framing = st.media.framing();
             let offered = uas.request().sdp().is_some();
             for tag in tags {
@@ -309,10 +310,11 @@ pub(super) async fn apply_disposition(
                     // RFC 3262 §3: each fork's reliable 183 carries its own RSeq
                     // space (RSeq:1 per early dialog) + the answer SDP.
                     st.offers.provisional_carries(offered, tag, true, true);
+                    let sdp = st.uas_answer(&mut uas, Some(tag));
                     uas.respond(183, "Session Progress")
                         .with_to_tag(tag)
                         .reliable(1)
-                        .framed(framing, sdp)
+                        .framed(framing, &sdp)
                         .try_send()
                         .await?;
                     st.unpracked.entry((*tag).to_string()).or_insert(now);
@@ -352,9 +354,13 @@ pub(super) async fn apply_disposition(
             if !reliable_allowed(&uas) =>
         {
             let offered = uas.request().sdp().is_some();
+            let sdp = st
+                .offers
+                .provisional_carries(offered, "", false, true)
+                .then(|| st.uas_answer(&mut uas, None));
             let mut r = uas.respond(183, "Session Progress");
-            if st.offers.provisional_carries(offered, "", false, true) {
-                r = r.framed(st.media.framing(), st.answer_body());
+            if let Some(sdp) = &sdp {
+                r = r.framed(st.media.framing(), sdp);
             }
             r.try_send().await?;
             st.early_provisionals.sent(String::new());
@@ -362,12 +368,12 @@ pub(super) async fn apply_disposition(
             answer_initial_invite(st, uas, None).await?;
         }
         Disposition::ReliableAnswer | Disposition::ReliableAnswerEarlyUpdate => {
-            let sdp = st.answer_body();
             let framing = st.media.framing();
             st.offers.provisional_carries(uas.request().sdp().is_some(), "", true, true);
+            let sdp = st.uas_answer(&mut uas, None);
             uas.respond(183, "Session Progress")
                 .reliable(1)
-                .framed(framing, sdp)
+                .framed(framing, &sdp)
                 .try_send()
                 .await?;
             st.unpracked.insert(uas.dialog().local_tag().to_string(), now);

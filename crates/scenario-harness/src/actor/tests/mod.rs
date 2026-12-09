@@ -14,6 +14,7 @@ mod bye_refused;
 mod cancel_race;
 mod clean_end;
 mod client_retransmit;
+mod computed_answer;
 mod delta_request;
 mod delta_response;
 mod dialog_refusal;

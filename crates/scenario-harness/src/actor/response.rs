@@ -17,6 +17,7 @@ use super::held_acks::HeldAck;
 use super::ledger::{ObligationKey, ObligationKind};
 use super::reneg_done::{complete_originated_reinvite, refused_reneg};
 use super::runner::ActorState;
+use super::session::DialogKey;
 use super::state::{Observation, SubflowState};
 use super::{Dwell, GoalStep};
 use crate::agent::InviteResponseFate;
@@ -52,7 +53,7 @@ async fn absorb_establishing_provisional(
     if let Some(rseq) = reliable_rseq(resp) {
         let fork = resp.to().tag().map(str::to_owned).unwrap_or_default();
         if st.pracked_rseqs.insert((fork.to_string(), rseq)) {
-            let answer = st.offers.prack_answers(resp).then(|| delayed_answer(st));
+            let answer = st.offers.prack_answers(resp).then(|| delayed_answer(st, resp));
             if !st.holds.answers.prack.is_zero() {
                 super::held_pracks::hold(st, resp.clone(), answer);
                 return Ok(());
@@ -197,7 +198,7 @@ pub(super) async fn react_response(
                     st.feed.on_answer_rx.stamp(st.ctx);
                     // ACK the 2xx and register the confirmed dialog with NO await
                     // between (the drop-safety rule).
-                    let answer = st.offers.ack_answers(&resp).then(|| delayed_answer(st));
+                    let answer = st.offers.ack_answers(&resp).then(|| delayed_answer(st, &resp));
                     let (ct, body) = answer.unzip();
                     let (mut dialog, ack_sent) = inv
                         .ack_typed_reporting(ct.as_deref(), &body.unwrap_or_default(), &[])
@@ -276,7 +277,7 @@ pub(super) async fn react_response(
             if is_losing_fork {
                 if let Some(inv) = st.dialogs.won_invite.as_ref() {
                     let mut fork = inv.fork_dialog(&st.agent, &resp);
-                    let answer = st.offers.ack_answers(&resp).then(|| delayed_answer(st));
+                    let answer = st.offers.ack_answers(&resp).then(|| delayed_answer(st, &resp));
                     let body = answer.as_ref().map(|(ct, b)| (ct.as_str(), b.clone()));
                     fork.try_ack_carrying(resp.cseq().seq(), body, &[]).await?;
                     let _bye = fork.send_request(InDialogMethod::Bye).try_send().await?;
@@ -306,9 +307,17 @@ pub(super) async fn react_response(
         // CSeq of a re-INVITE THIS leg originated.
         if (200..300).contains(&resp.status()) && st.dialogs.confirmed.is_some() {
             let cseq = resp.cseq().seq();
-            let default = delayed_offer_answer(st, &resp);
-            let sdp =
-                resolve_ack_body(&mut st.reinvite_ack_bodies, st.goals.next_step(), default, cseq);
+            let default = if st.reinvite_ack_bodies.contains_key(&cseq) {
+                None
+            } else {
+                delayed_offer_answer(st, &resp)
+            };
+            let sdp = resolve_ack_body(
+                &mut st.reinvite_ack_bodies,
+                st.goals.next_step(),
+                default.as_deref(),
+                cseq,
+            );
             // A declared delayed automatic scoped to THIS transaction holds the
             // ACK: schedule it on the reactor's own arm — the goal cursor keeps
             // running, so the actor's traffic DURING the hold (the deviation's
@@ -459,13 +468,14 @@ pub(super) async fn react_response(
 /// offered (§13.2.1). An INVITE whose transaction is no longer retained (a
 /// re-surfaced 2xx) reads as the offer-in-INVITE form; the per-CSeq cache
 /// re-emits the first ACK's body.
-fn delayed_offer_answer(st: &ActorState<'_>, resp: &SipResponse) -> Option<&'static str> {
+fn delayed_offer_answer(st: &mut ActorState<'_>, resp: &SipResponse) -> Option<String> {
     let we_offered = st
         .sent_reinvite_txns
         .get(&resp.cseq().seq())
         .and_then(crate::InDialogTxn::sent_invite)
         .is_none_or(|req| req.sdp().is_some());
-    (!we_offered && resp.sdp().is_some()).then(|| st.answer_body())
+    let offer = resp.sdp().filter(|_| !we_offered)?;
+    Some(st.answer_to(DialogKey::of_message(resp.from().tag(), resp.to().tag()), Some(offer)))
 }
 
 /// The body of the ACK to an in-dialog INVITE 2xx: the pending
@@ -495,8 +505,10 @@ pub(super) fn resolve_ack_body(
 /// The answer this caller's PRACK or ACK carries to the offer a callee made
 /// on its INVITE with none (RFC 3262 §5, RFC 3261 §13.2.2.4): its own
 /// description, framed as it frames every one.
-fn delayed_answer(st: &ActorState<'_>) -> (String, Vec<u8>) {
-    st.media.framing().frame(st.answer_body()).into_body()
+fn delayed_answer(st: &mut ActorState<'_>, resp: &SipResponse) -> (String, Vec<u8>) {
+    let dialog = DialogKey::of_message(resp.from().tag(), resp.to().tag());
+    let sdp = st.answer_to(dialog, resp.sdp());
+    st.media.framing().frame(&sdp).into_body()
 }
 
 /// The `RSeq` of a reliable provisional (RFC 3262) — `Some(rseq)` iff `resp`

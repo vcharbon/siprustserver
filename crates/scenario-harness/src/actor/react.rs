@@ -304,7 +304,7 @@ pub(super) async fn react_in_dialog_request(
                 st.obs.record(Observation::LegConfirmed { leg: st.role }, now);
                 st.ctx.anchor(&st.agent, "ack", uas.request());
                 st.feed.on_ack_rx.stamp(st.ctx);
-                let loser = st.late_loser.as_ref().map(|(_, tag)| *tag);
+                let loser = st.late_loser.as_ref().map(|late| late.1);
                 if loser.is_some_and(|l| uas.request().to().tag() != Some(l)) {
                     super::answer::send_late_loser(st).await?;
                 }
@@ -413,7 +413,8 @@ pub(super) async fn react_in_dialog_request(
             // also PRACKed (MUST-014); if the UPDATE raced ahead of the PRACK
             // the PRACK arm releases it instead.
             if st.hold_for_early_update {
-                respond_200_sdp(&mut uas, st.media.framing(), st.answer_body()).await?;
+                let sdp = st.uas_answer(&mut uas, None);
+                respond_200_sdp(&mut uas, st.media.framing(), &sdp).await?;
                 st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
                 st.early_updated = true;
                 maybe_answer_held_invite(st).await?;
@@ -498,7 +499,8 @@ pub(super) async fn answer_reoffer(
     mut uas: ServerTxn,
 ) -> Result<(), StepError> {
     let now = Instant::now();
-    respond_200_sdp(&mut uas, st.media.framing(), st.answer_body()).await?;
+    let sdp = st.uas_answer(&mut uas, None);
+    respond_200_sdp(&mut uas, st.media.framing(), &sdp).await?;
     if uas.request().method().as_str() != "INVITE" {
         return Ok(());
     }
