@@ -229,6 +229,7 @@ impl<'a> Reading<'a> {
                     cseq: msg.cseq,
                     method: method.to_ascii_uppercase(),
                     request_sent_by_agent: sent,
+                    dialog: dialog.to_string(),
                 };
                 if state.round_at.contains_key(&round_key) {
                     return;
@@ -251,12 +252,9 @@ impl<'a> Reading<'a> {
                 }
                 // A response travels opposite to the request it answers.
                 let request_sent_by_agent = !sent;
-                let round_key = RoundKey {
-                    cseq: msg.cseq,
-                    method: msg.cseq_method.to_ascii_uppercase(),
-                    request_sent_by_agent,
-                };
-                match state.round_at.get(&round_key).copied() {
+                let round =
+                    RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, !sent, dialog);
+                match round {
                     Some(ri) => {
                         let same_dialog = state.rounds[ri].offer_dialog.is_empty()
                             || state.rounds[ri].offer_dialog == dialog;
@@ -362,9 +360,8 @@ impl<'a> Reading<'a> {
     ) {
         // An ACK rides the INVITE transaction, and the agent that sent
         // the ACK is the one that sent that INVITE.
-        let round_key =
-            RoundKey { cseq: msg.cseq, method: "INVITE".to_string(), request_sent_by_agent: sent };
-        let round = state.round_at.get(&round_key).map(|i| &state.rounds[*i]);
+        let round = RoundKey::lookup(&state.round_at, msg.cseq, "INVITE", sent, dialog)
+            .map(|i| &state.rounds[i]);
         let slot = (msg.cseq, sent, dialog);
         if sent && !state.offered_reliably.contains(&slot) {
             if let Some(ri) = state.delayed_at.get(&slot) {

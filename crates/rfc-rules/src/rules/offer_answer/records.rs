@@ -14,13 +14,38 @@ pub(super) struct AgentKey<'a> {
 }
 
 /// The transaction an offer rode, as ONE agent sees it: the CSeq number, the
-/// method, and whether THIS agent sent the request that carried it.
+/// method, whether THIS agent sent the request that carried it, and the
+/// request's dialog.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct RoundKey {
     pub(super) cseq: u32,
     /// The method, ASCII-uppercased — the wire may spell it either way.
     pub(super) method: String,
     pub(super) request_sent_by_agent: bool,
+    /// The request's To-tag, empty on a request that creates its dialog:
+    /// each dialog numbers its own requests (RFC 3261 §12.2.1.1), so two
+    /// forks' early dialogs may each carry a request of one CSeq.
+    pub(super) dialog: String,
+}
+
+impl RoundKey {
+    /// The key of the round a response or ACK on `dialog` closes: the
+    /// round of its own dialog, else of the request that created it.
+    pub(super) fn lookup(
+        rounds: &BTreeMap<RoundKey, usize>,
+        cseq: u32,
+        method: &str,
+        request_sent_by_agent: bool,
+        dialog: &str,
+    ) -> Option<usize> {
+        let key = |dialog: &str| RoundKey {
+            cseq,
+            method: method.to_ascii_uppercase(),
+            request_sent_by_agent,
+            dialog: dialog.to_string(),
+        };
+        rounds.get(&key(dialog)).or_else(|| rounds.get(&key(""))).copied()
+    }
 }
 
 /// One offer/answer round as one agent drove it.
