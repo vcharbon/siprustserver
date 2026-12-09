@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use scenario_harness::actor::{
     phase, ActorSpec, Barrier, BodyExpect, Branch, CtxFeed, Disposition, Expect, Goal, GoalStep,
-    LegPhase, MediaState,
+    LegPhase, MediaState, Provisional,
 };
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::{Agent, ANSWER_SDP};
@@ -107,8 +107,11 @@ pub(crate) fn compile_early(
         (Party::Callee, Establishment::Held { forks, .. }) => forks.early_fork(),
         _ => None,
     };
+    let crossing = method == EarlyMethod::UpdateCrossingPrack;
     let (method, name) = match method {
-        EarlyMethod::Update => (InDialogMethod::Update, "UPDATE"),
+        EarlyMethod::Update | EarlyMethod::UpdateCrossingPrack => {
+            (InDialogMethod::Update, "UPDATE")
+        }
         EarlyMethod::Info => (InDialogMethod::Info, "INFO"),
     };
     let sent = |g: &Goal| matches!(g.step, GoalStep::EarlyRequest { method: m, .. } if m == method);
@@ -120,12 +123,23 @@ pub(crate) fn compile_early(
         let guard =
             if i == 0 { b.gate.clone() } else { answered("early_exchanged", role, name, base + i) };
         let guard = own_finals_in(guard, role);
+        if crossing && i == 0 {
+            let provisional = Provisional {
+                fork,
+                status: 180,
+                sdp: false,
+                reliable: true,
+                prack_answer_after: Duration::ZERO,
+            };
+            b.goals_mut(role).push(Goal::new(guard.clone(), GoalStep::Provisional(provisional)));
+        }
         let step = GoalStep::EarlyRequest { method, fork };
         let goal = if unheard {
             Goal::new(rang_and(guard), step).unless(ring_unheard())
         } else {
             Goal::new(guard, step)
         };
+        let goal = if crossing && i == 0 { goal.after(TRANSIT * 3 / 2) } else { goal };
         b.goals_mut(role).push(goal);
     }
     if method == InDialogMethod::Update {

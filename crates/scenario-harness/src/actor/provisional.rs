@@ -58,6 +58,8 @@ pub(super) struct Trains {
     /// The early dialogs whose outstanding reliable provisional carried a
     /// session description.
     pub(super) offered: HashSet<String>,
+    /// The early dialogs a PRACK reached: the caller holds each (RFC 3262 §3).
+    pub(super) pracked: HashSet<String>,
     /// How long after its arrival the PRACK of `(tag, RSeq)` is answered.
     pub(super) prack_holds: HashMap<(String, u32), Duration>,
     /// PRACKs taken whose `200` is held, with when it is due and the
@@ -72,6 +74,7 @@ impl Trains {
     pub(super) fn reset(&mut self) {
         self.rseq.clear();
         self.offered.clear();
+        self.pracked.clear();
         self.prack_holds.clear();
     }
 

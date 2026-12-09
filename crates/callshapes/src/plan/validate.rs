@@ -40,7 +40,10 @@ fn validate_early(
     if count == 0 {
         return Err("Early count must be >= 1");
     }
-    if method == EarlyMethod::Update && !reliable {
+    if method == EarlyMethod::UpdateCrossingPrack && by != Party::Callee {
+        return Err("the PRACK an UPDATE crosses is the caller's, so the UPDATE is the callee's");
+    }
+    if method != EarlyMethod::Info && !reliable {
         return Err("an early UPDATE needs reliable provisionals: only they carry the INVITE's answer (RFC 3311 §5.1)");
     }
     if by == Party::Callee && !reliable {

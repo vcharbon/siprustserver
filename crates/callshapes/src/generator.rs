@@ -57,6 +57,9 @@ pub enum Early {
     Update,
     /// Two bodiless INFOs.
     Info,
+    /// The callee's two UPDATE offers, the first crossing the caller's PRACK
+    /// of a second reliable provisional.
+    UpdateCrossingPrack,
 }
 
 /// The request sent once the call is answered; a BYE there means the
@@ -171,7 +174,7 @@ pub struct Cell {
 }
 
 const SENDERS: [Sender; 2] = [Sender::Caller, Sender::Callee];
-const EARLIES: [Early; 3] = [Early::None, Early::Update, Early::Info];
+const EARLIES: [Early; 4] = [Early::None, Early::Update, Early::Info, Early::UpdateCrossingPrack];
 const AFTERS: [AfterAnswer; 15] = [
     AfterAnswer::Reinvite,
     AfterAnswer::Update,
@@ -330,7 +333,10 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
     {
         return Err("a CANCEL before the provisional leaves no early dialog to send on");
     }
-    if cell.early == Early::Update && !cell.reliable {
+    if cell.early == Early::UpdateCrossingPrack && cell.sender == Sender::Caller {
+        return Err("the PRACK an UPDATE crosses is the caller's, so the UPDATE is the callee's");
+    }
+    if matches!(cell.early, Early::Update | Early::UpdateCrossingPrack) && !cell.reliable {
         return Err("RFC 3311 §5.1: an early UPDATE offer needs the INVITE's answer, \
                     which only a reliable provisional carries");
     }
@@ -381,6 +387,11 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         Early::Info => {
             stages.push(Stage::Early { by, method: EarlyMethod::Info, count: EARLY_COUNT })
         }
+        Early::UpdateCrossingPrack => stages.push(Stage::Early {
+            by,
+            method: EarlyMethod::UpdateCrossingPrack,
+            count: EARLY_COUNT,
+        }),
     }
     let glare = |caller, callee| Stage::Glare { caller, callee };
     let (reinvite, update) = (Script::Reinvite { n: 1 }, Script::UpdatePostConnect);
@@ -528,6 +539,7 @@ impl fmt::Display for Cell {
             Early::None => "none",
             Early::Update => "update",
             Early::Info => "info",
+            Early::UpdateCrossingPrack => "update-x-prack",
         };
         let after = match self.after {
             AfterAnswer::Reinvite => "reinvite",

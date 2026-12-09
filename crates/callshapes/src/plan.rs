@@ -158,6 +158,11 @@ pub enum EarlyMethod {
     Update,
     /// A bodiless INFO.
     Info,
+    /// The callee's UPDATE offer, the first one sent a hop and a half behind a
+    /// second, bodiless reliable provisional, so the caller's PRACK of that one
+    /// crosses it toward the SUT (RFC 3262 §3, RFC 3311 §5.1). The callee's
+    /// alone.
+    UpdateCrossingPrack,
 }
 
 /// An in-dialog script or a dialog-changing transfer — the chainable stages

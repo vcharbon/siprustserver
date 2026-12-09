@@ -40,6 +40,7 @@ pub(super) async fn react_prack(
     if let Some(tag) = &prack_tag {
         st.unpracked.remove(tag);
         st.trains.offered.remove(tag);
+        st.trains.pracked.insert(tag.clone());
     }
     super::prack_hold::answer(st, uas).await?;
     st.obs.record(arrived, now);

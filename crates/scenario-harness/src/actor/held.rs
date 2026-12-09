@@ -184,10 +184,14 @@ pub(super) async fn reject_held(
 }
 
 /// Whether a callee's `GoalStep::EarlyRequest` on `fork` may fire: the
-/// INVITE is held and that early dialog's reliable provisional is PRACKed,
-/// so the caller holds the dialog (RFC 3262 §3, RFC 3311 §5.1).
+/// INVITE is held and a PRACK reached that early dialog, so the caller holds
+/// it (RFC 3262 §3, RFC 3311 §5.1); a later reliable provisional's PRACK may
+/// still be in flight.
 pub(super) fn early_request_ready(st: &ActorState<'_>, fork: Option<&str>) -> bool {
-    st.held.as_ref().is_some_and(|txn| !st.unpracked.contains_key(&early_tag(txn, fork)))
+    st.held.as_ref().is_some_and(|txn| {
+        let tag = early_tag(txn, fork);
+        st.trains.pracked.contains(&tag) || !st.unpracked.contains_key(&tag)
+    })
 }
 
 /// A callee's request on the early dialog of `fork` of its held INVITE. The
