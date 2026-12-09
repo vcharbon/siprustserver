@@ -37,7 +37,7 @@ pub struct NameSite {
 }
 
 /// Every occurrence of a surviving name ([`name_survivors`]), protocol text
-/// and media types left unread ([`super::without_vocabulary`]).
+/// and media types left unread.
 pub fn name_survivor_sites(raw: &Flows, anonymised: &Flows, scope: &Scope) -> Vec<NameSite> {
     let needles = needles(raw, scope);
     let search = BoundedSubs::new(needles.iter().map(|(n, _)| (n.clone(), n.clone())).collect());
