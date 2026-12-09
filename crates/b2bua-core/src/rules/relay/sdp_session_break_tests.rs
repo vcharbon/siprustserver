@@ -40,9 +40,11 @@ fn the_held_version_over_another_description_is_restated_one_up() {
     assert_eq!(out, sdp("bob 202 6 IN IP4 192.0.2.2", 20002));
 }
 
+/// The moved origin's own version, three past the held one, is not what the
+/// far party receives: it receives the held one's next.
 #[test]
 fn another_address_or_username_under_the_sess_id_keeps_the_held_origin() {
-    for moved in ["bob 202 6 IN IP4 192.0.2.9", "bob-2 202 6 IN IP4 192.0.2.2"] {
+    for moved in ["bob 202 9 IN IP4 192.0.2.9", "bob-2 202 9 IN IP4 192.0.2.2"] {
         let mut c = held();
         let out = from_bob(&mut c, moved, 20002);
         assert_eq!(out, sdp("bob 202 6 IN IP4 192.0.2.2", 20002), "{moved}");
@@ -84,4 +86,101 @@ fn the_decoded_call_keeps_the_dialog_restated_after_a_break() {
     assert_eq!(decoded.a_leg.sdp_session, c.a_leg.sdp_session);
     let out = from_bob(&mut decoded, "bob 202 9 IN IP4 192.0.2.2", 20004);
     assert_eq!(out, sdp("bob 202 7 IN IP4 192.0.2.2", 20004));
+}
+
+/// The same inside an early dialog, whose session state is the dialog's own:
+/// the caller's description in `f1` of `b-1`, changed under the version her
+/// INVITE stated, is restated one up, and the decoded call keeps that
+/// dialog's state and restates her next description above it.
+#[test]
+fn the_decoded_call_keeps_an_early_dialog_restated_after_a_break() {
+    let mut c = forked();
+    let changed = sdp("alice 1 1 IN IP4 192.0.2.1", 10002);
+    let out = in_f1(&mut c, Author::Leg("a"), Carried::InDialog, &changed);
+    assert_eq!(out, sdp("alice 1 2 IN IP4 192.0.2.1", 10002));
+    let codec = MsgpackCodec::new();
+    let mut decoded = codec.decode(&codec.encode(&c).unwrap()).unwrap();
+    assert_eq!(decoded.b_legs[0].dialogs, c.b_legs[0].dialogs);
+    let restated = |d: &call::Dialog| d.sdp_session.as_ref().is_some_and(|s| s.restated);
+    assert!(decoded.b_legs[0].dialogs.iter().any(restated), "f1 holds the restatement");
+    let next = sdp("alice 1 9 IN IP4 192.0.2.1", 10004);
+    let out = in_f1(&mut decoded, Author::Leg("a"), Carried::InDialog, &next);
+    assert_eq!(out, sdp("alice 1 3 IN IP4 192.0.2.1", 10004));
+}
+
+/// `b-1`'s peer opened `b-1`'s own dialog toward `a`: `a`'s descriptions
+/// reach `b-1` under `a`'s session, as written.
+fn alice_opens_on_b1(c: &mut Call) {
+    let opening = sdp("alice 101 1 IN IP4 192.0.2.1", 10000);
+    let out = send(c, "b-1", Author::Leg("a"), Carried::Opening, &opening);
+    assert_eq!(out, opening);
+}
+
+/// Under a policy re-serializing a peer's description once the call has a
+/// restatement, the far party's re-offer leaves as written while nothing is
+/// restated.
+#[test]
+fn a_compliant_reoffer_leaves_as_written_in_a_call_without_restatement() {
+    let mut c = held();
+    alice_opens_on_b1(&mut c);
+    let reoffer = sdp("alice 101 2 IN IP4 192.0.2.1", 10002);
+    let out =
+        send_in(&mut c, "b-1", Author::Leg("a"), Carried::InDialog, &reoffer, SdpForm::Canonical);
+    assert_eq!(out, reoffer);
+}
+
+/// Mending a party's own break is no restatement of the call: under the same
+/// policy, the far party's compliant re-offer still leaves as written, and the
+/// breaking party's next description leaves as it wrote it but for its `o=`.
+#[test]
+fn a_mended_break_leaves_every_description_in_its_authors_form() {
+    let mut c = held();
+    alice_opens_on_b1(&mut c);
+    from_bob(&mut c, "bob 202 3 IN IP4 192.0.2.2", 20002);
+    let reoffer = sdp("alice 101 2 IN IP4 192.0.2.1", 10002);
+    let out =
+        send_in(&mut c, "b-1", Author::Leg("a"), Carried::InDialog, &reoffer, SdpForm::Canonical);
+    assert_eq!(out, reoffer);
+    let bob_next = sdp("bob 202 4 IN IP4 192.0.2.2", 20004);
+    let out =
+        send_in(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &bob_next, SdpForm::Canonical);
+    assert_eq!(out, sdp("bob 202 7 IN IP4 192.0.2.2", 20004));
+}
+
+/// Two audio streams under `origin`, the first on `first`, the second on
+/// `second`.
+fn two_audio(origin: &str, first: u16, second: u16) -> String {
+    format!(
+        "v=0\r\no={origin}\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio {first} RTP/AVP 0\r\nm=audio {second} RTP/AVP 8\r\n"
+    )
+}
+
+/// The author's own description restated keeps each of its streams in its own
+/// slot (RFC 3264 §8: the author's stream table is the dialog's), a rejected
+/// one first included; so does its next description.
+#[test]
+fn a_broken_descriptions_streams_keep_their_own_slots() {
+    let mut c = call();
+    let opened = two_audio("bob 202 5 IN IP4 192.0.2.2", 0, 20000);
+    assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &opened), opened);
+    let lower = two_audio("bob 202 3 IN IP4 192.0.2.2", 0, 20002);
+    let out = send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &lower);
+    assert_eq!(out, two_audio("bob 202 6 IN IP4 192.0.2.2", 0, 20002));
+    let next = two_audio("bob 202 4 IN IP4 192.0.2.2", 20004, 0);
+    let out = send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &next);
+    assert_eq!(out, two_audio("bob 202 7 IN IP4 192.0.2.2", 20004, 0));
+}
+
+/// The same for the author's description closing a version gap the stack
+/// left by answering its offer itself (a glare 491).
+#[test]
+fn a_skipped_versions_streams_keep_their_own_slots() {
+    let mut c = call();
+    let opened = two_audio("bob 202 1 IN IP4 192.0.2.2", 0, 20000);
+    assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &opened), opened);
+    let refused = two_audio("bob 202 2 IN IP4 192.0.2.2", 0, 20004);
+    super::super::note_absorbed_offer(&mut c, "b-1", refused.as_bytes());
+    let after = two_audio("bob 202 3 IN IP4 192.0.2.2", 0, 20002);
+    let out = send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &after);
+    assert_eq!(out, two_audio("bob 202 2 IN IP4 192.0.2.2", 0, 20002));
 }

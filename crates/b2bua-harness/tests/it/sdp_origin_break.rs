@@ -6,7 +6,10 @@
 //! breaking party alone is charged with the break, on its own dialog: each
 //! test waives `sdp-origin-continuity` on that party, never on the B2BUA.
 
-use b2bua_harness::{settle_until, B2buaScene};
+use std::sync::Arc;
+
+use b2bua::config::{SdpCrossing, SdpForm, SdpFormPolicy};
+use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::{Dialog, Harness, ServerTxn, WaiverScope};
 use sip_message::generators::InDialogMethod;
 
@@ -172,14 +175,14 @@ async fn a_callee_final_changed_under_its_ringing_version_reaches_the_caller_one
     hang_up(s, alice_dialog).await;
 }
 
-/// bob's final repeats his ringing's description and version from another
-/// `o=` address: alice receives it under the origin she holds, at the version
-/// she holds.
+/// bob's final repeats his ringing's description from another `o=` address,
+/// at a version of that origin four above his ringing's: alice receives it
+/// under the origin she holds, at the version she holds.
 #[tokio::test(start_paused = true)]
 async fn a_callee_final_from_another_origin_address_keeps_the_origin_the_caller_holds() {
     let s = B2buaScene::new("sdp-origin-break-callee-final-address").await;
     waive_breaks_of(&s.h, "bob");
-    let moved = described_at("bob 7 2 IN IP4 192.0.2.21", "192.0.2.20", 20000);
+    let moved = described_at("bob 7 6 IN IP4 192.0.2.21", "192.0.2.20", 20000);
     let (alice_dialog, _bob_dialog) = callee_opening(&s, &moved, &bob(2, 20000)).await;
     hang_up(s, alice_dialog).await;
 }
@@ -219,19 +222,19 @@ async fn a_callee_answer_changed_under_its_version_reaches_the_caller_one_versio
     hang_up(s, alice_dialog).await;
 }
 
-/// bob re-offers under his sess-id from another address: alice receives it
-/// under the origin she holds, one version up, and his next re-offer from
-/// that address one version above that.
+/// bob re-offers under his sess-id from another address, at version 5:
+/// alice receives it under the origin she holds, one version up, and his next
+/// re-offer from that address one version above that.
 #[tokio::test(start_paused = true)]
 async fn a_callee_reoffer_from_another_address_keeps_the_origin_the_caller_holds() {
     let s = B2buaScene::new("sdp-origin-break-callee-address").await;
     waive_breaks_of(&s.h, "bob");
     let (alice_dialog, mut bob_dialog) = establish(&s, &alice(1, 10000), &bob(1, 20000)).await;
 
-    for (version, port, restated) in [(2, 20002, 2), (3, 20004, 3)] {
+    for (version, port, restated) in [(5, 20002, 2), (6, 20004, 3)] {
         let moved = described(&format!("bob 7 {version} IN IP4 192.0.2.21"), port);
         let expected = continued(&moved, &format!("bob 7 {restated} IN IP4 192.0.2.20"));
-        let answer = alice(version, 10000 + port - 20000);
+        let answer = alice(restated, 10000 + port - 20000);
         reinvite(&mut bob_dialog, &s.alice, &moved, &expected, &answer, &answer).await;
     }
     hang_up(s, alice_dialog).await;
@@ -294,13 +297,13 @@ async fn a_caller_early_offer_below_its_version_continues_the_callees_session() 
     hang_up(s, alice_dialog).await;
 }
 
-/// alice's early UPDATE offers from another address under her sess-id: bob
-/// receives it under the origin he holds, one version up.
+/// alice's early UPDATE offers from another address under her sess-id, at
+/// version 5: bob receives it under the origin he holds, one version up.
 #[tokio::test(start_paused = true)]
 async fn a_caller_early_offer_from_another_address_keeps_the_origin_the_callee_holds() {
     let s = B2buaScene::new("sdp-origin-break-caller-early-address").await;
     waive_breaks_of(&s.h, "alice");
-    let moved = described("alice 1 2 IN IP4 192.0.2.11", 10002);
+    let moved = described("alice 1 5 IN IP4 192.0.2.11", 10002);
     let expected = continued(&moved, "alice 1 2 IN IP4 192.0.2.10");
     let alice_dialog = caller_early_update(&s, &alice(1, 10000), &moved, &expected).await;
     hang_up(s, alice_dialog).await;
@@ -344,16 +347,136 @@ async fn a_caller_reoffer_back_at_an_older_version_keeps_the_version_the_callee_
     hang_up(s, alice_dialog).await;
 }
 
-/// alice re-offers over UPDATE under her sess-id with another username: bob
-/// receives it under the origin he holds, one version up.
+/// alice re-offers over UPDATE under her sess-id with another username, at
+/// version 5: bob receives it under the origin he holds, one version up.
 #[tokio::test(start_paused = true)]
 async fn a_caller_reoffer_under_another_username_keeps_the_origin_the_callee_holds() {
     let s = B2buaScene::new("sdp-origin-break-caller-username").await;
     waive_breaks_of(&s.h, "alice");
     let (mut alice_dialog, _bob_dialog) = establish(&s, &alice(1, 10000), &bob(1, 20000)).await;
 
-    let renamed = described("alice-2 1 2 IN IP4 192.0.2.10", 10002);
+    let renamed = described("alice-2 1 5 IN IP4 192.0.2.10", 10002);
     let expected = continued(&renamed, "alice 1 2 IN IP4 192.0.2.10");
     update(&mut alice_dialog, &s.bob, &renamed, &expected, &bob(2, 20002), &bob(2, 20002)).await;
+    hang_up(s, alice_dialog).await;
+}
+
+/// A service policy re-serializing a peer's description once the call has a
+/// restatement.
+#[derive(Debug)]
+struct CanonicalOnceRestated;
+
+impl SdpFormPolicy for CanonicalOnceRestated {
+    fn form(&self, crossing: &SdpCrossing) -> SdpForm {
+        if crossing.by_peer && crossing.call_restated {
+            SdpForm::Canonical
+        } else {
+            SdpForm::AsWritten
+        }
+    }
+}
+
+/// `described` with no direction attribute, which a re-serialization states.
+fn undirected(origin: &str, port: u16) -> String {
+    described(origin, port).replace("a=sendrecv\r\n", "")
+}
+
+/// Under a policy re-serializing peers' descriptions once the call has a
+/// restatement, bob's break is mended without one: alice's compliant re-offer
+/// reaches him as she wrote it, and his answer reaches her as he wrote it but
+/// for the `o=` line his face carries.
+#[tokio::test(start_paused = true)]
+async fn a_mended_break_leaves_every_description_in_its_authors_form() {
+    let s = B2buaScene::with_b2bua("sdp-origin-break-mended-form", |bob_port| {
+        B2buaSut::route_all_to("127.0.0.1", bob_port)
+            .tune(|c| c.sdp_form = Arc::new(CanonicalOnceRestated))
+    })
+    .await;
+    waive_breaks_of(&s.h, "bob");
+    let (mut alice_dialog, mut bob_dialog) = establish(&s, &alice(1, 10000), &bob(5, 20000)).await;
+
+    let lower = bob(3, 20002);
+    let expected = continued(&lower, "bob 7 6 IN IP4 192.0.2.20");
+    reinvite(&mut bob_dialog, &s.alice, &lower, &expected, &alice(2, 10002), &alice(2, 10002))
+        .await;
+    let reoffer = undirected("alice 1 3 IN IP4 192.0.2.10", 10004);
+    let answer = undirected("bob 7 4 IN IP4 192.0.2.20", 20004);
+    let answered = continued(&answer, "bob 7 7 IN IP4 192.0.2.20");
+    reinvite(&mut alice_dialog, &s.bob, &reoffer, &reoffer, &answer, &answered).await;
+    hang_up(s, alice_dialog).await;
+}
+
+/// Two audio streams under `origin`, at the origin's address, the first on
+/// `first` (0: rejected), the second on `second`.
+fn two_streams(origin: &str, first: u16, second: u16) -> String {
+    let at = origin.rsplit(' ').next().unwrap_or_default();
+    format!(
+        "v=0\r\no={origin}\r\ns=-\r\nc=IN IP4 {at}\r\nt=0 0\r\nm=audio {first} RTP/AVP 0\r\nm=audio {second} RTP/AVP 8\r\n"
+    )
+}
+
+/// bob answers with his first stream rejected; his break keeps each stream in
+/// its own slot: alice receives his first stream still rejected and his
+/// second live, in his order, and her answer reaches him as written.
+#[tokio::test(start_paused = true)]
+async fn a_broken_descriptions_streams_keep_their_own_slots() {
+    let s = B2buaScene::new("sdp-origin-break-stream-slots").await;
+    waive_breaks_of(&s.h, "bob");
+    let offer = two_streams("alice 1 1 IN IP4 192.0.2.10", 10000, 10002);
+    let answer = two_streams("bob 7 5 IN IP4 192.0.2.20", 0, 20002);
+    let (alice_dialog, mut bob_dialog) = establish(&s, &offer, &answer).await;
+
+    let lower = two_streams("bob 7 3 IN IP4 192.0.2.20", 0, 20004);
+    let expected = two_streams("bob 7 6 IN IP4 192.0.2.20", 0, 20004);
+    let reanswer = two_streams("alice 1 2 IN IP4 192.0.2.10", 0, 10004);
+    reinvite(&mut bob_dialog, &s.alice, &lower, &expected, &reanswer, &reanswer).await;
+    hang_up(s, alice_dialog).await;
+}
+
+/// bob's early UPDATE, after his reliable 183 at version 5, is his version 3
+/// over a changed description, which alice receives as version 6; his next
+/// reliable 180 offers his version 4: alice receives that offer as version 7
+/// and answers it in her PRACK, which reaches bob as written (RFC 3262 §5).
+#[tokio::test(start_paused = true)]
+async fn a_callee_reliable_offer_after_its_early_break_is_answered() {
+    let s = B2buaScene::new("sdp-origin-break-early-reliable-offer").await;
+    waive_breaks_of(&s.h, "bob");
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(&alice(1, 10000))
+        .with_header("Supported", "100rel")
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(183, "Session Progress").reliable(1).with_sdp(&bob(5, 20000)).await;
+    let p183 = call.expect(183).await;
+    let mut prack = call.try_prack(&p183).await.expect("the 183 is reliable");
+    s.bob.receive("PRACK").await.respond(200, "OK").await;
+    prack.expect(200).await;
+
+    let lower = bob(3, 20002);
+    let mut bob_early = uas.dialog();
+    let expected = continued(&lower, "bob 7 6 IN IP4 192.0.2.20");
+    update(&mut bob_early, &s.alice, &lower, &expected, &alice(2, 10002), &alice(2, 10002)).await;
+
+    let offer = bob(4, 20004);
+    uas.respond(180, "Ringing").reliable(2).with_sdp(&offer).await;
+    let ringing = call.expect(180).await;
+    let restated = continued(&offer, "bob 7 7 IN IP4 192.0.2.20");
+    assert_eq!(ringing.sdp(), Some(restated.as_bytes()), "bob's offer under alice's session");
+    let answer = alice(3, 10004);
+    let carried = Some(("application/sdp".to_string(), answer.clone().into_bytes()));
+    let (mut prack, _) = call.try_prack_carrying(&ringing, carried).await.expect("reliable 180");
+    let mut at_bob = s.bob.receive("PRACK").await;
+    assert_eq!(body_of(&at_bob), answer, "alice's answer as written");
+    at_bob.respond(200, "OK").await;
+    prack.expect(200).await;
+
+    uas.respond(200, "OK").await;
+    call.expect(200).await;
+    let alice_dialog = call.ack().await;
+    s.bob.receive("ACK").await;
     hang_up(s, alice_dialog).await;
 }
