@@ -36,6 +36,10 @@ const SHORT_TALK: Duration = Duration::from_secs(1);
 /// the SUT's keepalive requests reach both parties mid-call.
 const PAST_KEEPALIVE: Duration = Duration::from_secs(35);
 
+/// A talk past the 64·T1 (32 s) timeout of every PRACK an unanswering callee
+/// leaves open, so the call outlives it (RFC 3261 §17.1.2.2).
+const PAST_PRACK_TIMEOUT: Duration = Duration::from_secs(40);
+
 /// Who sends the in-dialog requests of the cell (the early ones and the one
 /// after the answer).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -132,8 +136,8 @@ pub enum Ending {
     /// The caller never PRACKs the callee's reliable provisional; the callee
     /// rejects the INVITE at 64·T1 (RFC 3262 §3).
     PrackWithheld,
-    /// The callee never answers the caller's PRACK; the caller BYEs after the
-    /// talk (RFC 3261 §17.1.2.2).
+    /// The callee never answers the caller's PRACK; the caller BYEs once every
+    /// PRACK transaction timed out (RFC 3261 §17.1.2.2).
     PrackUnanswered,
 }
 
@@ -415,7 +419,9 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         Ending::ByeBeforeAck => Teardown::AckWithheld { bye: Some(talk) },
         Ending::KeepaliveUnanswered => Teardown::KeepaliveUnanswered,
         Ending::PrackWithheld => Teardown::PrackWithheld,
-        Ending::PrackUnanswered => Teardown::PrackUnanswered { after: talk },
+        Ending::PrackUnanswered => {
+            Teardown::PrackUnanswered { after: DwellKnob::Fixed(PAST_PRACK_TIMEOUT) }
+        }
     };
     ShapePlan {
         id: "generated_cell",

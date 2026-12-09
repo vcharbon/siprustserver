@@ -17,9 +17,13 @@ use super::{Build, ShapePlan, Teardown};
 /// unacknowledged, as the harness callee sends it.
 const PRACK_GIVE_UP: u16 = 504;
 
-/// The wait a withheld ACK or PRACK, or an unanswered PRACK, allows for the
-/// give-up: 64·T1 (32 s, RFC 3261 §13.3.1.4, §17.1.2.2) twice over.
+/// The wait a withheld ACK or PRACK allows for the give-up: 64·T1 (32 s, RFC
+/// 3261 §13.3.1.4, RFC 3262 §3) twice over.
 const GIVE_UP_CEILING: Duration = Duration::from_secs(64);
+
+/// The wait a call outliving an unanswered PRACK allows: its 64·T1 timeout
+/// (32 s, RFC 3261 §17.1.2.2) and the talk past it, twice over.
+const PRACK_TIMEOUT_CEILING: Duration = Duration::from_secs(96);
 
 /// The wait a callee leaving the keepalive unanswered allows for the system
 /// under test's give-up: the harness B2BUA's 30 s keepalive interval and its
@@ -84,7 +88,7 @@ impl ShapePlan {
                 for callee in actors.iter_mut().filter(|a| a.role == winner) {
                     callee.answers.prack_unanswered = true;
                 }
-                Some(GIVE_UP_CEILING)
+                Some(PRACK_TIMEOUT_CEILING)
             }
             Teardown::KeepaliveUnanswered => {
                 for callee in actors.iter_mut().filter(|a| a.role == winner) {
