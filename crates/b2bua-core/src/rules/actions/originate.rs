@@ -195,6 +195,8 @@ impl ActionExecutor<'_> {
         let content_type = (!body.is_empty())
             .then(|| content_type.and_then(relay::media_type).unwrap_or_else(relay::sdp));
         let description = relay::description_in(body, content_type.as_ref(), &extra);
+        let capabilities =
+            capabilities::for_reinvite(call, leg_id, creating.as_ref(), description.is_some());
         let opts = GenerateInDialogRequestOpts {
             via: Some(relay::leg_via(
                 self.config,
@@ -222,7 +224,7 @@ impl ActionExecutor<'_> {
             content_type,
             cseq: Some(relay::wire_cseq(outbound_cseq)),
             extra_headers: extra,
-            capabilities: Some(capabilities::for_reinvite(call, leg_id, creating.as_ref())),
+            capabilities: Some(capabilities),
             ..Default::default()
         };
         let res = match generators::generate_in_dialog_request(

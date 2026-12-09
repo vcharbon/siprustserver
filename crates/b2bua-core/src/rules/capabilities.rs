@@ -126,9 +126,17 @@ pub fn for_leg(call: &Call, leg_id: &str) -> CapabilitySet {
 /// §13.2.1 asks an INVITE to state it. `Supported` is the declared half alone.
 /// `Accept` (RFC 3261 §20.1) is the one the dialling INVITE stated on a leg the
 /// stack dialled, so that peer reads one statement of acceptable bodies over
-/// the dialog's life; toward the originator, none.
-pub fn for_reinvite(call: &Call, leg_id: &str, creating: Option<&SipRequest>) -> CapabilitySet {
+/// the dialog's life; toward the originator, none. A re-INVITE that makes no
+/// offer (`offers` false) states no `100rel`, so its peer offers in the 2xx,
+/// whose ACK carries the answer, never in a reliable provisional (RFC 3262 §3).
+pub fn for_reinvite(
+    call: &Call,
+    leg_id: &str,
+    creating: Option<&SipRequest>,
+    offers: bool,
+) -> CapabilitySet {
     let own = for_leg(call, leg_id);
+    let own = if offers { own } else { own.without_option_tag("100rel") };
     let carried = creating.map(|invite| CapabilitySet::relayed(invite.headers()));
     let allow = own.allow().cloned().or_else(|| carried.as_ref()?.allow().cloned());
     let accept = match Face::of_leg(leg_id) {
