@@ -384,8 +384,6 @@ async fn early_update_forking_b_to_a_second_fork() {
         String::from_utf8_lossy(at_alice.request().body()).contains("a=sendonly"),
         "fork-2 callee UPDATE relayed to alice",
     );
-    // Alice receives the stream bob now only sends (RFC 3264 §6.1), one
-    // version past her offer (§8).
     let held = OFFER.replace("o=alice 1 1", "o=alice 1 2") + "a=recvonly\r\n";
     at_alice.respond(200, "OK").with_sdp(&held).await;
     update.expect(200).await;
