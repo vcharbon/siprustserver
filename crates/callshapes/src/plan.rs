@@ -25,7 +25,7 @@ use scenario_harness::actor::{
     StateInner,
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
-use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
+use scenario_harness::{StepError, WaiverScope, ANSWER_SDP, OFFER_SDP};
 use sip_message::DelayedAutomatic;
 
 use crate::binder::{RouteBinder, RouteIntent};
@@ -315,6 +315,20 @@ pub struct ShapePlan {
 const TRANSFER_DECLINED: Branch = Branch::new("transfer_declined", Ending::Observed(declined));
 
 impl ShapePlan {
+    /// The audit waivers the plan's own non-compliant party needs: the caller
+    /// withholding its ACK never ACKs the 2xx (RFC 3261 §13.2.2.4) on purpose.
+    /// A lane that registers waivers itself registers these.
+    pub fn waivers(&self) -> Vec<WaiverScope> {
+        match self.teardown {
+            Teardown::AckWithheld => vec![WaiverScope::rule(
+                "no-ack-to-dialog-creating-2xx",
+                "the caller withholds its ACK: the system's give-up is under test",
+            )
+            .on_party("alice")],
+            _ => Vec::new(),
+        }
+    }
+
     fn compile(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         self.validate()?;
         let mut b = Build {
@@ -418,7 +432,7 @@ impl ShapePlan {
             settle: SettleBarrier::default_ceiling(),
             expect: b.expect,
 
-            waivers: Vec::new(),
+            waivers: self.waivers(),
             automatics: Default::default(),
             ceiling: withheld.then_some(GIVE_UP_CEILING),
             delta_policy: None,

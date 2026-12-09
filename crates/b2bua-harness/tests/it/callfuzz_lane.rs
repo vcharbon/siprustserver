@@ -101,9 +101,11 @@ fn cell_of(seed: u64) -> generator::Cell {
 /// overtaking loss refuses its realign re-INVITE: the rollback that follows,
 /// each party's dialog ended by a BYE, is such a consequence, accepted.
 async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: Harness) {
+    let plan = generator::probed_plan(&cell, default_binder());
+    let waivers = plan.waivers();
     let wrap = FuzzWrap {
         id: "fz_cell",
-        inner: Arc::new(generator::probed_plan(&cell, default_binder())),
+        inner: Arc::new(plan),
         policy: Policy {
             cancel_endings: Some(CANCEL_ENDINGS),
             callee_reliable: true,
@@ -122,6 +124,7 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
         "X-Loadgen-Id",
         token,
     );
+    waivers.into_iter().for_each(|w| scene.h.waive(w));
     let ctx = CallCtx::new();
     scene.h.note_losses(ctx.loss_notes(), &scene.alice, &[&scene.bob, &charlie]);
     if let ScenarioVerdict::Failure { at, cause } = run_actor_scenario(&wrap, &env, &ctx).await {

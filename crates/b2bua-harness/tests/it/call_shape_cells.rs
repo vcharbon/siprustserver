@@ -61,6 +61,7 @@ async fn run_cell(cell: Cell) {
         "cell-tok",
     );
     let plan = generator::plan(&cell, default_binder());
+    plan.waivers().into_iter().for_each(|w| scene.h.waive(w));
     if let ScenarioVerdict::Failure { at, cause } = run_actor_collecting(&plan, &env).await {
         match model_gate::first_violation(since) {
             Some(broken) => {
