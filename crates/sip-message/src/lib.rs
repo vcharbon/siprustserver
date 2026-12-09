@@ -124,7 +124,8 @@ pub use sdp_diff::sdp_media_equivalent;
 pub use sdp_doc::{
     canonical_rtpmap, direction_of, extract_cryptos, extract_direction, extract_fmtps,
     extract_format_list, extract_rtpmaps, is_non_zero_int_or_real, media_line, parse_origin,
-    parse_sdp_body, ptime_value, stated_direction, MediaLine, SdpDirection, SdpDoc, SdpOrigin,
+    parse_origin_value, parse_sdp_body, ptime_value, stated_direction, MediaLine, SdpDirection,
+    SdpDoc, SdpOrigin,
 };
 /// A description serialized by the stack itself: canonical attribute order,
 /// the direction always stated.

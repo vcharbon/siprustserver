@@ -7,7 +7,7 @@
 use call::{Call, Dialog, DialogId, Leg, LegSdpSession, LegState};
 use sip_message::DescriptionAt;
 
-use super::sdp_session::{continue_on_leg, leg_mut, leg_ref, origin_of, Author, Carried};
+use super::sdp_session::{continue_on_leg, leg_mut, leg_ref, Author, Carried};
 use crate::config::SdpFormPolicy;
 
 /// The early dialog `id` of `leg`: on the caller's leg (`caller`) by this
@@ -111,7 +111,8 @@ pub fn sent_reinvite_origins(call: &Call) -> Vec<(String, String)> {
 }
 
 fn next_version(state: &LegSdpSession) -> Option<String> {
-    let line = origin_of(state.sent_origin.as_deref()?)?.next_version_line()?;
+    let line =
+        sip_message::parse_origin_value(state.sent_origin.as_deref()?)?.next_version_line()?;
     Some(line.strip_prefix("o=")?.to_string())
 }
 

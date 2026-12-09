@@ -56,13 +56,12 @@ use std::borrow::Cow;
 use call::{Call, DialogId, Leg, LegSdpSession, LegState};
 
 use super::sdp_dialogs::{early_dialog_mut, enter_early_dialog};
-use sip_message::SdpOrigin;
 
 use crate::config::{SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use sip_message::{
-    canonical_form, in_author_order, parse_origin, restate_session, restate_session_again,
-    DescriptionAt, Method, SipRequest, StatedSession,
+    canonical_form, in_author_order, parse_origin, parse_origin_value, restate_session,
+    restate_session_again, DescriptionAt, Method, SipRequest, StatedSession,
 };
 
 /// Who wrote a description the stack sends.
@@ -369,18 +368,13 @@ pub fn opened(invite: &OutboundSipEffect, author: Author<'_>) -> LegSdpSession {
 /// Whether `sdp` states the version after `stated` of the session `stated`
 /// names: the same five identity fields, the version one up.
 fn states_next_version(sdp: &[u8], stated: &str) -> bool {
-    match (parse_origin(sdp), origin_of(stated)) {
+    match (parse_origin(sdp), parse_origin_value(stated)) {
         (Some(now), Some(before)) => {
             now.identifies_same_session(&before)
                 && before.session_version.checked_add(1) == Some(now.session_version)
         }
         _ => false,
     }
-}
-
-/// The origin an `o=` value states.
-pub(super) fn origin_of(value: &str) -> Option<SdpOrigin> {
-    parse_origin(format!("v=0\r\no={value}\r\n").as_bytes())
 }
 
 /// Whether a description by `author` stating `session_id` continues, by its
@@ -405,8 +399,8 @@ fn continues_itself(state: &LegSdpSession, author: Author<'_>, session_id: &str)
 fn skips_absorbed(state: &LegSdpSession, sdp: &[u8], absorbed: Option<&str>) -> bool {
     let (Some(now), Some(held), Some(absorbed)) = (
         parse_origin(sdp),
-        state.sent_origin.as_deref().and_then(origin_of),
-        absorbed.and_then(origin_of),
+        state.sent_origin.as_deref().and_then(parse_origin_value),
+        absorbed.and_then(parse_origin_value),
     ) else {
         return false;
     };
@@ -419,7 +413,7 @@ fn skips_absorbed(state: &LegSdpSession, sdp: &[u8], absorbed: Option<&str>) -> 
 /// Whether `sdp` states the version of the session the peer last received
 /// under `state`: the same five identity fields, the same version.
 fn keeps_held_version(state: &LegSdpSession, sdp: &[u8]) -> bool {
-    match (parse_origin(sdp), state.sent_origin.as_deref().and_then(origin_of)) {
+    match (parse_origin(sdp), state.sent_origin.as_deref().and_then(parse_origin_value)) {
         (Some(now), Some(held)) => {
             now.identifies_same_session(&held) && now.session_version == held.session_version
         }

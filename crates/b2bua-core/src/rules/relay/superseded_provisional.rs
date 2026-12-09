@@ -4,9 +4,7 @@
 
 use b2bua_sdk::model::{MessageTransform, RuleContext};
 use b2bua_sdk::provisional::reliable_rseq;
-use sip_message::parse_origin;
-
-use super::sdp_session::origin_of;
+use sip_message::{parse_origin, parse_origin_value};
 
 /// How the event's INVITE provisional is relayed toward the caller: without
 /// its body where it is unreliable and describes an older version of the
@@ -30,7 +28,7 @@ fn superseded_toward_caller(ctx: &RuleContext) -> bool {
     let b_tag = resp.to().tag().unwrap_or_default();
     let Some(dialog) = ctx.call.fronting_dialog(ctx.source_leg_id, b_tag) else { return false };
     let Some(held) = dialog.sdp_session.as_ref() else { return false };
-    held.sent_origin.as_deref().and_then(origin_of).is_some_and(|held| {
+    held.sent_origin.as_deref().and_then(parse_origin_value).is_some_and(|held| {
         now.identifies_same_session(&held) && now.session_version < held.session_version
     })
 }
