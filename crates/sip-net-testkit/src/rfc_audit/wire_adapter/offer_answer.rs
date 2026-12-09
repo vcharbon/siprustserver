@@ -37,6 +37,8 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::ZeroPortPropagation, zero_port_propagation)
         .advisory()
+        .gating_the_sut()
+        .informative_inside_sut()
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::PayloadTypeMappingStable, payload_type_mapping_stable)
         .skip(Skip::RelayLanes),

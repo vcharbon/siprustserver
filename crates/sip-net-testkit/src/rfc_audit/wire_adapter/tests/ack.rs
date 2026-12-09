@@ -144,7 +144,10 @@ fn an_ack_at_another_socket_names_both_ends_of_its_hop() {
         .map(|id| id.token())
         .filter(|token| crate::rfc_rule_informative_inside_sut(token))
         .collect();
-    assert_eq!(informative, ["direction-pair-valid", "unacked-invite-non-2xx-final"]);
+    assert_eq!(
+        informative,
+        ["direction-pair-valid", "unacked-invite-non-2xx-final", "zero-port-propagation"]
+    );
 }
 
 /// A finding is informative only when its rule is and the consumer holds both
