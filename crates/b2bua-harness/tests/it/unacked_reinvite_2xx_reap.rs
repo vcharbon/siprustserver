@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
-use scenario_harness::Harness;
+use scenario_harness::{Harness, WaiverScope};
 use sip_message::generators::InDialogMethod;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -39,6 +39,13 @@ const ACK_TIMEOUT_SEC: i64 = 6;
 #[tokio::test(start_paused = true)]
 async fn unacked_reinvite_2xx_is_retransmitted_then_byes_both_legs() {
     let h = Harness::new("b2bua-unacked-reinvite-2xx-reap");
+    h.waive(
+        WaiverScope::rule(
+            "no-ack-to-reinvite-2xx",
+            "the caller deliberately never ACKs her re-INVITE's 2xx; that silence is the give-up under test",
+        )
+        .on_party("alice"),
+    );
     let alice = h.agent("alice", "127.0.0.1:5069").await;
     let bob = h.agent("bob", "127.0.0.1:5079").await;
     let b2bua = b2bua_with_ack_timeout(&h, "b2bua", "127.0.0.1:5089", 5079, ACK_TIMEOUT_SEC).await;

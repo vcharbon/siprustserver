@@ -112,6 +112,11 @@ pub const ACK_WINDOW_US: u64 = 1_000_000;
 /// show the BYE never came.
 pub const UNCLEARED_WINDOW_US: u64 = 33_000_000;
 
+/// An INVITE client transaction's Timer B, 64·T1 (RFC 3261 §17.1.1.2): a
+/// re-INVITE that drew no response in it gave up, and a 2xx after that meets
+/// no transaction and is owed no ACK (RFC 6026 §7.2).
+pub const TIMER_B_US: u64 = 32_000_000;
+
 /// §13.2.2.4 — the UAC's half. See the module doc.
 pub struct NoAckToDialogCreating2xx;
 
@@ -197,9 +202,12 @@ impl Obligation for NoAckToReinvite2xx {
         let mut out = Vec::new();
         for (key, f) in &seen.owed {
             let ObligationKey { party: uac, call, cseq, dialog } = *key;
-            if seen.invite_first_us.contains_key(&(call, cseq))
-                || !seen.reinvite.contains_key(&(uac, call, cseq))
-            {
+            if seen.invite_first_us.contains_key(&(call, cseq)) {
+                continue;
+            }
+            let Some(sent_us) = seen.reinvite.get(&(uac, call, cseq)).copied() else { continue };
+            let answered_us = seen.invite_first_response_us.get(&(uac, call, cseq)).copied();
+            if answered_us.is_some_and(|at| at >= sent_us + TIMER_B_US) {
                 continue;
             }
             let head = |decision| Finding {
@@ -220,8 +228,18 @@ impl Obligation for NoAckToReinvite2xx {
             let relayed_unacked = seen
                 .relayed_upstream([uac, f.took_at], call, f.ts_us)
                 .is_some_and(|up| !seen.acked.contains(&(up.call, up.cseq, up.dialog)));
+            let bye = seen.byes.iter().find(|b| b.ts_us > f.ts_us && b.on_dialog(call, dialog));
+            let answer_unasked = seen.reinvite_offerless.contains(&(uac, call, cseq))
+                && seen.asked_elsewhere_unanswered(
+                    [uac, f.took_at],
+                    call,
+                    f.ts_us,
+                    bye.map(|b| b.ts_us),
+                );
             let undecidable = if forwarded_it {
                 Some("the endpoint passed the 2xx on (a hop is not a UAC)")
+            } else if answer_unasked {
+                Some("the ACK carries an answer the endpoint asked another party for, which none gave before the dialog ended")
             } else if relayed_unacked {
                 Some("the endpoint relayed the 2xx to a party that never ACKed it (a B2BUA's ACK waits on its caller's)")
             } else if seen.untagged_ack.contains(&(f.uac_agent, call)) {
@@ -235,7 +253,6 @@ impl Obligation for NoAckToReinvite2xx {
                 out.push(head(Decision::Undecidable(reason)));
                 continue;
             }
-            let bye = seen.byes.iter().find(|b| b.ts_us > f.ts_us && b.on_dialog(call, dialog));
             out.push(head(Decision::Violated(Evidence::NoAck {
                 final_msg: f.msg,
                 final_hop: f.hop,
