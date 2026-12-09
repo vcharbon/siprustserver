@@ -4,12 +4,11 @@
 
 use super::compose::framed;
 use super::description::is_description;
-use super::entity_headers::{
-    describing_entity_headers, is_content_type, is_entity_header, rides_with_a_part,
-};
-use super::message::{disposition_of, message_body};
+use super::entity_headers::{describing_entity_headers, disposition_of};
+use super::message::message_body;
+use super::mime_names::{self, SingleField};
 use super::part_lines::writable;
-use super::{Boundary, MultipartError, MultipartPart, Part, SingleField};
+use super::{Boundary, MultipartError, MultipartPart, Part, PartField};
 use crate::whitespace;
 use crate::write_check::{Position, WriteRefusal};
 
@@ -39,13 +38,14 @@ pub struct Attached {
 /// - a description alone: that description, bare, its entity headers the
 ///   message's; nothing at all: no body.
 ///
-/// A body carrying a part states `MIME-Version: 1.0` on the message (RFC 2045
-/// §4). The description keeps its own entity headers in wire order, a bare
-/// one those the message stated for it. A part's own `Content-Type` header
-/// types it; its `MIME-Version` and any structural header never ride, the
-/// description's included. A framed part keeps every other head line; a part
-/// lifted to be the body lifts only its `Content-` lines, any other is left
-/// out. A part header line that cannot be written whole is left out, and so
+/// A body carrying one of `parts` states `MIME-Version: 1.0` on the message
+/// (RFC 2045 §4). The description keeps its own entity headers in wire order,
+/// a bare one those the message stated for it, named in full. A part's own
+/// `Content-Type` header types it; its `MIME-Version` and `Content-Length`
+/// never ride, the description's included. A framed part keeps every other head line; a part lifted to be
+/// the body lifts only its `Content-` lines, any other is left out. Part
+/// field names are MIME's, compared in full. A part header line that cannot
+/// be written whole is left out, and so
 /// is a part, the description included, whose `Content-Type` cannot be
 /// written or that does not read as a part ([`Part`]'s
 /// `TryFrom<&MultipartPart>`); each left out is named in
@@ -61,14 +61,19 @@ pub fn attach(
 ) -> Attached {
     let mut refused = Vec::new();
     let description = description_part(content_type, entity_headers, body);
-    let drafts: Vec<MultipartPart> = description
-        .into_iter()
-        .chain(parts.iter().map(normalized))
-        .filter_map(|draft| writable(draft, &mut refused))
+    let stated = description.into_iter().map(|d| (false, d));
+    let drafts = stated.chain(parts.iter().map(|part| (true, normalized(part))));
+    let checked: Vec<(bool, Part)> = drafts
+        .filter_map(|(caller, draft)| {
+            let draft = writable(draft, &mut refused)?;
+            Some((caller, checked(&draft, &mut refused)?))
+        })
         .collect();
-    let checked: Vec<Part> =
-        drafts.iter().filter_map(|draft| checked(draft, &mut refused)).collect();
-    let mime = if parts.is_empty() { Vec::new() } else { vec![mime_version()] };
+    let mime = match checked.iter().any(|(caller, _)| *caller) {
+        true => vec![mime_version()],
+        false => Vec::new(),
+    };
+    let checked: Vec<Part> = checked.into_iter().map(|(_, part)| part).collect();
     match checked.as_slice() {
         [] => no_body(refused),
         [one] => {
@@ -118,14 +123,15 @@ fn part_refusal(error: &MultipartError) -> WriteRefusal {
 }
 
 /// The head lines of `part`, lifted to be the message body, that become the
-/// message's headers: its entity headers ([`is_entity_header`]) but its
-/// `Content-Type`, in order. Any other line describes nothing of the message
-/// (RFC 2045 §9) and is left out, each one pushed onto `refused`.
+/// message's headers: its `Content-` fields, named in full
+/// ([`mime_names::is_content_field`]), but its `Content-Type`, in order. Any
+/// other line describes nothing of the message (RFC 2045 §9) and is left
+/// out, each one pushed onto `refused`.
 fn lifted_headers(part: &Part, refused: &mut Vec<WriteRefusal>) -> Vec<(String, String)> {
     let mut lifted = Vec::new();
     for field in part.head().fields_but(&[SingleField::ContentType]) {
-        if is_entity_header(field.name()) {
-            lifted.push((field.name().to_string(), field.value().to_string()));
+        if mime_names::is_content_field(field.name()) {
+            lifted.push(field.pair());
         } else {
             let reason = format!("{}: no entity header, not lifted from its part", field.name());
             refused.push(WriteRefusal { position: Position::HeaderName, reason });
@@ -141,7 +147,7 @@ fn mime_version() -> (String, String) {
 /// The session description `body` carries ([`sdp_range`](super::sdp_range))
 /// as one part: a framed one with its own head, a bare one typed
 /// `content_type` and described by the message's `entity_headers`. Its
-/// `MIME-Version` and structural headers never ride.
+/// `MIME-Version` and `Content-Length` never ride.
 fn description_part(
     content_type: Option<&str>,
     entity_headers: &[(String, String)],
@@ -159,21 +165,20 @@ fn description_part(
     let (_, found) = multipart.description()?;
     let mut part = MultipartPart::new(found.content_type(), found.content().to_vec());
     let head = found.head().fields_but(&[SingleField::ContentType]);
-    let rides = head.filter(|f| rides_with_a_part(f.name()));
-    part.headers = rides.map(|f| (f.name().to_string(), f.value().to_string())).collect();
+    let rides = head.filter(|f| mime_names::rides_with_a_part(f.name()));
+    part.headers = rides.map(PartField::pair).collect();
     Some(part)
 }
 
 /// `part` as it is framed or lifted: a `Content-Type` among its headers types
-/// it, and `MIME-Version` (the message's own) and structural headers such as
-/// `Content-Length` (RFC 3261 §20.14, the message's framing) are dropped.
+/// it, and the fields that never ride ([`mime_names::rides_with_a_part`])
+/// are dropped.
 fn normalized(part: &MultipartPart) -> MultipartPart {
     let mut out = MultipartPart::new(part.content_type.clone(), part.payload.clone());
     for (name, value) in &part.headers {
-        let name_trimmed = whitespace::trim(name);
-        if is_content_type(name_trimmed) {
+        if SingleField::ContentType.is(name) {
             out.content_type = value.clone();
-        } else if rides_with_a_part(name_trimmed) {
+        } else if mime_names::rides_with_a_part(name) {
             out.headers.push((name.clone(), value.clone()));
         }
     }

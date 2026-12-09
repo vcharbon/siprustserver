@@ -16,8 +16,11 @@ use std::ops::Range;
 
 use crate::identities::{self, BodyTypes};
 
-/// The entity headers a redacted part keeps: its framing and its codings.
-const FRAMING: &[&str] = &["content-type", "content-transfer-encoding", "content-encoding"];
+/// The entity headers a redacted part keeps: its framing (its type, and the
+/// length of its content, which the strict reading holds to the framed one)
+/// and its codings.
+const FRAMING: &[&str] =
+    &["content-type", "content-length", "content-transfer-encoding", "content-encoding"];
 
 /// `raw` with every part of a media type the anonymiser does not understand
 /// redacted, and every stretch of a multipart body outside its parts and its
@@ -124,9 +127,9 @@ mod tests {
         (text, redacted)
     }
 
-    /// A redacted head keeps what the strict reading needs: a number stays a
-    /// number, a folded line a fold, a disposition and a Content-ID their
-    /// form, the codings as written.
+    /// A redacted head keeps what the strict reading needs: the length of the
+    /// content and the codings as written, a folded line a fold, a
+    /// disposition and a Content-ID their form.
     #[test]
     fn a_redacted_part_head_reads_as_it_did() {
         let raw = message_with(
@@ -140,7 +143,7 @@ mod tests {
         let (text, redacted) = redacted_parsing(&raw);
         assert_eq!(redacted, 1);
         for kept in [
-            "Content-Length: 00\r\n",
+            "Content-Length: 13\r\n",
             "Content-ID: <xxxxx0@x.xx>\r\n",
             "Content-Disposition: xxxxxx;xxxxxxxx=xxxxxxxx\r\n",
             "Content-Encoding: identity\r\n",

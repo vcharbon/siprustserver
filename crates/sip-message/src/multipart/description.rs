@@ -14,8 +14,8 @@ use bounds::Depth;
 use crate::header::{ContentDisposition, HeaderValue, MediaType};
 use crate::sip_str::SipStr;
 
-use super::entity::SingleField;
 use super::value::MAX_DEPTH;
+use super::SingleField;
 use super::{Multipart, Part};
 
 /// Whether a body of disposition `disposition` (a `Content-Disposition`

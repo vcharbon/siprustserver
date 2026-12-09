@@ -15,7 +15,9 @@
 //!
 //! Pure and deterministic: no clocks, no randomness, no I/O.
 
-use crate::sdp_doc::{media_line, parse_origin, parse_sdp_body, MediaLine, Section, Sections};
+use crate::sdp_doc::{
+    media_line, parse_origin, parse_origin_value, parse_sdp_body, MediaLine, Section, Sections,
+};
 use crate::sdp_octets;
 use std::collections::VecDeque;
 
@@ -82,7 +84,7 @@ pub fn restate_session(sdp: &[u8], stated: &StatedSession) -> Option<Restated> {
     if stated.holds_stand_in() {
         return None;
     }
-    let previous = parse_origin(format!("v=0\r\no={}\r\n", stated.origin).as_bytes())?;
+    let previous = parse_origin_value(&stated.origin)?;
     restate_under(sdp, stated, previous.next_version_line()?)
 }
 
@@ -94,7 +96,7 @@ pub fn restate_session_again(sdp: &[u8], stated: &StatedSession) -> Option<Resta
     if stated.holds_stand_in() {
         return None;
     }
-    parse_origin(format!("v=0\r\no={}\r\n", stated.origin).as_bytes())?;
+    parse_origin_value(&stated.origin)?;
     restate_under(sdp, stated, format!("o={}", stated.origin))
 }
 

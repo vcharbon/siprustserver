@@ -2,6 +2,7 @@
 //! the bytes a kept version leaves in (RFC 3264 §8).
 
 use super::*;
+use sip_message::DescriptionAt;
 
 /// A description as a peer writes it: the `fmtp` before the `rtpmap` lines,
 /// no direction attribute.
@@ -179,7 +180,7 @@ fn the_calls_restatement_is_read_through_an_early_dialog() {
             Author::Leg("a"),
             Carried::answering(&Method::Update, 200),
             body.clone(),
-            Some(0..body.len()),
+            Some(DescriptionAt::whole(body.len())),
             policy(form),
         );
         String::from_utf8(out).unwrap()
@@ -260,7 +261,7 @@ fn to_caller_in(
     body: &str,
 ) -> String {
     let id = super::caller::face(c, tag);
-    let whole = Some(0..body.len());
+    let whole = Some(DescriptionAt::whole(body.len()));
     let out = continue_on_leg(
         c,
         "a",
@@ -365,7 +366,7 @@ fn the_policy_sees_each_in_dialog_crossing_as_it_stands() {
     let rec = Recording::default();
     let mut c = call();
     let cross = |c: &mut Call, author: Author<'_>, carried: Carried, body: String| {
-        let whole = Some(0..body.len());
+        let whole = Some(DescriptionAt::whole(body.len()));
         continue_on_leg(c, "a", None, author, carried, body.into_bytes(), whole, &rec);
     };
     cross(&mut c, Author::Leg("b-1"), Carried::Opening, peer_sdp("bob 202 1 IN IP4 192.0.2.2", 1));

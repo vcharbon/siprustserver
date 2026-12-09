@@ -454,7 +454,7 @@ impl Section<'_> {
 
 mod origin;
 
-pub use origin::{parse_origin, SdpOrigin};
+pub use origin::{parse_origin, parse_origin_value, SdpOrigin};
 
 #[cfg(test)]
 mod tests;

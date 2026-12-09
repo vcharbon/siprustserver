@@ -53,10 +53,9 @@ impl MultipartPart {
 /// states none), every other field of its head in wire order, its content.
 impl From<&Part> for MultipartPart {
     fn from(part: &Part) -> Self {
-        let headers = part.head().fields_but(&[SingleField::ContentType]);
         MultipartPart {
             content_type: part.content_type().to_string(),
-            headers: headers.map(|f| (f.name().to_string(), f.value().to_string())).collect(),
+            headers: part.head().pairs_but(&[SingleField::ContentType]),
             payload: part.content().to_vec(),
         }
     }

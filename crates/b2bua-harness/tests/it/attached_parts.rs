@@ -52,7 +52,7 @@ fn assert_offer_beside_the_data(req: &SipRequest) {
     assert_eq!(lines(req, "MIME-Version"), ["1.0"]);
     let boundary = ct.param("boundary").and_then(ParamValue::as_str).expect("a boundary");
     let body = req.body();
-    let parts = decompose_multipart(body, boundary);
+    let parts = decompose_multipart(body, boundary).expect("the body reads");
     assert_eq!(parts.len(), 2, "{parts:?}");
     assert_eq!(parts[0].content_type(), "application/sdp", "the description comes first");
     assert_eq!(&body[parts[0].offset..][..parts[0].len], OFFER.as_bytes());
@@ -202,7 +202,7 @@ async fn the_callers_entity_headers_stay_with_its_offer() {
     assert!(lines(req, "Content-ID").is_empty(), "no request-level Content-ID");
     let ct = req.header::<MediaType>().expect("a Content-Type").expect("it parses");
     let boundary = ct.param("boundary").and_then(ParamValue::as_str).expect("a boundary");
-    let parts = decompose_multipart(req.body(), boundary);
+    let parts = decompose_multipart(req.body(), boundary).expect("the body reads");
     assert_eq!(parts[0].content_id(), Some("<s@example.invalid>"), "with the offer");
     answer_and_hang_up(h, b2bua, &bob, call, uas).await;
 }

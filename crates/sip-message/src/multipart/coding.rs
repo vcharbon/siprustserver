@@ -17,8 +17,9 @@
 //! not ignored as RFC 3261 §8.2.3 allows.
 
 use super::description::is_candidate;
-use super::entity::{PartHead, SingleField};
+use super::entity::PartHead;
 use super::MultipartRefusal;
+use super::SingleField;
 use crate::header::{HeaderId, MediaType};
 use crate::header_table::HeaderTable;
 use crate::whitespace;
@@ -76,7 +77,7 @@ pub(super) fn part_coding(media: &MediaType, head: &PartHead) -> Result<(), Mult
 /// ([`is_read`]): a `Content-Encoding` of `content_codings` other than
 /// `identity`, or a `transfer` encoding other than an identity one. A body or
 /// part the stack does not read states any.
-pub(super) fn body_coding<'a>(
+pub(crate) fn body_coding<'a>(
     media: &MediaType,
     disposition: Option<&str>,
     content_codings: impl IntoIterator<Item = &'a str>,

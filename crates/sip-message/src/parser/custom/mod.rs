@@ -20,7 +20,7 @@ use crate::parser::{Framing, SipParser, SipParserLimits};
 use crate::sip_str::{SharedText, SipStr};
 use crate::types::{MessageCore, SipMessage, SipRequest, SipResponse};
 
-mod body_type;
+pub(crate) mod body_type;
 pub(crate) mod compact_forms;
 pub mod contact_entries;
 mod dialog_contact;

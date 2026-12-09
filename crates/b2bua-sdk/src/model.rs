@@ -34,6 +34,10 @@ pub struct MessageTransform {
     pub reason: Option<String>,
     /// Drop the body (+ Content-Type) — bare-180 downgrade (`relayFirst18x`).
     pub drop_body: bool,
+    /// Drop the body's session description and keep its other parts: a
+    /// provisional describing an older version of the caller's session
+    /// ([`crate::provisional::relay_transform`]).
+    pub drop_description: bool,
     /// Passthrough headers to suppress on the relayed message, e.g.
     /// `Require`/`RSeq` when downgrading a reliable 18x to a bare 180.
     pub remove_headers: Vec<HeaderName>,

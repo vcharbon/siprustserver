@@ -56,15 +56,13 @@ use std::borrow::Cow;
 use call::{Call, DialogId, Leg, LegSdpSession, LegState};
 
 use super::sdp_dialogs::{early_dialog_mut, enter_early_dialog};
-use sip_message::SdpOrigin;
 
 use crate::config::{SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use sip_message::{
-    canonical_form, in_author_order, parse_origin, restate_session, restate_session_again, Method,
-    SipRequest, StatedSession,
+    canonical_form, in_author_order, parse_origin, parse_origin_value, restate_session,
+    restate_session_again, DescriptionAt, Method, SipRequest, StatedSession,
 };
-use std::ops::Range;
 
 /// Who wrote a description the stack sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +135,7 @@ impl Carried {
 
 /// `body`, written by `author` and holding its session description at
 /// `description` (`None`: it holds none; [`description_in`](super::description_in)
-/// or the message's own `sdp_range` reads it), as it leaves on
+/// or the message's own `description_at` reads it), as it leaves on
 /// `leg_id` inside its dialog `dialog` (`None`: the leg's one dialog, or none
 /// yet) where it stands `carried`, with that dialog's session state updated to
 /// what it says. While `leg_id` is unconfirmed, each of its early dialogs
@@ -148,7 +146,9 @@ impl Carried {
 /// [`adopt_confirmed_dialog`](super::adopt_confirmed_dialog) /
 /// [`adopt_answered_caller_dialog`](super::adopt_answered_caller_dialog) hand it
 /// the confirming dialog's. A body that carries no session description leaves as
-/// it is.
+/// it is. A framed description is restated through
+/// [`DescriptionAt::restated`]; a body it refuses leaves as it is, the leg's
+/// session state as it stood.
 /// A version at the top of its range has no next one: a description that would
 /// be restated above it leaves as written, and opens the session anew where the
 /// stack had stated no version of its own (RFC 3264 §8 — never a wrapped one).
@@ -163,7 +163,7 @@ pub fn continue_on_leg(
     author: Author<'_>,
     carried: Carried,
     body: Vec<u8>,
-    description: Option<Range<usize>>,
+    description: Option<DescriptionAt>,
     policy: &dyn SdpFormPolicy,
 ) -> Vec<u8> {
     let call_restated = has_restated(call);
@@ -191,16 +191,16 @@ fn continue_session(
     author: Author<'_>,
     carried: Carried,
     body: Vec<u8>,
-    description: Option<Range<usize>>,
+    description: Option<DescriptionAt>,
     formed: Formed<'_>,
 ) -> Vec<u8> {
     if carried == Carried::Outside {
         return body;
     }
-    let Some(range) = description else {
+    let Some(at) = description else {
         return body;
     };
-    let Some(sdp) = body.get(range.clone()) else {
+    let Some(sdp) = body.get(at.range()) else {
         return body;
     };
     let Some(session_id) = parse_origin(sdp).map(|o| o.session_id) else {
@@ -259,6 +259,7 @@ fn continue_session(
             }
         });
     let restating = restated.is_some();
+    let held = at.is_framed().then(|| leg.sdp_session.clone());
     let state = &mut leg.sdp_session;
     let out = match restated {
         Some(r) => {
@@ -308,11 +309,15 @@ fn continue_session(
     if matches!(out, Cow::Borrowed(_)) && reordered.is_none() {
         return body;
     }
-    let mut joined = Vec::with_capacity(body.len().saturating_sub(range.len()) + out.len());
-    joined.extend(body.iter().take(range.start));
-    joined.extend_from_slice(&out);
-    joined.extend(body.iter().skip(range.end));
-    joined
+    match at.restated(&body, &out) {
+        Ok(joined) => joined,
+        Err(_) => {
+            if let Some(held) = held {
+                leg.sdp_session = held;
+            }
+            body
+        }
+    }
 }
 
 /// Count the offer/answer exchange `req`, received from `leg_id`'s peer,
@@ -363,18 +368,13 @@ pub fn opened(invite: &OutboundSipEffect, author: Author<'_>) -> LegSdpSession {
 /// Whether `sdp` states the version after `stated` of the session `stated`
 /// names: the same five identity fields, the version one up.
 fn states_next_version(sdp: &[u8], stated: &str) -> bool {
-    match (parse_origin(sdp), origin_of(stated)) {
+    match (parse_origin(sdp), parse_origin_value(stated)) {
         (Some(now), Some(before)) => {
             now.identifies_same_session(&before)
                 && before.session_version.checked_add(1) == Some(now.session_version)
         }
         _ => false,
     }
-}
-
-/// The origin an `o=` value states.
-pub(super) fn origin_of(value: &str) -> Option<SdpOrigin> {
-    parse_origin(format!("v=0\r\no={value}\r\n").as_bytes())
 }
 
 /// Whether a description by `author` stating `session_id` continues, by its
@@ -399,8 +399,8 @@ fn continues_itself(state: &LegSdpSession, author: Author<'_>, session_id: &str)
 fn skips_absorbed(state: &LegSdpSession, sdp: &[u8], absorbed: Option<&str>) -> bool {
     let (Some(now), Some(held), Some(absorbed)) = (
         parse_origin(sdp),
-        state.sent_origin.as_deref().and_then(origin_of),
-        absorbed.and_then(origin_of),
+        state.sent_origin.as_deref().and_then(parse_origin_value),
+        absorbed.and_then(parse_origin_value),
     ) else {
         return false;
     };
@@ -413,7 +413,7 @@ fn skips_absorbed(state: &LegSdpSession, sdp: &[u8], absorbed: Option<&str>) -> 
 /// Whether `sdp` states the version of the session the peer last received
 /// under `state`: the same five identity fields, the same version.
 fn keeps_held_version(state: &LegSdpSession, sdp: &[u8]) -> bool {
-    match (parse_origin(sdp), state.sent_origin.as_deref().and_then(origin_of)) {
+    match (parse_origin(sdp), state.sent_origin.as_deref().and_then(parse_origin_value)) {
         (Some(now), Some(held)) => {
             now.identifies_same_session(&held) && now.session_version == held.session_version
         }

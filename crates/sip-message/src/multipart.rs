@@ -3,7 +3,7 @@
 //! at every nesting level ([`Multipart::read`]). Every reader here is a view
 //! of it, and a body that does not read holds no parts and no description,
 //! and lies outside every part. Every writer ([`compose`](fn@compose),
-//! [`attach`](fn@attach)) checks
+//! [`attach`](fn@attach), [`detach`](fn@detach)) checks
 //! its drafts as parts ([`Part`]'s `TryFrom<&MultipartPart>`), frames them,
 //! and reads the bytes back to the same parts before they leave.
 //!
@@ -17,9 +17,14 @@
 //!   boundary has one length, 25 of RFC 2046 §5.1.1's 70 characters, and no
 //!   part holds it, in its head or its payload, in any case.
 //! - **What is written reads back.** A part header line is a `token` name and
-//!   a value the header-line check passes, or the part is refused, never
+//!   a value the part-field check passes, or the part is refused, never
 //!   framed; and a framed body that does not read back to its parts is never
-//!   returned.
+//!   returned, a restated description's included ([`DescriptionAt`]).
+//!
+//! A part head speaks MIME, not SIP: its field names are
+//! compared in full, and a SIP compact form there is an opaque field. A
+//! message's entity headers are SIP's, compact forms counted
+//! ([`is_entity_header`]).
 
 #![deny(clippy::arithmetic_side_effects)]
 
@@ -34,13 +39,18 @@ pub(crate) mod coding;
 mod compose;
 pub use compose::{compose, Composed, MultipartError};
 
+mod detach;
+pub use detach::detach;
+#[cfg(test)]
+mod detach_tests;
+
 mod description;
 
 mod draft;
 pub use draft::MultipartPart;
 
 mod entity;
-pub use entity::{PartField, PartHead, SingleField};
+pub use entity::{PartField, PartHead};
 
 mod entity_headers;
 pub use entity_headers::is_entity_header;
@@ -52,12 +62,18 @@ pub use located::{decompose, LocatedPart};
 
 mod message;
 pub(crate) use message::message_sdp_range;
-pub use message::{description_entity, entity_parts, head_sdp_range, sdp_range};
+pub use message::{description_at, description_entity, entity_parts, head_sdp_range, sdp_range};
+
+mod mime_names;
+pub use mime_names::SingleField;
 
 mod part_lines;
 
 mod refusal;
-pub use refusal::MultipartRefusal;
+pub use refusal::{DelimiterFault, MultipartRefusal};
+
+mod restated;
+pub use restated::DescriptionAt;
 
 mod value;
 pub use value::{Multipart, Part};
