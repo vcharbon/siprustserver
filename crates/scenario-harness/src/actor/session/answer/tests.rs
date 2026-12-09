@@ -67,3 +67,13 @@ fn a_stated_direction_is_restated_in_place() {
     let same = answer(own, &offer("m=audio 10000 RTP/AVP 8\r\n")).expect("an answer");
     assert_eq!(same, own);
 }
+
+#[test]
+fn a_held_description_restates_each_stream_s_direction() {
+    use sip_message::sdp_doc::SdpDirection::{Inactive, SendOnly};
+    let held = super::restated(BOB, |_| SendOnly);
+    assert!(held.ends_with("a=fmtp:101 0-15\r\na=sendonly\r\n"), "{held}");
+    let mrf = "v=0\r\no=m 1 1 IN IP4 192.0.2.3\r\ns=-\r\nc=IN IP4 192.0.2.3\r\nt=0 0\r\nm=audio 41000 RTP/AVP 8\r\na=sendrecv\r\na=ptime:20\r\n";
+    assert!(super::restated(mrf, |_| Inactive).ends_with("a=inactive\r\na=ptime:20\r\n"));
+    assert_eq!(super::restated(mrf, |d| d), mrf);
+}

@@ -28,6 +28,8 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::DirectionPairValid, direction_pair_valid)
         .advisory()
+        .gating_the_sut()
+        .informative_inside_sut()
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::RejectedStreamMinimalAnswer, rejected_stream_minimal_answer)
         .skip(Skip::RelayLanes),

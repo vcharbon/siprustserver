@@ -7,6 +7,7 @@
 //! never blocks the reactor from answering inbound traffic (the structural fix
 //! for the cascade).
 
+use super::session::{Reoffer, Stance};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -142,6 +143,12 @@ pub enum GoalStep {
     /// (`ReliableAnswerEarlyUpdate`) answers it 200 and only THEN sends the final
     /// 200 INVITE. Opens an `Update` obligation on the early dialog's CSeq.
     UpdateEarly,
+    /// Put the session on hold, or take it off, then re-offer it on the
+    /// confirmed dialog by `by`: the endpoint's every description from here
+    /// states `stance` (RFC 3264 §8.4). A re-INVITE carries the offer and
+    /// opens a `ReInvite` obligation; an UPDATE opens an `Update` one. Either
+    /// advances the leg's `reneg` sub-flow once answered.
+    Hold { stance: Stance, by: Reoffer },
     /// Send `method` on an EARLY dialog, before the INVITE's final: a caller on
     /// its pending INVITE's early dialog, a [`Disposition::Held`](super::Disposition::Held) callee on the
     /// early dialog of `fork` (`None`: its own tag) once that dialog's
@@ -319,6 +326,7 @@ impl GoalStep {
             GoalStep::Reinvite => "reinvite",
             GoalStep::Update => "update",
             GoalStep::UpdateEarly => "update_early",
+            GoalStep::Hold { .. } => "hold",
             GoalStep::EarlyRequest { .. } => "early_request",
             GoalStep::Ring { .. } => "ring",
             GoalStep::Provisional(_) => "provisional",

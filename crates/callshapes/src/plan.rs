@@ -22,7 +22,7 @@ pub use scenario_harness::actor::ForkWinner;
 use scenario_harness::actor::{
     phase, provisional_lost, ActorCall, ActorScenario, ActorSpec, Barrier, BarrierPhase, Branch,
     CtxFeed, Disposition, Ending, Expect, Feed, Goal, GoalStep, LegPhase, MediaState,
-    SettleBarrier, StateInner, SUBFLOW_EARLY,
+    SettleBarrier, Stance, StateInner, SUBFLOW_EARLY,
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
@@ -32,7 +32,9 @@ use crate::binder::{RouteBinder, RouteIntent};
 mod barriers;
 mod glare;
 mod probe;
+mod script;
 mod transfer;
+pub use script::Script;
 pub use transfer::Hangup;
 
 pub(crate) use barriers::{answered, established_pred};
@@ -177,39 +179,6 @@ pub enum Stage {
         caller: Script,
         callee: Script,
     },
-}
-
-/// A deliberate in-dialog sequence a party drives on the CURRENT dialog (the
-/// caller's through [`Stage::Script`], the callee's through [`Stage::Callee`]).
-#[derive(Debug, Clone, Copy)]
-pub enum Script {
-    /// `n` sequential delayed-offer re-INVITE renegotiations (each guarded on
-    /// the previous one completing; each dwells `reinvite_gap`). Replaces the
-    /// gate with `reinvited`.
-    Reinvite { n: u32 },
-    /// One in-dialog UPDATE (RFC 3311) renegotiation (its 200 completes it —
-    /// no ACK). Replaces the gate with `updated`.
-    UpdatePostConnect,
-    /// EARLY UPDATE (C5, RFC 3311 §5.1): the caller renegotiates media on the
-    /// reliable establishment's EARLY dialog — after the PRACK, before the final
-    /// 200. REQUIRES a reliable early dialog (`Establishment::Reliable`); the
-    /// callee is upgraded to hold its INVITE 200 until the UPDATE is answered.
-    /// `validate()` rejects it on any other establishment. Gate unchanged (the
-    /// call still confirms via the establishment's `established` gate).
-    UpdateEarly,
-    /// ONE in-dialog OPTIONS keepalive ping, whose final the reactor observes.
-    /// Replaces the gate with `pinged`, so what follows never overtakes a ping
-    /// still being resent (RFC 3261 §17.1.2.2).
-    KeepaliveOnce,
-    /// OPTIONS keepalive pings every `options_cadence` until `options_hold`
-    /// elapses (both env knobs). Gate unchanged; the goal cursor advances only
-    /// after the hold, so a following teardown is naturally held back.
-    KeepaliveLoop,
-    /// ONE in-dialog OPTIONS probe whose final the reactor observes: the
-    /// peer's own 2xx, echoing the probe's mark
-    /// ([`PROBE_HEADER`](scenario_harness::actor::PROBE_HEADER)), or the
-    /// sender fails. Replaces the gate with `pinged`.
-    Ping,
 }
 
 /// A blind transfer (REFER) — moves the current dialog to the transfer target.
@@ -1046,6 +1015,15 @@ impl ShapePlan {
                     b.caller_feed.on_options_ok =
                         Feed::new(Some("time_to_options_200"), Some("keepalive_ack"));
                 }
+            }
+            Script::Hold { stance, by } => {
+                let base = b.add_renegs(role, 0);
+                let hold = Goal::new(b.gate.clone(), GoalStep::Hold { stance, by });
+                b.goals_mut(role).push(hold.after(env.reinvite_gap));
+                let held = renegs_reached("held", role, base + 1);
+                let resume = Goal::new(held, GoalStep::Hold { stance: Stance::Active, by });
+                b.goals_mut(role).push(resume.after(env.reinvite_gap));
+                b.gate = renegs_reached("resumed", role, b.add_renegs(role, 2));
             }
             Script::Ping => {
                 let n = b.add_ping(role);

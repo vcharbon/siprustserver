@@ -17,6 +17,7 @@ use super::originate::{
 use super::pacing::Dwell;
 use super::runner::ActorState;
 use super::script::{consume_final_fact, drive_respond, expect_request, expect_response};
+use super::session::Reoffer;
 use super::state::{LegPhase, Observation};
 use crate::StepError;
 
@@ -125,7 +126,14 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         // obligation keyed on its CSeq; the reactor ACKs the 2xx with the answer
         // SDP and stamps `on_reinvite_ok` (see `react_response`).
         GoalStep::Reinvite => {
-            originate_reinvite(st).await?;
+            originate_reinvite(st, false).await?;
+        }
+        GoalStep::Hold { stance, by } => {
+            st.sessions.hold(stance);
+            match by {
+                Reoffer::Reinvite => originate_reinvite(st, true).await?,
+                Reoffer::Update => originate_update(st).await?,
+            }
         }
         // An in-dialog UPDATE (RFC 3311) carrying this leg's offer: send it, open
         // the Update obligation; its 200 closes it (no ACK) and stamps

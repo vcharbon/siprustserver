@@ -153,6 +153,9 @@ pub struct ActorState<'c> {
     /// A pending §14.1 re-INVITE glare RETRY (C4/S5): set when our re-INVITE
     /// drew a 491, fires after the owner/non-owner dwell to re-originate it.
     pub(super) reinvite_retry: Option<Instant>,
+    /// Whether the re-INVITE that retry re-originates carries an offer, as
+    /// the refused one did.
+    pub(super) reinvite_retry_offers: bool,
     /// CSeq numbers of in-dialog UPDATEs we originated awaiting their 200 — an
     /// OUTSTANDING OFFER (RFC 3311 §5.1). Both this and `sent_reinvites`
     /// represent an outstanding offer, so an incoming offer-bearing UPDATE or
@@ -333,6 +336,7 @@ impl<'c> ActorState<'c> {
             sent_reinvites: HashSet::new(),
             sent_reinvite_txns: HashMap::new(),
             reinvite_retry: None,
+            reinvite_retry_offers: false,
             sent_updates: HashSet::new(),
             update_retry: None,
             hold_for_early_update: matches!(
@@ -532,7 +536,8 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // 200'd and the round completes.
             _ = wait_reinvite_retry(&st.reinvite_retry), if st.reinvite_retry.is_some() && may_renegotiate(st) => {
                 st.reinvite_retry = None;
-                Box::pin(originate_reinvite(st)).await?;
+                let offers = st.reinvite_retry_offers;
+                Box::pin(originate_reinvite(st, offers)).await?;
             }
             // The S6 UPDATE-collision retry deadline (C4/S6): re-originate the
             // UPDATE now the peer's colliding offer has cleared.

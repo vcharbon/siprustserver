@@ -8,6 +8,7 @@
 //! tables, the SUT's own checks) turn a wrong state it reaches into a failure
 //! without a rule written for that cell.
 
+use scenario_harness::actor::{Reoffer, Stance};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,6 +69,10 @@ pub enum AfterAnswer {
     GlareUpdate,
     /// The caller re-INVITEs while the callee UPDATEs.
     GlareMixed,
+    /// The sender holds the call by a send-only re-INVITE, then resumes it.
+    Hold,
+    /// The sender holds the call by an inactive UPDATE, then resumes it.
+    HoldUpdate,
 }
 
 /// The blind transfer (RFC 3515) the callee makes once the call is answered
@@ -128,7 +133,7 @@ pub struct Cell {
 
 const SENDERS: [Sender; 2] = [Sender::Caller, Sender::Callee];
 const EARLIES: [Early; 3] = [Early::None, Early::Update, Early::Info];
-const AFTERS: [AfterAnswer; 7] = [
+const AFTERS: [AfterAnswer; 9] = [
     AfterAnswer::Reinvite,
     AfterAnswer::Update,
     AfterAnswer::Options,
@@ -136,6 +141,8 @@ const AFTERS: [AfterAnswer; 7] = [
     AfterAnswer::GlareReinvite,
     AfterAnswer::GlareUpdate,
     AfterAnswer::GlareMixed,
+    AfterAnswer::Hold,
+    AfterAnswer::HoldUpdate,
 ];
 const WINNERS: [Winner; 4] = [Winner::Sole, Winner::First, Winner::Later, Winner::Unrung];
 const RELIABLES: [bool; 2] = [false, true];
@@ -289,6 +296,10 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         AfterAnswer::Reinvite => Some(reinvite),
         AfterAnswer::Update => Some(update),
         AfterAnswer::Options => Some(Script::Ping),
+        AfterAnswer::Hold => Some(Script::Hold { stance: Stance::SendOnly, by: Reoffer::Reinvite }),
+        AfterAnswer::HoldUpdate => {
+            Some(Script::Hold { stance: Stance::Inactive, by: Reoffer::Update })
+        }
         AfterAnswer::Bye => None,
         AfterAnswer::GlareReinvite => {
             stages.push(glare(reinvite, reinvite));
@@ -399,6 +410,8 @@ impl fmt::Display for Cell {
             AfterAnswer::GlareReinvite => "glare-reinvite",
             AfterAnswer::GlareUpdate => "glare-update",
             AfterAnswer::GlareMixed => "glare-mixed",
+            AfterAnswer::Hold => "hold",
+            AfterAnswer::HoldUpdate => "hold-update",
         };
         let winner = match self.winner {
             Winner::Sole => "sole",

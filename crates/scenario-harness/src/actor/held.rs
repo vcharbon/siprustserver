@@ -102,7 +102,9 @@ pub(super) fn held_step_ready(st: &ActorState<'_>, step: &GoalStep) -> bool {
         GoalStep::Reject { .. } => reject_ready(st),
         GoalStep::Provisional(p) => provisional_ready(st, p),
         GoalStep::Final(f) => final_ready(st, f),
-        GoalStep::Reinvite | GoalStep::Update => super::answers::may_renegotiate(st),
+        GoalStep::Reinvite | GoalStep::Update | GoalStep::Hold { .. } => {
+            super::answers::may_renegotiate(st)
+        }
         _ => true,
     }
 }

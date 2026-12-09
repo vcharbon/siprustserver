@@ -44,3 +44,18 @@ fn an_own_description_stating_a_later_version_raises_it_by_one() {
     let later = OWN.replace("o=bob 7 1", "o=bob 7 2");
     assert_eq!(version(&s.answer(DialogKey::of("a", "f1"), &later, &offer("0 8"))), "2");
 }
+
+#[test]
+fn a_hold_then_a_resume_each_raise_the_version_and_a_held_party_answers_send_only() {
+    let mut s = Sessions::default();
+    let d = || DialogKey::of("t1", "t2");
+    s.offer(d(), OWN);
+    s.hold(super::Stance::SendOnly);
+    let held = s.offer(d(), OWN);
+    assert_eq!(version(&held), "2");
+    assert!(held.ends_with("a=sendonly\r\n"), "{held}");
+    let answered = s.answer(d(), OWN, &offer("0 8"));
+    assert_eq!(version(&answered), "2");
+    s.hold(super::Stance::Active);
+    assert_eq!(s.offer(d(), OWN), OWN.replace("o=bob 7 1", "o=bob 7 3"));
+}

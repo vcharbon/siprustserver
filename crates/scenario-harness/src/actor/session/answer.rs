@@ -14,7 +14,9 @@
 //! party's own unchanged.
 
 use sip_message::sdp_answer::answer_direction;
-use sip_message::sdp_doc::{extract_direction, extract_rtpmaps, parse_sdp_body, MediaLine, SdpDoc};
+use sip_message::sdp_doc::{
+    extract_direction, extract_rtpmaps, parse_sdp_body, MediaLine, SdpDirection, SdpDoc,
+};
 
 /// The answer to `offer` out of `own`, the party's description. `None` where
 /// either does not read as a description.
@@ -109,6 +111,33 @@ fn accept(party: &Party<'_>, offer: &SdpDoc, stream: &MediaLine, earlier: usize)
         out.push_str(&format!("a={}\r\n", direction.token()));
     }
     Some(out)
+}
+
+/// `own` with each media section's direction mapped by `to`: its direction
+/// line restated in place, or one added at the section's end where the
+/// section states none and the direction changes. `own` as written where it
+/// does not read as a description.
+pub(crate) fn restated(own: &str, to: impl Fn(SdpDirection) -> SdpDirection) -> String {
+    let Some(doc) = parse_sdp_body(own.as_bytes()) else { return own.to_string() };
+    let (head, sections) = split(own);
+    let mut out = head.to_string();
+    for (media, text) in doc.media.iter().zip(sections) {
+        let was = extract_direction(&doc, media);
+        let now = to(was);
+        let mut stated = false;
+        for line in text.split_inclusive('\n') {
+            if is_direction(line.trim_end_matches(['\r', '\n'])) {
+                stated = true;
+                out.push_str(&format!("a={}\r\n", now.token()));
+            } else {
+                out.push_str(line);
+            }
+        }
+        if !stated && now != was {
+            out.push_str(&format!("a={}\r\n", now.token()));
+        }
+    }
+    out
 }
 
 /// `a=sendrecv`, `a=sendonly`, `a=recvonly` or `a=inactive`'s value.

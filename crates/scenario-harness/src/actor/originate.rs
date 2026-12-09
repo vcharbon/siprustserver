@@ -277,21 +277,34 @@ pub(super) async fn originate_early(
     Ok(())
 }
 
-/// Originate ONE delayed-offer (bodyless) re-INVITE on the confirmed dialog and
-/// register its bookkeeping: open the `ReInvite` obligation keyed on its CSeq,
+/// Originate ONE re-INVITE on the confirmed dialog, carrying this endpoint's
+/// offer where `offers`, else bodyless (a delayed offer), and register its
+/// bookkeeping: open the `ReInvite` obligation keyed on its CSeq,
 /// track the CSeq in `sent_reinvites` (the 2xx-ACK / completion path) and retain
 /// the client transaction in `sent_reinvite_txns` so a NON-2xx final (a 491
 /// glare reject, C4/S5) can be hop-ACKed. Shared by [`GoalStep::Reinvite`] and
 /// the §14.1 glare RETRY arm — so a retried re-INVITE is byte-identical to the
 /// first (fresh CSeq, same delayed-offer shape).
-pub(super) async fn originate_reinvite(st: &mut ActorState<'_>) -> Result<(), StepError> {
+pub(super) async fn originate_reinvite(
+    st: &mut ActorState<'_>,
+    offers: bool,
+) -> Result<(), StepError> {
     let now = Instant::now();
+    let framing = st.media.framing();
+    let no_dialog = || StepError::UnexpectedKind {
+        who: st.role.to_string(),
+        detail: "Reinvite with no confirmed dialog".to_string(),
+    };
+    let confirmed = st.dialogs.confirmed.as_ref().ok_or_else(no_dialog)?;
+    let session = DialogKey::of(confirmed.local_tag(), confirmed.remote_tag());
+    let offer = offers.then(|| st.reoffer(session, crate::OFFER_SDP));
     let (key, dialog_clone, txn) = {
-        let dialog = st.dialogs.confirmed.as_mut().ok_or_else(|| StepError::UnexpectedKind {
-            who: st.role.to_string(),
-            detail: "Reinvite with no confirmed dialog".to_string(),
-        })?;
-        let txn = dialog.try_request(InDialogMethod::Invite, None).await?;
+        let dialog = st.dialogs.confirmed.as_mut().ok_or_else(no_dialog)?;
+        let mut req = dialog.send_request(InDialogMethod::Invite);
+        if let Some(offer) = &offer {
+            req = req.framed(framing, offer);
+        }
+        let txn = req.try_send().await?;
         let cseq = dialog.local_cseq();
         (ObligationKey::new(st.role, ObligationKind::ReInvite, cseq), dialog.clone(), txn)
     };
@@ -404,6 +417,11 @@ pub(super) fn schedule_reinvite_retry(st: &mut ActorState<'_>, resp: &SipRespons
         }
     };
     st.reinvite_retries += 1;
+    st.reinvite_retry_offers = st
+        .sent_reinvite_txns
+        .get(&resp.cseq().seq())
+        .and_then(crate::InDialogTxn::sent_invite)
+        .is_some_and(|req| req.sdp().is_some());
     st.reinvite_retry = Some(st.dwell(Dwell::Retry, delay));
     true
 }

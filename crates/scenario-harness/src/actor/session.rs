@@ -45,6 +45,28 @@ impl DialogKey {
     }
 }
 
+/// Where a party holds its session (RFC 3264 §8.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Stance {
+    /// Each stream as the party's own description states it.
+    #[default]
+    Active,
+    /// On hold: a stream it sends and receives becomes send-only, one it
+    /// only receives inactive.
+    SendOnly,
+    /// On hold, every stream inactive.
+    Inactive,
+}
+
+/// The request a party re-offers its session in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reoffer {
+    /// A re-INVITE carrying the offer (RFC 3261 §14.1).
+    Reinvite,
+    /// An UPDATE carrying the offer (RFC 3311 §5.1).
+    Update,
+}
+
 /// One description a party sent: its `sess-version`, and the text other than
 /// its `o=` line.
 #[derive(Debug, Clone)]
@@ -59,6 +81,7 @@ struct Sent {
 pub(super) struct Sessions {
     invite: Option<Sent>,
     dialogs: HashMap<DialogKey, Sent>,
+    stance: Stance,
 }
 
 impl Sessions {
@@ -69,16 +92,36 @@ impl Sessions {
         own.to_string()
     }
 
+    /// The party holds its session as `stance` from here.
+    pub(super) fn hold(&mut self, stance: Stance) {
+        self.stance = stance;
+    }
+
     /// The party's own description `own`, sent as an offer on `dialog`.
     pub(super) fn offer(&mut self, dialog: DialogKey, own: &str) -> String {
-        self.stamp(dialog, own.to_string())
+        let own = self.stated(own);
+        self.stamp(dialog, own)
     }
 
     /// The party's answer on `dialog` to `offer`, out of its own description
     /// `own`; `own` itself where the offer does not read as a description.
     pub(super) fn answer(&mut self, dialog: DialogKey, own: &str, offer: &[u8]) -> String {
-        let text = answer::answer(own, offer).unwrap_or_else(|| own.to_string());
+        let own = self.stated(own);
+        let text = answer::answer(&own, offer).unwrap_or(own);
         self.stamp(dialog, text)
+    }
+
+    /// `own` under the party's stance.
+    fn stated(&self, own: &str) -> String {
+        use sip_message::sdp_doc::SdpDirection::{Inactive, RecvOnly, SendOnly, SendRecv};
+        match self.stance {
+            Stance::Active => own.to_string(),
+            Stance::SendOnly => answer::restated(own, |d| match d {
+                SendRecv | SendOnly => SendOnly,
+                RecvOnly | Inactive => Inactive,
+            }),
+            Stance::Inactive => answer::restated(own, |_| Inactive),
+        }
     }
 
     /// `text` under the `sess-version` that continues `dialog`'s previous
