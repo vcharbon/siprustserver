@@ -530,6 +530,35 @@ fn a_collapsed_fork_answering_twice_on_one_dialog_is_flagged() {
     assert_eq!(second_plan.len(), 3, "c= plus two streams: {second_plan:?}");
 }
 
+/// The callee re-offers inside two forks' dialogs under one CSeq: each dialog
+/// numbers its own requests (RFC 3261 §12.2.1.1), and the callee's requests
+/// carry the fork's tag in From and the caller's in To, so only the pair tells
+/// the two dialogs apart. Each UPDATE's 200 is its own dialog's one answer.
+#[test]
+fn a_callee_reoffering_on_two_forks_under_one_cseq_answers_twice_once_each() {
+    let from_fork = |m: Msg, tag: &str| Msg { from_tag: Some(tag.to_string()), ..m };
+    let update = |at, tag, body| {
+        let m = req(at, BOB, ALICE, "UPDATE", 2, Some("at"), Some(body));
+        from_fork(m, tag)
+    };
+    let ok = |at, tag, body| {
+        let m = resp(at, ALICE, BOB, 200, 2, "UPDATE", Some(body));
+        Msg { to_tag: Some("at".to_string()), ..from_fork(m, tag) }
+    };
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
+        resp_fork(2, 183, 1, "b1", Some(AUDIO_ANSWER)),
+        update(3, "b1", AUDIO_ANSWER),
+        ok(4, "b1", AUDIO_OFFER),
+        resp_fork(5, 200, 1, "b2", Some(AUDIO_ANSWER)),
+        req(6, ALICE, BOB, "ACK", 1, Some("b2"), None),
+        update(7, "b2", AUDIO_ANSWER),
+        ok(8, "b2", WIDER_ANSWER),
+    ];
+    let f = violations(&SecondAnswerRepeatsTheFirst, &msgs);
+    assert!(f.is_empty(), "each 200 is its own dialog's first answer: {f:?}");
+}
+
 #[test]
 fn a_retransmitted_answer_is_not_a_second_answer() {
     let mut msgs = vec![

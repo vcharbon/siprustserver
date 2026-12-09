@@ -9,10 +9,10 @@ use crate::wire::{Kind, Msg};
 
 use super::doc::Doc;
 use super::records::{
-    AckRound, AckSighting, AgentKey, AgentState, AnswerDue, Answered, DelayedAck, OfferStep,
-    OriginStep, ReAnswer, Round, RoundKey,
+    AckRound, AckSighting, AgentKey, AgentState, AnswerDue, Answered, DelayedAck, Dialog,
+    OfferStep, OriginStep, ReAnswer, Round, RoundKey,
 };
-use super::stream::{steps_the_session, SessionStream};
+use super::stream::{dialog_of, steps_the_session, SessionStream};
 
 /// Whether the description a response carries BINDS as the round's answer on
 /// its dialog: a final does (§13.2.1), and so does a reliable provisional — one
@@ -208,7 +208,7 @@ impl<'a> Reading<'a> {
         }
         let key = AgentKey { agent, call_id: msg.call_id.as_str() };
         let state = agents.entry(key).or_default();
-        let dialog = msg.to_tag.as_deref().unwrap_or_default();
+        let dialog = dialog_of(msg).unwrap_or_default();
         let readable = self.docs[mi].is_some();
         let has_doc = readable
             || (self.described[mi] && msg.status().is_none_or(|status| binds(status, msg)));
@@ -229,7 +229,7 @@ impl<'a> Reading<'a> {
                     cseq: msg.cseq,
                     method: method.to_ascii_uppercase(),
                     request_sent_by_agent: sent,
-                    dialog: dialog.to_string(),
+                    dialog,
                 };
                 if state.round_at.contains_key(&round_key) {
                     return;
@@ -256,8 +256,9 @@ impl<'a> Reading<'a> {
                     RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, !sent, dialog);
                 match round {
                     Some(ri) => {
-                        let same_dialog = state.rounds[ri].offer_dialog.is_empty()
-                            || state.rounds[ri].offer_dialog == dialog;
+                        let offer_dialog = state.rounds[ri].offer_dialog;
+                        let same_dialog =
+                            offer_dialog == Dialog::default() || offer_dialog == dialog;
                         if sent
                             && same_dialog
                             && *status >= 200
@@ -270,14 +271,14 @@ impl<'a> Reading<'a> {
                                 status: *status,
                                 offer: state.rounds[ri].offer,
                                 offer_cseq: state.rounds[ri].offer_cseq,
-                                bound: state.rounds[ri].bound.get(dialog).copied(),
+                                bound: state.rounds[ri].bound.get(&dialog).copied(),
                             });
                         }
                         if !has_doc {
                             return;
                         }
                         if binds(*status, msg) {
-                            match state.rounds[ri].bound.get(dialog).copied() {
+                            match state.rounds[ri].bound.get(&dialog).copied() {
                                 // The dialog's answer is stated; a second
                                 // binding description on it is its own occasion.
                                 Some(first) if sent => {
@@ -298,7 +299,7 @@ impl<'a> Reading<'a> {
                                 }
                             }
                         }
-                        if state.rounds[ri].answered.contains_key(dialog) {
+                        if state.rounds[ri].answered.contains_key(&dialog) {
                             return;
                         }
                         state.rounds[ri].answered.insert(dialog, mi);
@@ -355,7 +356,7 @@ impl<'a> Reading<'a> {
         mi: usize,
         msg: &'a Msg,
         sent: bool,
-        dialog: &'a str,
+        dialog: Dialog<'a>,
         has_doc: bool,
     ) {
         // An ACK rides the INVITE transaction, and the agent that sent
@@ -379,7 +380,7 @@ impl<'a> Reading<'a> {
         let outcome = match (round, msg.body.is_some(), has_doc) {
             (_, false, _) => AckRound::BodyUnknown,
             (_, true, false) => AckRound::NoDescription,
-            (Some(r), true, true) => match r.answered.get(dialog) {
+            (Some(r), true, true) => match r.answered.get(&dialog) {
                 Some(answer) => AckRound::Closed { offer: r.offer, answer: *answer },
                 None => AckRound::Open,
             },

@@ -4,6 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::stream::SessionStreams;
 
+/// A dialog as its tag pair taken unordered ([`dialog_of`](super::stream::dialog_of)),
+/// both halves empty on a request that creates its dialog: each dialog numbers
+/// its own requests (RFC 3261 §12.2.1.1), so two forks' dialogs may each carry
+/// a request of one CSeq, whichever side sends it.
+pub(super) type Dialog<'a> = (&'a str, &'a str);
+
 /// One agent's offer/answer state on one call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct AgentKey<'a> {
@@ -17,34 +23,31 @@ pub(super) struct AgentKey<'a> {
 /// method, whether THIS agent sent the request that carried it, and the
 /// request's dialog.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct RoundKey {
+pub(super) struct RoundKey<'a> {
     pub(super) cseq: u32,
     /// The method, ASCII-uppercased — the wire may spell it either way.
     pub(super) method: String,
     pub(super) request_sent_by_agent: bool,
-    /// The request's To-tag, empty on a request that creates its dialog:
-    /// each dialog numbers its own requests (RFC 3261 §12.2.1.1), so two
-    /// forks' early dialogs may each carry a request of one CSeq.
-    pub(super) dialog: String,
+    pub(super) dialog: Dialog<'a>,
 }
 
-impl RoundKey {
+impl<'a> RoundKey<'a> {
     /// The key of the round a response or ACK on `dialog` closes: the
     /// round of its own dialog, else of the request that created it.
     pub(super) fn lookup(
-        rounds: &BTreeMap<RoundKey, usize>,
+        rounds: &BTreeMap<RoundKey<'a>, usize>,
         cseq: u32,
         method: &str,
         request_sent_by_agent: bool,
-        dialog: &str,
+        dialog: Dialog<'a>,
     ) -> Option<usize> {
-        let key = |dialog: &str| RoundKey {
+        let key = |dialog| RoundKey {
             cseq,
             method: method.to_ascii_uppercase(),
             request_sent_by_agent,
-            dialog: dialog.to_string(),
+            dialog,
         };
-        rounds.get(&key(dialog)).or_else(|| rounds.get(&key(""))).copied()
+        rounds.get(&key(dialog)).or_else(|| rounds.get(&key(Dialog::default()))).copied()
     }
 }
 
@@ -60,21 +63,20 @@ pub(super) struct Round<'a> {
     /// [`NoNewOfferWhileOfferPending`](super::NoNewOfferWhileOfferPending),
     /// which §5 charges only for overtaking the agent's own pending offer.
     pub(super) offer_sent: bool,
-    /// The early dialog the offer's own message named (its To tag), empty on an
-    /// INITIAL request — which every dialog its forks open answers. Two early
-    /// dialogs number their requests independently (§12.2.1.1), so an in-dialog
-    /// round belongs to the one dialog whose tag it carries.
-    pub(super) offer_dialog: &'a str,
-    /// Per early dialog (the To tag that tells two forks apart): the index into
-    /// the view's `msgs` of the description that closed the round there.
-    pub(super) answered: BTreeMap<&'a str, usize>,
+    /// The dialog the offer's own message rode, empty on an INITIAL request,
+    /// which every dialog its forks open answers. An in-dialog round belongs
+    /// to the one dialog it rode.
+    pub(super) offer_dialog: Dialog<'a>,
+    /// Per dialog (two forks' dialogs told apart): the index into the view's
+    /// `msgs` of the description that closed the round there.
+    pub(super) answered: BTreeMap<Dialog<'a>, usize>,
     /// Per early dialog: the index into the view's `msgs` of the description
     /// that stated the BINDING answer there — a final, or a reliable
     /// provisional (§13.2.1, RFC 3262 §5). An unreliable provisional's
     /// description is early media the peer may re-latch on and binds nothing,
     /// so it never enters here. Read by
     /// [`SecondAnswerRepeatsTheFirst`](super::SecondAnswerRepeatsTheFirst).
-    pub(super) bound: BTreeMap<&'a str, usize>,
+    pub(super) bound: BTreeMap<Dialog<'a>, usize>,
 }
 
 /// What the vantage can say about the round an ACK acknowledges.
@@ -205,14 +207,14 @@ pub(super) struct OriginStep<'a> {
 pub(super) struct AgentState<'a> {
     pub(super) rounds: Vec<Round<'a>>,
     /// Round index by the transaction that carried the offer.
-    pub(super) round_at: BTreeMap<RoundKey, usize>,
+    pub(super) round_at: BTreeMap<RoundKey<'a>, usize>,
     /// Round index of a DELAYED offer, keyed by the INVITE CSeq, whether this
-    /// agent sent that INVITE, and the early dialog the 2xx presented.
-    pub(super) delayed_at: BTreeMap<(u32, bool, &'a str), usize>,
+    /// agent sent that INVITE, and the dialog the 2xx presented.
+    pub(super) delayed_at: BTreeMap<(u32, bool, Dialog<'a>), usize>,
     /// The same keys where a reliable provisional carried the offer first (RFC
     /// 3262 §5): its round closed by PRACK, so the 2xx's description is no
     /// offer the ACK owes an answer to.
-    pub(super) offered_reliably: BTreeSet<(u32, bool, &'a str)>,
+    pub(super) offered_reliably: BTreeSet<(u32, bool, Dialog<'a>)>,
     /// The descriptions this agent SENT on this call, per dialog — the streams
     /// [`Reading::sent_streams`](super::reading::Reading::sent_streams) publishes.
     pub(super) streams: SessionStreams<'a>,

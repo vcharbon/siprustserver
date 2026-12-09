@@ -22,7 +22,7 @@ pub(super) fn steps_the_session(msg: &Msg) -> bool {
 /// the callee sends inside the dialog swaps the From and To tags (RFC 3261
 /// §12.2.1.1). `None` on a message with no To tag — an initial INVITE — which
 /// rides no dialog yet.
-fn dialog_of(msg: &Msg) -> Option<(&str, &str)> {
+pub(super) fn dialog_of(msg: &Msg) -> Option<(&str, &str)> {
     let to = msg.to_tag.as_deref()?;
     let from = msg.from_tag.as_deref().unwrap_or_default();
     Some(if from <= to { (from, to) } else { (to, from) })
