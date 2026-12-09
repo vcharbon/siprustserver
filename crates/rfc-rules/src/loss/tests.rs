@@ -9,6 +9,7 @@ mod owed_final;
 mod own_request;
 mod peer_charged;
 mod relayed;
+mod resent;
 
 const A: &str = "127.0.0.1:5060";
 const B: &str = "127.0.0.1:5070";

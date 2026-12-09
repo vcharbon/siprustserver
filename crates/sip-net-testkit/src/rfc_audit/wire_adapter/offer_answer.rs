@@ -14,7 +14,7 @@ pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::AnswerStreamMatchesOffer, answer_stream_matches_offer)
         .skip(Skip::RelayLanes),
     // Origin continuity is per originator: a proxy's stream interleaves both agents' origins.
-    Live::emitter(RuleId::SdpOriginContinuity, sdp_origin_continuity)
+    Live::emitter_unless(RuleId::SdpOriginContinuity, sent_again, sdp_origin_continuity)
         .roles(&[UaRole::Uac, UaRole::Uas])
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::NoNewOfferWhileOfferPending, no_new_offer_while_offer_pending)
@@ -47,6 +47,33 @@ pub(super) const LIVE: &[Live] = &[
     )
     .whole_call(),
 ];
+
+/// An origin step the loss facts explain: the description was sent again over
+/// a loss, its first copy lost toward the taker before the one it seems to
+/// follow; or the one it is compared with was, so the view holds neither
+/// where its sender sent it.
+fn sent_again(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::SdpOriginDiverged {
+        origin_msg,
+        prior_origin_msg,
+        session_version,
+        prior_session_version,
+        ..
+    }) = &f.decision
+    else {
+        return Explanation::NotExplained;
+    };
+    let (Some(now), Some(prior), Some(prior_at)) =
+        (view.ident(*origin_msg), view.ident(*prior_origin_msg), view.order(*prior_origin_msg))
+    else {
+        return Explanation::NotExplained;
+    };
+    let resent = rfc_rules::loss::sent_before_over_a_loss(facts, &now, prior_at);
+    if resent.excuses() || session_version <= prior_session_version {
+        return resent;
+    }
+    rfc_rules::loss::sent_before_over_a_loss(facts, &prior, prior_at)
+}
 
 /// A divergence the loss facts explain: the relay's BYE on the other leg was
 /// lost before the plans were compared, so the view shows that leg live past
