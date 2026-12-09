@@ -1,0 +1,184 @@
+//! This stack's own re-INVITE its target refuses for now (ADR-0075): a 491
+//! (RFC 3261 §14.1), or a 500 with a `Retry-After` (§21.5.1, §20.33), to a
+//! re-INVITE that has retries left ([`call::InviteExchange::retries_left`])
+//! is no answer the rules read. Its round closes as a non-2xx closes any
+//! (§17.1.1.3); the refused request is kept on its dialog
+//! ([`call::Dialog::retry_waits`]), which counts an INVITE in progress
+//! meanwhile, and leaves again when the leg's [`TimerType::ReinviteRetry`]
+//! fires: the same request under the dialog's next CSeq and a new branch.
+//! The wait is the refusal's `Retry-After` where it states one, else
+//! §14.1's: 2.1–4 s on a leg this stack dialled, whose Call-ID is this
+//! stack's, and up to 2 s on the caller's. A `Retry-After` past
+//! [`MAX_RETRY_AFTER_SEC`], a refusal of the last retry, a leg going away or
+//! a call terminating: the refusal is the request's answer.
+
+use call::helpers::{bump_our_cseq, leg_is_going_away, open_sent_invite, update_dialog, Resolved};
+use call::{Call, Dialog, InviteExchange, RequestRecord, TimerKey, TimerType, TxnKind};
+use sip_message::header::retry_after_seconds;
+use sip_message::{HeaderName, Method, SipMessage, SipResponse};
+
+use crate::effects::{
+    HandlerEffects, OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance,
+};
+use b2bua_sdk::event::CallEvent;
+
+use super::request_record::sent_request;
+use super::select::leg_at;
+use super::ActionExecutor;
+
+/// The times a re-INVITE asking for it is sent again after a refusal for now.
+pub(crate) const RETRIES: u8 = 3;
+
+/// The longest `Retry-After` waited for; one past it is the request's answer.
+const MAX_RETRY_AFTER_SEC: u32 = 10;
+
+/// §14.1's wait on a leg whose Call-ID this stack chose, in ms.
+const OWNER_WAIT_MS: (i64, i64) = (2_100, 4_000);
+
+/// §14.1's wait on the caller's leg, in ms: from one step, so the retry never
+/// leaves on the refusal's own instant.
+const NON_OWNER_WAIT_MS: (i64, i64) = (WAIT_STEP_MS, 2_000);
+
+/// The resolution §14.1's wait is drawn at (its "units of 10 ms").
+const WAIT_STEP_MS: i64 = 10;
+
+impl ActionExecutor<'_> {
+    /// Keep the own re-INVITE `event`'s final refuses for now on `leg_id`
+    /// and arm its retry (module doc), or take in a copy of a refusal an
+    /// earlier send of the same request drew. Whether it did: the rules then
+    /// read nothing of `event`.
+    pub(crate) fn hold_refused_reinvite(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        event: &CallEvent,
+        leg_id: &str,
+        resolved: &Resolved,
+    ) -> bool {
+        let Some(resp) = refusal(event) else { return false };
+        let Some(id) = resolved.dialog.as_ref() else { return false };
+        let Some(d) =
+            leg_at(call, leg_id).and_then(|l| l.dialogs.by_tags(&id.our_tag, &id.peer_tag))
+        else {
+            return false;
+        };
+        if refuses_earlier_send(d, resp) {
+            return true;
+        }
+        let Some(record) = refused_last_sent(d, resp) else { return false };
+        let retries = record.invite.as_ref().map_or(0, |x| x.retries_left);
+        if retries == 0 || !may_retry(call, leg_id) {
+            return false;
+        }
+        let Some(wait_ms) = self.wait_ms(call, leg_id, resp) else { return false };
+        let kept = Box::new(record);
+        update_dialog(call, leg_id, id, |d| d.retry_waits = Some(kept));
+        self.schedule(call, fx, TimerKey::leg(TimerType::ReinviteRetry, leg_id), wait_ms);
+        true
+    }
+
+    /// The [`TimerType::ReinviteRetry`] of `key` fired: the re-INVITE its
+    /// leg's dialog keeps leaves again, with one retry less, unless the leg
+    /// is going away.
+    pub(crate) fn retry_reinvite(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        key: &TimerKey,
+    ) {
+        let Some(leg_id) = key.leg_id() else { return };
+        let Some(leg) = leg_at(call, leg_id) else { return };
+        let Some((id, kept)) =
+            leg.dialogs.iter().find_map(|d| d.retry_waits.as_deref().map(|r| (d.id(), r.clone())))
+        else {
+            return;
+        };
+        update_dialog(call, leg_id, &id, |d| d.retry_waits = None);
+        if !may_retry(call, leg_id) || !self.invite_may_leave(call, leg_id, &id, "re-INVITE retry")
+        {
+            return;
+        }
+        let Some((request, destination)) = self.resend(call, leg_id, &id, &kept) else { return };
+        let retries_left = kept.invite.as_ref().map_or(0, |x| x.retries_left).saturating_sub(1);
+        let exchange = InviteExchange {
+            retries_left,
+            retry_of: Some(kept.first_cseq()),
+            ..Default::default()
+        };
+        let retry = RequestRecord {
+            outbound_cseq: i64::from(request.cseq().seq()),
+            sent: Some(sent_request(&request, &destination)),
+            relayed_by: self.owners.this.clone(),
+            invite: Some(exchange),
+            ..kept
+        };
+        bump_our_cseq(call, leg_id, &id, 1);
+        open_sent_invite(call, leg_id, &id, retry);
+        fx.outbound.push(OutboundSipEffect {
+            body: OutboundBody::Request(request),
+            mode: OutboundTxnMode::NewClient(TxnKind::Invite),
+            destination,
+            label: format!("re-INVITE again → {leg_id}"),
+            leg_id: Some(leg_id.to_string()),
+            provenance: Provenance::Authored,
+        });
+    }
+
+    /// The wait before `resp`'s refused re-INVITE on `leg_id` leaves again
+    /// (module doc); `None` where its `Retry-After` asks past
+    /// [`MAX_RETRY_AFTER_SEC`].
+    fn wait_ms(&mut self, call: &Call, leg_id: &str, resp: &SipResponse) -> Option<i64> {
+        if let Some(sec) = retry_after_seconds(resp.raw_text(HeaderName::RetryAfter)) {
+            return (sec <= MAX_RETRY_AFTER_SEC).then(|| i64::from(sec) * 1_000);
+        }
+        let (low, high) =
+            if leg_id == call.a_leg.leg_id { NON_OWNER_WAIT_MS } else { OWNER_WAIT_MS };
+        let steps = u64::try_from((high - low) / WAIT_STEP_MS + 1).unwrap_or(1);
+        let step = i64::try_from(self.turn.ids.draw() % steps).unwrap_or(0);
+        Some(low + step * WAIT_STEP_MS)
+    }
+}
+
+/// `event`'s response when it is a final to an INVITE refusing it for now:
+/// 491, or 500 stating a `Retry-After`.
+fn refusal(event: &CallEvent) -> Option<&SipResponse> {
+    let CallEvent::Sip { message, .. } = event else { return None };
+    let SipMessage::Response(resp) = message.as_ref() else { return None };
+    let later = |r: &SipResponse| retry_after_seconds(r.raw_text(HeaderName::RetryAfter)).is_some();
+    let for_now = resp.status() == 491 || (resp.status() == 500 && later(resp));
+    (for_now && resp.cseq().method() == Method::Invite).then_some(resp)
+}
+
+/// Whether `resp` refuses an earlier send of the own re-INVITE `d` waits to
+/// send again or has sent again: a copy of the refusal that drew the wait,
+/// or of one to a send its retry already replaced.
+fn refuses_earlier_send(d: &Dialog, resp: &SipResponse) -> bool {
+    let cseq = i64::from(resp.cseq().seq());
+    let kept = d.retry_waits.as_deref().is_some_and(|kept| answers(kept, resp));
+    let replaced = d.sent_invite.as_ref().is_some_and(|last| {
+        last.is_own() && last.outbound_cseq > cseq && last.first_cseq() <= cseq
+    });
+    kept || replaced
+}
+
+/// The own re-INVITE `d` last sent, when `resp` answers it with no 2xx
+/// taken for it.
+fn refused_last_sent(d: &Dialog, resp: &SipResponse) -> Option<RequestRecord> {
+    let last = d.sent_invite.as_ref()?;
+    let untaken = !last.invite.as_ref().is_some_and(InviteExchange::taken);
+    (last.is_own() && untaken && answers(last, resp)).then(|| last.clone())
+}
+
+/// Whether `resp` answers `record`'s transaction: its CSeq number and the
+/// branch it left on (RFC 3261 §17.1.3), compared ignoring case (§7.3.1).
+fn answers(record: &RequestRecord, resp: &SipResponse) -> bool {
+    let branch = resp.top_via().branch();
+    record.outbound_cseq == i64::from(resp.cseq().seq())
+        && record.branch().zip(branch).is_some_and(|(r, b)| r.eq_ignore_ascii_case(b))
+}
+
+/// Whether a re-INVITE on `leg_id` may still wait for, or take, its retry:
+/// the leg is on the record and neither it nor the call is going away.
+fn may_retry(call: &Call, leg_id: &str) -> bool {
+    leg_at(call, leg_id).is_some_and(|leg| !leg_is_going_away(call.state, leg))
+}

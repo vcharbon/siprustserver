@@ -94,7 +94,12 @@ pub(super) fn c_realign_200() -> RuleDefinition {
 
 /// The a-realign re-INVITE toward A, offering `body`.
 fn a_realign(body: Body) -> RuleAction {
-    RuleAction::SendReinvite { leg_id: "a".to_string(), body: Some(body), add_headers: vec![] }
+    RuleAction::SendReinvite {
+        leg_id: "a".to_string(),
+        body: Some(body),
+        add_headers: vec![],
+        retry_refused: true,
+    }
 }
 
 /// transfer-a-realign-on-ack — the ACK the a-realign re-INVITE waits for
@@ -228,7 +233,8 @@ fn ack_c_with(ctx: &RuleContext, c_leg_id: &str, answer: &SipResponse) -> Option
     Some(RuleAction::AckLegAnswering { leg_id: c_leg_id.to_string(), answer: Some(answer) })
 }
 
-/// transfer-c-realign-fail — C rejects the c-realign re-INVITE → rollback.
+/// transfer-c-realign-fail — C rejects the c-realign re-INVITE → rollback;
+/// a refusal for now does so only past its retries (ADR-0075).
 /// `legState: confirmed` distinguishes this from `transfer-c-fail-initial`.
 /// begin-termination BYEs all three confirmed legs (A, B, C). The slice is
 /// NOT cleared — the call termination path drops it.
@@ -414,7 +420,8 @@ pub(super) fn a_realign_200() -> RuleDefinition {
 }
 
 /// transfer-a-realign-fail — A rejects the a-realign re-INVITE → rollback,
-/// once that re-INVITE has left ([`a_realign_sent`]).
+/// once that re-INVITE has left ([`a_realign_sent`]); a refusal for now does
+/// so only past its retries (ADR-0075).
 /// begin-termination BYEs all three confirmed legs (A, B, C); the slice is
 /// dropped as the call terminates.
 pub(super) fn a_realign_fail() -> RuleDefinition {

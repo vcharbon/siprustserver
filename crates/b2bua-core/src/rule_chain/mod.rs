@@ -118,6 +118,7 @@ fn chain_turn(
     } else if fired(event, &TimerType::Rung)
         || fired(event, &TimerType::NotifyAnswerCap)
         || fired(event, &TimerType::HeldAnswer)
+        || fired(event, &TimerType::ReinviteRetry)
     {
         call.message_count.unwrap_or(0)
     } else {
@@ -185,6 +186,16 @@ fn chain_turn(
         let answered = HandlerResult { call, effects: ladder_fx };
         return enforced(fw, &before, answered, now_ms, &mut exec.turn.notes);
     }
+    // The end of the wait of this stack's own re-INVITE refused for now is
+    // the framework's: the re-INVITE leaves again, and no rule sees the fire.
+    if let CallEvent::Timer { key, .. } = event {
+        if key.timer_type == TimerType::ReinviteRetry {
+            let before = call.clone();
+            exec.retry_reinvite(&mut call, &mut ladder_fx, key);
+            let retried = HandlerResult { call, effects: ladder_fx };
+            return enforced(fw, &before, retried, now_ms, &mut exec.turn.notes);
+        }
+    }
     let start = TurnStart::of(&call);
     // A reliable provisional is the engine's before it is any rule's (RFC
     // 3262): recorded with its early dialog and offer, or — a repeat, or out
@@ -197,7 +208,8 @@ fn chain_turn(
     let discharged = exec.discharge(&mut call, &mut ladder_fx, event, source_leg_id);
     let fx = &mut ladder_fx;
     let resent = exec.resend_overtaken(&mut call, fx, event, source_leg_id, &mut resolved);
-    let rules_read = rules_read && !resent;
+    let held = exec.hold_refused_reinvite(&mut call, fx, event, source_leg_id, &resolved);
+    let rules_read = rules_read && !resent && !held;
     if let CallEvent::Sip { message, .. } = event {
         if let SipMessage::Response(resp) = message.as_ref() {
             let leg = source_leg_id;

@@ -246,8 +246,9 @@ impl ActionExecutor<'_> {
             RuleAction::RelayFirstBare180 { leg_id, b_tag } => {
                 self.relay_first_bare_180(call, fx, ctx, leg_id, b_tag);
             }
-            RuleAction::SendReinvite { leg_id, body, add_headers } => {
+            RuleAction::SendReinvite { leg_id, body, add_headers, retry_refused } => {
                 let (bytes, content_type, author, descriptors) = parts(body);
+                let retries = if *retry_refused { super::reinvite_retry::RETRIES } else { 0 };
                 self.send_reinvite(
                     call,
                     fx,
@@ -257,6 +258,7 @@ impl ActionExecutor<'_> {
                     descriptors,
                     add_headers,
                     author,
+                    retries,
                 );
             }
             RuleAction::SendNotify { leg_id, event, subscription_state, content_type, body } => {

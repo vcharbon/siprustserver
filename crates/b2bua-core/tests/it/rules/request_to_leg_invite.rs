@@ -136,6 +136,7 @@ fn a_re_invite_after_it_in_the_same_turn_is_not_sent() {
         leg_id: "a".into(),
         body: Some(Body::own(OFFER.as_bytes().to_vec(), Some("application/sdp".into()))),
         add_headers: vec![],
+        retry_refused: false,
     };
     let (result, id_gen) = run(&[invite_to_caller(), reinvite]);
     assert_eq!(invites(&result).len(), 1, "one INVITE in progress per dialog");

@@ -134,6 +134,7 @@ fn the_stacks_in_dialog_invite_offer_flag_reads_its_description() {
                 leg_id: "a".into(),
                 body: Some(early(disposition)),
                 add_headers: vec![],
+                retry_refused: false,
             },
             RuleAction::SendRequestToLeg {
                 leg_id: "a".into(),

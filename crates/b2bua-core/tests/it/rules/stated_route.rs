@@ -68,6 +68,7 @@ fn the_stacks_own_reinvite_states_the_route_past_the_proxy() {
         leg_id: "b-1".into(),
         body: Some(Body::own(b"v=0\r\n".to_vec(), None)),
         add_headers: Vec::new(),
+        retry_refused: false,
     }]);
     assert_eq!(route, HOP);
 }

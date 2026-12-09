@@ -234,8 +234,8 @@ pub enum RuleAction {
     ///
     /// A [`TimerType::Keepalive`](call::TimerType::Keepalive) is armed exactly one `keepalive_interval_sec`
     /// out (`call::helpers::keepalive_fire_at`), a larger `delay` noted as a
-    /// defect; an arm of the framework's `Rung`, `NotifyAnswerCap` or
-    /// `HeldAnswer` is dropped as one. Every other type keeps its `delay`,
+    /// defect; an arm of the framework's `Rung`, `NotifyAnswerCap`,
+    /// `HeldAnswer` or `ReinviteRetry` is dropped as one. Every other type keeps its `delay`,
     /// held to [`MAX_DELAY_MS`](crate::timer_delay::MAX_DELAY_MS), a longer one
     /// noted as a defect.
     ScheduleTimer {
@@ -393,10 +393,15 @@ pub enum RuleAction {
     /// as the new offer plus `add_headers` (Allow/Supported), CSeq =
     /// the dialog's `our_cseq` + 1. Used to resync Alice when bob's final SDP differs
     /// from the early-media SDP that was promoted into the synthetic 200 OK.
+    /// `retry_refused`: a 491, or a 500 with a `Retry-After`, answering it is
+    /// no answer the rules read; the stack sends it again after the RFC 3261
+    /// §14.1 wait, up to 3 times, and the refusal of the last is its answer
+    /// (ADR-0075).
     SendReinvite {
         leg_id: String,
         body: Option<Body>,
         add_headers: Vec<Entry>,
+        retry_refused: bool,
     },
     /// Overwrite the per-call PEM runtime slice (`None` → pre-promotion state).
     SetPromotePem {

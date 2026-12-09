@@ -85,10 +85,11 @@ impl ActionExecutor<'_> {
     }
 
     /// `record`'s request as it left, under the next CSeq of `leg_id`'s
-    /// dialog `id` and a Via of a new branch stamped as that leg's are, with
-    /// the destination it left toward; `None` where its image does not read
-    /// or the edit does not freeze.
-    fn resend(
+    /// dialog `id` and a Via of a new branch stamped as that leg's are (an
+    /// INVITE's stating its route and whether it offers, as
+    /// [`Self::send_reinvite`]'s), with the destination it left toward;
+    /// `None` where its image does not read or the edit does not freeze.
+    pub(super) fn resend(
         &mut self,
         call: &Call,
         leg_id: &str,
@@ -98,11 +99,18 @@ impl ActionExecutor<'_> {
         let sent = record.sent.as_ref()?;
         let notes = &mut self.turn.notes;
         let image = crate::stored_image::request_noted(&sent.image, call, "resend", notes)?;
-        let our_cseq = leg_at(call, leg_id)?.dialogs.by_tags(&id.our_tag, &id.peer_tag)?.our_cseq;
-        let cseq = CSeq::new(relay::wire_cseq(our_cseq + 1), image.method().clone());
+        let leg = leg_at(call, leg_id)?;
+        let dialog = leg.dialogs.by_tags(&id.our_tag, &id.peer_tag)?;
+        let cseq = CSeq::new(relay::wire_cseq(dialog.our_cseq + 1), image.method().clone());
         let uri = image.request_uri().to_string();
-        let facts =
-            relay::RequestFacts { method: &record.method, uri: &uri, route: "", offer: false };
+        let invite = record.is_invite();
+        let route = if invite {
+            relay::route_past_front(self.config, &relay::to_gen_dialog(leg, dialog).route_set)
+        } else {
+            String::new()
+        };
+        let offer = invite && !image.body().is_empty();
+        let facts = relay::RequestFacts { method: &record.method, uri: &uri, route: &route, offer };
         let branch = self.turn.ids.new_branch();
         let via = relay::leg_via(self.config, self.marks(call), leg_id, Some(facts), branch);
         let request = image.thaw().set(cseq).update_top::<Via>(|_| via).ok()?.freeze().ok()?;

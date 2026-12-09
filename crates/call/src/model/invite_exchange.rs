@@ -174,6 +174,15 @@ pub struct InviteExchange {
     /// drawn (RFC 6026 §7.2).
     #[serde(default)]
     pub ended_at_timer_b: bool,
+    /// Sent, on a re-INVITE this stack originated: the times it is sent again
+    /// where its target refuses it for now, 491 or 500 with a `Retry-After`
+    /// (RFC 3261 §14.1, §20.33); 0: such a refusal is its answer.
+    #[serde(default)]
+    pub retries_left: u8,
+    /// Sent, on a re-INVITE this stack sends again after such a refusal: the
+    /// CSeq the first of its line left under.
+    #[serde(default)]
+    pub retry_of: Option<i64>,
 }
 
 impl InviteExchange {

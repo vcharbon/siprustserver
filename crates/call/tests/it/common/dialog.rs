@@ -38,7 +38,12 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
             proptest::collection::vec(arb_subscription(), 0..2),
             proptest::collection::vec(arb_queued(), 0..3),
         ),
-        (any::<bool>(), proptest::option::of(arb_tag()), proptest::option::of(any::<i64>())),
+        (
+            any::<bool>(),
+            proptest::option::of(arb_tag()),
+            proptest::option::of(any::<i64>()),
+            proptest::option::of(arb_invite_record().prop_map(Box::new)),
+        ),
     );
     (sip, ext)
         .prop_map(
@@ -51,7 +56,7 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
                     answered_invite,
                     cached_sdp,
                     (sdp_session, owed_answer, subscriptions, queued),
-                    (shown, shows_media, untaken_invite),
+                    (shown, shows_media, untaken_invite, retry_waits),
                 ),
             )| Dialog {
                 our_tag,
@@ -73,6 +78,7 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
                 owed_answer,
                 subscriptions,
                 queued,
+                retry_waits,
             },
         )
         .boxed()

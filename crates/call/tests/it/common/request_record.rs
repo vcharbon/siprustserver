@@ -108,6 +108,7 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
             proptest::option::of(100u16..700),
             proptest::option::of(200u16..300),
             any::<bool>(),
+            (any::<u8>(), proptest::option::of(any::<i64>())),
         ),
         (
             proptest::collection::vec(
@@ -127,7 +128,7 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
         .prop_map(
             |(
                 (ack_branch, emitted_ack, awaited_ack_cseq, answered_2xx),
-                (dialled, final_sent, answer_preempted, ended_at_timer_b),
+                (dialled, final_sent, answer_preempted, ended_at_timer_b, (retries_left, retry_of)),
                 (earlier_acks, rejection, provisional, copies_received, re_acked),
             )| InviteExchange {
                 ack_branch,
@@ -155,6 +156,8 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
                 provisional,
                 answer_preempted,
                 ended_at_timer_b,
+                retries_left,
+                retry_of,
             },
         )
 }

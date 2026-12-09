@@ -27,7 +27,12 @@ pub(crate) fn reinvite_release() -> RuleDefinition {
                 REINVITE => {
                     let offer = payload.get("offer").and_then(|o| o.as_str());
                     let body = offer.map(|o| Body::own(o.as_bytes().to_vec(), None));
-                    RuleAction::SendReinvite { leg_id, body, add_headers: vec![] }
+                    RuleAction::SendReinvite {
+                        leg_id,
+                        body,
+                        add_headers: vec![],
+                        retry_refused: false,
+                    }
                 }
                 RELEASE => RuleAction::DestroyLeg { leg_id, headers: vec![] },
                 _ => return None,

@@ -112,7 +112,9 @@ impl ActionExecutor<'_> {
     /// CSeq = the dialog's `our_cseq` + 1. Nothing leaves while an INVITE
     /// transaction is in progress on the dialog ([`Self::invite_may_leave`]).
     /// The response comes back classified by the leg the B2BUA's stamped Via
-    /// names (cr/lg) and is claimed by the asking rule's service.
+    /// names (cr/lg) and is claimed by the asking rule's service; a refusal
+    /// for now is sent again up to `retries` times first
+    /// ([`super::reinvite_retry`]).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn send_reinvite(
         &mut self,
@@ -124,6 +126,7 @@ impl ActionExecutor<'_> {
         descriptors: &[sip_message::SipHeader],
         add_headers: &[sip_message::draft::Entry],
         author: relay::Author<'_>,
+        retries: u8,
     ) {
         let stated: Vec<sip_message::SipHeader> = add_headers
             .iter()
@@ -132,12 +135,23 @@ impl ActionExecutor<'_> {
                 value: e.text(),
             })
             .collect();
-        self.reinvite_stating(call, fx, leg_id, body, content_type, descriptors, stated, author);
+        self.reinvite_stating(
+            call,
+            fx,
+            leg_id,
+            body,
+            content_type,
+            descriptors,
+            stated,
+            author,
+            retries,
+        );
     }
 
     /// [`Self::send_reinvite`] carrying the lines `stated`: the one path an
     /// INVITE this stack originates on a dialog takes, so each becomes the
-    /// dialog's INVITE record (RFC 3261 §13.2.2.4) and is guarded (§14.1).
+    /// dialog's INVITE record (RFC 3261 §13.2.2.4), holding the `retries` its
+    /// refusals for now still draw, and is guarded (§14.1).
     #[allow(clippy::too_many_arguments)]
     fn reinvite_stating(
         &mut self,
@@ -149,6 +163,7 @@ impl ActionExecutor<'_> {
         descriptors: &[sip_message::SipHeader],
         stated: Vec<sip_message::SipHeader>,
         author: relay::Author<'_>,
+        retries: u8,
     ) {
         let Some(leg) = leg_at(call, leg_id) else { return };
         let Some(dialog) = call::helpers::carrying_dialog(leg).cloned() else { return };
@@ -256,6 +271,7 @@ impl ActionExecutor<'_> {
             sent: Some(super::request_record::sent_request(&out_req, &dest)),
             relayed_by: self.owners.this.clone(),
             author: self.turn.rule.map(str::to_string),
+            invite: Some(call::InviteExchange { retries_left: retries, ..Default::default() }),
             ..call::RequestRecord::relayed("INVITE", i64::from(out_req.cseq().seq()), 0)
         };
         call::helpers::open_sent_invite(call, leg_id, &t_id, record);
@@ -336,6 +352,7 @@ impl ActionExecutor<'_> {
                 descriptors,
                 stated,
                 author,
+                0,
             );
         }
         // Advance + persist the dialog CSeq by exactly one (§12.2.1.1), exactly as

@@ -437,6 +437,7 @@ fn arb_timer_type() -> impl Strategy<Value = TimerType> {
         Just(TimerType::ReferOverallSafety),
         Just(TimerType::NotifyAnswerCap),
         Just(TimerType::HeldAnswer),
+        Just(TimerType::ReinviteRetry),
         // Service-owned timer: arbitrary (service_id, key) — both deserialise
         // into owned strings on the decoding side (Cow::Owned), so the codec
         // P1 round-trip property covers the HA replication path for it.

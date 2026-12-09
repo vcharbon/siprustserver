@@ -21,7 +21,8 @@
 //!     bounded by one overall guard timer (`release_reroute_guard_sec`).
 //!
 //! **Failure policy (documented choice):** any failure of the treatment — the
-//! replacement leg rejects / never answers, A rejects the realign re-INVITE,
+//! replacement leg rejects / never answers, A rejects the realign re-INVITE
+//! (a 491, or a 500 with `Retry-After`, only past its retries, ADR-0075),
 //! or the guard expires — tears the WHOLE call down locally (reason
 //! `release-reroute-failed`/`-timeout`). The release event already declared
 //! the call over; the reroute was the alternative treatment, and when it
@@ -138,7 +139,12 @@ fn release_fold_cause(payload: &serde_json::Value) -> TerminationCause {
 
 /// The a-realign re-INVITE toward A, offering `body`.
 fn a_realign(body: Body) -> RuleAction {
-    RuleAction::SendReinvite { leg_id: "a".to_string(), body: Some(body), add_headers: vec![] }
+    RuleAction::SendReinvite {
+        leg_id: "a".to_string(),
+        body: Some(body),
+        add_headers: vec![],
+        retry_refused: true,
+    }
 }
 
 /// `reroute-a-realign-on-ack` — the ACK the a-realign re-INVITE waits for

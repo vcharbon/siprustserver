@@ -86,6 +86,7 @@ fn a_reinvite_states_the_lines_describing_the_body_it_carries() {
         leg_id: "a".into(),
         body: Some(described()),
         add_headers: vec![],
+        retry_refused: false,
     };
     assert_described(&sent_request(&execute_on(&bridged(), &[action]), "a"));
 }
@@ -125,8 +126,12 @@ fn a_stated_line_outranks_the_bodys_own() {
 #[test]
 fn a_reinvite_keeps_the_bodys_own_media_type() {
     let body = Body::new(b"<x/>".to_vec(), Some("application/xml".into()), BodyAuthor::Stack);
-    let action =
-        RuleAction::SendReinvite { leg_id: "b-1".into(), body: Some(body), add_headers: vec![] };
+    let action = RuleAction::SendReinvite {
+        leg_id: "b-1".into(),
+        body: Some(body),
+        add_headers: vec![],
+        retry_refused: false,
+    };
     let req = sent_request(&execute_on(&bridged(), &[action]), "b-1");
     assert_eq!(values(&req, "Content-Type"), ["application/xml"]);
 }
@@ -135,8 +140,12 @@ fn a_reinvite_keeps_the_bodys_own_media_type() {
 #[test]
 fn no_body_no_description() {
     let empty = Body::from_leg(Vec::new(), "b-1").described_by(&source_lines());
-    let action =
-        RuleAction::SendReinvite { leg_id: "a".into(), body: Some(empty), add_headers: vec![] };
+    let action = RuleAction::SendReinvite {
+        leg_id: "a".into(),
+        body: Some(empty),
+        add_headers: vec![],
+        retry_refused: false,
+    };
     let req = sent_request(&execute_on(&bridged(), &[action]), "a");
     for name in ["Content-Disposition", "MIME-Version", "Content-Type"] {
         assert!(values(&req, name).is_empty(), "no {name}");
