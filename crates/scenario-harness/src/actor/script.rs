@@ -245,6 +245,10 @@ pub(super) async fn drive_respond(
     let is_initial = req_method == "INVITE" && txn.request().to().tag().is_none();
     let cseq = txn.request().cseq().seq();
 
+    let carries_description = match &template {
+        Some((tmpl, _)) => !tmpl.body().is_empty(),
+        None => (200..300).contains(&status) && (req_method == "INVITE" || req_method == "UPDATE"),
+    };
     let policy_answer = (template.is_none()
         && (200..300).contains(&status)
         && (req_method == "INVITE" || req_method == "UPDATE"))
@@ -269,13 +273,19 @@ pub(super) async fn drive_respond(
 
     if (200..300).contains(&status) {
         if is_initial {
+            if txn.request().body().is_empty()
+                && carries_description
+                && st.offers.final_carries(false, early.unwrap_or(""))
+            {
+                st.offered_in_2xx.insert(cseq);
+            }
             note_uas_answered(st, &txn);
             st.feed.on_answer_sent.stamp(st.ctx);
         } else if req_method == "INVITE" {
             // A scripted 200 to a re-INVITE — same realign bookkeeping as the
             // reactive answer (the ACK confirms the sub-flow).
             st.answered_reinvites.insert(cseq);
-            if txn.request().body().is_empty() {
+            if txn.request().body().is_empty() && carries_description {
                 st.offered_in_2xx.insert(cseq);
             }
             st.obs.record(

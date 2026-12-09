@@ -77,6 +77,9 @@ pub(super) struct Round<'a> {
     /// so it never enters here. Read by
     /// [`SecondAnswerRepeatsTheFirst`](super::SecondAnswerRepeatsTheFirst).
     pub(super) bound: BTreeMap<Dialog<'a>, usize>,
+    /// A failure final ended the offer's transaction: the offer is rejected
+    /// and awaits no answer (RFC 3264 §4).
+    pub(super) rejected: bool,
 }
 
 /// What the vantage can say about the round an ACK acknowledges.

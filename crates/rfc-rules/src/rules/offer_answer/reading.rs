@@ -152,7 +152,7 @@ impl<'a> Reading<'a> {
     /// The agent's own most recent offer still awaiting an answer, as of the
     /// point the walk has reached — `None` where none is outstanding.
     fn pending_offer<'s>(state: &'s AgentState<'a>) -> Option<&'s Round<'a>> {
-        state.rounds.iter().rev().find(|r| r.offer_sent && r.answered.is_empty())
+        state.rounds.iter().rev().find(|r| r.offer_sent && r.answered.is_empty() && !r.rejected)
     }
 
     /// Whether the message at `mi` declared a description the reading cannot
@@ -243,11 +243,18 @@ impl<'a> Reading<'a> {
                     offer_dialog: dialog,
                     answered: BTreeMap::new(),
                     bound: BTreeMap::new(),
+                    rejected: false,
                 });
             }
             Kind::Response { status } => {
+                if *status >= 300 && !sent {
+                    if let Some(ri) =
+                        RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, true, dialog)
+                    {
+                        state.rounds[ri].rejected = true;
+                    }
+                }
                 if !(101..300).contains(status) {
-                    // A 100 opens nothing and a failure final closes nothing.
                     return;
                 }
                 // A response travels opposite to the request it answers.
@@ -341,6 +348,7 @@ impl<'a> Reading<'a> {
                             offer_dialog: dialog,
                             answered: BTreeMap::new(),
                             bound: BTreeMap::new(),
+                            rejected: false,
                         });
                     }
                 }

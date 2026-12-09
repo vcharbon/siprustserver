@@ -93,8 +93,8 @@ pub struct ActorState<'c> {
     /// CSeq numbers of in-dialog re-INVITEs this leg has ANSWERED (200 sent,
     /// ACK outstanding) — the matching ACK advances the realign sub-flow.
     pub(super) answered_reinvites: HashSet<u32>,
-    /// The subset of `answered_reinvites` whose 2xx carried this leg's offer
-    /// (the re-INVITE was bodyless): until its ACK brings the answer, this leg
+    /// The INVITEs, initial or re-INVITE, this leg answered with a 2xx
+    /// carrying its offer (the INVITE was bodyless): until its ACK brings the answer, this leg
     /// has an offer outstanding (RFC 3264 §4), and refuses a peer re-INVITE or
     /// UPDATE `491 Request Pending` (RFC 3261 §14.2, RFC 3311 §5.2).
     pub(super) offered_in_2xx: HashSet<u32>,

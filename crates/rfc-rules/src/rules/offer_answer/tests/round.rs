@@ -622,6 +622,18 @@ fn an_offer_the_agent_only_took_never_blocks_its_own() {
     assert!(violations(&NoNewOfferWhileOfferPending, &msgs).is_empty());
 }
 
+/// A refused offer awaits no answer (RFC 3264 §4): its sender's retry after
+/// the `491` overtakes nothing (RFC 3311 §5.2).
+#[test]
+fn an_offer_retried_after_its_refusal_overtakes_nothing() {
+    let msgs = vec![
+        req(1, ALICE, BOB, "UPDATE", 2, Some("bt"), Some(OFFER_1AUDIO)),
+        resp(2, BOB, ALICE, 491, 2, "UPDATE", None),
+        req(3, ALICE, BOB, "UPDATE", 3, Some("bt"), Some(OFFER_1AUDIO)),
+    ];
+    assert!(violations(&NoNewOfferWhileOfferPending, &msgs).is_empty());
+}
+
 #[test]
 fn a_delayed_offer_in_the_2xx_is_its_senders_own_offer() {
     let msgs = vec![

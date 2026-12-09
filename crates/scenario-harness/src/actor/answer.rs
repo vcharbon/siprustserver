@@ -176,6 +176,9 @@ pub(super) async fn answer_initial_invite(
         ok = ok.framed(framing, sdp);
     }
     ok.try_send().await?;
+    if !offered && sdp.is_some() {
+        st.offered_in_2xx.insert(uas.request().cseq().seq());
+    }
     note_uas_answered(st, &uas);
     if let Some(loser) = fork.and_then(|f| f.loser_late_200) {
         st.late_loser = Some(Box::new((uas, loser)));

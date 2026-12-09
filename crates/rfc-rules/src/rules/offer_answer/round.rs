@@ -266,7 +266,8 @@ impl Obligation for SecondAnswerRepeatsTheFirst {
 ///
 /// Charges the offer's SENDER, on every offer it sends. What discharges the
 /// prior offer is its answer — the first non-failure response on that
-/// transaction carrying a description, or (delayed offer, §13.2.1) the ACK.
+/// transaction carrying a description, or (delayed offer, §13.2.1) the ACK;
+/// a failure final to it rejects it, and it awaits nothing.
 /// A round the agent merely TOOK is the peer's to answer and never blocks: the
 /// peer's own overtaking offer is the peer's occasion, on the peer's slot.
 /// An offer this vantage carried no body for opens no round and is no occasion;
