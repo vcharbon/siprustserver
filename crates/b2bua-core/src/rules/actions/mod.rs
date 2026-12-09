@@ -17,6 +17,8 @@
 //! - `request_record` — the non-INVITE request records: written as a request
 //!   leaves or is held, settled by its final, timeout, deadline or a
 //!   service's answer (ADR-0055 §2)
+//! - `resend_overtaken` — this stack's own request refused 500 behind a later
+//!   request of its dialog, sent once more (ADR-0073)
 //! - `settle` — the one settle entry: what a leg's end, the call's release
 //!   or its termination answers, at its listed triggers (ADR-0055 §2)
 //! - `dialog_track` — early-dialog tracking, 2xx confirmation, the a-dialog
@@ -65,6 +67,7 @@ mod relay_response;
 mod relayed_teardown;
 mod request_record;
 mod request_to_leg_method;
+mod resend_overtaken;
 mod respond;
 mod retire;
 mod select;

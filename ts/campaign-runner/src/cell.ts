@@ -28,6 +28,8 @@ export interface Checked {
   readonly op: string
   /** Null for an operator that states no value (`absent`, `exists`). */
   readonly expected: string | null
+  /** The cell's verification line answering a gate, where a lane may state it does not check it. */
+  readonly line?: string
 }
 
 export interface Cell {

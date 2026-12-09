@@ -1584,7 +1584,8 @@ export const CampaignChecked = Schema.Struct({
   anchor: Schema.String,
   field: Schema.String,
   op: Schema.String,
-  expected: Schema.NullOr(Schema.String)
+  expected: Schema.NullOr(Schema.String),
+  line: Schema.optionalKey(Schema.String)
 })
 
 /** One attachment a holder lists: its id, its name, its kind, what heads it, who attached it. */

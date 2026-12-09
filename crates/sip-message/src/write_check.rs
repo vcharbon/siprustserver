@@ -38,6 +38,9 @@ pub enum Position {
     StartLine,
     /// The lines of one header: one, for a single-valued header.
     HeaderLines,
+    /// A MIME part of a body: its head and content read as a part
+    /// ([`crate::multipart::Part`]).
+    BodyPart,
 }
 
 impl fmt::Display for Position {
@@ -50,6 +53,7 @@ impl fmt::Display for Position {
             Position::QuotedText => "quoted text",
             Position::StartLine => "start line",
             Position::HeaderLines => "header lines",
+            Position::BodyPart => "body part",
         })
     }
 }

@@ -3269,6 +3269,7 @@ version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "base64 0.23.1",
+ "bytes",
  "clap",
  "getrandom 0.4.3",
  "hmac 0.13.0",

@@ -1,7 +1,7 @@
 //! What a datagram's body carries, read through the `sip-message` seam: every
 //! part's media type, the byte span of its content and of each of its entity
 //! header values within the datagram — one part for a single body, each MIME
-//! part of a multipart one. The anonymiser understands some media types
+//! part of a multipart one, nested ones part by part. The anonymiser understands some media types
 //! ([`understood`]), and those the deployment states ([`BodyTypes`]); it
 //! redacts every other part whole. From an understood part harvest reads its
 //! entity headers as a message's, an SDP part's free-form fields and its
@@ -10,24 +10,56 @@
 
 use std::ops::Range;
 
+use bytes::Bytes;
 use sip_message::header::MediaType;
-use sip_message::multipart::{decompose, outside_parts};
+use sip_message::multipart::{Multipart, MultipartRefusal, Part, SingleField};
 use sip_message::sdp_text::{attributes, text_fields};
-use sip_message::{sipfrag, sniff, SipHeader, SipMessage, SipStr};
+use sip_message::{sipfrag, sniff, HeaderName, SipHeader, SipMessage, SipStr};
 
 use super::body_types::{BodyReading, BodyTypes};
 use super::Harvested;
 use crate::rewrite::fields::MEDIA_ATTRIBUTES;
 
 /// One body part: its media type (`type/subtype`, lowercase, parameters
-/// left out), where its content sits in the datagram, and every entity
-/// header of a MIME part with where its value sits.
+/// left out), where its content sits in the datagram, every entity header
+/// of a MIME part with where its value sits, and whether it states a coding
+/// the anonymiser does not decode (a `Content-Encoding` other than
+/// `identity`, a `Content-Transfer-Encoding` other than `7bit`, `8bit` or
+/// `binary`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyPart {
     pub media_type: String,
     pub start: usize,
     pub end: usize,
     pub headers: Vec<(String, Range<usize>)>,
+    pub coded: bool,
+}
+
+/// Whether a body or part stating the `Content-Encoding` values
+/// `content_codings` and the `Content-Transfer-Encoding` `transfer` is coded:
+/// a content coding other than `identity`, a transfer encoding other than
+/// `7bit`, `8bit` or `binary`. Its content is then data the anonymiser does
+/// not decode.
+fn is_coded<'a>(
+    content_codings: impl IntoIterator<Item = &'a str>,
+    transfer: Option<&str>,
+) -> bool {
+    let mut codings = content_codings.into_iter().flat_map(|value| value.split(','));
+    let content =
+        codings.any(|c| !c.trim().is_empty() && !c.trim().eq_ignore_ascii_case("identity"));
+    let identity = ["7bit", "8bit", "binary"];
+    content || transfer.is_some_and(|t| !identity.iter().any(|i| t.trim().eq_ignore_ascii_case(i)))
+}
+
+/// Whether the body of `msg` is coded ([`is_coded`]), by its message head.
+fn body_coded(msg: &SipMessage) -> bool {
+    let named = |wanted: HeaderName| {
+        msg.headers()
+            .iter()
+            .filter(move |h| HeaderName::from(h.name.as_str()) == wanted)
+            .map(|h| h.value.as_str())
+    };
+    is_coded(named(HeaderName::ContentEncoding), named(HeaderName::ContentTransferEncoding).next())
 }
 
 /// The control documents an RFC defines, whose data harvest reads
@@ -65,11 +97,14 @@ pub fn is_control(media_type: &str, types: &BodyTypes) -> bool {
     reading(media_type, types) == Some(BodyReading::Control)
 }
 
-/// Whether the anonymiser understands a body part: a type of `BUILT_IN`, a
-/// control document that reads as an XML document
-/// ([`crate::xml::is_document`]), and a digit-run body written as text — a
-/// binary one is encoded data it does not read.
+/// Whether the anonymiser understands a body part that is not coded
+/// ([`BodyPart::coded`]): a type of `BUILT_IN`, a control document that reads as an
+/// XML document ([`crate::xml::is_document`]), and a digit-run body written
+/// as text — a binary one is encoded data it does not read.
 pub fn understood(part: &BodyPart, raw: &[u8], types: &BodyTypes) -> bool {
+    if part.coded {
+        return false;
+    }
     let content = &raw[part.start..part.end];
     let text =
         || content.iter().all(|b| (0x20..0x7f).contains(b) || matches!(b, b'\r' | b'\n' | b'\t'));
@@ -94,56 +129,103 @@ fn media_of(content_type: &str) -> String {
     content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase()
 }
 
-/// Every body part of a parsed datagram, `raw` being its bytes.
-pub(super) fn parts_of(msg: &SipMessage, raw: &[u8]) -> Vec<BodyPart> {
-    let Some(body) = sniff::body(raw).filter(|b| !b.is_empty()) else { return Vec::new() };
+/// A datagram's non-empty body as its `Content-Type` frames it: where it
+/// starts in the datagram, its media type, and, under `multipart/…`, the body
+/// read ([`Multipart::read`]).
+struct Framed {
+    base: usize,
+    media: Option<MediaType>,
+    read: Option<Result<Multipart, MultipartRefusal>>,
+}
+
+/// The body of a parsed datagram, `raw` being its bytes; `None` for no body.
+fn framed(msg: &SipMessage, raw: &[u8]) -> Option<Framed> {
+    let body = sniff::body(raw).filter(|b| !b.is_empty())?;
     let base = raw.len() - body.len();
-    let whole = |media_type: String| BodyPart {
-        media_type,
-        start: base,
-        end: raw.len(),
-        headers: Vec::new(),
-    };
-    let Some(media) = msg.header::<MediaType>().and_then(Result::ok) else {
-        return vec![whole(String::new())];
-    };
-    match boundary_of(&media) {
-        Some(boundary) => decompose(body, &boundary)
-            .into_iter()
-            .map(|p| BodyPart {
-                media_type: media_of(&p.content_type),
-                start: base + p.offset,
-                end: base + p.offset + p.len,
-                headers: p
-                    .entity_spans
-                    .into_iter()
-                    .map(|(name, span)| (name, base + span.start..base + span.end))
-                    .collect(),
-            })
-            .collect(),
-        None => vec![whole(media_of(media.token()))],
+    let media = msg.header::<MediaType>().and_then(Result::ok);
+    let read = media
+        .as_ref()
+        .filter(|m| m.is_multipart())
+        .map(|m| Multipart::read(m, &Bytes::copy_from_slice(body)));
+    Some(Framed { base, media, read })
+}
+
+/// Every body part of a parsed datagram, `raw` being its bytes: each part of
+/// a multipart body that reads, a nested multipart part as its head (its
+/// content empty) followed by its own parts, at every level; otherwise the
+/// whole body as one part of the type it states (none when it states none),
+/// so a multipart body that does not read is one part of its container type,
+/// understood by no reader.
+pub(super) fn parts_of(msg: &SipMessage, raw: &[u8]) -> Vec<BodyPart> {
+    let Some(Framed { base, media, read }) = framed(msg, raw) else { return Vec::new() };
+    if let Some(Ok(read)) = read {
+        let mut parts = Vec::new();
+        flatten_into(base, &read, &mut parts);
+        return parts;
+    }
+    let media_type = media.map(|m| media_of(m.token())).unwrap_or_default();
+    let coded = body_coded(msg);
+    vec![BodyPart { media_type, start: base, end: raw.len(), headers: Vec::new(), coded }]
+}
+
+/// Each part of `read`, a body starting at `base` of its datagram, pushed
+/// onto `out` in wire order: a nested multipart one as its head, then its
+/// parts.
+fn flatten_into(base: usize, read: &Multipart, out: &mut Vec<BodyPart>) {
+    for part in read.parts() {
+        out.push(part_at(base, part));
+        if let Some(nested) = part.nested() {
+            flatten_into(base, nested, out);
+        }
     }
 }
 
-/// The boundary of a multipart media type.
-fn boundary_of(media: &MediaType) -> Option<String> {
-    media
-        .is_multipart()
-        .then(|| media.param("boundary").and_then(|b| b.as_str().map(str::to_string)))
-        .flatten()
+/// `part` of a body starting at `base` of its datagram, its spans the
+/// datagram's; the content of a nested multipart part is empty, its parts
+/// and what lies outside them being read on their own.
+fn part_at(base: usize, part: &Part) -> BodyPart {
+    let shift = |span: Range<usize>| base + span.start..base + span.end;
+    let range = part.range();
+    let content =
+        if part.nested().is_some() { shift(range.start..range.start) } else { shift(range) };
+    BodyPart {
+        media_type: media_of(part.media().token()),
+        start: content.start,
+        end: content.end,
+        headers: part
+            .head()
+            .fields()
+            .iter()
+            .map(|f| (f.name().to_string(), shift(f.span())))
+            .collect(),
+        coded: is_coded(
+            part.head().values("Content-Encoding"),
+            part.head().get(SingleField::ContentTransferEncoding),
+        ),
+    }
 }
 
 /// The byte ranges of a parsed datagram's multipart body, `raw` being its
-/// bytes, that no part and no delimiter line covers: the preamble, the
-/// epilogue, the whole body when its boundary frames none of it
-/// ([`sip_message::multipart::outside_parts`]). Nothing for a single body.
+/// bytes, that no part and no delimiter line covers: the preamble and what
+/// follows the close delimiter ([`Multipart::epilogue`]) of the body and of
+/// every nested multipart part, or the whole body when it does not read.
+/// Nothing for a single body.
 pub(super) fn outside_parts_of(msg: &SipMessage, raw: &[u8]) -> Vec<Range<usize>> {
-    let Some(body) = sniff::body(raw).filter(|b| !b.is_empty()) else { return Vec::new() };
-    let base = raw.len() - body.len();
-    let boundary = msg.header::<MediaType>().and_then(Result::ok).and_then(|m| boundary_of(&m));
-    boundary.map_or_else(Vec::new, |boundary| {
-        outside_parts(body, &boundary).into_iter().map(|r| base + r.start..base + r.end).collect()
-    })
+    let Some(Framed { base, read: Some(read), .. }) = framed(msg, raw) else { return Vec::new() };
+    let Ok(read) = read else { return std::iter::once(base..raw.len()).collect() };
+    let mut spans = Vec::new();
+    outside_into(&read, &mut spans);
+    spans.into_iter().filter(|r| !r.is_empty()).map(|r| base + r.start..base + r.end).collect()
+}
+
+/// The preamble and epilogue of `read` and of every nested multipart part,
+/// pushed onto `out` in wire order.
+fn outside_into(read: &Multipart, out: &mut Vec<Range<usize>>) {
+    out.push(read.preamble());
+    for nested in read.parts().iter().filter_map(Part::nested) {
+        outside_into(nested, out);
+    }
+    out.push(read.epilogue());
 }
 
 /// Harvest the names and numbers the understood parts of `msg` carry.

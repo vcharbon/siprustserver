@@ -66,6 +66,11 @@ letters, digits, space and `.,:;-_()/=+'@[]<>`, every other byte becomes `?`,
 and it stops at 200 bytes: no byte of a reason can close the quoted-string or
 the header line, and no escaping is needed. No body.
 
+A request refused for a body coded in an encoding the stack does not decode (a
+`Content-Encoding` other than `identity` on a body it reads) is answered `415
+Unsupported Media Type` instead, stating `Accept-Encoding: identity` (§8.2.3,
+§21.4.13). Everything else here and below holds for it as for the 400.
+
 The 400 is stateless: no server transaction, sent to its stamped top Via's
 response target, where every response to that request goes (§18.2.2, RFC 3581
 §4). Every copy of the request is answered again under the same

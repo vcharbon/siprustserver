@@ -39,7 +39,7 @@ use crate::verifications::{Gate, Gates, Standing::Judged};
 use crate::{
     audit, call_records, cancellation, cap_readings, reap, terminated, verdict, verifications,
 };
-use crate::{Case, Failure, RunSummary};
+use crate::{Case, Cleaned, Failure, RunSummary};
 
 /// The plain system's lane name.
 pub const LANE_NAME: &str = "simulated";
@@ -180,7 +180,8 @@ impl SimulatedRun for PlainRun<'_> {
         cap_readings::record(out_dir, worker.metrics())?;
         let stages = [at_settle, settled];
         let breaches: Vec<String> = stages.iter().filter_map(|r| r.clone().err()).collect();
-        let cleanup = if breaches.is_empty() { Ok(()) } else { Err(breaches.join("; ")) };
+        let cleanup =
+            if breaches.is_empty() { Ok(Cleaned::Checked) } else { Err(breaches.join("; ")) };
         let mut verdict = outcome.verdict;
         reap::record(&stages, &mut verdict);
         verdict::write(out_dir, &verdict, &GATES)?;

@@ -252,8 +252,6 @@ impl SipParser for CustomParser {
         // extraction and the optional-header parse.
         let idx = HeaderIndex::build(&headers_vec);
 
-        // Every refusal from here on carries the partial a 400 answers it
-        // with, when the request has one.
         let refuse = |error: SipParseError| match &start {
             StartLine::Request(rl) if !echoed_line_refused => SipParseError {
                 partial: scanner::span_text(image, &rl.method)

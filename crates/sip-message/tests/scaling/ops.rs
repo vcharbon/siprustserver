@@ -397,48 +397,61 @@ pub fn multipart_decompose_kib(kib: usize) -> Op {
 }
 
 /// The body [`attach_parts`] lifts a description from, framed under
-/// [`wire::BOUNDARY`]: one description part whose head states `note`.
-fn description_with_note(note: Option<&str>) -> Vec<u8> {
-    let line = note.map(|note| format!("X-Note: {note}\r\n")).unwrap_or_default();
-    let mut body =
-        format!("--{}\r\nContent-Type: application/sdp\r\n{line}\r\n", wire::BOUNDARY).into_bytes();
+/// [`wire::BOUNDARY`]: one description part whose head states one `X-Note`
+/// line per note.
+fn description_with_notes(notes: &[String]) -> Vec<u8> {
+    let lines: String = notes.iter().map(|note| format!("X-Note: {note}\r\n")).collect();
+    let mut body = format!("--{}\r\nContent-Type: application/sdp\r\n{lines}\r\n", wire::BOUNDARY)
+        .into_bytes();
     body.extend_from_slice(&wire::sdp_sections(0));
     body.extend_from_slice(format!("\r\n--{}--\r\n", wire::BOUNDARY).as_bytes());
     body
 }
 
-/// A description whose head states `note` lifted beside one stated part.
-fn attach_beside_note(note: Option<&str>) -> (Op, Option<String>) {
-    let body = description_with_note(note);
+/// A description whose head states `notes` lifted beside one stated part;
+/// the description must be lifted, so the body frames two parts.
+fn attach_beside_notes(notes: &[String]) -> (Op, String) {
+    let body = description_with_notes(notes);
     let part = MultipartPart::new("text/plain", b"opaque".to_vec());
     let attach = move || {
         attach_parts(Some(&wire::multipart_type()), &[], &body, std::slice::from_ref(&part))
     };
-    let content_type = attach().content_type;
+    let content_type = attach().content_type.expect("a body");
+    assert!(content_type.starts_with("multipart/mixed;"), "the description is lifted");
     let op = Box::new(move || {
         black_box(attach());
     });
     (op, content_type)
 }
 
-/// A description lifted beside a part, its head holding one line of `kib`
-/// KiB: the boundary the parts derive without that line, then a run of `-`.
+/// The longest note line a head here states: a part header line is held to
+/// the datagram, so a longer one would leave the description unread.
+const NOTE_BYTES: usize = 16 * 1024;
+
+/// A description lifted beside a part, its head holding `kib` KiB of lines,
+/// each the boundary the parts derive without them, then a run of `-`.
 pub fn attach_planted_head_kib(kib: usize) -> Op {
-    let (_, content_type) = attach_beside_note(None);
-    let content_type = content_type.expect("a framed body");
+    let (_, content_type) = attach_beside_notes(&[]);
     let boundary = content_type.split("boundary=").nth(1).expect("a derived boundary");
-    let note = format!("{boundary}{}", "-".repeat(kib * 1024));
-    attach_beside_note(Some(&note)).0
+    let lines = (kib * 1024).div_ceil(NOTE_BYTES).max(1);
+    let dashes = (kib * 1024 / lines).saturating_sub(boundary.len());
+    let note = format!("{boundary}{}", "-".repeat(dashes));
+    attach_beside_notes(&vec![note; lines]).0
 }
 
-/// A description lifted beside a part, its head holding one line of `kib`
-/// KiB: boundaries as the derivation spells them, each for another number.
+/// A description lifted beside a part, its head holding `kib` KiB of lines
+/// of boundaries as the derivation spells them, each for another number.
 /// The derivation collects every one and steps past none.
 pub fn attach_spelled_boundaries_head_kib(kib: usize) -> Op {
     let spelled = |number: usize| format!("boundary-{number:016x} ");
+    let per_line = NOTE_BYTES / spelled(0).len();
     let count = kib * 1024 / spelled(0).len();
-    let note: String = (0..count).map(spelled).collect();
-    attach_beside_note(Some(note.trim_end())).0
+    let numbers: Vec<usize> = (0..count).collect();
+    let notes: Vec<String> = numbers
+        .chunks(per_line)
+        .map(|line| line.iter().copied().map(spelled).collect::<String>().trim_end().to_string())
+        .collect();
+    attach_beside_notes(&notes).0
 }
 
 /// A request whose top Via carries `n` extension parameters.

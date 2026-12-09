@@ -1251,6 +1251,8 @@ export interface CampaignChecked {
   readonly field: string
   readonly op: string
   readonly expected: string | null
+  /** The verification line answering a gate: a lane whose line reads `not-checked` did not check it. */
+  readonly line?: string
 }
 
 /** One campaign the server knows, with its title; null where none is stated. */

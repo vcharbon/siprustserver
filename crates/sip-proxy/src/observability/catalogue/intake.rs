@@ -12,5 +12,5 @@ pub const INTAKE_SHED: Family = Family::counter(
 pub const INTAKE_UNANSWERABLE: Family = Family::counter(
     "sip_proxy_intake_unanswerable_total",
     Labels::None,
-    "Datagrams dropped at or above the intake watermark because no response can answer them: refused by the SIP parser with nothing a 400 could echo, or a parser panic. Each is also counted in sip_proxy_parse_errors_total or sip_proxy_parse_panics_total.",
+    "Datagrams dropped at or above the intake watermark because no response can answer them: refused by the SIP parser with nothing an answer could echo, or a parser panic. Each is also counted in sip_proxy_parse_errors_total or sip_proxy_parse_panics_total.",
 );
