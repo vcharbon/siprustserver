@@ -1,0 +1,149 @@
+//! An unreliable INVITE provisional whose description a later offer in its
+//! early dialog superseded. UDP reorders: bob's 180 repeating his answer
+//! (version 1) is held in the network past his early UPDATE offering version
+//! 2, which the caller answers. Relayed as it came, the 180 would put version 1
+//! on the caller's dialog after version 2 (RFC 3264 §8, RFC 4566 §5.2). The
+//! caller ignores a description in a later response to her INVITE once she
+//! holds an answer (RFC 3261 §13.2.1), so the 180 reaches her without one:
+//! it still rings.
+//!
+//! ```text
+//!   INVITE(offer v1) → 183(100rel, answer v1) → PRACK → 200(PRACK)
+//!   bob: 180(answer v1)            held in the network
+//!   bob: UPDATE(offer v2) → alice → 200(UPDATE, answer v2) → bob
+//!   the 180 lands                  → alice: 180, no description
+//!   200(INVITE) → ACK → BYE → 200
+//! ```
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use b2bua_harness::{settle_until, B2buaSut};
+use scenario_harness::{Agent, ClientInvite, Harness, ServerTxn, SIMULATED_TRANSIT_DELAY_MS};
+use sip_message::generators::InDialogMethod;
+use sip_message::header::HeaderName;
+use sip_message::{sniff, SipResponse};
+use sip_net_testkit::SendDelay;
+
+const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\na=sendrecv\r\n";
+const ANSWER: &str = "v=0\r\no=bob 7 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\na=sendrecv\r\n";
+const BOB_REOFFER: &str = "v=0\r\no=bob 7 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\na=sendonly\r\n";
+const ALICE_REANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\na=recvonly\r\n";
+
+const ALICE: &str = "127.0.0.1:6411";
+const BOB_PORT: u16 = 6412;
+const B2BUA: &str = "127.0.0.1:6413";
+
+/// How long the network holds bob's 180: past the UPDATE exchange he starts
+/// after it, which takes four transits.
+const HELD: Duration = Duration::from_secs(1);
+
+fn bob_addr() -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], BOB_PORT))
+}
+
+/// The network holds every 180 bob sends back [`HELD`].
+fn hold_bobs_180() -> SendDelay {
+    Arc::new(|src, _dst, raw| {
+        (src == bob_addr() && sniff::resp_status(raw) == Some(180)).then_some(HELD)
+    })
+}
+
+/// alice, bob and the B2BUA routing to bob, over `h`; alice's INVITE offering
+/// 100rel is answered by bob's reliable 183, which she PRACKs.
+struct Scene {
+    h: Harness,
+    alice: Agent,
+    bob: Agent,
+    b2bua: B2buaSut,
+    call: ClientInvite,
+    uas: ServerTxn,
+}
+
+impl Scene {
+    async fn answered_reliably(h: Harness) -> Scene {
+        let alice = h.agent("alice", ALICE).await;
+        let bob = h.agent("bob", &bob_addr().to_string()).await;
+        let b2bua = B2buaSut::route_all_to("127.0.0.1", BOB_PORT).start(&h, "b2bua", B2BUA).await;
+        let mut call = alice
+            .invite(&bob)
+            .with_sdp(OFFER)
+            .with_header("Supported", "100rel")
+            .through(b2bua.addr)
+            .send()
+            .await;
+        let mut uas = bob.receive("INVITE").await;
+        uas.respond(183, "Session Progress").reliable(1).with_sdp(ANSWER).await;
+        let p183 = call.expect(183).await;
+        let mut prack = call.try_prack(&p183).await.expect("the 183 is reliable");
+        bob.receive("PRACK").await.respond(200, "OK").await;
+        prack.expect(200).await;
+        Scene { h, alice, bob, b2bua, call, uas }
+    }
+
+    /// bob's early UPDATE offering [`BOB_REOFFER`], relayed to alice, who
+    /// answers it; bob holds her answer when this returns.
+    async fn bob_reoffers(&mut self) {
+        let mut update = self.uas.dialog().request(InDialogMethod::Update, Some(BOB_REOFFER)).await;
+        let mut at_alice = self.alice.receive("UPDATE").await;
+        assert_eq!(at_alice.request().sdp(), Some(BOB_REOFFER.as_bytes()), "the offer as written");
+        at_alice.respond(200, "OK").with_sdp(ALICE_REANSWER).await;
+        update.expect(200).await;
+    }
+
+    /// bob answers the INVITE, alice ACKs and hangs up, and the call is gone.
+    async fn answer_and_hang_up(mut self) {
+        self.uas.respond(200, "OK").await;
+        self.call.expect(200).await;
+        let mut dialog = self.call.ack().await;
+        self.bob.receive("ACK").await;
+        let mut bye = dialog.bye().await;
+        self.bob.receive("BYE").await.respond(200, "OK").await;
+        bye.expect(200).await;
+        settle_until(|| self.b2bua.is_reaped()).await;
+        self.b2bua.assert_fully_reaped();
+        self.h.finish().await;
+    }
+}
+
+/// Whether `resp` carries a body or states one.
+fn states_a_body(resp: &SipResponse) -> bool {
+    !resp.body().is_empty() || resp.raw(HeaderName::ContentType).next().is_some()
+}
+
+/// bob's 180 repeating his answer lands after his UPDATE exchange moved the
+/// session to version 2: alice is rung without a description, and every
+/// description on her dialog continues the version before it.
+#[tokio::test(start_paused = true)]
+async fn a_provisional_overtaken_by_an_early_reoffer_rings_without_its_description() {
+    let h = Harness::with_transit_delay_and_send_delay(
+        "late-unreliable-provisional-description",
+        SIMULATED_TRANSIT_DELAY_MS,
+        hold_bobs_180(),
+    );
+    let mut s = Scene::answered_reliably(h).await;
+    s.uas.respond(180, "Ringing").with_sdp(ANSWER).await;
+    s.bob_reoffers().await;
+    s.h.advance(HELD).await;
+
+    let ringing = s.call.expect(180).await;
+    s.answer_and_hang_up().await;
+    assert!(!states_a_body(&ringing), "the superseded description stays off alice's dialog");
+}
+
+/// bob's 180 repeating his answer lands before his UPDATE: alice holds
+/// version 1 then, and the 180 reaches her with it.
+#[tokio::test(start_paused = true)]
+async fn a_provisional_in_order_keeps_its_description() {
+    let h = Harness::with_transit_delay(
+        "unreliable-provisional-description-in-order",
+        SIMULATED_TRANSIT_DELAY_MS,
+    );
+    let mut s = Scene::answered_reliably(h).await;
+    s.uas.respond(180, "Ringing").with_sdp(ANSWER).await;
+    let ringing = s.call.expect(180).await;
+    assert_eq!(ringing.sdp(), Some(ANSWER.as_bytes()), "the 180 as bob wrote it");
+    s.bob_reoffers().await;
+    s.answer_and_hang_up().await;
+}
