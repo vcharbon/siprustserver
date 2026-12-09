@@ -8,7 +8,8 @@
 //! fires: the same request under the dialog's next CSeq and a new branch.
 //! The wait is the refusal's `Retry-After` where it states one, else
 //! §14.1's: 2.1–4 s on a leg this stack dialled, whose Call-ID is this
-//! stack's, and up to 2 s on the caller's. A `Retry-After` past
+//! stack's, and up to 2 s on the caller's; never under [`WAIT_STEP_MS`], so
+//! the retry never leaves on the refusal's own instant. A `Retry-After` past
 //! [`MAX_RETRY_AFTER_SEC`], a refusal of the last retry, a leg going away or
 //! a call terminating: the refusal is the request's answer.
 
@@ -35,11 +36,11 @@ const MAX_RETRY_AFTER_SEC: u32 = 10;
 /// §14.1's wait on a leg whose Call-ID this stack chose, in ms.
 const OWNER_WAIT_MS: (i64, i64) = (2_100, 4_000);
 
-/// §14.1's wait on the caller's leg, in ms: from one step, so the retry never
-/// leaves on the refusal's own instant.
+/// §14.1's wait on the caller's leg, in ms, from one step.
 const NON_OWNER_WAIT_MS: (i64, i64) = (WAIT_STEP_MS, 2_000);
 
-/// The resolution §14.1's wait is drawn at (its "units of 10 ms").
+/// The resolution §14.1's wait is drawn at (its "units of 10 ms"), and the
+/// shortest wait.
 const WAIT_STEP_MS: i64 = 10;
 
 impl ActionExecutor<'_> {
@@ -129,7 +130,8 @@ impl ActionExecutor<'_> {
     /// [`MAX_RETRY_AFTER_SEC`].
     fn wait_ms(&mut self, call: &Call, leg_id: &str, resp: &SipResponse) -> Option<i64> {
         if let Some(sec) = retry_after_seconds(resp.raw_text(HeaderName::RetryAfter)) {
-            return (sec <= MAX_RETRY_AFTER_SEC).then(|| i64::from(sec) * 1_000);
+            let asked = (i64::from(sec) * 1_000).max(WAIT_STEP_MS);
+            return (sec <= MAX_RETRY_AFTER_SEC).then_some(asked);
         }
         let (low, high) =
             if leg_id == call.a_leg.leg_id { NON_OWNER_WAIT_MS } else { OWNER_WAIT_MS };

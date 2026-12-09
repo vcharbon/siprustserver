@@ -30,14 +30,15 @@ refusal that only says "not now".
    earlier send of the same request, is also taken in with no effect.
 3. **The wait.** The `Retry-After` applies where the refusal states one. Otherwise §14.1's
    wait applies, drawn in 10 ms steps: 2.1–4 s on a leg this stack dialled, whose Call-ID it
-   chose, and 10 ms–2 s on the caller's leg. The lower bound of 10 ms means the retry never
-   leaves at the same instant as the refusal. A `Retry-After` above 10 s is the request's
+   chose, and 10 ms–2 s on the caller's leg. No wait is shorter than 10 ms, a `Retry-After`
+   of 0 included, so the retry never leaves at the same instant as the refusal. A
+   `Retry-After` above 10 s is the request's
    answer: that is longer than the glare refusals this stack sends itself (REINV-2b), and a
    step's watchdog would not cover several such waits.
 4. **The request is kept on its dialog.** The dialog's `retry_waits` holds the request in the
-   form it left. It is replicated with the call, as the phase state is. The leg's
-   `ReinviteRetry` timer is on the call's ledger. A node that takes the call over sends the
-   retry at the same instant.
+   form it left. It is replicated with the call, as the phase state is, and the leg's
+   `ReinviteRetry` timer is on the call's replicated ledger, so a node that takes the call
+   over holds the same wait.
 5. **The wait counts as an INVITE in progress.** Glare refuses 491 any INVITE that either
    party sends on that dialog, or that would be relayed onto it, as it would during the step.
    This stack's own INVITEs do not leave on that dialog. No response answers the dialog's last

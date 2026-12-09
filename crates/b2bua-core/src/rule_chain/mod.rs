@@ -186,8 +186,6 @@ fn chain_turn(
         let answered = HandlerResult { call, effects: ladder_fx };
         return enforced(fw, &before, answered, now_ms, &mut exec.turn.notes);
     }
-    // The end of the wait of this stack's own re-INVITE refused for now is
-    // the framework's: the re-INVITE leaves again, and no rule sees the fire.
     if let CallEvent::Timer { key, .. } = event {
         if key.timer_type == TimerType::ReinviteRetry {
             let before = call.clone();

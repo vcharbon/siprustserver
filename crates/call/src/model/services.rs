@@ -144,8 +144,8 @@ pub struct PromotePemState {
     /// While true, Alice's in-dialog requests (other than BYE) are rejected.
     pub window_open: bool,
     /// CSeq of an outstanding B2BUA-originated resync re-INVITE toward Alice,
-    /// as it first left: its retries after a refusal for now answer under the
-    /// line's [`crate::RequestRecord::first_cseq`].
+    /// as it first left; a send of it again after a refusal for now leaves
+    /// under a later one.
     pub resync_reinvite_cseq: Option<i64>,
     /// Alice's answer in her ACK of the synthetic 200, where her INVITE made
     /// no offer and the promoted description was B's offer (RFC 3264 §4): the
