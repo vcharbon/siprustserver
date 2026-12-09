@@ -60,7 +60,7 @@ impl<'a> LegInfo<'a> {
     pub fn method(&self) -> Option<String> {
         sniff::req_method(self.raw)
     }
-    /// The Request-URI user ([`named_user`]: `dave` from `sip:dave@host`,
+    /// The Request-URI user (`named_user`: `dave` from `sip:dave@host`,
     /// `+15550100` from `tel:+15550100;phone-context=+1`).
     pub fn ruri_user(&self) -> Option<String> {
         let ruri = self.ruri()?;
@@ -79,7 +79,7 @@ impl<'a> LegInfo<'a> {
         is_invite && !tagged
     }
 
-    /// The To header's user ([`named_user`]).
+    /// The To header's user (`named_user`).
     pub fn to_user(&self) -> Option<String> {
         let to = self.header("to").or_else(|| self.header("t"))?;
         named_user(NameAddr::parse(&SipStr::owned(&to)).ok()?.uri())

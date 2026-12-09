@@ -191,7 +191,7 @@ impl ScriptedDecisionEngine {
     }
 
     /// Route every call to `host:port`, the user it dialled kept
-    /// ([`routed_ruri`]), with LOCAL REFER processing activated,
+    /// (`routed_ruri`), with LOCAL REFER processing activated,
     /// and authorize the transfers via the default `X-Api-Call`-keyed behavior.
     /// This is the common REFER-scenario constructor: the two halves belong
     /// together — a backend that answers `/call/refer` is one whose routes state
