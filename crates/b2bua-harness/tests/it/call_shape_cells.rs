@@ -195,6 +195,12 @@ macro_rules! slow_parts {
             slow_part!(part_3, 3);
             slow_part!(part_4, 4);
             slow_part!(part_5, 5);
+            slow_part!(part_6, 6);
+            slow_part!(part_7, 7);
+            slow_part!(part_8, 8);
+            slow_part!(part_9, 9);
+            slow_part!(part_10, 10);
+            slow_part!(part_11, 11);
         }
     };
 }
@@ -212,7 +218,7 @@ macro_rules! slow_part {
 
 /// The parts a [`slow_parts`] slice is cut into, each well inside the slow
 /// lane's per-test limit.
-const SLOW_PARTS: usize = 6;
+const SLOW_PARTS: usize = 12;
 
 slow_parts!(caller_bye_sole, Ending::CallerBye, Some(Winner::Sole));
 slow_parts!(caller_bye_first_fork, Ending::CallerBye, Some(Winner::First));
