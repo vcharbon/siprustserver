@@ -639,10 +639,10 @@ async fn a_transfer_target_the_copy_dialled_answers_the_returned_primary() {
     );
     let mut c_realign = r.charlie.receive("INVITE").await;
     c_realign.respond(200, "OK").with_sdp(ANSWER).await;
-    r.charlie.receive("ACK").await;
     let mut a_realign = r.alice.receive("INVITE").await;
     a_realign.respond(200, "OK").with_sdp(OFFER).await;
     r.alice.receive("ACK").await;
+    r.charlie.receive("ACK").await;
     r.bob.receive("NOTIFY").await.respond(200, "OK").await;
 
     let mut bye = dialog.bye().await;

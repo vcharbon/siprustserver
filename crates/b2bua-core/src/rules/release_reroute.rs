@@ -287,8 +287,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
         // ── replacement leg answers → ACK it, bridge A onto its SDP.
         // Displaces `confirm-dialog` (which would Merge + relay the 2xx to A's
         // long-answered INVITE). The re-INVITE toward A carries the NEW leg's
-        // answer SDP — the same "offer the active answer" discipline as the
-        // REFER a-realign (refer_transfer.rs one-way-audio note).
+        // answer SDP.
         rule(
             "reroute-b-200",
             &["confirm-dialog", "relay-reinvite-response"],
