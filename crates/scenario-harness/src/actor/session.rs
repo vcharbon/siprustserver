@@ -109,7 +109,7 @@ impl Sessions {
 
     /// The party's INVITE offering `own`, before any dialog exists.
     pub(super) fn invite(&mut self, own: &str) -> String {
-        let own = self.with_video(own);
+        let own = self.with_video(own, self.video.offers);
         let (version, rest) = split_origin(&own);
         self.invite = Some(Sent { version: version.unwrap_or(0), rest });
         own
@@ -129,14 +129,14 @@ impl Sessions {
 
     /// The party's own description `own`, sent as an offer on `dialog`.
     pub(super) fn offer(&mut self, dialog: DialogKey, own: &str) -> String {
-        let own = self.with_video(own);
-        let layout =
-            self.dialogs.get(&dialog).or(self.invite.as_ref()).map(|p| streams::slots(&p.rest));
-        let own = match layout {
-            Some(layout) if !layout.is_empty() => {
+        let previous = self.dialogs.get(&dialog).or(self.invite.as_ref());
+        let layout = previous.map(|p| streams::slots(&p.rest)).unwrap_or_default();
+        let own = match layout.is_empty() {
+            true => self.with_video(own, self.video.offers),
+            false => {
+                let own = self.with_video(own, self.wants_video());
                 streams::fit(&own, &layout, |m, live| self.keeps(m, live))
             }
-            _ => own,
         };
         let own = self.stated(&own);
         self.stamp(dialog, own)
@@ -145,15 +145,20 @@ impl Sessions {
     /// The party's answer on `dialog` to `offer`, out of its own description
     /// `own`; `own` itself where the offer does not read as a description.
     pub(super) fn answer(&mut self, dialog: DialogKey, own: &str, offer: &[u8]) -> String {
-        let own = self.stated(&self.with_video(own));
+        let own = self.stated(&self.with_video(own, self.wants_video()));
         let text = answer::answer(&own, offer).unwrap_or(own);
         self.stamp(dialog, text)
     }
 
-    /// `own` with the party's video section below its own where it has none
-    /// and offers or accepts one, unless it took video down.
-    fn with_video(&self, own: &str) -> String {
-        let wants = self.video.offers || (self.video.accepts && !self.video_removed);
+    /// Whether the party has a video section to offer or answer with: it
+    /// offers video, or accepts it and did not take it down.
+    fn wants_video(&self) -> bool {
+        self.video.offers || (self.video.accepts && !self.video_removed)
+    }
+
+    /// `own` with the party's video section below its own where `wants` and
+    /// it has none.
+    fn with_video(&self, own: &str, wants: bool) -> String {
         match wants && !streams::slots(own).iter().any(|s| s.media == "video") {
             true => format!("{own}{}", video_section(own)),
             false => own.to_string(),

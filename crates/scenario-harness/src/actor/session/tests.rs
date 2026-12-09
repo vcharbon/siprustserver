@@ -118,3 +118,11 @@ fn a_video_offering_party_s_invite_carries_both_streams_on_distinct_ports() {
     let answer = s.answer(DialogKey::of("a", "b"), OWN, two_audio.as_bytes());
     assert_eq!(m_lines(&answer), ["m=audio 20000 RTP/AVP 0", "m=audio 20002 RTP/AVP 0"]);
 }
+
+#[test]
+fn a_party_that_only_accepts_video_offers_none_of_its_own() {
+    let mut s = Sessions::new(super::Video { offers: false, accepts: true });
+    assert_eq!(m_lines(&s.invite(OWN)), ["m=audio 20000 RTP/AVP 0 8"]);
+    let first = s.offer(DialogKey::of("t1", "t2"), OWN);
+    assert_eq!(m_lines(&first), ["m=audio 20000 RTP/AVP 0 8"]);
+}
