@@ -140,6 +140,8 @@ pub(super) async fn respond_200_sdp(
 /// must be ACKed — the mux/SUT retransmit heals a dropped leg, and the settle
 /// barrier holds the verdict until it does), and stamp the declared
 /// answer-sent feed. Shared by the timed answer and the immediate disposition.
+/// The 200 carries no description where a later exchange on the dialog changed
+/// the session its reliable provisional answered (RFC 3261 §13.2.1).
 ///
 /// A forking callee (`fork: Some`) answers under the WINNER fork's tag, or a
 /// fresh tag for an unrung winner (adopted as the txn's dialog tag, so
@@ -166,7 +168,8 @@ pub(super) async fn answer_initial_invite(
         }
         None => Some(""),
     };
-    let carries = key.is_none_or(|k| st.offers.final_carries(offered, k));
+    let carries =
+        key.is_none_or(|k| st.offers.final_carries(offered, k)) && !st.answer_superseded(&mut uas);
     let sdp = carries.then(|| st.uas_answer(&mut uas, None));
     let mut ok = uas.respond(200, "OK");
     if let Some(sdp) = &sdp {

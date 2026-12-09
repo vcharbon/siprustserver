@@ -13,7 +13,7 @@
 mod answer;
 mod streams;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ServerTxn;
 
@@ -80,12 +80,13 @@ pub enum Reoffer {
     Update,
 }
 
-/// One description a party sent: its `sess-version`, and the text other than
-/// its `o=` line.
+/// One description a party sent: its `sess-version`, the text other than its
+/// `o=` line, and the offer it answers where it is an answer.
 #[derive(Debug, Clone)]
 struct Sent {
     version: u64,
     rest: String,
+    answers: Option<Vec<u8>>,
 }
 
 /// The descriptions one party sent: its initial INVITE's offer, and the last
@@ -94,6 +95,8 @@ struct Sent {
 pub(super) struct Sessions {
     invite: Option<Sent>,
     dialogs: HashMap<DialogKey, Sent>,
+    /// The offers the party answered, by dialog.
+    answered: HashSet<(DialogKey, Vec<u8>)>,
     stance: Stance,
     video: Video,
     /// The party took its video stream down: it offers it disabled and
@@ -111,7 +114,8 @@ impl Sessions {
     pub(super) fn invite(&mut self, own: &str) -> String {
         let own = self.with_video(own, self.video.offers);
         let (version, rest) = split_origin(&own);
-        self.invite = Some(Sent { version: version.unwrap_or(0), rest });
+        let version = version.unwrap_or(0);
+        self.invite = Some(Sent { version, rest, answers: None });
         own
     }
 
@@ -139,7 +143,7 @@ impl Sessions {
             }
         };
         let own = self.stated(&own);
-        self.stamp(dialog, own)
+        self.stamp(dialog, own, None)
     }
 
     /// The party's answer on `dialog` to `offer`, out of its own description
@@ -147,7 +151,16 @@ impl Sessions {
     pub(super) fn answer(&mut self, dialog: DialogKey, own: &str, offer: &[u8]) -> String {
         let own = self.stated(&self.with_video(own, self.wants_video()));
         let text = answer::answer(&own, offer).unwrap_or(own);
-        self.stamp(dialog, text)
+        self.answered.insert((dialog.clone(), offer.to_vec()));
+        self.stamp(dialog, text, Some(offer.to_vec()))
+    }
+
+    /// Whether the party answered `offer` on `dialog` and a later exchange
+    /// there changed the session since: that answer can be neither repeated
+    /// nor replaced (RFC 3261 §13.2.1, RFC 3264 §8).
+    pub(super) fn superseded(&self, dialog: &DialogKey, offer: &[u8]) -> bool {
+        self.answered.contains(&(dialog.clone(), offer.to_vec()))
+            && self.dialogs.get(dialog).is_some_and(|l| l.answers.as_deref() != Some(offer))
     }
 
     /// Whether the party has a video section to offer or answer with: it
@@ -190,8 +203,9 @@ impl Sessions {
     }
 
     /// `text` under the `sess-version` that continues `dialog`'s previous
-    /// description, recorded as its latest.
-    fn stamp(&mut self, dialog: DialogKey, text: String) -> String {
+    /// description, recorded as its latest, answering `answers` where it is an
+    /// answer.
+    fn stamp(&mut self, dialog: DialogKey, text: String, answers: Option<Vec<u8>>) -> String {
         let (stated, rest) = split_origin(&text);
         let Some(stated) = stated else { return text };
         let previous = self.dialogs.get(&dialog).or(self.invite.as_ref());
@@ -200,12 +214,9 @@ impl Sessions {
             Some(p) if p.rest == rest && stated <= p.version => p.version,
             Some(p) => p.version + 1,
         };
-        self.dialogs.insert(dialog, Sent { version, rest });
-        if version == stated {
-            text
-        } else {
-            with_version(&text, version)
-        }
+        let text = if version == stated { text } else { with_version(&text, version) };
+        self.dialogs.insert(dialog, Sent { version, rest, answers });
+        text
     }
 }
 

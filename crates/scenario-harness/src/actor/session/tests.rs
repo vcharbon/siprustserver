@@ -126,3 +126,16 @@ fn a_party_that_only_accepts_video_offers_none_of_its_own() {
     let first = s.offer(DialogKey::of("t1", "t2"), OWN);
     assert_eq!(m_lines(&first), ["m=audio 20000 RTP/AVP 0 8"]);
 }
+
+#[test]
+fn an_answer_a_later_offer_changed_is_superseded() {
+    let mut s = Sessions::new(super::Video { offers: true, accepts: true });
+    let d = || DialogKey::of("t1", "t2");
+    let invite_offer = offer("0");
+    s.answer(d(), OWN, &invite_offer);
+    assert!(!s.superseded(&d(), &invite_offer), "its latest description is that answer");
+    s.offer(d(), OWN);
+    assert!(s.superseded(&d(), &invite_offer), "an UPDATE changed the session since");
+    assert!(!s.superseded(&d(), &offer("8")), "an offer never answered is no repeat");
+    assert!(!s.superseded(&DialogKey::of("t1", "t3"), &invite_offer), "another dialog");
+}

@@ -423,6 +423,13 @@ impl<'c> ActorState<'c> {
         self.answer_to(dialog, offer.as_deref())
     }
 
+    /// Whether `uas`'s offer was answered on its dialog and a later exchange
+    /// there changed the session since, so its 2xx carries no description.
+    pub(super) fn answer_superseded(&mut self, uas: &mut ServerTxn) -> bool {
+        let dialog = DialogKey::of_uas(uas, None);
+        uas.request().sdp().is_some_and(|offer| self.sessions.superseded(&dialog, offer))
+    }
+
     /// The description the held INVITE's response under `fork` carries, under
     /// the transaction's own tag where `fork` is `None`; `None` with no held
     /// INVITE.
