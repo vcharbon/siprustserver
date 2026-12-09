@@ -433,19 +433,28 @@ impl<'a> Reading<'a> {
     }
 }
 
-/// Whether `msg` is anything but a reliable provisional whose `RSeq` its
-/// sender already sent on that transaction and dialog. Such a copy is that
+/// The copies of reliable provisionals a reading has taken: sender, call,
+/// dialog, transaction, `RSeq` and body.
+type ReliableCopies<'a> = BTreeSet<(&'a str, &'a str, Option<&'a str>, u32, u64, &'a [u8])>;
+
+/// Whether `msg` is anything but a reliable provisional whose `RSeq` and body
+/// its sender already sent on that transaction and dialog. Such a copy is that
 /// provisional re-sent, which its taker discards (RFC 3262 §4): it states no
 /// new act, even where the live view leaves it unmarked (ADR-0072).
-fn first_copy_of_reliable<'a>(
-    sent: &mut BTreeSet<(&'a str, &'a str, Option<&'a str>, u32, u64)>,
-    msg: &'a Msg,
-) -> bool {
+fn first_copy_of_reliable<'a>(sent: &mut ReliableCopies<'a>, msg: &'a Msg) -> bool {
     let Kind::Response { status } = msg.kind else { return true };
     let rseq = (101..200)
         .contains(&status)
         .then(|| msg.head.as_deref().and_then(sniff::rseq_of))
         .flatten();
     let Some(rseq) = rseq else { return true };
-    sent.insert((msg.src.as_str(), msg.call_id.as_str(), msg.to_tag.as_deref(), msg.cseq, rseq))
+    let body = msg.body.as_deref().unwrap_or_default();
+    sent.insert((
+        msg.src.as_str(),
+        msg.call_id.as_str(),
+        msg.to_tag.as_deref(),
+        msg.cseq,
+        rseq,
+        body,
+    ))
 }

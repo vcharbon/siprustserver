@@ -9,8 +9,9 @@ use scenario_harness::actor::ActorCall;
 
 use crate::{FuzzConfig, Rng};
 
-/// The ports a translated party's Via names: none of the harness binds.
-const ADVERTISED_PORTS: std::ops::Range<u16> = 40_000..41_000;
+/// The ports a translated party's Via names: below the kernel's ephemeral
+/// range, which the harness's port-0 binds draw from.
+const ADVERTISED_PORTS: std::ops::Range<u16> = 29_000..30_000;
 
 /// Each party of `call` behind a NAT `config.nat_pct` percent of the time, on
 /// its own IP and a drawn port, named in `notes`.
