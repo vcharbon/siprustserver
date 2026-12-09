@@ -23,6 +23,16 @@ fn a_narrowed_list_is_pcmu_alone() {
 }
 
 #[test]
+fn a_trimmed_list_drops_telephone_event_and_keeps_both_voice_codecs() {
+    let wide = Codecs::Wide { te: 101 };
+    let trimmed = wide.changed(CodecChange::Trim, wide);
+    assert_eq!(trimmed, Codecs::Voice);
+    let sdp = applied(&applied(OWN, wide), trimmed);
+    assert!(sdp.contains("m=audio 20000 RTP/AVP 0 8\r\na=sendrecv\r\n"), "{sdp}");
+    assert!(!sdp.contains("telephone-event"), "{sdp}");
+}
+
+#[test]
 fn the_party_s_own_codecs_are_its_description_as_written() {
     assert_eq!(applied(OWN, Codecs::Own), OWN);
 }

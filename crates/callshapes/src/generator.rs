@@ -83,6 +83,9 @@ pub enum AfterAnswer {
     /// The sender moves telephone-event to another payload type by UPDATE,
     /// then restores its codecs.
     Renumber,
+    /// The sender drops telephone-event by UPDATE and keeps PCMU and PCMA for
+    /// the rest of the call, the transfer included.
+    TrimKept,
 }
 
 /// The blind transfer (RFC 3515) the callee makes once the call is answered
@@ -143,7 +146,7 @@ pub struct Cell {
 
 const SENDERS: [Sender; 2] = [Sender::Caller, Sender::Callee];
 const EARLIES: [Early; 3] = [Early::None, Early::Update, Early::Info];
-const AFTERS: [AfterAnswer; 13] = [
+const AFTERS: [AfterAnswer; 14] = [
     AfterAnswer::Reinvite,
     AfterAnswer::Update,
     AfterAnswer::Options,
@@ -157,6 +160,7 @@ const AFTERS: [AfterAnswer; 13] = [
     AfterAnswer::VideoUpdate,
     AfterAnswer::Narrow,
     AfterAnswer::Renumber,
+    AfterAnswer::TrimKept,
 ];
 const WINNERS: [Winner; 4] = [Winner::Sole, Winner::First, Winner::Later, Winner::Unrung];
 const RELIABLES: [bool; 2] = [false, true];
@@ -322,6 +326,9 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         AfterAnswer::Renumber => {
             Some(Script::Codecs { change: CodecChange::Renumber, by: Reoffer::Update })
         }
+        AfterAnswer::TrimKept => {
+            Some(Script::CodecsKept { change: CodecChange::Trim, by: Reoffer::Update })
+        }
         AfterAnswer::Bye => None,
         AfterAnswer::GlareReinvite => {
             stages.push(glare(reinvite, reinvite));
@@ -438,6 +445,7 @@ impl fmt::Display for Cell {
             AfterAnswer::VideoUpdate => "video-update",
             AfterAnswer::Narrow => "narrow",
             AfterAnswer::Renumber => "renumber",
+            AfterAnswer::TrimKept => "trim-kept",
         };
         let winner = match self.winner {
             Winner::Sole => "sole",

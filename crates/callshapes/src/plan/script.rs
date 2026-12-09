@@ -48,6 +48,9 @@ pub enum Script {
     /// that is answered, restores the ones it started with the same way (RFC
     /// 3264 §8.3.2). Replaces the gate with `codecs-restored`.
     Codecs { change: CodecChange, by: Reoffer },
+    /// The party changes its audio codecs by `change` by `by` and keeps them
+    /// for the rest of the call. Replaces the gate with `codecs-changed`.
+    CodecsKept { change: CodecChange, by: Reoffer },
     /// ONE in-dialog OPTIONS probe whose final the reactor observes: the
     /// peer's own 2xx, echoing the probe's mark
     /// ([`PROBE_HEADER`](scenario_harness::actor::PROBE_HEADER)), or the
@@ -142,6 +145,12 @@ impl ShapePlan {
                 let restore = GoalStep::Codecs { change: CodecChange::Restore, by };
                 let names = ["codecs-changed", "codecs-restored"];
                 b.and_back(role, env, GoalStep::Codecs { change, by }, restore, names);
+            }
+            Script::CodecsKept { change, by } => {
+                let goal = Goal::new(b.gate.clone(), GoalStep::Codecs { change, by })
+                    .after(env.reinvite_gap);
+                b.goals_mut(role).push(goal);
+                b.gate = renegs_reached("codecs-changed", role, b.add_renegs(role, 1));
             }
             Script::Ping => {
                 let n = b.add_ping(role);

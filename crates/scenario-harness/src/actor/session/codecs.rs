@@ -1,5 +1,6 @@
 //! A party's audio codecs: its own description's, a wide list of PCMU, PCMA
-//! and telephone-event (RFC 4733) under a dynamic payload type, or PCMU alone.
+//! and telephone-event (RFC 4733) under a dynamic payload type, PCMU and PCMA
+//! without it, or PCMU alone.
 //! Every list holds PCMU, so any two parties share a format. A payload type
 //! keeps the one encoding it was bound to (RFC 3264 §8.3.2): telephone-event
 //! moves only between numbers bound to nothing else.
@@ -12,6 +13,8 @@ pub enum Codecs {
     Own,
     /// PCMU, PCMA and telephone-event under payload type `te`.
     Wide { te: u8 },
+    /// PCMU and PCMA, no telephone-event.
+    Voice,
     /// PCMU alone.
     Narrow,
 }
@@ -21,6 +24,8 @@ pub enum Codecs {
 pub enum CodecChange {
     /// To PCMU alone (RFC 3264 §8.3.2).
     Narrow,
+    /// To PCMU and PCMA, telephone-event dropped.
+    Trim,
     /// To the wide list, telephone-event under the other of its two dynamic
     /// payload types.
     Renumber,
@@ -37,6 +42,7 @@ impl Codecs {
     pub(super) fn changed(self, change: CodecChange, initial: Codecs) -> Codecs {
         match change {
             CodecChange::Narrow => Codecs::Narrow,
+            CodecChange::Trim => Codecs::Voice,
             CodecChange::Restore => initial,
             CodecChange::Renumber => match self {
                 Codecs::Wide { te } if te == TE[1] => Codecs::Wide { te: TE[0] },
@@ -51,6 +57,7 @@ impl Codecs {
         match self {
             Codecs::Own => None,
             Codecs::Narrow => Some((vec!["0".into()], Vec::new())),
+            Codecs::Voice => Some((vec!["0".into(), "8".into()], Vec::new())),
             Codecs::Wide { te } => Some((
                 vec!["0".into(), "8".into(), te.to_string()],
                 vec![format!("a=rtpmap:{te} telephone-event/8000")],
