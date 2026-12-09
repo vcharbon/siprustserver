@@ -54,10 +54,6 @@ pub struct TransferState {
     pub started_at_ms: i64,
     /// Last 1xx status C sent: a repeat of it is accounted no second time.
     pub last_c_leg_provisional_status: Option<u16>,
-    /// C-leg's initial 200-OK answer SDP, carried across `c-realigning` so the
-    /// a-realign re-INVITE can offer it back to A.
-    #[serde(with = "serde_bytes")]
-    pub c_initial_sdp: Option<Vec<u8>>,
     /// The a-realign re-INVITE C's c-realign 2xx called for while A's dialog
     /// awaited an ACK, hers of a 2xx this stack sent her or B's of hers: it
     /// leaves on that ACK (RFC 3261 §14.1). Boxed: every turn future holding

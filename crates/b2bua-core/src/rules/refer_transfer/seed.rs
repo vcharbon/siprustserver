@@ -192,7 +192,6 @@ pub fn transfer_seed_rules() -> Vec<RuleDefinition> {
                     notify_event: notify_event(ctx, req.cseq().seq()),
                     started_at_ms: ctx.now_ms,
                     last_c_leg_provisional_status: None,
-                    c_initial_sdp: None,
                     pending_a_realign: None,
                 };
 
