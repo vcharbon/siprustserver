@@ -75,6 +75,7 @@ pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: 
         }
         actor.agent.decorate(decoration);
     }
+    crate::nat::draw(rng, call, config, notes);
     crate::media::draw_media(rng, call, config, notes);
     crate::holds::hold_acks(rng, call, config.hold_pct, notes);
     crate::holds::hold_answers(rng, call, config, notes);

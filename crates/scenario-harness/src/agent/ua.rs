@@ -115,8 +115,8 @@ pub struct Agent {
     /// sequence in that dialog starts at [`Party::first_cseq`].
     pub(crate) answers_as: Party,
     /// The sent-by this UA's requests name in their Via when it is not
-    /// its socket ([`behind_nat`](Agent::behind_nat)).
-    pub(crate) advertised: Option<SocketAddr>,
+    /// its socket ([`behind_nat`](Agent::behind_nat)). Shared across clones.
+    pub(crate) advertised: Arc<Mutex<Option<SocketAddr>>>,
     /// The timeline this UA's endpoint stamps arrivals on, when the UA chose
     /// it at its bind: the receive view judges a datagram at its arrival.
     /// `None` where the network keeps its own (a load mux): a datagram is

@@ -40,6 +40,7 @@ pub mod holds;
 pub mod identity;
 pub mod join;
 pub mod media;
+mod nat;
 pub mod payload;
 mod perturb;
 mod rng;

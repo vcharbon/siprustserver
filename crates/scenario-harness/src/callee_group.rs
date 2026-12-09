@@ -369,7 +369,7 @@ impl<'h> CalleeGroupBuilder<'h> {
                 dialogs: self.harness.dialog_judge(name, self.addr),
                 steps: self.harness.steps(),
                 answers_as: crate::Party::Callee,
-                advertised: None,
+                advertised: std::sync::Arc::default(),
                 arrivals: Some(arrivals.clone()),
                 decoration: Default::default(),
             };

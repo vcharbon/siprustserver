@@ -2,6 +2,7 @@
 //! and the sent-by its Via names ([`Agent::behind_nat`]).
 
 use std::net::SocketAddr;
+use std::sync::PoisonError;
 
 use sip_message::header::{self, Uri, Via};
 use sip_message::SipStr;
@@ -15,9 +16,15 @@ impl Agent {
     /// its request came from (RFC 3261 §18.2.2, RFC 3581 §4), never at
     /// `advertised`. Its Contact stays its socket, so the requests of its
     /// dialogs reach it.
-    pub fn behind_nat(mut self, advertised: SocketAddr) -> Self {
-        self.advertised = Some(advertised);
+    pub fn behind_nat(self, advertised: SocketAddr) -> Self {
+        self.advertise(advertised);
         self
+    }
+
+    /// [`behind_nat`](Self::behind_nat) on this UA and every clone of it, for
+    /// the requests it sends from now on.
+    pub fn advertise(&self, advertised: SocketAddr) {
+        *self.advertised.lock().unwrap_or_else(PoisonError::into_inner) = Some(advertised);
     }
 
     pub(super) fn branch(&self) -> String {
@@ -28,7 +35,8 @@ impl Agent {
     }
     pub(super) fn via(&self) -> Via {
         let branch = SipStr::owned(&self.branch());
-        match self.advertised {
+        let advertised = *self.advertised.lock().unwrap_or_else(PoisonError::into_inner);
+        match advertised {
             Some(at) => Via::udp(SipStr::owned(&at.ip().to_string()), at.port())
                 .with_branch(branch)
                 .requesting_rport(),

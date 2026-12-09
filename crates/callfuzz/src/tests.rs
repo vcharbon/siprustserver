@@ -24,8 +24,14 @@ fn basic(env: &CallEnv<'_>) -> ActorCall {
     basic_call(default_binder()).build(env).expect("the basic call builds")
 }
 
+/// The defaults on a call with no stack between the parties: each answers at
+/// the Via's sent-by, implementing no RFC 3581, so no party sits behind a NAT.
+fn direct() -> FuzzConfig {
+    FuzzConfig { nat_pct: 0, ..FuzzConfig::default() }
+}
+
 fn payloads_always() -> FuzzConfig {
-    FuzzConfig { payload_pct: 100, jitter_pct: 100, ..FuzzConfig::default() }
+    FuzzConfig { payload_pct: 100, jitter_pct: 100, ..direct() }
 }
 
 /// The plan of the call's INVITE.
@@ -307,7 +313,7 @@ fn wrap(config: FuzzConfig) -> FuzzWrap {
 #[tokio::test(start_paused = true)]
 async fn a_wrapped_call_is_stamped_with_its_seed_and_recorded() {
     let (h, alice, bob) = agents("callfuzz-stamp").await;
-    let config = FuzzConfig { run_seed: 77, ..FuzzConfig::default() };
+    let config = FuzzConfig { run_seed: 77, ..direct() };
     let call = wrap(config).build(&env(&alice, &bob, "tok-1")).expect("built");
     let call_id = call
         .actors
@@ -342,7 +348,7 @@ async fn only_a_drawn_cancel_widens_the_accepted_endings() {
     let (mut cancelled, mut kept) = (0, 0);
     for seed in 0..200u64 {
         let token = format!("endings-{seed}");
-        let config = FuzzConfig { run_seed: seed, ..FuzzConfig::default() };
+        let config = FuzzConfig { run_seed: seed, ..direct() };
         let call = wrap(config).build(&env(&alice, &bob, &token)).expect("built");
         let desc = drawn().lock().expect("registry")[&token].desc.clone();
         if desc.contains("cancel+") {
@@ -367,7 +373,7 @@ async fn a_lossy_network_draws_no_cancel_before_the_invite_recovers() {
         (0..200u64)
             .filter_map(|seed| {
                 let token = format!("cancel-loss-{lossy}-{seed}");
-                let config = FuzzConfig { run_seed: seed, lossy, ..FuzzConfig::default() };
+                let config = FuzzConfig { run_seed: seed, lossy, ..direct() };
                 wrap(config).build(&env(&alice, &bob, &token)).expect("built");
                 let desc = drawn().lock().expect("registry")[&token].desc.clone();
                 desc.split("cancel+").nth(1)?.split("ms").next()?.parse::<u64>().ok()

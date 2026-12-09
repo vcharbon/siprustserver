@@ -434,7 +434,7 @@ impl Harness {
             dialogs,
             steps: self.steps.clone(),
             answers_as: Party::Callee,
-            advertised: None,
+            advertised: Arc::default(),
             arrivals: Some(arrivals),
             decoration: Default::default(),
         };

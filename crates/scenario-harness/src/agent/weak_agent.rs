@@ -35,7 +35,7 @@ pub(crate) struct WeakAgent {
     dialogs: Arc<DialogJudge>,
     steps: StepCounter,
     answers_as: Party,
-    advertised: Option<SocketAddr>,
+    advertised: Arc<Mutex<Option<SocketAddr>>>,
     arrivals: Option<Clock>,
     decoration: Arc<Mutex<Decoration>>,
 }
@@ -57,7 +57,7 @@ impl WeakAgent {
             dialogs: self.dialogs.clone(),
             steps: self.steps.clone(),
             answers_as: self.answers_as,
-            advertised: self.advertised,
+            advertised: self.advertised.clone(),
             arrivals: self.arrivals.clone(),
             decoration: self.decoration.clone(),
         })
@@ -81,7 +81,7 @@ impl Agent {
             dialogs: self.dialogs.clone(),
             steps: self.steps.clone(),
             answers_as: self.answers_as,
-            advertised: self.advertised,
+            advertised: self.advertised.clone(),
             arrivals: self.arrivals.clone(),
             decoration: self.decoration.clone(),
         }
