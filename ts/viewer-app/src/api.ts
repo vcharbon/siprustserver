@@ -1255,6 +1255,12 @@ export interface CampaignChecked {
   readonly line?: string
 }
 
+/** Which environment a campaign read reads (the server's choice where none is named) and which run it holds. */
+export interface CampaignQuery {
+  readonly env?: string | undefined
+  readonly run?: number | undefined
+}
+
 /** One campaign the server knows, with its title; null where none is stated. */
 export interface CampaignListed {
   readonly capture: string
@@ -1293,6 +1299,62 @@ export interface Campaign {
   } | null
   /** The environment the server starts this campaign's runs in; null where it starts none. */
   readonly own: string | null
+}
+
+/** One case ref's runs, newest first, at most the limit (the run asked among them); `total` counts every run holding it. */
+export interface CampaignCaseView extends Campaign {
+  readonly total: number
+}
+
+/** A verification line as a line key reads it: no source, message or detail. */
+export type CampaignLineKey = Pick<VerificationLine, "name" | "answer" | "informative" | "waived">
+
+/** A case result as a landing carries it: its lines as indices into the landing's `lineTable`. */
+export interface CampaignKeyedResult extends Omit<CampaignResult, "lines"> {
+  readonly lines: readonly number[]
+}
+
+/** A campaign run as a landing carries it: its results keyed, no checks declared. */
+export interface CampaignKeyedRun extends Omit<CampaignRun, "lanes" | "checked"> {
+  readonly lanes: ReadonlyArray<Omit<CampaignLane, "results"> & { readonly results: readonly CampaignKeyedResult[] }>
+}
+
+/** A campaign run as the picker lists it: each lane's row and how many case results it holds. */
+export interface CampaignHeader extends Omit<CampaignRun, "lanes" | "checked"> {
+  readonly lanes: ReadonlyArray<Pick<CampaignLane, "lane" | "runId" | "session" | "status" | "detail"> & { readonly results: number }>
+}
+
+/** The newest replay of a cell of the run read by a later partial run, older than the next full run. */
+export interface CampaignReplay {
+  readonly lane: string
+  readonly caseId: string
+  readonly run: number
+  readonly outcome: CampaignResult["outcome"]
+  readonly status: CellStatus
+}
+
+/** A campaign page's landing: the full runs listed, the run read and the run compared, the replays of the run read's cells. */
+export interface CampaignOverview extends Omit<Campaign, "runs"> {
+  readonly runs: readonly CampaignHeader[]
+  readonly run: CampaignKeyedRun | null
+  readonly vs: CampaignKeyedRun | null
+  readonly lineTable: readonly CampaignLineKey[]
+  readonly replays: readonly CampaignReplay[]
+}
+
+/** The full runs before the run read, newest first, with the results of every case one of them or the run read failed. */
+export interface CampaignStreaks {
+  readonly runs: readonly CampaignKeyedRun[]
+  readonly lineTable: readonly CampaignLineKey[]
+}
+
+/** A page of the run grid: full runs oldest first and per run and lane one outcome code per case (`p`, `f`, `e`, `-`). */
+export interface CampaignGridPage {
+  readonly runs: readonly number[]
+  readonly earlier: boolean
+  readonly lanes: readonly string[]
+  readonly cases: readonly CampaignCase[]
+  readonly cells: ReadonlyArray<{ readonly run: number; readonly lane: string; readonly outcomes: string }>
 }
 
 /** One case tag the server declares: what a start offers it as, the lanes excluding it, whether the campaign opts into it. */
@@ -1512,9 +1574,24 @@ export const api = {
   retirePlan: (capture: string) => request<RetirePlan>(`/api/sources/${encodeURIComponent(capture)}/retire-plan`),
   pcaps: () => request<PcapsView>("/api/pcaps"),
   campaigns: () => request<readonly CampaignListed[]>("/api/campaign"),
-  /** One environment's latest runs of a campaign (the server's choice where none is named), `run` among them. */
-  campaign: (capture: string, query: { readonly env?: string | undefined; readonly run?: number | undefined } = {}) =>
-    request<Campaign>(`/api/campaign/${encodeURIComponent(capture)}${search({ env: query.env, run: query.run })}`),
+  /** A campaign's landing in an environment (the server's choice where none is named): the run read and the run compared. */
+  campaign: (capture: string, query: CampaignQuery & { readonly vs?: number | undefined } = {}) =>
+    request<CampaignOverview>(
+      `/api/campaign/${encodeURIComponent(capture)}${search({ env: query.env, run: query.run, vs: query.vs })}`
+    ),
+  /** The full runs a failing check's streak is read over. */
+  campaignStreaks: (capture: string, query: CampaignQuery = {}) =>
+    request<CampaignStreaks>(`/api/campaign/${encodeURIComponent(capture)}/streaks${search({ env: query.env, run: query.run })}`),
+  /** A page of the run grid, its runs those before `before`, the run `run` among them. */
+  campaignGrid: (capture: string, query: CampaignQuery & { readonly before?: number | undefined } = {}) =>
+    request<CampaignGridPage>(
+      `/api/campaign/${encodeURIComponent(capture)}/grid${search({ env: query.env, run: query.run, before: query.before })}`
+    ),
+  /** One case ref's runs, `run` among them, at most `limit`. */
+  campaignCase: (capture: string, ref: string, query: CampaignQuery & { readonly limit?: number | undefined } = {}) =>
+    request<CampaignCaseView>(
+      `/api/campaign/${encodeURIComponent(capture)}/case${search({ ref, env: query.env, run: query.run, limit: query.limit })}`
+    ),
   /** What `holder` holds attached, in its order. */
   attachments: (holder: AttachmentHolder) => request<readonly AttachmentListed[]>(`/api/attachments${search(holder)}`),
   /** The attachment `id` read for its kind. */
@@ -1533,12 +1610,15 @@ export type Async<A> =
   | { readonly state: "ok"; readonly value: A }
   | { readonly state: "error"; readonly message: string }
 
-/** Runs a request when its key changes, and drops results that arrived late. */
-export const useAsync = <A>(load: () => Promise<A>, key: string): Async<A> => {
+/**
+ * Runs a request when its key changes, and drops results that arrived late.
+ * With `keep`, a value already loaded stays while the next key loads.
+ */
+export const useAsync = <A>(load: () => Promise<A>, key: string, keep: boolean = false): Async<A> => {
   const [result, setResult] = useState<Async<A>>({ state: "loading" })
   useEffect(() => {
     let live = true
-    setResult({ state: "loading" })
+    setResult((now) => (keep && now.state === "ok" ? now : { state: "loading" }))
     load()
       .then((value) => {
         if (live) setResult({ state: "ok", value })

@@ -42,7 +42,12 @@ export const layer = Layer.effect(
     const runs = yield* StoreRuns.Service
     return CampaignRuns.Service.of({
       captures: runs.captures,
-      read: (capture, options) => Effect.map(runs.read(capture, options), (stored) => stored.map(runOf)),
+      read: (capture, options) =>
+        Effect.map(runs.read(capture, CampaignRuns.storeOptionsOf(options, [])), (stored) => stored.map(runOf)),
+      headers: (capture, options) =>
+        Effect.map(runs.headers(capture, options), (stored) => stored.map((header) => ({ ...header, labels: [] }))),
+      outcomes: runs.outcomes,
+      refRuns: runs.refRuns,
       envs: runs.envs,
       keptCells: runs.keptCells
     })

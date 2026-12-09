@@ -19,16 +19,19 @@ import {
   type OverviewLink,
   type OverviewSection
 } from "@sip/viewer-core/routes"
+import { CampaignResults } from "@sip/store"
 import { Effect } from "effect"
 import { PageMissing } from "./api.ts"
 import { AttachmentReads, fileHref } from "./attachments.ts"
 import { Campaign } from "./campaign.ts"
+import type { CampaignLanding } from "./campaign-landing.ts"
 import { CampaignCases } from "./campaign-cases.ts"
 import { sutOf } from "./lane-roles.ts"
 import { cellPart, sized } from "./links-cell.ts"
 import { SitePack } from "./site-pack.ts"
 
 type View = Campaign.View
+type Landing = CampaignLanding.Overview
 type Run = View["runs"][number]
 type Lane = Run["lanes"][number]
 type Result = Lane["results"][number]
@@ -47,10 +50,10 @@ const plural = (count: number, noun: string): string => `${count} ${noun}${count
 
 const day = (instant: string): string => instant.slice(0, 16).replace("T", " ")
 
-const runLabel = (run: Run): string =>
+const runLabel = (run: Pick<Run, "id" | "startedAt" | "labels">): string =>
   `#${run.id} ${day(run.startedAt)} · ${run.labels.map((l) => `${l.name} ${l.value}`).join(" · ")}`
 
-const resultWord = (result: Result | undefined): string =>
+const resultWord = (result: Pick<Result, "status" | "checks"> | undefined): string =>
   result === undefined
     ? "not run"
     : result.status === "pass"
@@ -63,7 +66,8 @@ const verificationLine = (line: Result["lines"][number]): string =>
     line.message === null ? "" : `: ${line.message}`
   }`
 
-const resultOf = (lane: Lane, caseId: string): Result | undefined => lane.results.find((r) => r.caseId === caseId)
+const resultOf = <R extends { readonly caseId: string }>(lane: { readonly results: ReadonlyArray<R> }, caseId: string): R | undefined =>
+  lane.results.find((r) => r.caseId === caseId)
 
 /** One failed check in a line: where, what, whose side, expected beside seen, what the decision said. */
 const checkLine = (check: Result["checks"][number], saidLabel: string): string =>
@@ -107,24 +111,24 @@ export const campaignOverview = Effect.fn("Links.campaignOverview")(function*(
   }
   const delta = campaignDelta(query)
   const caseId = query.get("case") ?? undefined
-  const view = yield* campaign.read(capture, {
-    env: query.get("env") ?? undefined,
-    run: delta?.run ?? integer(query.get("run"))
-  })
-  const head = view.runs.length === 0 && view.envs.length === 0
-    ? [`campaign ${capture} · no run yet`]
-    : [
-      `campaign ${capture} · env ${view.env ?? "—"} · ${plural(view.runs.length, "run")} read` +
-      ` · lanes ${view.lanes.join(", ")}`
-    ]
+  const asked = { env: query.get("env") ?? undefined, run: delta?.run ?? integer(query.get("run")) }
+  const headOf = (env: string | null, envs: ReadonlyArray<string>, runs: number, lanes: ReadonlyArray<string>) =>
+    runs === 0 && envs.length === 0
+      ? [`campaign ${capture} · no run yet`]
+      : [`campaign ${capture} · env ${env ?? "—"} · ${plural(runs, "run")} read · lanes ${lanes.join(", ")}`]
   if (caseId === undefined) {
+    const landing = yield* campaign.overview(capture, asked)
+    const grid = yield* campaign.grid(capture, asked)
     return {
       ...base,
       title: `Campaign ${capture}`,
-      status: head,
-      sections: [...summarySections(view, capture, query, origin), pageData(view, capture, origin)]
+      status: headOf(landing.env, landing.envs, landing.runs.length, landing.lanes),
+      sections: [...summarySections(landing, grid, capture, origin), pageData(landing, capture, origin)]
     } satisfies Overview
   }
+
+  const view = yield* campaign.caseView(capture, { ...asked, ref: CampaignResults.caseNameOf(caseId).ref })
+  const head = headOf(view.env, view.envs, view.runs.length, view.lanes)
 
   const run = view.runs.find((r) => r.id === delta?.run) ??
     view.runs.find((r) => r.id === integer(query.get("run"))) ??
@@ -257,37 +261,42 @@ const historySection = (view: View, caseId: string): OverviewSection => ({
   links: []
 })
 
-/** The page's own JSON, sized: the campaign's runs in the environment read. */
-const pageData = (view: View, capture: string, origin: string): OverviewSection => ({
+/** The page's own JSON, sized: the landing of the environment read. */
+const pageData = (view: Landing | View, capture: string, origin: string): OverviewSection => ({
   heading: "Page data (JSON)",
   lines: [],
   links: [{
-    label: sized("campaign runs: every lane's results and failed checks", JSON.stringify(view).length),
+    label: sized("campaign landing: the run read and the run compared, each lane's results and failed checks", JSON.stringify(view).length),
     href: absolute(origin, `/api/campaign/${segment(capture)}${view.env === null ? "" : `?env=${segment(view.env)}`}`)
   }]
 })
 
-/** A campaign with no case open: its runs, and the overview of each case the newest run failed. */
+/** How many cells of `outcomes` (grid codes) passed, of those that ran. */
+const passedOf = (outcomes: string): string => {
+  const ran = [...outcomes].filter((code) => code !== "-")
+  return `${ran.filter((code) => code === "p").length}/${ran.length} pass`
+}
+
+/** A campaign with no case open: its runs, and the overview of each case the run read failed. */
 const summarySections = (
-  view: View,
+  landing: Landing,
+  grid: CampaignLanding.Grid,
   capture: string,
-  query: URLSearchParams,
   origin: string
 ): ReadonlyArray<OverviewSection> => {
   const runs: OverviewSection = {
     heading: "Runs",
-    lines: view.runs.map((run) =>
-      `- ${runLabel(run)}: ${
-        run.lanes.map((lane) =>
-          `${lane.lane} ${lane.results.filter((r) => r.outcome === "pass").length}/${lane.results.length} pass`
-        ).join(" · ")
+    lines: landing.runs.map((run) => {
+      const cells = grid.cells.filter((cell) => cell.run === run.id)
+      return `- ${runLabel(run)}: ${
+        cells.length === 0 ? "not on the grid page" : cells.map((cell) => `${cell.lane} ${passedOf(cell.outcomes)}`).join(" · ")
       }`
-    ),
+    }),
     links: []
   }
-  const read = view.runs.find((r) => r.id === integer(query.get("run"))) ?? view.runs[0]
-  if (read === undefined) return [runs]
-  const failed = view.cases.flatMap((c) => {
+  const read = landing.run
+  if (read === null) return [runs]
+  const failed = landing.cases.flatMap((c) => {
     const lane = read.lanes.find((l) => {
       const result = resultOf(l, c.caseId)
       return result !== undefined && result.outcome !== "pass"
@@ -302,7 +311,7 @@ const summarySections = (
       href: linksHref(
         origin,
         absolute(origin, href.campaign(capture, {
-          env: view.env ?? undefined,
+          env: landing.env ?? undefined,
           case: one.caseId,
           delta: `${read.id}:${one.lane}`
         }))

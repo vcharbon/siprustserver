@@ -8,7 +8,7 @@
  * service (`Service`) over its own store.
  */
 import type { Checked } from "@sip/campaign-runner/cell"
-import type { CampaignResults as Results } from "@sip/store"
+import type { CampaignResults as Results, CampaignRuns as StoreRuns } from "@sip/store"
 import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import type { SqlError } from "effect/unstable/sql/SqlError"
@@ -47,19 +47,47 @@ export interface KeptCell {
   readonly lane: string
 }
 
-export interface ReadOptions {
-  readonly limit: number
-  readonly env?: string
-  readonly include?: number
-  /** Only the partial runs (`true`) or only the full ones (`false`); absent, both. */
-  readonly partial?: boolean
+/** The latest `limit` runs, as the store selects them (`@sip/store` `CampaignRuns.LatestOptions`). */
+export type LatestOptions = StoreRuns.LatestOptions
+
+/** Which runs a read answers: the latest ({@link LatestOptions}), or those `ids` names. */
+export type HeaderOptions = LatestOptions | { readonly ids: ReadonlyArray<number> }
+
+/**
+ * How much of each run a read loads; absent, all of it. `lines`, `caseIds`,
+ * `ref` and `results` as the store reads them (`@sip/store`
+ * `CampaignRuns.ReadScope`); `about`: `described` reads what the pages list
+ * of a case (no source, no checks), `none` nothing.
+ */
+export interface ReadScope extends Omit<StoreRuns.ReadScope, "about"> {
+  readonly about?: "full" | "described" | "none"
+}
+
+export type ReadOptions = HeaderOptions & ReadScope
+
+/** `options` as the store reads them, a `described` about read without the top-level keys `heavy` names. */
+export const storeOptionsOf = (options: ReadOptions, heavy: ReadonlyArray<string>): StoreRuns.ReadOptions => {
+  const { about, ...rest } = options
+  return about === "none" ? { ...rest, about: false } : about === "described" ? { ...rest, about: { omit: heavy } } : rest
+}
+
+/** A campaign run without its results or what its cases say: its header labels beside the store's header. */
+export interface Header extends StoreRuns.RunHeader {
+  /** The labels its header shows after its environment, branch and seed, by name; a null value is not shown. */
+  readonly labels: ReadonlyArray<readonly [string, string | null]>
 }
 
 export interface Interface {
   /** Every campaign the store holds a run of. */
   readonly captures: Effect.Effect<ReadonlyArray<string>, SqlError>
-  /** The campaign's latest `limit` runs, newest first (of `env` where named, partial or full where `partial` says), the run `include` names among them whatever its age. */
+  /** The campaign's runs `options` names, newest first, each with what `options` scopes of it. */
   readonly read: (capture: string, options: ReadOptions) => Effect.Effect<ReadonlyArray<Run>, SqlError>
+  /** The same runs as headers. */
+  readonly headers: (capture: string, options: HeaderOptions) => Effect.Effect<ReadonlyArray<Header>, SqlError>
+  /** The status and outcome of each case result of the lane runs `runIds` (`@sip/store` `CampaignRuns.outcomes`). */
+  readonly outcomes: StoreRuns.Interface["outcomes"]
+  /** The runs holding a result of a case ref (`@sip/store` `CampaignRuns.refRuns`). */
+  readonly refRuns: StoreRuns.Interface["refRuns"]
   /** The environments that wrote the campaign's runs, the latest writer first. */
   readonly envs: (capture: string) => Effect.Effect<ReadonlyArray<string>, SqlError>
   /** Every case result of the lane run whose bundle is `bundlePath`: its kept cell, by name. */

@@ -1,14 +1,14 @@
 /** The run grid: groups × runs × lanes, each cell its row's worst verdict; a group opens to its cases, a case cell to its history. */
 import type { JSX } from "react"
 import { useState } from "react"
-import type { Campaign } from "../api.ts"
+import type { CampaignCase } from "../api.ts"
 import type { Grid, GridCell } from "../campaign-history.ts"
 
 const tip = (label: string, cell: GridCell): string =>
   `${label} · ${cell.lane} · #${cell.run}: ${cell.worst === "none" ? "—" : `${cell.failing}/${cell.ran} ✗`}`
 
 export const CampaignGrid = ({ view, grid, lanes, run, onCase }: {
-  readonly view: Campaign
+  readonly view: { readonly cases: readonly CampaignCase[] }
   readonly grid: Grid
   readonly lanes: readonly string[]
   readonly run: number
@@ -27,9 +27,9 @@ export const CampaignGrid = ({ view, grid, lanes, run, onCase }: {
     return known?.subcase === null || known?.subcase === undefined ? name : `${name} [${known.subcase}]`
   }
   const cells = (label: string, row: readonly GridCell[], caseId?: string) =>
-    lanes.flatMap((lane) => [
-      ...grid.runs.map((id) => {
-        const cell = row.find((c) => c.lane === lane && c.run === id)!
+    lanes.flatMap((lane, l) => [
+      ...grid.runs.map((id, r) => {
+        const cell = row[l * grid.runs.length + r]!
         return (
           <td key={`${lane}:${id}`}>
             <span

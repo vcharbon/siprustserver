@@ -1,25 +1,26 @@
 /**
- * An end-to-end campaign's summary, over its full runs (a partial run only
- * where asked by id), with a control that runs the campaign: per-lane tiles
- * of the run read against the one compared, then the failures as facets (the landing tab) or the run grid;
- * a case's history opens as a drawer from either, and a run's delta of it as a
- * modal. A campaign with no run in the environment read opens on the start
- * of its first run (`CampaignNoRun`). With no campaign named, the campaigns
- * the server lists.
+ * An end-to-end campaign's summary, over its landing (the run read and the run
+ * compared, the full runs its picker lists), with a control that runs the
+ * campaign: per-lane tiles of the run read against the one compared, then the
+ * failures as facets (the landing tab; each failing check's streak once the
+ * earlier full runs arrive) or the run grid, read when its tab opens; a case's
+ * history opens as a drawer from either, read on demand, and a run's delta of
+ * it as a modal. A cell a later partial run replayed shows that replay. A
+ * campaign with no run in the environment read opens on the start of its first
+ * run (`CampaignNoRun`). With no campaign named, the campaigns the server lists.
  */
 import type { JSX } from "react"
 import { useEffect, useMemo, useState } from "react"
-import { api, type Campaign, type CampaignLane, type CampaignRun, useAsync } from "../api.ts"
+import { api, type Campaign, type CampaignHeader, type CampaignLane, type CampaignOverview, type CampaignRun, useAsync } from "../api.ts"
 import { type FacetKind, facets as facetsOf, lanesRead, SELECTED } from "../campaign-facets.ts"
-import { grid as gridOf } from "../campaign-history.ts"
-import { type CampaignState, paramsOf, readState, runOf, summaryOf, vsOf } from "../campaign-state.ts"
+import { replaysOf, summaryOf } from "../campaign-landing.ts"
+import { type CampaignState, paramsOf, readState } from "../campaign-state.ts"
+import { CampaignCase } from "../components/CampaignCase.tsx"
 import { CampaignFailures } from "../components/CampaignFailures.tsx"
 import { CampaignEnvPick } from "../components/CampaignEnvPick.tsx"
+import { CampaignGridPages } from "../components/CampaignGridPages.tsx"
 import { CampaignStart } from "../components/CampaignLaunch.tsx"
-import { CampaignGrid } from "../components/CampaignGrid.tsx"
 import { CampaignNoRun } from "../components/CampaignNoRun.tsx"
-import { CaseHistory } from "../components/CaseHistory.tsx"
-import { CheckDelta } from "../components/CheckDelta.tsx"
 import { Link } from "../components/Link.tsx"
 import { href, setQuery, useQuery } from "../router.ts"
 
@@ -35,7 +36,7 @@ const notRunTitle = (lane: CampaignLane): string | undefined => {
   return counts.length === 0 ? undefined : counts.map(([status, n]) => `${n} ${status}`).join(" · ")
 }
 
-const runLabel = (run: CampaignRun): string =>
+const runLabel = (run: CampaignHeader): string =>
   `#${run.id}${run.scope === null ? "" : "°"} · ${run.startedAt.slice(5, 16).replace("T", " ")}${
     run.labels.filter((l) => l.name !== "branch" && l.name !== "env").slice(0, 3).map((l) => ` · ${l.value}`).join("")
   }${(run.selection?.allow.length ?? 0) === 0 ? "" : ` · allowed ${run.selection!.allow.join(",")}`}${
@@ -106,12 +107,21 @@ const Campaigns = (): JSX.Element => {
   )
 }
 
-const Summary = ({ view: whole }: { readonly view: Campaign }): JSX.Element => {
+const Summary = ({ landing }: { readonly landing: CampaignOverview }): JSX.Element => {
   const query = useQuery()
   const [state, setState] = useState<CampaignState>(() => readState(query))
-  const view = useMemo(() => summaryOf(whole, state.run), [whole, state.run])
+  const runId = landing.run?.id
+  const vsId = landing.vs?.id
+  const streaks = useAsync(
+    () => api.campaignStreaks(landing.capture, { env: landing.env ?? undefined, run: runId }),
+    `${landing.capture}|${landing.env ?? ""}|${runId ?? ""}`,
+    true
+  )
+  const earlier = streaks.state === "ok" ? streaks.value : undefined
+  const view: Campaign = useMemo(() => summaryOf(landing, earlier), [landing, earlier])
+  const replays = useMemo(() => replaysOf(landing), [landing])
   const update = (patch: Partial<CampaignState>) => setState((now) => ({ ...now, ...patch }))
-  useEffect(() => setQuery(paramsOf({ ...state, env: view.env ?? undefined })), [state, view.env])
+  useEffect(() => setQuery(paramsOf({ ...state, env: landing.env ?? undefined })), [state, landing.env])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return
@@ -121,14 +131,12 @@ const Summary = ({ view: whole }: { readonly view: Campaign }): JSX.Element => {
     return () => window.removeEventListener("keydown", onKey)
   }, [])
 
-  const runId = runOf(view, state)
-  const vsId = vsOf(view, state, runId)
-  const lanes = lanesRead(view, state.filters)
+  const filtered = state.filters.lanes
+  const lanes = useMemo(() => lanesRead(view, { ...state.filters, lanes: filtered }), [view.lanes, filtered])
   const facets = useMemo(
     () => (runId === undefined ? undefined : facetsOf(view, runId, vsId, state.filters, state.selection)),
     [view, runId, vsId, state.filters, state.selection]
   )
-  const grid = useMemo(() => gridOf(view, lanes), [view, lanes])
   const run = view.runs.find((r) => r.id === runId)
   const vs = view.runs.find((r) => r.id === vsId)
 
@@ -167,13 +175,13 @@ const Summary = ({ view: whole }: { readonly view: Campaign }): JSX.Element => {
           <label>
             run{" "}
             <select value={runId ?? ""} onChange={(event) => update({ run: Number(event.target.value) })}>
-              {view.runs.map((r) => <option key={r.id} value={r.id}>{runLabel(r)}</option>)}
+              {landing.runs.map((r) => <option key={r.id} value={r.id}>{runLabel(r)}</option>)}
             </select>
           </label>
           <label>
             vs{" "}
             <select value={vsId ?? ""} onChange={(event) => update({ vs: Number(event.target.value) })}>
-              {view.runs.filter((r) => r.id !== runId).map((r) => <option key={r.id} value={r.id}>{runLabel(r)}</option>)}
+              {landing.runs.filter((r) => r.id !== runId).map((r) => <option key={r.id} value={r.id}>{runLabel(r)}</option>)}
             </select>
           </label>
           <span className="cp-lanebuttons">
@@ -213,7 +221,7 @@ const Summary = ({ view: whole }: { readonly view: Campaign }): JSX.Element => {
       {run === undefined ? <p className="muted">no run</p> : (
         <>
           <Tiles view={view} run={run} vs={vs} lanes={lanes} />
-          <p className="muted cp-legend">✓ pass · ✗ fail · ! error, unverified · — not run</p>
+          <p className="muted cp-legend">✓ pass · ✗ fail · ! error, unverified · — not run · ↻ a later partial run's replay</p>
           <nav className="cp-tabs">
             <button type="button" className={state.tab === "failures" ? "on" : ""} onClick={() => update({ tab: "failures" })}>
               Failures
@@ -223,7 +231,15 @@ const Summary = ({ view: whole }: { readonly view: Campaign }): JSX.Element => {
             </button>
           </nav>
           {state.tab === "grid"
-            ? <CampaignGrid view={view} grid={grid} lanes={lanes} run={run.id} onCase={(caseId) => update({ caseId })} />
+            ? (
+              <CampaignGridPages
+                capture={view.capture}
+                query={{ env: view.env ?? undefined, run: run.id }}
+                lanes={lanes}
+                run={run.id}
+                onCase={(caseId) => update({ caseId })}
+              />
+            )
             : facets !== undefined && (
               <CampaignFailures
                 view={view}
@@ -232,28 +248,24 @@ const Summary = ({ view: whole }: { readonly view: Campaign }): JSX.Element => {
                 vs={vsId}
                 lanes={lanes}
                 selected={state.selection}
+                replays={replays}
                 onToggle={toggleFacet}
                 onCase={(caseId) => update({ caseId })}
+                onRun={(id) => update({ run: id, vs: undefined })}
               />
             )}
         </>
       )}
       {state.caseId !== undefined && (
-        <CaseHistory
-          view={whole}
+        <CampaignCase
+          key={state.caseId}
+          landing={view}
           caseId={state.caseId}
           lanes={lanes}
+          delta={state.delta}
           onClose={() => update({ caseId: undefined, delta: undefined })}
           onDelta={(id, lane) => update({ delta: { run: id, lane } })}
-        />
-      )}
-      {state.caseId !== undefined && state.delta !== undefined && (
-        <CheckDelta
-          view={whole}
-          caseId={state.caseId}
-          run={state.delta.run}
-          lane={state.delta.lane}
-          onClose={() => update({ delta: undefined })}
+          onCloseDelta={() => update({ delta: undefined })}
         />
       )}
     </div>
@@ -266,15 +278,18 @@ export const CampaignPage = ({ capture }: { readonly capture?: string | undefine
     () =>
       capture === undefined
         ? Promise.resolve(undefined)
-        : api.campaign(capture, { env: asked.env, run: asked.delta?.run ?? asked.run }),
-    `${capture ?? ""}|${asked.env ?? ""}`
+        : api.campaign(capture, { env: asked.env, run: asked.run, vs: asked.vs }),
+    `${capture ?? ""}|${asked.env ?? ""}|${asked.run ?? ""}|${asked.vs ?? ""}`,
+    true
   )
   if (capture === undefined) return <Campaigns />
   if (loaded.state === "loading") return <div className="page campaign"><p className="muted">…</p></div>
   if (loaded.state === "error") return <div className="page campaign"><p className="cp-nok">{loaded.message}</p></div>
-  return loaded.value === undefined
+  const landing = loaded.value
+  if (landing !== undefined && landing.capture !== capture) return <div className="page campaign"><p className="muted">…</p></div>
+  return landing === undefined
     ? <Campaigns />
-    : loaded.value.runs.length === 0
-    ? <CampaignNoRun view={loaded.value} />
-    : <Summary view={loaded.value} />
+    : landing.run === null && landing.runs.length === 0
+    ? <CampaignNoRun view={summaryOf(landing, undefined)} />
+    : <Summary key={`${landing.capture}|${landing.env ?? ""}`} landing={landing} />
 }

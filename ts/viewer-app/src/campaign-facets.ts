@@ -157,9 +157,26 @@ export const failedChecks = (result: CampaignResult): readonly CampaignCheck[] =
 export const lanesRead = (view: Campaign, filters: Filters): readonly string[] =>
   filters.lanes.length === 0 ? view.lanes : view.lanes.filter((lane) => filters.lanes.includes(lane))
 
+const indexes = new WeakMap<CampaignRun, ReadonlyMap<string, ReadonlyMap<string, CampaignResult>>>()
+
+/** `run`'s results by lane, then case id, built once per run: the first lane of a name and its first result of a case. */
+const indexOf = (run: CampaignRun): ReadonlyMap<string, ReadonlyMap<string, CampaignResult>> => {
+  const known = indexes.get(run)
+  if (known !== undefined) return known
+  const index = new Map<string, Map<string, CampaignResult>>()
+  for (const lane of run.lanes) {
+    if (index.has(lane.lane)) continue
+    const results = new Map<string, CampaignResult>()
+    for (const r of lane.results) if (!results.has(r.caseId)) results.set(r.caseId, r)
+    index.set(lane.lane, results)
+  }
+  indexes.set(run, index)
+  return index
+}
+
 /** The result of `caseId` on `lane` in `run`; undefined where it did not run. */
 export const resultOf = (run: CampaignRun | undefined, lane: string, caseId: string): CampaignResult | undefined =>
-  run?.lanes.find((l) => l.lane === lane)?.results.find((r) => r.caseId === caseId)
+  run === undefined ? undefined : indexOf(run).get(lane)?.get(caseId)
 
 const failing = (result: CampaignResult | undefined): boolean =>
   result !== undefined && result.outcome !== "pass"

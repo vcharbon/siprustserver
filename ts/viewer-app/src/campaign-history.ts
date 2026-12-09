@@ -6,7 +6,7 @@
  * per lane × check it ever failed, the runs where the verdict changed marked),
  * over the latest runs the case ran in on one of the lanes at least.
  */
-import type { Campaign, CampaignCase, CampaignResult } from "./api.ts"
+import type { Campaign, CampaignCase, CampaignGridPage, CampaignResult } from "./api.ts"
 import { checkKey, failedChecks, resultOf } from "./campaign-facets.ts"
 
 export type Verdict = CampaignResult["outcome"] | "none"
@@ -42,35 +42,32 @@ const chronological = (view: Campaign) => [...view.runs].sort((a, b) => a.id - b
 /** The grid rows a case is under: its groups, else its family. */
 export const rowsOf = (c: CampaignCase): readonly string[] => (c.groups.length > 0 ? c.groups : [c.family])
 
-export const grid = (view: Campaign, lanes: readonly string[]): Grid => {
-  const runs = chronological(view)
-  const names = [...new Set(view.cases.flatMap(rowsOf))].sort((a, b) =>
-    a.localeCompare(b, undefined, { numeric: true })
-  )
-  const cellOf = (caseIds: readonly string[], runId: number, lane: string): GridCell => {
-    const run = runs.find((r) => r.id === runId)
+const VERDICT: Readonly<Record<string, Verdict>> = { p: "pass", f: "failure", e: "error" }
+
+/** The grid of `page` on `lanes`: one row per group of its cases, one cell per run × lane. */
+export const grid = (page: CampaignGridPage, lanes: readonly string[]): Grid => {
+  const names = [...new Set(page.cases.flatMap(rowsOf))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  const codes = new Map(page.cells.map((cell) => [`${cell.run}\u0000${cell.lane}`, cell.outcomes]))
+  const position = new Map(page.cases.map((c, at) => [c.caseId, at]))
+  const cellOf = (caseIds: readonly string[], run: number, lane: string): GridCell => {
+    const outcomes = codes.get(`${run}\u0000${lane}`) ?? ""
     let worst: Verdict = "none"
     let failing = 0
     let ran = 0
     for (const caseId of caseIds) {
-      const verdict: Verdict = resultOf(run, lane, caseId)?.outcome ?? "none"
+      const verdict: Verdict = VERDICT[outcomes[position.get(caseId) ?? -1] ?? "-"] ?? "none"
       worst = worse(worst, verdict)
       if (verdict !== "none") ran += 1
       if (verdict === "failure" || verdict === "error") failing += 1
     }
-    return { run: runId, lane, worst, failing, ran }
+    return { run, lane, worst, failing, ran }
   }
-  const cellsOf = (caseIds: readonly string[]) =>
-    lanes.flatMap((lane) => runs.map((run) => cellOf(caseIds, run.id, lane)))
+  const cellsOf = (caseIds: readonly string[]) => lanes.flatMap((lane) => page.runs.map((run) => cellOf(caseIds, run, lane)))
   return {
-    runs: runs.map((r) => r.id),
+    runs: [...page.runs],
     rows: names.map((name) => {
-      const caseIds = view.cases.filter((c) => rowsOf(c).includes(name)).map((c) => c.caseId)
-      return {
-        name,
-        cells: cellsOf(caseIds),
-        cases: caseIds.map((caseId) => ({ caseId, cells: cellsOf([caseId]) }))
-      }
+      const caseIds = page.cases.filter((c) => rowsOf(c).includes(name)).map((c) => c.caseId)
+      return { name, cells: cellsOf(caseIds), cases: caseIds.map((caseId) => ({ caseId, cells: cellsOf([caseId]) })) }
     })
   }
 }

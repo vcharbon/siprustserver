@@ -4,7 +4,7 @@
  * changed between runs, and the flip table of every check it ever failed).
  */
 import { describe, expect, it } from "vitest"
-import type { Campaign, CampaignResult } from "../src/api.ts"
+import type { Campaign, CampaignGridPage, CampaignResult } from "../src/api.ts"
 import { charDiff } from "../src/char-diff.ts"
 import { grid, history } from "../src/campaign-history.ts"
 
@@ -64,9 +64,25 @@ const VIEW: Campaign = {
   }))
 }
 
+/** The grid page of `VIEW`'s runs as the server answers it: per run and lane, one code per case in `VIEW.cases`' order. */
+const PAGE: CampaignGridPage = {
+  runs: [1, 2, 3],
+  earlier: false,
+  lanes: ["lane-x", "lane-y"],
+  cases: VIEW.cases,
+  cells: [
+    { run: 1, lane: "lane-x", outcomes: "pp-" },
+    { run: 1, lane: "lane-y", outcomes: "p--" },
+    { run: 2, lane: "lane-x", outcomes: "fep" },
+    { run: 2, lane: "lane-y", outcomes: "p--" },
+    { run: 3, lane: "lane-x", outcomes: "fpp" },
+    { run: 3, lane: "lane-y", outcomes: "p--" }
+  ]
+}
+
 describe("the run grid", () => {
   it("shows each family's worst verdict per run and lane, oldest run first, failing over error over pass", () => {
-    const g = grid(VIEW, ["lane-x"])
+    const g = grid(PAGE, ["lane-x"])
     expect(g.runs).toEqual([1, 2, 3])
     expect(g.rows.map((row) => [row.name, row.cells.map((c) => `${c.run}:${c.lane}:${c.worst}:${c.failing}/${c.ran}`)])).toEqual([
       ["fam-a", ["1:lane-x:pass:0/2", "2:lane-x:failure:2/2", "3:lane-x:failure:1/2"]],
@@ -76,9 +92,9 @@ describe("the run grid", () => {
   })
 
   it("puts a case under each of its groups, under its family where it has none", () => {
-    const grouped: Campaign = {
-      ...VIEW,
-      cases: VIEW.cases.map((c) =>
+    const grouped: CampaignGridPage = {
+      ...PAGE,
+      cases: PAGE.cases.map((c) =>
         c.caseId === "fam-a/one" ? { ...c, groups: ["group-1", "group-2"] } : c.caseId === "fam-a/two" ? { ...c, groups: ["group-1"] } : c
       )
     }

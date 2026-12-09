@@ -5,7 +5,7 @@
  * default page overview and the server's page shapes are all read off it, so
  * a route the grammar gains without an entry here does not compile.
  */
-import type { PageRoute, Route, RouteKind, RouteOf } from "./route.ts"
+import { campaignCaseRef, campaignDelta, type PageRoute, type Route, type RouteKind, type RouteOf } from "./route.ts"
 
 /** One JSON endpoint a page reads, as a site-relative path with its query. */
 export interface ApiLink {
@@ -37,6 +37,18 @@ const withQuery = (path: string, query: URLSearchParams, keys: ReadonlyArray<str
   }
   const text = kept.toString()
   return text === "" ? path : `${path}?${text}`
+}
+
+/** The read of the case a campaign page's `query` opens (its ref, its env, the delta's run); none where no case is open. */
+const caseApi = (capture: string, query: URLSearchParams): ReadonlyArray<{ readonly label: string; readonly path: string }> => {
+  const caseId = query.get("case")
+  if (caseId === null || caseId === "") return []
+  const asked = new URLSearchParams({ ref: campaignCaseRef(caseId) })
+  const env = query.get("env")
+  if (env !== null && env !== "") asked.set("env", env)
+  const delta = campaignDelta(query)
+  if (delta !== undefined) asked.set("run", String(delta.run))
+  return [{ label: "the open case's runs", path: `/api/campaign/${segment(capture)}/case?${asked.toString()}` }]
 }
 
 const LANE = "the lane (SUT) whose runs are read; absent, the server's configured lane"
@@ -247,10 +259,17 @@ export const ROUTES: { readonly [K in RouteKind]: RouteDoc<RouteOf<K>> } = {
     api: (route, query) =>
       route.capture === undefined
         ? [{ label: "campaigns", path: "/api/campaign" }]
-        : [{
-          label: "campaign runs",
-          path: withQuery(`/api/campaign/${segment(route.capture)}`, query, ["env", "run"])
-        }],
+        : [
+          {
+            label: "campaign landing: the run read and the run compared",
+            path: withQuery(`/api/campaign/${segment(route.capture)}`, query, ["env", "run", "vs"])
+          },
+          {
+            label: "the run grid's latest page",
+            path: withQuery(`/api/campaign/${segment(route.capture)}/grid`, query, ["env", "run"])
+          },
+          ...caseApi(route.capture, query)
+        ],
     example: "/campaign/e2e?case=Family%2Fone+case&delta=2%3Asut-a"
   }
 }

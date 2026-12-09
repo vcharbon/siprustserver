@@ -365,7 +365,10 @@ export const CampaignHandlers = HttpApiBuilder.group(
     const cases = yield* CampaignCases.Service
     return handlers.handleAll({
       campaignList: () => campaign.listed,
-      campaignView: ({ params, query }) => campaign.read(params.capture, query),
+      campaignView: ({ params, query }) => campaign.overview(params.capture, query),
+      campaignStreaks: ({ params, query }) => campaign.streaks(params.capture, query),
+      campaignGrid: ({ params, query }) => campaign.grid(params.capture, query),
+      campaignCase: ({ params, query }) => campaign.caseView(params.capture, query),
       campaignCaseSource: ({ query }) =>
         cases.read(query.case).pipe(Effect.map((one) => one.text), Effect.mapError(notFound)),
       campaignCasePivot: ({ query }) =>

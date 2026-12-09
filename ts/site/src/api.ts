@@ -1624,7 +1624,8 @@ export const CampaignAttempt = Schema.Struct({
   kept: Schema.Boolean
 })
 
-export const CampaignResult = Schema.Struct({
+/** What a case result states beside its lines. */
+const resultFields = {
   caseId: Schema.String,
   outcome: Schema.Literals(["pass", "failure", "error"]),
   /** The cell's bundle directory under its lane's session; null where none was written. */
@@ -1636,32 +1637,58 @@ export const CampaignResult = Schema.Struct({
   detail: Schema.NullOr(Schema.String),
   /** The cell's status: its lines' final status, or `error` where no call was judged. */
   status: Verification.CellStatus,
-  /** Its verification lines in their order; empty where no call was judged. */
-  lines: Schema.Array(VerificationLineView),
   /** What its lane could not check though the cell ran (a claim not requested, a verification not checkable there); absent where it checked everything. */
   unchecked: Schema.optionalKey(Schema.String),
   checks: Schema.Array(CampaignCheck),
   /** Every attempt, in order, of a cell replayed more than once on its lane; absent for one attempt. */
   attempts: Schema.optionalKey(Schema.Array(CampaignAttempt))
+}
+
+export const CampaignResult = Schema.Struct({
+  ...resultFields,
+  /** Its verification lines in their order; empty where no call was judged. */
+  lines: Schema.Array(VerificationLineView)
 })
 
-export const CampaignLane = Schema.Struct({
+/** A verification line as a line key reads it (`name answer [waived|informative]`): no source, message or detail. */
+export const CampaignLineKey = Schema.Struct({
+  name: Schema.String,
+  answer: Verification.Answer,
+  informative: Schema.Boolean,
+  waived: Schema.Boolean
+})
+
+/** A case result as a page's landing carries it: its lines in their order, each an index into the view's `lineTable`. */
+export const CampaignKeyedResult = Schema.Struct({
+  ...resultFields,
+  lines: Schema.Array(Schema.Number)
+})
+
+/** What a lane of a run states beside its results. */
+const laneHeadFields = {
   lane: Schema.String,
   runId: Schema.Number,
   /** The run's bundle directory under the capture's session tree (`run<id>`). */
   session: Schema.String,
   status: Schema.String,
-  detail: Schema.NullOr(Schema.String),
+  detail: Schema.NullOr(Schema.String)
+}
+
+/** What a lane of a run states of the cases it ran and did not run. */
+const laneFields = {
+  ...laneHeadFields,
   /** Cases the lane did not run (not ported, excluded). */
   skipped: Schema.Number,
   /** The cases a campaign tag left out on the lane, each with why. */
   excluded: Schema.Array(Schema.Struct({ caseId: Schema.String, reason: Schema.String })),
   /** Per status a cell that did not run holds (`excluded`, `not runnable`, `not ported`), how many. */
-  notRun: Schema.Record(Schema.String, Schema.Number),
-  results: Schema.Array(CampaignResult)
-})
+  notRun: Schema.Record(Schema.String, Schema.Number)
+}
 
-export const CampaignRun = Schema.Struct({
+export const CampaignLane = Schema.Struct({ ...laneFields, results: Schema.Array(CampaignResult) })
+
+/** What a campaign run states of itself. */
+const runFields = {
   id: Schema.Number,
   /** The environment that made the run. */
   env: Schema.NullOr(Schema.String),
@@ -1669,16 +1696,32 @@ export const CampaignRun = Schema.Struct({
   finishedAt: Schema.NullOr(Schema.String),
   /** What the run states it ran on (environment, seed, versions), in the deployment's order. */
   labels: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
-  lanes: Schema.Array(CampaignLane),
   /** What the run covered where it was not the whole campaign (one case, a sub-case, a glob); null for a full run. */
   scope: Schema.NullOr(Schema.String),
   /** The campaign tags the run opted into and those each lane left out; null where the run states none. */
   selection: Schema.NullOr(Schema.Struct({
     allow: Schema.Array(Schema.String),
     lanes: Schema.Record(Schema.String, Schema.Array(Schema.String))
-  })),
+  }))
+}
+
+export const CampaignRun = Schema.Struct({
+  ...runFields,
+  lanes: Schema.Array(CampaignLane),
   /** Every check each case the run compiled makes, by case id. */
   checked: Schema.Record(Schema.String, Schema.Array(CampaignChecked))
+})
+
+/** A campaign run as a page's picker lists it: each lane's row and how many case results it holds. */
+export const CampaignHeader = Schema.Struct({
+  ...runFields,
+  lanes: Schema.Array(Schema.Struct({ ...laneHeadFields, results: Schema.Number }))
+})
+
+/** A campaign run as a page's landing carries it: its results' lines keyed (`CampaignKeyedResult`), no checks declared. */
+export const CampaignKeyedRun = Schema.Struct({
+  ...runFields,
+  lanes: Schema.Array(Schema.Struct({ ...laneFields, results: Schema.Array(CampaignKeyedResult) }))
 })
 
 export const CampaignCase = Schema.Struct({
@@ -1721,8 +1764,22 @@ export const CampaignListed = Schema.Struct({
   title: Schema.NullOr(Schema.String)
 })
 
-/** One environment's latest runs of a campaign, newest first, with every case any of them ran or a tag left out. */
-export const CampaignView = Schema.Struct({
+/**
+ * Every lane a run started from the page names, in the catalog's order: the
+ * lanes of one group run together, a refused one does not run here; the
+ * lanes the campaign states, picked when a start opens, null where it states
+ * none.
+ */
+export const CampaignLaunch = Schema.Struct({
+  lanes: Schema.Array(CampaignLaunchLane),
+  tags: Schema.Array(CampaignLaunchTag),
+  defaultLanes: Schema.NullOr(Schema.Array(Schema.String)),
+  /** The collection levels a start may name, and the one a start naming none takes. */
+  collection: Schema.Struct({ default: Schema.String, levels: Schema.Array(Schema.String) })
+})
+
+/** What a campaign page states of the campaign and the environment it reads. */
+const campaignFields = {
   capture: Schema.String,
   /** The title its definition states; null where it states none. */
   title: Schema.NullOr(Schema.String),
@@ -1737,23 +1794,75 @@ export const CampaignView = Schema.Struct({
   /** The side vocabulary, in the order the pages list it. */
   sides: Schema.Array(Schema.String),
   lanes: Schema.Array(Schema.String),
-  runs: Schema.Array(CampaignRun),
-  cases: Schema.Array(CampaignCase),
-  /**
-   * Every lane a run started from the page names, in the catalog's order: the
-   * lanes of one group run together, a refused one does not run here; the
-   * lanes the campaign states, picked when a start opens, null where it states
-   * none. Null where the page reads another environment than the server's.
-   */
-  launch: Schema.NullOr(Schema.Struct({
-    lanes: Schema.Array(CampaignLaunchLane),
-    tags: Schema.Array(CampaignLaunchTag),
-    defaultLanes: Schema.NullOr(Schema.Array(Schema.String)),
-    /** The collection levels a start may name, and the one a start naming none takes. */
-    collection: Schema.Struct({ default: Schema.String, levels: Schema.Array(Schema.String) })
-  })),
+  /** The page's start of a run; null where the page reads another environment than the server's. */
+  launch: Schema.NullOr(CampaignLaunch),
   /** The environment the server starts this campaign's runs in; null where it starts none. */
   own: Schema.NullOr(Schema.String)
+}
+
+/** The newest replay of a cell of the run read by a later partial run, older than the next full run. */
+export const CampaignReplay = Schema.Struct({
+  lane: Schema.String,
+  caseId: Schema.String,
+  /** The partial run that replayed it. */
+  run: Schema.Number,
+  outcome: Schema.Literals(["pass", "failure", "error"]),
+  status: Verification.CellStatus
+})
+
+/**
+ * A campaign page's landing: the full runs its picker lists (and the run asked),
+ * the run read and the run it is compared to, each lane's results with their
+ * lines keyed into `lineTable`, the replays of the run read's cells, and the
+ * cases the run read ran or a tag left out.
+ */
+export const CampaignOverview = Schema.Struct({
+  ...campaignFields,
+  runs: Schema.Array(CampaignHeader),
+  /** The run read; null where the environment holds no run. */
+  run: Schema.NullOr(CampaignKeyedRun),
+  /** The run compared; null where none is earlier. */
+  vs: Schema.NullOr(CampaignKeyedRun),
+  lineTable: Schema.Array(CampaignLineKey),
+  replays: Schema.Array(CampaignReplay),
+  /** The cases listed, each without its source. */
+  cases: Schema.Array(CampaignCase)
+})
+
+/**
+ * The full runs before the run read, newest first, at most the limit, each
+ * with the results of every case one of them or the run read failed: what a
+ * failing check's streak is read over.
+ */
+export const CampaignStreaks = Schema.Struct({
+  runs: Schema.Array(CampaignKeyedRun),
+  lineTable: Schema.Array(CampaignLineKey)
+})
+
+/**
+ * A page of the run grid: full runs oldest first (the run asked among them)
+ * and, per run and lane, one code per case of `cases` in its order (`p` pass,
+ * `f` failure, `e` error, `-` not run); `earlier` where older full runs exist.
+ */
+export const CampaignGrid = Schema.Struct({
+  runs: Schema.Array(Schema.Number),
+  earlier: Schema.Boolean,
+  lanes: Schema.Array(Schema.String),
+  cases: Schema.Array(CampaignCase),
+  cells: Schema.Array(Schema.Struct({ run: Schema.Number, lane: Schema.String, outcomes: Schema.String }))
+})
+
+/**
+ * One case ref's runs in an environment, newest first, at most the limit (the
+ * run asked among them): each lane's results of the ref and its sub-cases in
+ * full, the checks each run declares of them, the cases with the source the
+ * newest run that compiled them kept; `total` counts every run holding one.
+ */
+export const CampaignCaseView = Schema.Struct({
+  ...campaignFields,
+  runs: Schema.Array(CampaignRun),
+  cases: Schema.Array(CampaignCase),
+  total: Schema.Number
 })
 
 /** An on-demand collector to run on one cell, addressed as the study lists it, and the case result it lands under. */
@@ -1820,14 +1929,56 @@ export class CampaignGroup extends HttpApiGroup.make("campaign")
   .add(HttpApiEndpoint.get("campaignView", "/campaign/:capture", {
     params: { capture: Schema.String },
     query: {
+      /** How many full runs the picker lists. */
       limit: Schema.optional(Schema.FiniteFromString),
       env: Schema.optional(Schema.String),
-      /** A run to read whatever its age: the one a report's link names. */
+      /** The run read, whatever its age or scope: the one a report's link names. */
+      run: Schema.optional(Schema.FiniteFromString),
+      /** The run compared. */
+      vs: Schema.optional(Schema.FiniteFromString)
+    },
+    success: CampaignOverview
+  })
+    .annotate(
+      OpenApi.Description,
+      "One campaign in an environment: the full runs listed, the run read and the run compared with each lane's results and failed checks, the replays of the run read's cells."
+    ))
+  .add(HttpApiEndpoint.get("campaignStreaks", "/campaign/:capture/streaks", {
+    params: { capture: Schema.String },
+    query: {
+      limit: Schema.optional(Schema.FiniteFromString),
+      env: Schema.optional(Schema.String),
       run: Schema.optional(Schema.FiniteFromString)
     },
-    success: CampaignView
+    success: CampaignStreaks
   })
-    .annotate(OpenApi.Description, "One campaign's latest runs in an environment: each lane's results and failed checks."))
+    .annotate(OpenApi.Description, "The full runs before the run read, with the results of every case one of them or the run read failed."))
+  .add(HttpApiEndpoint.get("campaignGrid", "/campaign/:capture/grid", {
+    params: { capture: Schema.String },
+    query: {
+      limit: Schema.optional(Schema.FiniteFromString),
+      env: Schema.optional(Schema.String),
+      /** The page's runs are those before this one. */
+      before: Schema.optional(Schema.FiniteFromString),
+      /** A run the page holds whatever its age or scope. */
+      run: Schema.optional(Schema.FiniteFromString)
+    },
+    success: CampaignGrid
+  })
+    .annotate(OpenApi.Description, "A page of the run grid: each full run's outcome per lane and case."))
+  .add(HttpApiEndpoint.get("campaignCase", "/campaign/:capture/case", {
+    params: { capture: Schema.String },
+    query: {
+      /** The case ref; its sub-cases come with it. */
+      ref: Schema.String,
+      limit: Schema.optional(Schema.FiniteFromString),
+      env: Schema.optional(Schema.String),
+      /** A run the read holds whatever its age. */
+      run: Schema.optional(Schema.FiniteFromString)
+    },
+    success: CampaignCaseView
+  })
+    .annotate(OpenApi.Description, "One case ref's runs in an environment: each lane's results of it and its sub-cases in full."))
   .add(HttpApiEndpoint.get("campaignCaseSource", "/campaign-cases/source", {
     /** The campaign case id, `<ref> [<sub-case>]`. */
     query: { case: Schema.String },
