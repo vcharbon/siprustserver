@@ -33,6 +33,7 @@
 mod faults;
 mod overtaken;
 
+use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
@@ -139,7 +140,8 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
                 .map(|p| p.addr())
         };
         if broken.is_some() || !overtaken::excuses(&overtaken, &at, &cause, party) {
-            let audit = raw_audit(sip_net_testkit::evaluate_rfc_findings(&events));
+            let audit =
+                raw_audit(sip_net_testkit::evaluate_rfc_findings(&events), scene.b2bua.addr);
             panic!("{}failed at {at}: {cause:?}{audit}", broken.unwrap_or_default());
         }
         let seed = config.seed_of(token);
@@ -156,12 +158,19 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
 }
 
 /// The gating RFC findings of a failed call's wire, before losses explain any
-/// (the scene is not finished, so its failure dump stays armed): a suffix
-/// naming each rule and its charged party, empty when there are none.
-fn raw_audit(findings: Vec<sip_net_testkit::RfcFinding>) -> String {
+/// (the scene is not finished, so its failure dump stays armed), a rule that
+/// gates the system under test charged to the B2BUA at `b2bua` included: a
+/// suffix naming each rule and its charged party, empty when there are none.
+fn raw_audit(findings: Vec<sip_net_testkit::RfcFinding>, b2bua: SocketAddr) -> String {
+    let b2bua = b2bua.to_string();
+    let gates = |f: &sip_net_testkit::RfcFinding| {
+        !f.advisory
+            || (f.charged.as_deref() == Some(b2bua.as_str())
+                && sip_net_testkit::rfc_rule_gates_sut(&f.rule))
+    };
     let findings: Vec<String> = findings
         .into_iter()
-        .filter(|f| !f.advisory)
+        .filter(gates)
         .take(6)
         .map(|f| format!("{} charged={}", f.rule, f.charged.as_deref().unwrap_or("?")))
         .collect();
