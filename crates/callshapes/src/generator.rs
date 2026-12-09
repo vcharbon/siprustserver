@@ -142,6 +142,9 @@ pub enum Ending {
     /// The transferor never answers its REFER's NOTIFYs; the caller BYEs once
     /// every NOTIFY transaction timed out (RFC 6665 §4.1.2.2).
     NotifyUnanswered,
+    /// The party that answered the re-INVITE BYEs the instant the ACK to its
+    /// 2xx leaves: the BYE and the ACK cross (RFC 3261 §13.3.1.4, §15).
+    ByeCrossingAck,
 }
 
 /// How long the parties talk before the teardown.
@@ -185,7 +188,7 @@ const AFTERS: [AfterAnswer; 14] = [
 ];
 const WINNERS: [Winner; 4] = [Winner::Sole, Winner::First, Winner::Later, Winner::Unrung];
 const RELIABLES: [bool; 2] = [false, true];
-const ENDINGS: [Ending; 14] = [
+const ENDINGS: [Ending; 15] = [
     Ending::CallerBye,
     Ending::CalleeBye,
     Ending::Cancel(CancelAt::BeforeProvisional),
@@ -200,6 +203,7 @@ const ENDINGS: [Ending; 14] = [
     Ending::PrackWithheld,
     Ending::PrackUnanswered,
     Ending::NotifyUnanswered,
+    Ending::ByeCrossingAck,
 ];
 const TALKS: [Talk; 2] = [Talk::Short, Talk::PastKeepalive];
 const TRANSFERS: [Transferred; 7] = [
@@ -297,6 +301,13 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
     }
     if notify && cell.talk != Talk::Short {
         return Err("an unanswered NOTIFY's call talks past its timeout on its own");
+    }
+    if cell.ending == Ending::ByeCrossingAck
+        && (cell.after != AfterAnswer::Reinvite
+            || cell.talk != Talk::Short
+            || cell.transfer != Transferred::None)
+    {
+        return Err("a BYE crossing the re-INVITE's ACK ends the call on that re-INVITE alone");
     }
     if cancelled && cell.transfer != Transferred::None {
         return Err("a cancelled call is never answered, so nothing is transferred");
@@ -437,6 +448,13 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         Ending::NotifyUnanswered => {
             Teardown::NotifyUnanswered { after: DwellKnob::Fixed(PAST_TIMER_F) }
         }
+        Ending::ByeCrossingAck => match cell.sender {
+            Sender::Caller => Teardown::CalleeBye { after: DwellKnob::Fixed(Duration::ZERO) },
+            Sender::Callee => Teardown::CallerBye {
+                after: DwellKnob::Fixed(Duration::ZERO),
+                feed: ByeFeed::NoFeed,
+            },
+        },
     };
     ShapePlan {
         id: "generated_cell",
@@ -449,6 +467,13 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
     }
 }
 
+/// Whether a call ending with `ending` sends no probe: a silent party's, an
+/// unanswered NOTIFY's, and one whose BYE must follow its re-INVITE's ACK at
+/// once.
+fn unprobed(ending: Ending) -> bool {
+    SILENT.contains(&ending) || matches!(ending, Ending::NotifyUnanswered | Ending::ByeCrossingAck)
+}
+
 /// [`plan`] with a probe ([`Script::Ping`]) from each party after the answer
 /// and after each episode the call plays on its dialog (a script other than a
 /// probe, or a glare),
@@ -457,7 +482,7 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
 /// probes.
 pub fn probed_plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
     let mut plan = plan(cell, binder);
-    let unprobed = SILENT.contains(&cell.ending) || cell.ending == Ending::NotifyUnanswered;
+    let unprobed = unprobed(cell.ending);
     if matches!(cell.ending, Ending::Cancel(_)) || unprobed {
         return plan;
     }
@@ -538,6 +563,7 @@ impl fmt::Display for Cell {
             Ending::PrackWithheld => "prack-withheld",
             Ending::PrackUnanswered => "prack-unanswered",
             Ending::NotifyUnanswered => "notify-unanswered",
+            Ending::ByeCrossingAck => "bye-crossing-ack",
         };
         let talk = match self.talk {
             Talk::Short => "short",
@@ -596,7 +622,7 @@ mod tests {
             probed.validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
             let bare: String = plan(cell, default_binder()).stages.iter().map(kind).collect();
             let got: String = probed.stages.iter().map(kind).collect();
-            let unprobed = SILENT.contains(&cell.ending) || cell.ending == Ending::NotifyUnanswered;
+            let unprobed = unprobed(cell.ending);
             let want = if matches!(cell.ending, Ending::Cancel(_)) || unprobed {
                 bare.clone()
             } else {

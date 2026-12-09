@@ -240,6 +240,7 @@ slow_slice!(keepalive_unanswered, Ending::KeepaliveUnanswered, None);
 slow_slice!(prack_withheld, Ending::PrackWithheld, None);
 slow_slice!(prack_unanswered, Ending::PrackUnanswered, None);
 slow_slice!(notify_unanswered, Ending::NotifyUnanswered, None);
+slow_slice!(bye_crossing_ack, Ending::ByeCrossingAck, None);
 
 /// The one cell `SHAPE_CELL` names by its label (`by=… … xfer=…`), when set:
 /// a failing cell of the lanes above, run alone.
