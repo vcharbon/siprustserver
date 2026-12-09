@@ -188,9 +188,8 @@ export const runReadOf = (
   partial: CampaignRuns.Header | undefined
 ): CampaignRuns.Header | undefined => asked ?? full.find(holdsResults) ?? partial ?? full[0]
 
-/** The run compared to `read` among `full` (newest first): the newest earlier one holding a result. */
-export const vsOf = (read: number, full: ReadonlyArray<CampaignRuns.Header>): CampaignRuns.Header | undefined =>
-  full.find((header) => header.id < read && holdsResults(header))
+/** The lane run ids of `header`. */
+const laneRunIds = (header: CampaignRuns.Header): ReadonlyArray<number> => header.lanes.map((lane) => lane.runId)
 
 /** `headers` with `more` added where absent, newest first. */
 const withRuns = (headers: ReadonlyArray<CampaignRuns.Header>, more: ReadonlyArray<CampaignRuns.Header | undefined>) =>
@@ -260,9 +259,25 @@ export const layer = Layer.effect(
           ? undefined
           : query.vs !== undefined
           ? yield* headerOf(capture, query.vs)
-          : vsOf(read.id, full) ??
-            (yield* results.headers(capture, { limit: 1, partial: false, before: read.id, ...place.scoped })).find(holdsResults)
+          : yield* comparedOf(capture, place, read)
         return { full, read, vs }
+      })
+
+    /**
+     * The run `read` is compared to: the newest earlier full run that judged
+     * a case `read` judged, else, where `read` judged none, the newest earlier
+     * full run holding a result.
+     */
+    const comparedOf = (capture: string, place: Effect.Success<ReturnType<typeof placeOf>>, read: CampaignRuns.Header) =>
+      Effect.gen(function*() {
+        const earlier = (yield* results.headers(capture, { limit: place.limit, partial: false, before: read.id, ...place.scoped }))
+          .filter(holdsResults)
+        const judged = CampaignLanding.judgedOf(yield* results.outcomes(laneRunIds(read)))
+        if (judged.length === 0) return earlier[0]
+        for (const header of earlier) {
+          if (CampaignLanding.judgedOf(yield* results.outcomes(laneRunIds(header), judged)).length > 0) return header
+        }
+        return undefined
       })
 
     const overview = (capture: string, query: OverviewQuery) =>
@@ -300,7 +315,7 @@ export const layer = Layer.effect(
         )
       }).pipe(Effect.orDie)
 
-    /** The replays of `run`'s cells: partial runs after run `id` and before the next full run. */
+    /** The replays of `run`'s cells: partial runs after run `id` and before the next full run holding a result. */
     const replaysOf = (
       capture: string,
       place: Effect.Success<ReturnType<typeof placeOf>>,
@@ -308,7 +323,8 @@ export const layer = Layer.effect(
       run: CampaignRuns.Run | undefined
     ) =>
       Effect.gen(function*() {
-        const next = (yield* results.headers(capture, { limit: 1, partial: false, after: id, oldest: true, ...place.scoped }))[0]
+        const next = (yield* results.headers(capture, { limit: place.limit, partial: false, after: id, oldest: true, ...place.scoped }))
+          .find(holdsResults)
         const partials = yield* results.headers(capture, {
           limit: MAX_RUNS,
           partial: true,
@@ -318,7 +334,7 @@ export const layer = Layer.effect(
         })
         const caseIds = [...new Set(run?.lanes.flatMap((lane) => lane.results.map((r) => r.caseId)) ?? [])]
         if (partials.length === 0 || caseIds.length === 0) return []
-        const outcomes = yield* results.outcomes(partials.flatMap((p) => p.lanes.map((lane) => lane.runId)), caseIds)
+        const outcomes = yield* results.outcomes(partials.flatMap(laneRunIds), caseIds)
         return CampaignLanding.replaysOf(partials, outcomes)
       })
 
@@ -328,8 +344,7 @@ export const layer = Layer.effect(
         const { read } = yield* runsOf(capture, place, query)
         if (read === undefined) return CampaignLanding.streaksOf([])
         const earlier = yield* results.headers(capture, { limit: place.limit, partial: false, before: read.id, ...place.scoped })
-        const outcomes = yield* results.outcomes([read, ...earlier].flatMap((h) => h.lanes.map((lane) => lane.runId)))
-        const failing = CampaignLanding.failingOf(outcomes)
+        const failing = CampaignLanding.failingOf(yield* results.outcomes(laneRunIds(read)))
         const runs = earlier.length === 0 || failing.length === 0
           ? []
           : yield* results.read(capture, { ids: earlier.map((h) => h.id), lines: "thin", caseIds: failing, about: "none" })
@@ -339,18 +354,20 @@ export const layer = Layer.effect(
     const grid = (capture: string, query: GridQuery) =>
       Effect.gen(function*() {
         const place = yield* placeOf(capture, query)
-        const page = yield* results.headers(capture, {
+        const window = yield* results.headers(capture, {
           limit: place.limit,
           partial: false,
           ...(query.before === undefined ? {} : { before: query.before }),
-          ...(query.run === undefined ? {} : { include: query.run }),
           ...place.scoped
         })
-        const oldest = page.at(-1)
-        const earlier = oldest === undefined
-          ? false
-          : (yield* results.headers(capture, { limit: 1, partial: false, before: oldest.id, ...place.scoped })).length > 0
-        const outcomes = yield* results.outcomes(page.flatMap((h) => h.lanes.map((lane) => lane.runId)))
+        const asked = query.run === undefined || window.some((h) => h.id === query.run) ? undefined : yield* headerOf(capture, query.run)
+        const page = withRuns(window, [asked])
+        const oldest = window.at(-1)
+        const older = oldest === undefined
+          ? []
+          : yield* results.headers(capture, { limit: 1, partial: false, before: oldest.id, ...place.scoped })
+        const earlier = oldest !== undefined && older.length > 0 ? oldest.id : null
+        const outcomes = yield* results.outcomes(page.flatMap(laneRunIds))
         const described = page.length === 0
           ? []
           : yield* results.read(capture, { ids: page.map((h) => h.id), results: false, about: "described" })

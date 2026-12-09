@@ -1,11 +1,13 @@
 /**
  * A campaign page's reads besides one case's: its landing (the run read and
- * the run compared, with their lines keyed into one table, the full runs its
+ * the run compared, with their lines keyed into one table, each result of
+ * the run compared brief, the full runs its
  * picker lists and the replays of the run read's cells), the runs a failing
  * check's streak is read over, and a page of the run grid. The landing grows
  * with the cases and lanes of its two runs, a grid page with those of its
- * page, the streak runs with the cases that failed a check: none with the
- * runs retained.
+ * page, the streak runs with the cases the run read failed, brief: none
+ * with the runs retained. A failing check's streak dates the calls failing
+ * it in the run read.
  *
  * A replay of a cell is a later partial run's result of it that ran; the
  * newest one stands.
@@ -35,8 +37,34 @@ const keyedOf = (table: ReturnType<typeof lineTable>, run: CampaignRuns.Run) => 
 /** A case as a landing or a grid page lists it: what only the case read shows (its description, links and source) left out. */
 const listedOf = (c: Overview["cases"][number]): Overview["cases"][number] => ({ ...c, description: null, links: [], source: null })
 
-/** Whether a result judged a call: a pass or a failure. */
-const judged = (result: { readonly outcome: Results.Outcome }): boolean => result.outcome === "pass" || result.outcome === "failure"
+type Keyed = ReturnType<typeof keyedOf>
+
+/**
+ * `run` with each result brief: its outcome, status, line keys, the first
+ * line of its detail and its failed checks by where and side alone; what a
+ * compared or streak run is read for (a check's key, whether a call was
+ * judged), no cell, log, attempt or value.
+ */
+const briefOf = (run: Keyed): Keyed => ({
+  ...run,
+  lanes: run.lanes.map((lane) => ({
+    ...lane,
+    results: lane.results.map(({ attempts: _, ...result }) => ({
+      ...result,
+      cell: null,
+      log: null,
+      detail: result.detail?.split("\n")[0] ?? null,
+      checks: result.checks.map((check) => ({
+        anchor: check.anchor,
+        field: check.field,
+        expected: null,
+        seen: null,
+        said: null,
+        side: check.side
+      }))
+    }))
+  }))
+})
 
 /** A header as the picker lists it. */
 export const headerOf = (header: CampaignRuns.Header): Overview["runs"][number] => ({
@@ -99,46 +127,40 @@ export const overviewOf = (
     lanes: [...lanes].sort(),
     runs: listed.map(headerOf),
     run: read.run === undefined ? null : keyedOf(table, read.run),
-    vs: read.vs === undefined ? null : keyedOf(table, read.vs),
+    vs: read.vs === undefined ? null : briefOf(keyedOf(table, read.vs)),
     lineTable: table.entries,
     replays: [...replays],
     cases: casesOf(facts, read.run === undefined ? [] : [read.run], both, base).map(listedOf)
   }
 }
 
-/**
- * The runs a streak is read over, newest first, their lines keyed into one
- * table, each holding only the results that judged a call: a streak reads a
- * cell with no such result as one that judged none.
- */
+/** The runs a streak is read over, newest first, their lines keyed into one table, each result brief. */
 export const streaksOf = (runs: ReadonlyArray<CampaignRuns.Run>): Streaks => {
   const table = lineTable()
-  return {
-    runs: runs.map((run) => {
-      const keyed = keyedOf(table, run)
-      return { ...keyed, lanes: keyed.lanes.map((lane) => ({ ...lane, results: lane.results.filter(judged) })) }
-    }),
-    lineTable: table.entries
-  }
+  return { runs: runs.map((run) => briefOf(keyedOf(table, run))), lineTable: table.entries }
 }
 
-/** The case ids `outcomes` failed a check in, each once. */
+/** The case ids `outcomes` judged a call of (a pass or a failure), each once. */
+export const judgedOf = (outcomes: ReadonlyArray<StoreRuns.CellOutcome>): ReadonlyArray<string> =>
+  [...new Set(outcomes.filter((cell) => cell.outcome === "pass" || cell.outcome === "failure").map((cell) => cell.caseId))]
+
+/** The case ids `outcomes` failed (a failure or an error), each once. */
 export const failingOf = (outcomes: ReadonlyArray<StoreRuns.CellOutcome>): ReadonlyArray<string> =>
-  [...new Set(outcomes.filter((cell) => cell.outcome === "failure").map((cell) => cell.caseId))]
+  [...new Set(outcomes.filter((cell) => cell.outcome === "failure" || cell.outcome === "error").map((cell) => cell.caseId))]
 
 const CODE: Readonly<Record<Results.Outcome, string>> = { pass: "p", failure: "f", error: "e", skipped: "-" }
 
 /**
  * The grid page over `headers` (any order) and their cells' `outcomes`: its
  * cases those a lane ran or a tag left out, described by `described` (newest
- * first); `earlier` where older full runs exist.
+ * first); `earlier` the run the next older page reads before, null where none is older.
  */
 export const gridOf = (
   facts: Facts,
   headers: ReadonlyArray<CampaignRuns.Header>,
   outcomes: ReadonlyArray<StoreRuns.CellOutcome>,
   described: ReadonlyArray<CampaignRuns.Run>,
-  earlier: boolean,
+  earlier: number | null,
   base: string | undefined
 ): Grid => {
   const laneRuns = laneRunsOf(headers)

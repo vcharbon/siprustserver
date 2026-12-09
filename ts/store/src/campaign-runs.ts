@@ -71,13 +71,13 @@ export interface KeptCell {
   readonly lane: string
 }
 
+/** The characters of a result's error detail a thin read keeps. */
+export const THIN_DETAIL = 4000
+
 /**
  * How much of each run a read loads. Absent, everything: every line in full,
  * every result, every case's about whole.
  */
-/** The characters of a result's error detail a thin read keeps. */
-export const THIN_DETAIL = 4000
-
 export interface ReadScope {
   /**
    * `thin`: every line's name, source, answer and marks, the detail of a

@@ -67,7 +67,7 @@ const VIEW: Campaign = {
 /** The grid page of `VIEW`'s runs as the server answers it: per run and lane, one code per case in `VIEW.cases`' order. */
 const PAGE: CampaignGridPage = {
   runs: [1, 2, 3],
-  earlier: false,
+  earlier: null,
   lanes: ["lane-x", "lane-y"],
   cases: VIEW.cases,
   cells: [

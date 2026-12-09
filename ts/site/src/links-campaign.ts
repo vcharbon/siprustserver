@@ -153,7 +153,7 @@ export const campaignOverview = Effect.fn("Links.campaignOverview")(function*(
       yield* caseSection(caseId, known, origin),
       ...laneSections,
       historySection(view, caseId),
-      pageData(view, capture, origin)
+      pageData(view, capture, origin, CampaignResults.caseNameOf(caseId).ref)
     ]
   } satisfies Overview
 })
@@ -262,14 +262,25 @@ const historySection = (view: View, caseId: string): OverviewSection => ({
 })
 
 /** The page's own JSON, sized: the landing of the environment read. */
-const pageData = (view: Landing | View, capture: string, origin: string): OverviewSection => ({
-  heading: "Page data (JSON)",
-  lines: [],
-  links: [{
-    label: sized("campaign landing: the run read and the run compared, each lane's results and failed checks", JSON.stringify(view).length),
-    href: absolute(origin, `/api/campaign/${segment(capture)}${view.env === null ? "" : `?env=${segment(view.env)}`}`)
-  }]
-})
+/** The page's JSON read: the landing, or the open case's runs where `ref` names the case. */
+const pageData = (view: Landing | View, capture: string, origin: string, ref?: string): OverviewSection => {
+  const pairs: Array<[string, string]> = [
+    ...(ref === undefined ? [] : [["ref", ref] as [string, string]]),
+    ...(view.env === null ? [] : [["env", view.env] as [string, string]])
+  ]
+  const query = new URLSearchParams(pairs).toString()
+  const label = ref === undefined
+    ? "campaign landing: the run read and the run compared, each lane's results and failed checks"
+    : "the open case's runs: each lane's results, lines and failed checks"
+  return {
+    heading: "Page data (JSON)",
+    lines: [],
+    links: [{
+      label: sized(label, JSON.stringify(view).length),
+      href: absolute(origin, `/api/campaign/${segment(capture)}${ref === undefined ? "" : "/case"}${query === "" ? "" : `?${query}`}`)
+    }]
+  }
+}
 
 /** How many cells of `outcomes` (grid codes) passed, of those that ran. */
 const passedOf = (outcomes: string): string => {

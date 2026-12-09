@@ -1,8 +1,8 @@
 /**
  * A campaign page's landing, replays and grid page as pure reads of stored
  * runs: the newest replay of a cell stands, the grid holds one code per case
- * and lane run, and a landing's size grows with the cases and lanes of the
- * two runs it carries, never with the runs retained.
+ * and lane run, a streak and a compared run read brief, and a landing keys
+ * each line once, its bytes growing with its cases alone.
  */
 import { CampaignResults as Results } from "@sip/store"
 import type { Verification } from "@sip/contracts"
@@ -98,10 +98,10 @@ describe("a campaign landing", () => {
 
   it("answers a grid page as one code per case, oldest run first, a case its lane did not run a dash", () => {
     const runs = [run(2, [result("fam-a/one", true), result("fam-b/two", false)]), run(1, [result("fam-a/one", false)])]
-    const grid = CampaignLanding.gridOf(FACTS, runs.map(headerOf), outcomesOf(runs), runs, true, undefined)
+    const grid = CampaignLanding.gridOf(FACTS, runs.map(headerOf), outcomesOf(runs), runs, 1, undefined)
     expect([grid.runs, grid.earlier, grid.lanes, grid.cases.map((c) => c.caseId)]).toEqual([
       [1, 2],
-      true,
+      1,
       ["lane-x", "lane-y"],
       ["fam-a/one", "fam-b/two"]
     ])
@@ -113,13 +113,17 @@ describe("a campaign landing", () => {
     ])
   })
 
-  it("reads a streak over the cases that failed a check, each run holding only the results that judged a call", () => {
+  it("reads a streak over the cases that failed, an error among them, each result brief", () => {
     const errored: Results.Result = { ...result("fam-a/three", false), passed: false, errorKind: "refused", errorDetail: "cap" }
     const runs = [run(3, [result("fam-a/one", true), result("fam-a/two", false), errored])]
     expect(Results.outcomeOf(errored)).toBe("error")
-    expect(CampaignLanding.failingOf(outcomesOf(runs))).toEqual(["fam-a/one"])
+    expect(CampaignLanding.failingOf(outcomesOf(runs))).toEqual(["fam-a/one", "fam-a/three"])
     const streak = CampaignLanding.streaksOf(runs).runs[0]!.lanes[0]!.results
-    expect(streak.map((r) => [r.caseId, r.outcome])).toEqual([["fam-a/one", "failure"], ["fam-a/two", "pass"]])
+    expect(streak.map((r) => [r.caseId, r.outcome, r.cell, r.lines.length])).toEqual([
+      ["fam-a/one", "failure", null, 2],
+      ["fam-a/two", "pass", null, 2],
+      ["fam-a/three", "error", null, 2]
+    ])
   })
 
   it("lists its cases without what only the case read shows", () => {
@@ -130,15 +134,13 @@ describe("a campaign landing", () => {
     expect(landing.cases.map((c) => [c.title, c.description, c.links, c.source])).toEqual([["One", null, [], null]])
   })
 
-  it("keys each line once, so its bytes grow with the cases of the two runs it carries, not with the runs retained", () => {
-    const bytesOf = (cases: number, retained: number) => {
+  it("keys each line once, so its bytes grow with its cases alone", () => {
+    const bytesOf = (cases: number) => {
       const results = casesOf(cases).map((caseId, at) => result(caseId, at % 5 === 0))
-      const runs = Array.from({ length: retained }, (_, at) => run(1000 + retained - at, results))
-      const landing = CampaignLanding.overviewOf(FACTS, IDENTITY, [], { run: runs[0], vs: runs[1] }, [], undefined)
+      const landing = CampaignLanding.overviewOf(FACTS, IDENTITY, [], { run: run(2, results), vs: run(1, results) }, [], undefined)
       expect(landing.lineTable.length).toBe(3)
       return JSON.stringify(Schema.encodeSync(CampaignOverview)(landing)).length
     }
-    expect(bytesOf(1000, 60)).toBe(bytesOf(1000, 2))
-    expect(bytesOf(1000, 2)).toBeLessThan(bytesOf(100, 2) * 11)
+    expect(bytesOf(1000)).toBeLessThan(bytesOf(100) * 11)
   })
 })

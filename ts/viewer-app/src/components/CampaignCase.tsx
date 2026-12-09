@@ -40,7 +40,7 @@ export const CampaignCase = ({ landing, caseId, lanes, delta, onClose, onDelta, 
   }
   return (
     <>
-      <CaseHistory view={view} caseId={caseId} lanes={lanes} onClose={onClose} onDelta={onDelta} />
+      <CaseHistory view={view} total={view.total} caseId={caseId} lanes={lanes} onClose={onClose} onDelta={onDelta} />
       {delta !== undefined && <CheckDelta view={view} caseId={caseId} run={delta.run} lane={delta.lane} onClose={onCloseDelta} />}
     </>
   )

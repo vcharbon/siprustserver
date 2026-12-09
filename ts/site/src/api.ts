@@ -1821,7 +1821,7 @@ export const CampaignOverview = Schema.Struct({
   runs: Schema.Array(CampaignHeader),
   /** The run read; null where the environment holds no run. */
   run: Schema.NullOr(CampaignKeyedRun),
-  /** The run compared; null where none is earlier. */
+  /** The run compared, each result brief (no cell, log, attempt or check value); null where none is earlier. */
   vs: Schema.NullOr(CampaignKeyedRun),
   lineTable: Schema.Array(CampaignLineKey),
   replays: Schema.Array(CampaignReplay),
@@ -1831,8 +1831,8 @@ export const CampaignOverview = Schema.Struct({
 
 /**
  * The full runs before the run read, newest first, at most the limit, each
- * with the results of every case one of them or the run read failed: what a
- * failing check's streak is read over.
+ * with the brief results of every case the run read failed: what a failing
+ * check's streak is read over.
  */
 export const CampaignStreaks = Schema.Struct({
   runs: Schema.Array(CampaignKeyedRun),
@@ -1842,11 +1842,12 @@ export const CampaignStreaks = Schema.Struct({
 /**
  * A page of the run grid: full runs oldest first (the run asked among them)
  * and, per run and lane, one code per case of `cases` in its order (`p` pass,
- * `f` failure, `e` error, `-` not run); `earlier` where older full runs exist.
+ * `f` failure, `e` error, `-` not run); `earlier` the run the next older page
+ * reads before, null where no older full run exists.
  */
 export const CampaignGrid = Schema.Struct({
   runs: Schema.Array(Schema.Number),
-  earlier: Schema.Boolean,
+  earlier: Schema.NullOr(Schema.Number),
   lanes: Schema.Array(Schema.String),
   cases: Schema.Array(CampaignCase),
   cells: Schema.Array(Schema.Struct({ run: Schema.Number, lane: Schema.String, outcomes: Schema.String }))

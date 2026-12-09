@@ -313,7 +313,7 @@ describe.skipIf(!Server.served)("the campaign record", () => {
           result(one, {
             passed: false,
             verifications: [passing, failing("call", PAI)],
-            mainError: { kind: "failed", rule: CampaignResults.ERROR_RULE, rfc: null, step: null, expected: null, detail: long }
+            mainError: { kind: "failure", rule: CampaignResults.ERROR_RULE, rfc: null, step: null, expected: null, detail: long }
           }),
           result(sibling, { verifications: [passing] }),
           result(prefixed, { verifications: [passing] })

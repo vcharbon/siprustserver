@@ -121,7 +121,11 @@ const Summary = ({ landing }: { readonly landing: CampaignOverview }): JSX.Eleme
   const view: Campaign = useMemo(() => summaryOf(landing, earlier), [landing, earlier])
   const replays = useMemo(() => replaysOf(landing), [landing])
   const update = (patch: Partial<CampaignState>) => setState((now) => ({ ...now, ...patch }))
-  useEffect(() => setQuery(paramsOf({ ...state, env: landing.env ?? undefined })), [state, landing.env])
+  const asked = readState(query)
+  useEffect(() => {
+    setQuery(paramsOf({ ...state, env: landing.env ?? undefined }))
+    if (state.run !== asked.run || state.vs !== asked.vs) window.dispatchEvent(new PopStateEvent("popstate"))
+  }, [state, landing.env])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return

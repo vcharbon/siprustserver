@@ -1348,10 +1348,13 @@ export interface CampaignStreaks {
   readonly lineTable: readonly CampaignLineKey[]
 }
 
-/** A page of the run grid: full runs oldest first and per run and lane one outcome code per case (`p`, `f`, `e`, `-`). */
+/**
+ * A page of the run grid: full runs oldest first and per run and lane one outcome code per case (`p`, `f`, `e`, `-`);
+ * `earlier` the run the next older page reads before, null where none is older.
+ */
 export interface CampaignGridPage {
   readonly runs: readonly number[]
-  readonly earlier: boolean
+  readonly earlier: number | null
   readonly lanes: readonly string[]
   readonly cases: readonly CampaignCase[]
   readonly cells: ReadonlyArray<{ readonly run: number; readonly lane: string; readonly outcomes: string }>
