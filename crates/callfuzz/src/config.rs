@@ -65,6 +65,9 @@ pub struct FuzzConfig {
     /// The chance in a hundred each party has a video stream it offers or
     /// accepts ([`scenario_harness::actor::Video`]).
     pub video_pct: u64,
+    /// The chance in a hundred each party states PCMU, PCMA and
+    /// telephone-event as its audio codecs ([`scenario_harness::actor::Codecs`]).
+    pub codec_pct: u64,
     /// A payload call's INVITE may spell its header block under lawful
     /// oddities ([`scenario_harness::head_quirks`]).
     pub odd_heads: bool,
@@ -155,6 +158,7 @@ impl Default for FuzzConfig {
             all_chars: false,
             ugly_bodies: true,
             video_pct: 20,
+            codec_pct: 20,
             odd_heads: true,
             decorations: true,
             lossy: false,

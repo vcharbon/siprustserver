@@ -11,9 +11,12 @@
 //! ([`streams::fit`]).
 
 mod answer;
+mod codecs;
 mod streams;
 
 use std::collections::{HashMap, HashSet};
+
+pub use codecs::{CodecChange, Codecs};
 
 use crate::ServerTxn;
 
@@ -102,17 +105,21 @@ pub(super) struct Sessions {
     /// The party took its video stream down: it offers it disabled and
     /// answers an offered one disabled.
     video_removed: bool,
+    /// The audio codecs it started the call with, and the ones it states now.
+    initial_codecs: Codecs,
+    codecs: Codecs,
 }
 
 impl Sessions {
-    /// A party whose video stream starts as `video`.
-    pub(super) fn new(video: Video) -> Self {
-        Self { video, ..Self::default() }
+    /// A party whose video stream starts as `video` and its audio codecs as
+    /// `codecs`.
+    pub(super) fn new(video: Video, codecs: Codecs) -> Self {
+        Self { video, initial_codecs: codecs, codecs, ..Self::default() }
     }
 
     /// The party's INVITE offering `own`, before any dialog exists.
     pub(super) fn invite(&mut self, own: &str) -> String {
-        let own = self.with_video(own, self.video.offers);
+        let own = self.with_video(&codecs::applied(own, self.codecs), self.video.offers);
         let (version, rest) = split_origin(&own);
         let version = version.unwrap_or(0);
         self.invite = Some(Sent { version, rest, answers: None });
@@ -126,6 +133,11 @@ impl Sessions {
         self.video_removed = !add;
     }
 
+    /// The party changes its audio codecs by `change` from here.
+    pub(super) fn codecs(&mut self, change: CodecChange) {
+        self.codecs = self.codecs.changed(change, self.initial_codecs);
+    }
+
     /// The party holds its session as `stance` from here.
     pub(super) fn hold(&mut self, stance: Stance) {
         self.stance = stance;
@@ -135,6 +147,7 @@ impl Sessions {
     pub(super) fn offer(&mut self, dialog: DialogKey, own: &str) -> String {
         let previous = self.dialogs.get(&dialog).or(self.invite.as_ref());
         let layout = previous.map(|p| streams::slots(&p.rest)).unwrap_or_default();
+        let own = &codecs::applied(own, self.codecs);
         let own = match layout.is_empty() {
             true => self.with_video(own, self.video.offers),
             false => {
@@ -149,6 +162,7 @@ impl Sessions {
     /// The party's answer on `dialog` to `offer`, out of its own description
     /// `own`; `own` itself where the offer does not read as a description.
     pub(super) fn answer(&mut self, dialog: DialogKey, own: &str, offer: &[u8]) -> String {
+        let own = &codecs::applied(own, self.codecs);
         let own = self.stated(&self.with_video(own, self.wants_video()));
         let text = answer::answer(&own, offer).unwrap_or(own);
         self.answered.insert((dialog.clone(), offer.to_vec()));

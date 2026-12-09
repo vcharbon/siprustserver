@@ -9,7 +9,7 @@
 
 use scenario_harness::actor::framing::{Extra, Framing, NoOffer};
 use scenario_harness::actor::ugly_framing::{Quirk, Quirks};
-use scenario_harness::actor::{originating_role, ActorCall, Video};
+use scenario_harness::actor::{originating_role, ActorCall, Codecs, Video};
 
 use crate::{FuzzConfig, Rng};
 
@@ -55,9 +55,11 @@ pub fn framing(rng: &mut Rng, ugly: bool) -> Framing {
     }
 }
 
-/// With `config.offer_pct` percent, draw the caller's offer mode and each
-/// party's framing on `call`, each change named in `notes`. Only a caller
-/// whose INVITE offers is given another offer mode.
+/// Draw each party's video stream and audio codecs on `call` at
+/// `config.video_pct` and `config.codec_pct` percent, then, with
+/// `config.offer_pct` percent, the caller's offer mode and each party's
+/// framing, each change named in `notes`. Only a caller whose INVITE offers
+/// is given another offer mode.
 pub fn draw_media(
     rng: &mut Rng,
     call: &mut ActorCall,
@@ -69,6 +71,10 @@ pub fn draw_media(
             let video = Video { offers: rng.chance(50), accepts: rng.chance(70) };
             actor.media = actor.media.with_video(video);
             notes.push(format!("video({}):{}", actor.role, video_label(video)));
+        }
+        if actor.media.has_media() && rng.chance(config.codec_pct) {
+            actor.media = actor.media.with_codecs(Codecs::Wide { te: 101 });
+            notes.push(format!("codecs({}):wide", actor.role));
         }
     }
     if !rng.chance(config.offer_pct) {

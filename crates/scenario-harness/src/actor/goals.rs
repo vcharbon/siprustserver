@@ -153,6 +153,10 @@ pub enum GoalStep {
     /// the session on the confirmed dialog by `by` (RFC 3264 §8.1, §8.2),
     /// opening and advancing as [`GoalStep::Hold`] does.
     Stream { add: bool, by: Reoffer },
+    /// Change the endpoint's audio codecs by `change`, then re-offer the
+    /// session on the confirmed dialog by `by` (RFC 3264 §8.3.2), opening and
+    /// advancing as [`GoalStep::Hold`] does.
+    Codecs { change: super::CodecChange, by: Reoffer },
     /// Send `method` on an EARLY dialog, before the INVITE's final: a caller on
     /// its pending INVITE's early dialog, a [`Disposition::Held`](super::Disposition::Held) callee on the
     /// early dialog of `fork` (`None`: its own tag) once that dialog's
@@ -332,6 +336,7 @@ impl GoalStep {
             GoalStep::UpdateEarly => "update_early",
             GoalStep::Hold { .. } => "hold",
             GoalStep::Stream { .. } => "stream",
+            GoalStep::Codecs { .. } => "codecs",
             GoalStep::EarlyRequest { .. } => "early_request",
             GoalStep::Ring { .. } => "ring",
             GoalStep::Provisional(_) => "provisional",

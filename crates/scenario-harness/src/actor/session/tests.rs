@@ -72,7 +72,7 @@ fn m_lines(sdp: &str) -> Vec<&str> {
 
 #[test]
 fn a_party_that_accepts_video_answers_it_and_keeps_it_in_its_next_offer() {
-    let mut s = Sessions::new(super::Video { offers: false, accepts: true });
+    let mut s = Sessions::new(super::Video { offers: false, accepts: true }, super::Codecs::Own);
     let d = || DialogKey::of("t1", "t2");
     let answer = s.answer(d(), OWN, &av_offer(10010));
     assert_eq!(m_lines(&answer), ["m=audio 20000 RTP/AVP 0", "m=video 20010 RTP/AVP 31"]);
@@ -110,7 +110,7 @@ fn a_party_adds_its_video_then_takes_it_down_in_the_same_slot() {
 
 #[test]
 fn a_video_offering_party_s_invite_carries_both_streams_on_distinct_ports() {
-    let mut s = Sessions::new(super::Video { offers: true, accepts: true });
+    let mut s = Sessions::new(super::Video { offers: true, accepts: true }, super::Codecs::Own);
     let invite = s.invite(OWN);
     assert_eq!(m_lines(&invite), ["m=audio 20000 RTP/AVP 0 8", "m=video 20010 RTP/AVP 31 34"]);
     let two_audio =
@@ -121,7 +121,7 @@ fn a_video_offering_party_s_invite_carries_both_streams_on_distinct_ports() {
 
 #[test]
 fn a_party_that_only_accepts_video_offers_none_of_its_own() {
-    let mut s = Sessions::new(super::Video { offers: false, accepts: true });
+    let mut s = Sessions::new(super::Video { offers: false, accepts: true }, super::Codecs::Own);
     assert_eq!(m_lines(&s.invite(OWN)), ["m=audio 20000 RTP/AVP 0 8"]);
     let first = s.offer(DialogKey::of("t1", "t2"), OWN);
     assert_eq!(m_lines(&first), ["m=audio 20000 RTP/AVP 0 8"]);
@@ -129,7 +129,7 @@ fn a_party_that_only_accepts_video_offers_none_of_its_own() {
 
 #[test]
 fn an_answer_a_later_offer_changed_is_superseded() {
-    let mut s = Sessions::new(super::Video { offers: true, accepts: true });
+    let mut s = Sessions::new(super::Video { offers: true, accepts: true }, super::Codecs::Own);
     let d = || DialogKey::of("t1", "t2");
     let invite_offer = offer("0");
     s.answer(d(), OWN, &invite_offer);
@@ -138,4 +138,20 @@ fn an_answer_a_later_offer_changed_is_superseded() {
     assert!(s.superseded(&d(), &invite_offer), "an UPDATE changed the session since");
     assert!(!s.superseded(&d(), &offer("8")), "an offer never answered is no repeat");
     assert!(!s.superseded(&DialogKey::of("t1", "t3"), &invite_offer), "another dialog");
+}
+
+#[test]
+fn a_party_narrows_its_codecs_then_restores_them_each_a_new_version() {
+    let mut s = Sessions::new(super::Video::default(), super::Codecs::Wide { te: 101 });
+    let d = || DialogKey::of("t1", "t2");
+    let first = s.offer(d(), OWN);
+    assert_eq!(m_lines(&first), ["m=audio 20000 RTP/AVP 0 8 101"]);
+    s.codecs(super::CodecChange::Narrow);
+    let narrowed = s.offer(d(), OWN);
+    assert_eq!((m_lines(&narrowed), version(&narrowed)), (vec!["m=audio 20000 RTP/AVP 0"], "2"));
+    assert_eq!(m_lines(&s.answer(d(), OWN, &offer("0 8"))), ["m=audio 20000 RTP/AVP 0"]);
+    s.codecs(super::CodecChange::Restore);
+    let restored = s.offer(d(), OWN);
+    assert_eq!(m_lines(&restored), ["m=audio 20000 RTP/AVP 0 8 101"]);
+    assert!(restored.contains("a=rtpmap:101 telephone-event/8000\r\n"), "{restored}");
 }

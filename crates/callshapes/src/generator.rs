@@ -8,7 +8,7 @@
 //! tables, the SUT's own checks) turn a wrong state it reaches into a failure
 //! without a rule written for that cell.
 
-use scenario_harness::actor::{Reoffer, Stance};
+use scenario_harness::actor::{CodecChange, Reoffer, Stance};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -77,6 +77,12 @@ pub enum AfterAnswer {
     Video,
     /// The sender adds a video stream by UPDATE, then takes it down.
     VideoUpdate,
+    /// The sender narrows its audio codecs to PCMU by re-INVITE, then
+    /// restores them.
+    Narrow,
+    /// The sender moves telephone-event to another payload type by UPDATE,
+    /// then restores its codecs.
+    Renumber,
 }
 
 /// The blind transfer (RFC 3515) the callee makes once the call is answered
@@ -137,7 +143,7 @@ pub struct Cell {
 
 const SENDERS: [Sender; 2] = [Sender::Caller, Sender::Callee];
 const EARLIES: [Early; 3] = [Early::None, Early::Update, Early::Info];
-const AFTERS: [AfterAnswer; 11] = [
+const AFTERS: [AfterAnswer; 13] = [
     AfterAnswer::Reinvite,
     AfterAnswer::Update,
     AfterAnswer::Options,
@@ -149,6 +155,8 @@ const AFTERS: [AfterAnswer; 11] = [
     AfterAnswer::HoldUpdate,
     AfterAnswer::Video,
     AfterAnswer::VideoUpdate,
+    AfterAnswer::Narrow,
+    AfterAnswer::Renumber,
 ];
 const WINNERS: [Winner; 4] = [Winner::Sole, Winner::First, Winner::Later, Winner::Unrung];
 const RELIABLES: [bool; 2] = [false, true];
@@ -308,6 +316,12 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         }
         AfterAnswer::Video => Some(Script::Video { by: Reoffer::Reinvite }),
         AfterAnswer::VideoUpdate => Some(Script::Video { by: Reoffer::Update }),
+        AfterAnswer::Narrow => {
+            Some(Script::Codecs { change: CodecChange::Narrow, by: Reoffer::Reinvite })
+        }
+        AfterAnswer::Renumber => {
+            Some(Script::Codecs { change: CodecChange::Renumber, by: Reoffer::Update })
+        }
         AfterAnswer::Bye => None,
         AfterAnswer::GlareReinvite => {
             stages.push(glare(reinvite, reinvite));
@@ -422,6 +436,8 @@ impl fmt::Display for Cell {
             AfterAnswer::HoldUpdate => "hold-update",
             AfterAnswer::Video => "video",
             AfterAnswer::VideoUpdate => "video-update",
+            AfterAnswer::Narrow => "narrow",
+            AfterAnswer::Renumber => "renumber",
         };
         let winner = match self.winner {
             Winner::Sole => "sole",

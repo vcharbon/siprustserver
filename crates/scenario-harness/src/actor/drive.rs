@@ -136,6 +136,10 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
             st.sessions.stream(add);
             reoffer(st, by).await?;
         }
+        GoalStep::Codecs { change, by } => {
+            st.sessions.codecs(change);
+            reoffer(st, by).await?;
+        }
         // An in-dialog UPDATE (RFC 3311) carrying this leg's offer: send it, open
         // the Update obligation; its 200 closes it (no ACK) and stamps
         // `on_update_ok` (see `react_response`).

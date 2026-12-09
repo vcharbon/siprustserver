@@ -150,6 +150,8 @@ pub struct MediaState {
     no_offer: Option<super::framing::NoOffer>,
     /// The endpoint's video stream.
     video: super::session::Video,
+    /// The endpoint's audio codecs.
+    codecs: super::session::Codecs,
 }
 
 impl MediaState {
@@ -211,6 +213,16 @@ impl MediaState {
     /// The endpoint's video stream.
     pub(super) fn video(&self) -> super::session::Video {
         self.video
+    }
+
+    /// The same endpoint stating `codecs` as its audio codecs.
+    pub fn with_codecs(self, codecs: super::session::Codecs) -> Self {
+        Self { codecs, ..self }
+    }
+
+    /// The endpoint's audio codecs.
+    pub(super) fn codecs(&self) -> super::session::Codecs {
+        self.codecs
     }
 
     /// Whether this endpoint negotiates a session: it has an offer or an answer.

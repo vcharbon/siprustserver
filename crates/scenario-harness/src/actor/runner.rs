@@ -325,7 +325,10 @@ impl<'c> ActorState<'c> {
             rerung: 0,
             unpracked: HashMap::new(),
             late_loser: None,
-            sessions: Box::new(super::session::Sessions::new(spec.media.video())),
+            sessions: Box::new(super::session::Sessions::new(
+                spec.media.video(),
+                spec.media.codecs(),
+            )),
             early_dialogs: HashMap::new(),
             pracked_rseqs: HashSet::new(),
             trains: Default::default(),

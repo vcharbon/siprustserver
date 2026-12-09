@@ -21,8 +21,8 @@ use std::time::Duration;
 pub use scenario_harness::actor::ForkWinner;
 use scenario_harness::actor::{
     phase, provisional_lost, ActorCall, ActorScenario, ActorSpec, Barrier, Branch, CtxFeed,
-    Disposition, Ending, Expect, Feed, Goal, GoalStep, LegPhase, MediaState, SettleBarrier, Stance,
-    StateInner, SUBFLOW_EARLY,
+    Disposition, Ending, Expect, Feed, Goal, GoalStep, LegPhase, MediaState, SettleBarrier,
+    StateInner,
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
@@ -39,8 +39,8 @@ pub(crate) use build::Build;
 pub use script::Script;
 pub use transfer::Hangup;
 
+use barriers::declined;
 pub(crate) use barriers::{answered, established_pred};
-use barriers::{declined, finalled, renegs_reached};
 use barriers::{ringing, ringing_cancel};
 
 /// How the call is established — the first pipeline stage, which mints the
@@ -875,94 +875,6 @@ impl ShapePlan {
             }
         }
         Ok(())
-    }
-
-    fn compile_script(&self, env: &CallEnv<'_>, b: &mut Build, script: &Script, by: Party) {
-        let role = b.role(by);
-        let caller = by == Party::Caller;
-        match *script {
-            Script::Reinvite { n } => {
-                // C6: serialize N delayed-offer re-INVITE cycles. Cycle 0 fires
-                // on the incoming gate; cycle `i` (i>=1) waits until the leg has
-                // COMPLETED i prior renegotiations, counted on from the ones it
-                // completed before this script (its early UPDATEs included), so
-                // no two re-INVITEs are ever in flight (that would glare into a
-                // 491). `reneg_count` is the cardinality of the leg's grow-only
-                // completed-reneg set (state.rs `RenegCompleted`).
-                let base = b.add_renegs(role, 0);
-                for i in 0..n {
-                    let guard = if i == 0 {
-                        b.gate.clone()
-                    } else {
-                        renegs_reached("reinvited", role, base + i)
-                    };
-                    let goal = Goal::new(guard, GoalStep::Reinvite).after(env.reinvite_gap);
-                    b.goals_mut(role).push(goal);
-                }
-                if caller {
-                    b.caller_feed.on_reinvite_ok =
-                        Feed::new(Some("time_to_reinvite_200"), Some("reinvited"));
-                }
-                b.gate = renegs_reached("reinvited", role, b.add_renegs(role, n));
-            }
-            Script::UpdatePostConnect => {
-                let goal = Goal::new(b.gate.clone(), GoalStep::Update).after(env.reinvite_gap);
-                b.goals_mut(role).push(goal);
-                if caller {
-                    b.caller_feed.on_update_ok =
-                        Feed::new(Some("time_to_update_200"), Some("updated"));
-                }
-                b.gate = renegs_reached("updated", role, b.add_renegs(role, 1));
-            }
-            // C5 (RFC 3311 §5.1): the caller UPDATEs the reliable EARLY dialog
-            // BEFORE the final 200 (validate() guarantees a caller script on
-            // Establishment::Reliable — bob is a ReliableAnswer callee we upgrade
-            // to hold its INVITE 200 until the UPDATE completes). The UPDATE
-            // fires once the caller is Early (the 183 is in + PRACKed); the gate
-            // stays `established`.
-            Script::UpdateEarly => {
-                let early = |s: &StateInner| s.leg("alice").subflow(SUBFLOW_EARLY).is_some();
-                b.caller_goals
-                    .push(Goal::new(Barrier::pred("early", early), GoalStep::UpdateEarly));
-                b.caller_feed.on_update_ok = Feed::new(Some("time_to_update_200"), Some("updated"));
-                b.callee_mut("bob").disposition = Disposition::ReliableAnswerEarlyUpdate;
-                b.add_renegs("alice", 1);
-            }
-            Script::KeepaliveOnce => {
-                let goal = Goal::new(b.gate.clone(), GoalStep::Options);
-                b.goals_mut(role).push(goal);
-                if caller {
-                    b.caller_feed.on_options_ok =
-                        Feed::new(Some("time_to_options_200"), Some("keepalive_ack"));
-                }
-                b.gate = finalled("pinged", role, "OPTIONS", b.add_ping(role));
-            }
-            Script::KeepaliveLoop => {
-                let step =
-                    GoalStep::EveryOptions { cadence: env.options_cadence, hold: env.options_hold };
-                let goal = Goal::new(b.gate.clone(), step);
-                b.goals_mut(role).push(goal);
-                if caller {
-                    b.caller_feed.on_options_ok =
-                        Feed::new(Some("time_to_options_200"), Some("keepalive_ack"));
-                }
-            }
-            Script::Hold { stance, by } => {
-                let resume = GoalStep::Hold { stance: Stance::Active, by };
-                b.and_back(role, env, GoalStep::Hold { stance, by }, resume, ["held", "resumed"]);
-            }
-            Script::Video { by } => {
-                let (add, remove) =
-                    (GoalStep::Stream { add: true, by }, GoalStep::Stream { add: false, by });
-                b.and_back(role, env, add, remove, ["video-added", "video-removed"]);
-            }
-            Script::Ping => {
-                let n = b.add_ping(role);
-                let goal = Goal::new(b.gate.clone(), probe::probe(role, n)).after(env.reinvite_gap);
-                b.goals_mut(role).push(goal);
-                b.gate = finalled("pinged", role, "OPTIONS", n);
-            }
-        }
     }
 }
 

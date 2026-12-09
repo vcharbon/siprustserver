@@ -125,7 +125,7 @@ pub use lost_provisional::provisional_lost;
 pub use observe::{ReceivedMessage, ReceptionContext, ReceptionObserver};
 pub use pacing::{Dwell, Pacing};
 pub use probe::{probe_mark, PROBE_HEADER};
-pub use session::{Reoffer, Stance, Video};
+pub use session::{CodecChange, Codecs, Reoffer, Stance, Video};
 pub use settle::{SettleBarrier, SettleVerdict, T1};
 pub use spec::{
     originating_role, run_actor_scenario, run_actor_scenario_observed, run_built_actor_call,
