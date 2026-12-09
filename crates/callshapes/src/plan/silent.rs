@@ -36,7 +36,8 @@ pub(super) fn caller_rang() -> Barrier {
     Barrier::pred("ringing", |s| s.leg_rang("alice"))
 }
 
-/// The caller's own BYE ended her dialog: no BYE reached her first.
+/// The caller's own BYE ended her dialog: no BYE reached her first, so the
+/// system under test ended nothing on its own (RFC 3261 §15).
 pub(super) fn caller_hung_up() -> BarrierPhase {
     let hung_up = |s: &StateInner| {
         s.leg_at_least("alice", LegPhase::Terminated) && !s.leg_received_method("alice", "BYE")

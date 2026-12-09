@@ -3,7 +3,7 @@
 use scenario_harness::actor::{Feed, Goal, GoalStep};
 use scenario_harness::realcall::CallEnv;
 
-use super::{silent, Build, ByeFeed, CancelAt, DwellKnob, ShapePlan};
+use super::{silent, Build, ByeFeed, CancelAt, DwellKnob, Hangup, ShapePlan, Stage, Transfer};
 
 /// How the call ends. Terminal establishments take [`Teardown::None`]; every
 /// other chain MUST hang up (the repo-wide "properly terminated" rule).
@@ -47,12 +47,23 @@ pub enum Teardown {
 }
 
 impl ShapePlan {
+    /// Whether the transferor's hang-up before the target answers ends the
+    /// call: the system under test then BYEs the caller.
+    fn transferor_ends_call(&self) -> bool {
+        let early = Some(Hangup::BeforeTargetAnswer);
+        self.stages.iter().any(
+            |st| matches!(st, Stage::Transfer(Transfer::Blind { hangup, .. }) if *hangup == early),
+        )
+    }
+
     /// The answer placed, or the CANCEL compiled with it, then the teardown's
     /// goals. A crossing BYE has the caller and the winning callee BYE on the
     /// same gate after the same dwell, so the two BYEs cross (RFC 3261
     /// §15.1.2), each reactor answering the peer's while its own is in flight.
-    /// A CANCEL, a silent party's give-up and a terminal establishment
-    /// (`validate` admits [`Teardown::None`] there only) add no goal.
+    /// A caller's BYE must be what ended her dialog, unless the transferor's
+    /// early hang-up ended the call. A CANCEL, a silent party's give-up and a
+    /// terminal establishment (`validate` admits [`Teardown::None`] there only)
+    /// add no goal.
     pub(super) fn compile_teardown(&self, env: &CallEnv<'_>, b: &mut Build) {
         if let Teardown::Cancel(at) = self.teardown {
             crate::held::compile_cancel(env, b, at);
@@ -75,6 +86,9 @@ impl ShapePlan {
                     ByeFeed::CheckpointOnly => Feed::new(Some("time_to_bye_200"), None),
                     ByeFeed::NoFeed => Feed::default(),
                 };
+                if !self.transferor_ends_call() {
+                    b.phases.push(silent::caller_hung_up());
+                }
             }
             Teardown::CrossingBye { after } => {
                 let dwell = after.resolve(env);
