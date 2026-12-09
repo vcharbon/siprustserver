@@ -1,6 +1,6 @@
 //! The one walk over the wire every round-reading rule of the family reads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sip_message::sniff;
 
@@ -108,7 +108,11 @@ impl<'a> Reading<'a> {
         };
         let parties = Parties::of(msgs);
         let mut agents: BTreeMap<AgentKey<'a>, AgentState<'a>> = BTreeMap::new();
+        let mut reliables = BTreeSet::new();
         for (mi, msg) in msgs.iter().enumerate() {
+            if !first_copy_of_reliable(&mut reliables, msg) {
+                continue;
+            }
             let (sender, taker) = (parties.sent_by(msg), parties.took(msg));
             seen.absorb(&mut agents, mi, msg, sender, true);
             if taker != sender {
@@ -427,4 +431,21 @@ impl<'a> Reading<'a> {
             round: outcome,
         });
     }
+}
+
+/// Whether `msg` is anything but a reliable provisional whose `RSeq` its
+/// sender already sent on that transaction and dialog. Such a copy is that
+/// provisional re-sent, which its taker discards (RFC 3262 §4): it states no
+/// new act, even where the live view leaves it unmarked (ADR-0072).
+fn first_copy_of_reliable<'a>(
+    sent: &mut BTreeSet<(&'a str, &'a str, Option<&'a str>, u32, u64)>,
+    msg: &'a Msg,
+) -> bool {
+    let Kind::Response { status } = msg.kind else { return true };
+    let rseq = (101..200)
+        .contains(&status)
+        .then(|| msg.head.as_deref().and_then(sniff::rseq_of))
+        .flatten();
+    let Some(rseq) = rseq else { return true };
+    sent.insert((msg.src.as_str(), msg.call_id.as_str(), msg.to_tag.as_deref(), msg.cseq, rseq))
 }

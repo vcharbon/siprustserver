@@ -502,3 +502,52 @@ fn a_gap_left_by_an_offer_refused_once_then_accepted_stays_the_relay_s() {
     let f = origin_finding(&msgs, 13);
     assert!(f.violated() && !f.relayed, "{f:?}");
 }
+
+/// Bob's early UPDATE offer at version 1 over `answer_rseq`'s 180 at version 0,
+/// then a 180 under `then_rseq` carrying that version-0 answer again.
+fn a_180_after_an_early_update(then_rseq: u32) -> Vec<Msg> {
+    const BOB_REOFFER: &str = "v=0\r\n\
+o=bob 117241 1 IN IP4 10.0.0.2\r\n\
+s=-\r\n\
+c=IN IP4 10.0.0.2\r\n\
+t=0 0\r\n\
+m=audio 60790 RTP/AVP 8\r\n";
+    let reliable = |at_us, rseq: u32| Msg {
+        head: Some(head(
+            &status_line(180),
+            &format!("Require: 100rel\r\nRSeq: {rseq}\r\n"),
+            Some(AUDIO_ANSWER),
+        )),
+        ..resp(at_us, BOB, ALICE, 180, 1, "INVITE", Some(AUDIO_ANSWER))
+    };
+    let mut update = req(4, BOB, ALICE, "UPDATE", 1, Some("at"), Some(BOB_REOFFER));
+    update.from_tag = Some("bt".to_string());
+    let mut updated = resp(5, ALICE, BOB, 200, 1, "UPDATE", Some(AUDIO_OFFER));
+    updated.via_branch = update.via_branch.clone();
+    vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
+        reliable(2, 1),
+        req(3, ALICE, BOB, "PRACK", 2, Some("bt"), None),
+        update,
+        updated,
+        reliable(6, then_rseq),
+    ]
+}
+
+/// A reliable provisional re-sent under its `RSeq` is that provisional again,
+/// which its taker discards (RFC 3262 §4): no later description of its sender.
+#[test]
+fn a_reliable_provisional_re_sent_after_a_re_offer_states_nothing_new() {
+    let msgs = a_180_after_an_early_update(1);
+    assert!(violations(&SdpOriginContinuity, &msgs).is_empty());
+}
+
+/// A reliable provisional under a new `RSeq` is a new description: one carrying
+/// a version the sender already went past is flagged.
+#[test]
+fn a_new_reliable_provisional_under_an_older_version_is_flagged() {
+    let msgs = a_180_after_an_early_update(2);
+    let f = violations(&SdpOriginContinuity, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].anchor, 5);
+}
