@@ -194,6 +194,7 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         owed_answer,
         subscriptions,
         queued,
+        retry_waits,
     } = a;
     let compared = |r: &&RequestRecord| !r.is_keepalive();
     *our_tag == b.our_tag
@@ -218,6 +219,7 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         && *owed_answer == b.owed_answer
         && *subscriptions == b.subscriptions
         && *queued == b.queued
+        && same_option(retry_waits, &b.retry_waits, |x, y| same_record(x, y))
 }
 
 /// A request record, the rung of the 2xx ladder it holds left out.
@@ -281,6 +283,8 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         provisional,
         answer_preempted,
         ended_at_timer_b,
+        retries_left,
+        retry_of,
     } = a;
     let same_2xx = |x: &Unacked2xx, y: &Unacked2xx| {
         let Unacked2xx { dialog_tag, cseq, emission } = x;
@@ -298,6 +302,8 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         && *provisional == b.provisional
         && *answer_preempted == b.answer_preempted
         && *ended_at_timer_b == b.ended_at_timer_b
+        && *retries_left == b.retries_left
+        && *retry_of == b.retry_of
 }
 
 /// An earlier ACK, its 2xx's copy count and last re-ACKed copy left out

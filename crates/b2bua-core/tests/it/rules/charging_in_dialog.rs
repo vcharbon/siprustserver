@@ -98,7 +98,12 @@ fn reinvite(call: &call::Call, leg: &str, author: Option<&str>, add: Vec<Entry>)
     };
     super::fixtures::execute_on(
         call,
-        &[RuleAction::SendReinvite { leg_id: leg.into(), body: Some(body), add_headers: add }],
+        &[RuleAction::SendReinvite {
+            leg_id: leg.into(),
+            body: Some(body),
+            add_headers: add,
+            retry_refused: false,
+        }],
     )
 }
 

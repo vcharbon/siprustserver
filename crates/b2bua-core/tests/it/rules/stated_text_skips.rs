@@ -251,6 +251,7 @@ fn a_reinvite_stamping_a_single_valued_header_twice_leaves_without_it() {
                 sip_message::draft::Entry::raw(HeaderName::from("s"), SipStr::owned("two")),
                 sip_message::draft::Entry::raw(HeaderName::from("X-Kept"), SipStr::owned("fine")),
             ],
+            retry_refused: false,
         }],
     );
     let reinvite = sent_request(&result, "b-1");
@@ -272,6 +273,7 @@ fn a_reinvite_stamping_a_max_forwards_leaves_with_the_stacks_own() {
                 sip_message::draft::Entry::raw(HeaderName::MaxForwards, SipStr::owned("5")),
                 sip_message::draft::Entry::raw(HeaderName::from("X-Kept"), SipStr::owned("fine")),
             ],
+            retry_refused: false,
         }],
     );
     let reinvite = sent_request(&result, "b-1");

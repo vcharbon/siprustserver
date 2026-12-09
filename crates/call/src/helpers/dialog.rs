@@ -37,15 +37,18 @@ pub fn advance_peer_cseq(call: &mut Call, leg_id: &str, id: &DialogId, cseq: i64
 /// awaiting its final (rule 1; [`invite_awaits_final`]: one ended at Timer B
 /// does not), or a 2xx un-ACKed on either face — one this side
 /// sent (a re-INVITE's or the call's own answer) or one taken here whose ACK
-/// has not left yet (rule 2; RFC 6026 names the interval *Accepted*). While
-/// any holds, a new INVITE on the dialog is glare and is refused, 491 or 500
-/// by which INVITE is open (RFC 3261 §14.2). A non-2xx final closes a
-/// re-INVITE ([`super::close_rejected_invite_round`]); on a leg holding no
-/// confirmed dialog the dialling INVITE stays, and its early dialogs end.
+/// has not left yet (rule 2; RFC 6026 names the interval *Accepted*), or an
+/// own re-INVITE its target refused for now, waiting for its retry
+/// ([`Dialog::retry_waits`]). While any holds, a new INVITE on the dialog is
+/// glare and is refused, 491 or 500 by which INVITE is open (RFC 3261 §14.2).
+/// A non-2xx final closes a re-INVITE
+/// ([`super::close_rejected_invite_round`]); on a leg holding no confirmed
+/// dialog the dialling INVITE stays, and its early dialogs end.
 pub fn invite_transaction_open(dialog: &Dialog) -> bool {
     invite_awaits_final(dialog)
         || dialog.answered_invite.is_some()
         || sent_exchange(dialog).is_some_and(|x| x.awaited_ack_cseq.is_some())
+        || dialog.retry_waits.is_some()
 }
 
 /// What holds an INVITE transaction in progress on a dialog (RFC 3261 §14.1),
@@ -66,6 +69,9 @@ pub enum InviteInProgress {
     /// An INVITE the peer sent on the dialog that this side has sent no final
     /// to.
     PeerUnanswered,
+    /// This side's own re-INVITE numbered `cseq`, refused for now by its
+    /// target, waits for its retry ([`Dialog::retry_waits`]).
+    RetryWaits { cseq: i64 },
 }
 
 impl fmt::Display for InviteInProgress {
@@ -84,6 +90,9 @@ impl fmt::Display for InviteInProgress {
                 write!(f, "2xx to the peer's INVITE CSeq {cseq} sent, its ACK not received")
             }
             InviteInProgress::PeerUnanswered => write!(f, "the peer's INVITE has no final"),
+            InviteInProgress::RetryWaits { cseq } => {
+                write!(f, "own re-INVITE CSeq {cseq} refused for now waits for its retry")
+            }
         }
     }
 }
@@ -95,6 +104,9 @@ impl fmt::Display for InviteInProgress {
 /// initiate an INVITE on the dialog.
 pub fn invite_in_progress(call: &Call, leg_id: &str, id: &DialogId) -> Option<InviteInProgress> {
     let d = named_dialog(call, leg_id, Some(id))?;
+    if let Some(waiting) = d.retry_waits.as_ref() {
+        return Some(InviteInProgress::RetryWaits { cseq: waiting.outbound_cseq });
+    }
     if let Some(sent) = d.sent_invite.as_ref() {
         if invite_awaits_final(d) {
             return Some(InviteInProgress::Sent {

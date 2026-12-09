@@ -28,6 +28,7 @@ fn reinvite_body(author: BodyAuthor) -> String {
         leg_id: "a".into(),
         body: Some(Body::new(BOB_V5.as_bytes().to_vec(), None, author)),
         add_headers: vec![],
+        retry_refused: false,
     };
     let result = exec.execute(&[reinvite], &call, &ctx);
     let effect = result.effects.outbound.first().expect("the re-INVITE leaves");

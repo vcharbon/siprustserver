@@ -166,6 +166,8 @@ fn representative_a_leg() -> Leg {
             session_id: Some("202".into()),
             restated: true,
             has_restated: true,
+            restated_in_place: true,
+            author_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
         },
     };
     a_leg.dialogs.confirmed_mut().expect("the answered dialog").fronts =
@@ -435,6 +437,7 @@ fn arb_timer_type() -> impl Strategy<Value = TimerType> {
         Just(TimerType::ReferOverallSafety),
         Just(TimerType::NotifyAnswerCap),
         Just(TimerType::HeldAnswer),
+        Just(TimerType::ReinviteRetry),
         // Service-owned timer: arbitrary (service_id, key) — both deserialise
         // into owned strings on the decoding side (Cow::Owned), so the codec
         // P1 round-trip property covers the HA replication path for it.

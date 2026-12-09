@@ -173,6 +173,14 @@ pub struct Dialog {
     /// stack's 2xx leaves on that ACK or the 2xx's give-up (§15).
     #[serde(default)]
     pub queued: Vec<Queued>,
+    /// This stack's own re-INVITE its target refused for now, as it left,
+    /// until its retry leaves at the dialog's
+    /// [`TimerType::ReinviteRetry`](crate::TimerType::ReinviteRetry) (RFC 3261
+    /// §14.1): meanwhile the dialog counts an INVITE of this side's in
+    /// progress, so a peer's INVITE on it, or one relayed onto it, meets glare.
+    /// Boxed: every turn future holding a call carries its size.
+    #[serde(default)]
+    pub retry_waits: Option<Box<RequestRecord>>,
 }
 
 impl Dialog {
@@ -204,6 +212,7 @@ impl Dialog {
             owed_answer: None,
             subscriptions: Vec::new(),
             queued: Vec::new(),
+            retry_waits: None,
         }
     }
 

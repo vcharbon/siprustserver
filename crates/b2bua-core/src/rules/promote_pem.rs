@@ -71,6 +71,18 @@ fn a_ack_awaited(ctx: &RuleContext) -> bool {
     call::helpers::carrying_dialog(ctx.call.a_leg()).and_then(call::helpers::answered_2xx).is_some()
 }
 
+/// Whether `resp` answers the resync re-INVITE that first left under
+/// `first`, or a send of it again after a refusal for now (ADR-0075): the
+/// INVITE this stack last sent on Alice's dialog, numbered from `first` on,
+/// or, for a non-2xx, the round that final closed there. While the resync is
+/// outstanding no other INVITE leaves on her dialog (RFC 3261 §14.1).
+fn answers_resync(ctx: &RuleContext, resp: &SipResponse, first: i64) -> bool {
+    let cseq = i64::from(resp.cseq().seq());
+    let closed =
+        resp.status() >= 300 && ctx.dialog().is_some_and(|d| d.untaken_invite == Some(cseq));
+    cseq >= first && (ctx.answers_last_sent_invite() || closed)
+}
+
 /// The resync re-INVITE toward Alice offering `body`, B's final description
 /// written by the peer of `b`, described and advertised by `lines` of his 200;
 /// the promotion records its CSeq, the a-dialog's next.
@@ -88,6 +100,7 @@ fn resync(
             leg_id: a_leg.leg_id.clone(),
             body: Some(Body::from_leg(body.to_vec(), b).described_by(lines)),
             add_headers: a_facing_advert(ctx.call.features(), lines),
+            retry_refused: true,
         },
         RuleAction::AddCdrEvent {
             event_type: CdrEventType::Provisional,
@@ -319,7 +332,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                 }
                 let expected = ctx.call.promote_pem_state().and_then(|s| s.resync_reinvite_cseq);
                 match (ctx.response(), expected) {
-                    (Some(r), Some(c)) => r.cseq().seq() as i64 == c,
+                    (Some(r), Some(c)) => answers_resync(ctx, r, c),
                     _ => false,
                 }
             }),

@@ -272,6 +272,13 @@ impl RequestRecord {
         self.invite.is_some()
     }
 
+    /// The CSeq the record's request first left under: its own, or for a
+    /// re-INVITE sent again after a refusal for now, that of the first of its
+    /// line ([`InviteExchange::retry_of`]).
+    pub fn first_cseq(&self) -> i64 {
+        self.invite.as_ref().and_then(|x| x.retry_of).unwrap_or(self.outbound_cseq)
+    }
+
     /// Whether a final this side receives still settles the record: a sent
     /// non-INVITE until its final; a relayed INVITE until a 2xx is taken for
     /// it. An INVITE this stack sent on its own account settles through its

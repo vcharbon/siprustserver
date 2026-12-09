@@ -34,8 +34,10 @@ const RunHead = ({ id, scope }: { readonly id: number; readonly scope: string | 
 /** How an operator reads before its expected value. */
 const OP: Readonly<Record<string, string>> = { eq: "=", regex: "~", absent: "absent", exists: "present" }
 
-export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
+export const CaseHistory = ({ view, total, caseId, lanes, onClose, onDelta }: {
   readonly view: Campaign
+  /** The runs holding the case, those `view` does not read among them. */
+  readonly total: number
   readonly caseId: string
   readonly lanes: readonly string[]
   readonly onClose: () => void
@@ -43,6 +45,7 @@ export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
 }): JSX.Element => {
   const [all, setAll] = useState(false)
   const h = history(view, caseId, lanes, all ? Number.POSITIVE_INFINITY : LATEST)
+  const held = Math.max(total, h.runs.length + h.hidden)
   const checks = checkList(view, caseId, lanes)
   const scopeOf = (id: number): string | null => view.runs.find((r) => r.id === id)?.scope ?? null
   const known = view.cases.find((c) => c.caseId === caseId)
@@ -103,9 +106,9 @@ export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
       <section className="cp-panel">
         <h3>
           Verdicts{" "}
-          {(h.hidden > 0 || all) && (
+          {(h.hidden > 0 || all || held > h.runs.length) && (
             <span className="muted cp-small">
-              {all ? `all ${h.runs.length} runs` : `latest ${h.runs.length} of ${h.runs.length + h.hidden} runs`}{" "}
+              {all && held === h.runs.length ? `all ${h.runs.length} runs` : `latest ${h.runs.length} of ${held} runs`}{" "}
               <button type="button" onClick={() => setAll(!all)}>{all ? `latest ${LATEST}` : "show all"}</button>
             </span>
           )}

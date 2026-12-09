@@ -75,6 +75,11 @@ pub enum TimerType {
     /// The bound on an established call's reroute: the replacement leg's dial,
     /// the realign and the old leg's release.
     RerouteGuard,
+    /// The end of the wait of this stack's own re-INVITE its target refused
+    /// for now ([`crate::Dialog::retry_waits`], RFC 3261 §14.1): the
+    /// framework sends it again on the leg's dialog, and no rule sees the
+    /// fire. Leg-scoped; retired as the call's termination starts.
+    ReinviteRetry,
     /// The end of the hold of the caller dialog `tag` names, which may be
     /// confirmed by a 2xx another owner sent (ADR-0055 §4): 64·T1 after this
     /// stack sent the caller's INVITE its non-2xx, the dialog is BYEd unless
@@ -138,7 +143,13 @@ impl TimerType {
     /// Whether only the framework arms this type: a rule's arm of one is
     /// dropped (ADR-0057 §1), since neither message cap counts its fire.
     pub fn is_framework_only(&self) -> bool {
-        matches!(self, TimerType::Rung | TimerType::NotifyAnswerCap | TimerType::HeldAnswer)
+        matches!(
+            self,
+            TimerType::Rung
+                | TimerType::NotifyAnswerCap
+                | TimerType::HeldAnswer
+                | TimerType::ReinviteRetry
+        )
     }
 
     /// A service-owned timer from compile-time literals (usable in `const` —
@@ -171,6 +182,7 @@ impl PartialEq for TimerType {
             NotifyAnswerCap => matches!(other, NotifyAnswerCap),
             HeldAnswer => matches!(other, HeldAnswer),
             RerouteGuard => matches!(other, RerouteGuard),
+            ReinviteRetry => matches!(other, ReinviteRetry),
             PossiblyConfirmed { tag: a } => matches!(other, PossiblyConfirmed { tag: b } if a == b),
             ServiceHttpAnswer { correlation_id: a } => {
                 matches!(other, ServiceHttpAnswer { correlation_id: b } if a == b)
@@ -230,6 +242,7 @@ impl std::fmt::Debug for TimerType {
             TimerType::NotifyAnswerCap => f.write_str("NotifyAnswerCap"),
             TimerType::HeldAnswer => f.write_str("HeldAnswer"),
             TimerType::RerouteGuard => f.write_str("RerouteGuard"),
+            TimerType::ReinviteRetry => f.write_str("ReinviteRetry"),
             TimerType::PossiblyConfirmed { tag } => write!(f, "PossiblyConfirmed:{tag}"),
             TimerType::ServiceHttpAnswer { correlation_id } => {
                 write!(f, "ServiceHttpAnswer:{correlation_id}")

@@ -3,11 +3,11 @@
 //! session whoever authored what crosses it (RFC 3264 §8).
 //!
 //! A dialog carries the session of the author whose description opened it.
-//! That author's own later descriptions leave as written while the stack has
-//! stated no version of its own in that session, so a plain relay stays
-//! byte-transparent. Once the leg is confirmed (its dialog answered), any
-//! other description is
-//! restated under the session the dialog carries
+//! That author's own later descriptions continuing what the peer holds leave
+//! as written while the stack has stated no version of its own in that
+//! session, so a plain relay stays byte-transparent. Once the leg is confirmed
+//! (its dialog answered), any other description is restated under the session
+//! the dialog carries
 //! ([`sip_message::restate_session`]): another leg's (a transfer target, a
 //! rerouted destination, a media server), one of the stack's own, the
 //! author's under a new sess-id, and the author's own once the stack has
@@ -28,8 +28,16 @@
 //! answered an offer of the author itself — refused it or answered it locally
 //! ([`note_absorbed_offer`]) — the author's own next description, stating a
 //! version past that offer's, is restated — a repeat of what the peer holds at
-//! that version, a change at the next. A version the author skipped on its own
-//! account leaves as written: the skip is the author's.
+//! that version, a change at the next. So is the author's own description that
+//! breaks what the peer holds (RFC 3264 §8), early dialog or confirmed: another
+//! username, nettype, addrtype or address under the same sess-id, a version
+//! below the held one, or the held version over another description; the
+//! stack never refuses it. A version the author skipped on its own account
+//! leaves as written: the skip is the author's. Such a restatement, and the
+//! author's later ones while the stack restates nothing else there, change
+//! only its `o=` line: each stream keeps its own slot
+//! ([`sip_message::restate_own_session`]), and mending a break is no
+//! restatement of the call's for the form policy.
 //!
 //! Inside an early dialog, a description of the stack's own that already
 //! states the next version of the session the dialog carries (an answer it
@@ -60,8 +68,9 @@ use super::sdp_dialogs::{early_dialog_mut, enter_early_dialog};
 use crate::config::{SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use sip_message::{
-    canonical_form, in_author_order, parse_origin, parse_origin_value, restate_session,
-    restate_session_again, DescriptionAt, Method, SipRequest, StatedSession,
+    canonical_form, in_author_order, parse_origin, parse_origin_value, restate_own_session,
+    restate_own_session_again, restate_session, restate_session_again, DescriptionAt, Method,
+    SipRequest, StatedSession,
 };
 
 /// Who wrote a description the stack sends.
@@ -231,31 +240,38 @@ fn continue_session(
         && carried.in_dialog()
         && matches!(leg.state(), LegState::Trying | LegState::Early)
         && stated(leg).is_some_and(|s| states_next_version(sdp, &s.origin));
-    let own = continues_itself(&leg.sdp_session, author, &session_id);
+    let authors = is_session_author(&leg.sdp_session, author, &session_id);
+    let own = authors && !leg.sdp_session.restated;
     let skips = own && skips_absorbed(&leg.sdp_session, sdp, absorbed.as_deref());
+    let breaks = own && breaks_what_was_held(&leg.sdp_session, sdp);
+    let in_place = skips
+        || breaks
+        || (authors && leg.sdp_session.restated && leg.sdp_session.restated_in_place);
+    let counts = !in_place || skips;
     let in_session = match carried {
         Carried::Opening => leg.sdp_session.sent_origin.is_some(),
         _ if carried.in_dialog() => match leg.state() {
             LegState::Confirmed => true,
-            LegState::Trying | LegState::Early => leg.sdp_session.restated || skips,
+            LegState::Trying | LegState::Early => leg.sdp_session.restated || skips || breaks,
             LegState::Terminated => false,
         },
         _ => false,
     };
-    let restated = (in_session && !already_stated && (!own || skips))
+    let restated = (in_session && !already_stated && (!own || skips || breaks))
         .then(|| stated(leg))
         .flatten()
         .and_then(|stated| {
-            let repeat = if skips {
+            let repeat = if skips || breaks {
                 repeats_what_was_held(&leg.sdp_session, sdp)
             } else {
                 carried == Carried::Answering
                     && repeats(&leg.sdp_session, author, repeat_key.as_deref())
             };
-            if repeat {
-                restate_session_again(sdp, &stated)
-            } else {
-                restate_session(sdp, &stated)
+            match (repeat, in_place) {
+                (true, false) => restate_session_again(sdp, &stated),
+                (false, false) => restate_session(sdp, &stated),
+                (true, true) => restate_own_session_again(sdp, &stated),
+                (false, true) => restate_own_session(sdp, &stated),
             }
         });
     let restating = restated.is_some();
@@ -269,8 +285,9 @@ fn continue_session(
                 Author::Stack => None,
             };
             state.restated_from = repeat_key;
+            state.restated_in_place = in_place;
             state.restated = true;
-            state.has_restated = true;
+            state.has_restated |= counts;
             Cow::Owned(r.sdp)
         }
         None => {
@@ -279,22 +296,27 @@ fn continue_session(
             state.restated_from = None;
             if already_stated {
                 state.restated = true;
+                state.restated_in_place = false;
             } else if carried == Carried::Opening || state.sent_origin.is_none() || !state.restated
             {
                 state.session_author = match author {
                     Author::Leg(from) => Some(from.to_string()),
                     Author::Stack => None,
                 };
-                state.session_id = Some(session_id);
+                state.session_id = Some(session_id.clone());
                 state.restated = false;
+                state.restated_in_place = false;
             }
             Cow::Borrowed(sdp)
         }
     };
+    if is_session_author(state, author, &session_id) {
+        state.author_origin = parse_origin(sdp).map(|o| o.value().to_string());
+    }
     let reformed = if keeps_held_version(state, &out) {
         state.sent_canonical
     } else {
-        carried.in_dialog() && formed.canonical(author, restating)
+        carried.in_dialog() && formed.canonical(author, restating, restating && counts)
     };
     if let Some(now) = StatedSession::of(&out) {
         state.sent_origin = Some(now.origin);
@@ -356,6 +378,8 @@ pub fn opened(invite: &OutboundSipEffect, author: Author<'_>) -> LegSdpSession {
     LegSdpSession {
         sent_origin: Some(stated.origin),
         sent_media: stated.media,
+        sent_digest: Some(digest(&origin.body_excluding_origin)),
+        author_origin: matches!(author, Author::Leg(_)).then(|| origin.value().to_string()),
         session_author: match author {
             Author::Leg(from) => Some(from.to_string()),
             Author::Stack => None,
@@ -377,15 +401,14 @@ fn states_next_version(sdp: &[u8], stated: &str) -> bool {
     }
 }
 
-/// Whether a description by `author` stating `session_id` continues, by its
-/// author's own account, the session `state`'s dialog carries: the dialog's
-/// author, the same sess-id, and no version of the stack's own in between.
-fn continues_itself(state: &LegSdpSession, author: Author<'_>, session_id: &str) -> bool {
+/// Whether `author`, stating `session_id`, is the author of the session
+/// `state`'s dialog carries, under that session's sess-id. Unrestated, its
+/// description continues that session by its own account.
+fn is_session_author(state: &LegSdpSession, author: Author<'_>, session_id: &str) -> bool {
     match author {
         Author::Leg(from) => {
             state.session_author.as_deref() == Some(from)
                 && state.session_id.as_deref() == Some(session_id)
-                && !state.restated
         }
         Author::Stack => false,
     }
@@ -408,6 +431,24 @@ fn skips_absorbed(state: &LegSdpSession, sdp: &[u8], absorbed: Option<&str>) -> 
         && absorbed.identifies_same_session(&held)
         && held.session_version < absorbed.session_version
         && absorbed.session_version < now.session_version
+}
+
+/// Whether `sdp`, its author's own continuation of the session `state`
+/// carries, breaks what the peer holds under it (RFC 3264 §8): another
+/// username, nettype, addrtype or address under the same sess-id, a version
+/// below the held one, or the held version over another description. The peer
+/// receives it restated: a repeat of what it holds at that version, a change
+/// at the next.
+fn breaks_what_was_held(state: &LegSdpSession, sdp: &[u8]) -> bool {
+    let (Some(now), Some(held)) =
+        (parse_origin(sdp), state.sent_origin.as_deref().and_then(parse_origin_value))
+    else {
+        return false;
+    };
+    let changed = state.sent_digest.is_some_and(|d| d != digest(&now.body_excluding_origin));
+    !now.identifies_same_session(&held)
+        || now.session_version < held.session_version
+        || (now.session_version == held.session_version && changed)
 }
 
 /// Whether `sdp` states the version of the session the peer last received
@@ -495,12 +536,14 @@ struct Formed<'a> {
 
 impl Formed<'_> {
     /// Whether the policy re-serializes an in-dialog description by `author`
-    /// that moves the version the peer holds, `restating` it or not.
-    fn canonical(&self, author: Author<'_>, restating: bool) -> bool {
+    /// that moves the version the peer holds, `restating` it or not; its
+    /// restatement `restates_call` unless it only mends its author's own `o=`
+    /// sequence, which leaves every other description in its author's form.
+    fn canonical(&self, author: Author<'_>, restating: bool, restates_call: bool) -> bool {
         self.policy.form(&SdpCrossing {
             by_peer: matches!(author, Author::Leg(_)),
             restated: restating,
-            call_restated: self.call_restated || restating,
+            call_restated: self.call_restated || restates_call,
         }) == SdpForm::Canonical
     }
 }

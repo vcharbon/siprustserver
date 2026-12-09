@@ -143,9 +143,9 @@ fn another_leg_is_restated_whatever_its_session_id() {
     assert_eq!(o_line(&spliced), "o=- 0 1 IN IP4 192.0.2.2");
 }
 
-/// A plain relay stays byte-transparent: the dialog's author under its own
-/// sess-id leaves as written, a moved address or a version that did not rise
-/// included (the author's own account of its session).
+/// A plain relay stays byte-transparent: the dialog's author continuing its
+/// own origin leaves as written, an unchanged description under the version
+/// it already stated included (RFC 3264 §8).
 #[test]
 fn the_dialogs_own_author_leaves_as_written() {
     let mut c = call();
@@ -158,11 +158,12 @@ fn the_dialogs_own_author_leaves_as_written() {
     );
     for body in [
         sdp("bob 202 2 IN IP4 192.0.2.2", 20002),
-        sdp("sbc 202 3 IN IP4 198.51.100.9", 20004),
-        sdp("sbc 202 3 IN IP4 198.51.100.9", 20006),
+        sdp("bob 202 2 IN IP4 192.0.2.2", 20002),
+        sdp("bob 202 3 IN IP4 192.0.2.2", 20004),
     ] {
         assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &body), body);
     }
+    assert!(!c.a_leg.sdp_session.restated);
 }
 
 /// The dialog's author under a new sess-id states another session: restated.
@@ -684,6 +685,9 @@ fn a_confirmed_dialog_restates_a_stack_description_at_the_next_version() {
     assert_eq!(o_line(&out), "o=alice 1 2 IN IP4 192.0.2.1");
     assert!(out.ends_with("m=audio 10000 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\n"), "{out}");
 }
+
+#[path = "sdp_session_break_tests.rs"]
+mod breaks;
 
 #[path = "sdp_session_caller_tests.rs"]
 mod caller;

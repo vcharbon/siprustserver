@@ -57,7 +57,8 @@ pub const STATED_TEXT_FITS: &str = "stated-text-fits-its-position";
 pub const STORED_IMAGE_READS: &str = "stored-image-reads";
 
 /// A rule armed a timer type only the framework arms (`Rung`,
-/// `NotifyAnswerCap`, `HeldAnswer`); the arm is dropped (ADR-0057 §1).
+/// `NotifyAnswerCap`, `HeldAnswer`, `ReinviteRetry`); the arm is dropped
+/// (ADR-0057 §1).
 pub const FRAMEWORK_TIMER: &str = "framework-arms-its-own-timers";
 
 /// An INVITE this stack would originate or relay on a dialog while another

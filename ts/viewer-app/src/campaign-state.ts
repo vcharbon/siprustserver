@@ -4,7 +4,6 @@
  * the open case and the delta on screen. Read from a query string and written back to
  * one, so a reload and a pasted link show the same view.
  */
-import type { Campaign, CampaignRun } from "./api.ts"
 import type { Filters, Selection } from "./campaign-facets.ts"
 import { campaignDelta } from "@sip/viewer-core/routes"
 import type { CampaignParams } from "./router.ts"
@@ -71,24 +70,3 @@ export const paramsOf = (state: CampaignState): CampaignParams => ({
   case: state.caseId,
   delta: state.delta === undefined ? undefined : `${state.delta.run}:${state.delta.lane}`
 })
-
-/** The view the summary reads: its full runs, and a partial run only where the page asks for it by id. */
-export const summaryOf = (view: Campaign, asked: number | undefined): Campaign => ({
-  ...view,
-  runs: view.runs.filter((run) => run.scope === null || run.id === asked)
-})
-
-/** The run read: the one asked where the view holds it, else the newest. */
-export const runOf = (view: Campaign, state: CampaignState): number | undefined =>
-  view.runs.find((r) => r.id === state.run)?.id ?? view.runs[0]?.id
-
-/** The cases `run` judged on any lane. */
-const judgedCases = (run: CampaignRun | undefined): ReadonlySet<string> =>
-  new Set(run?.lanes.flatMap((l) => l.results.filter((r) => r.outcome !== "error").map((r) => r.caseId)) ?? [])
-
-/** The run compared: the one asked, else the latest earlier run that judged a case the one read judged. */
-export const vsOf = (view: Campaign, state: CampaignState, run: number | undefined): number | undefined => {
-  if (state.vs !== undefined && view.runs.some((r) => r.id === state.vs)) return state.vs
-  const read = judgedCases(view.runs.find((r) => r.id === run))
-  return view.runs.find((r) => r.id < (run ?? 0) && [...judgedCases(r)].some((caseId) => read.has(caseId)))?.id
-}

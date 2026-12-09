@@ -280,6 +280,9 @@ const integer = (text: string | null): number | undefined => {
   return text === null || text === "" || !Number.isInteger(value) ? undefined : value
 }
 
+/** The case ref of a campaign case id `<ref> [<sub-case>]`; the id itself where it names no sub-case. */
+export const campaignCaseRef = (caseId: string): string => /^(.*) \[[^\]]*\]$/.exec(caseId)?.[1] ?? caseId
+
 /**
  * The campaign delta a query asks for: `delta=<run>:<lane>`, or the `run` and
  * `lane` a report's link names beside its `case`; absent where it names none.

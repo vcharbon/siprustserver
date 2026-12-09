@@ -21,11 +21,12 @@ use sip_message::{
     answer_from_own, answer_from_own_agreeing, answer_reoffer_both_ways,
     build_held_sdp_from_profile, canonical_form, canonical_header_items, decompose_multipart,
     entity_parts, extract_codec_profile, header_forms_equivalent, in_author_order, mscml,
-    parse_origin, parse_sdp_body, reject_offer, remote_target, restate_session,
-    restate_session_again, rewrite_connection_and_ports, sdp_media_equivalent, sdp_range, sipfrag,
-    sniff, stamp_session, validate_sdp_body, BuildHeldSdpOptions, Bytes, FormatPreference,
-    HeaderProjection, InDialogRequest, InviteRequest, Method, SipMessage, SipParser,
-    SipParserLimits, SipRequest, SipResponse, SipResponseTagged,
+    parse_origin, parse_sdp_body, reject_offer, remote_target, restate_own_session,
+    restate_own_session_again, restate_session, restate_session_again,
+    rewrite_connection_and_ports, sdp_media_equivalent, sdp_range, sipfrag, sniff, stamp_session,
+    validate_sdp_body, BuildHeldSdpOptions, Bytes, FormatPreference, HeaderProjection,
+    InDialogRequest, InviteRequest, Method, SipMessage, SipParser, SipParserLimits, SipRequest,
+    SipResponse, SipResponseTagged,
 };
 
 /// FNV-1a over every outcome's label and `Debug` form: stable across runs and
@@ -550,6 +551,8 @@ pub fn description(a: &[u8], b: &[u8], d: &mut Digest) {
         let restated = restate_session(b, &stated);
         d.note("restated", &restated);
         d.note("restated-again", &restate_session_again(b, &stated));
+        d.note("restated-own", &restate_own_session(b, &stated));
+        d.note("restated-own-again", &restate_own_session_again(b, &stated));
         if let Some(r) = restated {
             d.note("author-order", &in_author_order(&r.sdp, &r.slots));
         }
