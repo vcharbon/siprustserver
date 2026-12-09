@@ -235,6 +235,18 @@ fn a_re_offer_dropping_a_stream_slot_is_flagged() {
     assert_eq!((*prior_m_lines, *m_lines, *prior_offer_msg), (2, 1, 0));
 }
 
+/// An offer its peer refused changes no session (RFC 3264 §8): the agent's
+/// next description is judged against its last one before the refused offer.
+#[test]
+fn a_refused_offer_adding_a_stream_is_no_step_of_the_stream() {
+    let mut msgs = one_round(OFFER_1AUDIO, ANSWER_1AUDIO);
+    msgs.push(req(4, ALICE, BOB, "UPDATE", 3, Some("bt"), Some(OFFER_2MEDIA)));
+    msgs.push(resp(5, BOB, ALICE, 491, 3, "UPDATE", None));
+    msgs.push(req(6, ALICE, BOB, "UPDATE", 4, Some("bt"), Some(OFFER_1AUDIO)));
+    let f = violations(&ReOfferMLineCountMonotonic, &msgs);
+    assert!(f.is_empty(), "{f:?}");
+}
+
 // ---- payload-type-mapping-stable ------------------------------------
 
 #[test]

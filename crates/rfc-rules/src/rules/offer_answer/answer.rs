@@ -215,8 +215,10 @@ fn answer_valid_for_offer(offer: SdpDirection, answer: SdpDirection) -> bool {
 /// (RFC 4566 §5), else `sendrecv`, the default §6.1 defines — an absence,
 /// never an unknown.
 ///
-/// Charges the ANSWERER, over the positions both descriptions hold. One finding
-/// per answer, naming every mis-paired position.
+/// Charges the ANSWERER, over the positions both descriptions hold and both
+/// leave enabled: a stream at port 0 on either side runs no media, its
+/// attributes ignored (§6). One finding per answer, naming every mis-paired
+/// position.
 pub struct DirectionPairValid;
 
 impl Obligation for DirectionPairValid {
@@ -229,6 +231,9 @@ impl Obligation for DirectionPairValid {
             let mut offered_directions = Vec::new();
             let mut answered_directions = Vec::new();
             for (i, (o, n)) in offer.doc.media.iter().zip(answer.doc.media.iter()).enumerate() {
+                if o.port == Some(0) || n.port == Some(0) {
+                    continue;
+                }
                 let od = sdp_doc::extract_direction(&offer.doc, o);
                 let nd = sdp_doc::extract_direction(&answer.doc, n);
                 if answer_valid_for_offer(od, nd) {

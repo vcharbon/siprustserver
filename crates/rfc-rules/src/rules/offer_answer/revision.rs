@@ -140,7 +140,9 @@ fn inherited_gap(
 /// Charges the description's SENDER, against its own previous description on
 /// that dialog's session stream — answers included, since the table is the
 /// agent's whatever message carries it. A description this vantage carried no
-/// body for, or could not read, is no step of the stream at all.
+/// body for, or could not read, is no step of the stream at all, and neither
+/// is an offer its peer refused with a non-2xx final: the session stays as it
+/// was (§8).
 pub struct ReOfferMLineCountMonotonic;
 
 impl Obligation for ReOfferMLineCountMonotonic {
@@ -152,7 +154,9 @@ impl Obligation for ReOfferMLineCountMonotonic {
             for (i, &msg) in stream.msgs.iter().enumerate() {
                 let Some(now) = seen.docs[msg].as_ref() else { continue };
                 let step = prior.filter(|_| i >= stream.own_from);
-                prior = Some(msg);
+                if !refused_offer(wire.msgs, msg) {
+                    prior = Some(msg);
+                }
                 let Some(prior) = step else { continue };
                 let Some(before) = seen.docs[prior].as_ref() else { continue };
                 let (prior_m_lines, m_lines) = (before.doc.media.len(), now.doc.media.len());
@@ -182,6 +186,21 @@ impl Obligation for ReOfferMLineCountMonotonic {
         out.sort_by_key(|f| f.anchor);
         out
     }
+}
+
+/// Whether `msgs[offer]` is a request its peer answered with a non-2xx final
+/// on the request's dialog.
+fn refused_offer(msgs: &[crate::wire::Msg], offer: usize) -> bool {
+    let o = &msgs[offer];
+    matches!(o.kind, Kind::Request { .. })
+        && msgs.iter().any(|r| {
+            r.src == o.dst
+                && r.call_id == o.call_id
+                && r.cseq == o.cseq
+                && r.cseq_method.eq_ignore_ascii_case(&o.cseq_method)
+                && r.to_tag == o.to_tag
+                && r.status().is_some_and(|status| status >= 300)
+        })
 }
 
 /// True iff two `a=rtpmap` encodings name ONE binding, read as the media type

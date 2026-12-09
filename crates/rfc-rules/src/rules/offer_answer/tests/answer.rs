@@ -270,6 +270,20 @@ fn an_answer_of_sendonly_to_sendonly_is_flagged() {
     assert_eq!(answered_directions, &vec!["sendonly".to_string()]);
 }
 
+/// A stream at port 0 runs no media and its attributes are ignored (RFC 3264
+/// §6): a rejected or disabled stream states no direction to pair.
+#[test]
+fn a_disabled_stream_states_no_direction_to_pair() {
+    let offer = OFFER_1AUDIO.replace("a=sendrecv", "a=inactive");
+    let rejected = ANSWER_1AUDIO.replace("a=sendrecv\r\n", "").replacen(" 50000 ", " 0 ", 1);
+    assert!(rejected.contains("m=audio 0 "), "{rejected}");
+    assert!(violations(&DirectionPairValid, &one_round(&offer, &rejected)).is_empty());
+    let disabled = offer.replacen(" 49170 ", " 0 ", 1);
+    assert!(disabled.contains("m=audio 0 "), "{disabled}");
+    let bare = ANSWER_1AUDIO.replace("a=sendrecv\r\n", "");
+    assert!(violations(&DirectionPairValid, &one_round(&disabled, &bare)).is_empty());
+}
+
 /// An `m=` block with no direction attribute states `sendrecv` (§6.1), so
 /// an offer of `inactive` answered by a bare block is a real mis-pairing.
 #[test]
