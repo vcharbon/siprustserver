@@ -81,11 +81,7 @@ pub struct Restated {
 /// stream-level `c=` where the description states no session-level one
 /// (RFC 4566 §5.7).
 pub fn restate_session(sdp: &[u8], stated: &StatedSession) -> Option<Restated> {
-    if stated.holds_stand_in() {
-        return None;
-    }
-    let previous = parse_origin_value(&stated.origin)?;
-    restate_under(sdp, stated, previous.next_version_line()?)
+    restate_next(sdp, stated, Placement::ByKind)
 }
 
 /// `sdp` restated again as the version `stated` already names: the repeat of a
@@ -93,21 +89,62 @@ pub fn restate_session(sdp: &[u8], stated: &StatedSession) -> Option<Restated> {
 /// retransmitted provisional, the final repeating it), which RFC 3264 §8 keeps
 /// at its version. `None` where either side has no readable `o=` line.
 pub fn restate_session_again(sdp: &[u8], stated: &StatedSession) -> Option<Restated> {
+    restate_held(sdp, stated, Placement::ByKind)
+}
+
+/// [`restate_session`] for a description by the author whose own stream table
+/// `stated` already carries (a party mending its own `o=` sequence, a version
+/// gap the stack left in it): each stream keeps its own slot (RFC 3264 §8:
+/// the author's m-lines are the dialog's), and a stated slot past the
+/// author's last keeps its position rejected.
+pub fn restate_own_session(sdp: &[u8], stated: &StatedSession) -> Option<Restated> {
+    restate_next(sdp, stated, Placement::OwnSlots)
+}
+
+/// [`restate_session_again`] placing the streams as [`restate_own_session`]
+/// does.
+pub fn restate_own_session_again(sdp: &[u8], stated: &StatedSession) -> Option<Restated> {
+    restate_held(sdp, stated, Placement::OwnSlots)
+}
+
+/// Where a restatement puts the author's streams among the stated slots.
+#[derive(Clone, Copy)]
+enum Placement {
+    /// The first free stated slot of the stream's media type, live first.
+    ByKind,
+    /// The slot at the stream's own position.
+    OwnSlots,
+}
+
+fn restate_next(sdp: &[u8], stated: &StatedSession, placement: Placement) -> Option<Restated> {
+    if stated.holds_stand_in() {
+        return None;
+    }
+    let previous = parse_origin_value(&stated.origin)?;
+    restate_under(sdp, stated, previous.next_version_line()?, placement)
+}
+
+fn restate_held(sdp: &[u8], stated: &StatedSession, placement: Placement) -> Option<Restated> {
     if stated.holds_stand_in() {
         return None;
     }
     parse_origin_value(&stated.origin)?;
-    restate_under(sdp, stated, format!("o={}", stated.origin))
+    restate_under(sdp, stated, format!("o={}", stated.origin), placement)
 }
 
-fn restate_under(sdp: &[u8], stated: &StatedSession, next_origin: String) -> Option<Restated> {
-    let current = parse_origin(sdp)?;
-    let text = sdp_octets::decode(sdp)?;
-    let authored = Sections::of(&text)?;
-    let described = parse_sdp_body(sdp).map(|d| d.media).unwrap_or_default();
-    let stated_media: Vec<MediaLine> = stated.media.iter().map(|m| media_line(m)).collect();
-    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
-
+/// The stated slot each of `described`'s streams takes, `None` for a stated
+/// slot none takes, in stated order, a stream past the last appended.
+fn placed(
+    described: &[MediaLine],
+    stated_media: &[MediaLine],
+    placement: Placement,
+) -> Option<Vec<Option<u32>>> {
+    if let Placement::OwnSlots = placement {
+        let slots = described.len().max(stated_media.len());
+        return (0..slots)
+            .map(|i| if i < described.len() { u32::try_from(i).ok().map(Some) } else { Some(None) })
+            .collect();
+    }
     // The stated slots by preference, each queue in stated order; a slot taken
     // through one queue is passed over by the others.
     let mut live: LookupMap<&str, VecDeque<usize>> = LookupMap::new();
@@ -133,6 +170,22 @@ fn restate_under(sdp: &[u8], stated: &StatedSession, next_origin: String) -> Opt
             None => slots.push(Some(j)),
         }
     }
+    Some(slots)
+}
+
+fn restate_under(
+    sdp: &[u8],
+    stated: &StatedSession,
+    next_origin: String,
+    placement: Placement,
+) -> Option<Restated> {
+    let current = parse_origin(sdp)?;
+    let text = sdp_octets::decode(sdp)?;
+    let authored = Sections::of(&text)?;
+    let described = parse_sdp_body(sdp).map(|d| d.media).unwrap_or_default();
+    let stated_media: Vec<MediaLine> = stated.media.iter().map(|m| media_line(m)).collect();
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let slots = placed(&described, &stated_media, placement)?;
 
     let mut out =
         with_line_end(&authored.session.replacen(&current.raw_origin_line, &next_origin, 1), eol);
@@ -323,6 +376,33 @@ mod tests {
         assert!(text(out.sdp).ends_with(
             "m=audio 30000 RTP/AVP 8\r\nm=audio 30002 RTP/AVP 8\r\nm=video 30004 RTP/AVP 96\r\n"
         ));
+    }
+
+    /// The author's own description keeps each stream at its own position,
+    /// its rejected first stream included, where restating by media type
+    /// would move its live audio into the first audio slot; at the stated
+    /// version again too.
+    #[test]
+    fn an_authors_own_streams_keep_their_own_slots() {
+        let held = b"v=0\r\no=b2b 700 7 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=audio 20002 RTP/AVP 8\r\n";
+        let own = b"v=0\r\no=b2b 700 3 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=audio 20004 RTP/AVP 8\r\n";
+        let out = restate_own_session(own, &stated(held)).unwrap();
+        assert_eq!(out.slots, vec![Some(0), Some(1)]);
+        assert!(text(out.sdp)
+            .ends_with("o=b2b 700 8 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=audio 20004 RTP/AVP 8\r\n"));
+        let again = restate_own_session_again(own, &stated(held)).unwrap();
+        assert!(text(again.sdp).contains("o=b2b 700 7 IN IP4 192.0.2.10\r\n"));
+        let by_kind = restate_session(own, &stated(held)).unwrap();
+        assert_eq!(by_kind.slots, vec![Some(1), Some(0)], "the contrast");
+    }
+
+    /// A stated slot past the author's last stream keeps its position,
+    /// rejected.
+    #[test]
+    fn a_stated_slot_past_the_authors_streams_stays_rejected() {
+        let out = restate_own_session(NEW_AUTHOR, &stated(HELD)).unwrap();
+        assert_eq!(out.slots, vec![Some(0), None]);
+        assert!(text(out.sdp).ends_with("m=video 0 RTP/AVP 96\r\n"));
     }
 
     /// An unchanged description from the new author is still a new version.

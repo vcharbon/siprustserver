@@ -17,6 +17,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
             proptest::option::of("[a-z0-9 .]{1,40}"),
             any::<bool>(),
         ),
+        (any::<bool>(), proptest::option::of("[a-z0-9 .]{1,40}")),
     )
         .prop_map(
             |(
@@ -28,6 +29,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
                 session_id,
                 (restated, exchanges_opened, has_restated),
                 (sent_digest, absorbed_origin, sent_canonical),
+                (restated_in_place, author_origin),
             )| {
                 LegSdpSession {
                     sent_origin,
@@ -43,6 +45,8 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
                     restated,
                     exchanges_opened,
                     has_restated,
+                    restated_in_place,
+                    author_origin,
                 }
             },
         )

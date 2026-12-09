@@ -59,7 +59,31 @@ pub struct LegSdpSession {
     /// restatement): the author's own next description no longer continues
     /// the versions the peer holds and is restated too.
     pub restated: bool,
-    /// This stack has restated a description on this leg at least once.
-    /// Never cleared: a call with any such leg has had a restatement.
+    /// This stack has restated a description on this leg at least once, other
+    /// than mending its session author's own `o=` break (RFC 3264 §8). Never
+    /// cleared: a call with any such leg has had a restatement.
     pub has_restated: bool,
+    /// Every restatement on the dialog since [`restated`](Self::restated) was
+    /// set restated its session author's own description under that
+    /// session's sess-id (a mended `o=` break, a version gap closed): the
+    /// author's next ones keep each stream in its own slot.
+    #[serde(default)]
+    pub restated_in_place: bool,
+    /// The `o=` value of the session author's last description that crossed
+    /// the dialog, as the author wrote it.
+    #[serde(default)]
+    pub author_origin: Option<String>,
+}
+
+impl LegSdpSession {
+    /// The `o=` value the session author's own sequence on the dialog last
+    /// reached: its own where every restatement there kept to its own
+    /// description, the one the stack last sent otherwise.
+    pub fn authors_last_origin(&self) -> Option<&str> {
+        if self.restated && self.restated_in_place {
+            self.author_origin.as_deref().or(self.sent_origin.as_deref())
+        } else {
+            self.sent_origin.as_deref()
+        }
+    }
 }

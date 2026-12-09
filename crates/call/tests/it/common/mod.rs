@@ -166,6 +166,8 @@ fn representative_a_leg() -> Leg {
             session_id: Some("202".into()),
             restated: true,
             has_restated: true,
+            restated_in_place: true,
+            author_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
         },
     };
     a_leg.dialogs.confirmed_mut().expect("the answered dialog").fronts =
