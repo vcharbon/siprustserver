@@ -7,7 +7,9 @@
 //! the first reliable provisional carries it and the PRACK the answer, or, when
 //! no reliable provisional did, the 2xx carries it and the ACK the answer. No
 //! other provisional of that dialog carries a description, and the 2xx after
-//! an early offer carries none (RFC 6337 §3.1).
+//! an early offer carries none (RFC 6337 §3.1). A callee that answered the
+//! INVITE's offer in a dialog's reliable provisional repeats that answer in
+//! the 2xx unless it is drawn bare, which states none there (RFC 3261 §13.2.1).
 
 use std::collections::HashSet;
 
@@ -21,6 +23,12 @@ pub(super) struct Offers {
     /// The early dialogs whose offer a reliable provisional carried: by the
     /// callee's tag on both sides, the caller's PRACK having answered it.
     early: HashSet<String>,
+    /// Callee: its 2xx states no description on a dialog whose reliable
+    /// provisional answered the INVITE's offer.
+    bare_final: bool,
+    /// Callee: the early dialogs whose reliable provisional carried the answer
+    /// to the INVITE's offer.
+    answered_early: HashSet<String>,
     /// Caller: each early dialog's offer and answer, as far as an UPDATE
     /// offer waits on them. Boxed: the endpoint holds its state for the call.
     settling: Box<Settling>,
@@ -38,9 +46,15 @@ struct Settling {
 }
 
 impl Offers {
+    /// A fresh reading; `bare_final` as [`Self::final_carries`] reads it.
+    pub(super) fn new(bare_final: bool) -> Self {
+        Self { bare_final, ..Self::default() }
+    }
+
     /// Forget the early dialogs of a previous INVITE.
     pub(super) fn reset(&mut self) {
         self.early.clear();
+        self.answered_early.clear();
         *self.settling = Settling::default();
     }
 
@@ -88,16 +102,22 @@ impl Offers {
         wanted: bool,
     ) -> bool {
         if invite_offered {
+            if reliable && wanted {
+                self.answered_early.insert(tag.to_string());
+            }
             return wanted;
         }
         reliable && self.early.insert(tag.to_string())
     }
 
     /// Callee: whether the 2xx on the dialog `tag` carries a description: the
-    /// answer to the INVITE's offer, or the offer no reliable provisional of
-    /// that dialog made.
+    /// answer to the INVITE's offer, unless a bare callee's reliable provisional
+    /// there gave it, or the offer no reliable provisional of that dialog made.
     pub(super) fn final_carries(&self, invite_offered: bool, tag: &str) -> bool {
-        invite_offered || !self.early.contains(tag)
+        match invite_offered {
+            true => !(self.bare_final && self.answered_early.contains(tag)),
+            false => !self.early.contains(tag),
+        }
     }
 }
 
@@ -139,5 +159,18 @@ mod tests {
         assert!(o.provisional_carries(true, "a", false, true));
         assert!(!o.provisional_carries(true, "a", true, false));
         assert!(o.final_carries(true, "a"));
+    }
+
+    #[test]
+    fn a_bare_callee_states_no_answer_in_a_2xx_its_reliable_provisional_gave() {
+        let mut o = Offers::new(true);
+        assert!(o.provisional_carries(true, "a", true, true));
+        assert!(o.provisional_carries(true, "b", false, true), "unreliable: early media");
+        assert!(!o.final_carries(true, "a"));
+        assert!(o.final_carries(true, "b"), "only a reliable provisional binds the answer");
+        assert!(o.final_carries(true, "c"));
+        let mut repeats = Offers::default();
+        repeats.provisional_carries(true, "a", true, true);
+        assert!(repeats.final_carries(true, "a"), "a callee not drawn bare repeats it");
     }
 }

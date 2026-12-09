@@ -332,7 +332,7 @@ impl<'c> ActorState<'c> {
             early_dialogs: HashMap::new(),
             pracked_rseqs: HashSet::new(),
             trains: Default::default(),
-            offers: Default::default(),
+            offers: super::offers::Offers::new(spec.media.bare_final()),
             holds: Box::new(super::answers::Holds::new(spec.answers)),
             reinvite_retries: 0,
             fork_answer: None,

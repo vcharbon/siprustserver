@@ -152,6 +152,9 @@ pub struct MediaState {
     video: super::session::Video,
     /// The endpoint's audio codecs.
     codecs: super::session::Codecs,
+    /// A callee's 2xx states no description where its reliable provisional
+    /// answered the INVITE's offer.
+    bare_final: bool,
 }
 
 impl MediaState {
@@ -223,6 +226,17 @@ impl MediaState {
     /// The endpoint's audio codecs.
     pub(super) fn codecs(&self) -> super::session::Codecs {
         self.codecs
+    }
+
+    /// The same endpoint stating no description in a 2xx whose answer its
+    /// reliable provisional gave (RFC 3261 §13.2.1).
+    pub fn with_bare_final(self) -> Self {
+        Self { bare_final: true, ..self }
+    }
+
+    /// Whether the endpoint's 2xx omits an answer its reliable provisional gave.
+    pub(super) fn bare_final(&self) -> bool {
+        self.bare_final
     }
 
     /// Whether this endpoint negotiates a session: it has an offer or an answer.

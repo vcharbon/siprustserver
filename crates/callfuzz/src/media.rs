@@ -55,8 +55,9 @@ pub fn framing(rng: &mut Rng, ugly: bool) -> Framing {
     }
 }
 
-/// Draw each party's video stream and audio codecs on `call` at
-/// `config.video_pct` and `config.codec_pct` percent, then, with
+/// Draw each party's video stream, audio codecs and bare 2xx on `call` at
+/// `config.video_pct`, `config.codec_pct` and `config.bare_final_pct`
+/// percent, then, with
 /// `config.offer_pct` percent, the caller's offer mode and each party's
 /// framing, each change named in `notes`. Only a caller whose INVITE offers
 /// is given another offer mode.
@@ -75,6 +76,10 @@ pub fn draw_media(
         if actor.media.has_media() && rng.chance(config.codec_pct) {
             actor.media = actor.media.with_codecs(Codecs::Wide { te: 101 });
             notes.push(format!("codecs({}):wide", actor.role));
+        }
+        if actor.media.has_media() && rng.chance(config.bare_final_pct) {
+            actor.media = actor.media.with_bare_final();
+            notes.push(format!("bare-final({})", actor.role));
         }
     }
     if !rng.chance(config.offer_pct) {

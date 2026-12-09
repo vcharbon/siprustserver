@@ -68,6 +68,10 @@ pub struct FuzzConfig {
     /// The chance in a hundred each party states PCMU, PCMA and
     /// telephone-event as its audio codecs ([`scenario_harness::actor::Codecs`]).
     pub codec_pct: u64,
+    /// The chance in a hundred each party's 2xx states no description where
+    /// its reliable provisional answered the offer
+    /// ([`scenario_harness::actor::MediaState::with_bare_final`]).
+    pub bare_final_pct: u64,
     /// A payload call's INVITE may spell its header block under lawful
     /// oddities ([`scenario_harness::head_quirks`]).
     pub odd_heads: bool,
@@ -159,6 +163,7 @@ impl Default for FuzzConfig {
             ugly_bodies: true,
             video_pct: 20,
             codec_pct: 20,
+            bare_final_pct: 30,
             odd_heads: true,
             decorations: true,
             lossy: false,
