@@ -338,6 +338,28 @@ Content-Length: 0\r\n\r\n",
         );
     }
 
+    // A first route whose scheme names no host (a `tel` number, even dotted
+    // digits) is no wire destination: the request goes neither to the number
+    // nor past the route set to the remote target (RFC 3261 §16.3 item 2).
+    #[test]
+    fn a_first_route_naming_no_host_is_no_wire_destination() {
+        let route = "<tel:10.0.0.1;phone-context=example.com;lr>";
+        let unaddressable = ("tel:10.0.0.1;phone-context=example.com;lr".to_string(), 5060);
+        let base = ("10.244.2.7".to_string(), 5060);
+        let (_, dest) = apply_b_leg_egress(
+            &B2buaConfig::default(),
+            "b-1",
+            &[route.to_string()],
+            in_dialog_options(route),
+            base.clone(),
+        );
+        assert_eq!(dest, unaddressable);
+        assert_eq!(
+            leg_egress_dest(&B2buaConfig::default(), "b-1", &[route.to_string()], base),
+            unaddressable,
+        );
+    }
+
     // Behind a front proxy, a route set whose first entry the proxy did not write
     // (a callee's Record-Route below the proxy's pair, reversed on top by the UAC
     // rule, §12.1.2) still goes to the proxy, the set unchanged: no peer chooses a

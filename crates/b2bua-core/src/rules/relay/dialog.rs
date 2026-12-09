@@ -113,10 +113,16 @@ mod tests {
         );
     }
 
-    /// A target whose scheme names no host resolves to no part of its text.
+    /// A target whose scheme names no host resolves to no part of its text: a
+    /// `tel` number, even one spelled as dotted digits (RFC 3966), is no host.
     #[test]
-    fn a_target_of_an_opaque_scheme_names_no_host() {
-        for target in ["urn:service:sos", "http://example.com/a:b"] {
+    fn a_target_of_a_scheme_naming_no_host_names_no_host() {
+        for target in [
+            "urn:service:sos",
+            "http://example.com/a:b",
+            "tel:+15555550100",
+            "tel:10.0.0.1;phone-context=example.com",
+        ] {
             assert_eq!(target_dest(target), (target.to_string(), 5060));
         }
     }

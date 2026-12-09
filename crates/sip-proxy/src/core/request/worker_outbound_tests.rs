@@ -157,7 +157,7 @@ Content-Length: 0\r\n\r\n"
 /// 416, never forwarded.
 #[tokio::test]
 async fn a_worker_outbound_request_uri_naming_no_host_is_refused() {
-    assert_refused_416("urn:service:sos").await;
+    assert_refused_416("OPTIONS", "urn:service:sos", "").await;
 }
 
 /// RFC 3261 §16.3 item 2, RFC 3966: a `tel` Request-URI names a subscriber,
@@ -165,13 +165,26 @@ async fn a_worker_outbound_request_uri_naming_no_host_is_refused() {
 /// resolve the number as a host name.
 #[tokio::test]
 async fn a_worker_outbound_tel_request_uri_is_refused() {
-    assert_refused_416("tel:+15555550100").await;
-    assert_refused_416("tel:5550100;phone-context=+1").await;
+    assert_refused_416("OPTIONS", "tel:+15555550100", "").await;
+    assert_refused_416("OPTIONS", "tel:5550100;phone-context=+1", "").await;
 }
 
-/// A worker-outbound OPTIONS to `request_uri`, with no loose Route past the
-/// proxy's own, is refused 416 and counted, never forwarded.
-async fn assert_refused_416(request_uri: &str) {
+/// RFC 3261 §16.4, §16.3 item 2: the loose Route past the proxy's own is the
+/// next hop; one whose scheme names no host is answered 416, its number
+/// never resolved as a host name, a CANCEL with no INVITE on record included.
+#[tokio::test]
+async fn a_loose_route_naming_no_host_is_refused() {
+    let past_own = [", <tel:+15555550100;lr>", ", <tel:10.0.0.1;phone-context=example.com;lr>"];
+    for (method, route) in
+        [("OPTIONS", past_own[0]), ("OPTIONS", past_own[1]), ("CANCEL", past_own[1])]
+    {
+        assert_refused_416(method, "sip:target@192.0.2.77", route).await;
+    }
+}
+
+/// A worker-outbound `method` to `request_uri`, with `past_own` after the
+/// proxy's own Route entry, is refused 416 and counted, never forwarded.
+async fn assert_refused_416(method: &str, request_uri: &str, past_own: &str) {
     let reg: Arc<dyn WorkerRegistry> =
         Arc::new(StaticWorkerRegistry::from_entries(vec![WorkerEntry::alive(
             "w1",
@@ -190,22 +203,23 @@ async fn assert_refused_416(request_uri: &str) {
         .metrics(metrics.clone())
         .build(ep);
     let raw = format!(
-        "OPTIONS {request_uri} SIP/2.0\r\n\
+        "{method} {request_uri} SIP/2.0\r\n\
 Via: SIP/2.0/UDP {W1_POD}:5060;branch=z9hG4bKnohost;lg=a;rport\r\n\
 Max-Forwards: 70\r\n\
 From: <sip:service@{PROXY_VIP}:5060>;tag=svc\r\n\
 To: <sip:target@example.com>\r\n\
 Call-ID: nohost-1@{W1_POD}\r\n\
-CSeq: 2 OPTIONS\r\n\
-Route: <sip:{PROXY_VIP}:5060;outbound;lr>\r\n\
+CSeq: 2 {method}\r\n\
+Route: <sip:{PROXY_VIP}:5060;outbound;lr>{past_own}\r\n\
 Content-Length: 0\r\n\r\n"
     );
     let msg = CustomParser::new().parse(raw.as_bytes()).unwrap();
 
     let outcome = core.route_request_from(&msg, format!("{W1_POD}:5060").parse().unwrap()).await;
-    assert_eq!(outcome.decision, RoutingDecisionKind::Reject, "{request_uri}");
-    assert_eq!(outcome.target, None, "{request_uri}");
-    assert_eq!(metrics.reject_count("unsupported_uri_scheme"), 1, "{request_uri}");
+    let case = format!("{method} {request_uri} past {past_own:?}");
+    assert_eq!(outcome.decision, RoutingDecisionKind::Reject, "{case}");
+    assert_eq!(outcome.target, None, "{case}");
+    assert_eq!(metrics.reject_count("unsupported_uri_scheme"), 1, "{case}");
 }
 
 #[tokio::test]
