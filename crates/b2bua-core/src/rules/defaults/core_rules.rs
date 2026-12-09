@@ -21,6 +21,7 @@ use b2bua_sdk::model::{
 use b2bua_sdk::provisional::{absorbed_provisional_actions, shown_to_no_one};
 
 use super::straggler::{fork_straggler, straggler_release};
+use crate::rules::relay;
 
 /// A CORE_LAYER rule.
 pub(super) fn rule(
@@ -83,7 +84,7 @@ pub(crate) fn unacked_2xx_give_up_actions(
 }
 
 /// Every leg still holding a 2xx whose ACK this stack can compose alone
-/// ([`crate::rules::relay::bare_ack_owed`]). Either face qualifies — a b-leg
+/// ([`relay::bare_ack_owed`]). Either face qualifies — a b-leg
 /// answering the call, or the caller's face answering a relayed callee
 /// re-INVITE. Absent: a 2xx that made the offer, whose ACK the teardown composes
 /// rejecting every stream (RFC 3264 §6), and the a-leg's initial round, where
@@ -91,7 +92,7 @@ pub(crate) fn unacked_2xx_give_up_actions(
 pub(crate) fn still_owed_bare_ack<'a>(call: &'a RuleCall) -> impl Iterator<Item = String> + 'a {
     std::iter::once(call.a_leg())
         .chain(call.b_legs().iter())
-        .filter(|leg| crate::rules::relay::bare_ack_owed(leg))
+        .filter(|leg| relay::bare_ack_owed(leg))
         .map(|leg| leg.leg_id.clone())
 }
 
@@ -306,7 +307,9 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
         // after her CANCEL — is absorbed with what it is owed
         // (`absorbed_provisional_actions`), as is one from a leg with no
         // relay peer (`shown_to_no_one`). A provisional on a leg that already
-        // took its final answers nothing and is no candidate here.
+        // took its final answers nothing and is no candidate here. An
+        // unreliable one whose description a later offer on the caller's
+        // dialog superseded goes without it (`relay::provisional_transform`).
         rule(
             "relay-provisional",
             &[],
@@ -322,7 +325,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                 let b = ctx.source_leg_id.to_string();
                 let status = ctx.response().map(|r| r.status() as i64);
                 ok(vec![
-                    RuleAction::RelayToPeer { transform: no_transform() },
+                    RuleAction::RelayToPeer { transform: relay::provisional_transform(ctx) },
                     RuleAction::AddCdrEvent {
                         event_type: CdrEventType::Provisional,
                         leg_id: b,
@@ -372,11 +375,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                     // X2); an answered call carries none of it in replicated
                     // state.
                     RuleAction::MergeCallExt {
-                        ext: crate::rules::relay::failure_headers_ext(
-                            None,
-                            ctx.call.a_leg_invite(),
-                            ctx.config,
-                        ),
+                        ext: relay::failure_headers_ext(None, ctx.call.a_leg_invite(), ctx.config),
                     },
                 ]);
                 // RFC 3261 §13.3.1.4: the a-leg 2xx's ladder is armed where
@@ -460,7 +459,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                         // is restated on EVERY consult, so a superseded
                         // attempt's image never answers a later failure.
                         actions.push(RuleAction::MergeCallExt {
-                            ext: crate::rules::relay::failure_headers_ext(
+                            ext: relay::failure_headers_ext(
                                 ctx.response(),
                                 ctx.call.a_leg_invite(),
                                 ctx.config,
@@ -863,11 +862,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                 // that never answered, not for an earlier attempt that did.
                 Some(cbctx) => actions.extend([
                     RuleAction::MergeCallExt {
-                        ext: crate::rules::relay::failure_headers_ext(
-                            None,
-                            ctx.call.a_leg_invite(),
-                            ctx.config,
-                        ),
+                        ext: relay::failure_headers_ext(None, ctx.call.a_leg_invite(), ctx.config),
                     },
                     RuleAction::FailureAsyncHttp {
                         request: serde_json::json!({

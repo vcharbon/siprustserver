@@ -21,6 +21,7 @@
 //! - `sdp_session` — each dialog's one session across description authors
 //! - `session_timer` — which minted requests carry the RFC 4028 negotiation
 //! - `provisional_withhold` — the call's own withhold on relayed provisionals
+//! - `superseded_provisional` — an unreliable provisional's superseded description
 //! - `unbuilt` — the record of a message this stack could not build
 //!
 //! Header/message *extraction* does NOT live here — see `sip-message`.
@@ -47,6 +48,7 @@ mod sdp_dialogs;
 mod sdp_session;
 mod session_timer;
 mod stated_text;
+mod superseded_provisional;
 mod unbuilt;
 
 #[cfg(test)]
@@ -108,6 +110,7 @@ pub use passthrough::{
     own_the_rseq, relay_response_passthrough_headers, strip_reliability, toward_leg,
 };
 pub use provisional_withhold::withhold_from_relayed_provisional;
+pub use superseded_provisional::provisional_transform;
 
 // Reading text back into typed values (decision fields, dialog state, bodies).
 pub use address::{redirect_contact, UnreadableAddress};
