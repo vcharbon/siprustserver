@@ -28,8 +28,8 @@ refusal that only says "not now".
    rule reads a ladder rung. The round closes as any non-2xx closes it, so a copy of an earlier
    2xx draws the ACK it drew first (§13.2.2.4). A copy of the refusal, or of the refusal to an
    earlier send of the same request, is also taken in with no effect.
-3. **The wait.** The `Retry-After` applies where the refusal states one. Otherwise §14.1's
-   wait applies, drawn in 10 ms steps: 2.1–4 s on a leg this stack dialled, whose Call-ID it
+3. **The wait.** A 500's `Retry-After` applies. A 491's wait is §14.1's, whatever it
+   states, drawn in 10 ms steps: 2.1–4 s on a leg this stack dialled, whose Call-ID it
    chose, and 10 ms–2 s on the caller's leg. No wait is shorter than 10 ms, a `Retry-After`
    of 0 included, so the retry never leaves at the same instant as the refusal. A
    `Retry-After` above 10 s is the request's
@@ -39,18 +39,23 @@ refusal that only says "not now".
    form it left. It is replicated with the call, as the phase state is, and the leg's
    `ReinviteRetry` timer is on the call's replicated ledger, so a node that takes the call
    over holds the same wait.
-5. **The wait counts as an INVITE in progress.** Glare refuses 491 any INVITE that either
-   party sends on that dialog, or that would be relayed onto it, as it would during the step.
-   This stack's own INVITEs do not leave on that dialog. No response answers the dialog's last
-   INVITE while it waits (`answers_last_sent_invite`).
+5. **The wait counts as an INVITE in progress and an open offer of this stack's.** Glare
+   refuses 491 any INVITE that either party sends on that dialog, or that would be relayed
+   onto it, as it would during the step. An UPDATE offer sent there, or one whose relay would
+   ride it, draws 491 too (RFC 3311 §5.2): relayed, its answer would restate the session the
+   retry then offers again unchanged (RFC 3264 §8). This stack's own INVITEs do not leave on
+   that dialog. No response answers the dialog's last INVITE while it waits
+   (`answers_last_sent_invite`).
 6. **The retry.** It is the same request under the dialog's next CSeq, with a new branch and a
    freshly stamped Via, sent as a new client transaction. Its record keeps the CSeq of the
    first send (`retry_of`). It has one retry fewer than the send it replaces.
 7. **At most 3 retries.** A refusal of the third retry is the request's answer. It takes the
    step's existing failure path, as a refusal took that path before. The step's own watchdog
    keeps running across the retries.
-8. **A leg going away ends the wait.** A BYE, the call's termination or the end of the leg
-   drops the retry. The timer is retired with the call's termination.
+8. **A leg going away ends the wait.** A refusal arriving while its leg or the call is going
+   away is the request's answer, read by the rules as any final. A BYE, the call's termination
+   or the end of the leg during the wait drops the retry, and nothing reads the refusal: the
+   step ends with its leg or its call. The timer is retired with the call's termination.
 
 ## Considered and rejected
 

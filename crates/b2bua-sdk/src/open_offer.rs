@@ -24,7 +24,8 @@ pub enum OpenOffer {
 
 /// The INVITE offer open when `source_leg_id`'s peer sends a request on its
 /// dialog `source`, if any: the 2xx offers of the last INVITEs on either
-/// dialog, its relayed re-INVITE, the call's initial INVITE (the caller) or
+/// dialog, an own re-INVITE waiting on either to leave again, its relayed
+/// re-INVITE, the call's initial INVITE (the caller) or
 /// the INVITE this stack dialled it with (a callee). An offerless INVITE whose
 /// offer this stack showed in a reliable provisional is open until the PRACK;
 /// one whose offer a 2xx made is open until the ACK answering it.
@@ -39,6 +40,9 @@ pub fn open_offer(
         return Some(OpenOffer::Sender);
     }
     let peer = call::helpers::relay_peer_dialog(call, source_leg_id, source);
+    if own.is_some_and(retry_waits) || peer.is_some_and(|(_, d)| retry_waits(d)) {
+        return Some(OpenOffer::Stack);
+    }
     if let Some(p) = peer.and_then(|(_, d)| pending_invite(d)) {
         return relayed(call, shown, p);
     }
@@ -57,6 +61,13 @@ pub fn open_offer(
 fn named_dialog<'a>(call: &'a Call, leg_id: &str, id: Option<&DialogId>) -> Option<&'a Dialog> {
     let id = id?;
     call::helpers::find_leg(call, leg_id)?.dialogs.by_tags(&id.our_tag, &id.peer_tag)
+}
+
+/// Whether this stack's own re-INVITE waits on `dialog` to leave again after
+/// a refusal for now ([`call::Dialog::retry_waits`]): its offer is this
+/// stack's, open until the retry is answered (ADR-0075 §5).
+fn retry_waits(dialog: &Dialog) -> bool {
+    dialog.retry_waits.is_some()
 }
 
 /// The re-INVITE relayed onto `dialog` still awaiting its final.

@@ -99,7 +99,12 @@ pub(super) fn c_200_initial() -> RuleDefinition {
                     TimerKey::leg(call::TimerType::ReferReinviteAnswer, &c_leg_id),
                     TimerDelay::secs(ctx.config.refer_reinvite_answer_sec),
                 ),
-                RuleAction::SendReinvite { leg_id: c_leg_id.clone(), body: None, add_headers: vec![], retry_refused: true },
+                RuleAction::SendReinvite {
+                    leg_id: c_leg_id.clone(),
+                    body: None,
+                    add_headers: vec![],
+                    retry_refused: true,
+                },
                 RuleAction::AddCdrEvent {
                     event_type: CdrEventType::Answer,
                     leg_id: c_leg_id,

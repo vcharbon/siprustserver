@@ -6,12 +6,13 @@
 //! ([`call::Dialog::retry_waits`]), which counts an INVITE in progress
 //! meanwhile, and leaves again when the leg's [`TimerType::ReinviteRetry`]
 //! fires: the same request under the dialog's next CSeq and a new branch.
-//! The wait is the refusal's `Retry-After` where it states one, else
-//! §14.1's: 2.1–4 s on a leg this stack dialled, whose Call-ID is this
-//! stack's, and up to 2 s on the caller's; never under [`WAIT_STEP_MS`], so
-//! the retry never leaves on the refusal's own instant. A `Retry-After` past
-//! [`MAX_RETRY_AFTER_SEC`], a refusal of the last retry, a leg going away or
-//! a call terminating: the refusal is the request's answer.
+//! The wait is a 500's `Retry-After`, else §14.1's: 2.1–4 s on a leg this
+//! stack dialled, whose Call-ID is this stack's, and up to 2 s on the
+//! caller's; never under [`WAIT_STEP_MS`], so the retry never leaves on the
+//! refusal's own instant. A `Retry-After` past [`MAX_RETRY_AFTER_SEC`], a
+//! refusal of the last retry, or one arriving while its leg or the call is
+//! going away is the request's answer; a leg or call going away during the
+//! wait drops the retry, and nothing reads the refusal.
 
 use call::helpers::{bump_our_cseq, leg_is_going_away, open_sent_invite, update_dialog, Resolved};
 use call::{Call, Dialog, InviteExchange, RequestRecord, TimerKey, TimerType, TxnKind};
@@ -126,10 +127,10 @@ impl ActionExecutor<'_> {
     }
 
     /// The wait before `resp`'s refused re-INVITE on `leg_id` leaves again
-    /// (module doc); `None` where its `Retry-After` asks past
+    /// (module doc); `None` where a 500's `Retry-After` asks past
     /// [`MAX_RETRY_AFTER_SEC`].
     fn wait_ms(&mut self, call: &Call, leg_id: &str, resp: &SipResponse) -> Option<i64> {
-        if let Some(sec) = retry_after_seconds(resp.raw_text(HeaderName::RetryAfter)) {
+        if let Some(sec) = later(resp) {
             let asked = (i64::from(sec) * 1_000).max(WAIT_STEP_MS);
             return (sec <= MAX_RETRY_AFTER_SEC).then_some(asked);
         }
@@ -146,9 +147,17 @@ impl ActionExecutor<'_> {
 fn refusal(event: &CallEvent) -> Option<&SipResponse> {
     let CallEvent::Sip { message, .. } = event else { return None };
     let SipMessage::Response(resp) = message.as_ref() else { return None };
-    let later = |r: &SipResponse| retry_after_seconds(r.raw_text(HeaderName::RetryAfter)).is_some();
-    let for_now = resp.status() == 491 || (resp.status() == 500 && later(resp));
+    let for_now = resp.status() == 491 || later(resp).is_some();
     (for_now && resp.cseq().method() == Method::Invite).then_some(resp)
+}
+
+/// The `Retry-After` of `resp` when it is a 500 stating one (RFC 3261
+/// §20.33): a 491's wait is §14.1's, whatever it states.
+fn later(resp: &SipResponse) -> Option<u32> {
+    if resp.status() != 500 {
+        return None;
+    }
+    retry_after_seconds(resp.raw_text(HeaderName::RetryAfter))
 }
 
 /// Whether `resp` refuses an earlier send of the own re-INVITE `d` waits to

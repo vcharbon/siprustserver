@@ -151,9 +151,8 @@ fn a_keepalive_re_armed_at_zero_fires_one_interval_out() {
 }
 
 /// `Rung`, `NotifyAnswerCap`, `HeldAnswer` and `ReinviteRetry` are the
-/// framework's: neither
-/// message cap counts their fires, so a rule's arm of one is dropped as a
-/// defect (ADR-0057 §1).
+/// framework's: neither message cap counts their fires, so a rule's arm of
+/// one is dropped as a defect (ADR-0057 §1).
 #[test]
 fn a_rule_arming_a_framework_timer_is_refused() {
     let config = B2buaConfig::default();
