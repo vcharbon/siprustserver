@@ -32,7 +32,8 @@ pub const SERVICE_LAYER: u8 = 1;
 pub struct MessageTransform {
     pub status: Option<u16>,
     pub reason: Option<String>,
-    /// Drop the body (+ Content-Type) — bare-180 downgrade (`relayFirst18x`).
+    /// Drop the body (+ Content-Type): the bare-180 downgrade (`relayFirst18x`),
+    /// or a provisional whose description a later offer superseded.
     pub drop_body: bool,
     /// Passthrough headers to suppress on the relayed message, e.g.
     /// `Require`/`RSeq` when downgrading a reliable 18x to a bare 180.

@@ -307,9 +307,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
         // after her CANCEL — is absorbed with what it is owed
         // (`absorbed_provisional_actions`), as is one from a leg with no
         // relay peer (`shown_to_no_one`). A provisional on a leg that already
-        // took its final answers nothing and is no candidate here. An
-        // unreliable one whose description a later offer on the caller's
-        // dialog superseded goes without it (`relay::provisional_transform`).
+        // took its final answers nothing and is no candidate here.
         rule(
             "relay-provisional",
             &[],

@@ -29,8 +29,7 @@ fn superseded_toward_caller(ctx: &RuleContext) -> bool {
     }
     let b_tag = resp.to().tag().unwrap_or_default();
     let Some(dialog) = ctx.call.fronting_dialog(ctx.source_leg_id, b_tag) else { return false };
-    let a_leg = ctx.call.a_leg();
-    let held = dialog.sdp_session.as_ref().unwrap_or(&a_leg.sdp_session);
+    let Some(held) = dialog.sdp_session.as_ref() else { return false };
     held.sent_origin.as_deref().and_then(origin_of).is_some_and(|held| {
         now.identifies_same_session(&held) && now.session_version < held.session_version
     })

@@ -29,9 +29,9 @@ pub(super) struct Relaying<'a> {
     pub source_leg_id: String,
     pub status: u16,
     pub reason: String,
-    /// The body relayed toward alice: dropped (bare-180 downgrade), replaced
-    /// by a staged policy body (fake-prack cached SDP on the 200 OK), or the
-    /// response's own body verbatim.
+    /// The body relayed toward alice: dropped (bare-180 downgrade, superseded
+    /// provisional description), replaced by a staged policy body (fake-prack
+    /// cached SDP on the 200 OK), or the response's own body verbatim.
     pub body: Vec<u8>,
     pub content_type: Option<MediaType>,
     /// What the relayed message carries where THIS response had a body, which
