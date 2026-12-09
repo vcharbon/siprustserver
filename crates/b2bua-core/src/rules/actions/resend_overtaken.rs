@@ -68,7 +68,6 @@ impl ActionExecutor<'_> {
         let cseq = resent.outbound_cseq;
         close_record(call, leg_id, &RecordHolder::Dialog(id.clone()), record.outbound_cseq);
         bump_our_cseq(call, leg_id, &id, 1);
-        bar_earlier(call, leg_id, &id, &resent);
         add_record(call, leg_id, &id, resent);
         if record.method == "NOTIFY" {
             self.notify_resent(call, fx, leg_id, &id, record.outbound_cseq, cseq);

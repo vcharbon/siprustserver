@@ -438,8 +438,8 @@ impl ActionExecutor<'_> {
     }
 }
 
-/// The provenance of this stack's own in-dialog request of `method`: the
-/// one OPTIONS it originates in a dialog is the keepalive probe.
+/// The provenance of this stack's own in-dialog request of `method`: an
+/// OPTIONS leaves as a probe, any other as authored.
 pub(super) fn own_provenance(method: &str) -> Provenance {
     if method == "OPTIONS" {
         Provenance::Probe

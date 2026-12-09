@@ -120,7 +120,8 @@ The rule owns the meaning of a message: the method, the body, the target leg and
 needs. The engine fills the mechanical part: Via, CSeq, tags, Contact, and the retransmissions.
 A peer can refuse an INFO, MESSAGE, NOTIFY or OPTIONS of the service with 500 when a later
 request of the dialog got to it first. In that case the engine sends the request one more time,
-with the next CSeq, and no rule gets that 500 (ADR-0073).
+with the next CSeq, and no rule gets that 500 (ADR-0073). If the service already sent a later
+request of the same method on that dialog, the engine does not resend, and the rules get the 500.
 
 A rule declares the kinds of effects it can have (`effects`): a message on a leg, a command on
 the life of the call, a timer. The engine compares the actions of each turn with the
