@@ -12,7 +12,6 @@ use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
 use scenario_harness::realcall::InvitePlan;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
-use sip_message::AutomaticHold;
 
 use crate::{payload, FuzzConfig, Rng};
 
@@ -43,8 +42,7 @@ pub(crate) fn header_bytes(name: &str, value: &str) -> usize {
 /// ([`scenario_harness::decoration`]); every other party's decoration is
 /// cleared. A call's draws are a function of `rng` alone.
 pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mut Vec<String>) {
-    let withheld =
-        call.actors.iter().any(|a| a.delayed.iter().any(|d| d.hold == AutomaticHold::Withheld));
+    let withheld = crate::holds::withheld(call);
     if rng.chance(config.jitter_pct) {
         jitter(rng, call, notes);
     }

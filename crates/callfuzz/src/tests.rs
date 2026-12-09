@@ -509,3 +509,23 @@ async fn proxy_require_is_drawn_only_on_a_proxied_path() {
 }
 
 mod identity;
+
+/// A caller withholding its ACK draws no CANCEL, no odd INFO and no ACK hold:
+/// the system's give-up alone ends its call (RFC 3261 §13.3.1.4).
+#[tokio::test(start_paused = true)]
+async fn a_caller_withholding_its_ack_draws_nothing_that_ends_or_uses_its_dialog() {
+    let (h, alice, bob) = agents("callfuzz-withheld").await;
+    let env = env(&alice, &bob, "t");
+    let config = FuzzConfig { hold_pct: 100, ..payloads_always() };
+    for seed in 0..200u64 {
+        let mut call = basic(&env);
+        let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("the caller");
+        caller.delayed.push(sip_message::DelayedAutomatic::establishing_ack_withheld());
+        let (rng, mut notes) = (&mut Rng::new(seed), Vec::new());
+        assert!(!inject_cancel(rng, &mut call, false, &mut notes), "seed {seed}");
+        perturb(rng, &mut call, &config, &mut notes);
+        assert!(!notes.iter().any(|n| n.starts_with("ack-hold")), "seed {seed}: {notes:?}");
+        assert!(info_types(&call).is_empty(), "seed {seed}: {notes:?}");
+    }
+    h.finish().await;
+}

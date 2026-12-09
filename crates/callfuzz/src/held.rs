@@ -81,15 +81,16 @@ pub const CANCEL_AFTER_LOSS: Duration = Duration::from_millis(1800);
 
 /// With 25 % chance, the caller CANCELs within 3 s of its first provisional
 /// (from [`CANCEL_AFTER_LOSS`] when `lossy`), unless the call is confirmed by
-/// then (RFC 3261 §9.1). Returns whether the CANCEL was drawn: the call's
-/// accepted endings are then the CANCEL races.
+/// then (RFC 3261 §9.1), never where the caller withholds its ACK (its call
+/// ends by the system's give-up). Returns whether the CANCEL was drawn: the
+/// call's accepted endings are then the CANCEL races.
 pub fn inject_cancel(
     rng: &mut Rng,
     call: &mut ActorCall,
     lossy: bool,
     notes: &mut Vec<String>,
 ) -> bool {
-    if !rng.chance(25) {
+    if !rng.chance(25) || crate::holds::withheld(call) {
         return false;
     }
     let caller = scenario_harness::actor::originating_role(&call.actors);

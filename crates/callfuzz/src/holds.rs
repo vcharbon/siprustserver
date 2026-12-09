@@ -9,9 +9,16 @@ use std::time::Duration;
 
 use scenario_harness::actor::answers::Answer;
 use scenario_harness::actor::{originating_role, ActorCall};
-use sip_message::DelayedAutomatic;
+use sip_message::{AutomaticHold, DelayedAutomatic};
 
 use crate::{FuzzConfig, Rng};
+
+/// Whether a party of `call` withholds its ACK (RFC 3261 §13.3.1.4): the
+/// call ends by the system's give-up, so no draw may end it sooner or put a
+/// request on the dialog the ACK never confirmed.
+pub(crate) fn withheld(call: &ActorCall) -> bool {
+    call.actors.iter().any(|a| a.delayed.iter().any(|d| d.hold == AutomaticHold::Withheld))
+}
 
 /// The longest drawn ACK hold: past the answerer's third 2xx re-send at T1 =
 /// 500 ms, well inside its 64·T1 give-up (§13.3.1.4).
