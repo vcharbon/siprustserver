@@ -1,11 +1,11 @@
-//! An unreliable INVITE provisional whose description a later offer in its
-//! early dialog superseded. UDP reorders: bob's 180 repeating his answer
-//! (version 1) is held in the network past his early UPDATE offering version
-//! 2, which the caller answers. Relayed as it came, the 180 would put version 1
-//! on the caller's dialog after version 2 (RFC 3264 §8, RFC 4566 §5.2). The
-//! caller ignores a description in a later response to her INVITE once she
-//! holds an answer (RFC 3261 §13.2.1), so the 180 reaches her without one:
-//! it still rings.
+//! An INVITE provisional describing an older version of the session than the
+//! caller's dialog already carries. UDP reorders: bob's 180 repeating his
+//! answer (version 1) is held in the network past his early UPDATE offering
+//! version 2, which the caller answers. Relayed as it came, the 180 would put
+//! version 1 on the caller's dialog after version 2 (RFC 3264 §8, RFC 4566
+//! §5.2). The caller already holds an answer (RFC 3261 §13.2.1, RFC 3262 §5),
+//! so the 180 reaches her without that description, reliable or not: it still
+//! rings.
 //!
 //! ```text
 //!   INVITE(offer v1) → 183(100rel, answer v1) → PRACK → 200(PRACK)

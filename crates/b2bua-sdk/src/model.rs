@@ -33,7 +33,8 @@ pub struct MessageTransform {
     pub status: Option<u16>,
     pub reason: Option<String>,
     /// Drop the body (+ Content-Type): the bare-180 downgrade (`relayFirst18x`),
-    /// or a provisional whose description a later offer superseded.
+    /// or a provisional describing an older version of the caller's session
+    /// ([`crate::provisional::relay_transform`]).
     pub drop_body: bool,
     /// Passthrough headers to suppress on the relayed message, e.g.
     /// `Require`/`RSeq` when downgrading a reliable 18x to a bare 180.

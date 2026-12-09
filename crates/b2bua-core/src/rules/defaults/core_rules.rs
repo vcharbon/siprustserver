@@ -18,7 +18,7 @@ use b2bua_sdk::model::{
     LegEnd, Match, MessageTransform, RuleAction, RuleCall, RuleContext, RuleDefinition,
     RuleHandleResult, TimerDelay, CORE_LAYER,
 };
-use b2bua_sdk::provisional::{absorbed_provisional_actions, shown_to_no_one};
+use b2bua_sdk::provisional::{absorbed_provisional_actions, relay_transform, shown_to_no_one};
 
 use super::straggler::{fork_straggler, straggler_release};
 use crate::rules::relay;
@@ -323,7 +323,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                 let b = ctx.source_leg_id.to_string();
                 let status = ctx.response().map(|r| r.status() as i64);
                 ok(vec![
-                    RuleAction::RelayToPeer { transform: relay::provisional_transform(ctx) },
+                    RuleAction::RelayToPeer { transform: relay_transform(ctx) },
                     RuleAction::AddCdrEvent {
                         event_type: CdrEventType::Provisional,
                         leg_id: b,
