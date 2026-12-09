@@ -134,8 +134,8 @@ async fn the_offerless_c_realign_states_no_100rel_and_c_holds_a_live() {
     b2bua.assert_fully_reaped();
     let _ = h.finish().await;
 
-    assert!(!reliable, "the offerless c-realign states no 100rel");
     assert_eq!(told_c, ["10004"], "C holds A's audio live, as she answered it");
+    assert!(!reliable, "the offerless c-realign states no 100rel");
 }
 
 /// C's 2xx to the offerless c-realign carries no description: C's ACK is
