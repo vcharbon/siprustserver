@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use scenario_harness::actor::{
-    phase, ActorSpec, Barrier, Branch, Expect, Goal, GoalStep, LegPhase,
+    phase, ActorSpec, Barrier, BarrierPhase, Branch, Expect, Goal, GoalStep, LegPhase, StateInner,
 };
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::WaiverScope;
@@ -34,6 +34,14 @@ const KEEPALIVE_GIVE_UP_CEILING: Duration = Duration::from_secs(96);
 /// callee holding its 2xx until the PRACK arrives (RFC 3262 §3).
 pub(super) fn caller_rang() -> Barrier {
     Barrier::pred("ringing", |s| s.leg_rang("alice"))
+}
+
+/// The caller's own BYE ended her dialog: no BYE reached her first.
+pub(super) fn caller_hung_up() -> BarrierPhase {
+    let hung_up = |s: &StateInner| {
+        s.leg_at_least("alice", LegPhase::Terminated) && !s.leg_received_method("alice", "BYE")
+    };
+    phase("caller_hung_up", hung_up)
 }
 
 /// The caller took the answer: the gate of her BYE, since the callee's leg,

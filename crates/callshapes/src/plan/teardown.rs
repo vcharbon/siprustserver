@@ -92,6 +92,7 @@ impl ShapePlan {
             Teardown::PrackUnanswered { after } => {
                 let bye = Goal::new(b.gate.clone(), GoalStep::Bye);
                 b.caller_goals.push(bye.after(after.resolve(env)));
+                b.phases.push(silent::caller_hung_up());
             }
             Teardown::AckWithheld { bye: Some(after) } => {
                 let bye = Goal::new(silent::caller_answered(), GoalStep::Bye);
