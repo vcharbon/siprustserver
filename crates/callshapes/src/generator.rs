@@ -124,6 +124,8 @@ pub enum Ending {
     /// The caller never ACKs the answer; the system under test gives up and
     /// BYEs both parties (RFC 3261 §13.3.1.4).
     AckWithheld,
+    /// The caller never ACKs the answer and BYEs after the talk.
+    ByeBeforeAck,
 }
 
 /// How long the parties talk before the teardown.
@@ -167,7 +169,7 @@ const AFTERS: [AfterAnswer; 14] = [
 ];
 const WINNERS: [Winner; 4] = [Winner::Sole, Winner::First, Winner::Later, Winner::Unrung];
 const RELIABLES: [bool; 2] = [false, true];
-const ENDINGS: [Ending; 9] = [
+const ENDINGS: [Ending; 10] = [
     Ending::CallerBye,
     Ending::CalleeBye,
     Ending::Cancel(CancelAt::BeforeProvisional),
@@ -177,6 +179,7 @@ const ENDINGS: [Ending; 9] = [
     Ending::Cancel(CancelAt::CrossingFinal),
     Ending::Cancel(CancelAt::AfterFinal),
     Ending::AckWithheld,
+    Ending::ByeBeforeAck,
 ];
 const TALKS: [Talk; 2] = [Talk::Short, Talk::PastKeepalive];
 const TRANSFERS: [Transferred; 7] = [
@@ -255,10 +258,10 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
     if cancelled && cell.talk != Talk::Short {
         return Err("a cancelled call has no talk phase to hold");
     }
-    let withheld = cell.ending == Ending::AckWithheld;
+    let withheld = matches!(cell.ending, Ending::AckWithheld | Ending::ByeBeforeAck);
     if withheld && (cell.after != AfterAnswer::Bye || cell.talk != Talk::Short) {
         return Err(
-            "a withheld ACK ends the call by the system's give-up: nothing follows the answer",
+            "a withheld ACK leaves no acknowledged dialog: nothing but a BYE follows the answer",
         );
     }
     if withheld && cell.transfer != Transferred::None {
@@ -383,7 +386,8 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         Ending::CallerBye => Teardown::CallerBye { after: talk, feed: ByeFeed::NoFeed },
         Ending::CalleeBye => Teardown::CalleeBye { after: talk },
         Ending::Cancel(at) => Teardown::Cancel(at),
-        Ending::AckWithheld => Teardown::AckWithheld,
+        Ending::AckWithheld => Teardown::AckWithheld { bye: None },
+        Ending::ByeBeforeAck => Teardown::AckWithheld { bye: Some(talk) },
     };
     ShapePlan {
         id: "generated_cell",
@@ -403,7 +407,7 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
 /// and a withheld ACK leaves the caller no acknowledged dialog: neither probes.
 pub fn probed_plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
     let mut plan = plan(cell, binder);
-    if matches!(cell.ending, Ending::Cancel(_) | Ending::AckWithheld) {
+    if matches!(cell.ending, Ending::Cancel(_) | Ending::AckWithheld | Ending::ByeBeforeAck) {
         return plan;
     }
     let probes = || [Stage::Script(Script::Ping), Stage::Callee(Script::Ping)];
@@ -478,6 +482,7 @@ impl fmt::Display for Cell {
             Ending::Cancel(CancelAt::CrossingFinal) => "cancel-crossing-final",
             Ending::Cancel(CancelAt::AfterFinal) => "cancel-after-final",
             Ending::AckWithheld => "ack-withheld",
+            Ending::ByeBeforeAck => "bye-before-ack",
         };
         let talk = match self.talk {
             Talk::Short => "short",
@@ -536,7 +541,8 @@ mod tests {
             probed.validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
             let bare: String = plan(cell, default_binder()).stages.iter().map(kind).collect();
             let got: String = probed.stages.iter().map(kind).collect();
-            let want = if matches!(cell.ending, Ending::Cancel(_) | Ending::AckWithheld) {
+            let unprobed = [Ending::AckWithheld, Ending::ByeBeforeAck].contains(&cell.ending);
+            let want = if matches!(cell.ending, Ending::Cancel(_)) || unprobed {
                 bare.clone()
             } else {
                 let early = bare.chars().take_while(|c| *c == 'e').count();

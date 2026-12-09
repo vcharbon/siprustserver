@@ -25,8 +25,7 @@ use scenario_harness::actor::{
     StateInner,
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
-use scenario_harness::{StepError, WaiverScope, ANSWER_SDP, OFFER_SDP};
-use sip_message::DelayedAutomatic;
+use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
 
 use crate::binder::{RouteBinder, RouteIntent};
 
@@ -37,6 +36,7 @@ mod probe;
 mod script;
 mod transfer;
 mod validate;
+mod withheld;
 pub(crate) use build::Build;
 pub use script::Script;
 pub use transfer::Hangup;
@@ -252,15 +252,12 @@ pub enum Teardown {
     Cancel(CancelAt),
     /// The caller never ACKs the answer (RFC 3261 §13.3.1.4): the system under
     /// test re-sends its 2xx, gives up at 64·T1 and ends both dialogs with a
-    /// BYE each party answers. Only early stages precede it.
-    AckWithheld,
+    /// BYE each party answers; with `bye`, the caller BYEs after that dwell
+    /// instead, her 2xx still unacknowledged. Only early stages precede it.
+    AckWithheld { bye: Option<DwellKnob> },
     /// No teardown goal — only legal for terminal establishments.
     None,
 }
-
-/// The wait a withheld ACK allows for the system under test's give-up: its
-/// 64·T1 (32 s, RFC 3261 §13.3.1.4) twice over.
-const GIVE_UP_CEILING: Duration = Duration::from_secs(64);
 
 /// Where the caller's CANCEL meets the callee's responses. The callee rings
 /// and answers on its own clock, so each value is a deterministic timing on
@@ -315,20 +312,6 @@ pub struct ShapePlan {
 const TRANSFER_DECLINED: Branch = Branch::new("transfer_declined", Ending::Observed(declined));
 
 impl ShapePlan {
-    /// The audit waivers the plan's own non-compliant party needs: the caller
-    /// withholding its ACK never ACKs the 2xx (RFC 3261 §13.2.2.4) on purpose.
-    /// A lane that registers waivers itself registers these.
-    pub fn waivers(&self) -> Vec<WaiverScope> {
-        match self.teardown {
-            Teardown::AckWithheld => vec![WaiverScope::rule(
-                "no-ack-to-dialog-creating-2xx",
-                "the caller withholds its ACK: the system's give-up is under test",
-            )
-            .on_party("alice")],
-            _ => Vec::new(),
-        }
-    }
-
     fn compile(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         self.validate()?;
         let mut b = Build {
@@ -398,8 +381,12 @@ impl ShapePlan {
                     .goals
                     .push(Goal::new(gate, GoalStep::Bye).after(after.resolve(env)));
             }
+            Teardown::AckWithheld { bye: Some(after) } => {
+                b.caller_goals
+                    .push(Goal::new(b.gate.clone(), GoalStep::Bye).after(after.resolve(env)));
+            }
             // Compiled with the answer above.
-            Teardown::Cancel(_) | Teardown::AckWithheld => {}
+            Teardown::Cancel(_) | Teardown::AckWithheld { bye: None } => {}
             Teardown::None => {} // legal only for terminals — validate() gates
         }
 
@@ -421,10 +408,7 @@ impl ShapePlan {
             claim: None,
         }];
         actors.extend(b.callees);
-        let withheld = matches!(self.teardown, Teardown::AckWithheld);
-        if withheld {
-            actors[0].delayed.push(DelayedAutomatic::establishing_ack_withheld());
-        }
+        let ceiling = self.withhold_ack(&mut actors[0]);
 
         Ok(ActorCall {
             actors,
@@ -434,7 +418,7 @@ impl ShapePlan {
 
             waivers: self.waivers(),
             automatics: Default::default(),
-            ceiling: withheld.then_some(GIVE_UP_CEILING),
+            ceiling,
             delta_policy: None,
             reception_observer: None,
         })

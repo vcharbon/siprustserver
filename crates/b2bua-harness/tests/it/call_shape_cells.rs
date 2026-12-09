@@ -188,6 +188,7 @@ slow_slice!(cancel_then_early_bye, Ending::Cancel(CancelAt::AfterProvisionalThen
 slow_slice!(cancel_crossing_final, Ending::Cancel(CancelAt::CrossingFinal), None);
 slow_slice!(cancel_after_final, Ending::Cancel(CancelAt::AfterFinal), None);
 slow_slice!(ack_withheld, Ending::AckWithheld, None);
+slow_slice!(bye_before_ack, Ending::ByeBeforeAck, None);
 
 /// The one cell `SHAPE_CELL` names by its label (`by=… … xfer=…`), when set:
 /// a failing cell of the lanes above, run alone.

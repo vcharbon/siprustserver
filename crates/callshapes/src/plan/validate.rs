@@ -127,7 +127,7 @@ impl ShapePlan {
                 answered = true;
             }
         }
-        if matches!(self.teardown, Teardown::AckWithheld) && answered {
+        if matches!(self.teardown, Teardown::AckWithheld { .. }) && answered {
             return Err(err("a withheld ACK leaves no acknowledged dialog to script on"));
         }
         if let Teardown::Cancel(at) = self.teardown {
