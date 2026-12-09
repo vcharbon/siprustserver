@@ -93,6 +93,39 @@ fn bytes_sent_past_the_derived_destination_are_reported_at_the_emitter() {
     assert!(live(RuleId::MidDialogWireDestination).check_positioned(&clean).is_empty());
 }
 
+/// §12.2.1.1 at the emitter: the BYE that dropped a parameter of the 200's
+/// Contact is reported on the lane that sent it, naming both URIs.
+#[test]
+fn a_request_off_the_remote_target_is_reported_on_the_lane_that_sent_it() {
+    let contact = "Contact: <sip:bob@127.0.0.1:5070;ob>\r\n";
+    let mut evs = established(contact);
+    evs.push(sent(
+        SUT,
+        in_dialog("BYE", "sip:bob@127.0.0.1:5070", "z9hG4bK-b", 2, A, B, ""),
+        BOB,
+        2,
+    ));
+    let out = live(RuleId::MidDialogRemoteTarget).check_positioned(&evs);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, SUT, "attributed to the lane that sent the request");
+    assert!(
+        out[0].1.contains("Request-URI \"sip:bob@127.0.0.1:5070\"")
+            && out[0].1.contains("remote target \"sip:bob@127.0.0.1:5070;ob\""),
+        "{}",
+        out[0].1
+    );
+    assert_eq!(out[0].2, Some(3), "offending points at the BYE");
+
+    let mut clean = established(contact);
+    clean.push(sent(
+        SUT,
+        in_dialog("BYE", "sip:bob@127.0.0.1:5070;ob", "z9hG4bK-b", 2, A, B, ""),
+        BOB,
+        2,
+    ));
+    assert!(live(RuleId::MidDialogRemoteTarget).check_positioned(&clean).is_empty());
+}
+
 /// §12.1.1 at the TAKER: the lane that TOOK the 100 reports it, and the far
 /// endpoint that leaked the Record-Route is the one the text describes.
 #[test]

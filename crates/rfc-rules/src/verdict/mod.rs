@@ -81,4 +81,4 @@ impl Population {
 
 mod evidence;
 
-pub use evidence::{Evidence, RelayedPlan, StreamsRevived};
+pub use evidence::{Evidence, RelayedPlan, RemoteTargetDiverged, StreamsRevived};

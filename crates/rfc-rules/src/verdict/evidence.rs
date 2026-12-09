@@ -335,8 +335,7 @@ pub enum Evidence {
     /// The in-dialog request whose From or To URI is not the dialog's.
     ///
     /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `uri_msg`/`dialog_local_uri`, and it carries none of the required keys
-    /// of any other variant.
+    /// `uri_msg`/`dialog_local_uri`, and it carries none of the required keys of any other variant.
     MidDialogUriChanged {
         /// Index into the view's `msgs` of the in-dialog request.
         uri_msg: usize,
@@ -364,9 +363,8 @@ pub enum Evidence {
         route_hop: usize,
         route_ts_us: u64,
         method: String,
-        /// The dialog route set, in the order §12.2.1.1 has the request
-        /// reproduce it (the establishment Record-Route stack, reversed for the
-        /// UAC).
+        /// The dialog route set, in the order §12.2.1.1 has the request reproduce it (the
+        /// establishment Record-Route stack, reversed for the UAC).
         dialog_route_set: Vec<String>,
         /// The Route hops the request carried, in wire order and comma folds
         /// split.
@@ -378,18 +376,16 @@ pub enum Evidence {
         /// The Request-URI the request carried — what §16.12 has carry the
         /// first strict route.
         request_uri: String,
-        /// Position in `sent_routes` of the first hop that named a different
-        /// `host:port` than the route set did, when the two sets are the same
-        /// length and diverge hop-wise.
+        /// Position in `sent_routes` of the first hop that named a different `host:port` than the
+        /// route set did, when the two sets are the same length and diverge hop-wise.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         first_bad_hop: Option<usize>,
     },
     /// The in-dialog request whose bytes went somewhere its own routing did not
     /// name.
     ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `wire_msg`/`sent_to`, and it carries none of the required keys of any
-    /// other variant.
+    /// Untagged and unambiguous both ways: it is the only variant carrying `wire_msg`/`sent_to`,
+    /// and it carries none of the required keys of any other variant.
     MidDialogWireTargetDiverged {
         /// Index into the view's `msgs` of the in-dialog request.
         wire_msg: usize,
@@ -408,6 +404,8 @@ pub enum Evidence {
         /// route set was empty and the Request-URI named it (§8.1.2).
         from_route: bool,
     },
+    /// The in-dialog request not addressed to the dialog's remote target.
+    MidDialogRemoteTargetDiverged(RemoteTargetDiverged),
     /// The response carrying Record-Route where the route set is already fixed.
     ///
     /// Untagged and unambiguous both ways: it is the only variant carrying
@@ -1641,6 +1639,8 @@ pub enum Evidence {
 }
 
 mod anchor;
+mod remote_target;
 mod streams;
 
+pub use remote_target::RemoteTargetDiverged;
 pub use streams::{RelayedPlan, StreamsRevived};

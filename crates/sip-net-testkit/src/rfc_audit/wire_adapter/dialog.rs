@@ -7,6 +7,7 @@ pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::MidDialogRoute, mid_dialog_route).skip(Skip::RelayLanes),
     Live::emitter(RuleId::MidDialogWireDestination, mid_dialog_wire_destination)
         .skip(Skip::RelayLanes),
+    Live::emitter(RuleId::MidDialogRemoteTarget, mid_dialog_remote_target).skip(Skip::RelayLanes),
     Live::taker(RuleId::RecordRoutePlacement, record_route_placement).skip(Skip::RelayLanes),
     // No relay skip: a relay face knows both its peers, so the rule's peer-tag key never charges
     // it.
@@ -118,6 +119,19 @@ fn mid_dialog_wire_destination(f: &rfc_rules::Finding, _cid: &str) -> String {
     format!(
         "in-dialog {method} wire-sent to {sent_to} but {lead}{target_host}:{target_port} \
          (\"{target_uri}\") — RFC 3261 §8.1.2 + RFC 3263 §4"
+    )
+}
+
+fn mid_dialog_remote_target(f: &rfc_rules::Finding, _cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::MidDialogRemoteTargetDiverged(
+        rfc_rules::RemoteTargetDiverged { method, request_uri, remote_target, .. },
+    )) = &f.decision
+    else {
+        return String::new();
+    };
+    format!(
+        "in-dialog {method} Request-URI \"{request_uri}\" is not the dialog remote target \
+         \"{remote_target}\" — RFC 3261 §12.2.1.1"
     )
 }
 

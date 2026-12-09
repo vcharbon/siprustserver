@@ -1,5 +1,5 @@
 //! RFC 3261 §12 — what establishing a dialog FIXES, what every later message on
-//! it must reproduce, and (§15) what may end it. SIX obligations, each read
+//! it must reproduce, and (§15) what may end it. SEVEN obligations, each read
 //! against one user agent's own view of one dialog:
 //!
 //!   - [`MidDialogUri`] (§12.2.1.1) charges the UAC: an in-dialog request
@@ -9,6 +9,8 @@
 //!     first route, in the Request-URI behind a strict one.
 //!   - [`MidDialogWireDestination`] (§8.1.2 + RFC 3263 §4) charges the UAC: the
 //!     bytes go to the destination the request's own routing names.
+//!   - [`MidDialogRemoteTarget`] (§12.2.1.1) charges the UAC: an in-dialog
+//!     request's Request-URI is the remote target the peer's Contact set.
 //!   - [`RecordRoutePlacement`] (§12.1.1 / §12.2.2) charges the responder:
 //!     Record-Route rides dialog-CREATING responses only, so a 100 must not
 //!     carry one and neither must a response to an in-dialog request.
@@ -63,9 +65,11 @@ use reading::Reading;
 mod message_facts;
 mod reading;
 mod record_route;
+mod remote_target;
 mod unknown_dialog;
 
 pub use record_route::RecordRoutePlacement;
+pub use remote_target::MidDialogRemoteTarget;
 pub use unknown_dialog::{UnknownDialog481, UNKNOWN_DIALOG_WINDOW_US};
 
 crate::registry::rules! {
@@ -80,6 +84,10 @@ crate::registry::rules! {
     /// topmost Route (or, with an empty route set, its Request-URI) resolves to. Charges the UAC
     /// that sent it.
     MidDialogWireDestination = "mid-dialog-wire-destination";
+    /// RFC 3261 §12.2.1.1: an in-dialog request's Request-URI is the dialog's remote target — the
+    /// Contact URI the establishment or the latest target refresh fixed. Charges the UAC that sent
+    /// it.
+    MidDialogRemoteTarget = "mid-dialog-remote-target";
     /// RFC 3261 §12.1.1 / §12.2.2: Record-Route rides dialog-CREATING responses only — never a 100,
     /// never a response to an in-dialog request. Charges the endpoint that sent the response.
     RecordRoutePlacement = "record-route-placement";

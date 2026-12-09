@@ -54,6 +54,7 @@ export const RFC_RULES = [
   "in-dialog-from-tag",
   "in-dialog-to-tag",
   "max-forwards",
+  "mid-dialog-remote-target",
   "mid-dialog-route",
   "mid-dialog-tags",
   "mid-dialog-uri",

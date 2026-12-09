@@ -26,6 +26,7 @@ impl Evidence {
             Evidence::MidDialogUriChanged { uri_msg, .. } => *uri_msg,
             Evidence::MidDialogRouteDiverged { route_msg, .. } => *route_msg,
             Evidence::MidDialogWireTargetDiverged { wire_msg, .. } => *wire_msg,
+            Evidence::MidDialogRemoteTargetDiverged(e) => e.remote_target_msg,
             Evidence::RecordRouteMisplaced { record_route_msg, .. } => *record_route_msg,
             Evidence::RportNotEchoed { rport_msg, .. } => *rport_msg,
             Evidence::ResponseDestinationDiverged { response_dest_msg, .. } => *response_dest_msg,

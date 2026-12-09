@@ -385,6 +385,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::MidDialogUriChanged { .. } => "in-dialog uri rewritten",
         Evidence::MidDialogRouteDiverged { .. } => "in-dialog route set not reproduced",
         Evidence::MidDialogWireTargetDiverged { .. } => "sent past the derived destination",
+        Evidence::MidDialogRemoteTargetDiverged { .. } => "request-uri off the remote target",
         Evidence::RecordRouteMisplaced { .. } => "record-route off a dialog-creating response",
         Evidence::RportNotEchoed { echoed_port: Some(_), .. } => "rport names another port",
         Evidence::RportNotEchoed { .. } => "rport not echoed",
