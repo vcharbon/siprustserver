@@ -22,7 +22,8 @@ const AFTER_END: [StrayAim; 2] = [StrayAim::EndedDialog, StrayAim::ReusedCallId]
 
 /// How long past its dialog's end a party sends its late stray: while the
 /// teardown's transactions still linger (Timer J, RFC 3261 §17.2.2), or well
-/// after, each inside the 32 s the call's settle waits for its final.
+/// after, each inside the 32 s the call's settle waits for its final. On a
+/// lossy or echoing run, only the first.
 const LATE_AFTERS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(20)];
 
 /// With `config.stray_pct` percent, up to two parties of `call` send a stray
@@ -49,7 +50,8 @@ pub(crate) fn draw(
     if rng.chance(config.stray_pct) {
         let idx = rng.below(call.actors.len() as u64) as usize;
         let stray = Stray { method: *rng.pick(&StrayMethod::ALL), aim: *rng.pick(&AFTER_END) };
-        let after = *rng.pick(&LATE_AFTERS);
+        let faulted = config.lossy || config.echoes;
+        let after = *rng.pick(if faulted { &LATE_AFTERS[..1] } else { &LATE_AFTERS[..] });
         let actor = &mut call.actors[idx];
         actor.answers.after_end = Some(LateStray { stray, after });
         let sender = actor.role;

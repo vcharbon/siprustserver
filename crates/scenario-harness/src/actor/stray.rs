@@ -120,9 +120,14 @@ pub(super) async fn send(st: &mut ActorState<'_>, stray: Stray) -> Result<(), St
     send_numbered(st, stray, ordinal).await
 }
 
-/// When the stray owed after the end is due: its delay past the first look
-/// at the ended dialog, or at a call whose every leg ended where this one
-/// never opened. `None` before then and once it went.
+/// How often an endpoint owing a stray after the end looks for that end: an
+/// endpoint the call never reached takes nothing that would wake it.
+const LATE_LOOK: Duration = Duration::from_secs(1);
+
+/// When the endpoint next acts on the stray owed after the end: its delay
+/// past the first look at the ended dialog, or at a call whose every leg
+/// ended where this one never opened; at once with no dialog to send it
+/// beside; before that end, its next look. `None` once it went.
 pub(super) fn late_due(st: &mut ActorState<'_>) -> Option<Instant> {
     let late = st.strays.late?;
     if st.strays.late_due.is_none()
@@ -130,13 +135,17 @@ pub(super) fn late_due(st: &mut ActorState<'_>) -> Option<Instant> {
             .obs
             .with_snapshot(|s| s.leg(st.role).phase() == LegPhase::Terminated || s.all_terminated())
     {
-        st.strays.late_due = Some(Instant::now() + late.after);
+        let after = if st.dialogs.confirmed.is_some() { late.after } else { Duration::ZERO };
+        st.strays.late_due = Some(Instant::now() + after);
     }
-    st.strays.late_due
+    Some(st.strays.late_due.unwrap_or_else(|| Instant::now() + LATE_LOOK))
 }
 
-/// Send the stray owed after the end.
+/// Send the stray owed after the end once it is due.
 pub(super) async fn fire_late(st: &mut ActorState<'_>) -> Result<(), StepError> {
+    if st.strays.late_due.is_none_or(|due| Instant::now() < due) {
+        return Ok(());
+    }
     let Some(late) = st.strays.late.take() else { return Ok(()) };
     st.strays.late_due = None;
     send_numbered(st, late.stray, LATE_ORDINAL).await

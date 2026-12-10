@@ -86,6 +86,10 @@ pub struct FuzzConfig {
     /// The network loses copies: a drawn instant that must follow a delivery
     /// waits past its recovery (a CANCEL past [`crate::CANCEL_AFTER_LOSS`]).
     pub lossy: bool,
+    /// Some parties are echo peers, sending a message again on each reaction
+    /// to it: on such a run, as on a lossy one, a stray goes at most 2 s past
+    /// the call's end ([`crate::stray`]).
+    pub echoes: bool,
     /// Percent of parties behind a port-translating NAT: each names a sent-by
     /// port it does not listen on and asks for `rport`, so the stack they reach
     /// answers at the source (RFC 3581 §4).
@@ -187,6 +191,7 @@ impl Default for FuzzConfig {
             odd_heads: true,
             decorations: true,
             lossy: false,
+            echoes: false,
             nat_pct: 20,
             contact_pct: 30,
             tel_pct: 20,
