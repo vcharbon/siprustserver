@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::stamp::{Drawn, Requester};
+use crate::stamp::{Drawn, Refusal, Requester};
 
 /// What one injected fault may add to a call's final past the bound its draw
 /// states: per copy the loss model dropped (its `faults.lost` in the record),
@@ -58,13 +58,15 @@ pub fn record_passed(record: &Value, draw: Option<&Drawn>, costs: FaultCosts) ->
         Requester::Callee => !f["leg"].is_null(),
         Requester::Either => true,
     };
+    let meets = |f: &Value, (r, m, c, nth): &Refusal| {
+        side(f, *r)
+            && f["method"] == *m
+            && f["code"] == *c
+            && nth.is_none_or(|n| f["nth"].as_u64() == Some(u64::from(n)))
+    };
     let asked = |f: &Value| {
         f["kind"] == "dialog_request"
-            && draw.is_some_and(|d| {
-                d.refusals
-                    .iter()
-                    .any(|(r, m, c, _)| side(f, *r) && f["method"] == *m && f["code"] == *c)
-            })
+            && draw.is_some_and(|d| d.refusals.iter().any(|r| meets(f, r)))
     };
     record["failures"].as_array().is_none_or(|f| f.iter().all(asked))
         && record["producer_verdict"]

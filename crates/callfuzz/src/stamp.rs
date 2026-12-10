@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use scenario_harness::actor::{originating_role, ActorCall, GoalStep};
+use sip_message::generators::InDialogMethod;
 
 /// What one call was drawn as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,17 +56,16 @@ pub(crate) fn refusals(call: &ActorCall) -> Vec<Refusal> {
         } else {
             (Requester::Callee, Requester::Caller)
         };
-        let requires_unknown = a.goals.iter().any(|g| match &g.step {
-            GoalStep::InDialog { headers, .. } => {
-                headers.iter().any(|(_, v)| v == crate::payload::UNKNOWN_EXTENSION)
+        let infos = a.goals.iter().map(|g| &g.step).filter(|s| is_info(s));
+        for (nth, step) in (1..).zip(infos) {
+            if let GoalStep::InDialog { headers, .. } = step {
+                if headers.iter().any(|(_, v)| v == crate::payload::UNKNOWN_EXTENSION) {
+                    out.push((own, "INFO", 420, Some(nth)));
+                }
             }
-            _ => false,
-        });
-        if requires_unknown {
-            out.push((own, "INFO", 420, None));
-        }
-        if a.goals.iter().any(|g| unprocessable(&g.step)) {
-            out.push((own, "INFO", 415, None));
+            if unprocessable(step) {
+                out.push((own, "INFO", 415, Some(nth)));
+            }
         }
         let mut holds = !a.delayed.is_empty();
         for (method, answer) in [("INVITE", a.answers.reinvite), ("UPDATE", a.answers.update)] {
@@ -170,6 +170,15 @@ pub fn seal_bounded(
     }
     let draw = Drawn { seed, call_id: used, desc, refusals: refusals(call), final_within };
     drawn().lock().unwrap_or_else(PoisonError::into_inner).insert(token.to_string(), draw);
+}
+
+/// Whether `step` sends an INFO in the dialog.
+fn is_info(step: &GoalStep) -> bool {
+    matches!(
+        step,
+        GoalStep::InDialog { method: InDialogMethod::Info, .. }
+            | GoalStep::InDialogFrom { method: InDialogMethod::Info, .. }
+    )
 }
 
 /// Whether `step` is an in-dialog request whose body the peer's UA refuses
