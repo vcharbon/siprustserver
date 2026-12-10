@@ -230,7 +230,7 @@ describe("versionStepOne", () => {
 })
 
 describe("breakMended", () => {
-  // A peer's session the endpoint relays; `port` stands for the rest of the description.
+  /** A peer's session the endpoint relays; `port` stands for the rest of the description. */
   const P = (version: number, port = 6000, user = "peer", address = "198.51.100.7") =>
     sdp(o(555, version, user, address), port)
   /** The pairs on legs `legs` (leg 0 by default), one order shared by both sides. */
@@ -241,7 +241,9 @@ describe("breakMended", () => {
 
   it("reads an address the capture changes under its sess-id where the replay keeps the held one", () => {
     expect(read([[P(100), P(100)], [P(100, 6000, "peer", "198.51.100.99"), P(100)]])).toEqual([false, true])
-    // Over a changed description the replay steps by one.
+  })
+
+  it("reads an address the capture changes over a changed description where the replay steps the held one by one", () => {
     expect(read([[P(100), P(100)], [P(100, 6002, "peer", "198.51.100.99"), P(101, 6002)]])).toEqual([false, true])
   })
 
@@ -254,14 +256,47 @@ describe("breakMended", () => {
       .toEqual([false, true, true, true])
   })
 
-  it("reads a version the capture lowers where the replay repeats the held one over an unchanged description", () => {
-    // The capture's +1 over an unchanged description is the author's own, relayed alike on both sides.
+  it("reads a version the capture lowers after its own +1 over an unchanged description, relayed as written, where the replay repeats the held one", () => {
     expect(read([[P(100), P(100)], [P(101), P(101)], [P(100), P(101)]])).toEqual([false, false, true])
   })
 
   it("reads nothing from a replayed +1 over an unchanged description the capture kept at its version, nor after it", () => {
     expect(read([[P(100), P(100)], [P(100, 6002), P(101, 6002)], [P(100, 6002), P(102, 6002)], [P(101, 6004), P(103, 6004)]]))
       .toEqual([false, true, false, false])
+  })
+
+  it("reads nothing from a replayed +1 over an unchanged description after the break, though the capture steps by one there", () => {
+    expect(read([[P(100), P(100)], [P(100, 6002), P(101, 6002)], [P(101, 6002), P(102, 6002)]])).toEqual([false, true, false])
+  })
+
+  it("reads nothing from a replayed +1 over an unchanged description whose captured counterpart sits elsewhere in the capture's order", () => {
+    const got = breakMended([
+      { captured: P(100), replayed: P(100), capturedAt: 0, replayedAt: 0, leg: 0 },
+      { captured: P(100, 6002), replayed: P(101, 6002), capturedAt: 1, replayedAt: 1, leg: 0 },
+      { captured: P(101, 6004), replayed: P(103, 6004), capturedAt: 2, replayedAt: 3, leg: 0 },
+      { captured: P(102, 6004), replayed: P(102, 6004), capturedAt: 3, replayedAt: 2, leg: 0 }
+    ])
+    expect(got[2]).toBe(false)
+  })
+
+  it("starts the leg anew at a dialog-opening INVITE: a later dialog's session is no break of the earlier one's", () => {
+    const got = breakMended([
+      { captured: P(100), replayed: P(100), capturedAt: 0, replayedAt: 0, leg: 0, opens: true },
+      { captured: P(100, 6002, "peer", "198.51.100.99"), replayed: P(101, 6002), capturedAt: 1, replayedAt: 1, leg: 0 },
+      { captured: sdp(o(777, 777, "peer", "198.51.100.8"), 6004), replayed: P(102, 6004), capturedAt: 2, replayedAt: 2, leg: 0, opens: true },
+      { captured: sdp(o(777, 778, "peer", "198.51.100.8"), 6006), replayed: P(103, 6006), capturedAt: 3, replayedAt: 3, leg: 0 }
+    ])
+    expect(got).toEqual([false, true, false, false])
+  })
+
+  it("reads a break within the later dialog after a dialog-opening INVITE", () => {
+    const got = breakMended([
+      { captured: P(100), replayed: P(100), capturedAt: 0, replayedAt: 0, leg: 0, opens: true },
+      { captured: P(100, 6002), replayed: P(102, 6002), capturedAt: 1, replayedAt: 1, leg: 0 },
+      { captured: P(200), replayed: P(200), capturedAt: 2, replayedAt: 2, leg: 0, opens: true },
+      { captured: P(200, 6002), replayed: P(201, 6002), capturedAt: 3, replayedAt: 3, leg: 0 }
+    ])
+    expect(got).toEqual([false, false, false, true])
   })
 
   it("reads nothing where the replay breaks its own session too", () => {
@@ -283,14 +318,22 @@ describe("breakMended", () => {
     expect(read([[P(100), "v=0\r\n"], [P(100, 6000, "peer", "198.51.100.99"), P(100)]])).toEqual([false, false])
   })
 
+  it("reads nothing at a captured origin that does not parse after the break, nor at the next one", () => {
+    expect(read([
+      [P(100), P(100)],
+      [P(100, 6002), P(101, 6002)],
+      [sdp("o=peer 555 x IN IP4 198.51.100.7", 6004), P(102, 6004)],
+      [P(101, 6006), P(103, 6006)]
+    ])).toEqual([false, true, false, false])
+  })
+
   it("reads nothing on a leg whose steps name early dialogs", () => {
     const forked = sightings([[P(100), P(100)], [P(100, 6000, "peer", "198.51.100.99"), P(100)]])
       .map((s, at) => ({ ...s, early: `e${at}` }))
     expect(breakMended(forked)).toEqual([false, false])
   })
 
-  it("reads each side in its own order", () => {
-    // The capture breaks on its second description; the replay receives that one first on its wire.
+  it("reads each side in its own order: the capture breaks on its second description, which the replay receives first", () => {
     const got = breakMended([
       { captured: P(100), replayed: P(100), capturedAt: 0, replayedAt: 0, leg: 0 },
       { captured: P(100, 6002), replayed: P(101, 6002), capturedAt: 2, replayedAt: 1, leg: 0 },

@@ -298,21 +298,24 @@ export const versionStepOne = (sightings: ReadonlyArray<Sighting>): ReadonlyArra
 
 /**
  * Whether each sighting is a break of the capture's session the replay mends
- * (RFC 3264 §8). The capture's chain on the leg (capture order) breaks at this
- * sighting or an earlier one: against its previous sighting there, another
- * identity, a lower sess-version, or the same sess-version over a changed
- * description. The replay's chain on the leg (replay order) keeps its session
- * at every sighting from its first to this one: its previous one's identity,
- * sess-version +1 over a changed description or equal over an unchanged one;
- * +1 over an unchanged one only where the capture steps by one there too. A
- * leg's first sighting, an origin that does not parse here or at either
- * side's predecessor, and a leg whose steps name early dialogs read nothing.
+ * (RFC 3264 §8), within one dialog of the leg: a dialog-opening INVITE starts
+ * the leg anew on both sides. The capture's chain on the leg (capture order)
+ * breaks at this sighting or an earlier one: against its previous sighting
+ * there, another identity, a lower sess-version, or the same sess-version over
+ * a changed description. The replay's chain on the leg (replay order) keeps
+ * its session at every sighting from its first to this one: its previous
+ * one's identity, sess-version +1 over a changed description or equal over an
+ * unchanged one; +1 over an unchanged one only where the replayed origin is
+ * the captured one, the author's own step relayed as written. A leg's first
+ * sighting, an origin that does not parse here or at either side's
+ * predecessor, and a leg whose steps name early dialogs read nothing.
  */
 export const breakMended = (sightings: ReadonlyArray<Sighting>): ReadonlyArray<boolean> => {
   const left = sightings.map((s) => originOf(s.captured))
   const right = sightings.map((s) => originOf(s.replayed))
-  const beforeLeft = previousOnLeg(sightings, (s) => s.capturedAt)
-  const beforeRight = previousOnLeg(sightings, (s) => s.replayedAt)
+  const opener = (at: number): boolean => sightings[at]!.opens === true
+  const beforeLeft = previousOnLeg(sightings, (s) => s.capturedAt).map((p, at) => (opener(at) ? undefined : p))
+  const beforeRight = previousOnLeg(sightings, (s) => s.replayedAt).map((p, at) => (opener(at) ? undefined : p))
   const forked = new Set(sightings.filter((s) => s.early !== undefined).map((s) => s.leg))
   const changed = (side: "captured" | "replayed", at: number, prior: number): boolean =>
     withoutOrigin(sightings[at]![side]) !== withoutOrigin(sightings[prior]![side])
@@ -327,11 +330,10 @@ export const breakMended = (sightings: ReadonlyArray<Sighting>): ReadonlyArray<b
     return identityOf(a) !== identityOf(prior) || a.sessVersion < prior.sessVersion ||
       (a.sessVersion === prior.sessVersion && changed("captured", at, beforeLeft[at]!))
   }
-  const capturedStepsOne = (at: number): boolean => {
+  const relayed = (at: number): boolean => {
     const a = left[at]
-    const prior = capturedPrior(at)
-    return a !== undefined && prior !== undefined && identityOf(a) === identityOf(prior) &&
-      a.sessVersion - prior.sessVersion === 1n
+    const b = right[at]
+    return a !== undefined && b !== undefined && identityOf(a) === identityOf(b) && a.sessVersion === b.sessVersion
   }
   const replayKeeps = (at: number): boolean => {
     const pb = beforeRight[at]
@@ -339,20 +341,23 @@ export const breakMended = (sightings: ReadonlyArray<Sighting>): ReadonlyArray<b
     const prior = pb === undefined ? undefined : right[pb]
     if (b === undefined || prior === undefined || identityOf(b) !== identityOf(prior)) return false
     const step = b.sessVersion - prior.sessVersion
-    return changed("replayed", at, pb!) ? step === 1n : step === 0n || (step === 1n && capturedStepsOne(at))
+    return changed("replayed", at, pb!) ? step === 1n : step === 0n || (step === 1n && relayed(at))
   }
   const broken: Array<boolean> = sightings.map(() => false)
   const brokenOn = new Set<number>()
   for (const at of orderBy(sightings, (s) => s.capturedAt)) {
-    if (capturedBreaks(at)) brokenOn.add(sightings[at]!.leg)
-    broken[at] = brokenOn.has(sightings[at]!.leg)
+    const leg = sightings[at]!.leg
+    if (opener(at)) brokenOn.delete(leg)
+    if (capturedBreaks(at)) brokenOn.add(leg)
+    broken[at] = brokenOn.has(leg)
   }
   const kept: Array<boolean> = sightings.map(() => false)
   const lostOn = new Set<number>()
   for (const at of orderBy(sightings, (s) => s.replayedAt)) {
     const leg = sightings[at]!.leg
     const first = beforeRight[at] === undefined
-    if (first ? right[at] === undefined : !replayKeeps(at)) lostOn.add(leg)
+    if (first) lostOn.delete(leg)
+    else if (!replayKeeps(at)) lostOn.add(leg)
     kept[at] = !first && !lostOn.has(leg)
   }
   return sightings.map((s, at) =>
