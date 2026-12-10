@@ -171,12 +171,11 @@ fn reshape(call: &mut ActorCall, after: After, callee: &'static str) {
 }
 
 /// The rules a re-attempt breaks by being one, waived on the caller's agent
-/// and on INVITE alone (conditionally: the audit reads a re-attempt as a
-/// request of the first INVITE's dialog only where one formed, or under that
-/// INVITE's From tag): its CSeq continues no run of that tag's requests where
-/// it is not the next, and once the first call was answered, it carries no
-/// To-tag on the Call-ID of a confirmed dialog (RFC 3261 §12.2.1.1).
-const REATTEMPT_RULES: [&str; 2] = ["cseq-in-dialog-order", "in-dialog-to-tag"];
+/// and on INVITE alone (conditionally: only a re-attempt under the first
+/// INVITE's From tag at a CSeq other than the next breaks it): the audit reads
+/// the tag-less INVITEs under one From tag as one run, which a reused, lower
+/// or far higher CSeq leaves non-contiguous (RFC 3261 §12.2.1.1).
+const REATTEMPT_RULES: [&str; 1] = ["cseq-in-dialog-order"];
 
 /// Waive on the caller's agent the rules its re-attempt breaks on purpose.
 fn waive(call: &mut ActorCall, caller: &str) {
