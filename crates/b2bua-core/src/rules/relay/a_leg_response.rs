@@ -84,7 +84,9 @@ pub fn response_to_a_leg(
         dialog.as_ref(),
         author,
         super::sdp_session::Carried::of(&Method::Invite, Some(status), false),
-        answers_invite_offer(call, a_leg_invite, status, dialog.as_ref()),
+        a_leg_invite.sdp().map_or(super::sdp_session::Answers::Nothing, |offer| {
+            super::sdp_session::Answers::Offer(offer)
+        }),
         body,
         description,
         // An opening description (the INVITE's own responses) consults no policy.
@@ -167,25 +169,4 @@ pub fn provisional_after_final(call: &Call, fx: &mut HandlerEffects, status: u16
     );
     fx.buffered.push(BufferedObservabilityEffect::ProvisionalAfterFinalRefused { status, carried });
     true
-}
-
-/// The caller's offer a response of `status` to her INVITE answers on her
-/// dialog `dialog` (RFC 3264 §6): the INVITE's, unless a final follows a
-/// reliable provisional shown there that already carried the answer (RFC 3262
-/// §5), after which a description answers no offer of hers.
-fn answers_invite_offer<'a>(
-    call: &Call,
-    a_leg_invite: &'a SipRequest,
-    status: u16,
-    dialog: Option<&call::DialogId>,
-) -> super::sdp_session::Answers<'a> {
-    let answered = status >= 200
-        && dialog.is_some_and(|d| {
-            let cseq = i64::from(a_leg_invite.cseq().seq());
-            b2bua_sdk::open_offer::shown_answer(call, &d.our_tag, cseq)
-        });
-    match a_leg_invite.sdp() {
-        Some(offer) if !answered => super::sdp_session::Answers::Offer(offer),
-        _ => super::sdp_session::Answers::Nothing,
-    }
 }

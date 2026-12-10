@@ -111,7 +111,9 @@ async fn an_ack_answer_with_fewer_m_lines_reaches_the_offerer_with_them_rejected
 /// her PRACKs. alice then sends an audio+video UPDATE offer on fork 1's early
 /// dialog and an audio-only one under the same `o=` on fork 2's, the second
 /// before the first is answered. Fork 1's answer to her first offer reaches
-/// her with that offer's two m-lines.
+/// her with that offer's two m-lines. An offerless UPDATE on fork 1 first
+/// gives each fork's offer its own CSeq: the RFC audit pairs rounds by CSeq
+/// alone.
 #[tokio::test(start_paused = true)]
 async fn an_answer_on_one_early_dialog_keeps_its_offers_m_lines_while_another_dialog_offers() {
     let s = B2buaScene::new("sdp-m-line-count-forked-updates").await;
@@ -144,8 +146,6 @@ async fn an_answer_on_one_early_dialog_keeps_its_offers_m_lines_while_another_di
         prack.expect(200).await;
         tags.push(tag);
     }
-    // An offerless UPDATE on fork 1 only, so each fork's next UPDATE has its
-    // own CSeq.
     let mut bare = call.send_request(InDialogMethod::Update).with_to_tag(&tags[0]).send().await;
     s.bob.receive("UPDATE").await.respond(200, "OK").await;
     bare.expect(200).await;
@@ -181,6 +181,64 @@ async fn an_answer_on_one_early_dialog_keeps_its_offers_m_lines_while_another_di
 
     uas.respond(200, "OK").with_to_tag("bobfork1").await;
     call.expect(200).await;
+    let mut alice_dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut alice_dialog).await;
+    settle_until(|| !s.b2bua.cdr_records().is_empty()).await;
+    s.finish().await;
+}
+
+/// alice offers audio; bob answers it in a reliable 183, which alice PRACKs.
+/// alice then UPDATEs to audio+video and bob answers both. bob's 2xx to the
+/// INVITE carries his audio+video session instead of repeating his answer
+/// (RFC 3261 §13.2.1 forbids it): the caller ignores any later description
+/// on the dialog, so the 2xx reaches alice with the first answer's one m-line,
+/// the m-line of the offer it answers.
+#[tokio::test(start_paused = true)]
+async fn a_final_after_an_answer_in_a_reliable_provisional_keeps_the_invites_offer() {
+    let s = B2buaScene::new("sdp-m-line-count-final-after-early-update").await;
+    waive_on(&s, "second-answer-repeats-the-first", "bob");
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_header("Supported", "100rel")
+        .with_sdp(&alice(1, AUDIO))
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(183, "Session Progress")
+        .with_header("Require", "100rel")
+        .with_header("RSeq", "1")
+        .with_sdp(&bob(1, "m=audio 20000 RTP/AVP 0\r\n"))
+        .await;
+    let early = call.expect(183).await;
+    let tag = early.to().tag().expect("the early dialog's tag").to_string();
+    let mut prack = call
+        .send_request(InDialogMethod::Prack)
+        .with_to_tag(&tag)
+        .with_rack(&format!("{} {} INVITE", rseq_of(&early), Party::Caller.first_cseq()))
+        .send()
+        .await;
+    s.bob.receive("PRACK").await.respond(200, "OK").await;
+    prack.expect(200).await;
+
+    let both = alice(2, &format!("{AUDIO}m=video 10002 RTP/AVP 96\r\n"));
+    let mut update =
+        call.send_request(InDialogMethod::Update).with_to_tag(&tag).with_sdp(&both).send().await;
+    let answer = bob(2, AUDIO_VIDEO);
+    s.bob.receive("UPDATE").await.respond(200, "OK").with_sdp(&answer).await;
+    let ok = update.expect(200).await;
+    assert_eq!(ok.sdp(), Some(answer.as_bytes()), "the UPDATE's answer reaches alice as written");
+
+    uas.respond(200, "OK").with_sdp(&answer).await;
+    let ok = call.expect(200).await;
+    let m_lines: Vec<String> = String::from_utf8_lossy(ok.body())
+        .lines()
+        .filter(|l| l.starts_with("m="))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(m_lines, ["m=audio 20000 RTP/AVP 0"], "the INVITE's offer's one m-line");
     let mut alice_dialog = call.ack().await;
     s.bob.receive("ACK").await;
     s.hangup(&mut alice_dialog).await;

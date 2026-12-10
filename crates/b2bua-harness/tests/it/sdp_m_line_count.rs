@@ -102,20 +102,27 @@ async fn hang_up(s: B2buaScene, mut alice_dialog: Dialog) {
 /// alice re-offers audio only, dropping her video m-line (RFC 3264 §8 keeps
 /// it at port 0): bob receives it with the video m-line rejected, her `o=`
 /// as written, and answers both; alice receives his answer with her one
-/// m-line, his `o=` as written.
+/// m-line, his `o=` as written. bob's next offer goes back to alice without
+/// the m-line she no longer describes, and her answer reaches him with it
+/// rejected again.
 #[tokio::test(start_paused = true)]
 async fn a_reoffer_dropping_an_m_line_reaches_the_far_party_with_it_rejected() {
     let s = B2buaScene::new("sdp-m-line-count-dropped-on-relay").await;
     waive_on(&s, "re-offer-m-line-count-monotonic", "alice");
     let (a1, b1) =
         (alice(1, &(audio(10000) + &video(10002))), bob(1, &(audio(20000) + &video(20002))));
-    let (mut alice_dialog, _bob_dialog) = establish(&s, (&a1, &a1), (&b1, &b1)).await;
+    let (mut alice_dialog, mut bob_dialog) = establish(&s, (&a1, &a1), (&b1, &b1)).await;
 
     let shrunk = alice(2, &audio(10004));
     let padded = alice(2, &(audio(10004) + &video(0)));
     let answer = bob(2, &(audio(20004) + &video(0)));
     reinvite(&mut alice_dialog, &s.bob, (&shrunk, &padded), (&answer, &bob(2, &audio(20004))))
         .await;
+
+    let again = bob(3, &(audio(20006) + &video(0)));
+    let hers = alice(3, &audio(10006));
+    let at_bob = alice(3, &(audio(10006) + &video(0)));
+    reinvite(&mut bob_dialog, &s.alice, (&again, &bob(3, &audio(20006))), (&hers, &at_bob)).await;
     hang_up(s, alice_dialog).await;
 }
 
@@ -331,4 +338,80 @@ async fn an_answer_reaches_the_offerer_stream_by_stream_where_the_streams_share_
         at_alice: "v=0\r\no=bob 202 3 IN IP4 127.0.0.2\r\ns=-\r\nc=IN IP4 127.0.0.4\r\nt=0 0\r\nm=audio 50002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\nm=video 0 RTP/AVP 96\r\nm=video 50008 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
     };
     re_offer_after_a_reroute("sdp-m-line-count-two-appended-after-reroute", 5973, re).await;
+}
+
+/// A service answering the caller's re-INVITE itself, with an audio-only
+/// description.
+mod answers_here {
+    use b2bua::rules::{
+        Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult, ServiceDef,
+        ServiceSeed, SERVICE_LAYER,
+    };
+    use call::Direction;
+
+    pub const AUDIO_ONLY: &str = "v=0\r\no=here 9 1 IN IP4 192.0.2.90\r\ns=-\r\nc=IN IP4 192.0.2.90\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
+
+    fn in_dialog(ctx: &RuleContext) -> bool {
+        ctx.request().is_some_and(|r| r.to().tag().is_some())
+    }
+
+    fn answer(_ctx: &RuleContext) -> Option<RuleHandleResult> {
+        Some(RuleHandleResult::new(vec![RuleAction::Respond {
+            status: 200,
+            reason: "OK".into(),
+            body: AUDIO_ONLY.as_bytes().to_vec(),
+            content_type: Some("application/sdp".into()),
+        }]))
+    }
+
+    fn rules() -> Vec<RuleDefinition> {
+        vec![RuleDefinition {
+            id: "answers-reinvite-here",
+            layer: SERVICE_LAYER,
+            overrides: &[],
+            matcher: Match::request()
+                .method("INVITE")
+                .direction(Direction::FromA)
+                .filter(in_dialog),
+            handle: answer,
+            machine: None,
+            active_states: &[],
+            transitions: &[],
+            effects: &[],
+            teardown: false,
+        }]
+    }
+
+    fn init(_call: &RuleCall) -> Option<ServiceSeed> {
+        None
+    }
+
+    pub fn service_def() -> ServiceDef {
+        ServiceDef { id: "answers-here", init, rules }
+    }
+}
+
+/// alice re-offers audio and video; a service answers it itself with an
+/// audio-only description: alice receives that answer with her video m-line
+/// rejected.
+#[tokio::test(start_paused = true)]
+async fn an_answer_the_stack_gives_itself_carries_its_offers_m_lines() {
+    let s = B2buaScene::with_b2bua("sdp-m-line-count-own-answer", |bob_port| {
+        B2buaSut::route_all_to("127.0.0.1", bob_port).services(vec![answers_here::service_def()])
+    })
+    .await;
+    let (a1, b1) = (alice(1, &audio(10000)), bob(1, &audio(20000)));
+    let (mut alice_dialog, _bob_dialog) = establish(&s, (&a1, &a1), (&b1, &b1)).await;
+
+    let offer = alice(2, &(audio(10002) + &video(10004)));
+    let mut txn = alice_dialog.request(InDialogMethod::Invite, Some(&offer)).await;
+    let ok = txn.expect(200).await;
+    let m_lines: Vec<String> = String::from_utf8_lossy(ok.body())
+        .lines()
+        .filter(|l| l.starts_with("m="))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(m_lines, ["m=audio 30000 RTP/AVP 0", "m=video 0 RTP/AVP 96"], "alice's two m-lines");
+    alice_dialog.ack(None).await;
+    hang_up(s, alice_dialog).await;
 }
