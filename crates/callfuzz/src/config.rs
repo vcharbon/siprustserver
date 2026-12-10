@@ -43,6 +43,9 @@ pub struct FuzzConfig {
     pub log_draws: bool,
     /// The roles that send no odd INFO: a call that refuses a party's INFO.
     pub quiet: &'static [&'static str],
+    /// The callee roles that may send a stray; the caller sends one too when
+    /// its call may answer ([`crate::stray`]).
+    pub callees: &'static [&'static str],
     /// The fields of an initial INVITE a payload call may draw into
     /// ([`crate::identity`]).
     pub targets: Targets,
@@ -126,7 +129,8 @@ impl Default for FuzzConfig {
     /// a 6000-byte header budget, legal messages only, no trains unless asked
     /// (30 at most), every target, `P-Asserted-Identity` as the name-addr
     /// header, no free-text header, no all-chars values, hand-framed multipart
-    /// bodies, odd header blocks, every party free to send an odd INFO, a
+    /// bodies, odd header blocks, every party free to send an odd INFO, strays
+    /// from the callees `bob` and `bob2`, a
     /// network that loses nothing, and a system that remembers an ended call
     /// for 300 s.
     fn default() -> Self {
@@ -145,6 +149,7 @@ impl Default for FuzzConfig {
             train_max: 30,
             log_draws: false,
             quiet: &[],
+            callees: &["bob", "bob2"],
             targets: Targets::ALL,
             addr_headers: &["P-Asserted-Identity"],
             text_headers: &[],

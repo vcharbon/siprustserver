@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use scenario_harness::actor::{
-    run_built_actor_call, ActorCall, ActorScenario, Barrier, Disposition, Goal, GoalStep,
-    LateStray, Stray,
+    run_built_actor_call, ActorCall, ActorScenario, Barrier, Branch, Disposition, Expect, Goal,
+    GoalStep, LateStray, Stray,
 };
 use scenario_harness::realcall::{CallCtx, CallEnv};
 use scenario_harness::{Harness, StrayMethod, WaiverScope};
@@ -141,5 +141,35 @@ async fn a_stray_is_drawn_only_on_a_dialog_the_call_confirms() {
         assert!(strays(seed, &cancel).is_empty(), "seed {seed}: a cancelled call's strays");
         assert!(!strays(seed, &|_| {}).is_empty(), "seed {seed}: the plain call's strays");
     }
+    h.finish().await;
+}
+
+/// Strays ride the caller and the callee roles the config names alone: a
+/// party in any other role (a media server's leg) sends none, and a caller
+/// whose call only expects a refusal sends none either.
+#[tokio::test(start_paused = true)]
+async fn a_stray_rides_only_the_answered_caller_and_the_named_callees() {
+    let h = Harness::new("callfuzz-stray-senders");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "t");
+    let strays = |seed: u64, config: &FuzzConfig, mutate: &dyn Fn(&mut ActorCall)| {
+        let mut call = basic_call(default_binder()).build(&env).expect("the basic call builds");
+        mutate(&mut call);
+        let mut notes = Vec::new();
+        draw(&mut Rng::new(seed), &mut call, config, &mut notes);
+        notes
+    };
+    let unnamed = FuzzConfig { callees: &["callee"], ..always() };
+    let refused = |call: &mut ActorCall| call.expect = Expect::one(Branch::rejected(486));
+    let mut caller_sent = false;
+    for seed in 0..64u64 {
+        let notes = strays(seed, &unnamed, &|_| {});
+        assert!(!notes.iter().any(|n| n.contains("(bob)")), "seed {seed}: {notes:?}");
+        caller_sent |= notes.iter().any(|n| n.contains("(alice)"));
+        let notes = strays(seed, &always(), &refused);
+        assert!(!notes.iter().any(|n| n.contains("(alice)")), "seed {seed}: {notes:?}");
+    }
+    assert!(caller_sent, "the answered caller sends some");
     h.finish().await;
 }
