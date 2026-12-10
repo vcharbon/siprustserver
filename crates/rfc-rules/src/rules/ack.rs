@@ -62,7 +62,7 @@ use sip_message::sniff;
 use crate::wire::WireView;
 
 use super::branch::BranchReading;
-use super::Obligation;
+use super::{Obligation, T1_64_US};
 
 mod non_2xx;
 mod reading;
@@ -113,11 +113,6 @@ pub const ACK_WINDOW_US: u64 = 1_000_000;
 /// then BYE, so only a capture that ran a second past that give-up point can
 /// show the BYE never came.
 pub const UNCLEARED_WINDOW_US: u64 = 33_000_000;
-
-/// An INVITE client transaction's Timer B, 64·T1 (RFC 3261 §17.1.1.2): a
-/// re-INVITE that drew no response in it gave up, and a 2xx after that meets
-/// no transaction and is owed no ACK (RFC 6026 §7.2).
-pub const TIMER_B_US: u64 = 32_000_000;
 
 /// §13.2.2.4 — the UAC's half. See the module doc.
 pub struct NoAckToDialogCreating2xx;
@@ -195,7 +190,9 @@ impl Obligation for NoAckToDialogCreating2xx {
 /// §13.2.2.4 for a re-INVITE (§14.1): the UAC half of a 2xx answered inside a
 /// dialog. The occasion is a 2xx the view saw its UAC take to a re-INVITE the
 /// view saw that UAC send; the gates are the dialog-creating rule's, a B2BUA's
-/// ACK waiting on its caller's ACK of the 2xx it relayed included.
+/// ACK waiting on its caller's ACK of the 2xx it relayed included. A re-INVITE
+/// that drew no response by Timer B (64·T1, §17.1.1.2) gave up: a 2xx after
+/// that meets no transaction and is owed no ACK (RFC 6026 §7.2).
 pub struct NoAckToReinvite2xx;
 
 impl Obligation for NoAckToReinvite2xx {
@@ -209,7 +206,7 @@ impl Obligation for NoAckToReinvite2xx {
             }
             let Some(sent_us) = seen.reinvite.get(&(uac, call, cseq)).copied() else { continue };
             let answered_us = seen.invite_first_response_us.get(&(uac, call, cseq)).copied();
-            if answered_us.is_some_and(|at| at >= sent_us + TIMER_B_US) {
+            if answered_us.is_some_and(|at| at >= sent_us + T1_64_US) {
                 continue;
             }
             let head = |decision| Finding {

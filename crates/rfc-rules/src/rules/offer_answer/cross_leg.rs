@@ -49,7 +49,7 @@ use sip_message::sdp_answer::payload_formats;
 use sip_message::sniff;
 
 use crate::rules::correlation::Parties;
-use crate::rules::Obligation;
+use crate::rules::{Obligation, T1_US};
 use crate::verdict::{Decision, Evidence, Finding, RelayedPlan, RuleId};
 use crate::wire::{Msg, WireView};
 
@@ -74,9 +74,6 @@ impl Obligation for RelayedSessionPlanAgrees {
         out
     }
 }
-
-/// RFC 3261 T1, the bound on "at once" for a relay giving a leg up.
-const T1_US: u64 = 500_000;
 
 /// One closed offer/answer round: the indexes of its offer and its answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

@@ -18,11 +18,11 @@ mod held;
 
 /// RFC 3261 T2: how far apart a 487 and the BYE that ended its dialog arrive
 /// at most when the request was pending as the dialog ended.
-const T2_MS: i64 = 4_000;
+const T2_MS: i64 = crate::timers::T2.as_millis() as i64;
 
 /// RFC 3261 64·T1 (Timer F): how long a non-INVITE client transaction waits
 /// for its final at most.
-const TXN_LIFETIME_MS: i64 = 32_000;
+const TXN_LIFETIME_MS: i64 = crate::timers::T1_64.as_millis() as i64;
 
 /// One BYE that left the side (`sent`) or reached it, first seen at `at_ms`.
 #[derive(Debug, Clone, PartialEq)]

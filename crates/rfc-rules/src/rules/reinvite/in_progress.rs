@@ -9,7 +9,7 @@ use crate::wire::{Kind, Msg, WireView};
 use super::super::branch::BranchName;
 use super::super::correlation::Parties;
 use super::super::sides::Sides;
-use super::super::Obligation;
+use super::super::{Obligation, T1_64_US};
 use super::{branch_msg, OrderedKey, Origins, TxnKey};
 
 /// **RFC 3261 §14.1 — one INVITE outstanding per dialog direction.** A UAC that
@@ -45,10 +45,6 @@ use super::{branch_msg, OrderedKey, Origins, TxnKey};
 /// INVITE left from (`Sides`).
 pub struct NoReInviteWhileInviteInProgress;
 
-/// Timer B over UDP at the default T1 (RFC 3261 §17.1.1.2, 64·T1): an INVITE
-/// client transaction that drew no response by then is terminated.
-const TIMER_B_US: u64 = super::super::T1_64_US;
-
 /// The INVITE transactions a UAC sent, by when each first left, and those
 /// that drew a response: what tells one Timer B ended from one in progress.
 #[derive(Default)]
@@ -66,10 +62,11 @@ impl<'a> Silence<'a> {
         self.answered.insert(txn);
     }
 
-    /// Whether `txn` drew no response and its Timer B fired by `at_us`.
+    /// Whether `txn` drew no response and its Timer B (64·T1, RFC 3261
+    /// §17.1.1.2) fired by `at_us`, terminating it.
     fn timed_out(&self, txn: &TxnKey<'a>, at_us: u64) -> bool {
         !self.answered.contains(txn)
-            && self.first_sent.get(txn).is_some_and(|sent| at_us >= sent + TIMER_B_US)
+            && self.first_sent.get(txn).is_some_and(|sent| at_us >= sent + T1_64_US)
     }
 }
 

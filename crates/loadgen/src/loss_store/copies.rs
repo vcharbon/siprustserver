@@ -20,7 +20,7 @@ use crate::mux::Datagram;
 
 /// How long the copies of one message keep coming: a transaction's timeout,
 /// 64·T1 (RFC 3261 §17.1.1.2, §17.1.2.2, §17.2.1).
-const COPY_SPAN: Duration = Duration::from_secs(32);
+const COPY_SPAN: Duration = crate::timers::T1_64;
 
 /// One copy as the store is told of it: the record it stands in, the lane of
 /// the call's endpoint that sent or took it, the peer at the other end, its

@@ -133,7 +133,7 @@ async fn an_unanswered_request_ends_at_timer_f() {
     let start = tokio::time::Instant::now();
     txns.on_outbound(&Datagram::sniff(&request("CANCEL", "1 CANCEL")), peer_addr);
     txns.peer_settled().await;
-    assert_eq!(start.elapsed(), TXN_TIMEOUT, "the CANCEL's transaction ends at Timer F");
+    assert_eq!(start.elapsed(), T1_64, "the CANCEL's transaction ends at Timer F");
     txns.shutdown();
 }
 

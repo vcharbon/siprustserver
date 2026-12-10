@@ -62,10 +62,7 @@ use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Msg, WireView};
 
 use super::sides::Sides;
-use super::{Obligation, T1_64_US};
-
-/// T4 over UDP (RFC 3261 §17.2.1): Timer I.
-const T4_US: u64 = 5_000_000;
+use super::{Obligation, T1_64_US, T4_US};
 
 crate::registry::rules! {
     /// RFC 3261 §17.2.1: a server transaction emits exactly one final response — after the first,

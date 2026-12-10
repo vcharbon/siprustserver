@@ -17,6 +17,7 @@ use super::datagram::{key_of, Datagram};
 use super::loss::DropModel;
 use super::stats::MuxStats;
 use super::taps::Taps;
+use crate::timers::T1_64;
 use echo::Echo;
 use resender::{spawn_resender, Reports, ResendCtl, Sent};
 use scenario_harness::echo::Verdict;
@@ -26,13 +27,9 @@ mod resender;
 
 pub(crate) use scenario_harness::echo::ECHO_PACES;
 
-/// RFC 3261 default transaction timers driving the engine.
-const T1: Duration = Duration::from_millis(500); // first retransmit interval
-const T2: Duration = Duration::from_secs(4); // non-INVITE / 2xx backoff cap
-const TXN_TIMEOUT: Duration = Duration::from_secs(32); // Timer B/F/H = 64·T1
 /// How long a released Call-ID, or a key whose call ended not ok, is held
 /// back: 64·T1, the longest a peer keeps retransmitting an INVITE (Timer B).
-pub const RELEASE_HOLD: Duration = TXN_TIMEOUT;
+pub const RELEASE_HOLD: Duration = T1_64;
 
 /// Per-call SIP transaction engine.
 ///
