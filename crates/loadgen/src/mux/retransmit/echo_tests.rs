@@ -81,6 +81,30 @@ async fn a_refused_invite_is_echoed_only_within_its_window() {
     assert!(!echoed(&mut echo), "a copy past the window");
 }
 
+/// A request a 481 answered is never echoed, whatever the method: its
+/// answerer may answer every copy statelessly. The same request's other
+/// finals are.
+#[tokio::test(start_paused = true)]
+async fn a_request_a_481_answered_is_never_echoed() {
+    let dst: SocketAddr = "127.0.0.1:5080".parse().unwrap();
+    for (start, cseq) in
+        [("NOTIFY sip:b@h SIP/2.0", "2 NOTIFY"), ("INVITE sip:b@h SIP/2.0", "3 INVITE")]
+    {
+        let mut echo = Echo::new(Duration::ZERO);
+        let request = message(start, "z9hG4bK-n1", cseq);
+        let sent = Sent { bytes: request.clone().into(), dst, count: None };
+        echo.on_outbound(Datagram::sniff(&request).id(), &sent);
+        let final_of = |status: &str| message(status, "z9hG4bK-n1", cseq);
+        let echoed = |echo: &mut Echo, status: &str| {
+            matches!(echo.on_inbound(Datagram::sniff(&final_of(status)).id()), Verdict::Echo(_))
+        };
+        for _ in 0..ECHO_CAP + 1 {
+            assert!(!echoed(&mut echo, "SIP/2.0 481 Call/Transaction Does Not Exist"), "{cseq}");
+        }
+        assert!(echoed(&mut echo, "SIP/2.0 500 Server Internal Error"), "{cseq}: another final");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "slow lane: loadgen"]
 async fn a_final_to_an_invite_is_echoed_on_its_ack_and_a_bounded_answerer_is_no_overrun() {

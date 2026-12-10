@@ -8,7 +8,10 @@
 //! overrun: the answerer loops with the peer. An INVITE a non-2xx final
 //! answered is echoed only within [`REFUSED_INVITE_WINDOW`] of that final: its
 //! answerer keeps the transaction only T4 past the ACK (RFC 3261 §17.2.1,
-//! Timer I), and a copy after it is a new INVITE.
+//! Timer I), and a copy after it is a new INVITE. A request a 481 answered is
+//! never echoed: its answerer holds nothing the request names (§12.2.2) and may
+//! answer each copy as a stateless UAS does (§8.2.7, ADR-0063 §1), one answer
+//! per copy at any pace.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -31,6 +34,10 @@ pub(crate) const PACES: [Duration; 2] = [Duration::ZERO, Duration::from_millis(6
 /// How long past its first non-2xx final an INVITE is still echoed: well
 /// inside the answerer's T4 (5 s) past the ACK, a held copy's delay included.
 pub(super) const REFUSED_INVITE_WINDOW: Duration = Duration::from_secs(1);
+
+/// The final of a request naming no dialog or transaction its answerer holds
+/// (RFC 3261 §12.2.2): no echo.
+const NAMES_NOTHING: u16 = 481;
 
 /// An echo peer's messages and the echoes each drew.
 pub(super) struct Echo {
@@ -92,6 +99,8 @@ impl Echo {
         let (key, sent) = if id.method == Some("ACK") {
             let Some(key) = final_key(id) else { return Verdict::None };
             (key_of(("ack", key)), self.finals.get(&key))
+        } else if id.status == Some(NAMES_NOTHING) {
+            return Verdict::None;
         } else if id.status.is_some_and(|s| s >= 200) {
             let (Some(branch), Some(method)) = (id.branch, id.cseq_method) else {
                 return Verdict::None;
