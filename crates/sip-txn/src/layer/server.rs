@@ -308,8 +308,6 @@ impl Owner {
             cseq: req.cseq().seq(),
             call_id: req.call_id().as_str().to_string(),
             from_tag: req.from().tag().unwrap_or_default().to_string(),
-            // INVITE server txns keep the request for the CANCEL→487 path; a
-            // non-INVITE server txn never reads it, so skip that clone.
             original_request: is_invite.then(|| req.clone()),
             call_ref,
             leg_id: None,
