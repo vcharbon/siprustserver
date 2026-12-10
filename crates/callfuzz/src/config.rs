@@ -44,7 +44,7 @@ pub struct FuzzConfig {
     /// The roles that send no odd INFO: a call that refuses a party's INFO.
     pub quiet: &'static [&'static str],
     /// The callee roles that may send a stray; the caller sends one too when
-    /// its call may answer ([`crate::stray`]).
+    /// its call may answer.
     pub callees: &'static [&'static str],
     /// The fields of an initial INVITE a payload call may draw into
     /// ([`crate::identity`]).
