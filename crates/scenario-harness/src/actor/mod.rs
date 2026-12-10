@@ -62,6 +62,7 @@ mod goals;
 mod held;
 mod held_acks;
 mod held_pracks;
+mod late_copy;
 mod ledger;
 mod lost_provisional;
 pub mod media_types;
@@ -121,6 +122,7 @@ pub use goals::{
     Barrier, BodyExpect, BodyFn, BodyFrom, EarlyId, FinalAssert, Goal, GoalCursor, GoalStep,
     HeldFinal, Provisional, RequestKind,
 };
+pub use late_copy::{LateCopy, Side as CopySide};
 pub use ledger::{CseqStreamKey, ObligationKey, ObligationKind, ObligationLedger};
 pub use lost_provisional::provisional_lost;
 pub use observe::{ReceivedMessage, ReceptionContext, ReceptionObserver};

@@ -39,6 +39,7 @@ mod abandoned;
 mod answered;
 mod hop_ack;
 mod invited;
+mod kept;
 mod read_responses;
 mod received_acks;
 mod received_provisionals;
@@ -58,6 +59,7 @@ use std::net::SocketAddr;
 
 use sip_message::{CustomParser, SipMessage, SipParseError, SipParser, SipRequest, SipResponse};
 
+pub use kept::{Answer, Image, KeptView};
 pub use two_xx_ack::{ack_key_of_ack, ack_key_of_final, AckKey};
 pub(crate) use two_xx_ack::{Owed, TwoXxAcks};
 pub use wire_log::WireEntry;
@@ -165,6 +167,8 @@ pub struct Absorption {
     /// transaction's expect reads is a repeat (§13.3.1.4).
     read_responses: read_responses::ReadResponses,
     log: wire_log::WireLog,
+    /// The messages a late copy repeats, and the answers it draws.
+    kept: kept::Kept,
 }
 
 impl Absorption {
@@ -201,6 +205,7 @@ impl Absorption {
             received_provisionals: Default::default(),
             read_responses: Default::default(),
             log: wire_log::WireLog::default(),
+            kept: kept::Kept::default(),
         }
     }
 
@@ -226,6 +231,7 @@ impl Absorption {
             received_provisionals: Default::default(),
             read_responses: Default::default(),
             log: wire_log::WireLog::default(),
+            kept: kept::Kept::default(),
         }
     }
 
@@ -241,6 +247,7 @@ impl Absorption {
     /// whichever mode owns the socket; a server transaction's timers judge it
     /// at its arrival, however late it is read.
     pub fn sight(&self, raw: &[u8], msg: &SipMessage, arrived: tokio::time::Instant) -> Sighting {
+        self.kept.sight(msg, arrived);
         let dedup = self.dedup.load(Ordering::Relaxed);
         let ordinal = self.sighted.fetch_add(1, Ordering::Relaxed);
         match msg {
@@ -298,6 +305,7 @@ impl Absorption {
     /// its ACK, a request other than ACK its answer. Nothing is noted while
     /// dedup is off.
     pub fn note_sent(&self, msg: &SipMessage, wire: &[u8], dst: SocketAddr, queued: usize) {
+        self.kept.note_sent(msg, wire, dst);
         if !self.dedup.load(Ordering::Relaxed) {
             return;
         }
@@ -440,6 +448,16 @@ impl Absorption {
     /// `resp` to this endpoint's INVITE draws again (§17.1.1.2).
     pub(crate) fn rejected_ack_for(&self, resp: &SipResponse) -> Option<(Vec<u8>, SocketAddr)> {
         self.rejected_acks.ack_for(resp)
+    }
+
+    /// Keep, from now on, the messages a late copy repeats.
+    pub(crate) fn keep_for_copy(&self) {
+        self.kept.keep();
+    }
+
+    /// What is kept for a late copy, and the answers counted since.
+    pub(crate) fn kept(&self) -> KeptView {
+        self.kept.view()
     }
 
     fn hop_ack_claims_msg(&self, msg: &SipMessage) -> bool {

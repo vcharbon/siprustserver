@@ -28,13 +28,14 @@ fn basic(env: &CallEnv<'_>) -> ActorCall {
 /// the Via's sent-by, implementing no RFC 3581, so no party sits behind a NAT;
 /// and these calls register no drawn waiver, so no party breaks its `o=` or
 /// sends a stray; their URIs stay sip, as the identity reads assert ([`tel`]
-/// draws tel).
+/// draws tel); no party copies a message late, which judges a system's holds.
 fn direct() -> FuzzConfig {
     FuzzConfig {
         nat_pct: 0,
         origin_break_pct: 0,
         tel_pct: 0,
         stray_pct: 0,
+        copy_pct: 0,
         ..FuzzConfig::default()
     }
 }

@@ -104,6 +104,11 @@ pub struct FuzzConfig {
     /// Percent of calls whose parties send strays during the call, and, drawn
     /// apart, once their dialog ended (`crate::stray`).
     pub stray_pct: u64,
+    /// Percent of calls one party of which copies its final, INVITE or ACK
+    /// off the system's transaction hold (`crate::copies`). A copy is judged
+    /// by every datagram its party receives: never on a lane that absorbs a
+    /// repeated ACK ahead of the party (`loadgen::mux`).
+    pub copy_pct: u64,
 }
 
 /// The fields of an initial INVITE the fuzzer may draw into, beyond its
@@ -155,7 +160,7 @@ impl Targets {
 impl Default for FuzzConfig {
     /// Run seed 1, payloads on half the calls, jitter on 70 %, offer modes and
     /// framings on half, a held ACK on a fifth, an `o=` break on one call in
-    /// twenty, strays on one in ten, a 6000-byte
+    /// twenty, strays on one in ten, a late copy on one in 25, a 6000-byte
     /// header budget, legal messages only, no trains unless asked (30 at most),
     /// every target, `P-Asserted-Identity` as the name-addr header, no
     /// free-text header, no all-chars values, hand-framed multipart bodies, odd header blocks, decorated dialogs,
@@ -196,6 +201,7 @@ impl Default for FuzzConfig {
             contact_pct: 30,
             tel_pct: 20,
             stray_pct: 10,
+            copy_pct: 4,
         }
     }
 }

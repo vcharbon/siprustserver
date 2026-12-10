@@ -36,6 +36,7 @@ use scenario_harness::actor::Branch;
 pub mod chars;
 mod config;
 mod contact;
+mod copies;
 pub mod held;
 pub mod holds;
 pub mod identity;

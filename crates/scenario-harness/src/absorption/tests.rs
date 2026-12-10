@@ -412,3 +412,36 @@ async fn a_reliable_provisional_goes_again_until_its_prack_or_the_final() {
     answered.note_sent(&busy, BUSY.as_bytes(), dst);
     assert_eq!(answered.next_due(), None, "the INVITE's final ends it");
 }
+
+#[test]
+fn a_kept_final_counts_the_acks_of_its_invite_only_once_asked() {
+    let a = Absorption::transaction_view();
+    let dst: std::net::SocketAddr = "10.0.0.1:5060".parse().unwrap();
+    a.note_sent(&parse(BUSY), BUSY.as_bytes(), dst, 0);
+    sight(&a, HOP_ACK);
+    assert!(a.kept().final_out.is_none(), "nothing is kept before asked");
+    a.keep_for_copy();
+    a.note_sent(&parse(BUSY), BUSY.as_bytes(), dst, 0);
+    a.note_sent(&parse(OK), OK.as_bytes(), dst, 0);
+    sight(&a, HOP_ACK);
+    sight(&a, HOP_ACK);
+    let kept = a.kept();
+    let (image, status) = kept.final_out.expect("the first final is kept");
+    assert_eq!((status, image.wire.as_slice(), image.dst), (486, BUSY.as_bytes(), dst));
+    assert_eq!(kept.acks_in, 2);
+}
+
+#[test]
+fn a_kept_invite_records_its_first_final_and_every_answer() {
+    let a = Absorption::transaction_view();
+    let dst: std::net::SocketAddr = "10.0.0.2:5060".parse().unwrap();
+    a.keep_for_copy();
+    a.note_sent(&parse(INVITE), INVITE.as_bytes(), dst, 0);
+    sight(&a, BUSY);
+    sight(&a, BUSY);
+    let kept = a.kept();
+    assert_eq!(kept.invite.expect("the INVITE is kept").cseq, 1);
+    let busy = Answer { status: 486, to_tag: "b1".into() };
+    assert_eq!(kept.final_in.map(|(_, f)| f), Some(busy.clone()));
+    assert_eq!(kept.invite_answers, vec![busy.clone(), busy]);
+}

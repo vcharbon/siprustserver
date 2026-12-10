@@ -48,14 +48,16 @@ impl SettleBarrier {
 
     /// Wait for the ledger to close, re-checking every `T1`. Returns `Ok` the
     /// instant it closes (immediately in the no-loss case), or `Fail` naming the
-    /// still-open obligations once the ceiling elapses.
+    /// still-open obligations once the ceiling elapses, counted from the later
+    /// of the wait's start and the end of the last dwell a party still owes
+    /// past its leg's end ([`super::pacing`]).
     pub async fn wait(&self, obs: &ObservedState) -> SettleVerdict {
-        let deadline = Instant::now() + self.ceiling;
+        let start = Instant::now();
         loop {
             if obs.ledger_closed() {
                 return SettleVerdict::Ok;
             }
-            if Instant::now() >= deadline {
+            if Instant::now() >= obs.pacing.deadline(start, self.ceiling) {
                 return SettleVerdict::Fail(obs.describe_open());
             }
             // One T1 step (real on the load lane; auto-advanced under a paused

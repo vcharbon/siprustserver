@@ -182,6 +182,8 @@ pub struct ActorState<'c> {
     pub(super) probes: super::probe::Probes,
     /// The strays this actor sent and the one it owes after its end.
     pub(super) strays: Box<super::stray::Strays>,
+    /// The late copy this actor owes, if any.
+    pub(super) copies: Box<super::late_copy::Copies>,
     /// The provisional this caller's establishing INVITE awaits (`180`, `183`
     /// once it advertised `Supported: 100rel`): the `expected` of the
     /// incidental `WrongStatus` a shed or reject of that INVITE surfaces.
@@ -305,6 +307,9 @@ impl<'c> ActorState<'c> {
             matches!(g.step, GoalStep::Invite { .. } | GoalStep::InviteTemplate { .. })
         }) || matches!(spec.disposition, Disposition::Caller);
         let strays = Box::new(super::stray::Strays::new(spec.answers.after_end, spec.role, &obs));
+        let copies =
+            super::late_copy::Copies::new(spec.answers.late_copy, spec.role, &obs, &spec.agent)
+                .into();
         Self {
             role: spec.role,
             agent: spec.agent,
@@ -356,6 +361,7 @@ impl<'c> ActorState<'c> {
             saw_options_200: false,
             probes: Default::default(),
             strays,
+            copies,
             expected_provisional: 180,
             pending_reject_acks: Vec::new(),
             auth_retries_left: if challenge_responder.is_some() { 1 } else { 0 },
@@ -504,7 +510,8 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
         let deferred_at =
             [super::answers::due(st), super::held_pracks::due(st)].into_iter().flatten().min();
         let re_ring = super::re_ring::next(st);
-        let late_stray_at = super::stray::late_due(st);
+        let late_at =
+            [super::stray::late_due(st), super::late_copy::due(st)].into_iter().flatten().min();
         tokio::select! {
             inbound = inbox.recv_boxed() => {
                 match inbound {
@@ -593,8 +600,9 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             _ = super::re_ring::wait(&obs, role, re_ring.as_ref()), if re_ring.is_some() => {
                 Box::pin(super::re_ring::fire(st)).await?;
             }
-            _ = give_up::sleep(late_stray_at), if late_stray_at.is_some() => {
+            _ = give_up::sleep(late_at), if late_at.is_some() => {
                 Box::pin(super::stray::fire_late(st)).await?;
+                Box::pin(super::late_copy::fire(st)).await?;
             }
         }
     }

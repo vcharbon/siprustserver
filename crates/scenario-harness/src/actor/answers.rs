@@ -46,7 +46,8 @@ impl Answer {
 /// endpoint never answers an in-dialog OPTIONS: the asker's Timer F ends that
 /// transaction (RFC 3261 §17.1.2.2), and the dialog's teardown is the asker's
 /// (§12.2.1.2). With `after_end`, the endpoint sends a stray once its dialog
-/// ended ([`super::LateStray`]).
+/// ended ([`super::LateStray`]); with `late_copy`, it sends one of its
+/// messages again off its peer's transaction hold ([`super::LateCopy`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Answers {
     pub reinvite: Answer,
@@ -57,6 +58,7 @@ pub struct Answers {
     pub notify_unanswered: bool,
     pub options_unanswered: bool,
     pub after_end: Option<super::LateStray>,
+    pub late_copy: Option<super::LateCopy>,
 }
 
 /// What an endpoint holds back or refuses: how it answers renegotiations, the

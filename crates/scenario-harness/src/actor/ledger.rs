@@ -94,6 +94,8 @@ pub enum ObligationKind {
     /// ([`super::stray`]); keyed by the stray's ordinal. Not on the dialog:
     /// its final never matches a dialog request's.
     Stray,
+    /// A late copy we owe to send, until it is judged ([`super::late_copy`]).
+    LateCopy,
 }
 
 impl ObligationKind {
@@ -113,6 +115,7 @@ impl ObligationKind {
             ObligationKind::HeldPrack200 => "held PRACK 200",
             ObligationKind::HeldAnswer => "held final",
             ObligationKind::Stray => "stray",
+            ObligationKind::LateCopy => "late copy",
         }
     }
 
@@ -236,7 +239,8 @@ impl ObligationLedger {
     /// a CANCEL is hop-by-hop, answered by the server whatever becomes of the
     /// dialog (§9.2) — and [`HeldPrack200`](ObligationKind::HeldPrack200): our
     /// own answer, owed whatever becomes of the dialog — and
-    /// [`Stray`](ObligationKind::Stray): on no dialog at all. The CSeq gap
+    /// [`Stray`](ObligationKind::Stray) and [`LateCopy`](ObligationKind::LateCopy):
+    /// on no dialog at all. The CSeq gap
     /// detector is deliberately untouched: a genuinely-lost fire-and-forget
     /// in-dialog request (a dropped NOTIFY the SUT never retransmits) is a REAL
     /// hole the terminal state does not fill.
@@ -250,6 +254,7 @@ impl ObligationLedger {
                     | ObligationKind::HeldPrack200
                     | ObligationKind::HeldAnswer
                     | ObligationKind::Stray
+                    | ObligationKind::LateCopy
             )
         };
         let stranded: Vec<ObligationKey> = self
