@@ -132,10 +132,12 @@ async fn a_cancel_re_sent_past_timer_i_draws_its_200_until_64_t1() {
     h.advance(Duration::from_millis(20)).await;
     alice.drain().await;
     let all = cancel_answers(&h, &alice, b2bua.addr, mark);
+    let live = b2bua.txn_metrics().active_transactions();
 
     let ok = vec![(200, tag.clone()); 1 + COPIES as usize];
     assert_eq!(inside, ok, "the CANCEL and each copy inside 64·T1 draw the same 200");
     assert_eq!(all, ok, "the copy past 64·T1 draws nothing");
+    assert_eq!(live, 0, "no copy opened a transaction");
 
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();

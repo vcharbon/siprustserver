@@ -103,7 +103,8 @@ impl Owner {
     /// named, its own transaction holding it (§8.2.6.2). Else its INVITE's,
     /// found on the branch and sent-by the CANCEL shares with it (§9.1,
     /// §9.2): the one the INVITE's own To named, else the one its transaction
-    /// bound, else the one remembered past it.
+    /// bound. Else the one remembered past it, held to where the CANCEL's own
+    /// transaction shows its To named none, else only filling a tagless answer.
     fn bound_for_cancel(&self, response: &SipResponse) -> Bound {
         let request_tag = |t: &Transaction| {
             t.original_request.as_ref().and_then(|r| r.to().tag().map(str::to_string))
@@ -111,11 +112,15 @@ impl Owner {
         let own = ServerTxnId::of_response(response).and_then(|id| self.server(id));
         let invite =
             ServerTxnId::cancelled_invite(response.top_via()).and_then(|id| self.server(id));
-        own.and_then(request_tag)
+        let bound = own
+            .and_then(request_tag)
             .or_else(|| invite.and_then(request_tag))
-            .or_else(|| invite.and_then(|t| t.bound_to_tag().map(str::to_string)))
-            .or_else(|| self.recall_uas_tag(response))
-            .map_or(Bound::Free, Bound::Exact)
+            .or_else(|| invite.and_then(|t| t.bound_to_tag().map(str::to_string)));
+        if let Some(tag) = bound {
+            return Bound::Exact(tag);
+        }
+        let held = if own.is_some() { Bound::Exact } else { Bound::Fill };
+        self.recall_uas_tag(response).map_or(Bound::Free, held)
     }
 
     /// Record what a final this layer just sent on the server INVITE

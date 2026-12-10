@@ -364,8 +364,10 @@ pub(super) struct Transaction {
     pub(super) call_id: String,
     pub(super) from_tag: String,
     /// The INVITE an INVITE transaction is for; an Accepted client one keeps
-    /// its image instead ([`retransmit_buf`](Self::retransmit_buf)). Boxed: a
-    /// parsed request is most of a record's size, and a non-INVITE has none.
+    /// its image instead ([`retransmit_buf`](Self::retransmit_buf)). The
+    /// CANCEL a stray CANCEL's own server transaction is for, whose To binds
+    /// its answer (`layer::bind`). Boxed: a parsed request is most of a
+    /// record's size, and any other non-INVITE has none.
     pub(super) original_request: Option<Box<SipRequest>>,
     /// The datagram replayed on a request retransmit. Refcounted, so caching a
     /// freshly built message keeps its rendered image instead of copying it, and
