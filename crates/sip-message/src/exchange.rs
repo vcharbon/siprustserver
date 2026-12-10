@@ -23,18 +23,26 @@ impl<'a> DialogId<'a> {
         let tags = if from_tag <= to_tag { [from_tag, to_tag] } else { [to_tag, from_tag] };
         Self { call_id, tags }
     }
+}
 
-    /// The dialog's Call-ID.
-    pub fn call_id(&self) -> &'a str {
-        self.call_id
+/// A dialog as one party's request and the responses to it name it: its
+/// Call-ID, From tag and To tag, in that order. A final and its ACK name it
+/// alike, as a reliable provisional and its PRACK do; the other party's
+/// requests name it reversed, under CSeq numbers of their own (§12.2.1.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DialogSide<'a> {
+    call_id: &'a str,
+    from_tag: &'a str,
+    to_tag: &'a str,
+}
+
+impl<'a> DialogSide<'a> {
+    /// The side a message carrying `call_id`, `from_tag` and `to_tag` names.
+    pub fn new(call_id: &'a str, from_tag: &'a str, to_tag: &'a str) -> Self {
+        Self { call_id, from_tag, to_tag }
     }
 
-    /// The dialog's two tags, the lesser first.
-    pub fn tags(&self) -> [&'a str; 2] {
-        self.tags
-    }
-
-    /// The dialog `id` names: `None` without a Call-ID.
+    /// The side `id` names: `None` without a Call-ID.
     #[cfg(feature = "sniff")]
     pub fn of(id: &Identity<'a>) -> Option<Self> {
         let tag = |t: Option<&'a str>| t.unwrap_or_default();
@@ -73,43 +81,38 @@ impl<'a> TxnId<'a> {
 /// naming one: a transaction's request and every response to it but an
 /// INVITE's final, or an INVITE's final, 2xx or not, with the ACK it draws.
 /// The final goes again until its ACK arrives (RFC 3261 §13.3.1.4, §17.2.1),
-/// one handshake per dialog its To tag names, whether the ACK is a
+/// one handshake per dialog side and CSeq: a fork's To tag, or the other
+/// party's INVITE under its own numbering, is another. The ACK is a
 /// transaction of its own (a 2xx's, §13.2.2.4) or rides the INVITE's branch
 /// (a non-2xx's, §17.1.1.3). A reliable provisional rides its INVITE's
 /// transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ExchangeId<'a> {
     Transaction(TxnId<'a>),
-    Handshake { dialog: DialogId<'a>, cseq: u32 },
+    Handshake { side: DialogSide<'a>, cseq: u32 },
 }
 
 impl<'a> ExchangeId<'a> {
-    /// The exchange of a message of transaction `txn` and dialog `dialog`:
-    /// `status` is a response's, `None` on a request, and `ack` says the
-    /// request is an ACK.
-    pub fn new(txn: TxnId<'a>, dialog: DialogId<'a>, status: Option<u16>, ack: bool) -> Self {
-        let invite_final = txn.method == "INVITE" && status.is_some_and(|s| s >= 200);
-        match invite_final || (ack && status.is_none()) {
-            true => Self::Handshake { dialog, cseq: txn.cseq },
-            false => Self::Transaction(txn),
-        }
-    }
-
     /// The exchange `id` names: `None` without a Call-ID or a CSeq.
     #[cfg(feature = "sniff")]
     pub fn of(id: &Identity<'a>) -> Option<Self> {
+        let txn = TxnId::of(id)?;
+        let invite_final = txn.method == "INVITE" && id.status.is_some_and(|s| s >= 200);
         let ack = id.method == Some("ACK");
-        Some(Self::new(TxnId::of(id)?, DialogId::of(id)?, id.status, ack))
+        match invite_final || ack {
+            true => Some(Self::Handshake { side: DialogSide::of(id)?, cseq: txn.cseq }),
+            false => Some(Self::Transaction(txn)),
+        }
     }
 }
 
-/// A reliable provisional: its early dialog, its INVITE's CSeq number and its
-/// RSeq, which a PRACK's RAck names (RFC 3262 §7.2). Its retransmissions keep
-/// all three (§3); the next reliable provisional of the dialog takes the next
-/// RSeq, each fork's dialog numbering its own.
+/// A reliable provisional: its early dialog's side, its INVITE's CSeq number
+/// and its RSeq, which a PRACK's RAck names (RFC 3262 §7.2). Its
+/// retransmissions keep all three (§3); the next reliable provisional of the
+/// dialog takes the next RSeq, each fork's dialog numbering its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProvisionalId<'a> {
-    pub dialog: DialogId<'a>,
+    pub side: DialogSide<'a>,
     pub cseq: u32,
     pub rseq: u64,
 }
@@ -118,16 +121,16 @@ impl<'a> ProvisionalId<'a> {
     /// The reliable provisional `id` is: `None` on any other message.
     #[cfg(feature = "sniff")]
     pub fn of(id: &Identity<'a>) -> Option<Self> {
-        let (dialog, cseq) = (DialogId::of(id)?, id.cseq?);
-        id.reliable.then_some(Self { dialog, cseq, rseq: id.rseq? })
+        let (side, cseq) = (DialogSide::of(id)?, id.cseq?);
+        id.reliable.then_some(Self { side, cseq, rseq: id.rseq? })
     }
 
     /// The reliable provisional the PRACK `id` acknowledges: `None` on any
     /// other message.
     #[cfg(feature = "sniff")]
     pub fn acked_by(id: &Identity<'a>) -> Option<Self> {
-        let dialog = DialogId::of(id)?;
-        Some(Self { dialog, cseq: id.rack_cseq?, rseq: id.rack_rseq? })
+        let side = DialogSide::of(id)?;
+        Some(Self { side, cseq: id.rack_cseq?, rseq: id.rack_rseq? })
     }
 }
 

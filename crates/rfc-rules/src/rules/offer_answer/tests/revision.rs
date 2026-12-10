@@ -614,3 +614,33 @@ fn a_new_reliable_provisional_under_an_older_version_is_flagged() {
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].anchor, 5);
 }
+
+/// Bob's tagless reliable 183s: RSeq 1 at version 0, RSeq 2 at version 1,
+/// then RSeq 1 re-sent. The copy is that provisional again (RFC 3262 §4),
+/// no description going back to version 0.
+#[test]
+fn a_tagless_reliable_provisional_re_sent_after_a_newer_one_states_nothing_new() {
+    const BOB_V1: &str = "v=0\r\n\
+o=bob 117241 1 IN IP4 10.0.0.2\r\n\
+s=-\r\n\
+c=IN IP4 10.0.0.2\r\n\
+t=0 0\r\n\
+m=audio 60790 RTP/AVP 8\r\n";
+    let tagless = |at_us, rseq: u32, body: &'static str| Msg {
+        to_tag: None,
+        head: Some(head(
+            &status_line(183),
+            &format!("Require: 100rel\r\nRSeq: {rseq}\r\n"),
+            Some(body),
+        )),
+        ..resp(at_us, BOB, ALICE, 183, 1, "INVITE", Some(body))
+    };
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
+        tagless(2, 1, AUDIO_ANSWER),
+        tagless(3, 2, BOB_V1),
+        tagless(4, 1, AUDIO_ANSWER),
+    ];
+    let f = violations(&SdpOriginContinuity, &msgs);
+    assert!(f.is_empty(), "{f:?}");
+}

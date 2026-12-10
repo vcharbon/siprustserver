@@ -42,15 +42,21 @@ fn either_partys_request_names_one_dialog() {
     let alices = request("BYE", (2, "BYE"), "b1", "z9hG4bKa", "");
     let bobs = b"BYE sip:alice@192.0.2.1 SIP/2.0\r\nFrom: <sip:bob@192.0.2.2>;tag=b1\r\n\
         To: <sip:alice@192.0.2.1>;tag=a1\r\nCall-ID: c1@192.0.2.1\r\nCSeq: 7 BYE\r\n\r\n";
-    let of = |raw| DialogId::of(&identity(raw));
-    assert_eq!(of(&alices), of(bobs));
-    assert_eq!(of(&alices).map(|d| d.tags()), Some(["a1", "b1"]));
+    assert_eq!(dialog(&alices), dialog(bobs));
+    assert_ne!(DialogSide::of(&identity(&alices)), DialogSide::of(&identity(bobs)));
+}
+
+/// The dialog `raw` names.
+fn dialog(raw: &[u8]) -> DialogId<'_> {
+    let id = identity(raw);
+    let (from, to) = (id.from_tag.unwrap_or_default(), id.to_tag.unwrap_or_default());
+    DialogId::new(id.call_id.expect("a Call-ID"), from, to)
 }
 
 #[test]
 fn two_forks_are_two_dialogs_and_two_handshakes() {
     let (one, two) = (response("200 OK", "b1", ""), response("200 OK", "b2", ""));
-    assert_ne!(DialogId::of(&identity(&one)), DialogId::of(&identity(&two)));
+    assert_ne!(dialog(&one), dialog(&two));
     assert_ne!(exchange(&one), exchange(&two));
     let ack_one = request("ACK", (1, "ACK"), "b1", "z9hG4bKack1", "");
     assert_eq!(exchange(&ack_one), exchange(&one), "each fork's 2xx with its own ACK");
@@ -108,4 +114,22 @@ fn a_prack_names_the_reliable_provisional_of_its_rack() {
         "no 100rel, no reliable provisional"
     );
     assert_ne!(exchange(&prack), exchange(INVITE), "the PRACK is a transaction of its own");
+}
+
+/// Alice's INVITE CSeq 1 and bob's re-INVITE CSeq 1 on their one dialog:
+/// each party numbers its own requests (RFC 3261 §12.2.1.1), so the two
+/// INVITEs' 2xx handshakes, and their reliable provisionals, are apart.
+#[test]
+fn each_partys_invite_of_one_cseq_is_its_own_handshake() {
+    let bobs_answer = response("200 OK", "b1", "");
+    let alices_answer = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.2;branch=z9hG4bKre\r\n\
+        From: <sip:bob@192.0.2.2>;tag=b1\r\nTo: <sip:alice@192.0.2.1>;tag=a1\r\n\
+        Call-ID: c1@192.0.2.1\r\nCSeq: 1 INVITE\r\n\r\n";
+    assert_ne!(exchange(&bobs_answer), exchange(alices_answer));
+    let bobs_1xx = response("183 Session Progress", "b1", "Require: 100rel\r\nRSeq: 1\r\n");
+    let alices_1xx =
+        b"SIP/2.0 183 Session Progress\r\nVia: SIP/2.0/UDP 192.0.2.2;branch=z9hG4bKre\r\n\
+        From: <sip:bob@192.0.2.2>;tag=b1\r\nTo: <sip:alice@192.0.2.1>;tag=a1\r\n\
+        Call-ID: c1@192.0.2.1\r\nCSeq: 1 INVITE\r\nRequire: 100rel\r\nRSeq: 1\r\n\r\n";
+    assert_ne!(ProvisionalId::of(&identity(&bobs_1xx)), ProvisionalId::of(&identity(alices_1xx)));
 }
