@@ -36,7 +36,32 @@ fn covered(
     entries: &[RecordedSipEntry],
     attr: &Attribution,
 ) -> bool {
-    covers(w, f, finding_party(f, entries, attr).as_deref(), attr)
+    let party = finding_party(f, entries, attr);
+    covers(w, f, party.as_deref(), offending_entry(f, entries), attr)
+}
+
+/// `entry` carrying `raw` as its message.
+fn entry_of(from_lane: &str, raw: &str) -> RecordedSipEntry {
+    RecordedSipEntry { raw: raw.as_bytes().to_vec(), ..entry(from_lane) }
+}
+
+/// A method-scoped waiver covers a finding only where its offending message
+/// is a request of that method or a response to one; a finding on another
+/// method, or naming no offending message, stays gated.
+#[test]
+fn a_method_scoped_waiver_covers_its_method_alone() {
+    let entries = vec![
+        entry_of("10.0.0.1:5060#alice", "INVITE sip:b@h SIP/2.0\r\nCSeq: 2 INVITE\r\n\r\n"),
+        entry_of("10.0.0.1:5060#alice", "BYE sip:b@h SIP/2.0\r\nCSeq: 3 BYE\r\n\r\n"),
+        entry_of("10.0.0.1:5060#alice", "SIP/2.0 200 OK\r\nCSeq: 2 INVITE\r\n\r\n"),
+    ];
+    let attr = Attribution::SubLane;
+    let w = WaiverScope::rule(RULE, "a re-emitted INVITE").on_party("alice").on_method("INVITE");
+    assert!(covered(&w, &finding(RULE, 1), &entries, &attr), "the INVITE's own finding");
+    assert!(covered(&w, &finding(RULE, 3), &entries, &attr), "a response to an INVITE");
+    assert!(!covered(&w, &finding(RULE, 2), &entries, &attr), "never the BYE's");
+    let unanchored = RfcFinding { offending: None, ..finding(RULE, 1) };
+    assert!(!covered(&w, &unanchored, &entries, &attr), "nor one naming no message");
 }
 
 /// ADR-0024 §6 load-lane specific: sub-lane party attribution. Two logical

@@ -58,8 +58,9 @@ pub struct WaiverScope {
     /// When `true`, a waiver that filters nothing is NOT an error at `finish()`
     /// (a legitimately conditional shape). Default `false` (unused ⇒ loud).
     pub conditional: bool,
-    /// A dialog-verdict waiver's method: only verdicts on requests of it are
-    /// covered. `None` = any method.
+    /// The waiver's method: only the dialog verdicts on requests of it, and
+    /// the audit findings whose offending message is a request of it or a
+    /// response to one, are covered. `None` = any method.
     pub method: Option<String>,
     /// A dialog-verdict waiver's start: only verdicts recorded from this
     /// instant on are covered. Set by a live run, never by a scenario file.
@@ -90,7 +91,8 @@ impl WaiverScope {
         }
     }
 
-    /// Narrow a dialog-verdict waiver to the verdicts on `method` requests.
+    /// Narrow to `method`: the dialog verdicts on its requests, the audit
+    /// findings on its requests and their responses.
     pub fn on_method(mut self, method: impl Into<String>) -> Self {
         self.method = Some(method.into());
         self
@@ -205,6 +207,14 @@ fn party_of(from_lane: &Option<String>, attr: &Attribution) -> Option<String> {
     }
 }
 
+/// The wire entry of `f`'s offending message, when it names one.
+fn offending_entry<'e>(
+    f: &RfcFinding,
+    entries: &'e [RecordedSipEntry],
+) -> Option<&'e RecordedSipEntry> {
+    f.offending.and_then(|idx| entries.get(idx.checked_sub(1)?))
+}
+
 /// The party a finding holds responsible: its `charged` bind where the rule
 /// names one — the emitter of the offending message, or for an omission the
 /// party that owed the message never sent — else the `from_lane` party of its
@@ -214,7 +224,7 @@ fn finding_party(
     entries: &[RecordedSipEntry],
     attr: &Attribution,
 ) -> Option<String> {
-    let entry = f.offending.and_then(|idx| entries.get(idx.checked_sub(1)?));
+    let entry = offending_entry(f, entries);
     if let Some(charged) = &f.charged {
         return bind_party(charged, entry, attr);
     }
@@ -265,19 +275,32 @@ fn charged_lane(charged: &str, entry: Option<&RecordedSipEntry>) -> Option<Strin
 /// informative there and both its charged bind and the other end of its hop
 /// resolve to lanes bound as SUT.
 fn inside_sut(f: &RfcFinding, entries: &[RecordedSipEntry], attr: &Attribution) -> bool {
-    let entry = f.offending.and_then(|idx| entries.get(idx.checked_sub(1)?));
+    let entry = offending_entry(f, entries);
     f.inside_sut(|bind| attr.is_sut(bind_party(bind, entry, attr).as_deref()))
 }
 
-/// Whether `w` covers `finding`, charged to `party`: the rule matches, the
-/// position (when scoped) is the offending entry, and the party is the one the
-/// waiver names — or, for a party-less waiver, a simulated party.
-fn covers(w: &WaiverScope, finding: &RfcFinding, party: Option<&str>, attr: &Attribution) -> bool {
+/// Whether `w` covers `finding`, charged to `party`, whose offending message
+/// is `offending`: the rule matches, the position (when scoped) is the
+/// offending entry, the method (when scoped) is the one the offending
+/// message's CSeq names, and the party is the one the waiver names — or, for
+/// a party-less waiver, a simulated party.
+fn covers(
+    w: &WaiverScope,
+    finding: &RfcFinding,
+    party: Option<&str>,
+    offending: Option<&RecordedSipEntry>,
+    attr: &Attribution,
+) -> bool {
     if w.rule != finding.rule {
         return false;
     }
     if let Some(pos) = w.position {
         if finding.offending != Some(pos) {
+            return false;
+        }
+    }
+    if let Some(method) = &w.method {
+        if offending.and_then(RecordedSipEntry::cseq_method).as_ref() != Some(method) {
             return false;
         }
     }
@@ -330,9 +353,10 @@ fn waive(
         if !gates || inside_sut(f, entries, attr) {
             continue;
         }
+        let offending = offending_entry(f, entries);
         let mut waived = false;
         for w in waivers {
-            if covers(&w.scope, f, party.as_deref(), attr) {
+            if covers(&w.scope, f, party.as_deref(), offending, attr) {
                 w.used.set(true);
                 waived = true;
             }
