@@ -16,26 +16,22 @@
 //!   first send: nothing answers it.
 //!
 //! The copy holds the call's settle open from the endpoint's start until it is
-//! judged, or until the call ends with nothing it could repeat.
+//! judged, or until the call ends with nothing it could repeat: unsent.
 
 use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::ledger::{ObligationKey, ObligationKind};
-use super::pacing::Dwell;
-use super::runner::ActorState;
-use super::state::{LegPhase, Observation, ObservedState};
+use super::{close, ended, unsent, End, Next, LATE_COPY};
 use crate::absorption::{Answer, Image, KeptView};
+use crate::actor::runner::ActorState;
 use crate::rfc_timers::{SIXTY_FOUR_T1, T4 as TIMER_I};
-use crate::{Agent, StepError};
+use crate::StepError;
 
 /// How far from its hold a copy goes.
 const OFF_HOLD: Duration = Duration::from_secs(1);
 /// How long past a copy its answer, or its silence, is judged.
-pub const JUDGED_FOR: Duration = Duration::from_secs(2);
-/// How often an endpoint owing a copy looks for what it copies.
-const LOOK: Duration = Duration::from_secs(1);
+const JUDGED_FOR: Duration = Duration::from_secs(2);
 
 /// Which side of its hold a copy goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,98 +121,59 @@ impl LateCopy {
 
 /// Where one endpoint's late copy stands.
 #[derive(Debug)]
-enum Stage {
+pub(super) enum Stage {
     Owed(LateCopy),
     Planned { copy: LateCopy, at: Instant, image: Image, hold: &'static str },
     Sent { copy: LateCopy, judge_at: Instant, before: usize, hold: &'static str },
 }
 
-/// One endpoint's late copy, if it owes one.
-#[derive(Debug, Default)]
-pub(super) struct Copies {
-    stage: Option<Stage>,
-}
-
-/// The obligation key of an endpoint's late copy.
-fn key(role: &'static str) -> ObligationKey {
-    ObligationKey::new(role, ObligationKind::LateCopy, 0)
-}
-
-impl Copies {
-    /// The late copy `agent` owes under `role`, whose obligation opens now on
-    /// `obs`; its agent keeps what it copies from now on.
-    pub(super) fn new(
-        late: Option<LateCopy>,
-        role: &'static str,
-        obs: &ObservedState,
-        agent: &Agent,
-    ) -> Self {
-        let Some(copy) = late else { return Self::default() };
-        agent.keep_for_copy();
-        let detail = format!("late copy {} awaiting its judgement", copy.label());
-        obs.record(Observation::RequestSent { key: key(role), detail }, Instant::now());
-        Self { stage: Some(Stage::Owed(copy)) }
-    }
-}
-
-/// Close the endpoint's late copy.
-fn close(st: &mut ActorState<'_>) {
-    st.copies.stage = None;
-    st.obs.record(Observation::ResponseObserved { key: key(st.role) }, Instant::now());
-}
-
-/// When the endpoint next acts on its late copy: its send, its judgement, or
-/// its next look for what it copies. Each stated as a dwell, restated once
-/// the leg ended. A call that ended with nothing to copy closes it at once.
-pub(super) fn due(st: &mut ActorState<'_>) -> Option<Instant> {
-    if let Some(Stage::Owed(copy)) = st.copies.stage {
+/// When the endpoint next acts on its late copy: its send, then its
+/// judgement, planned as soon as what it copies is known; until then, at
+/// the end of its leg. A call that ended with nothing to copy leaves it
+/// unsent.
+pub(super) fn due(st: &mut ActorState<'_>) -> Option<Next> {
+    if let Some(Stage::Owed(copy)) = st.side.copy {
         match copy.plan(&st.agent.kept()) {
             Some(Some((at, image, hold))) => {
-                st.copies.stage = Some(Stage::Planned { copy, at, image, hold });
+                st.side.copy = Some(Stage::Planned { copy, at, image, hold });
             }
-            Some(None) => {
-                close(st);
-                return None;
-            }
-            None if ended(st) => {
-                close(st);
-                return None;
-            }
-            None => return Some(Instant::now() + LOOK),
+            Some(None) => return gone(st, copy),
+            None if ended(st, End::Leg) => return gone(st, copy),
+            None => return Some(Next::End(End::Leg)),
         }
     }
-    let (next, judged) = match st.copies.stage.as_ref()? {
-        Stage::Owed(_) => return Some(Instant::now() + LOOK),
-        Stage::Planned { at, .. } => (*at, *at + JUDGED_FOR),
-        Stage::Sent { judge_at, .. } => (*judge_at, *judge_at),
-    };
-    st.obs.pacing.dwell_until(st.role, Dwell::LateCopy, judged);
-    Some(next)
+    match st.side.copy.as_ref()? {
+        Stage::Owed(_) => None,
+        Stage::Planned { at, .. } => Some(Next::At { at: *at, held: *at + JUDGED_FOR }),
+        Stage::Sent { judge_at, .. } => Some(Next::At { at: *judge_at, held: *judge_at }),
+    }
 }
 
-/// Whether the endpoint's leg ended, or the whole call where it never opened.
-fn ended(st: &ActorState<'_>) -> bool {
-    st.obs.with_snapshot(|s| s.leg(st.role).phase() == LegPhase::Terminated || s.all_terminated())
+/// The call gave `copy` nothing to repeat.
+fn gone(st: &mut ActorState<'_>, copy: LateCopy) -> Option<Next> {
+    st.side.copy = None;
+    unsent(st, LATE_COPY, &format!("late copy {}", copy.label()));
+    None
 }
 
 /// Send the copy once due, and judge it once its window passed.
 pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
     let now = Instant::now();
-    match st.copies.stage.take() {
+    match st.side.copy.take() {
         Some(Stage::Planned { copy, at, image, hold }) if at <= now => {
             let before = copy.drawn(&st.agent.kept(), hold);
             st.agent.send_copy(&image).await?;
             let judge_at = now + JUDGED_FOR;
-            st.copies.stage = Some(Stage::Sent { copy, judge_at, before, hold });
+            st.side.copy = Some(Stage::Sent { copy, judge_at, before, hold });
             Ok(())
         }
         Some(Stage::Sent { copy, judge_at, before, hold }) if judge_at <= now => {
             let drawn = copy.drawn(&st.agent.kept(), hold) - before;
-            close(st);
+            close(st, LATE_COPY);
             judge(st.role, copy, hold, drawn)
         }
         other => {
-            st.copies.stage = other;
+            st.side.copy = other;
             Ok(())
         }
     }

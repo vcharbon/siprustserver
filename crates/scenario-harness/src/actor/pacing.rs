@@ -34,12 +34,9 @@ pub enum Dwell {
     HeldAck,
     /// A request's retry back-off (491 glare, 500 with `Retry-After`).
     Retry,
-    /// A late copy of a message the party sent, until it is judged
-    /// ([`super::LateCopy`]): restated past the party's end.
-    LateCopy,
-    /// A caller's re-attempt, until its answer is due
-    /// ([`super::Reattempt`]): restated past the party's end.
-    Reattempt,
+    /// A party's side acts, until the last is sent and its answer due
+    /// ([`super::SideActs`]): restated past the party's end.
+    SideAct,
 }
 
 /// The end of each dwell a party of the call still owes, by role and kind.

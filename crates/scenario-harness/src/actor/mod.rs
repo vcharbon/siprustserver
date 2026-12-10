@@ -62,11 +62,9 @@ mod goals;
 mod held;
 mod held_acks;
 mod held_pracks;
-mod late_copy;
 mod ledger;
 mod lost_provisional;
 pub mod media_types;
-mod new_call;
 mod observation;
 mod observe;
 mod offers;
@@ -78,7 +76,6 @@ mod probe;
 mod provisional;
 mod re_ring;
 mod react;
-mod reattempt;
 mod refusal;
 mod refused_dialog;
 mod reneg_done;
@@ -94,7 +91,6 @@ pub mod shared_endpoint;
 mod side_acts;
 mod spec;
 mod state;
-mod stray;
 mod verdict;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -124,16 +120,17 @@ pub use goals::{
     Barrier, BodyExpect, BodyFn, BodyFrom, EarlyId, FinalAssert, Goal, GoalCursor, GoalStep,
     HeldFinal, Provisional, RequestKind,
 };
-pub use late_copy::{LateCopy, Side as CopySide};
 pub use ledger::{CseqStreamKey, ObligationKey, ObligationKind, ObligationLedger};
 pub use lost_provisional::provisional_lost;
 pub use observe::{ReceivedMessage, ReceptionContext, ReceptionObserver};
 pub use pacing::{Dwell, Pacing};
 pub use probe::{probe_mark, PROBE_HEADER};
-pub use reattempt::{CseqShift, NewCall, NewCallAnswer, Reattempt};
 pub use session::{CodecChange, Codecs, OriginBreak, Reoffer, SessionChange, Stance, Video};
 pub use settle::{SettleBarrier, SettleVerdict};
-pub use side_acts::SideActs;
+pub use side_acts::{
+    CseqShift, LateCopy, LateStray, NewCall, NewCallAnswer, Reattempt, Side as CopySide, SideActs,
+    Stray,
+};
 pub use spec::{
     originating_role, run_actor_scenario, run_actor_scenario_observed, run_built_actor_call,
     ActorCall, ActorScenario, STEP_TIMEOUT,
@@ -142,7 +139,6 @@ pub use state::{
     LegObservation, LegPhase, Observation, ObservedState, RecordedFinal, ReplayEntry, RequestFact,
     ResponseFact, StateInner, SubflowState,
 };
-pub use stray::{LateStray, Stray};
 pub use verdict::{verdict, FailedAt, ScenarioVerdict};
 
 use barrier::await_paced;

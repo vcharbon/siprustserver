@@ -21,10 +21,11 @@ const IN_CALL: [StrayAim; 2] = [StrayAim::UnknownCall, StrayAim::UnknownDialog];
 const AFTER_END: [StrayAim; 2] = [StrayAim::EndedDialog, StrayAim::ReusedCallId];
 
 /// How long past its dialog's end a party sends its late stray: while the
-/// teardown's transactions still linger (Timer J, RFC 3261 §17.2.2), or well
-/// after, each inside the 32 s the call's settle waits for its final. On a
-/// lossy or echoing run, only the first.
-const LATE_AFTERS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(20)];
+/// teardown's transactions still linger (Timer J, RFC 3261 §17.2.2), well
+/// after, or past every 64·T1 window, the call's settle waiting past its
+/// send. On a lossy or echoing run, only the first.
+const LATE_AFTERS: [Duration; 3] =
+    [Duration::from_secs(2), Duration::from_secs(20), Duration::from_secs(45)];
 
 /// With `config.stray_pct` percent, up to two parties of `call` send a stray
 /// during the call, once both they and the caller are confirmed and they

@@ -19,13 +19,13 @@ use scenario_harness::WaiverScope;
 use crate::{payload, FuzzConfig, Rng};
 
 /// The early re-attempts' delays past the caller's end: at once, near T1,
-/// and either side of Timer I (T4 = 5 s, RFC 3261 §17.2.1) that holds the
-/// system's answered INVITE transaction, never on it.
+/// and 1 s either side of Timer I (T4 = 5 s, RFC 3261 §17.2.1) that holds the
+/// system's answered INVITE transaction, never near it.
 const EARLY: [Duration; 4] = [
     Duration::from_millis(30),
     Duration::from_millis(350),
-    Duration::from_millis(4600),
-    Duration::from_millis(5400),
+    Duration::from_millis(4000),
+    Duration::from_millis(6000),
 ];
 
 /// A late re-attempt's delay past every leg's end: twice the longest window

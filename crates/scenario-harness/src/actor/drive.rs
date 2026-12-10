@@ -212,7 +212,7 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
             let body = st.obs.with_snapshot(|s| (body.0)(s));
             originate_in_dialog(st, method, content_type, Some(body), headers).await?;
         }
-        GoalStep::Stray(stray) => super::stray::send(st, stray).await?,
+        GoalStep::Stray(stray) => super::side_acts::send_stray(st, stray).await?,
         GoalStep::Bye => {
             if !peer_ended_dialog(st) {
                 hang_up(st, &[], "Bye").await?;
@@ -243,7 +243,7 @@ async fn hang_up(
     goal: &str,
 ) -> Result<(), StepError> {
     let now = Instant::now();
-    st.probes.none_unanswered(st.role)?;
+    super::side_acts::no_probe_unanswered(st)?;
     super::held_acks::flush_held_acks(st).await?;
     super::answers::fire(st, None).await?;
     super::held_pracks::fire(st, None).await?;

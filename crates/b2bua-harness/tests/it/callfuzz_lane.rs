@@ -146,7 +146,11 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
             call.waivers.iter().cloned().for_each(|w| scene.h.waive(w));
             let ctx = CallCtx::new();
             scene.h.note_losses(ctx.loss_notes(), &scene.alice, &[&scene.bob, &charlie]);
-            run_built_actor_call(call, &env, &ctx).await
+            let verdict = run_built_actor_call(call, &env, &ctx).await;
+            for unsent in ctx.notes().iter().filter(|n| n.starts_with("unsent: ")) {
+                eprintln!("[callfuzz {token}] {unsent}");
+            }
+            verdict
         }
         Err(cause) => ScenarioVerdict::build_failure(cause),
     };

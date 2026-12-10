@@ -15,25 +15,19 @@
 
 use std::time::Duration;
 
-use tokio::time::Instant;
-
 use sip_message::generators::InDialogMethod;
 use sip_message::SipResponse;
+use tokio::time::Instant;
 
-use super::ledger::{ObligationKey, ObligationKind};
-use super::pacing::Dwell;
-use super::runner::ActorState;
-use super::session::DialogKey;
-use super::state::{LegPhase, Observation, ObservedState};
+use super::{close, ended, unsent, End, Expect, Next, REATTEMPT};
+use crate::actor::runner::ActorState;
+use crate::actor::session::DialogKey;
 use crate::agent::Reemission;
-use crate::{Agent, ClientInvite, StepError};
+use crate::{ClientInvite, StepError};
 
 /// How long a re-attempted INVITE awaits its final, and its BYE its 200:
 /// Timer B and Timer F (RFC 3261 §17.1.1.2, §17.1.2.2).
 const ANSWERED_WITHIN: Duration = crate::rfc_timers::SIXTY_FOUR_T1;
-/// How often an endpoint owing a late re-attempt looks for every leg's end:
-/// another party's end wakes it not.
-const LOOK: Duration = Duration::from_secs(1);
 
 /// The CSeq number of a re-attempt beside its first INVITE's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,82 +94,45 @@ pub struct Reattempt {
 }
 
 /// Where an endpoint's re-attempt stands.
-enum Stage {
+pub(super) enum Stage {
     Owed(Reattempt),
     Planned { re: Reattempt, at: Instant },
     Inviting { re: Reattempt, inv: Box<ClientInvite>, branch: String, deadline: Instant },
     Releasing { branch: String, bye: String, deadline: Instant },
 }
 
-/// One endpoint's re-attempt, if it owes one.
-#[derive(Default)]
-pub(super) struct Reattempts {
-    stage: Option<Stage>,
-}
-
-/// The obligation key of an endpoint's re-attempt.
-fn key(role: &'static str) -> ObligationKey {
-    ObligationKey::new(role, ObligationKind::Reattempt, 0)
-}
-
-impl Reattempts {
-    /// The re-attempt `agent` owes under `role`, whose obligation opens now
-    /// on `obs`; its agent keeps the INVITE it re-emits from now on.
-    pub(super) fn new(
-        re: Option<Reattempt>,
-        role: &'static str,
-        obs: &ObservedState,
-        agent: &Agent,
-    ) -> Self {
-        let Some(re) = re else { return Self::default() };
-        agent.keep_for_copy();
-        let detail = "re-attempt awaiting its end".to_string();
-        obs.record(Observation::RequestSent { key: key(role), detail }, Instant::now());
-        Self { stage: Some(Stage::Owed(re)) }
-    }
-}
-
 /// Close the endpoint's re-attempt.
-fn close(st: &mut ActorState<'_>) {
-    st.reattempts.stage = None;
-    st.obs.record(Observation::ResponseObserved { key: key(st.role) }, Instant::now());
+fn done(st: &mut ActorState<'_>) {
+    st.side.reattempt = None;
+    st.side.expect.retain(|_, e| !matches!(e, Expect::Reattempt));
+    close(st, REATTEMPT);
 }
 
-/// Whether the re-attempt's wait may start: the caller's leg ended, or for a
-/// late one every leg.
-fn ended(st: &ActorState<'_>, late: bool) -> bool {
-    st.obs.with_snapshot(|s| match late {
-        true => s.all_terminated(),
-        false => s.leg(st.role).phase() == LegPhase::Terminated || s.all_terminated(),
-    })
-}
-
-/// When the endpoint next acts on its re-attempt: its send, or the end of
-/// the wait for an answer, each stated as a dwell and restated once the leg
-/// ended; before the end it waits for, its next look.
-pub(super) fn due(st: &mut ActorState<'_>) -> Option<Instant> {
-    if let Some(Stage::Owed(re)) = st.reattempts.stage {
-        if !ended(st, re.late) {
-            return Some(Instant::now() + LOOK);
+/// When the endpoint next acts on its re-attempt: its send, then the end of
+/// the wait for its answer; before the end it waits for (its leg's, or for a
+/// late one every leg's), at that end.
+pub(super) fn due(st: &mut ActorState<'_>) -> Option<Next> {
+    if let Some(Stage::Owed(re)) = st.side.reattempt {
+        let end = if re.late { End::Call } else { End::Leg };
+        if !ended(st, end) {
+            return Some(Next::End(end));
         }
         let at = Instant::now() + re.after;
-        st.reattempts.stage = Some(Stage::Planned { re, at });
+        st.side.reattempt = Some(Stage::Planned { re, at });
     }
-    let (next, held) = match st.reattempts.stage.as_ref()? {
-        Stage::Owed(_) => return Some(Instant::now() + LOOK),
-        Stage::Planned { at, .. } => (*at, *at + ANSWERED_WITHIN),
+    Some(match st.side.reattempt.as_ref()? {
+        Stage::Owed(_) => return None,
+        Stage::Planned { at, .. } => Next::At { at: *at, held: *at + ANSWERED_WITHIN },
         Stage::Inviting { deadline, .. } | Stage::Releasing { deadline, .. } => {
-            (*deadline, *deadline)
+            Next::At { at: *deadline, held: *deadline }
         }
-    };
-    st.obs.pacing.dwell_until(st.role, Dwell::Reattempt, held);
-    Some(next)
+    })
 }
 
 /// Send the re-attempt once due; fail it once its answer is overdue.
 pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
     let now = Instant::now();
-    match st.reattempts.stage.take() {
+    match st.side.reattempt.take() {
         Some(Stage::Planned { re, at }) if at <= now => send(st, re).await,
         Some(Stage::Inviting { deadline, .. }) if deadline <= now => {
             Err(StepError::timeout(st.role, Some(ANSWERED_WITHIN), "a final to the re-attempt"))
@@ -186,7 +143,7 @@ pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
             "the 200 to the re-attempt's BYE",
         )),
         other => {
-            st.reattempts.stage = other;
+            st.side.reattempt = other;
             Ok(())
         }
     }
@@ -196,7 +153,7 @@ pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
 /// call gave it nothing to re-attempt.
 async fn send(st: &mut ActorState<'_>, re: Reattempt) -> Result<(), StepError> {
     let Some(image) = st.agent.kept().invite else {
-        close(st);
+        unsent(st, REATTEMPT, "re-attempt");
         return Ok(());
     };
     let how = Reemission {
@@ -210,8 +167,9 @@ async fn send(st: &mut ActorState<'_>, re: Reattempt) -> Result<(), StepError> {
         endpoint.own_dialog(inv.call_id());
     }
     let branch = inv.branch();
+    st.side.expect.insert(branch.clone(), Expect::Reattempt);
     let deadline = Instant::now() + ANSWERED_WITHIN;
-    st.reattempts.stage = Some(Stage::Inviting { re, inv: Box::new(inv), branch, deadline });
+    st.side.reattempt = Some(Stage::Inviting { re, inv: Box::new(inv), branch, deadline });
     Ok(())
 }
 
@@ -224,20 +182,20 @@ pub(super) async fn answered(
     resp: &SipResponse,
 ) -> Result<bool, StepError> {
     let branch = resp.top_via().branch().map(str::to_string);
-    match st.reattempts.stage.take() {
+    match st.side.reattempt.take() {
         Some(Stage::Inviting { re, mut inv, branch: ours, deadline })
             if branch.as_deref() == Some(ours.as_str()) =>
         {
             let status = resp.status();
             if status < 200 {
                 inv.absorb_response(resp).await?;
-                st.reattempts.stage = Some(Stage::Inviting { re, inv, branch: ours, deadline });
+                st.side.reattempt = Some(Stage::Inviting { re, inv, branch: ours, deadline });
                 return Ok(true);
             }
             let verdict = judge(st.role, re, status);
             if status >= 300 {
                 inv.absorb_response(resp).await?;
-                close(st);
+                done(st);
             } else {
                 release(st, &mut inv, resp, ours).await?;
             }
@@ -246,12 +204,12 @@ pub(super) async fn answered(
         Some(Stage::Releasing { branch: invite, bye, deadline }) => {
             let ours = |b: &str| b == invite || b == bye;
             if !branch.as_deref().is_some_and(ours) {
-                st.reattempts.stage = Some(Stage::Releasing { branch: invite, bye, deadline });
+                st.side.reattempt = Some(Stage::Releasing { branch: invite, bye, deadline });
                 return Ok(false);
             }
             let bye_final = resp.cseq().method() == "BYE" && resp.status() >= 200;
             if !bye_final {
-                st.reattempts.stage = Some(Stage::Releasing { branch: invite, bye, deadline });
+                st.side.reattempt = Some(Stage::Releasing { branch: invite, bye, deadline });
                 return Ok(true);
             }
             if !(200..300).contains(&resp.status()) {
@@ -262,11 +220,11 @@ pub(super) async fn answered(
                     reason: format!("the re-attempt's BYE: {}", resp.reason()),
                 });
             }
-            close(st);
+            done(st);
             Ok(true)
         }
         other => {
-            st.reattempts.stage = other;
+            st.side.reattempt = other;
             Ok(false)
         }
     }
@@ -291,8 +249,9 @@ async fn release(
     sent?;
     let (_, bye) = dialog.send_request(InDialogMethod::Bye).try_send_with_request().await?;
     let bye = bye.top_via().branch().unwrap_or_default().to_string();
+    st.side.expect.insert(bye.clone(), Expect::Reattempt);
     let deadline = Instant::now() + ANSWERED_WITHIN;
-    st.reattempts.stage = Some(Stage::Releasing { branch: invite, bye, deadline });
+    st.side.reattempt = Some(Stage::Releasing { branch: invite, bye, deadline });
     Ok(())
 }
 

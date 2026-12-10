@@ -1,8 +1,10 @@
 //! The live per-endpoint state ([`ActorState`]) and the reactor loop
 //! ([`run_actor`]) — the `select!` that races inbound reactions, the goal
-//! cursor, the timed answer, the PRACK give-up, the reject-hop-ACK watch and
-//! the glare retries on ONE task. What each arm DOES lives in its own module:
-//! reactions in [`super::react`]/[`super::response`], goal steps in [`super::drive`].
+//! cursor, the timed answer, the PRACK give-up, the reject-hop-ACK watch, the
+//! glare retries, the held ACKs, finals and PRACKs, the re-ring and the side
+//! acts on ONE task. What each arm DOES lives in its own module: reactions in
+//! [`super::react`]/[`super::response`], goal steps in [`super::drive`], side
+//! acts in [`super::side_acts`].
 //!
 //! The actor drives its endpoint's retransmission ladders on one arm
 //! ([`super::client_retransmit`]): a request until its answer, a final to an
@@ -178,16 +180,9 @@ pub struct ActorState<'c> {
     /// Whether this caller has already stamped the first-OPTIONS-ping feed —
     /// so the looped `options_hold` pings stamp `keepalive_ack` exactly once.
     pub(super) saw_options_200: bool,
-    /// The probes this actor sent still awaiting their final.
-    pub(super) probes: super::probe::Probes,
-    /// The strays this actor sent and the one it owes after its end.
-    pub(super) strays: Box<super::stray::Strays>,
-    /// The late copy this actor owes, if any.
-    pub(super) copies: Box<super::late_copy::Copies>,
-    /// The re-attempt this caller owes, if any.
-    pub(super) reattempts: Box<super::reattempt::Reattempts>,
-    /// How this callee answers a new call, and the one it took.
-    pub(super) new_calls: Box<super::new_call::NewCalls>,
+    /// What this endpoint sends beside its call, and what it expects of the
+    /// answers ([`super::side_acts`]).
+    pub(super) side: Box<super::side_acts::Acts>,
     /// The provisional this caller's establishing INVITE awaits (`180`, `183`
     /// once it advertised `Supported: 100rel`): the `expected` of the
     /// incidental `WrongStatus` a shed or reject of that INVITE surfaces.
@@ -310,18 +305,8 @@ impl<'c> ActorState<'c> {
         let originates = spec.goals.first().is_some_and(|g| {
             matches!(g.step, GoalStep::Invite { .. } | GoalStep::InviteTemplate { .. })
         }) || matches!(spec.disposition, Disposition::Caller);
-        let strays = Box::new(super::stray::Strays::new(spec.side_acts.after_end, spec.role, &obs));
-        let copies =
-            super::late_copy::Copies::new(spec.side_acts.late_copy, spec.role, &obs, &spec.agent)
-                .into();
-        let reattempts = super::reattempt::Reattempts::new(
-            spec.side_acts.reattempt,
-            spec.role,
-            &obs,
-            &spec.agent,
-        )
-        .into();
-        let new_calls = super::new_call::NewCalls::new(spec.side_acts.new_call).into();
+        let side =
+            Box::new(super::side_acts::Acts::new(spec.side_acts, spec.role, &obs, &spec.agent));
         Self {
             role: spec.role,
             agent: spec.agent,
@@ -371,11 +356,7 @@ impl<'c> ActorState<'c> {
             early_pracked: false,
             early_updated: false,
             saw_options_200: false,
-            probes: Default::default(),
-            strays,
-            copies,
-            reattempts,
-            new_calls,
+            side,
             expected_provisional: 180,
             pending_reject_acks: Vec::new(),
             auth_retries_left: if challenge_responder.is_some() { 1 } else { 0 },
@@ -524,11 +505,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
         let deferred_at =
             [super::answers::due(st), super::held_pracks::due(st)].into_iter().flatten().min();
         let re_ring = super::re_ring::next(st);
-        let late_at =
-            [super::stray::late_due(st), super::late_copy::due(st), super::reattempt::due(st)]
-                .into_iter()
-                .flatten()
-                .min();
+        let side_wake = super::side_acts::due(st);
         tokio::select! {
             inbound = inbox.recv_boxed() => {
                 match inbound {
@@ -617,10 +594,8 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             _ = super::re_ring::wait(&obs, role, re_ring.as_ref()), if re_ring.is_some() => {
                 Box::pin(super::re_ring::fire(st)).await?;
             }
-            _ = give_up::sleep(late_at), if late_at.is_some() => {
-                Box::pin(super::stray::fire_late(st)).await?;
-                Box::pin(super::late_copy::fire(st)).await?;
-                Box::pin(super::reattempt::fire(st)).await?;
+            _ = super::side_acts::wait(&obs, role, side_wake), if side_wake.is_some() => {
+                Box::pin(super::side_acts::fire(st)).await?;
             }
         }
     }

@@ -90,15 +90,14 @@ pub enum ObligationKind {
     /// A renegotiation we took whose final we hold, until we send it; keyed
     /// by the hold's ordinal.
     HeldAnswer,
-    /// A stray we owe to send or sent, awaiting the final its receiver owes
-    /// ([`super::Stray`]); keyed by the stray's ordinal. Not on the dialog:
-    /// its final never matches a dialog request's.
-    Stray,
-    /// A late copy we owe to send, until it is judged ([`super::LateCopy`]).
-    LateCopy,
-    /// A re-attempt we owe, until its final or its BYE's 200
-    /// ([`super::Reattempt`]), and a new call we took, until its end.
-    Reattempt,
+    /// A side act we owe ([`super::SideActs`]): a stray until the final its
+    /// receiver owes, a late copy until it is judged, a re-attempt until its
+    /// final or its BYE's 200; keyed by the act's ordinal. Not on the dialog:
+    /// its answer never matches a dialog request's.
+    SideAct,
+    /// A new call a re-attempt opened that we took, until its end
+    /// ([`super::NewCall`]).
+    NewCall,
 }
 
 impl ObligationKind {
@@ -117,9 +116,8 @@ impl ObligationKind {
             ObligationKind::Cancel => "CANCEL",
             ObligationKind::HeldPrack200 => "held PRACK 200",
             ObligationKind::HeldAnswer => "held final",
-            ObligationKind::Stray => "stray",
-            ObligationKind::LateCopy => "late copy",
-            ObligationKind::Reattempt => "re-attempt",
+            ObligationKind::SideAct => "side act",
+            ObligationKind::NewCall => "new call",
         }
     }
 
@@ -243,9 +241,8 @@ impl ObligationLedger {
     /// a CANCEL is hop-by-hop, answered by the server whatever becomes of the
     /// dialog (§9.2) — and [`HeldPrack200`](ObligationKind::HeldPrack200): our
     /// own answer, owed whatever becomes of the dialog — and
-    /// [`Stray`](ObligationKind::Stray), [`LateCopy`](ObligationKind::LateCopy)
-    /// and [`Reattempt`](ObligationKind::Reattempt):
-    /// on no dialog at all. The CSeq gap
+    /// [`SideAct`](ObligationKind::SideAct) and
+    /// [`NewCall`](ObligationKind::NewCall): on no dialog at all. The CSeq gap
     /// detector is deliberately untouched: a genuinely-lost fire-and-forget
     /// in-dialog request (a dropped NOTIFY the SUT never retransmits) is a REAL
     /// hole the terminal state does not fill.
@@ -258,9 +255,8 @@ impl ObligationLedger {
                     | ObligationKind::Cancel
                     | ObligationKind::HeldPrack200
                     | ObligationKind::HeldAnswer
-                    | ObligationKind::Stray
-                    | ObligationKind::LateCopy
-                    | ObligationKind::Reattempt
+                    | ObligationKind::SideAct
+                    | ObligationKind::NewCall
             )
         };
         let stranded: Vec<ObligationKey> = self

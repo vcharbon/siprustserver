@@ -11,10 +11,10 @@
 
 use tokio::time::Instant;
 
-use super::ledger::{ObligationKey, ObligationKind};
 use super::reattempt::{NewCall, NewCallAnswer};
-use super::runner::{ActorState, PendingRejectAck};
-use super::state::{LegPhase, Observation};
+use crate::actor::ledger::{ObligationKey, ObligationKind};
+use crate::actor::runner::{ActorState, PendingRejectAck};
+use crate::actor::state::{LegPhase, Observation};
 use crate::agent::top_via_branch;
 use crate::{ServerTxn, StepError};
 
@@ -33,30 +33,29 @@ impl NewCalls {
     }
 }
 
-/// The obligation key of an endpoint's new call: apart from its own
-/// re-attempt's.
+/// The obligation key of an endpoint's new call.
 fn key(role: &'static str) -> ObligationKey {
-    ObligationKey::new(role, ObligationKind::Reattempt, 1)
+    ObligationKey::new(role, ObligationKind::NewCall, 0)
 }
 
 /// Take the initial INVITE `uas` when it opens a new call, answering it;
 /// hand it back otherwise.
-pub(super) async fn take(
+pub(in crate::actor) async fn take(
     st: &mut ActorState<'_>,
     mut uas: ServerTxn,
 ) -> Result<Option<ServerTxn>, StepError> {
-    let Some(NewCall { answer, unreached }) = st.new_calls.plan else { return Ok(Some(uas)) };
+    let Some(NewCall { answer, unreached }) = st.side.new_call.plan else { return Ok(Some(uas)) };
     let from = uas.request().from().tag().unwrap_or_default().to_string();
-    let first = st.new_calls.first_from.get_or_insert_with(|| from.clone()).clone();
+    let first = st.side.new_call.first_from.get_or_insert_with(|| from.clone()).clone();
     let ended = st.obs.with_snapshot(|s| s.leg(st.role).phase() == LegPhase::Terminated);
     if !unreached && !ended && from == first {
         return Ok(Some(uas));
     }
-    if st.new_calls.taken.is_some() {
+    if st.side.new_call.taken.is_some() {
         let detail = "a second new call reached the callee".to_string();
         return Err(StepError::UnexpectedKind { who: st.role.to_string(), detail });
     }
-    st.new_calls.taken = Some((uas.request().call_id().to_string(), from));
+    st.side.new_call.taken = Some((uas.request().call_id().to_string(), from));
     let detail = "new call awaiting its end".to_string();
     st.obs.record(Observation::RequestSent { key: key(st.role), detail }, Instant::now());
     match answer {
@@ -65,7 +64,7 @@ pub(super) async fn take(
             uas.respond(200, "OK").with_sdp(&sdp).try_send().await?;
         }
         NewCallAnswer::Refuse(code) => {
-            super::refusal::refusal(&mut uas, code, &[], None).try_send().await?;
+            crate::actor::refusal::refusal(&mut uas, code, &[], None).try_send().await?;
             let call_id = uas.request().call_id().to_string();
             let branch = top_via_branch(uas.request()).unwrap_or_default();
             st.pending_reject_acks.push(PendingRejectAck { key: key(st.role), call_id, branch });
@@ -77,11 +76,11 @@ pub(super) async fn take(
 /// Take the request `uas` when it rides the new call: its ACK is absorbed,
 /// its BYE answered 200 and the call closed, any other request fails. Hand
 /// it back otherwise.
-pub(super) async fn in_dialog(
+pub(in crate::actor) async fn in_dialog(
     st: &mut ActorState<'_>,
     mut uas: ServerTxn,
 ) -> Result<Option<ServerTxn>, StepError> {
-    let Some((call_id, from)) = &st.new_calls.taken else { return Ok(Some(uas)) };
+    let Some((call_id, from)) = &st.side.new_call.taken else { return Ok(Some(uas)) };
     let req = uas.request();
     let ours = req.call_id().as_str() == call_id && req.from().tag() == Some(from.as_str());
     if !ours {
