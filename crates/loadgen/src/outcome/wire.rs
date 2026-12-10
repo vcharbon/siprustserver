@@ -28,6 +28,7 @@ mod finals;
 mod held;
 mod losses;
 mod received;
+mod stray;
 
 use finals::{mark_setup_refused, pending_key, settle_pending, unanswered, Request};
 pub(crate) use finals::{Awaiting, Finals, Pending};
@@ -67,6 +68,11 @@ fn note_sent_final(sent: &mut Vec<(String, u16)>, method: &str, code: u16) {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LegFacts {
     pub role: String,
+    /// The tags its setup named: each initial INVITE's From, the To of each
+    /// response the leg sent the one that opened it.
+    pub(crate) setup_tags: Vec<String>,
+    /// The Call-ID of each initial INVITE the leg took.
+    pub(crate) setup_call_ids: Vec<String>,
     /// The Call-ID of the INVITE that opened the leg.
     pub call_id: Option<String>,
     /// The first value of each header the record names
@@ -110,6 +116,9 @@ impl LegFacts {
 pub struct WireFacts {
     /// The Call-ID of the caller's first INVITE.
     pub call_id: Option<String>,
+    /// The tags the responses to the caller's setup named in their To: the
+    /// peer's on each of its dialogs.
+    pub(crate) setup_tags: Vec<String>,
     pub(crate) invite_cseq: Option<u32>,
     pub started_at_ms: Option<i64>,
     /// The first 100 Trying to the INVITE.
@@ -221,8 +230,16 @@ impl CallWire {
             let crossed = Crossed { lane, peer, at: view.place(), view: &view };
             let mut f = facts.lock().unwrap();
             match lane.side() {
-                Side::Caller => f.on_caller(dir, d, now, &crossed),
-                Side::Leg(role) => f.on_leg(role, dir, d, now, &crossed),
+                Side::Caller if f.caller_stray(dir, d.id()) => {}
+                Side::Caller => {
+                    f.on_caller(dir, d, now, &crossed);
+                    f.caller_setup(dir, d);
+                }
+                Side::Leg(role) if f.leg_stray(role, dir, d.id()) => {}
+                Side::Leg(role) => {
+                    f.on_leg(role, dir, d, now, &crossed);
+                    f.leg_setup(role, dir, d);
+                }
             }
         })
     }

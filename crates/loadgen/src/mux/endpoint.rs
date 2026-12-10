@@ -350,25 +350,7 @@ impl MuxEndpoint {
             }
         }
         if let Some(cid) = d.id().call_id {
-            // Lock order: registry, then keyset (as the demux and `Drop`).
-            let mut g = self.mux.reg.lock().unwrap();
-            let mut keys = self.keyset.lock().unwrap();
-            if !keys.iter().any(|k| matches!(k, Key::CallId(c) if **c == *cid)) {
-                let cid: Arc<str> = cid.into();
-                g.by_call_id.insert(
-                    cid.clone(),
-                    Delivery {
-                        caller: true,
-                        queue: self.queue.clone(),
-                        drop: self.drop.clone(),
-                        txns: self.txns.clone(),
-                        taps: self.taps.clone(),
-                        invites: self.invites.clone(),
-                        answers: self.answers.clone(),
-                    },
-                );
-                keys.push(Key::CallId(cid));
-            }
+            self.own_call_id(cid);
         }
         if invite {
             self.invite_sent.store(true, Ordering::Relaxed);
@@ -377,6 +359,29 @@ impl MuxEndpoint {
             self.gate.invite_sent.store(true, Ordering::Release);
         }
         Ok(())
+    }
+
+    /// Demux what arrives on `cid` to this endpoint, which minted it.
+    fn own_call_id(&self, cid: &str) {
+        // Lock order: registry, then keyset (as the demux and `Drop`).
+        let mut g = self.mux.reg.lock().unwrap();
+        let mut keys = self.keyset.lock().unwrap();
+        if !keys.iter().any(|k| matches!(k, Key::CallId(c) if **c == *cid)) {
+            let cid: Arc<str> = cid.into();
+            g.by_call_id.insert(
+                cid.clone(),
+                Delivery {
+                    caller: true,
+                    queue: self.queue.clone(),
+                    drop: self.drop.clone(),
+                    txns: self.txns.clone(),
+                    taps: self.taps.clone(),
+                    invites: self.invites.clone(),
+                    answers: self.answers.clone(),
+                },
+            );
+            keys.push(Key::CallId(cid));
+        }
     }
 }
 
@@ -392,6 +397,7 @@ impl UdpEndpoint for MuxEndpoint {
         let d = Datagram::sniff(buf);
         let dropped = {
             self.register_dialog(&d)?;
+            self.register_stray(&d);
             // Record the outbound message in the retransmit engine BEFORE the
             // loss check: a dropped request is exactly what the resender must
             // recover, and the resender re-applies the same loss model on every
@@ -496,5 +502,6 @@ impl Drop for MuxEndpoint {
 }
 
 mod network;
+mod stray;
 #[cfg(test)]
 mod tests;

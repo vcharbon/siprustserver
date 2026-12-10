@@ -10,6 +10,7 @@ impl HeldBytes for WireFacts {
     fn held_bytes(&self) -> usize {
         let WireFacts {
             call_id,
+            setup_tags,
             invite_cseq: _,
             started_at_ms: _,
             trying_at_ms: _,
@@ -41,6 +42,7 @@ impl HeldBytes for WireFacts {
             held_copies: _,
         } = self;
         call_id.held_bytes()
+            + names_held(setup_tags)
             + final_cause.held_bytes()
             + final_server.held_bytes()
             + final_user_agent.held_bytes()
@@ -57,6 +59,8 @@ impl HeldBytes for LegFacts {
     fn held_bytes(&self) -> usize {
         let LegFacts {
             role,
+            setup_tags,
+            setup_call_ids,
             call_id,
             headers,
             invite_cseq: _,
@@ -73,6 +77,8 @@ impl HeldBytes for LegFacts {
         role.held_bytes()
             + finals_held(sent_finals)
             + call_id.held_bytes()
+            + names_held(setup_tags)
+            + names_held(setup_call_ids)
             + headers.iter().map(|(n, v)| n.held_bytes() + v.held_bytes()).sum::<usize>()
             + headers.capacity() * std::mem::size_of::<(String, String)>()
             + received.held_bytes()
@@ -80,6 +86,12 @@ impl HeldBytes for LegFacts {
             + pending.held_bytes()
             + finals.held_bytes()
     }
+}
+
+/// The heap bytes of a side's setup tags or Call-IDs.
+fn names_held(names: &Vec<String>) -> usize {
+    names.iter().map(String::held_bytes).sum::<usize>()
+        + names.capacity() * std::mem::size_of::<String>()
 }
 
 /// The heap bytes of a side's sent finals.
