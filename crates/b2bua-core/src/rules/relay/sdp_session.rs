@@ -16,7 +16,7 @@
 //! description: restated at the version already given. Each INVITE of the
 //! peer, offerless included, and each UPDATE offer opens a new exchange, in
 //! which even an unchanged description is the next version ([`note_request`]
-//! names the requests that open none), but for the author's own mended in
+//! names the requests that open none), but for the author's own restated in
 //! place, below. What the peer then describes travels
 //! back to that author in the author's stream order, without the slots the
 //! author never described ([`sip_message::in_author_order`]). Before
@@ -111,7 +111,7 @@ pub enum Carried {
     /// provisional or a nested UPDATE/PRACK exchange already carried), is the
     /// same description. A description in a request, or in the response to a
     /// newer exchange the peer opened (its INVITE, offerless included, or its
-    /// UPDATE offer), is a new version. The author's own description mended
+    /// UPDATE offer), is a new version. The author's own description restated
     /// in place repeats on what the peer holds instead, wherever it stands.
     Answering,
     /// Outside any exchange (RFC 3264 §4 / RFC 3262 §5 / RFC 3311 §5 name

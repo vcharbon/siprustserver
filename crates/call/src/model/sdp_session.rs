@@ -38,19 +38,19 @@ pub struct LegSdpSession {
     /// description going back to that leg is put in its stream order.
     pub sent_slots_author: Option<String>,
     /// For that restatement: [`exchanges_opened`](Self::exchanges_opened) at
-    /// the time and the `o=` value of the description it was made from. Off
-    /// [`restated_in_place`](Self::restated_in_place), the same author's same
-    /// version in no newer exchange of the peer is a repeat, restated at the
-    /// same version; only a response by that author can repeat the recorded
-    /// key.
+    /// the time and the `o=` value of the description it was made from.
+    /// Unless [`restated_in_place`](Self::restated_in_place), the same
+    /// author's same version in no newer exchange of the peer is a repeat,
+    /// restated at the same version; only a response by that author can
+    /// repeat the recorded key.
     pub restated_from: Option<String>,
     /// Offer/answer exchanges the leg's peer opened, counted on receipt: each
     /// INVITE, offerless included, not meeting glare, and each UPDATE with a
     /// description meeting no UPDATE of that peer awaiting its final and no
     /// open INVITE offer (`b2bua_sdk::open_offer`). An
     /// increment means only that the next restatement on the leg is a new
-    /// version, off [`restated_in_place`](Self::restated_in_place); it does
-    /// not mean an offer arrived or was accepted.
+    /// version, unless [`restated_in_place`](Self::restated_in_place); it
+    /// does not mean an offer arrived or was accepted.
     pub exchanges_opened: u32,
     /// The leg whose peer's own session the dialog carries; `None` when it is
     /// a session this stack opened (or none yet).
