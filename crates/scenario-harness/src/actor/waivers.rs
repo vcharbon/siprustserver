@@ -1,12 +1,12 @@
 //! The audit waivers an endpoint's own deviations need, derived from what its
 //! spec declares: each stray it sends during the call or once its dialog
 //! ended, its INVITE re-attempted on its Call-ID, its broken `o=` continuity
-//! and its withheld ACK. Each waiver names the endpoint's agent, the party the
+//! and its establishing ACK withheld, no other. Each waiver names the endpoint's agent, the party the
 //! audit charges, never its role; a deviation the call may end before sending
 //! is waived conditionally.
 
 use rfc_rules::RuleId;
-use sip_message::AutomaticHold;
+use sip_message::DelayedAutomatic;
 
 use super::{ActorCall, ActorSpec, GoalStep, Reattempt, Stray};
 use crate::WaiverScope;
@@ -33,7 +33,7 @@ impl ActorSpec {
             let why = format!("{party} breaks its own o= continuity (RFC 3264 §8)");
             out.push(waiver(RuleId::SdpOriginContinuity, &why, &party).conditional());
         }
-        if self.delayed.iter().any(|d| d.hold == AutomaticHold::Withheld) {
+        if self.delayed.contains(&DelayedAutomatic::establishing_ack_withheld()) {
             let why = format!("{party} withholds its ACK: the far end's give-up is under test");
             out.push(waiver(RuleId::NoAckToDialogCreating2xx, &why, &party));
         }
