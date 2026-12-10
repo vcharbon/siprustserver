@@ -156,6 +156,6 @@ pub fn reliable_1xx_retransmitted_over_a_loss(
         d.ident.call_id == stray.call_id
             && d.ident.cseq == stray.cseq
             && d.ident.to_tag == stray.to_tag
-            && d.marks.rseq == Some(rseq)
+            && d.ident.rseq == Some(rseq)
     }))
 }

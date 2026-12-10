@@ -206,6 +206,7 @@ pub(super) fn ident(
         branch: id.branch.map(str::to_string),
         from_tag,
         to_tag: id.to_tag.map(str::to_string),
+        rseq: id.rseq,
     })
 }
 
@@ -215,7 +216,6 @@ fn marks(d: &Datagram<'_>) -> Marks {
     Marks {
         allow: !sniff::header_values(d.raw(), "Allow").is_empty(),
         unsupported: !sniff::header_values(d.raw(), "Unsupported").is_empty(),
-        rseq: id.rseq,
         rack: id.rack_rseq.zip(id.rack_cseq),
     }
 }
@@ -231,8 +231,18 @@ impl HeldBytes for Touched {
     fn held_bytes(&self) -> usize {
         let Touched { key: _, lane: _, record: _, ident, marks: _, sdp: _, reliable: _, copies } =
             self;
-        let Ident { src, dst, kind, call_id, cseq: _, cseq_method, branch, from_tag, to_tag } =
-            ident;
+        let Ident {
+            src,
+            dst,
+            kind,
+            call_id,
+            cseq: _,
+            cseq_method,
+            branch,
+            from_tag,
+            to_tag,
+            rseq: _,
+        } = ident;
         let kind = match kind {
             Kind::Request { method } => method.held_bytes(),
             Kind::Response { .. } => 0,

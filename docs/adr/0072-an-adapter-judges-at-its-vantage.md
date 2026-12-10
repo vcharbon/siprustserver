@@ -89,6 +89,8 @@ document: `ts/pipeline` states the pair as a `sut` entry that `relays` the party
   1xx are marked; an unreliable 1xx rides no timer and is never marked.
 - **`rung-byte-identical`** reads neither mark. It keys an identity (ends, hop, transaction,
   status, To tag, `RSeq`) within 64·T1 of its first copy and compares the bytes itself.
+- **Loss facts and the offer/answer reading** read a reliable 1xx's copies by its
+  `ProvisionalId` (dialog, CSeq, `RSeq`): two `RSeq` on one transaction are two messages.
 
 So one call reads differently where:
 

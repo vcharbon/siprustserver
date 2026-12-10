@@ -135,6 +135,7 @@ fn ident(copy: &Recorded<'_>, m: &SipMessage) -> Ident {
         branch: top_via_branch(m),
         from_tag: from_tag(m).map(str::to_string),
         to_tag: to_tag(m).map(str::to_string),
+        rseq: rseq(m).map(u64::from),
     }
 }
 
@@ -143,7 +144,6 @@ fn marks(raw: &[u8], m: &SipMessage) -> Marks {
     Marks {
         allow: !sniff::header_values(raw, "Allow").is_empty(),
         unsupported: !sniff::header_values(raw, "Unsupported").is_empty(),
-        rseq: rseq(m).map(u64::from),
         rack: rack(m).map(|(rseq, cseq)| (u64::from(rseq), cseq)),
     }
 }

@@ -168,8 +168,7 @@ fn a_reliable_provisional_after_the_final_is_explained_by_a_lost_copy_of_its_rse
     let stray =
         Ident { to_tag: Some("tb".to_string()), ..response(B, A, 180, ("INVITE", 1), "z9hG4bK-i") };
     let explain = |copy: Ident, rseq: u64, at_rseq: u64| {
-        let mut lost = taken(&copy, Fate::Lost, 1);
-        lost.marks.rseq = Some(at_rseq);
+        let lost = taken(&copy.with_rseq(at_rseq), Fate::Lost, 1);
         reliable_1xx_retransmitted_over_a_loss(&facts(vec![lost]), &stray, rseq)
     };
     assert_eq!(explain(stray.clone(), 7, 7), Explanation::Explained);

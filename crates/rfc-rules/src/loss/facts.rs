@@ -3,6 +3,9 @@
 //! the record's order. It sits beside the [`Msg`] stream and is read by the
 //! explanations only.
 
+use sip_message::exchange::DialogId;
+use sip_message::sniff;
+
 use crate::wire::{Endpoint, Kind, Msg};
 
 /// What became of one copy of a message.
@@ -38,11 +41,17 @@ pub struct Ident {
     pub branch: Option<String>,
     pub from_tag: Option<String>,
     pub to_tag: Option<String>,
+    /// A response's `RSeq` (RFC 3262 §7.1): a reliable provisional's
+    /// retransmission keeps it, the next reliable provisional takes the next
+    /// ([`ProvisionalId`](sip_message::exchange::ProvisionalId)). `None` where the message states none, or where the
+    /// vantage carried no header bytes.
+    pub rseq: Option<u64>,
 }
 
 impl Ident {
     /// The identity of the message view's `m`.
     pub fn of(m: &Msg) -> Ident {
+        let rseq = m.status().and(m.head.as_deref()).and_then(sniff::rseq_of);
         Ident {
             src: m.src.clone(),
             dst: m.dst.clone(),
@@ -53,11 +62,13 @@ impl Ident {
             branch: m.via_branch.clone(),
             from_tag: m.from_tag.clone(),
             to_tag: m.to_tag.clone(),
+            rseq,
         }
     }
 
     /// Whether `other` is a copy of this message: the same identity, its ends
-    /// the same parties ([`same_party`]).
+    /// the same parties ([`same_party`]). The `RSeq` tells copies apart where
+    /// this message states one; one stating none matches the copies of any.
     fn copied_by(&self, other: &Ident) -> bool {
         same_party(&self.src, &other.src)
             && same_party(&self.dst, &other.dst)
@@ -68,6 +79,12 @@ impl Ident {
             && self.branch == other.branch
             && self.from_tag == other.from_tag
             && self.to_tag == other.to_tag
+            && (self.rseq.is_none() || self.rseq == other.rseq)
+    }
+
+    /// This message's identity as the reliable provisional of `RSeq` `rseq`.
+    pub(super) fn with_rseq(&self, rseq: u64) -> Ident {
+        Ident { rseq: Some(rseq), ..self.clone() }
     }
 
     /// Whether this is the request `method`.
@@ -91,12 +108,10 @@ impl Ident {
         }
     }
 
-    /// The dialog this message names: its Call-ID and its two tags in a fixed
-    /// order, so both directions of the dialog name it alike.
-    pub(super) fn dialog(&self) -> (&str, [Option<&str>; 2]) {
-        let mut tags = [self.from_tag.as_deref(), self.to_tag.as_deref()];
-        tags.sort_unstable();
-        (self.call_id.as_str(), tags)
+    /// The dialog this message names, both directions of it alike.
+    pub(super) fn dialog(&self) -> DialogId<'_> {
+        let (from, to) = (self.from_tag.as_deref(), self.to_tag.as_deref());
+        DialogId::new(&self.call_id, from.unwrap_or_default(), to.unwrap_or_default())
     }
 
     /// Whether this message travelled from `src` to `dst`.
@@ -113,8 +128,6 @@ pub struct Marks {
     pub allow: bool,
     /// It carries an `Unsupported` row.
     pub unsupported: bool,
-    /// A response's `RSeq` (RFC 3262 §7.1).
-    pub rseq: Option<u64>,
     /// A request's `RAck`: the response-num and the CSeq-num it acknowledges
     /// (RFC 3262 §7.2).
     pub rack: Option<(u64, u32)>,
@@ -242,13 +255,6 @@ impl Copies<'_> {
     /// delayed; `None` where every copy the record states was lost.
     pub(super) fn first_taken(&self) -> Option<u64> {
         self.0.iter().filter(|d| d.fate != Fate::Lost).map(|d| d.at).min()
-    }
-
-    /// The copies that carry `RSeq` `rseq`: one reliable provisional's, as a
-    /// new reliable provisional takes the next RSeq and a retransmission keeps
-    /// its own (RFC 3262 §3, §7.1).
-    pub(super) fn of_rseq(self, rseq: u64) -> Self {
-        Copies(self.0.into_iter().filter(|d| d.marks.rseq == Some(rseq)).collect())
     }
 
     /// The first copy the record states.

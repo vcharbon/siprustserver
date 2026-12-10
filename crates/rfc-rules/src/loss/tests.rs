@@ -30,6 +30,7 @@ fn request(src: &str, dst: &str, method: &str, cseq: u32, branch: &str) -> Ident
         branch: Some(branch.to_string()),
         from_tag: tag(src),
         to_tag: tag(dst),
+        rseq: None,
     }
 }
 

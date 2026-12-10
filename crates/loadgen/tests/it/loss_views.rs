@@ -120,7 +120,7 @@ fn messages(facts: &LossFacts) -> Vec<Ident> {
 
 /// The `RSeq` values `facts` holds, each once, and `1` where it holds none.
 fn rseqs(facts: &LossFacts) -> Vec<u64> {
-    let mut seen: Vec<u64> = facts.datagrams.iter().filter_map(|d| d.marks.rseq).collect();
+    let mut seen: Vec<u64> = facts.datagrams.iter().filter_map(|d| d.ident.rseq).collect();
     seen.push(1);
     seen.sort_unstable();
     seen.dedup();
@@ -153,7 +153,7 @@ impl Seen {
             self.lost[usize::from(d.side == Side::Taker)] += 1;
         }
         self.racks += usize::from(d.marks.rack.is_some());
-        self.rseqs += usize::from(d.marks.rseq.is_some());
+        self.rseqs += usize::from(d.ident.rseq.is_some());
         self.allows += usize::from(d.marks.allow);
         self.cancels += usize::from(d.ident.cseq_method == "CANCEL");
         let invite = matches!(&d.ident.kind, Kind::Request { method } if method == "INVITE");

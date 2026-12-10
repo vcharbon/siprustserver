@@ -66,10 +66,7 @@ fn a_missing_prack_is_explained_by_its_loss_or_the_provisional_s() {
         marks: Marks { rack: Some(rack), ..Marks::default() },
         ..taken(&request(A, B, "PRACK", 2, "z9hG4bK-p"), Fate::Lost, 2)
     };
-    let copy = |rseq: u64, fate: Fate, at: u64| Datagram {
-        marks: Marks { rseq: Some(rseq), ..Marks::default() },
-        ..sent(&provisional, fate, at)
-    };
+    let copy = |rseq: u64, fate: Fate, at: u64| sent(&provisional.with_rseq(rseq), fate, at);
     let explain = |lost: Vec<Datagram>| prack_missing(&facts(lost), &provisional, 1);
     assert_eq!(explain(vec![prack((1, 1))]), Explanation::Explained);
     assert_eq!(explain(vec![copy(1, Fate::Lost, 1)]), Explanation::Explained);

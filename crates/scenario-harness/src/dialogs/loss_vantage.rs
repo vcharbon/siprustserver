@@ -155,6 +155,7 @@ impl LossVantage {
             branch: top_via_branch(request),
             from_tag: tag(request.from().tag()),
             to_tag: tag(request.to().tag()),
+            rseq: None,
         }
     }
 }
@@ -201,5 +202,6 @@ fn final_of(request: &Ident, ended: &StampedFinal, invite_cseq: u32, by_peer: bo
         branch: ended.branch.clone(),
         from_tag: uac_tag.clone(),
         to_tag: ended.to_tag.clone(),
+        rseq: None,
     }
 }

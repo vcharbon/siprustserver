@@ -35,6 +35,9 @@ fn a_diverged_plan_is_explained_by_the_relays_lost_bye_on_the_other_leg() {
     );
     let other_call = Ident { call_id: "other".to_string(), ..request(A, B, "BYE", 2, "z9hG4bK-b") };
     assert_eq!(explain(other_call), Explanation::NotExplained, "another call");
+    let other_fork =
+        Ident { to_tag: Some("tb2".to_string()), ..request(A, B, "BYE", 2, "z9hG4bK-b") };
+    assert_eq!(explain(other_fork), Explanation::NotExplained, "another fork's dialog");
     let bye = request(A, B, "BYE", 2, "z9hG4bK-b");
     let after =
         other_leg_released_over_a_loss(&facts(vec![taken(&bye, Fate::Lost, 3)]), &answer, 2);

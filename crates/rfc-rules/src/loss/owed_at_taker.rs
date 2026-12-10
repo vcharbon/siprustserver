@@ -44,5 +44,5 @@ pub fn prack_missing(facts: &LossFacts, provisional: &Ident, rseq: u64) -> Expla
             && d.ident.call_id == provisional.call_id
             && d.marks.rack == Some((rseq, provisional.cseq))
     });
-    Explanation::told(prack_lost || facts.copies_of(provisional).of_rseq(rseq).all_lost())
+    Explanation::told(prack_lost || facts.copies_of(&provisional.with_rseq(rseq)).all_lost())
 }
