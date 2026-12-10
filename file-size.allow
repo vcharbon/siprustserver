@@ -32,11 +32,11 @@ crates/failover-harness/tests/it/limiter_release_by_call.rs 869
 crates/failover-harness/tests/it/prack_takeover.rs 897
 crates/http-net-testkit/tests/it/scripted.rs 921
 crates/loadgen/tests/it/fake_net.rs 869
-crates/loadgen/tests/it/smoke.rs 2656
+crates/loadgen/tests/it/smoke.rs 2515
 crates/pivot-interpreter/src/plan.rs 1493
 crates/pivot-schema/tests/it/lint.rs 2890
 crates/rfc-rules/src/verdict/evidence.rs 1278
-crates/scenario-harness/src/actor/scenarios.rs 893
+crates/scenario-harness/src/actor/scenarios.rs 832
 crates/scenario-harness/tests/it/template_emission.rs 1012
 crates/seq-report/src/html.rs 1002
 crates/sip-message/tests/it/generators.rs 1400
