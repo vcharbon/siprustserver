@@ -543,6 +543,27 @@ async fn a_caller_withholding_its_ack_draws_nothing_that_ends_or_uses_its_dialog
     h.finish().await;
 }
 
+/// Only the establishing ACK withheld is waived: a re-INVITE's, or every
+/// ACK, withheld leaves the audit to charge it.
+#[tokio::test(start_paused = true)]
+async fn only_the_establishing_ack_withheld_is_waived() {
+    use sip_message::{AutomaticHold, DelayedAutomatic};
+    let (h, alice, bob) = agents("callfuzz-withheld-waiver").await;
+    let env = env(&alice, &bob, "t");
+    let waived = |hold: DelayedAutomatic| {
+        let mut call = basic(&env);
+        call.actors.iter_mut().find(|a| a.role == "alice").expect("alice").delayed.push(hold);
+        call.waivers().iter().any(|w| w.rule.as_str() == "no-ack-to-dialog-creating-2xx")
+    };
+    let establishing = DelayedAutomatic::establishing_ack_withheld();
+    assert!(waived(establishing));
+    assert!(!waived(establishing.on_invite(1)), "a re-INVITE's ACK");
+    let every =
+        DelayedAutomatic { hold: AutomaticHold::Withheld, ..DelayedAutomatic::ack_after(0) };
+    assert!(!waived(every), "every ACK");
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_caller_withholding_its_prack_draws_no_cancel_and_no_prack_hold() {
     let (h, alice, bob) = agents("callfuzz-prack-withheld").await;
