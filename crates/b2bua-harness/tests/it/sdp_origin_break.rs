@@ -347,6 +347,27 @@ async fn a_caller_reoffer_back_at_an_older_version_keeps_the_version_the_callee_
     hang_up(s, alice_dialog).await;
 }
 
+/// bob re-offers five times; alice answers each at her version 1: first as her
+/// INVITE described, then changed, twice unchanged, then changed again. Her
+/// first answer reaches bob as written; her first change as her version 2,
+/// each unchanged answer after it at that version, byte for byte (RFC 3264
+/// §8), and her second change as version 3.
+#[tokio::test(start_paused = true)]
+async fn a_callers_unchanged_answers_after_its_mended_break_keep_the_version_the_callee_holds() {
+    let s = B2buaScene::new("sdp-origin-break-caller-unchanged-answers").await;
+    waive_breaks_of(&s.h, "alice");
+    let (alice_dialog, mut bob_dialog) = establish(&s, &alice(1, 10000), &bob(1, 20000)).await;
+
+    let answers = [(10000, 1), (10002, 2), (10002, 2), (10002, 2), (10004, 3)];
+    for (round, (port, held)) in (2u16..).zip(answers) {
+        let reoffer = bob(u64::from(round), 20000 + 2 * round);
+        let answer = alice(1, port);
+        let answered = continued(&answer, &format!("alice 1 {held} IN IP4 192.0.2.10"));
+        reinvite(&mut bob_dialog, &s.alice, &reoffer, &reoffer, &answer, &answered).await;
+    }
+    hang_up(s, alice_dialog).await;
+}
+
 /// alice re-offers over UPDATE under her sess-id with another username, at
 /// version 5: bob receives it under the origin he holds, one version up.
 #[tokio::test(start_paused = true)]

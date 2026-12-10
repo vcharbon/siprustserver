@@ -74,6 +74,42 @@ fn the_authors_next_descriptions_after_a_break_stay_restated() {
     assert_eq!(past, sdp("bob 202 8 IN IP4 192.0.2.2", 20006));
 }
 
+/// What reaches `a` of `b-1`'s answer under `origin`, its stream on `port`,
+/// to a new re-INVITE offer of `a`'s peer.
+fn bob_answers(c: &mut Call, origin: &str, port: u16) -> String {
+    peer_offers(c, "a", Method::Invite);
+    let answering = Carried::answering(&Method::Invite, 200);
+    send(c, "a", Author::Leg("b-1"), answering, &sdp(origin, port))
+}
+
+/// Once a break is mended in place, each answer of its author to a new offer
+/// of the far party is restated: at the version the far party holds when it
+/// describes what that party holds (RFC 3264 §8), whatever exchange it
+/// answers, and at the next version when it changes it.
+#[test]
+fn the_authors_unchanged_answers_after_a_mended_break_keep_the_held_version() {
+    let mut c = held();
+    let mended = bob_answers(&mut c, "bob 202 5 IN IP4 192.0.2.2", 20002);
+    assert_eq!(mended, sdp("bob 202 6 IN IP4 192.0.2.2", 20002));
+    for exchange in 0..2 {
+        let unchanged = bob_answers(&mut c, "bob 202 5 IN IP4 192.0.2.2", 20002);
+        assert_eq!(unchanged, mended, "unchanged answer {exchange}: the held version");
+    }
+    let changed = bob_answers(&mut c, "bob 202 5 IN IP4 192.0.2.2", 20004);
+    assert_eq!(changed, sdp("bob 202 7 IN IP4 192.0.2.2", 20004));
+}
+
+/// The same for the author's own re-offer: once its break is mended in place,
+/// its re-offer of what the far party holds is restated at the held version.
+#[test]
+fn the_authors_unchanged_reoffer_after_a_mended_break_keeps_the_held_version() {
+    let mut c = held();
+    let mended = from_bob(&mut c, "bob 202 5 IN IP4 192.0.2.2", 20002);
+    assert_eq!(mended, sdp("bob 202 6 IN IP4 192.0.2.2", 20002));
+    let unchanged = from_bob(&mut c, "bob 202 5 IN IP4 192.0.2.2", 20002);
+    assert_eq!(unchanged, mended, "the held version");
+}
+
 /// The call decoded from its encoded body after a break holds the dialog's
 /// session state as it stood, and restates the author's next description
 /// past the held version as the undecoded call does.
