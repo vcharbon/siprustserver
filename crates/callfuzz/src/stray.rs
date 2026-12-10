@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use scenario_harness::actor::{
-    originating_role, ActorCall, ActorSpec, Disposition, GoalStep, LateStray, Stray,
+    originating_role, ActorCall, ActorSpec, Disposition, Ending, GoalStep, LateStray, Stray,
 };
 use scenario_harness::{StrayAim, StrayMethod};
 
@@ -28,10 +28,25 @@ const AFTER_END: [StrayAim; 2] = [StrayAim::EndedDialog, StrayAim::ReusedCallId]
 const LATE_AFTERS: [Duration; 3] =
     [Duration::from_secs(2), Duration::from_secs(20), Duration::from_secs(45)];
 
-/// The parties of `call` whose dialog the call confirms ([`confirms`]): the
-/// only ones that send a stray.
-fn senders(call: &ActorCall) -> Vec<usize> {
-    (0..call.actors.len()).filter(|&i| confirms(&call.actors[i])).collect()
+/// The parties of `call` that send a stray: its caller when the call may
+/// answer, and each party in one of `config`'s callee roles whose dialog the
+/// call confirms ([`confirms`]).
+fn senders(call: &ActorCall, config: &FuzzConfig) -> Vec<usize> {
+    let caller = originating_role(&call.actors);
+    let may_answer = call.expect.branches().any(|b| !refuses(b.ending));
+    let sends = |a: &ActorSpec| {
+        if a.role == caller {
+            may_answer
+        } else {
+            config.callees.contains(&a.role) && confirms(a)
+        }
+    };
+    (0..call.actors.len()).filter(|&i| sends(&call.actors[i])).collect()
+}
+
+/// Whether `ending` is the caller's establishing INVITE refused.
+fn refuses(ending: Ending) -> bool {
+    matches!(ending, Ending::Refused(_) | Ending::RefusedWhen(..) | Ending::EarlyMediaRefused(_))
 }
 
 /// Up to two parties of `call` send a stray during the call, once both they
@@ -40,10 +55,10 @@ fn senders(call: &ActorCall) -> Vec<usize> {
 pub(crate) fn in_call(
     rng: &mut Rng,
     call: &mut ActorCall,
-    _: &FuzzConfig,
+    config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    let senders = senders(call);
+    let senders = senders(call, config);
     if senders.is_empty() {
         return;
     }
@@ -60,7 +75,7 @@ pub(crate) fn late(
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    let senders = senders(call);
+    let senders = senders(call, config);
     if senders.is_empty() {
         return;
     }
@@ -73,9 +88,9 @@ pub(crate) fn late(
     notes.push(format!("stray-late({}):{}+{}s", actor.role, stray.label(), after.as_secs()));
 }
 
-/// Whether `actor`'s dialog is confirmed when its call runs as planned: the
-/// caller's, and a callee's that answers by disposition or by a goal; never
-/// one that rejects or rings unanswered.
+/// Whether callee `actor`'s dialog is confirmed when its call runs as
+/// planned: it answers by disposition or by a goal; it never rejects or
+/// rings unanswered.
 fn confirms(actor: &ActorSpec) -> bool {
     match actor.disposition {
         Disposition::Reject(_) | Disposition::RingThenSilent => false,

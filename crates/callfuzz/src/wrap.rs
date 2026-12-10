@@ -29,7 +29,8 @@ pub struct Policy {
     /// The scenario's callee legs are offered 100rel, so a held callee may
     /// ring reliably.
     pub callee_reliable: bool,
-    /// The roles of the plain callees the fuzzer may hold.
+    /// The roles of the plain callees the fuzzer may hold, and the only
+    /// callees that send a stray ([`FuzzConfig::callees`]).
     pub callee_roles: &'static [&'static str],
 }
 
@@ -69,7 +70,8 @@ impl ActorScenario for FuzzWrap {
         if self.policy.cancel_endings.is_some() {
             self.mutate(&mut rng, &mut call, &mut notes);
         }
-        perturb(&mut rng, &mut call, &self.config, &mut notes);
+        let config = FuzzConfig { callees: self.policy.callee_roles, ..self.config };
+        perturb(&mut rng, &mut call, &config, &mut notes);
         if self.config.train && self.policy.cancel_endings.is_some() {
             let max = self.config.train_max;
             draw_trains(seed, &mut call, max, self.policy.callee_reliable, &mut notes);
