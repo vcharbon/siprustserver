@@ -115,9 +115,11 @@ struct ExchangeFaults(Mutex<HashMap<String, u8>>);
 
 impl ExchangeFaults {
     /// Whether one more copy of `id`'s exchange `src` sends to `dst` may meet
-    /// a fault; counts it if so.
+    /// a fault; counts it if so. A datagram naming no exchange (no Call-ID or
+    /// CSeq) is not counted.
     fn admits(&self, src: SocketAddr, dst: SocketAddr, id: &Identity<'_>) -> bool {
-        let key = format!("{src}>{dst} {:?}", ExchangeId::of(id));
+        let Some(exchange) = ExchangeId::of(id) else { return true };
+        let key = format!("{src}>{dst} {exchange:?}");
         let mut faulted = self.0.lock().expect("faulted exchanges");
         let n = faulted.entry(key).or_default();
         let admitted = *n < EXCHANGE_FAULTS_MAX;
@@ -225,10 +227,11 @@ mod tests {
     /// exchange meets more than [`EXCHANGE_FAULTS_MAX`] faults at its sender.
     #[test]
     fn an_exchange_meets_two_faults_at_most() {
+        const DIALOG_OK: &[u8] = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCall-ID: c1@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\nTo: <sip:bob@192.0.2.2>;tag=b1\r\nCSeq: 1 INVITE\r\n\r\n";
         let fate = fate_of(Faults { drop: 100, late: 100 }, 1, Arc::new(Tally::default()));
         let ua: SocketAddr = "192.0.2.1:5060".parse().unwrap();
         let b2bua = SocketAddr::from(([192, 0, 2, 2], B2BUA_PORT));
-        let fates: Vec<Fate> = (0..4).map(|_| fate(ua, b2bua, OK)).collect();
+        let fates: Vec<Fate> = (0..4).map(|_| fate(ua, b2bua, DIALOG_OK)).collect();
         assert!(matches!(
             fates.as_slice(),
             [Fate::Lose, Fate::Late(_), Fate::Deliver, Fate::Deliver]

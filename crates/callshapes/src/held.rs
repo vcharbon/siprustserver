@@ -104,13 +104,8 @@ pub(crate) fn compile_early(
     count: u32,
 ) {
     if method == EarlyMethod::UpdateGlare {
-        let start = b.gate.clone();
-        compile_early(establish, b, Party::Caller, EarlyMethod::Update, count);
-        let caller_done = std::mem::replace(&mut b.gate, start);
-        compile_early(establish, b, Party::Callee, EarlyMethod::Update, count);
-        let callee_done = b.gate.clone();
-        b.gate = Barrier::pred("early_glare_done", move |s| {
-            caller_done.holds(s) && callee_done.holds(s)
+        b.both("early_glare_done", |b, party| {
+            compile_early(establish, b, party, EarlyMethod::Update, count);
         });
         return;
     }

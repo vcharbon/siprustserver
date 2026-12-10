@@ -23,7 +23,7 @@
 //!   [`Policy`] the caller supplies per shape.
 //!
 //! A call accepts the endings its draw allows: one that drew a caller CANCEL
-//! accepts the CANCEL races ([`CANCEL_ENDINGS`]), any other keeps the
+//! accepts the CANCEL races ([`Branch::CANCEL_RACES`]), any other keeps the
 //! scenario's own. The verdict is that ending (the record's
 //! `producer_verdict`), the RFC audit, the reap and the records. [`seal`]
 //! stamps the seed into each call's Call-ID and records the draw; [`join()`]
@@ -31,8 +31,7 @@
 //!
 //! [`ActorCall`]: scenario_harness::actor::ActorCall
 //! [`ActorScenario`]: scenario_harness::actor::ActorScenario
-
-use scenario_harness::actor::Branch;
+//! [`Branch::CANCEL_RACES`]: scenario_harness::actor::Branch::CANCEL_RACES
 
 mod budget;
 pub mod chars;
@@ -48,6 +47,7 @@ pub mod media;
 mod nat;
 pub mod payload;
 mod perturb;
+mod quiet;
 mod reattempt;
 mod rng;
 pub mod stamp;
@@ -67,12 +67,6 @@ pub use stamp::{
 };
 pub use train::draw_trains;
 pub use wrap::{wrapped_id, wrapped_shapes, FuzzWrap, Policy};
-
-/// Every ending a call whose caller CANCELs its answering callee may legally
-/// reach (RFC 3261 §9): the 487, the 2xx crossing the CANCEL, or the 2xx
-/// before it left.
-pub const CANCEL_ENDINGS: &[Branch] =
-    &[Branch::ABANDONED, Branch::ANSWERED_DESPITE_CANCEL, Branch::ANSWERED_BEFORE_CANCEL];
 
 #[cfg(test)]
 mod tests;

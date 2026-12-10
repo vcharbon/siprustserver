@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use callshapes::shapes::{basic_call, default_binder};
 use scenario_harness::actor::{
-    run_built_actor_call, ActorCall, ActorScenario, Barrier, Disposition, Goal, GoalStep,
+    run_built_actor_call, ActorCall, ActorScenario, Barrier, Branch, Disposition, Goal, GoalStep,
     ScenarioVerdict,
 };
 use scenario_harness::realcall::{CallCtx, CallEnv, InvitePlan};
@@ -309,7 +309,7 @@ fn wrap(config: FuzzConfig) -> FuzzWrap {
         id: "fz_basic_call",
         inner: Arc::new(basic_call(default_binder())),
         policy: Policy {
-            cancel_endings: Some(CANCEL_ENDINGS),
+            cancel_endings: Some(Branch::CANCEL_RACES),
             callee_reliable: true,
             callee_roles: &["bob"],
         },
@@ -351,7 +351,7 @@ fn accepted(call: &ActorCall) -> Vec<&'static str> {
 async fn only_a_drawn_cancel_widens_the_accepted_endings() {
     let (h, alice, bob) = agents("callfuzz-endings").await;
     let own = accepted(&basic(&env(&alice, &bob, "t")));
-    let races: Vec<&str> = CANCEL_ENDINGS.iter().map(|b| b.name).collect();
+    let races: Vec<&str> = Branch::CANCEL_RACES.iter().map(|b| b.name).collect();
     let (mut cancelled, mut kept) = (0, 0);
     for seed in 0..200u64 {
         let token = format!("endings-{seed}");

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use callshapes::plan::TRANSIT;
 use scenario_harness::actor::media_types;
-use scenario_harness::actor::{ActorCall, ActorSpec, Barrier, Goal, GoalStep, LegPhase};
+use scenario_harness::actor::{ActorCall, ActorSpec, GoalStep};
 use scenario_harness::decoration::Decoration;
 use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
 use scenario_harness::quirk_set::Quirk as _;
@@ -16,6 +16,7 @@ use sip_message::generators::InDialogMethod;
 
 use crate::budget::{header_bytes, try_push};
 use crate::dims::Dim;
+use crate::quiet::{bye_at, once_quiet};
 use crate::{payload, FuzzConfig, Rng};
 
 /// INFOs one call carries, at most.
@@ -203,10 +204,8 @@ fn unprocessable(
 /// One drawn party sends an INFO with an odd body on its confirmed dialog,
 /// ahead of its BYE, requiring an extension no party implements of its UAS
 /// or of a proxy on the path with `config.unknown_require_pct` percent; a
-/// party with no BYE goal, or one of `config.quiet`, sends none. The INFO
-/// waits until its sender awaits no final of its own: sent beside an earlier
-/// request, a network holding that one lets the INFO overtake it, refused for
-/// its lower CSeq (RFC 3261 §12.2.2).
+/// party with no BYE goal, or one of `config.quiet`, sends none
+/// ([`once_quiet`]).
 fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mut Vec<String>) {
     let idx = rng.below(call.actors.len() as u64) as usize;
     let caller = scenario_harness::actor::originating_role(&call.actors);
@@ -214,11 +213,7 @@ fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mu
     if config.quiet.contains(&actor.role) {
         return;
     }
-    let Some(pos) =
-        actor.goals.iter().position(|g| matches!(g.step, GoalStep::Bye | GoalStep::ByeWith { .. }))
-    else {
-        return;
-    };
+    let Some(pos) = bye_at(actor) else { return };
     let (mut content_type, mut body, mut label) = payload::body(rng, config.illegal);
     let mut headers = Vec::new();
     if rng.chance(config.unprocessable_pct) {
@@ -243,20 +238,13 @@ fn odd_info(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mu
         notes.push(format!("info-{}", name.to_ascii_lowercase()));
     }
     let sender = actor.role;
-    let confirmed = Barrier::pred("fz_confirmed_quiet", move |s| {
-        s.leg_at_least(caller, LegPhase::Confirmed)
-            && s.leg(sender).phase() == LegPhase::Confirmed
-            && !s.leg_awaits_own_final(sender)
-    });
-    let ended =
-        Barrier::pred("fz_leg_ended", move |s| s.leg(sender).phase() == LegPhase::Terminated);
     let step = GoalStep::InDialog {
         method: InDialogMethod::Info,
         content_type: Some(content_type),
         body: Some(body),
         headers,
     };
-    actor.goals.insert(pos, Goal::new(confirmed, step).unless(ended));
+    actor.goals.insert(pos, once_quiet(caller, sender, step));
     notes.push(format!("info({sender}):{label}"));
 }
 

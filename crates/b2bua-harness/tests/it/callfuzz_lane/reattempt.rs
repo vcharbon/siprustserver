@@ -1,6 +1,7 @@
 //! What a caller's re-attempt drew, read off the wire: the finals the B2BUA
 //! answered her first INVITE and her re-attempt with, and how many calls
-//! the B2BUA opened toward the callee.
+//! the B2BUA opened toward the callee. A tally under `CALLFUZZ_LOG_DRAWS`; it
+//! judges nothing.
 
 use std::net::SocketAddr;
 

@@ -651,12 +651,7 @@ impl ShapePlan {
                     claim: None,
                 });
                 b.phases.push(phase("ringing", ringing));
-                const ABANDON_ENDINGS: &[Branch] = &[
-                    Branch::ABANDONED,
-                    Branch::ANSWERED_DESPITE_CANCEL,
-                    Branch::ANSWERED_BEFORE_CANCEL,
-                ];
-                b.expect = Expect::of(ABANDON_ENDINGS);
+                b.expect = Expect::of(Branch::CANCEL_RACES);
             }
             Establishment::CancelAnswerCrossing => {
                 // C2/E5: alice INVITEs then CANCELs (gated on ringing, after a
@@ -666,11 +661,6 @@ impl ShapePlan {
                 // branch-conditional teardown rides bob (ByeIfConfirmed), so a
                 // 487 never trips alice's incidental-failure path — she keeps
                 // only [Invite, Cancel].
-                const E5_BRANCHES: &[Branch] = &[
-                    Branch::ANSWERED_DESPITE_CANCEL,
-                    Branch::ANSWERED_BEFORE_CANCEL,
-                    Branch::ABANDONED,
-                ];
                 let plan = self.binder.invite_plan(env, RouteIntent::Direct { target: "bob" });
                 b.caller_goals.push(Goal::new(
                     Barrier::None,
@@ -703,7 +693,7 @@ impl ShapePlan {
                     claim: None,
                 });
                 b.phases.push(phase("ringing", ringing));
-                b.expect = Expect::of(E5_BRANCHES);
+                b.expect = Expect::of(Branch::CANCEL_RACES);
             }
         }
         Ok(())

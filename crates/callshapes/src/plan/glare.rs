@@ -10,7 +10,6 @@
 //! glare: each is a transaction of its own, answered whatever the other's fate
 //! (RFC 6086 §4.2, RFC 3261 §17.2.2).
 
-use scenario_harness::actor::Barrier;
 use scenario_harness::realcall::CallEnv;
 
 use super::{Build, Party, Script, ShapePlan};
@@ -32,11 +31,9 @@ impl ShapePlan {
         caller: Script,
         callee: Script,
     ) {
-        let start = b.gate.clone();
-        self.compile_script(env, b, &caller, Party::Caller);
-        let caller_done = std::mem::replace(&mut b.gate, start);
-        self.compile_script(env, b, &callee, Party::Callee);
-        let callee_done = b.gate.clone();
-        b.gate = Barrier::pred("glare_done", move |s| caller_done.holds(s) && callee_done.holds(s));
+        b.both("glare_done", |b, party| {
+            let script = if party == Party::Caller { &caller } else { &callee };
+            self.compile_script(env, b, script, party);
+        });
     }
 }

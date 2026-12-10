@@ -47,11 +47,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua_harness::{model_gate, B2BUA_PORT};
-use callfuzz::{Dim, FuzzConfig, FuzzWrap, Policy, Rng, CANCEL_ENDINGS};
+use callfuzz::{Dim, FuzzConfig, FuzzWrap, Policy, Rng};
 use callshapes::generator;
 use callshapes::shapes::default_binder;
 use futures::FutureExt;
-use scenario_harness::actor::{run_built_actor_call, ActorScenario, ScenarioVerdict, UNSENT};
+use scenario_harness::actor::{
+    run_built_actor_call, ActorScenario, Branch, ScenarioVerdict, UNSENT,
+};
 use scenario_harness::echo::ECHO_PACES;
 use scenario_harness::realcall::{CallCtx, CallEnv};
 use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
@@ -109,7 +111,7 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
         id: "fz_cell",
         inner: Arc::new(plan),
         policy: Policy {
-            cancel_endings: Some(CANCEL_ENDINGS),
+            cancel_endings: Some(Branch::CANCEL_RACES),
             callee_reliable: true,
             callee_roles: &["bob"],
         },
@@ -164,7 +166,9 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
     if let Err(why) = identity::kept(&events, scene.b2bua.addr, callee, transferee) {
         failure.get_or_insert(format!("the caller's identity was not kept: {why}"));
     }
-    if let Some(line) = reattempt::line(&events, scene.b2bua.addr, callee) {
+    if let Some(line) =
+        reattempt::line(&events, scene.b2bua.addr, callee).filter(|_| config.log_draws)
+    {
         eprintln!("[callfuzz {token}] {line}");
     }
     for (party, tally) in scene.h.end_echoes() {

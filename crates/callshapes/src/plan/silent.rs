@@ -12,23 +12,11 @@ use scenario_harness::realcall::CallEnv;
 use sip_message::DelayedAutomatic;
 
 use super::{Build, ShapePlan, Teardown};
+use crate::timers::{GIVE_UP_CEILING, KEEPALIVE_GIVE_UP_CEILING, TIMER_F_CEILING};
 
 /// The callee's reject of an INVITE whose reliable provisional went 64·T1
 /// unacknowledged, as the harness callee sends it.
 const PRACK_GIVE_UP: u16 = 504;
-
-/// The wait a withheld ACK or PRACK allows for the give-up: 64·T1 (32 s, RFC
-/// 3261 §13.3.1.4, RFC 3262 §3) twice over.
-const GIVE_UP_CEILING: Duration = Duration::from_secs(64);
-
-/// The wait a call outliving an unanswered PRACK or NOTIFY allows: its
-/// 64·T1 timeout (32 s, RFC 3261 §17.1.2.2) and the talk past it, twice over.
-const TIMER_F_CEILING: Duration = Duration::from_secs(96);
-
-/// The wait a callee leaving the keepalive unanswered allows for the system
-/// under test's give-up: the harness B2BUA's 30 s keepalive interval and its
-/// 64·T1 Timer F (32 s), half as much again.
-const KEEPALIVE_GIVE_UP_CEILING: Duration = Duration::from_secs(96);
 
 /// The caller rang: the gate of an answer whose PRACK is never answered, the
 /// callee holding its 2xx until the PRACK arrives (RFC 3262 §3).

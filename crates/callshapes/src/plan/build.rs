@@ -39,6 +39,17 @@ impl Build {
             .expect("stage references an undeclared callee role")
     }
 
+    /// Compile `compile`'s act for both parties on the one incoming gate, the
+    /// caller first; the next gate, `name`, is both completions.
+    pub(crate) fn both(&mut self, name: &'static str, mut compile: impl FnMut(&mut Build, Party)) {
+        let start = self.gate.clone();
+        compile(self, Party::Caller);
+        let caller_done = std::mem::replace(&mut self.gate, start);
+        compile(self, Party::Callee);
+        let callee_done = self.gate.clone();
+        self.gate = Barrier::pred(name, move |s| caller_done.holds(s) && callee_done.holds(s));
+    }
+
     /// The role a party names on the current dialog.
     pub(crate) fn role(&self, party: Party) -> &'static str {
         match party {

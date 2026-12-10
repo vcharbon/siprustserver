@@ -737,11 +737,6 @@ impl ActorScenario for InviteReject {
 /// first provisional) only, NO `mark_ringing`.
 pub struct AbandonRinging;
 
-/// The abandon's accepted endings: the CANCEL won (487), the 200 crossed it,
-/// or the 200 reached alice before her CANCEL left.
-const ABANDON_ENDINGS: &[Branch] =
-    &[Branch::ABANDONED, Branch::ANSWERED_DESPITE_CANCEL, Branch::ANSWERED_BEFORE_CANCEL];
-
 /// Alice's call confirmed (a 2xx answered her INVITE).
 fn alice_confirmed(s: &StateInner) -> bool {
     s.leg_at_least("alice", LegPhase::Confirmed)
@@ -814,7 +809,7 @@ impl ActorScenario for AbandonRinging {
             actors,
             plan,
             settle: SettleBarrier::default_ceiling(),
-            expect: Expect::of(ABANDON_ENDINGS),
+            expect: Expect::of(Branch::CANCEL_RACES),
 
             automatics: Default::default(),
             ceiling: None,

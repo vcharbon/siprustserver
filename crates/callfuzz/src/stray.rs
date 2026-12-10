@@ -8,11 +8,11 @@
 use std::time::Duration;
 
 use scenario_harness::actor::{
-    originating_role, ActorCall, ActorSpec, Barrier, Disposition, Goal, GoalStep, LateStray,
-    LegPhase, Stray,
+    originating_role, ActorCall, ActorSpec, Disposition, GoalStep, LateStray, Stray,
 };
 use scenario_harness::{StrayAim, StrayMethod};
 
+use crate::quiet::{bye_at, once_quiet};
 use crate::{FuzzConfig, Rng};
 
 /// The aims of a stray sent during the call.
@@ -95,19 +95,8 @@ fn one_in_call(rng: &mut Rng, call: &mut ActorCall, idx: usize, notes: &mut Vec<
     let caller = originating_role(&call.actors);
     let actor = &mut call.actors[idx];
     let sender = actor.role;
-    let confirmed = Barrier::pred("fz_stray_confirmed", move |s| {
-        s.leg_at_least(caller, LegPhase::Confirmed)
-            && s.leg(sender).phase() == LegPhase::Confirmed
-            && !s.leg_awaits_own_final(sender)
-    });
-    let ended =
-        Barrier::pred("fz_stray_leg_ended", move |s| s.leg(sender).phase() == LegPhase::Terminated);
-    let pos = actor
-        .goals
-        .iter()
-        .position(|g| matches!(g.step, GoalStep::Bye | GoalStep::ByeWith { .. }))
-        .unwrap_or(actor.goals.len());
-    actor.goals.insert(pos, Goal::new(confirmed, GoalStep::Stray(stray)).unless(ended));
+    let pos = bye_at(actor).unwrap_or(actor.goals.len());
+    actor.goals.insert(pos, once_quiet(caller, sender, GoalStep::Stray(stray)));
     notes.push(format!("stray({sender}):{}", stray.label()));
 }
 

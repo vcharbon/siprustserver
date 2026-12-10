@@ -18,6 +18,7 @@ use crate::plan::{
     ByeFeed, CancelAt, DwellKnob, EarlyMethod, Establishment, ForkWinner, Forks, Hangup, Party,
     Script, ShapePlan, Stage, Teardown, Transfer,
 };
+use crate::timers::{PAST_KEEPALIVE, PAST_TIMER_F};
 
 mod sample;
 pub use sample::sample;
@@ -32,13 +33,6 @@ const FORK_TAGS: &[&str] = &["fk1", "fk2"];
 const EARLY_COUNT: u32 = 2;
 /// A short talk: well inside every SUT timer.
 const SHORT_TALK: Duration = Duration::from_secs(1);
-/// A talk past the keepalive interval a harness B2BUA runs with (30 s), so
-/// the SUT's keepalive requests reach both parties mid-call.
-const PAST_KEEPALIVE: Duration = Duration::from_secs(35);
-
-/// A talk past the 64·T1 (32 s) timeout of every PRACK or NOTIFY a silent
-/// party leaves open, so the call outlives it (RFC 3261 §17.1.2.2).
-const PAST_TIMER_F: Duration = Duration::from_secs(40);
 
 /// Who sends the in-dialog requests of the cell (the early ones and the one
 /// after the answer).
