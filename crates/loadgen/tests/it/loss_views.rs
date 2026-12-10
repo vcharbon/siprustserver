@@ -50,13 +50,22 @@ fn fields(d: &Datagram) -> (Ident, Marks, Fate, Side, u64) {
 }
 
 /// Every explanation's answer over `facts`, asked of each message `of`
-/// names, at each place up to `places`.
-fn answers(facts: &LossFacts, of: &[Ident], places: u64) -> Vec<(String, Explanation)> {
+/// names, at each place up to `places`, and of each `RSeq` in `rseqs`.
+fn answers(
+    facts: &LossFacts,
+    of: &[Ident],
+    rseqs: &[u64],
+    places: u64,
+) -> Vec<(String, Explanation)> {
     let mut said = Vec::new();
     let mut say = |q: String, a: Explanation| said.push((q, a));
     for (i, m) in of.iter().enumerate() {
         say(format!("ack_missing {i}"), loss::ack_missing(facts, m));
-        say(format!("prack_missing {i}"), loss::prack_missing(facts, m, 1));
+        for &rseq in rseqs {
+            say(format!("prack_missing {i} {rseq}"), loss::prack_missing(facts, m, rseq));
+            let resent = loss::reliable_1xx_retransmitted_over_a_loss(facts, m, rseq);
+            say(format!("reliable_1xx_resent {i} {rseq}"), resent);
+        }
         for (status, owed) in [(405, Owed::Allow), (420, Owed::Unsupported)] {
             say(
                 format!("owed_final_lost {i} {status}"),
@@ -74,6 +83,11 @@ fn answers(facts: &LossFacts, of: &[Ident], places: u64) -> Vec<(String, Explana
         for at in 1..=places {
             say(format!("cseq_backwards {i} {at}"), loss::cseq_backwards(facts, m, at));
             say(format!("re_invite {i} {at}"), loss::re_invite_over_a_lost_ack(facts, m, at));
+            say(format!("sent_before {i} {at}"), loss::sent_before_over_a_loss(facts, m, at));
+            let released = loss::other_leg_released_over_a_loss(facts, m, at);
+            say(format!("other_leg_released {i} {at}"), released);
+            let unseen = loss::other_leg_answer_unseen_over_a_loss(facts, m, at);
+            say(format!("other_leg_answer_unseen {i} {at}"), unseen);
             for end in [DialogEnd::AtSender(at), DialogEnd::AtTaker(at)] {
                 let on_ended = loss::request_on_an_ended_dialog(facts, m, end);
                 say(format!("on_ended {i} {end:?}"), on_ended);
@@ -104,6 +118,15 @@ fn messages(facts: &LossFacts) -> Vec<Ident> {
     seen
 }
 
+/// The `RSeq` values `facts` holds, each once, and `1` where it holds none.
+fn rseqs(facts: &LossFacts) -> Vec<u64> {
+    let mut seen: Vec<u64> = facts.datagrams.iter().filter_map(|d| d.marks.rseq).collect();
+    seen.push(1);
+    seen.sort_unstable();
+    seen.dedup();
+    seen
+}
+
 /// What the compared copies held, over every call.
 #[derive(Default)]
 struct Seen {
@@ -113,6 +136,8 @@ struct Seen {
     excused: usize,
     /// Copies of a PRACK, with its RAck.
     racks: usize,
+    /// Copies of a reliable provisional, with its RSeq.
+    rseqs: usize,
     /// Copies carrying an `Allow` row.
     allows: usize,
     /// Copies of a CANCEL or its final.
@@ -128,6 +153,7 @@ impl Seen {
             self.lost[usize::from(d.side == Side::Taker)] += 1;
         }
         self.racks += usize::from(d.marks.rack.is_some());
+        self.rseqs += usize::from(d.marks.rseq.is_some());
         self.allows += usize::from(d.marks.allow);
         self.cancels += usize::from(d.ident.cseq_method == "CANCEL");
         let invite = matches!(&d.ident.kind, Kind::Request { method } if method == "INVITE");
@@ -155,10 +181,10 @@ async fn the_store_and_the_recording_state_a_lossy_calls_copies_alike() {
             copies,
             "{shape} seed {seed:#x}: the copies differ"
         );
-        let of = messages(&recording);
+        let (of, rseqs) = (messages(&recording), rseqs(&recording));
         let places = 2 * recording.datagrams.len() as u64 + 1;
         let (from_store, from_recording) =
-            (answers(&store, &of, places), answers(&recording, &of, places));
+            (answers(&store, &of, &rseqs, places), answers(&recording, &of, &rseqs, places));
         let differ: Vec<_> =
             from_store.iter().zip(&from_recording).filter(|(s, r)| s != r).collect();
         assert!(
@@ -170,10 +196,11 @@ async fn the_store_and_the_recording_state_a_lossy_calls_copies_alike() {
         recording.datagrams.iter().for_each(|d| seen.count(d));
         seen.excused += from_recording.iter().filter(|(_, a)| a.excuses()).count();
     }
-    let Seen { lost, excused, racks, allows, cancels, reinvites } = seen;
+    let Seen { lost, excused, racks, rseqs, allows, cancels, reinvites } = seen;
     assert!(lost[0] > 0 && lost[1] > 0, "copies lost on send and on arrival: {lost:?}");
     assert!(excused > 0, "some explanation excuses a finding");
     assert!(racks > 0 && allows > 0, "copies with a RAck ({racks}) and an Allow ({allows})");
+    assert!(rseqs > 0, "copies of a reliable provisional ({rseqs})");
     assert!(
         cancels > 0 && reinvites > 0,
         "copies of a CANCEL ({cancels}), a re-INVITE ({reinvites})"
