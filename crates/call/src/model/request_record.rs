@@ -122,10 +122,13 @@ pub struct RequestRecord {
     /// provisional relays unreliably and this stack acknowledges the responder
     /// itself.
     pub offered_100rel: bool,
-    /// The originator's request carried a description (RFC 3264): an offer,
-    /// on an INVITE or an UPDATE, or on a PRACK whose provisional carried no
-    /// offer of its own (RFC 3262 §5). An offerless INVITE has its offer made
-    /// by the answerer; a PRACK answering its provisional's offer is `false`.
+    /// The request carried a description (RFC 3264): for a relay, the
+    /// originator's; for an own record, this stack's re-INVITE or UPDATE. An
+    /// offer on an INVITE or an UPDATE, or on a PRACK whose provisional carried
+    /// no offer of its own (RFC 3262 §5). An offerless INVITE has its offer
+    /// made by the answerer; a PRACK answering its provisional's offer is
+    /// `false`. On a relay of another method it records a body only, never
+    /// read as an offer (RFC 3264 §4).
     pub offered: bool,
     /// The originator's request's `Timestamp` value, which the response
     /// relayed back to it echoes (RFC 3261 §8.2.6.1); `None` where it stated

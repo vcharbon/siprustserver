@@ -4,7 +4,8 @@
 
 **Owner:** `crates/b2bua-core/src/rules/actions/mod.rs` (`invite_may_leave`), its callers in
 `originate.rs` (`send_reinvite`, `send_request_to_leg`) and `relay_request.rs`;
-`crates/call/src/helpers/dialog.rs` (`invite_in_progress`).
+`crates/call/src/helpers/dialog.rs` (`invite_in_progress`, `invite_glare`);
+`crates/b2bua-sdk/src/open_offer.rs` (§4).
 
 ## Context
 
@@ -75,6 +76,19 @@ Neither the transfer's nor the reroute's a-realign waits for a re-INVITE of the 
 own that is still relayed and unanswered when it is due: that realign is refused, the transfer
 rolls back when its re-INVITE watchdog fires, and the reroute ends the call when its guard
 fires.
+
+### §4 An unanswered offer holds its dialog for the peer's offers
+
+An offer this stack sent on a dialog, relayed or its own, in an INVITE, an UPDATE or a PRACK,
+holds that dialog until the peer answers it (RFC 3264 §4). The peer's UPDATE offer on it draws
+491 (RFC 3311 §5.2) and its re-INVITE draws 491 as glare (`open_offer`, `invite_glare`); a
+bodiless UPDATE is still relayed. An offer of this stack's own holds the dialog it rides for the
+other party too: that party's offer, which would be relayed onto it, draws the same 491. Of the
+UPDATEs and PRACKs on that dialog the guard reads this stack's own only: a relayed UPDATE
+there still unanswered draws the other party's UPDATE a 500 (RFC 3311 §5.2), and holds
+nothing else. A description in any other method offers nothing. The executor does not refuse this stack's own re-INVITE
+toward a party whose UPDATE offer it relayed and has not answered; a rule asking for one is
+owed the wait for that final, which §3's producers do not make (they wait for an ACK only).
 
 ## Consequences
 

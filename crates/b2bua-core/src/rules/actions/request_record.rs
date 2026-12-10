@@ -70,7 +70,8 @@ pub(super) fn sent_request(req: &SipRequest, dest: &(String, u16)) -> SentReques
 
 impl ActionExecutor<'_> {
     /// Record this stack's own non-INVITE `req`, leaving toward `dest` on
-    /// `leg_id`'s dialog `id`: it awaits its final until Timer F, and bars
+    /// `leg_id`'s dialog `id`: it awaits its final until Timer F, an UPDATE
+    /// carrying a description holds its offer open until then, and it bars
     /// the earlier own requests of its kind there from a resend
     /// ([`super::resend_overtaken::bar_earlier`]).
     fn record_own(
@@ -82,6 +83,7 @@ impl ActionExecutor<'_> {
         dest: &(String, u16),
     ) {
         let record = RequestRecord {
+            offered: *req.method() == Method::Update && relay::carries_sdp(req),
             relayed_by: self.owners.this.clone(),
             author: self.turn.rule.map(str::to_string),
             ..RequestRecord::own(
