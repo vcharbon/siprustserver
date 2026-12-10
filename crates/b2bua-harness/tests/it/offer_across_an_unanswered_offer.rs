@@ -397,9 +397,9 @@ async fn peer_update_offer_across_an_own_offer(
 ) {
     let (s, mut alice_dialog, mut bob_dialog) = own_offer_toward_alice(name, service).await;
     let mut alice_uas = s.alice.receive(ours).await;
-    let mut bob_update = bob_dialog.request(InDialogMethod::Update, Some(BOB_3)).await;
+    let mut bob_update = bob_dialog.request(InDialogMethod::Update, Some(BOB_2)).await;
     bob_update.expect(491).await;
-    alice_uas.respond(200, "OK").with_sdp(ALICE_3).await;
+    alice_uas.respond(200, "OK").with_sdp(ALICE_2).await;
     if ours == "INVITE" {
         s.alice.receive("ACK").await;
     }
@@ -438,9 +438,9 @@ async fn a_peer_reinvite_offer_across_an_own_update_offer_draws_491() {
     let (s, mut alice_dialog, mut bob_dialog) =
         own_offer_toward_alice("peer-reinvite-across-an-own-update", service).await;
     let mut alice_uas = s.alice.receive("UPDATE").await;
-    let mut reinvite = bob_dialog.reinvite(Some(BOB_3)).await;
+    let mut reinvite = bob_dialog.reinvite(Some(BOB_2)).await;
     reinvite.expect(491).await;
-    alice_uas.respond(200, "OK").with_sdp(ALICE_3).await;
+    alice_uas.respond(200, "OK").with_sdp(ALICE_2).await;
     hang_up(&s, &mut alice_dialog).await;
 
     let (b2bua, alice) = (s.b2bua.addr, s.alice.addr());
@@ -547,10 +547,10 @@ async fn an_update_offer_across_a_relayed_info_with_a_description_is_relayed() {
     let s = B2buaScene::new("update-offer-across-an-info-with-sdp").await;
     let (mut alice_dialog, mut bob_dialog) = answered(&s).await;
 
-    let mut info = alice_dialog.send_request(InDialogMethod::Info).with_sdp(ALICE_2).send().await;
+    let mut info = alice_dialog.send_request(InDialogMethod::Info).with_sdp(OFFER).send().await;
     let mut info_at_bob = s.bob.receive("INFO").await;
     let mut bob_update = bob_dialog.request(InDialogMethod::Update, Some(BOB_2)).await;
-    s.alice.receive("UPDATE").await.respond(200, "OK").with_sdp(ALICE_3).await;
+    s.alice.receive("UPDATE").await.respond(200, "OK").with_sdp(ALICE_2).await;
     bob_update.expect(200).await;
     info_at_bob.respond(200, "OK").await;
     info.expect(200).await;
