@@ -196,6 +196,14 @@ impl Uri {
         self.user.as_ref().map(SipStr::as_str)
     }
 
+    /// The telephone-subscriber of a tel URI, its parameters dropped (RFC
+    /// 3966 §3), as written; `None` for any other scheme. A tel URI has no
+    /// userinfo: the subscriber is what it names.
+    pub fn tel_subscriber(&self) -> Option<&str> {
+        let tel = self.scheme.eq_ignore_ascii_case("tel");
+        tel.then(|| self.authority.host().split(';').next().unwrap_or_default())
+    }
+
     pub fn host(&self) -> &str {
         self.authority.host()
     }
@@ -275,11 +283,9 @@ impl Uri {
     /// the same subscriber. Scheme, host, port and parameters never
     /// participate. `None` for a userless sip URI.
     pub fn user_identity(&self) -> Option<String> {
-        // tel: has no userinfo — the subscriber number sits in the host slot.
-        let raw = if self.scheme.eq_ignore_ascii_case("tel") {
-            self.authority.host()
-        } else {
-            self.user()?
+        let raw = match self.tel_subscriber() {
+            Some(subscriber) => subscriber,
+            None => self.user()?,
         };
         let user = raw.split(';').next().unwrap_or("");
         if user.is_empty() {

@@ -90,10 +90,7 @@ impl<'a> LegInfo<'a> {
 /// telephone-subscriber without its parameters (RFC 3966 §3); `None` where
 /// it names none.
 fn named_user(uri: &Uri) -> Option<String> {
-    let user = match uri.scheme().eq_ignore_ascii_case("tel") {
-        true => uri.host().split(';').next().unwrap_or_default(),
-        false => uri.user()?,
-    };
+    let user = uri.tel_subscriber().or_else(|| uri.user())?;
     (!user.is_empty()).then(|| user.to_string())
 }
 

@@ -132,6 +132,16 @@ fn text_borrows_the_source_and_renders_an_edited_uri() {
     assert_eq!(uri(text).with_port(5070).text(), "sip:Bob@biloxi.com:5070;Transport=TCP");
 }
 
+/// A tel URI's subscriber is its number as written, parameters dropped (RFC
+/// 3966 §3); a sip URI has none.
+#[test]
+fn a_tel_uri_names_its_subscriber_as_written() {
+    let tel = uri("tel:+1-555-0100;isub=12;phone-context=+1");
+    assert_eq!(tel.tel_subscriber(), Some("+1-555-0100"));
+    assert_eq!(uri("TEL:5550100").tel_subscriber(), Some("5550100"));
+    assert_eq!(uri("sip:5550100@example.com").tel_subscriber(), None);
+}
+
 // Same subscriber, every URI byte different: scheme, host, port, params and
 // RFC 3966 visual separators all drop out of the identity.
 #[test]
