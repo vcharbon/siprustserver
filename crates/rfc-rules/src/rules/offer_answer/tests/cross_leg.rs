@@ -159,6 +159,83 @@ fn a_rejected_slot_the_other_leg_never_had_agrees() {
     assert!(differences(&msgs).is_empty());
 }
 
+/// A description by `who` at `addr`, one `m=` line per entry of `streams`.
+fn described(who: &str, addr: &str, streams: &[&str]) -> String {
+    let media: String = streams.iter().map(|m| format!("m={m}\r\n")).collect();
+    format!("v=0\r\no={who} 1 1 IN IP4 {addr}\r\ns=-\r\nt=0 0\r\n{media}")
+}
+
+/// Bob answers the one offered stream with a second `m=` line of his own
+/// (RFC 3264 §6 forbids it), which the relay leaves out toward Alice: a line
+/// past its offer answers no stream, so it is no part of Bob's plan.
+#[test]
+fn an_answer_line_past_its_offer_is_no_part_of_the_plan() {
+    let offer = described("alice", "10.0.0.1", &["audio 49170 RTP/AVP 0"]);
+    let bobs = described("bob", "10.0.0.2", &["audio 50000 RTP/AVP 0", "video 50002 RTP/AVP 96"]);
+    let alices = described("bob", "10.0.0.2", &["audio 50000 RTP/AVP 0"]);
+    assert!(differences(&relayed(&offer, &offer, &bobs, &alices)).is_empty());
+}
+
+/// Alice's offer keeps a rejected slot her session had before (RFC 3264 §8)
+/// above two new video streams; the offer the relay places has no such slot.
+fn alice_with_a_rejected_slot_above_two_videos(alices: &[&str]) -> Vec<Msg> {
+    let alice_offer = described(
+        "alice",
+        "10.0.0.1",
+        &[
+            "audio 49170 RTP/AVP 0",
+            "video 0 RTP/AVP 96",
+            "video 49174 RTP/AVP 96",
+            "video 49176 RTP/AVP 96",
+        ],
+    );
+    let bob_offer = described(
+        "relay",
+        "10.0.0.1",
+        &["audio 49170 RTP/AVP 0", "video 49174 RTP/AVP 96", "video 49176 RTP/AVP 96"],
+    );
+    let bob_answer = described(
+        "bob",
+        "10.0.0.2",
+        &["audio 50000 RTP/AVP 0", "video 0 RTP/AVP 96", "video 50004 RTP/AVP 96"],
+    );
+    relayed(&alice_offer, &bob_offer, &bob_answer, &described("bob", "10.0.0.2", alices))
+}
+
+/// Bob rejects the first new video and takes the second: Alice's answer
+/// states each stream's fate at the position of the stream it answers, past
+/// her rejected slot. A slot offered at port 0 carries no stream, so the
+/// legs agree.
+#[test]
+fn streams_agree_past_a_rejected_slot_one_leg_alone_keeps() {
+    let msgs = alice_with_a_rejected_slot_above_two_videos(&[
+        "audio 50000 RTP/AVP 0",
+        "video 0 RTP/AVP 96",
+        "video 0 RTP/AVP 96",
+        "video 50004 RTP/AVP 96",
+    ]);
+    assert!(differences(&msgs).is_empty());
+}
+
+/// The same answer reaching Alice by position on Bob's table: her first new
+/// video live, her second rejected, the reverse of what Bob agreed.
+#[test]
+fn a_stream_fate_laid_on_the_wrong_stream_is_flagged() {
+    let msgs = alice_with_a_rejected_slot_above_two_videos(&[
+        "audio 50000 RTP/AVP 0",
+        "video 0 RTP/AVP 96",
+        "video 50004 RTP/AVP 96",
+        "video 0 RTP/AVP 96",
+    ]);
+    assert_eq!(
+        differences(&msgs),
+        [
+            "stream 2 (the called leg's 1): rejected on the called leg only",
+            "stream 3 (the called leg's 2): rejected on the calling leg only",
+        ]
+    );
+}
+
 /// Bob rejects the only stream while the relay tells Alice it is live: the
 /// legs disagree, whoever authored the rejection.
 #[test]
