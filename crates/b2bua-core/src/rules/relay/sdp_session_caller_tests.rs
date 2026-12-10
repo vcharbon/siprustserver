@@ -77,6 +77,21 @@ fn another_authors_opening_description_continues_the_early_dialogs_session() {
     assert_eq!(o_line(&second), "o=mrf 1 2 IN IP4 192.0.2.4");
 }
 
+/// The callee's provisional at the version its first stated, over another
+/// description, reaches the caller one version up; its next one, describing
+/// that again, keeps the version she holds (RFC 3264 §8).
+#[test]
+fn the_callees_unchanged_provisional_after_a_mended_break_keeps_the_held_version() {
+    let mut c = early_caller();
+    let first = sdp("bob 1 1 IN IP4 192.0.2.2", 20000);
+    assert_eq!(to_caller(&mut c, "x", Author::Leg("b-1"), Carried::Opening, &first), first);
+    let changed = sdp("bob 1 1 IN IP4 192.0.2.2", 20002);
+    let mended = to_caller(&mut c, "x", Author::Leg("b-1"), Carried::Opening, &changed);
+    assert_eq!(mended, sdp("bob 1 2 IN IP4 192.0.2.2", 20002));
+    let again = to_caller(&mut c, "x", Author::Leg("b-1"), Carried::Opening, &changed);
+    assert_eq!(again, mended, "the held version");
+}
+
 /// The stack answers `offer` from `b-1`'s peer itself (a glare 491): its
 /// version reaches no other leg.
 fn refused_from_b1(c: &mut Call, offer: &str) {

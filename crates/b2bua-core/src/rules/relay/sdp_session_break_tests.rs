@@ -111,6 +111,21 @@ fn the_authors_raised_version_over_an_unchanged_answer_keeps_the_held_version() 
     assert_eq!(raised, mended, "the held version");
 }
 
+/// Once a break is mended in place, the author's second answer in the same
+/// exchange, under the same `o=` value over another description, is a change:
+/// restated at the next version, never at the one the far party holds over
+/// another description (RFC 3264 §8).
+#[test]
+fn the_authors_changed_answer_in_the_same_exchange_after_a_mended_break_is_the_next_version() {
+    let mut c = held();
+    let mended = bob_answers(&mut c, "bob 202 5 IN IP4 192.0.2.2", 20002);
+    assert_eq!(mended, sdp("bob 202 6 IN IP4 192.0.2.2", 20002));
+    let answering = Carried::answering(&Method::Invite, 200);
+    let changed = sdp("bob 202 5 IN IP4 192.0.2.2", 20004);
+    let out = send(&mut c, "a", Author::Leg("b-1"), answering, &changed);
+    assert_eq!(out, sdp("bob 202 7 IN IP4 192.0.2.2", 20004));
+}
+
 /// The same for the author's own re-offer: once its break is mended in place,
 /// its re-offer of what the far party holds is restated at the held version.
 #[test]
