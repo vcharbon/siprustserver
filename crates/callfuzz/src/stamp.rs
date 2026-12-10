@@ -172,12 +172,13 @@ pub fn seal_bounded(
     drawn().lock().unwrap_or_else(PoisonError::into_inner).insert(token.to_string(), draw);
 }
 
-/// Whether `step` sends an INFO in the dialog.
+/// Whether `step` sends an INFO on an early or a confirmed dialog.
 fn is_info(step: &GoalStep) -> bool {
     matches!(
         step,
         GoalStep::InDialog { method: InDialogMethod::Info, .. }
             | GoalStep::InDialogFrom { method: InDialogMethod::Info, .. }
+            | GoalStep::EarlyRequest { method: InDialogMethod::Info, .. }
     )
 }
 
