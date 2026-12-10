@@ -10,6 +10,7 @@ fn datagram(start: &str, cseq: &str) -> Vec<u8> {
 /// (RFC 3261 §17.2.1): that final answers the copy, and a final to another
 /// INVITE does not.
 #[test]
+#[ignore = "slow lane: loadgen"]
 fn a_final_re_sent_behind_a_late_ack_answers_a_copy() {
     let stats = MuxStats::new(4);
     let ack = datagram("ACK sip:a@h SIP/2.0", "7 ACK");

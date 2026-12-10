@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use sip_message::exchange::{ExchangeId, ProvisionalId};
 use sip_message::sniff::Identity;
 use sip_net::{ReEmitKind, SendTap, UdpEndpoint};
 
@@ -16,13 +17,14 @@ use super::datagram::{key_of, Datagram};
 use super::loss::DropModel;
 use super::stats::MuxStats;
 use super::taps::Taps;
-use echo::{Echo, Verdict};
+use echo::Echo;
 use resender::{spawn_resender, Reports, ResendCtl, Sent};
+use scenario_harness::echo::Verdict;
 
 mod echo;
 mod resender;
 
-pub(crate) use echo::PACES as ECHO_PACES;
+pub(crate) use scenario_harness::echo::ECHO_PACES;
 
 /// RFC 3261 default transaction timers driving the engine.
 const T1: Duration = Duration::from_millis(500); // first retransmit interval
@@ -82,19 +84,19 @@ fn txn_key(branch: &str, method: &str) -> u64 {
     key_of((branch, method))
 }
 
-/// An INVITE 2xx's key: its Call-ID, hashed, and its dialog's To-tag with
-/// the CSeq number, hashed. Each fork's 2xx is a dialog of its own, its ACK
-/// carrying its To-tag (RFC 3261 §12.1.2, §13.2.2.4), so each goes again until
-/// its own ACK (§13.3.1.4).
-fn answer_key(call_id: &str, to_tag: &str, cseq: u32) -> (u64, u64) {
-    (key_of(call_id), key_of((to_tag, cseq)))
+/// The key of an INVITE final's handshake with its ACK ([`ExchangeId`]),
+/// hashed: each fork's 2xx is a dialog of its own, its ACK carrying its tags
+/// (RFC 3261 §12.1.2, §13.2.2.4), so each goes again until its own ACK
+/// (§13.3.1.4). `None` on a message naming no Call-ID or CSeq.
+fn answer_key(id: &Identity<'_>) -> Option<u64> {
+    ExchangeId::of(id).map(key_of)
 }
 
-/// A reliable provisional's key: its Call-ID, hashed, and its early dialog's
-/// To-tag with the CSeq and RSeq a PRACK's RAck names, hashed. RSeq is
-/// numbered per early dialog (RFC 3262 §3), so each fork's starts afresh.
-fn provisional_key(call_id: &str, to_tag: &str, cseq: u32, rseq: u64) -> (u64, u64) {
-    (key_of(call_id), key_of((to_tag, cseq, rseq)))
+/// A reliable provisional's key: its Call-ID, hashed, and the provisional a
+/// PRACK's RAck names ([`ProvisionalId`]), hashed. RSeq is numbered per early
+/// dialog (RFC 3262 §3), so each fork's starts afresh.
+fn provisional_key(call_id: &str, provisional: ProvisionalId<'_>) -> (u64, u64) {
+    (key_of(call_id), key_of(provisional))
 }
 
 /// A proactive INVITE-final resender, and the key of the final it resends in
@@ -109,7 +111,7 @@ struct TxnInner {
     /// Our proactive 2xx (INVITE server txn) resenders, keyed by
     /// [`answer_key`] so the inbound ACK — which carries a *different* branch —
     /// stops the one of its dialog.
-    invite_2xx: HashMap<(u64, u64), FinalResend>,
+    invite_2xx: HashMap<u64, FinalResend>,
     /// Our proactive NON-2xx INVITE-final resenders (RFC 3261 §17.2.1: a real UAS
     /// retransmits its non-2xx final via Timer G until the ACK arrives, giving up
     /// at Timer H = 64·T1), keyed by the INVITE's [`txn_key`]: the hop-ACK is on
@@ -128,7 +130,7 @@ struct TxnInner {
     /// §17.2.1 Confirmed, RFC 6026 Accepted).
     server: HashMap<u64, Sent>,
     /// ACKs we sent, keyed by [`answer_key`], for re-ACK on a duplicate 2xx.
-    acks: HashMap<(u64, u64), Sent>,
+    acks: HashMap<u64, Sent>,
     /// Inbound datagrams already delivered, by branch and discriminator,
     /// hashed — duplicate detection.
     seen_in: HashSet<u64>,
@@ -144,12 +146,10 @@ impl TxnInner {
     /// §7.2). Idempotent, so a retransmitted PRACK runs it before it is
     /// absorbed.
     fn stop_acknowledged_provisional(&mut self, prack: &Identity<'_>) {
-        let (Some(cid), Some(rseq), Some(cseq)) = (prack.call_id, prack.rack_rseq, prack.rack_cseq)
-        else {
+        let (Some(cid), Some(acked)) = (prack.call_id, ProvisionalId::acked_by(prack)) else {
             return;
         };
-        let key = provisional_key(cid, prack.to_tag.unwrap_or_default(), cseq, rseq);
-        if let Some(ctl) = self.reliable_1xx.remove(&key) {
+        if let Some(ctl) = self.reliable_1xx.remove(&provisional_key(cid, acked)) {
             ctl.stop();
         }
     }
@@ -264,11 +264,11 @@ impl CallTxns {
                     });
                 }
             }
-            let (Some(cid), Some(cseq)) = (id.call_id, id.cseq) else { return };
+            let (Some(cid), Some(answer)) = (id.call_id, answer_key(id)) else { return };
             // Proactive 2xx-until-ACK for an INVITE answer (Timer G).
             if (200..300).contains(&status) {
                 g.invite_2xx
-                    .entry(answer_key(cid, id.to_tag.unwrap_or_default(), cseq))
+                    .entry(answer)
                     .or_insert_with(|| (self.spawn_response_resender(d, dst), server));
             }
             // Proactive non-2xx-until-ACK for an INVITE reject (Timer G, §17.2.1):
@@ -286,13 +286,10 @@ impl CallTxns {
             // this, a dropped reliable 183 is unrecoverable: the peer's INVITE
             // resender already stopped on the 100 Trying, so nobody would resend
             // anything. (A plain 18x stays best-effort by design.)
-            if (101..200).contains(&status) && id.reliable {
-                if let Some(rseq) = id.rseq {
-                    let key = provisional_key(cid, id.to_tag.unwrap_or_default(), cseq, rseq);
-                    g.reliable_1xx
-                        .entry(key)
-                        .or_insert_with(|| self.spawn_response_resender(d, dst));
-                }
+            if let Some(provisional) = ProvisionalId::of(id) {
+                g.reliable_1xx
+                    .entry(provisional_key(cid, provisional))
+                    .or_insert_with(|| self.spawn_response_resender(d, dst));
             }
             return;
         }
@@ -300,11 +297,8 @@ impl CallTxns {
         let method = id.method.unwrap_or_default();
         if method == "ACK" {
             // ACK is not a retransmitting transaction; remember it for re-ACK.
-            if let (Some(cid), Some(cseq)) = (id.call_id, id.cseq) {
-                g.acks.insert(
-                    answer_key(cid, id.to_tag.unwrap_or_default(), cseq),
-                    self.sent(d, dst),
-                );
+            if let Some(answer) = answer_key(id) {
+                g.acks.insert(answer, self.sent(d, dst));
             }
             return;
         }
@@ -363,7 +357,7 @@ impl CallTxns {
             let pace = echo.pace;
             match echo.on_inbound(id) {
                 Verdict::Echo(sent) => self.echo(sent, pace),
-                Verdict::Overrun => self.stats.note_echo_overrun(id.call_id),
+                Verdict::Overrun(_) => self.stats.note_echo_overrun(id.call_id),
                 Verdict::None => {}
             }
         }
@@ -393,11 +387,8 @@ impl CallTxns {
             let key = key_of((branch, "r", method, status, id.to_tag.unwrap_or_default(), id.rseq));
             if !g.seen_in.insert(key) {
                 if status >= 200 && is_invite {
-                    if let (Some(cid), Some(cseq)) = (id.call_id, id.cseq) {
-                        let key = answer_key(cid, id.to_tag.unwrap_or_default(), cseq);
-                        if let Some(ack) = g.acks.get(&key).cloned() {
-                            self.send(ack, ReEmitKind::ReAck);
-                        }
+                    if let Some(ack) = answer_key(id).and_then(|key| g.acks.get(&key).cloned()) {
+                        self.send(ack, ReEmitKind::ReAck);
                     }
                 }
                 return false;
@@ -416,9 +407,7 @@ impl CallTxns {
                 let server = txn_key(branch, "INVITE");
                 g.invite_non2xx.remove(&server).map(|ctl| (ctl, server))
             } else {
-                let to_tag = id.to_tag.unwrap_or_default();
-                let key = id.call_id.zip(id.cseq).map(|(cid, cseq)| answer_key(cid, to_tag, cseq));
-                key.and_then(|key| g.invite_2xx.remove(&key))
+                answer_key(id).and_then(|key| g.invite_2xx.remove(&key))
             };
             if let Some((ctl, server)) = acked {
                 ctl.stop();

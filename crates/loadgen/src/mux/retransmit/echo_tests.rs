@@ -1,8 +1,8 @@
 //! The echo peer: its message goes out again on every reaction to it, and an
 //! answerer that answers every echo is an overrun at the cap.
 
-use super::echo::ECHO_CAP;
 use super::*;
+use scenario_harness::echo::ECHO_CAP;
 use sip_net::{BindUdpOpts, RealSignalingNetwork, SignalingNetwork};
 use tokio::net::UdpSocket as TokioUdp;
 use tokio::time::{timeout, Duration as TokioDuration};
@@ -58,51 +58,6 @@ async fn a_request_is_echoed_on_each_final_and_an_answerer_answering_every_echo_
     assert!(echoes.iter().all(|m| m.starts_with("UPDATE ")), "each echo is the request");
     assert_eq!(stats.echo_overruns.load(Ordering::Relaxed), 1, "one overrun past the cap");
     assert_eq!(stats.echo_overrun_calls(), vec!["echo1@h".to_string()]);
-}
-
-/// An INVITE a non-2xx final answered is echoed on each such final within
-/// the window past the first, never after: its answerer keeps no
-/// transaction to absorb a later copy.
-#[tokio::test(start_paused = true)]
-async fn a_refused_invite_is_echoed_only_within_its_window() {
-    use super::echo::REFUSED_INVITE_WINDOW;
-    let mut echo = Echo::new(Duration::ZERO);
-    let invite = message("INVITE sip:b@127.0.0.1 SIP/2.0", "z9hG4bK-r1", "1 INVITE");
-    let dst: SocketAddr = "127.0.0.1:5080".parse().unwrap();
-    let sent = Sent { bytes: invite.clone().into(), dst, count: None };
-    echo.on_outbound(Datagram::sniff(&invite).id(), &sent);
-    let busy = message("SIP/2.0 486 Busy Here", "z9hG4bK-r1", "1 INVITE");
-    let echoed =
-        |echo: &mut Echo| matches!(echo.on_inbound(Datagram::sniff(&busy).id()), Verdict::Echo(_));
-    assert!(echoed(&mut echo), "the first refusal");
-    tokio::time::advance(REFUSED_INVITE_WINDOW).await;
-    assert!(echoed(&mut echo), "a copy at the window's end");
-    tokio::time::advance(Duration::from_millis(1)).await;
-    assert!(!echoed(&mut echo), "a copy past the window");
-}
-
-/// A request a 481 answered is never echoed, whatever the method: its
-/// answerer may answer every copy statelessly. The same request's other
-/// finals are.
-#[tokio::test(start_paused = true)]
-async fn a_request_a_481_answered_is_never_echoed() {
-    let dst: SocketAddr = "127.0.0.1:5080".parse().unwrap();
-    for (start, cseq) in
-        [("NOTIFY sip:b@h SIP/2.0", "2 NOTIFY"), ("INVITE sip:b@h SIP/2.0", "3 INVITE")]
-    {
-        let mut echo = Echo::new(Duration::ZERO);
-        let request = message(start, "z9hG4bK-n1", cseq);
-        let sent = Sent { bytes: request.clone().into(), dst, count: None };
-        echo.on_outbound(Datagram::sniff(&request).id(), &sent);
-        let final_of = |status: &str| message(status, "z9hG4bK-n1", cseq);
-        let echoed = |echo: &mut Echo, status: &str| {
-            matches!(echo.on_inbound(Datagram::sniff(&final_of(status)).id()), Verdict::Echo(_))
-        };
-        for _ in 0..ECHO_CAP + 1 {
-            assert!(!echoed(&mut echo, "SIP/2.0 481 Call/Transaction Does Not Exist"), "{cseq}");
-        }
-        assert!(echoed(&mut echo, "SIP/2.0 500 Server Internal Error"), "{cseq}: another final");
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

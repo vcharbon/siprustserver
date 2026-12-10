@@ -66,6 +66,37 @@ fn a_request_a_481_answered_is_never_echoed() {
     assert!(echoes.on_inbound(&final_to_prack("500 Server Internal Error")).is_some());
 }
 
+fn invite_or_its_final(start: &str) -> Vec<u8> {
+    format!(
+        "{start}\r\n\
+         Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-r1\r\n\
+         From: <sip:alice@127.0.0.1>;tag=a-1\r\n\
+         To: <sip:bob@127.0.0.1>\r\n\
+         Call-ID: refused-1\r\n\
+         CSeq: 1 INVITE\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// An INVITE a non-2xx final answered is echoed on each such final within
+/// the window past the first, never after: its answerer keeps no
+/// transaction to absorb a later copy (RFC 3261 §17.2.1, Timer I).
+#[tokio::test(start_paused = true)]
+async fn a_refused_invite_is_echoed_only_within_its_window() {
+    let mut echoes = Echoes::default();
+    echoes.on_outbound(
+        &invite_or_its_final("INVITE sip:bob@127.0.0.1 SIP/2.0"),
+        PEER.parse().unwrap(),
+    );
+    let busy = invite_or_its_final("SIP/2.0 486 Busy Here");
+    assert!(echoes.on_inbound(&busy).is_some(), "the first refusal");
+    tokio::time::advance(REFUSED_INVITE_WINDOW).await;
+    assert!(echoes.on_inbound(&busy).is_some(), "a copy at the window's end");
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(echoes.on_inbound(&busy).is_none(), "a copy past the window");
+    assert_eq!(echoes.tally.echoes, 2);
+}
+
 /// A reaction to a message the peer never sent draws no echo.
 #[test]
 fn an_ack_of_no_final_sent_draws_no_echo() {

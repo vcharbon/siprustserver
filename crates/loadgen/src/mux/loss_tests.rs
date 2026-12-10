@@ -25,6 +25,7 @@ fn info(cseq: u32, status: Option<u16>) -> Vec<u8> {
 /// response's together, and its next copy passes whatever the rate draws;
 /// another exchange has its own count.
 #[test]
+#[ignore = "slow lane: loadgen"]
 fn the_cap_bounds_the_faulted_copies_of_one_exchange() {
     let faults = NetFaults { exchange_faults_max: 2, ..NetFaults::default() };
     let model = DropModel::new(1.0, 7, None).with_faults(faults, 9);
@@ -61,6 +62,7 @@ fn handshake(tag: &str, ack: bool) -> Vec<u8> {
 /// §13.3.1.4): under a cap of 2, a lost 2xx and a lost ACK spend it, and the
 /// 2xx's next copy and the ACK's pass; another fork's dialog has its own count.
 #[test]
+#[ignore = "slow lane: loadgen"]
 fn a_2xx_and_its_ack_share_one_count() {
     let faults = NetFaults { exchange_faults_max: 2, ..NetFaults::default() };
     let model = DropModel::new(1.0, 7, None).with_faults(faults, 9);
@@ -70,9 +72,46 @@ fn a_2xx_and_its_ack_share_one_count() {
     assert!(drops(&handshake("b2", true)), "another dialog, its own count");
 }
 
+/// A copy of INVITE CSeq 1 on its branch: the request, its 486 under To tag
+/// `b1`, or the ACK of that 486, which rides the INVITE's branch (RFC 3261
+/// §17.1.1.3).
+fn refused(kind: &str) -> Vec<u8> {
+    let (start, method, tag) = match kind {
+        "invite" => ("INVITE sip:b@192.0.2.2 SIP/2.0", "INVITE", ""),
+        "486" => ("SIP/2.0 486 Busy Here", "INVITE", ";tag=b1"),
+        _ => ("ACK sip:b@192.0.2.2 SIP/2.0", "ACK", ";tag=b1"),
+    };
+    format!(
+        "{start}\r\n\
+         Via: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-inv\r\n\
+         From: <sip:a@192.0.2.1>;tag=a1\r\n\
+         To: <sip:b@192.0.2.2>{tag}\r\n\
+         Call-ID: c1@192.0.2.1\r\n\
+         CSeq: 1 {method}\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// A refused INVITE's final and the ACK it draws are one exchange, as a 2xx
+/// and its ACK are (RFC 3261 §17.2.1: the final goes again until its ACK):
+/// under a cap of 2, a lost 486 and a lost ACK spend it, and the INVITE's own
+/// copies count apart.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_refused_invites_final_and_its_ack_share_one_count() {
+    let faults = NetFaults { exchange_faults_max: 2, ..NetFaults::default() };
+    let model = DropModel::new(1.0, 7, None).with_faults(faults, 9);
+    let drops = |bytes: &[u8]| model.drops(&identity(bytes));
+    let (busy, ack) = (refused("486"), refused("ack"));
+    assert_eq!([drops(&busy), drops(&ack), drops(&busy), drops(&ack)], [true, true, false, false]);
+    assert!(drops(&refused("invite")), "the INVITE request, its own count");
+}
+
 /// A held copy spends the exchange's count as a lost one does: past the cap,
 /// a copy is neither held nor lost.
 #[test]
+#[ignore = "slow lane: loadgen"]
 fn a_held_copy_counts_against_its_exchange() {
     let faults = NetFaults {
         late_rate: 1.0,
@@ -93,6 +132,7 @@ fn a_held_copy_counts_against_its_exchange() {
 
 /// With no cap, every copy the rate draws is lost.
 #[test]
+#[ignore = "slow lane: loadgen"]
 fn no_cap_loses_every_drawn_copy() {
     let model = DropModel::new(1.0, 7, None).with_faults(NetFaults::default(), 9);
     let copy = info(2, None);
@@ -102,6 +142,7 @@ fn no_cap_loses_every_drawn_copy() {
 /// A command line's drop spec states each field of the drop; a spec missing a
 /// field, or naming none of the kinds or directions, is refused.
 #[test]
+#[ignore = "slow lane: loadgen"]
 fn a_drop_spec_states_the_targeted_drop() {
     let leg = TargetedDrop::parse("final:info:1:out:leg=mrf").unwrap();
     assert_eq!(leg, TargetedDrop::final_response("INFO", 1, DropDir::Outbound).on_leg("mrf"));

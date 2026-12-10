@@ -10,8 +10,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use sip_message::exchange::ExchangeId;
 use sip_message::sniff::Identity;
 use sip_net_testkit::RandomLoss;
+
+use super::datagram::key_of;
 
 /// Which direction a [`TargetedDrop`] fires on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +146,8 @@ struct TargetState {
 /// it. With `echo_rate`, an endpoint is an echo peer, which sends its message
 /// again on every reaction to it. With `exchange_faults_max` above 0, the
 /// random loss and the hold together fault at most that many copies of one
-/// exchange (a request and its responses), so an exchange completes within
+/// exchange (a request and its responses, an INVITE's final and its ACK
+/// apart), so an exchange completes within
 /// its first re-sends (T1, then 3·T1 at a cap of 2), never lost.
 /// Off by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -155,50 +159,15 @@ pub struct NetFaults {
     pub exchange_faults_max: u8,
 }
 
-/// The copies of each exchange the random loss dropped or the hold delayed at
-/// one endpoint, held under `max`. An exchange is a transaction's request and
-/// every response to it (RFC 3261 §17.1.3, §17.2.3: Call-ID, CSeq, Via
-/// branch), its retransmissions included; a CANCEL is an exchange of its own.
-/// An INVITE's 2xx and the ACK it draws are one exchange per dialog, since
-/// the 2xx is re-sent until its ACK arrives (§13.3.1.4).
+/// The copies of each exchange ([`ExchangeId`]) the random loss dropped or the
+/// hold delayed at one endpoint, held under `max`, retransmissions included:
+/// a transaction's request with its responses, or an INVITE's final with the
+/// ACK it draws, since the final is re-sent until its ACK arrives (RFC 3261
+/// §13.3.1.4, §17.2.1). A copy naming no Call-ID or CSeq counts in one
+/// exchange of its own.
 struct ExchangeFaults {
     max: u8,
-    faulted: Mutex<HashMap<ExchangeKey, u8>>,
-}
-
-#[derive(Hash, PartialEq, Eq)]
-struct ExchangeKey {
-    call_id: Option<String>,
-    cseq: Option<u32>,
-    cseq_method: Option<String>,
-    branch: Option<String>,
-    /// The To tag of a 2xx to an INVITE or an ACK: the dialog its handshake
-    /// is on.
-    handshake: Option<String>,
-}
-
-impl ExchangeKey {
-    fn of(id: &Identity<'_>) -> Self {
-        let own = |s: Option<&str>| s.map(str::to_string);
-        let two_xx =
-            id.cseq_method == Some("INVITE") && id.status.is_some_and(|s| (200..300).contains(&s));
-        if two_xx || id.method == Some("ACK") {
-            return ExchangeKey {
-                call_id: own(id.call_id),
-                cseq: id.cseq,
-                cseq_method: Some("INVITE".to_string()),
-                branch: None,
-                handshake: Some(id.to_tag.unwrap_or_default().to_string()),
-            };
-        }
-        ExchangeKey {
-            call_id: own(id.call_id),
-            cseq: id.cseq,
-            cseq_method: own(id.cseq_method),
-            branch: own(id.branch),
-            handshake: None,
-        }
-    }
+    faulted: Mutex<HashMap<u64, u8>>,
 }
 
 impl ExchangeFaults {
@@ -206,7 +175,7 @@ impl ExchangeFaults {
     /// counts it if so.
     fn admits(&self, id: &Identity<'_>) -> bool {
         let mut faulted = self.faulted.lock().unwrap();
-        let n = faulted.entry(ExchangeKey::of(id)).or_default();
+        let n = faulted.entry(key_of(ExchangeId::of(id))).or_default();
         let admitted = *n < self.max;
         if admitted {
             *n += 1;

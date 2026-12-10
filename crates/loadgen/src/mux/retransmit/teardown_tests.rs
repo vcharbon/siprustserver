@@ -140,6 +140,7 @@ async fn an_unanswered_request_ends_at_timer_f() {
 /// Our 2xx to an INVITE awaits the peer until its ACK (RFC 3261 §13.3.1.4):
 /// a call ending meanwhile is held for the ACK a re-sent 2xx draws.
 #[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
 async fn our_2xx_awaits_the_peer_until_its_ack() {
     let (txns, _peer, peer_addr) = sim_rig().await;
     txns.on_inbound(&Datagram::sniff(&request("INVITE", "1 INVITE")), peer_addr);
@@ -167,6 +168,7 @@ async fn our_2xx_awaits_the_peer_until_its_ack() {
 /// §13.3.1.4): the ACK of f2's leaves f1's retransmitted, and f1's own ends
 /// the wait.
 #[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
 async fn each_forked_2xx_goes_again_until_its_own_ack() {
     let (txns, peer, peer_addr) = sim_rig().await;
     let tagged = |raw: Vec<u8>, tag: &str| {

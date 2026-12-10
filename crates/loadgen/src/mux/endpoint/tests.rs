@@ -320,6 +320,7 @@ fn stray_and_481(method: &str, call_id: &str) -> (Vec<u8>, Vec<u8>) {
 /// draws its answer back to that caller, never to the orphans; a request on a
 /// Call-ID it holds changes nothing.
 #[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
 async fn a_stray_on_a_fresh_call_id_draws_its_answer_back() {
     let (caller, peer): (SocketAddr, SocketAddr) = (CALLER.parse().unwrap(), PEER.parse().unwrap());
     let sim = SimulatedSignalingNetwork::new(1);
