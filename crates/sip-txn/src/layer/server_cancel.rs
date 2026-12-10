@@ -347,13 +347,15 @@ impl Owner {
     /// The CANCEL `req`'s own server transaction, still unanswered, takes
     /// `ok`, the 200 this layer answers the CANCEL with, as its final:
     /// Completed under Timer J (RFC 3261 §17.2.2), so a later copy draws `ok`
-    /// from it and the TU's own answer to the CANCEL is dropped.
+    /// from it and the TU's own answer to the CANCEL is dropped. The CANCEL
+    /// it kept goes: no answer is bound to its To-tag any more.
     fn settle_cancel_txn(&mut self, req: &SipRequest, ok: &Bytes) {
         let Some(id) = ServerTxnId::of_request(req) else { return };
         let Some(txn) = self.server_mut(id).filter(|t| t.state.is_active()) else { return };
         txn.state = TxnState::Completed;
         txn.last_response = Some(ok.clone());
         txn.last_response_status = Some(200);
+        txn.original_request = None;
         self.arm_final_hold(id, TxnKind::NonInvite, 200);
     }
 
