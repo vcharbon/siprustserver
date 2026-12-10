@@ -848,6 +848,7 @@ dependencies = [
  "scenario-harness",
  "serde_json",
  "sip-message",
+ "sip-net-testkit",
  "tokio",
 ]
 

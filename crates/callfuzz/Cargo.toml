@@ -24,3 +24,5 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+# The raw RFC audit of a stray's wire, before any waiver.
+sip-net-testkit = { path = "../sip-net-testkit" }
