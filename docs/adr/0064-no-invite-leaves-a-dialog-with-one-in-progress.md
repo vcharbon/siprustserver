@@ -83,8 +83,8 @@ An offer this stack sent on a dialog, relayed or its own, in an INVITE, an UPDAT
 holds that dialog until the peer answers it (RFC 3264 §4). The peer's UPDATE offer on it draws
 491 (RFC 3311 §5.2) and its re-INVITE draws 491 as glare (`open_offer`, `invite_glare`); a
 bodiless UPDATE is still relayed. The executor does not refuse this stack's own re-INVITE
-toward a party whose UPDATE offer it relayed and has not answered: the rule asking for it
-waits for that final, as §3's producers wait for an ACK.
+toward a party whose UPDATE offer it relayed and has not answered; a rule asking for one is
+owed the wait for that final, which §3's producers do not make (they wait for an ACK only).
 
 ## Consequences
 

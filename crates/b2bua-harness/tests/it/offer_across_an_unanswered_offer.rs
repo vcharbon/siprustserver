@@ -168,20 +168,42 @@ async fn a_reinvite_offer_crossing_a_relayed_update_offer_draws_491() {
     assert_eq!(sent_to(&report, b2bua, alice, "INVITE"), 0, "bob's offer never reaches alice");
 }
 
+/// When an own offer leaves, after the call reaches the stack.
+const RENEGOTIATE_SEC: u64 = 4;
+
+/// The pieces the own-offer services share.
+mod own {
+    use b2bua::rules::{RuleAction, RuleContext, ServiceSeed, StateLabel, TimerDelay};
+    use b2bua_sdk::model::Body;
+    use call::{TimerKey, TimerType};
+
+    /// The service seeded in `armed`, its `timer` firing
+    /// [`RENEGOTIATE_SEC`](super::RENEGOTIATE_SEC) after the call starts.
+    pub fn arm(armed: StateLabel, timer: TimerType) -> Option<ServiceSeed> {
+        let delay = TimerDelay::secs(super::RENEGOTIATE_SEC as i64);
+        Some(
+            ServiceSeed::new(armed)
+                .with_actions(vec![RuleAction::arm(TimerKey::call(timer), delay)]),
+        )
+    }
+
+    /// The callee's next description, offered to the caller.
+    pub fn offer(ctx: &RuleContext) -> Option<Body> {
+        let b = ctx.call.b_legs().first()?.leg_id.clone();
+        Some(Body::from_leg(super::BOB_2.as_bytes().to_vec(), b))
+    }
+}
+
 /// When the service's timer fires, a re-INVITE of this stack's own toward
 /// the caller offers the callee's next description; the caller's 2xx is ACKed.
-mod own_offer {
+mod own_reinvite {
     use b2bua::rules::{
         Effect, Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult,
-        ServiceSeed, Terminal, TimerDelay,
+        Terminal,
     };
     use b2bua::{define_service, sm_rule};
-    use b2bua_sdk::model::Body;
-    use call::{Direction, TimerKey, TimerType};
+    use call::{Direction, TimerType};
     use sip_message::Method;
-
-    /// When the re-INVITE leaves, after the call starts.
-    pub const RENEGOTIATE_SEC: u64 = 4;
 
     const RENEGOTIATE: TimerType = TimerType::service(OWN_OFFER, "renegotiate");
 
@@ -189,9 +211,7 @@ mod own_offer {
         id: "own-offer",
         machine: OWN_OFFER,
         states: OwnOfferState { Armed, Offering },
-        init: |_call: &RuleCall| Some(ServiceSeed::new(OwnOfferState::Armed.label()).with_actions(
-            vec![RuleAction::arm(TimerKey::call(RENEGOTIATE), TimerDelay::secs(RENEGOTIATE_SEC as i64))],
-        )),
+        init: |_call: &RuleCall| super::own::arm(OwnOfferState::Armed.label(), RENEGOTIATE),
         rules: [ fire(), answered() ],
     }
 
@@ -204,11 +224,10 @@ mod own_offer {
             effects: [ Effect::Originate { method: Method::Invite, label: "re-INVITE → caller" } ],
             matcher: Match::timer().timer_type(RENEGOTIATE),
             handle: |ctx: &RuleContext| {
-                let b = ctx.call.b_legs().first()?.leg_id.clone();
                 Some(RuleHandleResult::new(vec![
                     RuleAction::SendReinvite {
                         leg_id: "a".into(),
-                        body: Some(Body::from_leg(super::BOB_2.as_bytes().to_vec(), b)),
+                        body: Some(super::own::offer(ctx)?),
                         add_headers: vec![],
                         retry_refused: false,
                     },
@@ -236,28 +255,122 @@ mod own_offer {
     }
 }
 
-/// A re-INVITE of this stack's own offers to alice; her UPDATE offer crosses
-/// it: 491, never relayed to bob. She then answers the re-INVITE.
-#[tokio::test(start_paused = true)]
-async fn an_update_offer_crossing_an_own_reinvite_offer_draws_491() {
-    let s = B2buaScene::with_b2bua("update-offer-across-an-own-reinvite", |bob| {
-        B2buaSut::route_all_to("127.0.0.1", bob).services(vec![own_offer::service_def()])
+/// When the service's timer fires, an UPDATE of this stack's own toward the
+/// caller offers the callee's next description.
+mod own_update {
+    use b2bua::rules::{
+        Effect, Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult,
+        Terminal,
+    };
+    use b2bua::{define_service, sm_rule};
+    use call::TimerType;
+    use sip_message::Method;
+
+    const RENEGOTIATE: TimerType = TimerType::service(OWN_UPDATE, "renegotiate");
+
+    define_service! {
+        id: "own-update",
+        machine: OWN_UPDATE,
+        states: OwnUpdateState { Armed },
+        init: |_call: &RuleCall| super::own::arm(OwnUpdateState::Armed.label(), RENEGOTIATE),
+        rules: [ fire() ],
+    }
+
+    fn fire() -> RuleDefinition {
+        sm_rule! {
+            id: "own-update-fire",
+            machine: OWN_UPDATE,
+            active: [ OwnUpdateState::Armed ],
+            transitions: [ OwnUpdateState::Armed => Terminal ],
+            effects: [ Effect::Originate { method: Method::Update, label: "UPDATE → caller" } ],
+            matcher: Match::timer().timer_type(RENEGOTIATE),
+            handle: |ctx: &RuleContext| {
+                Some(RuleHandleResult::new(vec![
+                    RuleAction::SendRequestToLeg {
+                        leg_id: "a".into(),
+                        method: "UPDATE".into(),
+                        body: Some(super::own::offer(ctx)?),
+                        headers: vec![],
+                    },
+                    RuleAction::ClearState { machine: OWN_UPDATE },
+                ]))
+            },
+        }
+    }
+}
+
+/// Fails unless the first `hers` request `party` sent the stack left before
+/// the first `ours` request the stack sent her reached her: the two crossed,
+/// and she offered holding no offer of the stack's.
+fn assert_crossed(
+    report: &RunReport,
+    party: SocketAddr,
+    stack: SocketAddr,
+    hers: &str,
+    ours: &str,
+) {
+    let first = |from, to, method: &str| {
+        let start = format!("{method} ");
+        report
+            .entries()
+            .iter()
+            .find(|e| e.from == from && e.to == to && e.raw.starts_with(start.as_bytes()))
+            .cloned()
+            .unwrap_or_else(|| panic!("a {method} from {from} to {to}"))
+    };
+    let sent = first(party, stack, hers).sent_ms;
+    let reached = first(stack, party, ours).received_ms.expect("the stack's offer reached her");
+    assert!(
+        sent < reached,
+        "her {hers} left at {sent} ms, after our {ours} reached her at {reached} ms"
+    );
+}
+
+/// An own offer of this stack's, in `ours` (a re-INVITE or an UPDATE), leaves
+/// toward alice, and her UPDATE offer crosses it: 491, never relayed to bob.
+/// She then answers the stack's offer.
+async fn update_offer_crossing_an_own_offer(
+    name: &str,
+    service: b2bua::rules::ServiceDef,
+    ours: &str,
+) {
+    let s = B2buaScene::with_b2bua(name, |bob| {
+        B2buaSut::route_all_to("127.0.0.1", bob).services(vec![service])
     })
     .await;
+    let hop = Duration::from_millis(SIMULATED_TRANSIT_DELAY_MS);
+    let call_reaches_the_stack = tokio::time::Instant::now() + hop;
     let (mut alice_dialog, _bob_dialog) = answered(&s).await;
 
-    s.h.advance(Duration::from_secs(own_offer::RENEGOTIATE_SEC)).await;
-    s.h.advance(CROSSING_AFTER).await;
+    let offer_leaves = call_reaches_the_stack + Duration::from_secs(RENEGOTIATE_SEC);
+    s.h.advance(offer_leaves + CROSSING_AFTER - tokio::time::Instant::now()).await;
     let mut alice_update = alice_dialog.request(InDialogMethod::Update, Some(ALICE_2)).await;
-    let mut alice_uas = s.alice.receive("INVITE").await;
+    let mut alice_uas = s.alice.receive(ours).await;
     alice_update.expect(491).await;
     alice_uas.respond(200, "OK").with_sdp(ALICE_3).await;
-    s.alice.receive("ACK").await;
+    if ours == "INVITE" {
+        s.alice.receive("ACK").await;
+    }
     hang_up(&s, &mut alice_dialog).await;
 
-    let (b2bua, bob) = (s.b2bua.addr, s.bob.addr());
+    let (b2bua, alice, bob) = (s.b2bua.addr, s.alice.addr(), s.bob.addr());
     let report = s.finish().await;
+    assert_crossed(&report, alice, b2bua, "UPDATE", ours);
     assert_eq!(sent_to(&report, b2bua, bob, "UPDATE"), 0, "alice's offer never reaches bob");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_update_offer_crossing_an_own_reinvite_offer_draws_491() {
+    let service = own_reinvite::service_def();
+    update_offer_crossing_an_own_offer("update-offer-across-an-own-reinvite", service, "INVITE")
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_update_offer_crossing_an_own_update_offer_draws_491() {
+    let service = own_update::service_def();
+    update_offer_crossing_an_own_offer("update-offer-across-an-own-update", service, "UPDATE")
+        .await;
 }
 
 /// alice's UPDATE offer is relayed to bob, and bob sends a bodiless UPDATE
