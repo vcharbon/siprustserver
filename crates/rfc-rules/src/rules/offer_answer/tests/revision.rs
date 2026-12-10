@@ -605,6 +605,31 @@ fn a_reliable_provisional_re_sent_after_a_re_offer_states_nothing_new() {
     assert!(violations(&SdpOriginContinuity, &msgs).is_empty());
 }
 
+/// A reliable provisional re-sent with no To tag is that provisional again
+/// (RFC 3262 §4), as a tagged one is: its taker discards the copy, which
+/// states no second description.
+#[test]
+fn a_tagless_reliable_answer_re_sent_states_nothing_new() {
+    let tagless = |at_us| Msg {
+        to_tag: None,
+        head: Some(head(&status_line(183), "Require: 100rel\r\nRSeq: 1\r\n", Some(AUDIO_ANSWER))),
+        ..resp(at_us, BOB, ALICE, 183, 1, "INVITE", Some(AUDIO_ANSWER))
+    };
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
+        tagless(2),
+        tagless(3),
+        resp(4, BOB, ALICE, 200, 1, "INVITE", None),
+        req(5, ALICE, BOB, "ACK", 1, Some("bt"), None),
+    ];
+    let rules: [&dyn Obligation; 3] =
+        [&NoNewOfferWhileOfferPending, &SecondAnswerRepeatsTheFirst, &SdpOriginContinuity];
+    for rule in rules {
+        let f = violations(rule, &msgs);
+        assert!(f.is_empty(), "{f:?}");
+    }
+}
+
 /// A reliable provisional under a new `RSeq` is a new description: one carrying
 /// a version the sender already went past is flagged.
 #[test]

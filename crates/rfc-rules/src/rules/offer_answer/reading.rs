@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sip_message::exchange::ProvisionalId;
+use sip_message::exchange::{DialogId, ProvisionalId};
 use sip_message::sniff;
 
 use crate::rules::correlation::Parties;
@@ -456,7 +456,9 @@ fn first_copy_of_reliable<'a>(sent: &mut ReliableCopies<'a>, msg: &'a Msg) -> bo
         .contains(&status)
         .then(|| msg.head.as_deref().and_then(sniff::rseq_of))
         .flatten();
-    let (Some(rseq), Some(dialog)) = (rseq, dialog_of(msg)) else { return true };
+    let Some(rseq) = rseq else { return true };
+    let tag = |t: &'a Option<String>| t.as_deref().unwrap_or_default();
+    let dialog = DialogId::new(&msg.call_id, tag(&msg.from_tag), tag(&msg.to_tag));
     let provisional = ProvisionalId { dialog, cseq: msg.cseq, rseq };
     sent.insert((msg.src.as_str(), provisional, msg.body.as_deref().unwrap_or_default()))
 }

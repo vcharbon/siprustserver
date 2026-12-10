@@ -1,7 +1,8 @@
 //! One socket's routing state: the dialogs it demuxes by Call-ID, the call
 //! slots it demuxes by token, and what a finished call leaves behind — its
-//! Call-IDs held back, the INVITE transactions still owed an ACK, and the
-//! answers a retransmitted request still draws.
+//! Call-IDs held back, the INVITE transactions still owed an ACK, the
+//! answers a retransmitted request still draws, and the requests whose late
+//! finals are absorbed.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
