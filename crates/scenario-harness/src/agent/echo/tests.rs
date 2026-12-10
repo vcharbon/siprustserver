@@ -1,3 +1,4 @@
+use super::policy::REFUSED_INVITE_WINDOW;
 use super::*;
 
 const PEER: &str = "127.0.0.1:5080";
@@ -33,37 +34,44 @@ fn an_answerer_acknowledging_every_copy_reaches_the_cap() {
     assert_eq!(echoes.tally.overrun.as_deref(), Some("SIP/2.0 486 Busy Here"));
 }
 
-fn prack() -> Vec<u8> {
-    b"PRACK sip:127.0.0.1:5080 SIP/2.0\r\n\
-      Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-p1\r\n\
-      To: <sip:alice@127.0.0.1>;tag=a-9\r\n\
-      Call-ID: stray-1\r\n\
-      CSeq: 2 PRACK\r\n\r\n"
-        .to_vec()
+/// A request of CSeq `cseq` on a dialog its answerer may no longer hold.
+fn in_dialog_request(cseq: &str) -> Vec<u8> {
+    let method = cseq.split(' ').nth(1).expect("a CSeq method");
+    format!(
+        "{method} sip:127.0.0.1:5080 SIP/2.0\r\n\
+         Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-p1\r\n\
+         To: <sip:alice@127.0.0.1>;tag=a-9\r\n\
+         Call-ID: stray-1\r\n\
+         CSeq: {cseq}\r\n\r\n"
+    )
+    .into_bytes()
 }
 
-fn final_to_prack(status: &str) -> Vec<u8> {
+fn final_to(status: &str, cseq: &str) -> Vec<u8> {
     format!(
         "SIP/2.0 {status}\r\n\
          Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-p1\r\n\
          To: <sip:alice@127.0.0.1>;tag=a-9\r\n\
          Call-ID: stray-1\r\n\
-         CSeq: 2 PRACK\r\n\r\n"
+         CSeq: {cseq}\r\n\r\n"
     )
     .into_bytes()
 }
 
-/// A request a 481 answered is never echoed, however often the 481 comes:
-/// its answerer may answer each copy statelessly. Another final to the same
-/// request is.
+/// A request a 481 answered is never echoed, whatever the method, however
+/// often the 481 comes: its answerer may answer each copy statelessly.
+/// Another final to the same request is.
 #[test]
 fn a_request_a_481_answered_is_never_echoed() {
-    let mut echoes = Echoes::default();
-    echoes.on_outbound(&prack(), PEER.parse().unwrap());
-    let no_such = final_to_prack("481 Call/Transaction Does Not Exist");
-    assert!((0..ECHO_CAP + 1).all(|_| echoes.on_inbound(&no_such).is_none()));
-    assert_eq!((echoes.tally.echoes, echoes.tally.overrun.as_deref()), (0, None));
-    assert!(echoes.on_inbound(&final_to_prack("500 Server Internal Error")).is_some());
+    for cseq in ["2 PRACK", "3 NOTIFY", "4 INVITE"] {
+        let mut echoes = Echoes::default();
+        echoes.on_outbound(&in_dialog_request(cseq), PEER.parse().unwrap());
+        let no_such = final_to("481 Call/Transaction Does Not Exist", cseq);
+        assert!((0..ECHO_CAP + 1).all(|_| echoes.on_inbound(&no_such).is_none()), "{cseq}");
+        assert_eq!((echoes.tally.echoes, echoes.tally.overrun.as_deref()), (0, None), "{cseq}");
+        let other = final_to("500 Server Internal Error", cseq);
+        assert!(echoes.on_inbound(&other).is_some(), "{cseq}: another final");
+    }
 }
 
 fn invite_or_its_final(start: &str) -> Vec<u8> {

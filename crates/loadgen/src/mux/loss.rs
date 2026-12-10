@@ -163,8 +163,8 @@ pub struct NetFaults {
 /// hold delayed at one endpoint, held under `max`, retransmissions included:
 /// a transaction's request with its responses, or an INVITE's final with the
 /// ACK it draws, since the final is re-sent until its ACK arrives (RFC 3261
-/// §13.3.1.4, §17.2.1). A copy naming no Call-ID or CSeq counts in one
-/// exchange of its own.
+/// §13.3.1.4, §17.2.1). The copies naming no Call-ID or CSeq all count in
+/// one exchange.
 struct ExchangeFaults {
     max: u8,
     faulted: Mutex<HashMap<u64, u8>>,

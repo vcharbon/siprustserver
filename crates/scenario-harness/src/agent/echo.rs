@@ -17,7 +17,7 @@ use tokio::time::Instant;
 
 mod policy;
 
-pub use policy::{EchoPolicy, Verdict, ECHO_CAP, ECHO_PACES, REFUSED_INVITE_WINDOW};
+pub use policy::{EchoPolicy, Verdict, ECHO_CAP, ECHO_PACES};
 
 /// What an echo party's run came to: the echoes it sent, and the message
 /// whose echoes reached [`ECHO_CAP`], if one did.
