@@ -112,13 +112,13 @@ fn label(e: &Elem) -> String {
 
 /// Rewrite every held callee's `Ring` into a drawn train, and, with 50 %
 /// chance, its next final into one sent as soon as RFC 3262 §3 allows (racing
-/// the PRACKs). `allow_reliable`: the leg is offered 100rel. Returns whether
-/// any element was drawn reliable.
+/// the PRACKs). `allow_reliable` of a callee's role: its leg is offered
+/// 100rel. Returns whether any element was drawn reliable.
 pub fn apply(
     rng: &mut Rng,
     call: &mut ActorCall,
     max: usize,
-    allow_reliable: bool,
+    allow_reliable: &dyn Fn(&str) -> bool,
     notes: &mut Vec<String>,
 ) -> bool {
     let mut any_reliable = false;
@@ -134,7 +134,7 @@ pub fn apply(
         let GoalStep::Ring { forks, reliable } = ring.step else { continue };
         let tags: Vec<Option<&'static str>> =
             if forks.is_empty() { vec![None] } else { forks.iter().copied().map(Some).collect() };
-        let train = draw(rng, &tags, max, allow_reliable || reliable, reliable);
+        let train = draw(rng, &tags, max, allow_reliable(actor.role) || reliable, reliable);
         any_reliable |= train.iter().any(|e| e.p.reliable);
         let line = train.iter().map(label).collect::<Vec<_>>().join(" ");
         let goals = train_goals(train, &ring);
@@ -180,12 +180,13 @@ fn race(g: &mut Goal) -> bool {
 }
 
 /// Trains on `call`'s held callees, drawn from the call's train stream of
-/// `seed`, with the caller offering 100rel when one element is reliable.
+/// `seed`, an element reliable only on a callee `allow_reliable` names
+/// ([`apply`]), with the caller offering 100rel when one element is reliable.
 pub fn draw_trains(
     seed: u64,
     call: &mut ActorCall,
     max: usize,
-    allow_reliable: bool,
+    allow_reliable: &dyn Fn(&str) -> bool,
     notes: &mut Vec<String>,
 ) {
     let mut rng = Rng::new(seed).fork("train");

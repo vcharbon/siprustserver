@@ -289,7 +289,7 @@ async fn a_train_replaces_the_ring_and_a_reliable_one_offers_100rel() {
         if call.actors.iter().all(|a| !matches!(a.disposition, Disposition::Held)) {
             continue;
         }
-        draw_trains(seed, &mut call, 30, true, &mut Vec::new());
+        draw_trains(seed, &mut call, 30, &|_| true, &mut Vec::new());
         let bob = call.actors.iter().find(|a| a.role == "bob").expect("bob");
         assert!(!bob.goals.iter().any(|g| matches!(g.step, GoalStep::Ring { .. })));
         let reliable =

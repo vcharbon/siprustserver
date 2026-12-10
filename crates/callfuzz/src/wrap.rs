@@ -74,7 +74,8 @@ impl ActorScenario for FuzzWrap {
         perturb(&mut rng, &mut call, &config, &mut notes);
         if self.config.train && self.policy.cancel_endings.is_some() {
             let max = self.config.train_max;
-            draw_trains(seed, &mut call, max, self.policy.callee_reliable, &mut notes);
+            let reliable = self.policy.callee_reliable;
+            draw_trains(seed, &mut call, max, &|_| reliable, &mut notes);
         }
         if let Some(endings) = self.policy.cancel_endings {
             if caller_cancels(&call) {
