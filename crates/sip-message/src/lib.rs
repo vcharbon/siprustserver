@@ -50,6 +50,7 @@ pub mod datagram;
 pub mod dead_notice;
 pub mod deviation;
 pub mod emergency;
+pub mod exchange;
 pub mod generators;
 pub mod hops;
 pub mod info_package;

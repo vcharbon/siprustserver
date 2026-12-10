@@ -5,9 +5,9 @@
 //! bytes need be UTF-8 (a field the datagram lacks, or holds in bytes that
 //! are not UTF-8, is `None`), so a start line that is not UTF-8 leaves the
 //! method and status `None` and the headers still read. Every reader of a
-//! datagram's transaction and dialog keys (Call-ID, CSeq, top Via branch, To
-//! tag, RSeq/RAck) can share one identity instead of scanning the datagram
-//! again.
+//! datagram's transaction and dialog keys (Call-ID, CSeq, top Via branch,
+//! From and To tags, RSeq/RAck) can share one identity instead of scanning the
+//! datagram again.
 
 /// The identity fields of one datagram.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,6 +31,8 @@ pub struct Identity<'a> {
     /// The RAck CSeq-num of a PRACK: the CSeq of the request whose
     /// provisional it acknowledges (RFC 3262 §7.2).
     pub rack_cseq: Option<u32>,
+    /// The From `tag` parameter.
+    pub from_tag: Option<&'a str>,
     /// The To `tag` parameter.
     pub to_tag: Option<&'a str>,
     /// The `branch` parameter of the top Via (RFC 3261 §17 transaction key),
@@ -59,7 +61,8 @@ pub fn identity(raw: &[u8]) -> Identity<'_> {
     }
     let provisional = id.status.is_some_and(|s| (101..200).contains(&s));
     let prack = id.method == Some("PRACK");
-    let (mut cseq, mut rseq, mut rack, mut to, mut via) = (false, false, false, false, false);
+    let (mut cseq, mut rseq, mut rack) = (false, false, false);
+    let (mut from, mut to, mut via) = (false, false, false);
     each_row(head, |line| {
         let Some(colon) = line.iter().position(|&b| b == b':') else { return };
         let name = trim(line.get(..colon).unwrap_or_default());
@@ -83,6 +86,9 @@ pub fn identity(raw: &[u8]) -> Identity<'_> {
             let mut words = words(value);
             id.rack_rseq = words.next().and_then(number);
             id.rack_cseq = words.next().and_then(number);
+        } else if !from && is(&[b"from", b"f"]) {
+            from = true;
+            id.from_tag = tag(value);
         } else if !to && is(&[b"to", b"t"]) {
             to = true;
             id.to_tag = tag(value);
@@ -195,6 +201,7 @@ mod tests {
                 reliable: false,
                 rack_rseq: None,
                 rack_cseq: None,
+                from_tag: Some("a1"),
                 to_tag: Some("b1"),
                 branch: Some("z9hG4bK1"),
             }
