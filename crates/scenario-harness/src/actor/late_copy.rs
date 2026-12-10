@@ -5,14 +5,15 @@
 //!
 //! - A callee's final to an INVITE, past its first send: a non-2xx before
 //!   Timer D, a 2xx before Timer M, draws the ACK again; a non-2xx past
-//!   Timer D finds no transaction and draws nothing (RFC 6026 §8.9). A 2xx is
-//!   never copied past Timer M: a dialog still up takes it.
-//! - A caller's INVITE, before Timer I past its ACK of a non-2xx final, or
-//!   before Timer L past its first 2xx: its transaction absorbs it, or
-//!   repeats the final it sent (§17.2.1), and nothing else answers it. Past
-//!   those, it is a new request (§17.2.3, §8.2.2.2), never copied.
+//!   Timer D finds its transaction gone and draws nothing. A 2xx is never
+//!   copied past Timer M.
+//! - A caller's INVITE, before Timer I past its ACK of a non-2xx final: its
+//!   transaction absorbs it or repeats the final it sent (§17.2.1), and
+//!   nothing else answers it; before Timer L past its first 2xx: its
+//!   transaction absorbs it, and nothing answers it. Past those, it is a new
+//!   request (§17.2.3, §8.2.2.2), never copied.
 //! - A caller's ACK of a non-2xx final, before or after Timer I past its
-//!   first send: nothing but a repeat of that final answers it.
+//!   first send: nothing answers it.
 //!
 //! The copy holds the call's settle open from the endpoint's start until it is
 //! judged, or until the call ends with nothing it could repeat.
@@ -25,7 +26,7 @@ use super::ledger::{ObligationKey, ObligationKind};
 use super::pacing::Dwell;
 use super::runner::ActorState;
 use super::state::{LegPhase, Observation, ObservedState};
-use crate::absorption::{Image, KeptView};
+use crate::absorption::{Answer, Image, KeptView};
 use crate::{Agent, StepError};
 
 /// 64·T1 over UDP with T1 = 500 ms: Timer D, Timer L and Timer M (RFC 3261
@@ -110,14 +111,17 @@ impl LateCopy {
         })
     }
 
-    /// What `v` counts that this copy may draw: ACKs of a final, or answers
-    /// to the INVITE other than a repeat of its first final.
-    fn drawn(self, v: &KeptView) -> usize {
+    /// What `v` counts that this copy, sent off `hold`, may draw: ACKs of a
+    /// final, or answers to the INVITE, a repeat of its first final aside
+    /// for an INVITE copied before Timer I.
+    fn drawn(self, v: &KeptView, hold: &str) -> usize {
+        let first = v.final_in.as_ref().map(|(_, a)| a);
+        let repeat_owed =
+            |a: &&Answer| self == LateCopy::Invite && hold == "Timer I" && Some(*a) == first;
         match self {
             LateCopy::Final(_) => v.acks_in as usize,
             LateCopy::Invite | LateCopy::Ack(_) => {
-                let first = v.final_in.as_ref().map(|(_, a)| a);
-                v.invite_answers.iter().filter(|a| Some(*a) != first).count()
+                v.invite_answers.iter().filter(|a| !repeat_owed(a)).count()
             }
         }
     }
@@ -204,14 +208,14 @@ pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
     let now = Instant::now();
     match st.copies.stage.take() {
         Some(Stage::Planned { copy, at, image, hold }) if at <= now => {
-            let before = copy.drawn(&st.agent.kept());
+            let before = copy.drawn(&st.agent.kept(), hold);
             st.agent.send_copy(&image).await?;
             let judge_at = now + JUDGED_FOR;
             st.copies.stage = Some(Stage::Sent { copy, judge_at, before, hold });
             Ok(())
         }
         Some(Stage::Sent { copy, judge_at, before, hold }) if judge_at <= now => {
-            let drawn = copy.drawn(&st.agent.kept()) - before;
+            let drawn = copy.drawn(&st.agent.kept(), hold) - before;
             close(st);
             judge(st.role, copy, hold, drawn)
         }

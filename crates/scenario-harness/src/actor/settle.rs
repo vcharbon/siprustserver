@@ -6,7 +6,8 @@
 //!
 //! The ceiling is `64·T1 = 32 s` — RFC 3261 Timer B/F/H — the protocol's own
 //! bound on re-emission, so ALL recovery (the peer's and the SUT's own
-//! Timer-E/G retransmits) has completed in every case. It is not a knob.
+//! Timer-E/G retransmits) has completed in every case. It is not a knob; a
+//! party that states a dwell past its leg's end (a late copy) moves its start.
 //!
 //! **No settle-driver abstraction.** Both lanes use plain `tokio::time`.
 //! Under `#[tokio::test(start_paused)]` tokio auto-advances to the earliest

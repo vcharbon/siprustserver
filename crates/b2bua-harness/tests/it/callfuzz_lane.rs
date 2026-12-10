@@ -255,7 +255,7 @@ async fn fuzzed_calls_through_the_b2bua() {
         contact_pct: knob("CALLFUZZ_CONTACT").unwrap_or(FuzzConfig::default().contact_pct),
         tel_pct: knob("CALLFUZZ_TEL").unwrap_or(FuzzConfig::default().tel_pct),
         stray_pct: knob("CALLFUZZ_STRAY").unwrap_or(FuzzConfig::default().stray_pct),
-        copy_pct: knob("CALLFUZZ_COPY").unwrap_or(FuzzConfig::default().copy_pct),
+        copy_pct: knob("CALLFUZZ_COPY").unwrap_or(4),
         log_draws: knob("CALLFUZZ_LOG_DRAWS") == Some(1),
         ..FuzzConfig::default()
     };
