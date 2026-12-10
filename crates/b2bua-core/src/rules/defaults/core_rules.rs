@@ -203,12 +203,12 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
         // re-INVITE awaiting its final (§14.1 rule 1), or a 2xx un-ACKed on
         // either face: one we sent awaiting the peer's ACK, one we took whose
         // relayed ACK has not left (§14.1 rule 2; RFC 6026 *Accepted*) →
-        // refuse the newcomer. Relaying it instead would
-        // reset that face's ACK obligation and strand the answerer's 2xx. The
-        // peer-dialog arm keeps the B2BUA from emitting its own overtaking
-        // INVITE toward a face whose prior INVITE transaction has not
-        // finished. Matches INBOUND INVITEs only, so a rule originating its
-        // own re-INVITE is unaffected. More specific than `relay-reinvite`
+        // refuse the newcomer; so does an UPDATE or PRACK offer of ours there
+        // unanswered (RFC 3264 §4). Relaying it would reset that face's ACK
+        // obligation and strand the answerer's 2xx. The peer-dialog arm keeps
+        // the B2BUA from emitting its own overtaking INVITE toward a face whose
+        // prior INVITE transaction has not finished. Matches INBOUND INVITEs
+        // only: an own re-INVITE is unaffected. More specific than `relay-reinvite`
         // (no filter), so it wins on glare. The answer follows what is open
         // (`GlareRefusal`, §14.2): 500 when the sender's own INVITE has no
         // final, else 491.
@@ -221,8 +221,8 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
         // UPDATE glare (RFC 3311 §5.2, `RuleContext::update_refusal`): 500 over
         // the sender's UPDATE awaiting its final, whatever the body; an offer
         // draws 500 over the sender's open INVITE offer and 491 over this
-        // stack's (`open_offer`). Refused, it is never relayed. It outranks the
-        // 491 of an unready peer.
+        // stack's, relayed or its own (`open_offer`). Refused, it is never
+        // relayed. It outranks the 491 of an unready peer.
         rule(
             "update-glare",
             &["relay-update", "update-peer-unavailable"],

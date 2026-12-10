@@ -269,6 +269,7 @@ impl ActionExecutor<'_> {
         let record = call::RequestRecord {
             origin: call::RequestOrigin::Own,
             sent: Some(super::request_record::sent_request(&out_req, &dest)),
+            offered: relay::carries_sdp(&out_req),
             relayed_by: self.owners.this.clone(),
             author: self.turn.rule.map(str::to_string),
             invite: Some(call::InviteExchange { retries_left: retries, ..Default::default() }),

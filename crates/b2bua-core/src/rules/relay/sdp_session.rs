@@ -345,7 +345,7 @@ fn continue_session(
 /// Count the offer/answer exchange `req`, received from `leg_id`'s peer,
 /// opens: an INVITE, offerless included (RFC 3264 §5), unless it meets
 /// [`call::helpers::invite_glare`]; an UPDATE carrying a description unless
-/// it meets an UPDATE of that peer awaiting its final or an open INVITE offer
+/// it meets an UPDATE of that peer awaiting its final or an open offer
 /// ([`b2bua_sdk::open_offer::open_offer`], RFC 3311 §5.2). Nothing else.
 /// `source` is the dialog the request names, as the dialog gate resolved it.
 pub fn note_request(call: &mut Call, leg_id: &str, req: &SipRequest, source: Option<&DialogId>) {

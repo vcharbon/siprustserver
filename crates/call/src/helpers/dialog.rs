@@ -129,10 +129,12 @@ pub fn invite_in_progress(call: &Call, leg_id: &str, id: &DialogId) -> Option<In
 /// ([`invite_transaction_open`]) on that dialog or on the dialog its relay
 /// would be regenerated on ([`relay_peer_dialog`]), or the dialog-creating
 /// INVITE of either leg still without a final: the sender's own, or the relay
-/// target's, whose early dialog the relay would ride.
+/// target's, whose early dialog the relay would ride. An offer this side made
+/// on the sender's dialog in an UPDATE or a PRACK, still unanswered
+/// ([`request_offer_unanswered`]), holds it as well (RFC 3264 §4).
 pub fn invite_glare(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
     let named = named_dialog(call, source_leg_id, source);
-    named.is_some_and(invite_transaction_open)
+    named.is_some_and(|d| invite_transaction_open(d) || request_offer_unanswered(d))
         || (named.is_some() && source_initial_invite_unanswered(call, source_leg_id))
         || relay_peer_dialog(call, source_leg_id, source).is_some_and(|(leg, d)| {
             invite_transaction_open(d) || initial_invite_unanswered(call, leg)
@@ -192,6 +194,13 @@ pub fn sender_invite_unacknowledged(
 pub fn peer_update_pending(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
     relay_peer_dialog(call, source_leg_id, source)
         .is_some_and(|(_, d)| d.requests.iter().any(|p| p.is_relay() && p.method == "UPDATE"))
+}
+
+/// Whether an UPDATE or a PRACK this side sent on `dialog`, relayed or its
+/// own, carried an offer and awaits its final: an offer of this side's that
+/// the peer has not answered (RFC 3311 §5.2).
+pub fn request_offer_unanswered(dialog: &Dialog) -> bool {
+    dialog.requests.iter().any(|r| r.is_sent() && !r.is_invite() && r.offered)
 }
 
 // ── Per-dialog SDP cache ────────────────────────────────────────────────────

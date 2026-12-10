@@ -79,7 +79,8 @@ pub use decision_log::mark_decision;
 pub use dialog::{
     advance_peer_cseq, bump_our_cseq, cache_sdp_on_leg_dialog, cached_sdp_for_leg_dialog,
     invite_glare, invite_in_progress, invite_transaction_open, peer_update_pending,
-    sender_invite_unacknowledged, sender_invite_unanswered, InviteInProgress,
+    request_offer_unanswered, sender_invite_unacknowledged, sender_invite_unanswered,
+    InviteInProgress,
 };
 pub use earlier_acks::{earlier_ack, earlier_ack_mut};
 pub use instants::shift_instants;
