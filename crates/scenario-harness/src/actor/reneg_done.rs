@@ -30,18 +30,18 @@ pub(super) fn complete_originated_reinvite(st: &mut ActorState<'_>, cseq: u32, n
         st.reinvite_retries = 0;
         st.sent_reinvite_txns.remove(&cseq);
         st.reinvite_ordinals.remove(&cseq);
-        let key = ObligationKey::new(st.role, ObligationKind::ReInvite, cseq);
-        st.obs.record(Observation::ResponseObserved { key }, now);
-        st.obs.record(
-            Observation::Subflow { leg: st.role, name: SUBFLOW_RENEG, to: SubflowState::Confirmed },
-            now,
-        );
         let dialog = st
             .dialogs
             .confirmed
             .as_ref()
             .map(|d| (d.local_tag().to_string(), d.remote_tag().to_string()))
             .unwrap_or_default();
+        let key = ObligationKey::on_dialog(st.role, ObligationKind::ReInvite, cseq, &dialog.1);
+        st.obs.record(Observation::ResponseObserved { key }, now);
+        st.obs.record(
+            Observation::Subflow { leg: st.role, name: SUBFLOW_RENEG, to: SubflowState::Confirmed },
+            now,
+        );
         st.obs.record(Observation::RenegCompleted { leg: st.role, dialog, cseq }, now);
         st.feed.on_reinvite_ok.stamp(st.ctx);
     }

@@ -210,6 +210,7 @@ pub(super) fn note_uas_answered(st: &mut ActorState<'_>, uas: &ServerTxn) {
     dialog.set_shared_cseq_dev(st.cseq_dev.clone());
     // A call that fails from here leaves the leg confirmed: teardown BYEs it,
     // as a UAS whose 2xx is never ACKed must (§13.3.1.4).
+    let key = ObligationKey::on_dialog(st.role, ObligationKind::ReInvite, cseq, dialog.local_tag());
     st.scope.set_confirmed(dialog.clone());
     st.dialogs.confirmed = Some(dialog);
     st.obs.record(
@@ -217,10 +218,7 @@ pub(super) fn note_uas_answered(st: &mut ActorState<'_>, uas: &ServerTxn) {
         now,
     );
     st.obs.record(
-        Observation::RequestSent {
-            key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),
-            detail: "answered 2xx awaiting ACK".to_string(),
-        },
+        Observation::RequestSent { key, detail: "answered 2xx awaiting ACK".to_string() },
         now,
     );
 }

@@ -110,7 +110,12 @@ async fn send(st: &mut ActorState<'_>, held: HeldPrack) -> Result<(), StepError>
     let now = Instant::now();
     st.obs.record(
         Observation::RequestSent {
-            key: ObligationKey::new(st.role, ObligationKind::Prack, request.cseq().seq()),
+            key: ObligationKey::on_dialog(
+                st.role,
+                ObligationKind::Prack,
+                request.cseq().seq(),
+                request.to().tag().unwrap_or_default(),
+            ),
             detail: "prack awaiting 200".to_string(),
         },
         now,

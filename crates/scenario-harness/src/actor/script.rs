@@ -290,7 +290,12 @@ pub(super) async fn drive_respond(
             }
             st.obs.record(
                 Observation::RequestSent {
-                    key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),
+                    key: ObligationKey::on_dialog(
+                        st.role,
+                        ObligationKind::ReInvite,
+                        cseq,
+                        txn.request().to().tag().unwrap_or_default(),
+                    ),
                     detail: "realign 200 awaiting ACK".to_string(),
                 },
                 now,

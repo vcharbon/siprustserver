@@ -306,7 +306,9 @@ pub(super) async fn originate_reinvite(
         }
         let txn = req.try_send().await?;
         let cseq = dialog.local_cseq();
-        (ObligationKey::new(st.role, ObligationKind::ReInvite, cseq), dialog.clone(), txn)
+        let key =
+            ObligationKey::on_dialog(st.role, ObligationKind::ReInvite, cseq, dialog.remote_tag());
+        (key, dialog.clone(), txn)
     };
     st.sent_reinvites.insert(key.cseq);
     st.sent_reinvite_txns.insert(key.cseq, txn);
@@ -348,7 +350,9 @@ pub(super) async fn originate_update(st: &mut ActorState<'_>) -> Result<(), Step
         let _upd =
             dialog.send_request(InDialogMethod::Update).framed(framing, &offer).try_send().await?;
         let cseq = dialog.local_cseq();
-        (ObligationKey::new(st.role, ObligationKind::Update, cseq), dialog.clone())
+        let key =
+            ObligationKey::on_dialog(st.role, ObligationKind::Update, cseq, dialog.remote_tag());
+        (key, dialog.clone())
     };
     st.sent_updates.insert(key.cseq);
     st.scope.set_confirmed(dialog_clone); // refresh so a teardown BYE stays valid

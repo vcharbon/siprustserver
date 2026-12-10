@@ -113,7 +113,12 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
                 // The 202 arrives through the reactor (recv_any) — the returned
                 // transaction handle is not awaited on.
                 let (_txn, request) = refer.try_send_with_request().await?;
-                let key = ObligationKey::new(st.role, ObligationKind::Refer, request.cseq().seq());
+                let key = ObligationKey::on_dialog(
+                    st.role,
+                    ObligationKind::Refer,
+                    request.cseq().seq(),
+                    request.to().tag().unwrap_or_default(),
+                );
                 (key, dialog.clone(), request)
             };
             // The REFER's only receiver is the SUT itself (it builds the C leg),
@@ -257,7 +262,12 @@ async fn hang_up(
         req = req.with_header(name, value);
     }
     req.try_send().await?;
-    let key = ObligationKey::new(st.role, ObligationKind::Bye, dialog.local_cseq());
+    let key = ObligationKey::on_dialog(
+        st.role,
+        ObligationKind::Bye,
+        dialog.local_cseq(),
+        dialog.remote_tag(),
+    );
     let dialog = dialog.clone();
     st.scope.set_confirmed(dialog);
     st.obs.record(Observation::RequestSent { key, detail: "hangup".to_string() }, now);

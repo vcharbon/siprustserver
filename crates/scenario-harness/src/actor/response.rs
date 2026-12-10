@@ -62,7 +62,12 @@ async fn absorb_establishing_provisional(
             st.offers.prack_sent(resp, req.cseq().seq());
             st.obs.record(
                 Observation::RequestSent {
-                    key: ObligationKey::new(st.role, ObligationKind::Prack, req.cseq().seq()),
+                    key: ObligationKey::on_dialog(
+                        st.role,
+                        ObligationKind::Prack,
+                        req.cseq().seq(),
+                        req.to().tag().unwrap_or_default(),
+                    ),
                     detail: "prack awaiting 200".to_string(),
                 },
                 now,
@@ -221,7 +226,12 @@ fn update_491(st: &mut ActorState<'_>, resp: &SipResponse, now: Instant) -> bool
     }
     st.obs.record(
         Observation::ResponseObserved {
-            key: ObligationKey::new(st.role, ObligationKind::Update, resp.cseq().seq()),
+            key: ObligationKey::on_dialog(
+                st.role,
+                ObligationKind::Update,
+                resp.cseq().seq(),
+                resp.to().tag().unwrap_or_default(),
+            ),
         },
         now,
     );
@@ -323,7 +333,12 @@ pub(super) async fn react_response(
             st.reinvite_ordinals.remove(&resp.cseq().seq());
             st.obs.record(
                 Observation::ResponseObserved {
-                    key: ObligationKey::new(st.role, ObligationKind::ReInvite, resp.cseq().seq()),
+                    key: ObligationKey::on_dialog(
+                        st.role,
+                        ObligationKind::ReInvite,
+                        resp.cseq().seq(),
+                        resp.to().tag().unwrap_or_default(),
+                    ),
                 },
                 now,
             );

@@ -267,6 +267,12 @@ pub(super) async fn react_in_dialog_request(
             // never-opened key is a harmless no-op.
             let already_terminated =
                 st.obs.with_snapshot(|s| s.leg(st.role).phase() == LegPhase::Terminated);
+            let answered = ObligationKey::on_dialog(
+                st.role,
+                ObligationKind::ReInvite,
+                cseq,
+                uas.request().to().tag().unwrap_or_default(),
+            );
             if already_terminated {
                 st.obs.record(
                     Observation::ResponseObserved {
@@ -274,21 +280,11 @@ pub(super) async fn react_in_dialog_request(
                     },
                     now,
                 );
-                st.obs.record(
-                    Observation::ResponseObserved {
-                        key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),
-                    },
-                    now,
-                );
+                st.obs.record(Observation::ResponseObserved { key: answered }, now);
                 st.pending_reject_acks.retain(|p| p.key.cseq != cseq);
                 return Ok(());
             }
-            st.obs.record(
-                Observation::ResponseObserved {
-                    key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),
-                },
-                now,
-            );
+            st.obs.record(Observation::ResponseObserved { key: answered }, now);
             st.offered_in_2xx.remove(&cseq);
             if st.answered_reinvites.remove(&cseq) {
                 // The ACK to a realign re-INVITE we answered — the sub-flow the
@@ -520,9 +516,10 @@ pub(super) async fn answer_reoffer(
     if uas.request().body().is_empty() {
         st.offered_in_2xx.insert(cseq);
     }
+    let local_tag = uas.request().to().tag().unwrap_or_default();
     st.obs.record(
         Observation::RequestSent {
-            key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),
+            key: ObligationKey::on_dialog(st.role, ObligationKind::ReInvite, cseq, local_tag),
             detail: "realign 200 awaiting ACK".to_string(),
         },
         now,
