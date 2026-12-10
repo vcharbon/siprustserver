@@ -60,6 +60,27 @@ async fn a_request_is_echoed_on_each_final_and_an_answerer_answering_every_echo_
     assert_eq!(stats.echo_overrun_calls(), vec!["echo1@h".to_string()]);
 }
 
+/// An INVITE a non-2xx final answered is echoed on each such final within
+/// the window past the first, never after: its answerer keeps no
+/// transaction to absorb a later copy.
+#[tokio::test(start_paused = true)]
+async fn a_refused_invite_is_echoed_only_within_its_window() {
+    use super::echo::REFUSED_INVITE_WINDOW;
+    let mut echo = Echo::new(Duration::ZERO);
+    let invite = message("INVITE sip:b@127.0.0.1 SIP/2.0", "z9hG4bK-r1", "1 INVITE");
+    let dst: SocketAddr = "127.0.0.1:5080".parse().unwrap();
+    let sent = Sent { bytes: invite.clone().into(), dst, count: None };
+    echo.on_outbound(Datagram::sniff(&invite).id(), &sent);
+    let busy = message("SIP/2.0 486 Busy Here", "z9hG4bK-r1", "1 INVITE");
+    let echoed =
+        |echo: &mut Echo| matches!(echo.on_inbound(Datagram::sniff(&busy).id()), Verdict::Echo(_));
+    assert!(echoed(&mut echo), "the first refusal");
+    tokio::time::advance(REFUSED_INVITE_WINDOW).await;
+    assert!(echoed(&mut echo), "a copy at the window's end");
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(!echoed(&mut echo), "a copy past the window");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "slow lane: loadgen"]
 async fn a_final_to_an_invite_is_echoed_on_its_ack_and_a_bounded_answerer_is_no_overrun() {

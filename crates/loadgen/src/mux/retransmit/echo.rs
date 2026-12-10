@@ -5,12 +5,16 @@
 //! message up to the ladder's re-sends at any pace and past them at most one
 //! per T1 within 64·T1 (RFC 3261 §13.3.1.4, §17.2.1, §17.2.2; ADR-0063 §1),
 //! so the echoes of one message stay under [`ECHO_CAP`]. Reaching it is an
-//! overrun: the answerer loops with the peer.
+//! overrun: the answerer loops with the peer. An INVITE a non-2xx final
+//! answered is echoed only within [`REFUSED_INVITE_WINDOW`] of that final: its
+//! answerer keeps the transaction only T4 past the ACK (RFC 3261 §17.2.1,
+//! Timer I), and a copy after it is a new INVITE.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use sip_message::sniff::Identity;
+use tokio::time::Instant;
 
 use super::resender::Sent;
 use super::txn_key;
@@ -24,6 +28,10 @@ pub(super) const ECHO_CAP: u32 = 80;
 /// where a compliant answerer answers every copy until 64·T1.
 pub(crate) const PACES: [Duration; 2] = [Duration::ZERO, Duration::from_millis(600)];
 
+/// How long past its first non-2xx final an INVITE is still echoed: well
+/// inside the answerer's T4 (5 s) past the ACK, a held copy's delay included.
+pub(super) const REFUSED_INVITE_WINDOW: Duration = Duration::from_secs(1);
+
 /// An echo peer's messages and the echoes each drew.
 pub(super) struct Echo {
     pub(super) pace: Duration,
@@ -32,6 +40,8 @@ pub(super) struct Echo {
     /// Our requests other than ACK, by transaction.
     requests: HashMap<u64, Sent>,
     echoes: HashMap<u64, u32>,
+    /// When our INVITE first drew a non-2xx final, by transaction.
+    refused: HashMap<u64, Instant>,
     overrun: bool,
 }
 
@@ -55,6 +65,7 @@ impl Echo {
             finals: HashMap::new(),
             requests: HashMap::new(),
             echoes: HashMap::new(),
+            refused: HashMap::new(),
             overrun: false,
         }
     }
@@ -86,6 +97,12 @@ impl Echo {
                 return Verdict::None;
             };
             let key = txn_key(branch, method);
+            if method == "INVITE" && id.status.is_some_and(|s| s >= 300) {
+                let first = *self.refused.entry(key).or_insert_with(Instant::now);
+                if first.elapsed() > REFUSED_INVITE_WINDOW {
+                    return Verdict::None;
+                }
+            }
             (key, self.requests.get(&key))
         } else {
             return Verdict::None;
