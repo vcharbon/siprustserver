@@ -62,7 +62,7 @@ pub(super) fn judge(who: &str, mark: &str, resp: &SipResponse) -> Result<(), Ste
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::actor) mod tests {
     use sip_message::parser::custom::CustomParser;
     use sip_message::{SipMessage, SipParser};
 
@@ -72,7 +72,7 @@ mod tests {
         CustomParser::new().parse(text.replace('\n', "\r\n").as_bytes()).expect("parses")
     }
 
-    fn options(mark: &str) -> SipRequest {
+    pub(in crate::actor) fn options(mark: &str) -> SipRequest {
         let text = format!(
             "OPTIONS sip:bob@192.0.2.2 SIP/2.0\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\n\
              From: <sip:alice@192.0.2.1>;tag=a\nTo: <sip:bob@192.0.2.2>;tag=b\nCall-ID: c\n\
@@ -84,7 +84,7 @@ mod tests {
         }
     }
 
-    fn answer(status: u16, echo: Option<&str>) -> SipResponse {
+    pub(in crate::actor) fn answer(status: u16, echo: Option<&str>) -> SipResponse {
         let echo = echo.map(|e| format!("{PROBE_HEADER}: {e}\n")).unwrap_or_default();
         let text = format!(
             "SIP/2.0 {status} Answer\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\n\

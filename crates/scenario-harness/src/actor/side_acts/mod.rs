@@ -260,20 +260,36 @@ impl Acts {
         };
         self.expect.insert(branch.to_string(), Expect::Probe(mark));
     }
-}
 
-/// Fail when a probe this endpoint sent awaits its final as it hangs up.
-pub(super) fn no_probe_unanswered(st: &ActorState<'_>) -> Result<(), StepError> {
-    let open = st.side.expect.values().find_map(|e| match e {
-        Expect::Probe(mark) => Some(mark),
-        _ => None,
-    });
-    match open {
-        None => Ok(()),
-        Some(mark) => Err(StepError::UnexpectedKind {
-            who: st.role.to_string(),
-            detail: format!("probe {mark} unanswered as its sender hung up"),
-        }),
+    /// Judge `resp` when it is the final of a probe sent under `branch`: the
+    /// probe is answered, passing or failing; None when it is no probe's
+    /// final.
+    fn probe_final(
+        &mut self,
+        role: &'static str,
+        branch: &str,
+        resp: &SipResponse,
+    ) -> Option<Result<(), StepError>> {
+        if resp.status() < 200 || !matches!(self.expect.get(branch), Some(Expect::Probe(_))) {
+            return None;
+        }
+        let Some(Expect::Probe(mark)) = self.expect.remove(branch) else { return None };
+        Some(super::probe::judge(role, &mark, resp))
+    }
+
+    /// Fail when a probe this endpoint sent awaits its final as it hangs up.
+    pub(super) fn no_probe_unanswered(&self, role: &'static str) -> Result<(), StepError> {
+        let open = self.expect.values().find_map(|e| match e {
+            Expect::Probe(mark) => Some(mark),
+            _ => None,
+        });
+        match open {
+            None => Ok(()),
+            Some(mark) => Err(StepError::UnexpectedKind {
+                who: role.to_string(),
+                detail: format!("probe {mark} unanswered as its sender hung up"),
+            }),
+        }
     }
 }
 
@@ -285,16 +301,30 @@ pub(super) async fn answered(
     resp: &SipResponse,
 ) -> Result<bool, StepError> {
     let Some(branch) = resp.top_via().branch().map(str::to_string) else { return Ok(false) };
+    if let Some(judged) = st.side.probe_final(st.role, &branch, resp) {
+        return judged.map(|()| false);
+    }
     match st.side.expect.get(&branch) {
-        None => Ok(false),
-        Some(Expect::Probe(_)) if resp.status() < 200 => Ok(false),
-        Some(Expect::Probe(_)) => {
-            let Some(Expect::Probe(mark)) = st.side.expect.remove(&branch) else {
-                return Ok(false);
-            };
-            super::probe::judge(st.role, &mark, resp).map(|()| false)
-        }
+        None | Some(Expect::Probe(_)) => Ok(false),
         Some(Expect::Stray { .. }) => stray::answered(st, &branch, resp).map(|()| true),
         Some(Expect::Reattempt) => reattempt::answered(st, resp).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Acts;
+    use crate::actor::probe::tests::{answer, options};
+
+    /// A probe whose final has not arrived fails its sender's hang-up; its
+    /// final clears it.
+    #[test]
+    fn a_probe_unanswered_at_the_hang_up_fails() {
+        let mut acts = Acts::default();
+        acts.probe_sent(&options("alice-1"));
+        assert!(acts.no_probe_unanswered("alice").is_err());
+        let branch = options("alice-1").top_via().branch().unwrap_or_default().to_string();
+        assert!(acts.probe_final("alice", &branch, &answer(200, Some("alice-1"))).is_some());
+        assert!(acts.no_probe_unanswered("alice").is_ok());
     }
 }

@@ -243,7 +243,7 @@ async fn hang_up(
     goal: &str,
 ) -> Result<(), StepError> {
     let now = Instant::now();
-    super::side_acts::no_probe_unanswered(st)?;
+    st.side.no_probe_unanswered(st.role)?;
     super::held_acks::flush_held_acks(st).await?;
     super::answers::fire(st, None).await?;
     super::held_pracks::fire(st, None).await?;
