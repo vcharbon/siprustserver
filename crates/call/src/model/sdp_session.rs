@@ -69,7 +69,7 @@ pub struct LegSdpSession {
     /// set restated its session author's own description under that
     /// session's sess-id (a mended `o=` break, a version gap closed): the
     /// author's next ones keep each stream in its own slot, and each keeps the
-    /// held version when it repeats what the peer holds
+    /// held version when, so restated, it repeats what the peer holds
     /// ([`sent_digest`](Self::sent_digest)), in whatever exchange.
     #[serde(default)]
     pub restated_in_place: bool,

@@ -39,8 +39,9 @@
 //! only its `o=` line: each stream keeps its own slot
 //! ([`sip_message::restate_own_session`]), and mending a break is no
 //! restatement of the call's for the form policy. Each of those later ones is
-//! likewise a repeat at the held version when it describes what the peer
-//! holds, a change at the next, whatever exchange it rides and whatever
+//! likewise a repeat at the held version when, so restated, it describes what
+//! the peer holds (a stated slot the author no longer describes kept rejected
+//! as before), a change at the next, whatever exchange it rides and whatever
 //! version its author states: an author stepping its own version over an
 //! unchanged description keeps the held one, as RFC 3264 §8 allows an
 //! identical description.
@@ -269,7 +270,7 @@ fn continue_session(
         .flatten()
         .and_then(|stated| {
             let repeat = if in_place {
-                repeats_what_was_held(&leg.sdp_session, sdp)
+                repeats_what_was_held(&leg.sdp_session, sdp, &stated)
             } else {
                 carried == Carried::Answering
                     && repeats(&leg.sdp_session, author, repeat_key.as_deref())
@@ -469,10 +470,14 @@ fn keeps_held_version(state: &LegSdpSession, sdp: &[u8]) -> bool {
     }
 }
 
-/// Whether `sdp` describes, apart from its `o=` line, what the peer last
-/// received under `state`: a repeat, kept at the version the peer holds.
-fn repeats_what_was_held(state: &LegSdpSession, sdp: &[u8]) -> bool {
-    let now = parse_origin(sdp).map(|o| digest(&o.body_excluding_origin));
+/// Whether `sdp`, its author's own description restated in place over
+/// `stated`, would leave at the held version as what the peer last received
+/// under `state`, apart from the `o=` line: a repeat, kept at that version.
+/// The comparison is on the restatement, so a stated slot the author no
+/// longer describes, kept rejected, is part of the repeat.
+fn repeats_what_was_held(state: &LegSdpSession, sdp: &[u8], stated: &StatedSession) -> bool {
+    let now = restate_own_session_again(sdp, stated)
+        .and_then(|held| parse_origin(&held.sdp).map(|o| digest(&o.body_excluding_origin)));
     now.is_some() && now == state.sent_digest
 }
 
