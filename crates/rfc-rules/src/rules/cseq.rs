@@ -86,10 +86,11 @@
 //!
 //! **A forked or confirmed dialog anchors on the attempt that ESTABLISHED it**
 //! — the INVITE whose To-tagged 101-299 response carried the dialog's To tag,
-//! folded in as the set's lower anchor. A later dialog-creating INVITE on the
-//! same From tag (a new attempt once the dialog ended) is never its anchor.
-//! Where the view carried no such response, the anchor is the largest
-//! dialog-creating CSeq at or below the dialog's first in-dialog request. For
+//! folded in as the set's lower anchor. Another tag-less INVITE on the same
+//! From tag (a new attempt once the dialog ended) is never its anchor; a
+//! tag-less request of another method creates no dialog and stays one. Among
+//! those, or every tag-less request where the view carried no such response,
+//! the anchor is the largest at or below the dialog's first in-dialog request. For
 //! a plain single-attempt call that is the sole INVITE; under a deferred-auth
 //! §22.2 retry the empty-To-tag bucket holds BOTH attempts (the challenged one,
 //! whose 401 established no dialog, and the resent one), and anchoring on the
@@ -154,22 +155,8 @@ impl Obligation for CseqInDialogOrder {
         let seen = Reading::of(wire.msgs);
         let mut out = Vec::new();
         for stream in seen.streams.values() {
-            // Every dialog-CREATING request (empty To tag) on this stream: one
-            // INVITE for a plain call, both attempts under an auth retry.
-            let creating: Vec<u32> = stream
-                .dialogs
-                .get("")
-                .map(|d| d.by_cseq.keys().copied().collect())
-                .unwrap_or_default();
             for (to_tag, dlg) in &stream.dialogs {
-                // The attempts a response under this To tag answered, where
-                // the view carried one; every dialog-creating attempt else.
-                let answered: Vec<u32> =
-                    stream.established.get(to_tag).map_or_else(Vec::new, |e| {
-                        creating.iter().copied().filter(|c| e.contains(c)).collect()
-                    });
-                let anchors = if answered.is_empty() { &creating } else { &answered };
-                let mut charged = dlg.charges(to_tag, anchors);
+                let mut charged = dlg.charges(to_tag, &stream.anchors(to_tag));
                 for req in dlg.by_cseq.values().chain(dlg.reuses.iter()) {
                     out.push(Finding {
                         rule: RuleId::CseqInDialogOrder,
@@ -367,6 +354,29 @@ struct Dialog<'a> {
     /// The later new transactions that carried a CSeq already spent, in arrival
     /// order — each one a dialog CSeq that failed to advance.
     reuses: Vec<Request<'a>>,
+}
+
+impl Stream<'_> {
+    /// The CSeqs the dialog under `to_tag` may have advanced from: the stream's
+    /// tag-less requests (one INVITE for a plain call, both attempts under an
+    /// auth retry), less every INVITE that, where the view carried a response
+    /// under `to_tag` answering one, did not create this dialog. A tag-less
+    /// request of another method creates no dialog and stays a candidate.
+    fn anchors(&self, to_tag: &str) -> Vec<u32> {
+        let Some(tagless) = self.dialogs.get("") else { return Vec::new() };
+        let est = self
+            .established
+            .get(to_tag)
+            .filter(|est| tagless.by_cseq.keys().any(|c| est.contains(c)));
+        tagless
+            .by_cseq
+            .iter()
+            .filter(|(c, r)| {
+                est.is_none_or(|est| est.contains(c) || !r.method.eq_ignore_ascii_case("INVITE"))
+            })
+            .map(|(c, _)| *c)
+            .collect()
+    }
 }
 
 impl<'a> Dialog<'a> {
