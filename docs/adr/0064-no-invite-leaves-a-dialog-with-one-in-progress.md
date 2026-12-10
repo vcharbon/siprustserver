@@ -82,7 +82,10 @@ fires.
 An offer this stack sent on a dialog, relayed or its own, in an INVITE, an UPDATE or a PRACK,
 holds that dialog until the peer answers it (RFC 3264 §4). The peer's UPDATE offer on it draws
 491 (RFC 3311 §5.2) and its re-INVITE draws 491 as glare (`open_offer`, `invite_glare`); a
-bodiless UPDATE is still relayed. The executor does not refuse this stack's own re-INVITE
+bodiless UPDATE is still relayed. An offer of this stack's own holds the dialog it rides for the
+other party too: that party's offer, which would be relayed onto it, draws the same 491. A
+relay there is that party's own request, refused by its own rule (an UPDATE still unanswered
+draws 500). A description in any other method offers nothing. The executor does not refuse this stack's own re-INVITE
 toward a party whose UPDATE offer it relayed and has not answered; a rule asking for one is
 owed the wait for that final, which §3's producers do not make (they wait for an ACK only).
 

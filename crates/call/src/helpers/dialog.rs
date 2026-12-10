@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use crate::model::{Call, Dialog, DialogId, Leg};
+use crate::model::{Call, Dialog, DialogId, Leg, RequestRecord};
 
 use super::invite_records::{invite_awaits_final, relayed_invite_pending, sent_exchange};
 use super::leg::find_leg;
@@ -130,14 +130,17 @@ pub fn invite_in_progress(call: &Call, leg_id: &str, id: &DialogId) -> Option<In
 /// would be regenerated on ([`relay_peer_dialog`]), or the dialog-creating
 /// INVITE of either leg still without a final: the sender's own, or the relay
 /// target's, whose early dialog the relay would ride. An offer this side made
-/// on the sender's dialog in an UPDATE or a PRACK, still unanswered
-/// ([`request_offer_unanswered`]), holds it as well (RFC 3264 §4).
+/// in an UPDATE or a PRACK, still unanswered, holds a dialog as well (RFC 3264
+/// §4): on the sender's, relayed or its own ([`request_offer_unanswered`]); on
+/// the relay target's, its own ([`own_request_offer_unanswered`]).
 pub fn invite_glare(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
     let named = named_dialog(call, source_leg_id, source);
     named.is_some_and(|d| invite_transaction_open(d) || request_offer_unanswered(d))
         || (named.is_some() && source_initial_invite_unanswered(call, source_leg_id))
         || relay_peer_dialog(call, source_leg_id, source).is_some_and(|(leg, d)| {
-            invite_transaction_open(d) || initial_invite_unanswered(call, leg)
+            invite_transaction_open(d)
+                || initial_invite_unanswered(call, leg)
+                || own_request_offer_unanswered(d)
         })
 }
 
@@ -200,7 +203,24 @@ pub fn peer_update_pending(call: &Call, source_leg_id: &str, source: Option<&Dia
 /// own, carried an offer and awaits its final: an offer of this side's that
 /// the peer has not answered (RFC 3311 §5.2).
 pub fn request_offer_unanswered(dialog: &Dialog) -> bool {
-    dialog.requests.iter().any(|r| r.is_sent() && !r.is_invite() && r.offered)
+    unanswered_request_offers(dialog).next().is_some()
+}
+
+/// [`request_offer_unanswered`] for this stack's own requests only: what
+/// holds the dialog a peer's request would be relayed onto, where a relay is
+/// that peer's own request.
+pub fn own_request_offer_unanswered(dialog: &Dialog) -> bool {
+    unanswered_request_offers(dialog).any(RequestRecord::is_own)
+}
+
+/// The UPDATEs and PRACKs this side sent on `dialog` that carried an offer
+/// and await their finals; another method's description offers nothing
+/// (RFC 3264 §4).
+fn unanswered_request_offers(dialog: &Dialog) -> impl Iterator<Item = &RequestRecord> {
+    dialog
+        .requests
+        .iter()
+        .filter(|r| r.is_sent() && r.offered && matches!(r.method.as_str(), "UPDATE" | "PRACK"))
 }
 
 // ── Per-dialog SDP cache ────────────────────────────────────────────────────
