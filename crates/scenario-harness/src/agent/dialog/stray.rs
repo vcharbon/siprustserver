@@ -59,8 +59,9 @@ impl StrayMethod {
 /// What a stray names, read against the dialog it is sent beside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StrayAim {
-    /// A Call-ID and tags no element has seen, on the dialog's route under a
-    /// Request-URI naming the remote target's address alone.
+    /// A Call-ID and tags no element has seen, under a Request-URI naming the
+    /// remote target's address alone and no Route (a sender holding no dialog
+    /// holds no route set, RFC 3261 §12.2.1.1), sent to the dialog's next hop.
     UnknownCall,
     /// The live dialog's Call-ID, From tag and remote target, under a To tag
     /// its peer never gave.
@@ -156,7 +157,7 @@ impl Dialog {
 
 /// The dialog a stray aimed by `aim` states: `dialog` under the fresh tags
 /// and Call-ID the aim asks for; an unknown call's remote target names the
-/// next hop alone, its route set dropped.
+/// dialog's remote target address alone, its route set dropped.
 fn stray_view(
     dialog: &StackDialog,
     aim: StrayAim,
@@ -173,6 +174,7 @@ fn stray_view(
             if let Some(target) = uri_to_addr(&dialog.remote_target) {
                 view.remote_target = format!("sip:{target}");
             }
+            view.route_set.clear();
         }
         StrayAim::UnknownDialog => view.remote_tag = to_tag,
         StrayAim::EndedDialog => {}
@@ -187,4 +189,46 @@ fn stray_view(
 /// A stray the generator refused, as the step error it surfaces.
 fn built(e: impl std::fmt::Display) -> StepError {
     StepError::UnexpectedKind { who: "stray".to_string(), detail: format!("unbuilt stray: {e}") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn routed() -> StackDialog {
+        StackDialog {
+            call_id: "c1@example.com".to_string(),
+            local_tag: "a1".to_string(),
+            remote_tag: "b1".to_string(),
+            local_uri: "sip:alice@example.com".to_string(),
+            remote_uri: "sip:bob@example.com".to_string(),
+            remote_target: "sip:bob@192.0.2.20:5070;ob".to_string(),
+            local_cseq: 3,
+            route_set: vec!["<sip:192.0.2.1:5060;lr;sig=x>".to_string()],
+        }
+    }
+
+    /// An unknown call names no route set, only the remote target's address,
+    /// under the fresh Call-ID and tags: the proxy's Route signed for the
+    /// dialog's own Call-ID never rides it (RFC 3261 §12.2.1.1).
+    #[test]
+    fn an_unknown_call_carries_no_route_set() {
+        let d = routed();
+        let view = stray_view(&d, StrayAim::UnknownCall, "f".into(), "t".into(), || "c2".into());
+        assert!(view.route_set.is_empty(), "{:?}", view.route_set);
+        assert_eq!(view.remote_target, "sip:192.0.2.20:5070");
+        assert_eq!((view.call_id.as_str(), view.local_tag.as_str()), ("c2", "f"));
+        assert_eq!(view.remote_tag, "t");
+    }
+
+    /// Every aim on the dialog's own Call-ID keeps its route set.
+    #[test]
+    fn an_aim_on_the_dialogs_call_id_keeps_its_route_set() {
+        let d = routed();
+        for aim in [StrayAim::UnknownDialog, StrayAim::EndedDialog, StrayAim::ReusedCallId] {
+            let view = stray_view(&d, aim, "f".into(), "t".into(), || "c2".into());
+            assert_eq!(view.route_set, d.route_set, "{aim:?}");
+            assert_eq!(view.call_id, d.call_id, "{aim:?}");
+        }
+    }
 }
