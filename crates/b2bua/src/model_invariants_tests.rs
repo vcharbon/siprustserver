@@ -431,6 +431,7 @@ fn an_in_dialog_request_neither_answered_nor_relayed_breaks_the_answer_invariant
             cancelled: false,
             cancel_relayed: false,
             offered: false,
+            offer_crossed: None,
             offered_100rel: false,
             source_timestamp: None,
             relayed_by: Default::default(),

@@ -307,6 +307,41 @@ fn a_refusal_on_one_fork_leaves_the_other_forks_offer_a_step() {
     assert_eq!((*re_offer_msg, *prior_offer_msg), (7, 3), "fork one's own accepted offer");
 }
 
+/// The answer to that shorter offer holds the offer's one m-line (§6): the
+/// decrease is the offerer's alone.
+#[test]
+fn an_answer_following_a_shorter_offer_is_not_charged() {
+    let mut msgs = one_round(OFFER_2MEDIA, ANSWER_2MEDIA);
+    msgs.push(req(4, ALICE, BOB, "INVITE", 3, Some("bt"), Some(OFFER_1AUDIO)));
+    msgs.push(resp(5, BOB, ALICE, 200, 3, "INVITE", Some(ANSWER_1AUDIO)));
+    let f = violations(&ReOfferMLineCountMonotonic, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!((f[0].anchor, f[0].emitter.as_str()), (3, ALICE));
+}
+
+/// bob answers alice's one-stream INVITE in a reliable 183; an UPDATE takes
+/// the session to two streams; bob's 2xx to the INVITE repeats his first
+/// answer's one stream, which alice ignores (RFC 3261 §13.2.1): no decrease.
+#[test]
+fn a_final_repeating_the_answer_of_a_reliable_provisional_is_not_charged() {
+    let reliable_183 = Msg {
+        head: Some(head(&status_line(183), "Require: 100rel\r\nRSeq: 1\r\n", Some(ANSWER_1AUDIO))),
+        ..resp(2, BOB, ALICE, 183, 1, "INVITE", Some(ANSWER_1AUDIO))
+    };
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, Some(OFFER_1AUDIO)),
+        reliable_183,
+        req(3, ALICE, BOB, "PRACK", 2, Some("bt"), None),
+        resp(4, BOB, ALICE, 200, 2, "PRACK", None),
+        req(5, ALICE, BOB, "UPDATE", 3, Some("bt"), Some(OFFER_2MEDIA)),
+        resp(6, BOB, ALICE, 200, 3, "UPDATE", Some(ANSWER_2MEDIA)),
+        resp(7, BOB, ALICE, 200, 1, "INVITE", Some(ANSWER_1AUDIO)),
+        req(8, ALICE, BOB, "ACK", 1, Some("bt"), None),
+    ];
+    let f = violations(&ReOfferMLineCountMonotonic, &msgs);
+    assert!(f.is_empty(), "{f:?}");
+}
+
 // ---- payload-type-mapping-stable ------------------------------------
 
 #[test]

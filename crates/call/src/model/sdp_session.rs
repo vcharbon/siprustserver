@@ -38,17 +38,19 @@ pub struct LegSdpSession {
     /// description going back to that leg is put in its stream order.
     pub sent_slots_author: Option<String>,
     /// For that restatement: [`exchanges_opened`](Self::exchanges_opened) at
-    /// the time and the `o=` value of the description it was made from. The
-    /// same author's same version in no newer exchange of the peer is a
-    /// repeat, restated at the same version; only a response by that author
-    /// can repeat the recorded key.
+    /// the time and the `o=` value of the description it was made from.
+    /// Unless [`restated_in_place`](Self::restated_in_place), the same
+    /// author's same version in no newer exchange of the peer is a repeat,
+    /// restated at the same version; only a response by that author can
+    /// repeat the recorded key.
     pub restated_from: Option<String>,
     /// Offer/answer exchanges the leg's peer opened, counted on receipt: each
     /// INVITE, offerless included, not meeting glare, and each UPDATE with a
     /// description meeting no UPDATE of that peer awaiting its final and no
     /// open INVITE offer (`b2bua_sdk::open_offer`). An
     /// increment means only that the next restatement on the leg is a new
-    /// version; it does not mean an offer arrived or was accepted.
+    /// version, unless [`restated_in_place`](Self::restated_in_place); it
+    /// does not mean an offer arrived or was accepted.
     pub exchanges_opened: u32,
     /// The leg whose peer's own session the dialog carries; `None` when it is
     /// a session this stack opened (or none yet).
@@ -66,13 +68,34 @@ pub struct LegSdpSession {
     /// Every restatement on the dialog since [`restated`](Self::restated) was
     /// set restated its session author's own description under that
     /// session's sess-id (a mended `o=` break, a version gap closed): the
-    /// author's next ones keep each stream in its own slot.
+    /// author's next ones keep each stream in its own slot, and each keeps the
+    /// held version when, so restated, it repeats what the peer holds
+    /// ([`sent_digest`](Self::sent_digest)), in whatever exchange.
     #[serde(default)]
     pub restated_in_place: bool,
     /// The `o=` value of the session author's last description that crossed
     /// the dialog, as the author wrote it.
     #[serde(default)]
     pub author_origin: Option<String>,
+    /// The last description this leg's peer wrote that left on another leg:
+    /// the description an answer to the peer's offer is laid on (RFC 3264 §6).
+    /// `None` where the peer's last one could not be read.
+    #[serde(default)]
+    pub peer_described: Option<Box<PeerDescribed>>,
+}
+
+/// A description a leg's peer wrote, and where its streams went as it left
+/// on another leg.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerDescribed {
+    /// Its `o=` value, as the peer wrote it.
+    pub origin: String,
+    /// Its `m=` values, as the peer wrote them, in order.
+    pub media: Vec<String>,
+    /// For each of them, its position in the description as it left, put in
+    /// the stream order of the author it went back to; `None` for one taken
+    /// out there.
+    pub order: Vec<Option<u32>>,
 }
 
 impl LegSdpSession {

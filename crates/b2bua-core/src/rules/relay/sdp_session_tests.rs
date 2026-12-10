@@ -6,7 +6,7 @@ use sip_message::header::{HeaderValue, MediaType};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{description_at, DescriptionAt, Method, SipMessage, SipParser, SipStr};
 
-use super::{continue_on_leg, Author, Carried};
+use super::{continue_on_leg, Answers, Author, Carried};
 use crate::config::{AsWritten, B2buaConfig, SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::initial_invite::build_initial_call;
 use crate::rules::relay::{adopt_confirmed_dialog, next_origin_in_dialog};
@@ -75,6 +75,7 @@ fn send_in(
         None,
         author,
         carried,
+        Answers::Nothing,
         body.as_bytes().to_vec(),
         Some(DescriptionAt::whole(body.len())),
         policy(form),
@@ -88,7 +89,9 @@ fn in_f1(c: &mut Call, author: Author<'_>, carried: Carried, body: &str) -> Stri
     let f1 = call::DialogId { our_tag: String::new(), peer_tag: "f1".into() };
     let body = body.as_bytes().to_vec();
     let whole = Some(DescriptionAt::whole(body.len()));
-    let out = continue_on_leg(c, "b-1", Some(&f1), author, carried, body, whole, &AsWritten);
+    let nothing = Answers::Nothing;
+    let out =
+        continue_on_leg(c, "b-1", Some(&f1), author, carried, nothing, body, whole, &AsWritten);
     String::from_utf8(out).unwrap()
 }
 
@@ -713,7 +716,8 @@ fn framed(sdp: &str) -> String {
 fn send_framed(call: &mut Call, to: &str, carried: Carried, body: &str) -> String {
     let at = description_at(&mixed(), None, body.as_bytes());
     let bytes = body.as_bytes().to_vec();
-    let out = continue_on_leg(call, to, None, Author::Leg("b-2"), carried, bytes, at, &AsWritten);
+    let (from, nothing) = (Author::Leg("b-2"), Answers::Nothing);
+    let out = continue_on_leg(call, to, None, from, carried, nothing, bytes, at, &AsWritten);
     String::from_utf8(out).unwrap()
 }
 
@@ -763,6 +767,7 @@ fn a_description_located_in_another_body_leaves_it_as_written() {
         None,
         Author::Leg("b-2"),
         Carried::InDialog,
+        Answers::Nothing,
         bytes,
         at,
         &AsWritten,

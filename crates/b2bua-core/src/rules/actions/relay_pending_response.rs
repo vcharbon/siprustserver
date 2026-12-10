@@ -147,6 +147,10 @@ impl ActionExecutor<'_> {
                 dialog.as_ref(),
                 relay::Author::Leg(source_leg_id),
                 relay::Carried::answering(&Method::from_wire(&r.cseq_method), status),
+                pending
+                    .offer_crossed
+                    .as_deref()
+                    .map_or(relay::Answers::Nothing, relay::Answers::Crossed),
                 r.body.clone(),
                 relay::description_in(&r.body, r.content_type.as_ref(), &transparent_headers),
                 self.config.sdp_form.as_ref(),

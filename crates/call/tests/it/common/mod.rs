@@ -66,6 +66,12 @@ fn dialog(
         source_call_id: source_call_id.to_string(),
         source_from: "<sip:alice@example.com>;tag=alice-001".into(),
         source_to: "<sip:bob@example.com>;tag=b2bua-aleg".into(),
+        offered: true,
+        offer_crossed: Some(Box::new(PeerDescribed {
+            origin: "alice 101 5 IN IP4 198.51.100.7".into(),
+            media: vec!["audio 10000 RTP/AVP 8".into()],
+            order: vec![Some(0)],
+        })),
         ..RequestRecord::relayed("INVITE", cseq + 9, cseq + 9)
     });
     d.cached_sdp = cached_sdp.then(|| SDP_BODY.to_vec());
@@ -168,6 +174,11 @@ fn representative_a_leg() -> Leg {
             has_restated: true,
             restated_in_place: true,
             author_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
+            peer_described: Some(Box::new(PeerDescribed {
+                origin: "alice 101 4 IN IP4 198.51.100.7".into(),
+                media: vec!["audio 10000 RTP/AVP 8".into(), "video 10002 RTP/AVP 96".into()],
+                order: vec![Some(0), None],
+            })),
         },
     };
     a_leg.dialogs.confirmed_mut().expect("the answered dialog").fronts =

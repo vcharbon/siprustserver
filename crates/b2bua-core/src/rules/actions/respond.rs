@@ -84,6 +84,12 @@ impl ActionExecutor<'_> {
                 dialog.as_ref(),
                 relay::Author::Stack,
                 relay::Carried::of(req.method(), Some(status), req.to().tag().is_some()),
+                match req.sdp() {
+                    Some(offer) if matches!(req.method(), Method::Invite | Method::Update) => {
+                        relay::Answers::Offer(offer)
+                    }
+                    _ => relay::Answers::Nothing,
+                },
                 body.to_vec(),
                 relay::description_in(body, content_type.as_ref(), &extra_headers),
                 self.config.sdp_form.as_ref(),

@@ -92,6 +92,8 @@ export interface SdpDifference {
   readonly originNotContinued?: true
   /** Set on a `session:o=` row the caller read as a sess-version the capture skips where the replay steps by one. */
   readonly versionStepOne?: true
+  /** Set on a `session:o=` row the caller read as a break of the capture's session the replay mends. */
+  readonly originBreakMended?: true
 }
 
 const DIRECTION = "a=direction"
@@ -272,6 +274,7 @@ const markOrigin = (d: SdpDifference, origin: OriginReading): SdpDifference => {
   if (origin === "minted") return { ...d, mintedOrigin: true }
   if (origin === "not-continued") return { ...d, originNotContinued: true }
   if (origin === "version-step-one") return { ...d, versionStepOne: true }
+  if (origin === "break-mended") return { ...d, originBreakMended: true }
   return d
 }
 

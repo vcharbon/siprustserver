@@ -117,7 +117,7 @@ pub use relay_owner::RelayOwner;
 pub use request_record::{
     DialogUsage, HostPort, RequestOrigin, RequestRecord, SentRequest, KEEPALIVE_AUTHOR,
 };
-pub use sdp_session::LegSdpSession;
+pub use sdp_session::{LegSdpSession, PeerDescribed};
 pub use services::{
     ExtMap, PendingResync, PromotePemState, RelayFirst18xState, ReleaseEventKind, ReroutePhase,
     RerouteState, TransferPhase, TransferState,

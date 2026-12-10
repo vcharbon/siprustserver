@@ -82,6 +82,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
                     cancel_relayed: false,
                     offered_100rel: false,
                     offered: false,
+                    offer_crossed: None,
                     source_timestamp,
                     relayed_by: Default::default(),
                     author,

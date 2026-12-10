@@ -84,6 +84,9 @@ pub fn response_to_a_leg(
         dialog.as_ref(),
         author,
         super::sdp_session::Carried::of(&Method::Invite, Some(status), false),
+        a_leg_invite.sdp().map_or(super::sdp_session::Answers::Nothing, |offer| {
+            super::sdp_session::Answers::Offer(offer)
+        }),
         body,
         description,
         // An opening description (the INVITE's own responses) consults no policy.

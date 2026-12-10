@@ -1,6 +1,6 @@
 //! The proptest strategy of a leg's session state ([`LegSdpSession`]).
 
-use call::model::LegSdpSession;
+use call::model::{LegSdpSession, PeerDescribed};
 use proptest::prelude::*;
 
 pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
@@ -17,7 +17,11 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
             proptest::option::of("[a-z0-9 .]{1,40}"),
             any::<bool>(),
         ),
-        (any::<bool>(), proptest::option::of("[a-z0-9 .]{1,40}")),
+        (
+            any::<bool>(),
+            proptest::option::of("[a-z0-9 .]{1,40}"),
+            proptest::option::of(arb_peer_described()),
+        ),
     )
         .prop_map(
             |(
@@ -29,7 +33,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
                 session_id,
                 (restated, exchanges_opened, has_restated),
                 (sent_digest, absorbed_origin, sent_canonical),
-                (restated_in_place, author_origin),
+                (restated_in_place, author_origin, peer_described),
             )| {
                 LegSdpSession {
                     sent_origin,
@@ -47,7 +51,17 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
                     has_restated,
                     restated_in_place,
                     author_origin,
+                    peer_described: peer_described.map(Box::new),
                 }
             },
         )
+}
+
+fn arb_peer_described() -> impl Strategy<Value = PeerDescribed> {
+    (
+        "[a-z0-9 .]{1,40}",
+        proptest::collection::vec("[a-z]{1,8} [0-9]{1,5} [A-Z/]{1,8} [0-9 ]{1,12}", 0..3),
+        proptest::collection::vec(proptest::option::of(0u32..4), 0..3),
+    )
+        .prop_map(|(origin, media, order)| PeerDescribed { origin, media, order })
 }

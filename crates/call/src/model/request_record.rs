@@ -16,6 +16,7 @@ use sip_retransmit::timers::{T2, TIMER_F};
 use super::invite_exchange::InviteExchange;
 use super::outbound_invite::OutboundInvite;
 use super::relay_owner::RelayOwner;
+use super::sdp_session::PeerDescribed;
 
 /// Host/port destination a request left toward.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +131,11 @@ pub struct RequestRecord {
     /// `false`. On a relay of another method it records a body only, never
     /// read as an offer (RFC 3264 §4).
     pub offered: bool,
+    /// The originator's offer this request carried, as it left on the target
+    /// leg: the description the relayed answer is laid on (RFC 3264 §6).
+    /// `None` where it carried no offer, or one this stack could not read.
+    #[serde(default)]
+    pub offer_crossed: Option<Box<PeerDescribed>>,
     /// The originator's request's `Timestamp` value, which the response
     /// relayed back to it echoes (RFC 3261 §8.2.6.1); `None` where it stated
     /// none.
@@ -184,6 +190,7 @@ impl RequestRecord {
             cancel_relayed: false,
             offered_100rel: false,
             offered: false,
+            offer_crossed: None,
             source_timestamp: None,
             relayed_by: RelayOwner::default(),
             author: None,

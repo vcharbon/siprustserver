@@ -72,6 +72,7 @@ pub mod sdp_answer;
 pub mod sdp_diff;
 pub mod sdp_doc;
 pub mod sdp_form;
+pub mod sdp_layout;
 mod sdp_octets;
 pub mod sdp_session;
 pub mod sdp_text;
@@ -135,9 +136,11 @@ pub use sdp_form::canonical_form;
 /// One party's session across a dialog whose description author changes (RFC 3264 §8):
 /// it cuts a description at its `m=` lines byte for byte and reads every value
 /// through `sdp_doc`.
+pub use sdp_layout::{answer_layout, held_layout, Layout};
 pub use sdp_session::{
-    in_author_order, restate_own_session, restate_own_session_again, restate_session,
-    restate_session_again, stamp_session, under_origin, Restated, StatedSession,
+    author_order, in_author_order, laid_out, restate_laid, restate_laid_again, restate_own_session,
+    restate_own_session_again, restate_session, restate_session_again, stamp_session, under_origin,
+    Restated, StatedSession,
 };
 pub use serializer::{message_summary, serialize, sip_summary};
 pub use sip_str::{SharedText, SipStr};

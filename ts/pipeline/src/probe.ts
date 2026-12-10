@@ -197,8 +197,9 @@ export interface BodyProbe extends ProbeSite {
    * `originNotContinued` one where the replay breaks RFC 3264 §8 against its
    * previous description on the leg while the capture keeps its session, and
    * `versionStepOne` one whose sess-version the capture skips where the
-   * replay steps by one (`./sdporigin.ts`). The signature carries none of
-   * them.
+   * replay steps by one, and `originBreakMended` one where the capture's
+   * session on the leg broke RFC 3264 §8 and the replay's keeps it
+   * (`./sdporigin.ts`). The signature carries none of them.
    */
   readonly sdp?: {
     readonly section: string
@@ -206,6 +207,7 @@ export interface BodyProbe extends ProbeSite {
     readonly mintedOrigin?: true
     readonly originNotContinued?: true
     readonly versionStepOne?: true
+    readonly originBreakMended?: true
   }
 }
 
