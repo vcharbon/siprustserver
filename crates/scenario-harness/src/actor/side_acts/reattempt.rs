@@ -93,6 +93,12 @@ pub struct Reattempt {
     pub answer: NewCallAnswer,
 }
 
+impl Reattempt {
+    /// The rule a re-attempt breaks on its INVITE: its CSeq, whatever its
+    /// shift, continues no run its receiver may still hold (RFC 3261 §12.2.1.1).
+    pub const BROKEN_RULES: &'static [rfc_rules::RuleId] = &[rfc_rules::RuleId::CseqInDialogOrder];
+}
+
 /// Where an endpoint's re-attempt stands.
 pub(super) enum Stage {
     Owed(Reattempt),

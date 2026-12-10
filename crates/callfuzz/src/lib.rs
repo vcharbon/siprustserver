@@ -72,3 +72,5 @@ pub const CANCEL_ENDINGS: &[Branch] =
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod waiver_parity_tests;

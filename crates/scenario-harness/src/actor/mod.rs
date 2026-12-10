@@ -93,6 +93,7 @@ mod side_acts;
 mod spec;
 mod state;
 mod verdict;
+mod waivers;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

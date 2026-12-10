@@ -4,6 +4,7 @@
 //! receiver owes it the 481 of RFC 3261 §12.2.2 and nothing else: no dialog,
 //! no call, no effect on the dialog it resembles.
 
+use rfc_rules::RuleId;
 use sip_message::generators::{generate_in_dialog_request, GenerateInDialogRequestOpts};
 use sip_message::generators::{InDialogMethod, StackDialog};
 use sip_message::header::{CSeq, Event, HeaderValue, RAck, SubscriptionState};
@@ -52,6 +53,23 @@ impl StrayMethod {
         match self {
             StrayMethod::Ack => None,
             _ => Some(481),
+        }
+    }
+
+    /// The rules a stray of this method breaks by being one: tags naming no
+    /// dialog (RFC 3261 §12.2.1.1), a To tag no dialog gave on a Call-ID it
+    /// opens (§8.1.1.2) and a CSeq continuing no dialog's run (§12.2.1.1);
+    /// then an ACK answering no INVITE (§13.2.2.4), a CANCEL whose branch no
+    /// INVITE carried (§9.1), a PRACK naming none (RFC 3262 §7.2).
+    pub fn broken_rules(self) -> &'static [RuleId] {
+        const TAGS: RuleId = RuleId::MidDialogTags;
+        const INITIAL: RuleId = RuleId::NoToTagOnInitialRequest;
+        const CSEQ: RuleId = RuleId::CseqInDialogOrder;
+        match self {
+            StrayMethod::Bye | StrayMethod::Notify => &[TAGS, INITIAL, CSEQ],
+            StrayMethod::Ack => &[TAGS, INITIAL, CSEQ, RuleId::AckCseqMatchesInvite],
+            StrayMethod::Cancel => &[TAGS, INITIAL, CSEQ, RuleId::CancelViaBranch],
+            StrayMethod::Prack => &[TAGS, INITIAL, CSEQ, RuleId::RackWithoutKnownInvite],
         }
     }
 }
