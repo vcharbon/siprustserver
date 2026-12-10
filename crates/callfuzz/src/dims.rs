@@ -50,11 +50,6 @@ impl Dim {
     pub fn row(self) -> &'static Row {
         &TABLE[self as usize]
     }
-
-    /// The dimension `word` names.
-    pub fn of_word(word: &str) -> Option<Dim> {
-        TABLE.iter().find(|r| r.word == word).map(|r| r.dim)
-    }
 }
 
 /// What a call must be for a dimension to be drawn on it.

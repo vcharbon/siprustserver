@@ -57,7 +57,7 @@ pub mod train;
 mod wrap;
 
 pub use config::{FuzzConfig, Targets};
-pub use dims::{CallFacts, Dim};
+pub use dims::Dim;
 pub use held::{hold_callees, offer_100rel, CANCEL_AFTER_LOSS};
 pub use join::{join, late_final, FaultCosts, Joined};
 pub use perturb::perturb;
