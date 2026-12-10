@@ -60,8 +60,9 @@ pub(crate) fn draw(
     }
 }
 
-/// The rules a stray breaks by being one, each waived on its sender's agent
-/// and its method alone (conditionally: the call may end before it leaves):
+/// The rules a stray breaks by being one, each waived on its sender's agent,
+/// and on its method for a dialog verdict (conditionally: the call may end
+/// before it leaves):
 /// a request whose tags name no dialog (RFC 3261 §12.2.1.1), or a To tag no dialog gave
 /// on a Call-ID it opens (§8.1.1.2), whose CSeq continues no dialog's run
 /// (§12.2.1.1), an ACK answering no INVITE (§13.2.2.4), a CANCEL whose
