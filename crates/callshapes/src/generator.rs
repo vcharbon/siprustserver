@@ -1,7 +1,7 @@
-//! The **call-shape generator**: the cross product of seven dimensions of a
+//! The **call-shape generator**: the cross product of eight dimensions of a
 //! forked-or-not call through a B2BUA ([`Cell`]), the RFC-legality filter over
-//! it ([`compatible`]), each cell's [`ShapePlan`] ([`plan`]), and the fixed
-//! sample a default test lane runs ([`sample`]).
+//! it ([`compatible`], [`compatible_cells`]), each cell's [`ShapePlan`]
+//! ([`plan`]), and the fixed sample a default test lane runs ([`sample`]).
 //!
 //! Every cell is a full, properly terminated call on a [`Establishment::Held`]
 //! callee: the nets that judge it (the RFC audit, the simulated UAs' dialog
@@ -285,8 +285,22 @@ pub fn cells() -> Vec<Cell> {
     all
 }
 
-/// Whether `cell` is a legal call, or why not.
+/// The [`compatible`] cells, in [`cells`] order, listed once per process.
+pub fn compatible_cells() -> &'static [Cell] {
+    static CELLS: std::sync::OnceLock<Vec<Cell>> = std::sync::OnceLock::new();
+    CELLS.get_or_init(|| cells().into_iter().filter(|c| compatible(c).is_ok()).collect())
+}
+
+/// Whether `cell` is a legal call, or why not: the rules a cell breaks before
+/// its plan is drawn, then those its plan breaks ([`ShapePlan::validate`]).
 pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
+    cell_rules(cell)?;
+    plan(cell, crate::shapes::default_binder())
+        .validate()
+        .map_err(|_| "the cell's plan breaks a rule of its own validation")
+}
+
+fn cell_rules(cell: &Cell) -> Result<(), &'static str> {
     let cancelled = matches!(cell.ending, Ending::Cancel(_));
     if cancelled && cell.after != AfterAnswer::Bye {
         return Err("a cancelled call has no talk phase: its only act after an answer is the BYE");
@@ -624,16 +638,22 @@ mod tests {
     use super::*;
     use crate::shapes::default_binder;
 
-    /// The cross product, and every compatible cell compiles to a valid plan.
+    /// The cross product, the count of its legal cells, and a plan the
+    /// parties may refuse a renegotiation on exactly where nothing is
+    /// transferred.
     #[test]
-    fn every_compatible_cell_is_a_valid_plan() {
+    fn the_cross_product_holds_its_legal_cells() {
         let all = cells();
         let n = 2 * EARLIES.len() * AFTERS.len() * 4 * 2 * ENDINGS.len() * 2 * TRANSFERS.len();
         assert_eq!(all.len(), n);
-        for cell in all.iter().filter(|c| compatible(c).is_ok()) {
-            plan(cell, default_binder()).validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
+        assert_eq!(compatible_cells().len(), COMPATIBLE_CELLS);
+        for cell in compatible_cells() {
+            let refusable = plan(cell, default_binder()).refusable();
+            assert_eq!(refusable, cell.transfer == Transferred::None, "{cell}");
         }
     }
+
+    const COMPATIBLE_CELLS: usize = 16506;
 
     /// Each party probes once answered and after each episode on its dialog,
     /// never after a transfer moved it, and a cancelled call or one whose ACK
@@ -685,7 +705,7 @@ mod tests {
         let sample = sample();
         assert_eq!(sample[0], CALLEE_EARLY_UPDATES_THEN_REINVITE);
         assert!(sample.iter().all(|c| compatible(c).is_ok()));
-        for dim in 0..7 {
+        for dim in 0..coordinates(&sample[0]).len() {
             let legal: HashSet<usize> = cells()
                 .iter()
                 .filter(|c| compatible(c).is_ok())

@@ -17,13 +17,14 @@ use crate::{FuzzConfig, Rng};
 /// 500 ms, well inside its 64·T1 give-up (§13.3.1.4).
 const ACK_HOLD_MAX_MS: u64 = 4000;
 
-/// With `pct` percent, the caller holds the ACK of its establishing 2xx, or
-/// of every 2xx it owes, for a drawn time; never on a call whose caller
-/// withholds it.
-pub fn hold_acks(rng: &mut Rng, call: &mut ActorCall, pct: u64, notes: &mut Vec<String>) {
-    if !rng.chance(pct) || call.silent() {
-        return;
-    }
+/// The caller holds the ACK of its establishing 2xx, or of every 2xx it owes,
+/// for a drawn time.
+pub(crate) fn hold_ack(
+    rng: &mut Rng,
+    call: &mut ActorCall,
+    _: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
     let caller = originating_role(&call.actors);
     let Some(actor) = call.actors.iter_mut().find(|a| a.role == caller) else { return };
     let ms = 50 + rng.below(ACK_HOLD_MAX_MS - 50);
@@ -64,17 +65,14 @@ fn label(a: &Answer) -> String {
     }
 }
 
-/// With `config.hold_pct` percent, each party draws how it answers the
-/// re-INVITEs and the UPDATEs it takes on its confirmed dialog.
-pub fn hold_answers(
+/// Each party draws how it answers the re-INVITEs and the UPDATEs it takes on
+/// its confirmed dialog.
+pub(crate) fn hold_answers(
     rng: &mut Rng,
     call: &mut ActorCall,
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    if !rng.chance(config.hold_pct) {
-        return;
-    }
     for actor in &mut call.actors {
         let (reinvite, update) = (answer(rng, config.refuse), answer(rng, config.refuse));
         if reinvite.is_default() && update.is_default() {
@@ -91,19 +89,16 @@ pub fn hold_answers(
     }
 }
 
-/// With `config.hold_pct` percent, the caller holds the PRACK of each reliable
-/// provisional it takes for a drawn time up to `config.prack_hold_max_ms`, so
-/// the provisional is re-sent, and a sibling fork's PRACK may cross the 2xx of
-/// another (RFC 3261 §13.2.2.4); never on a call whose party withholds one.
-pub fn hold_pracks(
+/// The caller holds the PRACK of each reliable provisional it takes for a
+/// drawn time up to `config.prack_hold_max_ms`, so the provisional is re-sent,
+/// and a sibling fork's PRACK may cross the 2xx of another (RFC 3261
+/// §13.2.2.4).
+pub(crate) fn hold_prack(
     rng: &mut Rng,
     call: &mut ActorCall,
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    if !rng.chance(config.hold_pct) || call.silent() {
-        return;
-    }
     let caller = originating_role(&call.actors);
     let Some(actor) = call.actors.iter_mut().find(|a| a.role == caller) else { return };
     let ms = 50 + rng.below(config.prack_hold_max_ms.saturating_sub(50).max(1));

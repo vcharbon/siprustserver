@@ -6,7 +6,7 @@
 //! URI stays sip on the party's own address, lawful on an INVITE and its 2xx
 //! (§8.1.1.8).
 
-use scenario_harness::actor::ActorCall;
+use scenario_harness::actor::ActorSpec;
 use scenario_harness::contact_form::ContactForm;
 use sip_message::header::ParamValue;
 use sip_message::SipStr;
@@ -26,22 +26,16 @@ const URI_PARAMS: &[&[(&str, Option<&str>)]] = &[
 /// The display names a form may carry.
 const DISPLAYS: &[&str] = &["Fz", "Fz Party", "fz \"quoted\" party"];
 
-/// Each party of `call` states its Contact under a drawn form
-/// `config.contact_pct` percent of the time, named in `notes`.
+/// `actor` states its Contact under a drawn form, named in `notes`.
 pub(crate) fn draw(
     rng: &mut Rng,
-    call: &mut ActorCall,
-    config: &FuzzConfig,
+    actor: &mut ActorSpec,
+    _config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    for actor in &mut call.actors {
-        if !rng.chance(config.contact_pct) {
-            continue;
-        }
-        let form = form(rng);
-        notes.push(format!("contact({}):{}", actor.role, label(&form)));
-        actor.agent.contact_in(form);
-    }
+    let form = form(rng);
+    notes.push(format!("contact({}):{}", actor.role, label(&form)));
+    actor.agent.contact_in(form);
 }
 
 /// One drawn form: each part half the time, the user parameter three times in

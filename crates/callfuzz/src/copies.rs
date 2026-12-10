@@ -13,24 +13,10 @@ use crate::{FuzzConfig, Rng};
 /// The sides of a hold a final or an ACK goes.
 const SIDES: [CopySide; 2] = [CopySide::Before, CopySide::After];
 
-/// With `config.copy_pct` percent, one party of `call` sends a late copy: a
-/// callee its final, the caller its INVITE or its ACK. Only on a run whose
-/// network neither loses, delays nor echoes, as each copy goes 1 s off its
-/// hold; never on a call whose party withholds its ACK or PRACK. The draw is
-/// named in `notes`.
-pub(crate) fn draw(
-    rng: &mut Rng,
-    call: &mut ActorCall,
-    config: &FuzzConfig,
-    notes: &mut Vec<String>,
-) {
-    let faulted = config.lossy || config.echoes;
-    if faulted || call.silent() || call.actors.len() < 2 {
-        return;
-    }
-    if !rng.chance(config.copy_pct) {
-        return;
-    }
+/// One party of `call` sends a late copy: a callee its final, the caller its
+/// INVITE or its ACK, named in `notes`. Each copy goes 1 s off its hold, so
+/// the dimension needs a clean network ([`crate::dims`]).
+pub(crate) fn draw(rng: &mut Rng, call: &mut ActorCall, _: &FuzzConfig, notes: &mut Vec<String>) {
     let caller = originating_role(&call.actors);
     let copy = match rng.below(3) {
         0 => LateCopy::Final(*rng.pick(&SIDES)),

@@ -6,16 +6,17 @@
 //! drawn call is any compiled [`ActorCall`]; the
 //! fuzzer changes it in RFC-legal ways only, unless the caller opts in:
 //!
-//! - [`perturb`]: jittered goal dwells (new crossings), hostile but legal
-//!   INVITE headers under a size budget, drawn identity fields
-//!   ([`identity`]: display names, name-addr and free-text headers, a
-//!   preloaded `Route`, header name spellings), every character of a grammar
-//!   slot on request ([`chars`]), INFOs with odd bodies, the offer in
+//! - [`perturb`]: the dimensions of [`dims::TABLE`], each at its rate, from
+//!   its own stream, where the call admits it: jittered goal dwells (new
+//!   crossings), hostile but legal INVITE headers under a size budget, drawn
+//!   identity fields ([`identity`]: display names, name-addr and free-text
+//!   headers, a preloaded `Route`, header name spellings), every character of
+//!   a grammar slot on request ([`chars`]), INFOs with odd bodies, the offer in
 //!   the INVITE or not and descriptions framed in multipart bodies
-//!   ([`media`]);
-//! - [`hold_callees`] / [`inject_cancel`]: a plain answering callee held, with
-//!   drawn forks, 100rel and a winner that may never have rung, and a caller
-//!   CANCEL at a drawn moment;
+//!   ([`media`]), held answers, strays, late copies, re-attempts;
+//! - [`hold_callees`] and the CANCEL dimension: a plain answering callee held,
+//!   with drawn forks, 100rel and a winner that may never have rung, and a
+//!   caller CANCEL at a drawn moment;
 //! - [`draw_trains`]: per-fork provisional trains (RFC 3262 §3) interleaved
 //!   across forks, PRACKs held, finals racing them;
 //! - [`FuzzWrap`]: all of the above over any [`ActorScenario`], under a
@@ -33,12 +34,14 @@
 
 use scenario_harness::actor::Branch;
 
+mod budget;
 pub mod chars;
 mod config;
 mod contact;
 mod copies;
+pub mod dims;
 pub mod held;
-pub mod holds;
+mod holds;
 pub mod identity;
 pub mod join;
 pub mod media;
@@ -54,10 +57,11 @@ pub mod train;
 mod wrap;
 
 pub use config::{FuzzConfig, Targets};
-pub use held::{hold_callees, inject_cancel, offer_100rel, CANCEL_AFTER_LOSS};
+pub use dims::{CallFacts, Dim};
+pub use held::{hold_callees, offer_100rel, CANCEL_AFTER_LOSS};
 pub use join::{join, late_final, FaultCosts, Joined};
 pub use perturb::perturb;
-pub use rng::{call_seed, Rng};
+pub use rng::{call_seed, stable_hash, Rng};
 pub use stamp::{
     drawn, seal, seal_bounded, seed_of_call_id, take_drawn, Drawn, Requester, FINAL_BOUND,
 };
@@ -72,5 +76,3 @@ pub const CANCEL_ENDINGS: &[Branch] =
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod waiver_parity_tests;

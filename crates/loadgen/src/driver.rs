@@ -401,7 +401,7 @@ async fn run_body(
         LoadBody::Actor(scenario) => {
             match std::panic::catch_unwind(AssertUnwindSafe(|| scenario.build(env))) {
                 Ok(Ok(call)) => {
-                    let waivers = call.waivers.clone();
+                    let waivers = call.waivers();
                     let run = scenario_harness::actor::run_built_actor_call(call, env, ctx);
                     (AssertUnwindSafe(run).catch_unwind().await, waivers)
                 }

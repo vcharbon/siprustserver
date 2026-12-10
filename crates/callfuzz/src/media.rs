@@ -8,10 +8,9 @@
 //! parts optional to handle.
 
 use scenario_harness::actor::framing::{Extra, Framing, NoOffer};
-use scenario_harness::actor::{originating_role, ActorCall, Codecs, OriginBreak, Video};
+use scenario_harness::actor::{originating_role, ActorCall, ActorSpec, Codecs, OriginBreak, Video};
 use scenario_harness::quirk_set::Quirk as _;
 use scenario_harness::ugly_framing::{Quirk, Quirks};
-use scenario_harness::WaiverScope;
 
 use crate::{FuzzConfig, Rng};
 
@@ -57,39 +56,45 @@ pub fn framing(rng: &mut Rng, ugly: bool) -> Framing {
     }
 }
 
-/// Draw each party's video stream, audio codecs and bare 2xx on `call` at
-/// `config.video_pct`, `config.codec_pct` and `config.bare_final_pct`
-/// percent, one party's `o=` break at `config.origin_break_pct`, then, with
-/// `config.offer_pct` percent, the caller's offer mode and each party's
-/// framing, each change named in `notes`. Only a caller whose INVITE offers
-/// is given another offer mode.
-pub fn draw_media(
+/// `actor`, with media, has a video stream it offers or accepts.
+pub(crate) fn video(rng: &mut Rng, actor: &mut ActorSpec, _: &FuzzConfig, notes: &mut Vec<String>) {
+    if actor.media.has_media() {
+        let video = Video { offers: rng.chance(50), accepts: rng.chance(70) };
+        actor.media = actor.media.with_video(video);
+        notes.push(format!("video({}):{}", actor.role, video_label(video)));
+    }
+}
+
+/// `actor`, with media, states PCMU, PCMA and telephone-event.
+pub(crate) fn codecs(_: &mut Rng, actor: &mut ActorSpec, _: &FuzzConfig, notes: &mut Vec<String>) {
+    if actor.media.has_media() {
+        actor.media = actor.media.with_codecs(Codecs::Wide { te: 101 });
+        notes.push(format!("codecs({}):wide", actor.role));
+    }
+}
+
+/// `actor`, with media, states no description in a 2xx where its reliable
+/// provisional answered the offer.
+pub(crate) fn bare_final(
+    _: &mut Rng,
+    actor: &mut ActorSpec,
+    _: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
+    if actor.media.has_media() {
+        actor.media = actor.media.with_bare_final();
+        notes.push(format!("bare-final({})", actor.role));
+    }
+}
+
+/// The caller's offer mode and each party's framing, each change named in
+/// `notes`. Only a caller whose INVITE offers is given another offer mode.
+pub(crate) fn offer(
     rng: &mut Rng,
     call: &mut ActorCall,
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    for actor in &mut call.actors {
-        if actor.media.has_media() && rng.chance(config.video_pct) {
-            let video = Video { offers: rng.chance(50), accepts: rng.chance(70) };
-            actor.media = actor.media.with_video(video);
-            notes.push(format!("video({}):{}", actor.role, video_label(video)));
-        }
-        if actor.media.has_media() && rng.chance(config.codec_pct) {
-            actor.media = actor.media.with_codecs(Codecs::Wide { te: 101 });
-            notes.push(format!("codecs({}):wide", actor.role));
-        }
-        if actor.media.has_media() && rng.chance(config.bare_final_pct) {
-            actor.media = actor.media.with_bare_final();
-            notes.push(format!("bare-final({})", actor.role));
-        }
-    }
-    if rng.chance(config.origin_break_pct) {
-        draw_origin_break(rng, call, notes);
-    }
-    if !rng.chance(config.offer_pct) {
-        return;
-    }
     let caller = originating_role(&call.actors);
     for actor in &mut call.actors {
         if actor.role == caller && actor.media.makes_offer() {
@@ -110,11 +115,17 @@ pub fn draw_media(
 }
 
 /// One party of `call` with media, drawn, breaks its own `o=` continuity once
-/// by a drawn [`OriginBreak`] (RFC 3264 §8), named in `notes`. Its own
-/// `sdp-origin-continuity` finding is waived on it alone, conditionally: a
-/// call may end before it sends a description the break can ride. What the
-/// far party receives stays judged.
-fn draw_origin_break(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) {
+/// by a drawn [`OriginBreak`] (RFC 3264 §8), named in `notes`; its spec waives
+/// its own finding alone ([`ActorSpec::waivers`]), and what the far party
+/// receives stays judged.
+///
+/// [`ActorSpec::waivers`]: scenario_harness::actor::ActorSpec::waivers
+pub(crate) fn origin_break(
+    rng: &mut Rng,
+    call: &mut ActorCall,
+    _: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
     let parties = call.actors.iter().filter(|a| a.media.has_media()).count() as u64;
     if parties == 0 {
         return;
@@ -126,13 +137,6 @@ fn draw_origin_break(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String
     };
     actor.media = actor.media.with_origin_break(origin_break);
     notes.push(format!("o-break({}):{}", actor.role, origin_break.label()));
-    let waiver = WaiverScope::rule(
-        "sdp-origin-continuity",
-        format!("{} breaks its own o= continuity on purpose (RFC 3264 §8)", actor.role),
-    )
-    .on_party(actor.agent.name())
-    .conditional();
-    call.waivers.push(waiver);
 }
 
 fn video_label(video: Video) -> &'static str {

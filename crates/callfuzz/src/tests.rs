@@ -30,17 +30,15 @@ fn basic(env: &CallEnv<'_>) -> ActorCall {
 /// sends a stray; their URIs stay sip, as the identity reads assert ([`tel`]
 /// draws tel).
 fn direct() -> FuzzConfig {
-    FuzzConfig {
-        nat_pct: 0,
-        origin_break_pct: 0,
-        tel_pct: 0,
-        stray_pct: 0,
-        ..FuzzConfig::default()
-    }
+    [Dim::Nat, Dim::OriginBreak, Dim::Tel, Dim::Stray, Dim::StrayLate]
+        .into_iter()
+        .fold(FuzzConfig::default(), |c, d| c.with(d, 0))
 }
 
 fn payloads_always() -> FuzzConfig {
-    FuzzConfig { payload_pct: 100, jitter_pct: 100, ..direct() }
+    [Dim::Payload, Dim::Info, Dim::Decor, Dim::Jitter]
+        .into_iter()
+        .fold(direct(), |c, d| c.with(d, 100))
 }
 
 /// The plan of the call's INVITE.
@@ -123,7 +121,7 @@ async fn the_header_budget_bounds_every_invite() {
         (0..400)
             .map(|seed| {
                 let mut call = basic(&env);
-                let config = FuzzConfig { header_budget, ..payloads_always() };
+                let config = FuzzConfig { header_budget, ..payloads_always().with(Dim::Tel, 100) };
                 perturb(&mut Rng::new(seed), &mut call, &config, &mut Vec::new());
                 let plan = invite_plan(&call);
                 let p = &plan.presentation;
@@ -419,7 +417,7 @@ async fn fuzzed_calls_run_to_a_legal_ending() {
 /// is read, and the RFC audit charges nothing.
 #[tokio::test(start_paused = true)]
 async fn every_offer_mode_runs_to_a_legal_ending() {
-    let config = FuzzConfig { train: true, offer_pct: 100, ..payloads_always() };
+    let config = FuzzConfig { train: true, ..payloads_always().with(Dim::Offer, 100) };
     let mut delayed = 0;
     for seed in 0..48u64 {
         let name = format!("callfuzz-offer-{seed}");
@@ -532,15 +530,14 @@ mod tel;
 async fn a_caller_withholding_its_ack_draws_nothing_that_ends_or_uses_its_dialog() {
     let (h, alice, bob) = agents("callfuzz-withheld").await;
     let env = env(&alice, &bob, "t");
-    let config = FuzzConfig { hold_pct: 100, ..payloads_always() };
+    let config = holding_and_cancelling();
     for seed in 0..200u64 {
         let mut call = basic(&env);
         let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("the caller");
         caller.delayed.push(sip_message::DelayedAutomatic::establishing_ack_withheld());
-        let (rng, mut notes) = (&mut Rng::new(seed), Vec::new());
-        assert!(!inject_cancel(rng, &mut call, false, &mut notes), "seed {seed}");
-        perturb(rng, &mut call, &config, &mut notes);
-        assert!(!notes.iter().any(|n| n.starts_with("ack-hold")), "seed {seed}: {notes:?}");
+        let notes = cancelled_then_perturbed(seed, &mut call, &config);
+        let drawn = |p: &str| notes.iter().any(|n| n.starts_with(p));
+        assert!(!drawn("cancel") && !drawn("ack-hold"), "seed {seed}: {notes:?}");
         assert!(info_types(&call).is_empty(), "seed {seed}: {notes:?}");
     }
     h.finish().await;
@@ -550,17 +547,30 @@ async fn a_caller_withholding_its_ack_draws_nothing_that_ends_or_uses_its_dialog
 async fn a_caller_withholding_its_prack_draws_no_cancel_and_no_prack_hold() {
     let (h, alice, bob) = agents("callfuzz-prack-withheld").await;
     let env = env(&alice, &bob, "t");
-    let config = FuzzConfig { hold_pct: 100, ..payloads_always() };
+    let config = holding_and_cancelling();
     for seed in 0..200u64 {
         let mut call = basic(&env);
         let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("the caller");
         caller.answers.own_prack = scenario_harness::actor::answers::Hold::UntilFinal;
-        let (rng, mut notes) = (&mut Rng::new(seed), Vec::new());
-        assert!(!inject_cancel(rng, &mut call, false, &mut notes), "seed {seed}");
-        perturb(rng, &mut call, &config, &mut notes);
-        assert!(!notes.iter().any(|n| n.starts_with("prack-hold")), "seed {seed}: {notes:?}");
+        let notes = cancelled_then_perturbed(seed, &mut call, &config);
+        let drawn = |p: &str| notes.iter().any(|n| n.starts_with(p));
+        assert!(!drawn("cancel") && !drawn("prack-hold"), "seed {seed}: {notes:?}");
     }
     h.finish().await;
+}
+
+fn holding_and_cancelling() -> FuzzConfig {
+    [Dim::Cancel, Dim::AckHold, Dim::Answers, Dim::PrackHold]
+        .into_iter()
+        .fold(payloads_always(), |c, d| c.with(d, 100))
+}
+
+/// The notes of `call`'s CANCEL then its perturbation, drawn from `seed`.
+fn cancelled_then_perturbed(seed: u64, call: &mut ActorCall, config: &FuzzConfig) -> Vec<String> {
+    let (rng, mut notes) = (&mut Rng::new(seed), Vec::new());
+    crate::dims::draw(rng, call, config, &mut notes, &[Dim::Cancel]);
+    perturb(rng, call, config, &mut notes);
+    notes
 }
 
 #[tokio::test(start_paused = true)]
@@ -570,10 +580,10 @@ async fn an_origin_break_waives_its_own_party_alone_and_only_where_drawn() {
     let drawn = |pct, seed| {
         let mut call = basic(&env);
         let mut notes = Vec::new();
-        let config = FuzzConfig { origin_break_pct: pct, ..direct() };
-        crate::media::draw_media(&mut Rng::new(seed), &mut call, &config, &mut notes);
+        let config = direct().with(Dim::OriginBreak, pct);
+        crate::dims::draw(&Rng::new(seed), &mut call, &config, &mut notes, &[Dim::OriginBreak]);
         let breaks: Vec<String> = notes.into_iter().filter(|n| n.starts_with("o-break(")).collect();
-        (breaks, call.waivers)
+        (breaks, call.waivers())
     };
     for seed in 0..32 {
         let (breaks, waivers) = drawn(100, seed);

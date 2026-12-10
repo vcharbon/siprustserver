@@ -2217,7 +2217,6 @@ impl ActorScenario for NumberPlanRefer {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,

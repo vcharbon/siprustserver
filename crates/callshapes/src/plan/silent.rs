@@ -9,7 +9,6 @@ use scenario_harness::actor::{
     phase, ActorSpec, Barrier, BarrierPhase, Branch, Expect, Goal, GoalStep, LegPhase, StateInner,
 };
 use scenario_harness::realcall::CallEnv;
-use scenario_harness::WaiverScope;
 use sip_message::DelayedAutomatic;
 
 use super::{Build, ShapePlan, Teardown};
@@ -65,21 +64,6 @@ pub(super) fn place_unpracked_answer(env: &CallEnv<'_>, b: &mut Build) {
 }
 
 impl ShapePlan {
-    /// The audit waivers the plan's own non-compliant party needs: the caller
-    /// withholding its ACK never ACKs the 2xx (RFC 3261 §13.2.2.4) on purpose.
-    /// A withheld PRACK needs none: it leaves at the INVITE's final.
-    /// A lane that registers waivers itself registers these.
-    pub fn waivers(&self) -> Vec<WaiverScope> {
-        match self.teardown {
-            Teardown::AckWithheld { .. } => vec![WaiverScope::rule(
-                "no-ack-to-dialog-creating-2xx",
-                "the caller withholds its ACK: the system's give-up is under test",
-            )
-            .on_party("alice")],
-            _ => Vec::new(),
-        }
-    }
-
     /// The teardown's silent party, `actors[0]` the caller and `winner` the
     /// answering callee: the caller withholds her ACK or PRACK, or the callee
     /// leaves in-dialog OPTIONS or PRACKs unanswered, or the transferor its

@@ -42,11 +42,9 @@ impl ActorSpec {
 }
 
 impl ActorCall {
-    /// The call's audit waivers: those the plan states, then each endpoint's
-    /// ([`ActorSpec::waivers`]).
+    /// The call's audit waivers: each endpoint's ([`ActorSpec::waivers`]).
     pub fn waivers(&self) -> Vec<WaiverScope> {
-        let derived = self.actors.iter().flat_map(ActorSpec::waivers);
-        self.waivers.iter().cloned().chain(derived).collect()
+        self.actors.iter().flat_map(ActorSpec::waivers).collect()
     }
 }
 

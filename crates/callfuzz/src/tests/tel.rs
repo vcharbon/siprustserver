@@ -26,7 +26,7 @@ fn drawn_tel(uri: &Uri) -> bool {
 async fn every_field_accepting_tel_takes_one_that_reads_back_as_tel() {
     let (h, alice, bob) = agents("callfuzz-tel").await;
     let env = env(&alice, &bob, "t");
-    let config = FuzzConfig { tel_pct: 100, ..direct() };
+    let config = direct().with(Dim::Tel, 100);
     let mut seen = std::collections::BTreeSet::new();
     for seed in 0..200 {
         let mut call = basic(&env);

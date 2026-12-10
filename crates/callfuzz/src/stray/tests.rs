@@ -6,8 +6,16 @@ use scenario_harness::actor::{ActorCall, ActorScenario, Barrier, Disposition, Go
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::Harness;
 
-use super::{draw, STRAY_RULES};
+use crate::dims::Dim;
 use crate::{FuzzConfig, Rng};
+
+fn draw(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mut Vec<String>) {
+    crate::dims::draw(rng, call, config, notes, &[Dim::Stray, Dim::StrayLate]);
+}
+
+fn always() -> FuzzConfig {
+    FuzzConfig::default().with(Dim::Stray, 100).with(Dim::StrayLate, 100)
+}
 
 /// A callee whose agent is bound under a name other than its actor role (a
 /// load lane binds each leg under its shape's leg role): every stray waiver
@@ -19,14 +27,14 @@ async fn a_stray_waiver_names_the_senders_agent_not_its_role() {
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let callee = h.agent("callee", "127.0.0.1:5070").await;
     let env = CallEnv::for_functional(&alice, &callee, None, callee.addr(), "X-Test", "t");
-    let config = FuzzConfig { stray_pct: 100, ..FuzzConfig::default() };
+    let config = always();
     let mut callee_waived = false;
     for seed in 0..64u64 {
         let mut call = basic_call(default_binder()).build(&env).expect("the basic call builds");
         assert!(call.actors.iter().any(|a| a.role == "bob"), "the shape's callee role");
         let mut notes = Vec::new();
         draw(&mut Rng::new(seed), &mut call, &config, &mut notes);
-        for w in call.waivers.iter().filter(|w| STRAY_RULES.contains(&w.rule.as_str())) {
+        for w in call.waivers().iter().filter(|w| w.method.as_deref() != Some("INVITE")) {
             let party = w.party.as_deref().expect("a party-scoped waiver");
             assert!(["alice", "callee"].contains(&party), "seed {seed}: {party} {notes:?}");
             callee_waived |= party == "callee";
@@ -44,7 +52,7 @@ async fn a_stray_is_drawn_only_on_a_dialog_the_call_confirms() {
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
     let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "t");
-    let config = FuzzConfig { stray_pct: 100, ..FuzzConfig::default() };
+    let config = always();
     let strays = |seed: u64, mutate: &dyn Fn(&mut ActorCall)| {
         let mut call = basic_call(default_binder()).build(&env).expect("the basic call builds");
         mutate(&mut call);

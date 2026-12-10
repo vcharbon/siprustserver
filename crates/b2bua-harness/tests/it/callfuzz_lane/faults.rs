@@ -6,7 +6,8 @@
 //! the system under test's. A loss is recoverable: only a message's first
 //! copy may be lost, never a retransmission, so one retransmission recovers
 //! each loss, and never a provisional response its sender does not
-//! retransmit.
+//! retransmit; an exchange meets [`EXCHANGE_FAULTS_MAX`] faults at most at
+//! its sender.
 //! Each datagram's fate is drawn from the call's seed and the datagram's place
 //! in its sender's flow, never from the order of sends across parties, so a
 //! call replays with its faults.
@@ -18,12 +19,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use b2bua_harness::B2BUA_PORT;
-use callfuzz::Rng;
+use callfuzz::{stable_hash, Rng};
+use sip_message::exchange::{ExchangeId, EXCHANGE_FAULTS_MAX};
 use sip_message::sniff::{identity, Identity};
 use sip_net_testkit::{holdable, Fate, SendFate};
-
-/// The salt of the fault draws: apart from the call's other draws.
-const FAULT_SALT: u64 = 0xFA17_5A17_FA17_5A17;
 
 /// The longest a held datagram waits past the transit, in ms.
 const LATE_MAX_MS: u64 = 2_000;
@@ -109,28 +108,45 @@ fn place_of(
     format!("{place} #{nth}")
 }
 
-/// FNV-1a: a hash stable across runs and builds, unlike the std hasher.
-fn stable_hash(text: &str) -> u64 {
-    text.bytes()
-        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+/// The copies of each exchange each endpoint sent that a fault met, held
+/// under [`EXCHANGE_FAULTS_MAX`].
+#[derive(Default)]
+struct ExchangeFaults(Mutex<HashMap<String, u8>>);
+
+impl ExchangeFaults {
+    /// Whether one more copy of `id`'s exchange `src` sends to `dst` may meet
+    /// a fault; counts it if so.
+    fn admits(&self, src: SocketAddr, dst: SocketAddr, id: &Identity<'_>) -> bool {
+        let key = format!("{src}>{dst} {:?}", ExchangeId::of(id));
+        let mut faulted = self.0.lock().expect("faulted exchanges");
+        let n = faulted.entry(key).or_default();
+        let admitted = *n < EXCHANGE_FAULTS_MAX;
+        *n += u8::from(admitted);
+        admitted
+    }
 }
 
 /// The fate of each datagram of the call of `seed`, counted in `tally`: the
 /// first copy of a [`losable`] message draws its loss, a later copy is never
-/// lost. A datagram sent from port [`B2BUA_PORT`] is the system under test's.
+/// lost, and no exchange has more than [`EXCHANGE_FAULTS_MAX`] copies lost
+/// or held at its sender. A datagram sent from port [`B2BUA_PORT`] is the
+/// system under test's.
 pub(super) fn fate_of(faults: Faults, seed: u64, tally: Arc<Tally>) -> SendFate {
     let sent = Mutex::new(HashSet::new());
     let places = Mutex::new(HashMap::new());
+    let capped = ExchangeFaults::default();
     Arc::new(move |src, dst, raw| {
         let place = place_of(src, dst, raw, &mut places.lock().expect("places"));
-        let mut rng = Rng::new(seed ^ FAULT_SALT ^ stable_hash(&place));
+        let mut rng = Rng::new(seed ^ stable_hash(&place)).fork("net");
         let first_copy = sent.lock().expect("sent copies").insert(copy_key(raw));
         let id = identity(raw);
-        if first_copy && rng.chance(faults.drop) && losable(&id) {
+        let lose = first_copy && rng.chance(faults.drop) && losable(&id);
+        if lose && capped.admits(src, dst, &id) {
             tally.lost.fetch_add(1, Ordering::Relaxed);
             return Fate::Lose;
         }
-        if holdable(&id, src.port() == B2BUA_PORT) && rng.chance(faults.late) {
+        let hold = holdable(&id, src.port() == B2BUA_PORT) && rng.chance(faults.late);
+        if hold && capped.admits(src, dst, &id) {
             tally.held.fetch_add(1, Ordering::Relaxed);
             return Fate::Late(Duration::from_millis(1 + rng.below(LATE_MAX_MS)));
         }
@@ -202,6 +218,21 @@ mod tests {
         };
         assert_eq!(held_from(b2bua, ua), [false, false, true, true, true, true]);
         assert_eq!(held_from(ua, b2bua), [true, false, true, true, true, true]);
+    }
+
+    /// On a fabric that faults every datagram it may, a UA's 2xx to an INVITE
+    /// is lost, then its re-send held, then each later re-send delivered: no
+    /// exchange meets more than [`EXCHANGE_FAULTS_MAX`] faults at its sender.
+    #[test]
+    fn an_exchange_meets_two_faults_at_most() {
+        let fate = fate_of(Faults { drop: 100, late: 100 }, 1, Arc::new(Tally::default()));
+        let ua: SocketAddr = "192.0.2.1:5060".parse().unwrap();
+        let b2bua = SocketAddr::from(([192, 0, 2, 2], B2BUA_PORT));
+        let fates: Vec<Fate> = (0..4).map(|_| fate(ua, b2bua, OK)).collect();
+        assert!(matches!(
+            fates.as_slice(),
+            [Fate::Lose, Fate::Late(_), Fate::Deliver, Fate::Deliver]
+        ));
     }
 
     /// The `n`th request of a flow from 192.0.2.1, on a transaction of its own.

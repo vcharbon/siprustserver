@@ -9,7 +9,7 @@ use scenario_harness::realcall::{quoted_len, InvitePlan};
 use sip_message::header::{HeaderName, NameAddr, PAssertedIdentity, Uri};
 use sip_message::sip_str::SipStr;
 
-use crate::{chars, payload, FuzzConfig, Rng};
+use crate::{budget, chars, payload, FuzzConfig, Rng};
 
 /// The headers the stack writes on an initial INVITE, with their compact
 /// forms (RFC 3261 §7.3.3).
@@ -96,21 +96,13 @@ fn add(
     note: String,
     notes: &mut Vec<String>,
 ) {
-    if stack_writes(name) || crate::perturb::holds(plan, name) {
-        return;
-    }
-    if fits(plan, config, crate::perturb::header_bytes(name, &value)) {
-        plan.headers.push((name.to_string(), value));
+    if !stack_writes(name) && budget::try_push(plan, config.header_budget, name, value) {
         notes.push(note);
     }
 }
 
-/// Whether `extra` more bytes keep `plan` inside the header budget.
 fn fits(plan: &InvitePlan, config: &FuzzConfig, extra: usize) -> bool {
-    let used: usize =
-        plan.headers.iter().map(|(h, v)| crate::perturb::header_bytes(h, v)).sum::<usize>()
-            + plan.presentation.display_bytes();
-    used + extra <= config.header_budget
+    budget::fits(plan, config.header_budget, extra)
 }
 
 /// A name-addr value with a drawn display name and user:

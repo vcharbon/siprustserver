@@ -7,7 +7,7 @@ use scenario_harness::actor::{ActorScenario, GoalStep};
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::Harness;
 
-use super::{draw, REATTEMPT_RULES};
+use super::draw;
 use crate::{payload, FuzzConfig, Rng};
 
 /// Over many seeds at 100 %, every call draws a re-attempt on its caller and
@@ -21,7 +21,7 @@ async fn a_reattempt_draw_sets_its_caller_callee_waivers_and_ending() {
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
     let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "t");
-    let config = FuzzConfig { reattempt_pct: 100, ..FuzzConfig::default() };
+    let config = FuzzConfig::default();
     let mut afters = std::collections::BTreeSet::new();
     for seed in 0..64u64 {
         let mut call = basic_call(default_binder()).build(&env).expect("the basic call builds");
@@ -36,13 +36,17 @@ async fn a_reattempt_draw_sets_its_caller_callee_waivers_and_ending() {
         assert_eq!(new_call.answer, re.answer, "seed {seed}: {label}");
         assert_eq!(new_call.unreached, after == "local420", "seed {seed}: {label}");
         assert_eq!(re.drops_require, after == "local420", "seed {seed}: {label}");
+        let waivers = call.waivers();
         let waived: Vec<_> =
-            call.waivers.iter().filter(|w| REATTEMPT_RULES.contains(&w.rule.as_str())).collect();
-        assert_eq!(waived.len(), REATTEMPT_RULES.len(), "seed {seed}: {label}");
-        for w in waived {
-            assert_eq!(w.party.as_deref(), Some("alice"), "seed {seed}: {label}");
-            assert_eq!(w.method.as_deref(), Some("INVITE"), "seed {seed}: {label}");
-        }
+            waivers.iter().filter(|w| w.method.as_deref() == Some("INVITE")).collect();
+        assert_eq!(waived.len(), 1, "seed {seed}: {label}");
+        let w = waived[0];
+        assert_eq!(w.rule.as_str(), "cseq-in-dialog-order", "seed {seed}: {label}");
+        assert_eq!(
+            (w.party.as_deref(), w.conditional),
+            (Some("alice"), true),
+            "seed {seed}: {label}"
+        );
         if after != "released" {
             let steps: Vec<&GoalStep> = caller.goals.iter().map(|g| &g.step).collect();
             let cancels = after == "cancel487";
@@ -68,23 +72,5 @@ async fn a_reattempt_draw_sets_its_caller_callee_waivers_and_ending() {
     }
     let all = ["cancel487", "local420", "relayed480", "relayed486", "relayed603", "released"];
     assert_eq!(afters, all.into_iter().map(String::from).collect(), "every shape is drawn");
-    h.finish().await;
-}
-
-/// A run whose network loses or echoes draws no re-attempt.
-#[tokio::test(start_paused = true)]
-async fn a_faulted_run_draws_no_reattempt() {
-    let h = Harness::new("callfuzz-reattempt-faulted");
-    let alice = h.agent("alice", "127.0.0.1:5060").await;
-    let bob = h.agent("bob", "127.0.0.1:5070").await;
-    let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "t");
-    for (lossy, echoes) in [(true, false), (false, true)] {
-        let config = FuzzConfig { reattempt_pct: 100, lossy, echoes, ..FuzzConfig::default() };
-        for seed in 0..16u64 {
-            let mut call = basic_call(default_binder()).build(&env).expect("the basic call builds");
-            draw(&mut Rng::new(seed), &mut call, &config, &mut Vec::new());
-            assert!(call.actors.iter().all(|a| a.side_acts.reattempt.is_none()), "seed {seed}");
-        }
-    }
     h.finish().await;
 }

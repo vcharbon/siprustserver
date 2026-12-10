@@ -5,7 +5,7 @@
 
 use std::net::SocketAddr;
 
-use scenario_harness::actor::ActorCall;
+use scenario_harness::actor::ActorSpec;
 
 use crate::{FuzzConfig, Rng};
 
@@ -13,21 +13,15 @@ use crate::{FuzzConfig, Rng};
 /// range, which the harness's port-0 binds draw from.
 const ADVERTISED_PORTS: std::ops::Range<u16> = 29_000..30_000;
 
-/// Each party of `call` behind a NAT `config.nat_pct` percent of the time, on
-/// its own IP and a drawn port, named in `notes`.
+/// `actor` behind a NAT, on its own IP and a drawn port, named in `notes`.
 pub(crate) fn draw(
     rng: &mut Rng,
-    call: &mut ActorCall,
-    config: &FuzzConfig,
+    actor: &mut ActorSpec,
+    _config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    for actor in &mut call.actors {
-        if !rng.chance(config.nat_pct) {
-            continue;
-        }
-        let span = u64::from(ADVERTISED_PORTS.end - ADVERTISED_PORTS.start);
-        let port = ADVERTISED_PORTS.start + rng.below(span) as u16;
-        actor.agent.advertise(SocketAddr::new(actor.agent.addr().ip(), port));
-        notes.push(format!("nat({}):{port}", actor.role));
-    }
+    let span = u64::from(ADVERTISED_PORTS.end - ADVERTISED_PORTS.start);
+    let port = ADVERTISED_PORTS.start + rng.below(span) as u16;
+    actor.agent.advertise(SocketAddr::new(actor.agent.addr().ip(), port));
+    notes.push(format!("nat({}):{port}", actor.role));
 }

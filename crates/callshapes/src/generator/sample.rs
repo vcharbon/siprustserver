@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use super::{
-    cells, compatible, Cell, AFTERS, CALLEE_EARLY_UPDATES_THEN_REINVITE, EARLIES, ENDINGS,
+    compatible_cells, Cell, AFTERS, CALLEE_EARLY_UPDATES_THEN_REINVITE, EARLIES, ENDINGS,
     RELIABLES, SENDERS, TALKS, TRANSFERS, WINNERS,
 };
 
@@ -15,7 +15,7 @@ use super::{
 /// compatible cell holds is held by a picked cell: every triple of the call's
 /// dimensions, and every transfer value with every other dimension's value.
 pub fn sample() -> Vec<Cell> {
-    let legal: Vec<Cell> = cells().into_iter().filter(|c| compatible(c).is_ok()).collect();
+    let legal = compatible_cells();
     let mut cover = Cover::of(&legal);
     let first = legal
         .iter()
@@ -152,7 +152,7 @@ mod tests {
     /// by a sampled cell.
     #[test]
     fn the_sample_holds_every_combination_a_compatible_cell_holds() {
-        let legal: Vec<Cell> = cells().into_iter().filter(|c| compatible(c).is_ok()).collect();
+        let legal = compatible_cells();
         let sample = sample();
         let call_dims = 0..TRANSFER_DIM;
         let triples = call_dims.clone().flat_map(|i| {

@@ -196,7 +196,6 @@ impl ActorScenario for Refer {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -337,7 +336,6 @@ impl ActorScenario for ReferCharlieReject {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::one(TRANSFER_DECLINED),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -463,7 +461,6 @@ impl ActorScenario for ReroutingPrack {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -560,7 +557,6 @@ impl ActorScenario for PrackUpdate {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -651,7 +647,6 @@ impl ActorScenario for Reinvite {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -724,7 +719,6 @@ impl ActorScenario for InviteReject {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::one(Branch::rejected(486)),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -822,7 +816,6 @@ impl ActorScenario for AbandonRinging {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::of(ABANDON_ENDINGS),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,

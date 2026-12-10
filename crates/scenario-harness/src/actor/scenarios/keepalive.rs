@@ -102,7 +102,6 @@ impl ActorScenario for OptionsHold {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -190,7 +189,6 @@ impl ActorScenario for LongCall {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,

@@ -92,6 +92,11 @@ pub enum ExchangeId<'a> {
     Handshake { side: DialogSide<'a>, cseq: u32 },
 }
 
+/// The most copies of one exchange a random fault model loses or holds at
+/// one endpoint: each exchange completes within its first re-sends, 1.5 s
+/// at T1 = 500 ms (RFC 3261 §17.1.1.2).
+pub const EXCHANGE_FAULTS_MAX: u8 = 2;
+
 impl<'a> ExchangeId<'a> {
     /// The exchange `id` names: `None` without a Call-ID or a CSeq.
     #[cfg(feature = "sniff")]

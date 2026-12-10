@@ -15,7 +15,7 @@ use callshapes::generator::{self, Cell, Ending, Winner};
 use callshapes::shapes::default_binder;
 use callshapes::CancelAt;
 use futures::FutureExt;
-use scenario_harness::actor::ScenarioVerdict;
+use scenario_harness::actor::{ActorScenario as _, ScenarioVerdict};
 use scenario_harness::realcall::{run_actor_collecting, CallEnv};
 
 /// The port the transfer target, charlie, answers on.
@@ -61,7 +61,8 @@ async fn run_cell(cell: Cell) {
         "cell-tok",
     );
     let plan = generator::plan(&cell, default_binder());
-    plan.waivers().into_iter().for_each(|w| scene.h.waive(w));
+    let waivers = plan.build(&env).map(|call| call.waivers()).unwrap_or_default();
+    waivers.into_iter().for_each(|w| scene.h.waive(w));
     if let ScenarioVerdict::Failure { at, cause } = run_actor_collecting(&plan, &env).await {
         match model_gate::first_violation(since) {
             Some(broken) => {
@@ -105,10 +106,10 @@ async fn run_cells(cells: Vec<Cell>) {
 
 /// The compatible cells ending with `ending` and won by `winner`.
 fn cells_of(ending: Ending, winner: Option<Winner>) -> Vec<Cell> {
-    generator::cells()
-        .into_iter()
+    generator::compatible_cells()
+        .iter()
         .filter(|c| c.ending == ending && winner.is_none_or(|w| c.winner == w))
-        .filter(|c| generator::compatible(c).is_ok())
+        .copied()
         .collect()
 }
 

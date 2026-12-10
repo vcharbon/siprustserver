@@ -18,10 +18,6 @@ use crate::Rng;
 /// Provisionals on one early dialog, at most.
 pub const PER_DIALOG: usize = 15;
 
-/// The salt of the train stream: a call's trains draw from their own
-/// generator, so the rest of its draw is the same with trains on or off.
-const TRAIN_SALT: u64 = 0x7EA1_5EED_7EA1_5EED;
-
 /// One drawn element of a train.
 #[derive(Debug, Clone)]
 pub struct Elem {
@@ -192,7 +188,7 @@ pub fn draw_trains(
     allow_reliable: bool,
     notes: &mut Vec<String>,
 ) {
-    let mut rng = Rng::new(seed ^ TRAIN_SALT);
+    let mut rng = Rng::new(seed).fork("train");
     if apply(&mut rng, call, max, allow_reliable, notes) {
         offer_100rel(call);
     }

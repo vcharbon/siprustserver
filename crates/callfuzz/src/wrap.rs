@@ -2,8 +2,8 @@
 //!
 //! The wrapped scenario builds its call as it always does; the fuzzer then,
 //! where the caller's [`Policy`] states the endings a CANCEL may reach, holds
-//! plain answering callees ([`crate::hold_callees`]) and may inject a caller
-//! CANCEL ([`crate::inject_cancel`]), and always applies the common
+//! plain answering callees ([`crate::hold_callees`]) and may draw a caller
+//! CANCEL ([`crate::dims::Dim::Cancel`]), and always applies the common
 //! perturbation ([`crate::perturb`]). A call that drew a CANCEL accepts the
 //! policy's endings; any other keeps the scenario's own, since a held callee
 //! still answers.
@@ -15,7 +15,8 @@ use scenario_harness::actor::{ActorCall, ActorScenario, Branch, Expect, GoalStep
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::StepError;
 
-use crate::{draw_trains, hold_callees, inject_cancel, offer_100rel, perturb, seal};
+use crate::dims::Dim;
+use crate::{draw_trains, hold_callees, offer_100rel, perturb, seal};
 use crate::{FuzzConfig, Rng};
 
 /// What the fuzzer may change on one wrapped scenario.
@@ -41,22 +42,13 @@ pub struct FuzzWrap {
 }
 
 impl FuzzWrap {
-    /// Hold callees and maybe inject a CANCEL; a call that drew one accepts
-    /// `cancel_endings`.
-    fn mutate(
-        &self,
-        rng: &mut Rng,
-        call: &mut ActorCall,
-        cancel_endings: &'static [Branch],
-        notes: &mut Vec<String>,
-    ) {
+    /// Hold callees and draw the caller's CANCEL ([`Dim::Cancel`]).
+    fn mutate(&self, rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) {
         let roles = self.policy.callee_roles;
         if hold_callees(rng, call, roles, self.policy.callee_reliable, notes) {
             offer_100rel(call);
         }
-        if inject_cancel(rng, call, self.config.lossy, notes) {
-            call.expect = Expect::of(cancel_endings);
-        }
+        crate::dims::draw(rng, call, &self.config, notes, &[Dim::Cancel]);
     }
 }
 
@@ -74,8 +66,8 @@ impl ActorScenario for FuzzWrap {
         let mut rng = Rng::new(seed);
         let mut call = self.inner.build(env)?;
         let mut notes = vec![self.inner.id().to_string()];
-        if let Some(endings) = self.policy.cancel_endings {
-            self.mutate(&mut rng, &mut call, endings, &mut notes);
+        if self.policy.cancel_endings.is_some() {
+            self.mutate(&mut rng, &mut call, &mut notes);
         }
         perturb(&mut rng, &mut call, &self.config, &mut notes);
         if self.config.train && self.policy.cancel_endings.is_some() {

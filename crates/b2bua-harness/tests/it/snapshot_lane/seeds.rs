@@ -9,7 +9,7 @@ use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use call::{Call, CallBodyCodec, DialogState, EndingBy, MsgpackCodec};
 use callshapes::generator::{self, Transferred};
 use callshapes::shapes::default_binder;
-use scenario_harness::actor::ScenarioVerdict;
+use scenario_harness::actor::{ActorScenario as _, ScenarioVerdict};
 use scenario_harness::realcall::{run_actor_collecting, CallEnv};
 use scenario_harness::Harness;
 
@@ -134,7 +134,8 @@ async fn call_shapes() -> Vec<Seed> {
             "cell-tok",
         );
         let plan = generator::plan(&cell, default_binder());
-        plan.waivers().into_iter().for_each(|w| scene.h.waive(w));
+        let waivers = plan.build(&env).map(|call| call.waivers()).unwrap_or_default();
+        waivers.into_iter().for_each(|w| scene.h.waive(w));
         if let ScenarioVerdict::Failure { at, cause } = run_actor_collecting(&plan, &env).await {
             panic!("cell {cell}: failed at {at}: {cause:?}");
         }

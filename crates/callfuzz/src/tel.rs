@@ -23,20 +23,17 @@ pub fn tel_uri(rng: &mut Rng) -> String {
     }
 }
 
-/// With `config.tel_pct` percent, each field of `call` that accepts a tel URI
-/// takes one half the time, each named in `notes`.
+/// Each field of `call` that accepts a tel URI takes one half the time, an
+/// identity header inside `config.header_budget`, each named in `notes`.
 pub(crate) fn draw(
     rng: &mut Rng,
     call: &mut ActorCall,
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    if !rng.chance(config.tel_pct) {
-        return;
-    }
     for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
         match &mut g.step {
-            GoalStep::Invite { plan: Some(plan), .. } => invite(rng, plan, notes),
+            GoalStep::Invite { plan: Some(plan), .. } => invite(rng, plan, config, notes),
             GoalStep::Refer { refer_to, referred_by, .. } => {
                 if rng.chance(50) {
                     *refer_to = format!("<{}>", tel_uri(rng));
@@ -55,7 +52,7 @@ pub(crate) fn draw(
 /// The initial INVITE's fields that take a tel URI, where `plan` states none:
 /// a From-user lane states its From, a To-user lane its To. An address takes
 /// its URI in angle brackets, so the URI keeps its parameters (RFC 3261 §20).
-fn invite(rng: &mut Rng, plan: &mut InvitePlan, notes: &mut Vec<String>) {
+fn invite(rng: &mut Rng, plan: &mut InvitePlan, config: &FuzzConfig, notes: &mut Vec<String>) {
     if plan.ruri.is_none() && rng.chance(50) {
         plan.ruri = Some(tel_uri(rng));
         notes.push("tel:ruri".to_string());
@@ -69,9 +66,11 @@ fn invite(rng: &mut Rng, plan: &mut InvitePlan, notes: &mut Vec<String>) {
         notes.push("tel:to".to_string());
     }
     for name in ["P-Asserted-Identity", "P-Preferred-Identity"] {
-        if !crate::perturb::holds(plan, name) && rng.chance(50) {
-            plan.headers.push((name.to_string(), format!("<{}>", tel_uri(rng))));
-            notes.push(format!("tel:{name}"));
+        if rng.chance(50) {
+            let value = format!("<{}>", tel_uri(rng));
+            if crate::budget::try_push(plan, config.header_budget, name, value) {
+                notes.push(format!("tel:{name}"));
+            }
         }
     }
 }

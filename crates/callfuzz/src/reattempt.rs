@@ -14,7 +14,6 @@ use scenario_harness::actor::{
     originating_role, ActorCall, Barrier, Branch, CseqShift, Disposition, Expect, Goal, GoalStep,
     LegPhase, NewCall, NewCallAnswer, Reattempt, StateInner,
 };
-use scenario_harness::WaiverScope;
 
 use crate::{payload, FuzzConfig, Rng};
 
@@ -27,12 +26,6 @@ const EARLY: [Duration; 4] = [
     Duration::from_millis(4000),
     Duration::from_millis(6000),
 ];
-
-/// A late re-attempt's delay past every leg's end: twice the longest window
-/// in which the system remembers an ended call's identity (a resurrected
-/// call's 300 s tombstone), well past the 212 s it refuses a discharged one
-/// and the 64·T1 its transactions and Call-ID budget linger.
-const LATE: Duration = Duration::from_secs(600);
 
 /// The finals a callee refuses with.
 const REFUSALS: [u16; 3] = [480, 486, 603];
@@ -50,27 +43,17 @@ enum After {
     Released,
 }
 
-/// With `config.reattempt_pct` percent, the caller of a call re-attempts its
-/// INVITE once it ended, as drawn; the party it invited answers the new call
-/// that re-attempt may open. Only on a run whose
-/// network neither loses, delays nor echoes, never on a call whose party
-/// withholds its ACK or PRACK, copies a message or strays once its dialog
-/// ended. The draw is named in `notes`.
+/// The caller of a call re-attempts its INVITE once it ended, as drawn; the
+/// party it invited answers the new call that re-attempt may open. A late one
+/// goes twice `config.identity_memory` past every leg's end. The draw is named
+/// in `notes`.
 pub(crate) fn draw(
     rng: &mut Rng,
     call: &mut ActorCall,
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    let faulted = config.lossy || config.echoes;
-    let late_traffic = call.actors.iter().any(|a| a.side_acts.after_the_call());
-    if faulted || late_traffic || call.silent() {
-        return;
-    }
     let Some(callee) = invited(call) else { return };
-    if !rng.chance(config.reattempt_pct) {
-        return;
-    }
     let after = match rng.below(4) {
         0 => After::Relayed(*rng.pick(&REFUSALS)),
         1 => After::Local,
@@ -93,7 +76,7 @@ pub(crate) fn draw(
         new_tag: rng.chance(50),
         sent_by_port: rng.chance(30).then(|| 40_000 + rng.below(20_000) as u16),
         drops_require: after == After::Local,
-        after: if late { LATE } else { *rng.pick(&EARLY) },
+        after: if late { config.identity_memory * 2 } else { *rng.pick(&EARLY) },
         late,
         answer,
     };
@@ -110,7 +93,6 @@ pub(crate) fn draw(
         }
     }
     notes.push(format!("reattempt:{}", label(after, &re)));
-    waive(call, caller);
 }
 
 /// The role the caller of `call` sends its INVITE to, where that INVITE has
@@ -167,29 +149,6 @@ fn reshape(call: &mut ActorCall, after: After, callee: &'static str) {
     call.expect = expect;
     let ended = move |s: &StateInner| s.leg(watched).phase() == LegPhase::Terminated;
     call.plan = vec![scenario_harness::actor::phase("fz_reattempt_first_end", ended)];
-}
-
-/// The rules a re-attempt breaks by being one, waived on the caller's agent
-/// and on INVITE alone (conditionally: only a re-attempt under the first
-/// INVITE's From tag at a CSeq other than the next breaks it): the audit reads
-/// the tag-less INVITEs under one From tag as one run, which a reused, lower
-/// or far higher CSeq leaves non-contiguous (RFC 3261 §12.2.1.1).
-const REATTEMPT_RULES: [&str; 1] = ["cseq-in-dialog-order"];
-
-/// Waive on the caller's agent the rules its re-attempt breaks on purpose.
-fn waive(call: &mut ActorCall, caller: &str) {
-    let Some(party) =
-        call.actors.iter().find(|a| a.role == caller).map(|a| a.agent.name().to_string())
-    else {
-        return;
-    };
-    for rule in REATTEMPT_RULES {
-        let why =
-            format!("{party} re-attempts its INVITE on its Call-ID on purpose (RFC 3261 §8.1.3.5)");
-        let waiver =
-            WaiverScope::rule(rule, why).on_party(&party).on_method("INVITE").conditional();
-        call.waivers.push(waiver);
-    }
 }
 
 /// The draw's label: how the call ended, then the re-attempt's CSeq, tag,

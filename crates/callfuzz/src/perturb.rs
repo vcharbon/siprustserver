@@ -1,99 +1,68 @@
-//! The perturbation any compiled call takes: jittered dwells, hostile INVITE
-//! headers under the size budget, odd INFO bodies on the confirmed dialog,
-//! the offer mode and the body framings.
+//! The perturbation any compiled call takes ([`crate::dims`]), and the draws
+//! of its payload dimensions: jittered dwells, hostile INVITE headers under
+//! the size budget, odd INFO bodies on the confirmed dialog, decorated
+//! dialogs.
 
 use std::time::Duration;
 
 use callshapes::plan::TRANSIT;
 use scenario_harness::actor::media_types;
-use scenario_harness::actor::{ActorCall, Barrier, Goal, GoalStep, LegPhase};
+use scenario_harness::actor::{ActorCall, ActorSpec, Barrier, Goal, GoalStep, LegPhase};
 use scenario_harness::decoration::Decoration;
 use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
 use scenario_harness::quirk_set::Quirk as _;
 use scenario_harness::realcall::InvitePlan;
 use sip_message::generators::InDialogMethod;
-use sip_message::header::HeaderName;
 
+use crate::budget::{header_bytes, try_push};
+use crate::dims::Dim;
 use crate::{payload, FuzzConfig, Rng};
 
-/// INFOs one perturbed call carries, at most.
+/// INFOs one call carries, at most.
 const MAX_INFOS: u64 = 2;
 
-/// The bytes one header takes on the wire: name, `": "` and CRLF.
-pub(crate) fn header_bytes(name: &str, value: &str) -> usize {
-    name.len() + value.len() + 4
-}
+/// The dimensions a perturbation draws: every one but the CANCEL, which a
+/// wrapper whose shape states its endings draws ([`crate::FuzzWrap`]).
+const PERTURBED: [Dim; Dim::COUNT - 1] = [
+    Dim::Reattempt,
+    Dim::Jitter,
+    Dim::Payload,
+    Dim::Info,
+    Dim::Decor,
+    Dim::Nat,
+    Dim::Contact,
+    Dim::Tel,
+    Dim::Video,
+    Dim::Codecs,
+    Dim::BareFinal,
+    Dim::OriginBreak,
+    Dim::Offer,
+    Dim::AckHold,
+    Dim::Answers,
+    Dim::PrackHold,
+    Dim::Stray,
+    Dim::StrayLate,
+    Dim::Copy,
+];
 
-/// Perturb `call` in place, each change named in `notes`. With
-/// `config.jitter_pct` percent, some goal delays grow by a drawn span; with
-/// `config.payload_pct` percent, every INVITE gains up to four hostile headers
-/// (one per name, compact forms counted as their long name, inside
-/// `config.header_budget`), an initial INVITE the draws of its identity fields
-/// ([`crate::identity`]) and, with `config.odd_heads`, half the time a drawn
-/// set of header-block oddities ([`scenario_harness::head_quirks`]), and up
-/// to two parties
-/// send an INFO with an odd body once both they and the caller are confirmed,
-/// before their BYE; with `config.offer_pct` percent, the offer mode and the
-/// framings ([`crate::media`]); with `config.hold_pct` percent, a held ACK,
-/// held or refused renegotiation finals and a held PRACK ([`crate::holds`]);
-/// with `config.tel_pct` percent, tel URIs ([`crate::tel`]); with
-/// `config.stray_pct` percent, strays (`crate::stray`); with
-/// `config.copy_pct` percent, a late copy (`crate::copies`); with
-/// `config.reattempt_pct` percent, the caller's re-attempt
-/// (`crate::reattempt`). A call whose caller withholds its ACK draws no odd INFO: its caller's
-/// dialog carries nothing but the system's give-up BYE.
-/// With `config.decorations`, each party with `config.payload_pct` percent
-/// decorates its in-dialog requests and its responses
-/// ([`scenario_harness::decoration`]); every other party's decoration is
-/// cleared. A call's draws are a function of `rng` alone.
+/// Perturb `call` in place along every dimension but the CANCEL, each change
+/// named in `notes`: every party's decoration is cleared first, so a party
+/// reused across calls carries only its own call's. A call's draws are a
+/// function of `rng`'s state alone, which they leave as it was.
 pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mut Vec<String>) {
-    let withheld = call.silent();
-    if rng.chance(config.jitter_pct) {
-        jitter(rng, call, notes);
-    }
-    if rng.chance(config.payload_pct) {
-        for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
-            if let GoalStep::Invite { plan: Some(plan), .. } = &mut g.step {
-                hostile_headers(rng, plan, config, notes);
-                crate::identity::draw(rng, plan, config, notes);
-                if config.odd_heads && rng.chance(50) {
-                    let bits = rng.below(1 << HeadQuirk::ALL.len()) as u16;
-                    plan.presentation.head_quirks = HeadQuirks::from_bits(bits);
-                    notes.push(format!("head:{}", plan.presentation.head_quirks.label()));
-                }
-            }
-        }
-        for _ in 0..rng.below(MAX_INFOS + 1) {
-            if !withheld {
-                odd_info(rng, call, config, notes);
-            }
-        }
-    }
     for actor in &mut call.actors {
-        let decoration = if config.decorations && rng.chance(config.payload_pct) {
-            decoration(rng, config)
-        } else {
-            Decoration::default()
-        };
-        if !decoration.is_empty() {
-            notes.push(format!("decor({}):{}", actor.role, decoration.label()));
-        }
-        actor.agent.decorate(decoration);
+        actor.agent.decorate(Decoration::default());
     }
-    crate::nat::draw(rng, call, config, notes);
-    crate::contact::draw(rng, call, config, notes);
-    crate::tel::draw(rng, call, config, notes);
-    crate::media::draw_media(rng, call, config, notes);
-    crate::holds::hold_acks(rng, call, config.hold_pct, notes);
-    crate::holds::hold_answers(rng, call, config, notes);
-    crate::holds::hold_pracks(rng, call, config, notes);
-    crate::stray::draw(rng, call, config, notes);
-    crate::copies::draw(rng, call, config, notes);
-    crate::reattempt::draw(rng, call, config, notes);
+    crate::dims::draw(rng, call, config, notes, &PERTURBED);
 }
 
 /// Some goal delays grow by up to a drawn span.
-fn jitter(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) {
+pub(crate) fn jitter(
+    rng: &mut Rng,
+    call: &mut ActorCall,
+    _config: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
     let span = *rng.pick(&[TRANSIT / 2, TRANSIT * 2, TRANSIT * 6, Duration::from_millis(1500)]);
     let span_ms = span.as_millis().max(1) as u64;
     for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
@@ -104,11 +73,28 @@ fn jitter(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) {
     notes.push(format!("jitter<{span_ms}ms"));
 }
 
-/// Whether `plan` holds a header `name` names, in any casing or compact form
-/// (RFC 3261 §7.3.3).
-pub(crate) fn holds(plan: &InvitePlan, name: &str) -> bool {
-    let name = HeaderName::from(name);
-    plan.headers.iter().any(|(h, _)| name.matches(h))
+/// Every INVITE of `call` gains up to four hostile headers (one per name,
+/// compact forms counted as their long name, inside `config.header_budget`),
+/// an initial INVITE the draws of its identity fields ([`crate::identity`])
+/// and, with `config.odd_heads`, half the time a drawn set of header-block
+/// oddities ([`scenario_harness::head_quirks`]).
+pub(crate) fn payload(
+    rng: &mut Rng,
+    call: &mut ActorCall,
+    config: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
+    for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
+        if let GoalStep::Invite { plan: Some(plan), .. } = &mut g.step {
+            hostile_headers(rng, plan, config, notes);
+            crate::identity::draw(rng, plan, config, notes);
+            if config.odd_heads && rng.chance(50) {
+                let bits = rng.below(1 << HeadQuirk::ALL.len()) as u16;
+                plan.presentation.head_quirks = HeadQuirks::from_bits(bits);
+                notes.push(format!("head:{}", plan.presentation.head_quirks.label()));
+            }
+        }
+    }
 }
 
 /// Up to four drawn headers on `plan`, none repeating a name it holds.
@@ -120,16 +106,37 @@ fn hostile_headers(
 ) {
     for _ in 0..1 + rng.below(4) {
         let (name, value, label) = payload::header(rng, config.all_chars);
-        if holds(plan, &name) {
-            continue;
+        if try_push(plan, config.header_budget, &name, value) {
+            notes.push(format!("hdr:{label}"));
         }
-        let used: usize = plan.headers.iter().map(|(h, v)| header_bytes(h, v)).sum();
-        if used + header_bytes(&name, &value) > config.header_budget {
-            continue;
-        }
-        plan.headers.push((name, value));
-        notes.push(format!("hdr:{label}"));
     }
+}
+
+/// One or two parties of `call` send an INFO with an odd body ([`odd_info`]).
+pub(crate) fn infos(
+    rng: &mut Rng,
+    call: &mut ActorCall,
+    config: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
+    for _ in 0..1 + rng.below(MAX_INFOS) {
+        odd_info(rng, call, config, notes);
+    }
+}
+
+/// `actor` decorates its in-dialog requests and its responses
+/// ([`scenario_harness::decoration`]).
+pub(crate) fn decor(
+    rng: &mut Rng,
+    actor: &mut ActorSpec,
+    config: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
+    let decoration = decoration(rng, config);
+    if !decoration.is_empty() {
+        notes.push(format!("decor({}):{}", actor.role, decoration.label()));
+    }
+    actor.agent.decorate(decoration);
 }
 
 /// One party's decoration of its in-dialog requests and its responses: up to

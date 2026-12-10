@@ -296,6 +296,12 @@ pub struct ShapePlan {
 const TRANSFER_DECLINED: Branch = Branch::new("transfer_declined", Ending::Observed(declined));
 
 impl ShapePlan {
+    /// Whether the plan's parties may refuse a renegotiation they take: not
+    /// on a transferred call, whose realigns settle the transfer as planned.
+    pub fn refusable(&self) -> bool {
+        !self.stages.iter().any(|s| matches!(s, Stage::Transfer(_)))
+    }
+
     fn compile(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         self.validate()?;
         let mut b = Build {
@@ -358,8 +364,6 @@ impl ShapePlan {
             plan: b.phases,
             settle: SettleBarrier::default_ceiling(),
             expect: b.expect,
-
-            waivers: self.waivers(),
             automatics: Default::default(),
             ceiling,
             delta_policy: None,
