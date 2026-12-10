@@ -217,3 +217,6 @@ fn label(after: After, re: &Reattempt) -> String {
     let when = if re.late { "late".to_string() } else { format!("{}ms", re.after.as_millis()) };
     format!("{after}/{cseq}/{tag}{port}/{when}/new-call:{answer}")
 }
+
+#[cfg(test)]
+mod tests;

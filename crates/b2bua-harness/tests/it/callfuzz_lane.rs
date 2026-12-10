@@ -23,7 +23,7 @@
 //! (`FuzzConfig::stray_pct`, default 10); `CALLFUZZ_COPY` the percent of
 //! calls one party of which copies a message off the B2BUA's transaction
 //! hold, on a run with no network fault only (`FuzzConfig::copy_pct`,
-//! default 4); `CALLFUZZ_REATTEMPT` the percent of two-party calls whose
+//! default 4); `CALLFUZZ_REATTEMPT` the percent of calls whose
 //! caller re-attempts its INVITE on its Call-ID once the call ended, on such
 //! a run only (`FuzzConfig::reattempt_pct`, default 5), each printing the
 //! finals it drew ([`reattempt`]); `CALLFUZZ_LOG_DRAWS=1` prints each call's draw. The

@@ -110,7 +110,7 @@ pub struct FuzzConfig {
     /// by every datagram its party receives: never on a lane that absorbs a
     /// repeated ACK ahead of the party (`loadgen::mux`).
     pub copy_pct: u64,
-    /// Percent of two-party calls whose caller re-attempts its INVITE once
+    /// Percent of calls whose caller re-attempts its INVITE once
     /// the call ended (`crate::reattempt`); none unless a lane asks, and
     /// never on a run whose network loses, delays or echoes.
     pub reattempt_pct: u64,
