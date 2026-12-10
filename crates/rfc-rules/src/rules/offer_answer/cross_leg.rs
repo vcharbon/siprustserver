@@ -421,13 +421,13 @@ impl Relay<'_> {
     }
 }
 
-/// How the agreed answers of the two legs differ in shape: `m=` line count,
-/// media type and rejection per position.
 /// Whether an answer rejects every stream it lists (port 0 on each, §6).
 fn rejects_every_stream(d: &Doc) -> bool {
     d.doc.media.iter().all(|m| m.port == Some(0))
 }
 
+/// How the agreed answers of the two legs differ in shape: `m=` line count,
+/// media type and rejection per position.
 fn shape_differences(a_in: &Doc, a_out: &Doc) -> Vec<String> {
     let (inl, outl) = (&a_in.doc.media, &a_out.doc.media);
     let mut out = Vec::new();

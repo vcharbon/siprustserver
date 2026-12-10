@@ -79,8 +79,10 @@ Detail: [appendix §5](appendix/0024-capture-replay-actor-plan-verbs.md#5-lane-a
 `ActorSpec` carries a CSeq pattern and a delayed automatic, with one CSeq
 counter across every dialog the actor forms. `ActorCall` carries
 `waivers: Vec<WaiverScope>`, and the load lane applies them structurally.
-Unused waivers aggregate per campaign; capture-derived waivers are
-conditional. Captured delays lower onto `Goal.delay`. A cross-actor ordering
+Each call carries its own list; unused waivers aggregate per campaign by
+scope; capture-derived waivers are conditional. A failed call is audited
+too: its findings ride beside its class, never change it, and the waivers
+they used count. Captured delays lower onto `Goal.delay`. A cross-actor ordering
 edge no message mediates is rejected at lowering. An accepted-delta policy
 (`with_delta_policy`) may accept a legitimate substitution at a request or
 response mismatch, and every acceptance is recorded.

@@ -24,8 +24,8 @@ pub(super) struct Audit<'a> {
 }
 
 /// The waivers a call's audit applies: its attached case's lowered
-/// `allowViolations`, then the scopes its body declared. Stable per
-/// scenario, so the run's unused-waiver tally aligns.
+/// `allowViolations`, then the scopes its body declared, the run's
+/// unused-waiver tally folding each by its scope.
 pub(super) fn merged_waivers(case: Option<&CallCase>, plan: Vec<WaiverScope>) -> Vec<WaiverScope> {
     let mut merged: Vec<WaiverScope> = case.map(|c| c.case.waivers().to_vec()).unwrap_or_default();
     merged.extend(plan);

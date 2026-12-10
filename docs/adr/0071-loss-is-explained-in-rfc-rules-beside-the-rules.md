@@ -22,7 +22,9 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
    per question: a side's own request refused (500 behind a higher CSeq, 481 on an ended
    dialog); an owed final lost, or answered 481; a peer's message charged at its taker (a CSeq
    gap, a CSeq gone backwards, a request on an ended dialog, a re-INVITE over an accepted
-   INVITE, a final's To tag); an owed ACK or PRACK missing at the taker; a relayed refusal.
+   INVITE, a final's To tag, a reliable provisional after the final); an owed ACK or PRACK
+   missing at the taker; a message taken behind a later one it was sent before; a relayed
+   refusal; a relay's two session plans disagreeing over the other leg's lost BYE or answer.
    Whether a loss explains a finding is not observation policy. The adapter keeps its policy
    (closed views, vantages, relay skips) and the condition that hands a finding to an
    explanation: its emitter is no recorded bind, or the row is a taker's. A scenario's accepted
@@ -31,11 +33,12 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
    reads as lost to its sender, who rings again.
 2. **The loss-fact view.** Beside the message view, a provider states, per message any copy of
    which its record shows lost or held, every copy that record shows: the message's identity
-   (its ends, kind, Call-ID, CSeq, branch, tags), the header marks the explanations read
-   (`Allow`, `Unsupported`, `RSeq`, `RAck`, via `sip-message`), the copy's fate (delivered,
+   (its ends, kind, Call-ID, CSeq, branch, tags, `RSeq`), the header marks the explanations
+   read (`Allow`, `Unsupported`, `RAck`, via `sip-message`), the copy's fate (delivered,
    lost, held), its record (sender's or taker's) and its place in that record's total order.
-   The recording also states apart the copies of a message re-sent with no loss: a missing ACK or owed final is explained only where the lost answers cover every
-   trigger copy that owed one. `Msg` and its repeat mark are unchanged. No rule reads the view. The capture census
+   The recording also states apart the copies of a message re-sent with no loss: a missing ACK
+   or owed final is explained only where the lost answers cover every trigger copy that owed
+   one. `Msg` and its repeat mark are unchanged. No rule reads the view. The capture census
    supplies none: its output cannot move.
 3. **Three answers.** Explained, not explained, or can't tell from this vantage. Can't tell is
    returned only where a recorded loss of the message the finding rests on stands and the
