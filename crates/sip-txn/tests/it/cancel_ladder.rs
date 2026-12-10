@@ -190,3 +190,49 @@ async fn a_cancel_copied_past_timer_i_draws_its_200_until_64_t1() {
     assert!(out.is_empty(), "the copy past 64·T1 draws nothing: {out:?}");
     assert_eq!(cancels_handed_up(&stack.drain_events()), 0, "nor reaches the TU");
 }
+
+/// A CANCEL of an INVITE answered 2xx, arriving 20 s into its Accepted
+/// transaction, and its copies 2 037 ms apart past Timer L: each draws the
+/// 200 under the 2xx's tag, from the Accepted transaction, then from the
+/// record it left at Timer L (RFC 3261 §9.2, §17.2.2, RFC 6026 §7.1). None
+/// reaches the TU, and the copy past 64·T1 of the CANCEL draws nothing. The
+/// copies stay clear of Timer L and of the 64·T1 instant.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_of_a_2xx_copied_past_timer_l_draws_its_200_until_64_t1() {
+    let mut stack = Stack::build(TRANSIT, 64, 64).await;
+    let (branch, call_id) = ("z9hG4bK-cxl-2xx", "cxl-2xx");
+    let tag = Some("peer-tag".to_string());
+    stack.inject(&inbound_request("INVITE", branch, call_id, None)).await;
+    elapse_ms(60).await;
+    let ok = parse_response(&response_bytes(200, "OK", "INVITE", branch, call_id, true));
+    stack.txn.send_response(ok, addr(PEER)).await.unwrap();
+    elapse_ms(60).await;
+    stack.inject(&inbound_request("ACK", branch, call_id, tag.as_deref())).await;
+    elapse_ms(20_000).await;
+    let _ = stack.drain_peer();
+    let _ = stack.drain_events();
+    assert_eq!(active(&stack), 1, "Accepted until Timer L");
+
+    let cancel = inbound_request("CANCEL", branch, call_id, None);
+    stack.inject(&cancel).await;
+    elapse_ms(37).await;
+    let out = stack.drain_peer();
+    assert_eq!(cancel_answer_tags(&out, 200), [tag.clone()], "the CANCEL's 200: {out:?}");
+    for copy in 1..=14 {
+        elapse_ms(2_000).await;
+        stack.inject(&cancel).await;
+        elapse_ms(37).await;
+        let out = stack.drain_peer();
+        assert_eq!(cancel_answer_tags(&out, 200), [tag.clone()], "copy {copy}: {out:?}");
+        assert_eq!(count_responses(&out, 481), 0, "copy {copy}: no second final: {out:?}");
+        assert_eq!(cancels_handed_up(&stack.drain_events()), 0, "copy {copy} reaches no TU");
+    }
+    assert_eq!(active(&stack), 0, "Timer L ended the INVITE's transaction");
+
+    elapse_ms(4_000).await;
+    stack.inject(&cancel).await;
+    elapse_ms(37).await;
+    let out = stack.drain_peer();
+    assert!(out.is_empty(), "the copy past 64·T1 of the CANCEL draws nothing: {out:?}");
+    assert_eq!(cancels_handed_up(&stack.drain_events()), 0, "nor reaches the TU");
+}
