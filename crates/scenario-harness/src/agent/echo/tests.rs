@@ -33,6 +33,39 @@ fn an_answerer_acknowledging_every_copy_reaches_the_cap() {
     assert_eq!(echoes.tally.overrun.as_deref(), Some("SIP/2.0 486 Busy Here"));
 }
 
+fn prack() -> Vec<u8> {
+    b"PRACK sip:127.0.0.1:5080 SIP/2.0\r\n\
+      Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-p1\r\n\
+      To: <sip:alice@127.0.0.1>;tag=a-9\r\n\
+      Call-ID: stray-1\r\n\
+      CSeq: 2 PRACK\r\n\r\n"
+        .to_vec()
+}
+
+fn final_to_prack(status: &str) -> Vec<u8> {
+    format!(
+        "SIP/2.0 {status}\r\n\
+         Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-p1\r\n\
+         To: <sip:alice@127.0.0.1>;tag=a-9\r\n\
+         Call-ID: stray-1\r\n\
+         CSeq: 2 PRACK\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// A request a 481 answered is never echoed, however often the 481 comes:
+/// its answerer may answer each copy statelessly. Another final to the same
+/// request is.
+#[test]
+fn a_request_a_481_answered_is_never_echoed() {
+    let mut echoes = Echoes::default();
+    echoes.on_outbound(&prack(), PEER.parse().unwrap());
+    let no_such = final_to_prack("481 Call/Transaction Does Not Exist");
+    assert!((0..ECHO_CAP + 1).all(|_| echoes.on_inbound(&no_such).is_none()));
+    assert_eq!((echoes.tally.echoes, echoes.tally.overrun.as_deref()), (0, None));
+    assert!(echoes.on_inbound(&final_to_prack("500 Server Internal Error")).is_some());
+}
+
 /// A reaction to a message the peer never sent draws no echo.
 #[test]
 fn an_ack_of_no_final_sent_draws_no_echo() {

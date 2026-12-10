@@ -6,7 +6,9 @@
 //! peer's copies of one message up to the ladder's re-sends at any pace and
 //! past them at most one per T1 within 64·T1 (RFC 3261 §13.3.1.4, §17.2.1,
 //! §17.2.2), so the echoes of one message stay under [`ECHO_CAP`]: reaching it
-//! is an overrun, the answerer looping with the peer.
+//! is an overrun, the answerer looping with the peer. A request a 481 answered
+//! is never echoed: its answerer holds nothing the request names (§12.2.2) and
+//! may answer each copy as a stateless UAS does (§8.2.7), one answer per copy.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -27,6 +29,10 @@ pub const ECHO_CAP: u32 = 80;
 /// How long an echo peer waits before each echo: at once, or just past T1,
 /// where a compliant answerer answers every copy until 64·T1.
 pub const ECHO_PACES: [Duration; 2] = [Duration::ZERO, Duration::from_millis(600)];
+
+/// The final of a request naming no dialog or transaction its answerer holds
+/// (RFC 3261 §12.2.2): no echo.
+const NAMES_NOTHING: u16 = 481;
 
 /// What an echo party's run came to: the echoes it sent, and the message
 /// whose echoes reached [`ECHO_CAP`], if one did.
@@ -84,6 +90,7 @@ impl Echoes {
         let id = identity(raw);
         let key = match (id.method, id.status) {
             (Some("ACK"), _) => final_key(&id)?,
+            (None, Some(NAMES_NOTHING)) => return None,
             (None, Some(status)) if status >= 200 => {
                 Key::Request { branch: id.branch?.to_string(), method: id.cseq_method?.to_string() }
             }
