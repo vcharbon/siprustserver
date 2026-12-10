@@ -352,10 +352,10 @@ pub(super) async fn react_in_dialog_request(
         // In-dialog non-offer requests: 200 and fold the CSeq into the dialog's
         // gap detector (all methods share the dialog CSeq space, §12.2.1.1).
         // A NOTIFY ending her own subscription is a clean end too.
-        "OPTIONS" if st.holds.answers.options == super::answers::Hold::Never => {
+        "OPTIONS" if st.holds.answers.options == super::answers::Reply::Never => {
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
         }
-        "NOTIFY" if st.holds.answers.notify == super::answers::Hold::Never => {
+        "NOTIFY" if st.holds.answers.notify == super::answers::Reply::Never => {
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
             if super::clean_end::ends_own_subscription(st, uas.request()) {
                 super::clean_end::end_cleanly(st, Ending::Notify, now);

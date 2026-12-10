@@ -58,7 +58,7 @@ use callfuzz::{FuzzConfig, FuzzWrap, Policy, Rng, CANCEL_ENDINGS};
 use callshapes::generator;
 use callshapes::shapes::default_binder;
 use futures::FutureExt;
-use scenario_harness::actor::{run_built_actor_call, ActorScenario, ScenarioVerdict};
+use scenario_harness::actor::{run_built_actor_call, ActorScenario, ScenarioVerdict, UNSENT};
 use scenario_harness::echo::ECHO_PACES;
 use scenario_harness::realcall::{CallCtx, CallEnv};
 use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
@@ -147,7 +147,7 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
             let ctx = CallCtx::new();
             scene.h.note_losses(ctx.loss_notes(), &scene.alice, &[&scene.bob, &charlie]);
             let verdict = run_built_actor_call(call, &env, &ctx).await;
-            for unsent in ctx.notes().iter().filter(|n| n.starts_with("unsent: ")) {
+            for unsent in ctx.notes().iter().filter(|n| n.starts_with(UNSENT)) {
                 eprintln!("[callfuzz {token}] {unsent}");
             }
             verdict

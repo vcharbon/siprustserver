@@ -34,7 +34,17 @@ impl Answer {
     }
 }
 
-/// How long an endpoint holds back a message it owes.
+/// Whether an endpoint answers a request it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reply {
+    /// Answered as the endpoint answers it.
+    #[default]
+    Answered,
+    /// Taken and never answered: the asker's transaction times out alone.
+    Never,
+}
+
+/// How long a caller holds back the PRACK it owes a reliable provisional.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Hold {
     /// Sent at once.
@@ -45,8 +55,6 @@ pub enum Hold {
     /// Sent when the INVITE it rides takes its final, the far end's give-up
     /// at 64·T1 among them.
     UntilFinal,
-    /// Never sent: the far end's transaction times out alone.
-    Never,
 }
 
 impl Hold {
@@ -59,13 +67,13 @@ impl Hold {
         }
     }
 
-    /// How long the message waits by time: none for [`Hold::UntilFinal`] and
-    /// [`Hold::Never`], which no time sends.
+    /// How long the PRACK waits by time: none for [`Hold::UntilFinal`], which
+    /// no time sends.
     pub fn delay(self) -> Option<Duration> {
         match self {
             Hold::Now => Some(Duration::ZERO),
             Hold::For(after) => Some(after),
-            Hold::UntilFinal | Hold::Never => None,
+            Hold::UntilFinal => None,
         }
     }
 }
@@ -74,21 +82,22 @@ impl Hold {
 /// how long it holds the PRACKs it sends.
 ///
 /// `reinvite` and `update` serve every renegotiation of their method. A
-/// request of `prack`, `notify` or `options` is answered at once, or under
-/// [`Hold::Never`] taken and never answered: the asker's Timer F ends that
-/// transaction alone (RFC 3261 §17.1.2.2); an unanswered NOTIFY ends only its
-/// subscription (RFC 6665 §4.1.2.2), and the teardown of a dialog whose
-/// OPTIONS went unanswered is the asker's (§12.2.1.2). A caller sends the
-/// PRACK of each reliable provisional it takes under `own_prack`: held for a
-/// time, or under [`Hold::UntilFinal`] withheld until the INVITE's final,
-/// which the answerer's give-up at 64·T1 with a 5xx brings (RFC 3262 §3).
+/// request of `prack`, `notify` or `options` is answered (a PRACK's `200`
+/// after the hold its provisional asked for), or under [`Reply::Never`] taken
+/// and never answered: the asker's Timer F ends that transaction alone (RFC
+/// 3261 §17.1.2.2); an unanswered NOTIFY ends only its subscription (RFC 6665
+/// §4.1.2.2), and the teardown of a dialog whose OPTIONS went unanswered is
+/// the asker's (§12.2.1.2). A caller sends the PRACK of each reliable
+/// provisional it takes under `own_prack`: held for a time, or under
+/// [`Hold::UntilFinal`] withheld until the INVITE's final, which the
+/// answerer's give-up at 64·T1 with a 5xx brings (RFC 3262 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Answers {
     pub reinvite: Answer,
     pub update: Answer,
-    pub prack: Hold,
-    pub notify: Hold,
-    pub options: Hold,
+    pub prack: Reply,
+    pub notify: Reply,
+    pub options: Reply,
     pub own_prack: Hold,
 }
 

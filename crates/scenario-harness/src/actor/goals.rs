@@ -434,11 +434,29 @@ pub struct GoalCursor {
     /// The call's scheduled dwells: a goal's dwell joins them, and leaves them
     /// when the goal is abandoned.
     pacing: Pacing,
+    /// The strays among the goals passed over unfired, not yet noted.
+    unsent: Vec<super::Stray>,
 }
 
 impl GoalCursor {
     pub fn new(goals: Vec<Goal>, role: &'static str, pacing: Pacing) -> Self {
-        Self { goals, cursor: 0, ready_at: None, waiting_since: None, role, pacing }
+        let unsent = Vec::new();
+        Self { goals, cursor: 0, ready_at: None, waiting_since: None, role, pacing, unsent }
+    }
+
+    /// Keep the strays among the goals from the cursor to `end`, passed over
+    /// unfired.
+    fn pass_over(&mut self, end: usize) {
+        let passed = self.goals.get(self.cursor..end).unwrap_or_default();
+        self.unsent.extend(passed.iter().filter_map(|g| match g.step {
+            GoalStep::Stray(stray) => Some(stray),
+            _ => None,
+        }));
+    }
+
+    /// The strays passed over unfired since the last call.
+    pub(super) fn take_unsent(&mut self) -> Vec<super::Stray> {
+        std::mem::take(&mut self.unsent)
     }
 
     /// Whether an un-fired goal remains.
@@ -472,6 +490,7 @@ impl GoalCursor {
     /// Drop every un-fired goal: the actor's call ended on an accepted final
     /// before they could fire, so none of them is owed.
     pub(super) fn abandon(&mut self) {
+        self.pass_over(self.goals.len());
         self.cursor = self.goals.len();
         self.ready_at = None;
         self.waiting_since = None;
@@ -519,6 +538,7 @@ impl GoalCursor {
             return Ok(None);
         }
         if !obs.with_snapshot(|s| guard.holds(s)) {
+            self.pass_over(self.cursor + 1);
             return Ok(None);
         }
         if !delay.is_zero() {

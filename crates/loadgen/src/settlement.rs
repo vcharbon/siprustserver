@@ -48,7 +48,7 @@ mod verdict;
 use std::sync::Arc;
 
 use e2e_model::model::Input;
-use scenario_harness::actor::ScenarioVerdict;
+use scenario_harness::actor::{ScenarioVerdict, UNSENT};
 use scenario_harness::{Agent, AgentBinder, WaiverScope};
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -165,7 +165,9 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let judged =
         after::Judged { reporter: run.reporter.clone(), state, losses, wire: wire.clone(), views };
     let sinks = (run.outcomes.clone(), wire);
-    let produced = after::Producing { tally: tally.clone(), case, beside };
+    let notes = ctx.notes();
+    let unsent = notes.iter().filter_map(|n| n.strip_prefix(UNSENT)).map(str::to_string).collect();
+    let produced = after::Producing { tally: tally.clone(), case, beside, unsent };
     let recorded = binder.is_recording();
     let reporter = run.reporter.clone();
     let settled = run.settled.clone();

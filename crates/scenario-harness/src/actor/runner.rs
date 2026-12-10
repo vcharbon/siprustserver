@@ -484,6 +484,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
     // endpoint — the seat its pump delivers to. Same vocabulary either way.
     let mut inbox = st.inbox.take().unwrap_or_else(|| Inbox::Own(agent.clone()));
     loop {
+        super::side_acts::note_passed_strays(st);
         let give_up_at = give_up::due(st);
         let retransmit_at = st.retransmit_due(); // a request awaiting its answer, or a final its ACK
         let prack_200_at = super::prack_hold::due(st);

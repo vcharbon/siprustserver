@@ -1,7 +1,8 @@
-//! The waivers a drawn stray registers name the party the audit charges.
+//! The waivers a drawn stray registers name the party the audit charges, and
+//! strays ride only the dialogs the call confirms.
 
 use callshapes::shapes::{basic_call, default_binder};
-use scenario_harness::actor::ActorScenario;
+use scenario_harness::actor::{ActorCall, ActorScenario, Barrier, Disposition, Goal, GoalStep};
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::Harness;
 
@@ -32,5 +33,42 @@ async fn a_stray_waiver_names_the_senders_agent_not_its_role() {
         }
     }
     assert!(callee_waived, "some seed draws the callee's stray");
+    h.finish().await;
+}
+
+/// No stray rides a party whose dialog the call never confirms: a callee
+/// that rejects sends none, nor does any party of a call its caller CANCELs.
+#[tokio::test(start_paused = true)]
+async fn a_stray_is_drawn_only_on_a_dialog_the_call_confirms() {
+    let h = Harness::new("callfuzz-stray-reach");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "t");
+    let config = FuzzConfig { stray_pct: 100, ..FuzzConfig::default() };
+    let strays = |seed: u64, mutate: &dyn Fn(&mut ActorCall)| {
+        let mut call = basic_call(default_binder()).build(&env).expect("the basic call builds");
+        mutate(&mut call);
+        let mut notes = Vec::new();
+        draw(&mut Rng::new(seed), &mut call, &config, &mut notes);
+        notes
+    };
+    let reject = |call: &mut ActorCall| {
+        call.actors.iter_mut().filter(|a| a.role == "bob").for_each(|a| {
+            a.disposition = Disposition::Reject(486);
+        });
+    };
+    let cancel = |call: &mut ActorCall| {
+        let cancel = Goal::new(Barrier::None, GoalStep::Cancel { stated: vec![] });
+        call.actors
+            .iter_mut()
+            .filter(|a| a.role == "alice")
+            .for_each(|a| a.goals.push(cancel.clone()));
+    };
+    for seed in 0..64u64 {
+        let rejected = strays(seed, &reject);
+        assert!(!rejected.iter().any(|n| n.contains("(bob)")), "seed {seed}: {rejected:?}");
+        assert!(strays(seed, &cancel).is_empty(), "seed {seed}: a cancelled call's strays");
+        assert!(!strays(seed, &|_| {}).is_empty(), "seed {seed}: the plain call's strays");
+    }
     h.finish().await;
 }

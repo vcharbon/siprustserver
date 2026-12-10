@@ -13,10 +13,11 @@ use super::state::Observation;
 use crate::{ServerTxn, StepError};
 
 /// Answer the PRACK `uas` now, hold its `200` for the delay its provisional
-/// asked for, or, under `prack_unanswered`, never answer it. A held `200` is an obligation owed whatever
-/// becomes of the dialog: the call settles only once it is sent.
+/// asked for, or, under [`Reply::Never`](super::answers::Reply), never answer
+/// it. A held `200` is an obligation owed whatever becomes of the dialog: the
+/// call settles only once it is sent.
 pub(super) async fn answer(st: &mut ActorState<'_>, mut uas: ServerTxn) -> Result<(), StepError> {
-    if st.holds.answers.prack == super::answers::Hold::Never {
+    if st.holds.answers.prack == super::answers::Reply::Never {
         st.holds.unanswered.push(uas);
         return Ok(());
     }

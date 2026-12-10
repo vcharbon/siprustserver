@@ -9,8 +9,8 @@
 //! acts, at an instant or at the end it waits for, which the observed
 //! state's tick wakes. One expectations table: what an answer to each request
 //! sent beside the call is held to, by top-Via branch; a stray's and the
-//! re-attempt's answers are taken here, a probe's judged and handed on to its
-//! dialog. One obligation kind, [`ObligationKind::SideAct`], holds the call's
+//! re-attempt's answers are taken here, a probe's judged once its dialog
+//! closed the request's obligation. One obligation kind, [`ObligationKind::SideAct`], holds the call's
 //! settle open until each act is done; the new call keeps its own,
 //! [`ObligationKind::NewCall`]. One dwell, [`Dwell::SideAct`], moves the
 //! settle's start past the last act. An act the call gave nothing to send
@@ -69,7 +69,7 @@ const REATTEMPT: u32 = u32::MAX - 2;
 enum Expect {
     /// A stray, by its obligation ordinal, and the final it drew: taken here.
     Stray { stray: Stray, ordinal: u32, answered: Option<u16> },
-    /// A probe, by its mark: its final judged, then handed on to its dialog.
+    /// A probe, by its mark: its final judged once its dialog took it.
     Probe(String),
     /// The re-attempt's INVITE or its BYE: taken here.
     Reattempt,
@@ -139,7 +139,17 @@ fn close(st: &ActorState<'_>, ordinal: u32) {
 /// nothing to send: counted on the call's notes.
 fn unsent(st: &ActorState<'_>, ordinal: u32, what: &str) {
     close(st, ordinal);
-    st.ctx.note(format!("unsent: {} {what}", st.role));
+    st.ctx.note(format!("{UNSENT}{} {what}", st.role));
+}
+
+/// The prefix of the call note naming an act drawn and never sent.
+pub const UNSENT: &str = "unsent: ";
+
+/// Note each in-call stray the endpoint's goals passed over unfired.
+pub(super) fn note_passed_strays(st: &mut ActorState<'_>) {
+    for stray in st.goals.take_unsent() {
+        st.ctx.note(format!("{UNSENT}{} stray {}", st.role, stray.label()));
+    }
 }
 
 /// The end an act owed after the call waits for.
@@ -294,21 +304,25 @@ impl Acts {
 }
 
 /// Judge `resp` when it answers a request sent beside the call, saying
-/// whether it is taken here: a stray's and the re-attempt's are, a probe's
-/// final is judged and handed on.
+/// whether it is taken here: a stray's and the re-attempt's are; a probe's
+/// goes on to its dialog ([`probe_answered`]).
 pub(super) async fn answered(
     st: &mut ActorState<'_>,
     resp: &SipResponse,
 ) -> Result<bool, StepError> {
     let Some(branch) = resp.top_via().branch().map(str::to_string) else { return Ok(false) };
-    if let Some(judged) = st.side.probe_final(st.role, &branch, resp) {
-        return judged.map(|()| false);
-    }
     match st.side.expect.get(&branch) {
         None | Some(Expect::Probe(_)) => Ok(false),
         Some(Expect::Stray { .. }) => stray::answered(st, &branch, resp).map(|()| true),
         Some(Expect::Reattempt) => reattempt::answered(st, resp).await,
     }
+}
+
+/// Judge `resp` when it is the final of a probe, once its dialog closed the
+/// request's obligation.
+pub(super) fn probe_answered(st: &mut ActorState<'_>, resp: &SipResponse) -> Result<(), StepError> {
+    let Some(branch) = resp.top_via().branch() else { return Ok(()) };
+    st.side.probe_final(st.role, branch, resp).unwrap_or(Ok(()))
 }
 
 #[cfg(test)]

@@ -8,7 +8,8 @@
 use std::time::Duration;
 
 use scenario_harness::actor::{
-    originating_role, ActorCall, Barrier, Goal, GoalStep, LateStray, LegPhase, Stray,
+    originating_role, ActorCall, ActorSpec, Barrier, Disposition, Goal, GoalStep, LateStray,
+    LegPhase, Stray,
 };
 use scenario_harness::{StrayAim, StrayMethod, WaiverScope};
 
@@ -31,25 +32,33 @@ const LATE_AFTERS: [Duration; 3] =
 /// during the call, once both they and the caller are confirmed and they
 /// await no final of their own, before their own BYE when they have one;
 /// and, drawn apart with the same chance, one party sends one once its dialog
-/// ended. A call whose party withholds its ACK or PRACK draws none: its
-/// dialogs carry nothing but the withheld request's consequence. Each draw is
-/// named in `notes`.
+/// ended. Only a party whose dialog the call confirms sends one ([`confirms`]).
+/// A call whose party withholds its ACK or PRACK draws none: its dialogs
+/// carry nothing but the withheld request's consequence; nor does one whose
+/// caller CANCELs, which mostly confirms no dialog. Each draw is named in
+/// `notes`.
 pub(crate) fn draw(
     rng: &mut Rng,
     call: &mut ActorCall,
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    if call.silent() || call.actors.is_empty() {
+    if call.silent() || crate::wrap::caller_cancels(call) {
+        return;
+    }
+    let senders: Vec<usize> =
+        (0..call.actors.len()).filter(|&i| confirms(&call.actors[i])).collect();
+    if senders.is_empty() {
         return;
     }
     if rng.chance(config.stray_pct) {
         for _ in 0..1 + rng.below(2) {
-            in_call(rng, call, notes);
+            let idx = *rng.pick(&senders);
+            in_call(rng, call, idx, notes);
         }
     }
     if rng.chance(config.stray_pct) {
-        let idx = rng.below(call.actors.len() as u64) as usize;
+        let idx = *rng.pick(&senders);
         let stray = Stray { method: *rng.pick(&StrayMethod::ALL), aim: *rng.pick(&AFTER_END) };
         let faulted = config.lossy || config.echoes;
         let after = *rng.pick(if faulted { &LATE_AFTERS[..1] } else { &LATE_AFTERS[..] });
@@ -90,9 +99,23 @@ fn waive(call: &mut ActorCall, party: &str, stray: Stray) {
     }
 }
 
-/// One drawn party's stray during the call.
-fn in_call(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) {
-    let idx = rng.below(call.actors.len() as u64) as usize;
+/// Whether `actor`'s dialog is confirmed when its call runs as planned: the
+/// caller's, and a callee's that answers by disposition or by a goal; never
+/// one that rejects or rings unanswered.
+fn confirms(actor: &ActorSpec) -> bool {
+    match actor.disposition {
+        Disposition::Reject(_) | Disposition::RingThenSilent => false,
+        Disposition::Held => actor.goals.iter().any(|g| match g.step {
+            GoalStep::Answer { .. } => true,
+            GoalStep::Final(fin) => (200..300).contains(&fin.status),
+            _ => false,
+        }),
+        _ => true,
+    }
+}
+
+/// The stray of party `idx` during the call.
+fn in_call(rng: &mut Rng, call: &mut ActorCall, idx: usize, notes: &mut Vec<String>) {
     let method = *rng.pick(&StrayMethod::ALL);
     let stray = Stray { method, aim: *rng.pick(&IN_CALL) };
     let caller = originating_role(&call.actors);

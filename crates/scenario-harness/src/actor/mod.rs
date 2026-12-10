@@ -130,7 +130,7 @@ pub use session::{CodecChange, Codecs, OriginBreak, Reoffer, SessionChange, Stan
 pub use settle::{SettleBarrier, SettleVerdict};
 pub use side_acts::{
     CseqShift, LateCopy, LateStray, NewCall, NewCallAnswer, Reattempt, Side as CopySide, SideActs,
-    Stray,
+    Stray, UNSENT,
 };
 pub use spec::{
     originating_role, run_actor_scenario, run_actor_scenario_observed, run_built_actor_call,

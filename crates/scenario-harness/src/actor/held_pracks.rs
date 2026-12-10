@@ -1,7 +1,7 @@
 //! The PRACKs a caller holds back ([`Answers::own_prack`](super::answers::Answers)):
 //! each reliable provisional is acknowledged a drawn time after it arrived,
-//! or at the INVITE's final,
-//! while its sender re-sends it (RFC 3262 §3). A PRACK that comes due after
+//! or at the INVITE's final, while its sender re-sends it (RFC 3262 §3).
+//! A PRACK that comes due after
 //! the INVITE's 2xx still goes out, on the dialog the 2xx confirmed or on the
 //! sibling fork's early dialog, which lives on for 64·T1 (RFC 3261
 //! §13.2.2.4); one whose INVITE ended with no dialog is dropped.
@@ -10,7 +10,6 @@ use sip_message::generators::InDialogMethod;
 use sip_message::SipResponse;
 use tokio::time::Instant;
 
-use super::answers::Hold;
 use super::endpoint::SUBFLOW_EARLY;
 use super::ledger::{ObligationKey, ObligationKind};
 use super::runner::ActorState;
@@ -27,13 +26,9 @@ pub(super) struct HeldPrack {
 }
 
 /// Hold the PRACK of `resp`, carrying `answer`, under the endpoint's
-/// [`Hold`]; under [`Hold::Never`] it is never sent.
+/// [`Hold`](super::answers::Hold).
 pub(super) fn hold(st: &mut ActorState<'_>, resp: SipResponse, answer: Option<(String, Vec<u8>)>) {
-    let hold = st.holds.answers.own_prack;
-    if hold == Hold::Never {
-        return;
-    }
-    let at = hold.delay().map(|after| Instant::now() + after);
+    let at = st.holds.answers.own_prack.delay().map(|after| Instant::now() + after);
     st.holds.pracks.push(HeldPrack { at, resp, answer });
 }
 

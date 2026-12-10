@@ -94,7 +94,7 @@ impl ActorScenario for FuzzWrap {
 }
 
 /// Whether the caller of `call` has a CANCEL among its goals.
-fn caller_cancels(call: &ActorCall) -> bool {
+pub(crate) fn caller_cancels(call: &ActorCall) -> bool {
     let caller = scenario_harness::actor::originating_role(&call.actors);
     call.actors
         .iter()

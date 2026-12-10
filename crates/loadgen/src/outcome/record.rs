@@ -24,13 +24,16 @@ pub struct RecordMeta<'a> {
 
 /// What loadgen states of a call beside its wire facts: the case of its
 /// class ([`CallOutcome::case`], empty for none) and the messages its sides
-/// crossed ([`crate::mux::CallTally::snapshot`]), and the RFC findings of a
-/// failed call's audit, which explain its failure and never change its class.
+/// crossed ([`crate::mux::CallTally::snapshot`]), the RFC findings of a
+/// failed call's audit, which explain its failure and never change its class,
+/// and the acts its parties drew and never sent
+/// ([`scenario_harness::actor::UNSENT`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Produced<'a> {
     pub case: &'a str,
     pub messages: &'a [(ArrowKey, ArrowStat)],
     pub beside: &'a [sip_net_testkit::RfcFinding],
+    pub unsent: &'a [String],
 }
 
 /// The bound on a failure's `detail` text.
@@ -226,6 +229,7 @@ pub fn build(
         "legs": legs(wire),
         "messages": messages(produced.messages),
         "faults": {"lost": wire.lost_copies, "held": wire.held_copies},
+        "unsent": produced.unsent,
         "producer_verdict": verdict,
         "producer_case": case,
     }))
