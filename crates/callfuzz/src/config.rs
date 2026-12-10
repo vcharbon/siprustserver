@@ -110,6 +110,10 @@ pub struct FuzzConfig {
     /// by every datagram its party receives: never on a lane that absorbs a
     /// repeated ACK ahead of the party (`loadgen::mux`).
     pub copy_pct: u64,
+    /// Percent of two-party calls whose caller re-attempts its INVITE once
+    /// the call ended (`crate::reattempt`); none unless a lane asks, and
+    /// never on a run whose network loses, delays or echoes.
+    pub reattempt_pct: u64,
 }
 
 /// The fields of an initial INVITE the fuzzer may draw into, beyond its
@@ -161,7 +165,7 @@ impl Targets {
 impl Default for FuzzConfig {
     /// Run seed 1, payloads on half the calls, jitter on 70 %, offer modes and
     /// framings on half, a held ACK on a fifth, an `o=` break on one call in
-    /// twenty, strays on one in ten, no late copy, a 6000-byte
+    /// twenty, strays on one in ten, no late copy, no re-attempt, a 6000-byte
     /// header budget, legal messages only, no trains unless asked (30 at most),
     /// every target, `P-Asserted-Identity` as the name-addr header, no
     /// free-text header, no all-chars values, hand-framed multipart bodies, odd header blocks, decorated dialogs,
@@ -203,6 +207,7 @@ impl Default for FuzzConfig {
             tel_pct: 20,
             stray_pct: 10,
             copy_pct: 0,
+            reattempt_pct: 0,
         }
     }
 }

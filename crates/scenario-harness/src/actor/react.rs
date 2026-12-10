@@ -112,8 +112,10 @@ async fn react_request(st: &mut ActorState<'_>, uas: ServerTxn) -> Result<(), St
         return Ok(());
     }
     if is_initial_invite {
+        let Some(uas) = super::new_call::take(st, uas).await? else { return Ok(()) };
         return apply_disposition(st, uas).await;
     }
+    let Some(uas) = super::new_call::in_dialog(st, uas).await? else { return Ok(()) };
 
     // The UA's dialog table judged the request when it was sighted (RFC 3261
     // §12.2.2): one on no dialog or an ended one draws 481, one whose CSeq

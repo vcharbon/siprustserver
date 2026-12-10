@@ -184,6 +184,10 @@ pub struct ActorState<'c> {
     pub(super) strays: Box<super::stray::Strays>,
     /// The late copy this actor owes, if any.
     pub(super) copies: Box<super::late_copy::Copies>,
+    /// The re-attempt this caller owes, if any.
+    pub(super) reattempts: Box<super::reattempt::Reattempts>,
+    /// How this callee answers a new call, and the one it took.
+    pub(super) new_calls: Box<super::new_call::NewCalls>,
     /// The provisional this caller's establishing INVITE awaits (`180`, `183`
     /// once it advertised `Supported: 100rel`): the `expected` of the
     /// incidental `WrongStatus` a shed or reject of that INVITE surfaces.
@@ -310,6 +314,10 @@ impl<'c> ActorState<'c> {
         let copies =
             super::late_copy::Copies::new(spec.answers.late_copy, spec.role, &obs, &spec.agent)
                 .into();
+        let reattempts =
+            super::reattempt::Reattempts::new(spec.answers.reattempt, spec.role, &obs, &spec.agent)
+                .into();
+        let new_calls = super::new_call::NewCalls::new(spec.answers.new_call).into();
         Self {
             role: spec.role,
             agent: spec.agent,
@@ -362,6 +370,8 @@ impl<'c> ActorState<'c> {
             probes: Default::default(),
             strays,
             copies,
+            reattempts,
+            new_calls,
             expected_provisional: 180,
             pending_reject_acks: Vec::new(),
             auth_retries_left: if challenge_responder.is_some() { 1 } else { 0 },
@@ -511,7 +521,10 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             [super::answers::due(st), super::held_pracks::due(st)].into_iter().flatten().min();
         let re_ring = super::re_ring::next(st);
         let late_at =
-            [super::stray::late_due(st), super::late_copy::due(st)].into_iter().flatten().min();
+            [super::stray::late_due(st), super::late_copy::due(st), super::reattempt::due(st)]
+                .into_iter()
+                .flatten()
+                .min();
         tokio::select! {
             inbound = inbox.recv_boxed() => {
                 match inbound {
@@ -603,6 +616,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             _ = give_up::sleep(late_at), if late_at.is_some() => {
                 Box::pin(super::stray::fire_late(st)).await?;
                 Box::pin(super::late_copy::fire(st)).await?;
+                Box::pin(super::reattempt::fire(st)).await?;
             }
         }
     }

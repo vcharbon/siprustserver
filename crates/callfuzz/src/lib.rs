@@ -45,6 +45,7 @@ pub mod media;
 mod nat;
 pub mod payload;
 mod perturb;
+mod reattempt;
 mod rng;
 pub mod stamp;
 mod stray;

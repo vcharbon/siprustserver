@@ -21,7 +21,10 @@ use crate::realcall::auth::{parse_challenge, ChallengeResponder};
 mod ack;
 mod fallible;
 mod final_wait;
+mod reemit;
 mod won;
+
+pub(crate) use reemit::Reemission;
 
 pub(crate) use won::WonInvite;
 

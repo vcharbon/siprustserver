@@ -47,7 +47,10 @@ impl Answer {
 /// transaction (RFC 3261 §17.1.2.2), and the dialog's teardown is the asker's
 /// (§12.2.1.2). With `after_end`, the endpoint sends a stray once its dialog
 /// ended ([`super::LateStray`]); with `late_copy`, it sends one of its
-/// messages again off its peer's transaction hold ([`super::LateCopy`]).
+/// messages again off its peer's transaction hold ([`super::LateCopy`]). A
+/// caller with `reattempt` sends its INVITE again once its call ended
+/// ([`super::Reattempt`]); a callee with `new_call` answers so the new call
+/// that re-attempt may open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Answers {
     pub reinvite: Answer,
@@ -59,6 +62,8 @@ pub struct Answers {
     pub options_unanswered: bool,
     pub after_end: Option<super::LateStray>,
     pub late_copy: Option<super::LateCopy>,
+    pub reattempt: Option<super::Reattempt>,
+    pub new_call: Option<super::NewCall>,
 }
 
 /// What an endpoint holds back or refuses: how it answers renegotiations, the

@@ -37,6 +37,9 @@ pub enum Dwell {
     /// A late copy of a message the party sent, until it is judged
     /// ([`super::LateCopy`]): restated past the party's end.
     LateCopy,
+    /// A caller's re-attempt, until its answer is due
+    /// ([`super::Reattempt`]): restated past the party's end.
+    Reattempt,
 }
 
 /// The end of each dwell a party of the call still owes, by role and kind.

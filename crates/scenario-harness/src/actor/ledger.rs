@@ -96,6 +96,9 @@ pub enum ObligationKind {
     Stray,
     /// A late copy we owe to send, until it is judged ([`super::LateCopy`]).
     LateCopy,
+    /// A re-attempt we owe, until its final or its BYE's 200
+    /// ([`super::Reattempt`]), and a new call we took, until its end.
+    Reattempt,
 }
 
 impl ObligationKind {
@@ -116,6 +119,7 @@ impl ObligationKind {
             ObligationKind::HeldAnswer => "held final",
             ObligationKind::Stray => "stray",
             ObligationKind::LateCopy => "late copy",
+            ObligationKind::Reattempt => "re-attempt",
         }
     }
 
@@ -239,7 +243,8 @@ impl ObligationLedger {
     /// a CANCEL is hop-by-hop, answered by the server whatever becomes of the
     /// dialog (§9.2) — and [`HeldPrack200`](ObligationKind::HeldPrack200): our
     /// own answer, owed whatever becomes of the dialog — and
-    /// [`Stray`](ObligationKind::Stray) and [`LateCopy`](ObligationKind::LateCopy):
+    /// [`Stray`](ObligationKind::Stray), [`LateCopy`](ObligationKind::LateCopy)
+    /// and [`Reattempt`](ObligationKind::Reattempt):
     /// on no dialog at all. The CSeq gap
     /// detector is deliberately untouched: a genuinely-lost fire-and-forget
     /// in-dialog request (a dropped NOTIFY the SUT never retransmits) is a REAL
@@ -255,6 +260,7 @@ impl ObligationLedger {
                     | ObligationKind::HeldAnswer
                     | ObligationKind::Stray
                     | ObligationKind::LateCopy
+                    | ObligationKind::Reattempt
             )
         };
         let stranded: Vec<ObligationKey> = self

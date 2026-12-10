@@ -23,7 +23,10 @@
 //! (`FuzzConfig::stray_pct`, default 10); `CALLFUZZ_COPY` the percent of
 //! calls one party of which copies a message off the B2BUA's transaction
 //! hold, on a run with no network fault only (`FuzzConfig::copy_pct`,
-//! default 4); `CALLFUZZ_LOG_DRAWS=1` prints each call's draw. The
+//! default 4); `CALLFUZZ_REATTEMPT` the percent of two-party calls whose
+//! caller re-attempts its INVITE on its Call-ID once the call ended, on such
+//! a run only (`FuzzConfig::reattempt_pct`, default 5), each printing the
+//! finals it drew ([`reattempt`]); `CALLFUZZ_LOG_DRAWS=1` prints each call's draw. The
 //! audit waives each call's own waivers, its plan's and its draw's, on this
 //! call alone. A failure names each failing call's seed and draw.
 //!
@@ -44,6 +47,7 @@
 mod faults;
 mod identity;
 mod overtaken;
+mod reattempt;
 
 use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
@@ -170,6 +174,9 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
     if let Err(why) = identity::kept(&events, scene.b2bua.addr, callee, transferee) {
         panic!("the caller's identity was not kept: {why}");
     }
+    if let Some(line) = reattempt::line(&events, scene.b2bua.addr, callee) {
+        eprintln!("[callfuzz {token}] {line}");
+    }
     for (party, tally) in scene.h.end_echoes() {
         eprintln!("[callfuzz {token}] {party} echoed {} times", tally.echoes);
         if let Some(message) = tally.overrun {
@@ -256,6 +263,7 @@ async fn fuzzed_calls_through_the_b2bua() {
         tel_pct: knob("CALLFUZZ_TEL").unwrap_or(FuzzConfig::default().tel_pct),
         stray_pct: knob("CALLFUZZ_STRAY").unwrap_or(FuzzConfig::default().stray_pct),
         copy_pct: knob("CALLFUZZ_COPY").unwrap_or(4),
+        reattempt_pct: knob("CALLFUZZ_REATTEMPT").unwrap_or(5),
         log_draws: knob("CALLFUZZ_LOG_DRAWS") == Some(1),
         ..FuzzConfig::default()
     };

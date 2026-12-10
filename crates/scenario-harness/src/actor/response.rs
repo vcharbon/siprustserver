@@ -153,7 +153,7 @@ pub(super) async fn react_response(
     resp: SipResponse,
 ) -> Result<(), StepError> {
     let now = Instant::now();
-    if super::stray::answered(st, &resp)? {
+    if super::stray::answered(st, &resp)? || super::reattempt::answered(st, &resp).await? {
         return Ok(());
     }
     // A 2xx RETRANSMITTED while this leg holds its ACK (RFC 3261 §13.3.1.4: the
