@@ -57,19 +57,18 @@ impl StrayMethod {
     }
 
     /// The rules a stray of this method breaks by being one: tags naming no
-    /// dialog (RFC 3261 §12.2.1.1), a To tag no dialog gave on a Call-ID it
-    /// opens (§8.1.1.2) and a CSeq continuing no dialog's run (§12.2.1.1);
-    /// then an ACK answering no INVITE (§13.2.2.4), a CANCEL whose branch no
-    /// INVITE carried (§9.1), a PRACK naming none (RFC 3262 §7.2).
+    /// dialog (RFC 3261 §12.2.1.1); then a NOTIFY's To tag on a Call-ID it
+    /// opens (§8.1.1.2, the one dialog-initiating method among them), an ACK
+    /// answering no INVITE (§13.2.2.4), a CANCEL whose branch no INVITE
+    /// carried (§9.1), a PRACK naming none (RFC 3262 §7.2).
     pub fn broken_rules(self) -> &'static [RuleId] {
         const TAGS: RuleId = RuleId::MidDialogTags;
-        const INITIAL: RuleId = RuleId::NoToTagOnInitialRequest;
-        const CSEQ: RuleId = RuleId::CseqInDialogOrder;
         match self {
-            StrayMethod::Bye | StrayMethod::Notify => &[TAGS, INITIAL, CSEQ],
-            StrayMethod::Ack => &[TAGS, INITIAL, CSEQ, RuleId::AckCseqMatchesInvite],
-            StrayMethod::Cancel => &[TAGS, INITIAL, CSEQ, RuleId::CancelViaBranch],
-            StrayMethod::Prack => &[TAGS, INITIAL, CSEQ, RuleId::RackWithoutKnownInvite],
+            StrayMethod::Bye => &[TAGS],
+            StrayMethod::Notify => &[TAGS, RuleId::NoToTagOnInitialRequest],
+            StrayMethod::Ack => &[TAGS, RuleId::AckCseqMatchesInvite],
+            StrayMethod::Cancel => &[TAGS, RuleId::CancelViaBranch],
+            StrayMethod::Prack => &[TAGS, RuleId::RackWithoutKnownInvite],
         }
     }
 }
