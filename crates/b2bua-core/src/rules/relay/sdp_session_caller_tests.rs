@@ -119,6 +119,24 @@ fn a_skipped_version_on_a_confirmed_dialog_is_restated_above_the_held_one() {
     assert_eq!(o_line(&out), "o=bob 1 3 IN IP4 192.0.2.2");
 }
 
+/// Once a skipped version is restated in place, the author's answer to a new
+/// offer of the far party, describing what that party holds, is restated at
+/// the version it holds (RFC 3264 §8), whatever exchange it answers.
+#[test]
+fn the_authors_unchanged_answer_after_a_restated_skip_keeps_the_held_version() {
+    let mut c = call();
+    let opening = sdp("bob 1 1 IN IP4 192.0.2.2", 20000);
+    send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &opening);
+    refused_from_b1(&mut c, &sdp("bob 1 2 IN IP4 192.0.2.2", 20004));
+    let after = sdp("bob 1 3 IN IP4 192.0.2.2", 20002);
+    let restated = send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &after);
+    assert_eq!(restated, sdp("bob 1 2 IN IP4 192.0.2.2", 20002));
+    peer_offers(&mut c, "a", Method::Invite);
+    let answering = Carried::answering(&Method::Invite, 200);
+    let unchanged = send(&mut c, "a", Author::Leg("b-1"), answering, &after);
+    assert_eq!(unchanged, restated, "the held version");
+}
+
 /// A version the author skipped on its own account — no offer of its was
 /// answered here — is the author's: its description leaves byte for byte, and
 /// the leg records no restatement.
