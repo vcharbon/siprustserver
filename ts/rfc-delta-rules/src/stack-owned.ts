@@ -271,9 +271,10 @@ export const sdpOriginBreakMended: RfcRow = {
   on: { kind: "body" },
   rfc: "RFC 3264 §8",
   why:
-    "RFC 3264 §8: the captured party broke its origin on this leg (another identity, a lower " +
-    "version, or its version over a changed description) and the capture relayed it; the replay " +
-    "keeps the far party's session: +1 over a changed description, equal or the capture's +1 " +
-    "over an unchanged one.",
+    "RFC 3264 §8: the captured party broke its origin within this leg's dialog (another " +
+    "identity, a lower version, or its version over a changed description) and the capture " +
+    "relayed it; the replay keeps the far party's session: +1 over a changed description, equal " +
+    "over an unchanged one, or +1 over an unchanged one only where it relays the captured origin " +
+    "as written.",
   body: (b) => b.sdp?.originBreakMended === true && b.sdp.line === "o="
 }
