@@ -16,18 +16,24 @@ pub struct Drawn {
     pub call_id: String,
     /// The draw in one line: the shape's choices, then the perturbations.
     pub desc: String,
-    /// The non-2xx finals its in-dialog requests may meet, `(requester,
-    /// method, code)`: a refusal a party was drawn to give, met by its peer's
-    /// requests; `487` to a request a party holds when a BYE crosses it (RFC
-    /// 3261 §15.1.2); `491` to a renegotiation of either side still refused
-    /// once its retries ran out while a party held an ACK or an answer
-    /// (§14.1); and `420` to the sender of a request requiring an extension no
-    /// party implements, of its UAS (§8.2.2.3) or of a proxy (§16.3).
-    pub refusals: Vec<(Requester, &'static str, u16)>,
+    /// The non-2xx finals its in-dialog requests may meet: a refusal a party
+    /// was drawn to give, met by its peer's requests; `487` to a request a
+    /// party holds when a BYE crosses it (RFC 3261 §15.1.2); `491` to a
+    /// renegotiation of either side still refused once its retries ran out
+    /// while a party held an ACK or an answer (§14.1); and, to the INFO that
+    /// asks for it, `420` for an extension no party implements, of its UAS
+    /// (§8.2.2.3) or of a proxy (§16.3), and `415` for a body its UAS cannot
+    /// process (§21.4.13).
+    pub refusals: Vec<Refusal>,
     /// The bound the caller's final to its INVITE arrives within, counted
     /// from the INVITE, when the draw states one ([`seal_bounded`]).
     pub final_within: Option<std::time::Duration>,
 }
+
+/// One final a draw asks for, `(requester, method, code, nth)`: `nth` names
+/// the one request of the requester's of `method` it answers, counted from 1
+/// as the call record does, `None` any of them.
+pub type Refusal = (Requester, &'static str, u16, Option<u32>);
 
 /// Whose in-dialog request a drawn final answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -40,7 +46,7 @@ pub enum Requester {
 }
 
 /// The in-dialog finals `call`'s draw asks for ([`Drawn::refusals`]).
-pub(crate) fn refusals(call: &ActorCall) -> Vec<(Requester, &'static str, u16)> {
+pub(crate) fn refusals(call: &ActorCall) -> Vec<Refusal> {
     let caller = originating_role(&call.actors);
     let mut out = Vec::new();
     for a in &call.actors {
@@ -56,21 +62,24 @@ pub(crate) fn refusals(call: &ActorCall) -> Vec<(Requester, &'static str, u16)> 
             _ => false,
         });
         if requires_unknown {
-            out.push((own, "INFO", 420));
+            out.push((own, "INFO", 420, None));
         }
         if a.goals.iter().any(|g| unprocessable(&g.step)) {
-            out.push((own, "INFO", 415));
+            out.push((own, "INFO", 415, None));
         }
         let mut holds = !a.delayed.is_empty();
         for (method, answer) in [("INVITE", a.answers.reinvite), ("UPDATE", a.answers.update)] {
-            out.extend(answer.refuse.map(|code| (peer, method, code)));
+            out.extend(answer.refuse.map(|code| (peer, method, code, None)));
             if !answer.hold.is_zero() {
-                out.push((peer, method, 487));
+                out.push((peer, method, 487, None));
                 holds = true;
             }
         }
         if holds {
-            out.extend([(Requester::Either, "INVITE", 491), (Requester::Either, "UPDATE", 491)]);
+            out.extend([
+                (Requester::Either, "INVITE", 491, None),
+                (Requester::Either, "UPDATE", 491, None),
+            ]);
         }
     }
     out.sort_unstable();

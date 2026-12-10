@@ -464,9 +464,9 @@ async fn the_finals_a_draw_accepts_follow_its_holds_and_requirements() {
     );
     let held = crate::stamp::refusals(&call);
     let owed = [
-        (Requester::Either, "INVITE", 491),
-        (Requester::Either, "UPDATE", 491),
-        (Requester::Caller, "INFO", 420),
+        (Requester::Either, "INVITE", 491, None),
+        (Requester::Either, "UPDATE", 491, None),
+        (Requester::Caller, "INFO", 420, Some(1)),
     ];
     for owed in owed {
         assert!(held.contains(&owed), "{owed:?} accepted: {held:?}");
@@ -487,13 +487,13 @@ async fn a_drawn_refusal_is_owed_to_the_refusing_partys_peer() {
     let callee = call.actors.iter_mut().find(|a| a.role == "bob").expect("bob");
     callee.answers.reinvite = refuse;
     let owed = crate::stamp::refusals(&call);
-    assert!(owed.contains(&(Requester::Caller, "INVITE", 488)), "{owed:?}");
-    assert!(owed.contains(&(Requester::Caller, "INVITE", 487)), "{owed:?}");
-    assert!(!owed.contains(&(Requester::Callee, "INVITE", 488)), "{owed:?}");
+    assert!(owed.contains(&(Requester::Caller, "INVITE", 488, None)), "{owed:?}");
+    assert!(owed.contains(&(Requester::Caller, "INVITE", 487, None)), "{owed:?}");
+    assert!(!owed.contains(&(Requester::Callee, "INVITE", 488, None)), "{owed:?}");
     let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("alice");
     caller.answers.update = refuse;
     let owed = crate::stamp::refusals(&call);
-    assert!(owed.contains(&(Requester::Callee, "UPDATE", 488)), "{owed:?}");
+    assert!(owed.contains(&(Requester::Callee, "UPDATE", 488, None)), "{owed:?}");
     h.finish().await;
 }
 

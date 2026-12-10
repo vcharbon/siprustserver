@@ -63,7 +63,7 @@ pub fn record_passed(record: &Value, draw: Option<&Drawn>, costs: FaultCosts) ->
             && draw.is_some_and(|d| {
                 d.refusals
                     .iter()
-                    .any(|(r, m, c)| side(f, *r) && f["method"] == *m && f["code"] == *c)
+                    .any(|(r, m, c, _)| side(f, *r) && f["method"] == *m && f["code"] == *c)
             })
     };
     record["failures"].as_array().is_none_or(|f| f.iter().all(asked))
@@ -153,7 +153,7 @@ mod tests {
             seed,
             call_id: call_id.into(),
             desc: format!("draw {seed:#x}"),
-            refusals: vec![(Requester::Caller, "INVITE", 488)],
+            refusals: vec![(Requester::Caller, "INVITE", 488, None)],
             final_within: None,
         }
     }
@@ -235,7 +235,8 @@ mod tests {
             !record_passed(&on_a_leg, Some(&d), FaultCosts::default()),
             "the drawn refusal meets the caller's request"
         );
-        let leg_draw = Drawn { refusals: vec![(Requester::Callee, "INVITE", 488)], ..d.clone() };
+        let leg_draw =
+            Drawn { refusals: vec![(Requester::Callee, "INVITE", 488, None)], ..d.clone() };
         assert!(
             record_passed(&on_a_leg, Some(&leg_draw), FaultCosts::default()),
             "a callee leg's request meets it"
@@ -247,6 +248,23 @@ mod tests {
         assert!(!record_passed(&refused("INVITE", 500), Some(&d), FaultCosts::default()));
         assert!(!record_passed(&refused("UPDATE", 488), Some(&d), FaultCosts::default()));
         assert!(!record_passed(&refused("INVITE", 488), None, FaultCosts::default()));
+    }
+
+    /// A 415 the draw asked for on the caller's second INFO passes there
+    /// alone: the same 415 to her first, plain INFO fails the record.
+    #[test]
+    fn a_drawn_refusal_naming_its_request_passes_on_that_request_alone() {
+        let id = "fz-0000000000000004-0-1@x";
+        let asked = vec![(Requester::Caller, "INFO", 415, Some(2))];
+        let d = Drawn { refusals: asked, ..draw(4, id) };
+        let refused = |nth: u32| {
+            let mut r = record(id, "answered", "degraded:answered");
+            r["failures"] = json!([{ "at_ms": 9, "kind": "dialog_request", "method": "INFO",
+                                     "code": 415, "nth": nth }]);
+            r
+        };
+        assert!(record_passed(&refused(2), Some(&d), FaultCosts::default()));
+        assert!(!record_passed(&refused(1), Some(&d), FaultCosts::default()));
     }
 
     /// A call whose draw bounds its final fails when the final, or the
