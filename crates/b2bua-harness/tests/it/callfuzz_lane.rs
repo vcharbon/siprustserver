@@ -17,20 +17,22 @@
 //! `CALLFUZZ_<WORD>` states the percent rate of each dimension of
 //! [`callfuzz::dims::TABLE`] (`CALLFUZZ_ORIGIN_BREAK`, `CALLFUZZ_STRAY_LATE`
 //! …), its table default unless [`LANE_RATES`] states this lane's: a late copy
-//! on 4 % of calls, a re-attempt on 5 %, each printing the finals it drew
-//! ([`reattempt`]); `CALLFUZZ_LOG_DRAWS=1` prints each call's draw. The audit
+//! on 4 % of calls, a re-attempt on 5 %; `CALLFUZZ_LOG_DRAWS=1` prints each
+//! call's draw and the finals its re-attempt drew ([`reattempt`]). The audit
 //! waives the waivers each party's declared deviations need, on this call
 //! alone. A failure names each failing call's seed and draw.
 //!
 //! `CALLFUZZ_DROP` and `CALLFUZZ_LATE` (percent of datagrams, default 2) put
-//! the call on a lossy network ([`faults`]); a call replays with its faults,
-//! which its draw counts. A call one of whose requests a later one overtook
+//! the call on a lossy network ([`faults`]),
+//! [`EXCHANGE_FAULTS_MAX`](sip_message::exchange::EXCHANGE_FAULTS_MAX) faulted
+//! copies per exchange at most; a call replays with its faults, which its
+//! draw counts. A call one of whose requests a later one overtook
 //! after a loss, refused 500 for it, may fail on that request's transaction
 //! or its direct consequence on the request's leg; the other nets judge it
 //! still ([`overtaken`]).
 //!
 //! `CALLFUZZ_ECHO` (percent of calls, default 5) makes one drawn party of the
-//! call an echo peer at a drawn pace ([`Harness::echo_party`]), with or
+//! cell an echo peer at a drawn pace ([`Harness::echo_party`]), with or
 //! without the lossy network. The B2BUA drawing an echo peer's copies of one
 //! message past [`ECHO_CAP`](scenario_harness::echo::ECHO_CAP) fails the call.
 //! `CALLFUZZ_CLEAN=1` sets all three to 0 and refuses a rate stated beside it;
