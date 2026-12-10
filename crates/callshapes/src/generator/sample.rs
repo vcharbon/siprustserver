@@ -11,7 +11,7 @@ use super::{
 
 /// The fixed sample a default lane runs: the [`CALLEE_EARLY_UPDATES_THEN_REINVITE`]
 /// cell first, then compatible cells picked greedily (the earliest in
-/// [`cells`] order among the best) until every combination (`combos`) some
+/// [`compatible_cells`] order among the best) until every combination (`combos`) some
 /// compatible cell holds is held by a picked cell: every triple of the call's
 /// dimensions, and every transfer value with every other dimension's value.
 pub fn sample() -> Vec<Cell> {
