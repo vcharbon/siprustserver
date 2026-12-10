@@ -24,7 +24,9 @@ use tokio::time::Instant;
 use super::datagram::Datagram;
 use super::late_answer::SentAnswers;
 use super::late_final::SentInvites;
+use super::late_request::SentRequests;
 use super::loss::{DropDir, DropModel, TargetedDrop};
+use super::registry::Released;
 use super::retransmit::CallTxns;
 use super::routing::BindDecl;
 use super::rtt::RttSink;
@@ -266,6 +268,7 @@ impl SignalingNetwork for MuxNetwork {
             taps,
             invites: Some(invites),
             answers,
+            requests: SentRequests::default(),
             sendtap: OnceLock::new(),
         }))
     }
@@ -320,6 +323,9 @@ struct MuxEndpoint {
     /// The finals this endpoint's agent sent; handed to the registry on
     /// `Drop` so a retransmitted request still draws its answer.
     answers: Arc<SentAnswers>,
+    /// The non-INVITE requests this endpoint's agent sent; handed to the
+    /// registry on `Drop` so a late final to one is still absorbed.
+    requests: SentRequests,
     /// The recording's send tap, told of each send the loss model drops.
     sendtap: OnceLock<SendTap>,
 }
@@ -409,6 +415,7 @@ impl UdpEndpoint for MuxEndpoint {
                 invites.on_outbound(&d, dst);
             }
             self.answers.on_outbound(&d, self.taps.as_deref());
+            self.requests.on_outbound(&d);
             // A round trip runs from the first transmission attempt, lost or not.
             if let Some(taps) = &self.taps {
                 taps.on_outbound(&d, dst, Instant::now());
@@ -489,7 +496,11 @@ impl Drop for MuxEndpoint {
         // leg's Call-ID into its keyset under the registry lock).
         let mut g = self.mux.reg.lock().unwrap();
         let keys: Vec<Key> = self.keyset.lock().unwrap().drain(..).collect();
-        let held = |c: &str| (self.invites.as_ref().and_then(|i| i.take(c)), self.answers.take(c));
+        let held = |c: &str| Released {
+            invite: self.invites.as_ref().and_then(|i| i.take(c)),
+            answers: self.answers.take(c),
+            requests: self.requests.take(c),
+        };
         g.release_keys(keys, held, Instant::now() + RELEASE_HOLD, &self.mux.stats);
         drop(g);
         self.queue.close();

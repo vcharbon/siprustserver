@@ -11,6 +11,7 @@ use tokio::time::Instant;
 use super::datagram::Datagram;
 use super::late_answer::{HeldAnswers, LateReply};
 use super::late_final::Held;
+use super::late_request::HeldRequests;
 use super::stats::MuxStats;
 use super::{CallSlot, Delivery, Key};
 
@@ -31,18 +32,28 @@ pub(in crate::mux) struct SocketRegistry {
     /// retransmission of an answered request draws its final again (RFC 3261
     /// §17.2.2).
     released_answers: HashMap<Arc<str>, HeldAnswers>,
+    /// The non-INVITE requests a released dialog's agent sent, held with its
+    /// Call-ID: a late final to one is absorbed (RFC 3261 §17.1.2.2).
+    released_requests: HashMap<Arc<str>, HeldRequests>,
+}
+
+/// What a released dialog leaves held: the INVITE it still owes an ACK, the
+/// answers its agent sent, and the requests its agent sent.
+pub(in crate::mux) struct Released {
+    pub(in crate::mux) invite: Option<Held>,
+    pub(in crate::mux) answers: Option<HeldAnswers>,
+    pub(in crate::mux) requests: Option<HeldRequests>,
 }
 
 impl SocketRegistry {
     /// Drop every key an endpoint owned: its Call-IDs are held back until
-    /// `deadline` (with what `held` gives for each: the INVITE it still owes an
-    /// ACK, the answers its agent sent), and it leaves its token slots (a slot
-    /// goes with its last receiver; a claim that never fired is counted in
-    /// `stats`).
+    /// `deadline` (with what `held` gives for each), and it leaves its token
+    /// slots (a slot goes with its last receiver; a claim that never fired is
+    /// counted in `stats`).
     pub(in crate::mux) fn release_keys(
         &mut self,
         keys: Vec<Key>,
-        mut held: impl FnMut(&str) -> (Option<Held>, Option<HeldAnswers>),
+        mut held: impl FnMut(&str) -> Released,
         deadline: Instant,
         stats: &MuxStats,
     ) {
@@ -50,12 +61,15 @@ impl SocketRegistry {
             match key {
                 Key::CallId(c) => {
                     self.by_call_id.remove(&c);
-                    let (invite, answers) = held(&c);
+                    let Released { invite, answers, requests } = held(&c);
                     if let Some(invite) = invite {
                         self.released_invites.insert(c.clone(), invite);
                     }
                     if let Some(answers) = answers {
                         self.released_answers.insert(c.clone(), answers);
+                    }
+                    if let Some(requests) = requests {
+                        self.released_requests.insert(c.clone(), requests);
                     }
                     self.released.insert(c.clone(), deadline);
                     self.released_order.push_back((deadline, c));
@@ -83,6 +97,18 @@ impl SocketRegistry {
     /// Whether `call_id` is held back at `now`.
     pub(in crate::mux) fn is_released(&self, call_id: &str, now: Instant) -> bool {
         self.released.get(call_id).is_some_and(|deadline| *deadline > now)
+    }
+
+    /// Whether `d` is a final to a non-INVITE request the released dialog
+    /// `call_id` sent, while its hold lasts at `now`.
+    pub(in crate::mux) fn answers_released_request(
+        &self,
+        call_id: &str,
+        d: &Datagram<'_>,
+        now: Instant,
+    ) -> bool {
+        self.is_released(call_id, now)
+            && self.released_requests.get(call_id).is_some_and(|r| r.answers(d))
     }
 
     /// The INVITE a released dialog last sent, while its hold lasts at `now`.
@@ -123,6 +149,7 @@ impl SocketRegistry {
                 self.released.remove(&call_id);
                 self.released_invites.remove(&call_id);
                 self.released_answers.remove(&call_id);
+                self.released_requests.remove(&call_id);
             }
         }
     }

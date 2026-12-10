@@ -45,8 +45,8 @@ pub(super) async fn dispatch_loop(mux: std::sync::Weak<MuxSocket>, endpoint: Arc
 /// by a finished call (`released`) or the call's caller has not sent its
 /// INVITE yet (`early`); (4) a final to the INVITE a released caller dialog
 /// last sent, answered with the datagrams this returns (its ACK, and for a 2xx
-/// the BYE ending the dialog), and a final to a released dialog's non-INVITE
-/// request absorbed; (5) the answer to a copy the simulated network
+/// the BYE ending the dialog), and a final to a non-INVITE request the
+/// released dialog's agent sent absorbed; (5) the answer to a copy the simulated network
 /// delivered after the call ended, or the ACK of an echoed final, counted
 /// and dropped; (6) a CANCEL nothing held answers, refused with a 481 built
 /// from itself; (7) orphan. The datagram is sniffed once,
@@ -230,11 +230,7 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
         }
         Reply::NotHeld => {}
     }
-    let non_invite = dg.id().cseq_method.is_some_and(|m| m != "INVITE");
-    if dg.final_status().is_some()
-        && non_invite
-        && cid.is_some_and(|c| g.is_released(c, Instant::now()))
-    {
+    if cid.is_some_and(|c| g.answers_released_request(c, &dg, Instant::now())) {
         mux.stats.late_final_absorbed.fetch_add(1, Ordering::Relaxed);
         return Vec::new();
     }

@@ -4,7 +4,7 @@ use tokio::time::Instant;
 
 use super::*;
 use crate::mux::datagram::Datagram;
-use crate::mux::registry::SocketRegistry;
+use crate::mux::registry::{Released, SocketRegistry};
 use crate::mux::stats::MuxStats;
 use crate::mux::tally::{ArrowKey, CallTally};
 use crate::mux::{Key, RELEASE_HOLD};
@@ -170,7 +170,8 @@ async fn a_held_answer_expires_with_the_hold() {
     let ok = resp(200, "BYE", 3, "z9hG4bKbye");
     let mut answers = Some(held(std::slice::from_ref(&ok)));
     let keys = vec![Key::CallId("c1".into())];
-    reg.release_keys(keys, |_| (None, answers.take()), Instant::now() + RELEASE_HOLD, &stats);
+    let released = |answers| Released { invite: None, answers, requests: None };
+    reg.release_keys(keys, |_| released(answers.take()), Instant::now() + RELEASE_HOLD, &stats);
     let bye = req("BYE", 3, "z9hG4bKbye");
     let bye = Datagram::sniff(&bye);
     let drawn = |reg: &mut SocketRegistry| match reg.released_answer("c1", &bye, Instant::now()) {
@@ -185,7 +186,7 @@ async fn a_held_answer_expires_with_the_hold() {
     assert_eq!(drawn(&mut reg), None, "gone at the deadline");
     reg.expire_released(Instant::now());
     let keys = vec![Key::CallId("c1".into())];
-    reg.release_keys(keys, |_| (None, None), Instant::now() + RELEASE_HOLD, &stats);
+    reg.release_keys(keys, |_| released(None), Instant::now() + RELEASE_HOLD, &stats);
     assert_eq!(drawn(&mut reg), None, "freed by the sweep: a later release of c1 holds nothing");
 }
 

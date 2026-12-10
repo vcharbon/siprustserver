@@ -71,6 +71,7 @@ mod demux;
 mod endpoint;
 mod late_answer;
 mod late_final;
+mod late_request;
 mod loss;
 mod registry;
 mod retransmit;
