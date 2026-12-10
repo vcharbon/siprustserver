@@ -58,11 +58,11 @@ pub fn record_passed(record: &Value, draw: Option<&Drawn>, costs: FaultCosts) ->
         Requester::Callee => !f["leg"].is_null(),
         Requester::Either => true,
     };
-    let meets = |f: &Value, (r, m, c, nth): &Refusal| {
+    let meets = |f: &Value, (r, m, c, body): &Refusal| {
         side(f, *r)
             && f["method"] == *m
             && f["code"] == *c
-            && nth.is_none_or(|n| f["nth"].as_u64() == Some(u64::from(n)))
+            && body.is_none_or(|b| f["body"].as_str() == Some(format!("{b:016x}").as_str()))
     };
     let asked = |f: &Value| {
         f["kind"] == "dialog_request"
@@ -252,21 +252,27 @@ mod tests {
         assert!(!record_passed(&refused("INVITE", 488), None, FaultCosts::default()));
     }
 
-    /// A 415 the draw asked for on the caller's second INFO passes there
-    /// alone: the same 415 to her first, plain INFO fails the record.
+    /// A 415 the draw asked for on the caller's INFO of one body passes there
+    /// alone: the same 415 to her plain INFO, of another body or none, fails
+    /// the record.
     #[test]
     fn a_drawn_refusal_naming_its_request_passes_on_that_request_alone() {
         let id = "fz-0000000000000004-0-1@x";
-        let asked = vec![(Requester::Caller, "INFO", 415, Some(2))];
+        let asked = vec![(Requester::Caller, "INFO", 415, Some(0xab))];
         let d = Drawn { refusals: asked, ..draw(4, id) };
-        let refused = |nth: u32| {
+        let refused = |body: Option<&str>| {
             let mut r = record(id, "answered", "degraded:answered");
             r["failures"] = json!([{ "at_ms": 9, "kind": "dialog_request", "method": "INFO",
-                                     "code": 415, "nth": nth }]);
+                                     "code": 415 }]);
+            if let Some(body) = body {
+                r["failures"][0]["body"] = json!(body);
+            }
             r
         };
-        assert!(record_passed(&refused(2), Some(&d), FaultCosts::default()));
-        assert!(!record_passed(&refused(1), Some(&d), FaultCosts::default()));
+        let passed = |body| record_passed(&refused(body), Some(&d), FaultCosts::default());
+        assert!(passed(Some("00000000000000ab")));
+        assert!(!passed(Some("00000000000000ac")));
+        assert!(!passed(None));
     }
 
     /// A call whose draw bounds its final fails when the final, or the

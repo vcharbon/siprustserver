@@ -31,10 +31,10 @@ pub struct Drawn {
     pub final_within: Option<std::time::Duration>,
 }
 
-/// One final a draw asks for, `(requester, method, code, nth)`: `nth` names
-/// the one request of the requester's of `method` it answers, counted from 1
-/// as the call record does, `None` any of them.
-pub type Refusal = (Requester, &'static str, u16, Option<u32>);
+/// One final a draw asks for, `(requester, method, code, body)`: `body`, the
+/// digest of the one request's body it answers ([`sip_message::body_digest`]),
+/// as the call record names it; `None` answers any of them.
+pub type Refusal = (Requester, &'static str, u16, Option<u64>);
 
 /// Whose in-dialog request a drawn final answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,15 +56,17 @@ pub(crate) fn refusals(call: &ActorCall) -> Vec<Refusal> {
         } else {
             (Requester::Callee, Requester::Caller)
         };
-        let infos = a.goals.iter().map(|g| &g.step).filter(|s| is_info(s));
-        for (nth, step) in (1..).zip(infos) {
-            if let GoalStep::InDialog { headers, .. } = step {
-                if headers.iter().any(|(_, v)| v == crate::payload::UNKNOWN_EXTENSION) {
-                    out.push((own, "INFO", 420, Some(nth)));
-                }
+        for step in a.goals.iter().map(|g| &g.step) {
+            let GoalStep::InDialog { method: InDialogMethod::Info, body, headers, .. } = step
+            else {
+                continue;
+            };
+            let body = body.as_deref().and_then(sip_message::body_digest);
+            if headers.iter().any(|(_, v)| v == crate::payload::UNKNOWN_EXTENSION) {
+                out.push((own, "INFO", 420, body));
             }
             if unprocessable(step) {
-                out.push((own, "INFO", 415, Some(nth)));
+                out.push((own, "INFO", 415, body));
             }
         }
         let mut holds = !a.delayed.is_empty();
@@ -170,16 +172,6 @@ pub fn seal_bounded(
     }
     let draw = Drawn { seed, call_id: used, desc, refusals: refusals(call), final_within };
     drawn().lock().unwrap_or_else(PoisonError::into_inner).insert(token.to_string(), draw);
-}
-
-/// Whether `step` sends an INFO on an early or a confirmed dialog.
-fn is_info(step: &GoalStep) -> bool {
-    matches!(
-        step,
-        GoalStep::InDialog { method: InDialogMethod::Info, .. }
-            | GoalStep::InDialogFrom { method: InDialogMethod::Info, .. }
-            | GoalStep::EarlyRequest { method: InDialogMethod::Info, .. }
-    )
 }
 
 /// Whether `step` is an in-dialog request whose body the peer's UA refuses

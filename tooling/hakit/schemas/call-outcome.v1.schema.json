@@ -255,10 +255,10 @@
           "minimum": 100,
           "maximum": 699
         },
-        "nth": {
-          "description": "For `dialog_request`: the request's ordinal among its sender's requests of its method, retransmissions aside, from 1; null or absent otherwise.",
-          "type": ["integer", "null"],
-          "minimum": 1
+        "body": {
+          "description": "For `dialog_request`: the 64-bit FNV-1a digest of the request's body, 16 lowercase hex digits; absent for a request with no body.",
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{16}$"
         },
         "leg": {
           "description": "The callee leg (its catalog role) whose own in-dialog request failed; null or absent for the caller's.",

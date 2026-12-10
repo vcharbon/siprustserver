@@ -357,8 +357,8 @@ fn request_failures(
             let mut v = failure(at_ms, "dialog_request", None);
             v["method"] = json!(f.method);
             v["code"] = json!(f.code);
-            if let Some(nth) = f.nth {
-                v["nth"] = json!(nth);
+            if let Some(body) = f.body {
+                v["body"] = json!(format!("{body:016x}"));
             }
             v
         })

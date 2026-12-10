@@ -439,7 +439,7 @@ async fn every_offer_mode_runs_to_a_legal_ending() {
 /// A call whose party holds an ACK or an answer may leave a renegotiation
 /// refused 491 once its retries ran out (RFC 3261 §14.1); one holding nothing
 /// may not; an INFO requiring an unknown extension draws its 420, and one
-/// whose body its UAS cannot process its 415, each on that INFO alone.
+/// whose body its UAS cannot process its 415, each on that INFO's body alone.
 #[tokio::test(start_paused = true)]
 async fn the_finals_a_draw_accepts_follow_its_holds_and_requirements() {
     let h = Harness::new("callfuzz-refusals");
@@ -451,31 +451,33 @@ async fn the_finals_a_draw_accepts_follow_its_holds_and_requirements() {
     let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("alice");
     caller.delayed.push(sip_message::DelayedAutomatic::ack_after(1000));
     let bye = caller.goals.iter().position(|g| matches!(g.step, GoalStep::Bye)).expect("a BYE");
-    let info = |content_type: Option<&str>, headers: Vec<(String, String)>| {
+    let info = |content_type: &str, body: &[u8], headers: Vec<(String, String)>| {
         scenario_harness::actor::Goal::new(
             scenario_harness::actor::Barrier::None,
             GoalStep::InDialog {
                 method: sip_message::generators::InDialogMethod::Info,
-                content_type: content_type.map(str::to_string),
-                body: content_type.map(|_| b"\x00".to_vec()),
+                content_type: Some(content_type.to_string()),
+                body: Some(body.to_vec()),
                 headers,
             },
         )
     };
     let unprocessable = scenario_harness::actor::media_types::UNSUPPORTED_TYPE;
     let require = vec![("Require".into(), crate::payload::UNKNOWN_EXTENSION.into())];
-    for goal in [info(None, require), info(None, vec![]), info(Some(unprocessable), vec![])] {
+    let goals = [
+        info("text/plain", b"required", require),
+        info("text/plain", b"plain", vec![]),
+        info(unprocessable, b"\x00", vec![]),
+    ];
+    for goal in goals {
         caller.goals.insert(bye, goal);
     }
-    let method = sip_message::generators::InDialogMethod::Info;
-    let early = GoalStep::EarlyRequest { method, fork: None };
-    caller.goals.insert(0, Goal::new(Barrier::None, early));
     let held = crate::stamp::refusals(&call);
     let owed = [
         (Requester::Either, "INVITE", 491, None),
         (Requester::Either, "UPDATE", 491, None),
-        (Requester::Caller, "INFO", 415, Some(2)),
-        (Requester::Caller, "INFO", 420, Some(4)),
+        (Requester::Caller, "INFO", 415, sip_message::body_digest(b"\x00")),
+        (Requester::Caller, "INFO", 420, sip_message::body_digest(b"required")),
     ];
     assert_eq!(held.iter().filter(|r| r.1 == "INFO").count(), 2, "{held:?}");
     for owed in owed {

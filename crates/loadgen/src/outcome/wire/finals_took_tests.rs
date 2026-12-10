@@ -74,7 +74,7 @@ async fn a_resent_request_to_a_leg_is_no_relay_of_a_later_one() {
                 method: "INFO".into(),
                 code: Some(487),
                 placed: None,
-                nth: Some(1)
+                body: None
             }],
             "resent after {resent_after_ms} ms"
         );

@@ -116,7 +116,7 @@ async fn a_481_before_the_setup_s_final_stays_a_failure() {
         method: "UPDATE".into(),
         code: Some(481),
         placed: None,
-        nth: Some(1),
+        body: None,
     };
     for side in [Side::Caller, LEG] {
         let mut events = an_early_update(side);
@@ -222,7 +222,7 @@ async fn a_481_on_the_retried_setup_s_early_dialog_stays_a_failure() {
             method: "UPDATE".into(),
             code: Some(481),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
     assert!(f.saw_481);
@@ -254,7 +254,7 @@ async fn a_481_on_a_leg_s_dialog_after_its_own_refusal_stays_a_failure() {
             method: "UPDATE".into(),
             code: Some(481),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
 }

@@ -94,7 +94,7 @@ async fn a_481_crossing_a_bye_is_no_failure() {
             method: "INFO".into(),
             code: Some(481),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
 }
@@ -129,7 +129,7 @@ async fn a_491_the_side_retried_is_no_failure() {
             method: "INVITE".into(),
             code: Some(488),
             placed: None,
-            nth: Some(3)
+            body: None
         }]
     );
 }
@@ -159,7 +159,7 @@ async fn a_request_numbered_below_a_491_retries_nothing() {
             method: "INVITE".into(),
             code: Some(491),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
 }
@@ -373,7 +373,7 @@ async fn a_487_before_the_bye_that_ended_the_dialog_is_excused() {
             method: "INFO".into(),
             code: Some(487),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
 }
@@ -403,7 +403,7 @@ async fn a_481_to_the_side_s_own_bye_stays_a_failure() {
         ],
     );
     let failed =
-        WireFailure { at_ms: 0, method: "BYE".into(), code: Some(481), placed: None, nth: Some(1) };
+        WireFailure { at_ms: 0, method: "BYE".into(), code: Some(481), placed: None, body: None };
     assert_eq!(f.failures, vec![failed.clone()]);
     assert!(f.saw_481);
     assert_eq!(f.legs[0].failures, vec![failed]);
@@ -443,7 +443,7 @@ async fn a_487_far_from_any_bye_stays_a_failure() {
             method: "INFO".into(),
             code: Some(487),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
 }
@@ -506,7 +506,7 @@ async fn a_487_is_excused_only_by_a_leg_the_request_was_relayed_to() {
             method: "INFO".into(),
             code: Some(487),
             placed: None,
-            nth: Some(1)
+            body: None
         }],
         "the leg was sent no INFO"
     );
@@ -559,7 +559,7 @@ async fn a_487_as_another_leg_ends_is_excused_only_within_t2() {
                 method: "INFO".into(),
                 code: Some(487),
                 placed: None,
-                nth: Some(1)
+                body: None
             }],
             "{dir:?}: the leg's BYE 10 s later"
         );
@@ -673,7 +673,7 @@ async fn a_500_without_retry_after_stays_a_failure_when_retried() {
             method: "INVITE".into(),
             code: Some(500),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
     assert_eq!(run("Retry-After: 2\r\n"), vec![]);
@@ -704,7 +704,7 @@ async fn a_late_481_after_the_seal_never_reads_the_dialog_gone() {
             method: "INFO".into(),
             code: Some(481),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
     assert!(!f.saw_481, "the seal's ending stands, never cut");

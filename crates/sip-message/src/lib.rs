@@ -49,6 +49,8 @@ pub mod types;
 pub mod datagram;
 pub mod dead_notice;
 pub mod deviation;
+mod digest;
+pub use digest::body_digest;
 pub mod emergency;
 pub mod exchange;
 pub mod generators;

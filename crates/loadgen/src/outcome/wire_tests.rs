@@ -156,7 +156,7 @@ async fn in_dialog_finals_are_failures_and_the_bye_is_kept() {
             method: "INVITE".into(),
             code: Some(481),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
     assert!(f.saw_481);
@@ -189,13 +189,8 @@ async fn a_stray_and_its_481_are_no_facts_of_the_call() {
             (callee, Dir::In, msg("SIP/2.0 481 No Dialog", "b3", "2 NOTIFY", "x2", "")),
         ],
     );
-    let info = WireFailure {
-        at_ms: 0,
-        method: "INFO".into(),
-        code: Some(481),
-        placed: None,
-        nth: Some(1),
-    };
+    let info =
+        WireFailure { at_ms: 0, method: "INFO".into(), code: Some(481), placed: None, body: None };
     assert_eq!(f.failures, vec![info], "only the request on the early dialog t0 failed");
     assert_eq!(f.bye, None);
     assert!(f.legs[0].failures.is_empty());
@@ -417,7 +412,7 @@ async fn a_leg_s_own_failed_in_dialog_request_is_a_failure_of_the_leg() {
             method: "REFER".into(),
             code: Some(503),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
     assert_eq!(
@@ -427,7 +422,7 @@ async fn a_leg_s_own_failed_in_dialog_request_is_a_failure_of_the_leg() {
             method: "INFO".into(),
             code: None,
             placed: None,
-            nth: Some(2)
+            body: None
         }]
     );
 }
@@ -476,7 +471,7 @@ async fn a_request_pending_at_the_seal_is_settled_by_its_later_final() {
             method: "UPDATE".into(),
             code: Some(491),
             placed: None,
-            nth: Some(1)
+            body: None
         }]
     );
     assert_eq!(f.bye, Some(None), "the BYE stays as the seal left it");

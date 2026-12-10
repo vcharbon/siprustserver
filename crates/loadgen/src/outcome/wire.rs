@@ -47,9 +47,9 @@ pub struct WireFailure {
     /// and its final took in the store's order: what a refusal another side
     /// gave is read against ([`LossRefusal`]).
     pub(crate) placed: Option<(u64, u64)>,
-    /// The request's ordinal among the side's requests of its method,
-    /// retransmissions aside, from 1: which of them a refusal met.
-    pub nth: Option<u32>,
+    /// The digest of the request's body ([`sip_message::body_digest`]), `None`
+    /// for none: which of the side's requests a refusal met.
+    pub body: Option<u64>,
 }
 
 /// The longest header value the facts keep ([`LegFacts::headers`], the
@@ -230,7 +230,7 @@ impl CallWire {
         let (clock, facts, view) = (self.clock.clone(), self.facts.clone(), self.losses.clone());
         Arc::new(move |lane, peer, dir, d| {
             let now = clock.now_ms();
-            let crossed = Crossed { lane, peer, at: view.place(), view: &view };
+            let crossed = Crossed { lane, peer, at: view.place(), view: &view, raw: d.raw() };
             let mut f = facts.lock().unwrap();
             match lane.side() {
                 Side::Caller if f.caller_stray(dir, d.id()) => {}
@@ -329,19 +329,20 @@ impl CallWire {
 }
 
 /// One datagram as an endpoint of the call crossed it: the endpoint's lane,
-/// the peer at the other end, and the place its copy takes in the call's
-/// loss-fact store.
+/// the peer at the other end, the place its copy takes in the call's
+/// loss-fact store, and its bytes.
 struct Crossed<'a> {
     lane: &'a Lane,
     peer: SocketAddr,
     at: u64,
     view: &'a StoreView,
+    raw: &'a [u8],
 }
 
 impl<'a> Crossed<'a> {
     /// `d`, the final `code` this crossing took.
     fn answer(&'a self, code: u16, d: &'a Datagram<'a>) -> Answer<'a> {
-        let Crossed { lane, peer, at, view } = *self;
+        let Crossed { lane, peer, at, view, raw: _ } = *self;
         Answer { code, d, lane, peer, at, view }
     }
 
@@ -363,11 +364,11 @@ impl<'a> Crossed<'a> {
         })
     }
 
-    /// The request `method`, the side's `nth` of it, this crossing sent
-    /// first, awaiting its final.
-    fn awaiting(&self, method: &str, nth: u32, now: i64) -> Awaiting {
-        let method = method.to_string();
-        Awaiting { method, sent_at: now, placed: self.at, setup_refused: false, nth }
+    /// The request `method` this crossing sent first, awaiting its final.
+    fn awaiting(&self, method: &str, now: i64) -> Awaiting {
+        let (method, placed) = (method.to_string(), self.at);
+        let body = sip_message::sniff::body(self.raw).and_then(sip_message::body_digest);
+        Awaiting { method, sent_at: now, placed, setup_refused: false, body }
     }
 }
 
@@ -502,9 +503,9 @@ impl WireFacts {
                     }
                 }
                 let overtaker = crossed.overtaker(id, &self.pending, now);
-                let nth = self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
+                self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
                 if let Some(key) = pending_key(id).filter(|_| !untagged(id)) {
-                    self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, nth, now));
+                    self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, now));
                 }
             }
         }
@@ -705,9 +706,9 @@ impl LegFacts {
         }
         let new_bye = method == "BYE" && self.finals.bye(&mut self.failures, true, cseq, now);
         let overtaker = crossed.overtaker(id, &self.pending, now);
-        let nth = self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
+        self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
         if let Some(key) = pending_key(id) {
-            self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, nth, now));
+            self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, now));
         }
         new_bye
     }

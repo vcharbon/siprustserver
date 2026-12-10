@@ -5,6 +5,7 @@
 use lookup_map::LookupSet;
 
 use super::{MultipartRefusal, Part, SingleField};
+use crate::digest::{hashed, FNV_OFFSET};
 
 /// A boundary of RFC 2046 §5.1.1's form: 1 to 70 `bchars`, the last no
 /// space. [`Boundary::parse`] and [`Boundary::derive`] are its only
@@ -120,9 +121,6 @@ fn number_at(field: &[u8], at: usize) -> Option<u64> {
     })
 }
 
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-
 /// A hash (FNV-1a, 64 bits) of everything `parts` are framed from: each
 /// part's count of further head lines, then its type, each further head
 /// line's name and value and its content, each after its length. A byte
@@ -138,11 +136,6 @@ fn start(parts: &[Part]) -> u64 {
 /// `hash` after `count` as eight bytes, whatever the target's pointer width.
 fn hashed_count(hash: u64, count: usize) -> u64 {
     hashed(hash, &u64::try_from(count).unwrap_or(u64::MAX).to_le_bytes())
-}
-
-/// `hash` after `bytes`.
-fn hashed(hash: u64, bytes: &[u8]) -> u64 {
-    bytes.iter().fold(hash, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME))
 }
 
 #[cfg(test)]
