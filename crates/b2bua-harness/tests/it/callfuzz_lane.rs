@@ -42,6 +42,7 @@ mod faults;
 mod identity;
 mod overtaken;
 mod reattempt;
+mod strays;
 
 use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
