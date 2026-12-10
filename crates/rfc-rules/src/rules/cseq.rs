@@ -383,7 +383,10 @@ impl<'a> Dialog<'a> {
     /// The evidence against each offending request of this dialog, keyed by its
     /// message index: a reuse, a skip, or a first request that never advanced
     /// past its anchor, one of the dialog-creating CSeqs in `anchors`. Every
-    /// other accounted request is compliant.
+    /// other accounted request is compliant. A first request's anchor is the
+    /// largest at or below it, else the smallest, so a regression is always
+    /// measured; the dialog-creating bucket (`to_tag` empty) is the baseline
+    /// and has no anchor of its own.
     fn charges(&self, to_tag: &str, anchors: &[u32]) -> BTreeMap<usize, Evidence> {
         let mut charged = BTreeMap::new();
         for req in &self.reuses {
@@ -405,15 +408,8 @@ impl<'a> Dialog<'a> {
             );
         }
         let mut seqs: Vec<u32> = self.by_cseq.keys().copied().collect();
-        // A dialog-creating request has no anchor of its own: its bucket IS the
-        // baseline every tagged dialog measures from.
         if !to_tag.is_empty() {
             if let Some(&first) = seqs.first() {
-                // The attempt this dialog advanced FROM: the largest anchor
-                // at or below its first in-dialog request. Below every
-                // anchor, fall back to the smallest so a regression is
-                // measured against a real anchor rather than escaping
-                // unjudged.
                 let anchor = anchors
                     .iter()
                     .copied()
