@@ -293,84 +293,6 @@ fn two_forks_at_one_cseq_are_distinct_dialogs() {
     assert!(order(&msgs).is_empty(), "{:?}", order(&msgs));
 }
 
-/// A forked dialog's FIRST in-dialog request must be exactly the
-/// dialog-creating INVITE's CSeq + 1: a PRACK at 3 off an INVITE at 1 skips
-/// a number.
-#[test]
-fn a_fork_first_request_off_the_invite_baseline_is_violated() {
-    let msgs = [
-        req(1_000, "INVITE", 1, "z9hG4bK-i", None),
-        req(2_000, "PRACK", 3, "z9hG4bK-p", Some("fork1")),
-    ];
-    let f = order(&msgs);
-    assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::CseqNotContiguous { cseq, prior_cseq, .. }) = &f[0].decision
-    else {
-        panic!("{:?}", f[0].decision)
-    };
-    assert_eq!((*cseq, *prior_cseq), (3, 1), "measured off the INVITE anchor");
-}
-
-/// The per-To-tag split hides a first in-dialog request that reuses the
-/// INVITE's own number — the anchor test is what catches it, and a CSeq
-/// BELOW the anchor (CSeq 0 always) the same way.
-#[test]
-fn a_first_request_at_or_below_the_anchor_never_advanced() {
-    let reuse = [
-        req(1_000, "INVITE", 1, "z9hG4bK-i", None),
-        req(2_000, "INFO", 1, "z9hG4bK-info", Some("btag")),
-    ];
-    let f = order(&reuse);
-    assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::CseqNotContiguous { cseq, prior_cseq, .. }) = &f[0].decision
-    else {
-        panic!("{:?}", f[0].decision)
-    };
-    assert_eq!((*cseq, *prior_cseq), (1, 1), "at the anchor: it did not advance");
-
-    let regressed = [
-        req(1_000, "INVITE", 5, "z9hG4bK-i", None),
-        req(2_000, "BYE", 3, "z9hG4bK-b", Some("btag")),
-    ];
-    assert_eq!(order(&regressed).len(), 1, "a CSeq that went backwards");
-
-    let zero = [
-        req(1_000, "INVITE", 1, "z9hG4bK-i", None),
-        req(2_000, "INFO", 0, "z9hG4bK-info", Some("btag")),
-    ];
-    assert_eq!(order(&zero).len(), 1, "CSeq 0 is below any ≥1 anchor");
-}
-
-/// A deferred-auth §22.2 retry leaves BOTH attempts dialog-creating (the
-/// 401 established no dialog), so the empty-To-tag bucket holds `{1,2}`.
-/// The confirmed dialog anchors on the attempt that ESTABLISHED it (2) —
-/// folding the abandoned attempt (1) would fabricate a `[1,3]` gap — while
-/// a real skip past the establishing attempt still surfaces.
-#[test]
-fn an_auth_retry_anchors_on_the_establishing_attempt() {
-    let clean = [
-        req(1_000, "INVITE", 1, "z9hG4bK-i1", None),
-        req(2_000, "ACK", 1, "z9hG4bK-a1", Some("btag")),
-        req(3_000, "INVITE", 2, "z9hG4bK-i2", None),
-        req(4_000, "ACK", 2, "z9hG4bK-a2", Some("btag")),
-        req(5_000, "BYE", 3, "z9hG4bK-b", Some("btag")),
-    ];
-    assert!(order(&clean).is_empty(), "{:?}", order(&clean));
-
-    let skipped = [
-        req(1_000, "INVITE", 1, "z9hG4bK-i1", None),
-        req(2_000, "INVITE", 2, "z9hG4bK-i2", None),
-        req(3_000, "BYE", 4, "z9hG4bK-b", Some("btag")),
-    ];
-    let f = order(&skipped);
-    assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::CseqNotContiguous { cseq, prior_cseq, .. }) = &f[0].decision
-    else {
-        panic!("{:?}", f[0].decision)
-    };
-    assert_eq!((*cseq, *prior_cseq), (4, 2), "the +2 gap off the RESENT INVITE");
-}
-
 /// `m` re-addressed onto the hop `src` → `dst`.
 fn hop(src: &str, dst: &str, mut m: Msg) -> Msg {
     m.src = src.to_string();
@@ -813,3 +735,4 @@ fn a_response_the_vantage_cannot_place_is_undecidable() {
 
 mod ack;
 mod agent;
+mod anchor;
