@@ -247,3 +247,112 @@ fn a_skipped_versions_streams_keep_their_own_slots() {
     let out = send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &after);
     assert_eq!(out, two_audio("bob 202 2 IN IP4 192.0.2.2", 0, 20002));
 }
+
+/// One audio stream under `origin` on `port`, the session's address as
+/// [`two_audio`] states it.
+fn one_audio(origin: &str, port: u16) -> String {
+    format!(
+        "v=0\r\no={origin}\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio {port} RTP/AVP 0\r\n"
+    )
+}
+
+/// `a`'s dialog carries `b-1`'s two audio streams at version 5.
+fn two_held() -> Call {
+    let mut c = call();
+    let opened = two_audio("bob 202 5 IN IP4 192.0.2.2", 20000, 20002);
+    assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &opened), opened);
+    c
+}
+
+/// What reaches `a` of `b-1`'s answer of `status` to the open re-INVITE of
+/// `a`'s peer, describing its first stream alone under the version `a` holds:
+/// a break, mended one up with the second slot kept rejected.
+fn bob_answers_one(c: &mut Call, status: u16) -> String {
+    let answering = Carried::answering(&Method::Invite, status);
+    let fewer = one_audio("bob 202 5 IN IP4 192.0.2.2", 20000);
+    send(c, "a", Author::Leg("b-1"), answering, &fewer)
+}
+
+/// `two_audio` at version 6 with its second slot rejected: what `a` receives
+/// of [`bob_answers_one`]'s mended description.
+fn one_mended() -> String {
+    format!("{}m=audio 0 RTP/AVP 8\r\n", one_audio("bob 202 6 IN IP4 192.0.2.2", 20000))
+}
+
+/// An author describing fewer streams than the far party holds, its break
+/// mended in a reliable provisional: the final repeating that provisional in
+/// the same exchange keeps the version the provisional gave (RFC 3264 §8),
+/// the rejected slot it carries included.
+#[test]
+fn the_final_repeating_a_mending_provisional_with_fewer_streams_keeps_its_version() {
+    let mut c = two_held();
+    peer_offers(&mut c, "a", Method::Invite);
+    let early = bob_answers_one(&mut c, 183);
+    assert_eq!(early, one_mended());
+    let fin = bob_answers_one(&mut c, 200);
+    assert_eq!(fin, early, "the final repeating its provisional");
+}
+
+/// Once that break is mended, the author's unchanged provisional and final to
+/// a new re-INVITE both repeat what the far party holds: the held version.
+#[test]
+fn an_unchanged_provisional_and_final_with_fewer_streams_after_a_mend_keep_the_held_version() {
+    let mut c = two_held();
+    peer_offers(&mut c, "a", Method::Invite);
+    let mended = bob_answers_one(&mut c, 200);
+    assert_eq!(mended, one_mended());
+    peer_offers(&mut c, "a", Method::Invite);
+    let early = bob_answers_one(&mut c, 183);
+    let fin = bob_answers_one(&mut c, 200);
+    assert_eq!(fin, early, "the final repeating its provisional");
+    assert_eq!(early, mended, "the held version");
+}
+
+/// Once that break is mended, the author's unchanged answer to a new
+/// re-INVITE is restated at the held version, its rejected slot as before.
+#[test]
+fn an_unchanged_answer_with_fewer_streams_after_a_mend_keeps_the_held_version() {
+    let mut c = two_held();
+    peer_offers(&mut c, "a", Method::Invite);
+    let mended = bob_answers_one(&mut c, 200);
+    assert_eq!(mended, one_mended());
+    peer_offers(&mut c, "a", Method::Invite);
+    let again = bob_answers_one(&mut c, 200);
+    assert_eq!(again, mended, "the held version");
+}
+
+/// Audio streams on `ports` under `origin`, each stating its own address, no
+/// session-level one.
+fn stream_addressed(origin: &str, ports: &[u16]) -> String {
+    let streams: String =
+        ports.iter().map(|p| format!("m=audio {p} RTP/AVP 0\r\nc=IN IP4 192.0.2.2\r\n")).collect();
+    format!("v=0\r\no={origin}\r\ns=-\r\nt=0 0\r\n{streams}")
+}
+
+/// The same with stream-level addresses alone, where the rejected slot the
+/// mend keeps carries the author's first stream address (RFC 4566 §5.7): two
+/// unchanged answers after the mend keep the held version, a changed one takes
+/// the next.
+#[test]
+fn stream_addressed_answers_with_fewer_streams_after_a_mend_repeat_then_change() {
+    let mut c = call();
+    let opened = stream_addressed("bob 202 5 IN IP4 192.0.2.2", &[20000, 20002]);
+    assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &opened), opened);
+    let answering = Carried::answering(&Method::Invite, 200);
+    let rejected = "m=audio 0 RTP/AVP 0\r\nc=IN IP4 192.0.2.2\r\n";
+    let fewer = stream_addressed("bob 202 5 IN IP4 192.0.2.2", &[20000]);
+    peer_offers(&mut c, "a", Method::Invite);
+    let mended = send(&mut c, "a", Author::Leg("b-1"), answering, &fewer);
+    let at_six = stream_addressed("bob 202 6 IN IP4 192.0.2.2", &[20000]);
+    assert_eq!(mended, format!("{at_six}{rejected}"));
+    for exchange in 0..2 {
+        peer_offers(&mut c, "a", Method::Invite);
+        let again = send(&mut c, "a", Author::Leg("b-1"), answering, &fewer);
+        assert_eq!(again, mended, "unchanged answer {exchange}: the held version");
+    }
+    peer_offers(&mut c, "a", Method::Invite);
+    let moved = stream_addressed("bob 202 5 IN IP4 192.0.2.2", &[20004]);
+    let changed = send(&mut c, "a", Author::Leg("b-1"), answering, &moved);
+    let at_seven = stream_addressed("bob 202 7 IN IP4 192.0.2.2", &[20004]);
+    assert_eq!(changed, format!("{at_seven}{rejected}"));
+}
