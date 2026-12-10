@@ -93,8 +93,8 @@ fn pending_invite(dialog: &Dialog) -> Option<&RequestRecord> {
 /// answered (RFC 3311 §5.2): one in an UPDATE or a PRACK awaiting its final,
 /// or in the INVITE it last sent there, awaiting its final with no reliable
 /// provisional of the peer's carrying the answer (RFC 3262 §5). Relayed or its
-/// own on the sender's dialog; its own only where `own_only`, on the dialog
-/// the sender's request would be relayed onto, whose relays are hers.
+/// own; its own only where `own_only`, as read on the dialog the sender's
+/// request would be relayed onto.
 fn sent_offer_unanswered(call: &Call, leg_id: &str, dialog: &Dialog, own_only: bool) -> bool {
     let requests = if own_only {
         call::helpers::own_request_offer_unanswered(dialog)

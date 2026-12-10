@@ -304,7 +304,7 @@ mod own_update {
 }
 
 /// Fails unless the first `hers` request `party` sent the stack left before
-/// the first `ours` request the stack sent her reached her: the two crossed,
+/// the last `ours` request the stack sent her reached her: the two crossed,
 /// and she offered holding no offer of the stack's.
 fn assert_crossed(
     report: &RunReport,
@@ -313,17 +313,21 @@ fn assert_crossed(
     hers: &str,
     ours: &str,
 ) {
-    let first = |from, to, method: &str| {
+    let sent_by = |from, to, method: &str| {
         let start = format!("{method} ");
         report
             .entries()
             .iter()
-            .find(|e| e.from == from && e.to == to && e.raw.starts_with(start.as_bytes()))
+            .filter(|e| e.from == from && e.to == to && e.raw.starts_with(start.as_bytes()))
             .cloned()
-            .unwrap_or_else(|| panic!("a {method} from {from} to {to}"))
+            .collect::<Vec<_>>()
     };
-    let sent = first(party, stack, hers).sent_ms;
-    let reached = first(stack, party, ours).received_ms.expect("the stack's offer reached her");
+    let hers_sent = sent_by(party, stack, hers);
+    let ours_sent = sent_by(stack, party, ours);
+    let first = hers_sent.first().unwrap_or_else(|| panic!("a {hers} from {party}"));
+    let last = ours_sent.last().unwrap_or_else(|| panic!("a {ours} to {party}"));
+    let sent = first.sent_ms;
+    let reached = last.received_ms.expect("the stack's offer reached her");
     assert!(
         sent < reached,
         "her {hers} left at {sent} ms, after our {ours} reached her at {reached} ms"
@@ -448,9 +452,11 @@ async fn a_peer_reinvite_offer_across_an_own_update_offer_draws_491() {
     assert_eq!(sent_to(&report, b2bua, alice, "INVITE"), 0, "bob's offer never reaches alice");
 }
 
-/// alice's INVITE offer is answered in bob's reliable 183; her PRACK carries a
-/// new offer (RFC 3262 §5), and bob's UPDATE offer on the early dialog crosses
-/// it: 491, never relayed to alice. Bob answers the PRACK and the call.
+/// alice's INVITE offer is answered in bob's reliable 183, which she PRACKs, so
+/// bob may offer in an UPDATE (RFC 3311 §5.1). His second reliable 183 repeats
+/// the answer and her PRACK of it carries a new offer (RFC 3262 §5); bob's
+/// UPDATE offer on the early dialog crosses it: 491, never relayed to alice.
+/// Bob answers the PRACK and the call.
 #[tokio::test(start_paused = true)]
 async fn an_update_offer_crossing_a_relayed_prack_offer_draws_491() {
     let s = B2buaScene::new("update-offer-across-a-relayed-prack-offer").await;
@@ -467,10 +473,23 @@ async fn an_update_offer_crossing_a_relayed_prack_offer_draws_491() {
     let early = call.expect(183).await;
     let a_tag = early.to().tag().expect("the 183's tag").to_string();
     let rseq = stated_by_response(&early, "RSeq").expect("a reliable 183");
+    let invite_cseq = early.cseq().seq();
     let mut prack = call
         .send_request(InDialogMethod::Prack)
         .with_to_tag(&a_tag)
-        .with_rack(&format!("{rseq} {} INVITE", early.cseq().seq()))
+        .with_rack(&format!("{rseq} {invite_cseq} INVITE"))
+        .send()
+        .await;
+    s.bob.receive("PRACK").await.respond(200, "OK").await;
+    prack.expect(200).await;
+
+    uas.respond(183, "Session Progress").reliable(2).with_sdp(ANSWER).await;
+    let again = call.expect(183).await;
+    let rseq = stated_by_response(&again, "RSeq").expect("a reliable 183");
+    let mut prack = call
+        .send_request(InDialogMethod::Prack)
+        .with_to_tag(&a_tag)
+        .with_rack(&format!("{rseq} {invite_cseq} INVITE"))
         .with_sdp(ALICE_2)
         .send()
         .await;

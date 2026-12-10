@@ -206,9 +206,8 @@ pub fn request_offer_unanswered(dialog: &Dialog) -> bool {
     unanswered_request_offers(dialog).next().is_some()
 }
 
-/// [`request_offer_unanswered`] for this stack's own requests only: what
-/// holds the dialog a peer's request would be relayed onto, where a relay is
-/// that peer's own request.
+/// [`request_offer_unanswered`] for this stack's own requests only: what the
+/// glare guards read on the dialog a peer's request would be relayed onto.
 pub fn own_request_offer_unanswered(dialog: &Dialog) -> bool {
     unanswered_request_offers(dialog).any(RequestRecord::is_own)
 }
