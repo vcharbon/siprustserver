@@ -23,7 +23,7 @@
 //! (`FuzzConfig::stray_pct`, default 10); `CALLFUZZ_COPY` the percent of
 //! calls one party of which copies a message off the B2BUA's transaction
 //! hold, on a run with no network fault only (`FuzzConfig::copy_pct`,
-//! default 4). The
+//! default 4); `CALLFUZZ_LOG_DRAWS=1` prints each call's draw. The
 //! audit waives each call's own waivers, its plan's and its draw's, on this
 //! call alone. A failure names each failing call's seed and draw.
 //!
@@ -256,6 +256,7 @@ async fn fuzzed_calls_through_the_b2bua() {
         tel_pct: knob("CALLFUZZ_TEL").unwrap_or(FuzzConfig::default().tel_pct),
         stray_pct: knob("CALLFUZZ_STRAY").unwrap_or(FuzzConfig::default().stray_pct),
         copy_pct: knob("CALLFUZZ_COPY").unwrap_or(FuzzConfig::default().copy_pct),
+        log_draws: knob("CALLFUZZ_LOG_DRAWS") == Some(1),
         ..FuzzConfig::default()
     };
     let calls = if config.call_seed.is_some() { 1 } else { calls };
