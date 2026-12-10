@@ -18,6 +18,7 @@
 use crate::sdp_doc::{
     media_line, parse_origin, parse_origin_value, parse_sdp_body, MediaLine, Section, Sections,
 };
+use crate::sdp_layout::Layout;
 use crate::sdp_octets;
 use std::collections::VecDeque;
 
@@ -107,13 +108,36 @@ pub fn restate_own_session_again(sdp: &[u8], stated: &StatedSession) -> Option<R
     restate_held(sdp, stated, Placement::OwnSlots)
 }
 
+/// [`restate_session`] placing the author's streams as `layout` lays them
+/// (an answer laid on the offer it answers, [`crate::sdp_layout`]): no stated
+/// slot is kept beyond the layout's.
+pub fn restate_laid(sdp: &[u8], stated: &StatedSession, layout: &Layout) -> Option<Restated> {
+    restate_next(sdp, stated, Placement::Given(layout))
+}
+
+/// [`restate_session_again`] placing the streams as [`restate_laid`] does.
+pub fn restate_laid_again(sdp: &[u8], stated: &StatedSession, layout: &Layout) -> Option<Restated> {
+    restate_held(sdp, stated, Placement::Given(layout))
+}
+
+/// `sdp` with its streams placed as `layout` lays them, its `o=` line and
+/// every other byte as written; `None` where it has no readable `o=` line or
+/// states text a rewrite cannot carry.
+pub fn laid_out(sdp: &[u8], layout: &Layout) -> Option<Restated> {
+    let origin = parse_origin(sdp)?;
+    restate_under(sdp, &[], origin.raw_origin_line, Placement::Given(layout))
+}
+
 /// Where a restatement puts the author's streams among the stated slots.
 #[derive(Clone, Copy)]
-enum Placement {
+enum Placement<'a> {
     /// The first free stated slot of the stream's media type, live first.
     ByKind,
     /// The slot at the stream's own position.
     OwnSlots,
+    /// The slots a layout names, a slot no stream takes rejected as the
+    /// layout states it.
+    Given(&'a Layout),
 }
 
 fn restate_next(sdp: &[u8], stated: &StatedSession, placement: Placement) -> Option<Restated> {
@@ -121,7 +145,7 @@ fn restate_next(sdp: &[u8], stated: &StatedSession, placement: Placement) -> Opt
         return None;
     }
     let previous = parse_origin_value(&stated.origin)?;
-    restate_under(sdp, stated, previous.next_version_line()?, placement)
+    restate_under(sdp, &stated.media, previous.next_version_line()?, placement)
 }
 
 fn restate_held(sdp: &[u8], stated: &StatedSession, placement: Placement) -> Option<Restated> {
@@ -129,7 +153,7 @@ fn restate_held(sdp: &[u8], stated: &StatedSession, placement: Placement) -> Opt
         return None;
     }
     parse_origin_value(&stated.origin)?;
-    restate_under(sdp, stated, format!("o={}", stated.origin), placement)
+    restate_under(sdp, &stated.media, format!("o={}", stated.origin), placement)
 }
 
 /// The stated slot each of `described`'s streams takes, `None` for a stated
@@ -137,12 +161,16 @@ fn restate_held(sdp: &[u8], stated: &StatedSession, placement: Placement) -> Opt
 fn placed(
     described: &[MediaLine],
     stated_media: &[MediaLine],
-    placement: Placement,
+    placement: Placement<'_>,
 ) -> Option<Vec<Option<u32>>> {
-    if let Placement::OwnSlots = placement {
-        let own = described.iter().enumerate().map(|(j, _)| u32::try_from(j).ok().map(Some));
-        let past = stated_media.iter().skip(described.len()).map(|_| Some(None));
-        return own.chain(past).collect();
+    match placement {
+        Placement::OwnSlots => {
+            let own = described.iter().enumerate().map(|(j, _)| u32::try_from(j).ok().map(Some));
+            let past = stated_media.iter().skip(described.len()).map(|_| Some(None));
+            return own.chain(past).collect();
+        }
+        Placement::Given(layout) => return Some(layout.slots.clone()),
+        Placement::ByKind => {}
     }
     // The stated slots by preference, each queue in stated order; a slot taken
     // through one queue is passed over by the others.
@@ -174,15 +202,24 @@ fn placed(
 
 fn restate_under(
     sdp: &[u8],
-    stated: &StatedSession,
+    stated: &[String],
     next_origin: String,
-    placement: Placement,
+    placement: Placement<'_>,
 ) -> Option<Restated> {
+    if let Placement::Given(layout) = placement {
+        if layout.stubs.iter().any(|m| sdp_octets::holds_stand_in(m)) {
+            return None;
+        }
+    }
     let current = parse_origin(sdp)?;
     let text = sdp_octets::decode(sdp)?;
     let authored = Sections::of(&text)?;
     let described = parse_sdp_body(sdp).map(|d| d.media).unwrap_or_default();
-    let stated_media: Vec<MediaLine> = stated.media.iter().map(|m| media_line(m)).collect();
+    let stated_media: Vec<MediaLine> = stated.iter().map(|m| media_line(m)).collect();
+    let stub_media: Vec<MediaLine> = match placement {
+        Placement::Given(layout) => layout.stubs.iter().map(|m| media_line(m)).collect(),
+        Placement::ByKind | Placement::OwnSlots => stated_media.clone(),
+    };
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let slots = placed(&described, &stated_media, placement)?;
 
@@ -198,7 +235,7 @@ fn restate_under(
                 out.push_str(&with_line_end(section.text, eol));
             }
             None => {
-                out.push_str(&format!("m={}{eol}", rejected(stated_media.get(i)?)));
+                out.push_str(&format!("m={}{eol}", rejected(stub_media.get(i)?)));
                 if let Some(c) = &stub_c {
                     out.push_str(&format!("c={c}{eol}"));
                 }
@@ -239,34 +276,56 @@ fn first_free(queue: Option<&mut VecDeque<usize>>, slots: &[Option<u32>]) -> Opt
 pub fn in_author_order(sdp: &[u8], slots: &[Option<u32>]) -> Option<Vec<u8>> {
     let text = sdp_octets::decode(sdp)?;
     let described = Sections::of(&text)?;
-    let ports: Vec<Option<i64>> =
-        parse_sdp_body(sdp).map(|d| d.media.iter().map(|m| m.port).collect()).unwrap_or_default();
-    let mut ordered: Vec<(u32, &Section<'_>)> = Vec::new();
-    let mut added: Vec<&Section<'_>> = Vec::new();
-    for (i, stream) in described.media.iter().enumerate() {
-        match slots.get(i).copied().flatten() {
-            Some(j) => ordered.push((j, stream)),
-            None if ports.get(i).copied().flatten() == Some(0) => {}
-            None => added.push(stream),
-        }
-    }
-    ordered.sort_by_key(|(j, _)| *j);
-    let kept: Vec<&Section<'_>> = ordered.into_iter().map(|(_, s)| s).chain(added).collect();
-    let unchanged = kept.len() == described.media.len()
-        && kept.iter().zip(&described.media).all(|(a, b)| std::ptr::eq(*a, b));
+    let kept = author_order_of(sdp, &described.media, slots);
+    let unchanged =
+        kept.len() == described.media.len() && kept.iter().enumerate().all(|(i, &k)| i == k);
     if unchanged {
         return None;
     }
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out = with_line_end(described.session, eol);
-    for s in &kept {
-        out.push_str(&with_line_end(s.text, eol));
+    for &k in &kept {
+        out.push_str(&with_line_end(described.media.get(k)?.text, eol));
     }
     let mut out = sdp_octets::encode(&out);
     if !text.ends_with('\n') {
         drop_line_end(&mut out);
     }
     Some(out)
+}
+
+/// For each m-line of `sdp`, its position in what [`in_author_order`] makes
+/// of it under `slots`, `None` for one it takes out; `None` where `sdp` is no
+/// readable description.
+pub fn author_order(sdp: &[u8], slots: &[Option<u32>]) -> Option<Vec<Option<u32>>> {
+    let text = sdp_octets::decode(sdp)?;
+    let described = Sections::of(&text)?;
+    let kept = author_order_of(sdp, &described.media, slots);
+    let mut order = vec![None; described.media.len()];
+    for (to, &from) in kept.iter().enumerate() {
+        if let Some(at) = order.get_mut(from) {
+            *at = Some(u32::try_from(to).ok()?);
+        }
+    }
+    Some(order)
+}
+
+/// The positions of `media`, `sdp`'s m-sections, in the order
+/// [`in_author_order`] puts them under `slots`.
+fn author_order_of(sdp: &[u8], media: &[Section<'_>], slots: &[Option<u32>]) -> Vec<usize> {
+    let ports: Vec<Option<i64>> =
+        parse_sdp_body(sdp).map(|d| d.media.iter().map(|m| m.port).collect()).unwrap_or_default();
+    let mut ordered: Vec<(u32, usize)> = Vec::new();
+    let mut added: Vec<usize> = Vec::new();
+    for i in 0..media.len() {
+        match slots.get(i).copied().flatten() {
+            Some(j) => ordered.push((j, i)),
+            None if ports.get(i).copied().flatten() == Some(0) => {}
+            None => added.push(i),
+        }
+    }
+    ordered.sort_by_key(|(j, _)| *j);
+    ordered.into_iter().map(|(_, i)| i).chain(added).collect()
 }
 
 /// `sdp` stated under `origin`, an `o=` value (the next version of a session
@@ -502,6 +561,31 @@ mod tests {
             "t=0 0\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\nm=video 0 RTP/AVP 96\r\n"
         ));
         assert_eq!(in_author_order(answer, &[Some(0), Some(1)]), None, "already in order");
+    }
+
+    /// Where each m-line goes: by its slot, out where rejected in no slot of
+    /// the author's, after the author's where live in none.
+    #[test]
+    fn the_author_order_names_each_m_lines_new_position() {
+        let offer = b"v=0\r\no=a 1 3 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 8\r\nm=video 0 RTP/AVP 96\r\nm=video 5000 RTP/AVP 96\r\n";
+        assert_eq!(author_order(offer, &[Some(0), None]), Some(vec![Some(0), None, Some(1)]));
+        assert_eq!(author_order(offer, &[Some(1), Some(0)]), Some(vec![Some(1), Some(0), Some(2)]));
+    }
+
+    /// A layout keeps the `o=` line and places the streams it names, an
+    /// m-line it leaves empty rejected as its stub states it.
+    #[test]
+    fn a_laid_out_description_keeps_its_origin() {
+        let layout = Layout {
+            slots: vec![Some(0), None],
+            stubs: vec!["audio 1 RTP/AVP 0".into(), "video 2 RTP/AVP 96 97".into()],
+        };
+        let out = laid_out(NEW_AUTHOR, &layout).unwrap();
+        assert_eq!(
+            text(out.sdp),
+            format!("{}m=video 0 RTP/AVP 96 97\r\n", text(NEW_AUTHOR.to_vec()))
+        );
+        assert_eq!(out.slots, layout.slots);
     }
 
     /// A stream the far party brings live in a slot the author never

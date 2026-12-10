@@ -9,7 +9,7 @@ use sip_message::DescriptionAt;
 use sip_message::{SipRequest, SipResponse};
 
 use super::ack::{acked_invite_carries_offer, parse_request};
-use super::sdp_session::{continue_on_leg, Author, Carried};
+use super::sdp_session::{continue_on_leg, Answers, Author, Carried};
 use crate::config::SdpFormPolicy;
 
 /// Whether the INVITE of CSeq `invite_cseq` this stack sent on `leg_id` — the
@@ -76,15 +76,19 @@ pub(crate) fn ack_answer_on_leg(
     policy: &dyn SdpFormPolicy,
 ) -> Option<Vec<u8>> {
     let sdp = ack.sdp()?;
-    let dialog = call::helpers::find_leg(call, leg_id)
-        .and_then(|l| l.dialogs.confirmed())
-        .map(call::Dialog::id);
+    let confirmed = call::helpers::find_leg(call, leg_id).and_then(|l| l.dialogs.confirmed());
+    let dialog = confirmed.map(call::Dialog::id);
+    let deferred = confirmed.and_then(|d| match &d.owed_answer {
+        Some(OwedAnswer::DeferredToAck { offer, .. }) => Some(offer.clone()),
+        _ => None,
+    });
     Some(continue_on_leg(
         call,
         leg_id,
         dialog.as_ref(),
         author,
         Carried::InDialog,
+        deferred.as_deref().map_or(Answers::Nothing, Answers::Offer),
         sdp.to_vec(),
         Some(DescriptionAt::whole(sdp.len())),
         policy,

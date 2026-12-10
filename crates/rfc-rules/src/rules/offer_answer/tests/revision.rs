@@ -235,6 +235,18 @@ fn a_re_offer_dropping_a_stream_slot_is_flagged() {
     assert_eq!((*prior_m_lines, *m_lines, *prior_offer_msg), (2, 1, 0));
 }
 
+/// The answer to that shorter offer holds the offer's one m-line (§6): the
+/// decrease is the offerer's alone.
+#[test]
+fn an_answer_following_a_shorter_offer_is_not_charged() {
+    let mut msgs = one_round(OFFER_2MEDIA, ANSWER_2MEDIA);
+    msgs.push(req(4, ALICE, BOB, "INVITE", 3, Some("bt"), Some(OFFER_1AUDIO)));
+    msgs.push(resp(5, BOB, ALICE, 200, 3, "INVITE", Some(ANSWER_1AUDIO)));
+    let f = violations(&ReOfferMLineCountMonotonic, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!((f[0].anchor, f[0].emitter.as_str()), (3, ALICE));
+}
+
 // ---- payload-type-mapping-stable ------------------------------------
 
 #[test]

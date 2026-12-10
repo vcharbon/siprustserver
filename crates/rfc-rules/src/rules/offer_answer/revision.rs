@@ -139,13 +139,20 @@ fn inherited_gap(
 ///
 /// Charges the description's SENDER, against its own previous description on
 /// that dialog's session stream — answers included, since the table is the
-/// agent's whatever message carries it. A description this vantage carried no
+/// agent's whatever message carries it. An answer holding exactly its offer's
+/// m-lines (§6) follows a shorter table the offerer chose: that decrease is
+/// the offerer's, charged on its offer. A description this vantage carried no
 /// body for, or could not read, is no step of the stream at all.
 pub struct ReOfferMLineCountMonotonic;
 
 impl Obligation for ReOfferMLineCountMonotonic {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let seen = Reading::of(wire.msgs);
+        let follows_its_offer = |msg: usize, m_lines: usize| {
+            seen.answers.iter().filter(|a| a.msg == msg).any(|a| {
+                seen.round_docs(a).is_some_and(|(offer, _)| offer.doc.media.len() == m_lines)
+            })
+        };
         let mut out = Vec::new();
         for stream in &seen.sent_streams {
             let mut prior: Option<usize> = None;
@@ -156,7 +163,7 @@ impl Obligation for ReOfferMLineCountMonotonic {
                 let Some(prior) = step else { continue };
                 let Some(before) = seen.docs[prior].as_ref() else { continue };
                 let (prior_m_lines, m_lines) = (before.doc.media.len(), now.doc.media.len());
-                let decision = if m_lines >= prior_m_lines {
+                let decision = if m_lines >= prior_m_lines || follows_its_offer(msg, m_lines) {
                     Decision::Compliant
                 } else {
                     Decision::Violated(Evidence::ReOfferStreamsDropped {

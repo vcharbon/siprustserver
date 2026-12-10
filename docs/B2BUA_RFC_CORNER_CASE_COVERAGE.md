@@ -223,8 +223,8 @@ Severity = operational risk if the behaviour is wrong.
 |----|---|----------|--------------------------|-----|--------|------------------------|
 | SDP-HOLD-1 | 3264 §6.1 | `a=sendonly` hold | Answer recvonly/inactive, translate cross-leg | high | ✅ | media sdp_negotiation, rfc-audit `direction-pair-valid` |
 | SDP-HOLD-3 | 3264 §8.4 | `c=0.0.0.0` non-zero port | Recognize hold, not reject | med | ✅ | rfc-audit `c0-port-non-zero`, media port-0 hold |
-| SDP-MLINE-COUNT-1 | 3264 §6 | Answer m-line count = offer | Preserve count, port-0 rejects | high | ✅ | rfc-audit `answer-m-line-count-matches-offer`, media |
-| SDP-MLINE-ORDER-1 | 3264 §8 | Re-offer m-line count monotonic | Don't drop slots | high | ✅ | rfc-audit `re-offer-m-line-count-monotonic` |
+| SDP-MLINE-COUNT-1 | 3264 §6 | Answer m-line count = offer | Every answer leaves laid on the peer's offer: its m-lines, position by position, a stream the far side left out at port 0, one it added dropped; relayed, restated, replaced or own | high | ✅ | rfc-audit `answer-m-line-count-matches-offer`, media, `an_answer_to_an_offer_appending_a_stream_after_a_reroute_keeps_the_offers_m_lines` |
+| SDP-MLINE-ORDER-1 | 3264 §8 | Re-offer m-line count monotonic | Don't drop slots: a description shorter than what the peer holds leaves with the missing m-lines at port 0; an answer matching a shorter offer is the offerer's decrease | high | ✅ | rfc-audit `re-offer-m-line-count-monotonic`, `a_reoffer_dropping_an_m_line_reaches_the_far_party_with_it_rejected` |
 | SDP-NOINTERSECT-1 | 3264 §6.1 | Empty codec intersection | Reject stream; all-reject → 488 | high | 🟡 | media `empty_codec_intersection_is_rejected` (unit); add call-level 488 |
 | SDP-CANTBRIDGE-1 | 3264 §6 | Unbridgeable transport (e.g. SCTP) | Reject/488, never relay dead media | high | ❌ | add `unbridgeable_media_488` |
 | SDP-PT-STABLE-1 | 3264 §8.3.2 | Re-offer rebinds dynamic PT | PT→codec map stable for session | med | ✅ | rfc-audit `payload-type-mapping-stable` |

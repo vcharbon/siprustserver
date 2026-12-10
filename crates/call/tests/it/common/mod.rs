@@ -168,6 +168,11 @@ fn representative_a_leg() -> Leg {
             has_restated: true,
             restated_in_place: true,
             author_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
+            peer_described: Some(PeerDescribed {
+                origin: "alice 101 4 IN IP4 198.51.100.7".into(),
+                media: vec!["audio 10000 RTP/AVP 8".into(), "video 10002 RTP/AVP 96".into()],
+                order: vec![Some(0), None],
+            }),
         },
     };
     a_leg.dialogs.confirmed_mut().expect("the answered dialog").fronts =

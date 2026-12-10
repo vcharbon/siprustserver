@@ -77,6 +77,24 @@ pub struct LegSdpSession {
     /// the dialog, as the author wrote it.
     #[serde(default)]
     pub author_origin: Option<String>,
+    /// The last description this leg's peer wrote that left on another leg:
+    /// the description an answer to the peer's offer is laid on (RFC 3264 §6).
+    #[serde(default)]
+    pub peer_described: Option<PeerDescribed>,
+}
+
+/// A description a leg's peer wrote, and where its streams went as it left
+/// on another leg.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerDescribed {
+    /// Its `o=` value, as the peer wrote it.
+    pub origin: String,
+    /// Its `m=` values, as the peer wrote them, in order.
+    pub media: Vec<String>,
+    /// For each of them, its position in the description as it left, put in
+    /// the stream order of the author it went back to; `None` for one taken
+    /// out there.
+    pub order: Vec<Option<u32>>,
 }
 
 impl LegSdpSession {

@@ -7,7 +7,7 @@
 use call::{Call, Dialog, DialogId, Leg, LegSdpSession, LegState};
 use sip_message::DescriptionAt;
 
-use super::sdp_session::{continue_on_leg, leg_mut, leg_ref, Author, Carried};
+use super::sdp_session::{continue_on_leg, leg_mut, leg_ref, Answers, Author, Carried};
 use crate::config::SdpFormPolicy;
 
 /// The early dialog `id` of `leg`: on the caller's leg (`caller`) by this
@@ -41,6 +41,7 @@ pub(super) fn enter_early_dialog(
     let mut own = early_dialog_mut(leg, caller, id)?.sdp_session.take();
     if let Some(own) = own.as_mut() {
         own.exchanges_opened = leg.sdp_session.exchanges_opened;
+        own.peer_described.clone_from(&leg.sdp_session.peer_described);
     }
     Some(match own {
         Some(own) => std::mem::replace(&mut leg.sdp_session, own),
@@ -71,6 +72,7 @@ fn adopt_dialog(leg: &mut Leg, caller: bool, id: &DialogId) {
     if let Some(mut own) = early_dialog_mut(leg, caller, id).and_then(|d| d.sdp_session.take()) {
         own.exchanges_opened = leg.sdp_session.exchanges_opened;
         own.absorbed_origin = leg.sdp_session.absorbed_origin.take();
+        own.peer_described = leg.sdp_session.peer_described.take();
         leg.sdp_session = own;
     }
     leg.sdp_session.has_restated |= restated;
@@ -130,7 +132,8 @@ pub fn in_dialog_session(sdp: Vec<u8>, origin: Option<&str>) -> Option<Vec<u8>> 
 /// `leg_id`'s dialog `dialog`: the next version of the session the stack
 /// stated there where it stated one ([`next_origin_on`]), and the dialog's
 /// session state records it ([`continue_on_leg`]), so what another author
-/// describes there later continues it (RFC 3264 §8). On a dialog beside the
+/// describes there later continues it (RFC 3264 §8); `answers` names the
+/// peer's offer it answers, if any. On a dialog beside the
 /// leg's confirmed one (a fork the answer retires) it leaves as composed and
 /// no state records it: the leg's state is the confirmed dialog's, and a
 /// response to the INVITE makes no second offer there (RFC 3261 §13.2.1).
@@ -139,6 +142,7 @@ pub fn composed_on_dialog(
     leg_id: &str,
     dialog: &DialogId,
     sdp: Vec<u8>,
+    answers: Answers<'_>,
     policy: &dyn SdpFormPolicy,
 ) -> Vec<u8> {
     let Some(leg) = leg_ref(call, leg_id) else { return sdp };
@@ -160,6 +164,7 @@ pub fn composed_on_dialog(
         Some(dialog),
         Author::Stack,
         Carried::InDialog,
+        answers,
         sdp,
         Some(whole),
         policy,

@@ -25,6 +25,19 @@
 //! author, or under another sess-id, is restated as that session's next
 //! version (one early dialog, one session).
 //!
+//! Whatever its author wrote, what a peer receives keeps the m-lines it holds
+//! (RFC 3264 §6, §8). An answer to the peer's offer carries exactly that
+//! offer's m-lines ([`Answers`]): each stream at the position the offer's
+//! stream it answers held, as the offer's streams went on toward the answerer
+//! ([`PeerDescribed`]), or by media type where the answer was made to another
+//! offer (a replaced one); an offered m-line it does not answer leaves rejected
+//! and a stream past the offer's is dropped. Any other description keeps every
+//! m-line the stack last stated to the peer, one it no longer describes
+//! rejected at its position. A description already so laid leaves as written;
+//! one laid out keeps its `o=` line unless restated, and the peer's own
+//! descriptions go back to its author without the m-lines the author never
+//! described.
+//!
 //! What a peer receives continues what it last received: where the stack
 //! answered an offer of the author itself — refused it or answered it locally
 //! ([`note_absorbed_offer`]) — the author's own next description, stating a
@@ -68,16 +81,17 @@
 
 use std::borrow::Cow;
 
-use call::{Call, DialogId, Leg, LegSdpSession, LegState};
+use call::{Call, DialogId, Leg, LegSdpSession, LegState, PeerDescribed};
 
 use super::sdp_dialogs::{early_dialog_mut, enter_early_dialog};
 
 use crate::config::{SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use sip_message::{
-    canonical_form, in_author_order, parse_origin, parse_origin_value, restate_own_session,
-    restate_own_session_again, restate_session, restate_session_again, DescriptionAt, Method,
-    SipRequest, StatedSession,
+    answer_layout, author_order, canonical_form, held_layout, in_author_order, laid_out,
+    parse_origin, parse_origin_value, restate_laid, restate_laid_again, restate_own_session,
+    restate_own_session_again, restate_session, restate_session_again, DescriptionAt, Layout,
+    Method, SipRequest, StatedSession,
 };
 
 /// Who wrote a description the stack sends.
@@ -150,6 +164,21 @@ impl Carried {
     }
 }
 
+/// Whether a description answers an offer of the peer it goes to (RFC 3264
+/// §6), and which: the one whose m-lines it then carries, position by
+/// position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answers<'a> {
+    /// No offer of the peer's: an offer, or a description outside any
+    /// exchange.
+    Nothing,
+    /// The offer the peer made in a request this stack relayed: the peer's
+    /// last description that left on another leg.
+    Relayed,
+    /// `offer`, the peer's offer as the peer sent it.
+    Offer(&'a [u8]),
+}
+
 /// `body`, written by `author` and holding its session description at
 /// `description` (`None`: it holds none; [`description_in`](super::description_in)
 /// or the message's own `description_at` reads it), as it leaves on
@@ -171,7 +200,7 @@ impl Carried {
 /// stack had stated no version of its own (RFC 3264 §8 — never a wrapped one).
 /// `policy` decides the form of an in-dialog description that moves the
 /// version the peer holds; one that keeps it leaves in the form it first left
-/// in.
+/// in. `answers` names the peer's offer the description answers, if any.
 #[allow(clippy::too_many_arguments)]
 pub fn continue_on_leg(
     call: &mut Call,
@@ -179,6 +208,7 @@ pub fn continue_on_leg(
     dialog: Option<&DialogId>,
     author: Author<'_>,
     carried: Carried,
+    answers: Answers<'_>,
     body: Vec<u8>,
     description: Option<DescriptionAt>,
     policy: &dyn SdpFormPolicy,
@@ -186,10 +216,11 @@ pub fn continue_on_leg(
     let call_restated = has_restated(call);
     let formed = Formed { policy, call_restated };
     let caller = call.a_leg.leg_id == leg_id;
+    let crossing = Crossing { author, carried, answers };
     let Some(opening) = dialog.and_then(|id| enter_early_dialog(call, leg_id, caller, id)) else {
-        return continue_session(call, leg_id, author, carried, body, description, formed);
+        return continue_session(call, leg_id, crossing, body, description, formed);
     };
-    let out = continue_session(call, leg_id, author, carried, body, description, formed);
+    let out = continue_session(call, leg_id, crossing, body, description, formed);
     if let (Some(id), Some(leg)) = (dialog, leg_mut(call, leg_id)) {
         let exchanges_opened = leg.sdp_session.exchanges_opened;
         let own =
@@ -201,16 +232,30 @@ pub fn continue_on_leg(
     out
 }
 
-/// [`continue_on_leg`] on the session state in the leg's place.
+/// What a description is as it crosses: who wrote it, where it stands in its
+/// exchange, and the peer's offer it answers.
+#[derive(Clone, Copy)]
+struct Crossing<'a> {
+    author: Author<'a>,
+    carried: Carried,
+    answers: Answers<'a>,
+}
+
+/// [`continue_on_leg`] on the session state in the leg's place. Before any
+/// version is decided, the description is laid on the m-lines the peer holds
+/// (RFC 3264 §6, §8): an answer on the peer's offer, any other description
+/// over every m-line the stack last stated to the peer, a stream it no longer
+/// describes kept rejected ([`sip_message::sdp_layout`]). A description so laid
+/// is what the peer receives, its `o=` line as written unless restated.
 fn continue_session(
     call: &mut Call,
     leg_id: &str,
-    author: Author<'_>,
-    carried: Carried,
+    crossing: Crossing<'_>,
     body: Vec<u8>,
     description: Option<DescriptionAt>,
     formed: Formed<'_>,
 ) -> Vec<u8> {
+    let Crossing { author, carried, answers } = crossing;
     if carried == Carried::Outside {
         return body;
     }
@@ -229,7 +274,11 @@ fn continue_session(
         }
         _ => None,
     };
-    let sdp = reordered.as_deref().unwrap_or(sdp);
+    if let Author::Leg(from) = author {
+        note_crossing(call, from, sdp, reordered.as_ref().map(|(_, order)| order.clone()));
+    }
+    let reordered = reordered.map(|(sdp, _)| sdp);
+    let written = reordered.as_deref().unwrap_or(sdp);
     let absorbed = match author {
         Author::Leg(from) => {
             leg_ref(call, from).and_then(|l| l.sdp_session.absorbed_origin.clone())
@@ -239,6 +288,15 @@ fn continue_session(
     let Some(leg) = leg_mut(call, leg_id) else {
         return body;
     };
+    let answer = answer_layout_on(&leg.sdp_session, answers, written);
+    let laid = match &answer {
+        Some(layout) => {
+            (!layout.keeps(stream_count(written))).then(|| laid_out(written, layout)).flatten()
+        }
+        None => held_layout(written, &leg.sdp_session.sent_media)
+            .and_then(|layout| laid_out(written, &layout)),
+    };
+    let sdp = laid.as_ref().map_or(written, |l| l.sdp.as_slice());
     let repeat_key = carried
         .in_dialog()
         .then(|| parse_origin(sdp))
@@ -270,16 +328,18 @@ fn continue_session(
         .flatten()
         .and_then(|stated| {
             let repeat = if in_place {
-                repeats_what_was_held(&leg.sdp_session, sdp, &stated)
+                repeats_what_was_held(&leg.sdp_session, written, &stated, answer.as_ref())
             } else {
                 carried == Carried::Answering
                     && repeats(&leg.sdp_session, author, repeat_key.as_deref())
             };
-            match (repeat, in_place) {
-                (true, false) => restate_session_again(sdp, &stated),
-                (false, false) => restate_session(sdp, &stated),
-                (true, true) => restate_own_session_again(sdp, &stated),
-                (false, true) => restate_own_session(sdp, &stated),
+            match (repeat, in_place, &answer) {
+                (true, _, Some(layout)) => restate_laid_again(written, &stated, layout),
+                (false, _, Some(layout)) => restate_laid(written, &stated, layout),
+                (true, false, None) => restate_session_again(written, &stated),
+                (false, false, None) => restate_session(written, &stated),
+                (true, true, None) => restate_own_session_again(written, &stated),
+                (false, true, None) => restate_own_session(written, &stated),
             }
         });
     let restating = restated.is_some();
@@ -299,8 +359,10 @@ fn continue_session(
             Cow::Owned(r.sdp)
         }
         None => {
-            state.sent_slots = Vec::new();
-            state.sent_slots_author = None;
+            (state.sent_slots, state.sent_slots_author) = match (&laid, author) {
+                (Some(laid), Author::Leg(from)) => (laid.slots.clone(), Some(from.to_string())),
+                _ => (Vec::new(), None),
+            };
             state.restated_from = None;
             if already_stated {
                 state.restated = true;
@@ -336,7 +398,7 @@ fn continue_session(
         Some(canonical) => Cow::Owned(canonical),
         None => out,
     };
-    if matches!(out, Cow::Borrowed(_)) && reordered.is_none() {
+    if matches!(out, Cow::Borrowed(_)) && reordered.is_none() && laid.is_none() {
         return body;
     }
     match at.restated(&body, &out) {
@@ -345,9 +407,51 @@ fn continue_session(
             if let Some(held) = held {
                 leg.sdp_session = held;
             }
+            if let (Author::Leg(from), Some(as_written)) = (author, body.get(at.range())) {
+                note_crossing(call, from, as_written, None);
+            }
             body
         }
     }
+}
+
+/// Record `sdp`, written by the peer of `from`, as that peer's last
+/// description to leave on another leg, its streams in the positions `order`
+/// gives them there (as written where `None`).
+fn note_crossing(call: &mut Call, from: &str, sdp: &[u8], order: Option<Vec<Option<u32>>>) {
+    let (Some(described), Some(leg)) = (StatedSession::of(sdp), leg_mut(call, from)) else {
+        return;
+    };
+    let order = order
+        .unwrap_or_else(|| (0..described.media.len()).map(|j| u32::try_from(j).ok()).collect());
+    leg.sdp_session.peer_described =
+        Some(PeerDescribed { origin: described.origin, media: described.media, order });
+}
+
+/// The layout of `sdp`, a description going to the peer whose session state
+/// is `state`, on the peer's offer `answers` names (RFC 3264 §6): by the
+/// positions its streams took on the way where that offer is the peer's last
+/// description to leave on another leg, by media type otherwise. `None` where
+/// it answers no offer of the peer's, or none the stack can read.
+fn answer_layout_on(state: &LegSdpSession, answers: Answers<'_>, sdp: &[u8]) -> Option<Layout> {
+    let described = state.peer_described.as_ref();
+    match answers {
+        Answers::Nothing => None,
+        Answers::Relayed => described.map(|p| answer_layout(sdp, &p.media, Some(&p.order))),
+        Answers::Offer(offer) => {
+            let offer = StatedSession::of(offer)?;
+            let relayed = described.filter(|p| p.origin == offer.origin && p.media == offer.media);
+            Some(match relayed {
+                Some(p) => answer_layout(sdp, &p.media, Some(&p.order)),
+                None => answer_layout(sdp, &offer.media, None),
+            })
+        }
+    }
+}
+
+/// How many m-lines `sdp` carries.
+fn stream_count(sdp: &[u8]) -> usize {
+    sip_message::parse_sdp_body(sdp).map_or(0, |d| d.media.len())
 }
 
 /// Count the offer/answer exchange `req`, received from `leg_id`'s peer,
@@ -474,10 +578,20 @@ fn keeps_held_version(state: &LegSdpSession, sdp: &[u8]) -> bool {
 /// `stated`, would leave at the held version as what the peer last received
 /// under `state`, apart from the `o=` line: a repeat, kept at that version.
 /// The comparison is on the restatement, so a stated slot the author no
-/// longer describes, kept rejected, is part of the repeat.
-fn repeats_what_was_held(state: &LegSdpSession, sdp: &[u8], stated: &StatedSession) -> bool {
-    let now = restate_own_session_again(sdp, stated)
-        .and_then(|held| parse_origin(&held.sdp).map(|o| digest(&o.body_excluding_origin)));
+/// longer describes, kept rejected, is part of the repeat; an answer is
+/// compared as laid on the offer it answers (`answer`).
+fn repeats_what_was_held(
+    state: &LegSdpSession,
+    sdp: &[u8],
+    stated: &StatedSession,
+    answer: Option<&Layout>,
+) -> bool {
+    let again = match answer {
+        Some(layout) => restate_laid_again(sdp, stated, layout),
+        None => restate_own_session_again(sdp, stated),
+    };
+    let now =
+        again.and_then(|held| parse_origin(&held.sdp).map(|o| digest(&o.body_excluding_origin)));
     now.is_some() && now == state.sent_digest
 }
 
@@ -510,12 +624,20 @@ pub fn note_absorbed_offer(call: &mut Call, leg_id: &str, offer: &[u8]) {
 
 /// `sdp`, written by the peer of `from` and going to `to`, in the stream order
 /// of `to`'s description the stack last restated toward `from`, or `None`
-/// where that description was not `to`'s (or not restated at all).
-fn in_restated_author_order(call: &Call, from: &str, to: &str, sdp: &[u8]) -> Option<Vec<u8>> {
+/// where that description was not `to`'s (or not restated or laid out at
+/// all); with it, where each of `sdp`'s m-lines went ([`author_order`]).
+fn in_restated_author_order(
+    call: &Call,
+    from: &str,
+    to: &str,
+    sdp: &[u8],
+) -> Option<(Vec<u8>, Vec<Option<u32>>)> {
     let state = &leg_ref(call, from)?.sdp_session;
-    (state.sent_slots_author.as_deref() == Some(to) && !state.sent_slots.is_empty())
-        .then(|| in_author_order(sdp, &state.sent_slots))
-        .flatten()
+    if state.sent_slots_author.as_deref() != Some(to) || state.sent_slots.is_empty() {
+        return None;
+    }
+    let reordered = in_author_order(sdp, &state.sent_slots)?;
+    Some((reordered, author_order(sdp, &state.sent_slots)?))
 }
 
 /// Whether a description by `author` under `key` (the count of the exchanges
