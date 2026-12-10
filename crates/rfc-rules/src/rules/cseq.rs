@@ -85,12 +85,16 @@
 //! rewrote — the emitter is charged as the originator.
 //!
 //! **A forked or confirmed dialog anchors on the attempt that ESTABLISHED it**
-//! — the largest dialog-creating CSeq at or below its first in-dialog request,
-//! folded in as the set's lower anchor. For a plain single-attempt call that is
-//! the sole INVITE; under a deferred-auth §22.2 retry the empty-To-tag bucket
-//! holds BOTH attempts (the challenged one, whose 401 established no dialog,
-//! and the resent one), and anchoring on the abandoned lower attempt would
-//! fabricate a gap. A first in-dialog request at or BELOW its anchor did not
+//! — the INVITE whose To-tagged 101-299 response carried the dialog's To tag,
+//! folded in as the set's lower anchor. A later dialog-creating INVITE on the
+//! same From tag (a new attempt once the dialog ended) is never its anchor.
+//! Where the view carried no such response, the anchor is the largest
+//! dialog-creating CSeq at or below the dialog's first in-dialog request. For
+//! a plain single-attempt call that is the sole INVITE; under a deferred-auth
+//! §22.2 retry the empty-To-tag bucket holds BOTH attempts (the challenged one,
+//! whose 401 established no dialog, and the resent one), and anchoring on the
+//! abandoned lower attempt would fabricate a gap. A first in-dialog request at
+//! or BELOW its anchor did not
 //! advance at all: it reuses the INVITE's own number — a cross-dialog reuse the
 //! per-To-tag bucketing otherwise hides — or regressed below it (CSeq 0
 //! always).
@@ -158,7 +162,14 @@ impl Obligation for CseqInDialogOrder {
                 .map(|d| d.by_cseq.keys().copied().collect())
                 .unwrap_or_default();
             for (to_tag, dlg) in &stream.dialogs {
-                let mut charged = dlg.charges(to_tag, &creating);
+                // The attempts a response under this To tag answered, where
+                // the view carried one; every dialog-creating attempt else.
+                let answered: Vec<u32> =
+                    stream.established.get(to_tag).map_or_else(Vec::new, |e| {
+                        creating.iter().copied().filter(|c| e.contains(c)).collect()
+                    });
+                let anchors = if answered.is_empty() { &creating } else { &answered };
+                let mut charged = dlg.charges(to_tag, anchors);
                 for req in dlg.by_cseq.values().chain(dlg.reuses.iter()) {
                     out.push(Finding {
                         rule: RuleId::CseqInDialogOrder,
@@ -335,6 +346,9 @@ struct Stream<'a> {
     seen_txns: BTreeSet<(&'a str, &'a str, u32)>,
     /// Per dialog (To tag, `""` = dialog-creating) → its accumulated CSeq set.
     dialogs: BTreeMap<&'a str, Dialog<'a>>,
+    /// Per dialog (To tag) → the CSeqs of the INVITEs a To-tagged 101-299
+    /// response under that tag answered: the attempts that created it.
+    established: BTreeMap<&'a str, BTreeSet<u32>>,
     /// The INVITE CSeq numbers this stream has carried so far.
     invite_cseqs: BTreeSet<u32>,
     /// Every ACK the stream carried, each with the INVITE numbers known when it
@@ -358,9 +372,9 @@ struct Dialog<'a> {
 impl<'a> Dialog<'a> {
     /// The evidence against each offending request of this dialog, keyed by its
     /// message index: a reuse, a skip, or a first request that never advanced
-    /// past the dialog-creating anchor. Every other accounted request is
-    /// compliant.
-    fn charges(&self, to_tag: &str, creating: &[u32]) -> BTreeMap<usize, Evidence> {
+    /// past its anchor, one of the dialog-creating CSeqs in `anchors`. Every
+    /// other accounted request is compliant.
+    fn charges(&self, to_tag: &str, anchors: &[u32]) -> BTreeMap<usize, Evidence> {
         let mut charged = BTreeMap::new();
         for req in &self.reuses {
             let spent = &self.by_cseq[&req.cseq];
@@ -385,17 +399,17 @@ impl<'a> Dialog<'a> {
         // baseline every tagged dialog measures from.
         if !to_tag.is_empty() {
             if let Some(&first) = seqs.first() {
-                // The attempt this dialog advanced FROM: the largest
-                // dialog-creating CSeq at or below its first in-dialog request.
-                // Below every recorded attempt, fall back to the smallest so a
-                // regression is measured against a real anchor rather than
-                // escaping unjudged.
-                let anchor = creating
+                // The attempt this dialog advanced FROM: the largest anchor
+                // at or below its first in-dialog request. Below every
+                // anchor, fall back to the smallest so a regression is
+                // measured against a real anchor rather than escaping
+                // unjudged.
+                let anchor = anchors
                     .iter()
                     .copied()
                     .filter(|&c| c <= first)
                     .max()
-                    .or_else(|| creating.iter().copied().min());
+                    .or_else(|| anchors.iter().copied().min());
                 if let Some(anchor) = anchor {
                     if first <= anchor {
                         let req = &self.by_cseq[&first];
@@ -453,6 +467,30 @@ impl<'a> Reading<'a> {
         })
     }
 
+    /// A To-tagged 101-299 response to INVITE creates (or confirms) the dialog
+    /// its To tag names, from the INVITE of its CSeq (§12.1): note that CSeq
+    /// on the stream of the UA that sent it, which is the UA that took the
+    /// INVITE.
+    fn note_establishing(&mut self, parties: &Parties<'a>, msg: &'a Msg, status: u16) {
+        let (Some(from_tag), Some(to_tag)) =
+            (msg.from_tag.as_deref(), msg.to_tag.as_deref().filter(|t| !t.is_empty()))
+        else {
+            return;
+        };
+        if !(101..300).contains(&status) || !msg.cseq_method.eq_ignore_ascii_case("INVITE") {
+            return;
+        }
+        let key =
+            StreamKey { taker: parties.sent_by(msg), call_id: msg.call_id.as_str(), from_tag };
+        self.streams
+            .entry(key)
+            .or_default()
+            .established
+            .entry(to_tag)
+            .or_default()
+            .insert(msg.cseq);
+    }
+
     /// Absorb one message. A repeat is not skipped here: the §12.2.1.1 fold is
     /// the rule's own and strictly stronger (see the module doc), and the two
     /// transaction rules judge every copy the taker took, as a UAC does.
@@ -471,6 +509,7 @@ impl<'a> Reading<'a> {
                     emitter: msg.src.as_str(),
                     taker: msg.dst.as_str(),
                 });
+                self.note_establishing(parties, msg, *status);
                 return;
             }
             Kind::Request { method } => method.as_str(),
