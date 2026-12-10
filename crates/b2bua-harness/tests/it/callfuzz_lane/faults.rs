@@ -108,18 +108,19 @@ fn place_of(
     format!("{place} #{nth}")
 }
 
-/// The copies of each exchange each endpoint sent that a fault met, held
-/// under [`EXCHANGE_FAULTS_MAX`].
+/// The copies of each exchange on each hop that a fault met, both ways
+/// together, held under [`EXCHANGE_FAULTS_MAX`].
 #[derive(Default)]
 struct ExchangeFaults(Mutex<HashMap<String, u8>>);
 
 impl ExchangeFaults {
-    /// Whether one more copy of `id`'s exchange `src` sends to `dst` may meet
-    /// a fault; counts it if so. A datagram naming no exchange (no Call-ID or
-    /// CSeq) is not counted.
+    /// Whether one more copy of `id`'s exchange on the hop between `src` and
+    /// `dst` may meet a fault, a request and its responses counted together
+    /// whichever way each goes; counts it if so. A datagram naming no exchange
+    /// (no Call-ID or CSeq) is not counted.
     fn admits(&self, src: SocketAddr, dst: SocketAddr, id: &Identity<'_>) -> bool {
         let Some(exchange) = ExchangeId::of(id) else { return true };
-        let key = format!("{src}>{dst} {exchange:?}");
+        let key = format!("{}-{} {exchange:?}", src.min(dst), src.max(dst));
         let mut faulted = self.0.lock().expect("faulted exchanges");
         let n = faulted.entry(key).or_default();
         let admitted = *n < EXCHANGE_FAULTS_MAX;
@@ -131,7 +132,7 @@ impl ExchangeFaults {
 /// The fate of each datagram of the call of `seed`, counted in `tally`: the
 /// first copy of a [`losable`] message draws its loss, a later copy is never
 /// lost, and no exchange has more than [`EXCHANGE_FAULTS_MAX`] copies lost
-/// or held at its sender. A datagram sent from port [`B2BUA_PORT`] is the
+/// or held on its hop, either way. A datagram sent from port [`B2BUA_PORT`] is the
 /// system under test's.
 pub(super) fn fate_of(faults: Faults, seed: u64, tally: Arc<Tally>) -> SendFate {
     let sent = Mutex::new(HashSet::new());
