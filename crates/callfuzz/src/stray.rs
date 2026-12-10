@@ -87,14 +87,11 @@ fn waive(call: &mut ActorCall, sender: &str, stray: Stray) {
     }
 }
 
-/// One drawn party's stray during the call; a CANCEL is aimed at an unknown
-/// call only.
+/// One drawn party's stray during the call.
 fn in_call(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) {
     let idx = rng.below(call.actors.len() as u64) as usize;
     let method = *rng.pick(&StrayMethod::ALL);
-    let aim =
-        if method == StrayMethod::Cancel { StrayAim::UnknownCall } else { *rng.pick(&IN_CALL) };
-    let stray = Stray { method, aim };
+    let stray = Stray { method, aim: *rng.pick(&IN_CALL) };
     let caller = originating_role(&call.actors);
     let actor = &mut call.actors[idx];
     let sender = actor.role;
