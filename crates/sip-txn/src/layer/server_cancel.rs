@@ -33,7 +33,8 @@ impl Owner {
     /// `Cancelled` is emitted; `true`. Its copies, once the INVITE took its
     /// final or while a re-INVITE left open awaits it, draw the 200 again on
     /// the RFC schedule ([`cancel_copy_owed`](Self::cancel_copy_owed)), never
-    /// handed up. One matching nothing
+    /// handed up; past that INVITE's transaction, from the record it left,
+    /// until 64·T1 after the CANCEL. One matching nothing
     /// here is the TU's to answer — a call it holds for a peer may hold the
     /// INVITE the CANCEL names, and only the TU can rebuild that transaction
     /// and re-offer the CANCEL — so it is handed up unanswered as a `Message`
@@ -231,11 +232,24 @@ impl Owner {
             return true;
         }
         let to_tag = self.uas_to_tag_of(id);
+        self.send_cancel_ok(endpoint, req, to_tag, dest).await;
+        true
+    }
+
+    /// Send the CANCEL `req` the layer's own 200 under `to_tag` to `dest`,
+    /// its response target; a request whose lines no response can echo
+    /// draws none.
+    async fn send_cancel_ok(
+        &mut self,
+        endpoint: &dyn UdpEndpoint,
+        req: &SipRequest,
+        to_tag: Option<String>,
+        dest: SocketAddr,
+    ) {
         let opts = GenerateResponseOpts { to_tag, ..Default::default() };
         if let Ok(ok) = generate_response(req, 200, "OK", &opts) {
             self.send_buffer(endpoint, req.call_id().as_str(), ok.image(), dest).await;
         }
-        true
     }
 
     /// The INVITE server transaction `id` takes `terminated`, the layer's 487,
@@ -253,10 +267,14 @@ impl Owner {
     /// is answered through a non-INVITE server transaction of its own (RFC
     /// 3261 §9.2, ADR-0063 §1): handed up once, for the TU's 481 or its
     /// re-offer, its copies answered from that transaction on the RFC
-    /// schedule. A copy whose transaction left meets the record it left: past
-    /// the schedule it is absorbed. A CANCEL the event queue drops, or one the
-    /// TU answers statelessly (`layer::stateless_answer`), leaves no
-    /// transaction behind.
+    /// schedule. That transaction keeps the CANCEL, so its answer carries the
+    /// To-tag the CANCEL named (§8.2.6.2, `layer::bind`). A copy whose
+    /// transaction left meets the record it left: past the schedule it is
+    /// absorbed. A copy of a CANCEL its INVITE answered 200 meets the record
+    /// that INVITE's transaction left: it draws that 200 again on the
+    /// schedule (§17.2.2), never handed up. A CANCEL the event queue drops,
+    /// or one the TU answers statelessly (`layer::stateless_answer`), leaves
+    /// no transaction behind.
     async fn take_stray_cancel(
         &mut self,
         endpoint: &dyn UdpEndpoint,
@@ -268,8 +286,14 @@ impl Owner {
             return;
         }
         let retired = self.retired_copy(&req);
-        if matches!(retired, Retired::Absorbed) {
-            return;
+        match retired {
+            Retired::Absorbed => return,
+            Retired::Answered(to_tag) => {
+                let dest = stamped_destination(req.top_via(), src);
+                self.send_cancel_ok(endpoint, &req, Some(to_tag), dest).await;
+                return;
+            }
+            Retired::Unknown | Retired::Reopens(_) => {}
         }
         let Some(key) = ServerTxnKey::of(&req) else { return };
         let head = NewTransaction {
@@ -279,7 +303,7 @@ impl Owner {
             cseq: req.cseq().seq(),
             call_id: req.call_id().as_str().to_string(),
             from_tag: req.from().tag().unwrap_or_default().to_string(),
-            original_request: None,
+            original_request: Some(req.clone()),
             call_ref: None,
             leg_id: None,
             incarnation_mark: None,

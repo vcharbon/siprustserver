@@ -1,7 +1,8 @@
 //! The To-tag every outbound response is held to (RFC 3261 §8.2.6.2, §9.2,
 //! §12.1.1): once a final has bound this node's tag to an INVITE server
 //! transaction — the dialog's local tag — nothing the TU hands over for that
-//! transaction, or for its CANCEL, leaves under another one. Enforced below
+//! transaction, or for its CANCEL, leaves under another one; a CANCEL whose
+//! To named a tag is answered under that tag. Enforced below
 //! the rules and the router on purpose: a defect there is corrected on the
 //! wire, counted, and loud in a debug build.
 
@@ -16,6 +17,7 @@ use call::TxnKind;
 use super::key::ServerTxnId;
 use super::owner::Owner;
 use super::shrink::shrink_idle;
+use super::txn::Transaction;
 
 /// What the layer holds one response to.
 enum Bound {
@@ -74,19 +76,8 @@ impl Owner {
     }
 
     fn bound_for(&self, response: &SipResponse) -> Bound {
-        // A CANCEL shares its INVITE's branch and sent-by (§9.1) and its
-        // answer that INVITE's tag (§9.2): the one the INVITE's own To named
-        // (§8.2.6.2), else the one the transaction bound, else the one
-        // remembered past it.
         if *response.cseq().method() == Method::Cancel {
-            let txn =
-                ServerTxnId::cancelled_invite(response.top_via()).and_then(|id| self.server(id));
-            return txn
-                .and_then(|t| t.original_request.as_ref())
-                .and_then(|r| r.to().tag().map(str::to_string))
-                .or_else(|| txn.and_then(|t| t.bound_to_tag().map(str::to_string)))
-                .or_else(|| self.recall_uas_tag(response))
-                .map_or(Bound::Free, Bound::Exact);
+            return self.bound_for_cancel(response);
         }
         let Some(txn) = ServerTxnId::of_response(response).and_then(|id| self.server(id)) else {
             return self.recall_uas_tag(response).map_or(Bound::Free, Bound::Fill);
@@ -106,6 +97,25 @@ impl Owner {
             .map(str::to_string)
             .or_else(|| self.recall_uas_tag(response))
             .map_or(Bound::Free, Bound::Fill)
+    }
+
+    /// The tag an answer to a CANCEL carries. The one the CANCEL's own To
+    /// named, its own transaction holding it (§8.2.6.2). Else its INVITE's,
+    /// found on the branch and sent-by the CANCEL shares with it (§9.1,
+    /// §9.2): the one the INVITE's own To named, else the one its transaction
+    /// bound, else the one remembered past it.
+    fn bound_for_cancel(&self, response: &SipResponse) -> Bound {
+        let request_tag = |t: &Transaction| {
+            t.original_request.as_ref().and_then(|r| r.to().tag().map(str::to_string))
+        };
+        let own = ServerTxnId::of_response(response).and_then(|id| self.server(id));
+        let invite =
+            ServerTxnId::cancelled_invite(response.top_via()).and_then(|id| self.server(id));
+        own.and_then(request_tag)
+            .or_else(|| invite.and_then(request_tag))
+            .or_else(|| invite.and_then(|t| t.bound_to_tag().map(str::to_string)))
+            .or_else(|| self.recall_uas_tag(response))
+            .map_or(Bound::Free, Bound::Exact)
     }
 
     /// Record what a final this layer just sent on the server INVITE
