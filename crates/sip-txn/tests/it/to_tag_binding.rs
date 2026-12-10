@@ -159,6 +159,33 @@ async fn a_wrong_tag_on_a_cancel_answer_is_re_rendered_under_the_bound_one() {
     assert_eq!(m.to_tag_filled(), 0);
 }
 
+/// A CANCEL on a branch no INVITE holds, naming a To-tag this node never
+/// bound, inside Timer L of the dialog's final: the TU's 481 echoes the
+/// CANCEL's own To (RFC 3261 §8.2.6.2) and leaves as handed over. The tag
+/// remembered for the dialog fills only the answer to a CANCEL whose To
+/// carried none.
+#[tokio::test(start_paused = true)]
+async fn a_stray_cancel_naming_its_own_tag_is_answered_under_it() {
+    let mut stack = Stack::build(TRANSIT, 64, 64).await;
+    let (branch, call_id) = ("z9hG4bK-bind-h", "bind-h");
+    answered_and_acked(&mut stack, branch, call_id, "dlg-h").await;
+
+    let stray = inbound_request("CANCEL", "z9hG4bK-bind-h-stray", call_id, Some("unknown-tag"));
+    stack.inject(&stray).await;
+    elapse_ms(20).await;
+    let cancel = handed_up(&stack.drain_events(), "CANCEL");
+    let answer = generate_response(&cancel, 481, "Gone", &GenerateResponseOpts::default()).unwrap();
+    let sent = stack.txn.send_response(answer, addr(PEER)).await.unwrap();
+    elapse_ms(20).await;
+
+    let out = stack.drain_peer();
+    assert_eq!(to_tags(&out, 481), ["unknown-tag"], "the 481 echoes the CANCEL's To: {out:?}");
+    assert_eq!(parse_response(&sent).to().tag(), Some("unknown-tag"));
+    let m = stack.txn.metrics();
+    assert_eq!(m.to_tag_coerced(), 0, "nothing was re-rendered");
+    assert_eq!(m.to_tag_filled(), 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn forks_open_freely_and_the_final_binds_the_cancel_answer() {
     let stack = Stack::build(TRANSIT, 64, 64).await;
