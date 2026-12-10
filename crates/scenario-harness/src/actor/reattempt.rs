@@ -9,10 +9,9 @@
 //! An early re-attempt accepts any final. A late one goes past every window
 //! in which the system may still hold the first call's identity, so it is a
 //! new call: its final is the one the callee answers it with
-//! ([`super::NewCall`]). The re-attempt holds the call's settle open from the
-//! endpoint's start until its BYE's 200 arrives, or past its non-2xx final
-//! as long as a copy of that final would say the ACK was lost: it runs on a
-//! network that loses nothing, where any such copy fails it.
+//! ([`super::NewCall`]); the caller completes the exchange before it fails
+//! one. The re-attempt holds the call's settle open from the endpoint's
+//! start until its non-2xx final, or its BYE's 200, arrives.
 
 use std::time::Duration;
 
@@ -32,10 +31,6 @@ use crate::{Agent, ClientInvite, StepError};
 /// How long a re-attempted INVITE awaits its final, and its BYE its 200:
 /// Timer B and Timer F over UDP, 64·T1 (RFC 3261 §17.1.1.2, §17.1.2.2).
 const ANSWERED_WITHIN: Duration = Duration::from_secs(32);
-/// How long past the ACK of a non-2xx final a copy of that final says the
-/// ACK was lost: past the answerer's first two re-sends at T1 and 3·T1
-/// (RFC 3261 §17.2.1) on a network that loses nothing.
-const ACK_TAKEN_WITHIN: Duration = Duration::from_secs(2);
 /// How often an endpoint owing a late re-attempt looks for every leg's end:
 /// another party's end wakes it not.
 const LOOK: Duration = Duration::from_secs(1);
@@ -107,27 +102,9 @@ pub struct Reattempt {
 /// Where an endpoint's re-attempt stands.
 enum Stage {
     Owed(Reattempt),
-    Planned {
-        re: Reattempt,
-        at: Instant,
-    },
-    Inviting {
-        re: Reattempt,
-        inv: Box<ClientInvite>,
-        branch: String,
-        deadline: Instant,
-    },
-    Releasing {
-        branch: String,
-        bye: String,
-        deadline: Instant,
-    },
-    /// A non-2xx final ACKed: a copy of it until `until` says the ACK never
-    /// reached its sender (RFC 3261 §17.2.1).
-    Acked {
-        branch: String,
-        until: Instant,
-    },
+    Planned { re: Reattempt, at: Instant },
+    Inviting { re: Reattempt, inv: Box<ClientInvite>, branch: String, deadline: Instant },
+    Releasing { branch: String, bye: String, deadline: Instant },
 }
 
 /// One endpoint's re-attempt, if it owes one.
@@ -187,9 +164,9 @@ pub(super) fn due(st: &mut ActorState<'_>) -> Option<Instant> {
     let (next, held) = match st.reattempts.stage.as_ref()? {
         Stage::Owed(_) => return Some(Instant::now() + LOOK),
         Stage::Planned { at, .. } => (*at, *at + ANSWERED_WITHIN),
-        Stage::Inviting { deadline: end, .. }
-        | Stage::Releasing { deadline: end, .. }
-        | Stage::Acked { until: end, .. } => (*end, *end),
+        Stage::Inviting { deadline, .. } | Stage::Releasing { deadline, .. } => {
+            (*deadline, *deadline)
+        }
     };
     st.obs.pacing.dwell_until(st.role, Dwell::Reattempt, held);
     Some(next)
@@ -208,10 +185,6 @@ pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
             Some(ANSWERED_WITHIN),
             "the 200 to the re-attempt's BYE",
         )),
-        Some(Stage::Acked { until, .. }) if until <= now => {
-            close(st);
-            Ok(())
-        }
         other => {
             st.reattempts.stage = other;
             Ok(())
@@ -261,20 +234,14 @@ pub(super) async fn answered(
                 st.reattempts.stage = Some(Stage::Inviting { re, inv, branch: ours, deadline });
                 return Ok(true);
             }
-            judge(st.role, re, status)?;
+            let verdict = judge(st.role, re, status);
             if status >= 300 {
                 inv.absorb_response(resp).await?;
-                let until = Instant::now() + ACK_TAKEN_WITHIN;
-                st.reattempts.stage = Some(Stage::Acked { branch: ours, until });
-                return Ok(true);
+                close(st);
+            } else {
+                release(st, &mut inv, resp, ours).await?;
             }
-            release(st, &mut inv, resp, ours).await?;
-            Ok(true)
-        }
-        Some(Stage::Acked { branch: ours, .. }) if branch.as_deref() == Some(ours.as_str()) => {
-            let detail =
-                format!("the re-attempt's {} came again: its ACK never reached it", resp.status());
-            Err(StepError::UnexpectedKind { who: st.role.to_string(), detail })
+            verdict.map(|()| true)
         }
         Some(Stage::Releasing { branch: invite, bye, deadline }) => {
             let ours = |b: &str| b == invite || b == bye;
