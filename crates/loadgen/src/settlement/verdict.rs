@@ -36,10 +36,10 @@ pub(super) fn merged_waivers(case: Option<&CallCase>, plan: Vec<WaiverScope>) ->
 /// ended on an accepted branch; an accepted one is audited (ADR-0024 §6):
 /// the call's RFC findings, less those its caller's loss notes explain and
 /// those `waivers` cover (the attached case's `allowViolations`, then the
-/// body's declared scopes), make it [`CallOutcome::RfcAuditFail`]. The
-/// waivers it used fold into the run's tally. A failed call is audited too,
-/// and its findings come back beside it: they explain the failure and never
-/// change its class.
+/// body's declared scopes), make it [`CallOutcome::RfcAuditFail`]. A failed
+/// call is audited too, and its findings come back beside it: they explain
+/// the failure and never change its class. The waivers an audit used, on an
+/// accepted or a failed call, fold into the run's tally.
 pub(super) fn audited(
     result: std::thread::Result<ScenarioVerdict>,
     waivers: &[WaiverScope],
@@ -50,16 +50,18 @@ pub(super) fn audited(
         Err(payload) => CallOutcome::Panic(panic_msg(payload)),
     };
     let accepted = outcome.is_checkable();
-    let beside = match accepted || matches!(outcome, CallOutcome::Rejected(_)) {
-        true => Vec::new(),
-        false => a.binder.rfc_findings(waivers).findings,
+    let findings = match outcome {
+        CallOutcome::Rejected(_) => Vec::new(),
+        _ => {
+            let wo = a.binder.rfc_findings(waivers);
+            a.reporter.record_waiver_use(a.id, waivers, &wo.used);
+            wo.findings
+        }
     };
-    let outcome = outcome.audited(|| {
-        let wo = a.binder.rfc_findings(waivers);
-        a.reporter.record_waiver_use(a.id, waivers, &wo.used);
-        wo.findings
-    });
-    (outcome, accepted, beside)
+    match accepted {
+        true => (outcome.audited(|| findings), true, Vec::new()),
+        false => (outcome, false, findings),
+    }
 }
 
 /// `outcome` after `case`'s checks, with each check's note for the sample
@@ -107,3 +109,7 @@ fn panic_msg(payload: Box<dyn std::any::Any + Send>) -> String {
         "non-string panic payload".to_string()
     }
 }
+
+#[cfg(test)]
+#[path = "verdict_tests.rs"]
+mod tests;
