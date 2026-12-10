@@ -154,7 +154,7 @@ impl Obligation for ReOfferMLineCountMonotonic {
             for (i, &msg) in stream.msgs.iter().enumerate() {
                 let Some(now) = seen.docs[msg].as_ref() else { continue };
                 let step = prior.filter(|_| i >= stream.own_from);
-                if !refused_offer(wire.msgs, msg) {
+                if !seen.refused_offers.contains(&msg) {
                     prior = Some(msg);
                 }
                 let Some(prior) = step else { continue };
@@ -186,21 +186,6 @@ impl Obligation for ReOfferMLineCountMonotonic {
         out.sort_by_key(|f| f.anchor);
         out
     }
-}
-
-/// Whether `msgs[offer]` is a request its peer answered with a non-2xx final
-/// on the request's dialog.
-fn refused_offer(msgs: &[crate::wire::Msg], offer: usize) -> bool {
-    let o = &msgs[offer];
-    matches!(o.kind, Kind::Request { .. })
-        && msgs.iter().any(|r| {
-            r.src == o.dst
-                && r.call_id == o.call_id
-                && r.cseq == o.cseq
-                && r.cseq_method.eq_ignore_ascii_case(&o.cseq_method)
-                && r.to_tag == o.to_tag
-                && r.status().is_some_and(|status| status >= 300)
-        })
 }
 
 /// True iff two `a=rtpmap` encodings name ONE binding, read as the media type

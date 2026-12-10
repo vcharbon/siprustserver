@@ -2,13 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sip_message::exchange::DialogId;
+
 use super::stream::SessionStreams;
 
-/// A dialog as its tag pair taken unordered ([`dialog_of`](super::stream::dialog_of)),
-/// both halves empty on a request that creates its dialog: each dialog numbers
-/// its own requests (RFC 3261 §12.2.1.1), so two forks' dialogs may each carry
-/// a request of one CSeq, whichever side sends it.
-pub(super) type Dialog<'a> = (&'a str, &'a str);
+/// The dialog a message rides ([`dialog_of`](super::stream::dialog_of)),
+/// `None` on a request that creates its dialog: each dialog numbers its own
+/// requests (RFC 3261 §12.2.1.1), so two forks' dialogs may each carry a
+/// request of one CSeq, whichever side sends it.
+pub(super) type Dialog<'a> = Option<DialogId<'a>>;
 
 /// One agent's offer/answer state on one call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -80,6 +82,15 @@ pub(super) struct Round<'a> {
     /// A failure final ended the offer's transaction: the offer is rejected
     /// and awaits no answer (RFC 3264 §4).
     pub(super) rejected: bool,
+}
+
+impl Round<'_> {
+    /// Whether the offer was refused: a failure final ended its transaction
+    /// on its own dialog (or on a fork of the request that created it) and no
+    /// dialog answered it.
+    pub(super) fn refused(&self) -> bool {
+        self.rejected && self.answered.is_empty()
+    }
 }
 
 /// What the vantage can say about the round an ACK acknowledges.

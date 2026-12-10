@@ -247,6 +247,45 @@ fn a_refused_offer_adding_a_stream_is_no_step_of_the_stream() {
     assert!(f.is_empty(), "{f:?}");
 }
 
+/// Two forks of alice's INVITE each offer video in an UPDATE of one CSeq on
+/// their own early dialog (RFC 3261 §12.2.1.1): alice refuses fork two's and
+/// answers fork one's. Only fork two's offer is refused, so fork one's next
+/// offer, dropping the video, is judged against its accepted one (RFC 3264
+/// §8).
+#[test]
+fn a_refusal_on_one_fork_leaves_the_other_forks_offer_a_step() {
+    let on_fork = |m: Msg, fork: &str| Msg {
+        from_tag: Some(fork.to_string()),
+        to_tag: Some("at".to_string()),
+        via_branch: Some(format!("z9hG4bK-{fork}-{}", m.cseq)),
+        ..m
+    };
+    let update = |at, fork, cseq, offer| {
+        on_fork(req(at, BOB, ALICE, "UPDATE", cseq, None, Some(offer)), fork)
+    };
+    let answer =
+        |at, fork, status, body| on_fork(resp(at, ALICE, BOB, status, 2, "UPDATE", body), fork);
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, Some(OFFER_1AUDIO)),
+        resp_fork(2, 183, 1, "b1", Some(ANSWER_1AUDIO)),
+        resp_fork(3, 183, 1, "b2", Some(ANSWER_1AUDIO)),
+        update(4, "b1", 2, OFFER_2MEDIA),
+        update(5, "b2", 2, OFFER_2MEDIA),
+        answer(6, "b2", 488, None),
+        answer(7, "b1", 200, Some(ANSWER_2MEDIA)),
+        update(8, "b1", 3, OFFER_1AUDIO),
+    ];
+    let f = violations(&ReOfferMLineCountMonotonic, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    let Decision::Violated(Evidence::ReOfferStreamsDropped {
+        re_offer_msg, prior_offer_msg, ..
+    }) = &f[0].decision
+    else {
+        panic!("{:?}", f[0].decision);
+    };
+    assert_eq!((*re_offer_msg, *prior_offer_msg), (7, 3), "fork one's own accepted offer");
+}
+
 // ---- payload-type-mapping-stable ------------------------------------
 
 #[test]

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sip_message::exchange::ProvisionalId;
 use sip_message::sniff;
 
 use crate::rules::correlation::Parties;
@@ -97,6 +98,10 @@ pub(super) struct Reading<'a> {
     /// [`PayloadTypeMappingStable`](super::PayloadTypeMappingStable) (the
     /// payload-type bindings the whole stream states).
     pub(super) sent_streams: Vec<SessionStream>,
+    /// The view index of every offer an agent sent that was refused
+    /// ([`Round::refused`]): the session stays as it was (RFC 3264 §8). Read by
+    /// [`ReOfferMLineCountMonotonic`](super::ReOfferMLineCountMonotonic).
+    pub(super) refused_offers: BTreeSet<usize>,
 }
 
 impl<'a> Reading<'a> {
@@ -119,9 +124,13 @@ impl<'a> Reading<'a> {
                 seen.absorb(&mut agents, mi, msg, taker, false);
             }
         }
-        for stream in agents.into_values().flat_map(|s| s.streams.into_streams()) {
-            seen.note_origins(msgs, &stream);
-            seen.sent_streams.push(stream);
+        for state in agents.into_values() {
+            let refused = state.rounds.iter().filter(|r| r.offer_sent && r.refused());
+            seen.refused_offers.extend(refused.map(|r| r.offer));
+            for stream in state.streams.into_streams() {
+                seen.note_origins(msgs, &stream);
+                seen.sent_streams.push(stream);
+            }
         }
         seen
     }
@@ -212,7 +221,7 @@ impl<'a> Reading<'a> {
         }
         let key = AgentKey { agent, call_id: msg.call_id.as_str() };
         let state = agents.entry(key).or_default();
-        let dialog = dialog_of(msg).unwrap_or_default();
+        let dialog = dialog_of(msg);
         let readable = self.docs[mi].is_some();
         let has_doc = readable
             || (self.described[mi] && msg.status().is_none_or(|status| binds(status, msg)));
@@ -433,9 +442,9 @@ impl<'a> Reading<'a> {
     }
 }
 
-/// The copies of reliable provisionals a reading has taken: sender, call,
-/// dialog, transaction, `RSeq` and body.
-type ReliableCopies<'a> = BTreeSet<(&'a str, &'a str, Option<&'a str>, u32, u64, &'a [u8])>;
+/// The copies of reliable provisionals a reading has taken: sender, the
+/// provisional and its body.
+type ReliableCopies<'a> = BTreeSet<(&'a str, ProvisionalId<'a>, &'a [u8])>;
 
 /// Whether `msg` is anything but a reliable provisional whose `RSeq` and body
 /// its sender already sent on that transaction and dialog. Such a copy is that
@@ -447,14 +456,7 @@ fn first_copy_of_reliable<'a>(sent: &mut ReliableCopies<'a>, msg: &'a Msg) -> bo
         .contains(&status)
         .then(|| msg.head.as_deref().and_then(sniff::rseq_of))
         .flatten();
-    let Some(rseq) = rseq else { return true };
-    let body = msg.body.as_deref().unwrap_or_default();
-    sent.insert((
-        msg.src.as_str(),
-        msg.call_id.as_str(),
-        msg.to_tag.as_deref(),
-        msg.cseq,
-        rseq,
-        body,
-    ))
+    let (Some(rseq), Some(dialog)) = (rseq, dialog_of(msg)) else { return true };
+    let provisional = ProvisionalId { dialog, cseq: msg.cseq, rseq };
+    sent.insert((msg.src.as_str(), provisional, msg.body.as_deref().unwrap_or_default()))
 }
