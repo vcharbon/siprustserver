@@ -16,7 +16,8 @@
 //! description: restated at the version already given. Each INVITE of the
 //! peer, offerless included, and each UPDATE offer opens a new exchange, in
 //! which even an unchanged description is the next version ([`note_request`]
-//! names the requests that open none). What the peer then describes travels
+//! names the requests that open none), but for the author's own mended in
+//! place, below. What the peer then describes travels
 //! back to that author in the author's stream order, without the slots the
 //! author never described ([`sip_message::in_author_order`]). Before
 //! confirmation (the initial INVITE, its provisionals and final) the first
@@ -37,7 +38,12 @@
 //! author's later ones while the stack restates nothing else there, change
 //! only its `o=` line: each stream keeps its own slot
 //! ([`sip_message::restate_own_session`]), and mending a break is no
-//! restatement of the call's for the form policy.
+//! restatement of the call's for the form policy. Each of those later ones is
+//! likewise a repeat at the held version when it describes what the peer
+//! holds, a change at the next, whatever exchange it rides and whatever
+//! version its author states: an author stepping its own version over an
+//! unchanged description keeps the held one, as RFC 3264 §8 allows an
+//! identical description.
 //!
 //! Inside an early dialog, a description of the stack's own that already
 //! states the next version of the session the dialog carries (an answer it
@@ -105,7 +111,8 @@ pub enum Carried {
     /// provisional or a nested UPDATE/PRACK exchange already carried), is the
     /// same description. A description in a request, or in the response to a
     /// newer exchange the peer opened (its INVITE, offerless included, or its
-    /// UPDATE offer), is a new version.
+    /// UPDATE offer), is a new version. The author's own description mended
+    /// in place repeats on what the peer holds instead, wherever it stands.
     Answering,
     /// Outside any exchange (RFC 3264 §4 / RFC 3262 §5 / RFC 3311 §5 name
     /// INVITE, ACK, PRACK and UPDATE; a response of 300 or more describes
@@ -261,7 +268,7 @@ fn continue_session(
         .then(|| stated(leg))
         .flatten()
         .and_then(|stated| {
-            let repeat = if skips || breaks {
+            let repeat = if in_place {
                 repeats_what_was_held(&leg.sdp_session, sdp)
             } else {
                 carried == Carried::Answering
