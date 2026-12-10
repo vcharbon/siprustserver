@@ -247,6 +247,20 @@ fn a_refused_offer_adding_a_stream_is_no_step_of_the_stream() {
     assert!(f.is_empty(), "{f:?}");
 }
 
+/// An initial INVITE's offer refused on the dialog its final names establishes
+/// no session (RFC 3264 §8): the retried INVITE's offer has no prior.
+#[test]
+fn a_refused_initial_offer_is_no_prior_of_the_retry() {
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, Some(OFFER_2MEDIA)),
+        resp(2, BOB, ALICE, 488, 1, "INVITE", None),
+        req(3, ALICE, BOB, "ACK", 1, Some("bt"), None),
+        req(4, ALICE, BOB, "INVITE", 2, None, Some(OFFER_1AUDIO)),
+    ];
+    let f = violations(&ReOfferMLineCountMonotonic, &msgs);
+    assert!(f.is_empty(), "{f:?}");
+}
+
 /// Two forks of alice's INVITE each offer video in an UPDATE of one CSeq on
 /// their own early dialog (RFC 3261 §12.2.1.1): alice refuses fork two's and
 /// answers fork one's. Only fork two's offer is refused, so fork one's next
