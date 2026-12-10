@@ -15,9 +15,11 @@ use super::endpoint::SUBFLOW_REALIGN;
 use super::goals::{BodyExpect, EarlyId, GoalStep, RequestKind};
 use super::ledger::{ObligationKey, ObligationKind};
 use super::observe::{observe_reception, ReceivedMessage};
+use super::offer_rounds::Round;
 use super::react::{cancel_pending_initial, react_in_dialog_request};
 use super::runner::ActorState;
 use super::select::{body_facts, parked_matches, select_parked};
+use super::session::DialogKey;
 use super::state::{Observation, ResponseFact, SubflowState};
 use crate::{EmitOpts, MatchOpts, MessageTemplate, StepError};
 use sip_message::generators::InDialogMethod;
@@ -277,17 +279,18 @@ pub(super) async fn drive_respond(
                 && carries_description
                 && st.offers.final_carries(false, early.unwrap_or(""))
             {
-                st.offered_in_2xx.insert(cseq);
+                st.rounds.open(DialogKey::of_uas(&mut txn, None), Round::OfferIn2xx, cseq);
             }
             note_uas_answered(st, &txn);
             st.feed.on_answer_sent.stamp(st.ctx);
         } else if req_method == "INVITE" {
             // A scripted 200 to a re-INVITE — same realign bookkeeping as the
             // reactive answer (the ACK confirms the sub-flow).
-            st.answered_reinvites.insert(cseq);
+            let rode = DialogKey::of_message(txn.request().from().tag(), txn.request().to().tag());
             if txn.request().body().is_empty() && carries_description {
-                st.offered_in_2xx.insert(cseq);
+                st.rounds.open(rode.clone(), Round::OfferIn2xx, cseq);
             }
+            st.rounds.open(rode, Round::Answered, cseq);
             st.obs.record(
                 Observation::RequestSent {
                     key: ObligationKey::on_dialog(

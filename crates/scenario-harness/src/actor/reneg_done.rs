@@ -7,7 +7,9 @@ use tokio::time::Instant;
 
 use super::endpoint::SUBFLOW_RENEG;
 use super::ledger::{ObligationKey, ObligationKind};
+use super::offer_rounds::Round;
 use super::runner::ActorState;
+use super::session::DialogKey;
 use super::state::{Observation, SubflowState};
 
 /// A renegotiation this leg originated drew a non-2xx final it does not
@@ -24,18 +26,19 @@ pub(super) fn refused_reneg(st: &ActorState<'_>, resp: &SipResponse, now: Instan
 /// Close the bookkeeping of an originated re-INVITE once its 2xx is ACKed —
 /// the `ReInvite` obligation, the `reneg` sub-flow, the completed-cycle count
 /// (an N-cycle script's per-cycle barrier, C6) and the declared feed. ONCE per
-/// CSeq (the `sent_reinvites` guard), so a re-emitted 2xx cannot double-count.
+/// CSeq (its [`Round::Reinvite`] closes), so a re-emitted 2xx cannot
+/// double-count.
 pub(super) fn complete_originated_reinvite(st: &mut ActorState<'_>, cseq: u32, now: Instant) {
-    if st.sent_reinvites.remove(&cseq) {
+    let dialog = st
+        .dialogs
+        .confirmed
+        .as_ref()
+        .map(|d| (d.local_tag().to_string(), d.remote_tag().to_string()))
+        .unwrap_or_default();
+    if st.rounds.close(&DialogKey::of(&dialog.0, &dialog.1), Round::Reinvite, cseq) {
         st.reinvite_retries = 0;
         st.sent_reinvite_txns.remove(&cseq);
         st.reinvite_ordinals.remove(&cseq);
-        let dialog = st
-            .dialogs
-            .confirmed
-            .as_ref()
-            .map(|d| (d.local_tag().to_string(), d.remote_tag().to_string()))
-            .unwrap_or_default();
         let key = ObligationKey::on_dialog(st.role, ObligationKind::ReInvite, cseq, &dialog.1);
         st.obs.record(Observation::ResponseObserved { key }, now);
         st.obs.record(

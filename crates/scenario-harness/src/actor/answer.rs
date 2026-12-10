@@ -14,10 +14,12 @@ use super::endpoint::{Disposition, ForkWinner};
 use super::facts::received_stream;
 use super::framing::{CarriesBody, Framing};
 use super::ledger::{ObligationKey, ObligationKind};
+use super::offer_rounds::Round;
 use super::pacing::Dwell;
 use super::provisional::reliable_allowed;
 use super::runner::{ActorState, ParkedRequest, PendingRejectAck};
 use super::script::scripted_wants_initial;
+use super::session::DialogKey;
 use super::state::Observation;
 use crate::agent::top_via_branch;
 use crate::{ServerTxn, StepError};
@@ -101,10 +103,9 @@ pub(super) async fn reject_initial(
 /// strands when the peer BYEs (`reinvite_gap = 0`) before a lost ack could be
 /// recovered. The `RejectFinal` obligation is deliberately preserved (it outlives
 /// the call on a REROUTE-abandoned leg — never a BYE — see its ledger doc). The
-/// `answered_reinvites` set is drained in lockstep for hygiene.
+/// rounds our 2xx opened are discharged with it.
 pub(super) fn discharge_on_teardown(st: &mut ActorState<'_>, now: Instant) {
-    st.answered_reinvites.clear();
-    st.offered_in_2xx.clear();
+    st.rounds.discharge_answers();
     // A re-INVITE still pending outlives this actor: its endpoint ACKs a
     // non-2xx final crossing the BYE (RFC 3261 §17.1.1.3).
     st.sent_reinvite_txns.values().for_each(crate::InDialogTxn::abandon);
@@ -167,7 +168,8 @@ pub(super) async fn answer_initial_invite(
     }
     ok.try_send().await?;
     if !offered && sdp.is_some() {
-        st.offered_in_2xx.insert(uas.request().cseq().seq());
+        let cseq = uas.request().cseq().seq();
+        st.rounds.open(DialogKey::of_uas(&mut uas, None), Round::OfferIn2xx, cseq);
     }
     note_uas_answered(st, &uas);
     if let Some(loser) = fork.and_then(|f| f.loser_late_200) {

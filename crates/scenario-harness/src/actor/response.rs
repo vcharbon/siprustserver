@@ -15,6 +15,7 @@ use sip_message::SipResponse;
 use super::endpoint::{SUBFLOW_EARLY, SUBFLOW_REFER, SUBFLOW_RENEG};
 use super::held_acks::HeldAck;
 use super::ledger::{ObligationKey, ObligationKind};
+use super::offer_rounds::Round;
 use super::reneg_done::{complete_originated_reinvite, refused_reneg};
 use super::runner::ActorState;
 use super::session::DialogKey;
@@ -220,7 +221,7 @@ async fn losing_fork_2xx(
 fn update_491(st: &mut ActorState<'_>, resp: &SipResponse, now: Instant) -> bool {
     if resp.cseq().method() != "UPDATE"
         || resp.status() != 491
-        || !st.sent_updates.remove(&resp.cseq().seq())
+        || !st.rounds.close(&rode(resp), Round::Update, resp.cseq().seq())
     {
         return false;
     }
@@ -324,12 +325,11 @@ pub(super) async fn react_response(
         // retries no longer collide).
         if resp.cseq().method() == "INVITE"
             && (300..700).contains(&resp.status())
-            && st.sent_reinvites.contains(&resp.cseq().seq())
+            && st.rounds.close(&rode(&resp), Round::Reinvite, resp.cseq().seq())
         {
             if let Some(txn) = st.sent_reinvite_txns.remove(&resp.cseq().seq()) {
                 txn.ack_non_2xx(&resp).await?;
             }
-            st.sent_reinvites.remove(&resp.cseq().seq());
             st.reinvite_ordinals.remove(&resp.cseq().seq());
             st.obs.record(
                 Observation::ResponseObserved {
@@ -378,7 +378,7 @@ pub(super) async fn react_response(
             // ACK: schedule it on the reactor's own arm — the goal cursor keeps
             // running, so the actor's traffic DURING the hold (the deviation's
             // point) is not serialized behind it.
-            if st.sent_reinvites.contains(&cseq) {
+            if st.rounds.is_open(&rode(&resp), Round::Reinvite, cseq) {
                 if let Some(delay) =
                     st.reinvite_ordinals.get(&cseq).copied().and_then(|o| st.ack_hold_for(o))
                 {
@@ -422,7 +422,7 @@ pub(super) async fn react_response(
             super::refused_dialog::end_refused_dialog(st, &resp, now);
         }
         if kind == ObligationKind::Update && resp.status() >= 300 {
-            st.sent_updates.remove(&resp.cseq().seq());
+            st.rounds.close(&rode(&resp), Round::Update, resp.cseq().seq());
             refused_reneg(st, &resp, now);
         }
         if (200..300).contains(&resp.status()) {
@@ -454,7 +454,7 @@ pub(super) async fn react_response(
                 // Advance the caller's `reneg` sub-flow so the teardown barrier
                 // holds before the BYE.
                 ObligationKind::Update => {
-                    st.sent_updates.remove(&resp.cseq().seq());
+                    st.rounds.close(&rode(&resp), Round::Update, resp.cseq().seq());
                     st.obs.record(
                         Observation::Subflow {
                             leg: st.role,
@@ -541,6 +541,11 @@ fn delayed_answer(st: &mut ActorState<'_>, resp: &SipResponse) -> (String, Vec<u
     let dialog = DialogKey::of_message(resp.from().tag(), resp.to().tag());
     let sdp = st.answer_to(dialog, resp.sdp());
     st.media.framing().frame(&sdp).into_body()
+}
+
+/// The dialog `resp` rode: its From and To tags.
+fn rode(resp: &SipResponse) -> DialogKey {
+    DialogKey::of_message(resp.from().tag(), resp.to().tag())
 }
 
 /// The `RSeq` of a reliable provisional (RFC 3262) — `Some(rseq)` iff `resp`

@@ -14,6 +14,7 @@ use super::endpoint::ForkWinner;
 use super::framing::CarriesBody;
 use super::goals::GoalStep;
 use super::ledger::{ObligationKey, ObligationKind};
+use super::offer_rounds::Round;
 use super::provisional::{final_ready, provisional_ready, reliable_allowed};
 use super::runner::ActorState;
 use super::session::DialogKey;
@@ -232,7 +233,8 @@ pub(super) async fn callee_early_request(
     let kind =
         ObligationKind::from_cseq_method(method.as_str()).unwrap_or(ObligationKind::InDialog);
     if method == InDialogMethod::Update {
-        st.sent_updates.insert(cseq);
+        let rode = DialogKey::of_message(request.from().tag(), request.to().tag());
+        st.rounds.open(rode, Round::Update, cseq);
     }
     st.obs.record(
         Observation::RequestSent {

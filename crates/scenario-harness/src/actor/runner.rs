@@ -90,14 +90,10 @@ pub struct ActorState<'c> {
     pub(super) feed: CtxFeed,
     /// Whether this caller has already seen (and anchored) a >100 provisional.
     pub(super) saw_provisional: bool,
-    /// CSeq numbers of in-dialog re-INVITEs this leg has ANSWERED (200 sent,
-    /// ACK outstanding) — the matching ACK advances the realign sub-flow.
-    pub(super) answered_reinvites: HashSet<u32>,
-    /// The INVITEs, initial or re-INVITE, this leg answered with a 2xx
-    /// carrying its offer (the INVITE was bodyless): until its ACK brings the answer, this leg
-    /// has an offer outstanding (RFC 3264 §4), and refuses a peer re-INVITE or
-    /// UPDATE `491 Request Pending` (RFC 3261 §14.2, RFC 3311 §5.2).
-    pub(super) offered_in_2xx: HashSet<u32>,
+    /// The offer/answer rounds open on each dialog: our re-INVITEs and
+    /// UPDATEs awaiting their finals, our offers in a 2xx awaiting the ACK,
+    /// and the peer's re-INVITEs we answered awaiting theirs.
+    pub(super) rounds: super::offer_rounds::OfferRounds,
     /// A reliable-`183` answer (RFC 3262) awaiting the caller's PRACK: the held UAS INVITE
     /// transaction, answered `200` only once the PRACK arrives (MUST-014). `Some` for a
     /// [`Disposition::ReliableAnswer`] leg between its 183 and the PRACK.
@@ -142,13 +138,10 @@ pub struct ActorState<'c> {
     /// PRACK arm answers the INVITE only on the WINNER fork's PRACK (a losing
     /// fork's PRACK is 200'd but does not release the 200-to-INVITE).
     pub(super) fork_answer: Option<ForkAnswer>,
-    /// CSeq numbers of the re-INVITEs this caller ORIGINATED whose `reneg`
-    /// sub-flow is not yet advanced: keyed by CSeq, so the 2xx ACK is
-    /// re-derivable and no lost datagram strands it. Empty on non-`reinvite` legs.
-    pub(super) sent_reinvites: HashSet<u32>,
     /// The client transaction of each outstanding originated re-INVITE, by
     /// CSeq, so a non-2xx final (a 491 glare reject) is hop-ACKed (§17.1.1.3).
-    /// Cleared in lockstep with `sent_reinvites` on the 2xx or the 491.
+    /// Cleared with its [`Round::Reinvite`](super::offer_rounds::Round) on the
+    /// 2xx or the 491.
     pub(super) sent_reinvite_txns: HashMap<u32, crate::InDialogTxn>,
     /// A pending §14.1 re-INVITE glare RETRY (C4/S5): set when our re-INVITE
     /// drew a 491, fires after the owner/non-owner dwell to re-originate it.
@@ -156,11 +149,6 @@ pub struct ActorState<'c> {
     /// Whether the re-INVITE that retry re-originates carries an offer, as
     /// the refused one did.
     pub(super) reinvite_retry_offers: bool,
-    /// CSeq numbers of in-dialog UPDATEs we originated awaiting their 200 — an
-    /// OUTSTANDING OFFER (RFC 3311 §5.1). Both this and `sent_reinvites`
-    /// represent an outstanding offer, so an incoming offer-bearing UPDATE or
-    /// re-INVITE while EITHER is non-empty is 491'd (C4/S6 collision).
-    pub(super) sent_updates: HashSet<u32>,
     /// A pending UPDATE-collision RETRY (C4/S6): set when our UPDATE drew a 491,
     /// fires after the §14.1-style back-off to re-originate it (UPDATE has no
     /// ACK, so the 491 alone completes its transaction).
@@ -323,8 +311,7 @@ impl<'c> ActorState<'c> {
             via: spec.via,
             feed: spec.feed,
             saw_provisional: false,
-            answered_reinvites: HashSet::new(),
-            offered_in_2xx: HashSet::new(),
+            rounds: Default::default(),
             pending_prack_answer: None,
             held_silent: None,
             held: None,
@@ -342,11 +329,9 @@ impl<'c> ActorState<'c> {
             holds: Box::new(super::answers::Holds::new(spec.answers)),
             reinvite_retries: 0,
             fork_answer: None,
-            sent_reinvites: HashSet::new(),
             sent_reinvite_txns: HashMap::new(),
             reinvite_retry: None,
             reinvite_retry_offers: false,
-            sent_updates: HashSet::new(),
             update_retry: None,
             early_update_fork: None,
             hold_for_early_update: matches!(

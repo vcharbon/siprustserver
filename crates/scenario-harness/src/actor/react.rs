@@ -15,9 +15,11 @@ use super::clean_end::Ending;
 use super::endpoint::{Disposition, SUBFLOW_REALIGN};
 use super::facts::{in_dialog_arrival, record_request, refused_arrival};
 use super::ledger::{ObligationKey, ObligationKind};
+use super::offer_rounds::Round;
 use super::response::react_response;
 use super::runner::{ActorState, ParkedRequest};
 use super::script::{scripted_wants_cancel, scripted_wants_in_dialog};
+use super::session::DialogKey;
 use super::shared_endpoint::Inbox;
 use super::state::{LegPhase, Observation, SubflowState};
 use crate::{Inbound, ServerTxn, StepError};
@@ -285,8 +287,9 @@ pub(super) async fn react_in_dialog_request(
                 return Ok(());
             }
             st.obs.record(Observation::ResponseObserved { key: answered }, now);
-            st.offered_in_2xx.remove(&cseq);
-            if st.answered_reinvites.remove(&cseq) {
+            let rode = DialogKey::of_message(uas.request().from().tag(), uas.request().to().tag());
+            st.rounds.close(&rode, Round::OfferIn2xx, cseq);
+            if st.rounds.close(&rode, Round::Answered, cseq) {
                 // The ACK to a realign re-INVITE we answered — the sub-flow the
                 // refer `merged` barrier conjuncts over is confirmed.
                 st.obs.record(
@@ -386,10 +389,7 @@ pub(super) async fn react_in_dialog_request(
             // offer/answer rounds on one dialog). Hop-ACK obligation armed like
             // any non-2xx INVITE final; the peer closes it, backs off, and
             // retries. No realign sub-flow advances (the round did not complete).
-            if !st.sent_reinvites.is_empty()
-                || !st.sent_updates.is_empty()
-                || !st.offered_in_2xx.is_empty()
-            {
+            if offer_glares(st, &uas) {
                 super::refusal::refusal(&mut uas, 491, &[], None).try_send().await?;
                 arm_reject_final(st, &uas, 491);
                 st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
@@ -407,10 +407,7 @@ pub(super) async fn react_in_dialog_request(
         // takes NO hop-ACK (UPDATE is a non-INVITE transaction), so no
         // reject-final obligation is armed.
         "UPDATE" => {
-            if !st.sent_reinvites.is_empty()
-                || !st.sent_updates.is_empty()
-                || !st.offered_in_2xx.is_empty()
-            {
+            if offer_glares(st, &uas) {
                 super::refusal::refusal(&mut uas, 491, &[], None).try_send().await?;
                 st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
                 return Ok(());
@@ -466,6 +463,13 @@ pub(super) async fn react_queued(
     Ok(())
 }
 
+/// Whether the offer `uas` brings glares with one of ours still awaiting its
+/// answer on the dialog it rides (RFC 3261 §14.2, RFC 3311 §5.2).
+fn offer_glares(st: &ActorState<'_>, uas: &ServerTxn) -> bool {
+    let rode = DialogKey::of_message(uas.request().from().tag(), uas.request().to().tag());
+    st.rounds.offer_open(&rode)
+}
+
 /// A renegotiation under this endpoint's [`Answers`](super::answers::Answers):
 /// held, refused, or answered at once; one on an early dialog is answered at
 /// once, and one arriving while another is held is refused 500 with
@@ -512,10 +516,11 @@ pub(super) async fn answer_reoffer(
         return Ok(());
     }
     let cseq = uas.request().cseq().seq();
-    st.answered_reinvites.insert(cseq);
+    let rode = DialogKey::of_message(uas.request().from().tag(), uas.request().to().tag());
     if uas.request().body().is_empty() {
-        st.offered_in_2xx.insert(cseq);
+        st.rounds.open(rode.clone(), Round::OfferIn2xx, cseq);
     }
+    st.rounds.open(rode, Round::Answered, cseq);
     let local_tag = uas.request().to().tag().unwrap_or_default();
     st.obs.record(
         Observation::RequestSent {

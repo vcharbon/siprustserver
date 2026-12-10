@@ -194,7 +194,7 @@ pub(super) async fn fire(st: &mut ActorState<'_>, until: Option<Instant>) -> Res
 /// peer's is in progress, held, or answered with its ACK still owed (RFC 3261
 /// §14.1).
 pub(super) fn may_renegotiate(st: &ActorState<'_>) -> bool {
-    st.holds.answered.is_empty() && st.answered_reinvites.is_empty()
+    st.holds.answered.is_empty() && !st.rounds.answered_open()
 }
 
 /// A BYE ended the dialog: every held request draws `487` (RFC 3261 §15.1.2).
