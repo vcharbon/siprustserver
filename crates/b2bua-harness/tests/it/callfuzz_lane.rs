@@ -18,8 +18,9 @@
 //! its own `o=` continuity (`FuzzConfig::origin_break_pct`, default 5);
 //! `CALLFUZZ_CONTACT` the percent of parties whose Contact takes a drawn form
 //! (`FuzzConfig::contact_pct`, default 30); `CALLFUZZ_TEL` the percent of
-//! calls whose fields may take tel URIs (`FuzzConfig::tel_pct`, default 20).
-//! The
+//! calls whose fields may take tel URIs (`FuzzConfig::tel_pct`, default 20);
+//! `CALLFUZZ_STRAY` the percent of calls whose parties send strays
+//! (`FuzzConfig::stray_pct`, default 10). The
 //! audit waives each call's own waivers, its plan's and its draw's, on this
 //! call alone. A failure names each failing call's seed and draw.
 //!
@@ -250,6 +251,7 @@ async fn fuzzed_calls_through_the_b2bua() {
             .unwrap_or(FuzzConfig::default().origin_break_pct),
         contact_pct: knob("CALLFUZZ_CONTACT").unwrap_or(FuzzConfig::default().contact_pct),
         tel_pct: knob("CALLFUZZ_TEL").unwrap_or(FuzzConfig::default().tel_pct),
+        stray_pct: knob("CALLFUZZ_STRAY").unwrap_or(FuzzConfig::default().stray_pct),
         ..FuzzConfig::default()
     };
     let calls = if config.call_seed.is_some() { 1 } else { calls };

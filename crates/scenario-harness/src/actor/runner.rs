@@ -180,6 +180,8 @@ pub struct ActorState<'c> {
     pub(super) saw_options_200: bool,
     /// The probes this actor sent still awaiting their final.
     pub(super) probes: super::probe::Probes,
+    /// The strays this actor sent and the one it owes after its end.
+    pub(super) strays: Box<super::stray::Strays>,
     /// The provisional this caller's establishing INVITE awaits (`180`, `183`
     /// once it advertised `Supported: 100rel`): the `expected` of the
     /// incidental `WrongStatus` a shed or reject of that INVITE surfaces.
@@ -302,6 +304,7 @@ impl<'c> ActorState<'c> {
         let originates = spec.goals.first().is_some_and(|g| {
             matches!(g.step, GoalStep::Invite { .. } | GoalStep::InviteTemplate { .. })
         }) || matches!(spec.disposition, Disposition::Caller);
+        let strays = Box::new(super::stray::Strays::new(spec.answers.after_end, spec.role, &obs));
         Self {
             role: spec.role,
             agent: spec.agent,
@@ -352,6 +355,7 @@ impl<'c> ActorState<'c> {
             early_updated: false,
             saw_options_200: false,
             probes: Default::default(),
+            strays,
             expected_provisional: 180,
             pending_reject_acks: Vec::new(),
             auth_retries_left: if challenge_responder.is_some() { 1 } else { 0 },
@@ -500,6 +504,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
         let deferred_at =
             [super::answers::due(st), super::held_pracks::due(st)].into_iter().flatten().min();
         let re_ring = super::re_ring::next(st);
+        let late_stray_at = super::stray::late_due(st);
         tokio::select! {
             inbound = inbox.recv_boxed() => {
                 match inbound {
@@ -587,6 +592,9 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             }
             _ = super::re_ring::wait(&obs, role, re_ring.as_ref()), if re_ring.is_some() => {
                 Box::pin(super::re_ring::fire(st)).await?;
+            }
+            _ = give_up::sleep(late_stray_at), if late_stray_at.is_some() => {
+                Box::pin(super::stray::fire_late(st)).await?;
             }
         }
     }

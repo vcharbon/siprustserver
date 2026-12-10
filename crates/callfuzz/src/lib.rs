@@ -46,6 +46,7 @@ pub mod payload;
 mod perturb;
 mod rng;
 pub mod stamp;
+mod stray;
 pub mod tel;
 pub mod train;
 mod wrap;

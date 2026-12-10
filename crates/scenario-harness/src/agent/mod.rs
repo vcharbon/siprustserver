@@ -112,7 +112,7 @@ mod wire_out;
 pub(crate) use client_invite::rack_for;
 pub use client_invite::{CancelHandle, ClientInvite};
 pub(crate) use cseq_applier::shared_cseq_applier;
-pub use dialog::{ClientReinvite, Dialog, InDialogRequest, InDialogTxn};
+pub use dialog::{ClientReinvite, Dialog, InDialogRequest, InDialogTxn, StrayAim, StrayMethod};
 pub use failure_dump::{expect_failure, DumpSection, FailedRun, FailureView};
 pub use harness::Harness;
 pub use invite::Invite;

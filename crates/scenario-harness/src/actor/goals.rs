@@ -231,6 +231,10 @@ pub enum GoalStep {
         body: BodyFrom,
         headers: Vec<(String, String)>,
     },
+    /// Send a stray beside the confirmed dialog ([`super::Stray`]): its
+    /// receiver owes it the final [`StrayMethod::owed`](crate::StrayMethod::owed)
+    /// names, which the reactor judges as it arrives.
+    Stray(super::Stray),
     /// Hang up — send a BYE on the confirmed dialog.
     Bye,
     /// Hang up IF the dialog confirmed, else a NO-OP — the branch-conditional
@@ -349,6 +353,7 @@ impl GoalStep {
             GoalStep::Cancel { .. } => "cancel",
             GoalStep::InDialog { .. } => "in_dialog",
             GoalStep::InDialogFrom { .. } => "in_dialog_from",
+            GoalStep::Stray(_) => "stray",
             GoalStep::Bye => "bye",
             GoalStep::ByeIfConfirmed => "bye_if_confirmed",
             GoalStep::ByeWith { .. } => "bye_with",

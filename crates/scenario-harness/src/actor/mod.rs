@@ -90,6 +90,7 @@ pub mod shared_endpoint;
 mod spec;
 mod state;
 mod status_headers;
+mod stray;
 pub mod ugly_framing;
 mod verdict;
 
@@ -135,6 +136,7 @@ pub use state::{
     LegObservation, LegPhase, Observation, ObservedState, RecordedFinal, ReplayEntry, RequestFact,
     ResponseFact, StateInner, SubflowState,
 };
+pub use stray::{LateStray, Stray};
 pub use verdict::{verdict, FailedAt, ScenarioVerdict};
 
 use barrier::await_paced;

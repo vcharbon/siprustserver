@@ -35,7 +35,8 @@ pub(crate) fn header_bytes(name: &str, value: &str) -> usize {
 /// before their BYE; with `config.offer_pct` percent, the offer mode and the
 /// framings ([`crate::media`]); with `config.hold_pct` percent, a held ACK,
 /// held or refused renegotiation finals and a held PRACK ([`crate::holds`]);
-/// with `config.tel_pct` percent, tel URIs ([`crate::tel`]).
+/// with `config.tel_pct` percent, tel URIs ([`crate::tel`]); with
+/// `config.stray_pct` percent, strays (`crate::stray`).
 /// A call whose caller withholds its ACK draws no odd INFO: its caller's
 /// dialog carries nothing but the system's give-up BYE.
 /// With `config.decorations`, each party with `config.payload_pct` percent
@@ -83,6 +84,7 @@ pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: 
     crate::holds::hold_acks(rng, call, config.hold_pct, notes);
     crate::holds::hold_answers(rng, call, config, notes);
     crate::holds::hold_pracks(rng, call, config, notes);
+    crate::stray::draw(rng, call, config, notes);
 }
 
 /// Some goal delays grow by up to a drawn span.

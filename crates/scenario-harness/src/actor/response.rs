@@ -153,6 +153,9 @@ pub(super) async fn react_response(
     resp: SipResponse,
 ) -> Result<(), StepError> {
     let now = Instant::now();
+    if super::stray::answered(st, &resp)? {
+        return Ok(());
+    }
     // A 2xx RETRANSMITTED while this leg holds its ACK (RFC 3261 §13.3.1.4: the
     // answerer re-passes its 2xx to the transport until the ACK arrives).
     // Absorbed ABOVE the response log — the held ACK is the one answer
