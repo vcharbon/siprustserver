@@ -240,6 +240,7 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         cancel_relayed,
         offered_100rel,
         offered,
+        offer_crossed,
         source_timestamp,
         relayed_by,
         author,
@@ -261,6 +262,7 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         && *cancel_relayed == b.cancel_relayed
         && *offered_100rel == b.offered_100rel
         && *offered == b.offered
+        && *offer_crossed == b.offer_crossed
         && *source_timestamp == b.source_timestamp
         && *relayed_by == b.relayed_by
         && *author == b.author

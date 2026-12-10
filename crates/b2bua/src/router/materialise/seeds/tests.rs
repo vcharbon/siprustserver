@@ -161,6 +161,7 @@ fn relayed_reinvite(outbound_cseq: i64, cancelled: bool) -> RequestRecord {
         cancel_relayed: false,
         offered_100rel: false,
         offered: false,
+        offer_crossed: None,
         source_timestamp: None,
         relayed_by: Default::default(),
         author: None,

@@ -51,7 +51,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
                     has_restated,
                     restated_in_place,
                     author_origin,
-                    peer_described,
+                    peer_described: peer_described.map(Box::new),
                 }
             },
         )

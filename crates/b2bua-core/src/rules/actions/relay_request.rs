@@ -297,6 +297,10 @@ impl ActionExecutor<'_> {
                 source_to: req.raw(HeaderName::To).next().unwrap_or_default().to_string(),
                 offered_100rel: relay::offers_100rel(req),
                 offered: relay::carries_sdp(req) && prack_answers.is_none(),
+                offer_crossed: req
+                    .sdp()
+                    .filter(|_| prack_answers.is_none() && offers_in(req.method()))
+                    .and_then(|offer| relay::offer_crossed(call, ctx.source_leg_id, offer)),
                 source_timestamp: req.raw(HeaderName::Timestamp).next().map(str::to_string),
                 relayed_by: self.owners.this.clone(),
                 ..RequestRecord::relayed(req.method().as_str(), outbound_cseq, inbound_cseq)
@@ -356,6 +360,12 @@ impl ActionExecutor<'_> {
         };
         self.respond(call, fx, ctx, 405, "Method Not Allowed", &[], None, vec![allow]);
     }
+}
+
+/// A request of `method` can carry an offer: an INVITE, an UPDATE, a PRACK
+/// (RFC 3262 §5, RFC 3311 §5.1); no other method's body is one (RFC 3264 §4).
+fn offers_in(method: &Method) -> bool {
+    matches!(method, Method::Invite | Method::Update | Method::Prack)
 }
 
 /// Whether a BYE ended `leg_id`'s dialog: the peer's BYE answered, or one this

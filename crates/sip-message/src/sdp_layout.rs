@@ -45,16 +45,36 @@ pub fn answer_layout(
     Layout { slots, stubs: offer_media.to_vec() }
 }
 
-/// `sdp` laid on the m-lines `held` the peer holds (RFC 3264 §8): each stream
-/// at its own position, an m-line past its last one leaving rejected. `None`
+/// `sdp` laid on the m-lines `held` the peer holds (RFC 3264 §8): each stream,
+/// in order, in the next held m-line of its media type, a held m-line no
+/// stream takes leaving rejected; where its streams do not so fit, each at
+/// its own position, an m-line past its last one leaving rejected. `None`
 /// where `sdp` describes at least as many streams.
 pub fn held_layout(sdp: &[u8], held: &[String]) -> Option<Layout> {
-    let count = parse_sdp_body(sdp).map_or(0, |d| d.media.len());
-    if count >= held.len() {
+    let streams = parse_sdp_body(sdp).map(|d| d.media).unwrap_or_default();
+    if streams.len() >= held.len() {
         return None;
     }
-    let slots = (0..held.len()).map(|j| (j < count).then(|| u32::try_from(j).ok()).flatten());
-    Some(Layout { slots: slots.collect(), stubs: held.to_vec() })
+    let slots = in_held_order(&streams, held).unwrap_or_else(|| {
+        (0..held.len())
+            .map(|j| (j < streams.len()).then(|| u32::try_from(j).ok()).flatten())
+            .collect()
+    });
+    Some(Layout { slots, stubs: held.to_vec() })
+}
+
+/// Each stream of `streams`, in order, in the next m-line of `held` of its
+/// media type; `None` where one finds none.
+fn in_held_order(streams: &[MediaLine], held: &[String]) -> Option<Vec<Option<u32>>> {
+    let held: Vec<MediaLine> = held.iter().map(|m| media_line(m)).collect();
+    let mut slots: Vec<Option<u32>> = vec![None; held.len()];
+    let mut next = 0;
+    for (j, stream) in streams.iter().enumerate() {
+        let i = next + held.get(next..)?.iter().position(|m| m.r#type == stream.r#type)?;
+        *slots.get_mut(i)? = Some(u32::try_from(j).ok()?);
+        next = i + 1;
+    }
+    Some(slots)
 }
 
 impl Layout {
@@ -151,5 +171,22 @@ mod tests {
         assert_eq!(laid, Layout { slots: vec![Some(0), None], stubs: held.clone() });
         let as_long = sdp("m=audio 2000 RTP/AVP 0\r\nm=audio 2002 RTP/AVP 0\r\n");
         assert_eq!(held_layout(&as_long, &held), None);
+    }
+
+    #[test]
+    fn a_stream_dropped_mid_list_is_kept_rejected_at_its_position() {
+        let held =
+            media(&["audio 1000 RTP/AVP 0", "video 1002 RTP/AVP 96", "audio 1004 RTP/AVP 0"]);
+        let laid = held_layout(&sdp("m=audio 2000 RTP/AVP 0\r\nm=audio 2002 RTP/AVP 0\r\n"), &held);
+        assert_eq!(laid.unwrap().slots, vec![Some(0), None, Some(1)]);
+    }
+
+    #[test]
+    fn streams_not_fitting_the_held_order_keep_their_positions() {
+        let held =
+            media(&["audio 1000 RTP/AVP 0", "video 1002 RTP/AVP 96", "audio 1004 RTP/AVP 0"]);
+        let laid =
+            held_layout(&sdp("m=video 2000 RTP/AVP 96\r\nm=video 2002 RTP/AVP 96\r\n"), &held);
+        assert_eq!(laid.unwrap().slots, vec![Some(0), Some(1), None]);
     }
 }

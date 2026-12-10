@@ -79,8 +79,9 @@ pub struct LegSdpSession {
     pub author_origin: Option<String>,
     /// The last description this leg's peer wrote that left on another leg:
     /// the description an answer to the peer's offer is laid on (RFC 3264 §6).
+    /// `None` where the peer's last one could not be read.
     #[serde(default)]
-    pub peer_described: Option<PeerDescribed>,
+    pub peer_described: Option<Box<PeerDescribed>>,
 }
 
 /// A description a leg's peer wrote, and where its streams went as it left

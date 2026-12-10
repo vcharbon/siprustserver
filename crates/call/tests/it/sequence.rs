@@ -45,6 +45,7 @@ fn relaying_by(mut call: Call, method: &str, owner: RelayOwner) -> Call {
         cancel_relayed: false,
         offered_100rel: false,
         offered: false,
+        offer_crossed: None,
         source_timestamp: None,
         relayed_by: owner,
         author: None,

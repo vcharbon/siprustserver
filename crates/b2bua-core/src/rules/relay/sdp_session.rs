@@ -172,9 +172,9 @@ pub enum Answers<'a> {
     /// No offer of the peer's: an offer, or a description outside any
     /// exchange.
     Nothing,
-    /// The offer the peer made in a request this stack relayed: the peer's
-    /// last description that left on another leg.
-    Relayed,
+    /// The offer the peer made in a request this stack relayed, as it left
+    /// on the other leg ([`call::RequestRecord::offer_crossed`]).
+    Crossed(&'a PeerDescribed),
     /// `offer`, the peer's offer as the peer sent it.
     Offer(&'a [u8]),
 }
@@ -419,34 +419,48 @@ fn continue_session(
 /// description to leave on another leg, its streams in the positions `order`
 /// gives them there (as written where `None`).
 fn note_crossing(call: &mut Call, from: &str, sdp: &[u8], order: Option<Vec<Option<u32>>>) {
-    let (Some(described), Some(leg)) = (StatedSession::of(sdp), leg_mut(call, from)) else {
+    let Some(leg) = leg_mut(call, from) else {
         return;
     };
-    let order = order
-        .unwrap_or_else(|| (0..described.media.len()).map(|j| u32::try_from(j).ok()).collect());
-    leg.sdp_session.peer_described =
-        Some(PeerDescribed { origin: described.origin, media: described.media, order });
+    leg.sdp_session.peer_described = StatedSession::of(sdp).map(|described| {
+        let order = order
+            .unwrap_or_else(|| (0..described.media.len()).map(|j| u32::try_from(j).ok()).collect());
+        Box::new(PeerDescribed { origin: described.origin, media: described.media, order })
+    });
 }
 
 /// The layout of `sdp`, a description going to the peer whose session state
 /// is `state`, on the peer's offer `answers` names (RFC 3264 §6): by the
-/// positions its streams took on the way where that offer is the peer's last
-/// description to leave on another leg, by media type otherwise. `None` where
-/// it answers no offer of the peer's, or none the stack can read.
+/// positions its streams took on the way where that offer is known as it
+/// crossed (a relayed request's, or the peer's last description to leave on
+/// another leg), by media type otherwise. `None` where it answers no offer of
+/// the peer's, or none the stack can read.
 fn answer_layout_on(state: &LegSdpSession, answers: Answers<'_>, sdp: &[u8]) -> Option<Layout> {
-    let described = state.peer_described.as_ref();
     match answers {
         Answers::Nothing => None,
-        Answers::Relayed => described.map(|p| answer_layout(sdp, &p.media, Some(&p.order))),
+        Answers::Crossed(p) => Some(answer_layout(sdp, &p.media, Some(&p.order))),
         Answers::Offer(offer) => {
             let offer = StatedSession::of(offer)?;
-            let relayed = described.filter(|p| p.origin == offer.origin && p.media == offer.media);
+            let relayed = state.peer_described.as_deref().filter(|p| records(p, &offer));
             Some(match relayed {
                 Some(p) => answer_layout(sdp, &p.media, Some(&p.order)),
                 None => answer_layout(sdp, &offer.media, None),
             })
         }
     }
+}
+
+/// The crossing of `offer`, the offer `from`'s peer made in a request that
+/// just left on another leg: the leg's last crossing where it records that
+/// offer, `None` where the offer did not cross as one the stack could read.
+pub fn offer_crossed(call: &Call, from: &str, offer: &[u8]) -> Option<Box<PeerDescribed>> {
+    let offer = StatedSession::of(offer)?;
+    leg_ref(call, from)?.sdp_session.peer_described.clone().filter(|p| records(p, &offer))
+}
+
+/// `crossed` records `offer`: the same `o=` and `m=` values.
+fn records(crossed: &PeerDescribed, offer: &StatedSession) -> bool {
+    crossed.origin == offer.origin && crossed.media == offer.media
 }
 
 /// How many m-lines `sdp` carries.

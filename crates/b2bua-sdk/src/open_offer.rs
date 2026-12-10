@@ -198,7 +198,7 @@ fn dialled(call: &Call, leg: &Leg, callee_tag: &str) -> Option<OpenOffer> {
 
 /// A reliable provisional shown in the `shown` dialog for the INVITE of CSeq
 /// `cseq` carried a description: the answer to that INVITE's offer.
-fn shown_answer(call: &Call, shown: &str, cseq: i64) -> bool {
+pub fn shown_answer(call: &Call, shown: &str, cseq: i64) -> bool {
     shown_on(call, shown, cseq).any(|s| s.carried_sdp)
 }
 
