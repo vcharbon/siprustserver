@@ -113,6 +113,21 @@ fn a_dialog_anchors_on_the_invite_its_response_answered() {
     assert!(order(&msgs).is_empty(), "{:?}", order(&msgs));
 }
 
+/// A tag-less INFO inside the early dialog (its To tag missing) creates no
+/// dialog: it stays an anchor, so the BYE after it continues the run.
+#[test]
+fn a_tagless_non_invite_request_stays_an_anchor() {
+    let msgs = [
+        req(1_000, "INVITE", 1, "z9hG4bK-i1", None),
+        rsp(2_000, 180, 1, "INVITE", "z9hG4bK-i1"),
+        req(3_000, "INFO", 2, "z9hG4bK-n", None),
+        rsp(4_000, 200, 1, "INVITE", "z9hG4bK-i1"),
+        in_dialog(5_000, "ACK", 1, "z9hG4bK-a1"),
+        in_dialog(6_000, "BYE", 3, "z9hG4bK-b"),
+    ];
+    assert!(order(&msgs).is_empty(), "{:?}", order(&msgs));
+}
+
 /// Anchored on the INVITE its response answered, the first dialog's run is
 /// still judged: a first request at the anchor, or past anchor + 1, fires.
 #[test]
