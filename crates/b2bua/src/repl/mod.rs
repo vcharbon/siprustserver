@@ -53,6 +53,7 @@ pub use readiness::{
     CordonRefused, OptionsReport, Readiness, ReadinessSource, ReadinessState, Refusal,
 };
 pub use replication::{flush_replicated, replication_target, ReplicationPlan};
+pub use resurrection::RESURRECTION_TOMBSTONE_MS;
 pub use router_sink::RouterSink;
 pub use self_endpoint::{SelfEndpoint, WithdrawalCondition};
 pub use server::{ReplServer, ServeConfig};

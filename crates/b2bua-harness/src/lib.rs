@@ -15,6 +15,7 @@ use b2bua::metrics::B2buaMetrics;
 use b2bua::store::{CallStore, StoreFaults};
 use b2bua::wire_faults::WireFaults;
 use b2bua::B2buaCore;
+use callshapes::timers::HARNESS_KEEPALIVE;
 use scenario_harness::Harness;
 
 // The canonical INVITE/180/200/ACK choreography lives in
@@ -423,7 +424,7 @@ impl B2buaSutBuilder {
         let core = spawn_b2bua_core(endpoint, params, |config| {
             // Production default is 300 s; the paused-clock keepalive tests advance
             // in 30 s steps, so the baseline is 30 s. A scenario overrides via `tune`.
-            config.keepalive_interval_sec = 30;
+            config.keepalive_interval_sec = HARNESS_KEEPALIVE.as_secs().cast_signed();
             // Panic-ELU rung: off in the harness baseline. The live
             // sampler reads a paused-clock `Harness::advance` as a saturated loop
             // (ELU ≈ 1.0) and would panic-503 the next new INVITE; the backstop is

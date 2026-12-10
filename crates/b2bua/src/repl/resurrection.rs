@@ -17,7 +17,7 @@ use std::collections::HashMap;
 /// outlive replication latency + the served call's residual timers (Timer F
 /// ~32 s) + a reboot; 5 min is comfortably past that and bounds the set to
 /// `delete_rate × 5min`.
-pub(super) const RESURRECTION_TOMBSTONE_MS: i64 = 300_000;
+pub const RESURRECTION_TOMBSTONE_MS: i64 = 300_000;
 
 struct Tombstone {
     buried_at_ms: i64,

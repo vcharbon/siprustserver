@@ -263,7 +263,8 @@ const LANE_RATES: [(Dim, u64); 2] = [(Dim::Copy, 4), (Dim::Reattempt, 5)];
 
 /// How long the B2BUA remembers an ended call's identity: its resurrection
 /// tombstone.
-const IDENTITY_MEMORY: Duration = Duration::from_secs(300);
+const IDENTITY_MEMORY: Duration =
+    Duration::from_millis(b2bua::repl::RESURRECTION_TOMBSTONE_MS.unsigned_abs());
 
 /// `CALLFUZZ_CALLS` fuzzed calls, each through a fresh B2BUA.
 #[tokio::test(start_paused = true)]

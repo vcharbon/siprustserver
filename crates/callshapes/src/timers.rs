@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use scenario_harness::rfc_timers::SIXTY_FOUR_T1;
 
-/// The keepalive interval a harness B2BUA runs with.
+/// The keepalive interval a harness B2BUA runs with (`b2bua-harness` reads it).
 pub const HARNESS_KEEPALIVE: Duration = Duration::from_secs(30);
 
 /// How far a talk runs past the timer it outlives.
