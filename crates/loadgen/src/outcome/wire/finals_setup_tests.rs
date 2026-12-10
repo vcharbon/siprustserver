@@ -111,7 +111,13 @@ async fn a_481_after_the_setup_s_non_2xx_final_is_no_failure() {
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn a_481_before_the_setup_s_final_stays_a_failure() {
-    let failed = WireFailure { at_ms: 0, method: "UPDATE".into(), code: Some(481), placed: None };
+    let failed = WireFailure {
+        at_ms: 0,
+        method: "UPDATE".into(),
+        code: Some(481),
+        placed: None,
+        nth: Some(1),
+    };
     for side in [Side::Caller, LEG] {
         let mut events = an_early_update(side);
         events.push(the_update_s_481(side));
@@ -211,7 +217,13 @@ async fn a_481_on_the_retried_setup_s_early_dialog_stays_a_failure() {
     );
     assert_eq!(
         f.failures,
-        vec![WireFailure { at_ms: 0, method: "UPDATE".into(), code: Some(481), placed: None }]
+        vec![WireFailure {
+            at_ms: 0,
+            method: "UPDATE".into(),
+            code: Some(481),
+            placed: None,
+            nth: Some(1)
+        }]
     );
     assert!(f.saw_481);
 }
@@ -237,6 +249,12 @@ async fn a_481_on_a_leg_s_dialog_after_its_own_refusal_stays_a_failure() {
     );
     assert_eq!(
         f.legs[0].failures,
-        vec![WireFailure { at_ms: 0, method: "UPDATE".into(), code: Some(481), placed: None }]
+        vec![WireFailure {
+            at_ms: 0,
+            method: "UPDATE".into(),
+            code: Some(481),
+            placed: None,
+            nth: Some(1)
+        }]
     );
 }

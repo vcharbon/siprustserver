@@ -15,7 +15,7 @@ fn entry(stated: Value) -> Value {
 
 /// A `method` request first sent at `sent_at`, awaiting its final.
 fn awaiting(method: &str, sent_at: i64) -> Awaiting {
-    Awaiting { method: method.into(), sent_at, placed: 0, setup_refused: false }
+    Awaiting { method: method.into(), sent_at, placed: 0, setup_refused: false, nth: 1 }
 }
 
 const META: RecordMeta<'static> =
@@ -138,8 +138,13 @@ fn without_a_final_the_result_names_the_ending() {
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn after_answer_the_dialog_facts_name_the_ending() {
-    let failed =
-        WireFailure { at_ms: 2_000, method: "INVITE".into(), code: Some(481), placed: None };
+    let failed = WireFailure {
+        at_ms: 2_000,
+        method: "INVITE".into(),
+        code: Some(481),
+        placed: None,
+        nth: None,
+    };
     let cut =
         WireFacts { saw_481: true, failures: vec![failed], bye: Some(Some(200)), ..answered() };
     let wrong = step(StepError::WrongStatus {
@@ -311,7 +316,9 @@ fn an_unanswered_in_dialog_request_is_a_failure_without_a_code() {
     let r = record(&wire, &timeout());
     assert_eq!(
         r["failures"],
-        json!([entry(json!({ "at_ms": 9_000, "kind": "dialog_request", "method": "INVITE" }))])
+        json!([entry(
+            json!({ "at_ms": 9_000, "kind": "dialog_request", "method": "INVITE", "nth": 1 })
+        )])
     );
 }
 
@@ -357,7 +364,8 @@ fn a_protocol_stop_after_answer_is_failed_whatever_the_teardown() {
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn a_leg_s_failed_request_is_a_failure_naming_the_leg() {
-    let refer = WireFailure { at_ms: 7, method: "REFER".into(), code: Some(503), placed: None };
+    let refer =
+        WireFailure { at_ms: 7, method: "REFER".into(), code: Some(503), placed: None, nth: None };
     let mut callee =
         LegFacts { role: "callee".into(), final_code: Some(200), ..LegFacts::default() };
     callee.failures.push(refer);
@@ -377,7 +385,7 @@ fn a_leg_s_failed_request_is_a_failure_naming_the_leg() {
                 json!({ "at_ms": 7, "kind": "dialog_request", "method": "REFER", "code": 503, "leg": "callee" })
             ),
             entry(
-                json!({ "at_ms": 50, "kind": "dialog_request", "method": "INFO", "leg": "callee" })
+                json!({ "at_ms": 50, "kind": "dialog_request", "method": "INFO", "leg": "callee", "nth": 1 })
             ),
         ])
     );
@@ -506,6 +514,7 @@ fn a_failed_exchange_degrades_an_accepted_call() {
         method: method.into(),
         code,
         placed: None,
+        nth: None,
     };
     let mut wire = WireFacts { bye: Some(Some(200)), ..answered() };
     wire.failures.push(fail("PRACK", Some(500)));

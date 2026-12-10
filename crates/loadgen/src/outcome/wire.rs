@@ -47,6 +47,9 @@ pub struct WireFailure {
     /// and its final took in the store's order: what a refusal another side
     /// gave is read against ([`LossRefusal`]).
     pub(crate) placed: Option<(u64, u64)>,
+    /// The request's ordinal among the side's requests of its method,
+    /// retransmissions aside, from 1: which of them a refusal met.
+    pub nth: Option<u32>,
 }
 
 /// The longest header value the facts keep ([`LegFacts::headers`], the
@@ -360,9 +363,11 @@ impl<'a> Crossed<'a> {
         })
     }
 
-    /// The request `method` this crossing sent first, awaiting its final.
-    fn awaiting(&self, method: &str, now: i64) -> Awaiting {
-        Awaiting { method: method.to_string(), sent_at: now, placed: self.at, setup_refused: false }
+    /// The request `method`, the side's `nth` of it, this crossing sent
+    /// first, awaiting its final.
+    fn awaiting(&self, method: &str, nth: u32, now: i64) -> Awaiting {
+        let method = method.to_string();
+        Awaiting { method, sent_at: now, placed: self.at, setup_refused: false, nth }
     }
 }
 
@@ -497,9 +502,9 @@ impl WireFacts {
                     }
                 }
                 let overtaker = crossed.overtaker(id, &self.pending, now);
-                self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
+                let nth = self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
                 if let Some(key) = pending_key(id).filter(|_| !untagged(id)) {
-                    self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, now));
+                    self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, nth, now));
                 }
             }
         }
@@ -700,9 +705,9 @@ impl LegFacts {
         }
         let new_bye = method == "BYE" && self.finals.bye(&mut self.failures, true, cseq, now);
         let overtaker = crossed.overtaker(id, &self.pending, now);
-        self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
+        let nth = self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
         if let Some(key) = pending_key(id) {
-            self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, now));
+            self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, nth, now));
         }
         new_bye
     }

@@ -41,7 +41,8 @@ pub(crate) type PendingKey = (String, u32, String);
 pub(crate) type Pending = HashMap<PendingKey, Awaiting>;
 
 /// An in-dialog request awaiting its final: its method, when its first copy
-/// was sent, and that copy's place in the call's loss-fact store.
+/// was sent, that copy's place in the call's loss-fact store, and its
+/// ordinal among the side's requests of its method ([`WireFailure::nth`]).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Awaiting {
     pub(crate) method: String,
@@ -51,6 +52,7 @@ pub(crate) struct Awaiting {
     /// left the leg while the request awaited its final: the early dialog it
     /// was sent on ended (RFC 3261 §12.1.2).
     pub(crate) setup_refused: bool,
+    pub(crate) nth: u32,
 }
 
 /// The [`PendingKey`] of the request or response of identity `id`.
@@ -78,13 +80,16 @@ pub(super) struct Request<'a> {
     /// The side's setup was refused while it awaited its final
     /// ([`Awaiting::setup_refused`]).
     pub(super) setup_refused: bool,
+    /// Its ordinal among the side's requests of its method.
+    pub(super) nth: u32,
 }
 
 impl<'a> Request<'a> {
     /// The request numbered `cseq` that `awaiting` states.
     pub(super) fn awaited(cseq: u32, awaiting: &'a Awaiting) -> Self {
-        let Awaiting { method, sent_at, placed, setup_refused } = awaiting;
-        Request { method, cseq, sent_at: *sent_at, placed: *placed, setup_refused: *setup_refused }
+        let Awaiting { method, sent_at, placed, setup_refused, nth } = awaiting;
+        let (sent_at, placed, setup_refused, nth) = (*sent_at, *placed, *setup_refused, *nth);
+        Request { method, cseq, sent_at, placed, setup_refused, nth }
     }
 }
 
@@ -151,6 +156,9 @@ pub(crate) struct Finals {
     /// T2 old as the next 487 or BYE comes: those a BYE coming now may still
     /// excuse.
     terminated: Vec<(WireFailure, i64)>,
+    /// Each method's highest CSeq number the side sent, and how many of its
+    /// requests the side sent, retransmissions aside.
+    numbered: Vec<(String, u32, u32)>,
 }
 
 impl Finals {
@@ -241,14 +249,28 @@ impl Finals {
     /// awaits its final. An overtaker sent more than 64·T1 ago goes: it was
     /// sent after the first copy of any request it may overtake (its CSeq is
     /// higher), and a non-INVITE request awaits its final 64·T1 at most
-    /// (RFC 3261 §17.1.2.2, Timer F).
+    /// (RFC 3261 §17.1.2.2, Timer F). Returns the request's ordinal among the
+    /// side's requests of its method, from 1: a CSeq number above the
+    /// method's highest so far is a new request.
     pub(super) fn sent(
         &mut self,
         failures: &mut Vec<WireFailure>,
         (method, cseq): (&str, u32),
         overtaker: Option<SentRequest>,
         now: i64,
-    ) {
+    ) -> u32 {
+        let nth = match self.numbered.iter_mut().find(|(m, _, _)| m == method) {
+            Some((_, highest, n)) => {
+                if cseq > *highest {
+                    (*highest, *n) = (cseq, *n + 1);
+                }
+                *n
+            }
+            None => {
+                self.numbered.push((method.to_string(), cseq, 1));
+                1
+            }
+        };
         self.overtakers.retain(|o| now - o.sent_at <= TXN_LIFETIME_MS);
         self.overtakers.extend(overtaker);
         self.retriable.retain(|(refusal, refused)| {
@@ -258,6 +280,7 @@ impl Finals {
             }
             !retried
         });
+        nth
     }
 
     /// None of the side's requests awaits a final: no later refusal arrives
@@ -308,7 +331,8 @@ impl Finals {
             return false;
         }
         let (method, placed) = (req.method.to_string(), answer.failed(req.placed));
-        let failure = WireFailure { at_ms: now, method, code: Some(code), placed };
+        let nth = Some(req.nth);
+        let failure = WireFailure { at_ms: now, method, code: Some(code), placed, nth };
         if code == 487 {
             self.terminated.retain(|(earlier, _)| now - earlier.at_ms <= T2_MS);
             self.terminated.push((failure.clone(), req.sent_at));
@@ -371,6 +395,7 @@ pub(super) fn unanswered(pending: &Pending) -> Vec<WireFailure> {
             method: a.method.clone(),
             code: None,
             placed: None,
+            nth: Some(a.nth),
         })
         .collect();
     left.sort_by_key(|f| f.at_ms);
@@ -388,3 +413,7 @@ mod setup_tests;
 #[cfg(test)]
 #[path = "finals_took_tests.rs"]
 mod took_tests;
+
+#[cfg(test)]
+#[path = "finals_nth_tests.rs"]
+mod nth_tests;

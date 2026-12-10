@@ -151,7 +151,13 @@ async fn in_dialog_finals_are_failures_and_the_bye_is_kept() {
     assert_eq!(f.answered_at_ms, Some(0));
     assert_eq!(
         f.failures,
-        vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(481), placed: None }]
+        vec![WireFailure {
+            at_ms: 0,
+            method: "INVITE".into(),
+            code: Some(481),
+            placed: None,
+            nth: Some(1)
+        }]
     );
     assert!(f.saw_481);
     assert_eq!(f.bye, Some(Some(200)));
@@ -183,7 +189,13 @@ async fn a_stray_and_its_481_are_no_facts_of_the_call() {
             (callee, Dir::In, msg("SIP/2.0 481 No Dialog", "b3", "2 NOTIFY", "x2", "")),
         ],
     );
-    let info = WireFailure { at_ms: 0, method: "INFO".into(), code: Some(481), placed: None };
+    let info = WireFailure {
+        at_ms: 0,
+        method: "INFO".into(),
+        code: Some(481),
+        placed: None,
+        nth: Some(1),
+    };
     assert_eq!(f.failures, vec![info], "only the request on the early dialog t0 failed");
     assert_eq!(f.bye, None);
     assert!(f.legs[0].failures.is_empty());
@@ -400,11 +412,23 @@ async fn a_leg_s_own_failed_in_dialog_request_is_a_failure_of_the_leg() {
     let leg = &f.legs[0];
     assert_eq!(
         leg.failures,
-        vec![WireFailure { at_ms: 9_000, method: "REFER".into(), code: Some(503), placed: None }]
+        vec![WireFailure {
+            at_ms: 9_000,
+            method: "REFER".into(),
+            code: Some(503),
+            placed: None,
+            nth: Some(1)
+        }]
     );
     assert_eq!(
         leg.unanswered(),
-        vec![WireFailure { at_ms: 9_000, method: "INFO".into(), code: None, placed: None }]
+        vec![WireFailure {
+            at_ms: 9_000,
+            method: "INFO".into(),
+            code: None,
+            placed: None,
+            nth: Some(2)
+        }]
     );
 }
 
@@ -447,7 +471,13 @@ async fn a_request_pending_at_the_seal_is_settled_by_its_later_final() {
     assert_eq!(f.unanswered(), vec![]);
     assert_eq!(
         f.failures,
-        vec![WireFailure { at_ms: 7_500, method: "UPDATE".into(), code: Some(491), placed: None }]
+        vec![WireFailure {
+            at_ms: 7_500,
+            method: "UPDATE".into(),
+            code: Some(491),
+            placed: None,
+            nth: Some(1)
+        }]
     );
     assert_eq!(f.bye, Some(None), "the BYE stays as the seal left it");
     assert!(f.teardown_released);

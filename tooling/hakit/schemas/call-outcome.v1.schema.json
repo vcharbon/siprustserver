@@ -255,6 +255,11 @@
           "minimum": 100,
           "maximum": 699
         },
+        "nth": {
+          "description": "For `dialog_request`: the request's ordinal among its sender's requests of its method, retransmissions aside, from 1; null or absent otherwise.",
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
         "leg": {
           "description": "The callee leg (its catalog role) whose own in-dialog request failed; null or absent for the caller's.",
           "type": ["string", "null"],
