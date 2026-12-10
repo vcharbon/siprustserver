@@ -29,8 +29,8 @@ use crate::agent::Reemission;
 use crate::{Agent, ClientInvite, StepError};
 
 /// How long a re-attempted INVITE awaits its final, and its BYE its 200:
-/// Timer B and Timer F over UDP, 64·T1 (RFC 3261 §17.1.1.2, §17.1.2.2).
-const ANSWERED_WITHIN: Duration = Duration::from_secs(32);
+/// Timer B and Timer F (RFC 3261 §17.1.1.2, §17.1.2.2).
+const ANSWERED_WITHIN: Duration = crate::rfc_timers::SIXTY_FOUR_T1;
 /// How often an endpoint owing a late re-attempt looks for every leg's end:
 /// another party's end wakes it not.
 const LOOK: Duration = Duration::from_secs(1);

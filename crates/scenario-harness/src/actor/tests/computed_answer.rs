@@ -99,11 +99,14 @@ async fn a_party_holds_by_re_invite_and_resumes_by_update() {
         Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: None }),
         Goal::new(
             Barrier::pred("up", |s| s.leg_at_least("alice", LegPhase::Confirmed)),
-            GoalStep::Hold { stance: Stance::SendOnly, by: Reoffer::Reinvite },
+            GoalStep::Reoffer {
+                change: SessionChange::Hold(Stance::SendOnly),
+                by: Reoffer::Reinvite,
+            },
         ),
         Goal::new(
             Barrier::pred("held", renegs(1)),
-            GoalStep::Hold { stance: Stance::Active, by: Reoffer::Update },
+            GoalStep::Reoffer { change: SessionChange::Hold(Stance::Active), by: Reoffer::Update },
         ),
         Goal::new(Barrier::pred("resumed", renegs(2)), GoalStep::Bye),
     ];

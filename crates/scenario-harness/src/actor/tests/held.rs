@@ -22,6 +22,7 @@ fn held_bob(bob: &crate::Agent, goals: Vec<Goal>) -> ActorSpec {
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }

@@ -39,7 +39,7 @@ pub(crate) fn draw(
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    if crate::holds::withheld(call) || call.actors.is_empty() {
+    if call.silent() || call.actors.is_empty() {
         return;
     }
     if rng.chance(config.stray_pct) {
@@ -53,7 +53,7 @@ pub(crate) fn draw(
         let faulted = config.lossy || config.echoes;
         let after = *rng.pick(if faulted { &LATE_AFTERS[..1] } else { &LATE_AFTERS[..] });
         let actor = &mut call.actors[idx];
-        actor.answers.after_end = Some(LateStray { stray, after });
+        actor.side_acts.after_end = Some(LateStray { stray, after });
         let (sender, party) = (actor.role, actor.agent.name().to_string());
         notes.push(format!("stray-late({sender}):{}+{}s", stray.label(), after.as_secs()));
         waive(call, &party, stray);

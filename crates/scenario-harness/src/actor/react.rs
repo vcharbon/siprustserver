@@ -67,7 +67,7 @@ pub(super) async fn cancel_pending_initial(
             Some(st.parked.remove(i).txn)
         });
     if let Some(mut inv) = held {
-        inv.respond(487, "Request Terminated").try_send().await?;
+        super::refusal::refusal(&mut inv, 487, &[], None).try_send().await?;
         arm_reject_final(st, &inv, 487);
         if let Some(action) = consumed {
             st.parked_initial_consumed = Some("CANCEL answered 200 + 487");
@@ -232,8 +232,7 @@ pub(super) async fn react_in_dialog_request(
 
     if !matches!(method.as_str(), "ACK" | "CANCEL") {
         if let Some(unknown) = super::extensions::unsupported_required(uas.request()) {
-            uas.respond(420, "Bad Extension")
-                .with_header("Unsupported", &unknown)
+            super::refusal::refusal(&mut uas, 420, &[("Unsupported", &unknown)], None)
                 .try_send()
                 .await?;
             if method == "INVITE" {
@@ -243,7 +242,7 @@ pub(super) async fn react_in_dialog_request(
             return Ok(());
         }
         if let Some((name, value)) = super::media_types::refusal_of(uas.request()) {
-            uas.respond(415, "Unsupported Media Type").with_header(name, value).try_send().await?;
+            super::refusal::refusal(&mut uas, 415, &[(name, value)], None).try_send().await?;
             if method == "INVITE" {
                 arm_reject_final(st, &uas, 415);
             }
@@ -354,10 +353,10 @@ pub(super) async fn react_in_dialog_request(
         // In-dialog non-offer requests: 200 and fold the CSeq into the dialog's
         // gap detector (all methods share the dialog CSeq space, §12.2.1.1).
         // A NOTIFY ending her own subscription is a clean end too.
-        "OPTIONS" if st.holds.answers.options_unanswered => {
+        "OPTIONS" if st.holds.answers.options == super::answers::Hold::Never => {
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
         }
-        "NOTIFY" if st.holds.answers.notify_unanswered => {
+        "NOTIFY" if st.holds.answers.notify == super::answers::Hold::Never => {
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
             if super::clean_end::ends_own_subscription(st, uas.request()) {
                 super::clean_end::end_cleanly(st, Ending::Notify, now);
@@ -395,7 +394,7 @@ pub(super) async fn react_in_dialog_request(
                 || !st.sent_updates.is_empty()
                 || !st.offered_in_2xx.is_empty()
             {
-                uas.respond(491, "Request Pending").try_send().await?;
+                super::refusal::refusal(&mut uas, 491, &[], None).try_send().await?;
                 arm_reject_final(st, &uas, 491);
                 st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
                 return Ok(());
@@ -416,7 +415,7 @@ pub(super) async fn react_in_dialog_request(
                 || !st.sent_updates.is_empty()
                 || !st.offered_in_2xx.is_empty()
             {
-                uas.respond(491, "Request Pending").try_send().await?;
+                super::refusal::refusal(&mut uas, 491, &[], None).try_send().await?;
                 st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
                 return Ok(());
             }

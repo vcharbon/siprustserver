@@ -34,36 +34,69 @@ impl Answer {
     }
 }
 
-/// How the endpoint answers each renegotiation method; one [`Answer`] serves
-/// every request of its method. A caller also holds the PRACK of each
-/// reliable provisional it takes for `prack` (the `held_pracks` module), or,
-/// with `prack_withheld`, until the INVITE's final: the answerer gives up on
-/// the PRACK at 64·T1 with a 5xx (RFC 3262 §3). A callee with
-/// `prack_unanswered` takes each PRACK and never answers it: the asker's
-/// Timer F ends that transaction alone (RFC 3261 §17.1.2.2); with
-/// `notify_unanswered`, each NOTIFY of its subscriptions alike, which ends
-/// only the subscription (RFC 6665 §4.1.2.2). With `options_unanswered`, the
-/// endpoint never answers an in-dialog OPTIONS: the asker's Timer F ends that
-/// transaction (RFC 3261 §17.1.2.2), and the dialog's teardown is the asker's
-/// (§12.2.1.2). With `after_end`, the endpoint sends a stray once its dialog
-/// ended ([`super::LateStray`]); with `late_copy`, it sends one of its
-/// messages again off its peer's transaction hold ([`super::LateCopy`]). A
-/// caller with `reattempt` sends its INVITE again once its call ended
-/// ([`super::Reattempt`]); a callee with `new_call` answers so the new call
-/// that re-attempt may open.
+/// How long an endpoint holds back a message it owes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hold {
+    /// Sent at once.
+    #[default]
+    Now,
+    /// Sent this long after it is owed.
+    For(Duration),
+    /// Sent when the INVITE it rides takes its final, the far end's give-up
+    /// at 64·T1 among them.
+    UntilFinal,
+    /// Never sent: the far end's transaction times out alone.
+    Never,
+}
+
+impl Hold {
+    /// [`Hold::For`] `after`, [`Hold::Now`] when `after` is zero.
+    pub fn after(after: Duration) -> Self {
+        if after.is_zero() {
+            Hold::Now
+        } else {
+            Hold::For(after)
+        }
+    }
+
+    /// How long the message waits by time: none for [`Hold::UntilFinal`] and
+    /// [`Hold::Never`], which no time sends.
+    pub fn delay(self) -> Option<Duration> {
+        match self {
+            Hold::Now => Some(Duration::ZERO),
+            Hold::For(after) => Some(after),
+            Hold::UntilFinal | Hold::Never => None,
+        }
+    }
+}
+
+/// How the endpoint answers each request method it takes on a dialog, and
+/// how long it holds the PRACKs it sends.
+///
+/// `reinvite` and `update` serve every renegotiation of their method. A
+/// request of `prack`, `notify` or `options` is answered at once, or under
+/// [`Hold::Never`] taken and never answered: the asker's Timer F ends that
+/// transaction alone (RFC 3261 §17.1.2.2); an unanswered NOTIFY ends only its
+/// subscription (RFC 6665 §4.1.2.2), and the teardown of a dialog whose
+/// OPTIONS went unanswered is the asker's (§12.2.1.2). A caller sends the
+/// PRACK of each reliable provisional it takes under `own_prack`: held for a
+/// time, or under [`Hold::UntilFinal`] withheld until the INVITE's final,
+/// which the answerer's give-up at 64·T1 with a 5xx brings (RFC 3262 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Answers {
     pub reinvite: Answer,
     pub update: Answer,
-    pub prack: Duration,
-    pub prack_withheld: bool,
-    pub prack_unanswered: bool,
-    pub notify_unanswered: bool,
-    pub options_unanswered: bool,
-    pub after_end: Option<super::LateStray>,
-    pub late_copy: Option<super::LateCopy>,
-    pub reattempt: Option<super::Reattempt>,
-    pub new_call: Option<super::NewCall>,
+    pub prack: Hold,
+    pub notify: Hold,
+    pub options: Hold,
+    pub own_prack: Hold,
+}
+
+impl Answers {
+    /// Whether the endpoint withholds its PRACK until the INVITE's final.
+    pub fn withholds_prack(&self) -> bool {
+        self.own_prack == Hold::UntilFinal
+    }
 }
 
 /// What an endpoint holds back or refuses: how it answers renegotiations, the
@@ -91,17 +124,6 @@ pub(super) struct Held {
     pub(super) key: ObligationKey,
     pub(super) uas: Box<ServerTxn>,
     pub(super) answer: Answer,
-}
-
-/// The reason phrase of a refusal.
-fn reason(status: u16) -> &'static str {
-    match status {
-        488 => "Not Acceptable Here",
-        491 => "Request Pending",
-        500 => "Server Internal Error",
-        503 => "Service Unavailable",
-        _ => "Refused",
-    }
 }
 
 /// The [`Answer`] this endpoint gives a confirmed dialog's `method`.
@@ -138,11 +160,8 @@ pub(super) async fn refuse(
     mut uas: ServerTxn,
     status: u16,
 ) -> Result<(), StepError> {
-    let mut r = uas.respond(status, reason(status));
-    if matches!(status, 500 | 503) {
-        r = r.with_header("Retry-After", "1");
-    }
-    r.try_send().await?;
+    let retry_after = matches!(status, 500 | 503).then_some(1);
+    super::refusal::refusal(&mut uas, status, &[], retry_after).try_send().await?;
     if uas.request().method().as_str() == "INVITE" {
         super::answer::arm_reject_final(st, &uas, status);
     }
@@ -183,7 +202,7 @@ pub(super) async fn terminate(st: &mut ActorState<'_>) -> Result<(), StepError> 
     for held in std::mem::take(&mut st.holds.answered) {
         st.obs.record(Observation::ResponseObserved { key: held.key }, Instant::now());
         let mut uas = *held.uas;
-        uas.respond(487, "Request Terminated").try_send().await?;
+        super::refusal::refusal(&mut uas, 487, &[], None).try_send().await?;
         if uas.request().method().as_str() == "INVITE" {
             super::answer::arm_reject_final(st, &uas, 487);
         }

@@ -65,23 +65,13 @@ pub(super) async fn take(
             uas.respond(200, "OK").with_sdp(&sdp).try_send().await?;
         }
         NewCallAnswer::Refuse(code) => {
-            uas.respond(code, reason(code)).try_send().await?;
+            super::refusal::refusal(&mut uas, code, &[], None).try_send().await?;
             let call_id = uas.request().call_id().to_string();
             let branch = top_via_branch(uas.request()).unwrap_or_default();
             st.pending_reject_acks.push(PendingRejectAck { key: key(st.role), call_id, branch });
         }
     }
     Ok(None)
-}
-
-/// The reason phrase of a refusal (RFC 3261 §21).
-fn reason(code: u16) -> &'static str {
-    match code {
-        480 => "Temporarily Unavailable",
-        486 => "Busy Here",
-        603 => "Decline",
-        _ => "Refused",
-    }
 }
 
 /// Take the request `uas` when it rides the new call: its ACK is absorbed,

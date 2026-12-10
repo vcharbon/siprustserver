@@ -131,16 +131,8 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         GoalStep::Reinvite => {
             originate_reinvite(st, false).await?;
         }
-        GoalStep::Hold { stance, by } => {
-            st.sessions.hold(stance);
-            reoffer(st, by).await?;
-        }
-        GoalStep::Stream { add, by } => {
-            st.sessions.stream(add);
-            reoffer(st, by).await?;
-        }
-        GoalStep::Codecs { change, by } => {
-            st.sessions.codecs(change);
+        GoalStep::Reoffer { change, by } => {
+            st.sessions.change(change);
             reoffer(st, by).await?;
         }
         // An in-dialog UPDATE (RFC 3311) carrying this leg's offer: send it, open
@@ -222,87 +214,53 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         }
         GoalStep::Stray(stray) => super::stray::send(st, stray).await?,
         GoalStep::Bye => {
-            let now = Instant::now();
-            if peer_ended_dialog(st) {
-                return Ok(());
+            if !peer_ended_dialog(st) {
+                hang_up(st, &[], "Bye").await?;
             }
-            st.probes.none_unanswered(st.role)?;
-            // This leg is hanging up: any HELD ACK goes out first (§15 — the
-            // renegotiation completes before the dialog ends), then discharge
-            // any in-dialog ack it still awaits (a re-INVITE/realign it
-            // answered, a PRACK/UPDATE 200) BEFORE opening the BYE's own
-            // obligation — the terminating dialog subsumes them, and the fresh
-            // BYE obligation below is still held to the 200.
-            super::held_acks::flush_held_acks(st).await?;
-            super::answers::fire(st, None).await?;
-            super::held_pracks::fire(st, None).await?;
-            discharge_on_teardown(st, now);
-            let (key, dialog_clone) = {
-                let dialog =
-                    st.dialogs.confirmed.as_mut().ok_or_else(|| StepError::UnexpectedKind {
-                        who: st.role.to_string(),
-                        detail: "Bye goal with no confirmed dialog".to_string(),
-                    })?;
-                // Send the BYE; the reactor observes its 200 and closes the
-                // obligation (we do not block on the final here).
-                let _bye = dialog.try_bye().await?;
-                let cseq = dialog.local_cseq();
-                (ObligationKey::new(st.role, ObligationKind::Bye, cseq), dialog.clone())
-            };
-            st.scope.set_confirmed(dialog_clone); // refresh so a teardown BYE stays valid
-            st.obs.record(Observation::RequestSent { key, detail: "hangup".to_string() }, now);
         }
-        // Branch-conditional teardown (C2/E5): BYE the confirmed dialog if one
-        // exists (the 200-wins branch), else a NO-OP (the CANCEL-wins branch —
-        // the leg was 487'd, there is nothing to tear down). Same obligation
-        // bookkeeping as `Bye` when a dialog exists.
         GoalStep::ByeIfConfirmed => {
-            if st.dialogs.confirmed.is_none() {
-                return Ok(());
+            if st.dialogs.confirmed.is_some() {
+                hang_up(st, &[], "ByeIfConfirmed").await?;
             }
-            st.probes.none_unanswered(st.role)?;
-            let now = Instant::now();
-            super::held_acks::flush_held_acks(st).await?;
-            super::answers::fire(st, None).await?; // see GoalStep::Bye
-            super::held_pracks::fire(st, None).await?;
-            discharge_on_teardown(st, now);
-            let (key, dialog_clone) = {
-                let dialog = st.dialogs.confirmed.as_mut().expect("checked Some above");
-                let _bye = dialog.try_bye().await?;
-                let cseq = dialog.local_cseq();
-                (ObligationKey::new(st.role, ObligationKind::Bye, cseq), dialog.clone())
-            };
-            st.scope.set_confirmed(dialog_clone);
-            st.obs.record(Observation::RequestSent { key, detail: "hangup".to_string() }, now);
         }
-        GoalStep::ByeWith { headers } => {
-            st.probes.none_unanswered(st.role)?;
-            let now = Instant::now();
-            super::held_acks::flush_held_acks(st).await?;
-            super::answers::fire(st, None).await?; // see GoalStep::Bye
-            super::held_pracks::fire(st, None).await?;
-            discharge_on_teardown(st, now); // see GoalStep::Bye — subsume pending in-dialog acks
-            let (key, dialog_clone) = {
-                let dialog =
-                    st.dialogs.confirmed.as_mut().ok_or_else(|| StepError::UnexpectedKind {
-                        who: st.role.to_string(),
-                        detail: "ByeWith goal with no confirmed dialog".to_string(),
-                    })?;
-                // Send the BYE carrying the extra headers (the deliberate
-                // deviation); the reactor observes its 200 and closes the
-                // obligation (we do not block on the final here).
-                let mut req = dialog.send_request(InDialogMethod::Bye);
-                for (name, value) in &headers {
-                    req = req.with_header(name, value);
-                }
-                let _bye = req.try_send().await?;
-                let cseq = dialog.local_cseq();
-                (ObligationKey::new(st.role, ObligationKind::Bye, cseq), dialog.clone())
-            };
-            st.scope.set_confirmed(dialog_clone); // refresh so a teardown BYE stays valid
-            st.obs.record(Observation::RequestSent { key, detail: "hangup".to_string() }, now);
-        }
+        GoalStep::ByeWith { headers } => hang_up(st, &headers, "ByeWith").await?,
     }
+    Ok(())
+}
+
+/// Hang up the confirmed dialog with a BYE carrying `headers`, the goal
+/// `goal` failing when there is none. Every probe must have its answer; a
+/// held ACK, a held final and a held PRACK go first, and the in-dialog
+/// acknowledgements still awaited are discharged before the BYE's own
+/// obligation opens: the terminating dialog subsumes them (RFC 3261 §15).
+///
+/// `Bye` alone yields to a peer whose BYE ended the dialog first
+/// ([`peer_ended_dialog`]), `ByeIfConfirmed` to a leg that never confirmed
+/// one; `ByeWith` states a deviation its test needs sent, so it never yields.
+async fn hang_up(
+    st: &mut ActorState<'_>,
+    headers: &[(String, String)],
+    goal: &str,
+) -> Result<(), StepError> {
+    let now = Instant::now();
+    st.probes.none_unanswered(st.role)?;
+    super::held_acks::flush_held_acks(st).await?;
+    super::answers::fire(st, None).await?;
+    super::held_pracks::fire(st, None).await?;
+    discharge_on_teardown(st, now);
+    let dialog = st.dialogs.confirmed.as_mut().ok_or_else(|| StepError::UnexpectedKind {
+        who: st.role.to_string(),
+        detail: format!("{goal} goal with no confirmed dialog"),
+    })?;
+    let mut req = dialog.send_request(InDialogMethod::Bye);
+    for (name, value) in headers {
+        req = req.with_header(name, value);
+    }
+    req.try_send().await?;
+    let key = ObligationKey::new(st.role, ObligationKind::Bye, dialog.local_cseq());
+    let dialog = dialog.clone();
+    st.scope.set_confirmed(dialog);
+    st.obs.record(Observation::RequestSent { key, detail: "hangup".to_string() }, now);
     Ok(())
 }
 

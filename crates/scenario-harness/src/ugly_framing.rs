@@ -8,7 +8,8 @@
 //! No line of a part's content starts with the delimiter: the boundary text
 //! appears inside a line only, never at its start (RFC 2046 §5.1.1).
 
-use super::framing::Extra;
+use crate::actor::framing::Extra;
+use crate::quirk_set::{Quirk as QuirkKind, QuirkSet};
 
 /// One lawful oddity of a hand-framed multipart body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,8 +41,8 @@ pub enum Quirk {
     Deep = 1 << 9,
 }
 
-impl Quirk {
-    pub const ALL: [Quirk; 10] = [
+impl QuirkKind for Quirk {
+    const ALL: &'static [Quirk] = &[
         Quirk::Preamble,
         Quirk::Epilogue,
         Quirk::Padding,
@@ -53,6 +54,10 @@ impl Quirk {
         Quirk::MidLine,
         Quirk::Deep,
     ];
+
+    fn bit(self) -> u16 {
+        self as u16
+    }
 
     fn label(self) -> &'static str {
         match self {
@@ -71,37 +76,7 @@ impl Quirk {
 }
 
 /// A set of [`Quirk`]s.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Quirks(u16);
-
-impl Quirks {
-    pub const NONE: Quirks = Quirks(0);
-
-    /// The set of `quirks`.
-    pub fn of(quirks: &[Quirk]) -> Self {
-        Quirks(quirks.iter().fold(0, |acc, q| acc | *q as u16))
-    }
-
-    /// The set whose bits `bits` names, unknown bits left out.
-    pub fn from_bits(bits: u16) -> Self {
-        Quirks(bits & Quirks::of(&Quirk::ALL).0)
-    }
-
-    pub fn has(self, q: Quirk) -> bool {
-        self.0 & q as u16 != 0
-    }
-
-    /// The quirks' names joined by `+`, `none` for the empty set.
-    pub fn label(self) -> String {
-        let names: Vec<&str> =
-            Quirk::ALL.iter().filter(|q| self.has(**q)).map(|q| q.label()).collect();
-        if names.is_empty() {
-            "none".to_string()
-        } else {
-            names.join("+")
-        }
-    }
-}
+pub type Quirks = QuirkSet<Quirk>;
 
 const TIDY_BOUNDARY: &str = "fz-ugly-0";
 

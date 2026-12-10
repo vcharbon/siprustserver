@@ -13,9 +13,9 @@ use super::barrier::await_pred;
 use super::framing::CarriesBody;
 use super::runner::ActorState;
 use super::session::DialogKey;
-use super::settle::T1;
 use super::state::{ObservedState, StateInner};
 use crate::realcall::LostMessage;
+use crate::rfc_timers::T1;
 use crate::{ServerTxn, StepError};
 
 /// What names an INVITE request: its Call-ID, From tag and CSeq number.

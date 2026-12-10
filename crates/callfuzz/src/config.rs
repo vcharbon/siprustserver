@@ -60,7 +60,7 @@ pub struct FuzzConfig {
     /// slot allows ([`crate::chars`]).
     pub all_chars: bool,
     /// A drawn framing may be a hand-framed multipart body under lawful
-    /// oddities ([`scenario_harness::actor::ugly_framing`]).
+    /// oddities ([`scenario_harness::ugly_framing`]).
     pub ugly_bodies: bool,
     /// The chance in a hundred each party has a video stream it offers or
     /// accepts ([`scenario_harness::actor::Video`]).

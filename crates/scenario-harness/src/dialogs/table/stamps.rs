@@ -11,8 +11,8 @@
 
 use sip_message::SipResponse;
 
-use crate::actor::T1;
 use crate::held::HeldBytes;
+use crate::rfc_timers::T1;
 
 /// A BYE the table stamped: its CSeq, its top-Via branch, and its place.
 #[derive(Debug, Clone, PartialEq, Eq)]

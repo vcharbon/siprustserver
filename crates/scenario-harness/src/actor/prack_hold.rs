@@ -16,7 +16,7 @@ use crate::{ServerTxn, StepError};
 /// asked for, or, under `prack_unanswered`, never answer it. A held `200` is an obligation owed whatever
 /// becomes of the dialog: the call settles only once it is sent.
 pub(super) async fn answer(st: &mut ActorState<'_>, mut uas: ServerTxn) -> Result<(), StepError> {
-    if st.holds.answers.prack_unanswered {
+    if st.holds.answers.prack == super::answers::Hold::Never {
         st.holds.unanswered.push(uas);
         return Ok(());
     }

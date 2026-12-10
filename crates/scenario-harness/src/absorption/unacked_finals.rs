@@ -11,10 +11,7 @@ use std::time::Duration;
 use sip_message::{SipRequest, SipResponse};
 use tokio::time::Instant;
 
-/// RFC 3261 T1.
-pub(super) const T1: Duration = Duration::from_millis(500);
-/// RFC 3261 T2: the cap of the interval.
-const T2: Duration = Duration::from_secs(4);
+use crate::rfc_timers::{SIXTY_FOUR_T1, T1, T2};
 
 /// The final's dialog and number: Call-ID, the UAS's To-tag, the CSeq.
 type Key = (String, String, u32);
@@ -47,7 +44,7 @@ impl UnackedFinals {
             dst,
             next: now + T1,
             interval: T1,
-            until: now + 64 * T1,
+            until: now + SIXTY_FOUR_T1,
         });
     }
 

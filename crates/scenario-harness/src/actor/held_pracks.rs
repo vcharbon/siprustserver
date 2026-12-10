@@ -1,16 +1,16 @@
-//! The PRACKs a caller holds back ([`Answers::prack`](super::answers::Answers)):
+//! The PRACKs a caller holds back ([`Answers::own_prack`](super::answers::Answers)):
 //! each reliable provisional is acknowledged a drawn time after it arrived,
+//! or at the INVITE's final,
 //! while its sender re-sends it (RFC 3262 §3). A PRACK that comes due after
 //! the INVITE's 2xx still goes out, on the dialog the 2xx confirmed or on the
 //! sibling fork's early dialog, which lives on for 64·T1 (RFC 3261
 //! §13.2.2.4); one whose INVITE ended with no dialog is dropped.
 
-use std::time::Duration;
-
 use sip_message::generators::InDialogMethod;
 use sip_message::SipResponse;
 use tokio::time::Instant;
 
+use super::answers::Hold;
 use super::endpoint::SUBFLOW_EARLY;
 use super::ledger::{ObligationKey, ObligationKind};
 use super::runner::ActorState;
@@ -18,27 +18,28 @@ use super::state::{Observation, SubflowState};
 use crate::agent::rack_for;
 use crate::StepError;
 
-/// A PRACK not yet sent.
+/// A PRACK not yet sent, and when it is due: none when only the INVITE's
+/// final sends it.
 pub(super) struct HeldPrack {
-    pub(super) at: Instant,
+    pub(super) at: Option<Instant>,
     resp: SipResponse,
     answer: Option<(String, Vec<u8>)>,
 }
 
-/// The hold of a withheld PRACK: past every give-up, so only the INVITE's
-/// final sends it.
-const WITHHELD: Duration = Duration::from_secs(3600);
-
-/// Hold the PRACK of `resp`, carrying `answer`, for the endpoint's drawn time.
+/// Hold the PRACK of `resp`, carrying `answer`, under the endpoint's
+/// [`Hold`]; under [`Hold::Never`] it is never sent.
 pub(super) fn hold(st: &mut ActorState<'_>, resp: SipResponse, answer: Option<(String, Vec<u8>)>) {
-    let hold = if st.holds.answers.prack_withheld { WITHHELD } else { st.holds.answers.prack };
-    let at = Instant::now() + hold;
+    let hold = st.holds.answers.own_prack;
+    if hold == Hold::Never {
+        return;
+    }
+    let at = hold.delay().map(|after| Instant::now() + after);
     st.holds.pracks.push(HeldPrack { at, resp, answer });
 }
 
 /// When the earliest held PRACK is due.
 pub(super) fn due(st: &ActorState<'_>) -> Option<Instant> {
-    st.holds.pracks.iter().map(|h| h.at).min()
+    st.holds.pracks.iter().filter_map(|h| h.at).min()
 }
 
 /// A final to the INVITE arrived: send at once every held PRACK it would
@@ -64,11 +65,11 @@ pub(super) async fn before_final(
     Ok(())
 }
 
-/// Send every held PRACK due by `until`.
+/// Send every held PRACK due by `until`, every one with no `until`.
 pub(super) async fn fire(st: &mut ActorState<'_>, until: Option<Instant>) -> Result<(), StepError> {
     let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut st.holds.pracks)
         .into_iter()
-        .partition(|h| until.is_none_or(|t| h.at <= t));
+        .partition(|h| until.is_none_or(|t| h.at.is_some_and(|at| at <= t)));
     st.holds.pracks = kept;
     for held in due {
         send(st, held).await?;

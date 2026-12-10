@@ -554,7 +554,7 @@ async fn a_caller_withholding_its_prack_draws_no_cancel_and_no_prack_hold() {
     for seed in 0..200u64 {
         let mut call = basic(&env);
         let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("the caller");
-        caller.answers.prack_withheld = true;
+        caller.answers.own_prack = scenario_harness::actor::answers::Hold::UntilFinal;
         let (rng, mut notes) = (&mut Rng::new(seed), Vec::new());
         assert!(!inject_cancel(rng, &mut call, false, &mut notes), "seed {seed}");
         perturb(rng, &mut call, &config, &mut notes);

@@ -12,7 +12,7 @@ const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0
 fn decoration(name: &str) -> Decoration {
     Decoration {
         headers: vec![(name.into(), "a; b=c, \"d\" 😀".into())],
-        quirks: HeadQuirks::from_bits(u8::MAX),
+        quirks: HeadQuirks::from_bits(u16::MAX),
         reason: Some(String::new()),
     }
 }

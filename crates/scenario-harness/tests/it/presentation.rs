@@ -65,7 +65,7 @@ async fn an_invite_under_every_head_quirk_reads_whole_and_completes() {
     let bob = h.agent("bob", "127.0.0.1:5070").await;
     let presentation = Presentation {
         from_display: Some("a; b=c, d".into()),
-        head_quirks: HeadQuirks::from_bits(u8::MAX),
+        head_quirks: HeadQuirks::from_bits(u16::MAX),
         ..Presentation::default()
     };
 

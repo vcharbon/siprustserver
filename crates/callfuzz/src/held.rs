@@ -90,7 +90,7 @@ pub fn inject_cancel(
     lossy: bool,
     notes: &mut Vec<String>,
 ) -> bool {
-    if !rng.chance(25) || crate::holds::withheld(call) {
+    if !rng.chance(25) || call.silent() {
         return false;
     }
     let caller = scenario_harness::actor::originating_role(&call.actors);

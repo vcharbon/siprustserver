@@ -347,6 +347,7 @@ impl ShapePlan {
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         }];
         actors.extend(b.callees);
@@ -404,6 +405,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 let est = established_pred("bob");
@@ -474,6 +476,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 b.callees.push(ActorSpec {
@@ -501,6 +504,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 b.winner = "bob2";
@@ -546,6 +550,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 let est = established_pred("bob");
@@ -602,6 +607,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 b.phases.push(phase("rejected", |s| s.leg_at_least("bob", LegPhase::Terminated)));
@@ -637,6 +643,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 b.phases.push(phase("ringing", ringing));
@@ -688,6 +695,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 b.phases.push(phase("ringing", ringing));

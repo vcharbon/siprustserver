@@ -11,7 +11,7 @@
 
 use sip_message::multipart::{compose, MultipartPart};
 
-use super::ugly_framing::{self, Quirks};
+use crate::ugly_framing::{self, Quirks};
 
 use crate::agent::{InDialogRequest, Invite, Respond};
 
@@ -67,7 +67,7 @@ impl Extra {
             .with_header("Content-Disposition", self.disposition())
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Extra::Text => "text",
             Extra::Binary => "binary",
@@ -93,7 +93,7 @@ pub enum Framing {
     /// last part is the description.
     Nested { extra: Extra },
     /// A `multipart/mixed` body framed by hand under `quirks`
-    /// ([`super::ugly_framing`]).
+    /// ([`crate::ugly_framing`]).
     Ugly { extra: Extra, quirks: Quirks },
 }
 
@@ -230,6 +230,8 @@ carries_body!(Invite<'_>, Respond<'_>, InDialogRequest<'_>);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::quirk_set::Quirk as _;
+    use crate::ugly_framing::Quirk;
     use sip_message::header::HeaderValue;
 
     const SDP: &str = crate::OFFER_SDP;
@@ -251,8 +253,8 @@ mod tests {
             all.push(Framing::Mixed { extra, sdp_first: false });
             all.push(Framing::Alternative { extra });
             all.push(Framing::Nested { extra });
-            for q in super::ugly_framing::Quirk::ALL {
-                all.push(Framing::Ugly { extra, quirks: Quirks::of(&[q]) });
+            for q in Quirk::ALL {
+                all.push(Framing::Ugly { extra, quirks: Quirks::of(&[*q]) });
             }
             all.push(Framing::Ugly { extra, quirks: Quirks::from_bits(u16::MAX) });
         }

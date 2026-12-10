@@ -53,6 +53,7 @@ async fn a_request_re_sent_after_the_callees_leg_ended_draws_its_481() {
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         },
         obs.clone(),

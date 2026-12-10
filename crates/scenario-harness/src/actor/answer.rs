@@ -83,17 +83,7 @@ pub(super) async fn reject_initial(
     code: u16,
     retry_after: Option<u32>,
 ) -> Result<(), StepError> {
-    let mut final_ = uas.respond(code, reject_reason(code));
-    for (name, value) in super::status_headers::required(code) {
-        final_ = final_.with_header(name, value);
-    }
-    if let Some(seconds) = retry_after {
-        final_ = final_.with_header("Retry-After", &seconds.to_string());
-    }
-    if (300..400).contains(&code) {
-        final_ = final_.with_contact(super::status_headers::REDIRECT_CONTACT);
-    }
-    final_.try_send().await?;
+    super::refusal::refusal(&mut uas, code, &[], retry_after).try_send().await?;
     arm_reject_final(st, &uas, code);
     st.obs.record(Observation::LegTerminated { leg: st.role }, Instant::now());
     st.scope.mark_terminated();
@@ -423,9 +413,4 @@ pub(super) fn provisional_reason(status: u16) -> &'static str {
         183 => "Session Progress",
         _ => "Progress",
     }
-}
-
-/// The stock reason phrase for a rejection disposition's status code.
-pub(super) fn reject_reason(code: u16) -> &'static str {
-    super::status_headers::reason(code)
 }

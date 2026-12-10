@@ -54,6 +54,7 @@ fn answering_spec(bob: &crate::Agent, disposition: Disposition, goals: Vec<Goal>
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }

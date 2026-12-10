@@ -8,8 +8,8 @@ use super::answer::reject_initial;
 use super::endpoint::Disposition;
 use super::react::default_react;
 use super::runner::ActorState;
-use super::settle::T1;
 use super::shared_endpoint::Inbox;
+use crate::rfc_timers::SIXTY_FOUR_T1;
 use crate::StepError;
 
 /// When `st` gives up on its oldest unacknowledged reliable provisional:
@@ -19,7 +19,7 @@ pub(super) fn due(st: &ActorState<'_>) -> Option<Instant> {
     if st.pending_prack_answer.is_none() && st.held.is_none() {
         return None;
     }
-    st.unpracked.values().min().map(|sent| *sent + 64 * T1)
+    st.unpracked.values().min().map(|sent| *sent + SIXTY_FOUR_T1)
 }
 
 /// Park until `at` (or forever if none).

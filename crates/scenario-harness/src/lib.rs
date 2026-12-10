@@ -29,9 +29,12 @@ pub mod head_quirks;
 pub mod held;
 pub mod legpick;
 pub mod loadbind;
+pub mod quirk_set;
 pub mod realcall;
 pub mod report;
+pub mod rfc_timers;
 pub mod run;
+pub mod ugly_framing;
 
 /// Default one-hop transit delay (ms) the harness gives the simulated fabric.
 /// A non-zero delay makes the fake network behave like a real one: a sent

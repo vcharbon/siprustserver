@@ -9,7 +9,7 @@ use tokio::time::Instant;
 use super::accept_delta::try_accept_response_delta;
 use super::answer::{
     answer_initial_invite, arm_reject_final, discharge_on_teardown, note_uas_answered,
-    provisional_reason, reject_reason,
+    provisional_reason,
 };
 use super::endpoint::SUBFLOW_REALIGN;
 use super::goals::{BodyExpect, EarlyId, GoalStep, RequestKind};
@@ -266,7 +266,7 @@ pub(super) async fn drive_respond(
                     .with_sdp(policy_answer.as_deref().unwrap_or(crate::ANSWER_SDP))
             }
             None if (200..300).contains(&status) => txn.respond(status, "OK"),
-            None => txn.respond(status, reject_reason(status)),
+            None => txn.respond(status, super::refusal::reason(status)),
         };
         r.try_send().await?;
     }

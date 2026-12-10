@@ -23,9 +23,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::state::ObservedState;
-
-/// RFC 3261 T1 (500 ms) — the settle poll cadence; `64·T1` is the ceiling.
-pub const T1: Duration = Duration::from_millis(500);
+use crate::rfc_timers::{SIXTY_FOUR_T1, T1};
 
 /// The verdict of the settle barrier.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +42,7 @@ pub struct SettleBarrier {
 impl SettleBarrier {
     /// The default `64·T1 = 32 s` ceiling.
     pub fn default_ceiling() -> Self {
-        Self { ceiling: 64 * T1 }
+        Self { ceiling: SIXTY_FOUR_T1 }
     }
 
     /// Wait for the ledger to close, re-checking every `T1`. Returns `Ok` the

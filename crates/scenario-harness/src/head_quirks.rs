@@ -4,9 +4,11 @@
 //! message as built; no quirk changes a header's value, its `Call-ID` or its
 //! `CSeq`, and the body and its `Content-Length` are left as they are.
 
+use crate::quirk_set::{Quirk, QuirkSet};
+
 /// One lawful oddity of a header block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
+#[repr(u16)]
 pub enum HeadQuirk {
     /// The header groups in reverse order, the `Via` group first and each
     /// name's own lines in their order (§7.3.1).
@@ -24,14 +26,18 @@ pub enum HeadQuirk {
     ParamSpace = 1 << 4,
 }
 
-impl HeadQuirk {
-    pub const ALL: [HeadQuirk; 5] = [
+impl Quirk for HeadQuirk {
+    const ALL: &'static [HeadQuirk] = &[
         HeadQuirk::Reorder,
         HeadQuirk::ColonSpace,
         HeadQuirk::Fold,
         HeadQuirk::Split,
         HeadQuirk::ParamSpace,
     ];
+
+    fn bit(self) -> u16 {
+        self as u16
+    }
 
     fn label(self) -> &'static str {
         match self {
@@ -45,41 +51,9 @@ impl HeadQuirk {
 }
 
 /// A set of [`HeadQuirk`]s.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct HeadQuirks(u8);
+pub type HeadQuirks = QuirkSet<HeadQuirk>;
 
-impl HeadQuirks {
-    pub const NONE: HeadQuirks = HeadQuirks(0);
-
-    /// The set of `quirks`.
-    pub fn of(quirks: &[HeadQuirk]) -> Self {
-        HeadQuirks(quirks.iter().fold(0, |acc, q| acc | *q as u8))
-    }
-
-    /// The set whose bits `bits` names, unknown bits left out.
-    pub fn from_bits(bits: u8) -> Self {
-        HeadQuirks(bits & HeadQuirks::of(&HeadQuirk::ALL).0)
-    }
-
-    pub fn has(self, q: HeadQuirk) -> bool {
-        self.0 & q as u8 != 0
-    }
-
-    pub fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    /// The quirks' names joined by `+`, `none` for the empty set.
-    pub fn label(self) -> String {
-        let names: Vec<&str> =
-            HeadQuirk::ALL.iter().filter(|q| self.has(**q)).map(|q| q.label()).collect();
-        if names.is_empty() {
-            "none".to_string()
-        } else {
-            names.join("+")
-        }
-    }
-
+impl QuirkSet<HeadQuirk> {
     /// `datagram` with its header block spelled under these quirks, its
     /// start line and body unchanged. A datagram with no blank line ending
     /// its head is returned as it is.
@@ -259,7 +233,7 @@ Content-Length: 4\r\n\r\nv=0\n";
     #[test]
     fn every_set_of_quirks_reads_as_the_same_request() {
         let tidy = parsed(INVITE.as_bytes());
-        for bits in 0..1u8 << HeadQuirk::ALL.len() {
+        for bits in 0..1u16 << HeadQuirk::ALL.len() {
             let quirks = HeadQuirks::from_bits(bits);
             let odd = parsed(&quirks.apply(INVITE.as_bytes()));
             let label = quirks.label();
@@ -276,7 +250,7 @@ Content-Length: 4\r\n\r\nv=0\n";
 
     #[test]
     fn the_quirks_spell_what_they_name() {
-        let all = HeadQuirks::from_bits(u8::MAX);
+        let all = HeadQuirks::from_bits(u16::MAX);
         let odd = String::from_utf8(all.apply(INVITE.as_bytes())).expect("utf-8");
         assert!(odd.starts_with("INVITE sip:bob@192.0.2.2 SIP/2.0\r\nVia \t:  "), "{odd}");
         assert!(odd.contains("\"a;b=c, d\""), "a quoted string is left alone: {odd}");

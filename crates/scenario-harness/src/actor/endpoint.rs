@@ -386,13 +386,25 @@ pub struct ActorSpec {
     /// its originated INVITE transactions, or unscoped (every ACK-to-2xx).
     /// Empty = every automatic fires immediately.
     pub delayed: Vec<DelayedAutomatic>,
-    /// How the endpoint answers the renegotiations it takes: at once by
-    /// default, or held or refused ([`super::answers`]).
+    /// How the endpoint answers the requests it takes on a dialog and holds
+    /// the PRACKs it sends: at once by default ([`super::answers`]).
     pub answers: super::answers::Answers,
+    /// What the endpoint sends beside its call's own exchanges: none by
+    /// default ([`super::SideActs`]).
+    pub side_acts: super::SideActs,
     /// The rule by which an inbound INITIAL INVITE arriving on this actor's
     /// endpoint is THIS actor's, when several actors share the endpoint (see
     /// [`crate::actor::shared_endpoint`]). `None` = the actor claims no inbound
     /// leg: it receives only the dialogs it originates. Ignored on an unshared
     /// endpoint, where every inbound is the sole actor's.
     pub claim: Option<crate::claim::ClaimRule>,
+}
+
+impl ActorSpec {
+    /// Whether the endpoint withholds its ACK (RFC 3261 §13.3.1.4) or its
+    /// PRACK (RFC 3262 §3) until the far end gives up.
+    pub fn silent(&self) -> bool {
+        self.answers.withholds_prack()
+            || self.delayed.iter().any(|d| d.hold == sip_message::AutomaticHold::Withheld)
+    }
 }

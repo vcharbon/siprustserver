@@ -30,9 +30,9 @@ async fn a_reattempt_draw_sets_its_caller_callee_waivers_and_ending() {
         let label = notes.iter().find_map(|n| n.strip_prefix("reattempt:")).expect("a draw");
         let after = label.split('/').next().unwrap_or_default().to_string();
         let caller = call.actors.iter().find(|a| a.role == "alice").expect("the caller");
-        let re = caller.answers.reattempt.expect("the caller's re-attempt");
+        let re = caller.side_acts.reattempt.expect("the caller's re-attempt");
         let callee = call.actors.iter().find(|a| a.role == "bob").expect("the callee");
-        let new_call = callee.answers.new_call.expect("the callee's new-call answer");
+        let new_call = callee.side_acts.new_call.expect("the callee's new-call answer");
         assert_eq!(new_call.answer, re.answer, "seed {seed}: {label}");
         assert_eq!(new_call.unreached, after == "local420", "seed {seed}: {label}");
         assert_eq!(re.drops_require, after == "local420", "seed {seed}: {label}");
@@ -83,7 +83,7 @@ async fn a_faulted_run_draws_no_reattempt() {
         for seed in 0..16u64 {
             let mut call = basic_call(default_binder()).build(&env).expect("the basic call builds");
             draw(&mut Rng::new(seed), &mut call, &config, &mut Vec::new());
-            assert!(call.actors.iter().all(|a| a.answers.reattempt.is_none()), "seed {seed}");
+            assert!(call.actors.iter().all(|a| a.side_acts.reattempt.is_none()), "seed {seed}");
         }
     }
     h.finish().await;

@@ -310,14 +310,18 @@ impl<'c> ActorState<'c> {
         let originates = spec.goals.first().is_some_and(|g| {
             matches!(g.step, GoalStep::Invite { .. } | GoalStep::InviteTemplate { .. })
         }) || matches!(spec.disposition, Disposition::Caller);
-        let strays = Box::new(super::stray::Strays::new(spec.answers.after_end, spec.role, &obs));
+        let strays = Box::new(super::stray::Strays::new(spec.side_acts.after_end, spec.role, &obs));
         let copies =
-            super::late_copy::Copies::new(spec.answers.late_copy, spec.role, &obs, &spec.agent)
+            super::late_copy::Copies::new(spec.side_acts.late_copy, spec.role, &obs, &spec.agent)
                 .into();
-        let reattempts =
-            super::reattempt::Reattempts::new(spec.answers.reattempt, spec.role, &obs, &spec.agent)
-                .into();
-        let new_calls = super::new_call::NewCalls::new(spec.answers.new_call).into();
+        let reattempts = super::reattempt::Reattempts::new(
+            spec.side_acts.reattempt,
+            spec.role,
+            &obs,
+            &spec.agent,
+        )
+        .into();
+        let new_calls = super::new_call::NewCalls::new(spec.side_acts.new_call).into();
         Self {
             role: spec.role,
             agent: spec.agent,

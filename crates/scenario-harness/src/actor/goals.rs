@@ -7,7 +7,7 @@
 //! never blocks the reactor from answering inbound traffic (the structural fix
 //! for the cascade).
 
-use super::session::{Reoffer, Stance};
+use super::session::Reoffer;
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -144,20 +144,11 @@ pub enum GoalStep {
     /// (`ReliableAnswerEarlyUpdate`) answers it 200 and only THEN sends the final
     /// 200 INVITE. Opens an `Update` obligation on the early dialog's CSeq.
     UpdateEarly,
-    /// Put the session on hold, or take it off, then re-offer it on the
-    /// confirmed dialog by `by`: the endpoint's every description from here
-    /// states `stance` (RFC 3264 §8.4). A re-INVITE carries the offer and
-    /// opens a `ReInvite` obligation; an UPDATE opens an `Update` one. Either
-    /// advances the leg's `reneg` sub-flow once answered.
-    Hold { stance: Stance, by: Reoffer },
-    /// Add the endpoint's video stream (`add`) or take it down, then re-offer
-    /// the session on the confirmed dialog by `by` (RFC 3264 §8.1, §8.2),
-    /// opening and advancing as [`GoalStep::Hold`] does.
-    Stream { add: bool, by: Reoffer },
-    /// Change the endpoint's audio codecs by `change`, then re-offer the
-    /// session on the confirmed dialog by `by` (RFC 3264 §8.3.2), opening and
-    /// advancing as [`GoalStep::Hold`] does.
-    Codecs { change: super::CodecChange, by: Reoffer },
+    /// Change the endpoint's session by `change`, then re-offer it on the
+    /// confirmed dialog by `by`. A re-INVITE carries the offer and opens a
+    /// `ReInvite` obligation; an UPDATE opens an `Update` one. Either advances
+    /// the leg's `reneg` sub-flow once answered.
+    Reoffer { change: super::SessionChange, by: Reoffer },
     /// Send `method` on an EARLY dialog, before the INVITE's final: a caller on
     /// its pending INVITE's early dialog, a [`Disposition::Held`](super::Disposition::Held) callee on the
     /// early dialog of `fork` (`None`: its own tag) once that dialog's
@@ -339,9 +330,7 @@ impl GoalStep {
             GoalStep::Reinvite => "reinvite",
             GoalStep::Update => "update",
             GoalStep::UpdateEarly => "update_early",
-            GoalStep::Hold { .. } => "hold",
-            GoalStep::Stream { .. } => "stream",
-            GoalStep::Codecs { .. } => "codecs",
+            GoalStep::Reoffer { change, .. } => change.label(),
             GoalStep::EarlyRequest { .. } => "early_request",
             GoalStep::Ring { .. } => "ring",
             GoalStep::Provisional(_) => "provisional",

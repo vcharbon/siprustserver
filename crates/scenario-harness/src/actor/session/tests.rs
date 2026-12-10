@@ -1,4 +1,4 @@
-use super::{DialogKey, Sessions};
+use super::{DialogKey, SessionChange, Sessions};
 
 const OWN: &str = "v=0\r\no=bob 7 1 IN IP4 192.0.2.2\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0 8\r\n";
 
@@ -50,13 +50,13 @@ fn a_hold_then_a_resume_each_raise_the_version_and_a_held_party_answers_send_onl
     let mut s = Sessions::default();
     let d = || DialogKey::of("t1", "t2");
     s.offer(d(), OWN);
-    s.hold(super::Stance::SendOnly);
+    s.change(SessionChange::Hold(super::Stance::SendOnly));
     let held = s.offer(d(), OWN);
     assert_eq!(version(&held), "2");
     assert!(held.ends_with("a=sendonly\r\n"), "{held}");
     let answered = s.answer(d(), OWN, &offer("0 8"));
     assert_eq!(version(&answered), "2");
-    s.hold(super::Stance::Active);
+    s.change(SessionChange::Hold(super::Stance::Active));
     assert_eq!(s.offer(d(), OWN), OWN.replace("o=bob 7 1", "o=bob 7 3"));
 }
 
@@ -95,12 +95,12 @@ fn a_party_adds_its_video_then_takes_it_down_in_the_same_slot() {
     let mut s = Sessions::default();
     let d = || DialogKey::of("t1", "t2");
     s.answer(d(), OWN, &offer("0"));
-    s.stream(true);
+    s.change(SessionChange::Stream { add: true });
     let added = s.offer(d(), OWN);
     assert_eq!(m_lines(&added), ["m=audio 20000 RTP/AVP 0 8", "m=video 20010 RTP/AVP 31 34"]);
     assert_eq!(version(&added), "2");
     assert_eq!(s.offer(d(), OWN), added, "a re-sent offer is the same bytes, the same version");
-    s.stream(false);
+    s.change(SessionChange::Stream { add: false });
     let removed = s.offer(d(), OWN);
     assert_eq!(m_lines(&removed), ["m=audio 20000 RTP/AVP 0 8", "m=video 0 RTP/AVP 31 34"]);
     assert_eq!(version(&removed), "3");
@@ -146,11 +146,11 @@ fn a_party_narrows_its_codecs_then_restores_them_each_a_new_version() {
     let d = || DialogKey::of("t1", "t2");
     let first = s.offer(d(), OWN);
     assert_eq!(m_lines(&first), ["m=audio 20000 RTP/AVP 0 8 101"]);
-    s.codecs(super::CodecChange::Narrow);
+    s.change(SessionChange::Codecs(super::CodecChange::Narrow));
     let narrowed = s.offer(d(), OWN);
     assert_eq!((m_lines(&narrowed), version(&narrowed)), (vec!["m=audio 20000 RTP/AVP 0"], "2"));
     assert_eq!(m_lines(&s.answer(d(), OWN, &offer("0 8"))), ["m=audio 20000 RTP/AVP 0"]);
-    s.codecs(super::CodecChange::Restore);
+    s.change(SessionChange::Codecs(super::CodecChange::Restore));
     let restored = s.offer(d(), OWN);
     assert_eq!(m_lines(&restored), ["m=audio 20000 RTP/AVP 0 8 101"]);
     assert!(restored.contains("a=rtpmap:101 telephone-event/8000\r\n"), "{restored}");

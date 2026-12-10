@@ -77,6 +77,7 @@ fn caller(
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }
@@ -99,6 +100,7 @@ fn answering(
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }

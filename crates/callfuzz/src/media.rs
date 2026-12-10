@@ -8,8 +8,9 @@
 //! parts optional to handle.
 
 use scenario_harness::actor::framing::{Extra, Framing, NoOffer};
-use scenario_harness::actor::ugly_framing::{Quirk, Quirks};
 use scenario_harness::actor::{originating_role, ActorCall, Codecs, OriginBreak, Video};
+use scenario_harness::quirk_set::Quirk as _;
+use scenario_harness::ugly_framing::{Quirk, Quirks};
 use scenario_harness::WaiverScope;
 
 use crate::{FuzzConfig, Rng};

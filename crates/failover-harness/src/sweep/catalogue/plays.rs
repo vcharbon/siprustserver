@@ -42,6 +42,7 @@ fn caller(env: &CallEnv<'_>, goals: Vec<Goal>) -> ActorSpec {
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }
@@ -66,6 +67,7 @@ fn callee(
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }

@@ -25,7 +25,7 @@ pub(crate) fn draw(
     notes: &mut Vec<String>,
 ) {
     let faulted = config.lossy || config.echoes;
-    if faulted || crate::holds::withheld(call) || call.actors.len() < 2 {
+    if faulted || call.silent() || call.actors.len() < 2 {
         return;
     }
     if !rng.chance(config.copy_pct) {
@@ -47,6 +47,6 @@ pub(crate) fn draw(
         }
     };
     let actor = &mut call.actors[idx];
-    actor.answers.late_copy = Some(copy);
+    actor.side_acts.late_copy = Some(copy);
     notes.push(format!("copy({}):{}", actor.role, copy.label()));
 }

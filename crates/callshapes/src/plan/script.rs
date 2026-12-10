@@ -1,8 +1,8 @@
 //! The in-dialog sequences a party drives on its current dialog.
 
 use scenario_harness::actor::{
-    Barrier, CodecChange, Disposition, Feed, Goal, GoalStep, Reoffer, Stance, StateInner,
-    SUBFLOW_EARLY,
+    Barrier, CodecChange, Disposition, Feed, Goal, GoalStep, Reoffer, SessionChange, Stance,
+    StateInner, SUBFLOW_EARLY,
 };
 use scenario_harness::realcall::CallEnv;
 use sip_message::generators::InDialogMethod;
@@ -138,22 +138,25 @@ impl ShapePlan {
                 }
             }
             Script::Hold { stance, by } => {
-                let resume = GoalStep::Hold { stance: Stance::Active, by };
-                b.and_back(role, env, GoalStep::Hold { stance, by }, resume, ["held", "resumed"]);
+                let held = GoalStep::Reoffer { change: SessionChange::Hold(stance), by };
+                let resume = GoalStep::Reoffer { change: SessionChange::Hold(Stance::Active), by };
+                b.and_back(role, env, held, resume, ["held", "resumed"]);
             }
             Script::Video { by } => {
-                let (add, remove) =
-                    (GoalStep::Stream { add: true, by }, GoalStep::Stream { add: false, by });
+                let add = GoalStep::Reoffer { change: SessionChange::Stream { add: true }, by };
+                let remove = GoalStep::Reoffer { change: SessionChange::Stream { add: false }, by };
                 b.and_back(role, env, add, remove, ["video-added", "video-removed"]);
             }
             Script::Codecs { change, by } => {
-                let restore = GoalStep::Codecs { change: CodecChange::Restore, by };
+                let restore =
+                    GoalStep::Reoffer { change: SessionChange::Codecs(CodecChange::Restore), by };
                 let names = ["codecs-changed", "codecs-restored"];
-                b.and_back(role, env, GoalStep::Codecs { change, by }, restore, names);
+                let changed = GoalStep::Reoffer { change: SessionChange::Codecs(change), by };
+                b.and_back(role, env, changed, restore, names);
             }
             Script::CodecsKept { change, by } => {
-                let goal = Goal::new(b.gate.clone(), GoalStep::Codecs { change, by })
-                    .after(env.reinvite_gap);
+                let step = GoalStep::Reoffer { change: SessionChange::Codecs(change), by };
+                let goal = Goal::new(b.gate.clone(), step).after(env.reinvite_gap);
                 b.goals_mut(role).push(goal);
                 b.gate = renegs_reached("codecs-changed", role, b.add_renegs(role, 1));
             }

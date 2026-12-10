@@ -87,6 +87,29 @@ pub enum Reoffer {
     Update,
 }
 
+/// What a party changes in its session before it re-offers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionChange {
+    /// Every description from here states `Stance` (RFC 3264 §8.4).
+    Hold(Stance),
+    /// The party adds its video stream (`add`) or takes it down (RFC 3264
+    /// §8.1, §8.2).
+    Stream { add: bool },
+    /// The party changes its audio codecs (RFC 3264 §8.3.2).
+    Codecs(CodecChange),
+}
+
+impl SessionChange {
+    /// The change's name, the re-offer goal's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            SessionChange::Hold(_) => "hold",
+            SessionChange::Stream { .. } => "stream",
+            SessionChange::Codecs(_) => "codecs",
+        }
+    }
+}
+
 /// One description a party sent: its `sess-version`, the text other than its
 /// `o=` line, the offer it answers where it is an answer, and the identity
 /// field its `o=` line moved by a break.
@@ -140,21 +163,18 @@ impl Sessions {
         own
     }
 
-    /// The party adds its video stream (`add`) or takes it down from here
-    /// (RFC 3264 §8.1, §8.2).
-    pub(super) fn stream(&mut self, add: bool) {
-        self.video.offers = add;
-        self.video_removed = !add;
-    }
-
-    /// The party changes its audio codecs by `change` from here.
-    pub(super) fn codecs(&mut self, change: CodecChange) {
-        self.codecs = self.codecs.changed(change, self.initial_codecs);
-    }
-
-    /// The party holds its session as `stance` from here.
-    pub(super) fn hold(&mut self, stance: Stance) {
-        self.stance = stance;
+    /// The party changes its session by `change` from here.
+    pub(super) fn change(&mut self, change: SessionChange) {
+        match change {
+            SessionChange::Hold(stance) => self.stance = stance,
+            SessionChange::Stream { add } => {
+                self.video.offers = add;
+                self.video_removed = !add;
+            }
+            SessionChange::Codecs(change) => {
+                self.codecs = self.codecs.changed(change, self.initial_codecs);
+            }
+        }
     }
 
     /// The party's own description `own`, sent as an offer on `dialog` in a

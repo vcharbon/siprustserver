@@ -7,21 +7,11 @@
 
 use std::time::Duration;
 
-use scenario_harness::actor::answers::Answer;
+use scenario_harness::actor::answers::{Answer, Hold};
 use scenario_harness::actor::{originating_role, ActorCall};
-use sip_message::{AutomaticHold, DelayedAutomatic};
+use sip_message::DelayedAutomatic;
 
 use crate::{FuzzConfig, Rng};
-
-/// Whether a party of `call` withholds its ACK (RFC 3261 §13.3.1.4) or its
-/// PRACK (RFC 3262 §3): the call ends by the far end's give-up, so no draw may
-/// end it sooner, change what is withheld, or put a request on a dialog the
-/// withheld request never confirmed.
-pub(crate) fn withheld(call: &ActorCall) -> bool {
-    call.actors.iter().any(|a| {
-        a.answers.prack_withheld || a.delayed.iter().any(|d| d.hold == AutomaticHold::Withheld)
-    })
-}
 
 /// The longest drawn ACK hold: past the answerer's third 2xx re-send at T1 =
 /// 500 ms, well inside its 64·T1 give-up (§13.3.1.4).
@@ -31,7 +21,7 @@ const ACK_HOLD_MAX_MS: u64 = 4000;
 /// of every 2xx it owes, for a drawn time; never on a call whose caller
 /// withholds it.
 pub fn hold_acks(rng: &mut Rng, call: &mut ActorCall, pct: u64, notes: &mut Vec<String>) {
-    if !rng.chance(pct) || withheld(call) {
+    if !rng.chance(pct) || call.silent() {
         return;
     }
     let caller = originating_role(&call.actors);
@@ -111,12 +101,12 @@ pub fn hold_pracks(
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    if !rng.chance(config.hold_pct) || withheld(call) {
+    if !rng.chance(config.hold_pct) || call.silent() {
         return;
     }
     let caller = originating_role(&call.actors);
     let Some(actor) = call.actors.iter_mut().find(|a| a.role == caller) else { return };
     let ms = 50 + rng.below(config.prack_hold_max_ms.saturating_sub(50).max(1));
-    actor.answers.prack = Duration::from_millis(ms);
+    actor.answers.own_prack = Hold::after(Duration::from_millis(ms));
     notes.push(format!("prack-hold({caller}):{ms}ms"));
 }

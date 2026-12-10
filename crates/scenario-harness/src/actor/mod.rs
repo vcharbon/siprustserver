@@ -79,6 +79,7 @@ mod provisional;
 mod re_ring;
 mod react;
 mod reattempt;
+mod refusal;
 mod refused_dialog;
 mod reneg_done;
 mod replay_record;
@@ -90,11 +91,10 @@ mod select;
 mod session;
 mod settle;
 pub mod shared_endpoint;
+mod side_acts;
 mod spec;
 mod state;
-mod status_headers;
 mod stray;
-pub mod ugly_framing;
 mod verdict;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -131,8 +131,9 @@ pub use observe::{ReceivedMessage, ReceptionContext, ReceptionObserver};
 pub use pacing::{Dwell, Pacing};
 pub use probe::{probe_mark, PROBE_HEADER};
 pub use reattempt::{CseqShift, NewCall, NewCallAnswer, Reattempt};
-pub use session::{CodecChange, Codecs, OriginBreak, Reoffer, Stance, Video};
-pub use settle::{SettleBarrier, SettleVerdict, T1};
+pub use session::{CodecChange, Codecs, OriginBreak, Reoffer, SessionChange, Stance, Video};
+pub use settle::{SettleBarrier, SettleVerdict};
+pub use side_acts::SideActs;
 pub use spec::{
     originating_role, run_actor_scenario, run_actor_scenario_observed, run_built_actor_call,
     ActorCall, ActorScenario, STEP_TIMEOUT,

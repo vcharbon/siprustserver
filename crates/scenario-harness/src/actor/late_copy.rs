@@ -27,13 +27,9 @@ use super::pacing::Dwell;
 use super::runner::ActorState;
 use super::state::{LegPhase, Observation, ObservedState};
 use crate::absorption::{Answer, Image, KeptView};
+use crate::rfc_timers::{SIXTY_FOUR_T1, T4 as TIMER_I};
 use crate::{Agent, StepError};
 
-/// 64·T1 over UDP with T1 = 500 ms: Timer D, Timer L and Timer M (RFC 3261
-/// §17.1.1.2; RFC 6026 §7.1, §7.2).
-const SIXTY_FOUR_T1: Duration = Duration::from_secs(32);
-/// Timer I over UDP: T4 = 5 s (RFC 3261 §17.2.1).
-const TIMER_I: Duration = Duration::from_secs(5);
 /// How far from its hold a copy goes.
 const OFF_HOLD: Duration = Duration::from_secs(1);
 /// How long past a copy its answer, or its silence, is judged.

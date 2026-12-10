@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::testkit::caller_spec;
-use crate::actor::answers::{Answer, Answers};
+use crate::actor::answers::{Answer, Answers, Hold};
 use crate::actor::*;
 use crate::realcall::InvitePlan;
 use crate::{Harness, ANSWER_SDP, OFFER_SDP};
@@ -38,6 +38,7 @@ fn reinvite_plan(
         cseq: None,
         delayed: vec![],
         answers,
+        side_acts: Default::default(),
         claim: None,
     };
     CallPlan {
@@ -161,7 +162,8 @@ async fn a_held_prack_is_sent_before_the_final_it_would_overtake() {
     ];
     let mut alice_spec = caller_spec("alice", &alice, ("bob", bob.clone()), goals);
     alice_spec.media = MediaState::offer(OFFER_SDP);
-    alice_spec.answers = Answers { prack: Duration::from_secs(2), ..Default::default() };
+    alice_spec.answers =
+        Answers { own_prack: Hold::For(Duration::from_secs(2)), ..Default::default() };
     let call = CallPlan {
         actors: vec![alice_spec],
         plan: vec![phase("established", |s| s.leg_at_least("alice", LegPhase::Confirmed))],
@@ -209,6 +211,7 @@ async fn no_renegotiation_of_its_own_starts_while_the_peers_is_held() {
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     };
     let call = CallPlan {

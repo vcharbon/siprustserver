@@ -63,9 +63,8 @@ pub(crate) fn draw(
     notes: &mut Vec<String>,
 ) {
     let faulted = config.lossy || config.echoes;
-    let late_traffic = call.actors.iter().any(|a| a.answers.late_copy.is_some())
-        || call.actors.iter().any(|a| a.answers.after_end.is_some());
-    if faulted || late_traffic || crate::holds::withheld(call) {
+    let late_traffic = call.actors.iter().any(|a| a.side_acts.after_the_call());
+    if faulted || late_traffic || call.silent() {
         return;
     }
     let Some(callee) = invited(call) else { return };
@@ -105,9 +104,9 @@ pub(crate) fn draw(
     let unreached = after == After::Local;
     for actor in &mut call.actors {
         if actor.role == caller {
-            actor.answers.reattempt = Some(re);
+            actor.side_acts.reattempt = Some(re);
         } else if actor.role == callee {
-            actor.answers.new_call = Some(NewCall { answer, unreached });
+            actor.side_acts.new_call = Some(NewCall { answer, unreached });
         }
     }
     notes.push(format!("reattempt:{}", label(after, &re)));

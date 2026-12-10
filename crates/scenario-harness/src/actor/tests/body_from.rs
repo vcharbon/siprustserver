@@ -60,6 +60,7 @@ async fn an_in_dialog_body_built_as_the_goal_fires_echoes_what_the_actor_took() 
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     };
     let call = CallPlan {

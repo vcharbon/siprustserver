@@ -9,6 +9,7 @@ use scenario_harness::actor::media_types;
 use scenario_harness::actor::{ActorCall, Barrier, Goal, GoalStep, LegPhase};
 use scenario_harness::decoration::Decoration;
 use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
+use scenario_harness::quirk_set::Quirk as _;
 use scenario_harness::realcall::InvitePlan;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
@@ -46,7 +47,7 @@ pub(crate) fn header_bytes(name: &str, value: &str) -> usize {
 /// ([`scenario_harness::decoration`]); every other party's decoration is
 /// cleared. A call's draws are a function of `rng` alone.
 pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: &mut Vec<String>) {
-    let withheld = crate::holds::withheld(call);
+    let withheld = call.silent();
     if rng.chance(config.jitter_pct) {
         jitter(rng, call, notes);
     }
@@ -56,7 +57,7 @@ pub fn perturb(rng: &mut Rng, call: &mut ActorCall, config: &FuzzConfig, notes: 
                 hostile_headers(rng, plan, config, notes);
                 crate::identity::draw(rng, plan, config, notes);
                 if config.odd_heads && rng.chance(50) {
-                    let bits = rng.below(1 << HeadQuirk::ALL.len()) as u8;
+                    let bits = rng.below(1 << HeadQuirk::ALL.len()) as u16;
                     plan.presentation.head_quirks = HeadQuirks::from_bits(bits);
                     notes.push(format!("head:{}", plan.presentation.head_quirks.label()));
                 }
@@ -147,7 +148,7 @@ fn decoration(rng: &mut Rng, config: &FuzzConfig) -> Decoration {
             headers.push((name, value));
         }
     }
-    let quirks = HeadQuirks::from_bits(rng.below(1 << HeadQuirk::ALL.len()) as u8);
+    let quirks = HeadQuirks::from_bits(rng.below(1 << HeadQuirk::ALL.len()) as u16);
     let reason = rng.chance(50).then(|| rng.pick(REASONS).to_string());
     Decoration { headers, quirks, reason }
 }

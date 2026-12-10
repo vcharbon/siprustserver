@@ -26,7 +26,7 @@ pub(super) async fn react_prack(
     let now = Instant::now();
     let arrived = in_dialog_arrival(st.role, uas.request());
     if names_nothing(st, uas.request()) {
-        uas.respond(481, "Call/Transaction Does Not Exist").try_send().await?;
+        super::refusal::refusal(&mut uas, 481, &[], None).try_send().await?;
         st.obs.record(arrived, now);
         return Ok(());
     }

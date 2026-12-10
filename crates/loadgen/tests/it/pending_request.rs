@@ -66,6 +66,7 @@ impl ActorScenario for InfoByeCrossing {
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         };
         let bob = ActorSpec {
@@ -83,6 +84,7 @@ impl ActorScenario for InfoByeCrossing {
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         };
         Ok(ActorCall::new(
@@ -197,6 +199,7 @@ impl ActorScenario for RequireInfoByeCrossing {
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         };
         let bob = ActorSpec {
@@ -211,6 +214,7 @@ impl ActorScenario for RequireInfoByeCrossing {
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         };
         Ok(ActorCall::new(

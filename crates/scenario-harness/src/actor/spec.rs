@@ -52,6 +52,12 @@ pub struct ActorCall {
 }
 
 impl ActorCall {
+    /// Whether a party withholds its ACK or its PRACK ([`ActorSpec::silent`]):
+    /// the call ends by the far end's give-up.
+    pub fn silent(&self) -> bool {
+        self.actors.iter().any(ActorSpec::silent)
+    }
+
     /// A plan with no waivers, default automatics, and the standard ceiling — the
     /// additive base every existing scenario keeps, so only a plan that NEEDS them
     /// names them.
@@ -265,4 +271,4 @@ fn watch_losses(
 /// linear steps plus their realistic dwells, so the linear per-receive timeout
 /// is not the right unit; under a paused clock the bound auto-advances and a
 /// stuck call fails fast either way.
-pub const STEP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(32);
+pub const STEP_TIMEOUT: std::time::Duration = crate::rfc_timers::SIXTY_FOUR_T1;
