@@ -99,6 +99,18 @@ fn the_authors_unchanged_answers_after_a_mended_break_keep_the_held_version() {
     assert_eq!(changed, sdp("bob 202 7 IN IP4 192.0.2.2", 20004));
 }
 
+/// An author stepping its own version over what the far party holds, once
+/// its break is mended in place, describes nothing new: its answer is
+/// restated at the held version, not at the next.
+#[test]
+fn the_authors_raised_version_over_an_unchanged_answer_keeps_the_held_version() {
+    let mut c = held();
+    let mended = bob_answers(&mut c, "bob 202 5 IN IP4 192.0.2.2", 20002);
+    assert_eq!(mended, sdp("bob 202 6 IN IP4 192.0.2.2", 20002));
+    let raised = bob_answers(&mut c, "bob 202 9 IN IP4 192.0.2.2", 20002);
+    assert_eq!(raised, mended, "the held version");
+}
+
 /// The same for the author's own re-offer: once its break is mended in place,
 /// its re-offer of what the far party holds is restated at the held version.
 #[test]
