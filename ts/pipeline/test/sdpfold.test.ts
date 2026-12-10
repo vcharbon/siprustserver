@@ -216,7 +216,7 @@ describe("diffSdp: a difference in meaning is one row per key, on every run", ()
     const tFirst = ["v=0", minted, "s=-", "t=0 0", "c=IN IP4 192.0.2.10", ...OFFER.slice(5)]
     const oLate = ["v=0", "s=-", minted, "c=IN IP4 192.0.2.10", "t=0 0", ...OFFER.slice(5)]
     for (const replayed of [tFirst, oLate]) {
-      for (const reading of ["minted", "version-step-one", "not-continued"] as const) {
+      for (const reading of ["minted", "version-step-one", "not-continued", "break-mended"] as const) {
         const rows = diffSdp(VERBATIM, crlf(OFFER), crlf(replayed), reading)
         expect(keysOf(rows)).toEqual(["session:o=", "session:order"])
         expect(rows[1]).toEqual({ section: "session", line: "order", captured: OFFER.slice(0, 5), replayed: replayed.slice(0, 5) })
@@ -250,6 +250,7 @@ describe("diffSdp: a difference in meaning is one row per key, on every run", ()
       expect(diffSdp(VERBATIM, crlf(OFFER), replayed, "minted")).toEqual([{ ...originRow, mintedOrigin: true }])
       expect(diffSdp(VERBATIM, crlf(OFFER), replayed, "not-continued")).toEqual([{ ...originRow, originNotContinued: true }])
       expect(diffSdp(VERBATIM, crlf(OFFER), replayed, "version-step-one")).toEqual([{ ...originRow, versionStepOne: true }])
+      expect(diffSdp(VERBATIM, crlf(OFFER), replayed, "break-mended")).toEqual([{ ...originRow, originBreakMended: true }])
       expect(diffSdp(FLOOR, crlf(OFFER), replayed, "minted")).toEqual([])
       const renamed = crlf(swap(OFFER, OFFER[1]!, "o=peer 99 100 IN IP4 192.0.2.10"))
       expect(diffSdp(FLOOR, crlf(OFFER), renamed, "minted")).toEqual([

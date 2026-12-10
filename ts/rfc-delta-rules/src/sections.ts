@@ -56,7 +56,8 @@ export const RFC_SECTIONS: ReadonlyArray<{ readonly name: RfcSection; readonly r
       StackOwned.responseIdentityCopiedFromRequest,
       StackOwned.sdpOriginStackOwned,
       StackOwned.sdpSessionIdRestated,
-      StackOwned.sdpVersionStepOne
+      StackOwned.sdpVersionStepOne,
+      StackOwned.sdpOriginBreakMended
     ]
   },
   {

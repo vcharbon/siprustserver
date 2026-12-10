@@ -207,6 +207,18 @@ const steppedOrigin = (readings: { readonly versionStepOne?: true }): Probe.Prob
     sdp: { section: "session", line: "o=", ...readings }
   })
 
+/** An in-dialog ACK's `session:o=` row whose captured origin moved to another address, the replay's kept. */
+const mendedOrigin = (readings: { readonly originBreakMended?: true }): Probe.Probe =>
+  bodyProbe({
+    mediaType: "application/sdp",
+    scope: onAck,
+    compare: "sdp",
+    step: "s34",
+    captured: ["o=- 222 105 IN IP4 192.0.2.99"],
+    replayed: ["o=- 222 106 IN IP4 192.0.2.10"],
+    sdp: { section: "session", line: "o=", ...readings }
+  })
+
 /** An in-dialog INVITE's To or From toward the caller at s13, as the capture and the replay carried it. */
 const towardCaller = (name: "To" | "From", captured: string, replayed: string): Probe.Probe =>
   headerProbe({ name, step: "s13", scope: inDialog("INVITE"), captured: [captured], replayed: [replayed], leg: { role: "caller", direction: "to-caller" } })
@@ -569,6 +581,17 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
         defect: "the same gap the confrontation did not read as a step of one: the replay jumped too, or stands above the capture",
         leftTo: undefined,
         probe: steppedOrigin({})
+      }
+    ]
+  },
+  {
+    id: "sdp-origin-break-mended",
+    named: [{ probe: mendedOrigin({ originBreakMended: true }) }],
+    visible: [
+      {
+        defect: "the same row the confrontation did not read as a mended break: the replay stepped over an unchanged description, or broke its own session too",
+        leftTo: undefined,
+        probe: mendedOrigin({})
       }
     ]
   }

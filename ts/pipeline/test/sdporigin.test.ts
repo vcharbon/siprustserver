@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest"
 import {
+  breakMended,
   type Driven,
   identitiesIn,
   identityOf,
@@ -225,5 +226,81 @@ describe("versionStepOne", () => {
   it("is the reading `version-step-one`, after a minted origin and a session not continued", () => {
     expect(readings(sightings([[P(100), P(100)], [P(102), P(101)]]), peerDriven)).toEqual([undefined, "version-step-one"])
     expect(readings(sightings([[P(100), P(100)], [P(101), P(103)]]), peerDriven)).toEqual([undefined, "not-continued"])
+  })
+})
+
+describe("breakMended", () => {
+  // A peer's session the endpoint relays; `port` stands for the rest of the description.
+  const P = (version: number, port = 6000, user = "peer", address = "198.51.100.7") =>
+    sdp(o(555, version, user, address), port)
+  /** The pairs on legs `legs` (leg 0 by default), one order shared by both sides. */
+  const sightings = (pairs: ReadonlyArray<readonly [string, string]>, legs: ReadonlyArray<number> = []) =>
+    pairs.map(([captured, replayed], at) => ({ captured, replayed, capturedAt: at, replayedAt: at, leg: legs[at] ?? 0 }))
+  const read = (pairs: ReadonlyArray<readonly [string, string]>, legs: ReadonlyArray<number> = []) =>
+    breakMended(sightings(pairs, legs))
+
+  it("reads an address the capture changes under its sess-id where the replay keeps the held one", () => {
+    expect(read([[P(100), P(100)], [P(100, 6000, "peer", "198.51.100.99"), P(100)]])).toEqual([false, true])
+    // Over a changed description the replay steps by one.
+    expect(read([[P(100), P(100)], [P(100, 6002, "peer", "198.51.100.99"), P(101, 6002)]])).toEqual([false, true])
+  })
+
+  it("reads a username and an address the capture changes together", () => {
+    expect(read([[P(100), P(100)], [P(100, 6000, "other", "198.51.100.99"), P(100)]])).toEqual([false, true])
+  })
+
+  it("reads a version the capture keeps over a changed description, mended at +1, and every later description ahead", () => {
+    expect(read([[P(100), P(100)], [P(100, 6002), P(101, 6002)], [P(101, 6004), P(102, 6004)], [P(101, 6004), P(102, 6004)]]))
+      .toEqual([false, true, true, true])
+  })
+
+  it("reads a version the capture lowers where the replay repeats the held one over an unchanged description", () => {
+    // The capture's +1 over an unchanged description is the author's own, relayed alike on both sides.
+    expect(read([[P(100), P(100)], [P(101), P(101)], [P(100), P(101)]])).toEqual([false, false, true])
+  })
+
+  it("reads nothing from a replayed +1 over an unchanged description the capture kept at its version, nor after it", () => {
+    expect(read([[P(100), P(100)], [P(100, 6002), P(101, 6002)], [P(100, 6002), P(102, 6002)], [P(101, 6004), P(103, 6004)]]))
+      .toEqual([false, true, false, false])
+  })
+
+  it("reads nothing where the replay breaks its own session too", () => {
+    expect(read([[P(100), P(100)], [P(100, 6002), P(102, 6002)]])).toEqual([false, false])
+    expect(read([[P(100), P(100)], [P(100, 6002), P(100, 6002)]])).toEqual([false, false])
+    expect(read([[P(100), P(100)], [P(100, 6000, "peer", "198.51.100.99"), P(100, 6000, "peer", "198.51.100.98")]]))
+      .toEqual([false, false])
+  })
+
+  it("reads nothing where the capture keeps its session and the replay differs", () => {
+    const S = (id: number, version: number, port = 6000) => sdp(o(id, version), port)
+    expect(read([[S(1000, 1000), S(7, 7)], [S(1000, 1001, 6002), S(7, 8, 6002)]])).toEqual([false, false])
+  })
+
+  it("reads nothing without a predecessor on the leg, or with one that does not parse", () => {
+    expect(read([[P(100, 6000, "peer", "198.51.100.99"), P(100)]])).toEqual([false])
+    expect(read([[P(100), P(100)], [P(100, 6000, "peer", "198.51.100.99"), P(100)]], [0, 1])).toEqual([false, false])
+    expect(read([["v=0\r\n", P(100)], [P(100, 6000, "peer", "198.51.100.99"), P(100)]])).toEqual([false, false])
+    expect(read([[P(100), "v=0\r\n"], [P(100, 6000, "peer", "198.51.100.99"), P(100)]])).toEqual([false, false])
+  })
+
+  it("reads nothing on a leg whose steps name early dialogs", () => {
+    const forked = sightings([[P(100), P(100)], [P(100, 6000, "peer", "198.51.100.99"), P(100)]])
+      .map((s, at) => ({ ...s, early: `e${at}` }))
+    expect(breakMended(forked)).toEqual([false, false])
+  })
+
+  it("reads each side in its own order", () => {
+    // The capture breaks on its second description; the replay receives that one first on its wire.
+    const got = breakMended([
+      { captured: P(100), replayed: P(100), capturedAt: 0, replayedAt: 0, leg: 0 },
+      { captured: P(100, 6002), replayed: P(101, 6002), capturedAt: 2, replayedAt: 1, leg: 0 },
+      { captured: P(101, 6004), replayed: P(102, 6004), capturedAt: 1, replayedAt: 2, leg: 0 }
+    ])
+    expect(got).toEqual([false, true, false])
+  })
+
+  it("is the reading `break-mended`, after the other readings", () => {
+    expect(readings(sightings([[P(100), P(100)], [P(100, 6002), P(101, 6002)]]), peerDriven))
+      .toEqual([undefined, "break-mended"])
   })
 })

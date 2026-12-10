@@ -436,7 +436,15 @@ export const bodyProbes = (
     const found = new Map<Bundle.RecordedMessage, ReadonlyArray<ProbeAt>>()
     wire.forEach(({ leg, message }, replayedAt) => {
       const capturedAt = message.step === undefined ? Number.MAX_SAFE_INTEGER : flowAt.get(message.step) ?? Number.MAX_SAFE_INTEGER
-      const place = { capturedAt, replayedAt, leg, opens: scopeOf(message)?.kind === "initial-invite", legDialogs: dialogs.get(leg) ?? [] }
+      const early = message.step === undefined ? undefined : steps.get(message.step)?.early
+      const place = {
+        capturedAt,
+        replayedAt,
+        leg,
+        opens: scopeOf(message)?.kind === "initial-invite",
+        legDialogs: dialogs.get(leg) ?? [],
+        ...(early === undefined ? {} : { early })
+      }
       found.set(message, messageBodyProbes(input, steps, message, media, origins?.at(place)))
     })
     return found
@@ -695,7 +703,8 @@ const bodyProbe = (
         line: d.line,
         ...(d.mintedOrigin === true ? { mintedOrigin: true as const } : {}),
         ...(d.originNotContinued === true ? { originNotContinued: true as const } : {}),
-        ...(d.versionStepOne === true ? { versionStepOne: true as const } : {})
+        ...(d.versionStepOne === true ? { versionStepOne: true as const } : {}),
+        ...(d.originBreakMended === true ? { originBreakMended: true as const } : {})
       }
     }))
   }

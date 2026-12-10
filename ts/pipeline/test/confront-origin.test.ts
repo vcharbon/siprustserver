@@ -320,6 +320,49 @@ describe("a relayed session whose sess-version the capture skips and ours steps 
   })
 })
 
+describe("a relayed session whose origin the capture breaks and the endpoint keeps", () => {
+  const relayed = (version: number, address = "198.51.100.7"): string => sdp(o(555, version, "peer", address))
+  const mended = (probes: ReadonlyArray<BodyProbe>) =>
+    probes.map((p) => ({ step: p.step, line: p.sdp?.line, mended: p.sdp?.originBreakMended === true }))
+  /** The INVITE and its ACK on leg B, the ACK's step naming early dialog `early` where given. */
+  const onB = (captured: string, replayed: string, early?: string): ReadonlyArray<BodyProbe> =>
+    confront({
+      pivot: {
+        ...pivot,
+        flow: [...flow.slice(0, 2), { ...flow[2]!, ...(early === undefined ? {} : { early }) }]
+      },
+      verdict,
+      recordings: new Map([
+        ["A", [message(1, "out", "s1", "INVITE sip:b@example.invalid SIP/2.0", "1 INVITE", false, sdp(PEER))]],
+        [
+          "B",
+          [
+            message(2, "in", "s2", "INVITE sip:b@example.invalid SIP/2.0", "1 INVITE", false, relayed(555)),
+            message(3, "in", "s3", "ACK sip:b@example.invalid SIP/2.0", "1 ACK", true, replayed)
+          ]
+        ]
+      ]),
+      resources: new Map([
+        ["resources/a.sdp", utf8.encode(sdp(PEER))],
+        ["resources/b1.sdp", utf8.encode(relayed(555))],
+        ["resources/b2.sdp", utf8.encode(captured)]
+      ]),
+      media: "verbatim"
+    }).probes.flatMap((p) => (p.probe.kind === "body" ? [p.probe] : []))
+
+  it("marks the ACK's `session:o=` row where the capture moved the address and the replay kept the session", () => {
+    expect(mended(onB(relayed(555, "198.51.100.99"), relayed(555)))).toEqual([{ step: "s3", line: "o=", mended: true }])
+  })
+
+  it("marks nothing where the replay stepped over the unchanged description", () => {
+    expect(mended(onB(relayed(555, "198.51.100.99"), relayed(556)))).toEqual([{ step: "s3", line: "o=", mended: false }])
+  })
+
+  it("marks nothing on a leg whose steps name early dialogs", () => {
+    expect(mended(onB(relayed(555, "198.51.100.99"), relayed(555), "e1"))).toEqual([{ step: "s3", line: "o=", mended: false }])
+  })
+})
+
 describe("one offer the endpoint sends to sequential targets", () => {
   const LEGS = ["B", "C", "D"] as const
   /**

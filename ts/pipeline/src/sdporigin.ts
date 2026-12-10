@@ -30,7 +30,9 @@
  * {@link notContinued} reads it as the replayed endpoint breaking the session
  * it holds toward that peer. {@link versionStepOne} reads the converse: the
  * replay steps by one, or repeats its version for an unchanged description,
- * where the capture's version stands higher.
+ * where the capture's version stands higher. {@link breakMended} reads the
+ * converse of a break: the capture's chain on the leg breaks RFC 3264 §8 where
+ * the replay's keeps the session that peer holds.
  */
 
 /** One parsed `o=` line: the two numbers apart from the fields every run reproduces. */
@@ -96,6 +98,8 @@ export interface Sighting {
   readonly opens?: boolean
   /** Every dialog its leg opened on the wire (`bodyProbes`); absent reads as none. */
   readonly legDialogs?: ReadonlyArray<LegDialog>
+  /** The early dialog its step names on a leg that rang under two forks (Flow `early`); absent where it names none. */
+  readonly early?: string
 }
 
 /**
@@ -215,6 +219,21 @@ export const readOrigins = (sightings: ReadonlyArray<Sighting>, driven: Driven):
 /** A description's text with its `o=` line taken out: what a sess-version counts. */
 const withoutOrigin = (text: string): string => text.replace(ORIGIN_LINE, "")
 
+/** Each sighting's previous one on its leg in the order `key` gives; undefined for the leg's first. */
+const previousOnLeg = (
+  sightings: ReadonlyArray<Sighting>,
+  key: (s: Sighting) => number
+): ReadonlyArray<number | undefined> => {
+  const out: Array<number | undefined> = sightings.map(() => undefined)
+  const last = new Map<number, number>()
+  for (const at of orderBy(sightings, key)) {
+    const leg = sightings[at]!.leg
+    out[at] = last.get(leg)
+    last.set(leg, at)
+  }
+  return out
+}
+
 /**
  * Whether each sighting is a session the capture keeps on its leg and the
  * replay breaks (RFC 3264 §8): the capture's previous sighting on the leg
@@ -227,18 +246,8 @@ const withoutOrigin = (text: string): string => text.replace(ORIGIN_LINE, "")
 export const notContinued = (sightings: ReadonlyArray<Sighting>): ReadonlyArray<boolean> => {
   const left = sightings.map((s) => originOf(s.captured))
   const right = sightings.map((s) => originOf(s.replayed))
-  const onLeg = (key: (s: Sighting) => number): ReadonlyArray<number | undefined> => {
-    const out: Array<number | undefined> = sightings.map(() => undefined)
-    const last = new Map<number, number>()
-    for (const at of orderBy(sightings, key)) {
-      const leg = sightings[at]!.leg
-      out[at] = last.get(leg)
-      last.set(leg, at)
-    }
-    return out
-  }
-  const beforeLeft = onLeg((s) => s.capturedAt)
-  const beforeRight = onLeg((s) => s.replayedAt)
+  const beforeLeft = previousOnLeg(sightings, (s) => s.capturedAt)
+  const beforeRight = previousOnLeg(sightings, (s) => s.replayedAt)
   return sightings.map((_, at) => {
     const a = left[at]
     const b = right[at]
@@ -288,20 +297,89 @@ export const versionStepOne = (sightings: ReadonlyArray<Sighting>): ReadonlyArra
 }
 
 /**
+ * Whether each sighting is a break of the capture's session the replay mends
+ * (RFC 3264 §8). The capture's chain on the leg (capture order) breaks at this
+ * sighting or an earlier one: against its previous sighting there, another
+ * identity, a lower sess-version, or the same sess-version over a changed
+ * description. The replay's chain on the leg (replay order) keeps its session
+ * at every sighting from its first to this one: its previous one's identity,
+ * sess-version +1 over a changed description or equal over an unchanged one;
+ * +1 over an unchanged one only where the capture steps by one there too. A
+ * leg's first sighting, an origin that does not parse here or at either
+ * side's predecessor, and a leg whose steps name early dialogs read nothing.
+ */
+export const breakMended = (sightings: ReadonlyArray<Sighting>): ReadonlyArray<boolean> => {
+  const left = sightings.map((s) => originOf(s.captured))
+  const right = sightings.map((s) => originOf(s.replayed))
+  const beforeLeft = previousOnLeg(sightings, (s) => s.capturedAt)
+  const beforeRight = previousOnLeg(sightings, (s) => s.replayedAt)
+  const forked = new Set(sightings.filter((s) => s.early !== undefined).map((s) => s.leg))
+  const changed = (side: "captured" | "replayed", at: number, prior: number): boolean =>
+    withoutOrigin(sightings[at]![side]) !== withoutOrigin(sightings[prior]![side])
+  const capturedPrior = (at: number): Origin | undefined => {
+    const pa = beforeLeft[at]
+    return pa === undefined ? undefined : left[pa]
+  }
+  const capturedBreaks = (at: number): boolean => {
+    const a = left[at]
+    const prior = capturedPrior(at)
+    if (a === undefined || prior === undefined) return false
+    return identityOf(a) !== identityOf(prior) || a.sessVersion < prior.sessVersion ||
+      (a.sessVersion === prior.sessVersion && changed("captured", at, beforeLeft[at]!))
+  }
+  const capturedStepsOne = (at: number): boolean => {
+    const a = left[at]
+    const prior = capturedPrior(at)
+    return a !== undefined && prior !== undefined && identityOf(a) === identityOf(prior) &&
+      a.sessVersion - prior.sessVersion === 1n
+  }
+  const replayKeeps = (at: number): boolean => {
+    const pb = beforeRight[at]
+    const b = right[at]
+    const prior = pb === undefined ? undefined : right[pb]
+    if (b === undefined || prior === undefined || identityOf(b) !== identityOf(prior)) return false
+    const step = b.sessVersion - prior.sessVersion
+    return changed("replayed", at, pb!) ? step === 1n : step === 0n || (step === 1n && capturedStepsOne(at))
+  }
+  const broken: Array<boolean> = sightings.map(() => false)
+  const brokenOn = new Set<number>()
+  for (const at of orderBy(sightings, (s) => s.capturedAt)) {
+    if (capturedBreaks(at)) brokenOn.add(sightings[at]!.leg)
+    broken[at] = brokenOn.has(sightings[at]!.leg)
+  }
+  const kept: Array<boolean> = sightings.map(() => false)
+  const lostOn = new Set<number>()
+  for (const at of orderBy(sightings, (s) => s.replayedAt)) {
+    const leg = sightings[at]!.leg
+    const first = beforeRight[at] === undefined
+    if (first ? right[at] === undefined : !replayKeeps(at)) lostOn.add(leg)
+    kept[at] = !first && !lostOn.has(leg)
+  }
+  return sightings.map((s, at) =>
+    !forked.has(s.leg) && left[at] !== undefined && capturedPrior(at) !== undefined && broken[at]! && kept[at]!
+  )
+}
+
+/**
  * How one description pair's origins read: an origin the replayed endpoint
  * mints and its counterpart, a session the replay breaks (RFC 3264 §8) on a
  * leg where the capture keeps it, a sess-version the capture skips where the
- * replay steps by one or repeats its version, or none of these (`undefined`).
+ * replay steps by one or repeats its version, a break of the capture's
+ * session the replay mends, or none of these (`undefined`).
  */
-export type OriginReading = "minted" | "not-continued" | "version-step-one" | undefined
+export type OriginReading = "minted" | "not-continued" | "version-step-one" | "break-mended" | undefined
 
-/** Every sighting's reading: {@link readOrigins}, else {@link notContinued}, else {@link versionStepOne}. */
+/**
+ * Every sighting's reading: {@link readOrigins}, else {@link notContinued},
+ * else {@link versionStepOne}, else {@link breakMended}.
+ */
 export const readings = (sightings: ReadonlyArray<Sighting>, driven: Driven): ReadonlyArray<OriginReading> => {
   const minted = readOrigins(sightings, driven)
   const broken = notContinued(sightings)
   const stepped = versionStepOne(sightings)
+  const mended = breakMended(sightings)
   return sightings.map((_, at) =>
-    minted[at] ? "minted" : broken[at] ? "not-continued" : stepped[at] ? "version-step-one" : undefined
+    minted[at] ? "minted" : broken[at] ? "not-continued" : stepped[at] ? "version-step-one" : mended[at] ? "break-mended" : undefined
   )
 }
 
@@ -314,13 +392,17 @@ export interface Reception {
   readonly read: (captured: string, replayed: string) => OriginReading
 }
 
-/** Where a reception sits in each side's own order, the leg that received it, and that leg's dialogs. */
+/**
+ * Where a reception sits in each side's own order, the leg that received it,
+ * that leg's dialogs, and the early dialog its step names, if any.
+ */
 export interface Place {
   readonly capturedAt: number
   readonly replayedAt: number
   readonly leg: number
   readonly opens: boolean
   readonly legDialogs: ReadonlyArray<LegDialog>
+  readonly early?: string
 }
 
 /**

@@ -265,3 +265,15 @@ export const sdpVersionStepOne: RfcRow = {
     "as far from the capture's. A replay that jumps, or exceeds the capture's, stays visible.",
   body: (b) => b.sdp?.versionStepOne === true && b.sdp.line === "o="
 }
+
+export const sdpOriginBreakMended: RfcRow = {
+  id: "sdp-origin-break-mended",
+  on: { kind: "body" },
+  rfc: "RFC 3264 §8",
+  why:
+    "RFC 3264 §8: the captured party broke its session origin on this leg (another identity, a " +
+    "lower version, or its version over a changed description) and the capture relayed the break; " +
+    "the replay keeps the session the far party holds, stepping its version by one only over a " +
+    "changed description.",
+  body: (b) => b.sdp?.originBreakMended === true && b.sdp.line === "o="
+}
