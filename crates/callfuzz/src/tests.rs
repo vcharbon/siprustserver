@@ -467,12 +467,15 @@ async fn the_finals_a_draw_accepts_follow_its_holds_and_requirements() {
     for goal in [info(None, require), info(None, vec![]), info(Some(unprocessable), vec![])] {
         caller.goals.insert(bye, goal);
     }
+    let method = sip_message::generators::InDialogMethod::Info;
+    let early = GoalStep::EarlyRequest { method, fork: None };
+    caller.goals.insert(0, Goal::new(Barrier::None, early));
     let held = crate::stamp::refusals(&call);
     let owed = [
         (Requester::Either, "INVITE", 491, None),
         (Requester::Either, "UPDATE", 491, None),
-        (Requester::Caller, "INFO", 415, Some(1)),
-        (Requester::Caller, "INFO", 420, Some(3)),
+        (Requester::Caller, "INFO", 415, Some(2)),
+        (Requester::Caller, "INFO", 420, Some(4)),
     ];
     assert_eq!(held.iter().filter(|r| r.1 == "INFO").count(), 2, "{held:?}");
     for owed in owed {
