@@ -129,7 +129,7 @@ fn draw_origin_break(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String
         "sdp-origin-continuity",
         format!("{} breaks its own o= continuity on purpose (RFC 3264 §8)", actor.role),
     )
-    .on_party(actor.role)
+    .on_party(actor.agent.name())
     .conditional();
     call.waivers.push(waiver);
 }

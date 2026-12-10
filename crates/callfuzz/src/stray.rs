@@ -54,15 +54,15 @@ pub(crate) fn draw(
         let after = *rng.pick(if faulted { &LATE_AFTERS[..1] } else { &LATE_AFTERS[..] });
         let actor = &mut call.actors[idx];
         actor.answers.after_end = Some(LateStray { stray, after });
-        let sender = actor.role;
+        let (sender, party) = (actor.role, actor.agent.name().to_string());
         notes.push(format!("stray-late({sender}):{}+{}s", stray.label(), after.as_secs()));
-        waive(call, sender, stray);
+        waive(call, &party, stray);
     }
 }
 
-/// The rules a stray breaks by being one, each waived on its sender and its
-/// method alone (conditionally: the call may end before it leaves): a request
-/// whose tags name no dialog (RFC 3261 §12.2.1.1), or a To tag no dialog gave
+/// The rules a stray breaks by being one, each waived on its sender's agent
+/// and its method alone (conditionally: the call may end before it leaves):
+/// a request whose tags name no dialog (RFC 3261 §12.2.1.1), or a To tag no dialog gave
 /// on a Call-ID it opens (§8.1.1.2), whose CSeq continues no dialog's run
 /// (§12.2.1.1), an ACK answering no INVITE (§13.2.2.4), a CANCEL whose
 /// branch no INVITE carried (§9.1), and a PRACK naming none (RFC 3262 §7.2).
@@ -75,12 +75,14 @@ const STRAY_RULES: [&str; 6] = [
     "rack-without-known-invite",
 ];
 
-/// Waive on `sender` the rules `stray` breaks on purpose.
-fn waive(call: &mut ActorCall, sender: &str, stray: Stray) {
+/// Waive on `party`, the name of the sender's agent (the party the audit
+/// charges, which a shape's actor role may differ from), the rules `stray`
+/// breaks on purpose.
+fn waive(call: &mut ActorCall, party: &str, stray: Stray) {
     for rule in STRAY_RULES {
-        let why = format!("{sender} sends {} on purpose (RFC 3261 §12.2.2)", stray.label());
+        let why = format!("{party} sends {} on purpose (RFC 3261 §12.2.2)", stray.label());
         let waiver = WaiverScope::rule(rule, why)
-            .on_party(sender)
+            .on_party(party)
             .on_method(stray.method.as_str())
             .conditional();
         call.waivers.push(waiver);
@@ -94,7 +96,7 @@ fn in_call(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) {
     let stray = Stray { method, aim: *rng.pick(&IN_CALL) };
     let caller = originating_role(&call.actors);
     let actor = &mut call.actors[idx];
-    let sender = actor.role;
+    let (sender, party) = (actor.role, actor.agent.name().to_string());
     let confirmed = Barrier::pred("fz_stray_confirmed", move |s| {
         s.leg_at_least(caller, LegPhase::Confirmed)
             && s.leg(sender).phase() == LegPhase::Confirmed
@@ -109,5 +111,8 @@ fn in_call(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) {
         .unwrap_or(actor.goals.len());
     actor.goals.insert(pos, Goal::new(confirmed, GoalStep::Stray(stray)).unless(ended));
     notes.push(format!("stray({sender}):{}", stray.label()));
-    waive(call, sender, stray);
+    waive(call, &party, stray);
 }
+
+#[cfg(test)]
+mod tests;
