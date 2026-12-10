@@ -50,8 +50,9 @@ enum After {
     Released,
 }
 
-/// With `config.reattempt_pct` percent, the caller of a two-party call
-/// re-attempts its INVITE once it ended, as drawn. Only on a run whose
+/// With `config.reattempt_pct` percent, the caller of a call re-attempts its
+/// INVITE once it ended, as drawn; the party it invited answers the new call
+/// that re-attempt may open. Only on a run whose
 /// network neither loses, delays nor echoes, never on a call whose party
 /// withholds its ACK or PRACK, copies a message or strays once its dialog
 /// ended. The draw is named in `notes`.
@@ -64,9 +65,10 @@ pub(crate) fn draw(
     let faulted = config.lossy || config.echoes;
     let late_traffic = call.actors.iter().any(|a| a.answers.late_copy.is_some())
         || call.actors.iter().any(|a| a.answers.after_end.is_some());
-    if faulted || late_traffic || crate::holds::withheld(call) || call.actors.len() != 2 {
+    if faulted || late_traffic || crate::holds::withheld(call) {
         return;
     }
+    let Some(callee) = invited(call) else { return };
     if !rng.chance(config.reattempt_pct) {
         return;
     }
@@ -96,57 +98,54 @@ pub(crate) fn draw(
         late,
         answer,
     };
-    if !reshape(call, after) {
-        return;
+    if after != After::Released {
+        reshape(call, after, callee);
     }
     let caller = originating_role(&call.actors);
     let unreached = after == After::Local;
     for actor in &mut call.actors {
-        match actor.role == caller {
-            true => actor.answers.reattempt = Some(re),
-            false => actor.answers.new_call = Some(NewCall { answer, unreached }),
+        if actor.role == caller {
+            actor.answers.reattempt = Some(re);
+        } else if actor.role == callee {
+            actor.answers.new_call = Some(NewCall { answer, unreached });
         }
     }
     notes.push(format!("reattempt:{}", label(after, &re)));
     waive(call, caller);
 }
 
-/// End `call` as `after` says: its caller keeps its INVITE alone, and its
-/// callee refuses it, never sees it, or rings until the caller's CANCEL.
-/// `false` where the call has no INVITE to keep.
-fn reshape(call: &mut ActorCall, after: After) -> bool {
-    if after == After::Released {
-        return true;
-    }
+/// The role the caller of `call` sends its INVITE to, where that INVITE has
+/// a plan to draw into and the role an endpoint.
+fn invited(call: &ActorCall) -> Option<&'static str> {
     let caller = originating_role(&call.actors);
-    let Some(alice) = call.actors.iter().position(|a| a.role == caller) else { return false };
-    let Some(invite) = call.actors[alice]
-        .goals
-        .iter()
-        .position(|g| matches!(g.step, GoalStep::Invite { plan: Some(_), .. }))
-    else {
-        return false;
-    };
-    let mut kept = call.actors[alice].goals.remove(invite);
-    if let (After::Local, GoalStep::Invite { plan: Some(plan), .. }) = (after, &mut kept.step) {
+    let alice = call.actors.iter().find(|a| a.role == caller)?;
+    let callee = alice.goals.iter().find_map(|g| match g.step {
+        GoalStep::Invite { callee, plan: Some(_) } => Some(callee),
+        _ => None,
+    })?;
+    call.actors.iter().any(|a| a.role == callee).then_some(callee)
+}
+
+/// End `call` as `after` says: its caller keeps its INVITE to `callee`
+/// alone, every other party's goals go, and `callee` refuses the INVITE,
+/// never sees it, or rings until the caller's CANCEL.
+fn reshape(call: &mut ActorCall, after: After, callee: &'static str) {
+    let caller = originating_role(&call.actors);
+    for actor in &mut call.actors {
+        if actor.role == caller {
+            let invite = |g: &Goal| matches!(g.step, GoalStep::Invite { plan: Some(_), .. });
+            actor.goals.retain(invite);
+            actor.goals.truncate(1);
+        } else {
+            actor.goals.clear();
+        }
+    }
+    let Some(alice) = call.actors.iter_mut().find(|a| a.role == caller) else { return };
+    if let (After::Local, Some(GoalStep::Invite { plan: Some(plan), .. })) =
+        (after, alice.goals.first_mut().map(|g| &mut g.step))
+    {
         plan.headers.push(("Require".to_string(), payload::UNKNOWN_EXTENSION.to_string()));
     }
-    call.actors[alice].goals = vec![kept];
-    let callee = call.actors.iter().position(|a| a.role != caller).unwrap_or(alice);
-    let callee_role = call.actors[callee].role;
-    call.actors[callee].goals.clear();
-    let ended =
-        |role: &'static str| move |s: &StateInner| s.leg(role).phase() == LegPhase::Terminated;
-    let (disposition, expect, watched) = match after {
-        After::Relayed(code) => {
-            (Disposition::Reject(code), Expect::one(Branch::rejected(code)), callee_role)
-        }
-        After::Local => (Disposition::Answer, Expect::one(Branch::rejected(420)), caller),
-        _ => (Disposition::RingThenSilent, Expect::one(Branch::ABANDONED), callee_role),
-    };
-    call.actors[callee].disposition = disposition;
-    call.expect = expect;
-    call.plan = vec![scenario_harness::actor::phase("fz_reattempt_first_end", ended(watched))];
     if after == After::Cancelled {
         let provisional = move |s: &StateInner| s.leg(caller).heard_provisional();
         let cancel = Goal::new(
@@ -154,9 +153,21 @@ fn reshape(call: &mut ActorCall, after: After) -> bool {
             GoalStep::Cancel { stated: vec![] },
         )
         .after(Duration::from_millis(200));
-        call.actors[alice].goals.push(cancel);
+        alice.goals.push(cancel);
     }
-    true
+    let (disposition, expect, watched) = match after {
+        After::Relayed(code) => {
+            (Disposition::Reject(code), Expect::one(Branch::rejected(code)), callee)
+        }
+        After::Local => (Disposition::Answer, Expect::one(Branch::rejected(420)), caller),
+        _ => (Disposition::RingThenSilent, Expect::one(Branch::ABANDONED), callee),
+    };
+    if let Some(bob) = call.actors.iter_mut().find(|a| a.role == callee) {
+        bob.disposition = disposition;
+    }
+    call.expect = expect;
+    let ended = move |s: &StateInner| s.leg(watched).phase() == LegPhase::Terminated;
+    call.plan = vec![scenario_harness::actor::phase("fz_reattempt_first_end", ended)];
 }
 
 /// The rules a re-attempt breaks by being one, waived on the caller's agent
