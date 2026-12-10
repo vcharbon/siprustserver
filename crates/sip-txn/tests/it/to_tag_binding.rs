@@ -186,6 +186,34 @@ async fn a_stray_cancel_naming_its_own_tag_is_answered_under_it() {
     assert_eq!(m.to_tag_filled(), 0);
 }
 
+/// The same stray CANCEL, its transaction forgotten unanswered before the
+/// TU's 481 leaves (a release forgets what its call never answered): with no
+/// transaction to tell what the CANCEL's To named, the tag remembered for the
+/// dialog fills only an answer carrying none, and the 481 echoing the
+/// CANCEL's own tag leaves as handed over.
+#[tokio::test(start_paused = true)]
+async fn a_stray_cancels_answer_past_its_forgotten_transaction_keeps_its_own_tag() {
+    let mut stack = Stack::build(TRANSIT, 64, 64).await;
+    let (branch, call_id) = ("z9hG4bK-bind-i", "bind-i");
+    answered_and_acked(&mut stack, branch, call_id, "dlg-i").await;
+
+    let stray = inbound_request("CANCEL", "z9hG4bK-bind-i-stray", call_id, Some("unknown-tag"));
+    stack.inject(&stray).await;
+    elapse_ms(20).await;
+    let cancel = handed_up(&stack.drain_events(), "CANCEL");
+    stack.txn.forget_unanswered(&key_of(&stray), call_id, "caller-tag");
+    elapse_ms(20).await;
+    let answer = generate_response(&cancel, 481, "Gone", &GenerateResponseOpts::default()).unwrap();
+    stack.txn.send_response(answer, addr(PEER)).await.unwrap();
+    elapse_ms(20).await;
+
+    let out = stack.drain_peer();
+    assert_eq!(to_tags(&out, 481), ["unknown-tag"], "the 481 echoes the CANCEL's To: {out:?}");
+    let m = stack.txn.metrics();
+    assert_eq!(m.unanswered_forgotten(), 1, "the transaction was forgotten first");
+    assert_eq!(m.to_tag_coerced(), 0, "nothing was re-rendered");
+}
+
 #[tokio::test(start_paused = true)]
 async fn forks_open_freely_and_the_final_binds_the_cancel_answer() {
     let stack = Stack::build(TRANSIT, 64, 64).await;
