@@ -238,6 +238,27 @@ mod tests {
         ));
     }
 
+    /// A UA's BYE and the SUT's 200 to it are one exchange on one hop: on a
+    /// fabric that faults every datagram it may, two of their copies at most
+    /// meet a fault.
+    #[test]
+    fn a_request_and_its_response_share_the_cap() {
+        const BYE: &[u8] = b"BYE sip:bob@192.0.2.2 SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-9\r\nCall-ID: c9@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\nTo: <sip:bob@192.0.2.2>;tag=b1\r\nCSeq: 2 BYE\r\n\r\n";
+        const BYE_OK: &[u8] = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-9\r\nCall-ID: c9@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\nTo: <sip:bob@192.0.2.2>;tag=b1\r\nCSeq: 2 BYE\r\n\r\n";
+        let fate = fate_of(Faults { drop: 100, late: 100 }, 1, Arc::new(Tally::default()));
+        let ua: SocketAddr = "192.0.2.1:5060".parse().unwrap();
+        let b2bua = SocketAddr::from(([192, 0, 2, 2], B2BUA_PORT));
+        let fates = [
+            fate(ua, b2bua, BYE),
+            fate(ua, b2bua, BYE),
+            fate(b2bua, ua, BYE_OK),
+            fate(ua, b2bua, BYE),
+            fate(b2bua, ua, BYE_OK),
+        ];
+        let faulted = fates.iter().filter(|f| !matches!(f, Fate::Deliver)).count();
+        assert!(faulted <= usize::from(EXCHANGE_FAULTS_MAX), "{fates:?}");
+    }
+
     /// The `n`th request of a flow from 192.0.2.1, on a transaction of its own.
     fn request(n: u32) -> Vec<u8> {
         format!("OPTIONS sip:bob@192.0.2.2 SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-r{n}\r\nCSeq: {n} OPTIONS\r\n\r\n").into_bytes()
