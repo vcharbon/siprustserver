@@ -287,11 +287,9 @@ pub fn compatible_cells() -> &'static [Cell] {
 
 /// Whether `cell` is a legal call, or why not: the rules a cell breaks before
 /// its plan is drawn, then those its plan breaks ([`ShapePlan::validate`]).
-pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
+pub fn compatible(cell: &Cell) -> Result<(), String> {
     cell_rules(cell)?;
-    plan(cell, crate::shapes::default_binder())
-        .validate()
-        .map_err(|_| "the cell's plan breaks a rule of its own validation")
+    plan(cell, crate::shapes::default_binder()).validate().map_err(|e| e.to_string())
 }
 
 fn cell_rules(cell: &Cell) -> Result<(), &'static str> {
@@ -332,22 +330,9 @@ fn cell_rules(cell: &Cell) -> Result<(), &'static str> {
     {
         return Err("the transferor's early BYE ends the call: no callee is left to hang up");
     }
-    if cell.early == Early::UpdateCrossingPrack && cell.sender == Sender::Caller {
-        return Err("the PRACK an UPDATE crosses is the caller's, so the UPDATE is the callee's");
-    }
     if cell.early == Early::UpdateGlare && cell.sender == Sender::Callee {
         return Err("both parties send the early UPDATE, so the sender is moot \
                     (the caller's cell stands for it)");
-    }
-    if matches!(cell.early, Early::Update | Early::UpdateCrossingPrack | Early::UpdateGlare)
-        && !cell.reliable
-    {
-        return Err("RFC 3311 §5.1: an early UPDATE offer needs the INVITE's answer, \
-                    which only a reliable provisional carries");
-    }
-    if cell.early != Early::None && cell.sender == Sender::Callee && !cell.reliable {
-        return Err("RFC 3262: the callee learns the caller holds its early dialog \
-                    only from the PRACK");
     }
     if cell.early == Early::None && cell.after.both_send() && cell.sender == Sender::Callee {
         return Err("both parties send the request after the answer, so the sender is moot \
@@ -702,6 +687,6 @@ mod tests {
     #[test]
     fn an_unreliable_early_update_is_refused() {
         let cell = Cell { reliable: false, ..CALLEE_EARLY_UPDATES_THEN_REINVITE };
-        assert!(compatible(&cell).unwrap_err().starts_with("RFC 3311 §5.1"));
+        assert!(compatible(&cell).unwrap_err().contains("RFC 3311 §5.1"));
     }
 }
