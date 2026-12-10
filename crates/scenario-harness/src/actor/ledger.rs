@@ -91,10 +91,10 @@ pub enum ObligationKind {
     /// by the hold's ordinal.
     HeldAnswer,
     /// A stray we owe to send or sent, awaiting the final its receiver owes
-    /// ([`super::stray`]); keyed by the stray's ordinal. Not on the dialog:
+    /// ([`super::Stray`]); keyed by the stray's ordinal. Not on the dialog:
     /// its final never matches a dialog request's.
     Stray,
-    /// A late copy we owe to send, until it is judged ([`super::late_copy`]).
+    /// A late copy we owe to send, until it is judged ([`super::LateCopy`]).
     LateCopy,
 }
 

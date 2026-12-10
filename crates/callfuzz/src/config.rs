@@ -88,7 +88,7 @@ pub struct FuzzConfig {
     pub lossy: bool,
     /// Some parties are echo peers, sending a message again on each reaction
     /// to it: on such a run, as on a lossy one, a stray goes at most 2 s past
-    /// the call's end ([`crate::stray`]).
+    /// the call's end (`crate::stray`).
     pub echoes: bool,
     /// Percent of parties behind a port-translating NAT: each names a sent-by
     /// port it does not listen on and asks for `rport`, so the stack they reach

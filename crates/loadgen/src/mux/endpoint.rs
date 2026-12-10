@@ -361,9 +361,9 @@ impl MuxEndpoint {
         Ok(())
     }
 
-    /// Demux what arrives on `cid` to this endpoint, which minted it.
+    /// Demux what arrives on `cid` to this endpoint, which minted it. Locks
+    /// the registry, then the keyset, in the order the demux and `Drop` take.
     fn own_call_id(&self, cid: &str) {
-        // Lock order: registry, then keyset (as the demux and `Drop`).
         let mut g = self.mux.reg.lock().unwrap();
         let mut keys = self.keyset.lock().unwrap();
         if !keys.iter().any(|k| matches!(k, Key::CallId(c) if **c == *cid)) {

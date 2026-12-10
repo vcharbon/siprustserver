@@ -50,7 +50,7 @@ impl SettleBarrier {
     /// instant it closes (immediately in the no-loss case), or `Fail` naming the
     /// still-open obligations once the ceiling elapses, counted from the later
     /// of the wait's start and the end of the last dwell a party still owes
-    /// past its leg's end ([`super::pacing`]).
+    /// past its leg's end ([`super::Pacing`]).
     pub async fn wait(&self, obs: &ObservedState) -> SettleVerdict {
         let start = Instant::now();
         loop {
