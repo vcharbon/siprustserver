@@ -60,14 +60,19 @@ use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
 
 use faults::{fate_of, Faults, Tally};
 
-/// The parties an echo draw picks among.
+/// The parties an echo draw picks among: the transferee only on a cell that
+/// transfers.
 const ECHO_PARTIES: [&str; 3] = ["alice", "bob", "charlie"];
 
-/// The echo peer call `seed` draws on its own stream, `pct` times in a
-/// hundred: its party and pace.
-fn echo_of(seed: u64, pct: u64) -> Option<(&'static str, Duration)> {
+/// The echo peer call `seed` of `cell` draws on its own stream, `pct` times
+/// in a hundred: one of the cell's parties and a pace.
+fn echo_of(seed: u64, pct: u64, cell: &generator::Cell) -> Option<(&'static str, Duration)> {
+    let parties = match cell.transfer {
+        generator::Transferred::None => &ECHO_PARTIES[..2],
+        _ => &ECHO_PARTIES[..],
+    };
     let mut rng = Rng::new(seed).fork("echo");
-    rng.chance(pct).then(|| (*rng.pick(&ECHO_PARTIES), *rng.pick(&ECHO_PACES)))
+    rng.chance(pct).then(|| (*rng.pick(parties), *rng.pick(&ECHO_PACES)))
 }
 
 /// The fault rate `name`, percent: `default` when unset, 0 on a clean run,
@@ -224,10 +229,11 @@ async fn fuzz_one(config: FuzzConfig, faults: Faults, echo: u64, i: u64) -> Resu
     } else {
         Harness::new(name)
     };
-    let echoing = echo_of(seed, echo);
+    let echoing = echo_of(seed, echo, &cell);
     if let Some((party, pace)) = echoing {
         net.echo_party(party, pace);
     }
+    let config = FuzzConfig { echoes: echoing.is_some(), ..config };
     let outcome = AssertUnwindSafe(run_call(config, &token, cell, net)).catch_unwind().await;
     let draw = callfuzz::take_drawn()
         .into_values()
@@ -284,7 +290,7 @@ async fn fuzzed_calls_through_the_b2bua() {
         Faults { drop: fault("CALLFUZZ_DROP", 2, clean), late: fault("CALLFUZZ_LATE", 2, clean) };
     let echo = fault("CALLFUZZ_ECHO", 5, clean);
     let lossy = faults.drop > 0 || faults.late > 0;
-    let config = FuzzConfig { lossy, echoes: echo > 0, ..config };
+    let config = FuzzConfig { lossy, ..config };
     let mut failed = Vec::new();
     for i in from..from + calls {
         if let Err(why) = fuzz_one(config, faults, echo, i).await {
