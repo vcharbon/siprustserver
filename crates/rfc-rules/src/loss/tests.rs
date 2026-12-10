@@ -2,7 +2,7 @@
 //! `B`, one dialog on the call `c`, Alice's tag `ta`, Bob's `tb`.
 
 use super::*;
-use crate::wire::Kind;
+use crate::wire::{Kind, Msg};
 
 mod owed_at_taker;
 mod owed_final;
@@ -74,4 +74,33 @@ fn a_labelled_lane_is_the_socket_its_peer_reads() {
     assert!(one.copies_of(&read).any_lost(), "the peer reads the labelled lane's socket");
     assert!(one.copies_of(&on_lane("alice")).any_lost());
     assert!(!one.copies_of(&on_lane("carol")).any(), "two labels on one socket are two parties");
+}
+
+/// Only a provisional states an `RSeq` (RFC 3262 §7.1): a final carrying the
+/// header is read as stating none, as every provider reads it.
+#[test]
+fn only_a_provisional_states_an_rseq() {
+    let of = |status: u16| {
+        let head = format!("SIP/2.0 {status} Reason\r\nRequire: 100rel\r\nRSeq: 7\r\n\r\n");
+        let msg = Msg {
+            refused: false,
+            at_us: 1,
+            src: B.to_string(),
+            dst: A.to_string(),
+            hop: 0,
+            repeat: false,
+            kind: Kind::Response { status },
+            call_id: "c".to_string(),
+            cseq: 1,
+            cseq_method: "INVITE".to_string(),
+            via_branch: Some("z9hG4bK-i".to_string()),
+            from_tag: tag(A),
+            to_tag: tag(B),
+            head: Some(head.into_bytes()),
+            body: None,
+        };
+        Ident::of(&msg).rseq
+    };
+    assert_eq!(of(183), Some(7));
+    assert_eq!(of(200), None);
 }

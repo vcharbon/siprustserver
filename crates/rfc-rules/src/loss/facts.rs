@@ -41,17 +41,19 @@ pub struct Ident {
     pub branch: Option<String>,
     pub from_tag: Option<String>,
     pub to_tag: Option<String>,
-    /// A response's `RSeq` (RFC 3262 §7.1): a reliable provisional's
-    /// retransmission keeps it, the next reliable provisional takes the next
-    /// ([`ProvisionalId`](sip_message::exchange::ProvisionalId)). `None` where the message states none, or where the
-    /// vantage carried no header bytes.
+    /// A provisional response's `RSeq` (RFC 3262 §7.1): a reliable
+    /// provisional's retransmission keeps it, the next reliable provisional
+    /// takes the next ([`ProvisionalId`](sip_message::exchange::ProvisionalId)).
+    /// `None` on any other message, where the message states none, or where
+    /// the vantage carried no header bytes.
     pub rseq: Option<u64>,
 }
 
 impl Ident {
     /// The identity of the message view's `m`.
     pub fn of(m: &Msg) -> Ident {
-        let rseq = m.status().and(m.head.as_deref()).and_then(sniff::rseq_of);
+        let provisional = m.status().is_some_and(|s| (101..200).contains(&s));
+        let rseq = provisional.then_some(m.head.as_deref()).flatten().and_then(sniff::rseq_of);
         Ident {
             src: m.src.clone(),
             dst: m.dst.clone(),

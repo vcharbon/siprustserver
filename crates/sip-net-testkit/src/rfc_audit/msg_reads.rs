@@ -66,12 +66,14 @@ pub fn top_via_branch(m: &SipMessage) -> Option<String> {
     m.top_via().branch().filter(|b| !b.is_empty()).map(str::to_string)
 }
 
-/// A response's `RSeq` (RFC 3262 §7.1); `None` for a request, or where it is
-/// absent or unreadable.
+/// A provisional response's `RSeq` (RFC 3262 §7.1); `None` for any other
+/// message, or where it is absent or unreadable.
 pub fn rseq(m: &SipMessage) -> Option<u32> {
     match m {
-        SipMessage::Request(_) => None,
-        SipMessage::Response(r) => r.header::<RSeq>().and_then(Result::ok).map(|r| r.value()),
+        SipMessage::Response(r) if (101..200).contains(&r.status()) => {
+            r.header::<RSeq>().and_then(Result::ok).map(|r| r.value())
+        }
+        _ => None,
     }
 }
 
@@ -83,5 +85,27 @@ pub fn rack(m: &SipMessage) -> Option<(u32, u32)> {
             r.header::<RAck>().and_then(Result::ok).map(|r| (r.rseq(), r.seq()))
         }
         SipMessage::Response(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sip_message::SipParser;
+
+    use super::*;
+
+    #[test]
+    fn only_a_provisional_states_an_rseq() {
+        let of = |status: &str| {
+            let raw = format!(
+                "SIP/2.0 {status}\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-1\r\n\
+                 From: <sip:a@x>;tag=a\r\nTo: <sip:b@x>;tag=b\r\nCall-ID: c1\r\n\
+                 CSeq: 1 INVITE\r\nRequire: 100rel\r\nRSeq: 7\r\nContent-Length: 0\r\n\r\n"
+            );
+            let parsed = super::super::lenient_parser().parse(raw.as_bytes());
+            rseq(&parsed.expect("a response"))
+        };
+        assert_eq!(of("183 Session Progress"), Some(7));
+        assert_eq!(of("200 OK"), None);
     }
 }
