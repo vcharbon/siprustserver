@@ -81,8 +81,12 @@ async fn charged_by(stray: Stray) -> HashSet<String> {
     }
     run_built_actor_call(call, &env, &CallCtx::new()).await;
     let events = h.recording().channel().snapshot();
-    let charged = sip_net_testkit::evaluate_rfc_findings(&events).into_iter().map(|f| f.rule);
-    let charged = charged.collect();
+    let sender = alice.addr().to_string();
+    let charged = sip_net_testkit::evaluate_rfc_findings(&events)
+        .into_iter()
+        .filter(|f| f.charged.as_deref() == Some(sender.as_str()))
+        .map(|f| f.rule)
+        .collect();
     h.finish().await;
     charged
 }
