@@ -309,11 +309,6 @@ fn cell_rules(cell: &Cell) -> Result<(), &'static str> {
     if silent && cell.transfer != Transferred::None {
         return Err("a silent party's call ends by its silence: nothing is transferred");
     }
-    if matches!(cell.ending, Ending::PrackWithheld | Ending::PrackUnanswered)
-        && (!cell.reliable || cell.early != Early::None || cell.winner != Winner::Sole)
-    {
-        return Err("a silent PRACK needs one reliable early dialog with nothing sent on it");
-    }
     let notify = cell.ending == Ending::NotifyUnanswered;
     let plain = matches!(cell.transfer, Transferred::Blind | Transferred::Declined);
     if notify && (!plain || cell.after != AfterAnswer::Bye) {
@@ -336,13 +331,6 @@ fn cell_rules(cell: &Cell) -> Result<(), &'static str> {
         && cell.ending != Ending::CallerBye
     {
         return Err("the transferor's early BYE ends the call: no callee is left to hang up");
-    }
-    if matches!(
-        cell.ending,
-        Ending::Cancel(CancelAt::BeforeProvisional | CancelAt::CrossingProvisional)
-    ) && cell.early != Early::None
-    {
-        return Err("a CANCEL before the provisional leaves no early dialog to send on");
     }
     if cell.early == Early::UpdateCrossingPrack && cell.sender == Sender::Caller {
         return Err("the PRACK an UPDATE crosses is the caller's, so the UPDATE is the callee's");
