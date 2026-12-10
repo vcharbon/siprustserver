@@ -1,6 +1,7 @@
 //! A description on its own bytes.
 
 use super::*;
+use crate::verdict::HeldAndRejectedStreams;
 
 // ---- the two per-description obligations ----------------------------
 
@@ -107,12 +108,12 @@ fn a_held_and_rejected_stream_is_violated() {
                      m=audio 0 RTP/AVP 0\r\nc=IN IP4 0.0.0.0\r\n";
     for body in [session, media] {
         let f = run(&C0PortNonZero, &[declared(body, "application/sdp")]);
-        let Decision::Violated(Evidence::HeldAndRejectedStreams {
+        let Decision::Violated(Evidence::HeldAndRejectedStreams(HeldAndRejectedStreams {
             held_stream_indexes,
             held_streams,
             held_c_lines,
             ..
-        }) = &f[0].decision
+        })) = &f[0].decision
         else {
             panic!("held/rejected evidence: {:?}", f[0].decision)
         };
@@ -148,11 +149,11 @@ fn every_offending_stream_rides_one_finding() {
                     m=audio 0 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\n";
     let f = run(&C0PortNonZero, &[declared(body, "application/sdp")]);
     assert_eq!(f.len(), 1, "one description, one finding: {f:?}");
-    let Decision::Violated(Evidence::HeldAndRejectedStreams {
+    let Decision::Violated(Evidence::HeldAndRejectedStreams(HeldAndRejectedStreams {
         held_stream_indexes,
         held_streams,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("held/rejected evidence: {:?}", f[0].decision)
     };

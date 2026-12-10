@@ -59,7 +59,6 @@
 
 use sip_message::sniff;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::WireView;
 
 use super::branch::BranchReading;
@@ -67,6 +66,9 @@ use super::Obligation;
 
 mod non_2xx;
 mod reading;
+use crate::verdict::{
+    AckRequireNotSubset, AckRouteDiverged, Decision, Evidence, Finding, NoAck, RuleId,
+};
 pub use non_2xx::{UnackedInviteNon2xxFinal, REJECT_ACK_WINDOW_US};
 use reading::{ObligationKey, Reading};
 
@@ -172,7 +174,7 @@ impl Obligation for NoAckToDialogCreating2xx {
                 continue;
             }
             let bye = seen.byes.iter().find(|b| b.ts_us > f.ts_us && b.on_dialog(call, dialog));
-            out.push(head(Decision::Violated(Evidence::NoAck {
+            out.push(head(Decision::Violated(Evidence::NoAck(NoAck {
                 final_msg: f.msg,
                 final_hop: f.hop,
                 final_ts_us: f.ts_us,
@@ -183,7 +185,7 @@ impl Obligation for NoAckToDialogCreating2xx {
                 emitter_window_us: wire.obs.last_seen(uac).saturating_sub(f.ts_us),
                 bye_after_us: bye.map(|b| b.ts_us - f.ts_us),
                 bye_by: bye.map(|b| b.src.to_string()),
-            })));
+            }))));
         }
         out.sort_by_key(|f| f.anchor);
         out
@@ -253,7 +255,7 @@ impl Obligation for NoAckToReinvite2xx {
                 out.push(head(Decision::Undecidable(reason)));
                 continue;
             }
-            out.push(head(Decision::Violated(Evidence::NoAck {
+            out.push(head(Decision::Violated(Evidence::NoAck(NoAck {
                 final_msg: f.msg,
                 final_hop: f.hop,
                 final_ts_us: f.ts_us,
@@ -264,7 +266,7 @@ impl Obligation for NoAckToReinvite2xx {
                 emitter_window_us: wire.obs.last_seen(uac).saturating_sub(f.ts_us),
                 bye_after_us: bye.map(|b| b.ts_us - f.ts_us),
                 bye_by: bye.map(|b| b.src.to_string()),
-            })));
+            }))));
         }
         out.sort_by_key(|f| f.anchor);
         out
@@ -387,16 +389,18 @@ impl Obligation for AckRequireSubsetOfInvite {
                     out.push(finding(Decision::Compliant));
                     continue;
                 }
-                out.push(finding(Decision::Violated(Evidence::AckRequireNotSubset {
-                    ack_require_msg: ack.msg,
-                    ack_require_hop: ack.hop,
-                    ack_require_ts_us: ack.ts_us,
-                    invite_msg: invite.msg,
-                    ack_tags,
-                    invite_tags,
-                    extra_tags,
-                    branch: key.branch.to_string(),
-                })));
+                out.push(finding(Decision::Violated(Evidence::AckRequireNotSubset(
+                    AckRequireNotSubset {
+                        ack_require_msg: ack.msg,
+                        ack_require_hop: ack.hop,
+                        ack_require_ts_us: ack.ts_us,
+                        invite_msg: invite.msg,
+                        ack_tags,
+                        invite_tags,
+                        extra_tags,
+                        branch: key.branch.to_string(),
+                    },
+                ))));
             }
         }
         out.sort_by_key(|f| f.anchor);
@@ -451,17 +455,19 @@ impl Obligation for AckPreservesInviteRoute {
                     out.push(finding(Decision::Compliant));
                     continue;
                 }
-                out.push(finding(Decision::Violated(Evidence::AckRouteDiverged {
-                    ack_route_msg: ack.msg,
-                    ack_route_hop: ack.hop,
-                    ack_route_ts_us: ack.ts_us,
-                    invite_msg: invite.msg,
-                    invite_hop: invite.hop,
-                    invite_ts_us: invite.ts_us,
-                    ack_routes,
-                    invite_routes,
-                    branch: key.branch.to_string(),
-                })));
+                out.push(finding(Decision::Violated(Evidence::AckRouteDiverged(
+                    AckRouteDiverged {
+                        ack_route_msg: ack.msg,
+                        ack_route_hop: ack.hop,
+                        ack_route_ts_us: ack.ts_us,
+                        invite_msg: invite.msg,
+                        invite_hop: invite.hop,
+                        invite_ts_us: invite.ts_us,
+                        ack_routes,
+                        invite_routes,
+                        branch: key.branch.to_string(),
+                    },
+                ))));
             }
         }
         out.sort_by_key(|f| f.anchor);

@@ -1,6 +1,9 @@
 //! The §13.2 round: answered once, in the right message, never overtaken.
 
 use super::*;
+use crate::verdict::{
+    AckBodyOnClosedRound, OfferLeftUnanswered, OfferWhilePending, SecondAnswerDiverged,
+};
 
 // ---- ack-body-after-complete-offer-answer --------------------------
 
@@ -20,9 +23,12 @@ fn ack_carrying_a_body_on_an_answered_round_is_flagged() {
     assert_eq!(f[0].emitter, ALICE);
     assert_eq!(f[0].taker, BOB);
     assert_eq!(f[0].cseq, 3);
-    let Decision::Violated(Evidence::AckBodyOnClosedRound {
-        offer_msg, answer_msg, streams, ..
-    }) = &f[0].decision
+    let Decision::Violated(Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound {
+        offer_msg,
+        answer_msg,
+        streams,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -36,7 +42,9 @@ fn ack_body_on_the_establishing_round_answered_by_a_180_is_flagged() {
     let msgs = t38_call(Some(STRAY_ANSWER), None);
     let f = violations(&AckBodyAfterCompleteOfferAnswer, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::AckBodyOnClosedRound { answer_msg, .. }) = &f[0].decision
+    let Decision::Violated(Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound {
+        answer_msg, ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -144,13 +152,13 @@ fn a_bodiless_2xx_leaves_the_offer_unanswered() {
     assert_eq!(f[0].emitter, BOB, "the answerer is charged");
     assert_eq!(f[0].taker, ALICE);
     assert_eq!(f[0].cseq, 1);
-    let Decision::Violated(Evidence::OfferLeftUnanswered {
+    let Decision::Violated(Evidence::OfferLeftUnanswered(OfferLeftUnanswered {
         unanswered_final_msg,
         status,
         offer_msg,
         offered_streams,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -476,13 +484,13 @@ fn a_second_answer_moving_the_media_is_flagged() {
     let f = violations(&SecondAnswerRepeatsTheFirst, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!((f[0].anchor, f[0].emitter.as_str()), (2, BOB), "the 2xx, on its sender");
-    let Decision::Violated(Evidence::SecondAnswerDiverged {
+    let Decision::Violated(Evidence::SecondAnswerDiverged(SecondAnswerDiverged {
         offer_msg,
         first_answer_msg,
         first_plan,
         second_plan,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -523,7 +531,10 @@ fn a_collapsed_fork_answering_twice_on_one_dialog_is_flagged() {
     let f = violations(&SecondAnswerRepeatsTheFirst, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].anchor, 2, "the second 2xx on the one dialog");
-    let Decision::Violated(Evidence::SecondAnswerDiverged { second_plan, .. }) = &f[0].decision
+    let Decision::Violated(Evidence::SecondAnswerDiverged(SecondAnswerDiverged {
+        second_plan,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -600,11 +611,11 @@ fn a_second_offer_over_an_unanswered_one_is_flagged() {
     let f = violations(&NoNewOfferWhileOfferPending, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!((f[0].anchor, f[0].emitter.as_str()), (1, ALICE));
-    let Decision::Violated(Evidence::OfferWhilePending {
+    let Decision::Violated(Evidence::OfferWhilePending(OfferWhilePending {
         pending_offer_msg,
         pending_offer_cseq,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };

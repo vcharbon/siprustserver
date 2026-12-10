@@ -4,6 +4,8 @@
 
 #[cfg(test)]
 mod tests {
+    use rfc_rules::verdict::NoAck;
+
     use super::super::testkit::*;
     use super::super::{Evidence, FlowsDoc, Hit, RfcRule, Scan};
 
@@ -58,7 +60,7 @@ mod tests {
         assert_eq!(hit.taker, B, "the UAS was owed it");
         assert_eq!(hit.cseq, 1);
         assert!(!hit.relayed);
-        let Evidence::NoAck {
+        let Evidence::NoAck(NoAck {
             to_tag,
             status,
             window_us,
@@ -67,7 +69,7 @@ mod tests {
             bye_after_us,
             bye_by,
             ..
-        } = &hit.evidence
+        }) = &hit.evidence
         else {
             panic!("the ack rule carries its own evidence: {hit:?}")
         };
@@ -166,7 +168,8 @@ mod tests {
             dg(33_300_000, A, B, response(200, "OK", 9, "BYE", "l1", "tb", Some("fa"))),
         ]));
         assert_eq!(hits.len(), 1, "three datagrams, one dialog: {hits:?}");
-        let Evidence::NoAck { retransmits, bye_after_us, bye_by, .. } = &hits[0].evidence else {
+        let Evidence::NoAck(NoAck { retransmits, bye_after_us, bye_by, .. }) = &hits[0].evidence
+        else {
             panic!("ack")
         };
         assert_eq!(*retransmits, 2, "two rungs beyond the first delivery");
@@ -206,7 +209,7 @@ mod tests {
         ]));
         assert_eq!(hits.len(), 1, "the second fork's dialog went unconfirmed: {hits:?}");
         assert_eq!(hits[0].taker, FORK);
-        let Evidence::NoAck { to_tag, .. } = &hits[0].evidence else { panic!("ack") };
+        let Evidence::NoAck(NoAck { to_tag, .. }) = &hits[0].evidence else { panic!("ack") };
         assert_eq!(to_tag, "t2", "same INVITE, different dialog, different obligation");
     }
 
@@ -300,8 +303,9 @@ mod tests {
             "platform",
             "the box both legs cross is the platform, and the report says which system it is"
         );
-        let Evidence::NoAck { window_us, emitter_window_us, bye_after_us, retransmits, .. } =
-            &hit.evidence
+        let Evidence::NoAck(NoAck {
+            window_us, emitter_window_us, bye_after_us, retransmits, ..
+        }) = &hit.evidence
         else {
             panic!("ack")
         };

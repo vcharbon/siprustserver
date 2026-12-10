@@ -1,6 +1,7 @@
 //! The live surfacing of the CSeq family rules.
 
 use super::*;
+use rfc_rules::verdict::AckCseqUnmatched;
 
 pub(super) const LIVE: &[Live] = &[
     Live::taker_unless(RuleId::CseqInDialogOrder, gap_over_a_lost_request, cseq_in_dialog_order),
@@ -115,12 +116,12 @@ fn response_cseq_matches_transaction(f: &rfc_rules::Finding, cid: &str) -> Strin
 }
 
 fn ack_cseq_matches_invite(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::AckCseqUnmatched {
+    let Decision::Violated(rfc_rules::Evidence::AckCseqUnmatched(AckCseqUnmatched {
         ack_cseq,
         invite_cseqs,
         from_tag,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };

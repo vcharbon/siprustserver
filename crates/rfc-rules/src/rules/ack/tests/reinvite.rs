@@ -2,6 +2,7 @@
 
 use super::super::NoAckToReinvite2xx;
 use super::*;
+use crate::verdict::NoAck;
 
 /// A confirmed dialog: the INVITE, its 2xx and its ACK.
 fn confirmed() -> Vec<Msg> {
@@ -36,7 +37,7 @@ fn a_re_invites_2xx_never_acked_charges_its_uac_though_the_answerer_byes() {
     assert_eq!(f[0].rule, RuleId::NoAckToReinvite2xx);
     assert_eq!(f[0].emitter, UAC);
     assert_eq!(f[0].cseq, 2);
-    let Decision::Violated(Evidence::NoAck { bye_by, .. }) = &f[0].decision else {
+    let Decision::Violated(Evidence::NoAck(NoAck { bye_by, .. })) = &f[0].decision else {
         panic!("a BYE never discharges the ACK: {:?}", f[0].decision)
     };
     assert_eq!(bye_by.as_deref(), Some(UAS), "the answerer's BYE corroborates");

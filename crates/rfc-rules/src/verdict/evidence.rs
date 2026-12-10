@@ -39,35 +39,7 @@ pub enum Evidence {
         window_us: u64,
     },
     /// The dialog-creating 2xx the UAC took and never ACKed.
-    NoAck {
-        /// Index into the view's `msgs` of the 2xx the emitter took.
-        final_msg: usize,
-        final_hop: usize,
-        final_ts_us: u64,
-        /// The dialog the 2xx confirms: the To tag half of the key the missing
-        /// ACK would have carried (RFC 3261 §13.2.2.4).
-        to_tag: String,
-        status: u16,
-        /// Deliveries of that same 2xx to the emitter AFTER the first — the
-        /// UAS running its §13.3.1.4 ladder into an ACK that never comes.
-        retransmits: u32,
-        /// How long the OBSERVATION kept running after the 2xx arrived,
-        /// microseconds. At least the rule's window, or (in an open
-        /// observation) there is no hit: a shorter capture proves truncation.
-        window_us: u64,
-        /// How long the observation kept carrying the CHARGED endpoint's own
-        /// traffic after the 2xx. Zero means it never showed that endpoint
-        /// again — evidence about the vantage, and never a gate.
-        emitter_window_us: u64,
-        /// Capture-time distance from the 2xx to the first BYE on that dialog.
-        /// §13.3.1.4 has an un-ACKed UAS give up after 64*T1 and BYE, so a BYE
-        /// here is the dialog going on to die un-confirmed.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        bye_after_us: Option<u64>,
-        /// Who sent that BYE, `ip:port`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        bye_by: Option<String>,
-    },
+    NoAck(NoAck),
     /// The PRACK whose `RAck` CSeq-num names an INVITE its sender never opened.
     UnknownRack {
         /// Index into the view's `msgs` of the PRACK the emitter sent.
@@ -315,27 +287,12 @@ pub enum Evidence {
         branch: String,
     },
     /// The ACK whose CSeq number matches no INVITE its stream carried.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `ack_msg`/`invite_cseqs`, and it carries none of the required keys of
-    /// any other variant.
-    AckCseqUnmatched {
-        /// Index into the view's `msgs` of the ACK the taker took.
-        ack_msg: usize,
-        ack_hop: usize,
-        ack_ts_us: u64,
-        /// The CSeq number the ACK carried.
-        ack_cseq: u32,
-        /// The INVITE CSeq numbers the stream had carried when the ACK arrived
-        /// — one of which §13.2.2.4 has the ACK reuse.
-        invite_cseqs: Vec<u32>,
-        /// The From tag naming the request stream the ACK rides.
-        from_tag: String,
-    },
+    AckCseqUnmatched(AckCseqUnmatched),
     /// The in-dialog request whose From or To URI is not the dialog's.
     ///
     /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `uri_msg`/`dialog_local_uri`, and it carries none of the required keys of any other variant.
+    /// `uri_msg`/`dialog_local_uri`, and it carries none of the required keys
+    /// of any other variant.
     MidDialogUriChanged {
         /// Index into the view's `msgs` of the in-dialog request.
         uri_msg: usize,
@@ -363,8 +320,9 @@ pub enum Evidence {
         route_hop: usize,
         route_ts_us: u64,
         method: String,
-        /// The dialog route set, in the order §12.2.1.1 has the request reproduce it (the
-        /// establishment Record-Route stack, reversed for the UAC).
+        /// The dialog route set, in the order §12.2.1.1 has the request
+        /// reproduce it (the establishment Record-Route stack, reversed for the
+        /// UAC).
         dialog_route_set: Vec<String>,
         /// The Route hops the request carried, in wire order and comma folds
         /// split.
@@ -376,16 +334,18 @@ pub enum Evidence {
         /// The Request-URI the request carried — what §16.12 has carry the
         /// first strict route.
         request_uri: String,
-        /// Position in `sent_routes` of the first hop that named a different `host:port` than the
-        /// route set did, when the two sets are the same length and diverge hop-wise.
+        /// Position in `sent_routes` of the first hop that named a different
+        /// `host:port` than the route set did, when the two sets are the same
+        /// length and diverge hop-wise.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         first_bad_hop: Option<usize>,
     },
     /// The in-dialog request whose bytes went somewhere its own routing did not
     /// name.
     ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying `wire_msg`/`sent_to`,
-    /// and it carries none of the required keys of any other variant.
+    /// Untagged and unambiguous both ways: it is the only variant carrying
+    /// `wire_msg`/`sent_to`, and it carries none of the required keys of any
+    /// other variant.
     MidDialogWireTargetDiverged {
         /// Index into the view's `msgs` of the in-dialog request.
         wire_msg: usize,
@@ -586,49 +546,9 @@ pub enum Evidence {
         status: u16,
     },
     /// The ACK requiring an option tag its own INVITE never did.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `ack_require_msg`/`extra_tags`, and it carries none of the required keys
-    /// of any other variant — every other variant naming an `invite_msg` also
-    /// requires a `cancel_msg` or an `ack_route_msg` this one lacks.
-    AckRequireNotSubset {
-        /// Index into the view's `msgs` of the ACK the emitter sent.
-        ack_require_msg: usize,
-        ack_require_hop: usize,
-        ack_require_ts_us: u64,
-        /// Index into the view's `msgs` of the INVITE it acknowledges — the
-        /// offer whose option tags bound it.
-        invite_msg: usize,
-        /// The option tags each message required, in wire order.
-        ack_tags: Vec<String>,
-        invite_tags: Vec<String>,
-        /// Those the ACK required that its INVITE did not — never empty on a
-        /// hit.
-        extra_tags: Vec<String>,
-        /// The top-Via branch the ACK shares with its INVITE (§17.1.1.3).
-        branch: String,
-    },
+    AckRequireNotSubset(AckRequireNotSubset),
     /// The non-2xx ACK whose Route values did not state its INVITE's path.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `ack_route_msg`/`ack_routes`, and it carries none of the required keys
-    /// of any other variant — `CancelRouteDiverged` requires
-    /// `cancel_msg`/`cancel_routes`, which this one has not.
-    AckRouteDiverged {
-        /// Index into the view's `msgs` of the ACK the emitter sent.
-        ack_route_msg: usize,
-        ack_route_hop: usize,
-        ack_route_ts_us: u64,
-        /// Index into the view's `msgs` of the INVITE it should have echoed.
-        invite_msg: usize,
-        invite_hop: usize,
-        invite_ts_us: u64,
-        /// The Route rows each message carried, in wire order.
-        ack_routes: Vec<String>,
-        invite_routes: Vec<String>,
-        /// The top-Via branch the ACK shares with its INVITE (§17.1.1.3).
-        branch: String,
-    },
+    AckRouteDiverged(AckRouteDiverged),
     /// The strict-routed request a proxy took and did not rewrite on its way
     /// out.
     ///
@@ -779,27 +699,7 @@ pub enum Evidence {
         grace_us: u64,
     },
     /// The non-2xx INVITE final whose ACK never reached its INVITE's address.
-    /// Untagged, unambiguous: the only variant carrying `reject_msg`; any other
-    /// naming an `invite_msg` requires `cancel_msg`, `ack_require_msg` or `ack_route_msg`.
-    UnackedReject {
-        /// Index into the view's `msgs` of the non-2xx final the emitter sent.
-        reject_msg: usize,
-        reject_hop: usize,
-        reject_ts_us: u64,
-        status: u16,
-        /// Index into the view's `msgs` of the INVITE it answers — the
-        /// transaction whose ACK never came.
-        invite_msg: usize,
-        /// The top-Via branch the final shares with that INVITE and with the
-        /// ACK §17.1.1.3 owes (all three ride one transaction).
-        branch: String,
-        /// How long the observation kept running after the final,
-        /// microseconds. At least the rule's window, or there is no hit.
-        window_us: u64,
-        /// Where the UAC's ACK on the branch went, if not to the INVITE's address.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        ack_sent_to: Option<String>,
-    },
+    UnackedReject(UnackedReject),
     /// The re-INVITE that drew a provisional and then nothing, on a dialog
     /// nothing else ended.
     ///
@@ -1028,303 +928,43 @@ pub enum Evidence {
     },
     /// The ACK that carried a session description onto an offer/answer round
     /// already holding both halves.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `ack_body_msg`/`streams`, so no other payload deserializes into it; and
-    /// every other variant requires a key it has not (`ack_msg`,
-    /// `ack_require_msg`, `ack_route_msg`, `bodiless_prack_msg`, …), so none
-    /// absorbs this one.
-    AckBodyOnClosedRound {
-        /// Index into the view's `msgs` of the ACK the emitter sent.
-        ack_body_msg: usize,
-        ack_body_hop: usize,
-        ack_body_ts_us: u64,
-        /// Index into the view's `msgs` of the description that opened the
-        /// round, and of the one that closed it — the two halves that left the
-        /// ACK nothing to deliver.
-        offer_msg: usize,
-        answer_msg: usize,
-        /// The ACK body's stream table as `<media>/<transport>` rows, in
-        /// document order. Empty where the description holds no `m=` line.
-        streams: Vec<String>,
-    },
+    AckBodyOnClosedRound(AckBodyOnClosedRound),
     /// The non-failure final an answerer sent on a round it took an offer for,
     /// carrying no session description while none bound the dialog yet.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `unanswered_final_msg`/`offered_streams`, so no other payload
-    /// deserializes into it; and every other variant requires a key it has not
-    /// (`ack_body_msg`, `second_answer_msg`, `answer_stream_msg` included).
-    OfferLeftUnanswered {
-        /// Index into the view's `msgs` of the description-less final the
-        /// emitter sent.
-        unanswered_final_msg: usize,
-        unanswered_final_hop: usize,
-        unanswered_final_ts_us: u64,
-        status: u16,
-        /// Index into the view's `msgs` of the description that opened the
-        /// round this final closes.
-        offer_msg: usize,
-        /// The offer's stream table as `<media>/<transport>` rows, in document
-        /// order — what the final left unanswered. Empty where the offer holds
-        /// no `m=` line.
-        offered_streams: Vec<String>,
-    },
+    OfferLeftUnanswered(OfferLeftUnanswered),
     /// The ACK an agent sent on a delayed-offer round carrying no answer.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `unanswering_ack_msg`/`delayed_offer_msg`.
-    DelayedOfferUnanswered {
-        /// Index into the view's `msgs` of the answerless ACK.
-        unanswering_ack_msg: usize,
-        unanswering_ack_hop: usize,
-        unanswering_ack_ts_us: u64,
-        /// Index into the view's `msgs` of the 2xx that carried the offer.
-        delayed_offer_msg: usize,
-    },
+    DelayedOfferUnanswered(DelayedOfferUnanswered),
     /// The second description an answerer put on one dialog, stating a
     /// transport plan its first answer did not.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `second_answer_msg`/`first_plan`, so no other payload deserializes into
-    /// it; and every other variant requires a key it has not (`ack_body_msg`,
-    /// `answer_stream_msg`, `m_count_msg` included).
-    SecondAnswerDiverged {
-        /// Index into the view's `msgs` of the second answer the emitter sent.
-        second_answer_msg: usize,
-        second_answer_hop: usize,
-        second_answer_ts_us: u64,
-        /// Index into the view's `msgs` of the description that opened the
-        /// round, and of the answer that closed it on this dialog — the plan
-        /// the peer is acting on.
-        offer_msg: usize,
-        first_answer_msg: usize,
-        /// Each answer's transport plan: the session `c=` line, then one row
-        /// per stream as `<media> <port> <transport> <formats>` with the
-        /// stream's own `c=` where it states one. They differ, or there is no
-        /// hit.
-        first_plan: Vec<String>,
-        second_plan: Vec<String>,
-    },
+    SecondAnswerDiverged(SecondAnswerDiverged),
     /// The answer that gave an offered stream a different media type or
     /// transport.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `answer_stream_msg`/`stream_indexes`, so no other payload deserializes
-    /// into it; and every other variant requires a key it has not
-    /// (`ack_body_msg` included — the only other variant naming an `offer_msg`
-    /// also requires that one).
-    AnswerStreamRetyped {
-        /// Index into the view's `msgs` of the answer the emitter sent.
-        answer_stream_msg: usize,
-        answer_stream_hop: usize,
-        answer_stream_ts_us: u64,
-        /// Index into the view's `msgs` of the offer it answers.
-        offer_msg: usize,
-        /// The offered stream positions the answer re-typed or re-transported,
-        /// ascending and never empty on a hit.
-        stream_indexes: Vec<usize>,
-        /// Per entry of `stream_indexes`, that stream's `"<media> <port>
-        /// <proto>"` as the offer and as the answer spelled it (the port `?`
-        /// where the `m=` line carried no readable one). The three vectors are
-        /// the same length and read together.
-        offered: Vec<String>,
-        answered: Vec<String>,
-    },
+    AnswerStreamRetyped(AnswerStreamRetyped),
     /// The session description whose `o=` line does not continue the sender's
     /// own on that call.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `origin_msg`/`prior_origin_line`, so no other payload deserializes into
-    /// it; and every other variant requires a key it has not (`ack_body_msg`,
-    /// `answer_stream_msg`, `offer_msg` included).
-    SdpOriginDiverged {
-        /// Index into the view's `msgs` of the description the emitter sent.
-        origin_msg: usize,
-        origin_hop: usize,
-        origin_ts_us: u64,
-        /// Index into the view's `msgs` of the emitter's previous description
-        /// with a readable `o=` line on this call.
-        prior_origin_msg: usize,
-        /// The two `o=` lines as the wire spelled them, leading `o=` included.
-        origin_line: String,
-        prior_origin_line: String,
-        /// The five identity fields agree — the offence is the version alone.
-        /// False means the description names a different session outright.
-        same_session: bool,
-        /// Everything BUT the `o=` line changed, which is what §8 has the
-        /// version count: a changed description owes `prior + 1`, an unchanged
-        /// one `prior` or `prior + 1`.
-        body_changed: bool,
-        session_version: u64,
-        prior_session_version: u64,
-    },
+    SdpOriginDiverged(SdpOriginDiverged),
     /// The offer an agent sent while an offer of its own was still unanswered.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `new_offer_msg`/`pending_offer_msg`, so no other payload deserializes
-    /// into it; and every other variant requires a key it has not
-    /// (`ack_body_msg`, `answer_stream_msg`, `origin_msg`, `offer_msg`
-    /// included — the variants naming an `offer_msg` all require one of those).
-    OfferWhilePending {
-        /// Index into the view's `msgs` of the offer the emitter sent.
-        new_offer_msg: usize,
-        new_offer_hop: usize,
-        new_offer_ts_us: u64,
-        /// Index into the view's `msgs` of the emitter's own earlier offer that
-        /// had drawn no answer when this one went out, and the CSeq number of
-        /// the transaction that one rode.
-        pending_offer_msg: usize,
-        pending_offer_cseq: u32,
-    },
+    OfferWhilePending(OfferWhilePending),
     /// The answer whose `m=` line count is not the offer's.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `m_count_msg`/`offer_m_lines`, so no other payload deserializes into it;
-    /// and every other variant requires a key it has not (`answer_stream_msg`,
-    /// `ack_body_msg`, `new_offer_msg` included).
-    AnswerMLineCountDiffers {
-        /// Index into the view's `msgs` of the answer the emitter sent.
-        m_count_msg: usize,
-        m_count_hop: usize,
-        m_count_ts_us: u64,
-        /// Index into the view's `msgs` of the offer it answers.
-        offer_msg: usize,
-        /// How many `m=` lines each description carried. They differ, or there
-        /// is no hit.
-        offer_m_lines: usize,
-        answer_m_lines: usize,
-        /// Each description's stream table as `<media>/<transport>` rows, in
-        /// document order — what the two ends now disagree about.
-        offered_streams: Vec<String>,
-        answered_streams: Vec<String>,
-    },
+    AnswerMLineCountDiffers(AnswerMLineCountDiffers),
     /// The answer whose `t=` line is not the offer's.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `t_line_msg`/`offer_t_line`, so no other payload deserializes into it;
-    /// and every other variant requires a key it has not (`m_count_msg`,
-    /// `answer_stream_msg`, `ack_body_msg` included).
-    AnswerTLineDiffers {
-        /// Index into the view's `msgs` of the answer the emitter sent.
-        t_line_msg: usize,
-        t_line_hop: usize,
-        t_line_ts_us: u64,
-        /// Index into the view's `msgs` of the offer it answers.
-        offer_msg: usize,
-        /// The `t=` line each description carried, `""` where it carried none.
-        /// They differ, or there is no hit.
-        offer_t_line: String,
-        answer_t_line: String,
-    },
+    AnswerTLineDiffers(AnswerTLineDiffers),
     /// The answer that gave an offered stream position a different media type.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `media_type_msg`/`offered_types`, so no other payload deserializes into
-    /// it; and every other variant requires a key it has not
-    /// (`answer_stream_msg`, `m_count_msg`, `t_line_msg` included).
-    AnswerMediaTypeMismatched {
-        /// Index into the view's `msgs` of the answer the emitter sent.
-        media_type_msg: usize,
-        media_type_hop: usize,
-        media_type_ts_us: u64,
-        /// Index into the view's `msgs` of the offer it answers.
-        offer_msg: usize,
-        /// The stream positions the two descriptions typed differently,
-        /// ascending and never empty on a hit.
-        stream_indexes: Vec<usize>,
-        /// Per entry of `stream_indexes`, the `<media>` token the offer and the
-        /// answer put there. The three vectors are the same length and read
-        /// together.
-        offered_types: Vec<String>,
-        answered_types: Vec<String>,
-    },
+    AnswerMediaTypeMismatched(AnswerMediaTypeMismatched),
     /// The answer whose direction attribute the offer's does not admit.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `direction_msg`/`offered_directions`, so no other payload deserializes
-    /// into it; and every other variant requires a key it has not
-    /// (`media_type_msg`, `answer_stream_msg`, `m_count_msg` included).
-    DirectionPairInvalid {
-        /// Index into the view's `msgs` of the answer the emitter sent.
-        direction_msg: usize,
-        direction_hop: usize,
-        direction_ts_us: u64,
-        /// Index into the view's `msgs` of the offer it answers.
-        offer_msg: usize,
-        /// The stream positions whose direction pair §6.1 does not admit,
-        /// ascending and never empty on a hit.
-        stream_indexes: Vec<usize>,
-        /// Per entry of `stream_indexes`, the direction token the offer and the
-        /// answer stated (an absent attribute reads `sendrecv`, the default
-        /// §6.1 states). The three vectors are the same length.
-        offered_directions: Vec<String>,
-        answered_directions: Vec<String>,
-    },
+    DirectionPairInvalid(DirectionPairInvalid),
     /// The answer that rejected a stream with an `m=` line listing no format.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `rejected_stream_msg`/`rejected_rows`, so no other payload deserializes
-    /// into it; and every other variant requires a key it has not
-    /// (`direction_msg`, `media_type_msg`, `answer_stream_msg` included).
-    RejectedStreamWithoutFormat {
-        /// Index into the view's `msgs` of the answer the emitter sent.
-        rejected_stream_msg: usize,
-        rejected_stream_hop: usize,
-        rejected_stream_ts_us: u64,
-        /// The answer's stream positions rejected at port 0 with no format
-        /// token, ascending and never empty on a hit.
-        stream_indexes: Vec<usize>,
-        /// Per entry of `stream_indexes`, that stream's `"<media> <port>
-        /// <proto>"` as the answer spelled it. The two vectors are the same
-        /// length.
-        rejected_rows: Vec<String>,
-    },
+    RejectedStreamWithoutFormat(RejectedStreamWithoutFormat),
     /// The description that carried fewer `m=` lines than its sender's previous
     /// one on the call.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `re_offer_msg`/`prior_m_lines`, so no other payload deserializes into
-    /// it; and every other variant requires a key it has not (`m_count_msg`,
-    /// `origin_msg`, `new_offer_msg` included).
-    ReOfferStreamsDropped {
-        /// Index into the view's `msgs` of the description the emitter sent.
-        re_offer_msg: usize,
-        re_offer_hop: usize,
-        re_offer_ts_us: u64,
-        /// Index into the view's `msgs` of the emitter's previous description
-        /// on this call — the stream table this one had to keep.
-        prior_offer_msg: usize,
-        /// How many `m=` lines each carried: `m_lines < prior_m_lines`, or
-        /// there is no hit.
-        m_lines: usize,
-        prior_m_lines: usize,
-    },
+    ReOfferStreamsDropped(ReOfferStreamsDropped),
     /// The answer that gave a stream offered at port 0 a live port.
     ZeroPortResurrected(StreamsRevived),
     /// A back-to-back user agent's two legs at rest on plans that disagree.
     RelayedPlanDiverged(RelayedPlan),
     /// The description that rebound a payload type its sender had already bound
     /// to another encoding on the call.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `payload_type_msg`/`payload_types`, so no other payload deserializes
-    /// into it; and every other variant requires a key it has not
-    /// (`re_offer_msg`, `origin_msg`, `zero_port_msg` included).
-    PayloadTypeRemapped {
-        /// Index into the view's `msgs` of the description the emitter sent.
-        payload_type_msg: usize,
-        payload_type_hop: usize,
-        payload_type_ts_us: u64,
-        /// The payload types it rebound, in the order the description states
-        /// them and never empty on a hit.
-        payload_types: Vec<String>,
-        /// Per entry of `payload_types`, the encoding the sender's earlier
-        /// description bound it to and the one this description states. The
-        /// three vectors are the same length and read together.
-        prior_encodings: Vec<String>,
-        encodings: Vec<String>,
-    },
+    PayloadTypeRemapped(PayloadTypeRemapped),
     /// A header the message owed and did not state — the shape shared by every
     /// per-message rule whose offence is an ABSENCE (Contact on a
     /// dialog-establishing request, Content-Type over a body, Max-Forwards, the
@@ -1572,24 +1212,7 @@ pub enum Evidence {
     /// The description whose streams are held (`c=` unspecified) AND rejected
     /// (port 0) at once. ONE finding per description, naming every stream at
     /// fault.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `held_stream_msg`/`held_streams`, so no other payload deserializes into
-    /// it; and every other variant requires a key it has not.
-    HeldAndRejectedStreams {
-        /// Index into the view's `msgs` of the description the emitter sent.
-        held_stream_msg: usize,
-        held_stream_hop: usize,
-        held_stream_ts_us: u64,
-        /// The offending `m=` positions, 0-based, ascending and never empty on
-        /// a hit.
-        held_stream_indexes: Vec<usize>,
-        /// Per entry of `held_stream_indexes`, the stream's media type and the
-        /// `c=` value that applied to it. The three vectors are the same length
-        /// and read together.
-        held_streams: Vec<String>,
-        held_c_lines: Vec<String>,
-    },
+    HeldAndRejectedStreams(HeldAndRejectedStreams),
     /// The copy of a message whose bytes differ from the first copy the same
     /// emitter put on the wire under one transaction identity, and where the
     /// two first disagree.
@@ -1638,9 +1261,18 @@ pub enum Evidence {
     },
 }
 
+mod ack;
 mod anchor;
+mod offer_answer;
 mod remote_target;
 mod streams;
 
+pub use ack::{AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged, NoAck, UnackedReject};
+pub use offer_answer::{
+    AckBodyOnClosedRound, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
+    AnswerTLineDiffers, DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams,
+    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
+    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged,
+};
 pub use remote_target::RemoteTargetDiverged;
 pub use streams::{RelayedPlan, StreamsRevived};

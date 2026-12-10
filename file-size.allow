@@ -35,8 +35,7 @@ crates/loadgen/tests/it/fake_net.rs 869
 crates/loadgen/tests/it/smoke.rs 2656
 crates/pivot-interpreter/src/plan.rs 1493
 crates/pivot-schema/tests/it/lint.rs 2890
-crates/rfc-rules/src/rules/cseq/tests.rs 815
-crates/rfc-rules/src/verdict/evidence.rs 1646
+crates/rfc-rules/src/verdict/evidence.rs 1278
 crates/scenario-harness/src/actor/scenarios.rs 893
 crates/scenario-harness/tests/it/template_emission.rs 1012
 crates/seq-report/src/html.rs 1002

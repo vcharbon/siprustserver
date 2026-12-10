@@ -1,6 +1,7 @@
 //! An agent's later descriptions against its earlier ones.
 
 use super::*;
+use crate::verdict::{PayloadTypeRemapped, ReOfferStreamsDropped, SdpOriginDiverged};
 
 // ---- sdp-origin-continuity -----------------------------------------
 
@@ -16,12 +17,12 @@ fn a_foreign_origin_mid_dialog_is_flagged() {
     let f = violations(&SdpOriginContinuity, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].anchor, 6, "the ACK carrying the foreign origin");
-    let Decision::Violated(Evidence::SdpOriginDiverged {
+    let Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged {
         same_session,
         origin_line,
         prior_origin_line,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -45,12 +46,12 @@ m=audio 27500 RTP/AVP 8\r\n";
     ];
     let f = violations(&SdpOriginContinuity, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::SdpOriginDiverged {
+    let Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged {
         same_session,
         session_version,
         prior_session_version,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -76,7 +77,8 @@ m=audio 27500 RTP/AVP 8\r\n";
     ];
     let f = violations(&SdpOriginContinuity, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::SdpOriginDiverged { same_session, .. }) = &f[0].decision
+    let Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged { same_session, .. })) =
+        &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -116,7 +118,8 @@ a=sendonly\r\n";
     ];
     let f = violations(&SdpOriginContinuity, &msgs);
     assert_eq!(f.len(), 1, "a changed body under an unchanged version: {f:?}");
-    let Decision::Violated(Evidence::SdpOriginDiverged { body_changed, .. }) = &f[0].decision
+    let Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged { body_changed, .. })) =
+        &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -197,7 +200,9 @@ a=sendonly\r\n";
     assert_eq!(out.len(), 2, "{out:?}");
     assert!(out.iter().any(|f| f.anchor == 1 && !f.decided()));
     let hit = out.iter().find(|f| f.anchor == 2).expect("the re-stated origin");
-    let Decision::Violated(Evidence::SdpOriginDiverged { prior_origin_msg, .. }) = &hit.decision
+    let Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged {
+        prior_origin_msg, ..
+    })) = &hit.decision
     else {
         panic!("{:?}", hit.decision);
     };
@@ -223,12 +228,12 @@ fn a_re_offer_dropping_a_stream_slot_is_flagged() {
     let f = violations(&ReOfferMLineCountMonotonic, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!((f[0].anchor, f[0].emitter.as_str()), (3, ALICE));
-    let Decision::Violated(Evidence::ReOfferStreamsDropped {
+    let Decision::Violated(Evidence::ReOfferStreamsDropped(ReOfferStreamsDropped {
         m_lines,
         prior_m_lines,
         prior_offer_msg,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -291,9 +296,11 @@ fn a_refusal_on_one_fork_leaves_the_other_forks_offer_a_step() {
     ];
     let f = violations(&ReOfferMLineCountMonotonic, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::ReOfferStreamsDropped {
-        re_offer_msg, prior_offer_msg, ..
-    }) = &f[0].decision
+    let Decision::Violated(Evidence::ReOfferStreamsDropped(ReOfferStreamsDropped {
+        re_offer_msg,
+        prior_offer_msg,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -319,12 +326,12 @@ fn a_re_offer_rebinding_a_payload_type_is_flagged() {
     let f = violations(&PayloadTypeMappingStable, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!((f[0].anchor, f[0].emitter.as_str()), (3, ALICE));
-    let Decision::Violated(Evidence::PayloadTypeRemapped {
+    let Decision::Violated(Evidence::PayloadTypeRemapped(PayloadTypeRemapped {
         payload_types,
         prior_encodings,
         encodings,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -364,7 +371,10 @@ a=rtpmap:96 H264/90000\r\n";
     let msgs = vec![req(1, ALICE, BOB, "INVITE", 1, None, Some(offer))];
     let f = violations(&PayloadTypeMappingStable, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::PayloadTypeRemapped { payload_types, .. }) = &f[0].decision
+    let Decision::Violated(Evidence::PayloadTypeRemapped(PayloadTypeRemapped {
+        payload_types,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -410,12 +420,12 @@ fn a_real_rebinding_of_an_audio_payload_type_still_fires() {
     for (first, then) in [("PCMA/8000", "PCMU/8000"), ("PCMA/8000", "PCMA/8000/2")] {
         let f = violations(&PayloadTypeMappingStable, &pt8_stream(first, then));
         assert_eq!(f.len(), 1, "{first} then {then}: {f:?}");
-        let Decision::Violated(Evidence::PayloadTypeRemapped {
+        let Decision::Violated(Evidence::PayloadTypeRemapped(PayloadTypeRemapped {
             payload_types,
             prior_encodings,
             encodings,
             ..
-        }) = &f[0].decision
+        })) = &f[0].decision
         else {
             panic!("{:?}", f[0].decision);
         };

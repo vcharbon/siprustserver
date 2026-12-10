@@ -1,7 +1,6 @@
 //! The RFC 3261 §13.2 round: an offer is answered once, in the right message,
 //! and no new offer overtakes a pending one.
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::WireView;
 
 use crate::rules::Obligation;
@@ -9,6 +8,10 @@ use crate::rules::Obligation;
 use super::doc::{media_plan, Doc};
 use super::reading::Reading;
 use super::records::AckRound;
+use crate::verdict::{
+    AckBodyOnClosedRound, Decision, DelayedOfferUnanswered, Evidence, Finding, OfferLeftUnanswered,
+    OfferWhilePending, RuleId, SecondAnswerDiverged,
+};
 
 /// Why a round resting on a description the reading cannot parse decides
 /// nothing: the description is present, its facts are not.
@@ -57,7 +60,7 @@ impl Obligation for AckBodyAfterCompleteOfferAnswer {
                     Decision::Undecidable(UNREADABLE)
                 }
                 AckRound::Closed { offer, answer } => {
-                    Decision::Violated(Evidence::AckBodyOnClosedRound {
+                    Decision::Violated(Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound {
                         ack_body_msg: ack.msg,
                         ack_body_hop: wire.msgs[ack.msg].hop,
                         ack_body_ts_us: wire.msgs[ack.msg].at_us,
@@ -67,7 +70,7 @@ impl Obligation for AckBodyAfterCompleteOfferAnswer {
                             .as_ref()
                             .map(Doc::stream_table)
                             .unwrap_or_default(),
-                    })
+                    }))
                 }
             }));
         }
@@ -117,17 +120,19 @@ impl Obligation for Final2xxAnswersTheOffer {
                     None => {
                         Decision::Undecidable("the vantage carried no body bytes for this final")
                     }
-                    Some([]) => Decision::Violated(Evidence::OfferLeftUnanswered {
-                        unanswered_final_msg: due.msg,
-                        unanswered_final_hop: wire.msgs[due.msg].hop,
-                        unanswered_final_ts_us: wire.msgs[due.msg].at_us,
-                        status: due.status,
-                        offer_msg: due.offer,
-                        offered_streams: seen.docs[due.offer]
-                            .as_ref()
-                            .map(Doc::stream_table)
-                            .unwrap_or_default(),
-                    }),
+                    Some([]) => {
+                        Decision::Violated(Evidence::OfferLeftUnanswered(OfferLeftUnanswered {
+                            unanswered_final_msg: due.msg,
+                            unanswered_final_hop: wire.msgs[due.msg].hop,
+                            unanswered_final_ts_us: wire.msgs[due.msg].at_us,
+                            status: due.status,
+                            offer_msg: due.offer,
+                            offered_streams: seen.docs[due.offer]
+                                .as_ref()
+                                .map(Doc::stream_table)
+                                .unwrap_or_default(),
+                        }))
+                    }
                     Some(_) => Decision::Undecidable(
                         "the final carried bytes this reading does not read as a description",
                     ),
@@ -174,12 +179,12 @@ impl Obligation for DelayedOfferAnsweredInAck {
                 } else if !ack.body_known {
                     Decision::Undecidable("the vantage carried no body bytes for this ACK")
                 } else {
-                    Decision::Violated(Evidence::DelayedOfferUnanswered {
+                    Decision::Violated(Evidence::DelayedOfferUnanswered(DelayedOfferUnanswered {
                         unanswering_ack_msg: ack.msg,
                         unanswering_ack_hop: wire.msgs[ack.msg].hop,
                         unanswering_ack_ts_us: wire.msgs[ack.msg].at_us,
                         delayed_offer_msg: ack.offer,
-                    })
+                    }))
                 };
                 Finding {
                     rule: RuleId::DelayedOfferAnsweredInAck,
@@ -233,7 +238,7 @@ impl Obligation for SecondAnswerRepeatsTheFirst {
             let decision = if first_plan == second_plan {
                 Decision::Compliant
             } else {
-                Decision::Violated(Evidence::SecondAnswerDiverged {
+                Decision::Violated(Evidence::SecondAnswerDiverged(SecondAnswerDiverged {
                     second_answer_msg: r.msg,
                     second_answer_hop: wire.msgs[r.msg].hop,
                     second_answer_ts_us: wire.msgs[r.msg].at_us,
@@ -241,7 +246,7 @@ impl Obligation for SecondAnswerRepeatsTheFirst {
                     first_answer_msg: r.first,
                     first_plan,
                     second_plan,
-                })
+                }))
             };
             out.push(Finding {
                 rule: RuleId::SecondAnswerRepeatsTheFirst,
@@ -285,13 +290,15 @@ impl Obligation for NoNewOfferWhileOfferPending {
                 Some(pending) if seen.unreadable(pending) || seen.unreadable(s.msg) => {
                     Decision::Undecidable(UNREADABLE)
                 }
-                Some(pending) => Decision::Violated(Evidence::OfferWhilePending {
-                    new_offer_msg: s.msg,
-                    new_offer_hop: wire.msgs[s.msg].hop,
-                    new_offer_ts_us: wire.msgs[s.msg].at_us,
-                    pending_offer_msg: pending,
-                    pending_offer_cseq: s.pending_cseq,
-                }),
+                Some(pending) => {
+                    Decision::Violated(Evidence::OfferWhilePending(OfferWhilePending {
+                        new_offer_msg: s.msg,
+                        new_offer_hop: wire.msgs[s.msg].hop,
+                        new_offer_ts_us: wire.msgs[s.msg].at_us,
+                        pending_offer_msg: pending,
+                        pending_offer_cseq: s.pending_cseq,
+                    }))
+                }
             };
             out.push(Finding {
                 rule: RuleId::NoNewOfferWhileOfferPending,

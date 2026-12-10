@@ -6,13 +6,16 @@ use sip_message::sdp_doc;
 
 use sip_message::sdp_doc::SdpOrigin;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, WireView};
 
 use crate::rules::Obligation;
 
 use super::reading::Reading;
 use super::records::OriginStep;
+use crate::verdict::{
+    Decision, Evidence, Finding, PayloadTypeRemapped, ReOfferStreamsDropped, RuleId,
+    SdpOriginDiverged,
+};
 
 /// **RFC 4566 §5.2 / RFC 3264 §8 — every session description an agent sends on
 /// one dialog describes the SAME session, and its `sess-version` counts the
@@ -70,7 +73,7 @@ impl Obligation for SdpOriginContinuity {
             let decision = if ok {
                 Decision::Compliant
             } else {
-                Decision::Violated(Evidence::SdpOriginDiverged {
+                Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged {
                     origin_msg: s.msg,
                     origin_hop: wire.msgs[s.msg].hop,
                     origin_ts_us: wire.msgs[s.msg].at_us,
@@ -81,7 +84,7 @@ impl Obligation for SdpOriginContinuity {
                     body_changed,
                     session_version: now.session_version,
                     prior_session_version: before.session_version,
-                })
+                }))
             };
             out.push(Finding { relayed, ..head(s, decision) });
         }
@@ -163,14 +166,14 @@ impl Obligation for ReOfferMLineCountMonotonic {
                 let decision = if m_lines >= prior_m_lines {
                     Decision::Compliant
                 } else {
-                    Decision::Violated(Evidence::ReOfferStreamsDropped {
+                    Decision::Violated(Evidence::ReOfferStreamsDropped(ReOfferStreamsDropped {
                         re_offer_msg: msg,
                         re_offer_hop: wire.msgs[msg].hop,
                         re_offer_ts_us: wire.msgs[msg].at_us,
                         prior_offer_msg: prior,
                         m_lines,
                         prior_m_lines,
-                    })
+                    }))
                 };
                 out.push(Finding {
                     rule: RuleId::ReOfferMLineCountMonotonic,
@@ -246,14 +249,14 @@ impl Obligation for PayloadTypeMappingStable {
                 let decision = if payload_types.is_empty() {
                     Decision::Compliant
                 } else {
-                    Decision::Violated(Evidence::PayloadTypeRemapped {
+                    Decision::Violated(Evidence::PayloadTypeRemapped(PayloadTypeRemapped {
                         payload_type_msg: mi,
                         payload_type_hop: wire.msgs[mi].hop,
                         payload_type_ts_us: wire.msgs[mi].at_us,
                         payload_types,
                         prior_encodings,
                         encodings,
-                    })
+                    }))
                 };
                 out.push(Finding {
                     rule: RuleId::PayloadTypeMappingStable,

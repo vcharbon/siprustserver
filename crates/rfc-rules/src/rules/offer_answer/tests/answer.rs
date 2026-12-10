@@ -1,6 +1,10 @@
 //! The answer against its offer.
 
 use super::*;
+use crate::verdict::{
+    AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
+    DirectionPairInvalid, RejectedStreamWithoutFormat,
+};
 
 // ---- answer-stream-matches-offer -----------------------------------
 
@@ -27,9 +31,12 @@ fn answer_re_typing_the_stream_is_flagged() {
     ];
     let f = violations(&AnswerStreamMatchesOffer, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::AnswerStreamRetyped {
-        stream_indexes, offered, answered, ..
-    }) = &f[0].decision
+    let Decision::Violated(Evidence::AnswerStreamRetyped(AnswerStreamRetyped {
+        stream_indexes,
+        offered,
+        answered,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -52,7 +59,9 @@ m=audio 60788 RTP/SAVP 8\r\n";
     ];
     let f = violations(&AnswerStreamMatchesOffer, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::AnswerStreamRetyped { offered, .. }) = &f[0].decision else {
+    let Decision::Violated(Evidence::AnswerStreamRetyped(AnswerStreamRetyped { offered, .. })) =
+        &f[0].decision
+    else {
         panic!("{:?}", f[0].decision);
     };
     assert_eq!(offered, &vec!["audio 27500 RTP/AVP".to_string()]);
@@ -94,7 +103,10 @@ m=audio 60790 RTP/SAVP 8\r\n";
     ];
     let f = violations(&AnswerStreamMatchesOffer, &msgs);
     assert_eq!(f.len(), 1, "one answer is one occasion: {f:?}");
-    let Decision::Violated(Evidence::AnswerStreamRetyped { stream_indexes, .. }) = &f[0].decision
+    let Decision::Violated(Evidence::AnswerStreamRetyped(AnswerStreamRetyped {
+        stream_indexes,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -135,12 +147,12 @@ fn an_answer_with_the_offers_stream_count_is_clean() {
 fn an_answer_adding_a_stream_is_flagged() {
     let f = violations(&AnswerMLineCountMatchesOffer, &one_round(OFFER_1AUDIO, ANSWER_2MEDIA));
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::AnswerMLineCountDiffers {
+    let Decision::Violated(Evidence::AnswerMLineCountDiffers(AnswerMLineCountDiffers {
         offer_m_lines,
         answer_m_lines,
         answered_streams,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -200,8 +212,11 @@ fn an_answer_rewriting_the_t_line_is_flagged() {
     let answer = ANSWER_1AUDIO.replace("t=0 0", "t=100 200");
     let f = violations(&AnswerTLineEqualsOffer, &one_round(OFFER_1AUDIO, &answer));
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::AnswerTLineDiffers { offer_t_line, answer_t_line, .. }) =
-        &f[0].decision
+    let Decision::Violated(Evidence::AnswerTLineDiffers(AnswerTLineDiffers {
+        offer_t_line,
+        answer_t_line,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -229,12 +244,12 @@ m=audio 50002 RTP/AVP 0\r\n\
 a=sendrecv\r\n";
     let f = violations(&AnswerMediaTypeMatchesOffer, &one_round(OFFER_2MEDIA, swapped));
     assert_eq!(f.len(), 1, "one answer is one occasion: {f:?}");
-    let Decision::Violated(Evidence::AnswerMediaTypeMismatched {
+    let Decision::Violated(Evidence::AnswerMediaTypeMismatched(AnswerMediaTypeMismatched {
         stream_indexes,
         offered_types,
         answered_types,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -258,11 +273,11 @@ fn an_answer_of_sendonly_to_sendonly_is_flagged() {
     let answer = ANSWER_1AUDIO.replace("a=sendrecv", "a=sendonly");
     let f = violations(&DirectionPairValid, &one_round(&offer, &answer));
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::DirectionPairInvalid {
+    let Decision::Violated(Evidence::DirectionPairInvalid(DirectionPairInvalid {
         offered_directions,
         answered_directions,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -292,8 +307,10 @@ fn a_bare_answer_block_reads_as_sendrecv() {
     let answer = ANSWER_1AUDIO.replace("a=sendrecv\r\n", "");
     let f = violations(&DirectionPairValid, &one_round(&offer, &answer));
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::DirectionPairInvalid { answered_directions, .. }) =
-        &f[0].decision
+    let Decision::Violated(Evidence::DirectionPairInvalid(DirectionPairInvalid {
+        answered_directions,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -322,11 +339,11 @@ fn a_session_level_offer_direction_is_judged() {
     let answer = ANSWER_1AUDIO.replace("a=sendrecv", "a=sendonly");
     let f = violations(&DirectionPairValid, &one_round(&offer, &answer));
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::DirectionPairInvalid {
+    let Decision::Violated(Evidence::DirectionPairInvalid(DirectionPairInvalid {
         offered_directions,
         answered_directions,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -349,11 +366,11 @@ fn a_bare_rejection_is_flagged() {
     let answer = ANSWER_1AUDIO.replace("m=audio 50000 RTP/AVP 0 96", "m=audio 0 RTP/AVP");
     let f = violations(&RejectedStreamMinimalAnswer, &one_round(OFFER_1AUDIO, &answer));
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::RejectedStreamWithoutFormat {
+    let Decision::Violated(Evidence::RejectedStreamWithoutFormat(RejectedStreamWithoutFormat {
         stream_indexes,
         rejected_rows,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };

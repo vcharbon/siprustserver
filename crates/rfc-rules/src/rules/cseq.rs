@@ -116,11 +116,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use sip_message::header::{same_branch, SentBy};
 use sip_message::sniff::{self, OriginVia};
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, Msg, WireView};
 
 use super::correlation::Parties;
 use super::Obligation;
+use crate::verdict::{AckCseqUnmatched, Decision, Evidence, Finding, RuleId};
 use records::{Ack, Request, Response};
 
 mod records;
@@ -275,14 +275,14 @@ impl Obligation for AckCseqMatchesInvite {
                     out.push(head(Decision::Compliant));
                     continue;
                 }
-                out.push(head(Decision::Violated(Evidence::AckCseqUnmatched {
+                out.push(head(Decision::Violated(Evidence::AckCseqUnmatched(AckCseqUnmatched {
                     ack_msg: ack.msg,
                     ack_hop: ack.hop,
                     ack_ts_us: ack.ts_us,
                     ack_cseq: ack.cseq,
                     invite_cseqs: known.clone(),
                     from_tag: key.from_tag.to_string(),
-                })));
+                }))));
             }
         }
         out.sort_by_key(|f| f.anchor);
