@@ -12,6 +12,10 @@ table's view), `sip-net-testkit/src/hold.rs` (which datagrams a random fault mod
 
 ## Providers agree
 
+A load call's store keeps a UA's departures only while one of the UA's own early dialogs is
+open, plus the departure of any request with a lost copy sent under a tag that opened an early
+dialog.
+
 On the same call, run on one thread with no copy held or duplicated and every copy of a message
 within 64·T1 of the one before, the two providers state the same copies of the lost messages in
 the same order, so every explanation answers alike (`loadgen` `tests/it/loss_views.rs`). The
