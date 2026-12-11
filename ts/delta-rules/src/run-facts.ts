@@ -3,7 +3,7 @@
  * actor received, sent and opened with, joined to a probe by the document step
  * it rides.
  */
-import { type Classifier, Wire } from "@sip/pipeline"
+import { type Classifier, type Probe, Wire } from "@sip/pipeline"
 
 /** The run's per-leg facts and the leg each document step rides. */
 export interface RunFacts {
@@ -69,6 +69,23 @@ export const optionsAcrossLegs = (facts: RunFacts): boolean => {
     [...byLeg].filter(([, datagrams]) => datagrams.some((d) => d.method === "OPTIONS")).map(([leg]) => leg)
   const receivers = legsWithOptions(facts.run.receptions)
   return legsWithOptions(facts.run.sent).some((sender) => receivers.some((receiver) => receiver !== sender))
+}
+
+/**
+ * Whether the BYE the stray `s` names reached its leg's actor where its sender
+ * may send one (RFC 3261 §15): after a final to an INVITE that actor received,
+ * or after an INVITE it took from that sender, the early dialog's UAC. The BYE
+ * is the one the leg received under the stray's CSeq number, else the one its
+ * step claimed. False where the run states no such BYE.
+ */
+export const byeMayEndDialog = (facts: RunFacts, s: Probe.ShapeProbe): boolean => {
+  const leg = s.stray?.leg ?? facts.legOfStep.get(s.step)
+  const received = leg === undefined ? [] : facts.run.receptions.get(leg) ?? []
+  const at = received.findIndex((r) =>
+    r.method === "BYE" && (s.stray === undefined ? r.step === s.step : r.cseq === s.stray.cseq)
+  )
+  return at >= 0 &&
+    received.slice(0, at).some((r) => r.method === "INVITE" || (r.cseqMethod === "INVITE" && (r.status ?? 0) >= 200))
 }
 
 /**

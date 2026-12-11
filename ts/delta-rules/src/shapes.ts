@@ -59,13 +59,9 @@ export const substituted = (s: ShapeProbe, row: Substitution): boolean => {
   return row.cseq === undefined || statusOf(s.scope, row.cseq) !== undefined
 }
 
-/** The class bucket a final falls in: 2xx, 3xx, or 4xx and 5xx as one; `undefined` outside them. */
-export const finalClassBucket = (status: number): number | undefined => {
-  if (status >= 200 && status <= 299) return 2
-  if (status >= 300 && status <= 399) return 3
-  if (status >= 400 && status <= 599) return 4
-  return undefined
-}
+/** The class a final falls in, its first digit (RFC 3261 §7.2): 2 to 6; `undefined` outside 200 to 699. */
+export const finalClassBucket = (status: number): number | undefined =>
+  status >= 200 && status <= 699 ? Math.floor(status / 100) : undefined
 
 /** How long an INVITE server transaction may answer in before it owes a 100 (RFC 3261 §17.2.1). */
 export const TRYING_DEADLINE_MS = 200

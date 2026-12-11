@@ -6,6 +6,7 @@
  * lets the stack report progress first.
  */
 import { strays, substitution } from "@sip/delta-rules/families"
+import { byeMayEndDialog } from "@sip/delta-rules/run-facts"
 import { statusOf } from "@sip/delta-rules/scope"
 import { autoAnswered, message, statusSubstitution, stray, substituted, TRYING_DEADLINE_MS } from "@sip/delta-rules/shapes"
 import { type RfcFacts, referTerminalNotifyAt } from "./facts.js"
@@ -24,12 +25,12 @@ export const [prackAutomaticStray]: ReadonlyArray<RfcRow> = strays<RfcFacts>({
 export const byeTeardownCrossStray: RfcRow = {
   id: "bye-teardown-cross-stray",
   on: { kind: "shape", family: ["serviced-stray"] },
-  rfc: "RFC 3261 §15.1.2",
+  rfc: "RFC 3261 §15, §15.1.2",
   why:
     "The relayed teardown BYE reaches an endpoint whose script never expected it and is " +
-    "auto-answered 200 (RFC 3261 §15.1.2): both ends released at once and the captured side " +
-    "absorbed the cross, or the capture missed the datagram. Every leg ends and the CDR is written.",
-  shape: (s) => autoAnswered(s, "BYE")
+    "auto-answered 200 (RFC 3261 §15.1.2): both ends released at once, or the capture missed the " +
+    "datagram. Only where §15 lets its sender BYE; one on the early dialog of the INVITE it owes a final stays visible.",
+  shape: (s, facts) => autoAnswered(s, "BYE") && byeMayEndDialog(facts.facts, s)
 }
 
 export const ackCopyRelayedOnce: RfcRow = {

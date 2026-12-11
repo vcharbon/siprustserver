@@ -59,12 +59,12 @@ export const capabilitySetAddedByStack: RfcRow = {
   on: { kind: "header", family: ADVERTISEMENT },
   rfc: "RFC 3261 §20.1, §20.5, §20.37",
   why:
-    "The replay advertises more than the capture and drops nothing: a set widened or minted. An " +
-    "advertisement states its sender's own capabilities (RFC 3261 §20.1, §20.5, §20.37), so a " +
-    "stack answering in its own name may state more than the captured one.",
+    "The replay advertises more than the capture and drops nothing, no relay input carrying it: the " +
+    "stack's own set, as on the 200 it sends back to an OPTIONS as that leg's UAS (RFC 3261 " +
+    "§11.2, §20.1, §20.5, §20.37). A peer's set relayed where the capture dropped it stays visible.",
   header: (h) => {
     const d = delta(h)
-    return d !== undefined && d.added.length > 0 && d.removed.length === 0
+    return d !== undefined && d.added.length > 0 && d.removed.length === 0 && (!h.inbound || h.driven !== true)
   }
 }
 

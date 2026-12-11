@@ -751,7 +751,7 @@ const CAPABILITY: ReadonlyArray<RfcFixture> = [
     named: [{ probe: relayedAllow("s20"), facts: factsWith({ releasedLegSteps: new Set(["s20"]) }) }],
     visible: [{
       defect: "the peer's advertisement carried on a response before its leg released, where the capture stated none",
-      leftTo: "capability-set-added-by-stack",
+      leftTo: undefined,
       probe: relayedAllow("s17"),
       facts: factsWith({ releasedLegSteps: new Set(["s20"]) })
     }]
