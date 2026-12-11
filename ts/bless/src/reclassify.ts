@@ -82,7 +82,7 @@ const restate = (
   }
   if (rfc.inherited.length > 0) {
     said.push(
-      `${rfc.inherited.length} RFC charge(s) are a peer's own, relayed unchanged ` +
+      `${rfc.inherited.length} RFC charge(s) are a peer's own, carried from its leg ` +
         `(${RfcInherit.RFC_INHERITED}: ${RfcInherit.rulesOf(rfc.inherited).join(", ")})`
     )
   }
