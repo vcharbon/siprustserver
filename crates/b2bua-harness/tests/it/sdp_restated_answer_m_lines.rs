@@ -2,9 +2,10 @@
 //! reaches its offerer with exactly the m-lines of the offer it answers, where
 //! the B2BUA restates the answer, its author no longer continuing the `o=`
 //! line the offerer holds (RFC 3264 §8), or restated the offer. A larger offer
-//! that reached a party first and was refused (RFC 3261 §14.1) adds none; a
-//! final after a reliable provisional answered repeats the last description
-//! the offerer received, an open larger offer included.
+//! that reached a party first and was refused (RFC 3261 §14.1) adds none. A
+//! final after a reliable provisional answered carries no description where
+//! an offer left toward the offerer after that answer, open or refused (RFC
+//! 3264 §8, RFC 6337 §3.1.1).
 //!
 //! A test whose party breaks its own origin's continuity on purpose waives
 //! `sdp-origin-continuity` on that party alone, never on the B2BUA.
@@ -16,10 +17,12 @@ use std::time::Duration;
 
 use b2bua_harness::{settle_until, stated_by_response, B2buaScene, B2buaSut, BOB_PORT};
 use scenario_harness::{
-    Agent, Dialog, Harness, ServerTxn, WaiverScope, SIMULATED_TRANSIT_DELAY_MS,
+    Agent, Dialog, Harness, InDialogTxn, ServerTxn, WaiverScope, SIMULATED_TRANSIT_DELAY_MS,
 };
 use sip_message::generators::InDialogMethod;
+use sip_message::header::HeaderName;
 use sip_message::sniff;
+use sip_message::types::SipResponse;
 use sip_net_testkit::SendDelay;
 
 fn body_of(txn: &ServerTxn) -> String {
@@ -212,14 +215,58 @@ const HELD: Duration = Duration::from_millis(SIMULATED_TRANSIT_DELAY_MS / 2);
 /// which alice PRACKs, and repeats his answer in his 200, which the fabric
 /// holds. His audio+video UPDATE offer, legal once the reliable answer is
 /// PRACKed (RFC 3311 §5.1), reaches the stack first and alice as written; she
-/// holds it open. bob's 200 then reaches alice repeating that UPDATE's offer
-/// byte for byte, the last description she received on the dialog (RFC 3262
-/// §5, RFC 3264 §8), and she answers his UPDATE.
+/// holds it open. bob's 200 then reaches alice with no description: she holds
+/// bob's reliable answer, an offer sent after it (RFC 3264 §8, RFC 6337
+/// §3.1.1). She then answers his UPDATE.
 #[tokio::test(start_paused = true)]
-async fn a_final_crossed_by_the_answerers_larger_offer_repeats_that_offer() {
+async fn a_final_crossed_by_the_answerers_open_offer_carries_no_description() {
+    let s = final_crossed_by_a_larger_offer("sdp-restated-final-crossed-by-a-larger-offer").await;
+    assert_no_description(&s.ok);
+    let a3 = alice(3, &(audio(10002) + &video(10004)));
+    let CrossedFinal { s, alice_dialog, mut update, mut alice_update, .. } = s;
+    alice_update.respond(200, "OK").with_sdp(&a3).await;
+    let answered = update.expect(200).await;
+    assert_eq!(answered.sdp(), Some(a3.as_bytes()), "alice's answer as written");
+    hang_up(s, alice_dialog).await;
+}
+
+/// The same call, alice refusing bob's UPDATE offer 488 once his 200 reached
+/// her: that 200 still carries no description, the refused offer having been
+/// sent after the answer she holds.
+#[tokio::test(start_paused = true)]
+async fn a_final_crossed_by_an_offer_refused_after_it_carries_no_description() {
+    let s = final_crossed_by_a_larger_offer("sdp-restated-final-crossed-by-a-refused-offer").await;
+    assert_no_description(&s.ok);
+    let CrossedFinal { s, alice_dialog, mut update, mut alice_update, .. } = s;
+    alice_update.respond(488, "Not Acceptable Here").await;
+    update.expect(488).await;
+    hang_up(s, alice_dialog).await;
+}
+
+/// `ok` carries no body, so no description: no `Content-Type` either.
+fn assert_no_description(ok: &SipResponse) {
+    assert_eq!(String::from_utf8_lossy(ok.body()), "", "no description");
+    assert_eq!(ok.raw(HeaderName::ContentType).next(), None, "no Content-Type");
+}
+
+/// The call [`final_crossed_by_a_larger_offer`] leaves: alice's 200 to her
+/// re-INVITE, ACKed, with bob's UPDATE offer open at her.
+struct CrossedFinal {
+    s: B2buaScene,
+    alice_dialog: Dialog,
+    ok: SipResponse,
+    update: InDialogTxn,
+    alice_update: ServerTxn,
+}
+
+/// alice re-offers audio alone with `100rel`; bob answers in a reliable 183,
+/// which alice PRACKs, and repeats his answer in his 200, which the fabric
+/// holds. His audio+video UPDATE offer reaches the stack first and alice as
+/// written; she holds it open, then receives bob's 200 and ACKs it.
+async fn final_crossed_by_a_larger_offer(name: &str) -> CrossedFinal {
     const ANSWER_ORIGIN: &str = "o=bob 7 2 IN IP4 192.0.2.20";
     let h = Harness::with_transit_delay_and_send_delay(
-        "sdp-restated-final-crossed-by-a-larger-offer",
+        name,
         SIMULATED_TRANSIT_DELAY_MS,
         hold_bobs_final_repeating(ANSWER_ORIGIN),
     );
@@ -252,22 +299,12 @@ async fn a_final_crossed_by_the_answerers_larger_offer_repeats_that_offer() {
 
     at_bob.respond(200, "OK").with_sdp(&b2).await;
     let larger = bob(3, &(audio(20002) + &video(20004)));
-    let mut update = bob_dialog.request(InDialogMethod::Update, Some(&larger)).await;
-    let mut alice_update = s.alice.receive("UPDATE").await;
+    let update = bob_dialog.request(InDialogMethod::Update, Some(&larger)).await;
+    let alice_update = s.alice.receive("UPDATE").await;
     assert_eq!(body_of(&alice_update), larger, "bob's UPDATE offer as written");
 
     let ok = reinvite.expect(200).await;
-    assert_eq!(
-        String::from_utf8_lossy(ok.body()),
-        larger,
-        "bob's final repeating his open UPDATE offer, the last description alice received",
-    );
     alice_dialog.ack_for(cseq, None).await;
     s.bob.receive("ACK").await;
-
-    let a3 = alice(3, &(audio(10002) + &video(10004)));
-    alice_update.respond(200, "OK").with_sdp(&a3).await;
-    let answered = update.expect(200).await;
-    assert_eq!(answered.sdp(), Some(a3.as_bytes()), "alice's answer as written");
-    hang_up(s, alice_dialog).await;
+    CrossedFinal { s, alice_dialog, ok, update, alice_update }
 }
