@@ -788,6 +788,7 @@ fn copies_of_the_2xx_after_our_ack_stay_a_mismatch_on_the_rfc_cadence() {
     assert_eq!(charged.len(), 1, "three copies after our ACK: {charged:#?}");
 }
 
+mod cancel_copies;
 mod late_rung;
 mod repeat_identity;
 mod sut_acks;
