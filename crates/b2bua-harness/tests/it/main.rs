@@ -312,6 +312,7 @@ mod stray_flood_spares_live_calls;
 mod suppress_18x;
 mod surrogate_pair_display_name;
 mod tagless_request_on_a_live_call;
+mod target_refresh;
 mod teardown_advertisement_relay;
 mod teardown_header_relay;
 mod teardown_races;
