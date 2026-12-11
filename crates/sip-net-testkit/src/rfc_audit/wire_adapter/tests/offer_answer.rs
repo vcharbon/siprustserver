@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod loss;
+
 const T38_OFFER: &str = "v=0\r\n\
 o=alice 424242 2 IN IP4 10.0.0.1\r\n\
 s=-\r\n\
