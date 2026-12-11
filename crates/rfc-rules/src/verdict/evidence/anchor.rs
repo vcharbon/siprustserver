@@ -15,7 +15,7 @@ impl Evidence {
     pub fn anchor(&self) -> usize {
         match self {
             Evidence::Cancelled { response_msg, .. } => *response_msg,
-            Evidence::Unacked { provisional_msg, .. }
+            Evidence::Unacked(super::Unacked { provisional_msg, .. })
             | Evidence::Overlapping { provisional_msg, .. }
             | Evidence::RseqGap { provisional_msg, .. } => *provisional_msg,
             Evidence::UnknownRack { prack_msg, .. }

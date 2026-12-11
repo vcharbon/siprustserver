@@ -24,20 +24,7 @@ pub enum Evidence {
         gap_us: u64,
     },
     /// The reliable provisional the UAC took and never PRACKed.
-    Unacked {
-        /// Index into the view's `msgs` of the provisional the emitter took.
-        provisional_msg: usize,
-        provisional_hop: usize,
-        provisional_ts_us: u64,
-        /// The provisional's `RSeq` — what the missing PRACK's RAck would name.
-        rseq: u64,
-        status: u16,
-        /// How long the dialog stayed observably alive after the provisional
-        /// arrived, microseconds: the time the UAC demonstrably had to PRACK
-        /// in. At least the rule's window, or (in an open observation) there
-        /// is no hit.
-        window_us: u64,
-    },
+    Unacked(Unacked),
     /// The dialog-creating 2xx the UAC took and never ACKed.
     NoAck(NoAck),
     /// The PRACK whose `RAck` CSeq-num names an INVITE its sender never opened.
@@ -1264,6 +1251,7 @@ pub enum Evidence {
 mod ack;
 mod anchor;
 mod offer_answer;
+mod prack;
 mod remote_target;
 mod streams;
 
@@ -1274,5 +1262,6 @@ pub use offer_answer::{
     OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
     RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged,
 };
+pub use prack::Unacked;
 pub use remote_target::RemoteTargetDiverged;
 pub use streams::{RelayedPlan, StreamsRevived};

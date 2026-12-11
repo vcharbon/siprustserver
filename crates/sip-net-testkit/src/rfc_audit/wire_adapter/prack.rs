@@ -7,7 +7,15 @@ pub(super) const LIVE: &[Live] = &[
         RuleId::UnackedReliableProvisional,
         prack_lost,
         unacked_reliable_provisional,
-    ),
+    )
+    .admits(owed_on_a_live_invite),
+    Live::emitter_unless(
+        RuleId::UnackedReliableProvisional,
+        prack_lost,
+        unacked_reliable_provisional,
+    )
+    .advisory()
+    .admits(met_a_cancelled_invite),
     Live::emitter(RuleId::RackWithoutKnownInvite, rack_without_known_invite),
     Live::emitter(RuleId::NoOverlappingReliableProvisionals, no_overlapping_reliable_provisionals),
     Live::emitter(RuleId::NonContiguousRseq, non_contiguous_rseq),
@@ -50,8 +58,11 @@ pub(super) const LIVE: &[Live] = &[
 /// ([`rfc_rules::loss::prack_missing`]), off the reliable provisional the lane
 /// sent.
 fn prack_lost(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
-    let Decision::Violated(rfc_rules::Evidence::Unacked { provisional_msg, rseq, .. }) =
-        &f.decision
+    let Decision::Violated(rfc_rules::Evidence::Unacked(rfc_rules::Unacked {
+        provisional_msg,
+        rseq,
+        ..
+    })) = &f.decision
     else {
         return Explanation::NotExplained;
     };
@@ -61,9 +72,36 @@ fn prack_lost(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) 
     rfc_rules::loss::prack_missing(facts, &provisional, *rseq)
 }
 
+/// An unPRACKed reliable provisional that reached the UAC after its own CANCEL
+/// left, on an INVITE then ended by a non-2xx final within 64·T1 of that
+/// CANCEL: RFC 3262 §4 still asks the PRACK, but RFC 3261 §9.1 had the
+/// CANCEL end the INVITE and the final shows it did, so this arm advises. A
+/// 2xx winning over the CANCEL, or no final in time, gates.
+fn met_a_cancelled_invite(f: &rfc_rules::Finding) -> bool {
+    let Decision::Violated(rfc_rules::Evidence::Unacked(rfc_rules::Unacked {
+        cancel_ts_us: Some(cancel),
+        final_status: Some(status),
+        final_ts_us: Some(final_at),
+        ..
+    })) = &f.decision
+    else {
+        return false;
+    };
+    *status >= 300 && final_at.saturating_sub(*cancel) <= rfc_rules::rules::T1_64_US
+}
+
+/// Every other unPRACKed reliable provisional: it gates.
+fn owed_on_a_live_invite(f: &rfc_rules::Finding) -> bool {
+    !met_a_cancelled_invite(f)
+}
+
 fn unacked_reliable_provisional(f: &rfc_rules::Finding, cid: &str) -> String {
     let (rseq, status) = match &f.decision {
-        Decision::Violated(rfc_rules::Evidence::Unacked { rseq, status, .. }) => (*rseq, *status),
+        Decision::Violated(rfc_rules::Evidence::Unacked(rfc_rules::Unacked {
+            rseq,
+            status,
+            ..
+        })) => (*rseq, *status),
         _ => (0, 0),
     };
     format!(

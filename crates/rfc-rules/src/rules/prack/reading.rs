@@ -65,6 +65,12 @@ pub(super) struct Reading<'a> {
     /// (UAC's user agent, Call-ID, INVITE CSeq number) → when the INVITE's
     /// first final reached the UAC. A CANCEL ends nothing (RFC 3262 §4).
     pub(super) final_at: BTreeMap<(&'a str, &'a str, u32), u64>,
+    /// The same key → the status of that first final.
+    pub(super) final_status: BTreeMap<(&'a str, &'a str, u32), u16>,
+    /// (UAC's user agent, Call-ID, INVITE CSeq number) → when that agent first
+    /// SENT a CANCEL of the INVITE (RFC 3261 §9.1: the CANCEL's CSeq number is
+    /// the INVITE's).
+    pub(super) cancelled_at: BTreeMap<(&'a str, &'a str, u32), u64>,
     /// (UAC's user agent, Call-ID, dialog's To tag) → when the responder's BYE on that
     /// dialog first reached the UAC: before the INVITE's final, it ended the
     /// early dialog, and nothing rides it after (RFC 3261 §15.1.2).
@@ -182,6 +188,12 @@ impl<'a> Reading<'a> {
                 let at = self.bye_ended_at.entry(key).or_insert(msg.at_us);
                 *at = (*at).min(msg.at_us);
             }
+        } else if msg.is_request("CANCEL") {
+            let at = self
+                .cancelled_at
+                .entry((sender, msg.call_id.as_str(), msg.cseq))
+                .or_insert(msg.at_us);
+            *at = (*at).min(msg.at_us);
         } else if msg.is_request("PRACK") {
             let rack = head.and_then(rack_of);
             let dialog = msg.to_tag.as_deref().unwrap_or_default();
@@ -211,7 +223,7 @@ impl<'a> Reading<'a> {
                 return;
             }
             if status >= 200 {
-                self.answered_finally(taker, msg.call_id.as_str(), msg.cseq, msg.at_us);
+                self.answered_finally((taker, msg.call_id.as_str(), msg.cseq), msg.at_us, status);
                 return;
             }
             let Some(head) = head else { return };
@@ -380,9 +392,11 @@ impl<'a> Reading<'a> {
         [to, by].into_iter().flatten().any(|at| *at > after && *at < before)
     }
 
-    fn answered_finally(&mut self, uac: &'a str, call: &'a str, cseq: u32, ts_us: u64) {
-        let at = self.final_at.entry((uac, call, cseq)).or_insert(ts_us);
-        *at = (*at).min(ts_us);
+    fn answered_finally(&mut self, key: (&'a str, &'a str, u32), ts_us: u64, status: u16) {
+        if self.final_at.get(&key).is_none_or(|at| ts_us < *at) {
+            self.final_at.insert(key, ts_us);
+            self.final_status.insert(key, status);
+        }
     }
 
     /// The INVITE CSeq numbers the user agent `agent` opened on `call`.

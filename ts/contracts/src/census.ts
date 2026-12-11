@@ -82,7 +82,12 @@ export const UnackedHit = Schema.Struct({
   provisional_ts_us: Schema.Int,
   rseq: Schema.Int,
   status: Schema.Int,
-  window_us: Schema.Int
+  window_us: Schema.Int,
+  /** When the UAC's own CANCEL of the INVITE left, where before the provisional arrived. */
+  cancel_ts_us: Schema.optionalKey(Schema.Int),
+  /** The status of the INVITE's first final at the UAC, and when it arrived. */
+  final_status: Schema.optionalKey(Schema.Int),
+  final_ts_us: Schema.optionalKey(Schema.Int)
 })
 export interface UnackedHit extends Schema.Schema.Type<typeof UnackedHit> {}
 

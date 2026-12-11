@@ -345,7 +345,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
             1_000..=9_999 => "gap <10ms",
             _ => "gap >=10ms",
         },
-        Evidence::Unacked { window_us, .. } => match window_us {
+        Evidence::Unacked(rfc_rules::Unacked { window_us, .. }) => match window_us {
             0..=1_999_999 => "window <2s",
             2_000_000..=9_999_999 => "window <10s",
             _ => "window >=10s",

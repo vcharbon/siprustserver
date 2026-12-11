@@ -32,6 +32,7 @@ pub mod wire;
 pub use registry::RuleId;
 pub use verdict::{
     Decision, Evidence, Finding, Population, RelayedPlan, RemoteTargetDiverged, StreamsRevived,
+    Unacked,
 };
 pub use wire::{Endpoint, Kind, Msg, Observation, WireView};
 
