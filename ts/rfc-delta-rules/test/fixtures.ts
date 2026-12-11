@@ -940,7 +940,11 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
     id: "bye-teardown-cross-stray",
     named: [
       { probe: servicedBye("A"), facts: ranWith({}, { receptions: { A: [answering180, answering200, BYE_2] }, sent: CALLER_INVITED }) },
-      { probe: servicedBye("B"), facts: ranWith({}, { receptions: { B: [{ method: "INVITE", cseqMethod: "INVITE", cseq: 1 }, BYE_2] } }) }
+      { probe: servicedBye("B"), facts: ranWith({}, { receptions: { B: [{ method: "INVITE", cseqMethod: "INVITE", cseq: 1 }, BYE_2] } }) },
+      {
+        probe: shape({ shape: "serviced-stray", method: "BYE", action: "auto-reacted" }, undefined, "s24"),
+        facts: ranWith({ s24: "B" }, { receptions: { B: [{ step: "s3", method: "INVITE", cseqMethod: "INVITE", cseq: 1 }, BYE_2] } })
+      }
     ],
     visible: [
       { defect: "a BYE the system sent that no endpoint answered on its own", leftTo: undefined, probe: shape({ shape: "extra-message", method: "BYE" }) },
@@ -950,7 +954,16 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
         probe: servicedBye("A"),
         facts: ranWith({}, { receptions: { A: [answering180, BYE_2] }, sent: CALLER_INVITED })
       },
-      { defect: "a serviced BYE the run states on no leg", leftTo: undefined, probe: servicedBye("A") }
+      { defect: "a serviced BYE the run states on no leg", leftTo: undefined, probe: servicedBye("A") },
+      {
+        defect: "a serviced BYE its step places on the caller's early dialog, one of the BYEs no step claimed there coming before any final",
+        leftTo: undefined,
+        probe: shape({ shape: "serviced-stray", method: "BYE", action: "auto-reacted" }, undefined, "s11"),
+        facts: ranWith({ s11: "A" }, {
+          receptions: { A: [answering180, BYE_2, answering200, { method: "BYE", cseqMethod: "BYE", cseq: 3 }] },
+          sent: CALLER_INVITED
+        })
+      }
     ]
   },
   {
