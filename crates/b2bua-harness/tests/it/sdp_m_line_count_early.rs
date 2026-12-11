@@ -206,13 +206,16 @@ async fn a_final_after_an_early_update_reaches_the_caller_as_the_session_it_hold
 }
 
 /// The same call, bob's 2xx to the INVITE stating a changed session, the next
-/// version with one stream more (RFC 3261 §13.2.1 forbids it): the caller
-/// ignores it, so alice receives the UPDATE's answer she holds, unchanged.
+/// version with his audio moved and one stream more (RFC 3261 §13.2.1
+/// forbids it): the caller ignores it, so alice receives the UPDATE's answer
+/// she holds, unchanged.
 #[tokio::test(start_paused = true)]
 async fn a_final_changing_the_session_after_an_early_update_reaches_the_caller_unchanged() {
     let s = B2buaScene::new("sdp-m-line-count-changed-final-after-early-update").await;
     waive_on(&s, "second-answer-repeats-the-first", "bob");
-    let changed = bob(3, &format!("{AUDIO_VIDEO}m=audio 20004 RTP/AVP 0\r\n"));
+    let moved =
+        "m=audio 20004 RTP/AVP 0\r\nm=video 20002 RTP/AVP 96\r\nm=audio 20006 RTP/AVP 0\r\n";
+    let changed = bob(3, moved);
     let (ok, alice_dialog) = final_after_an_early_update(&s, &changed).await;
     let held = bob(2, AUDIO_VIDEO);
     assert_eq!(String::from_utf8_lossy(ok.body()), held, "the UPDATE's answer alice holds");
