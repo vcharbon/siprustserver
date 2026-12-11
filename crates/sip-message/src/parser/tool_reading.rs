@@ -170,6 +170,31 @@ Content-Type: multipart/mixed;boundary=b1\r\n\
 Content-Length: 66\r\n\r\n\
 --b1\r\nContent-Type: text/plain\r\nContent-Length: xx\r\n\r\nab\r\n--b1--\r\n";
 
+    /// A `multipart/mixed;boundary=b1` body whose part states a Content-Length
+    /// that is no number.
+    const PARTS_NOT_A_LENGTH: &str =
+        "--b1\r\nContent-Type: text/plain\r\nContent-Length: xx\r\n\r\nab\r\n--b1--\r\n";
+
+    /// An INVITE whose head adds `fields` over `body`.
+    fn invite_carrying(fields: &str, body: &str) -> String {
+        let head = format!("Max-Forwards: 70\r\n{fields}Content-Length: {}\r\n\r\n", body.len());
+        INVITE_NO_MAX_FORWARDS.replace("Content-Length: 0\r\n\r\n", &head) + body
+    }
+
+    #[test]
+    fn a_request_sets_aside_only_a_typed_body_refusal() {
+        let reading = ToolReading::plain_rfc();
+        let typed =
+            invite_carrying("Content-Type: multipart/mixed;boundary=b1\r\n", PARTS_NOT_A_LENGTH);
+        assert!(reading.parse(typed.as_bytes()).is_err(), "the plain parse refuses the body");
+        let (_, aside) = reading.parse_body_aside(typed.as_bytes()).expect("the head reads");
+        let aside = aside.expect("the body is set aside");
+        assert!(aside.reason.contains("Content-Length"), "{}", aside.reason);
+        let untyped = invite_carrying("", PARTS_NOT_A_LENGTH);
+        let refused = reading.parse_body_aside(untyped.as_bytes()).expect_err("RFC 3261 §20.15");
+        assert!(refused.reason.contains("no Content-Type"), "{}", refused.reason);
+    }
+
     #[test]
     fn a_message_past_the_datagram_bound_is_refused_whatever_its_body_reads() {
         let raw = OK_PART_NOT_A_LENGTH.as_bytes();
