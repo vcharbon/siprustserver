@@ -11,7 +11,11 @@
  */
 import { Wire } from "@sip/contracts"
 
-/** RFC 3261 compact forms of the header names the tier model names. */
+/**
+ * The compact forms of header names (RFC 3261 §7.3.3, §20), and those the RFCs
+ * defining the header state: RFC 3515 (r), RFC 3892 (b), RFC 6665 (o, u),
+ * RFC 4028 (x), RFC 8224 (y), RFC 3841 (a, j, d).
+ */
 const COMPACT: Record<string, string> = {
   v: "via",
   i: "call-id",
@@ -26,7 +30,12 @@ const COMPACT: Record<string, string> = {
   r: "refer-to",
   b: "referred-by",
   o: "event",
-  x: "session-expires"
+  u: "allow-events",
+  x: "session-expires",
+  y: "identity",
+  a: "accept-contact",
+  j: "reject-contact",
+  d: "request-disposition"
 }
 
 /** Whether two header-name spellings name the same header. */
