@@ -51,9 +51,9 @@ export const ruleHits = Effect.fn("Backfill.ruleHits")(function*(limit: number) 
 })
 
 /**
- * The main errors of the runs of `lane` (every lane where absent) — of run
- * `runId` alone, measured again whatever its rows hold, where it names one —
- * then the standing cuts' refusals.
+ * The main errors of the runs of `lane` (every lane where absent), then the
+ * standing cuts' refusals; where `runId` names a run, that run's main errors
+ * alone, measured again whatever its rows hold.
  */
 export const calls = Effect.fn("Backfill.calls")(function*(
   paths: Paths,
@@ -86,7 +86,7 @@ export const calls = Effect.fn("Backfill.calls")(function*(
     if (measured % 200 === 0) yield* Console.log(`[store] measured ${measured}…`)
   }
 
-  const standing = yield* refusals.standing
+  const standing = runId === undefined ? yield* refusals.standing : []
   let recorded = 0
   let firstTime = 0
   let refused = 0

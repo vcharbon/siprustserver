@@ -204,6 +204,7 @@ const backfillCalls = Effect.fn("Store.backfillCalls")(function*(
       `${done.errors.gone} of ${done.errors.pending} ${runId === undefined ? "unmeasured" : "named"} run(s) ` +
       "have no readable bundle left"
   )
+  if (runId !== undefined) return
   const { firstTime, recorded, refused, standing } = done.refusals
   yield* Console.log(
     `[store] refusals: ${recorded} capture(s) recorded (${firstTime} for the first time), ` +
@@ -428,7 +429,7 @@ export const verbs = <E, R>(facts: CliFacts, rootPaths: Effect.Effect<Paths, E, 
         Flag.optional
       ),
       run: Flag.integer("run").pipe(
-        Flag.withDescription("Measure this run's main errors again, whatever its rows hold, in place of the unmeasured runs"),
+        Flag.withDescription("Measure this run's main errors again, whatever its rows hold, and nothing else"),
         Flag.optional
       )
     },
