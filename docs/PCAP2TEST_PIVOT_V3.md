@@ -227,7 +227,11 @@ message (a reliable provisional, its PRACK, an UPDATE before the final) takes no
 fork's own 2xx and the ACK for it.
 
 **An `early` id names one fork.** A response `send` answers under it, minting the fork's To-tag;
-an `expect` gates on it, so only the named fork's tag satisfies the step. A request a leg sends
+an `expect` gates on it, so only the named fork's tag satisfies the step. A non-2xx INVITE final
+ends every early dialog (§12.3), so its expect also takes it under the tag of any fork the leg
+learned, or under a tag no provisional of the leg rang when the last non-2xx INVITE final the run
+sent, on another leg of the call, rode a fork that rang nothing: a forking proxy forwards a final
+under the tag of the branch it came from (§16.7). A 2xx stays tag-exact. A request a leg sends
 before any 2xx rides the fork `early` names, else the leg's one ringing early dialog, else its
 one early dialog a non-2xx final ended (the far side answers 481, §12.2.2). Several ringing forks
 and no name is a refusal. Readings and refusals: `crates/pivot-interpreter/src/early.rs`,
@@ -267,6 +271,9 @@ obliged it, not from dialog state (`crates/pivot-interpreter/src/stack/request.r
 - A leg that took a non-2xx INVITE final and whose flow states no ACK for it sends that ACK
   itself (`crates/pivot-interpreter/src/exec/unscripted.rs`).
 - An auto PRACK acknowledges the reliable provisionals outstanding on its leg oldest first.
+- A PRACK arriving on a leg where no pending `expect` scripts one is the sending stack's own (RFC
+  3262 §4): an unexpected arrival charged to no step, answered by the leg, whatever method the
+  leg's armed expects wait for (`crates/pivot-interpreter/src/exec/unscripted.rs`).
 
 ### 6.4 check: assert or record
 
