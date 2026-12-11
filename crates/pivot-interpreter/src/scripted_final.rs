@@ -155,10 +155,11 @@ pub fn scripts_final_ack(
 }
 
 /// Whether `leg`'s flow scripts the final to the CANCEL its step `took` took
-/// (RFC 3261 §9.2): a pending (`!complete`) `send` of a response to a CANCEL
-/// on the leg behind that step, before the next step taking a CANCEL. An
-/// answer in an `alt` branch that never runs stays pending, so it counts as
-/// scripted.
+/// (RFC 3261 §9.2): a pending (`!complete`) `send` of a final to a CANCEL on
+/// the leg behind that step, before the next step taking a CANCEL; a 2xx
+/// naming no CSeq method answers the newest request taken, the CANCEL, and
+/// counts too. An answer in an `alt` branch that never runs stays pending,
+/// so it counts as scripted.
 pub fn scripts_cancel_final(
     steps: &[&CompiledStep],
     leg: &str,
@@ -173,8 +174,15 @@ pub fn scripts_cancel_final(
     };
     let answers_cancel = |s: &CompiledStep| {
         s.is_send()
-            && matches!(&s.discriminator, Discriminator::Response { status, cseq_method: Some(method) }
-                if *status >= 200 && Method::from_wire(method) == Method::Cancel)
+            && match &s.discriminator {
+                Discriminator::Response { status, cseq_method: Some(method) } => {
+                    *status >= 200 && Method::from_wire(method) == Method::Cancel
+                }
+                Discriminator::Response { status, cseq_method: None } => {
+                    (200..300).contains(status)
+                }
+                _ => false,
+            }
     };
     steps[at + 1..]
         .iter()
@@ -471,5 +479,23 @@ mod tests {
         let steps = plan_unanswered.steps();
         assert!(!scripts_cancel_final(&steps, "B", "c1", |_| false), "a2 answers c2");
         assert!(scripts_cancel_final(&steps, "B", "c2", |_| false));
+    }
+
+    /// A 2xx naming no CSeq method behind the taken CANCEL answers the newest
+    /// request the leg took, the CANCEL: scripted. A reject naming none is
+    /// the INVITE's, never the CANCEL's.
+    #[test]
+    fn a_2xx_naming_no_method_behind_the_cancel_answers_it() {
+        let bare = |id: &str, status: u16| {
+            format!(
+                r#"{{"id":"{id}","leg":"B","op":"send","msg":{{"status":{status}}},"delay":{D}}}"#
+            )
+        };
+        let flow = format!("[{},{},{}]", take("t1"), take_cancel("c1"), bare("a1", 200));
+        let plan_answered = plan(&flow);
+        assert!(scripts_cancel_final(&plan_answered.steps(), "B", "c1", |_| false));
+        let flow = format!("[{},{},{}]", take("t1"), take_cancel("c1"), bare("r1", 487));
+        let plan_rejected = plan(&flow);
+        assert!(!scripts_cancel_final(&plan_rejected.steps(), "B", "c1", |_| false));
     }
 }
