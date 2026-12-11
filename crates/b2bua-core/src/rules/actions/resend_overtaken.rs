@@ -19,6 +19,7 @@ use call::helpers::{
     Resolved,
 };
 use call::{Call, DialogId, RequestRecord, TxnKind};
+use sip_message::generators;
 use sip_message::header::{CSeq, Via};
 use sip_message::{Method, SipMessage, SipRequest};
 
@@ -87,8 +88,11 @@ impl ActionExecutor<'_> {
     /// `record`'s request as it left, under the next CSeq of `leg_id`'s
     /// dialog `id` and a Via of a new branch stamped as that leg's are (an
     /// INVITE's stating its route and whether it offers, as
-    /// [`Self::send_reinvite`]'s), with the destination it left toward;
-    /// `None` where its image does not read or the edit does not freeze.
+    /// [`Self::send_reinvite`]'s), with the destination it left toward. A
+    /// target refresh settled since it left moves its Request-URI to the
+    /// dialog's as it stands, and its destination with it (RFC 3261
+    /// §12.2.1.1); `None` where its image does not read or the edit does not
+    /// freeze.
     pub(super) fn resend(
         &mut self,
         call: &Call,
@@ -100,12 +104,15 @@ impl ActionExecutor<'_> {
         let notes = &mut self.turn.notes;
         let image = crate::stored_image::request_noted(&sent.image, call, "resend", notes)?;
         let leg = leg_at(call, leg_id)?;
-        let dialog = leg.dialogs.by_tags(&id.our_tag, &id.peer_tag)?;
-        let cseq = CSeq::new(relay::wire_cseq(dialog.our_cseq + 1), image.method().clone());
-        let uri = image.request_uri().to_string();
+        let on = leg.dialogs.by_tags(&id.our_tag, &id.peer_tag)?;
+        let cseq = CSeq::new(relay::wire_cseq(on.our_cseq + 1), image.method().clone());
+        let dialog = relay::to_gen_dialog(leg, on);
+        let target = generators::in_dialog_request_uri(&dialog.remote_target, &dialog.route_set);
+        let retargeted = target.text() != image.request_uri().text();
+        let uri = target.to_string();
         let invite = record.is_invite();
         let route = if invite {
-            relay::route_past_front(self.config, &relay::to_gen_dialog(leg, dialog).route_set)
+            relay::route_past_front(self.config, &dialog.route_set)
         } else {
             String::new()
         };
@@ -113,8 +120,14 @@ impl ActionExecutor<'_> {
         let facts = relay::RequestFacts { method: &record.method, uri: &uri, route: &route, offer };
         let branch = self.turn.ids.new_branch();
         let via = relay::leg_via(self.config, self.marks(call), leg_id, Some(facts), branch);
-        let request = image.thaw().set(cseq).update_top::<Via>(|_| via).ok()?.freeze().ok()?;
-        Some((request, (sent.destination.host.clone(), sent.destination.port)))
+        let draft = image.thaw().set(cseq).update_top::<Via>(|_| via).ok()?;
+        if !retargeted {
+            let destination = (sent.destination.host.clone(), sent.destination.port);
+            return Some((draft.freeze().ok()?, destination));
+        }
+        let to_target = relay::target_dest(&dialog.remote_target);
+        let destination = relay::leg_egress_dest(self.config, leg_id, &dialog.route_set, to_target);
+        Some((draft.with_uri(target).freeze().ok()?, destination))
     }
 }
 

@@ -66,7 +66,9 @@ pub use contact_policy::{
     response_states_own_contact, retain_retry_targets_for, retry_targets,
 };
 pub use error::GenerateError;
-pub use in_dialog::{generate_in_dialog_request, GenerateInDialogRequestOpts, InDialogResult};
+pub use in_dialog::{
+    generate_in_dialog_request, in_dialog_request_uri, GenerateInDialogRequestOpts, InDialogResult,
+};
 pub use invalid_request::generate_invalid_request;
 pub use methods::{InDialogMethod, OutOfDialogMethod};
 pub use out_of_dialog::{generate_out_of_dialog_request, GenerateOutOfDialogRequestOpts};
