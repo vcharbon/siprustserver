@@ -17,6 +17,9 @@ pub fn same_message(a: &[u8], b: &[u8]) -> bool {
     if a == b {
         return true;
     }
+    if start_line(a) != start_line(b) {
+        return false;
+    }
     match (Layout::of(a), Layout::of(b)) {
         (Some(a), Some(b)) => a == b,
         _ => false,
@@ -64,6 +67,11 @@ impl<'a> Layout<'a> {
         rows.sort_by(|a, b| a.0.cmp(&b.0));
         Some(Layout { start_line, rows, tail: raw.get(pos..)? })
     }
+}
+
+/// The first line of `raw`, its line ending included.
+fn start_line(raw: &[u8]) -> Option<&[u8]> {
+    raw.split_inclusive(|&b| b == b'\n').next()
 }
 
 /// A row's name as the header it names: trimmed, a compact form expanded,

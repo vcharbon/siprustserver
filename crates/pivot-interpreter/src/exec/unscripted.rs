@@ -278,8 +278,9 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// Put `owed` on the wire out of `leg`'s own stack, recorded as the
-    /// transaction the flow never scripted. `false` when it could not be
-    /// composed or sent, the failure stated.
+    /// transaction the flow never scripted; it ends a ladder as a scripted
+    /// emission does. `false` when it could not be composed or sent, the
+    /// failure stated.
     async fn send_unscripted(&mut self, leg: &str, owed: &Owed) -> bool {
         let Some(agent) = self.agent_of_leg(leg) else { return false };
         let (wire, dst) = match self.compose_close(leg, owed, UNSCRIPTED) {
@@ -297,7 +298,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             });
             return false;
         }
-        // An emission the run authored ends a ladder as a scripted one does.
         self.repeats.answered(leg, &wire, self.now_us());
         self.instance.recording().push(
             leg,
