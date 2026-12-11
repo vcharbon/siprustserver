@@ -58,6 +58,7 @@ export const NO_FACTS: RfcFacts = {
   referOutcomeAtStep: new Map(),
   untriedInviteSteps: new Set(),
   dialledAfterCancelSteps: new Set(),
+  prackAfterOwnCancelSteps: new Set(),
   facts: { run: EMPTY_RUN, legOfStep: new Map() }
 }
 
@@ -1046,6 +1047,32 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
         defect: "a CANCEL missing toward a callee that had not answered when it left",
         leftTo: undefined,
         probe: shape({ shape: "missing-message", method: "CANCEL" }, undefined, "s13")
+      }
+    ]
+  },
+  {
+    id: "prack-skipped-after-own-cancel",
+    named: [
+      {
+        probe: shape({ shape: "missing-message", method: "PRACK" }, undefined, "s10"),
+        facts: factsWith({ prackAfterOwnCancelSteps: new Set(["s10"]) })
+      },
+      {
+        probe: shape({ shape: "method-substitution", expected: "PRACK", observed: "ACK" }, undefined, "s10"),
+        facts: factsWith({ prackAfterOwnCancelSteps: new Set(["s10"]) })
+      }
+    ],
+    visible: [
+      {
+        defect: "a PRACK missing for a reliable provisional that came before the system's CANCEL",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "PRACK" }, undefined, "s10")
+      },
+      {
+        defect: "a BYE where the capture PRACKed a provisional after the system's CANCEL",
+        leftTo: undefined,
+        probe: shape({ shape: "method-substitution", expected: "PRACK", observed: "BYE" }, undefined, "s10"),
+        facts: factsWith({ prackAfterOwnCancelSteps: new Set(["s10"]) })
       }
     ]
   },

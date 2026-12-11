@@ -286,6 +286,38 @@ describe("a callee's 2xx that left before the caller's CANCEL (RFC 3261 §9.2)",
   })
 })
 
+describe("a PRACK the system owes a reliable provisional after its own CANCEL (RFC 3262 §4, RFC 3261 §9.1)", () => {
+  /** The caller CANCELs; the system CANCELs the callee, whose reliable 183 crosses it, then fails `status`. */
+  const crossed = (status: number, provisionalFirst = false) => {
+    const provisional = [
+      step("s9", "B", "send", { status: 183, cseqMethod: "INVITE", reliable: true }),
+      step("s10", "B", "expect", { method: "PRACK" })
+    ]
+    const cancel = [
+      step("s5", "A", "send", { method: "CANCEL" }),
+      step("s8", "B", "expect", { method: "CANCEL" })
+    ]
+    return [
+      step("s1", "A", "send", { method: "INVITE" }),
+      step("s3", "B", "expect", { method: "INVITE" }),
+      ...(provisionalFirst ? [...provisional, ...cancel] : [...cancel, ...provisional]),
+      step("s12", "B", "send", { status, cseqMethod: "INVITE" }),
+      step("s13", "B", "expect", { method: "ACK" })
+    ]
+  }
+  const prackAfterOwnCancel = (steps: ReadonlyArray<Classifier.DocumentStep>) =>
+    rfcFactsOf(read(steps), runOf()).prackAfterOwnCancelSteps
+
+  it("names the system's PRACK to a provisional that came after its CANCEL, the INVITE failing", () => {
+    expect(prackAfterOwnCancel(crossed(487))).toEqual(new Set(["s10"]))
+  })
+
+  it("names nothing for a provisional that came before the CANCEL, or where the INVITE is answered 2xx", () => {
+    expect(prackAfterOwnCancel(crossed(487, true))).toEqual(new Set())
+    expect(prackAfterOwnCancel(crossed(200))).toEqual(new Set())
+  })
+})
+
 describe("a REFER's outcome reported after a progress NOTIFY (RFC 3515 §2.4.5)", () => {
   const oneNotify = [
     ...answered,
