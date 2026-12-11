@@ -68,29 +68,33 @@ fn probe_item4b_burst() {
     assert_eq!(repeats.mismatches(RUN_END).len(), 1, "a burst, no Timer E rung due yet");
 }
 
-/// Our 100 left 10 ms before the CANCEL arrived: it reached the system after
-/// its CANCEL had left, and the copy it draws arrives 2 ms after the CANCEL.
+/// Our 100 and 183 left 10 and 5 ms before the CANCEL arrived: each reached
+/// the system after its CANCEL had left, and each draws one copy, 1 and 2 ms
+/// after the CANCEL. Two copies, so neither is the one rung a closer races.
 #[test]
 fn a_provisional_crossing_the_cancel_draws_one_copy() {
     let mut repeats = Repeats::new();
     repeats.answered("B", TRYING, 0);
+    repeats.answered("B", PROGRESS, 5_000);
     repeats.claim("s8", "B", LadderSide::Expect, None, &[], CANCEL, 10_000);
+    repeats.note("B", CANCEL, 11_000);
     repeats.note("B", CANCEL, 12_000);
     repeats.answered("B", CANCEL_OK, 20_000);
     let charged = repeats.mismatches(RUN_END);
-    assert!(charged.is_empty(), "the 100 crossed the CANCEL: {charged:#?}");
+    assert!(charged.is_empty(), "the 100 and the 183 crossed the CANCEL: {charged:#?}");
 }
 
 /// A system's whole ladder, as a relaying system runs it on a slow host: the
-/// copy our 183 drew 0.2 ms after it, then Timer E rungs from the claim (the
-/// first 21 ms early on this vantage, the next ones on their intervals), until
-/// our 200 to the CANCEL.
+/// copy our 183 drew 0.2 ms after it, then, past our 487, Timer E rungs from
+/// the claim (the first 21 ms early on this vantage, the next ones on their
+/// intervals), until our 200 to the CANCEL.
 #[test]
 fn drawn_copies_and_timer_e_rungs_until_the_final_are_no_mismatch() {
     let mut repeats = Repeats::new();
     repeats.claim("s8", "B", LadderSide::Expect, None, &[], CANCEL, 0);
     repeats.answered("B", PROGRESS, 29_500);
     repeats.note("B", CANCEL, 29_700);
+    repeats.answered("B", TERMINATED, 100_000);
     repeats.note("B", CANCEL, 478_800);
     repeats.note("B", CANCEL, 1_478_800);
     repeats.note("B", CANCEL, 3_478_900);
