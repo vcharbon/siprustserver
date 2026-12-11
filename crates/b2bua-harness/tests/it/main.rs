@@ -313,6 +313,7 @@ mod suppress_18x;
 mod surrogate_pair_display_name;
 mod tagless_request_on_a_live_call;
 mod target_refresh;
+mod target_refresh_forked_caller;
 mod target_refresh_own_reinvite;
 mod target_refresh_reliable_provisional;
 mod target_refresh_retried_reinvite;
