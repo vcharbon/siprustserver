@@ -300,10 +300,9 @@ fn continue_session(
     let Some(at) = description else {
         return body;
     };
-    let Some(sdp) = body.get(at.range()) else {
-        return body;
-    };
-    let Some(session_id) = parse_origin(sdp).map(|o| o.session_id) else {
+    let read = body.get(at.range()).and_then(|sdp| Some((sdp, parse_origin(sdp)?.session_id)));
+    let Some((sdp, session_id)) = read else {
+        left_unread(call, leg_id);
         return body;
     };
     if matches!(answers, Answers::Given) {
@@ -463,6 +462,16 @@ fn continue_session(
             }
             body
         }
+    }
+}
+
+/// Record that a description the stack cannot read left on `leg_id` as
+/// written: no stream order of an earlier restatement applies to what the
+/// peer sends back ([`in_restated_author_order`]).
+fn left_unread(call: &mut Call, leg_id: &str) {
+    if let Some(leg) = leg_mut(call, leg_id) {
+        leg.sdp_session.sent_slots.clear();
+        leg.sdp_session.sent_slots_author = None;
     }
 }
 
