@@ -99,21 +99,27 @@ impl ToolReading {
     /// The message `payload` holds and, where its body alone does not read as
     /// its type says (a coding the stack does not decode, a `multipart/…`
     /// body that does not read: RFC 2045, RFC 2046 §5.1), that refusal: the
-    /// message is then read with its body left as bytes. Any other refusal is
-    /// the parse's own.
+    /// message then holds its body as bytes. Any other refusal is the
+    /// parse's own, a body with no Content-Type (RFC 3261 §20.15) and a
+    /// payload past [`max_datagram`](ToolReading::max_datagram) included.
     pub fn parse_body_aside(
         &self,
         payload: &[u8],
     ) -> Result<(SipMessage, Option<SipParseError>), SipParseError> {
-        let refused = match self.parse(payload) {
-            Ok(message) => return Ok((message, None)),
-            Err(refused) if payload.len() > self.max_datagram => return Err(refused),
-            Err(refused) => refused,
-        };
-        match self.parser.read(Bytes::copy_from_slice(payload), BodyReading::Unread) {
-            Ok(message) => Ok((message, Some(refused))),
-            Err(_) => Err(refused),
+        self.within_bound(payload)?;
+        self.parser.read(Bytes::copy_from_slice(payload), BodyReading::Aside)
+    }
+
+    /// Refuses a payload past [`max_datagram`](ToolReading::max_datagram).
+    fn within_bound(&self, payload: &[u8]) -> Result<(), SipParseError> {
+        if payload.len() > self.max_datagram {
+            return Err(SipParseError::new(format!(
+                "datagram of {} bytes exceeds the reading's bound {}",
+                payload.len(),
+                self.max_datagram
+            )));
         }
+        Ok(())
     }
 }
 
@@ -125,13 +131,7 @@ impl SipParser for ToolReading {
     }
 
     fn parse(&self, payload: &[u8]) -> Result<SipMessage, SipParseError> {
-        if payload.len() > self.max_datagram {
-            return Err(SipParseError::new(format!(
-                "datagram of {} bytes exceeds the reading's bound {}",
-                payload.len(),
-                self.max_datagram
-            )));
-        }
+        self.within_bound(payload)?;
         self.parser.parse(payload)
     }
 }
