@@ -188,6 +188,12 @@ pub struct Dialog {
     /// ([`Dialog::settle_refresh`], RFC 6141 §4.6).
     #[serde(default)]
     pub pending_targets: Vec<PendingTarget>,
+    /// How many target refreshes this dialog settled or took since it was
+    /// opened ([`Dialog::settle_refresh`], [`Dialog::take_target`]): of two
+    /// copies of the dialog at the same peer sequence, the one further along
+    /// holds the later [`Self::remote_target`] and [`Self::pending_targets`].
+    #[serde(default)]
+    pub target_revision: u32,
 }
 
 impl Dialog {
@@ -221,6 +227,7 @@ impl Dialog {
             queued: Vec::new(),
             retry_waits: None,
             pending_targets: Vec::new(),
+            target_revision: 0,
         }
     }
 

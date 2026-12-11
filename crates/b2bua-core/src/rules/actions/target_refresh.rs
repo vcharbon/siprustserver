@@ -56,7 +56,7 @@ pub(crate) fn take_answer(call: &mut Call, leg_id: &str, resp: &SipResponse, res
         return;
     }
     let Some(uri) = contact_uri(resp.contacts()) else { return };
-    update_dialog(call, leg_id, id, |d| d.remote_target = uri);
+    update_dialog(call, leg_id, id, |d| d.take_target(uri));
 }
 
 /// Whether `resp`, on `leg_id`'s dialog `id`, answers a target refresh this

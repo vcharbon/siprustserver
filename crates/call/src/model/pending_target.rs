@@ -2,7 +2,9 @@
 //! yet ([`PendingTarget`]): a re-INVITE or an UPDATE (RFC 3261 §12.2.2, RFC
 //! 3311 §5.1). The reliable provisional or 2xx this stack sends to it makes
 //! its Contact the dialog's remote target; an error final leaves the target
-//! where it was (RFC 6141 §4.6).
+//! where it was (RFC 6141 §4.6). Each refresh settled, and each the stack's
+//! own refresh moves on its answer (§4.7), is one more
+//! [`Dialog::target_revision`].
 
 use serde::{Deserialize, Serialize};
 
@@ -44,8 +46,9 @@ impl Dialog {
 
     /// Settle the refresh `method` numbered `cseq` by a response this stack
     /// sends to it: `moves`, a reliable provisional or a 2xx, makes its
-    /// Contact the remote target; an error final drops it unapplied. Nothing
-    /// for a request the dialog holds no refresh of.
+    /// Contact the remote target; an error final drops it unapplied. Either
+    /// is one revision more. Nothing for a request the dialog holds no
+    /// refresh of.
     pub fn settle_refresh(&mut self, cseq: i64, method: &str, moves: bool) {
         let Some(uri) = self.pending_targets.iter().find(|p| p.is(cseq, method)).map(|p| &p.uri)
         else {
@@ -55,5 +58,14 @@ impl Dialog {
             self.remote_target = uri.clone();
         }
         self.pending_targets.retain(|p| !p.is(cseq, method));
+        self.target_revision = self.target_revision.saturating_add(1);
+    }
+
+    /// Make `uri` the remote target: the Contact of the reliable provisional
+    /// or 2xx this stack took to a target refresh it sent (RFC 3261
+    /// §12.2.1.2, RFC 6141 §4.7). One revision more.
+    pub fn take_target(&mut self, uri: String) {
+        self.remote_target = uri;
+        self.target_revision = self.target_revision.saturating_add(1);
     }
 }

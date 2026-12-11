@@ -196,6 +196,7 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         queued,
         retry_waits,
         pending_targets,
+        target_revision,
     } = a;
     let compared = |r: &&RequestRecord| !r.is_keepalive();
     *our_tag == b.our_tag
@@ -222,6 +223,7 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         && *queued == b.queued
         && same_option(retry_waits, &b.retry_waits, |x, y| same_record(x, y))
         && *pending_targets == b.pending_targets
+        && *target_revision == b.target_revision
 }
 
 /// A request record, the rung of the 2xx ladder it holds left out.

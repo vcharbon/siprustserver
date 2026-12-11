@@ -44,6 +44,7 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
             proptest::option::of(any::<i64>()),
             proptest::option::of(arb_invite_record().prop_map(Box::new)),
             proptest::collection::vec(arb_pending_target(), 0..3),
+            any::<u32>(),
         ),
     );
     (sip, ext)
@@ -57,7 +58,14 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
                     answered_invite,
                     cached_sdp,
                     (sdp_session, owed_answer, subscriptions, queued),
-                    (shown, shows_media, untaken_invite, retry_waits, pending_targets),
+                    (
+                        shown,
+                        shows_media,
+                        untaken_invite,
+                        retry_waits,
+                        pending_targets,
+                        target_revision,
+                    ),
                 ),
             )| Dialog {
                 our_tag,
@@ -81,6 +89,7 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
                 queued,
                 retry_waits,
                 pending_targets,
+                target_revision,
             },
         )
         .boxed()
