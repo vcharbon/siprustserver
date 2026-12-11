@@ -223,6 +223,15 @@ const mendedOrigin = (readings: { readonly originBreakMended?: true }): Probe.Pr
 const towardCaller = (name: "To" | "From", captured: string, replayed: string): Probe.Probe =>
   headerProbe({ name, step: "s13", scope: inDialog("INVITE"), captured: [captured], replayed: [replayed], leg: { role: "caller", direction: "to-caller" } })
 
+/**
+ * A run in which the party of leg A sent an in-dialog OPTIONS at s20 and the
+ * party of leg B received one: the replay may have relayed the exchange.
+ */
+const OPTIONS_ACROSS_LEGS = ranWith({ s20: "A" }, {
+  sent: { A: [{ step: "s20", method: "OPTIONS", cseqMethod: "OPTIONS" }] },
+  receptions: { B: [{ method: "OPTIONS", cseqMethod: "OPTIONS" }] }
+})
+
 const KEEPALIVE: ReadonlyArray<RfcFixture> = [
   {
     id: "keepalive-exchange-locally-terminated",
@@ -261,15 +270,47 @@ const KEEPALIVE: ReadonlyArray<RfcFixture> = [
         inbound: true,
         inboundValues: ["application/isup"]
       })
+    }, {
+      defect: "a handed-in Accept the replay lost on a run that carried an OPTIONS across its legs: a relay loss",
+      leftTo: undefined,
+      facts: OPTIONS_ACROSS_LEGS,
+      probe: headerProbe({
+        name: "Accept",
+        step: "s20",
+        scope: on200Options,
+        captured: ["application/sdp"],
+        inbound: true,
+        inboundValues: ["application/sdp"]
+      })
     }]
   },
   {
     id: "keepalive-exchange-advertisement",
-    named: [{ probe: headerProbe({ name: "Accept", scope: on200Options, captured: ["application/sdp"] }) }],
+    named: [
+      { probe: headerProbe({ name: "Accept", scope: on200Options, captured: ["application/sdp"] }) },
+      {
+        probe: headerProbe({ name: "Allow", step: "s20", scope: on200Options, replayed: ["INVITE, ACK, BYE, OPTIONS"] }),
+        facts: ranWith({ s20: "A" }, { sent: { A: [{ step: "s20", method: "OPTIONS", cseqMethod: "OPTIONS" }] } })
+      }
+    ],
     visible: [{
       defect: "an Accept on the 200 to an in-dialog INFO: off the keepalive exchange",
       leftTo: "capability-set-not-generated",
       probe: headerProbe({ name: "Accept", scope: answering(200, "INFO"), captured: ["application/sdp"] })
+    }, {
+      defect: "a handed-in Allow narrowed on the keepalive answer of a run that carried an OPTIONS across its legs",
+      leftTo: undefined,
+      facts: OPTIONS_ACROSS_LEGS,
+      probe: headerProbe({
+        name: "Allow",
+        step: "s20",
+        scope: on200Options,
+        captured: ["INVITE, ACK, BYE, OPTIONS"],
+        replayed: ["INVITE, ACK, BYE"],
+        inbound: true,
+        inboundValues: ["INVITE, ACK, BYE, OPTIONS"],
+        driven: true
+      })
     }]
   },
   {
@@ -279,6 +320,11 @@ const KEEPALIVE: ReadonlyArray<RfcFixture> = [
       defect: "a P-Charging-Vector on a 2xx to the INVITE: off the keepalive exchange",
       leftTo: undefined,
       probe: headerProbe({ name: "P-Charging-Vector", scope: on200, replayed: ["icid-value=b"] })
+    }, {
+      defect: "a P-Charging-Vector on the keepalive answer of a run that carried an OPTIONS across its legs",
+      leftTo: undefined,
+      facts: OPTIONS_ACROSS_LEGS,
+      probe: headerProbe({ name: "P-Charging-Vector", step: "s20", scope: on200Options, replayed: ["icid-value=b"] })
     }]
   },
   {
@@ -290,6 +336,17 @@ const KEEPALIVE: ReadonlyArray<RfcFixture> = [
       defect: "a Reason on an out-of-dialog OPTIONS: not the keepalive exchange",
       leftTo: undefined,
       probe: headerProbe({ name: "Reason", scope: { kind: "request", method: "OPTIONS", inDialog: false }, captured: ["Q.850;cause=16"], inbound: true })
+    }, {
+      defect: "a Reason lost from an in-dialog OPTIONS on a run that carried an OPTIONS across its legs",
+      leftTo: undefined,
+      facts: OPTIONS_ACROSS_LEGS,
+      probe: headerProbe({
+        name: "Reason",
+        step: "s20",
+        scope: { kind: "request", method: "OPTIONS", inDialog: true },
+        captured: ["Q.850;cause=16"],
+        inbound: true
+      })
     }]
   }
 ]
