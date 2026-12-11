@@ -1119,6 +1119,23 @@ const notChecked = Effect.gen(function*() {
 export const NOT_CHECKED = "24_not_checked"
 
 /**
+ * The foreign keys whose only index was partial (`WHERE scope = ...`) get a
+ * plain one: a cascade cannot use a partial index, so without it each deleted
+ * case result, job or batch scanned `verifications` and `attachments` whole.
+ */
+const partialForeignKeyIndexes = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  yield* sql`CREATE INDEX IF NOT EXISTS verifications_fk_case_idx ON verifications (run_id, case_id)`
+  yield* sql`CREATE INDEX IF NOT EXISTS attachments_fk_case_idx ON attachments (run_id, case_id)`
+  yield* sql`CREATE INDEX IF NOT EXISTS verifications_fk_job_idx ON verifications (job_id)`
+  yield* sql`CREATE INDEX IF NOT EXISTS verifications_fk_batch_idx ON verifications (batch_id)`
+  yield* sql`CREATE INDEX IF NOT EXISTS attachments_fk_batch_idx ON attachments (batch_id)`
+})
+
+/** The key of the migration that gives a plain index to the foreign keys only a partial one led. */
+export const PARTIAL_FOREIGN_KEY_INDEXES = "25_partial_foreign_key_indexes"
+
+/**
  * The migration record, static so `tsx` and a bundler both resolve it: the
  * filesystem loader would make the package's own layout a runtime dependency.
  */
@@ -1146,7 +1163,8 @@ export const record: Record<string, Effect.Effect<void, unknown, SqlClient>> = {
   [DIRTY_RUNS_CURRENT]: dirtyRunsCurrent,
   [FOREIGN_KEY_INDEXES]: foreignKeyIndexes,
   [INGEST_FAILURE_KIND]: ingestFailureKind,
-  [NOT_CHECKED]: notChecked
+  [NOT_CHECKED]: notChecked,
+  [PARTIAL_FOREIGN_KEY_INDEXES]: partialForeignKeyIndexes
 }
 
 export const loader: Migrator.Loader = Migrator.fromRecord(record)
