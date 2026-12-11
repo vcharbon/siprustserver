@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::finding::Finding;
+use super::finding::{Finding, TIMEOUT};
 
 /// The check of a call's outcome record: an ending its call accepts, no
 /// failure its draw did not ask for, the final inside its bound.
@@ -51,9 +51,13 @@ pub fn record_findings(line: &Value) -> Vec<Finding> {
     out
 }
 
-/// One `failures` entry of the record: its kind the clause; its rule, or
-/// the method and code of a refused in-dialog request, the rule; its leg
-/// and step the step.
+/// The `rule` a call-outcome record gives a step of an answered call that
+/// waited in vain.
+const STEP_TIMEOUT: &str = "step-timeout";
+
+/// One `failures` entry of the record: its kind the clause, a
+/// [`STEP_TIMEOUT`] the [`TIMEOUT`] clause; its rule, or the method and code
+/// of a refused in-dialog request, the rule; its leg and step the step.
 fn failure(f: &Value, call: &Finding) -> Finding {
     let method_code = match (f["method"].as_str(), scalar(&f["code"])) {
         (Some(method), Some(code)) => Some(format!("{method} {code}")),
@@ -61,8 +65,12 @@ fn failure(f: &Value, call: &Finding) -> Finding {
         (None, code) => code,
     };
     let step: Vec<&str> = [&f["leg"], &f["step"]].into_iter().filter_map(Value::as_str).collect();
+    let clause = match f["rule"].as_str() {
+        Some(STEP_TIMEOUT) => TIMEOUT,
+        _ => f["kind"].as_str().unwrap_or("failure"),
+    };
     Finding {
-        clause: f["kind"].as_str().unwrap_or("failure").to_string(),
+        clause: clause.to_string(),
         rule: f["rule"].as_str().map(str::to_string).or(method_code),
         step: (!step.is_empty()).then(|| step.join(":")),
         observed: f["detail"].as_str().map(str::to_string),
@@ -130,6 +138,25 @@ mod tests {
             && f.shape.as_deref() == Some("s")
             && f.phase.as_deref() == Some("answered")
             && f.draw.as_deref() == Some("d")));
+    }
+
+    /// A step timeout is a [`TIMEOUT`], one signature whatever step waited;
+    /// a dialog never released keeps its kind and is another.
+    #[test]
+    fn a_step_timeout_signs_alike_on_every_step() {
+        let failure = |rule: &str, step: &str| json!({"kind": "protocol", "rule": rule, "step": step, "detail": "x"});
+        let unasked = json!([
+            failure(STEP_TIMEOUT, "established"),
+            failure(STEP_TIMEOUT, "ringing"),
+            failure("never-released", "established"),
+        ]);
+        let found = record_findings(&line("failed", unasked, Value::Null));
+        let clauses: Vec<&str> = found.iter().map(|f| f.clause.as_str()).collect();
+        assert_eq!(clauses, ["ending", TIMEOUT, TIMEOUT, "protocol"]);
+        let sig = crate::out::signature;
+        assert_eq!(sig(&found[1]), sig(&found[2]));
+        assert_eq!(found[2].step.as_deref(), Some("ringing"));
+        assert_ne!(sig(&found[1]), sig(&found[3]));
     }
 
     /// An accepted ending with nothing unasked and no late final has none.
