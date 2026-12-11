@@ -207,6 +207,14 @@ export interface Reception {
   readonly from?: string
   /** Every Record-Route value it carries, in header order (RFC 3261 §20.30); absent where it carries none. */
   readonly recordRoute?: ReadonlyArray<string>
+  /** When the recording put it on the wire, in microseconds from the run's start: orders it against the other direction. */
+  readonly atUs?: number
+  /** The To header's `tag` parameter (RFC 3261 §19.3), which names the dialog it rides; absent where the To carries none. */
+  readonly toTag?: string
+  /** The first Contact value, as written (RFC 3261 §20.10); absent where it carries none. */
+  readonly contact?: string
+  /** Every Reason item it carries, as written, in header order (RFC 3326 §2); absent where it carries none. */
+  readonly reason?: ReadonlyArray<string>
 }
 
 /** What one lane's rule lists say about one probe. */

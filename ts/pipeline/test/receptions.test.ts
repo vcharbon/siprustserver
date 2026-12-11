@@ -43,10 +43,10 @@ describe("receptionsOf", () => {
       ])
     )
     expect(got.get("A")).toEqual([
-      { step: "s9", method: "ACK", cseqMethod: "ACK", cseq: 1, origin: "o=- 7 8 IN IP4 192.0.2.1" },
-      { status: 200, cseqMethod: "CANCEL", cseq: 1 },
-      { step: "s11", method: "NOTIFY", cseqMethod: "NOTIFY", cseq: 3, subscriptionState: "pending", fragStatus: 100 },
-      { method: "NOTIFY", cseqMethod: "NOTIFY", cseq: 3, subscriptionState: "terminated", fragStatus: 403 }
+      { atUs: 0, step: "s9", method: "ACK", cseqMethod: "ACK", cseq: 1, origin: "o=- 7 8 IN IP4 192.0.2.1" },
+      { atUs: 0, status: 200, cseqMethod: "CANCEL", cseq: 1 },
+      { atUs: 0, step: "s11", method: "NOTIFY", cseqMethod: "NOTIFY", cseq: 3, subscriptionState: "pending", fragStatus: 100 },
+      { atUs: 0, method: "NOTIFY", cseqMethod: "NOTIFY", cseq: 3, subscriptionState: "terminated", fragStatus: 403 }
     ])
     // A leg that only sent has no entry.
     expect(got.has("B")).toBe(false)
@@ -64,7 +64,7 @@ describe("sentOf", () => {
     const again = line(crlf(["UPDATE sip:t@192.0.2.2 SIP/2.0", "From: <sip:+339@h.example>;tag=x", "CSeq: 5 UPDATE", "Content-Length: 0", ""]), { dir: "out", repeat_of: 1 })
     const received = line(crlf(["SIP/2.0 200 OK", "From: <sip:+339@h.example>;tag=x", "CSeq: 5 UPDATE", "Content-Length: 0", ""]))
     const got = sentOf(new Map([["A", [update, again, received]], ["B", [received]]]))
-    expect(got.get("A")).toEqual([{ step: "s20", method: "UPDATE", cseqMethod: "UPDATE", cseq: 5, from: "<sip:+339@h.example>;tag=x" }])
+    expect(got.get("A")).toEqual([{ atUs: 0, step: "s20", method: "UPDATE", cseqMethod: "UPDATE", cseq: 5, from: "<sip:+339@h.example>;tag=x" }])
     expect(got.has("B")).toBe(false)
   })
 })
@@ -96,8 +96,43 @@ describe("a summary's Record-Route", () => {
     )
     const plain = line(crlf(["SIP/2.0 200 OK", "CSeq: 2 BYE", "Content-Length: 0", ""]), { dir: "out" })
     expect(sentOf(new Map([["B", [answer, plain]]])).get("B")).toEqual([
-      { status: 200, cseqMethod: "INVITE", cseq: 1, recordRoute: ["<sip:192.0.2.7;lr>", "<sip:192.0.2.8;lr>", "<sip:192.0.2.9;lr>"] },
-      { status: 200, cseqMethod: "BYE", cseq: 2 }
+      { atUs: 0, status: 200, cseqMethod: "INVITE", cseq: 1, recordRoute: ["<sip:192.0.2.7;lr>", "<sip:192.0.2.8;lr>", "<sip:192.0.2.9;lr>"] },
+      { atUs: 0, status: 200, cseqMethod: "BYE", cseq: 2 }
+    ])
+  })
+})
+
+describe("a summary's wire time, To-tag, Contact and Reason", () => {
+  it("states when it left, the To's tag outside the address, the first Contact as written, and every Reason item in order", () => {
+    const cancel = line(
+      crlf([
+        "CANCEL sip:bob@192.0.2.2 SIP/2.0",
+        'To: "Bob ;tag=no" <sip:bob@192.0.2.2;tag=uri>',
+        "CSeq: 1 CANCEL",
+        'Reason: Q.850;cause=31;text="a; b", SIP;cause=487',
+        "Reason: SIP;cause=200",
+        "Content-Length: 0",
+        ""
+      ]),
+      { dir: "out", at_us: 1_500_000 }
+    )
+    const ringing = line(
+      crlf([
+        "SIP/2.0 180 Ringing",
+        "To: <sip:bob@192.0.2.2> ; tag = 8f2a",
+        "Contact: <sip:192.0.2.2:5090>",
+        "Contact: <sip:192.0.2.3:5090>",
+        "CSeq: 1 INVITE",
+        "Content-Length: 0",
+        ""
+      ]),
+      { at_us: 2_000_000 }
+    )
+    expect(sentOf(new Map([["A", [cancel]]])).get("A")).toEqual([
+      { atUs: 1_500_000, method: "CANCEL", cseqMethod: "CANCEL", cseq: 1, reason: ['Q.850;cause=31;text="a; b"', "SIP;cause=487", "SIP;cause=200"] }
+    ])
+    expect(receptionsOf(new Map([["A", [ringing]]])).get("A")).toEqual([
+      { atUs: 2_000_000, status: 180, cseqMethod: "INVITE", cseq: 1, toTag: "8f2a", contact: "<sip:192.0.2.2:5090>" }
     ])
   })
 })

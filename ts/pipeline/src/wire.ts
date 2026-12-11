@@ -293,6 +293,20 @@ export const identityNameAddr = (value: string): string => {
   return [addr, ...kept].join(";")
 }
 
+/** The `tag` parameter of a From/To value (RFC 3261 §19.3), read outside its address as {@link identityNameAddr} splits it; `undefined` where it carries none. */
+export const tagOf = (value: string): string | undefined => {
+  const text = value.trim()
+  const open = indexOutsideQuotes(text, "<")
+  const close = open < 0 ? -1 : text.indexOf(">", open)
+  const semi = indexOutsideQuotes(text, ";")
+  const params = close >= 0 ? text.slice(close + 1) : semi < 0 ? "" : text.slice(semi)
+  const tag = splitOutsideQuotes(params, ";")
+    .slice(1)
+    .find((p) => (p.split("=")[0] ?? "").trim().toLowerCase() === "tag")
+  const at = tag?.indexOf("=") ?? -1
+  return tag === undefined || at < 0 ? undefined : tag.slice(at + 1).trim()
+}
+
 const indexOutsideQuotes = (text: string, needle: string): number => {
   let quoted = false
   for (let i = 0; i < text.length; i += 1) {
