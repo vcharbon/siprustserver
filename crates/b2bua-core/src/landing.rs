@@ -43,8 +43,6 @@ pub fn land(result: HandlerResult, landing: &Landing<'_>, now_ms: i64) -> Handle
     // Every non-INVITE final the turn sends is on the record as it leaves, so
     // a copy of its request draws it again wherever the call is served.
     let result = crate::answered_finals::retain(result, now_ms);
-    // Every target refresh the turn answers moves its dialog's target, or
-    // not, as its answer leaves (RFC 6141 §4.6).
     let result = crate::rules::actions::target_refresh::settle_answered(result);
     // What the turn sends is on the record before the record lands, and a
     // termination this turn began is cut after it: every ring entry with
