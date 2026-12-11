@@ -27,7 +27,7 @@ use crate::class::{CallOutcome, Panicked};
 use crate::ctx::{CallCtx, CallEnv};
 use crate::loss_store::LossStore;
 use crate::mix_entry::{LoadBody, MixEntry};
-use crate::mux::{CallTally, Correlation, MuxCore};
+use crate::mux::{CallTally, CopyTap, Correlation, MuxCore, TeeTap};
 use crate::outcome::{CallWire, OutcomeSink};
 use crate::rate::{Governor, RateHandle};
 use crate::report::Reporter;
@@ -109,6 +109,8 @@ pub(crate) struct Run {
     /// The seed of a call's network faults, from its correlation token;
     /// `None`: the call's id-seed window.
     pub(crate) fault_seed: Option<FaultSeed>,
+    /// Told every copy of every call beside the call's own loss store.
+    pub(crate) copy_tap: Option<Arc<dyn CopyTap>>,
 }
 
 /// A call's network-fault seed from its correlation token: what makes a call
@@ -165,8 +167,17 @@ impl Driver {
                 loss_views: None,
                 settled: None,
                 fault_seed: None,
+                copy_tap: None,
             },
         }
+    }
+
+    /// Tell `tap` every copy each call's endpoints send or take, with the
+    /// fate the network gave it ([`CopyTap`]), beside the call's own loss
+    /// store, whose place a received copy takes.
+    pub fn with_copy_tap(mut self, tap: Arc<dyn CopyTap>) -> Self {
+        self.run.copy_tap = Some(tap);
+        self
     }
 
     /// Seed each call's network faults (loss, duplication, late delivery,
@@ -276,7 +287,17 @@ pub(crate) async fn run_one(
     tuning: CallTuning,
     permit: OwnedSemaphorePermit,
 ) -> CallOutcome {
-    let Run { reporter, transport, call, seed, overload_reject, outcomes, fault_seed, .. } = &*run;
+    let Run {
+        reporter,
+        transport,
+        call,
+        seed,
+        overload_reject,
+        outcomes,
+        fault_seed,
+        copy_tap,
+        ..
+    } = &*run;
     let seed_base = *seed;
     let wire = outcomes.as_ref().map(|sink| {
         CallWire::new(transport.clock.clone()).with_leg_headers(sink.leg_headers.clone())
@@ -289,6 +310,10 @@ pub(crate) async fn run_one(
     let draws = if from_user && case.is_some() { KEY_DRAWS } else { 1 };
     let mut draw = 0;
     let losses = LossStore::new(tuning.loses_copies(), wire.clone());
+    let copies: Arc<dyn CopyTap> = match copy_tap {
+        Some(tap) => Arc::new(TeeTap::new(losses.clone(), tap.clone())),
+        None => losses.clone(),
+    };
     let ctx = CallCtx::new().with_loss_notes(losses.notes());
     let rtts = CallRtts::new(reporter.clone(), id);
     let tally = Arc::new(CallTally::new(CALLER).with_late_sink(reporter.late_sink(id)));
@@ -317,7 +342,7 @@ pub(crate) async fn run_one(
             .with_faults(tuning.faults)
             .with_rtt_sink(rtts.sink())
             .with_tally(tally.clone())
-            .with_copy_tap(losses.clone());
+            .with_copy_tap(copies.clone());
         let net = Arc::new(match &wire {
             Some(w) => mux_net.with_wire_tap(w.tap()),
             None => mux_net,

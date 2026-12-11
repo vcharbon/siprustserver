@@ -80,6 +80,7 @@ mod rtt;
 mod stats;
 mod tally;
 mod taps;
+mod tee;
 
 pub use correlation::Correlation;
 pub use datagram::Datagram;
@@ -89,12 +90,14 @@ pub use routing::CallRouting;
 // (like the LegPicker below); the mux consumes them as its claim demux tier.
 pub use loss::{DropDir, NetFaults, TargetedDrop};
 pub use retransmit::RELEASE_HOLD;
+pub use rfc_rules::loss::Fate;
 pub use rtt::{Exchange, RttSink};
 pub use scenario_harness::claim::ClaimRule;
 pub use stats::MuxStats;
 pub(crate) use stats::OrphanReason;
 pub use tally::{ArrowKey, ArrowStat, CallMessages, CallTally, LateSink, SUT_LANE};
 pub use taps::{CopyTap, Dir, Lane, Side, WireTap};
+pub use tee::TeeTap;
 
 use late_answer::SentAnswers;
 use late_final::SentInvites;
