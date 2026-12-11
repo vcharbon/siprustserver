@@ -148,6 +148,20 @@ const on302 = answering(302, "INVITE")
 
 const ALICE = "<sip:+15555550100@192.0.2.10>"
 
+/** The Contact the replay alone states on its 2xx to the caller's PRACK at s10. */
+const contactOnPrackAnswer = headerProbe({ name: "Contact", step: "s10", scope: answering(200, "PRACK"), replayed: ["<sip:198.51.100.20:5090>"] })
+
+/** Leg A's early dialog `t1`: the replay's 180 under Contact `contact`, then its 2xx to her PRACK at s10 on that dialog. */
+const rangUnder = (contact: string): RfcFacts =>
+  ranWith({ s10: "A" }, {
+    receptions: {
+      A: [
+        { status: 180, cseqMethod: "INVITE", toTag: "t1", contact },
+        { step: "s10", status: 200, cseqMethod: "PRACK", toTag: "t1", contact: "<sip:198.51.100.20:5090>" }
+      ]
+    }
+  })
+
 const RELAYED_SET = "INVITE, ACK, PRACK, CANCEL, BYE"
 
 /** The peer's Allow the replay alone carries on a 200 to a NOTIFY at `step`, handed in and driven. */
@@ -486,12 +500,29 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
   },
   {
     id: "contact-advertised-on-locally-answered",
-    named: [{ probe: headerProbe({ name: "Contact", scope: on200Bye, replayed: ["<sip:198.51.100.20:5090>"] }) }],
-    visible: [{
-      defect: "a Contact the replay states on a 302: a redirect target, never the stack's own",
-      leftTo: undefined,
-      probe: headerProbe({ name: "Contact", scope: on302, replayed: ["<sip:198.51.100.20:5090>"] })
-    }]
+    named: [
+      { probe: headerProbe({ name: "Contact", scope: on200Bye, replayed: ["<sip:198.51.100.20:5090>"] }) },
+      { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.20:5090>") }
+    ],
+    visible: [
+      {
+        defect: "a Contact the replay states on a 302: a redirect target, never the stack's own",
+        leftTo: undefined,
+        probe: headerProbe({ name: "Contact", scope: on302, replayed: ["<sip:198.51.100.20:5090>"] })
+      },
+      {
+        defect: "a Contact on a 2xx to PRACK other than the one its early dialog's 18x stated",
+        leftTo: undefined,
+        probe: contactOnPrackAnswer,
+        facts: rangUnder("<sip:198.51.100.21:5090>")
+      },
+      {
+        defect: "a Contact the replay adds on a 2xx to UPDATE: a target refresh (RFC 3261 §12.2)",
+        leftTo: undefined,
+        probe: headerProbe({ name: "Contact", step: "s10", scope: { kind: "response", status: 200, cseqMethod: "UPDATE" }, replayed: ["<sip:198.51.100.20:5090>"] }),
+        facts: rangUnder("<sip:198.51.100.20:5090>")
+      }
+    ]
   },
   {
     id: "from-to-tag-stack-owned",

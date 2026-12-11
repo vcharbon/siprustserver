@@ -7,7 +7,7 @@
  */
 import { bothSides, canon, itemsOf, lengthStatesBody, onlyReplayed, single, singles } from "@sip/delta-rules/header-items"
 import { addrPair, paramsButTag, sameAddressButTag, sameParams, uriReplaced, urisEqual } from "@sip/delta-rules/identity"
-import { openedBefore, openerValue, sentBefore } from "@sip/delta-rules/run-facts"
+import { legRunFacts, openedBefore, openerValue, type RunFacts, sentBefore } from "@sip/delta-rules/run-facts"
 import { inDialogRequest, isRequest, onLeg, statusOf } from "@sip/delta-rules/scope"
 import { inStatuses } from "@sip/delta-rules/shapes"
 import {
@@ -144,19 +144,36 @@ export const contactHostIsReplaySocket: RfcRow = {
   }
 }
 
+/**
+ * Whether the one Contact `h` states on a 2xx to PRACK is the one the SUT
+ * stated on an 18x of the early dialog that 2xx rides: its To-tag, on the leg
+ * the step rides, as the run received both.
+ */
+const restatesEarlyDialogContact = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
+  const stated = single(h, "replayed")
+  const received = legRunFacts(facts, h.step)?.received ?? []
+  const answer = received.find((r) => r.step === h.step && r.cseqMethod === "PRACK" && inStatuses(r.status, "2xx"))
+  return stated !== undefined && answer?.toTag !== undefined && received.some((r) =>
+    r.cseqMethod === "INVITE" && r.status !== undefined && r.status > 100 && r.status < 200 && r.toTag === answer.toTag &&
+    r.contact === stated
+  )
+}
+
 export const contactAdvertisedOnLocallyAnswered: RfcRow = {
   id: "contact-advertised-on-locally-answered",
-  on: { kind: "header", family: ["contact"], scope: ["BYE", "CANCEL", "INVITE", "ACK"] },
+  on: { kind: "header", family: ["contact"], scope: ["BYE", "CANCEL", "PRACK", "INVITE", "ACK"] },
   rfc: "RFC 3261 §20.10",
   why:
-    "A Contact the stack states, and the capture did not, on a message it answers in its own " +
-    "right: a 2xx to BYE or CANCEL, a 4xx-6xx INVITE final, an ACK. RFC 3261 §20.10 neither " +
-    "requires nor forbids it there; a 3xx names redirect targets and stays out.",
-  header: (h) => {
+    "A Contact only the stack states on a 2xx to BYE or CANCEL, a 4xx-6xx INVITE final, an ACK, " +
+    "or a 2xx to PRACK restating its early dialog's 18x Contact: RFC 3261 §20.10 neither requires " +
+    "nor forbids it. A 3xx's redirect targets and a 2xx to INVITE or UPDATE (§12.2) stay out.",
+  header: (h, facts) => {
     if (!onlyReplayed(h)) return false
     if (h.scope.kind !== "response") return isRequest(h.scope, "ACK")
     const { cseqMethod, status } = h.scope
-    if (inStatuses(status, "2xx")) return cseqMethod === "BYE" || cseqMethod === "CANCEL"
+    if (inStatuses(status, "2xx")) {
+      return cseqMethod === "BYE" || cseqMethod === "CANCEL" || (cseqMethod === "PRACK" && restatesEarlyDialogContact(h, facts.facts))
+    }
     return status >= 400 && cseqMethod === "INVITE"
   }
 }
