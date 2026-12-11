@@ -183,6 +183,10 @@ struct LegView {
     /// peer's ACK on that CSeq ends it (§17.1.1.3).
     sent_finals: BTreeMap<u32, (u16, u64)>,
     took_cancel: bool,
+    /// The To-tag of the last provisional or final this leg SENT to each
+    /// INVITE it took, by CSeq: the early dialog a CANCEL of that INVITE is
+    /// answered under, and the 487 after it.
+    invite_tags: BTreeMap<u32, String>,
     /// Requests taken and not answered with a final, oldest first.
     unanswered: Vec<Open>,
     /// The reliable provisionals this leg SENT and the ones a PRACK it answered
@@ -278,10 +282,45 @@ impl LegView {
         })?;
         let ended = self.bye_ended(first);
         let status = match first.method {
+            Method::Cancel => return Some(self.cancel_answer(first)),
             Method::Prack => self.prack_status(&first.transaction),
+            Method::Invite if self.took_cancel && ended.is_none() => {
+                return Some(self.cancelled_invite_answer(first));
+            }
             _ => answer_status(&first.method, self.took_cancel || ended.is_some())?,
         };
         Some(first.answer_under(status, ended.flatten()))
+    }
+
+    /// The final the CANCEL `cancel` this leg took is owed (RFC 3261 §9.2):
+    /// 200 while the INVITE it names holds its server transaction — no final
+    /// yet, or a non-2xx final its ACK has not ended (§17.2.1) — and 481 once
+    /// it holds none, or where this leg never took it. Under the tag of the
+    /// last response this leg sent that INVITE ([`Self::invite_tag`]).
+    fn cancel_answer(&self, cancel: &Open) -> Owed {
+        let (cseq, _) = &cancel.transaction;
+        let pending = self
+            .unanswered
+            .iter()
+            .any(|open| open.method == Method::Invite && open.transaction == cancel.transaction);
+        let status = if pending || self.sent_finals.contains_key(cseq) { 200 } else { 481 };
+        cancel.answer_under(status, self.invite_tag(cancel))
+    }
+
+    /// The 487 a cancelled INVITE ends with (RFC 3261 §9.2), under the tag
+    /// the 200 to its CANCEL rode.
+    fn cancelled_invite_answer(&self, invite: &Open) -> Owed {
+        invite.answer_under(487, self.invite_tag(invite))
+    }
+
+    /// The tag a response to `open`, an INVITE or the CANCEL naming it, rides
+    /// where the request named no dialog: that of the last provisional or
+    /// final this leg sent the INVITE, the early dialog its final rides —
+    /// never a tag no response of this leg's carried. `None` where it sent
+    /// none, or where the request names its dialog itself.
+    fn invite_tag(&self, open: &Open) -> Option<String> {
+        let (cseq, to_tag) = &open.transaction;
+        to_tag.is_none().then(|| self.invite_tags.get(cseq).cloned()).flatten()
     }
 
     /// Whether the BYE named by `to_tag` is on a dialog this leg holds: the
@@ -353,8 +392,9 @@ impl LegView {
 /// flow is still running or has completed.
 ///
 /// The refusal stands: this names only the transaction-layer acts the RFCs make
-/// the endpoint's own whatever a document scripts — the `200` a CANCEL is
-/// answered with and the `487` the INVITE it names ends with (RFC 3261 §9.2),
+/// the endpoint's own whatever a document scripts — the final a CANCEL is
+/// answered with (`200`, or `481` where the INVITE it names holds no server
+/// transaction) and the `487` that INVITE ends with (RFC 3261 §9.2),
 /// the ACK a non-2xx INVITE final is owed on its own branch (§17.1.1.3), the
 /// final a PRACK draws (RFC 3262 §3), the `200` a NOTIFY of a subscription
 /// this leg holds draws (RFC 6665 §4.1.3), and the final a BYE draws — `200` on
@@ -391,10 +431,15 @@ pub fn unscripted(
         SipMessage::Request(request) if *request.method() == Method::Cancel => {
             // Only the pair §9.2 makes this CANCEL's own: the CANCEL itself, and
             // then the INVITE it names — whatever else the leg holds open.
-            let open = |method| view.unanswered.iter().find(|open| open.method == method);
+            let transaction = transaction_of(request);
+            let open = |method| {
+                view.unanswered
+                    .iter()
+                    .find(|open| open.method == method && open.transaction == transaction)
+            };
             match open(Method::Cancel) {
-                Some(cancel) => Some(cancel.answer(200)),
-                None => open(Method::Invite).map(|invite| invite.answer(487)),
+                Some(cancel) => Some(view.cancel_answer(cancel)),
+                None => open(Method::Invite).map(|invite| view.cancelled_invite_answer(invite)),
             }
         }
         // RFC 6665 §4.1.3: a subscriber answers every NOTIFY of a subscription
@@ -512,6 +557,9 @@ fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
             (Dir::Out, SipMessage::Response(response)) => {
                 let cseq = response.cseq();
                 let to_tag = response.to().tag().map(str::to_string);
+                if let (Method::Invite, Some(tag)) = (cseq.method(), &to_tag) {
+                    view.invite_tags.insert(cseq.seq(), tag.clone());
+                }
                 if response.status() < 200 {
                     if cseq.method() == Method::Invite {
                         if let Some(tag) = &to_tag {

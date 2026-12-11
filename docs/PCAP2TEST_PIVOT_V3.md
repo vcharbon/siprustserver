@@ -336,8 +336,10 @@ front of it; RFC 3261 §17 orders no two answers on two open transactions. Bound
 The `200` to a received CANCEL and the INVITE's non-2xx final go out past whatever stands in
 front of them (`crates/pivot-interpreter/src/cursor/transaction.rs`; an unscripted CANCEL and the
 reject ACK: `scripted_final.rs`, `exec/unscripted.rs`). A CANCEL an `expect` takes, with no
-`send` answering it behind that step, draws its `200` from the leg at once (RFC 3261 §9.2); the
-INVITE's final stays the flow's.
+`send` answering it behind that step, draws its final from the leg at once (RFC 3261 §9.2); the
+INVITE's final stays the flow's. The leg's own answer to a CANCEL is `200` while the INVITE it
+names holds its server transaction (no final yet, or a non-2xx final not yet ACKed), `481`
+otherwise, under the tag of the last response the leg sent that INVITE (`close.rs`).
 
 ### 6.7f A request naming no dialog the leg holds
 
@@ -391,7 +393,8 @@ A captured retransmission collapses onto the step it repeats as a count. Run-tim
   ingest dedup window removes capture-stack duplicates and nothing else.
 - **At run time a repeat is the same message up to the order between header fields of
   different names** (RFC 3261 §7.3.1, `sip_message::sniff::same_message`): the start line, the
-  order of one name's rows, every value and the body still compare byte for byte.
+  order of one name's rows, every value and the body still compare byte for byte, and a name by
+  its bytes but for case and compact form.
 - **An unreliable provisional** (1xx above 100, no `RSeq`) rides no timer and states no repeat:
   a platform that rings twice has sent twice.
 - On an `expect`, `retransmits` is recorded evidence of what the capture held; the ladder the run

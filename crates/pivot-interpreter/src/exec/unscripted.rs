@@ -262,9 +262,10 @@ impl<'a, 'p> Runner<'a, 'p> {
         !scripted_final::scripts_cancel_final(&steps, leg, took, |id| cursor.node_complete(id))
     }
 
-    /// Answer the CANCEL `message` a step took on `leg` with the `200` its
-    /// own transaction is owed (RFC 3261 §9.2), and nothing more: the final
-    /// to the INVITE it names stays the flow's, or the generic close's.
+    /// Answer the CANCEL `message` a step took on `leg` with the final its
+    /// own transaction is owed (RFC 3261 §9.2, [`close::unscripted`]), and
+    /// nothing more: the final to the INVITE it names stays the flow's, or
+    /// the generic close's.
     pub(super) async fn answer_taken_cancel(&mut self, leg: &str, message: &SipMessage) {
         let owed = {
             let recording = self.instance.recording();
