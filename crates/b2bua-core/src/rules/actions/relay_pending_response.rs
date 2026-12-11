@@ -293,7 +293,11 @@ fn answers_relayed_offer<'a>(
     match pending.offer_crossed.as_deref() {
         _ if answered => relay::Answers::Given,
         Some(crossed) => relay::Answers::Crossed(crossed),
-        None if pending.offered => relay::Answers::Unread,
+        None if pending.offered
+            && matches!(r.cseq_method.as_str(), "INVITE" | "UPDATE" | "PRACK") =>
+        {
+            relay::Answers::Unread
+        }
         None => relay::Answers::Nothing,
     }
 }
