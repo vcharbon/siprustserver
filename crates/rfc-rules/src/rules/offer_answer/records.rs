@@ -221,7 +221,8 @@ pub(super) struct OriginStep<'a> {
 /// one early dialog: the PRACK naming its `RSeq` and the INVITE's CSeq there
 /// answers it (RFC 3262 §5). It is no round of [`AgentState::rounds`], so
 /// [`NoNewOfferWhileOfferPending`](super::NoNewOfferWhileOfferPending) neither
-/// judges it nor holds it pending.
+/// judges it nor holds it pending. Once answered, the INVITE's 2xx description
+/// on that dialog opens no delayed offer (RFC 3261 §13.2.1).
 #[derive(Debug)]
 pub(super) struct ReliableOffer {
     pub(super) rseq: u64,

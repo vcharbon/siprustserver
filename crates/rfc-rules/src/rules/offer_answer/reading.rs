@@ -358,7 +358,9 @@ impl<'a> Reading<'a> {
                             }
                             return;
                         }
-                        if state.delayed_at.contains_key(&slot) {
+                        if state.delayed_at.contains_key(&slot)
+                            || Reading::reliable_offer_answered(state, &slot)
+                        {
                             return;
                         }
                         self.note_offer(state, mi, msg, sent);
@@ -398,6 +400,13 @@ impl<'a> Reading<'a> {
         }
         let Some(rseq) = msg.head.as_deref().and_then(sniff::rseq_of) else { return };
         state.reliable_offer_at.insert(slot, ReliableOffer { rseq, offer: mi, answered_by: None });
+    }
+
+    /// Whether a PRACK answered the reliable provisional's offer on `slot`'s
+    /// early dialog: a later response to that INVITE offers nothing (RFC 3261
+    /// §13.2.1), so its 2xx's description opens no delayed offer.
+    fn reliable_offer_answered(state: &AgentState<'a>, slot: &(u32, bool, Dialog<'a>)) -> bool {
+        state.reliable_offer_at.get(slot).is_some_and(|offer| offer.answered_by.is_some())
     }
 
     /// Answer a reliable provisional's offer with the PRACK `msg` (RFC 3262
