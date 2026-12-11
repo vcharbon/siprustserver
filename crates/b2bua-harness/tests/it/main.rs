@@ -281,6 +281,7 @@ mod sdp_m_line_count_early;
 mod sdp_origin_break;
 mod sdp_restated_answer_m_lines;
 mod sdp_session_continuity;
+mod sdp_unread_offer;
 mod second_final_refused;
 mod served_after_the_call;
 mod service_admission_set;
