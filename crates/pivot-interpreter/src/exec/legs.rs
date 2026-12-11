@@ -10,12 +10,19 @@ use crate::plan::CompiledStep;
 impl<'a, 'p> Runner<'a, 'p> {
     /// The fork gate for `step`, under whichever §6.1 reading the plan gave its
     /// id: an ANSWERED fork gates on the tag this run minted, an OBSERVED one
-    /// on what the leg has learned so far. Pure either way — binding is
+    /// on what the leg has learned so far, or on the callee's own refusal for a
+    /// non-2xx final under a tag the leg never learned
+    /// ([`Self::relays_refusal_fork`]). Pure either way — binding is
     /// `deliver`'s, on consumption.
     pub(super) fn rides_fork(&self, step: &CompiledStep, inbound: &Inbound) -> GateVerdict {
         match self.early.tag_of(step) {
             Some(tag) => gate::rides_early_dialog(step, inbound, Some(tag)),
-            None => gate::rides_observed_fork(step, inbound, &self.learned),
+            None => match gate::rides_observed_fork(step, inbound, &self.learned) {
+                GateVerdict::Rejects(_) if self.relays_refusal_fork(step, inbound) => {
+                    GateVerdict::Matches
+                }
+                verdict => verdict,
+            },
         }
     }
 

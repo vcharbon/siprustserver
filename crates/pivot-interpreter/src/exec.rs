@@ -38,6 +38,7 @@ mod ladders;
 mod legs;
 mod omission;
 mod policy;
+mod relayed_refusal;
 mod script_end;
 mod settling;
 mod stall;
@@ -183,6 +184,9 @@ struct Runner<'a, 'p> {
     early: EarlyDialogs,
     /// The OBSERVED forks this run has learned, bound on consumption (§6.1).
     learned: LearnedForks,
+    /// The last non-2xx INVITE final the run sent: what a relay of it toward
+    /// another leg is read against (`relayed_refusal`).
+    last_refusal: Option<relayed_refusal::SentRefusal>,
     /// The §17.2 receive view, and the two views it separates. It runs HERE so
     /// an absorbed repeat is recorded before it is dropped.
     absorption: Absorption,
@@ -305,6 +309,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             lane,
             early,
             learned: LearnedForks::default(),
+            last_refusal: None,
             stacks,
             completed_at: BTreeMap::new(),
             armed_at: BTreeMap::new(),

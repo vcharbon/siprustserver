@@ -135,7 +135,9 @@ pub fn rides_early_dialog(
 ///
 /// A non-2xx final to the INVITE ends every early dialog of the leg (RFC 3261
 /// §13.2.2.3), so the To-tag it rides is the sender's choice among them: it is
-/// taken under the tag of any fork the leg has learned.
+/// taken under the tag of any fork the leg has learned. A tag no fork of the
+/// leg holds is the runner's to read against the callee's own refusal
+/// (`exec::legs`).
 pub fn rides_observed_fork(
     step: &CompiledStep,
     inbound: &Inbound,
@@ -170,7 +172,7 @@ pub fn rides_observed_fork(
 }
 
 /// Whether `step` expects a non-2xx final to an INVITE.
-fn ends_every_early_dialog(step: &CompiledStep) -> bool {
+pub(crate) fn ends_every_early_dialog(step: &CompiledStep) -> bool {
     match &step.discriminator {
         Discriminator::Response { status, cseq_method: Some(method) } => {
             *status >= 300 && Method::from_wire(method) == Method::Invite

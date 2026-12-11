@@ -183,6 +183,13 @@ fn final_refused(outcome: &Outcome) -> Vec<&Failure> {
 #[tokio::test(start_paused = true)]
 async fn a_refusal_relayed_under_the_tag_of_the_callee_s_own_fork_takes_the_final_expect() {
     let h = relay_harness("pivot-relayed-refusal-own-fork");
+    h.waive(
+        WaiverScope::rule(
+            "tag-consistency",
+            "the callee forks, and the branch behind f3 sends only its refusal (RFC 3261 §16.7)",
+        )
+        .on_party("bob"),
+    );
     let alice = h.agent("alice", "127.0.0.1:5164").await;
     let bob = h.agent("bob", "127.0.0.1:5072").await;
     let sys_in = h.agent("sys", "127.0.0.1:5197").await;
