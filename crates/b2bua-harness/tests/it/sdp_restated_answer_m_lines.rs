@@ -161,22 +161,14 @@ async fn an_answer_reusing_a_refused_offers_version_carries_the_offers_m_lines()
 
 /// bob re-offers below his version, so alice holds his session restated. His
 /// audio+video re-offer reaches her restated and she refuses it 488. bob then
-/// re-offers audio alone, dropping the video m-line his refused offer stated
-/// (RFC 3264 §8 forbids it): alice receives it restated as version 8 with the
-/// video m-line at port 0, and her answer reaches bob with his offer's one
-/// m-line.
+/// re-offers audio alone, without the video m-line of his refused offer, which
+/// is no step of his session (RFC 3264 §8): alice receives it restated as
+/// version 8 with the video m-line at port 0, and her answer reaches bob with
+/// his offer's one m-line.
 #[tokio::test(start_paused = true)]
 async fn an_answer_to_a_smaller_offer_after_a_refused_larger_one_carries_its_m_lines() {
     let s = B2buaScene::new("sdp-answer-to-a-smaller-offer-after-a-refused-one").await;
     waive_breaks_of(&s.h, "bob");
-    s.h.waive(
-        WaiverScope::rule(
-            "re-offer-m-line-count-monotonic",
-            "bob drops an m-line on purpose: what alice receives and what reaches him back is \
-             what this test asserts",
-        )
-        .on_party("bob"),
-    );
     let (alice_dialog, mut bob_dialog) =
         establish(&s, &alice(1, &audio(10000)), &bob(5, &audio(20000))).await;
 
