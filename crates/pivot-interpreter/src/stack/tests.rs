@@ -217,3 +217,5 @@ fn a_stated_max_forwards_replaces_the_default_hop_count() {
         assert!(matches!(refused, Err(StackError::Unbuilt { .. })), "{bad}: {refused:?}");
     }
 }
+
+mod rack_queue;
