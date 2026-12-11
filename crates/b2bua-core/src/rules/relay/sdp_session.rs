@@ -565,10 +565,10 @@ pub fn opened(invite: &OutboundSipEffect, author: Author<'_>) -> LegSdpSession {
         sent_origin: Some(stated.origin),
         sent_media: stated.media,
         sent_digest: Some(digest(&origin.body_excluding_origin)),
-        sent_description: Some(SentDescription {
+        sent_description: Some(Box::new(SentDescription {
             bytes: sdp.to_vec(),
             author: author.leg().map(str::to_string),
-        }),
+        })),
         author_origin: matches!(author, Author::Leg(_)).then(|| origin.value().to_string()),
         session_author: match author {
             Author::Leg(from) => Some(from.to_string()),

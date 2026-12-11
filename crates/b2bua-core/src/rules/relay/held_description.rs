@@ -72,7 +72,10 @@ pub(super) fn note_sent(
     author: Author<'_>,
     completes: bool,
 ) {
-    let sent = SentDescription { bytes: bytes.to_vec(), author: author.leg().map(str::to_string) };
+    let sent = Box::new(SentDescription {
+        bytes: bytes.to_vec(),
+        author: author.leg().map(str::to_string),
+    });
     if completes {
         state.held_description = Some(sent.clone());
     }

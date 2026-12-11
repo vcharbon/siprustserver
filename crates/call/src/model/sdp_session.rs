@@ -24,9 +24,10 @@ pub struct LegSdpSession {
     /// the peer receives the same bytes at that version (RFC 3264 §8).
     #[serde(default)]
     pub sent_canonical: bool,
-    /// That description as it left, and whose it is.
+    /// That description as it left, and whose it is (boxed: a call is held
+    /// across every await of its turn).
     #[serde(default)]
-    pub sent_description: Option<SentDescription>,
+    pub sent_description: Option<Box<SentDescription>>,
     /// The description the peer holds: the far side of the last offer/answer
     /// exchange completed on the dialog, as the peer received it, an answer
     /// this stack sent or an offer of its that the peer answered (RFC 3264
@@ -34,7 +35,7 @@ pub struct LegSdpSession {
     /// later response to an INVITE whose offer a reliable provisional already
     /// answered on the dialog repeats it (RFC 3261 §13.2.1).
     #[serde(default)]
-    pub held_description: Option<SentDescription>,
+    pub held_description: Option<Box<SentDescription>>,
     /// The `o=` value of the last offer this leg's peer made that the stack
     /// answered itself — refused (a glare 491 or 500) or answered locally —
     /// or of its last description a response carried where the far party
