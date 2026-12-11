@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use layer_harness::Stamped;
 use sip_message::sniff;
 use sip_net::RecvDisposition;
-use sip_net_testkit::report::lane_addr;
+use sip_net_testkit::report::{lane_addr, lost_in_their_call};
 use sip_net_testkit::SignalingNetworkEvent;
 
 use super::Harness;
@@ -83,8 +83,9 @@ fn arrived_before(
     inbound: bool,
 ) -> Vec<(u16, String)> {
     let lost_at = events.iter().rposition(|s| s.event == *lost).unwrap_or(events.len());
+    let (lost_sends, _) = lost_in_their_call(events);
     let mut arrived: Vec<(u16, String)> = Vec::new();
-    for (i, s) in events[..lost_at].iter().enumerate() {
+    for s in &events[..lost_at] {
         let response = match &s.event {
             SignalingNetworkEvent::RecvItem { bind_key, packet, disposition, .. }
                 if *disposition == RecvDisposition::Delivered
@@ -93,7 +94,7 @@ fn arrived_before(
                 &packet.raw[..]
             }
             SignalingNetworkEvent::SendCalled { to, msg, .. }
-                if inbound && *to == party && !send_lost(events, i) =>
+                if inbound && *to == party && !lost_sends.contains(&s.seq) =>
             {
                 &msg[..]
             }
@@ -106,20 +107,6 @@ fn arrived_before(
         }
     }
     arrived
-}
-
-/// Whether the `SendCalled` at `at` in `events` was lost: its lane records
-/// the `SendLost` of its bytes before that lane's next `SendCalled`.
-fn send_lost(events: &[Stamped<SignalingNetworkEvent>], at: usize) -> bool {
-    let SignalingNetworkEvent::SendCalled { bind_key: lane, msg: sent, .. } = &events[at].event
-    else {
-        return false;
-    };
-    events[at + 1..]
-        .iter()
-        .map(|s| &s.event)
-        .take_while(|e| !matches!(e, SignalingNetworkEvent::SendCalled { bind_key, .. } if bind_key == lane))
-        .any(|e| matches!(e, SignalingNetworkEvent::SendLost { bind_key, msg, .. } if bind_key == lane && msg == sent))
 }
 
 #[cfg(test)]

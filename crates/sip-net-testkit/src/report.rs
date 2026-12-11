@@ -185,7 +185,7 @@ fn lost_resends<'a>(
 /// bytes (between that `SendCalled` and its lane's next `SendResult`), with
 /// the stamps of those `SendLost`s: a send the loss model dropped as it was
 /// handed over, whatever later copy of the same bytes is delivered.
-pub(crate) fn lost_in_their_call(
+pub fn lost_in_their_call(
     events: &[Stamped<SignalingNetworkEvent>],
 ) -> (HashSet<u64>, HashSet<u64>) {
     let mut open: HashMap<&str, (u64, SocketAddr, &[u8])> = HashMap::new();

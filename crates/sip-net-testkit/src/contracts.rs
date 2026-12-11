@@ -151,7 +151,9 @@ impl RecordingSignalingNetwork {
     }
 
     /// Hand `watch` each `SendLost` recorded from now on, right after it is
-    /// recorded, inside the send its endpoint's loss model dropped; replaces
+    /// recorded: inside the send its endpoint's loss model dropped, or, for a
+    /// re-send made below the recording, outside any recorded send
+    /// ([`crate::report::lost_in_their_call`] tells the two apart); replaces
     /// an earlier watch. `watch` must not send.
     pub fn watch_losses(&self, watch: impl Fn(&SignalingNetworkEvent) + Send + Sync + 'static) {
         *self.0.loss_watch.lock().unwrap() = Some(Arc::new(watch));
