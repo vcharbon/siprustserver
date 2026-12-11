@@ -15,9 +15,14 @@ use crate::wire::Msg;
 /// (RFC 3261 §11.2) — and neither does a redirect or failure final's (a `488`
 /// lists media capabilities, §21.4.26): neither is a step of any stream.
 pub(super) fn steps_the_session(msg: &Msg) -> bool {
-    let method = msg.cseq_method.as_str();
-    ["INVITE", "ACK", "PRACK", "UPDATE"].iter().any(|m| method.eq_ignore_ascii_case(m))
-        && msg.status().is_none_or(|status| status < 300)
+    rides_a_session_step(&msg.cseq_method, msg.status())
+}
+
+/// [`steps_the_session`] of a message of CSeq method `cseq_method` and
+/// status `status` (`None` on a request).
+pub(crate) fn rides_a_session_step(cseq_method: &str, status: Option<u16>) -> bool {
+    ["INVITE", "ACK", "PRACK", "UPDATE"].iter().any(|m| cseq_method.eq_ignore_ascii_case(m))
+        && status.is_none_or(|status| status < 300)
 }
 
 /// The dialog a message rides, its tag pair taken unordered, since a request

@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use rfc_rules::loss::{Datagram as Copied, Fate, Ident, LossFacts, Marks, Side as Record};
+use rfc_rules::loss::{Datagram as Copied, Fate, Ident, LossFacts, Marks, Origin, Side as Record};
 use rfc_rules::Kind;
 use scenario_harness::held::HeldBytes;
 use sip_message::sniff;
@@ -217,7 +217,7 @@ fn marks(d: &Datagram<'_>) -> Marks {
         allow: !sniff::header_values(d.raw(), "Allow").is_empty(),
         unsupported: !sniff::header_values(d.raw(), "Unsupported").is_empty(),
         rack: id.rack_rseq.zip(id.rack_cseq),
-        sess_version: Marks::sess_version_of(d.raw()),
+        origin: Origin::read(d.raw()),
     }
 }
 
@@ -230,8 +230,10 @@ impl HeldBytes for Copies {
 
 impl HeldBytes for Touched {
     fn held_bytes(&self) -> usize {
-        let Touched { key: _, lane: _, record: _, ident, marks: _, sdp: _, reliable: _, copies } =
+        let Touched { key: _, lane: _, record: _, ident, marks, sdp: _, reliable: _, copies } =
             self;
+        let Marks { allow: _, unsupported: _, rack: _, origin } = marks;
+        let origin = origin.as_ref().map_or(0, |o| o.session.held_bytes());
         let Ident {
             src,
             dst,
@@ -256,6 +258,7 @@ impl HeldBytes for Touched {
             + branch.held_bytes()
             + from_tag.held_bytes()
             + to_tag.held_bytes()
+            + origin
             + copies.capacity() * std::mem::size_of::<Copy>()
     }
 }

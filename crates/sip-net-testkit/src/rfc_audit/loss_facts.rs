@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 
 use layer_harness::Stamped;
-use rfc_rules::loss::{Datagram, Fate, Ident, LossFacts, Marks, Side};
+use rfc_rules::loss::{Datagram, Fate, Ident, LossFacts, Marks, Origin, Side};
 use rfc_rules::Kind;
 use sip_message::{sniff, SipMessage, SipParser};
 
@@ -145,6 +145,6 @@ fn marks(raw: &[u8], m: &SipMessage) -> Marks {
         allow: !sniff::header_values(raw, "Allow").is_empty(),
         unsupported: !sniff::header_values(raw, "Unsupported").is_empty(),
         rack: rack(m).map(|(rseq, cseq)| (u64::from(rseq), cseq)),
-        sess_version: Marks::sess_version_of(raw),
+        origin: Origin::read(raw),
     }
 }

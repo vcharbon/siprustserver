@@ -72,6 +72,7 @@ pub use round::{
     AckBodyAfterCompleteOfferAnswer, DelayedOfferAnsweredInAck, Final2xxAnswersTheOffer,
     NoNewOfferWhileOfferPending, SecondAnswerRepeatsTheFirst,
 };
+pub(crate) use stream::rides_a_session_step;
 
 crate::registry::rules! {
     /// RFC 3261 §13.2.2.4: an ACK closing a completed offer/answer exchange carries no body — the

@@ -24,8 +24,16 @@ the store states none, and each such message reads as taken once.
 
 ## Version steps
 
-A description's `sess-version` step over versions its taker never took is explained only where
-each skipped version is the `sess-version` mark of a copy lost toward the taker, from the same
-sender on the same dialog, at a place strictly between the two descriptions compared, and only
-on one session: a lost description never explains a changed `o=` identity
+A description's `sess-version` step over versions its taker never took is explained only on one
+session, and only where each version strictly between the two descriptions compared is the `o=`
+mark of a copy lost toward the taker that:
+
+- names the same session (username, sess-id, nettype, addrtype, address);
+- travelled from the same sender to the same taker, on the same dialog;
+- rides a message whose description steps a session: an `INVITE`, `ACK`, `PRACK` or `UPDATE`
+  request, provisional or 2xx, never an `OPTIONS` 200's capability set or a failure final's;
+- was lost at a place strictly between the two descriptions;
+- belongs to a message whose first copy in the same record comes after the prior description.
+
+A lost description never explains a changed `o=` identity
 (`rfc_rules::loss::stepped_over_lost_descriptions`).

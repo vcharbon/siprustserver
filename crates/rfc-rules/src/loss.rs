@@ -16,7 +16,7 @@ mod relayed;
 mod resent;
 mod stepped;
 
-pub use facts::{Datagram, Fate, Ident, LossFacts, Marks, Side};
+pub use facts::{Datagram, Fate, Ident, LossFacts, Marks, Origin, Side};
 pub use owed_at_taker::{ack_missing, prack_missing};
 pub use owed_final::{owed_final_answered_481, owed_final_lost, Owed};
 pub use own_request::{refused_on_an_ended_dialog, refused_out_of_order};

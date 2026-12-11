@@ -21,7 +21,7 @@ use std::time::Duration;
 use b2bua_harness::settle_until;
 use loadgen::{CallTuning, Driver, Reporter, ReporterCfg};
 use rfc_rules::loss::{
-    self, Datagram, DialogEnd, Explanation, Fate, Ident, LossFacts, Marks, Owed, Side,
+    self, Datagram, DialogEnd, Explanation, Fate, Ident, LossFacts, Marks, Origin, Owed, Side,
 };
 use rfc_rules::Kind;
 
@@ -51,20 +51,22 @@ fn fields(d: &Datagram) -> (Ident, Marks, Fate, Side, u64) {
 
 /// Every explanation's answer over `facts`, asked of each message `of`
 /// names, at each place up to `places`, of each `RSeq` in `rseqs`, and of a
-/// step over each `sess-version` in `versions`.
+/// step over each origin in `origins`.
 fn answers(
     facts: &LossFacts,
     of: &[Ident],
-    (rseqs, versions): (&[u64], &[u64]),
+    (rseqs, origins): (&[u64], &[Origin]),
     places: u64,
 ) -> Vec<(String, Explanation)> {
     let mut said = Vec::new();
     let mut say = |q: String, a: Explanation| said.push((q, a));
     for (i, m) in of.iter().enumerate() {
-        for &v in versions {
+        for o in origins {
+            let (prior, v) = (o.version.saturating_sub(1), o.version);
+            let next = Origin { version: v.saturating_add(1), ..o.clone() };
             for at in 1..=places {
-                let step = (v.saturating_sub(1), v.saturating_add(1));
-                let stepped = loss::stepped_over_lost_descriptions(facts, m, (at, places), step);
+                let stepped =
+                    loss::stepped_over_lost_descriptions(facts, m, &next, (at, places), prior);
                 say(format!("stepped {i} {v} {at}"), stepped);
             }
         }
@@ -135,11 +137,14 @@ fn rseqs(facts: &LossFacts) -> Vec<u64> {
     seen
 }
 
-/// The `sess-version` values `facts` holds, each once.
-fn versions(facts: &LossFacts) -> Vec<u64> {
-    let mut seen: Vec<u64> = facts.datagrams.iter().filter_map(|d| d.marks.sess_version).collect();
-    seen.sort_unstable();
-    seen.dedup();
+/// The origin marks `facts` holds, each once.
+fn origins(facts: &LossFacts) -> Vec<Origin> {
+    let mut seen: Vec<Origin> = Vec::new();
+    for o in facts.datagrams.iter().filter_map(|d| d.marks.origin.as_ref()) {
+        if !seen.contains(o) {
+            seen.push(o.clone());
+        }
+    }
     seen
 }
 
@@ -156,7 +161,7 @@ struct Seen {
     rseqs: usize,
     /// Copies carrying an `Allow` row.
     allows: usize,
-    /// Copies of a session description, with its `sess-version`.
+    /// Copies of a session description, with its `o=` line.
     descriptions: usize,
     /// Copies of a CANCEL or its final.
     cancels: usize,
@@ -173,7 +178,7 @@ impl Seen {
         self.racks += usize::from(d.marks.rack.is_some());
         self.rseqs += usize::from(d.ident.rseq.is_some());
         self.allows += usize::from(d.marks.allow);
-        self.descriptions += usize::from(d.marks.sess_version.is_some());
+        self.descriptions += usize::from(d.marks.origin.is_some());
         self.cancels += usize::from(d.ident.cseq_method == "CANCEL");
         let invite = matches!(&d.ident.kind, Kind::Request { method } if method == "INVITE");
         self.reinvites += usize::from(invite && d.ident.to_tag.is_some());
@@ -200,9 +205,9 @@ async fn the_store_and_the_recording_state_a_lossy_calls_copies_alike() {
             copies,
             "{shape} seed {seed:#x}: the copies differ"
         );
-        let (of, rseqs, versions) = (messages(&recording), rseqs(&recording), versions(&recording));
+        let (of, rseqs, origins) = (messages(&recording), rseqs(&recording), origins(&recording));
         let places = 2 * recording.datagrams.len() as u64 + 1;
-        let asked = (rseqs.as_slice(), versions.as_slice());
+        let asked = (rseqs.as_slice(), origins.as_slice());
         let (from_store, from_recording) =
             (answers(&store, &of, asked, places), answers(&recording, &of, asked, places));
         let differ: Vec<_> =

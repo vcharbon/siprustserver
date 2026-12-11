@@ -4,6 +4,7 @@
 //! explanations only.
 
 use sip_message::exchange::DialogId;
+use sip_message::sdp_doc::{self, SdpOrigin};
 use sip_message::sniff;
 
 use crate::wire::{Endpoint, Kind, Msg};
@@ -133,19 +134,38 @@ pub struct Marks {
     /// A request's `RAck`: the response-num and the CSeq-num it acknowledges
     /// (RFC 3262 §7.2).
     pub rack: Option<(u64, u32)>,
-    /// The `sess-version` the `o=` line of its session description states
-    /// (RFC 4566 §5.2), as [`Marks::sess_version_of`] reads it.
-    pub sess_version: Option<u64>,
+    /// The `o=` line of its session description, as [`Origin::read`] reads
+    /// it.
+    pub origin: Option<Origin>,
 }
 
-impl Marks {
-    /// The `sess-version` the datagram `raw` states: its session description
-    /// ([`sniff::session_description`]) read by
-    /// [`parse_origin`](sip_message::sdp_doc::parse_origin). `None` where it
-    /// carries no description, or one with no readable `o=` line.
-    pub fn sess_version_of(raw: &[u8]) -> Option<u64> {
-        let description = sniff::session_description(raw)?;
-        sip_message::sdp_doc::parse_origin(description).map(|o| o.session_version)
+/// A session description's `o=` line (RFC 4566 §5.2), as a mark: the
+/// session it names and the version it states.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// The five fields naming the session (username, sess-id, nettype,
+    /// addrtype, address), one space apart: two descriptions of one session
+    /// state the same.
+    pub session: String,
+    pub version: u64,
+}
+
+impl Origin {
+    /// The mark of `origin`.
+    pub fn of(origin: &SdpOrigin) -> Origin {
+        let SdpOrigin { username, session_id, nettype, addrtype, unicast_address, .. } = origin;
+        Origin {
+            session: format!("{username} {session_id} {nettype} {addrtype} {unicast_address}"),
+            version: origin.session_version,
+        }
+    }
+
+    /// The `o=` line the datagram `raw` states: its session description
+    /// ([`sniff::session_description`]) read by [`sdp_doc::parse_origin`].
+    /// `None` where it carries no description, or one with no readable `o=`
+    /// line.
+    pub fn read(raw: &[u8]) -> Option<Origin> {
+        sdp_doc::parse_origin(sniff::session_description(raw)?).map(|o| Origin::of(&o))
     }
 }
 
@@ -205,6 +225,13 @@ impl LossFacts {
     ) -> Option<u64> {
         let all = self.datagrams.iter().chain(&self.repeated);
         all.filter(|d| d.ident.between(src, dst) && which(d)).map(|d| d.at).min()
+    }
+
+    /// The place of the first copy of `m` the record `side` states, of any
+    /// fate.
+    pub(super) fn first_copy_at(&self, m: &Ident, side: Side) -> Option<u64> {
+        let all = self.datagrams.iter().chain(&self.repeated);
+        all.filter(|d| d.side == side && m.copied_by(&d.ident)).map(|d| d.at).min()
     }
 
     /// The places of the copies of `m` its taker took: as its taker's record

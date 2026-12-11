@@ -62,12 +62,14 @@ pub(super) const LIVE: &[Live] = &[
 /// a loss, its first copy lost toward the taker before the one it seems to
 /// follow; or the one it is compared with was, so the view holds neither
 /// where its sender sent it; or, on one session, the versions it skips are
-/// those of descriptions its sender sent between the two that loss kept from
-/// the taker ([`rfc_rules::loss::stepped_over_lost_descriptions`]).
+/// those of descriptions of that session its sender sent between the two that
+/// loss kept from the taker
+/// ([`rfc_rules::loss::stepped_over_lost_descriptions`]).
 fn sent_again(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
     let Decision::Violated(rfc_rules::Evidence::SdpOriginDiverged(SdpOriginDiverged {
         origin_msg,
         prior_origin_msg,
+        origin_line,
         same_session,
         session_version,
         prior_session_version,
@@ -92,8 +94,18 @@ fn sent_again(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) 
     if prior_resent.excuses() || !same_session {
         return prior_resent;
     }
-    let versions = (*prior_session_version, *session_version);
-    rfc_rules::loss::stepped_over_lost_descriptions(facts, &now, (prior_at, now_at), versions)
+    let origin = origin_line.strip_prefix("o=").and_then(sip_message::sdp_doc::parse_origin_value);
+    let Some(origin) = origin.as_ref().map(rfc_rules::loss::Origin::of) else {
+        return Explanation::NotExplained;
+    };
+    let places = (prior_at, now_at);
+    rfc_rules::loss::stepped_over_lost_descriptions(
+        facts,
+        &now,
+        &origin,
+        places,
+        *prior_session_version,
+    )
 }
 
 /// A divergence the loss facts explain: the relay's BYE on the other leg was

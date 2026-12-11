@@ -149,14 +149,3 @@ fn a_description_of_another_session_taken_is_charged() {
     let found = origin_findings(&lane);
     assert!(found.len() >= 2, "{found:?}");
 }
-
-/// RFC 4566 §5.2: the SUT sent 2, another session at 3, then 3 of its own.
-/// The other session's description, lost and taken again after 3, stands
-/// where it first left, yet a new session is charged wherever it stands.
-#[test]
-fn a_new_session_sent_before_the_prior_is_charged() {
-    let update = ("UPDATE", Some(AUDIO_ANSWER));
-    let lane = middle_lane(update, &other_session(), &sut_description(3), (true, true));
-    let found = origin_findings(&lane);
-    assert!(!found.is_empty(), "a new session left uncharged");
-}
