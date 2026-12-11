@@ -46,10 +46,11 @@ pub fn aligned_rows(reference: &[u8], copy: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(copy.len());
     out.extend_from_slice(copy.get(..rows.start_line_end)?);
     for wanted in &order.rows {
-        let next = rows.rows.iter().zip(&taken).position(|(r, t)| !t && r.name == wanted.name);
-        if let Some(i) = next {
-            taken[i] = true;
-            out.extend_from_slice(copy.get(rows.rows[i].span.clone())?);
+        let next =
+            rows.rows.iter().zip(taken.iter_mut()).find(|(r, t)| !**t && r.name == wanted.name);
+        if let Some((row, t)) = next {
+            *t = true;
+            out.extend_from_slice(copy.get(row.span.clone())?);
         }
     }
     for (row, _) in rows.rows.iter().zip(&taken).filter(|(_, t)| !**t) {

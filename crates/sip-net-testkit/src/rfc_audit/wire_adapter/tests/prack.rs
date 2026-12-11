@@ -206,11 +206,11 @@ fn cancelled_ringing(
 
 /// RFC 3262 §4 asks the PRACK of a reliable provisional the SUT took after its
 /// own CANCEL left; RFC 3261 §9.1 has that CANCEL end the INVITE, and a
-/// non-2xx final within 64·T1 of it shows it did. The charge is advisory.
+/// non-2xx final within 64·T1 of it shows it did. The charge is advisory, read
+/// at the SUT's lane and at the callee's alone (the CANCEL timed at its
+/// arrival there, the provisional at its departure).
 #[test]
 fn a_reliable_provisional_after_the_own_cancel_is_advisory_when_a_non_2xx_follows() {
-    // At the callee's lane, the SUT's lane unrecorded: the CANCEL timed at
-    // its arrival, the provisional at its departure.
     let at_bob = vec![
         recv(BOB, invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false), SUT, 0),
         recv(BOB, cancel_3262(), SUT, 50),
