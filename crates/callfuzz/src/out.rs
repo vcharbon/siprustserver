@@ -4,10 +4,12 @@
 //! - `verdict.json`, one object: the [`Run`] (`run`, `lane`, `seed`,
 //!   `faults`, `sut`, `asked`, `placed`, `wall_s`, `error`), `failed` (the
 //!   calls a finding names), `verdict` (`PASS`, `FINDINGS` or `ERROR`), each
-//!   check's `judged`/`failed` [`Counts`] under `black_box` (the wire and the
-//!   inputs the fuzzer controls) or `sut_internal` (inside a system under
-//!   test the lane manages; absent when it runs none), and `signatures`, one
-//!   [`Signature`] per failure mode, most findings first.
+//!   check's [`Counts`], `judged` in the check's own unit (calls, datagrams,
+//!   requests, or 1 for a check of the run) and `failed` its findings, under
+//!   `black_box` (the wire and the inputs the fuzzer controls) or
+//!   `sut_internal` (inside a system under test the lane manages; absent
+//!   when it runs none), and `signatures`, one [`Signature`] per failure
+//!   mode, most findings first.
 //! - `findings.jsonl`, one [`Finding`] per failed check, a call's or the
 //!   run's: `run`, `sig`, `check`, `clause`, `shape`, `phase`, `step`,
 //!   `rule`, `expected`, `observed`, `seed`, `call_id`, `draw`, `ladder`,

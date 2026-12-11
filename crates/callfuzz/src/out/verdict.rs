@@ -29,7 +29,8 @@ pub struct Run {
 }
 
 /// One check's counts: what it judged, in its own unit (calls, requests,
-/// consults), and its findings.
+/// consults, or 1 for a check of the run), and its findings, which may
+/// outnumber the units judged when one unit fails more than one way.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Counts {
     pub judged: u64,
