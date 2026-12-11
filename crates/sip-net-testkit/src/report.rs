@@ -153,28 +153,29 @@ impl RecvHalf<'_> {
     }
 }
 
-/// A `SendLost` on the channel, not yet claimed by its `SendCalled`.
-struct LostSend<'a> {
-    seq: u64,
-    bind_key: &'a str,
-    to: SocketAddr,
-    msg: &'a [u8],
-}
-
-/// Claim the earliest `SendLost` recorded after the `SendCalled` stamped
-/// `seq` of `msg` from `bind_key` to `to`: whether the sender's loss model
-/// dropped that send.
-fn claim_lost_send(
-    lost: &mut Vec<LostSend<'_>>,
-    seq: u64,
-    bind_key: &str,
-    to: SocketAddr,
-    msg: &[u8],
-) -> bool {
-    let at = lost
-        .iter()
-        .position(|l| l.seq > seq && l.bind_key == bind_key && l.to == to && l.msg == msg);
-    at.map(|i| lost.remove(i)).is_some()
+/// One entry per `SendLost` no send's own call recorded (`claimed` holds the
+/// stamps of those it did): a re-send below the recording the loss model
+/// dropped, undelivered, stamped where it was dropped.
+fn lost_resends<'a>(
+    events: &'a [Stamped<SignalingNetworkEvent>],
+    claimed: &'a HashSet<u64>,
+) -> impl Iterator<Item = RecordedSipEntry> + 'a {
+    events.iter().filter(|s| !claimed.contains(&s.seq)).filter_map(|s| {
+        let SignalingNetworkEvent::SendLost { bind_key, to, msg } = &s.event else { return None };
+        Some(RecordedSipEntry {
+            from: lane_addr(bind_key)?,
+            to: *to,
+            raw: msg.clone(),
+            sent_ms: s.at_ms,
+            received_ms: None,
+            delivered: false,
+            recv_note: Some(RecvNote::LossModel),
+            reemit: None,
+            from_lane: Some(bind_key.clone()),
+            to_lane: None,
+            seq: s.seq,
+        })
+    })
 }
 
 /// The `SendCalled` stamps whose own call recorded the `SendLost` of their
@@ -210,7 +211,10 @@ pub(crate) fn lost_in_their_call(
 
 /// Pair every `SendCalled` on the channel with its delivering `RecvItem` and
 /// return one [`RecordedSipEntry`] per send, in capture order. A send whose
-/// `SendLost` follows it is undelivered, noted [`RecvNote::LossModel`].
+/// own call recorded its `SendLost` ([`lost_in_their_call`]) is undelivered,
+/// noted [`RecvNote::LossModel`]; any other `SendLost` is a re-send below the
+/// recording, an undelivered entry of its own, so a lost re-send never marks
+/// an earlier send of the same bytes lost.
 ///
 /// A `RecvItem` matches a `SendCalled` when the receiver's bind key is the
 /// send's destination, the packet's source is the sender, and the bytes are
@@ -310,18 +314,7 @@ fn paired_sip_entries(
     }
 
     let (lost_sends, claimed) = lost_in_their_call(events);
-    let mut lost: Vec<LostSend<'_>> = events
-        .iter()
-        .filter(|s| !claimed.contains(&s.seq))
-        .filter_map(|s| match &s.event {
-            SignalingNetworkEvent::SendLost { bind_key, to, msg } => {
-                Some(LostSend { seq: s.seq, bind_key, to: *to, msg })
-            }
-            _ => None,
-        })
-        .collect();
-
-    let mut out = Vec::new();
+    let mut out: Vec<_> = lost_resends(events, &claimed).map(|e| (e, None)).collect();
     for s in events {
         let SignalingNetworkEvent::SendCalled { bind_key, to, msg } = &s.event else {
             continue;
@@ -347,9 +340,7 @@ fn paired_sip_entries(
                 r.paired = true;
                 (Some(r.at_ms), r.note(), Some(r.bind_key.to_string()), Some(r.seq), false)
             }
-            None if lost_in_call || claim_lost_send(&mut lost, s.seq, bind_key, *to, msg) => {
-                (None, Some(RecvNote::LossModel), None, None, true)
-            }
+            None if lost_in_call => (None, Some(RecvNote::LossModel), None, None, true),
             None => (None, None, None, None, false),
         };
 
