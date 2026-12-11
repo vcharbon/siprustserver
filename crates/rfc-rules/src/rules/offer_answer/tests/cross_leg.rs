@@ -99,6 +99,15 @@ fn a_format_the_called_party_never_stated_is_flagged() {
     assert_eq!(d, ["stream 0: opus/48000/2 agreed on the calling leg, not on the called leg"]);
 }
 
+#[test]
+fn a_format_only_the_called_leg_agreed_is_flagged() {
+    let msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_1AUDIO, ANSWER_PCMU);
+    assert_eq!(
+        differences(&msgs),
+        ["stream 0: opus/48000/2 agreed on the called leg, not on the calling leg"]
+    );
+}
+
 /// With a second outbound leg live the wire does not say which one Alice's
 /// session follows: no verdict.
 #[test]

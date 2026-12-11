@@ -34,14 +34,15 @@
 //! `m=` order, each as its answer states it. A slot offered at port 0 carries
 //! no stream (§5, §8.2): a leg keeps it for its own table alone (§8), so two
 //! legs' tables may differ by such slots. An answer line past its offer
-//! answers no stream (§6). The k-th stream of one leg's plan pairs with the
-//! k-th of the other's, and each pair holds the same media type, a stream
-//! rejected (port 0) on one leg rejected on the other, and, on a stream live
-//! on both, the same payload formats: a format agreed on one leg only has no
-//! counterpart to flow to. A stream only one leg's plan holds is rejected
-//! there: a stream the other leg never had stays as a rejected slot. A
-//! finding names a stream by its position on the calling leg, the called
-//! leg's beside it where the two differ. The relay's own
+//! answers no stream (§6). A relay's own answer stating either live agreed a
+//! stream, which stays in its plan. The two plans are laid on each other in
+//! order ([`plan_differences`]): each pair holds the same media type, a
+//! stream rejected (port 0) on one leg rejected on the other, and, on a
+//! stream live on both, the same payload formats: a format agreed on one leg
+//! only has no counterpart to flow to. A stream only one leg's plan holds is
+//! rejected there: one the relay declined toward the other leg, or that the
+//! other leg never had, stays as a rejected slot. A round whose offer or
+//! answer does not read decides nothing. The relay's own
 //! answer rejecting every stream (§6) leaves its leg no plan to agree with in
 //! two cases, whose rests are no occasion: it gives the leg up (its own BYE on
 //! that leg within T1, §13.2.2.4), or the other leg had agreed no session yet when it
@@ -51,8 +52,6 @@
 
 use std::collections::BTreeSet;
 
-use sip_message::sdp_answer::payload_formats;
-use sip_message::sdp_doc::MediaLine;
 use sip_message::sniff;
 
 use crate::rules::correlation::Parties;
@@ -61,6 +60,7 @@ use crate::verdict::{Decision, Evidence, Finding, RelayedPlan, RuleId};
 use crate::wire::{Msg, WireView};
 
 use super::doc::Doc;
+use super::plan::{agreed_streams, plan_differences};
 use super::reading::Reading;
 
 /// **RFC 3264 §5-6 / RFC 7092 §3 — a relay's two legs at rest agree one
@@ -407,11 +407,14 @@ impl Relay<'_> {
         else {
             return finding(Decision::Undecidable("an agreed answer does not read"));
         };
-        let calling = agreed_streams(seen.docs[inr.offer].as_ref(), a_in);
-        let called = agreed_streams(seen.docs[outr.offer].as_ref(), a_out);
-        let mut differences = shape_differences(&calling, &called);
-        differences.extend(formats_beyond(&calling, &called, Side::Calling));
-        differences.extend(formats_beyond(&calling, &called, Side::Called));
+        let (Some(o_in), Some(o_out)) =
+            (seen.docs[inr.offer].as_ref(), seen.docs[outr.offer].as_ref())
+        else {
+            return finding(Decision::Undecidable("an agreed offer does not read"));
+        };
+        let calling = agreed_streams(o_in, a_in, sent(inr.answer));
+        let called = agreed_streams(o_out, a_out, sent(outr.answer));
+        let differences = plan_differences(&calling, &called);
         if differences.is_empty() {
             return finding(Decision::Compliant);
         }
@@ -430,108 +433,4 @@ impl Relay<'_> {
 /// Whether an answer rejects every stream it lists (port 0 on each, §6).
 fn rejects_every_stream(d: &Doc) -> bool {
     d.doc.media.iter().all(|m| m.port == Some(0))
-}
-
-/// One stream of a leg's plan: its position on that leg's `m=` table and the
-/// answer's line there.
-struct Stream<'d> {
-    at: usize,
-    line: &'d MediaLine,
-}
-
-/// The streams a round agreed, in table order: each `m=` line its `offer`
-/// put up (a port other than 0, or `bundle-only`, RFC 8843 §6) as `answer`
-/// states it. A slot offered at port 0 carries no stream (RFC 3264 §5, §8.2)
-/// and an answer line past the offer answers none (§6). An offer that does
-/// not read puts up every line of the answer.
-fn agreed_streams<'d>(offer: Option<&Doc>, answer: &'d Doc) -> Vec<Stream<'d>> {
-    let put_up = |at: usize| {
-        offer.is_none_or(|o| {
-            o.doc.media.get(at).is_some_and(|m| {
-                m.port != Some(0) || m.attributes.iter().any(|a| a == "bundle-only")
-            })
-        })
-    };
-    answer
-        .doc
-        .media
-        .iter()
-        .enumerate()
-        .filter(|&(at, _)| put_up(at))
-        .map(|(at, line)| Stream { at, line })
-        .collect()
-}
-
-/// How a finding names a pair: the calling leg's position, the called leg's
-/// beside it where the two differ.
-fn pair_label(calling: &Stream<'_>, called: &Stream<'_>) -> String {
-    if calling.at == called.at {
-        format!("stream {}", calling.at)
-    } else {
-        format!("stream {} (the called leg's {})", calling.at, called.at)
-    }
-}
-
-/// How the two legs' plans differ in shape: stream count, media type and
-/// rejection per pair.
-fn shape_differences(calling: &[Stream<'_>], called: &[Stream<'_>]) -> Vec<String> {
-    let mut out = Vec::new();
-    for (a, b) in calling.iter().zip(called) {
-        let at = pair_label(a, b);
-        if !a.line.r#type.eq_ignore_ascii_case(&b.line.r#type) {
-            out.push(format!(
-                "{at}: {} on the calling leg, {} on the called leg",
-                a.line.r#type, b.line.r#type
-            ));
-        }
-        if (a.line.port == Some(0)) != (b.line.port == Some(0)) {
-            let rejected = if a.line.port == Some(0) { "calling" } else { "called" };
-            out.push(format!("{at}: rejected on the {rejected} leg only"));
-        }
-    }
-    let (longer, leg) =
-        if calling.len() > called.len() { (calling, "calling") } else { (called, "called") };
-    for s in longer.iter().skip(calling.len().min(called.len())) {
-        if s.line.port != Some(0) {
-            out.push(format!("stream {}: live on the {leg} leg, absent from the other", s.at));
-        }
-    }
-    out
-}
-
-/// The leg whose agreed formats [`formats_beyond`] reads.
-#[derive(Clone, Copy)]
-enum Side {
-    Calling,
-    Called,
-}
-
-/// The payload formats agreed on `side`'s leg beyond the ones agreed on the
-/// other, on each pair live on both.
-fn formats_beyond(calling: &[Stream<'_>], called: &[Stream<'_>], side: Side) -> Vec<String> {
-    let (leg, other_leg) = match side {
-        Side::Calling => ("calling", "called"),
-        Side::Called => ("called", "calling"),
-    };
-    let mut out = Vec::new();
-    for (c, d) in calling.iter().zip(called) {
-        let (a, o) = match side {
-            Side::Calling => (c.line, d.line),
-            Side::Called => (d.line, c.line),
-        };
-        if a.port == Some(0) || o.port == Some(0) {
-            continue;
-        }
-        let there: BTreeSet<String> = payload_formats(o).into_iter().collect();
-        let beyond: Vec<String> =
-            payload_formats(a).into_iter().filter(|f| !there.contains(f)).collect();
-        if !beyond.is_empty() {
-            out.push(format!(
-                "{}: {} agreed on the {leg} leg, not on the {other_leg} leg",
-                pair_label(c, d),
-                beyond.join(", ")
-            ));
-        }
-    }
-    out
 }

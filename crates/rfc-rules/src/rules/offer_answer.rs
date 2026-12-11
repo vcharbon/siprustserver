@@ -54,6 +54,7 @@ mod answer;
 mod cross_leg;
 mod description;
 mod doc;
+mod plan;
 mod reading;
 mod records;
 mod revision;
