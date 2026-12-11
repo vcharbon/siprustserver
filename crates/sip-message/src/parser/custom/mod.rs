@@ -215,6 +215,26 @@ impl SipParser for CustomParser {
     }
 
     fn parse_shared(&self, raw: Bytes) -> Result<SipMessage, SipParseError> {
+        self.read(raw, BodyReading::AsTyped)
+    }
+}
+
+/// Whether a parse holds the body to the reading its type states
+/// ([`body_type_refusal`]), or leaves it as bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyReading {
+    AsTyped,
+    Unread,
+}
+
+impl CustomParser {
+    /// `raw` read as [`SipParser::parse_shared`] reads it, the body's own
+    /// reading held only under [`BodyReading::AsTyped`].
+    pub(crate) fn read(
+        &self,
+        raw: Bytes,
+        reading: BodyReading,
+    ) -> Result<SipMessage, SipParseError> {
         let limits = &self.limits;
 
         // Split first, decode second: the body stays raw bytes (binary-safe,
@@ -247,6 +267,7 @@ impl SipParser for CustomParser {
         )?;
 
         let mode = if limits.wire_grammar { ExtractMode::Wire } else { ExtractMode::Hydrate };
+        let reads_body = mode == ExtractMode::Wire && reading == BodyReading::AsTyped;
 
         // One dispatch pass over the header list feeds both the mandatory field
         // extraction and the optional-header parse.
@@ -302,8 +323,8 @@ impl SipParser for CustomParser {
                 let eager: RequestEager =
                     extract_request_fields(&idx, &uri, limits, Some(method), mode)
                         .map_err(refuse)?;
-                if let Some(refusal) = body_type_refusal(&headers_vec, &body, false, limits)
-                    .filter(|_| mode == ExtractMode::Wire)
+                if let Some(refusal) =
+                    body_type_refusal(&headers_vec, &body, false, limits).filter(|_| reads_body)
                 {
                     return Err(refuse(refusal));
                 }
@@ -328,7 +349,7 @@ impl SipParser for CustomParser {
                 let core = extract_response_fields(&idx, sl.status, limits, mode)?;
                 let options_200 = sl.status == 200 && *core.cseq().method() == Method::Options;
                 if let Some(refusal) = body_type_refusal(&headers_vec, &body, options_200, limits)
-                    .filter(|_| mode == ExtractMode::Wire)
+                    .filter(|_| reads_body)
                 {
                     return Err(refusal);
                 }

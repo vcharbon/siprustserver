@@ -239,7 +239,12 @@ const msgFields = {
   identities: defaulted(Identities, { from: EMPTY_IDENTITY, to: EMPTY_IDENTITY }),
   replaces: Schema.optionalKey(DialogRef),
   refer_to: Schema.optionalKey(ReferTo),
-  body: Schema.optionalKey(MsgBody)
+  body: Schema.optionalKey(MsgBody),
+  /**
+   * Why the body does not read as its type says (RFC 2045, RFC 2046 §5.1), the
+   * reader's own reason; absent where it reads. Such a body locates no part.
+   */
+  body_unreadable: Schema.optionalKey(Schema.String)
 } as const
 
 /** Whole payload is valid UTF-8 — the common, diff-readable case. */

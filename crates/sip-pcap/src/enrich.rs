@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use sip_message::header::HeaderName;
-use sip_message::{SipParser, ToolReading};
+use sip_message::ToolReading;
 
 use crate::callfacts;
 use crate::doc::{FlowsDoc, Identities, EMIT_SCHEMA_VERSION};
@@ -49,8 +49,11 @@ impl EnrichOptions {
 
 /// Recompute `doc`'s schema version and every derived field.
 ///
-/// Fails loudly on a message whose bytes no longer parse: a document that
-/// cannot be re-derived must not be emitted with a stale enrichment.
+/// A message whose body alone does not read as its type says is derived from
+/// its head, its body recorded unreadable with the reason
+/// ([`MsgJson::body_unreadable`](crate::doc::MsgJson::body_unreadable)). Fails
+/// loudly on a message whose head does not parse: a document that cannot be
+/// re-derived must not be emitted with a stale enrichment.
 pub fn enrich(doc: &mut FlowsDoc, opts: &EnrichOptions) -> Result<(), String> {
     doc.schema = EMIT_SCHEMA_VERSION;
     doc.emit_headers = opts.headers.iter().map(|h| h.as_wire_str().to_string()).collect();
@@ -58,8 +61,10 @@ pub fn enrich(doc: &mut FlowsDoc, opts: &EnrichOptions) -> Result<(), String> {
     for (li, leg) in doc.legs.iter_mut().enumerate() {
         for (mi, msg) in leg.msgs.iter_mut().enumerate() {
             let raw = msg.payload.bytes().map_err(|e| at(li, mi, &e))?;
-            let parsed = opts.reading.parse(&raw).map_err(|e| at(li, mi, &e.reason))?;
+            let (parsed, unread) =
+                opts.reading.parse_body_aside(&raw).map_err(|e| at(li, mi, &e.reason))?;
             msgfacts::apply(&parsed, &opts.headers, msg);
+            msg.body_unreadable = unread.map(|refusal| refusal.reason);
         }
         callfacts::mark_repeats(leg);
     }
@@ -87,6 +92,7 @@ pub fn strip(doc: &mut FlowsDoc) {
             msg.replaces = None;
             msg.refer_to = None;
             msg.body = None;
+            msg.body_unreadable = None;
         }
     }
     for group in &mut doc.groups {

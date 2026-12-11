@@ -16,7 +16,9 @@
 //! max-datagram = 65535
 //! ```
 
-use super::custom::CustomParser;
+use bytes::Bytes;
+
+use super::custom::{BodyReading, CustomParser};
 use super::{Exemptions, SipParser, SipParserLimits, DATAGRAM_BYTES};
 use crate::error::SipParseError;
 use crate::types::SipMessage;
@@ -92,6 +94,26 @@ impl ToolReading {
     /// reads the wire itself (a test agent) to read as the tool does.
     pub fn limits(&self) -> &SipParserLimits {
         &self.limits
+    }
+
+    /// The message `payload` holds and, where its body alone does not read as
+    /// its type says (a coding the stack does not decode, a `multipart/…`
+    /// body that does not read: RFC 2045, RFC 2046 §5.1), that refusal: the
+    /// message is then read with its body left as bytes. Any other refusal is
+    /// the parse's own.
+    pub fn parse_body_aside(
+        &self,
+        payload: &[u8],
+    ) -> Result<(SipMessage, Option<SipParseError>), SipParseError> {
+        let refused = match self.parse(payload) {
+            Ok(message) => return Ok((message, None)),
+            Err(refused) if payload.len() > self.max_datagram => return Err(refused),
+            Err(refused) => refused,
+        };
+        match self.parser.read(Bytes::copy_from_slice(payload), BodyReading::Unread) {
+            Ok(message) => Ok((message, Some(refused))),
+            Err(_) => Err(refused),
+        }
     }
 }
 
