@@ -227,7 +227,9 @@ pub(super) struct ReliableOffer {
     pub(super) rseq: u64,
     /// Index into the view's `msgs` of the provisional.
     pub(super) offer: usize,
-    pub(super) answered: bool,
+    /// The CSeq number of the PRACK that answered it: another copy of that
+    /// PRACK states no new act.
+    pub(super) answered_by: Option<u32>,
 }
 
 /// One agent's running state through the walk.

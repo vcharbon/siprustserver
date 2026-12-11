@@ -397,14 +397,15 @@ impl<'a> Reading<'a> {
             return;
         }
         let Some(rseq) = msg.head.as_deref().and_then(sniff::rseq_of) else { return };
-        state.reliable_offer_at.insert(slot, ReliableOffer { rseq, offer: mi, answered: false });
+        state.reliable_offer_at.insert(slot, ReliableOffer { rseq, offer: mi, answered_by: None });
     }
 
     /// Answer a reliable provisional's offer with the PRACK `msg` (RFC 3262
     /// §5): its `RAck` names that provisional's `RSeq` and the INVITE's CSeq,
     /// on the provisional's dialog, and the offer awaits its answer. The
-    /// PRACK's sender answers. `false` where `msg` answers no such offer, and
-    /// its description is an offer of its own.
+    /// PRACK's sender answers. A copy of the answering PRACK the view left
+    /// unmarked answers nothing again. `false` where `msg` answers no such
+    /// offer, and its description is an offer of its own.
     fn answer_in_prack(
         &mut self,
         state: &mut AgentState<'a>,
@@ -420,10 +421,13 @@ impl<'a> Reading<'a> {
         let Some(offer) = state.reliable_offer_at.get_mut(&(cseq, sent, dialog)) else {
             return false;
         };
-        if offer.rseq != rseq || offer.answered {
+        if offer.rseq != rseq {
             return false;
         }
-        offer.answered = true;
+        match offer.answered_by {
+            Some(prack) => return prack == msg.cseq,
+            None => offer.answered_by = Some(msg.cseq),
+        }
         if sent {
             self.answers.push(Answered {
                 msg: mi,

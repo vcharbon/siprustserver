@@ -516,6 +516,31 @@ fn an_unanswered_reliable_offer_never_blocks_its_senders_later_offers() {
     assert!(bobs.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{out:?}");
 }
 
+/// A copy of alice's answering PRACK the view left unmarked is no offer of
+/// hers: her later re-INVITE offer overtakes nothing, and the PRACK answers
+/// once.
+#[test]
+fn an_unmarked_copy_of_an_answering_prack_is_no_offer() {
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, None),
+        reliable_1xx(2, 183, 1, Some(AUDIO_OFFER)),
+        prack_on(3, "bt", Some(AUDIO_ANSWER)),
+        prack_on(4, "bt", Some(AUDIO_ANSWER)),
+        resp(5, BOB, ALICE, 200, 2, "PRACK", None),
+        resp(6, BOB, ALICE, 200, 1, "INVITE", None),
+        req(7, ALICE, BOB, "ACK", 1, Some("bt"), None),
+        req(8, ALICE, BOB, "INVITE", 3, Some("bt"), Some(T38_OFFER)),
+        resp(9, BOB, ALICE, 200, 3, "INVITE", Some(T38_ANSWER)),
+    ];
+    let out = run(&NoNewOfferWhileOfferPending, &msgs);
+    let alices: Vec<&Finding> = out.iter().filter(|f| f.emitter == ALICE).collect();
+    assert_eq!(alices.iter().map(|f| f.anchor).collect::<Vec<_>>(), [7], "{out:?}");
+    assert!(matches!(alices[0].decision, Decision::Compliant), "{out:?}");
+    let answers: Vec<usize> =
+        run(&AnswerMLineCountMatchesOffer, &msgs).iter().map(|f| f.anchor).collect();
+    assert_eq!(answers, [2, 8], "the PRACK and the re-INVITE's 2xx answer once each");
+}
+
 /// bob offers in a reliable 183 on each of two forks before alice PRACKs
 /// either: each early dialog carries its own session, and neither offer
 /// overtakes the other.
