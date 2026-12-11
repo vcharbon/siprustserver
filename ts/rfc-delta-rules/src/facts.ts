@@ -80,6 +80,12 @@ export interface RfcFacts {
    */
   readonly dialledAfterCancelSteps: ReadonlySet<string>
   /**
+   * The system's PRACK expects acknowledging a reliable provisional its party
+   * sent after the system's CANCEL, the INVITE then failing — see
+   * {@link prackAfterOwnCancelSteps}.
+   */
+  readonly prackAfterOwnCancelSteps: ReadonlySet<string>
+  /**
    * The run's per-leg facts (`@sip/delta-rules` `run-facts.ts`): what each
    * leg's actor received, sent and opened with, joined to a probe by the
    * step it rides.
@@ -391,6 +397,32 @@ export const dialledAfterCancelSteps = ({ facts, shape }: DocumentReading): Read
   return idsOf(out)
 }
 
+/**
+ * `prack-skipped-after-own-cancel`: the system's PRACKs on a leg whose party's
+ * nearest reliable provisional to the INVITE came after the system's CANCEL,
+ * where the party's final to that INVITE, after the CANCEL, is a failure. The
+ * CANCEL asked the UAS to end the INVITE (RFC 3261 §9.1) and the failure ends
+ * every early dialog, so the stack may leave the RFC 3262 §4 PRACK out. A
+ * provisional before the CANCEL, or a 2xx final, names none.
+ */
+export const prackAfterOwnCancelSteps = ({ facts, stepOf }: DocumentReading): ReadonlySet<string> => {
+  const out: Array<Entry> = []
+  for (const leg of facts.legs.values()) {
+    const cancel = leg.entries.find((e) => e.bySystem && isRequestOf(e, "CANCEL"))
+    const final = cancel && after(leg, cancel).find((e) => !e.bySystem && isFinalTo(e, "INVITE") && !e.inDialog)
+    if (cancel === undefined || final === undefined || final.status! < 300) continue
+    let provisional: Entry | undefined
+    for (const e of leg.entries) {
+      const step = stepOf(e.step.id)
+      if (!e.bySystem && step?.reliable === true && step.cseqMethod === "INVITE") provisional = e
+      else if (e.bySystem && isRequestOf(e, "PRACK") && provisional !== undefined && provisional.index > cancel.index) {
+        out.push(e)
+      }
+    }
+  }
+  return idsOf(out)
+}
+
 /** Every fact the generic rows read, off a cell's document reading and its run: a deployment spreads it into its own case facts. */
 export const rfcFactsOf = (document: DocumentReading, run: Classifier.RunShape): RfcFacts => ({
   acknowledgedRSeqAtStep: acknowledgedRSeqAtStep(document, run),
@@ -404,5 +436,6 @@ export const rfcFactsOf = (document: DocumentReading, run: Classifier.RunShape):
   referOutcomeAtStep: referOutcomeAtStep(document, run),
   untriedInviteSteps: untriedInviteSteps(document),
   dialledAfterCancelSteps: dialledAfterCancelSteps(document),
+  prackAfterOwnCancelSteps: prackAfterOwnCancelSteps(document),
   facts: runFactsOf(run, document.shape)
 })

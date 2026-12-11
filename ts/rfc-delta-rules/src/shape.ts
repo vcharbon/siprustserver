@@ -120,6 +120,23 @@ export const cancelPastAnswerNotRelayed: RfcRow = {
   }
 }
 
+export const prackSkippedAfterOwnCancel: RfcRow = {
+  id: "prack-skipped-after-own-cancel",
+  on: { kind: "shape", family: ["missing-message", "method-substitution"] },
+  gate: "prackAfterOwnCancelSteps",
+  rfc: "RFC 3262 §4, RFC 3261 §9.1",
+  why:
+    "The PRACK the capture sent for a reliable provisional that came after its own CANCEL, the " +
+    "INVITE then failing: the CANCEL asked the UAS to end the INVITE (RFC 3261 §9.1), so the " +
+    "replay may leave the RFC 3262 §4 PRACK out and ACK the failure. A provisional before the " +
+    "CANCEL, or a 2xx, stays visible.",
+  shape: (s, facts) => {
+    const kind = s.shapeKind
+    const acked = kind.shape === "method-substitution" && kind.expected === "PRACK" && kind.observed === "ACK"
+    return facts.prackAfterOwnCancelSteps.has(s.step) && (message(s, "missing-message", "PRACK") || acked)
+  }
+}
+
 export const answerRelayedAheadOfCrossingCancel: RfcRow = substitution<RfcFacts>({
   id: "answer-relayed-ahead-of-crossing-cancel",
   gate: "cancelCrossingAnswerSteps",
