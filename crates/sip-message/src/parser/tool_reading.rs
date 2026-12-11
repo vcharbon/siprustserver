@@ -157,6 +157,33 @@ CSeq: 1 INVITE\r\n\
 Contact: <sip:alice@192.0.2.5>\r\n\
 Content-Length: 0\r\n\r\n";
 
+    /// A 200 whose `multipart/mixed` body has a part stating a Content-Length
+    /// that is no number (RFC 2046 §5.1).
+    const OK_PART_NOT_A_LENGTH: &str = "SIP/2.0 200 OK\r\n\
+Via: SIP/2.0/UDP 192.0.2.5:5060;branch=z9hG4bK-reading\r\n\
+From: <sip:alice@example.com>;tag=a\r\n\
+To: <sip:bob@example.com>;tag=b\r\n\
+Call-ID: reading@192.0.2.5\r\n\
+CSeq: 1 INVITE\r\n\
+Contact: <sip:bob@192.0.2.6>\r\n\
+Content-Type: multipart/mixed;boundary=b1\r\n\
+Content-Length: 66\r\n\r\n\
+--b1\r\nContent-Type: text/plain\r\nContent-Length: xx\r\n\r\nab\r\n--b1--\r\n";
+
+    #[test]
+    fn a_message_past_the_datagram_bound_is_refused_whatever_its_body_reads() {
+        let raw = OK_PART_NOT_A_LENGTH.as_bytes();
+        let at_bound =
+            ToolReading::stated(&format!("max-datagram = {}\n", raw.len())).expect("reads");
+        let (_, aside) = at_bound.parse_body_aside(raw).expect("within the bound the head reads");
+        let aside = aside.expect("the body is set aside");
+        assert!(aside.reason.contains("Content-Length"), "{}", aside.reason);
+        let below =
+            ToolReading::stated(&format!("max-datagram = {}\n", raw.len() - 1)).expect("reads");
+        let refused = below.parse_body_aside(raw).expect_err("past the bound");
+        assert!(refused.reason.contains("exceeds the reading's bound"), "{}", refused.reason);
+    }
+
     #[test]
     fn an_exemption_the_reading_states_is_read_and_the_rfc_reading_refuses_it() {
         let raw = INVITE_NO_MAX_FORWARDS.as_bytes();

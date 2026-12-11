@@ -295,7 +295,15 @@ Content-Length: {}\r\n\r\n{body}",
 
     /// [`doc`] serialized with its 200 replaced by `raw`, enriched again.
     fn enriched_with_ok(raw: &str) -> Result<serde_json::Value, String> {
-        let opts = EnrichOptions::with_headers(&["X-Api-Call"], ToolReading::plain_rfc());
+        enriched_with_ok_under(raw, ToolReading::plain_rfc())
+    }
+
+    /// [`enriched_with_ok`] under `reading`.
+    fn enriched_with_ok_under(
+        raw: &str,
+        reading: ToolReading,
+    ) -> Result<serde_json::Value, String> {
+        let opts = EnrichOptions::with_headers(&["X-Api-Call"], reading);
         let mut value = serde_json::to_value(doc()).unwrap();
         value["legs"][0]["msgs"][1]["raw"] = serde_json::json!(raw);
         let out = enrich_str(&value.to_string(), &opts)?;
@@ -341,5 +349,42 @@ Content-Length: {}\r\n\r\n{body}",
         let raw = ok_with_parts("2").replace("CSeq: 1 INVITE", "CSeq: x INVITE");
         let refused = enriched_with_ok(&raw).expect_err("a head that does not read fails");
         assert!(refused.starts_with("leg 0 msg 1: "), "{refused}");
+    }
+
+    /// A body under a head that states no Content-Type breaks a rule of the
+    /// head (RFC 3261 §20.15), not the body's own reading: it fails the
+    /// document.
+    #[test]
+    fn an_untyped_body_fails_the_document() {
+        let raw = ok_with_parts("2").replace("Content-Type: multipart/mixed;boundary=b1\r\n", "");
+        let refused = enriched_with_ok(&raw).expect_err("an untyped body fails");
+        assert!(refused.starts_with("leg 0 msg 1: "), "{refused}");
+        assert!(refused.contains("no Content-Type"), "{refused}");
+    }
+
+    /// A `multipart/…` type that states no boundary is a Content-Type line
+    /// that reads over a body that does not (RFC 2046 §5.1.1): the body is
+    /// recorded unreadable and the document enriches.
+    #[test]
+    fn a_multipart_type_with_no_boundary_records_its_body_unreadable() {
+        let raw = ok_with_parts("2").replace("multipart/mixed;boundary=b1", "multipart/mixed");
+        let out = enriched_with_ok(&raw).expect("the document enriches");
+        let ok = &out["legs"][0]["msgs"][1];
+        let reason = ok["body_unreadable"].as_str().expect("the unreadable body is recorded");
+        assert!(reason.contains("no boundary"), "{reason}");
+    }
+
+    /// A message past the reading's datagram bound fails the document, even
+    /// when only its body does not read.
+    #[test]
+    fn a_message_past_the_datagram_bound_fails_the_document() {
+        let padding = format!("Subject: {}\r\nCall-ID", "s".repeat(200));
+        let raw = ok_with_parts("xx").replace("Call-ID", &padding);
+        let bound = raw.len() - 1;
+        assert!(INVITE.len() <= bound, "only the 200 is past the bound");
+        let reading = ToolReading::stated(&format!("max-datagram = {bound}\n")).expect("reads");
+        let refused = enriched_with_ok_under(&raw, reading).expect_err("past the bound fails");
+        assert!(refused.starts_with("leg 0 msg 1: "), "{refused}");
+        assert!(refused.contains("exceeds the reading's bound"), "{refused}");
     }
 }
