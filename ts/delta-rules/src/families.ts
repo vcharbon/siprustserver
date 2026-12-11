@@ -35,7 +35,7 @@ export const carried = <F>(
 /** One rule of the keepalive family: its family of headers, any where absent, and what it holds beyond. */
 export interface KeepaliveRow<F> extends RuleText<F> {
   readonly family?: ReadonlyArray<string>
-  readonly also?: (h: Probe.HeaderProbe) => boolean
+  readonly also?: Predicate<Probe.HeaderProbe, F>
 }
 
 /**
@@ -47,7 +47,7 @@ export const keepalive = <F>(rows: ReadonlyArray<KeepaliveRow<F>>): ReadonlyArra
     ...text,
     rfc: "RFC 3261 §11.2",
     on: family === undefined ? { kind: "header", scope: ["OPTIONS"] } : { kind: "header", family, scope: ["OPTIONS"] },
-    header: (h) => onKeepalive(h.scope) && (also === undefined || also(h))
+    header: (h, facts) => onKeepalive(h.scope) && (also === undefined || also(h, facts))
   }))
 
 /** A request the stack sends or answers on its own, a stray the flow never scripted: one rule per method. */

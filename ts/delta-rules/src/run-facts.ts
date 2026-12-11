@@ -59,6 +59,19 @@ export const openedBefore = (facts: RunFacts, step: string): Classifier.Receptio
 }
 
 /**
+ * Whether the run shows an OPTIONS request crossing legs: the party of one leg
+ * sent one and the party of another leg received one. Where it does, no
+ * keepalive exchange of the run is known to be one its receiving hop answered
+ * itself (RFC 3261 §11.2).
+ */
+export const optionsAcrossLegs = (facts: RunFacts): boolean => {
+  const legsWithOptions = (byLeg: ReadonlyMap<string, ReadonlyArray<Classifier.Reception>>): ReadonlyArray<string> =>
+    [...byLeg].filter(([, datagrams]) => datagrams.some((d) => d.method === "OPTIONS")).map(([leg]) => leg)
+  const receivers = legsWithOptions(facts.run.receptions)
+  return legsWithOptions(facts.run.sent).some((sender) => receivers.some((receiver) => receiver !== sender))
+}
+
+/**
  * What the leg `step` rides had its actor send before `step`: every sent
  * datagram the run attributed to an earlier step of the document, in wire order.
  * None for a step the document does not state.
