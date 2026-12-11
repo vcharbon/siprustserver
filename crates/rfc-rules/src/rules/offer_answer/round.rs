@@ -1,13 +1,13 @@
 //! The RFC 3261 §13.2 round: an offer is answered once, in the right message,
 //! and no new offer overtakes a pending one.
 
-use crate::wire::WireView;
+use crate::wire::{Msg, WireView};
 
 use crate::rules::Obligation;
 
 use super::doc::{media_plan, Doc};
 use super::reading::Reading;
-use super::records::AckRound;
+use super::records::{AckRound, ReAnswer};
 use crate::verdict::{
     AckBodyOnClosedRound, Decision, DelayedOfferUnanswered, Evidence, Finding, OfferLeftUnanswered,
     OfferWhilePending, RuleId, SecondAnswerDiverged,
@@ -222,6 +222,11 @@ impl Obligation for DelayedOfferAnsweredInAck {
 /// the transport plan rather than byte for byte — a plan re-stated under
 /// another origin is [`SdpOriginContinuity`](super::SdpOriginContinuity)'s occasion, and a second
 /// description an ACK carries is [`AckBodyAfterCompleteOfferAnswer`]'s.
+///
+/// An UPDATE or PRACK exchange after the first answer moves the session the
+/// peer holds (RFC 3311, RFC 3262): a second description byte-identical to the
+/// latest one its sender stated there, under the same version, repeats that
+/// session, a no-op (RFC 3264 §8), and meets the obligation.
 pub struct SecondAnswerRepeatsTheFirst;
 
 impl Obligation for SecondAnswerRepeatsTheFirst {
@@ -235,19 +240,20 @@ impl Obligation for SecondAnswerRepeatsTheFirst {
                 continue;
             };
             let (first_plan, second_plan) = (media_plan(first), media_plan(second));
-            let decision = if first_plan == second_plan {
-                Decision::Compliant
-            } else {
-                Decision::Violated(Evidence::SecondAnswerDiverged(SecondAnswerDiverged {
-                    second_answer_msg: r.msg,
-                    second_answer_hop: wire.msgs[r.msg].hop,
-                    second_answer_ts_us: wire.msgs[r.msg].at_us,
-                    offer_msg: r.offer,
-                    first_answer_msg: r.first,
-                    first_plan,
-                    second_plan,
-                }))
-            };
+            let decision =
+                if first_plan == second_plan || repeats_an_early_exchange(&seen, wire.msgs, r) {
+                    Decision::Compliant
+                } else {
+                    Decision::Violated(Evidence::SecondAnswerDiverged(SecondAnswerDiverged {
+                        second_answer_msg: r.msg,
+                        second_answer_hop: wire.msgs[r.msg].hop,
+                        second_answer_ts_us: wire.msgs[r.msg].at_us,
+                        offer_msg: r.offer,
+                        first_answer_msg: r.first,
+                        first_plan,
+                        second_plan,
+                    }))
+                };
             out.push(Finding {
                 rule: RuleId::SecondAnswerRepeatsTheFirst,
                 emitter: r.src.to_string(),
@@ -261,6 +267,20 @@ impl Obligation for SecondAnswerRepeatsTheFirst {
         out.sort_by_key(|f| f.anchor);
         out
     }
+}
+
+/// Whether `r`'s description is byte-identical to the latest description its
+/// sender stated on that dialog's session stream in an UPDATE or PRACK
+/// transaction after the first answer.
+fn repeats_an_early_exchange(seen: &Reading<'_>, msgs: &[Msg], r: &ReAnswer<'_>) -> bool {
+    let early_exchange =
+        |i: usize| ["UPDATE", "PRACK"].iter().any(|m| msgs[i].cseq_method.eq_ignore_ascii_case(m));
+    let Some(stream) = seen.sent_streams.iter().find(|s| s.msgs.contains(&r.msg)) else {
+        return false;
+    };
+    let latest =
+        stream.msgs.iter().copied().rev().find(|&i| i > r.first && i < r.msg && early_exchange(i));
+    latest.is_some_and(|i| msgs[i].sdp().is_some() && msgs[i].sdp() == msgs[r.msg].sdp())
 }
 
 /// **RFC 3264 §5 — an agent holds ONE offer of its own outstanding at a time on

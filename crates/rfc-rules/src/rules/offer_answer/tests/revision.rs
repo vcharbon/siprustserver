@@ -320,10 +320,10 @@ fn an_answer_following_a_shorter_offer_is_not_charged() {
 }
 
 /// bob answers alice's one-stream INVITE in a reliable 183; an UPDATE takes
-/// the session to two streams; bob's 2xx to the INVITE repeats his first
-/// answer's one stream, which alice ignores (RFC 3261 §13.2.1): no decrease.
+/// the session to two streams; bob's 2xx to the INVITE goes back to his first
+/// answer's one stream: fewer m-lines than the session he last stated.
 #[test]
-fn a_final_repeating_the_answer_of_a_reliable_provisional_is_not_charged() {
+fn a_final_going_back_to_the_first_answer_after_an_early_update_is_charged() {
     let reliable_183 = Msg {
         head: Some(head(&status_line(183), "Require: 100rel\r\nRSeq: 1\r\n", Some(ANSWER_1AUDIO))),
         ..resp(2, BOB, ALICE, 183, 1, "INVITE", Some(ANSWER_1AUDIO))
@@ -339,7 +339,8 @@ fn a_final_repeating_the_answer_of_a_reliable_provisional_is_not_charged() {
         req(8, ALICE, BOB, "ACK", 1, Some("bt"), None),
     ];
     let f = violations(&ReOfferMLineCountMonotonic, &msgs);
-    assert!(f.is_empty(), "{f:?}");
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!((f[0].anchor, f[0].emitter.as_str()), (6, BOB), "the 2xx, on its sender");
 }
 
 // ---- payload-type-mapping-stable ------------------------------------
