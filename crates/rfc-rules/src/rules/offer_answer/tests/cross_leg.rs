@@ -246,19 +246,22 @@ fn a_stream_fate_laid_on_the_wrong_stream_is_flagged() {
 }
 
 /// A `bundle-only` line is offered at port 0 yet puts a stream up (RFC 8843
-/// §6): the relay telling Alice it is live while Bob never had it is flagged.
+/// §6): Bob taking the video the relay offered him bundle-only while the
+/// relay tells Alice it is rejected is flagged.
 #[test]
 fn a_bundle_only_stream_is_part_of_the_plan() {
-    let alice_offer = format!(
+    let alice_offer =
+        described("alice", "10.0.0.1", &["audio 49170 RTP/AVP 0", "video 49172 RTP/AVP 96"]);
+    let bob_offer = format!(
         "{}a=bundle-only\r\n",
-        described("alice", "10.0.0.1", &["audio 49170 RTP/AVP 0", "video 0 RTP/AVP 96"])
+        described("relay", "10.0.0.9", &["audio 49170 RTP/AVP 0", "video 0 RTP/AVP 96"])
     );
-    let bob_offer = described("relay", "10.0.0.1", &["audio 49170 RTP/AVP 0"]);
-    let bob_answer = described("bob", "10.0.0.2", &["audio 50000 RTP/AVP 0"]);
-    let alice_answer =
+    let bob_answer =
         described("bob", "10.0.0.2", &["audio 50000 RTP/AVP 0", "video 50002 RTP/AVP 96"]);
+    let alice_answer =
+        described("bob", "10.0.0.2", &["audio 50000 RTP/AVP 0", "video 0 RTP/AVP 96"]);
     let msgs = relayed(&alice_offer, &bob_offer, &bob_answer, &alice_answer);
-    assert_eq!(differences(&msgs), ["stream 1: live on the calling leg, absent from the other"]);
+    assert_eq!(differences(&msgs), ["stream 1: rejected on the calling leg only"]);
 }
 
 /// Bob rejects the only stream while the relay tells Alice it is live: the
