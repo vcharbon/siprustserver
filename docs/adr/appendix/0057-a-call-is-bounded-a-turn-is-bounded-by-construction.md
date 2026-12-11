@@ -371,6 +371,13 @@ ACK datagrams per dialog that sent a re-INVITE, one per other dialog, and 16
 more. An ACK is a few hundred bytes, a few kilobytes with a delayed offer's
 answer; with the dialogs capped, that stays inside `B2BUA_CAP_RECORD_BYTES`.
 
+A dialog also keeps the Contact of each target refresh its peer sent that this
+stack has not answered yet, four at most (`PENDING_TARGETS_PER_DIALOG`), the
+oldest dropped first. A compliant peer has one re-INVITE and one UPDATE
+pending at a time (RFC 3261 §14.2, RFC 3311 §5.2), so the cap drops only an
+entry whose final this stack never sent; a copy of a refresh replaces its own
+entry.
+
 A next INVITE closed with no 2xx taken (a rejection) gives the dialog back the
 record of the INVITE before it, rebuilt from its newest earlier ACK with its
 count, keeping the older ones. A takeover seed sends the newest earlier ACK
