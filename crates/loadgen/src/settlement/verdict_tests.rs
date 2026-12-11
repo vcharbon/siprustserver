@@ -53,7 +53,7 @@ async fn a_waiver_a_failed_call_used_is_no_stale_waiver() {
     assert_eq!(reporter.unused_waivers().len(), 1, "unused after a clean call");
     let reused = recorded_call(true).await;
     let a = Audit { binder: &reused, ..a };
-    let (outcome, accepted, beside) = audited(Err(Box::new("boom")), &waivers, &a);
+    let (outcome, accepted, beside) = audited(Err("boom".into()), &waivers, &a);
     assert!(!accepted && matches!(outcome, CallOutcome::Panic(_)), "{outcome:?}");
     assert!(beside.iter().all(|f| f.rule != RULE), "the waiver covers its finding: {beside:?}");
     assert_eq!(reporter.unused_waivers(), Vec::new(), "the failed call used the waiver");

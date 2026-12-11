@@ -136,9 +136,10 @@ pub(super) fn audit(message: &str) -> Finding {
     }
 }
 
-/// A panic the call's own run raised outside its nets.
-pub(super) fn panicked(message: &str) -> Finding {
-    Finding { observed: Some(first_line(message)), ..finding(SCENARIO, "panic") }
+/// A panic the call's own run raised outside its nets: its site the rule
+/// ([`scenario_harness::panic_site`]), its message's first line observed.
+pub(super) fn panicked(message: &str, site: Option<String>) -> Finding {
+    Finding { rule: site, observed: Some(first_line(message)), ..finding(SCENARIO, "panic") }
 }
 
 fn first_line(message: &str) -> String {

@@ -29,6 +29,7 @@ pub mod head_quirks;
 pub mod held;
 pub mod legpick;
 pub mod loadbind;
+pub mod panic_site;
 pub mod quirk_set;
 pub mod realcall;
 pub mod report;

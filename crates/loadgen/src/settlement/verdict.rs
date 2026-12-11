@@ -9,7 +9,7 @@ use scenario_harness::{AgentBinder, CheckNote, WaiverScope};
 use sip_net_testkit::RfcFinding;
 
 use super::CallCase;
-use crate::class::CallOutcome;
+use crate::class::{CallOutcome, Panicked};
 use crate::ctx::CallCtx;
 use crate::report::Reporter;
 use crate::scenarios::ScenarioId;
@@ -32,7 +32,7 @@ pub(super) fn merged_waivers(case: Option<&CallCase>, plan: Vec<WaiverScope>) ->
     merged
 }
 
-/// The body's `result` as an outcome (a panic its message), and whether it
+/// The body's `result` as an outcome, and whether it
 /// ended on an accepted branch; an accepted one is audited (ADR-0024 §6):
 /// the call's RFC findings, less those its caller's loss notes explain and
 /// those `waivers` cover (the attached case's `allowViolations`, then the
@@ -41,13 +41,13 @@ pub(super) fn merged_waivers(case: Option<&CallCase>, plan: Vec<WaiverScope>) ->
 /// the failure and never change its class. The waivers an audit used, on an
 /// accepted or a failed call, fold into the run's tally.
 pub(super) fn audited(
-    result: std::thread::Result<ScenarioVerdict>,
+    result: Result<ScenarioVerdict, Panicked>,
     waivers: &[WaiverScope],
     a: &Audit<'_>,
 ) -> (CallOutcome, bool, Vec<RfcFinding>) {
     let outcome = match result {
         Ok(verdict) => CallOutcome::from(verdict),
-        Err(payload) => CallOutcome::Panic(panic_msg(payload)),
+        Err(panicked) => CallOutcome::Panic(panicked),
     };
     let accepted = outcome.is_checkable();
     let findings = match outcome {
@@ -100,16 +100,6 @@ pub(super) fn checked(
 }
 
 /// A caught panic's message, best-effort.
-fn panic_msg(payload: Box<dyn std::any::Any + Send>) -> String {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_string()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "non-string panic payload".to_string()
-    }
-}
-
 #[cfg(test)]
 #[path = "verdict_tests.rs"]
 mod tests;

@@ -70,6 +70,7 @@ use scenario_harness::actor::{
     run_built_actor_call, ActorScenario, Branch, ScenarioVerdict, UNSENT,
 };
 use scenario_harness::echo::ECHO_PACES;
+use scenario_harness::panic_site;
 use scenario_harness::realcall::{CallCtx, CallEnv};
 use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
 
@@ -286,20 +287,17 @@ struct Judged {
 }
 
 /// The findings of a call whose run panicked with `payload` at `stage`: its
-/// nets' own, or the one the panic's text names.
+/// nets' own, or the one the panic's text names. Called on the thread that
+/// caught the panic, before any await, so a panic's site reads.
 fn panic_findings(payload: Box<dyn std::any::Any + Send>, stage: Stage) -> Vec<Finding> {
     let payload = match payload.downcast::<CallFailure>() {
         Ok(failure) => return failure.0,
         Err(other) => other,
     };
-    let why = payload
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
-        .unwrap_or_default();
+    let why = panic_site::message(&*payload).unwrap_or_default();
     let model = why.starts_with("model invariant ") || why.starts_with("model defect ");
     let finding = match stage {
-        Stage::Nets => findings::panicked(&why),
+        Stage::Nets => findings::panicked(&why, panic_site::site_of(&*payload)),
         Stage::Reaped if model => findings::model(why.lines().next().unwrap_or_default()),
         Stage::Reaped => findings::reaped(&why),
         Stage::Audit => findings::audit(&why),
@@ -328,6 +326,7 @@ async fn fuzz_one(config: FuzzConfig, faults: Faults, echo: u64, i: u64) -> Judg
     let recording = net.recording();
     let config = FuzzConfig { echoes: echoing.is_some(), ..config };
     let reached = Reached::default();
+    panic_site::install();
     let outcome =
         AssertUnwindSafe(run_call(config, &token, cell, net, &reached)).catch_unwind().await;
     let drawn = callfuzz::take_drawn();

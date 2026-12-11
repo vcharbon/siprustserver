@@ -68,7 +68,7 @@ use verdict::Audit;
 pub(crate) struct Finished {
     pub(crate) id: ScenarioId,
     /// What the body returned, or the panic it raised.
-    pub(crate) result: std::thread::Result<ScenarioVerdict>,
+    pub(crate) result: Result<ScenarioVerdict, crate::class::Panicked>,
     /// The scopes the body declared it waives (ADR-0024 §6).
     pub(crate) plan_waivers: Vec<WaiverScope>,
     pub(crate) case: Option<CallCase>,

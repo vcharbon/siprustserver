@@ -23,7 +23,7 @@ use scenario_harness::WaiverScope;
 use sip_clock::Clock;
 use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 
-use crate::class::CallOutcome;
+use crate::class::{CallOutcome, Panicked};
 use crate::ctx::{CallCtx, CallEnv};
 use crate::loss_store::LossStore;
 use crate::mix_entry::{LoadBody, MixEntry};
@@ -391,22 +391,25 @@ pub(crate) async fn run_one(
 /// verdict, or the panic of its build or its run, and the waivers the built
 /// body declares (ADR-0024 §6). A build guard error is the call's `build`
 /// failure. An actor scenario rides the per-endpoint reactor runner, which
-/// owns the per-actor teardown scopes.
+/// owns the per-actor teardown scopes. A panic is read where it is caught,
+/// its site with it ([`Panicked::caught`]).
 async fn run_body(
     body: &LoadBody,
     env: &CallEnv<'_>,
     ctx: &CallCtx,
-) -> (std::thread::Result<ScenarioVerdict>, Vec<WaiverScope>) {
+) -> (Result<ScenarioVerdict, Panicked>, Vec<WaiverScope>) {
+    scenario_harness::panic_site::install();
     match body {
         LoadBody::Actor(scenario) => {
             match std::panic::catch_unwind(AssertUnwindSafe(|| scenario.build(env))) {
                 Ok(Ok(call)) => {
                     let waivers = call.waivers();
                     let run = scenario_harness::actor::run_built_actor_call(call, env, ctx);
-                    (AssertUnwindSafe(run).catch_unwind().await, waivers)
+                    let result = AssertUnwindSafe(run).catch_unwind().await;
+                    (result.map_err(Panicked::caught), waivers)
                 }
                 Ok(Err(e)) => (Ok(ScenarioVerdict::build_failure(e)), Vec::new()),
-                Err(payload) => (Err(payload), Vec::new()),
+                Err(payload) => (Err(Panicked::caught(payload)), Vec::new()),
             }
         }
     }

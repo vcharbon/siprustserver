@@ -78,7 +78,7 @@ pub mod waiver;
 
 pub use case::{DwellOverrides, LoadCase, ResolvedCall};
 pub use catalogue::CATALOGUE;
-pub use class::{CallOutcome, ResultClass};
+pub use class::{CallOutcome, Panicked, ResultClass};
 pub use ctx::{CallCtx, CallEnv, CoreIdentity, CorrelationStamp};
 pub use driver::{
     CallConfig, CallTuning, Driver, DriverCfg, FaultSeed, LossViews, MuxTransport, OneCall,

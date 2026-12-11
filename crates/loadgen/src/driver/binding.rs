@@ -118,7 +118,7 @@ pub(super) fn bind_refusal(e: &sip_net::BindError) -> CallOutcome {
     match e.reason {
         sip_net::BindErrorReason::AlreadyBound => CallOutcome::Rejected("key_in_flight"),
         sip_net::BindErrorReason::HeldBack => CallOutcome::Rejected("key_cooling"),
-        _ => CallOutcome::Panic(format!("agent bind refused: {e}")),
+        _ => CallOutcome::Panic(format!("agent bind refused: {e}").into()),
     }
 }
 

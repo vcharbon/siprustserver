@@ -36,6 +36,12 @@ pub struct Produced<'a> {
     pub unsent: &'a [String],
 }
 
+/// The `rule` of a step of an answered call that waited in vain.
+pub const STEP_TIMEOUT: &str = "step-timeout";
+
+/// The `rule` of an answered call that failed with its dialog unreleased.
+pub const NEVER_RELEASED: &str = "never-released";
+
 /// The bound on a failure's `detail` text.
 const DETAIL_MAX: usize = 160;
 
@@ -98,7 +104,11 @@ fn stop_of(outcome: &CallOutcome) -> Stop {
 /// The failures loadgen's result adds to the wire's, at `at_ms`.
 fn result_failures(outcome: &CallOutcome, at_ms: i64, stop: Stop) -> Vec<Value> {
     match outcome {
-        CallOutcome::Panic(m) => vec![failure(at_ms, "generator", Some(format!("panic: {m}")))],
+        CallOutcome::Panic(p) => {
+            let mut v = failure(at_ms, "generator", Some(format!("panic: {}", p.message)));
+            v["rule"] = json!(p.site);
+            vec![v]
+        }
         CallOutcome::RfcAuditFail(findings) => audit_failures(findings, at_ms, ""),
         CallOutcome::CheckFail(failed) => failed
             .iter()
@@ -189,11 +199,15 @@ pub fn build(
             (stop, outcome, failures.is_empty())
         {
             let detail = format!("step {at} timed out: {cause}");
-            failures.push(step_failure(ended_at_ms, "protocol", Some(detail), outcome));
+            let mut v = step_failure(ended_at_ms, "protocol", Some(detail), outcome);
+            v["rule"] = json!(STEP_TIMEOUT);
+            failures.push(v);
         }
         if ending == "failed" && matches!(stop, Stop::Timeout | Stop::WrongStatus) {
             let never = Some("never released".into());
-            failures.push(step_failure(ended_at_ms, "protocol", never, outcome));
+            let mut v = step_failure(ended_at_ms, "protocol", never, outcome);
+            v["rule"] = json!(NEVER_RELEASED);
+            failures.push(v);
         }
         (ending, None, if released { "released" } else { "answered" })
     };

@@ -15,6 +15,44 @@
 use scenario_harness::actor::{FailedAt, ScenarioVerdict};
 use scenario_harness::StepError;
 
+/// A panic a call's boundary caught: its message, best-effort, and where it
+/// was raised when the boundary read it ([`scenario_harness::panic_site`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Panicked {
+    pub message: String,
+    /// `file:line` under its crate.
+    pub site: Option<String>,
+}
+
+impl Panicked {
+    /// The panic `payload` carries, its site read on the thread that caught
+    /// it: called at the boundary, before any await.
+    pub fn caught(payload: Box<dyn std::any::Any + Send>) -> Self {
+        let site = scenario_harness::panic_site::site_of(&*payload);
+        let message = scenario_harness::panic_site::message(&*payload)
+            .unwrap_or_else(|| "non-string panic payload".to_string());
+        Panicked { message, site }
+    }
+}
+
+impl From<String> for Panicked {
+    fn from(message: String) -> Self {
+        Panicked { message, site: None }
+    }
+}
+
+impl From<&str> for Panicked {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl std::fmt::Display for Panicked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 /// The raw outcome of one load call, before bucketing.
 #[derive(Debug, Clone)]
 pub enum CallOutcome {
@@ -30,8 +68,8 @@ pub enum CallOutcome {
     /// barrier) because of `cause`.
     Step { at: FailedAt, cause: StepError },
     /// The scenario future panicked (caught at the per-call `catch_unwind`
-    /// boundary); the string is the panic message, best-effort.
-    Panic(String),
+    /// boundary).
+    Panic(Panicked),
     /// The call otherwise succeeded but its sampled trace failed the RFC audit
     /// — carries the structured findings so the case key can bucket by rule id
     /// (the joined human detail is derived in [`detail`](Self::detail)).

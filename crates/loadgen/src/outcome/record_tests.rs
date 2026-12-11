@@ -2,6 +2,7 @@ use scenario_harness::actor::FailedAt;
 use serde_json::json;
 
 use super::*;
+use crate::class::Panicked;
 use crate::outcome::wire::{Awaiting, LegFacts, LegRequest, WireFailure};
 
 /// `stated`, a `failures` entry, with every key it does not state null.
@@ -130,7 +131,12 @@ fn without_a_final_the_result_names_the_ending() {
     let r = record(&placed(), &CallOutcome::Panic("boom".into()));
     assert_eq!(r["ending"], "failed");
     assert_eq!(r["failures"][0]["kind"], "generator");
+    assert_eq!(r["failures"][0]["rule"], Value::Null);
     assert_eq!(r["producer_verdict"], "panic");
+    let sited = Panicked { message: "boom".into(), site: Some("x/src/y.rs:3".into()) };
+    let r = record(&placed(), &CallOutcome::Panic(sited));
+    assert_eq!(r["failures"][0]["rule"], "x/src/y.rs:3");
+    assert_eq!(r["failures"][0]["detail"], "panic: boom");
 }
 
 /// After answer: a 481 cuts the call, a BYE with no final strands it, and an
@@ -210,6 +216,7 @@ fn a_step_timeout_after_answer_is_a_failure_whatever_the_teardown() {
             json!([entry(json!({
                 "at_ms": 9_000,
                 "kind": "protocol",
+                "rule": "step-timeout",
                 "step": "established",
                 "detail": format!("step established timed out: {}", step_cause(&outcome)),
             }))])
@@ -322,7 +329,8 @@ fn an_unanswered_in_dialog_request_is_a_failure_without_a_code() {
 
 /// After answer, `stranded` is a BYE without a final and nothing else: a
 /// released dialog after a timed-out request is `answered`, one never
-/// released `failed`.
+/// released `failed`, its failures the step timeout and the unreleased
+/// dialog, each under its own rule.
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn stranded_is_only_a_bye_without_a_final() {
@@ -335,6 +343,8 @@ fn stranded_is_only_a_bye_without_a_final() {
     );
     let r = record(&answered(), &timeout());
     assert_eq!(r["ending"], "failed");
+    let rules: Vec<&Value> = r["failures"].as_array().unwrap().iter().map(|f| &f["rule"]).collect();
+    assert_eq!(rules, [&json!("step-timeout"), &json!("never-released")]);
 }
 
 /// A protocol or transport stop after answer is `failed`, even when the
