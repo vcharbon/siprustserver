@@ -19,8 +19,10 @@
 //!   receives (RFC 3261 §13.2.2.4), so the count is measured against the
 //!   repeats of the final that transaction drew, and [`DrawnAcks`] holds the
 //!   pairing on [`scenario_harness::absorption`]'s own key.
-//! - **Counting.** A repeat's UNIT is the datagram byte-identical to the one the
-//!   step already claimed, on the same leg. Whether a repeat ever reaches the
+//! - **Counting.** A repeat's UNIT is the datagram that is the same message as
+//!   the one the step already claimed, on the same leg: byte for byte but for
+//!   the order between header fields of different names, which RFC 3261
+//!   §7.3.1 makes insignificant ([`sniff::same_message`]). Whether a repeat ever reaches the
 //!   transaction user is [`scenario_harness::absorption`]'s call and never
 //!   re-derived here; this module only asks whether a step claimed those bytes
 //!   and how many times they came back.
@@ -408,8 +410,9 @@ impl StepLadder {
 
 /// Every step's retransmission ladder, declared against observed (§6.9).
 ///
-/// A step CLAIMS the datagram it emitted or matched; every later datagram with
-/// those bytes on that leg is a repeat of it. Only a step that DECLARES a count
+/// A step CLAIMS the datagram it emitted or matched; every later datagram on
+/// that leg that is the same message ([`sniff::same_message`]) is a repeat of
+/// it. Only a step that DECLARES a count
 /// counts them: an undeclared repeat stays what it was — recorded evidence the
 /// transaction layer absorbed or the gate refused — because a count nobody
 /// stated is not a count this run may invent.
@@ -492,15 +495,15 @@ impl Repeats {
     /// The step whose declared ladder `raw` belongs to, counting it.
     ///
     /// The most recently claimed match wins, so a leg that carries the same
-    /// bytes twice credits the ladder still running. `None` when no step
-    /// declared a ladder for these bytes — the datagram is then whatever it
+    /// message twice credits the ladder still running. `None` when no step
+    /// declared a ladder for this message — the datagram is then whatever it
     /// already was, and this module says nothing about it.
     pub fn note(&mut self, leg: &str, raw: &[u8], at_us: u64) -> Option<String> {
         let ladder = self
             .ladders
             .iter_mut()
             .rev()
-            .find(|l| l.leg == leg && l.counts() && l.claimed == raw)?;
+            .find(|l| l.leg == leg && l.counts() && sniff::same_message(&l.claimed, raw))?;
         ladder.observed += 1;
         ladder.repeats_us.push(at_us);
         Some(ladder.step.clone())

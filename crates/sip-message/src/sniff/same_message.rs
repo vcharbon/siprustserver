@@ -1,0 +1,165 @@
+//! Whether two datagrams carry one message: the identity a retransmission is
+//! held to, read on the bytes so nothing a sender wrote is normalised away.
+
+use super::head_end;
+use crate::parser::custom::compact_forms::expanded_name;
+
+/// Whether `a` and `b` are the same message up to the order between header
+/// fields of DIFFERENT names, which RFC 3261 §7.3.1 makes insignificant.
+///
+/// Equal means: the same start line; for each header name, the same rows in
+/// the same order, each row's bytes after its colon equal byte for byte
+/// (continuation lines and line ending included); and the same blank line and
+/// body byte for byte. A name compares as the header it names: ASCII case
+/// ignored, a compact form read as its long form (§7.3.3). A datagram with no
+/// end to its header block compares byte for byte.
+pub fn same_message(a: &[u8], b: &[u8]) -> bool {
+    if a == b {
+        return true;
+    }
+    match (Layout::of(a), Layout::of(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// One datagram cut at its rows, the rows grouped by name in wire order.
+#[derive(Debug, PartialEq, Eq)]
+struct Layout<'a> {
+    start_line: &'a [u8],
+    /// Each row's name as the header it names, and its bytes after the colon;
+    /// sorted by name, stably, so the rows of one name keep their order.
+    rows: Vec<(Vec<u8>, &'a [u8])>,
+    /// The blank line that ends the header block, and the body behind it.
+    tail: &'a [u8],
+}
+
+impl<'a> Layout<'a> {
+    fn of(raw: &'a [u8]) -> Option<Layout<'a>> {
+        let end = head_end(raw)?;
+        let mut lines = raw.get(..end)?.split_inclusive(|&b| b == b'\n');
+        let start_line = lines.next()?;
+        let mut pos = start_line.len();
+        let mut rows: Vec<(Vec<u8>, &'a [u8])> = Vec::new();
+        let mut row: Option<(Vec<u8>, usize)> = None;
+        for line in lines {
+            let content = line.strip_suffix(b"\n").unwrap_or(line);
+            if content.strip_suffix(b"\r").unwrap_or(content).is_empty() {
+                break;
+            }
+            if !matches!(line.first(), Some(b' ' | b'\t')) || row.is_none() {
+                if let Some((name, from)) = row.take() {
+                    rows.push((name, raw.get(from..pos)?));
+                }
+                row = Some(match line.iter().position(|&b| b == b':') {
+                    Some(colon) => (name_of(line.get(..colon)?), pos + colon + 1),
+                    None => (Vec::new(), pos),
+                });
+            }
+            pos += line.len();
+        }
+        if let Some((name, from)) = row {
+            rows.push((name, raw.get(from..pos)?));
+        }
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(Layout { start_line, rows, tail: raw.get(pos..)? })
+    }
+}
+
+/// A row's name as the header it names: trimmed, a compact form expanded,
+/// ASCII-lowercased. A name that is not UTF-8 is only lowercased.
+fn name_of(raw: &[u8]) -> Vec<u8> {
+    let trimmed = raw.trim_ascii();
+    match std::str::from_utf8(trimmed) {
+        Ok(name) => expanded_name(name).to_ascii_lowercase().into_bytes(),
+        Err(_) => trimmed.to_ascii_lowercase(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_message;
+
+    const MSG: &str = "SIP/2.0 180 Ringing\r\n\
+        Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\n\
+        Via: SIP/2.0/UDP 192.0.2.9;branch=z9hG4bK-0\r\n\
+        To: <sip:b@192.0.2.2>;tag=t\r\n\
+        Call-ID: c\r\n\
+        CSeq: 1 INVITE\r\n\
+        Content-Length: 3\r\n\r\nv=0";
+
+    fn same(other: &str) -> bool {
+        same_message(MSG.as_bytes(), other.as_bytes())
+    }
+
+    #[test]
+    fn rows_of_different_names_in_another_order_are_the_same_message() {
+        let reordered = "SIP/2.0 180 Ringing\r\n\
+            Call-ID: c\r\n\
+            Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\n\
+            Content-Length: 3\r\n\
+            To: <sip:b@192.0.2.2>;tag=t\r\n\
+            Via: SIP/2.0/UDP 192.0.2.9;branch=z9hG4bK-0\r\n\
+            CSeq: 1 INVITE\r\n\r\nv=0";
+        assert!(same(reordered));
+    }
+
+    /// RFC 3261 §7.3.1, §7.3.3: a name is case-insensitive, and a compact
+    /// form names the header its long form does.
+    #[test]
+    fn a_name_in_another_case_or_its_compact_form_is_the_same_header() {
+        assert!(same(&MSG.replace("Call-ID: c", "i: c").replace("To: <", "tO: <")));
+    }
+
+    #[test]
+    fn the_rows_of_one_name_keep_their_order() {
+        let swapped = "SIP/2.0 180 Ringing\r\n\
+            Via: SIP/2.0/UDP 192.0.2.9;branch=z9hG4bK-0\r\n\
+            Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\n\
+            To: <sip:b@192.0.2.2>;tag=t\r\n\
+            Call-ID: c\r\n\
+            CSeq: 1 INVITE\r\n\
+            Content-Length: 3\r\n\r\nv=0";
+        assert!(!same(swapped));
+    }
+
+    #[test]
+    fn a_value_compares_byte_for_byte() {
+        assert!(!same(&MSG.replace("CSeq: 1 INVITE", "CSeq:  1 INVITE")));
+        assert!(!same(&MSG.replace("CSeq: 1 INVITE", "CSeq: 1 invite")));
+    }
+
+    #[test]
+    fn an_added_or_dropped_row_is_another_message() {
+        assert!(!same(&MSG.replace("Call-ID: c\r\n", "Call-ID: c\r\nCall-Info: <x>\r\n")));
+        assert!(!same(&MSG.replace("Call-ID: c\r\n", "")));
+    }
+
+    #[test]
+    fn the_start_line_and_the_body_compare_byte_for_byte() {
+        assert!(!same(&MSG.replace("180 Ringing", "180 ringing")));
+        assert!(!same(&MSG.replace("v=0", "v=1")));
+    }
+
+    /// A continuation line is part of its row (RFC 3261 §7.3.1).
+    #[test]
+    fn a_folded_row_moves_with_its_continuation() {
+        let folded =
+            MSG.replace("To: <sip:b@192.0.2.2>;tag=t\r\n", "To: <sip:b@192.0.2.2>\r\n ;tag=t\r\n");
+        let moved = folded.replace(
+            "To: <sip:b@192.0.2.2>\r\n ;tag=t\r\nCall-ID: c\r\n",
+            "Call-ID: c\r\nTo: <sip:b@192.0.2.2>\r\n ;tag=t\r\n",
+        );
+        assert_ne!(folded, moved);
+        assert!(same_message(folded.as_bytes(), moved.as_bytes()));
+        assert!(!same(&folded), "the fold is a byte of the value");
+    }
+
+    #[test]
+    fn a_datagram_with_no_end_to_its_head_compares_byte_for_byte() {
+        let cut = "SIP/2.0 180 Ringing\r\nTo: <sip:b@h>\r\nCall-ID: c\r\n";
+        let reordered = "SIP/2.0 180 Ringing\r\nCall-ID: c\r\nTo: <sip:b@h>\r\n";
+        assert!(!same_message(cut.as_bytes(), reordered.as_bytes()));
+        assert!(same_message(cut.as_bytes(), cut.as_bytes()));
+    }
+}
