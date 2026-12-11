@@ -92,6 +92,77 @@ fn violated(f: &Finding) -> &Evidence {
     }
 }
 
+/// RFC 3261 §7.3.1 makes the order between header fields of DIFFERENT names
+/// insignificant: a rung that moves whole rows across names, every row of one
+/// name still in its order with its bytes, is the same message.
+#[test]
+fn a_rung_reordering_rows_of_different_names_is_the_same_message() {
+    let first = ok_200(&ROWS);
+    let mut moved = ROWS;
+    moved.swap(4, 5);
+    moved.swap(1, 3);
+    let f = eval(&[
+        rsp(1_000, 200, "INVITE", "tb", &first),
+        rsp(501_000, 200, "INVITE", "tb", &ok_200(&moved)),
+    ]);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(matches!(f[0].decision, Decision::Compliant), "{f:?}");
+
+    let relayed = reliable_183(7, "P-Early-Media: sendrecv\r\n");
+    let reordered = reliable_183(7, "")
+        .replace("Via:", "P-Early-Media: sendrecv\r\nVia:")
+        .replace("Require: 100rel\r\nRSeq: 7\r\n", "")
+        .replace("Call-ID: c1\r\n", "RSeq: 7\r\nCall-ID: c1\r\nRequire: 100rel\r\n");
+    let f = eval(&[
+        rsp(1_000, 183, "INVITE", "tb", &relayed),
+        rsp(501_000, 183, "INVITE", "tb", &reordered),
+    ]);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(matches!(f[0].decision, Decision::Compliant), "{f:?}");
+}
+
+/// The neighbour that stays charged: the rows of ONE name keep their order.
+#[test]
+fn a_rung_swapping_two_rows_of_one_name_is_violated() {
+    let two_vias = |top: &str, below: &str| {
+        let mut rows = vec![top, below];
+        rows.extend_from_slice(&ROWS[1..]);
+        ok_200(&rows)
+    };
+    const TOP: &str = "Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-1";
+    const BELOW: &str = "Via: SIP/2.0/UDP 10.0.0.8:5060;branch=z9hG4bK-0";
+    let first = two_vias(TOP, BELOW);
+    let f = eval(&[
+        rsp(1_000, 200, "INVITE", "tb", &first),
+        rsp(501_000, 200, "INVITE", "tb", &two_vias(BELOW, TOP)),
+    ]);
+    assert_eq!(f.len(), 1, "{f:?}");
+    let Evidence::RungDiverged { first_line, rung_line, .. } = violated(&f[0]) else { panic!() };
+    assert_eq!((first_line.as_deref(), rung_line.as_deref()), (Some(TOP), Some(BELOW)));
+}
+
+/// A value changed on a rung that also moves rows across names is charged,
+/// and located in the changed row, not where the order first differs.
+#[test]
+fn a_value_changed_beside_a_reorder_is_located_in_its_own_row() {
+    let first = invite("z9hG4bK-1", 70);
+    let rung = invite("z9hG4bK-1", 69).replace(
+        "Contact: <sip:fixture@192.0.2.99>\r\nVia: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-1\r\n",
+        "Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-1\r\nContact: <sip:fixture@192.0.2.99>\r\n",
+    );
+    let f = eval(&[
+        req(1_000, "INVITE", "z9hG4bK-1", &first),
+        req(501_000, "INVITE", "z9hG4bK-1", &rung),
+    ]);
+    assert_eq!(f.len(), 1, "{f:?}");
+    let Evidence::RungDiverged { offset, first_line, rung_line, .. } = violated(&f[0]) else {
+        panic!()
+    };
+    assert_eq!(first_line.as_deref(), Some("Max-Forwards: 70"));
+    assert_eq!(rung_line.as_deref(), Some("Max-Forwards: 69"));
+    assert_eq!(*offset, first.find("Max-Forwards: 70").unwrap() + "Max-Forwards: ".len());
+}
+
 /// The violation: a 2xx whose repeat was re-composed — the
 /// same headers, two of them swapped — is not the same response.
 #[test]
