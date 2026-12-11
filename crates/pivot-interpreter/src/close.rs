@@ -453,13 +453,13 @@ fn answer_status(method: &Method, cancelled: bool) -> Option<u16> {
     }
 }
 
-/// One leg's state, folded over its ladder in wire order.
+/// One leg's state, folded over its ladder in wire order. A recorded repeat
+/// (`repeat_of`) is the same transaction retransmitting, not a second one: it
+/// re-opens nothing a final already ended (RFC 3261 §17.2.2, §17.2.1 answer a
+/// repeat with the last response or silence).
 fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
     let mut view = LegView::default();
     for recorded in messages {
-        // A byte-identical repeat is the same transaction retransmitting, not a
-        // second one: it re-opens nothing a final already ended (RFC 3261
-        // §17.2.2, §17.2.1 answer a repeat with the last response or silence).
         if recorded.repeat_of.is_some() {
             continue;
         }

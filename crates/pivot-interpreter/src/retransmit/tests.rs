@@ -790,5 +790,6 @@ fn copies_of_the_2xx_after_our_ack_stay_a_mismatch_on_the_rfc_cadence() {
 
 mod cancel_copies;
 mod late_rung;
+mod late_rung_stoppers;
 mod repeat_identity;
 mod sut_acks;

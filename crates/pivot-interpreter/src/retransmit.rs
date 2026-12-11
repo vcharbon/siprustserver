@@ -22,18 +22,20 @@
 //! - **Counting.** A repeat's UNIT is the datagram that is the same message as
 //!   the one the step already claimed, on the same leg: byte for byte but for
 //!   the order between header fields of different names, which RFC 3261
-//!   §7.3.1 makes insignificant ([`sniff::same_message`]). Whether a repeat ever reaches the
-//!   transaction user is [`scenario_harness::absorption`]'s call and never
-//!   re-derived here; this module only asks whether a step claimed those bytes
-//!   and how many times they came back.
+//!   §7.3.1 makes insignificant ([`sniff::same_message`]). Whether a repeat
+//!   ever reaches the transaction user is [`scenario_harness::absorption`]'s
+//!   call and never re-derived here; this module only asks whether a step
+//!   claimed that message and how many times it came back.
 //! - **Asserting.** A count states how long a ladder is, and WHO says so is the
 //!   pacer's, not the document's. Where our own peer paced it the document is
 //!   the instruction and holds by construction; where the SUT paced it the
 //!   document holds a foreign platform's T1, so the oracle is the RFC —
 //!   [`Repeats::owed`] states the four regimes and the assertion is the same on
-//!   every lane. A lane whose SUT paces differently is a FINDING; where the
-//!   difference is one the project accepts, that is a tolerance and it lives in
-//!   the rule registry, never in here.
+//!   every lane. What the RFC itself leaves open around a ladder's ends (a rung
+//!   racing its closer, a timer firing late, a CANCEL's own transaction) is
+//!   forgiven here, the same on every lane ([`Repeats::mismatches`]). Any other
+//!   difference in how a SUT paces is a FINDING; where the project accepts it,
+//!   that is a tolerance and it lives in the rule registry, never in here.
 
 use std::time::Duration;
 
@@ -120,7 +122,7 @@ impl Closer {
 }
 
 /// One step's ladder as the run holds it: what the document declared, what the
-/// run saw, and the bytes a repeat has to match.
+/// run saw, and the message a repeat has to be.
 #[derive(Debug, Clone)]
 struct StepLadder {
     step: String,
@@ -271,10 +273,13 @@ impl StepLadder {
     }
 
     /// Whether the only rungs missing from a paced expect-side ladder are those
-    /// due within [`LATE_RUNG_SLACK`] before the closer we sent (the PRACK, or
-    /// the final): every rung due earlier arrived, and no copy beyond `owed`.
+    /// due within [`LATE_RUNG_SLACK`] before the closer we sent: the PRACK of
+    /// a reliable provisional, or the final of a non-INVITE request or a
+    /// CANCEL. Every rung due earlier arrived, and no copy beyond `owed`.
     fn missed_only_late_rungs(&self, owed: u32) -> bool {
+        let stopper = matches!(self.closer, Closer::Prack { .. } | Closer::Final | Closer::Cancel);
         if self.side != LadderSide::Expect
+            || !stopper
             || !self.paced()
             || self.closed_by_emitters_bye
             || self.observed >= owed

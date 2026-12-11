@@ -11,8 +11,12 @@ use crate::parser::custom::compact_forms::expanded_name;
 /// the same order, each row's bytes after its colon equal byte for byte
 /// (continuation lines and line ending included); and the same blank line and
 /// body byte for byte. A name compares as the header it names: ASCII case
-/// ignored, a compact form read as its long form (§7.3.3). A datagram with no
-/// end to its header block compares byte for byte.
+/// ignored, a compact form read as its long form (§7.3.3).
+///
+/// A header block stored apart from its body, with or without the blank line
+/// that ends it, compares the same way: rows with no blank line behind them
+/// have an empty tail, so a caller holding head and body apart compares the
+/// heads here and the bodies byte for byte.
 pub fn same_message(a: &[u8], b: &[u8]) -> bool {
     if a == b {
         return true;
@@ -33,13 +37,14 @@ struct Layout<'a> {
     /// Each row's name as the header it names, and its bytes after the colon;
     /// sorted by name, stably, so the rows of one name keep their order.
     rows: Vec<(Vec<u8>, &'a [u8])>,
-    /// The blank line that ends the header block, and the body behind it.
+    /// The blank line that ends the header block, and the body behind it;
+    /// empty for a header block with no blank line.
     tail: &'a [u8],
 }
 
 impl<'a> Layout<'a> {
     fn of(raw: &'a [u8]) -> Option<Layout<'a>> {
-        let end = head_end(raw)?;
+        let end = head_end(raw).unwrap_or(raw.len());
         let mut lines = raw.get(..end)?.split_inclusive(|&b| b == b'\n');
         let start_line = lines.next()?;
         let mut pos = start_line.len();
@@ -163,11 +168,18 @@ mod tests {
         assert!(!same(&folded), "the fold is a byte of the value");
     }
 
+    /// A header block held apart from its body compares by its rows, whether
+    /// it kept the blank line or not; a head that kept it is not the same as
+    /// one that did not.
     #[test]
-    fn a_datagram_with_no_end_to_its_head_compares_byte_for_byte() {
-        let cut = "SIP/2.0 180 Ringing\r\nTo: <sip:b@h>\r\nCall-ID: c\r\n";
+    fn a_header_block_without_its_body_compares_by_its_rows() {
+        let head = "SIP/2.0 180 Ringing\r\nTo: <sip:b@h>\r\nCall-ID: c\r\n";
         let reordered = "SIP/2.0 180 Ringing\r\nCall-ID: c\r\nTo: <sip:b@h>\r\n";
-        assert!(!same_message(cut.as_bytes(), reordered.as_bytes()));
-        assert!(same_message(cut.as_bytes(), cut.as_bytes()));
+        assert!(same_message(head.as_bytes(), reordered.as_bytes()));
+        let changed = reordered.replace("Call-ID: c", "Call-ID: d");
+        assert!(!same_message(head.as_bytes(), changed.as_bytes()));
+        let blank = format!("{reordered}\r\n");
+        assert!(same_message(format!("{head}\r\n").as_bytes(), blank.as_bytes()));
+        assert!(!same_message(head.as_bytes(), blank.as_bytes()));
     }
 }
