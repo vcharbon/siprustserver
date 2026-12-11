@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::finding::{seed_text, signature, Finding, Section};
+use super::finding::{seed_text, signature, strip_counters, Finding, Section};
 use super::message::{Datagram, Message};
 use super::read::RunFiles;
 use super::verdict::{call_of, Run, Verdict};
@@ -93,8 +93,10 @@ impl Output {
         self.checks.entry(name.to_string()).or_insert((section, 0)).1 += n;
     }
 
-    /// Record `f`, its run, signature and commands filled in. Its check must
-    /// be declared ([`Output::judged`]): a finding no check owns names no
+    /// Record `f`, its run, signature and commands filled in, its clause,
+    /// rule and step stated as its signature reads them, counters stripped
+    /// ([`strip_counters`]): one signature, one row of those fields. Its check
+    /// must be declared ([`Output::judged`]): a finding no check owns names no
     /// section.
     pub fn finding(&mut self, f: Finding) -> Result<(), String> {
         if !self.checks.contains_key(&f.check) {
@@ -108,6 +110,9 @@ impl Output {
         let f = Finding {
             run: self.run.run.clone(),
             sig: signature(&f),
+            clause: strip_counters(&f.clause),
+            rule: f.rule.as_deref().map(strip_counters),
+            step: f.step.as_deref().map(strip_counters),
             ladder: f.ladder.clone().or_else(|| command(&self.commands.ladder)),
             replay: f.replay.clone().or_else(|| command(&self.commands.replay)),
             ..f

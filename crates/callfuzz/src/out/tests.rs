@@ -90,6 +90,7 @@ fn the_writer_keeps_failing_calls_and_samples_of_their_shape() {
     let f = &files.findings[0];
     assert_eq!(f.run, "run-1");
     assert_eq!(f.sig, files.findings[1].sig, "counters stay out of the signature");
+    assert_eq!(f.step.as_deref(), Some("alice:ring@early"), "and out of the step it states");
     assert_eq!(
         f.ladder.as_deref(),
         Some(format!("ladder {} 0x0000000000000001", dir.display()).as_str())

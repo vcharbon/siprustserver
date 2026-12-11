@@ -332,7 +332,7 @@ async fn fuzz_one(config: FuzzConfig, faults: Faults, echo: u64, i: u64) -> Judg
         AssertUnwindSafe(run_call(config, &token, cell, net, &reached)).catch_unwind().await;
     let drawn = callfuzz::take_drawn();
     let call_id = drawn.values().next().map_or(token.clone(), |d| d.call_id.clone());
-    let draw = drawn.into_values().map(|d| format!("{d:?}")).collect::<Vec<_>>().join(" ")
+    let draw = drawn.into_values().map(|d| d.desc).collect::<Vec<_>>().join(" ")
         + &tally.note()
         + &echoing
             .map(|(p, pace)| format!(" echo({p}, {}ms)", pace.as_millis()))

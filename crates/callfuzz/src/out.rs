@@ -28,6 +28,17 @@
 //! `callfuzz-out` binary reads a run back: a call's ladder, its pcapng, the
 //! signatures new against a baseline run, `TRIAGE.md` again, and the writer
 //! fed from JSON lines ([`ingest`]).
+//!
+//! ```text
+//! # the failure modes of a round of runs, most frequent first
+//! cat <round>-*/findings.jsonl | jq -r '[.sig,.check,.clause,.step]|@tsv' | sort | uniq -c | sort -rn
+//! # the signatures a run meets and its baseline does not
+//! comm -13 <(jq -r .sig base/findings.jsonl | sort -u) <(jq -r .sig new/findings.jsonl | sort -u)
+//! # one call's datagrams, the network's faults marked
+//! jq -r 'select(.seed=="0x…") | [.t_ms,.leg,(.method // .status),.cseq,.fault] | @tsv' messages.jsonl
+//! # the bodies of its INFO requests
+//! jq -r 'select(.seed=="0x…" and .method=="INFO") | .body' messages.jsonl
+//! ```
 
 mod baseline;
 mod finding;
