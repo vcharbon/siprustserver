@@ -339,7 +339,9 @@ reject ACK: `scripted_final.rs`, `exec/unscripted.rs`). A CANCEL an `expect` tak
 `send` answering it behind that step, draws its final from the leg at once (RFC 3261 §9.2); the
 INVITE's final stays the flow's. The leg's own answer to a CANCEL is `200` while the INVITE it
 names holds its server transaction (no final yet, or a non-2xx final not yet ACKed), `481`
-otherwise, under the tag of the last response the leg sent that INVITE (`close.rs`).
+otherwise, under the tag of the last response the leg sent that INVITE (`close.rs`), or, for a
+CANCEL an `expect` takes, the early dialog the flow's pending reject of that INVITE rides
+(`exec/unscripted.rs`).
 
 ### 6.7f A request naming no dialog the leg holds
 
