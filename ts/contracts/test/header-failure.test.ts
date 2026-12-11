@@ -15,6 +15,12 @@ describe("messageOfScope", () => {
     expect(messageOfScope("initial-invite")).toEqual("INVITE")
     expect(messageOfScope("")).toBeNull()
   })
+
+  it("names an INVITE inside a dialog a re-INVITE, apart from the initial INVITE", () => {
+    expect(messageOfScope("request:INVITE:in-dialog")).toEqual("re-INVITE")
+    expect(messageOfScope("request:INVITE")).toEqual("INVITE")
+    expect(messageOfScope("response:200:INVITE")).toEqual("200 to INVITE")
+  })
 })
 
 describe("a header failure's text", () => {
@@ -35,6 +41,15 @@ describe("a header failure's text", () => {
     expect(ofMainError({ kind: "failure", rule: "check-failed", detail: "header lost: a on BYE" })).toEqual([])
     expect(ofMainError({ kind: "died", rule: "header lost: a on BYE", detail: "header lost: a on BYE" })).toEqual([])
     expect(ofMainError(null)).toEqual([])
+  })
+
+  it("reads a changed entry back without the values after it, whatever they hold", () => {
+    const detail = "header changed: subject on 200 to INVITE (a; b → c (d)); header lost: x-session-tag on re-INVITE"
+    expect(ofMainError({ kind: "failure", rule: "header changed: subject on 200 to INVITE", detail })).toEqual([
+      { name: "subject", change: "changed", message: "200 to INVITE" },
+      { name: "x-session-tag", change: "lost", message: "re-INVITE" }
+    ])
+    expect(parse("header changed: subject (a → b)")).toEqual({ name: "subject", change: "changed", message: null })
   })
 })
 

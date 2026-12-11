@@ -558,8 +558,28 @@ describe("mainErrorOf", () => {
         rfc: null,
         step: "s7",
         expected: null,
-        detail: "header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE"
+        detail: "header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE (a84f-1 → other)"
       })
+    })
+
+    it("lists a header lost the same way on the same message once, however many steps checked it", () => {
+      const at = (step: string) => headerCheck("header(X-Session-Tag)", "absent", { site: `step "${step}"` })
+      const records = [headerRow("X-Session-Tag", "s5", "response:180:INVITE"), headerRow("X-Session-Tag", "s7", "response:180:INVITE")]
+      expect(mainErrorOf({ ...failed, verdict: verdict([at("s5"), at("s7")]), charged: [], records })).toEqual({
+        kind: "failure",
+        rule: "header lost: x-session-tag on 180 to INVITE",
+        rfc: null,
+        step: "s5",
+        expected: null,
+        detail: "header lost: x-session-tag on 180 to INVITE"
+      })
+    })
+
+    it("states a changed header's expected and observed values after its entry, the rule without them", () => {
+      const changed = headerCheck("header(Subject)", "other", { expected: "first; second" })
+      const error = mainErrorOf({ ...failed, verdict: verdict([changed, lost]), charged: [], records: [headerRow("Subject", "s7", "response:200:INVITE")] })
+      expect(error?.rule).toEqual("header changed: subject on 200 to INVITE")
+      expect(error?.detail).toEqual("header changed: subject on 200 to INVITE (first; second → other); header lost: x-session-tag on 200 to INVITE")
     })
 
     it("names an item of a header by its index, and the header alone where no record states the message", () => {

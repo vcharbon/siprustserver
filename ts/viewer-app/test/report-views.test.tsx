@@ -215,15 +215,22 @@ describe("the report view", () => {
     const red: CompareReport.Cell = {
       ...cell(1051725, false, null),
       bless: "unmeasured",
-      mainError: { kind: "failure", rule: lost, rfc: null, step: "s7", expected: null, detail: lost }
+      mainError: { kind: "failure", rule: lost, rfc: null, step: "s7", expected: null, detail: lost },
+      links: {
+        study: "http://localhost:5175/triage/c.pcap?lane=fake&case=c-case2&cell=run1051725%2Fc-case2__pivot-replay__fake",
+        text: "http://localhost:5175/api/triage/c.pcap/runs/run1051725/text?lane=fake&case=c-case2"
+      }
     }
     const drawn = renderToStaticMarkup(
       <RunReportView doc={{ ...summarised, calls: [summarised.calls[0]!, { capture: "c.pcap", caseId: "c-case2", cell: red }] }} />
     )
+    const from = drawn.indexOf("report-headers")
+    const headers = drawn.slice(from, drawn.indexOf("</table>", from))
     expect(drawn).toContain(`header failures <span class="count">1</span>`)
-    expect(drawn).toContain("x-session-tag lost on 404 to INVITE: 1 cell")
+    expect(headers).toContain("x-session-tag lost on 404 to INVITE: 1 cell")
     expect(drawn.indexOf("header failures")).toBeLessThan(drawn.indexOf("report-calls"))
-    expect(drawn).toMatch(/report-headers[\s\S]*href="\/triage\/c\.pcap\?lane=fake&amp;case=c-case1&amp;cell=run1051725/)
+    expect(headers).toContain(`href="/triage/c.pcap?lane=fake&amp;case=c-case2&amp;cell=run1051725%2Fc-case2__pivot-replay__fake"`)
+    expect(headers).not.toContain("case=c-case1")
     expect(markup).not.toContain("header failures")
   })
 
