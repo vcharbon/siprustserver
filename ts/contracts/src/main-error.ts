@@ -19,6 +19,7 @@
 import * as Schema from "effect/Schema"
 import * as Bundle from "./bundle/index.js"
 import * as Records from "./confrontation.js"
+import * as HeaderFailure from "./header-failure.js"
 
 export const MainErrorKind = Schema.Literals(["rfc", "died", "failure", "bad-body", "refused"])
 export type MainErrorKind = typeof MainErrorKind.Type
@@ -44,7 +45,9 @@ export interface SourceFault extends Schema.Schema.Type<typeof SourceFault> {}
  * audit finding on the earliest offending message — `rule` the rule id, `rfc`
  * its citation), else `died` (the first `unmatched-datagram` /
  * `expect-timed-out` — `step` where, `expected` the message it waited for),
- * else `failure` (the first failure, `rule` its tag), else `failure` for the
+ * else `failure` (the first failure, `rule` its tag; a header check's `rule`
+ * names the header, what happened to it and its message, `detail` lists every
+ * header check that failed — `header-failure.ts`), else `failure` for the
  * first non-body record no rule accepts (`rule` its class, `unknown` or
  * `unlisted`, `step` its step, `detail` the naming rule and its signature),
  * else `bad-body` (the first body row no rule accepts, the session
@@ -281,6 +284,30 @@ const refusingRecord = (record: Records.ConfrontationRecord): MainError => ({
   detail: `${record.rule === "" ? "" : `${record.rule}: `}${record.signature}`
 })
 
+/**
+ * A cell whose leading failure is a header check: `rule` that check's
+ * {@link HeaderFailure.text}, `step` its step, `detail` every header failure
+ * of `failures` in order, each once.
+ */
+const headerError = (
+  leading: Extract<Bundle.Failure, { failure: "check-failed" }>,
+  failures: ReadonlyArray<Bundle.Failure>,
+  records: ReadonlyArray<Records.ConfrontationRecord>
+): MainError => {
+  const listed = [
+    ...new Set(failures.flatMap((failure) => {
+      const header = HeaderFailure.of(failure, records)
+      return header === undefined ? [] : [HeaderFailure.text(header)]
+    }))
+  ]
+  return {
+    ...none("failure"),
+    rule: listed[0] ?? null,
+    step: HeaderFailure.stepOfSite(leading.site),
+    detail: listed.join(HeaderFailure.SEPARATOR)
+  }
+}
+
 /** The SUT's side of a failing cell: what it failed on, the source fault aside. */
 const sutErrorOf = (input: Input): MainError => {
   const charge = leading(input.charged)
@@ -304,6 +331,9 @@ const sutErrorOf = (input: Input): MainError => {
   const first = failures[0]
   if (first === undefined && refusing !== undefined) return refusingRecord(refusing)
   if (first === undefined && body !== undefined) return badBody(body)
+  if (first?.failure === "check-failed" && HeaderFailure.of(first, records) !== undefined) {
+    return headerError(first, failures, records)
+  }
   // A clean verdict the reclassifier still refused: the confrontation records
   // are what refused it, so the detail names them.
   if (first === undefined) {

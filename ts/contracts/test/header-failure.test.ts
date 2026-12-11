@@ -1,0 +1,64 @@
+/**
+ * A failed header check as a main error states it, read back off the stored
+ * row, and the groups a run's summary heads with.
+ */
+import { describe, expect, it } from "vitest"
+import { groupLine, groups, messageOfScope, ofMainError, parse, text } from "../src/header-failure.js"
+
+const stated = (detail: string) => ({ kind: "failure", rule: detail.split("; ")[0] ?? null, detail })
+
+describe("messageOfScope", () => {
+  it("names a response by status and method, a request by its method", () => {
+    expect(messageOfScope("response:404:INVITE")).toEqual("404 to INVITE")
+    expect(messageOfScope("request:BYE:in-dialog")).toEqual("BYE")
+    expect(messageOfScope("request:OPTIONS")).toEqual("OPTIONS")
+    expect(messageOfScope("initial-invite")).toEqual("INVITE")
+    expect(messageOfScope("")).toBeNull()
+  })
+})
+
+describe("a header failure's text", () => {
+  it("reads back as written, with or without its message", () => {
+    const lost = { name: "x-session-tag", change: "lost" as const, message: "404 to INVITE" }
+    expect(text(lost)).toEqual("header lost: x-session-tag on 404 to INVITE")
+    expect(parse(text(lost))).toEqual(lost)
+    const added = { name: "via[1]", change: "added" as const, message: null }
+    expect(parse(text(added))).toEqual(added)
+    expect(parse("check-failed")).toBeUndefined()
+  })
+
+  it("is read off a main error only where the main error is a header failure", () => {
+    expect(ofMainError(stated("header lost: a on BYE; header changed: b on 200 to INVITE")).map(text)).toEqual([
+      "header lost: a on BYE",
+      "header changed: b on 200 to INVITE"
+    ])
+    expect(ofMainError({ kind: "failure", rule: "check-failed", detail: "header lost: a on BYE" })).toEqual([])
+    expect(ofMainError({ kind: "died", rule: "header lost: a on BYE", detail: "header lost: a on BYE" })).toEqual([])
+    expect(ofMainError(null)).toEqual([])
+  })
+})
+
+describe("groups", () => {
+  const cells = [
+    { id: "c1", error: stated("header changed: subject on 200 to INVITE") },
+    { id: "c2", error: stated("header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE") },
+    { id: "c3", error: stated("header lost: x-session-tag on 404 to INVITE") },
+    { id: "c4", error: { kind: "died", rule: null, detail: "" } },
+    { id: "c5", error: stated("header lost: x-session-tag on 404 to INVITE") },
+    { id: "c6", error: stated("header lost: x-session-tag on 180 to INVITE") }
+  ]
+
+  it("counts each cell in every group it lists, most cells first, as many in first-seen order", () => {
+    const grouped = groups(cells, (cell) => cell.error)
+    expect(grouped.map((group) => [groupLine(group), group.cells.map((cell) => cell.id)])).toEqual([
+      ["x-session-tag lost on 404 to INVITE: 3 cells", ["c2", "c3", "c5"]],
+      ["subject changed on 200 to INVITE: 2 cells", ["c1", "c2"]],
+      ["x-session-tag lost on 180 to INVITE: 1 cell", ["c6"]]
+    ])
+  })
+
+  it("counts a cell once in a group it lists twice", () => {
+    const twice = [{ id: "c1", error: stated("header lost: a on BYE; header lost: a on BYE") }]
+    expect(groups(twice, (cell) => cell.error).map(groupLine)).toEqual(["a lost on BYE: 1 cell"])
+  })
+})

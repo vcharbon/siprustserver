@@ -140,7 +140,7 @@ const StoreLayer = Layer.provideMerge(
 
 const ViewerLayer = Layer.provideMerge(Links.layer, Layer.mergeAll(
   Catalog.layer,
-  RunText.layer.pipe(Layer.provide(Layer.mergeAll(TriageCatalog.layer, RunTrace.layer, RunWindow.layer))),
+  RunText.layer.pipe(Layer.provide(Layer.mergeAll(TriageCatalog.layer, RunTrace.layer, RunWindow.layer, Reports.layer))),
   RunTrace.layer,
   TriageCatalog.layer,
   Deltas.layer,

@@ -2,9 +2,11 @@
  * The replay summary: one line per cell the invocation ran — how it ended,
  * its first failing step and main error — beside the call's current run (the
  * current population's, on the lane), failures first, under one line counting
- * what moved against it. Read off the store, so it is the same reading a
- * comparison makes of the two sets.
+ * what moved against it, then the cells' header failures grouped by header and
+ * message. Read off the store, so it is the same reading a comparison makes of
+ * the two sets.
  */
+import { HeaderFailure } from "@sip/contracts"
 import { Compare, RunSets, Selector, StoreBinding } from "@sip/store"
 import * as Effect from "effect/Effect"
 import { errorLine, outcomeOf } from "./compare-report.js"
@@ -35,6 +37,7 @@ export const lines = (
     else moved += 1
   }
   const ordered = own.map((cell, at) => ({ cell, at })).sort((a, b) => rank(a.cell) - rank(b.cell) || a.at - b.at)
+  const headers = HeaderFailure.groups(own, (cell) => cell.mainError)
   return [
     `[summary] ${own.length} cell(s): ${failed} failed, ${passed} passed${skipped === 0 ? "" : `, ${skipped} skipped`}; ` +
     `against ${label}: ${moved} moved, ${unchanged} unchanged, ${never} never ran there`,
@@ -42,7 +45,12 @@ export const lines = (
       const then = current.get(keyOf(cell))
       return `  ${cell.caseId}  ${said(cell)}  run${cell.runId}  |  ` +
         (then === undefined ? `${label}: never ran` : `${label} run${then.runId} ${said(then)}`)
-    })
+    }),
+    ...(headers.length === 0 ? [] : ["[summary] header failures:"]),
+    ...headers.flatMap((group) => [
+      `  ${HeaderFailure.groupLine(group)}`,
+      ...group.cells.map((cell) => `    ${cell.caseId} run${cell.runId}`)
+    ])
   ]
 }
 

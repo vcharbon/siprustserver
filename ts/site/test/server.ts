@@ -197,7 +197,7 @@ const Site = Layer.provideMerge(
   Links.layer,
   Layer.mergeAll(
     Catalog.layer,
-    RunText.layer.pipe(Layer.provide(Layer.mergeAll(TriageCatalog.layer, RunTrace.layer))),
+    RunText.layer.pipe(Layer.provide(Layer.mergeAll(TriageCatalog.layer, RunTrace.layer, Reports.layer))),
     RunTrace.layer,
     TriageCatalog.layer,
     Deltas.layer,

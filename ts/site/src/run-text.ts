@@ -7,7 +7,9 @@
  * payload, the same layouts, rendered through `flowsToText`/`ladderToText`, so
  * a run can be pasted into a ticket, diffed against another, or read by an
  * agent that has no browser. It reads what the run kept and asks the lab
- * nothing: a log asked again is an on-demand collector's (`collect.ts`).
+ * nothing: a log asked again is an on-demand collector's (`collect.ts`). The
+ * run's header failures are the one reading it asks the store for: they are
+ * the cells' main errors, which the store measured.
  */
 import {
   exclusionSelection,
@@ -30,12 +32,14 @@ import type { PivotV3 } from "@sip/viewer-core/pivot"
 import { buildRecordingLayout, parseRecording } from "@sip/viewer-core/recording"
 import { exclusionsToText, flowsToText, fullLadderToText, ladderToText } from "@sip/viewer-core/text"
 import { pivotOf } from "@sip/corpus/report/call-ladders"
+import * as RunReportText from "@sip/corpus/report/run-report"
 import { Effect, Layer } from "effect"
 import * as Context from "effect/Context"
 import { NotFound } from "./catalog.ts"
 import { ViewerConfig } from "./config.ts"
 import { callLog, callLogText, identitiesOf, refIdsOf } from "./call-log.ts"
 import { sutLogRole } from "./lane-roles.ts"
+import { Reports } from "./reports.ts"
 import { partyLines, relayedLines, verdictWord } from "./rfc-text.ts"
 import { RunTrace } from "./run-trace.ts"
 import { areSegments } from "./segment.ts"
@@ -47,9 +51,10 @@ export interface Interface {
   /**
    * The whole of one run as text. `run` is the run directory NAME the study
    * listed, never a path, and a run this capture has none of is a 404. An
-   * export of a run whole past `WHOLE_RUN_LADDERS` cells lists every cell's
-   * verdict, and draws the evidence, ladder and SUT logs of `drawnCells`
-   * alone. `full` unfolds every
+   * export of a run whole lists every cell's verdict, the failed cells first,
+   * under the run's header failures as the store's report of the run groups
+   * them; past `WHOLE_RUN_LADDERS` cells it draws the evidence, ladder and SUT
+   * logs of `drawnCells` alone. `full` unfolds every
    * payload, SIP bodies and HTTP exchanges inline, and, for a
    * run of one call, names the traces that call left behind. `caseId` reads
    * the run as the study of that ONE call reads it: its cells alone, so a run
@@ -111,6 +116,15 @@ const passed = (cell: TriageCatalog.StudyCell): boolean =>
 /** The replay ladders an export of a run whole draws at most. */
 export const WHOLE_RUN_LADDERS = 20
 
+/** A cell the lane ran, or refused, and that did not pass. */
+const failed = (cell: TriageCatalog.StudyCell): boolean => cell.skipped === undefined && !passed(cell)
+
+/** `cells` with every failed cell ahead of the others, run order kept within each. */
+const failedFirst = (cells: readonly TriageCatalog.StudyCell[]): readonly TriageCatalog.StudyCell[] => [
+  ...cells.filter(failed),
+  ...cells.filter((cell) => !failed(cell))
+]
+
 /**
  * The cells whose evidence and ladder an export draws, in run order: every cell
  * of a one-call export; of a run whole, `limit` cells at most, a failed cell
@@ -122,7 +136,7 @@ export const drawnCells = (
   limit = WHOLE_RUN_LADDERS
 ): readonly TriageCatalog.StudyCell[] => {
   if (oneCall || cells.length <= limit) return cells
-  const taken = new Set([...cells.filter((cell) => !passed(cell)), ...cells.filter(passed)].slice(0, limit))
+  const taken = new Set(failedFirst(cells).slice(0, limit))
   return cells.filter((cell) => taken.has(cell))
 }
 
@@ -143,6 +157,7 @@ export const layer = Layer.effect(
     const traces = yield* RunTrace.Service
     const windows = yield* RunWindow.Service
     const runForm = (yield* SitePack.Service).triage.forms.run
+    const reports = yield* Reports.Service
 
     /** The cells of one run, each with the evidence its ladder is drawn from. */
     const evidence = Effect.fn("RunText.evidence")(function*(
@@ -314,6 +329,19 @@ export const layer = Layer.effect(
       )]
     })
 
+    /**
+     * The header failures of run `runId` as the store's report of it groups
+     * them (`RunReportText.headerLines`); none where the store holds no such
+     * run, a line naming the failure where the store did not answer.
+     */
+    const headerLines = (runId: number, lane: string | undefined) =>
+      reports.report({ run: `@run:${runId}`, lane }).pipe(
+        Effect.map((doc): ReadonlyArray<string> => RunReportText.headerLines(doc.calls)),
+        Effect.catchTag("Site.ReportRefused", () => Effect.succeed<ReadonlyArray<string>>([])),
+        Effect.catchTag("Site.ReportUnavailable", (unavailable) =>
+          Effect.succeed<ReadonlyArray<string>>([`header failures: ${unavailable.reason}`]))
+      )
+
     const text = Effect.fn("RunText.text")(function*(
       capture: string,
       run: string,
@@ -341,13 +369,14 @@ export const layer = Layer.effect(
       const capped = drawn.length < kept.length
       const cells = yield* evidence(capture, run, drawn)
       const details = new Map(cells.map(({ cell, detail }) => [cell.name, detail]))
-      const verdicts = kept.map((cell) => outcome(cell, details.get(cell.name), details.has(cell.name)))
+      const verdicts = failedFirst(kept).map((cell) => outcome(cell, details.get(cell.name), details.has(cell.name)))
       // What the cut refused, where it is THIS export's: over one call the
       // records are that call's own, and a run with no cell at all has only
       // them to state. Beside a run's many cells they are other calls', and
       // neither the verdicts nor the ladder read them.
       const refused = caseId !== undefined || kept.length === 0 ? exclusionsOf(study.exclusions) : []
       const laneRead = lane ?? config.triage?.lane
+      const headers = oneCall || digits === undefined ? [] : yield* headerLines(Number(digits), laneRead)
 
       const identity = [
         `capture: ${capture}`,
@@ -358,10 +387,11 @@ export const layer = Layer.effect(
         `started: ${window.startedAt}`,
         `finished: ${window.finishedAt}`,
         `window: ${window.source}`,
-        `cells: ${kept.length}`,
+        `cells: ${kept.length}${oneCall ? "" : `, ${kept.filter(failed).length} failed`}`,
         ...(capped
           ? [`drawn: ${drawn.length} of ${kept.length} cells, the failed ones first; add &case=<case id> to read one call`]
           : []),
+        ...headers,
         ...verdicts,
         ...(refused.length > 0 ? [exclusionsToText(refused)] : [])
       ].join("\n")

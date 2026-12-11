@@ -8,7 +8,8 @@
  * - Calls: the main errors of every run the queue reads whose failing rows
  *   carry none, re-measured off its bundle (the verdict is never rewritten),
  *   and the refusal rows of every standing cut, read off the cut's
- *   `excluded.json`.
+ *   `excluded.json`. A run named by id is measured again whatever its rows
+ *   hold: what a reading changed in a main error reaches its rows.
  *
  * A run whose bundle is gone stays unmeasured: marking it read would claim a
  * zero nobody took. A cut whose file holds no record keeps its rows — it may
@@ -49,15 +50,24 @@ export const ruleHits = Effect.fn("Backfill.ruleHits")(function*(limit: number) 
   return { pending: pending.length, measured, gone, cells }
 })
 
-/** The main errors of the runs of `lane` (every lane where absent), then the standing cuts' refusals. */
-export const calls = Effect.fn("Backfill.calls")(function*(paths: Paths, lane: string | undefined) {
+/**
+ * The main errors of the runs of `lane` (every lane where absent) — of run
+ * `runId` alone, measured again whatever its rows hold, where it names one —
+ * then the standing cuts' refusals.
+ */
+export const calls = Effect.fn("Backfill.calls")(function*(
+  paths: Paths,
+  lane: string | undefined,
+  runId?: number
+) {
   const measure = yield* Measure.Service
   const refusals = yield* Refusals.Service
   const host = yield* CellHost.Service
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
 
-  const pending = yield* measure.unmeasured(lane)
+  const named = runId === undefined ? null : yield* measure.ofRun(runId)
+  const pending = runId === undefined ? yield* measure.unmeasured(lane) : named === null ? [] : [named]
   let measured = 0
   let gone = 0
   let rows = 0
