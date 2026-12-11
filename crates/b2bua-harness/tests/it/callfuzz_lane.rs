@@ -27,7 +27,7 @@
 //! its own per batch ([`output::run_dir`]), prints that directory on one
 //! line, and fails when a call failed. Each finding names its call's seed,
 //! draw and replay command ([`findings`]); `CALLFUZZ_MESSAGES=all` keeps
-//! every call's datagrams, not only the failing calls' and a few samples.
+//! every call's datagrams, not the failing calls' alone.
 //!
 //! `CALLFUZZ_DROP` and `CALLFUZZ_LATE` (percent of datagrams, default 2) put
 //! the call on a lossy network ([`faults`]),

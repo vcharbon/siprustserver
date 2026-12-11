@@ -3,6 +3,8 @@
 //! status, CSeq, the headers a triage reads, a session description's summary
 //! and what the network did to it.
 
+use std::collections::HashMap;
+
 use sip_message::{extract_direction, parse_origin, parse_sdp_body, sniff};
 
 use super::message::{Fault, Message};
@@ -12,14 +14,23 @@ const KEY_HEADERS: [&str; 8] =
     ["RSeq", "RAck", "Require", "Reason", "Refer-To", "Event", "Subscription-State", "Retry-After"];
 
 /// The ladder of `messages`, one call's, in time order; the party at `sut`
-/// reads `sut`, any other the leg it is on.
+/// reads `sut`, a hop between the SUT and a party the leg the SUT reaches it
+/// on, wherever it sends or takes; any other end the leg of its datagram.
 pub fn ladder(messages: &[&Message], sut: Option<&str>) -> Vec<String> {
     let mut sorted: Vec<&Message> = messages.to_vec();
     sorted.sort_by_key(|m| m.t_ms);
     let start = sorted.first().map_or(0, |m| m.t_ms);
+    let mut hops: HashMap<&str, &str> = HashMap::new();
+    for m in &sorted {
+        match sut {
+            Some(s) if m.src == s => hops.entry(m.dst.as_str()).or_insert(m.leg.as_str()),
+            Some(s) if m.dst == s => hops.entry(m.src.as_str()).or_insert(m.leg.as_str()),
+            _ => continue,
+        };
+    }
     let party = |addr: &str, m: &Message| match sut {
         Some(s) if s == addr => "sut".to_string(),
-        Some(_) => m.leg.clone(),
+        Some(_) => hops.get(addr).map_or_else(|| m.leg.clone(), |leg| leg.to_string()),
         None => addr.to_string(),
     };
     sorted
@@ -136,5 +147,19 @@ mod tests {
         assert!(lines[1].contains("+30ms      sut -> alice    180 Ringing"), "{}", lines[1]);
         assert!(lines[1].contains("totag=bobtag12  RSeq: 1; Require: 100rel"), "{}", lines[1]);
         assert!(lines[1].ends_with("[DROPPED]"), "{}", lines[1]);
+    }
+
+    /// A hop in front of the SUT reads as the leg the SUT reaches it on,
+    /// whichever party's datagram it relays; the party behind it reads as
+    /// that datagram's leg.
+    #[test]
+    fn a_hop_in_front_of_the_sut_reads_as_its_leg() {
+        let (sut, proxy, alice) = ("192.0.2.5:5060", "192.0.2.7:5060", "192.0.2.1:5070");
+        let on = |leg: &str, m: Message| Message { leg: leg.into(), ..m };
+        let relayed = on("proxy", message(1, proxy, sut, INVITE, None));
+        let sent = on("alice", message(0, alice, proxy, INVITE, None));
+        let lines = ladder(&[&relayed, &sent], Some(sut));
+        assert!(lines[0].contains("alice -> proxy    INVITE"), "{}", lines[0]);
+        assert!(lines[1].contains("proxy -> sut      INVITE"), "{}", lines[1]);
     }
 }
