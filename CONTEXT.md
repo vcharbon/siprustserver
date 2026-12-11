@@ -36,7 +36,6 @@ Definitions: [retransmission.md](docs/glossary/retransmission.md).
 - **Method table**: what differs by method for a request record when its dialog ends or its relay meets an ended leg.
 - **PRACK disposition**: what a received PRACK draws from the face its provisional was shown: relayed, answered 200, or refused 481.
 - **Dialog owed answer**: the RFC 3264 answer this side still owes a dialog's responder, with the message carrying it; one per dialog.
-- **Pending target**: the Contact of a target refresh a dialog's peer sent, kept until this side's reliable 1xx or 2xx moves the target to it or its error final drops it.
 - **Message ring**: a leg's capped, replicated history of the distinct SIP messages it received or sent. Avoid: history, log.
 - **Decision log**: every decision the decision layer returned and this stack applied, one mark each; the ordinal stamps messages.
 - **Termination record**: who ended the call and why (cause, by leg, cut), written once by the first termination. Avoid: reason.
