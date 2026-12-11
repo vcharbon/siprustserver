@@ -22,8 +22,9 @@ USAGE
                                        run <base> lacks
   callfuzz-out triage <run>            write <run>/TRIAGE.md again from the three files
   callfuzz-out write <run>             write the four files from JSON lines on stdin: a head
-                                       line, then judged, finding and call lines
-                                       (callfuzz::out::ingest)
+                                       line, then judged, finding, record (a joined
+                                       call-outcome line, its findings derived) and call
+                                       lines (callfuzz::out::ingest)
   A seed is decimal or 0x hex of any width.
 
 EXIT
