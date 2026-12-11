@@ -26,9 +26,10 @@
 //! accepts the CANCEL races ([`Branch::CANCEL_RACES`]), any other keeps the
 //! scenario's own. The verdict is that ending (the record's
 //! `producer_verdict`), the RFC audit, the reap and the records. [`seal`]
-//! stamps the seed into each call's Call-ID and records the draw; [`join()`]
-//! joins a run's `call-outcome.v1` records back to their draws. [`out`] is a
-//! run's output, the same four files whatever lane ran it.
+//! stamps the seed into each call's Call-ID and records the draw; [`draws`]
+//! keeps a run's draws in its directory; [`join()`] joins a run's
+//! `call-outcome.v1` records back to their draws. [`out`] is a run's output,
+//! the same four files whatever lane ran it.
 //!
 //! [`ActorCall`]: scenario_harness::actor::ActorCall
 //! [`ActorScenario`]: scenario_harness::actor::ActorScenario
@@ -40,6 +41,7 @@ mod config;
 mod contact;
 mod copies;
 pub mod dims;
+pub mod draws;
 pub mod held;
 mod holds;
 pub mod identity;
@@ -60,6 +62,7 @@ mod wrap;
 
 pub use config::{FuzzConfig, Targets};
 pub use dims::Dim;
+pub use draws::{read_draws, write_draws, DRAWS};
 pub use held::{hold_callees, offer_100rel, CANCEL_AFTER_LOSS};
 pub use join::{join, late_final, FaultCosts, Joined};
 pub use perturb::perturb;

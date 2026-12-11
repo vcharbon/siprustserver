@@ -37,7 +37,10 @@ pub struct Drawn {
 pub type Refusal = (Requester, &'static str, u16, Option<u64>);
 
 /// Whose in-dialog request a drawn final answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Requester {
     /// The originating party's: its record failures name no leg.
     Caller,
