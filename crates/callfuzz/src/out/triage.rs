@@ -13,7 +13,7 @@ use super::verdict::{Counts, Signature};
 pub fn render(files: &RunFiles) -> String {
     let v = &files.verdict;
     let mut out = format!("# callfuzz {}: {}\n\n", v.run.run, v.verdict);
-    let faults: Vec<String> = v.run.faults.iter().map(|(k, pct)| format!("{k}={pct}%")).collect();
+    let faults: Vec<String> = v.run.faults.iter().map(|(k, v)| fault(k, *v)).collect();
     let faults = if faults.is_empty() { "clean".to_string() } else { faults.join(" ") };
     let _ = writeln!(
         out,
@@ -104,4 +104,22 @@ fn signature_section(out: &mut String, files: &RunFiles, s: &Signature) {
 /// `text` on one line, safe in a table cell.
 fn cell(text: &str) -> String {
     text.replace('|', "\\|").replace(['\n', '\r'], " ")
+}
+
+/// One network fault as the page states it: a name ending in `_ms` is a bound
+/// in milliseconds, any other a rate in percent.
+fn fault(name: &str, value: u64) -> String {
+    let unit = if name.ends_with("_ms") { "ms" } else { "%" };
+    format!("{name}={value}{unit}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fault;
+
+    #[test]
+    fn a_fault_reads_as_a_rate_or_a_bound() {
+        assert_eq!(fault("drop", 2), "drop=2%");
+        assert_eq!(fault("late_max_ms", 2000), "late_max_ms=2000ms");
+    }
 }

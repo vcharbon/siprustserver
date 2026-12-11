@@ -14,8 +14,10 @@ const KEY_HEADERS: [&str; 8] =
     ["RSeq", "RAck", "Require", "Reason", "Refer-To", "Event", "Subscription-State", "Retry-After"];
 
 /// The ladder of `messages`, one call's, in time order; the party at `sut`
-/// reads `sut`, a hop between the SUT and a party the leg the SUT reaches it
-/// on, wherever it sends or takes; any other end the leg of its datagram.
+/// reads `sut`, the other end of a datagram the SUT sends or takes its leg.
+/// A datagram between two other parties names an end the SUT exchanges with
+/// by the leg it does so on (a hop in front of the SUT), any other end by
+/// the datagram's leg.
 pub fn ladder(messages: &[&Message], sut: Option<&str>) -> Vec<String> {
     let mut sorted: Vec<&Message> = messages.to_vec();
     sorted.sort_by_key(|m| m.t_ms);
@@ -30,6 +32,7 @@ pub fn ladder(messages: &[&Message], sut: Option<&str>) -> Vec<String> {
     }
     let party = |addr: &str, m: &Message| match sut {
         Some(s) if s == addr => "sut".to_string(),
+        Some(s) if m.src == s || m.dst == s => m.leg.clone(),
         Some(_) => hops.get(addr).map_or_else(|| m.leg.clone(), |leg| leg.to_string()),
         None => addr.to_string(),
     };
@@ -161,5 +164,18 @@ mod tests {
         let lines = ladder(&[&relayed, &sent], Some(sut));
         assert!(lines[0].contains("alice -> proxy    INVITE"), "{}", lines[0]);
         assert!(lines[1].contains("proxy -> sut      INVITE"), "{}", lines[1]);
+    }
+
+    /// Two legs on one address each read as their own leg where they meet
+    /// the SUT.
+    #[test]
+    fn legs_sharing_an_address_keep_their_names() {
+        let (sut, uas) = ("192.0.2.5:5060", "192.0.2.9:5060");
+        let on =
+            |leg: &str, t: u64| Message { leg: leg.into(), ..message(t, sut, uas, INVITE, None) };
+        let (first, second) = (on("bob1", 0), on("bob2", 1));
+        let lines = ladder(&[&first, &second], Some(sut));
+        assert!(lines[0].contains("sut -> bob1     INVITE"), "{}", lines[0]);
+        assert!(lines[1].contains("sut -> bob2     INVITE"), "{}", lines[1]);
     }
 }

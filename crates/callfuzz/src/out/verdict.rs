@@ -16,8 +16,8 @@ pub struct Run {
     pub lane: String,
     /// The run seed ([`super::seed_text`]).
     pub seed: String,
-    /// Each network fault's rate, by name (`drop`, `late` …); empty on a
-    /// clean run.
+    /// Each network fault's rate in percent, by name (`drop`, `late` …), a
+    /// name ending in `_ms` a bound in milliseconds; empty on a clean run.
     pub faults: BTreeMap<String, u64>,
     /// The system under test's address, the ladder's `sut`.
     pub sut: Option<String>,
