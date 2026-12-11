@@ -86,8 +86,10 @@ enum Closer {
     /// it does not stop it.
     Final,
     /// A CANCEL: its own final, or the final to the INVITE it names. Once that
-    /// INVITE has its final the CANCEL is moot (§9.1) and its ladder stops
-    /// (ADR-0058 X4), whether or not the CANCEL itself was ever answered.
+    /// INVITE has its final the CANCEL is moot (§9.1) and its ladder may stop
+    /// (ADR-0058 X4), whether or not the CANCEL itself was ever answered. The
+    /// rungs its own Timer E still runs until its final are accepted, never
+    /// owed ([`StepLadder::copies_of_its_own_transaction`]).
     Cancel,
     /// A class whose repeats are drawn by the wire, so nothing this vantage
     /// sees ends a ladder it never paced.
@@ -153,6 +155,13 @@ struct StepLadder {
     /// When our side sent the ACK to a 2xx the emitter's BYE had already
     /// closed: the ACK still ends the ladder (RFC 3261 §13.3.1.4).
     acked_us: Option<u64>,
+    /// On a CANCEL ladder, when our side sent the CANCEL's own final: what
+    /// ends its Timer E rungs (RFC 3261 §17.1.2.2), however early the
+    /// INVITE's final closed the window.
+    cancel_final_us: Option<u64>,
+    /// On a CANCEL ladder, how many provisionals to the INVITE it names our
+    /// side sent after it arrived: each may draw one copy of the CANCEL.
+    provisionals_since: u32,
     /// The schedule the RFC puts on `claimed`'s emitter ([`pacing_of`]):
     /// its class's, or [`Schedule::once`] where the class rides no timer of its
     /// own and its repeats are drawn.
@@ -276,6 +285,37 @@ impl StepLadder {
         self.observed >= rungs_within(&self.pacing, dwell.saturating_sub(LATE_RUNG_SLACK))
     }
 
+    /// Note a response our side sent on a CANCEL ladder's call and CSeq: the
+    /// CANCEL's own final, or a provisional to the INVITE it names.
+    fn note_our_response(&mut self, status: Option<u16>, cseq_method: &str, at_us: u64) {
+        match status {
+            Some(status) if status >= 200 && cseq_method == "CANCEL" => {
+                self.cancel_final_us.get_or_insert(at_us);
+            }
+            Some(status) if status < 200 && cseq_method == "INVITE" => {
+                self.provisionals_since += 1;
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the copies of an expect-side CANCEL beyond `owed` are its own
+    /// transaction's: at most the Timer E rungs until the CANCEL's own final,
+    /// or the run's end where none was sent (RFC 3261 §17.1.2.2), plus one
+    /// copy per provisional to the INVITE our side sent after the CANCEL
+    /// arrived — a system may re-send its CANCEL on each, a 100 included. A
+    /// CANCEL on another branch is another message and never counts here.
+    fn copies_of_its_own_transaction(&self, owed: u32, run_end_us: u64) -> bool {
+        if self.side != LadderSide::Expect || self.closer != Closer::Cancel || self.observed <= owed
+        {
+            return false;
+        }
+        let end_us = self.cancel_final_us.unwrap_or(run_end_us);
+        let Some(ran) = end_us.checked_sub(self.claimed_us) else { return false };
+        let rungs = rungs_within(&self.pacing, Duration::from_micros(ran));
+        self.observed <= rungs + self.provisionals_since
+    }
+
     /// Whether a 2xx ladder its emitter's own BYE closed ran on past that BYE
     /// on the RFC's ladder. RFC 3261 §13.3.1.4 ends that ladder at the ACK or
     /// 64·T1, never at a BYE, so the emitter may keep it running until our ACK
@@ -386,6 +426,8 @@ impl Repeats {
             closed_us: None,
             closed_by_emitters_bye: false,
             acked_us: None,
+            cancel_final_us: None,
+            provisionals_since: 0,
             pacing: pacing_of(raw),
             repeats_us: Vec::new(),
         });
@@ -422,14 +464,14 @@ impl Repeats {
         let method = sip_message::sniff::cseq_method_label(raw);
         let req_method = sip_message::sniff::req_method(raw);
         for ladder in self.ladders.iter_mut() {
-            let bye_closed_unacked = ladder.closed_by_emitters_bye && ladder.acked_us.is_none();
-            if ladder.leg != leg
-                || !ladder.counts()
-                || (ladder.closed_us.is_some() && !bye_closed_unacked)
-            {
+            if ladder.leg != leg || !ladder.counts() || !ladder.same_dialog(raw) {
                 continue;
             }
-            if !ladder.same_dialog(raw) {
+            if ladder.closer == Closer::Cancel && is_response && ladder.cseq == cseq {
+                ladder.note_our_response(status, method, at_us);
+            }
+            let bye_closed_unacked = ladder.closed_by_emitters_bye && ladder.acked_us.is_none();
+            if ladder.closed_us.is_some() && !bye_closed_unacked {
                 continue;
             }
             let same_transaction = ladder.cseq == cseq && ladder.cseq_method == method;
@@ -605,6 +647,8 @@ impl Repeats {
     ///   ([`StepLadder::missed_only_late_rungs`]);
     /// - a 2xx ladder run on past the emitter's own BYE on the RFC's cadence
     ///   ([`StepLadder::ran_on_past_its_bye`]);
+    /// - a CANCEL's copies on its own transaction, past the INVITE's final
+    ///   ([`StepLadder::copies_of_its_own_transaction`]);
     /// - the re-ACK of a 2xx copy that crossed the SUT's first ACK
     ///   ([`Repeats::acked_crossing_copies`]);
     /// - the capture's own re-ACKs beyond our copies, up to the count the
@@ -621,6 +665,7 @@ impl Repeats {
                     || ladder.raced_the_closer(expected)
                     || ladder.missed_only_late_rungs(expected)
                     || ladder.ran_on_past_its_bye(expected, run_end_us)
+                    || ladder.copies_of_its_own_transaction(expected, run_end_us)
                     || self.acked_crossing_copies(ladder, expected)
                     || self.reproduced_captured_reacks(ladder, expected)
                 {
