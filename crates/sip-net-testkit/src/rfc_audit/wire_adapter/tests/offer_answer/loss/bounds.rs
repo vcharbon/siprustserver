@@ -76,7 +76,14 @@ fn middle_lane(
 
 /// The SUT's description at `sess-version` 3 under another session's origin.
 fn other_session() -> String {
-    sut_description(3).replace("o=alice 424242 3", "o=mrf 77 3")
+    other_session_at(3)
+}
+
+/// The SUT's description at `sess-version` `version` under another
+/// session's origin.
+fn other_session_at(version: u32) -> String {
+    let own = format!("o=alice 424242 {version}");
+    sut_description(version).replace(&own, &format!("o=mrf 77 {version}"))
 }
 
 /// RFC 3264 §8: the SUT sent 3 before 2, so its 2 then 4 skips nothing it
@@ -148,4 +155,15 @@ fn a_description_of_another_session_taken_is_charged() {
     let lane = middle_lane(update, &other_session(), &sut_description(4), (false, false));
     let found = origin_findings(&lane);
     assert!(found.len() >= 2, "{found:?}");
+}
+
+/// RFC 4566 §5.2: the SUT moved to another session at 3, lost, then stated
+/// it at 4. The session change stands, whichever version first named it,
+/// so 2 then the other session's 4 is charged.
+#[test]
+fn a_new_session_over_its_own_lost_description_is_charged() {
+    let update = ("UPDATE", Some(AUDIO_ANSWER));
+    let lane = middle_lane(update, &other_session_at(3), &other_session_at(4), (true, false));
+    let found = origin_findings(&lane);
+    assert_eq!(found.len(), 1, "a session change hidden by its own lost description: {found:?}");
 }
