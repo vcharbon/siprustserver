@@ -145,7 +145,8 @@ pub(super) struct Answered<'a> {
     pub(super) dst: &'a str,
     /// Index into the view's `msgs` of the description that opened the round.
     pub(super) offer: usize,
-    /// The CSeq number of the transaction the OFFER rode.
+    /// The CSeq number of the transaction the OFFER rode: the INVITE's, where
+    /// a reliable provisional carried it.
     pub(super) offer_cseq: u32,
 }
 
@@ -216,6 +217,19 @@ pub(super) struct OriginStep<'a> {
     pub(super) prior: usize,
 }
 
+/// An offer a reliable provisional carried to an INVITE that carried none, on
+/// one early dialog: the PRACK naming its `RSeq` and the INVITE's CSeq there
+/// answers it (RFC 3262 §5). It is no round of [`AgentState::rounds`], so
+/// [`NoNewOfferWhileOfferPending`](super::NoNewOfferWhileOfferPending) neither
+/// judges it nor holds it pending.
+#[derive(Debug)]
+pub(super) struct ReliableOffer {
+    pub(super) rseq: u64,
+    /// Index into the view's `msgs` of the provisional.
+    pub(super) offer: usize,
+    pub(super) answered: bool,
+}
+
 /// One agent's running state through the walk.
 #[derive(Default)]
 pub(super) struct AgentState<'a> {
@@ -229,6 +243,13 @@ pub(super) struct AgentState<'a> {
     /// 3262 §5): its round closed by PRACK, so the 2xx's description is no
     /// offer the ACK owes an answer to.
     pub(super) offered_reliably: BTreeSet<(u32, bool, Dialog<'a>)>,
+    /// The INVITEs this agent saw carry no description, their body bytes
+    /// recorded: CSeq, whether this agent sent it, and its dialog (`None` on
+    /// an initial INVITE).
+    pub(super) offerless_invites: BTreeSet<(u32, bool, Dialog<'a>)>,
+    /// Keyed like `delayed_at`: the offer the first reliable provisional
+    /// carrying a description made to an offerless INVITE (RFC 3262 §5).
+    pub(super) reliable_offer_at: BTreeMap<(u32, bool, Dialog<'a>), ReliableOffer>,
     /// The descriptions this agent SENT on this call, per dialog — the streams
     /// [`Reading::sent_streams`](super::reading::Reading::sent_streams) publishes.
     pub(super) streams: SessionStreams<'a>,

@@ -47,11 +47,13 @@ fn waive_on(s: &B2buaScene, rule: &str, party: &str) {
 }
 
 /// alice's offerless INVITE draws bob's audio+video offer in a reliable 183;
-/// alice's PRACK answers it with her audio alone (RFC 3264 §6 forbids it):
-/// bob receives her answer with his video m-line rejected.
+/// alice's PRACK answers it with her audio alone (RFC 3264 §6 forbids it, and
+/// the rule is waived on alice): bob receives her answer with his video m-line
+/// rejected, the B2BUA's PRACK holding both m-lines.
 #[tokio::test(start_paused = true)]
 async fn a_prack_answer_with_fewer_m_lines_reaches_the_offerer_with_them_rejected() {
     let s = B2buaScene::new("sdp-m-line-count-prack-answer").await;
+    waive_on(&s, "answer-m-line-count-matches-offer", "alice");
     let mut call = s
         .alice
         .invite(&s.bob)

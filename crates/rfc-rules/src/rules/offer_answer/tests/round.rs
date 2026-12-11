@@ -478,6 +478,64 @@ fn a_delayed_offer_in_the_2xx_is_its_senders_own_offer() {
     assert!(matches!(out[0].decision, Decision::Compliant));
 }
 
+/// alice's PRACK of CSeq 2 acknowledging bob's `RSeq: 1` to her INVITE of
+/// CSeq 1 on the early dialog `to_tag`, carrying `body`.
+fn prack_on(at_us: u64, to_tag: &str, body: Option<&str>) -> Msg {
+    Msg {
+        head: Some(head("PRACK sip:bob@host SIP/2.0", "RAck: 1 1 INVITE\r\n", body)),
+        ..req(at_us, ALICE, BOB, "PRACK", 2, Some(to_tag), body)
+    }
+}
+
+/// alice's PRACK leaves bob's reliable 183 offer unanswered: bob's later
+/// offers, the 2xx's description and a re-INVITE, overtake no offer of his.
+#[test]
+fn an_unanswered_reliable_offer_never_blocks_its_senders_later_offers() {
+    let reinvite = Msg {
+        from_tag: Some("bt".to_string()),
+        to_tag: Some("at".to_string()),
+        ..req(7, BOB, ALICE, "INVITE", 9, Some("at"), Some(AUDIO_OFFER))
+    };
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, None),
+        reliable_1xx(2, 183, 1, Some(AUDIO_OFFER)),
+        prack_on(3, "bt", None),
+        resp(4, BOB, ALICE, 200, 2, "PRACK", None),
+        resp(5, BOB, ALICE, 200, 1, "INVITE", Some(AUDIO_OFFER)),
+        req(6, ALICE, BOB, "ACK", 1, Some("bt"), Some(AUDIO_ANSWER)),
+        reinvite,
+        Msg {
+            from_tag: Some("bt".to_string()),
+            to_tag: Some("at".to_string()),
+            ..resp(8, ALICE, BOB, 200, 9, "INVITE", Some(AUDIO_ANSWER))
+        },
+    ];
+    let out = run(&NoNewOfferWhileOfferPending, &msgs);
+    let bobs: Vec<&Finding> = out.iter().filter(|f| f.emitter == BOB).collect();
+    assert_eq!(bobs.iter().map(|f| f.anchor).collect::<Vec<_>>(), [4, 6], "{out:?}");
+    assert!(bobs.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{out:?}");
+}
+
+/// bob offers in a reliable 183 on each of two forks before alice PRACKs
+/// either: each early dialog carries its own session, and neither offer
+/// overtakes the other.
+#[test]
+fn a_reliable_offer_on_each_of_two_forks_overtakes_nothing() {
+    let fork = |at_us, tag: &str| Msg {
+        to_tag: Some(tag.to_string()),
+        ..reliable_1xx(at_us, 183, 1, Some(AUDIO_OFFER))
+    };
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, None),
+        fork(2, "f1"),
+        fork(3, "f2"),
+        prack_on(4, "f1", Some(AUDIO_ANSWER)),
+        prack_on(5, "f2", Some(AUDIO_ANSWER)),
+    ];
+    let out = run(&NoNewOfferWhileOfferPending, &msgs);
+    assert!(out.iter().all(|f| !f.violated()), "{out:?}");
+}
+
 // ---- a description present, unreadable ------------------------------
 
 /// A body declared `application/sdp` that opens with no `v=` line (RFC 4566

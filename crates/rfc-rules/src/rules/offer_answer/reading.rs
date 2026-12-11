@@ -11,7 +11,7 @@ use crate::wire::{Kind, Msg};
 use super::doc::Doc;
 use super::records::{
     AckRound, AckSighting, AgentKey, AgentState, AnswerDue, Answered, DelayedAck, Dialog,
-    OfferStep, OriginStep, ReAnswer, Round, RoundKey,
+    OfferStep, OriginStep, ReAnswer, ReliableOffer, Round, RoundKey,
 };
 use super::stream::{dialog_of, steps_the_session, SessionStream};
 
@@ -29,12 +29,12 @@ fn binds(status: u16, msg: &Msg) -> bool {
     msg.head.as_deref().is_some_and(|h| sniff::require_has_100rel(h) && sniff::rseq_of(h).is_some())
 }
 
-/// Whether a method's description is an OFFER whose answer rides the 2xx to
-/// that same transaction: `INVITE` (§13.2.1) and `UPDATE` (RFC 3311 §5.1). A
-/// description on any other method states no round the response owes an answer
-/// to — `OPTIONS` carries a capability set (§11.2), and a `PRACK` body is the
-/// ANSWER to the reliable provisional's offer as often as an offer of its own
-/// (RFC 3262 §5), which this reading cannot tell apart.
+/// Whether a method's description is an OFFER whose answer the 2xx to that
+/// same transaction owes ([`Final2xxAnswersTheOffer`](super::Final2xxAnswersTheOffer)):
+/// `INVITE` (§13.2.1) and `UPDATE` (RFC 3311 §5.1). An `OPTIONS` body is a
+/// capability set (§11.2), owed no answer. A `PRACK` description that answers
+/// a reliable provisional's offer opens no round; one that offers is answered
+/// in the PRACK's 2xx (RFC 3262 §5), which that rule does not judge.
 fn offer_answer_method(method: &str) -> bool {
     ["INVITE", "UPDATE"].iter().any(|m| method.eq_ignore_ascii_case(m))
 }
@@ -236,6 +236,14 @@ impl<'a> Reading<'a> {
             }
             Kind::Request { method } => {
                 if !has_doc {
+                    if method.eq_ignore_ascii_case("INVITE") && msg.body.is_some() {
+                        state.offerless_invites.insert((msg.cseq, sent, dialog));
+                    }
+                    return;
+                }
+                if method.eq_ignore_ascii_case("PRACK")
+                    && self.answer_in_prack(state, mi, msg, sent, dialog)
+                {
                     return;
                 }
                 let round_key = RoundKey {
@@ -346,6 +354,7 @@ impl<'a> Reading<'a> {
                         if *status < 200 {
                             if binds(*status, msg) {
                                 state.offered_reliably.insert(slot);
+                                Reading::note_reliable_offer(state, mi, msg, slot);
                             }
                             return;
                         }
@@ -367,6 +376,64 @@ impl<'a> Reading<'a> {
                 }
             }
         }
+    }
+
+    /// Record a reliable provisional's offer (RFC 3262 §5): the first reliable
+    /// provisional carrying a description on `slot`'s early dialog, to an
+    /// INVITE this agent saw carry none. Where the vantage never carried the
+    /// INVITE, or carried no body bytes for it, the provisional's description
+    /// may be an answer, and it is recorded as no offer.
+    fn note_reliable_offer(
+        state: &mut AgentState<'a>,
+        mi: usize,
+        msg: &Msg,
+        slot: (u32, bool, Dialog<'a>),
+    ) {
+        let (cseq, invite_sent, dialog) = slot;
+        let offerless = [dialog, Dialog::default()]
+            .iter()
+            .any(|&d| state.offerless_invites.contains(&(cseq, invite_sent, d)));
+        if !offerless || state.reliable_offer_at.contains_key(&slot) {
+            return;
+        }
+        let Some(rseq) = msg.head.as_deref().and_then(sniff::rseq_of) else { return };
+        state.reliable_offer_at.insert(slot, ReliableOffer { rseq, offer: mi, answered: false });
+    }
+
+    /// Answer a reliable provisional's offer with the PRACK `msg` (RFC 3262
+    /// §5): its `RAck` names that provisional's `RSeq` and the INVITE's CSeq,
+    /// on the provisional's dialog, and the offer awaits its answer. The
+    /// PRACK's sender answers. `false` where `msg` answers no such offer, and
+    /// its description is an offer of its own.
+    fn answer_in_prack(
+        &mut self,
+        state: &mut AgentState<'a>,
+        mi: usize,
+        msg: &'a Msg,
+        sent: bool,
+        dialog: Dialog<'a>,
+    ) -> bool {
+        let Some(head) = msg.head.as_deref() else { return false };
+        let (Some(rseq), Some(cseq)) = (sniff::rack_rseq(head), sniff::rack_cseq(head)) else {
+            return false;
+        };
+        let Some(offer) = state.reliable_offer_at.get_mut(&(cseq, sent, dialog)) else {
+            return false;
+        };
+        if offer.rseq != rseq || offer.answered {
+            return false;
+        }
+        offer.answered = true;
+        if sent {
+            self.answers.push(Answered {
+                msg: mi,
+                src: msg.src.as_str(),
+                dst: msg.dst.as_str(),
+                offer: offer.offer,
+                offer_cseq: cseq,
+            });
+        }
+        true
     }
 
     /// The ACK half of [`Self::absorb`]: the delayed-offer answer it carries,
