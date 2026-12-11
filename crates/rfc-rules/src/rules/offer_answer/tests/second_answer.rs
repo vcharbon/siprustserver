@@ -278,3 +278,53 @@ fn a_final_repeating_the_answerers_own_early_update_offer_is_clean() {
     assert_eq!((out[0].anchor, out[0].emitter.as_str()), (5, BOB));
     assert!(matches!(out[0].decision, Decision::Compliant), "{out:?}");
 }
+
+/// bob's own early UPDATE offer: the next version of his session, its audio
+/// moved.
+const REFUSED_UPDATE_OFFER: &str = "v=0\r\n\
+o=bob 117241 2 IN IP4 10.0.0.2\r\n\
+s=-\r\n\
+c=IN IP4 10.0.0.2\r\n\
+t=0 0\r\n\
+m=audio 60792 RTP/AVP 8\r\n\
+m=video 60790 RTP/AVP 96\r\n";
+
+/// [`final_after_an_early_update`] with no early media, then bob's own early
+/// UPDATE offer [`REFUSED_UPDATE_OFFER`], which alice refuses `488`, before
+/// bob's 2xx to the INVITE carrying `final_sdp`.
+fn final_after_a_refused_update(final_sdp: &str) -> Vec<Msg> {
+    let mut msgs = final_after_an_early_update(None, final_sdp);
+    let bobs_update = Msg {
+        from_tag: Some("bt".to_string()),
+        to_tag: Some("at".to_string()),
+        ..req(7, BOB, ALICE, "UPDATE", 1, None, Some(REFUSED_UPDATE_OFFER))
+    };
+    let refusal = Msg {
+        from_tag: Some("bt".to_string()),
+        to_tag: Some("at".to_string()),
+        ..resp(7, ALICE, BOB, 488, 1, "UPDATE", None)
+    };
+    msgs.splice(6..6, [bobs_update, refusal]);
+    msgs
+}
+
+/// The 2xx repeats bob's offer alice refused: a session that never took
+/// effect (RFC 3264 §8), so a second answer of another session.
+#[test]
+fn a_final_repeating_a_refused_early_offer_is_flagged() {
+    let msgs = final_after_a_refused_update(REFUSED_UPDATE_OFFER);
+    let f = violations(&SecondAnswerRepeatsTheFirst, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!((f[0].anchor, f[0].emitter.as_str()), (8, BOB), "the 2xx, on its sender");
+}
+
+/// The 2xx repeats the UPDATE's answer alice holds, the refused offer having
+/// moved nothing: an identical description under an unchanged version.
+#[test]
+fn a_final_repeating_the_session_a_refused_offer_left_in_place_is_clean() {
+    let msgs = final_after_a_refused_update(EARLY_UPDATE_ANSWER);
+    let out = run(&SecondAnswerRepeatsTheFirst, &msgs);
+    assert_eq!(out.len(), 1, "the 2xx is the one occasion: {out:?}");
+    assert_eq!((out[0].anchor, out[0].emitter.as_str()), (8, BOB));
+    assert!(matches!(out[0].decision, Decision::Compliant), "{out:?}");
+}

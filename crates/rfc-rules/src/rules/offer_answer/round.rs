@@ -226,7 +226,8 @@ impl Obligation for DelayedOfferAnsweredInAck {
 /// An UPDATE or PRACK exchange after the first answer moves the session the
 /// peer holds (RFC 3311, RFC 3262): a second description byte-identical to the
 /// latest one its sender stated there, under the same version, repeats that
-/// session, a no-op (RFC 3264 §8), and meets the obligation.
+/// session, a no-op (RFC 3264 §8), and meets the obligation. An offer its peer
+/// refused moved nothing and is no such description.
 pub struct SecondAnswerRepeatsTheFirst;
 
 impl Obligation for SecondAnswerRepeatsTheFirst {
@@ -271,15 +272,17 @@ impl Obligation for SecondAnswerRepeatsTheFirst {
 
 /// Whether `r`'s description is byte-identical to the latest description its
 /// sender stated on that dialog's session stream in an UPDATE or PRACK
-/// transaction after the first answer.
+/// transaction after the first answer. An offer its peer refused moved no
+/// session (RFC 3264 §8) and is passed over.
 fn repeats_an_early_exchange(seen: &Reading<'_>, msgs: &[Msg], r: &ReAnswer<'_>) -> bool {
     let early_exchange =
         |i: usize| ["UPDATE", "PRACK"].iter().any(|m| msgs[i].cseq_method.eq_ignore_ascii_case(m));
     let Some(stream) = seen.sent_streams.iter().find(|s| s.msgs.contains(&r.msg)) else {
         return false;
     };
-    let latest =
-        stream.msgs.iter().copied().rev().find(|&i| i > r.first && i < r.msg && early_exchange(i));
+    let latest = stream.msgs.iter().copied().rev().find(|&i| {
+        i > r.first && i < r.msg && early_exchange(i) && !seen.refused_offers.contains(&i)
+    });
     latest.is_some_and(|i| msgs[i].sdp().is_some() && msgs[i].sdp() == msgs[r.msg].sdp())
 }
 
