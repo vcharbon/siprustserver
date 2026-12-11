@@ -315,6 +315,7 @@ mod tagless_request_on_a_live_call;
 mod target_refresh;
 mod target_refresh_own_reinvite;
 mod target_refresh_reliable_provisional;
+mod target_refresh_retried_reinvite;
 mod teardown_advertisement_relay;
 mod teardown_header_relay;
 mod teardown_races;
