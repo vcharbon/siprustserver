@@ -93,8 +93,10 @@ pub struct RecordedSipEntry {
     pub recv_note: Option<RecvNote>,
     /// Set when this entry is an OUTBOUND re-emission (retransmit / re-ACK /
     /// re-answer) the endpoint's retransmit engine put on the wire below the
-    /// recording layer; `None` for an ordinary send. Renderers tag it so
-    /// recovery traffic is visible (see [`crate::types::ReEmitKind`]).
+    /// recording layer; `None` for an ordinary send, and for a re-send the
+    /// loss model dropped there, whose kind the record does not state.
+    /// Renderers tag it so recovery traffic is visible (see
+    /// [`crate::types::ReEmitKind`]).
     pub reemit: Option<crate::types::ReEmitKind>,
     /// The sender's full lane key (`ip:port` or `ip:port#label`) when the send
     /// half is in the recording — lets the projector place the row on the
@@ -102,8 +104,9 @@ pub struct RecordedSipEntry {
     pub from_lane: Option<String>,
     /// The receiver's full lane key, when a receive half was matched.
     pub to_lane: Option<String>,
-    /// Capture-order tiebreaker from the originating `SendCalled` — the
-    /// renderers sort on `(sent_ms, seq)`.
+    /// Capture-order tiebreaker from the originating `SendCalled`, `ReEmit`,
+    /// lost re-send's `SendLost` or external arrival — the renderers sort on
+    /// `(sent_ms, seq)`.
     pub seq: u64,
 }
 
@@ -241,7 +244,8 @@ pub fn to_sip_entries(events: &[Stamped<SignalingNetworkEvent>]) -> Vec<Recorded
 /// The 1-based wire-entry position (into [`to_sip_entries`] over the SAME
 /// events) keyed by the stamp `seq` of EITHER half of the entry: the
 /// `SendCalled`/`ReEmit` that created it AND the `RecvItem` that delivered it
-/// (orphan external arrivals key on their `RecvItem` alone). This is what lets
+/// (orphan external arrivals key on their `RecvItem` alone, a lost re-send on
+/// its `SendLost`). This is what lets
 /// an audit rule holding a stamped event — sent or received — name the wire
 /// entry it is judging, in the same index space a scoped waiver attributes on.
 pub fn wire_positions_by_stamp(
@@ -551,12 +555,19 @@ mod tests {
             lost(A, B, bye, 6),
             sent_ok(A, 7),
         ];
-        let seen: Vec<(u64, bool, Option<RecvNote>)> =
-            to_sip_entries(&evs).iter().map(|e| (e.seq, e.delivered, e.recv_note)).collect();
         let lost = Some(RecvNote::LossModel);
-        assert_eq!(
-            seen,
-            vec![(1, true, None), (3, false, lost), (4, false, lost), (5, false, lost)]
-        );
+        let entries = [
+            ("ladder", to_sip_entries(&evs)),
+            ("audit", crate::rfc_audit::audit_wire_entries(&evs)),
+        ];
+        for (view, entries) in entries {
+            let seen: Vec<(u64, bool, Option<RecvNote>)> =
+                entries.iter().map(|e| (e.seq, e.delivered, e.recv_note)).collect();
+            assert_eq!(
+                seen,
+                vec![(1, true, None), (3, false, lost), (4, false, lost), (5, false, lost)],
+                "{view}"
+            );
+        }
     }
 }

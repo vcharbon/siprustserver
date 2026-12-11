@@ -59,11 +59,14 @@ pub enum SignalingNetworkEvent {
         msg: Vec<u8>,
         kind: crate::types::ReEmitKind,
     },
-    /// The `SendCalled` of these bytes, from `bind_key` to `to`, that the
-    /// endpoint's loss model then dropped (loadgen `--drop-rate`, the
-    /// simulated fabric's [`Fate::Lose`](crate::Fate::Lose)): it never
-    /// reached its taker. Rules never judge it; the projection renders its
-    /// send lost and the cross pass reads it as loss evidence.
+    /// A copy of these bytes, from `bind_key` to `to`, that the endpoint's
+    /// loss model dropped (loadgen `--drop-rate`, the simulated fabric's
+    /// [`Fate::Lose`](crate::Fate::Lose)): it never reached its taker.
+    /// Recorded inside a send's own call (before its lane's next
+    /// `SendResult`), it is that `SendCalled`'s copy; anywhere else, a re-send
+    /// below the recording. Rules never judge it; the projection renders the
+    /// send it belongs to lost, or the re-send as an entry of its own, and the
+    /// cross pass reads it as loss evidence.
     SendLost {
         bind_key: LaneKey,
         to: SocketAddr,

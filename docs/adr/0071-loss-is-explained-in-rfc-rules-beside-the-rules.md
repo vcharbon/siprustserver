@@ -32,8 +32,9 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
    reads as lost to its sender, who rings again.
 2. **The loss-fact view.** Beside the message view, a provider states, per message any copy of
    which its record shows lost or held, every copy that record shows: the message's identity
-   (its ends, kind, Call-ID, CSeq, branch, tags, `RSeq`), the header marks the explanations
-   read (`Allow`, `Unsupported`, `RAck`, via `sip-message`), the copy's fate (delivered,
+   (its ends, kind, Call-ID, CSeq, branch, tags, `RSeq`), the marks the explanations read
+   (`Allow`, `Unsupported`, `RAck`, its description's `sess-version`, via `sip-message`),
+   the copy's fate (delivered,
    lost, held), its record (sender's or taker's) and its place in that record's total order.
    The recording also states apart the copies of a message re-sent with no loss: a missing ACK
    or owed final is explained only where the lost answers cover every trigger copy that owed
@@ -80,7 +81,9 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
   excuses no missing ACK, unacked reliable provisional or re-INVITE overlap: the owed message,
   or every copy of what owed it, must be lost. A 500 to a PRACK, or a 481 to a request behind
   a lost copy, is excused only where the copy the peer took left after the higher CSeq or the
-  BYE. A CSeq gap is excused only where every number in it was lost.
+  BYE. A CSeq gap is excused only where every number in it was lost, and a `sess-version`
+  step only where every version it skips was a description lost toward the taker between
+  the two compared, on their dialog.
 - On functional and fuzz runs one row loosens: a copy is keyed by its two ends, whichever
   record shows it, so a CSeq gap over requests a recorded emitter's loss model dropped on send
   is explained, as it is at a load generator's arrival.
