@@ -266,4 +266,74 @@ Content-Length: 0\r\n\r\n";
         let back: FlowsDoc = serde_json::from_str(&again).unwrap();
         assert_eq!(back.rewritten.as_deref(), Some("anonymised"));
     }
+
+    /// The 200 of [`OK`] carrying a `multipart/mixed` body whose second part
+    /// states `Content-Length: <stated>` over the two bytes it frames.
+    fn ok_with_parts(stated: &str) -> String {
+        let body = format!(
+            "--b1\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n\
+--b1\r\nContent-Type: application/isup\r\nContent-Length: {stated}\r\n\r\nab\r\n--b1--\r\n"
+        );
+        format!(
+            "SIP/2.0 200 OK\r\nContact: <sip:fixture@192.0.2.98>\r\n\
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK1\r\n\
+From: <sip:001555900@h>;tag=f1\r\n\
+To: <sip:+1555123@h>;tag=t1\r\n\
+Call-ID: enrich-1\r\n\
+CSeq: 1 INVITE\r\n\
+Content-Type: multipart/mixed;boundary=b1\r\n\
+Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// [`doc`] serialized with its 200 replaced by `raw`, enriched again.
+    fn enriched_with_ok(raw: &str) -> Result<serde_json::Value, String> {
+        let opts = EnrichOptions::with_headers(&["X-Api-Call"], ToolReading::plain_rfc());
+        let mut value = serde_json::to_value(doc()).unwrap();
+        value["legs"][0]["msgs"][1]["raw"] = serde_json::json!(raw);
+        let out = enrich_str(&value.to_string(), &opts)?;
+        Ok(serde_json::from_str(&out).unwrap())
+    }
+
+    /// A body that does not read as its type says (RFC 2046 §5.1: a part
+    /// field off its grammar) is recorded on its message with the reason; the
+    /// message's head and every other message still enrich, and no part of
+    /// that body is located. Stripping clears the record.
+    #[test]
+    fn a_body_that_does_not_read_is_recorded_on_its_message_and_the_rest_enriches() {
+        let out = enriched_with_ok(&ok_with_parts("xx"))
+            .expect("one unreadable body leaves the document enriched");
+        let ok = &out["legs"][0]["msgs"][1];
+        let reason = ok["body_unreadable"].as_str().expect("the unreadable body is recorded");
+        assert!(reason.contains("Content-Length"), "{reason}");
+        assert_eq!(ok["via"][0]["branch"], "z9hG4bK1", "the head enriches: {ok}");
+        assert_eq!(ok["body"]["content_type"], "multipart/mixed", "{ok}");
+        assert!(ok["body"].get("parts").is_none(), "no part is located: {ok}");
+        assert_eq!(out["legs"][0]["msgs"][0]["identities"]["to"]["digits"], "1555123");
+        assert!(out["legs"][0]["msgs"][0].get("body_unreadable").is_none());
+        assert_eq!(out["groups"][0]["final_status"], 200);
+        let mut stripped: FlowsDoc = serde_json::from_value(out).unwrap();
+        strip(&mut stripped);
+        let value = serde_json::to_value(&stripped).unwrap();
+        assert!(value["legs"][0]["msgs"][1].get("body_unreadable").is_none(), "{value}");
+    }
+
+    /// A multipart body that reads is located part by part and carries no record.
+    #[test]
+    fn a_body_that_reads_is_located_and_carries_no_record() {
+        let out = enriched_with_ok(&ok_with_parts("2")).expect("the document enriches");
+        let ok = &out["legs"][0]["msgs"][1];
+        assert!(ok.get("body_unreadable").is_none(), "{ok}");
+        assert_eq!(ok["body"]["parts"].as_array().map(Vec::len), Some(2), "{ok}");
+    }
+
+    /// A message whose head does not read still fails the document: only a
+    /// body is set aside.
+    #[test]
+    fn a_head_that_does_not_read_still_fails_the_document() {
+        let raw = ok_with_parts("2").replace("CSeq: 1 INVITE", "CSeq: x INVITE");
+        let refused = enriched_with_ok(&raw).expect_err("a head that does not read fails");
+        assert!(refused.starts_with("leg 0 msg 1: "), "{refused}");
+    }
 }
