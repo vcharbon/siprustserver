@@ -23,7 +23,7 @@ afterAll(async () => {
   if (served) await Server.drop(SCRATCH)
 })
 
-/** `child (columns) -> parent` of each foreign key no non-partial index leads with its columns. */
+/** `child (columns) -> parent` of each foreign key whose columns lead no valid, non-partial index as key columns. */
 const unindexed = Effect.gen(function*() {
   const sql = yield* SqlClient
   const rows = yield* sql<{ readonly key: string }>`
@@ -38,6 +38,8 @@ const unindexed = Effect.gen(function*() {
          SELECT 1 FROM pg_index i
           WHERE i.indrelid = c.conrelid
             AND i.indpred IS NULL
+            AND i.indisvalid
+            AND i.indnkeyatts >= cardinality(c.conkey)
             AND (i.indkey::int2[])[0:cardinality(c.conkey) - 1] @> c.conkey
             AND (i.indkey::int2[])[0:cardinality(c.conkey) - 1] <@ c.conkey)
      ORDER BY key

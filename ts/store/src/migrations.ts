@@ -1119,9 +1119,9 @@ const notChecked = Effect.gen(function*() {
 export const NOT_CHECKED = "24_not_checked"
 
 /**
- * The foreign keys whose only index was partial (`WHERE scope = ...`) get a
- * plain one: a cascade cannot use a partial index, so without it each deleted
- * case result, job or batch scanned `verifications` and `attachments` whole.
+ * Each foreign key of `verifications` and `attachments` leads a plain index: a
+ * cascade's lookup names no `scope`, so the partial `*_cell/batch/job_idx`
+ * indexes cannot serve it.
  */
 const partialForeignKeyIndexes = Effect.gen(function*() {
   const sql = yield* SqlClient
@@ -1132,7 +1132,7 @@ const partialForeignKeyIndexes = Effect.gen(function*() {
   yield* sql`CREATE INDEX IF NOT EXISTS attachments_fk_batch_idx ON attachments (batch_id)`
 })
 
-/** The key of the migration that gives a plain index to the foreign keys only a partial one led. */
+/** The key of the migration that leads each foreign key of `verifications` and `attachments` with a plain index. */
 export const PARTIAL_FOREIGN_KEY_INDEXES = "25_partial_foreign_key_indexes"
 
 /**
