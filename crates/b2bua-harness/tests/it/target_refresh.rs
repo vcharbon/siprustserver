@@ -13,8 +13,9 @@
 
 use b2bua_harness::{settle_until, B2buaScene};
 use scenario_harness::contact_form::ContactForm;
-use scenario_harness::Agent;
+use scenario_harness::{Agent, Party};
 use sip_message::generators::InDialogMethod;
+use sip_message::header::RSeq;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
@@ -227,23 +228,40 @@ async fn a_refused_callee_reinvite_keeps_the_target_of_the_callee_leg() {
 }
 
 /// The caller sends a bodiless UPDATE from a new Contact on the early dialog
-/// an unreliable 180 opened, and the callee accepts it before answering. The
-/// callee's BYE after the answer reaches the caller at the new target.
+/// a reliable 183 opened and her PRACK acknowledged, and the callee accepts
+/// it before answering. The callee's BYE after the answer reaches the caller
+/// at the new target.
 #[tokio::test(start_paused = true)]
 async fn an_early_caller_update_moves_the_target_of_the_caller_leg() {
     let s = B2buaScene::new("target-refresh-early-caller-update").await;
-    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("Supported", "100rel")
+        .through(s.b2bua.addr)
+        .send()
+        .await;
     let mut uas = s.bob.receive("INVITE").await;
-    uas.respond(180, "Ringing").await;
-    let ringing = call.expect(180).await;
-    let early_tag = ringing.to().tag().expect("an early dialog tag on the 180").to_string();
+    uas.respond(183, "Session Progress").reliable(1).with_sdp(ANSWER).await;
+    let progress = call.expect(183).await;
+    let early_tag = progress.to().tag().expect("an early dialog tag on the 183").to_string();
+    let rseq = progress.header::<RSeq>().expect("an RSeq").expect("a readable RSeq").value();
+    let mut prack = call
+        .send_request(InDialogMethod::Prack)
+        .with_to_tag(&early_tag)
+        .with_rack(&format!("{rseq} {} INVITE", Party::Caller.first_cseq()))
+        .send()
+        .await;
+    s.bob.receive("PRACK").await.respond(200, "OK").await;
+    prack.expect(200).await;
 
     moved(&s.alice);
     let mut update = call.send_request(InDialogMethod::Update).with_to_tag(&early_tag).send().await;
     s.bob.receive("UPDATE").await.respond(200, "OK").await;
     update.expect(200).await;
 
-    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    uas.respond(200, "OK").await;
     call.expect(200).await;
     let _alice_dialog = call.ack().await;
     s.bob.receive("ACK").await;
