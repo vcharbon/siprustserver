@@ -79,13 +79,13 @@ fn start_line(raw: &[u8]) -> Option<&[u8]> {
     raw.split_inclusive(|&b| b == b'\n').next()
 }
 
-/// A row's name as the header it names: trimmed, a compact form expanded,
-/// ASCII-lowercased. A name that is not UTF-8 is only lowercased.
+/// A row's name as the header it names: a compact form expanded,
+/// ASCII-lowercased, every other byte kept (whitespace before the colon
+/// included). A name that is not UTF-8 is only lowercased.
 fn name_of(raw: &[u8]) -> Vec<u8> {
-    let trimmed = raw.trim_ascii();
-    match std::str::from_utf8(trimmed) {
+    match std::str::from_utf8(raw) {
         Ok(name) => expanded_name(name).to_ascii_lowercase().into_bytes(),
-        Err(_) => trimmed.to_ascii_lowercase(),
+        Err(_) => raw.to_ascii_lowercase(),
     }
 }
 
@@ -140,6 +140,13 @@ mod tests {
     fn a_value_compares_byte_for_byte() {
         assert!(!same(&MSG.replace("CSeq: 1 INVITE", "CSeq:  1 INVITE")));
         assert!(!same(&MSG.replace("CSeq: 1 INVITE", "CSeq: 1 invite")));
+    }
+
+    /// Only a name's case and compact form are read through: whitespace
+    /// between the name and its colon is a byte of the row.
+    #[test]
+    fn whitespace_before_the_colon_is_another_message() {
+        assert!(!same(&MSG.replace("CSeq: 1 INVITE", "CSeq : 1 INVITE")));
     }
 
     #[test]
