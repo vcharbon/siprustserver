@@ -4,8 +4,8 @@
 //! B2BUA kept from an earlier description of the offerer's applies to it
 //! (RFC 3264 §6).
 //!
-//! A test whose party breaks a rule on purpose waives that rule on that party
-//! alone, never on the B2BUA.
+//! The offerer breaks the SDP grammar on purpose: that rule is waived on it,
+//! and on the B2BUA for the description it relays as written.
 
 use b2bua_harness::{settle_until, B2buaScene};
 use scenario_harness::{Dialog, ServerTxn, WaiverScope};
@@ -82,6 +82,15 @@ async fn reinvite(
 async fn an_answer_to_an_unread_offer_keeps_every_m_line_its_answerer_wrote() {
     let s = B2buaScene::new("sdp-unread-offer-answer-m-lines").await;
     waive_on(&s, "re-offer-m-line-count-monotonic", "alice");
+    waive_on(&s, "sdp-body-parseable", "alice");
+    s.h.waive(
+        WaiverScope::rule(
+            "sdp-body-parseable",
+            "the SUT relays alice's unreadable offer as written: a back-to-back UA does not \
+             rewrite a description it cannot read",
+        )
+        .on_party("b2bua"),
+    );
     let (a1, b1) =
         (alice(1, &(audio(10000) + &video(10002))), bob(1, &(audio(20000) + &video(20002))));
     let mut call = s.alice.invite(&s.bob).with_sdp(&a1).through(s.b2bua.addr).send().await;
