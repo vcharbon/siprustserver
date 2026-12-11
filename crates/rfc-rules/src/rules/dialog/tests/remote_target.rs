@@ -558,3 +558,64 @@ fn an_ack_for_an_unseen_invite_leaves_the_target_unknown() {
     let all = decisions(&msgs);
     assert!(matches!(all.last(), Some(Decision::Undecidable(_))), "{all:?}");
 }
+
+/// `m` on bob's dialog tagged `tag` in place of `bt`: a UAS answering one
+/// INVITE under a tag per dialog.
+fn on_bob_tag(mut m: Msg, tag: &str) -> Msg {
+    for t in [&mut m.from_tag, &mut m.to_tag] {
+        if t.as_deref() == Some("bt") {
+            *t = Some(tag.to_string());
+        }
+    }
+    let head = String::from_utf8(m.head.take().expect("a header block")).expect("UTF-8");
+    m.head = Some(head.replace(";tag=bt\r\n", &format!(";tag={tag}\r\n")).into_bytes());
+    m
+}
+
+/// Bob answers alice's INVITE under two tags, a reliable 183 under the first
+/// and the 2xx under the second: two dialogs, each its own Call-ID and tag
+/// pair (RFC 3261 §12). Alice's UPDATE on the first moves her target there
+/// alone (§12.2.2): bob's BYE on the second owes her INVITE's Contact
+/// (§12.1.1), not her UPDATE's.
+#[test]
+fn a_refresh_on_one_dialog_of_a_forked_answer_leaves_its_sibling_s_target() {
+    const A_MOVED: &str = "sip:alice@192.0.2.11:5062";
+    let invite = Kind::Request { method: "INVITE".to_string() };
+    let reliable = "RSeq: 1\r\nRequire: 100rel\r\n";
+    let ringing =
+        response(2_000, Side::Bob, 183, 1, "INVITE", "z9hG4bK-i", Some(B_CONTACT), reliable);
+    let answer = response(5_000, Side::Bob, 200, 1, "INVITE", "z9hG4bK-i", Some(B_CONTACT), "");
+    let msgs = vec![
+        msg(
+            1_000,
+            Side::Alice,
+            invite,
+            1,
+            "INVITE",
+            "z9hG4bK-i",
+            false,
+            Some(A_CONTACT),
+            B_URI,
+            "",
+        ),
+        on_bob_tag(ringing, "bt1"),
+        on_bob_tag(refresh(3_000, Side::Alice, "UPDATE", B_CONTACT, 2, A_MOVED), "bt1"),
+        on_bob_tag(response(4_000, Side::Bob, 200, 2, "UPDATE", "z9hG4bK-r", None, ""), "bt1"),
+        on_bob_tag(answer, "bt2"),
+        on_bob_tag(request(6_000, Side::Alice, "ACK", B_CONTACT, "z9hG4bK-a", 1), "bt2"),
+    ];
+    let mut invite_contact = msgs.clone();
+    invite_contact
+        .push(on_bob_tag(request(7_000, Side::Bob, "BYE", A_CONTACT, "z9hG4bK-b", 1), "bt2"));
+    assert!(
+        hits(&MidDialogRemoteTarget, &invite_contact).is_empty(),
+        "{:?}",
+        decisions(&invite_contact)
+    );
+
+    let mut moved = msgs;
+    moved.push(on_bob_tag(request(7_000, Side::Bob, "BYE", A_MOVED, "z9hG4bK-b", 1), "bt2"));
+    let e = the_violation(&hits(&MidDialogRemoteTarget, &moved)).clone();
+    assert_eq!(e.request_uri, A_MOVED);
+    assert_eq!(e.remote_target, A_CONTACT);
+}
