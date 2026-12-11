@@ -219,3 +219,4 @@ fn a_stated_max_forwards_replaces_the_default_hop_count() {
 }
 
 mod rack_queue;
+mod rseq_reuse;
