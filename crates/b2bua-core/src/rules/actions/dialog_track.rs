@@ -370,26 +370,45 @@ fn caller_facing_dialog(tag: &str, caller_tag: &str, invite_cseq: i64) -> Dialog
 }
 
 /// Open the caller-facing early dialog `tag` names beside the a-leg's own
-/// dialog: a record of its own — same caller, route set and target — with
-/// fresh sequences ([`caller_facing_dialog`], RFC 3261 §12.1.2). Nothing is
-/// opened for an empty tag, a tag the a-leg already
-/// holds, or an a-leg with no dialog of its own yet.
+/// dialog: a record of its own — same caller and route set, its target the
+/// caller's INVITE Contact ([`caller_invite_target`]) — with fresh sequences
+/// ([`caller_facing_dialog`], RFC 3261 §12.1.2). Nothing is opened for an
+/// empty tag, a tag the a-leg already holds, an a-leg with no dialog of its
+/// own yet, or a stored INVITE naming no Contact.
 pub(super) fn open_early_a_dialog(call: &mut Call, tag: &str) {
     if tag.is_empty() || caller_dialog(call, tag).is_some() {
         return;
     }
-    let Some(own) = call.a_leg.own_tag.as_deref().and_then(|t| caller_dialog(call, t)) else {
-        return;
-    };
+    if let Some(face) = sibling_caller_dialog(call, tag) {
+        call.a_leg.dialogs.insert(face);
+    }
+}
+
+/// A caller-facing early dialog under our tag `tag` beside the a-leg's own
+/// dialog: its caller and route set, the caller's INVITE Contact as its
+/// target, fresh sequences. `None` with no own dialog or no Contact to read.
+fn sibling_caller_dialog(call: &Call, tag: &str) -> Option<Dialog> {
+    let own = call.a_leg.own_tag.as_deref().and_then(|t| caller_dialog(call, t))?;
+    let target = caller_invite_target(call)?;
     let mut face = caller_facing_dialog(tag, &own.peer_tag, i64::from(call.a_leg_invite.cseq));
     face.route_set = own.route_set.clone();
-    face.remote_target = own.remote_target.clone();
-    call.a_leg.dialogs.insert(face);
+    face.remote_target = target;
+    Some(face)
+}
+
+/// The remote target a caller-facing dialog starts at: the URI of the
+/// caller's INVITE Contact (RFC 3261 §12.1.1), whatever refresh moved a
+/// sibling dialog's target (§12.2.2). `None` where the stored INVITE does not
+/// rebuild or names no Contact.
+fn caller_invite_target(call: &Call) -> Option<String> {
+    let invite = relay::rebuild_a_leg_invite(&call.a_leg_invite).ok()?;
+    contact_uri(invite.contacts())
 }
 
 /// Confirm the caller's answered dialog, the one whose tag is `tag`: the
-/// caller-facing dialog of that tag, or one opened now with fresh sequences
-/// for a tag never shown. It becomes the a-leg's own dialog. Every other
+/// caller-facing dialog of that tag, or one opened now for a tag never shown
+/// ([`sibling_caller_dialog`]), nothing where none opens. It becomes the
+/// a-leg's own dialog. Every other
 /// caller-facing dialog the answer supersedes — early, or confirmed under an
 /// answer the caller was never sent — retires with the relays still open in
 /// it, so a
@@ -400,12 +419,7 @@ pub(super) fn open_early_a_dialog(call: &mut Call, tag: &str) {
 /// becomes the leg's.
 pub(super) fn adopt_a_tag(call: &mut Call, tag: &str) {
     if caller_dialog(call, tag).is_none() {
-        let Some(own) = call.a_leg.own_tag.as_deref().and_then(|t| caller_dialog(call, t)) else {
-            return;
-        };
-        let mut d = caller_facing_dialog(tag, &own.peer_tag, i64::from(call.a_leg_invite.cseq));
-        d.route_set = own.route_set.clone();
-        d.remote_target = own.remote_target.clone();
+        let Some(d) = sibling_caller_dialog(call, tag) else { return };
         call.a_leg.dialogs.insert(d);
     }
     for d in call.a_leg.dialogs.iter_mut() {
