@@ -496,3 +496,203 @@ fn a_rest_the_relays_realignment_holds_open_is_not_judged() {
     assert_eq!(all.len(), 1, "only the rest after the realignment: {all:?}");
     assert!(differences(&msgs).is_empty());
 }
+
+const THREE_STREAMS: [&str; 3] =
+    ["audio 49170 RTP/AVP 0", "video 49172 RTP/AVP 96", "video 49174 RTP/AVP 96"];
+const FIRST_VIDEO_REJECTED: [&str; 3] =
+    ["audio 50000 RTP/AVP 0", "video 0 RTP/AVP 96", "video 50004 RTP/AVP 96"];
+
+/// The relay declines Alice's first video toward Bob by offering it at port 0
+/// in its place (RFC 3264 §8.2), passes the second, and answers Alice with
+/// the first rejected and the second live as Bob agreed.
+#[test]
+fn a_stream_the_relay_declined_at_port_0_agrees() {
+    let alice_offer = described("alice", "10.0.0.1", &THREE_STREAMS);
+    let bob_offer = described(
+        "relay",
+        "10.0.0.9",
+        &["audio 49170 RTP/AVP 0", "video 0 RTP/AVP 96", "video 49174 RTP/AVP 96"],
+    );
+    let answer = described("bob", "10.0.0.2", &FIRST_VIDEO_REJECTED);
+    let d = differences(&relayed(&alice_offer, &bob_offer, &answer, &answer));
+    assert!(d.is_empty(), "{d:?}");
+}
+
+/// Bob refreshes the session with a re-INVITE keeping the first video he
+/// rejected at port 0 (RFC 3264 §8); the relay answers it itself, unchanged,
+/// and leaves Alice's leg as it was.
+#[test]
+fn a_refresh_the_relay_answers_itself_agrees() {
+    let alice_offer = described("alice", "10.0.0.1", &THREE_STREAMS);
+    let answer = described("bob", "10.0.0.2", &FIRST_VIDEO_REJECTED);
+    let relay_answer = described(
+        "relay",
+        "10.0.0.9",
+        &["audio 49170 RTP/AVP 0", "video 0 RTP/AVP 96", "video 49174 RTP/AVP 96"],
+    );
+    let mut msgs = relayed(&alice_offer, &alice_offer, &answer, &answer);
+    let bye = msgs.split_off(6);
+    msgs.extend([
+        on(req(9, BOB, RELAY, "INVITE", 7, Some("rt"), Some(&answer)), "b", "bt", Some("rt")),
+        on(resp(10, RELAY, BOB, 200, 7, "INVITE", Some(&relay_answer)), "b", "bt", Some("rt")),
+        on(req(11, BOB, RELAY, "ACK", 7, Some("rt"), None), "b", "bt", Some("rt")),
+    ]);
+    msgs.extend(bye);
+    let d = differences(&msgs);
+    assert!(d.is_empty(), "{d:?}");
+}
+
+/// The relay offers Bob only the second of Alice's two videos (it declines
+/// the first) and answers Alice with the first rejected, the second live as
+/// Bob agreed: the legs agree on every stream.
+#[test]
+fn a_stream_the_relay_declined_mid_table_agrees() {
+    let alice_offer = described("alice", "10.0.0.1", &THREE_STREAMS);
+    let bob_offer =
+        described("relay", "10.0.0.9", &["audio 49170 RTP/AVP 0", "video 49174 RTP/AVP 96"]);
+    let bob_answer =
+        described("bob", "10.0.0.2", &["audio 50000 RTP/AVP 0", "video 50004 RTP/AVP 96"]);
+    let alice_answer = described("bob", "10.0.0.2", &FIRST_VIDEO_REJECTED);
+    let d = differences(&relayed(&alice_offer, &bob_offer, &bob_answer, &alice_answer));
+    assert!(d.is_empty(), "{d:?}");
+}
+
+/// Bob agrees the second video while the relay tells Alice both are rejected:
+/// whichever of her videos the relay declined toward Bob, the other one
+/// disagrees.
+#[test]
+fn a_stream_live_behind_a_slot_the_relay_offered_at_port_0_is_flagged() {
+    let alice_offer = described("alice", "10.0.0.1", &THREE_STREAMS);
+    let bob_offer = described(
+        "relay",
+        "10.0.0.9",
+        &["audio 49170 RTP/AVP 0", "video 0 RTP/AVP 96", "video 49174 RTP/AVP 96"],
+    );
+    let bob_answer = described("bob", "10.0.0.2", &FIRST_VIDEO_REJECTED);
+    let alice_answer = described(
+        "bob",
+        "10.0.0.2",
+        &["audio 50000 RTP/AVP 0", "video 0 RTP/AVP 96", "video 0 RTP/AVP 96"],
+    );
+    assert_eq!(
+        differences(&relayed(&alice_offer, &bob_offer, &bob_answer, &alice_answer)),
+        ["stream 1 (the called leg's 2): rejected on the calling leg only"]
+    );
+}
+
+/// Alice's offer is declared but does not read (a blank line before `v=`):
+/// her plan is unknown, so the rest decides nothing.
+#[test]
+fn an_offer_that_does_not_read_decides_nothing() {
+    let alice_offer = format!("\r\n{}", described("alice", "10.0.0.1", &THREE_STREAMS));
+    let bob_offer =
+        described("relay", "10.0.0.9", &["audio 49170 RTP/AVP 0", "video 49174 RTP/AVP 96"]);
+    let bob_answer =
+        described("bob", "10.0.0.2", &["audio 50000 RTP/AVP 0", "video 50004 RTP/AVP 96"]);
+    let alice_answer = described("bob", "10.0.0.2", &FIRST_VIDEO_REJECTED);
+    let all = run(
+        &RelayedSessionPlanAgrees,
+        &relayed(&alice_offer, &bob_offer, &bob_answer, &alice_answer),
+    );
+    assert!(
+        matches!(all.as_slice(), [f] if matches!(f.decision, Decision::Undecidable(_))),
+        "{all:?}"
+    );
+}
+
+/// Bob offers `[audio, video at port 0, video]` in a reliable 183 to an
+/// offerless INVITE; the relay mirrors `[audio, video]` to Alice, who answers
+/// in her PRACK, and the relay answers Bob in its PRACK `relay_answer`.
+fn early_offer_answered_by_the_relay(relay_answer: &str) -> Vec<Msg> {
+    let rel = "Require: 100rel\r\nRSeq: 1\r\n";
+    let (rack_a, rack_b) = ("RAck: 1 1001 INVITE\r\n", "RAck: 1 1 INVITE\r\n");
+    let bob_offer = described(
+        "bob",
+        "10.0.0.2",
+        &["audio 50000 RTP/AVP 0", "video 0 RTP/AVP 96", "video 50004 RTP/AVP 96"],
+    );
+    let alice_offer =
+        described("relay", "10.0.0.9", &["audio 50000 RTP/AVP 0", "video 50004 RTP/AVP 96"]);
+    let alice_answer =
+        described("alice", "10.0.0.1", &["audio 49170 RTP/AVP 0", "video 49174 RTP/AVP 96"]);
+    let offering = |m: Msg| with(m, rel);
+    vec![
+        on(req(1, ALICE, RELAY, "INVITE", 1001, None, None), "a", "at", None),
+        on(req(2, RELAY, BOB, "INVITE", 1, None, None), "b", "rt", None),
+        on(
+            offering(resp(3, BOB, RELAY, 183, 1, "INVITE", Some(&bob_offer))),
+            "b",
+            "rt",
+            Some("bt"),
+        ),
+        on(
+            offering(resp(4, RELAY, ALICE, 183, 1001, "INVITE", Some(&alice_offer))),
+            "a",
+            "at",
+            Some("ra"),
+        ),
+        on(
+            with(req(5, ALICE, RELAY, "PRACK", 1002, Some("ra"), Some(&alice_answer)), rack_a),
+            "a",
+            "at",
+            Some("ra"),
+        ),
+        on(
+            with(req(6, RELAY, BOB, "PRACK", 2, Some("bt"), Some(relay_answer)), rack_b),
+            "b",
+            "rt",
+            Some("bt"),
+        ),
+        on(resp(7, BOB, RELAY, 200, 2, "PRACK", None), "b", "rt", Some("bt")),
+        on(resp(8, RELAY, ALICE, 200, 1002, "PRACK", None), "a", "at", Some("ra")),
+        on(resp(9, BOB, RELAY, 200, 1, "INVITE", None), "b", "rt", Some("bt")),
+        on(resp(10, RELAY, ALICE, 200, 1001, "INVITE", None), "a", "at", Some("ra")),
+        on(req(11, ALICE, RELAY, "ACK", 1001, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(12, RELAY, BOB, "ACK", 1, Some("bt"), None), "b", "rt", Some("bt")),
+        on(req(13, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(14, RELAY, BOB, "BYE", 3, Some("bt"), None), "b", "rt", Some("bt")),
+    ]
+}
+
+/// The relay answers Bob's offer as Alice agreed it: Bob's slot at port 0
+/// stays rejected, and the legs agree.
+#[test]
+fn a_relays_answer_keeping_a_slot_at_port_0_agrees() {
+    let answer = described(
+        "relay",
+        "10.0.0.9",
+        &["audio 49170 RTP/AVP 0", "video 0 RTP/AVP 96", "video 49174 RTP/AVP 96"],
+    );
+    assert!(differences(&early_offer_answered_by_the_relay(&answer)).is_empty());
+}
+
+/// The relay's own answer makes Bob's slot at port 0 live (RFC 3264 §8.2
+/// forbids it): that stream is in Bob's plan, and Alice's leg has none for it.
+#[test]
+fn a_slot_at_port_0_the_relays_answer_makes_live_is_flagged() {
+    let answer = described("relay", "10.0.0.9", &THREE_STREAMS);
+    assert_eq!(
+        differences(&early_offer_answered_by_the_relay(&answer)),
+        ["the called leg's stream 2: live on the called leg, absent from the other"]
+    );
+}
+
+/// The relay's own answer adds a live line past Bob's offer (RFC 3264 §6
+/// forbids it): that stream is in Bob's plan, and Alice's leg has none for it.
+#[test]
+fn a_live_line_past_the_offer_in_the_relays_answer_is_flagged() {
+    let answer = described(
+        "relay",
+        "10.0.0.9",
+        &[
+            "audio 49170 RTP/AVP 0",
+            "video 0 RTP/AVP 96",
+            "video 49174 RTP/AVP 96",
+            "video 49176 RTP/AVP 96",
+        ],
+    );
+    assert_eq!(
+        differences(&early_offer_answered_by_the_relay(&answer)),
+        ["the called leg's stream 3: live on the called leg, absent from the other"]
+    );
+}
