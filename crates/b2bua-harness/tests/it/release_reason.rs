@@ -1,7 +1,8 @@
 //! The `Reason` (RFC 3326) on the teardowns the stack mints, under the
 //! deployment's statements: the CANCEL toward a pending callee restating the
 //! canceller's cause, the BYE that ends a dialog whose 2xx crossed that
-//! CANCEL, and the BYEs of a release the stack makes on its own.
+//! CANCEL, a fork's straggler dialog included, and the BYEs of a release the
+//! stack makes on its own.
 //! No `Reason` reaches a media leg: it is the dialling service's resource, not
 //! a party the cause informs.
 //!
@@ -336,6 +337,151 @@ async fn the_bye_replacing_a_crossed_cancel_states_none_where_no_one_states_one(
     let crossing =
         Crossing { cancel: &[], own: None, relayed_cancel_reason: CancelReason::Verbatim };
     crossing_bye_states("b2bua-crossed-cancel-none", 5191, crossing, &[]).await;
+}
+
+/// A header of the CANCEL's own: the CANCEL toward bob relays it, the BYE
+/// that replaces the CANCEL states its `Reason` alone.
+const CANCEL_EXTENSION: (&str, &str) = ("X-Foo", "1");
+
+/// Every line named `name` `req` carries, as written.
+fn lines_named(req: &SipRequest, name: &str) -> Vec<String> {
+    req.raw_text(HeaderName::from(name)).map(|v| v.as_str().to_string()).collect()
+}
+
+/// alice CANCELs stating a `Reason` and an extension header; bob's 200 crosses
+/// the CANCEL. The BYE that ends his dialog states that `Reason` and none of
+/// the CANCEL's other lines: a BYE is no CANCEL (RFC 3261 §9.1).
+#[tokio::test(start_paused = true)]
+async fn the_bye_replacing_a_crossed_cancel_states_its_reason_and_no_other_line() {
+    let (h, alice, bob, b2bua) = scene("b2bua-crossed-cancel-reason-alone", 5196, 0, |c| {
+        c.own_release_reason = Some(OWN_CAUSE.into());
+    })
+    .await;
+    h.waive(
+        scenario_harness::WaiverScope::rule(
+            "no-200-after-cancel",
+            "bob answers 200 after taking the CANCEL (RFC 3261 §9.2): the crossing under test",
+        )
+        .on_party("bob"),
+    );
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+
+    let mut cxl = call.cancel_stating(&[("Reason", "Q.850;cause=31"), CANCEL_EXTENSION]).await;
+    cxl.expect(200).await;
+    call.expect(487).await;
+    let mut bob_cancel = bob.receive("CANCEL").await;
+    let (name, value) = CANCEL_EXTENSION;
+    assert_eq!(lines_named(bob_cancel.request(), name), [value], "the CANCEL toward bob");
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    bob_cancel.respond(200, "OK").await;
+
+    bob.receive("ACK").await;
+    let mut bye = bob.receive("BYE").await;
+    assert_eq!(reasons(bye.request()), ["Q.850;cause=31"], "the CANCEL's Reason");
+    assert!(lines_named(bye.request(), name).is_empty(), "no other line of the CANCEL's");
+    bye.respond(200, "OK").await;
+
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    let _report = h.finish().await;
+}
+
+/// The To-tags of two forks of bob's INVITE (RFC 3261 §13.2.2.4).
+const FIRST_FORK: &str = "bobfork1";
+const SECOND_FORK: &str = "bobfork2";
+const SECOND_ANSWER: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20002 RTP/AVP 0\r\n";
+
+/// Two forks of bob's INVITE ring and alice CANCELs stating a cause; each
+/// fork's 200 crosses the CANCEL, the second before the first fork's BYE is
+/// answered. The SUT ACKs and BYEs each dialog (§13.2.2.4), and each BYE ends
+/// its dialog in the CANCEL's place: it states the CANCEL's `Reason`, over the
+/// deployment's own cause.
+#[tokio::test(start_paused = true)]
+async fn each_forks_bye_replacing_a_crossed_cancel_states_the_cancels_reason() {
+    let (h, alice, bob, b2bua) = scene("b2bua-crossed-cancel-forks", 5197, 0, |c| {
+        c.own_release_reason = Some(OWN_CAUSE.into());
+    })
+    .await;
+    h.waive(
+        scenario_harness::WaiverScope::rule(
+            "no-200-after-cancel",
+            "each fork answers 200 after the CANCEL (RFC 3261 §9.2): the crossing under test",
+        )
+        .on_party("bob"),
+    );
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").with_to_tag(FIRST_FORK).await;
+    call.expect(180).await;
+    uas.respond(180, "Ringing").with_to_tag(SECOND_FORK).await;
+    call.expect(180).await;
+
+    let mut cxl = call.cancel_stating(&[("Reason", "Q.850;cause=31")]).await;
+    cxl.expect(200).await;
+    call.expect(487).await;
+    let mut bob_cancel = bob.receive("CANCEL").await;
+
+    let mut byes = Vec::new();
+    for (tag, answer) in [(FIRST_FORK, ANSWER), (SECOND_FORK, SECOND_ANSWER)] {
+        uas.respond(200, "OK").with_to_tag(tag).with_sdp(answer).await;
+        let ack = bob.receive("ACK").await;
+        assert_eq!(ack.request().to().tag(), Some(tag), "the ACK names the fork that answered");
+        let bye = bob.receive("BYE").await;
+        assert_eq!(bye.request().to().tag(), Some(tag), "the BYE ends that fork");
+        assert_eq!(reasons(bye.request()), ["Q.850;cause=31"], "the BYE ending fork {tag}");
+        byes.push(bye);
+    }
+    for mut bye in byes {
+        bye.respond(200, "OK").await;
+    }
+    bob_cancel.respond(200, "OK").await;
+
+    h.advance(Duration::from_secs(1)).await;
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    let _report = h.finish().await;
+}
+
+/// The second fork answers once the first fork's 200 confirmed the call: the
+/// BYE that ends the straggler's dialog is a release of the stack's own, and
+/// states the deployment's cause.
+#[tokio::test(start_paused = true)]
+async fn a_fork_stragglers_bye_states_the_deployments_own_cause() {
+    let (h, alice, bob, b2bua) = scene("b2bua-straggler-own-cause", 5198, 0, |c| {
+        c.own_release_reason = Some(OWN_CAUSE.into());
+    })
+    .await;
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").with_to_tag(FIRST_FORK).await;
+    call.expect(180).await;
+    uas.respond(180, "Ringing").with_to_tag(SECOND_FORK).await;
+    call.expect(180).await;
+
+    uas.respond(200, "OK").with_to_tag(FIRST_FORK).with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+
+    uas.respond(200, "OK").with_to_tag(SECOND_FORK).with_sdp(SECOND_ANSWER).await;
+    bob.receive("ACK").await;
+    let mut straggler_bye = bob.receive("BYE").await;
+    assert_eq!(straggler_bye.request().to().tag(), Some(SECOND_FORK), "the straggler's BYE");
+    assert_eq!(reasons(straggler_bye.request()), [OWN_CAUSE], "the stack's own release");
+    straggler_bye.respond(200, "OK").await;
+
+    let mut bye = dialog.bye().await;
+    let mut to_bob = bob.receive("BYE").await;
+    assert_eq!(to_bob.request().to().tag(), Some(FIRST_FORK), "the hang-up ends the call's dialog");
+    to_bob.respond(200, "OK").await;
+    bye.expect(200).await;
+
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    let _report = h.finish().await;
 }
 
 const MRF_PORT: u16 = 5180;
