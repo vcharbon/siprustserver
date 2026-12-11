@@ -237,33 +237,77 @@ impl<'a, 'p> Runner<'a, 'p> {
                     }
                 }
             }
-            let Some(agent) = self.agent_of_leg(leg) else { return };
-            let (wire, dst) = match self.compose_close(leg, &owed, UNSCRIPTED) {
-                Ok(composed) => composed,
-                Err(failure) => {
-                    self.instance.fail(*failure);
-                    return;
-                }
-            };
-            if let Err(e) = agent.try_send_datagram(&wire, dst).await {
-                self.instance.fail(Failure::SendFailed {
-                    step: UNSCRIPTED.into(),
-                    leg: leg.to_string(),
-                    detail: format!("the transaction obligation could not be sent: {e}"),
-                });
+            if !self.send_unscripted(leg, &owed).await {
                 return;
             }
-            // An emission the run authored ends a ladder as a scripted one does.
-            self.repeats.answered(leg, &wire, self.now_us());
-            self.instance.recording().push(
-                leg,
-                Dir::Out,
-                self.now_us(),
-                wire,
-                None,
-                Some(&format!("the transaction the flow never scripted: this leg {owed}")),
-            );
         }
+    }
+
+    /// Whether `message` is a CANCEL the step `took` took on `leg`, and the
+    /// flow scripts no final for it ([`scripted_final::scripts_cancel_final`]).
+    /// RFC 3261 §9.2 has the UAS answer a CANCEL at once, so a document whose
+    /// capture held no answer still has the leg send one.
+    pub(super) fn unscripted_cancel_final(
+        &self,
+        leg: &str,
+        took: &str,
+        message: &SipMessage,
+    ) -> bool {
+        let SipMessage::Request(request) = message else { return false };
+        if *request.method() != Method::Cancel {
+            return false;
+        }
+        let steps = self.instance.plan().steps();
+        let cursor = self.instance.cursor();
+        !scripted_final::scripts_cancel_final(&steps, leg, took, |id| cursor.node_complete(id))
+    }
+
+    /// Answer the CANCEL `message` a step took on `leg` with the `200` its
+    /// own transaction is owed (RFC 3261 §9.2), and nothing more: the final
+    /// to the INVITE it names stays the flow's, or the generic close's.
+    pub(super) async fn answer_taken_cancel(&mut self, leg: &str, message: &SipMessage) {
+        let owed = {
+            let recording = self.instance.recording();
+            let ladder = recording.legs().remove(leg).unwrap_or_default();
+            close::unscripted(recording.reader(), &ladder, message)
+        };
+        let cancel_final = |owed: &Owed| matches!(owed, Owed::Answer { cseq_method, .. } if cseq_method == "CANCEL");
+        if let Some(owed) = owed.filter(cancel_final) {
+            self.send_unscripted(leg, &owed).await;
+        }
+    }
+
+    /// Put `owed` on the wire out of `leg`'s own stack, recorded as the
+    /// transaction the flow never scripted. `false` when it could not be
+    /// composed or sent, the failure stated.
+    async fn send_unscripted(&mut self, leg: &str, owed: &Owed) -> bool {
+        let Some(agent) = self.agent_of_leg(leg) else { return false };
+        let (wire, dst) = match self.compose_close(leg, owed, UNSCRIPTED) {
+            Ok(composed) => composed,
+            Err(failure) => {
+                self.instance.fail(*failure);
+                return false;
+            }
+        };
+        if let Err(e) = agent.try_send_datagram(&wire, dst).await {
+            self.instance.fail(Failure::SendFailed {
+                step: UNSCRIPTED.into(),
+                leg: leg.to_string(),
+                detail: format!("the transaction obligation could not be sent: {e}"),
+            });
+            return false;
+        }
+        // An emission the run authored ends a ladder as a scripted one does.
+        self.repeats.answered(leg, &wire, self.now_us());
+        self.instance.recording().push(
+            leg,
+            Dir::Out,
+            self.now_us(),
+            wire,
+            None,
+            Some(&format!("the transaction the flow never scripted: this leg {owed}")),
+        );
+        true
     }
 
     /// The reject `leg`'s flow still owes its INVITE CSeq `cseq`

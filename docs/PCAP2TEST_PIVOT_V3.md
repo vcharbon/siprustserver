@@ -335,7 +335,9 @@ front of it; RFC 3261 §17 orders no two answers on two open transactions. Bound
 
 The `200` to a received CANCEL and the INVITE's non-2xx final go out past whatever stands in
 front of them (`crates/pivot-interpreter/src/cursor/transaction.rs`; an unscripted CANCEL and the
-reject ACK: `scripted_final.rs`, `exec/unscripted.rs`).
+reject ACK: `scripted_final.rs`, `exec/unscripted.rs`). A CANCEL an `expect` takes, with no
+`send` answering it behind that step, draws its `200` from the leg at once (RFC 3261 §9.2); the
+INVITE's final stays the flow's.
 
 ### 6.7f A request naming no dialog the leg holds
 

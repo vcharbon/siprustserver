@@ -254,6 +254,9 @@ impl<'a, 'p> Runner<'a, 'p> {
         if self.unscripted_final_ack(&leg, &step.id, &message) {
             self.answer_unscripted(&leg, &message).await;
         }
+        if self.unscripted_cancel_final(&leg, &step.id, &message) {
+            self.answer_taken_cancel(&leg, &message).await;
+        }
         true
     }
 
