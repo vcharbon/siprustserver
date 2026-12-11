@@ -1,6 +1,7 @@
 //! The `Reason` (RFC 3326) on the teardowns the stack mints, under the
 //! deployment's statements: the CANCEL toward a pending callee restating the
-//! canceller's cause, and the BYEs of a release the stack makes on its own.
+//! canceller's cause, the BYE that ends a dialog whose 2xx crossed that
+//! CANCEL, and the BYEs of a release the stack makes on its own.
 //! No `Reason` reaches a media leg: it is the dialling service's resource, not
 //! a party the cause informs.
 //!
@@ -229,13 +230,25 @@ async fn a_peer_asked_release_relays_the_peers_reason_and_no_own_cause() {
     }
 }
 
-/// alice CANCELs stating a cause; bob's 200 crosses the CANCEL the SUT sent
-/// him, so the SUT ACKs and BYEs him (RFC 3261 §9.1, §13.2.2.4). That BYE is
-/// a release of the stack's own: it states the deployment's cause, not the
-/// CANCEL's, and none where the deployment states none.
-async fn crossing_bye_states(name: &str, port: u16, own: Option<&str>, expected: &[&str]) {
-    let own = own.map(str::to_string);
-    let (h, alice, bob, b2bua) = scene(name, port, 0, move |c| c.own_release_reason = own).await;
+/// The `Reason` the caller's CANCEL states, and the deployment's statements.
+struct Crossing<'a> {
+    cancel: &'a [&'a str],
+    own: Option<&'a str>,
+    relayed_cancel_reason: CancelReason,
+}
+
+/// alice CANCELs stating `crossing.cancel`; bob's 200 crosses the CANCEL the
+/// SUT sent him, so the SUT ACKs and BYEs him (RFC 3261 §9.1, §13.2.2.4). That
+/// BYE ends the dialog in the CANCEL's place: it states the `Reason` lines the
+/// CANCEL toward bob carried, else the deployment's own cause, else none.
+async fn crossing_bye_states(name: &str, port: u16, crossing: Crossing<'_>, expected: &[&str]) {
+    let own = crossing.own.map(str::to_string);
+    let relayed = crossing.relayed_cancel_reason;
+    let (h, alice, bob, b2bua) = scene(name, port, 0, move |c| {
+        c.own_release_reason = own;
+        c.relayed_cancel_reason = relayed;
+    })
+    .await;
     h.waive(
         scenario_harness::WaiverScope::rule(
             "no-200-after-cancel",
@@ -248,7 +261,8 @@ async fn crossing_bye_states(name: &str, port: u16, own: Option<&str>, expected:
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
 
-    let mut cxl = call.cancel_stating(&[("Reason", "Q.850;cause=31")]).await;
+    let lines: Vec<(&str, &str)> = crossing.cancel.iter().map(|r| ("Reason", *r)).collect();
+    let mut cxl = call.cancel_stating(&lines).await;
     cxl.expect(200).await;
     call.expect(487).await;
     let mut bob_cancel = bob.receive("CANCEL").await;
@@ -265,14 +279,63 @@ async fn crossing_bye_states(name: &str, port: u16, own: Option<&str>, expected:
     let _report = h.finish().await;
 }
 
+/// The cause the caller handed in rides the release (RFC 3326 §2), over the
+/// deployment's own.
 #[tokio::test(start_paused = true)]
-async fn the_bye_replacing_a_crossed_cancel_states_the_own_cause() {
-    crossing_bye_states("b2bua-crossed-cancel-own", 5190, Some(OWN_CAUSE), &[OWN_CAUSE]).await;
+async fn the_bye_replacing_a_crossed_cancel_states_the_cancels_reason() {
+    let crossing = Crossing {
+        cancel: &["Q.850;cause=31;text=\"x\""],
+        own: Some(OWN_CAUSE),
+        relayed_cancel_reason: CancelReason::Verbatim,
+    };
+    let expected = ["Q.850;cause=31;text=\"x\""];
+    crossing_bye_states("b2bua-crossed-cancel-reason", 5190, crossing, &expected).await;
+}
+
+/// Every line the CANCEL carried, a leading SIP value included, and where the
+/// deployment states no cause of its own.
+#[tokio::test(start_paused = true)]
+async fn the_bye_replacing_a_crossed_cancel_states_each_of_its_reason_lines() {
+    let lines = ["SIP;cause=487;text=\"x\", Q.850;cause=16", "Q.850;cause=31;Location=A"];
+    let crossing =
+        Crossing { cancel: &lines, own: None, relayed_cancel_reason: CancelReason::Verbatim };
+    crossing_bye_states("b2bua-crossed-cancel-lines", 5192, crossing, &lines).await;
+}
+
+/// The BYE states what the CANCEL toward bob carried, as the deployment
+/// restated it: a CANCEL left with no `Reason` gives way to the own cause.
+#[tokio::test(start_paused = true)]
+async fn the_bye_replacing_a_crossed_cancel_states_the_reason_as_restated() {
+    let restated = Crossing {
+        cancel: &["Q.850;cause=031;text=\"x\"", "SIP;cause=487"],
+        own: Some(OWN_CAUSE),
+        relayed_cancel_reason: CancelReason::Q850CauseAlone,
+    };
+    crossing_bye_states("b2bua-crossed-cancel-restated", 5193, restated, &["Q.850;cause=031"])
+        .await;
+    let dropped = Crossing {
+        cancel: &["SIP;cause=487"],
+        own: Some(OWN_CAUSE),
+        relayed_cancel_reason: CancelReason::Q850CauseAlone,
+    };
+    crossing_bye_states("b2bua-crossed-cancel-dropped", 5194, dropped, &[OWN_CAUSE]).await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_bye_replacing_a_crossed_cancel_states_none_where_the_deployment_states_none() {
-    crossing_bye_states("b2bua-crossed-cancel-none", 5191, None, &[]).await;
+async fn the_bye_replacing_a_crossed_cancel_without_reason_states_the_own_cause() {
+    let crossing = Crossing {
+        cancel: &[],
+        own: Some(OWN_CAUSE),
+        relayed_cancel_reason: CancelReason::Verbatim,
+    };
+    crossing_bye_states("b2bua-crossed-cancel-own", 5195, crossing, &[OWN_CAUSE]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_bye_replacing_a_crossed_cancel_states_none_where_no_one_states_one() {
+    let crossing =
+        Crossing { cancel: &[], own: None, relayed_cancel_reason: CancelReason::Verbatim };
+    crossing_bye_states("b2bua-crossed-cancel-none", 5191, crossing, &[]).await;
 }
 
 const MRF_PORT: u16 = 5180;
