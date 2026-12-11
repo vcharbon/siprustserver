@@ -64,6 +64,26 @@ describe("ReplaySummary.lines", () => {
     expect(lines[1]).toContain("died expect-timed-out at s18 waiting 200 to INVITE · beside it source-fault prack-2xx-or-481")
   })
 
+  it("closes on the cells' header failures, grouped by header and message", () => {
+    const lost = "header lost: x-session-tag on 404 to INVITE"
+    const red = (caseId: string): Compare.Cell =>
+      cell(caseId, 9, {
+        passed: false,
+        verdict: "failed",
+        failedStep: "s7",
+        mainError: { kind: "failure", rule: lost, rfc: null, step: "s7", expected: null, detail: lost }
+      })
+    const lines = ReplaySummary.lines([red(`${C}-case1`), failed(`${C}-case3`, 9, "s24"), red(`${C}-case5`)], new Map(), "@current")
+    expect(lines.slice(-4)).toEqual([
+      "[summary] header failures:",
+      "  x-session-tag lost on 404 to INVITE: 2 cells",
+      `    ${C}-case1 run9`,
+      `    ${C}-case5 run9`
+    ])
+    expect(ReplaySummary.lines([failed(`${C}-case3`, 9, "s24")], new Map(), "@current").join("\n"))
+      .not.toContain("header failures")
+  })
+
   it("says a skipped cell is skipped, with the lane block", () => {
     const lines = ReplaySummary.lines([cell(`${C}-case2`, 9, { passed: false, skipped: "blocked:x" })], new Map(), "@current")
     expect(lines[0]).toContain("1 skipped")

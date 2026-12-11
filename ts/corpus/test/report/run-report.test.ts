@@ -140,6 +140,55 @@ describe("the run report of a run set", () => {
   })
 })
 
+describe("the header failures of a run report", () => {
+  const headerError = (detail: string) => ({
+    kind: "failure" as const,
+    rule: detail.split("; ")[0]!,
+    rfc: null,
+    step: "s7",
+    expected: null,
+    detail
+  })
+  const lost = "header lost: x-session-tag on 404 to INVITE"
+  const changed = "header changed: subject on 200 to INVITE"
+  const red = (caseId: string, detail: string): Compare.Cell =>
+    cell(caseId, { passed: false, verdict: "failed", failedStep: "s7", mainError: headerError(detail) })
+  const doc = Report.fromRuns({
+    selector: "@run:5",
+    runs: [run],
+    total: 1,
+    side: side([
+      red(`${CAPTURE}-case1`, lost),
+      failing,
+      red(`${CAPTURE}-case4`, `${lost}; ${changed}`),
+      red(`${CAPTURE}-case5`, changed)
+    ]),
+    viewer: VIEWER
+  })
+  const text = (caseId: string): string =>
+    `${VIEWER}/api/triage/${CAPTURE}/runs/run5/text?lane=${LANE}&case=${encodeURIComponent(caseId)}`
+
+  it("groups them by header and message after the runs, a cell counted in each group it lists, each linking its cells", () => {
+    const lines = Report.render(doc, 20).split("\n")
+    const at = lines.indexOf("header failures:")
+    expect(at).toBeGreaterThan(lines.findIndex((line) => line.startsWith("  run5 ")))
+    expect(lines.slice(at, at + 7)).toEqual([
+      "header failures:",
+      "  x-session-tag lost on 404 to INVITE: 2 cells",
+      `    ${CAPTURE}-case1  ${text(`${CAPTURE}-case1`)}`,
+      `    ${CAPTURE}-case4  ${text(`${CAPTURE}-case4`)}`,
+      "  subject changed on 200 to INVITE: 2 cells",
+      `    ${CAPTURE}-case4  ${text(`${CAPTURE}-case4`)}`,
+      `    ${CAPTURE}-case5  ${text(`${CAPTURE}-case5`)}`
+    ])
+  })
+
+  it("says nothing of header failures where the run has none", () => {
+    expect(Report.render(Report.fromRuns({ selector: "@run:5", runs: [run], total: 1, side: side([failing]), viewer: VIEWER }), 20))
+      .not.toContain("header failures")
+  })
+})
+
 describe("the run report of a summarised run", () => {
   const doc = Report.fromSummary("@run:4321", summarised, VIEWER)
 

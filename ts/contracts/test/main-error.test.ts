@@ -485,6 +485,117 @@ describe("mainErrorOf", () => {
     })
   })
 
+  describe("a header check that failed", () => {
+    const headerCheck = (
+      field: string,
+      observed: string,
+      over: Partial<Extract<Bundle.Failure, { failure: "check-failed" }>> = {}
+    ): Bundle.Failure => ({
+      failure: "check-failed",
+      site: "step \"s7\"",
+      field,
+      op: "eq",
+      expected: "a84f-1",
+      observed,
+      ...over
+    })
+    const headerRow = (name: string, step: string, scope: string): Confrontation.ConfrontationRecord =>
+      bodyRow({
+        kind: "header",
+        step,
+        signature: `header:${name.toLowerCase()}:${scope}`,
+        name,
+        scope,
+        captured: ["a84f-1"],
+        replayed: [],
+        class: "unknown"
+      })
+    const finalRows = [headerRow("X-Session-Tag", "s7", "response:404:INVITE")]
+    const lost = headerCheck("header(X-Session-Tag)", "absent")
+
+    it("names the header, that it was lost, and the message it rode", () => {
+      expect(mainErrorOf({ ...failed, verdict: verdict([lost]), charged: [], records: finalRows })).toEqual({
+        kind: "failure",
+        rule: "header lost: x-session-tag on 404 to INVITE",
+        rfc: null,
+        step: "s7",
+        expected: null,
+        detail: "header lost: x-session-tag on 404 to INVITE"
+      })
+    })
+
+    it("says changed for another value and added for a header the check wants absent", () => {
+      const byeRows = [headerRow("Privacy", "s7", "request:BYE:in-dialog")]
+      expect(
+        mainErrorOf({ ...failed, verdict: verdict([headerCheck("header(Privacy)", "none")]), charged: [], records: byeRows })
+          ?.rule
+      ).toEqual("header changed: privacy on BYE")
+      expect(
+        mainErrorOf({
+          ...failed,
+          verdict: verdict([headerCheck("header(Privacy)", "id", { op: "absent", expected: "" })]),
+          charged: [],
+          records: byeRows
+        })?.rule
+      ).toEqual("header added: privacy on BYE")
+      const inviteRows = [headerRow("Privacy", "s7", "initial-invite")]
+      expect(
+        mainErrorOf({
+          ...failed,
+          verdict: verdict([headerCheck("header(Privacy)", "absent", { op: "exists", expected: "" })]),
+          charged: [],
+          records: inviteRows
+        })?.rule
+      ).toEqual("header lost: privacy on INVITE")
+    })
+
+    it("lists every header check that failed, the first leading", () => {
+      const changed = headerCheck("header(Subject)", "other", { site: "step \"s9\"" })
+      const records = [...finalRows, headerRow("Subject", "s9", "response:200:INVITE")]
+      expect(mainErrorOf({ ...failed, verdict: verdict([lost, changed]), charged: [], records })).toEqual({
+        kind: "failure",
+        rule: "header lost: x-session-tag on 404 to INVITE",
+        rfc: null,
+        step: "s7",
+        expected: null,
+        detail: "header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE"
+      })
+    })
+
+    it("names an item of a header by its index, and the header alone where no record states the message", () => {
+      expect(mainErrorOf({ ...failed, verdict: verdict([lost]), charged: [], records: [] })?.rule)
+        .toEqual("header lost: x-session-tag")
+      const item = headerCheck("header(Via)[1]", "absent")
+      expect(
+        mainErrorOf({ ...failed, verdict: verdict([item]), charged: [], records: [headerRow("Via", "s7", "response:180:INVITE")] })
+          ?.rule
+      ).toEqual("header lost: via[1] on 180 to INVITE")
+    })
+
+    it("keeps the generic tag for a check on no header, or whose header could not be read", () => {
+      const ruri = headerCheck("ruri.user", "1555", { expected: "1556" })
+      expect(mainErrorOf({ ...failed, verdict: verdict([ruri]), charged: [], records: finalRows })?.rule)
+        .toEqual("check-failed")
+      const unreadable = headerCheck("header(X-Session-Tag)", "unreadable: no message at this step")
+      expect(mainErrorOf({ ...failed, verdict: verdict([unreadable]), charged: [], records: finalRows })?.rule)
+        .toEqual("check-failed")
+      const noPattern = headerCheck("header(X-Session-Tag)", "pattern does not compile: unclosed group", { op: "regex" })
+      expect(mainErrorOf({ ...failed, verdict: verdict([noPattern]), charged: [], records: finalRows })?.rule)
+        .toEqual("check-failed")
+    })
+
+    it("never leads over a death, a charge, or an earlier failure of another kind", () => {
+      expect(mainErrorOf({ ...failed, verdict: verdict([lost, died]), charged: [], records: finalRows })?.kind)
+        .toEqual("died")
+      expect(
+        mainErrorOf({ ...failed, verdict: verdict([lost]), charged: [finding("r", "x — RFC 3261 §8")], records: finalRows })
+          ?.kind
+      ).toEqual("rfc")
+      expect(mainErrorOf({ ...failed, verdict: verdict([checkFailed, lost]), charged: [], records: finalRows })?.rule)
+        .toEqual("check-failed")
+    })
+  })
+
   it("survives a death the contract could not decode: no gate, no reason", () => {
     const bare = { failure: "unmatched-datagram", step: "s3", leg: "A" } as unknown as Bundle.Failure
     expect(mainErrorOf({ ...failed, verdict: verdict([bare]), charged: [] })).toEqual({
