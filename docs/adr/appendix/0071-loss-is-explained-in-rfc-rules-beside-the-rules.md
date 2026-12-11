@@ -32,8 +32,9 @@ mark of a copy lost toward the taker that:
 - travelled from the same sender to the same taker, on the same dialog;
 - rides a message whose description steps a session: an `INVITE`, `ACK`, `PRACK` or `UPDATE`
   request, provisional or 2xx, never an `OPTIONS` 200's capability set or a failure final's;
-- was lost at a place strictly between the two descriptions;
-- belongs to a message whose first copy in the same record comes after the prior description.
+- was lost before the later description;
+- belongs to a message whose first copy in the same record comes after the prior description, so
+  the lost copy stands between the two.
 
 A lost description never explains a changed `o=` identity
 (`rfc_rules::loss::stepped_over_lost_descriptions`).

@@ -15,9 +15,10 @@ use crate::rules::offer_answer::rides_a_session_step;
 /// - travelled from `now`'s sender to its taker, on `now`'s dialog;
 /// - rides a message whose description steps a session (an `INVITE`, `ACK`,
 ///   `PRACK` or `UPDATE` request, provisional or 2xx);
-/// - was lost at a place strictly between the two;
+/// - was lost before `places.1`;
 /// - is of a message whose first copy its record states comes after
-///   `places.0`: its sender sent it after the prior description.
+///   `places.0`: its sender sent it after the prior description, so every
+///   copy of it, this one too, stands between the two.
 pub fn stepped_over_lost_descriptions(
     facts: &LossFacts,
     now: &Ident,
@@ -34,7 +35,6 @@ pub fn stepped_over_lost_descriptions(
             d.marks.origin.as_ref().is_some_and(|o| o.version == v && o.session == origin.session)
                 && rides_a_session_step(&d.ident.cseq_method, d.ident.status())
                 && d.ident.dialog() == dialog
-                && prior_at < d.at
                 && d.at < now_at
                 && sent_after_prior(d)
         })
