@@ -21,3 +21,11 @@ within 64·T1 of the one before, the two providers state the same copies of the 
 the same order, so every explanation answers alike (`loadgen` `tests/it/loss_views.rs`). The
 copies of a message sent more than once that no loss touched are stated by the recording alone:
 the store states none, and each such message reads as taken once.
+
+## Version steps
+
+A description's `sess-version` step over versions its taker never took is explained only where
+each skipped version is the `sess-version` mark of a copy lost toward the taker, from the same
+sender on the same dialog, at a place strictly between the two descriptions compared, and only
+on one session: a lost description never explains a changed `o=` identity
+(`rfc_rules::loss::stepped_over_lost_descriptions`).
