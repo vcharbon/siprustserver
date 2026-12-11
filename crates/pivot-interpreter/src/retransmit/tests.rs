@@ -1,4 +1,6 @@
+use super::pacing::class_of;
 use super::*;
+use sip_retransmit::Class;
 
 /// A run window wide enough that a CLOSED ladder's dwell is what bounds it.
 const RUN_END: u64 = 60_000_000;
