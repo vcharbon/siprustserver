@@ -22,7 +22,12 @@
  *    restating the one the actor's own finding pins, emitted no later than the
  *    SUT's on the run clock ({@link relaysAPeersResponse}).
  *
- * A rule that fires on the SUT and nowhere on an actor stays gating, and so
+ * A charge whose cause sits on the other leg with no finding of the same words
+ * is inherited on the recording alone, rule by rule (`./rfc-inherit-legs.ts`):
+ * an unPRACKed reliable provisional whose relay the caller never PRACKed, a
+ * failure final under the tag mapped from the callee's final.
+ *
+ * Any other rule that fires on the SUT and nowhere on an actor stays gating, and so
  * does one whose offending content the SUT composed itself — which is what
  * keeps a relay answerable for the bodies and responses it does author. The
  * severity drops from gating to recorded; nothing is waived and no finding is
@@ -39,6 +44,8 @@
  */
 import type { Bundle } from "@sip/contracts"
 import { Wire } from "@sip/contracts"
+import { type RecordedSip, recordedSipsOf } from "./recorded-sip.js"
+import { carriedFromTheOtherLeg } from "./rfc-inherit-legs.js"
 
 /** The token a cell whose charges are all a peer's own carries. */
 export const RFC_INHERITED = "rfc-violation-inherited-from-a-peer"
@@ -242,6 +249,7 @@ export const ruling = (
   const peers = findings.filter((f) => f.actor !== undefined)
   const inherited: Array<Bundle.RfcFinding> = []
   const charged: Array<Bundle.RfcFinding> = []
+  let sips: ReadonlyArray<RecordedSip> | undefined
   for (const finding of findings.filter((f) => f.gating)) {
     if (finding.actor !== undefined) {
       charged.push(finding)
@@ -251,8 +259,9 @@ export const ruling = (
     const committed = peers.filter(
       (f) => f.rule === finding.rule && contentOf(f.detail, f.charged) === content
     )
-    const relayed = committed.length > 0 &&
-      (carriesAPeersBody(finding, recording) || relaysAPeersResponse(finding, committed, recording))
+    const relayed = (committed.length > 0 &&
+      (carriesAPeersBody(finding, recording) || relaysAPeersResponse(finding, committed, recording))) ||
+      carriedFromTheOtherLeg(finding, sips ??= recordedSipsOf(recording))
     if (relayed) inherited.push(finding)
     else charged.push(finding)
   }
