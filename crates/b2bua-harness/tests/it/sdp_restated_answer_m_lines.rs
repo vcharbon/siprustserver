@@ -161,13 +161,22 @@ async fn an_answer_reusing_a_refused_offers_version_carries_the_offers_m_lines()
 
 /// bob re-offers below his version, so alice holds his session restated. His
 /// audio+video re-offer reaches her restated and she refuses it 488. bob then
-/// re-offers his audio alone, his video m-line kept at port 0 (RFC 3264 §8:
-/// his refused offer stated it): it reaches alice restated as version 8, and
-/// her answer reaches bob with his offer's two m-lines.
+/// re-offers audio alone, dropping the video m-line his refused offer stated
+/// (RFC 3264 §8 forbids it): alice receives it restated as version 8 with the
+/// video m-line at port 0, and her answer reaches bob with his offer's one
+/// m-line.
 #[tokio::test(start_paused = true)]
 async fn an_answer_to_a_smaller_offer_after_a_refused_larger_one_carries_its_m_lines() {
     let s = B2buaScene::new("sdp-answer-to-a-smaller-offer-after-a-refused-one").await;
     waive_breaks_of(&s.h, "bob");
+    s.h.waive(
+        WaiverScope::rule(
+            "re-offer-m-line-count-monotonic",
+            "bob drops an m-line on purpose: what alice receives and what reaches him back is \
+             what this test asserts",
+        )
+        .on_party("bob"),
+    );
     let (alice_dialog, mut bob_dialog) =
         establish(&s, &alice(1, &audio(10000)), &bob(5, &audio(20000))).await;
 
@@ -178,10 +187,11 @@ async fn an_answer_to_a_smaller_offer_after_a_refused_larger_one_carries_its_m_l
     let larger = bob(5, &(audio(20004) + &video(20006)));
     refused(&mut bob_dialog, &s.alice, &larger, &bob(7, &(audio(20004) + &video(20006)))).await;
 
-    let smaller = bob(6, &(audio(20008) + &video(0)));
+    let smaller = bob(6, &audio(20008));
     let restated = bob(8, &(audio(20008) + &video(0)));
     let a3 = alice(3, &(audio(10008) + &video(0)));
-    reinvite(&mut bob_dialog, &s.alice, (&smaller, &restated), (&a3, &a3)).await;
+    let answered = alice(3, &audio(10008));
+    reinvite(&mut bob_dialog, &s.alice, (&smaller, &restated), (&a3, &answered)).await;
     hang_up(s, alice_dialog).await;
 }
 
