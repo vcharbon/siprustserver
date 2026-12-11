@@ -25,6 +25,47 @@ pub(super) fn early_dialog_mut<'a>(
     }
 }
 
+/// [`early_dialog_mut`], read only.
+fn early_dialog<'a>(leg: &'a Leg, caller: bool, id: &DialogId) -> Option<&'a Dialog> {
+    if caller {
+        leg.dialogs.by_tags(&id.our_tag, &id.peer_tag)
+    } else {
+        call::helpers::callee_dialog(leg, &id.peer_tag)
+    }
+}
+
+/// The session state `leg_id`'s dialog `id` carries, as [`continue_on_leg`]
+/// puts it in the leg's place: that early dialog's own while the leg is
+/// unconfirmed and the dialog holds one, the leg's otherwise.
+pub(super) fn dialog_state<'a>(
+    call: &'a Call,
+    leg_id: &str,
+    id: Option<&DialogId>,
+) -> Option<&'a LegSdpSession> {
+    let caller = call.a_leg.leg_id == leg_id;
+    let leg = leg_ref(call, leg_id)?;
+    let own = id
+        .filter(|_| leg.dialogs.confirmed().is_none())
+        .and_then(|id| early_dialog(leg, caller, id))
+        .and_then(|d| d.sdp_session.as_ref());
+    Some(own.unwrap_or(&leg.sdp_session))
+}
+
+/// [`dialog_state`], to change.
+pub(super) fn dialog_state_mut<'a>(
+    call: &'a mut Call,
+    leg_id: &str,
+    id: Option<&DialogId>,
+) -> Option<&'a mut LegSdpSession> {
+    let caller = call.a_leg.leg_id == leg_id;
+    let leg = leg_mut(call, leg_id)?;
+    let early = id.filter(|_| leg.dialogs.confirmed().is_none());
+    if early.and_then(|id| early_dialog(leg, caller, id)).is_some_and(|d| d.sdp_session.is_some()) {
+        return early.and_then(|id| early_dialog_mut(leg, caller, id)?.sdp_session.as_mut());
+    }
+    Some(&mut leg.sdp_session)
+}
+
 /// Puts the state early dialog `id` of the unconfirmed leg `leg_id` carries in
 /// the leg's place and returns the leg's own (the opening state), or `None`
 /// where `leg_id` is not an unconfirmed leg with such a dialog.

@@ -24,11 +24,17 @@ pub struct LegSdpSession {
     /// the peer receives the same bytes at that version (RFC 3264 §8).
     #[serde(default)]
     pub sent_canonical: bool,
-    /// That description as it left, byte for byte: what a later response to
-    /// an INVITE whose offer a reliable provisional already answered on the
-    /// dialog repeats (RFC 3261 §13.2.1, RFC 3264 §8).
-    #[serde(default, with = "serde_bytes")]
-    pub sent_description: Option<Vec<u8>>,
+    /// That description as it left, and whose it is.
+    #[serde(default)]
+    pub sent_description: Option<SentDescription>,
+    /// The description the peer holds: the far side of the last offer/answer
+    /// exchange completed on the dialog, as the peer received it, an answer
+    /// this stack sent or an offer of its that the peer answered (RFC 3264
+    /// §8). An offer the peer refused, or one still open, moves nothing. A
+    /// later response to an INVITE whose offer a reliable provisional already
+    /// answered on the dialog repeats it (RFC 3261 §13.2.1).
+    #[serde(default)]
+    pub held_description: Option<SentDescription>,
     /// The `o=` value of the last offer this leg's peer made that the stack
     /// answered itself — refused (a glare 491 or 500) or answered locally —
     /// or of its last description a response carried where the far party
@@ -88,6 +94,16 @@ pub struct LegSdpSession {
     /// `None` where the peer's last one could not be read.
     #[serde(default)]
     pub peer_described: Option<Box<PeerDescribed>>,
+}
+
+/// A description this stack sent on a dialog, as it left.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentDescription {
+    /// The description, byte for byte.
+    #[serde(with = "serde_bytes")]
+    pub bytes: Vec<u8>,
+    /// The leg whose peer wrote it; `None` for one this stack wrote.
+    pub author: Option<String>,
 }
 
 /// A description a leg's peer wrote, and where its streams went as it left

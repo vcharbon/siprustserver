@@ -44,8 +44,13 @@
 //!
 //! A later response to an INVITE whose offer a reliable provisional already
 //! answered on the dialog carries no description the peer reads (RFC 3261
-//! §13.2.1): whatever its author wrote, it leaves as the last description sent
-//! on that dialog, byte for byte, the session the peer holds ([`Answers::Given`]).
+//! §13.2.1). Whatever its author wrote, it carries the session the peer holds
+//! where that is coherent, otherwise none (RFC 6337 §3.1.1): from the author
+//! of that session, the session byte for byte where nothing left after it
+//! ([`Answers::Given`]), no description where an offer did
+//! ([`super::LaterResponse`]); a provisional stating a version below the one
+//! the peer holds leaves without its description. A response from another
+//! author answers the INVITE's offer as a first one does.
 //!
 //! What a peer receives continues what it last received: where the stack
 //! answered an offer of the author itself — refused it or answered it locally
@@ -91,8 +96,9 @@
 
 use std::borrow::Cow;
 
-use call::{Call, DialogId, Leg, LegSdpSession, LegState, PeerDescribed};
+use call::{Call, DialogId, Leg, LegSdpSession, LegState, PeerDescribed, SentDescription};
 
+use super::held_description::note_sent;
 use super::sdp_dialogs::{early_dialog_mut, enter_early_dialog};
 
 use crate::config::{SdpCrossing, SdpForm, SdpFormPolicy};
@@ -111,6 +117,16 @@ pub enum Author<'a> {
     Leg(&'a str),
     /// This stack.
     Stack,
+}
+
+impl<'a> Author<'a> {
+    /// The leg whose peer wrote the description; `None` for this stack.
+    pub(super) fn leg(self) -> Option<&'a str> {
+        match self {
+            Self::Leg(leg) => Some(leg),
+            Self::Stack => None,
+        }
+    }
 }
 
 impl<'a> From<&'a b2bua_sdk::model::BodyAuthor> for Author<'a> {
@@ -196,7 +212,8 @@ pub enum Answers<'a> {
     /// None any more: a reliable provisional already carried the answer to the
     /// offer of the INVITE the description's response is to (RFC 3262 §5),
     /// and the peer ignores any later description there (RFC 3261 §13.2.1).
-    /// It leaves as the last description sent on the dialog, byte for byte.
+    /// It leaves as the description the peer holds, byte for byte
+    /// ([`LaterResponse::Repeats`](super::LaterResponse::Repeats)).
     Given,
 }
 
@@ -290,9 +307,10 @@ fn continue_session(
         return body;
     };
     if matches!(answers, Answers::Given) {
-        if let Some(held) = held_repeat(call, leg_id, author, sdp) {
-            return at.restated(&body, &held).unwrap_or(body);
-        }
+        let held = leg_ref(call, leg_id)
+            .and_then(|l| l.sdp_session.held_description.as_ref())
+            .map(|held| held.bytes.clone());
+        return held.and_then(|held| at.restated(&body, &held).ok()).unwrap_or(body);
     }
     let undescribed = match answers {
         Answers::Unread => Undescribed::Dropped,
@@ -429,7 +447,7 @@ fn continue_session(
         state.sent_media = now.media;
         state.sent_digest = composed_digest;
         state.sent_canonical = reformed;
-        state.sent_description = Some(out.to_vec());
+        note_sent(state, &out, author, !matches!(answers, Answers::Nothing));
     }
     if matches!(out, Cow::Borrowed(_)) && reordered.is_none() && laid.is_none() {
         return body;
@@ -538,7 +556,10 @@ pub fn opened(invite: &OutboundSipEffect, author: Author<'_>) -> LegSdpSession {
         sent_origin: Some(stated.origin),
         sent_media: stated.media,
         sent_digest: Some(digest(&origin.body_excluding_origin)),
-        sent_description: Some(sdp.to_vec()),
+        sent_description: Some(SentDescription {
+            bytes: sdp.to_vec(),
+            author: author.leg().map(str::to_string),
+        }),
         author_origin: matches!(author, Author::Leg(_)).then(|| origin.value().to_string()),
         session_author: match author {
             Author::Leg(from) => Some(from.to_string()),
@@ -669,28 +690,6 @@ pub fn note_absorbed_offer(call: &mut Call, leg_id: &str, offer: &[u8]) {
     if let (Some(origin), Some(leg)) = (parse_origin(offer), leg_mut(call, leg_id)) {
         leg.sdp_session.absorbed_origin = Some(origin.value().to_string());
     }
-}
-
-/// The description last sent on `leg_id`'s dialog, byte for byte, which a
-/// response whose description the peer ignores carries in place of `sdp`
-/// ([`Answers::Given`]); `None` where none is held. `sdp`, where `author`'s
-/// peer wrote it as a version of the held session above the held one, is a
-/// version that peer spent and the far party never receives
-/// ([`note_absorbed_offer`]).
-fn held_repeat(call: &mut Call, leg_id: &str, author: Author<'_>, sdp: &[u8]) -> Option<Vec<u8>> {
-    let held = leg_ref(call, leg_id)?.sdp_session.sent_description.clone()?;
-    if let Author::Leg(from) = author {
-        let spent = match (parse_origin(sdp), parse_origin(&held)) {
-            (Some(now), Some(was)) => {
-                now.identifies_same_session(&was) && now.session_version > was.session_version
-            }
-            _ => false,
-        };
-        if spent {
-            note_absorbed_offer(call, from, sdp);
-        }
-    }
-    Some(held)
 }
 
 /// `sdp`, written by the peer of `from` and going to `to`, in the stream order

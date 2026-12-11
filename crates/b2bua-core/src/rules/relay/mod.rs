@@ -36,6 +36,7 @@ mod cancelled_final;
 mod dialog;
 mod egress;
 mod failure_ext;
+mod held_description;
 mod identity;
 mod option_tags;
 mod originate;
@@ -90,6 +91,7 @@ pub(crate) use stated_text::{
 pub(crate) use unbuilt::unbuilt;
 
 // One session per dialog, whoever authored the description (RFC 3264 §8).
+pub use held_description::{later_response, note_offer_answered, LaterResponse};
 pub use sdp_dialogs::{
     adopt_answered_caller_dialog, adopt_confirmed_dialog, composed_on_dialog, in_dialog_session,
     next_origin_in_dialog, next_origin_on, sent_reinvite_origins,
@@ -114,7 +116,7 @@ pub use provisional_withhold::withhold_from_relayed_provisional;
 pub use address::{redirect_contact, UnreadableAddress};
 pub use body::{
     carries_sdp, describe_body, description_in, description_of, media_type, mints_offer, sdp,
-    without_description,
+    without_description, without_description_in,
 };
 pub use dialog::{received_on, target_dest, to_gen_dialog, uas_addresses, wire_cseq};
 

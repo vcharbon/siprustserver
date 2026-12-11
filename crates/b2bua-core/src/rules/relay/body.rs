@@ -95,12 +95,39 @@ pub fn describe_body(headers: &mut Vec<SipHeader>, sent: &[u8], descriptors: &[S
 /// lines the relayed message states to describe them. A part line that is no
 /// entity header of the message is left out.
 pub fn without_description(resp: &SipResponse) -> (Vec<u8>, Option<MediaType>, Vec<SipHeader>) {
-    let described: Vec<(String, String)> = generators::body_descriptors(resp.headers())
-        .into_iter()
-        .map(|h| (h.name.to_string(), h.value.to_string()))
-        .collect();
     let content_type = resp.raw(HeaderName::ContentType).next();
-    let rest = sip_message::detach_description(content_type, &described, resp.body());
+    detached(content_type, &generators::body_descriptors(resp.headers()), resp.body())
+}
+
+/// `body`, typed `content_type` and leaving beside `lines`, with its session
+/// description left out ([`sip_message::detach_description`]): the bytes,
+/// their media type, and `lines` with the ones describing the body replaced by
+/// those describing what is left. A body that is all description leaves none.
+pub fn without_description_in(
+    body: &[u8],
+    content_type: Option<&MediaType>,
+    lines: Vec<SipHeader>,
+) -> (Vec<u8>, Option<MediaType>, Vec<SipHeader>) {
+    let content_type = content_type.map(ToString::to_string);
+    let (body, content_type, described) =
+        detached(content_type.as_deref(), &generators::body_descriptors(&lines), body);
+    let mut lines: Vec<SipHeader> =
+        lines.into_iter().filter(|h| !generators::describes_body(h.name.as_str())).collect();
+    lines.extend(described);
+    (body, content_type, lines)
+}
+
+/// [`sip_message::detach_description`] on `body`, typed `content_type` and
+/// described by `descriptors`, as the bytes, their media type and the lines
+/// describing them.
+fn detached(
+    content_type: Option<&str>,
+    descriptors: &[SipHeader],
+    body: &[u8],
+) -> (Vec<u8>, Option<MediaType>, Vec<SipHeader>) {
+    let described: Vec<(String, String)> =
+        descriptors.iter().map(|h| (h.name.to_string(), h.value.to_string())).collect();
+    let rest = sip_message::detach_description(content_type, &described, body);
     let lines = rest
         .headers
         .into_iter()
