@@ -90,6 +90,10 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         }
         self.sync_leg_state(&leg);
+        if self.unscripted_prack(&leg, &inbound) {
+            self.take_unexpected(&leg, &inbound, &message).await;
+            return true;
+        }
 
         // A charge that retires the 100 a final stood in for offers the final
         // again, to the frontier that retirement opened (`progress`).
@@ -107,15 +111,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 .cloned()
                 .collect();
             if gated.is_empty() {
-                // Nothing on this leg was waiting for anything, so nothing about it
-                // became unreachable: the failure stands and the flow goes on
-                // (§11.2).
-                self.instance.fail(Failure::UnexpectedDatagram {
-                    leg: leg.clone(),
-                    arrived: inbound.arrived(),
-                    detail: None,
-                });
-                self.answer_unscripted(&leg, &message).await;
+                self.take_unexpected(&leg, &inbound, &message).await;
                 return true;
             }
             let scope = self.instance.scope();

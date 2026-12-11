@@ -7,6 +7,7 @@ use sip_message::{Method, SipMessage};
 
 use super::Runner;
 use crate::close::{self, Owed, FOREIGN_DIALOG, FOREIGN_DIALOG_481};
+use crate::cursor::StepStatus;
 use crate::gate::{self, Inbound};
 use crate::plan::{CompiledStep, Discriminator};
 use crate::scripted_final;
@@ -105,6 +106,42 @@ impl<'a, 'p> Runner<'a, 'p> {
         let steps = self.instance.plan().steps();
         let cursor = self.instance.cursor();
         !scripted_final::scripts_final_ack(&steps, leg, took, |id| cursor.node_complete(id))
+    }
+
+    /// Whether `inbound` is a PRACK no pending `expect` of `leg` scripts: the
+    /// acknowledgement RFC 3262 §4 makes the sending stack's own, which no
+    /// captured choreography holds. It is an arrival no step waits on, whatever
+    /// method the leg's armed expects wait for; a PRACK an expect of the leg
+    /// still scripts is the document's, and the flow gates it.
+    pub(super) fn unscripted_prack(&self, leg: &str, inbound: &Inbound) -> bool {
+        if inbound.method.as_deref().map(Method::from_wire) != Some(Method::Prack) {
+            return false;
+        }
+        let cursor = self.instance.cursor();
+        !self.instance.plan().steps().iter().any(|step| {
+            step.is_expect()
+                && step.leg == leg
+                && matches!(&step.discriminator, Discriminator::Request { method }
+                    if Method::from_wire(method) == Method::Prack)
+                && cursor.status(&step.id) == Some(StepStatus::Pending)
+        })
+    }
+
+    /// Record `inbound` as an arrival no step of `leg` waits on, and answer
+    /// what it obliges the leg to (§11.2): the failure stands, and every armed
+    /// expect is as satisfiable as it was.
+    pub(super) async fn take_unexpected(
+        &mut self,
+        leg: &str,
+        inbound: &Inbound,
+        message: &SipMessage,
+    ) {
+        self.instance.fail(Failure::UnexpectedDatagram {
+            leg: leg.to_string(),
+            arrived: inbound.arrived(),
+            detail: None,
+        });
+        self.answer_unscripted(leg, message).await;
     }
 
     /// The leg of `message` and the verdict the dialog table of the UA that

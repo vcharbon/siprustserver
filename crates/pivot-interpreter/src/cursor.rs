@@ -104,7 +104,7 @@ impl<'p> Cursor<'p> {
         }
     }
 
-    #[cfg(test)]
+    /// Where `step` stands; `None` for an id the plan does not hold.
     pub fn status(&self, step: &str) -> Option<StepStatus> {
         self.steps.get(step).copied()
     }
