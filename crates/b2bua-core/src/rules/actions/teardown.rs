@@ -317,7 +317,7 @@ impl ActionExecutor<'_> {
 /// The deployment's `own_release_reason` for a teardown in this turn: `None`
 /// where a peer asked for it (its BYE or CANCEL is the turn's event), whose
 /// own `Reason` is the one relayed.
-fn own_release_reason<'a>(ctx: &RuleContext<'a>) -> Option<&'a str> {
+pub(super) fn own_release_reason<'a>(ctx: &RuleContext<'a>) -> Option<&'a str> {
     let asked_by_peer = matches!(ctx.event, CallEvent::Cancelled { .. })
         || ctx.request().is_some_and(|r| r.method() == Method::Bye);
     ctx.config.own_release_reason.as_deref().filter(|_| !asked_by_peer)
