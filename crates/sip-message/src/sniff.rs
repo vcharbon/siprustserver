@@ -21,7 +21,7 @@ pub use except::{equal_except, header_row_spans, line_at, Except};
 pub use identity::{identity, Identity};
 pub use refusal::{refusal, response_to};
 pub use reliability::{rack_cseq, rack_rseq, require_has_100rel, rseq_of};
-pub use same_message::same_message;
+pub use same_message::{aligned_rows, same_message};
 use std::borrow::Cow;
 use std::ops::ControlFlow;
 pub use tags::{from_tag, to_tag};

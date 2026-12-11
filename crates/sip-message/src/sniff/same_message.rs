@@ -30,6 +30,35 @@ pub fn same_message(a: &[u8], b: &[u8]) -> bool {
     }
 }
 
+/// `copy` with its header rows moved into the order of `reference`'s: each
+/// row of `reference` in turn takes the next row of `copy` naming the same
+/// header (as [`same_message`] names one), and the rows of `copy` left over
+/// follow in their own order. The start line, every row's bytes, and the
+/// blank line and body are kept as `copy` has them, so the result is `copy`'s
+/// bytes rearranged: where the two are [`same_message`], it is `reference`'s
+/// bytes but for name spellings, and where they are not, a byte comparison
+/// with `reference` finds the first row that truly differs. `None` where
+/// either has no start line.
+pub fn aligned_rows(reference: &[u8], copy: &[u8]) -> Option<Vec<u8>> {
+    let order = Rows::of(reference)?;
+    let rows = Rows::of(copy)?;
+    let mut taken = vec![false; rows.rows.len()];
+    let mut out = Vec::with_capacity(copy.len());
+    out.extend_from_slice(copy.get(..rows.start_line_end)?);
+    for wanted in &order.rows {
+        let next = rows.rows.iter().zip(&taken).position(|(r, t)| !t && r.name == wanted.name);
+        if let Some(i) = next {
+            taken[i] = true;
+            out.extend_from_slice(copy.get(rows.rows[i].span.clone())?);
+        }
+    }
+    for (row, _) in rows.rows.iter().zip(&taken).filter(|(_, t)| !**t) {
+        out.extend_from_slice(copy.get(row.span.clone())?);
+    }
+    out.extend_from_slice(copy.get(rows.tail_from..)?);
+    Some(out)
+}
+
 /// One datagram cut at its rows, the rows grouped by name in wire order.
 #[derive(Debug, PartialEq, Eq)]
 struct Layout<'a> {
@@ -44,33 +73,65 @@ struct Layout<'a> {
 
 impl<'a> Layout<'a> {
     fn of(raw: &'a [u8]) -> Option<Layout<'a>> {
+        let read = Rows::of(raw)?;
+        let mut rows = Vec::with_capacity(read.rows.len());
+        for row in read.rows {
+            rows.push((row.name, raw.get(row.value_from..row.span.end)?));
+        }
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(Layout {
+            start_line: raw.get(..read.start_line_end)?,
+            rows,
+            tail: raw.get(read.tail_from..)?,
+        })
+    }
+}
+
+/// Where a datagram's start line, header rows and tail lie, in wire order.
+struct Rows {
+    start_line_end: usize,
+    rows: Vec<Row>,
+    /// Where the blank line that ends the header block starts; the datagram's
+    /// end for a header block with no blank line.
+    tail_from: usize,
+}
+
+/// One header row: the header it names, its bytes (continuation lines and
+/// line ending included), and where its bytes after the colon start.
+struct Row {
+    name: Vec<u8>,
+    span: std::ops::Range<usize>,
+    value_from: usize,
+}
+
+impl Rows {
+    fn of(raw: &[u8]) -> Option<Rows> {
         let end = head_end(raw).unwrap_or(raw.len());
         let mut lines = raw.get(..end)?.split_inclusive(|&b| b == b'\n');
-        let start_line = lines.next()?;
-        let mut pos = start_line.len();
-        let mut rows: Vec<(Vec<u8>, &'a [u8])> = Vec::new();
-        let mut row: Option<(Vec<u8>, usize)> = None;
+        let start_line_end = lines.next()?.len();
+        let mut pos = start_line_end;
+        let mut rows: Vec<Row> = Vec::new();
         for line in lines {
             let content = line.strip_suffix(b"\n").unwrap_or(line);
             if content.strip_suffix(b"\r").unwrap_or(content).is_empty() {
                 break;
             }
-            if !matches!(line.first(), Some(b' ' | b'\t')) || row.is_none() {
-                if let Some((name, from)) = row.take() {
-                    rows.push((name, raw.get(from..pos)?));
+            match rows.last_mut() {
+                Some(row) if matches!(line.first(), Some(b' ' | b'\t')) => {
+                    row.span.end = pos + line.len();
                 }
-                row = Some(match line.iter().position(|&b| b == b':') {
-                    Some(colon) => (name_of(line.get(..colon)?), pos + colon + 1),
-                    None => (Vec::new(), pos),
-                });
+                _ => rows.push(match line.iter().position(|&b| b == b':') {
+                    Some(colon) => Row {
+                        name: name_of(line.get(..colon)?),
+                        span: pos..pos + line.len(),
+                        value_from: pos + colon + 1,
+                    },
+                    None => Row { name: Vec::new(), span: pos..pos + line.len(), value_from: pos },
+                }),
             }
             pos += line.len();
         }
-        if let Some((name, from)) = row {
-            rows.push((name, raw.get(from..pos)?));
-        }
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
-        Some(Layout { start_line, rows, tail: raw.get(pos..)? })
+        Some(Rows { start_line_end, rows, tail_from: pos })
     }
 }
 
@@ -91,7 +152,7 @@ fn name_of(raw: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::same_message;
+    use super::{aligned_rows, same_message};
 
     const MSG: &str = "SIP/2.0 180 Ringing\r\n\
         Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\n\
@@ -188,5 +249,52 @@ mod tests {
         let blank = format!("{reordered}\r\n");
         assert!(same_message(format!("{head}\r\n").as_bytes(), blank.as_bytes()));
         assert!(!same_message(head.as_bytes(), blank.as_bytes()));
+    }
+
+    fn aligned(copy: &str) -> String {
+        String::from_utf8(aligned_rows(MSG.as_bytes(), copy.as_bytes()).unwrap()).unwrap()
+    }
+
+    /// The same message in another order comes back as the reference's
+    /// bytes, interleaved rows of one name included.
+    #[test]
+    fn a_reordered_copy_aligns_to_the_references_bytes() {
+        let reordered = "SIP/2.0 180 Ringing\r\n\
+            Call-ID: c\r\n\
+            Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\n\
+            Content-Length: 3\r\n\
+            To: <sip:b@192.0.2.2>;tag=t\r\n\
+            Via: SIP/2.0/UDP 192.0.2.9;branch=z9hG4bK-0\r\n\
+            CSeq: 1 INVITE\r\n\r\nv=0";
+        assert_eq!(aligned(reordered), MSG);
+        let interleaved = MSG.replace("To: <sip:b@192.0.2.2>;tag=t\r\n", "").replace(
+            "Via: SIP/2.0/UDP 192.0.2.9",
+            "To: <sip:b@192.0.2.2>;tag=t\r\nVia: SIP/2.0/UDP 192.0.2.9",
+        );
+        let reference = interleaved.clone();
+        let copy = MSG.to_string();
+        let got = aligned_rows(reference.as_bytes(), copy.as_bytes()).unwrap();
+        assert_eq!(String::from_utf8(got).unwrap(), reference);
+    }
+
+    /// A copy that differs keeps its own bytes: the rows of one name stay in
+    /// its order, a row the reference lacks follows the rest, a changed
+    /// value stays changed.
+    #[test]
+    fn a_differing_copy_keeps_every_byte_of_its_own() {
+        let swapped = MSG.replace("Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\n", "").replace(
+            "CSeq: 1 INVITE\r\n",
+            "CSeq: 2 INVITE\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nServer: s\r\n",
+        );
+        let got = aligned(&swapped);
+        assert_eq!(got.len(), swapped.len());
+        assert!(got.starts_with(
+            "SIP/2.0 180 Ringing\r\nVia: SIP/2.0/UDP 192.0.2.9;branch=z9hG4bK-0\r\n\
+             Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nTo:"
+        ));
+        assert!(
+            got.contains("CSeq: 2 INVITE\r\nContent-Length: 3\r\nServer: s\r\n\r\nv=0"),
+            "{got}"
+        );
     }
 }

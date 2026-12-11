@@ -163,14 +163,12 @@ fn a_value_changed_beside_a_reorder_is_located_in_its_own_row() {
     assert_eq!(*offset, first.find("Max-Forwards: 70").unwrap() + "Max-Forwards: ".len());
 }
 
-/// The violation: a 2xx whose repeat was re-composed — the
-/// same headers, two of them swapped — is not the same response.
+/// The violation: a 2xx whose repeat was re-composed — the same headers, a
+/// value re-spelled — is not the same response.
 #[test]
 fn a_re_composed_2xx_rung_is_violated() {
     let first = ok_200(&ROWS);
-    let mut swapped = ROWS;
-    swapped.swap(4, 5);
-    let rung = ok_200(&swapped);
+    let rung = first.replace("CSeq: 1 INVITE", "CSeq: 1 invite");
     let f =
         eval(&[rsp(1_000, 200, "INVITE", "tb", &first), rsp(501_000, 200, "INVITE", "tb", &rung)]);
     assert_eq!(f.len(), 1, "one occasion, the message: {f:?}");
@@ -202,9 +200,13 @@ fn a_re_composed_2xx_rung_is_violated() {
     assert_eq!((method.as_str(), *status, *rseq), ("INVITE", Some(200), None));
     assert_eq!(branch, "z9hG4bK-1");
     assert_eq!(region, "head");
-    assert_eq!(*offset, first.find("CSeq: 1").unwrap() + 1, "the first byte the two disagree on");
+    assert_eq!(
+        *offset,
+        first.find("CSeq: 1 INVITE").unwrap() + "CSeq: 1 ".len(),
+        "the first byte the two disagree on"
+    );
     assert_eq!(first_line.as_deref(), Some("CSeq: 1 INVITE"));
-    assert_eq!(rung_line.as_deref(), Some("Content-Length: 0"));
+    assert_eq!(rung_line.as_deref(), Some("CSeq: 1 invite"));
     assert_eq!(*gap_us, 500_000);
 }
 

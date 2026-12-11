@@ -24,7 +24,14 @@ pub(super) struct Divergence {
 
 impl Divergence {
     /// The first disagreement between two copies, or `None` where they are one
-    /// datagram byte for byte outside the rows `emitter` owns per forward.
+    /// message ([`sniff::same_message`]: only the order between header fields
+    /// of different names may change) outside the rows `emitter` owns per
+    /// forward and the relay stamps.
+    ///
+    /// The copy's rows are first put in the first copy's order
+    /// ([`sniff::aligned_rows`]), so the disagreement is located at the first
+    /// row that truly differs rather than where the order does; the copy's
+    /// line is read off those rearranged bytes.
     ///
     /// A vantage may store the whole datagram as the head (the live recording
     /// does) or split the body off it (a capture with a binary part does); a
@@ -37,6 +44,8 @@ impl Divergence {
         copy_body: Option<&[u8]>,
         emitter: &str,
     ) -> Option<Divergence> {
+        let aligned = sniff::aligned_rows(first_head, copy_head);
+        let copy_head = aligned.as_deref().unwrap_or(copy_head);
         let first_mask = own_record_route_spans(first_head, emitter);
         let copy_mask = own_record_route_spans(copy_head, emitter);
         let stamps = |raw: &[u8]| {
@@ -47,9 +56,16 @@ impl Divergence {
             }
         };
         let free = (stamps(first_head), stamps(copy_head));
-        if let Some((fi, ci)) =
+        let one_message = sniff::same_message(
+            &masked(first_head, &first_mask, &free.0),
+            &masked(copy_head, &copy_mask, &free.1),
+        );
+        let heads = if one_message {
+            None
+        } else {
             first_difference(first_head, &first_mask, copy_head, &copy_mask, free)
-        {
+        };
+        if let Some((fi, ci)) = heads {
             let body_start = |raw: &[u8]| sniff::body(raw).map(|b| raw.len() - b.len());
             return Some(match (body_start(first_head), body_start(copy_head)) {
                 (Some(fs), Some(cs)) if fi >= fs && ci >= cs => Divergence::in_region(
@@ -103,6 +119,28 @@ fn own_record_route_spans(raw: &[u8], emitter: &str) -> Vec<Range<usize>> {
         })
         .map(|row| row.span)
         .collect()
+}
+
+/// `raw` with each `mask` row (ascending, disjoint, whole rows) reduced to an
+/// empty `Record-Route` row, so a masked row still counts in its name's order,
+/// and each `free` span left out.
+fn masked(raw: &[u8], mask: &[Range<usize>], free: &[Range<usize>]) -> Vec<u8> {
+    const PLACEHOLDER: &[u8] = b"Record-Route:\r\n";
+    let mut cuts: Vec<(&Range<usize>, &[u8])> = mask.iter().map(|r| (r, PLACEHOLDER)).collect();
+    cuts.extend(free.iter().map(|r| (r, &b""[..])));
+    cuts.sort_by_key(|(r, _)| r.start);
+    let mut out = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    for (span, with) in cuts {
+        if span.start < at {
+            continue;
+        }
+        out.extend_from_slice(raw.get(at..span.start).unwrap_or_default());
+        out.extend_from_slice(with);
+        at = span.end;
+    }
+    out.extend_from_slice(raw.get(at..).unwrap_or_default());
+    out
 }
 
 /// The first byte at which `a` and `b` disagree once the spans `a_mask` /
