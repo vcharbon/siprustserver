@@ -208,12 +208,13 @@ fn lines(resp: &SipResponse, name: HeaderName) -> Vec<String> {
     resp.raw(name).map(str::to_string).collect()
 }
 
-/// bob's 180 after his UPDATE exchange describes another session (sess-id 9)
-/// at version 1, below the version 2 alice holds: no older version of HER
-/// session, so it reaches her with its description, restated as the next
-/// version of the session her dialog carries (RFC 3264 §8).
+/// bob's 180 after his UPDATE exchange describes another session (sess-id 9).
+/// His reliable 183 already answered alice's offer, so the 180's description
+/// is one she ignores (RFC 3262 §5): it reaches her as the last description
+/// she received on her dialog, his UPDATE's offer, byte for byte (RFC 3264
+/// §8).
 #[tokio::test(start_paused = true)]
-async fn a_provisional_describing_another_session_keeps_its_description() {
+async fn a_provisional_describing_another_session_repeats_the_held_description() {
     let h = Harness::with_transit_delay(
         "provisional-description-of-another-session",
         SIMULATED_TRANSIT_DELAY_MS,
@@ -232,8 +233,7 @@ async fn a_provisional_describing_another_session_keeps_its_description() {
 
     let ringing = s.call.expect(180).await;
     s.answer_and_hang_up().await;
-    let restated = BOB_OTHER_SESSION.replace("o=bob 9 1 ", "o=bob 7 3 ");
-    assert_eq!(ringing.sdp(), Some(restated.as_bytes()), "restated under alice's session");
+    assert_eq!(ringing.sdp(), Some(BOB_REOFFER.as_bytes()), "the description alice holds");
 }
 
 /// bob's 180 repeating his answer lands before his UPDATE: alice holds

@@ -2,8 +2,9 @@
 //! reaches its offerer with exactly the m-lines of the offer it answers, where
 //! the B2BUA restates the answer, its author no longer continuing the `o=`
 //! line the offerer holds (RFC 3264 §8), or restated the offer. A larger offer
-//! that reached a party first, refused (RFC 3261 §14.1) or still open, adds
-//! none.
+//! that reached a party first and was refused (RFC 3261 §14.1) adds none; a
+//! final after a reliable provisional answered repeats the last description
+//! the offerer received, an open larger offer included.
 //!
 //! A test whose party breaks its own origin's continuity on purpose waives
 //! `sdp-origin-continuity` on that party alone, never on the B2BUA.
@@ -211,10 +212,11 @@ const HELD: Duration = Duration::from_millis(SIMULATED_TRANSIT_DELAY_MS / 2);
 /// which alice PRACKs, and repeats his answer in his 200, which the fabric
 /// holds. His audio+video UPDATE offer, legal once the reliable answer is
 /// PRACKed (RFC 3311 §5.1), reaches the stack first and alice as written; she
-/// holds it open. bob's 200 then reaches alice with her re-offer's one m-line,
-/// and she answers his UPDATE.
+/// holds it open. bob's 200 then reaches alice repeating that UPDATE's offer
+/// byte for byte, the last description she received on the dialog (RFC 3262
+/// §5, RFC 3264 §8), and she answers his UPDATE.
 #[tokio::test(start_paused = true)]
-async fn a_final_crossed_by_the_answerers_larger_offer_carries_the_reoffers_m_lines() {
+async fn a_final_crossed_by_the_answerers_larger_offer_repeats_that_offer() {
     const ANSWER_ORIGIN: &str = "o=bob 7 2 IN IP4 192.0.2.20";
     let h = Harness::with_transit_delay_and_send_delay(
         "sdp-restated-final-crossed-by-a-larger-offer",
@@ -257,8 +259,8 @@ async fn a_final_crossed_by_the_answerers_larger_offer_carries_the_reoffers_m_li
     let ok = reinvite.expect(200).await;
     assert_eq!(
         String::from_utf8_lossy(ok.body()),
-        bob(4, &audio(20002)),
-        "bob's final restated above his open offer's version, with alice's re-offer's one m-line",
+        larger,
+        "bob's final repeating his open UPDATE offer, the last description alice received",
     );
     alice_dialog.ack_for(cseq, None).await;
     s.bob.receive("ACK").await;
