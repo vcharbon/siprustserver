@@ -265,17 +265,28 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// Answer the CANCEL `message` a step took on `leg` with the final its
     /// own transaction is owed (RFC 3261 §9.2, [`close::unscripted`]), and
     /// nothing more: the final to the INVITE it names stays the flow's, or
-    /// the generic close's.
+    /// the generic close's. The answer rides the early dialog the flow's
+    /// pending reject of that INVITE rides, where it names one: §9.2 has the
+    /// CANCEL's To-tag be the one the INVITE's final carries.
     pub(super) async fn answer_taken_cancel(&mut self, leg: &str, message: &SipMessage) {
         let owed = {
             let recording = self.instance.recording();
             let ladder = recording.legs().remove(leg).unwrap_or_default();
             close::unscripted(recording.reader(), &ladder, message)
         };
-        let cancel_final = |owed: &Owed| matches!(owed, Owed::Answer { cseq_method, .. } if cseq_method == "CANCEL");
-        if let Some(owed) = owed.filter(cancel_final) {
-            self.send_unscripted(leg, &owed).await;
+        let Some(mut owed) = owed else { return };
+        let Owed::Answer { cseq_method, cseq, to_tag, early_tag, .. } = &mut owed else { return };
+        if cseq_method != "CANCEL" {
+            return;
         }
+        let rides = self
+            .pending_reject(leg, *cseq)
+            .and_then(|step| self.fork_tag_of(&step).map(str::to_string))
+            .filter(|_| to_tag.is_none());
+        if rides.is_some() {
+            *early_tag = rides;
+        }
+        self.send_unscripted(leg, &owed).await;
     }
 
     /// Put `owed` on the wire out of `leg`'s own stack, recorded as the
