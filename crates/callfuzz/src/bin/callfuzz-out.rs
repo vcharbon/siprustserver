@@ -2,7 +2,7 @@
 //! call's ladder or capture, the signatures new against a baseline run,
 //! `TRIAGE.md` again, and the four files written from JSON lines.
 
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -103,15 +103,25 @@ fn ladder(dir: &Path, seed: &str) -> Result<(), Failure> {
     let messages = kept(&files, dir, seed)?;
     let mut calls: Vec<&str> = messages.iter().map(|m| m.call_id.as_str()).collect();
     calls.dedup();
+    let mut lines = Vec::new();
     for call in calls {
         let of_call: Vec<&Message> =
             messages.iter().copied().filter(|m| m.call_id == call).collect();
-        println!("== seed {} call {call}", out::seed_text(seed));
-        for line in out::ladder(&of_call, files.verdict.run.sut.as_deref()) {
-            println!("{line}");
+        lines.push(format!("== seed {} call {call}", out::seed_text(seed)));
+        lines.extend(out::ladder(&of_call, files.verdict.run.sut.as_deref()));
+    }
+    print_lines(lines);
+    Ok(())
+}
+
+/// `lines` on stdout, up to a reader that stops reading (`| head`).
+fn print_lines(lines: impl IntoIterator<Item = String>) {
+    let mut stdout = std::io::stdout().lock();
+    for line in lines {
+        if writeln!(stdout, "{line}").is_err() {
+            return;
         }
     }
-    Ok(())
 }
 
 fn pcap(dir: &Path, seed: &str, file: &Path) -> Result<(), Failure> {
@@ -129,9 +139,7 @@ fn signatures(dir: &Path, baseline: Option<&Path>) -> Result<(), Failure> {
         Some(base) => out::new_against(&run, &load(base)?.verdict),
         None => run.signatures.iter().collect(),
     };
-    for s in rows {
-        println!("{}", out::signature_row(s));
-    }
+    print_lines(rows.into_iter().map(out::signature_row));
     Ok(())
 }
 
