@@ -102,9 +102,9 @@ async fn hang_up(s: B2buaScene, mut alice_dialog: Dialog) {
 /// alice re-offers audio only, dropping her video m-line (RFC 3264 §8 keeps
 /// it at port 0): bob receives it with the video m-line rejected, her `o=`
 /// as written, and answers both; alice receives his answer with her one
-/// m-line, his `o=` as written. bob's next offer goes back to alice without
-/// the m-line she no longer describes, and her answer reaches him with it
-/// rejected again.
+/// m-line, his `o=` as written. bob's next offer reaches alice with every
+/// m-line he wrote, the one she no longer describes included (RFC 3264 §8),
+/// and her answer to it reaches him as written.
 #[tokio::test(start_paused = true)]
 async fn a_reoffer_dropping_an_m_line_reaches_the_far_party_with_it_rejected() {
     let s = B2buaScene::new("sdp-m-line-count-dropped-on-relay").await;
@@ -119,10 +119,39 @@ async fn a_reoffer_dropping_an_m_line_reaches_the_far_party_with_it_rejected() {
     reinvite(&mut alice_dialog, &s.bob, (&shrunk, &padded), (&answer, &bob(2, &audio(20004))))
         .await;
 
-    let again = bob(3, &(audio(20006) + &video(0)));
-    let hers = alice(3, &audio(10006));
-    let at_bob = alice(3, &(audio(10006) + &video(0)));
-    reinvite(&mut bob_dialog, &s.alice, (&again, &bob(3, &audio(20006))), (&hers, &at_bob)).await;
+    let again = bob(3, &(audio(20006) + &video(0) + "a=inactive\r\n"));
+    let hers = alice(3, &(audio(10006) + &video(0) + "a=inactive\r\n"));
+    reinvite(&mut bob_dialog, &s.alice, (&again, &again), (&hers, &hers)).await;
+    hang_up(s, alice_dialog).await;
+}
+
+/// bob rejects alice's video. Her offerless re-INVITE draws his 2xx offer
+/// without his rejected video m-line (RFC 3264 §8 forbids it): alice receives
+/// it with that m-line at port 0, and her ACK answer reaches bob with his
+/// offer's one m-line. alice's next re-offer keeps the rejected slot: bob
+/// receives every m-line she wrote, and his answer reaches her as written.
+#[tokio::test(start_paused = true)]
+async fn a_reoffer_keeping_a_slot_the_far_party_dropped_reaches_it_with_the_slot() {
+    let s = B2buaScene::new("sdp-m-line-count-slot-the-far-party-dropped").await;
+    waive_on(&s, "re-offer-m-line-count-monotonic", "bob");
+    let a1 = alice(1, &(audio(10000) + &video(10002)));
+    let b1 = bob(1, &(audio(20000) + &video(0)));
+    let (mut alice_dialog, _bob_dialog) = establish(&s, (&a1, &a1), (&b1, &b1)).await;
+
+    let mut offerless = alice_dialog.request(InDialogMethod::Invite, None).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    let dropped = bob(2, &audio(20002));
+    at_bob.respond(200, "OK").with_sdp(&dropped).await;
+    let ok = offerless.expect(200).await;
+    let padded = bob(2, &(audio(20002) + &video(0)));
+    assert_eq!(ok.sdp(), Some(padded.as_bytes()), "bob's offer keeps alice's two m-lines");
+    alice_dialog.ack(Some(&alice(2, &(audio(10004) + &video(0))))).await;
+    let ack = s.bob.receive("ACK").await;
+    assert_eq!(body_of(&ack), alice(2, &audio(10004)), "alice's answer on bob's one m-line");
+
+    let kept = alice(3, &(audio(10006) + &video(0) + "a=inactive\r\n"));
+    let answer = bob(3, &(audio(20004) + &video(0) + "a=inactive\r\n"));
+    reinvite(&mut alice_dialog, &s.bob, (&kept, &kept), (&answer, &answer)).await;
     hang_up(s, alice_dialog).await;
 }
 
@@ -215,10 +244,10 @@ const ALICE_AV_REANSWER: &str = "v=0\r\no=alice 101 2 IN IP4 127.0.0.1\r\ns=-\r\
 /// alice keeps the rejected video slot and appends a new video stream below
 /// it (RFC 3264 §8.1).
 const ALICE_APPENDS_VIDEO: &str = "v=0\r\no=alice 101 3 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\nm=video 10006 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n";
-/// The destination receives alice's audio and her new video, in its own
-/// session; it declines the video.
-const AT_MEDIA: &str = "v=0\r\no=anchor 505 2 IN IP4 127.0.0.5\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\nm=video 10006 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n";
-const MEDIA_DECLINES_VIDEO: &str = "v=0\r\no=media 404 2 IN IP4 127.0.0.4\r\ns=-\r\nc=IN IP4 127.0.0.4\r\nt=0 0\r\nm=audio 50002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\n";
+/// The destination receives alice's three m-lines, her rejected slot
+/// included, in its own session; it declines the video.
+const AT_MEDIA: &str = "v=0\r\no=anchor 505 2 IN IP4 127.0.0.5\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\nm=video 10006 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n";
+const MEDIA_DECLINES_VIDEO: &str = "v=0\r\no=media 404 2 IN IP4 127.0.0.4\r\ns=-\r\nc=IN IP4 127.0.0.4\r\nt=0 0\r\nm=audio 50002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\nm=video 0 RTP/AVP 96\r\n";
 /// What alice receives of that answer: her three m-lines, the destination's
 /// video in her appended slot, her rejected slot kept rejected.
 const AT_ALICE: &str = "v=0\r\no=bob 202 3 IN IP4 127.0.0.2\r\ns=-\r\nc=IN IP4 127.0.0.4\r\nt=0 0\r\nm=audio 50002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\nm=video 0 RTP/AVP 96\r\n";
@@ -232,18 +261,30 @@ struct ReOffer {
     at_alice: &'static str,
 }
 
-/// An audio+video call is rerouted to an audio-only destination: alice holds
-/// audio and a rejected video slot. She then makes `re`'s re-offer, which
-/// the destination answers; every party is compliant. `base` is the first of
-/// the four consecutive ports the parties take.
-async fn re_offer_after_a_reroute(name: &str, base: u16, re: ReOffer) {
+/// Where a reroute takes the call: the offer the routing decision gives the
+/// destination, the destination's answer to it, and alice's answer to the
+/// stack's re-offer laying that answer on her two m-lines.
+struct Destination {
+    offer: &'static str,
+    answer: &'static str,
+    alice_answers: &'static str,
+}
+
+/// An audio-only destination: alice holds audio and a rejected video slot.
+const AUDIO_DESTINATION: Destination =
+    Destination { offer: AUDIO_ONLY_OFFER, answer: MEDIA_ANSWER, alice_answers: ALICE_AV_REANSWER };
+
+/// An audio+video call is rerouted to `to`. alice then makes `re`'s
+/// re-offer, which the destination answers; every party is compliant. `base`
+/// is the first of the four consecutive ports the parties take.
+async fn re_offer_after_a_reroute(name: &str, base: u16, to: Destination, re: ReOffer) {
     let at = |n: u16| format!("127.0.0.1:{}", base + n);
     let h = Harness::new(name);
     let alice = h.agent("alice", &at(0)).await;
     let bob = h.agent("bob", &at(1)).await;
     let media = h.agent("media", &at(2)).await;
 
-    let (bob_port, media_port) = (base + 1, base + 2);
+    let (bob_port, media_port, replacement) = (base + 1, base + 2, to.offer);
     let decision = std::sync::Arc::new(
         ScriptedDecisionEngine::builder()
             .fallback(move |_req| {
@@ -255,7 +296,7 @@ async fn re_offer_after_a_reroute(name: &str, base: u16, re: ReOffer) {
             })
             .on_release(move |_req| {
                 let mut r = route_to("127.0.0.1", media_port);
-                r.update_body = BodyUpdate::Replace(AUDIO_ONLY_OFFER.to_string());
+                r.update_body = BodyUpdate::Replace(replacement.to_string());
                 ReleaseOutcome::Respond(CallReleaseResponse::Route(r))
             })
             .build(),
@@ -277,14 +318,14 @@ async fn re_offer_after_a_reroute(name: &str, base: u16, re: ReOffer) {
 
     h.advance(Duration::from_secs(61)).await;
     let mut media_uas = media.receive("INVITE").await;
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
+    media_uas.respond(200, "OK").with_sdp(to.answer).await;
     let tag = media_uas.dialog().local_tag().to_string();
     while let Some(mut again) = media.try_receive_tolerating("INVITE", &[]).await {
-        again.respond(200, "OK").with_sdp(MEDIA_ANSWER).with_to_tag(&tag).await;
+        again.respond(200, "OK").with_sdp(to.answer).with_to_tag(&tag).await;
     }
     media.receive("ACK").await;
     let mut a_realign = alice.receive("INVITE").await;
-    a_realign.respond(200, "OK").with_sdp(ALICE_AV_REANSWER).await;
+    a_realign.respond(200, "OK").with_sdp(to.alice_answers).await;
     alice.receive("ACK").await;
     bob.receive("BYE").await.respond(200, "OK").await;
 
@@ -312,8 +353,8 @@ async fn re_offer_after_a_reroute(name: &str, base: u16, re: ReOffer) {
 }
 
 /// After the reroute alice keeps her rejected video slot and appends a new
-/// video stream (RFC 3264 §8.1); the destination declines it. Her answer
-/// carries her three m-lines.
+/// video stream (RFC 3264 §8.1): the destination receives her three m-lines
+/// and declines the video. Her answer carries her three m-lines.
 #[tokio::test(start_paused = true)]
 async fn an_answer_to_an_offer_appending_a_stream_after_a_reroute_keeps_the_offers_m_lines() {
     let re = ReOffer {
@@ -322,22 +363,51 @@ async fn an_answer_to_an_offer_appending_a_stream_after_a_reroute_keeps_the_offe
         answer: MEDIA_DECLINES_VIDEO,
         at_alice: AT_ALICE,
     };
-    re_offer_after_a_reroute("sdp-m-line-count-append-after-reroute", 5933, re).await;
+    re_offer_after_a_reroute("sdp-m-line-count-append-after-reroute", 5933, AUDIO_DESTINATION, re)
+        .await;
 }
 
 /// After the reroute alice appends two video streams; the destination
-/// declines the first and accepts the second. alice receives each answer at
-/// the position of the stream it answers: her first new video rejected, her
-/// second accepted, never by media type in her first free video slot.
+/// receives her four m-lines, declines the first new video and accepts the
+/// second. alice receives each answer at the position of the stream it
+/// answers: her first new video rejected, her second accepted, never by media
+/// type in her first free video slot.
 #[tokio::test(start_paused = true)]
 async fn an_answer_reaches_the_offerer_stream_by_stream_where_the_streams_share_a_media_type() {
     let re = ReOffer {
         offer: "v=0\r\no=alice 101 3 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\nm=video 10006 RTP/AVP 96\r\nm=video 10008 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
-        at_media: "v=0\r\no=anchor 505 2 IN IP4 127.0.0.5\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\nm=video 10006 RTP/AVP 96\r\nm=video 10008 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
-        answer: "v=0\r\no=media 404 2 IN IP4 127.0.0.4\r\ns=-\r\nc=IN IP4 127.0.0.4\r\nt=0 0\r\nm=audio 50002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\nm=video 50008 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
+        at_media: "v=0\r\no=anchor 505 2 IN IP4 127.0.0.5\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\nm=video 10006 RTP/AVP 96\r\nm=video 10008 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
+        answer: "v=0\r\no=media 404 2 IN IP4 127.0.0.4\r\ns=-\r\nc=IN IP4 127.0.0.4\r\nt=0 0\r\nm=audio 50002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\nm=video 0 RTP/AVP 96\r\nm=video 50008 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
         at_alice: "v=0\r\no=bob 202 3 IN IP4 127.0.0.2\r\ns=-\r\nc=IN IP4 127.0.0.4\r\nt=0 0\r\nm=audio 50002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\nm=video 0 RTP/AVP 96\r\nm=video 50008 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
     };
-    re_offer_after_a_reroute("sdp-m-line-count-two-appended-after-reroute", 5973, re).await;
+    let name = "sdp-m-line-count-two-appended-after-reroute";
+    re_offer_after_a_reroute(name, 5973, AUDIO_DESTINATION, re).await;
+}
+
+/// A video-only destination: its video takes alice's video slot, her audio
+/// slot rejected, so its streams and hers stand in other orders.
+const VIDEO_DESTINATION: Destination = Destination {
+    offer: "v=0\r\no=anchor 505 1 IN IP4 127.0.0.5\r\ns=-\r\nc=IN IP4 127.0.0.5\r\nt=0 0\r\nm=video 40000 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
+    answer: "v=0\r\no=media 404 1 IN IP4 127.0.0.4\r\ns=-\r\nc=IN IP4 127.0.0.4\r\nt=0 0\r\nm=video 50000 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
+    alice_answers: "v=0\r\no=alice 101 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=video 10002 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
+};
+
+/// After a reroute to a video-only destination, alice re-offers her audio
+/// slot still rejected, her video, and a new video stream (RFC 3264 §8.1).
+/// The destination receives its own video first, then alice's rejected audio
+/// and her new video in her order: every m-line she wrote, the one it never
+/// described included. It accepts both videos; alice receives each answer at
+/// the position of the stream it answers.
+#[tokio::test(start_paused = true)]
+async fn a_reoffer_reaches_a_destination_in_its_order_with_the_slots_it_never_described() {
+    let re = ReOffer {
+        offer: "v=0\r\no=alice 101 3 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=video 10006 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\nm=video 10008 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
+        at_media: "v=0\r\no=anchor 505 2 IN IP4 127.0.0.5\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=video 10006 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\nm=audio 0 RTP/AVP 0\r\nm=video 10008 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
+        answer: "v=0\r\no=media 404 2 IN IP4 127.0.0.4\r\ns=-\r\nc=IN IP4 127.0.0.4\r\nt=0 0\r\nm=video 50002 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\nm=audio 0 RTP/AVP 0\r\na=inactive\r\nm=video 50004 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
+        at_alice: "v=0\r\no=bob 202 3 IN IP4 127.0.0.2\r\ns=-\r\nc=IN IP4 127.0.0.4\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\na=inactive\r\nm=video 50002 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\nm=video 50004 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
+    };
+    let name = "sdp-m-line-count-never-described-after-reroute";
+    re_offer_after_a_reroute(name, 5953, VIDEO_DESTINATION, re).await;
 }
 
 /// A service answering the caller's re-INVITE itself, with an audio-only

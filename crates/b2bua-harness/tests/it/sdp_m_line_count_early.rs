@@ -2,13 +2,15 @@
 //! carry (RFC 3264 §6): an answer in a PRACK or an ACK to an offer in a
 //! reliable provisional or a 2xx (RFC 3262 §5, RFC 3261 §13.2.1), and an
 //! answer on one of two early dialogs whose offers cross (RFC 3311). Each
-//! reaches the offerer with exactly its offer's m-lines.
+//! reaches the offerer with exactly its offer's m-lines. A later response to
+//! an INVITE whose answer a reliable provisional carried is no answer: it
+//! reaches the caller as the session the caller holds (RFC 3261 §13.2.1).
 //!
 //! A test whose party breaks a count on purpose waives that rule on that
 //! party alone, never on the B2BUA.
 
 use b2bua_harness::{settle_until, B2buaScene};
-use scenario_harness::{Party, ServerTxn, WaiverScope};
+use scenario_harness::{Dialog, Party, ServerTxn, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::RSeq;
 use sip_message::types::SipResponse;
@@ -189,15 +191,39 @@ async fn an_answer_on_one_early_dialog_keeps_its_offers_m_lines_while_another_di
 }
 
 /// alice offers audio; bob answers it in a reliable 183, which alice PRACKs.
-/// alice then UPDATEs to audio+video and bob answers both. bob's 2xx to the
-/// INVITE carries his audio+video session instead of repeating his answer
-/// (RFC 3261 §13.2.1 forbids it): the caller ignores any later description
-/// on the dialog, so the 2xx reaches alice with the first answer's one m-line,
-/// the m-line of the offer it answers.
+/// alice then UPDATEs to audio+video, bob answers both, and his 2xx to the
+/// INVITE repeats that answer, the session alice holds. The caller ignores a
+/// later description in a response to its INVITE (RFC 3261 §13.2.1), and the
+/// one it holds is the UPDATE's answer (RFC 3264 §8): the 2xx reaches alice
+/// as exactly that answer.
 #[tokio::test(start_paused = true)]
-async fn a_final_after_an_answer_in_a_reliable_provisional_keeps_the_invites_offer() {
+async fn a_final_after_an_early_update_reaches_the_caller_as_the_session_it_holds() {
     let s = B2buaScene::new("sdp-m-line-count-final-after-early-update").await;
+    let answer = bob(2, AUDIO_VIDEO);
+    let (ok, alice_dialog) = final_after_an_early_update(&s, &answer).await;
+    assert_eq!(String::from_utf8_lossy(ok.body()), answer, "the UPDATE's answer alice holds");
+    hang_up(s, alice_dialog).await;
+}
+
+/// The same call, bob's 2xx to the INVITE stating a changed session, the next
+/// version with one stream more (RFC 3261 §13.2.1 forbids it): the caller
+/// ignores it, so alice receives the UPDATE's answer she holds, unchanged.
+#[tokio::test(start_paused = true)]
+async fn a_final_changing_the_session_after_an_early_update_reaches_the_caller_unchanged() {
+    let s = B2buaScene::new("sdp-m-line-count-changed-final-after-early-update").await;
     waive_on(&s, "second-answer-repeats-the-first", "bob");
+    let changed = bob(3, &format!("{AUDIO_VIDEO}m=audio 20004 RTP/AVP 0\r\n"));
+    let (ok, alice_dialog) = final_after_an_early_update(&s, &changed).await;
+    let held = bob(2, AUDIO_VIDEO);
+    assert_eq!(String::from_utf8_lossy(ok.body()), held, "the UPDATE's answer alice holds");
+    hang_up(s, alice_dialog).await;
+}
+
+/// alice offers audio with `100rel`; bob answers it in a reliable 183, which
+/// alice PRACKs. alice then UPDATEs to audio+video and bob's answer to it
+/// reaches her as written. bob's 2xx to the INVITE carries `final_sdp`, and
+/// alice ACKs it: the 2xx as she receives it, and her dialog.
+async fn final_after_an_early_update(s: &B2buaScene, final_sdp: &str) -> (SipResponse, Dialog) {
     let mut call = s
         .alice
         .invite(&s.bob)
@@ -231,16 +257,15 @@ async fn a_final_after_an_answer_in_a_reliable_provisional_keeps_the_invites_off
     let ok = update.expect(200).await;
     assert_eq!(ok.sdp(), Some(answer.as_bytes()), "the UPDATE's answer reaches alice as written");
 
-    uas.respond(200, "OK").with_sdp(&answer).await;
+    uas.respond(200, "OK").with_sdp(final_sdp).await;
     let ok = call.expect(200).await;
-    let m_lines: Vec<String> = String::from_utf8_lossy(ok.body())
-        .lines()
-        .filter(|l| l.starts_with("m="))
-        .map(str::to_string)
-        .collect();
-    assert_eq!(m_lines, ["m=audio 20000 RTP/AVP 0"], "the INVITE's offer's one m-line");
-    let mut alice_dialog = call.ack().await;
+    let alice_dialog = call.ack().await;
     s.bob.receive("ACK").await;
+    (ok, alice_dialog)
+}
+
+/// alice hangs up the call `final_after_an_early_update` answered.
+async fn hang_up(s: B2buaScene, mut alice_dialog: Dialog) {
     s.hangup(&mut alice_dialog).await;
     settle_until(|| !s.b2bua.cdr_records().is_empty()).await;
     s.finish().await;
