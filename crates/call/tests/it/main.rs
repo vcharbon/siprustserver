@@ -23,6 +23,7 @@ mod invite_glare;
 mod leg_ids;
 mod lifecycle;
 mod model_helpers;
+mod pending_targets;
 mod request_records;
 mod sequence;
 mod stored_images;

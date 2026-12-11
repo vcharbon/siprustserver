@@ -314,6 +314,7 @@ mod surrogate_pair_display_name;
 mod tagless_request_on_a_live_call;
 mod target_refresh;
 mod target_refresh_own_reinvite;
+mod target_refresh_reliable_provisional;
 mod teardown_advertisement_relay;
 mod teardown_header_relay;
 mod teardown_races;
