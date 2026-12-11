@@ -210,13 +210,14 @@ pub(super) fn ident(
     })
 }
 
-/// The header facts the explanations read off `d`.
+/// The header and description facts the explanations read off `d`.
 fn marks(d: &Datagram<'_>) -> Marks {
     let id = d.id();
     Marks {
         allow: !sniff::header_values(d.raw(), "Allow").is_empty(),
         unsupported: !sniff::header_values(d.raw(), "Unsupported").is_empty(),
         rack: id.rack_rseq.zip(id.rack_cseq),
+        sess_version: Marks::sess_version_of(d.raw()),
     }
 }
 

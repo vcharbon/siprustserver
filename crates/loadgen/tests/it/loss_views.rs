@@ -50,16 +50,24 @@ fn fields(d: &Datagram) -> (Ident, Marks, Fate, Side, u64) {
 }
 
 /// Every explanation's answer over `facts`, asked of each message `of`
-/// names, at each place up to `places`, and of each `RSeq` in `rseqs`.
+/// names, at each place up to `places`, of each `RSeq` in `rseqs`, and of a
+/// step over each `sess-version` in `versions`.
 fn answers(
     facts: &LossFacts,
     of: &[Ident],
-    rseqs: &[u64],
+    (rseqs, versions): (&[u64], &[u64]),
     places: u64,
 ) -> Vec<(String, Explanation)> {
     let mut said = Vec::new();
     let mut say = |q: String, a: Explanation| said.push((q, a));
     for (i, m) in of.iter().enumerate() {
+        for &v in versions {
+            for at in 1..=places {
+                let step = (v.saturating_sub(1), v.saturating_add(1));
+                let stepped = loss::stepped_over_lost_descriptions(facts, m, (at, places), step);
+                say(format!("stepped {i} {v} {at}"), stepped);
+            }
+        }
         say(format!("ack_missing {i}"), loss::ack_missing(facts, m));
         for &rseq in rseqs {
             say(format!("prack_missing {i} {rseq}"), loss::prack_missing(facts, m, rseq));
@@ -127,6 +135,14 @@ fn rseqs(facts: &LossFacts) -> Vec<u64> {
     seen
 }
 
+/// The `sess-version` values `facts` holds, each once.
+fn versions(facts: &LossFacts) -> Vec<u64> {
+    let mut seen: Vec<u64> = facts.datagrams.iter().filter_map(|d| d.marks.sess_version).collect();
+    seen.sort_unstable();
+    seen.dedup();
+    seen
+}
+
 /// What the compared copies held, over every call.
 #[derive(Default)]
 struct Seen {
@@ -140,6 +156,8 @@ struct Seen {
     rseqs: usize,
     /// Copies carrying an `Allow` row.
     allows: usize,
+    /// Copies of a session description, with its `sess-version`.
+    descriptions: usize,
     /// Copies of a CANCEL or its final.
     cancels: usize,
     /// Copies of a re-INVITE: an INVITE on a dialog its To-tag names.
@@ -155,6 +173,7 @@ impl Seen {
         self.racks += usize::from(d.marks.rack.is_some());
         self.rseqs += usize::from(d.ident.rseq.is_some());
         self.allows += usize::from(d.marks.allow);
+        self.descriptions += usize::from(d.marks.sess_version.is_some());
         self.cancels += usize::from(d.ident.cseq_method == "CANCEL");
         let invite = matches!(&d.ident.kind, Kind::Request { method } if method == "INVITE");
         self.reinvites += usize::from(invite && d.ident.to_tag.is_some());
@@ -181,10 +200,11 @@ async fn the_store_and_the_recording_state_a_lossy_calls_copies_alike() {
             copies,
             "{shape} seed {seed:#x}: the copies differ"
         );
-        let (of, rseqs) = (messages(&recording), rseqs(&recording));
+        let (of, rseqs, versions) = (messages(&recording), rseqs(&recording), versions(&recording));
         let places = 2 * recording.datagrams.len() as u64 + 1;
+        let asked = (rseqs.as_slice(), versions.as_slice());
         let (from_store, from_recording) =
-            (answers(&store, &of, &rseqs, places), answers(&recording, &of, &rseqs, places));
+            (answers(&store, &of, asked, places), answers(&recording, &of, asked, places));
         let differ: Vec<_> =
             from_store.iter().zip(&from_recording).filter(|(s, r)| s != r).collect();
         assert!(
@@ -196,10 +216,11 @@ async fn the_store_and_the_recording_state_a_lossy_calls_copies_alike() {
         recording.datagrams.iter().for_each(|d| seen.count(d));
         seen.excused += from_recording.iter().filter(|(_, a)| a.excuses()).count();
     }
-    let Seen { lost, excused, racks, rseqs, allows, cancels, reinvites } = seen;
+    let Seen { lost, excused, racks, rseqs, allows, descriptions, cancels, reinvites } = seen;
     assert!(lost[0] > 0 && lost[1] > 0, "copies lost on send and on arrival: {lost:?}");
     assert!(excused > 0, "some explanation excuses a finding");
     assert!(racks > 0 && allows > 0, "copies with a RAck ({racks}) and an Allow ({allows})");
+    assert!(descriptions > 0, "copies of a session description ({descriptions})");
     assert!(rseqs > 0, "copies of a reliable provisional ({rseqs})");
     assert!(
         cancels > 0 && reinvites > 0,

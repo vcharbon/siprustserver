@@ -14,6 +14,7 @@ mod own_request;
 mod peer_charged;
 mod relayed;
 mod resent;
+mod stepped;
 
 pub use facts::{Datagram, Fate, Ident, LossFacts, Marks, Side};
 pub use owed_at_taker::{ack_missing, prack_missing};
@@ -27,6 +28,7 @@ pub use relayed::{
     other_leg_answer_unseen_over_a_loss, other_leg_released_over_a_loss, relayed_refusal,
 };
 pub use resent::sent_before_over_a_loss;
+pub use stepped::stepped_over_lost_descriptions;
 
 /// What a vantage's loss facts say of a finding that may rest on a lost copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

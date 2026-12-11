@@ -61,11 +61,14 @@ pub(super) const LIVE: &[Live] = &[
 /// An origin step the loss facts explain: the description was sent again over
 /// a loss, its first copy lost toward the taker before the one it seems to
 /// follow; or the one it is compared with was, so the view holds neither
-/// where its sender sent it.
+/// where its sender sent it; or, on one session, the versions it skips are
+/// those of descriptions its sender sent between the two that loss kept from
+/// the taker ([`rfc_rules::loss::stepped_over_lost_descriptions`]).
 fn sent_again(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
     let Decision::Violated(rfc_rules::Evidence::SdpOriginDiverged(SdpOriginDiverged {
         origin_msg,
         prior_origin_msg,
+        same_session,
         session_version,
         prior_session_version,
         ..
@@ -73,16 +76,24 @@ fn sent_again(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) 
     else {
         return Explanation::NotExplained;
     };
-    let (Some(now), Some(prior), Some(prior_at)) =
-        (view.ident(*origin_msg), view.ident(*prior_origin_msg), view.order(*prior_origin_msg))
-    else {
+    let (Some(now), Some(prior), Some(prior_at), Some(now_at)) = (
+        view.ident(*origin_msg),
+        view.ident(*prior_origin_msg),
+        view.order(*prior_origin_msg),
+        view.order(*origin_msg),
+    ) else {
         return Explanation::NotExplained;
     };
     let resent = rfc_rules::loss::sent_before_over_a_loss(facts, &now, prior_at);
     if resent.excuses() || session_version <= prior_session_version {
         return resent;
     }
-    rfc_rules::loss::sent_before_over_a_loss(facts, &prior, prior_at)
+    let prior_resent = rfc_rules::loss::sent_before_over_a_loss(facts, &prior, prior_at);
+    if prior_resent.excuses() || !same_session {
+        return prior_resent;
+    }
+    let versions = (*prior_session_version, *session_version);
+    rfc_rules::loss::stepped_over_lost_descriptions(facts, &now, (prior_at, now_at), versions)
 }
 
 /// A divergence the loss facts explain: the relay's BYE on the other leg was

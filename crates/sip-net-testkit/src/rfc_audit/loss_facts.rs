@@ -139,11 +139,12 @@ fn ident(copy: &Recorded<'_>, m: &SipMessage) -> Ident {
     }
 }
 
-/// The header facts the explanations read off one copy.
+/// The header and description facts the explanations read off one copy.
 fn marks(raw: &[u8], m: &SipMessage) -> Marks {
     Marks {
         allow: !sniff::header_values(raw, "Allow").is_empty(),
         unsupported: !sniff::header_values(raw, "Unsupported").is_empty(),
         rack: rack(m).map(|(rseq, cseq)| (u64::from(rseq), cseq)),
+        sess_version: Marks::sess_version_of(raw),
     }
 }

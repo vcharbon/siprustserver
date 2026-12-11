@@ -122,8 +122,8 @@ impl Ident {
     }
 }
 
-/// The header facts an explanation reads off a copy, read by the provider
-/// through `sip_message`.
+/// The header and description facts an explanation reads off a copy, read
+/// by the provider through `sip_message`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Marks {
     /// It carries an `Allow` row.
@@ -133,6 +133,20 @@ pub struct Marks {
     /// A request's `RAck`: the response-num and the CSeq-num it acknowledges
     /// (RFC 3262 §7.2).
     pub rack: Option<(u64, u32)>,
+    /// The `sess-version` the `o=` line of its session description states
+    /// (RFC 4566 §5.2), as [`Marks::sess_version_of`] reads it.
+    pub sess_version: Option<u64>,
+}
+
+impl Marks {
+    /// The `sess-version` the datagram `raw` states: its session description
+    /// ([`sniff::session_description`]) read by
+    /// [`parse_origin`](sip_message::sdp_doc::parse_origin). `None` where it
+    /// carries no description, or one with no readable `o=` line.
+    pub fn sess_version_of(raw: &[u8]) -> Option<u64> {
+        let description = sniff::session_description(raw)?;
+        sip_message::sdp_doc::parse_origin(description).map(|o| o.session_version)
+    }
 }
 
 /// One copy of a message, as one record states it.
