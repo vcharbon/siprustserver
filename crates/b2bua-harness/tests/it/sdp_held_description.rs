@@ -226,13 +226,14 @@ async fn a_version_below_the_held_one_spends_nothing() {
 
 /// bob's early UPDATE offer moves his audio, and alice refuses it 488 (RFC
 /// 3311 §5.2): she still holds his reliable answer, with an offer sent after
-/// it. bob's 2xx to the INVITE repeats that answer and reaches alice with no
-/// description: repeating the answer would state a version below the refused
-/// offer's (RFC 3264 §8), and a later response to the INVITE needs none (RFC
-/// 6337 §3.1.1).
+/// it. bob's 2xx to the INVITE repeats that answer, a version below his
+/// refused offer's (RFC 3264 §8, waived on bob), and reaches alice with no
+/// description: the answer she holds would go back below that version too,
+/// and a later response to the INVITE needs none (RFC 6337 §3.1.1).
 #[tokio::test(start_paused = true)]
 async fn a_final_after_a_refused_early_offer_carries_no_description() {
     let s = B2buaScene::new("sdp-held-final-after-a-refused-early-offer").await;
+    waive_on(&s, "sdp-origin-continuity", "bob");
     let early = reliably_answered(&s).await;
     let (mut update, mut at_alice) = bobs_early_offer(&s, &early).await;
     at_alice.respond(488, "Not Acceptable Here").await;
