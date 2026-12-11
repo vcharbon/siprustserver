@@ -35,6 +35,7 @@ mod frame;
 pub mod header_errors;
 mod msgfacts;
 mod pcapng;
+pub mod pcapngout;
 pub mod pcapout;
 pub mod query;
 mod reassembly;

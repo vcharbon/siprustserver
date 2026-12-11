@@ -189,6 +189,20 @@ fn header_values_reads_the_compact_spelling_too() {
     );
 }
 
+/// Every row past the start line, in wire order: a compact name expanded, a
+/// sender's spelling kept, a folded row read as one, the body never scanned.
+#[test]
+fn header_rows_reads_every_row_past_the_start_line() {
+    let raw = b"INVITE sip:bob@h SIP/2.0\r\n\
+                    CALL-ID: c1\r\n\
+                    m: <sip:a@2>\r\n\
+                    Subject: one\r\n two\r\n\
+                    no colon here\r\n\r\nX-Body: b\r\n";
+    let rows = header_rows(raw);
+    let rows: Vec<(&str, &str)> = rows.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    assert_eq!(rows, [("CALL-ID", "c1"), ("Contact", "<sip:a@2>"), ("Subject", "one two")]);
+}
+
 #[test]
 fn bottom_via_reads_the_last_value_of_the_last_row() {
     let raw = b"INVITE sip:x SIP/2.0\r\n\

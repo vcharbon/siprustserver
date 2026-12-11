@@ -296,6 +296,24 @@ pub(super) fn header_rows_compact(raw: &[u8], name: &str) -> Vec<String> {
     out
 }
 
+/// Every header row of the head, past the start line, in wire order: its name
+/// as the sender spelled it, a compact form expanded (RFC 3261 §7.3.3), and
+/// its trimmed value, a folded row unfolded into one (§7.3.1). A line holding
+/// no colon is no row and is skipped.
+pub fn header_rows(raw: &[u8]) -> Vec<(String, String)> {
+    let s = head_text(raw);
+    let mut out = Vec::new();
+    for line in s.lines().skip(1) {
+        if line.is_empty() {
+            break;
+        }
+        let Some((h, v)) = line.split_once(':') else { continue };
+        let name = crate::parser::custom::compact_forms::expanded_name(h.trim());
+        out.push((name.to_string(), v.trim().to_string()));
+    }
+    out
+}
+
 /// Whether `name` appears at all, compact spelling included — the read for a
 /// rule that only asks whether a capability header was advertised, never what
 /// it listed. A header written with an empty value is PRESENT.
