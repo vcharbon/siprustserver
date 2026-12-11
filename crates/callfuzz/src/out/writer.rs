@@ -81,6 +81,12 @@ impl Output {
         }
     }
 
+    /// The run's facts, for a lane that knows some only at its end (its wall
+    /// time, what it placed).
+    pub fn run(&mut self) -> &mut Run {
+        &mut self.run
+    }
+
     /// The check `name` of `section` judged `n` more: calls, requests, or
     /// whatever its unit is. A check declared with 0 is a check that ran.
     pub fn judged(&mut self, section: Section, name: &str, n: u64) {

@@ -335,6 +335,13 @@ impl Harness {
         self.cseq_gate.disarm();
     }
 
+    /// Write no failure dump to stderr when the run unwinds: for a caller
+    /// that writes each failing run's wire and verdict itself (the fuzz
+    /// lanes' output files). The gates still fail the run.
+    pub fn quiet_failure_dump(&self) {
+        self.dump.disarm();
+    }
+
     /// A fresh loopback address on this harness's simulated network: unique
     /// within the harness, never one it already bound. Ports run 5060, 5070,
     /// 5080, … so a fresh harness's first three are the canonical ones.

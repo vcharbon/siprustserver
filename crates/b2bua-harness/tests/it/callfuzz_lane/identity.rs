@@ -18,15 +18,23 @@ use sip_net_testkit::SignalingNetworkEvent;
 /// callee leg's.
 const RELAYED_ROWS: &[&str] = &["P-Asserted-Identity", "P-Preferred-Identity"];
 
+/// A field a leg did not carry as the caller stated it.
+#[derive(Debug)]
+pub(super) struct Mismatch {
+    pub(super) field: &'static str,
+    pub(super) stated: String,
+    pub(super) carried: String,
+}
+
 /// Whether every leg the B2BUA at `b2bua` originated toward `callee` and
 /// `transferee` carries the caller's identity as the lane's routing states it;
-/// `Err` names the first leg and field that does not.
+/// `Err` names the first field a leg does not carry so.
 pub(super) fn kept(
     events: &[Stamped<SignalingNetworkEvent>],
     b2bua: SocketAddr,
     callee: SocketAddr,
     transferee: SocketAddr,
-) -> Result<(), String> {
+) -> Result<(), Mismatch> {
     let invites = initial_invites(events);
     let Some(caller) = invites.iter().find(|(to, _)| *to == b2bua).map(|(_, m)| *m) else {
         return Ok(());
@@ -49,11 +57,17 @@ pub(super) fn kept(
     Ok(())
 }
 
-/// `sent` equal to `relayed`, else the error naming `field`.
-fn same<T: PartialEq + std::fmt::Debug>(sent: T, relayed: T, field: &str) -> Result<(), String> {
+/// `sent` equal to `relayed`, else the mismatch of `field`.
+fn same<T: PartialEq + std::fmt::Debug>(
+    sent: T,
+    relayed: T,
+    field: &'static str,
+) -> Result<(), Mismatch> {
     match sent == relayed {
         true => Ok(()),
-        false => Err(format!("{field}: the caller stated {sent:?}, the leg carries {relayed:?}")),
+        false => {
+            Err(Mismatch { field, stated: format!("{sent:?}"), carried: format!("{relayed:?}") })
+        }
     }
 }
 
