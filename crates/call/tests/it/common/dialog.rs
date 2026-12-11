@@ -43,6 +43,7 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
             proptest::option::of(arb_tag()),
             proptest::option::of(any::<i64>()),
             proptest::option::of(arb_invite_record().prop_map(Box::new)),
+            proptest::collection::vec(arb_pending_target(), 0..3),
         ),
     );
     (sip, ext)
@@ -56,7 +57,7 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
                     answered_invite,
                     cached_sdp,
                     (sdp_session, owed_answer, subscriptions, queued),
-                    (shown, shows_media, untaken_invite, retry_waits),
+                    (shown, shows_media, untaken_invite, retry_waits, pending_targets),
                 ),
             )| Dialog {
                 our_tag,
@@ -79,9 +80,16 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
                 subscriptions,
                 queued,
                 retry_waits,
+                pending_targets,
             },
         )
         .boxed()
+}
+
+/// Any target refresh a peer sent that awaits its answer.
+fn arb_pending_target() -> impl Strategy<Value = PendingTarget> {
+    (any::<i64>(), prop_oneof![Just("INVITE"), Just("UPDATE")], arb_uri())
+        .prop_map(|(cseq, method, uri)| PendingTarget { cseq, method: method.to_string(), uri })
 }
 
 /// Any dialog state.

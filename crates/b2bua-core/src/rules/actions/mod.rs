@@ -43,6 +43,8 @@
 //! - `reinvite_cancel` — the transaction-scoped CANCEL of a relayed re-INVITE
 //! - `select` — shared leg/dialog selection views
 //! - `straggler` — the ACK and BYE a fork straggler's 2xx draws
+//! - `target_refresh` — the remote target a re-INVITE or an UPDATE moves,
+//!   taken as its answer arrives or leaves
 
 mod ack_leg;
 mod authored_final;
@@ -77,6 +79,7 @@ mod show_provisional;
 mod snapshot_answer;
 mod straggler;
 mod subscription;
+pub(crate) mod target_refresh;
 mod teardown;
 mod unrelayed;
 

@@ -218,6 +218,7 @@ fn union_dialog(ours: &mut Dialog, theirs: &Dialog) {
     }
     if theirs.peer_cseq > ours.peer_cseq {
         ours.remote_target = theirs.remote_target.clone();
+        ours.pending_targets = theirs.pending_targets.clone();
         ours.route_set = theirs.route_set.clone();
     }
     ours.our_cseq = ours.our_cseq.max(theirs.our_cseq);

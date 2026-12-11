@@ -38,6 +38,8 @@
 //!     and the key that discharges it (ADR-0032)
 //!   - [`provisional`] — one reliable provisional the call received (RFC 3262)
 //!   - [`owed_answer`] — the offer a dialog's responder awaits an answer to
+//!   - [`pending_target`] — a peer's target refresh not answered yet, and
+//!     how its answer moves the remote target
 //!   - [`subscription`] — a subscription this stack notifies on a dialog, its
 //!     state and its NOTIFY awaiting a final (RFC 6665)
 //!   - [`queued_request`] — a request of this stack waiting on a dialog
@@ -70,6 +72,7 @@ pub mod obligation;
 pub mod off_turn;
 pub mod outbound_invite;
 pub mod owed_answer;
+pub mod pending_target;
 pub mod provisional;
 pub mod queued_request;
 pub mod record;
@@ -106,6 +109,7 @@ pub use obligation::{Obligation, ObligationKind};
 pub use off_turn::OffTurnRequest;
 pub use outbound_invite::OutboundInvite;
 pub use owed_answer::OwedAnswer;
+pub use pending_target::{PendingTarget, PENDING_TARGETS_PER_DIALOG};
 pub use provisional::{
     CSeq, Ceased, Ladder, Provisional, ProvisionalId, RSeq, ResponderAck, Shown,
 };

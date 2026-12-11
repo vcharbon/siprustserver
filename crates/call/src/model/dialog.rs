@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::owed_answer::OwedAnswer;
+use super::pending_target::PendingTarget;
 use super::queued_request::{Behind, Queued, QueuedRequest};
 use super::request_record::RequestRecord;
 use super::sdp_session::LegSdpSession;
@@ -181,6 +182,12 @@ pub struct Dialog {
     /// Boxed: every turn future holding a call carries its size.
     #[serde(default)]
     pub retry_waits: Option<Box<RequestRecord>>,
+    /// The target refreshes the peer sent on the dialog that this stack has
+    /// sent no reliable provisional or final to yet, oldest first: the one
+    /// answered moves [`Self::remote_target`] or is dropped
+    /// ([`Dialog::settle_refresh`], RFC 6141 §4.6).
+    #[serde(default)]
+    pub pending_targets: Vec<PendingTarget>,
 }
 
 impl Dialog {
@@ -213,6 +220,7 @@ impl Dialog {
             subscriptions: Vec::new(),
             queued: Vec::new(),
             retry_waits: None,
+            pending_targets: Vec::new(),
         }
     }
 

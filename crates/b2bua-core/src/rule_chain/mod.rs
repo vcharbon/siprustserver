@@ -21,7 +21,7 @@ use crate::config::B2buaConfig;
 use crate::effects::{HandlerEffects, HandlerResult, QuietTurn};
 use crate::obligations::ObligationSet;
 use crate::owners::Owners;
-use crate::rules::actions::{possibly_confirmed, Owed, Settle, Taken};
+use crate::rules::actions::{possibly_confirmed, target_refresh, Owed, Settle, Taken};
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
 use crate::rules::relay::CountedCopy;
 use crate::rules::{execute_turn, ActionExecutor, RuleCall, RuleContext, RuleDefinition};
@@ -256,6 +256,11 @@ fn chain_turn(
         exec.turn.notes.copy_past_schedule(crate::copy_schedule::kind(class));
     }
     let absorbed_copy = matches!(counted, Some(CountedCopy::Absorbed(_)));
+    if let CallEvent::Sip { message, .. } = event {
+        if let (SipMessage::Response(resp), false, None) = (message.as_ref(), screened, counted) {
+            target_refresh::take_answer(&mut call, source_leg_id, resp, &resolved);
+        }
+    }
     // The record names the message before the rules read it, so what the
     // turn sends follows what it received.
     if let Some(ring) = crate::message_ring::Ring::of(fw.config) {
@@ -277,6 +282,7 @@ fn chain_turn(
         if let SipMessage::Request(req) = message.as_ref() {
             let source = resolved.dialog.as_ref();
             crate::rules::relay::note_request(&mut call, source_leg_id, req, source);
+            target_refresh::note_received(&mut call, source_leg_id, req, source);
         }
     }
     // A decision folding back while its consult is awaited records the routes
