@@ -214,6 +214,7 @@ mod refer_no_notify_after_terminated;
 mod refer_notify_481;
 mod refer_notify_order;
 mod refer_notify_timeout;
+mod refer_realign_answer_m_lines;
 mod refer_realign_awaits_ack;
 mod refer_realign_current_session;
 mod refer_realign_target_offer;
