@@ -778,8 +778,26 @@ const CAPABILITY: ReadonlyArray<RfcFixture> = [
   },
   {
     id: "capability-set-added-by-stack",
-    named: [{ probe: headerProbe({ name: "Allow", captured: ["INVITE, ACK"], replayed: ["INVITE, ACK, BYE"] }) }],
-    visible: [{ defect: "a set narrowed as well as widened", leftTo: "capability-set-not-generated", probe: headerProbe({ name: "Allow", captured: ["INVITE, ACK"], replayed: ["INVITE, BYE"] }) }]
+    named: [
+      { probe: headerProbe({ name: "Allow", captured: ["INVITE, ACK"], replayed: ["INVITE, ACK, BYE"] }) },
+      {
+        probe: headerProbe({ name: "Supported", scope: on200, replayed: ["100rel, replaces"], inbound: true, inboundValues: ["timer"] })
+      }
+    ],
+    visible: [
+      { defect: "a set narrowed as well as widened", leftTo: "capability-set-not-generated", probe: headerProbe({ name: "Allow", captured: ["INVITE, ACK"], replayed: ["INVITE, BYE"] }) },
+      {
+        defect: "a peer's set handed in and relayed, where the capture's message carried none: the sender's statement, not the stack's",
+        leftTo: undefined,
+        probe: headerProbe({
+          name: "Allow-Events",
+          replayed: ["talk, hold"],
+          inbound: true,
+          inboundValues: ["talk, hold"],
+          driven: true
+        })
+      }
+    ]
   },
   {
     id: "locally-answered-non-invite-advertisement",
@@ -901,6 +919,17 @@ const CAPTURED_ONLY: ReadonlyArray<RfcFixture> = [
   }
 ]
 
+/** A BYE no step claimed, CSeq 2, that leg `leg`'s actor answered on its own. */
+const servicedBye = (leg: string): Probe.Probe => ({
+  ...(shape({ shape: "serviced-stray", method: "BYE", action: "auto-reacted" }) as Probe.ShapeProbe),
+  stray: { leg, cseq: 2 }
+})
+const BYE_2: Classifier.Reception = { method: "BYE", cseqMethod: "BYE", cseq: 2 }
+const answering180: Classifier.Reception = { status: 180, cseqMethod: "INVITE", cseq: 1 }
+const answering200: Classifier.Reception = { status: 200, cseqMethod: "INVITE", cseq: 1 }
+/** The caller of leg A sent her INVITE, CSeq 1. */
+const CALLER_INVITED = { A: [{ step: "s1", method: "INVITE", cseqMethod: "INVITE", cseq: 1 }] }
+
 const SHAPE: ReadonlyArray<RfcFixture> = [
   {
     id: "prack-automatic-stray",
@@ -909,8 +938,20 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
   },
   {
     id: "bye-teardown-cross-stray",
-    named: [{ probe: shape({ shape: "serviced-stray", method: "BYE", action: "auto-reacted" }) }],
-    visible: [{ defect: "a BYE the system sent that no endpoint answered on its own", leftTo: undefined, probe: shape({ shape: "extra-message", method: "BYE" }) }]
+    named: [
+      { probe: servicedBye("A"), facts: ranWith({}, { receptions: { A: [answering180, answering200, BYE_2] }, sent: CALLER_INVITED }) },
+      { probe: servicedBye("B"), facts: ranWith({}, { receptions: { B: [{ method: "INVITE", cseqMethod: "INVITE", cseq: 1 }, BYE_2] } }) }
+    ],
+    visible: [
+      { defect: "a BYE the system sent that no endpoint answered on its own", leftTo: undefined, probe: shape({ shape: "extra-message", method: "BYE" }) },
+      {
+        defect: "a BYE that reached the caller's early dialog, her INVITE unanswered: RFC 3261 §15 bars the UAS that BYE",
+        leftTo: undefined,
+        probe: servicedBye("A"),
+        facts: ranWith({}, { receptions: { A: [answering180, BYE_2] }, sent: CALLER_INVITED })
+      },
+      { defect: "a serviced BYE the run states on no leg", leftTo: undefined, probe: servicedBye("A") }
+    ]
   },
   {
     id: "ack-copy-relayed-once",
