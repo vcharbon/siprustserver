@@ -36,6 +36,22 @@ impl DialogKey<'_> {
     }
 }
 
+/// The view of `dialogs` that `key` names. A dialog first seen under both its
+/// tags inherits what the pending state fixed ([`DialogKey::untagged`]): the
+/// establishing INVITE the UAC sent before its peer had a tag, or the one the
+/// UAS took before it minted its own.
+fn view_of<'m, 'a>(
+    dialogs: &'m mut BTreeMap<DialogKey<'a>, Dialog>,
+    key: DialogKey<'a>,
+) -> &'m mut Dialog {
+    let tagged = !(key.remote_tag.is_empty() || key.local_tag.is_empty());
+    if tagged && !dialogs.contains_key(&key) {
+        let pending = key.untagged().iter().find_map(|k| dialogs.get(k)).cloned();
+        dialogs.insert(key, pending.unwrap_or_default());
+    }
+    dialogs.entry(key).or_default()
+}
+
 /// What the establishing exchange fixed for one dialog, as one agent saw it.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Dialog {
@@ -170,14 +186,7 @@ impl<'a> Reading<'a> {
         let remote_tag = remote_tag_of(msg, sent);
         let local_tag = local_tag_of(msg, sent);
         let key = DialogKey { agent, call_id: msg.call_id.as_str(), local_tag, remote_tag };
-        // A tag first seen now inherits what the pending state fixed: the
-        // establishing INVITE the UAC sent before its peer had a tag, or the
-        // one the UAS took before it minted its own.
-        if !(remote_tag.is_empty() || local_tag.is_empty()) && !self.dialogs.contains_key(&key) {
-            let pending = key.untagged().iter().find_map(|k| self.dialogs.get(k)).cloned();
-            self.dialogs.insert(key, pending.unwrap_or_default());
-        }
-        let dialog = self.dialogs.entry(key).or_default();
+        let dialog = view_of(&mut self.dialogs, key);
         let establishing = match &msg.kind {
             Kind::Request { method } => {
                 method.eq_ignore_ascii_case("INVITE")
