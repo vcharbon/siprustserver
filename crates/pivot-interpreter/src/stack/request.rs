@@ -217,7 +217,7 @@ impl LegStack {
         self.addressable(&dialog, &Method::Prack)?;
         if let Some(at) = chosen {
             let acknowledged = self.unacknowledged.remove(at);
-            self.acknowledged.insert(acknowledged.key());
+            self.acknowledged.push(acknowledged);
         }
         let via = self.via();
         let opts = GenerateInDialogRequestOpts {

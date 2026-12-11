@@ -54,6 +54,7 @@ impl LegStack {
                     cseq: response.cseq().seq(),
                     cseq_method: response.cseq().method().clone(),
                     to_tag: response.to().tag().map(str::to_string),
+                    image: response.image().to_vec(),
                 });
             }
         }
@@ -153,14 +154,13 @@ impl LegStack {
         self.received.push(request.clone());
     }
 
-    /// Owe `provisional` a PRACK, unless it is already owed one or already
-    /// had its PRACK: a copy of a reliable provisional is the same response
-    /// retransmitted (RFC 3262 §3), and a second entry would put its stale
-    /// RSeq ahead of the next provisional's RAck.
+    /// Owe `provisional` a PRACK, unless it is a copy of one already owed one
+    /// or already PRACKed ([`ReliableProvisional::copied_by`]): a copy is the
+    /// same response retransmitted (RFC 3262 §3), and a second entry would put
+    /// its stale RSeq ahead of the next provisional's RAck.
     fn owe_prack(&mut self, provisional: ReliableProvisional) {
-        let key = provisional.key();
-        let queued = self.unacknowledged.iter().any(|p| p.key() == key);
-        if !queued && !self.acknowledged.contains(&key) {
+        let mut seen = self.unacknowledged.iter().chain(&self.acknowledged);
+        if !seen.any(|p| p.copied_by(&provisional)) {
             self.unacknowledged.push(provisional);
         }
     }

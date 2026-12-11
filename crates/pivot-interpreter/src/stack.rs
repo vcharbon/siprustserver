@@ -64,6 +64,8 @@ pub struct ReliableProvisional {
     pub cseq_method: Method,
     /// The early dialog it rang under, as its To-tag names it.
     pub to_tag: Option<String>,
+    /// The datagram it arrived as.
+    image: Vec<u8>,
 }
 
 impl ReliableProvisional {
@@ -72,15 +74,15 @@ impl ReliableProvisional {
         format!("{} {} {}", self.rseq, self.cseq, self.cseq_method)
     }
 
-    /// What names it among the copies a leg receives: its early dialog, its
-    /// RSeq and the CSeq of the request it answers (RFC 3262 §3, §7.2).
-    fn key(&self) -> ProvisionalKey {
-        (self.to_tag.clone(), self.rseq, self.cseq)
+    /// Whether `other` is a copy of it: the same early dialog, RSeq and CSeq
+    /// of the request it answers (RFC 3262 §3, §7.2), and the same message
+    /// ([`sip_message::sniff::same_message`]). An RSeq reused on changed
+    /// content is another response.
+    fn copied_by(&self, other: &ReliableProvisional) -> bool {
+        (&self.to_tag, self.rseq, self.cseq) == (&other.to_tag, other.rseq, other.cseq)
+            && sip_message::sniff::same_message(&self.image, &other.image)
     }
 }
-
-/// A reliable provisional's [`ReliableProvisional::key`].
-type ProvisionalKey = (Option<String>, u32, u32);
 
 /// An INVITE as its responses name it: its Call-ID and CSeq number. A CSeq
 /// number alone names no transaction across two calls on one leg.
@@ -144,7 +146,7 @@ pub struct LegStack {
     unacknowledged: Vec<ReliableProvisional>,
     /// The reliable provisionals this leg has PRACKed: a copy of one arriving
     /// later is owed no second PRACK.
-    acknowledged: BTreeSet<ProvisionalKey>,
+    acknowledged: Vec<ReliableProvisional>,
     /// The RSeq of the last reliable provisional this leg SIGHTED, sent or
     /// received — what `${leg:<id>.rseq}` publishes. It is one number per leg,
     /// so a leg ringing several forks at once reads the newest.
@@ -222,7 +224,7 @@ impl LegStack {
             received: Vec::new(),
             finalled: BTreeSet::new(),
             unacknowledged: Vec::new(),
-            acknowledged: BTreeSet::new(),
+            acknowledged: Vec::new(),
             last_rseq: None,
             early: Vec::new(),
             ids: 0,
