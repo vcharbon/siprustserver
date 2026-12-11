@@ -4,8 +4,9 @@
  * store row holds, `header lost: <name> on <message>`: the name lowercased,
  * an item selector's index kept (`via[1]`), the message `<status> to <method>`
  * or the request's method, and absent where no confrontation record at the
- * check's step states it. A check on no header, or whose header could not be
- * read or compared, is no header failure.
+ * check's step states it. The detail's entry of a changed header adds the
+ * values, `(<expected> → <observed>)`. A check on no header, or whose header
+ * could not be read or compared, is no header failure.
  */
 import type * as Bundle from "./bundle/index.js"
 import type * as Records from "./confrontation.js"
@@ -34,11 +35,14 @@ type CheckFailed = Extract<Bundle.Failure, { readonly failure: "check-failed" }>
 /** How a main error's detail separates the header failures it lists. */
 export const SEPARATOR = "; "
 
+/** A {@link SEPARATOR} that starts another entry, so a value an entry states may hold one. */
+const ENTRY_START = /; (?=header (?:lost|changed|added): )/
+
 const SELECTOR = /^header\(([^)]+)\)(\[\d+\])?$/
 
 const STEP_SITE = /^step "(.+)"$/
 
-const TEXT = /^header (lost|changed|added): (\S+)(?: on (.+))?$/
+const TEXT = /^header (lost|changed|added): (\S+)(?: on (\S+(?: to \S+)?))?(?: \(.*\))?$/s
 
 /** The interpreter's observed values that state no header value: the check could not compare. */
 const NO_VALUE = ["unreadable: ", "pattern does not compile: ", "the check states no value"]
@@ -55,11 +59,13 @@ export const stepOfSite = (site: string): string | null => STEP_SITE.exec(site)?
 /**
  * The message a confrontation record's scope names: `response:404:INVITE` is
  * `404 to INVITE`, `request:BYE[:in-dialog]` is `BYE`, `initial-invite` is
- * `INVITE`; null for an empty or unknown scope.
+ * `INVITE`, `request:INVITE:in-dialog` is `re-INVITE`; null for an empty or
+ * unknown scope.
  */
 export const messageOfScope = (scope: string): string | null => {
   const [kind, first, second] = scope.split(":")
   if (kind === "initial-invite") return "INVITE"
+  if (kind === "request" && first === "INVITE" && second === "in-dialog") return "re-INVITE"
   if (kind === "request" && first !== undefined && first !== "") return first
   if (kind === "response" && first !== undefined && second !== undefined) return `${first} to ${second}`
   return null
@@ -102,7 +108,24 @@ const on = (failure: HeaderFailure): string => (failure.message === null ? "" : 
 /** The main error's text of one header failure, `header lost: <name> on <message>`. */
 export const text = (failure: HeaderFailure): string => `header ${failure.change}: ${failure.name}${on(failure)}`
 
-/** One text {@link text} wrote, read back; undefined for any other text. */
+/**
+ * `failure`'s entry in a main error's detail: its {@link text}, then for a
+ * changed header ` (<expected> → <observed>)`; undefined for a failure that
+ * is no header failure.
+ */
+export const entryOf = (
+  failure: Bundle.Failure,
+  records: ReadonlyArray<Records.ConfrontationRecord>
+): string | undefined => {
+  if (failure.failure !== "check-failed") return undefined
+  const header = of(failure, records)
+  if (header === undefined) return undefined
+  return header.change === "changed"
+    ? `${text(header)} (${failure.expected} → ${failure.observed})`
+    : text(header)
+}
+
+/** One text {@link text} or {@link entryOf} wrote, read back without the values; undefined for any other text. */
 export const parse = (said: string): HeaderFailure | undefined => {
   const match = TEXT.exec(said)
   const change = CHANGES.find((one) => one === match?.[1])
@@ -114,7 +137,7 @@ export const parse = (said: string): HeaderFailure | undefined => {
 /** The header failures a main error lists, the leading one first; none where it states another failure. */
 export const ofMainError = (error: Stated | null): ReadonlyArray<HeaderFailure> => {
   if (error === null || error.kind !== "failure" || error.rule === null || parse(error.rule) === undefined) return []
-  return error.detail.split(SEPARATOR).flatMap((said) => parse(said) ?? [])
+  return error.detail.split(ENTRY_START).flatMap((said) => parse(said) ?? [])
 }
 
 /** The cells listing one header failure, in the order they were given. */

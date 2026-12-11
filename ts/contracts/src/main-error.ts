@@ -285,28 +285,23 @@ const refusingRecord = (record: Records.ConfrontationRecord): MainError => ({
 })
 
 /**
- * A cell whose leading failure is a header check: `rule` that check's
- * {@link HeaderFailure.text}, `step` its step, `detail` every header failure
- * of `failures` in order, each once.
+ * A cell whose leading failure is the header check at `site`: `rule` its
+ * {@link HeaderFailure.text}, `step` its step, `detail` the
+ * {@link HeaderFailure.entryOf} of every header failure of `failures` in
+ * order, each once.
  */
 const headerError = (
-  leading: Extract<Bundle.Failure, { failure: "check-failed" }>,
+  leading: HeaderFailure.HeaderFailure,
+  site: string,
   failures: ReadonlyArray<Bundle.Failure>,
   records: ReadonlyArray<Records.ConfrontationRecord>
-): MainError => {
-  const listed = [
-    ...new Set(failures.flatMap((failure) => {
-      const header = HeaderFailure.of(failure, records)
-      return header === undefined ? [] : [HeaderFailure.text(header)]
-    }))
-  ]
-  return {
-    ...none("failure"),
-    rule: listed[0] ?? null,
-    step: HeaderFailure.stepOfSite(leading.site),
-    detail: listed.join(HeaderFailure.SEPARATOR)
-  }
-}
+): MainError => ({
+  ...none("failure"),
+  rule: HeaderFailure.text(leading),
+  step: HeaderFailure.stepOfSite(site),
+  detail: [...new Set(failures.flatMap((failure) => HeaderFailure.entryOf(failure, records) ?? []))]
+    .join(HeaderFailure.SEPARATOR)
+})
 
 /** The SUT's side of a failing cell: what it failed on, the source fault aside. */
 const sutErrorOf = (input: Input): MainError => {
@@ -331,9 +326,8 @@ const sutErrorOf = (input: Input): MainError => {
   const first = failures[0]
   if (first === undefined && refusing !== undefined) return refusingRecord(refusing)
   if (first === undefined && body !== undefined) return badBody(body)
-  if (first?.failure === "check-failed" && HeaderFailure.of(first, records) !== undefined) {
-    return headerError(first, failures, records)
-  }
+  const header = first === undefined ? undefined : HeaderFailure.of(first, records)
+  if (first?.failure === "check-failed" && header !== undefined) return headerError(header, first.site, failures, records)
   // A clean verdict the reclassifier still refused: the confrontation records
   // are what refused it, so the detail names them.
   if (first === undefined) {
