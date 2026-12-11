@@ -202,6 +202,14 @@ fn shown_answer(call: &Call, shown: &str, cseq: i64) -> bool {
     shown_on(call, shown, cseq).any(|s| s.carried_sdp)
 }
 
+/// A reliable provisional for the INVITE of CSeq `cseq` that left in the
+/// `shown` dialog carried a description: where that INVITE carried an offer,
+/// its sender holds the answer (RFC 3262 §5). One numbered but not yet on the
+/// wire is not counted.
+pub fn answer_shown(call: &Call, shown: &str, cseq: i64) -> bool {
+    shown_on(call, shown, cseq).any(|s| s.carried_sdp && !matches!(s.ladder, Ladder::Unsent))
+}
+
 /// A reliable provisional shown in the `shown` dialog for the offerless INVITE
 /// of CSeq `cseq` carried a description, the offer, and is not yet PRACKed.
 fn shown_unpracked_offer(call: &Call, shown: &str, cseq: i64) -> bool {

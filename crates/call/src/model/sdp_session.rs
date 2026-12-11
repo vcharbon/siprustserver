@@ -24,10 +24,16 @@ pub struct LegSdpSession {
     /// the peer receives the same bytes at that version (RFC 3264 §8).
     #[serde(default)]
     pub sent_canonical: bool,
+    /// That description as it left, byte for byte: what a later response to
+    /// an INVITE whose offer a reliable provisional already answered on the
+    /// dialog repeats (RFC 3261 §13.2.1, RFC 3264 §8).
+    #[serde(default, with = "serde_bytes")]
+    pub sent_description: Option<Vec<u8>>,
     /// The `o=` value of the last offer this leg's peer made that the stack
     /// answered itself — refused (a glare 491 or 500) or answered locally —
-    /// so no other leg received it: a version the peer spent that the far
-    /// parties never saw.
+    /// or of its last description a response carried where the far party
+    /// ignores any, so no other leg received it: a version the peer spent
+    /// that the far parties never saw.
     #[serde(default)]
     pub absorbed_origin: Option<String>,
     /// Where that description restated another author's: for each of its
@@ -93,8 +99,7 @@ pub struct PeerDescribed {
     /// Its `m=` values, as the peer wrote them, in order.
     pub media: Vec<String>,
     /// For each of them, its position in the description as it left, put in
-    /// the stream order of the author it went back to; `None` for one taken
-    /// out there.
+    /// the stream order of the author it went back to.
     pub order: Vec<Option<u32>>,
 }
 

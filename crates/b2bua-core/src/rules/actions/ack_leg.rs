@@ -115,7 +115,7 @@ impl ActionExecutor<'_> {
             dialog.as_ref(),
             author,
             relay::Carried::InDialog,
-            owed.as_deref().map_or(relay::Answers::Nothing, relay::Answers::Offer),
+            owed.as_deref().map_or(relay::Answers::Unread, relay::Answers::Offer),
             body,
             description,
             self.config.sdp_form.as_ref(),

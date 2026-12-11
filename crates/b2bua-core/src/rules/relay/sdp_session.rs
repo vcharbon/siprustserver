@@ -18,8 +18,9 @@
 //! which even an unchanged description is the next version ([`note_request`]
 //! names the requests that open none), but for the author's own restated in
 //! place, below. What the peer then describes travels
-//! back to that author in the author's stream order, without the slots the
-//! author never described ([`sip_message::in_author_order`]). Before
+//! back to that author in the author's stream order, each m-line at a slot the
+//! author never described after the author's own
+//! ([`sip_message::in_author_order`]). Before
 //! confirmation (the initial INVITE, its provisionals and final) the first
 //! description in a dialog opens its session; a later one there by another
 //! author, or under another sess-id, is restated as that session's next
@@ -33,15 +34,24 @@
 //! offer (a replaced one); an offered m-line it does not answer leaves rejected
 //! and a stream past the offer's is dropped. Any other description keeps every
 //! m-line the stack last stated to the peer, one it no longer describes
-//! rejected at its position. A description already so laid leaves as written;
-//! one laid out keeps its `o=` line unless restated, and the peer's own
-//! descriptions go back to its author without the m-lines the author never
-//! described.
+//! rejected at its position, and every m-line its author wrote: a description
+//! that is no answer is never trimmed (RFC 3264 §8). A description already so
+//! laid leaves as written; one laid out keeps its `o=` line unless restated.
+//! Only an answer goes back to the author of a laid description without the
+//! m-lines that author never described: laid on the author's offer, or, where
+//! the stack holds no reading of that offer, without the m-lines rejected in
+//! those slots, its own padding of the offer ([`Answers::Unread`]).
+//!
+//! A later response to an INVITE whose offer a reliable provisional already
+//! answered on the dialog carries no description the peer reads (RFC 3261
+//! §13.2.1): whatever its author wrote, it leaves as the last description sent
+//! on that dialog, byte for byte, the session the peer holds ([`Answers::Given`]).
 //!
 //! What a peer receives continues what it last received: where the stack
 //! answered an offer of the author itself — refused it or answered it locally
-//! ([`note_absorbed_offer`]) — the author's own next description, stating a
-//! version past that offer's, is restated — a repeat of what the peer holds at
+//! — or sent the peer what it holds in place of the author's description
+//! ([`note_absorbed_offer`]), the author's own next description, stating a
+//! version past that one's, is restated — a repeat of what the peer holds at
 //! that version, a change at the next. So is the author's own description that
 //! breaks what the peer holds (RFC 3264 §8), early dialog or confirmed: another
 //! username, nettype, addrtype or address under the same sess-id, a version
@@ -91,7 +101,7 @@ use sip_message::{
     answer_layout, author_order, canonical_form, held_layout, in_author_order, laid_out,
     parse_origin, parse_origin_value, restate_laid, restate_laid_again, restate_own_session,
     restate_own_session_again, restate_session, restate_session_again, DescriptionAt, Layout,
-    Method, SipRequest, StatedSession,
+    Method, SipRequest, StatedSession, Undescribed,
 };
 
 /// Who wrote a description the stack sends.
@@ -177,6 +187,17 @@ pub enum Answers<'a> {
     Crossed(&'a PeerDescribed),
     /// `offer`, the peer's offer as the peer sent it.
     Offer(&'a [u8]),
+    /// An offer of the peer's the stack holds no reading of (an ACK's answer
+    /// where no offer of the 2xx awaits it, an offer that crossed unread): the
+    /// description goes back to the author of a laid one without the m-lines
+    /// rejected in the slots that author never described, the stack's own
+    /// padding of the offer ([`Undescribed::Dropped`]).
+    Unread,
+    /// None any more: a reliable provisional already carried the answer to the
+    /// offer of the INVITE the description's response is to (RFC 3262 §5),
+    /// and the peer ignores any later description there (RFC 3261 §13.2.1).
+    /// It leaves as the last description sent on the dialog, byte for byte.
+    Given,
 }
 
 /// `body`, written by `author` and holding its session description at
@@ -268,9 +289,18 @@ fn continue_session(
     let Some(session_id) = parse_origin(sdp).map(|o| o.session_id) else {
         return body;
     };
+    if matches!(answers, Answers::Given) {
+        if let Some(held) = held_repeat(call, leg_id, author, sdp) {
+            return at.restated(&body, &held).unwrap_or(body);
+        }
+    }
+    let undescribed = match answers {
+        Answers::Unread => Undescribed::Dropped,
+        _ => Undescribed::Follows,
+    };
     let reordered = match author {
         Author::Leg(from) if carried.in_dialog() => {
-            in_restated_author_order(call, from, leg_id, sdp)
+            in_restated_author_order(call, from, leg_id, sdp, undescribed)
         }
         _ => None,
     };
@@ -388,16 +418,19 @@ fn continue_session(
     } else {
         carried.in_dialog() && formed.canonical(author, restating, restating && counts)
     };
-    if let Some(now) = StatedSession::of(&out) {
-        state.sent_origin = Some(now.origin);
-        state.sent_media = now.media;
-        state.sent_digest = parse_origin(&out).map(|o| digest(&o.body_excluding_origin));
-        state.sent_canonical = reformed;
-    }
+    let composed = StatedSession::of(&out)
+        .map(|now| (now, parse_origin(&out).map(|o| digest(&o.body_excluding_origin))));
     let out = match reformed.then(|| canonical_form(&out)).flatten() {
         Some(canonical) => Cow::Owned(canonical),
         None => out,
     };
+    if let Some((now, composed_digest)) = composed {
+        state.sent_origin = Some(now.origin);
+        state.sent_media = now.media;
+        state.sent_digest = composed_digest;
+        state.sent_canonical = reformed;
+        state.sent_description = Some(out.to_vec());
+    }
     if matches!(out, Cow::Borrowed(_)) && reordered.is_none() && laid.is_none() {
         return body;
     }
@@ -437,7 +470,7 @@ fn note_crossing(call: &mut Call, from: &str, sdp: &[u8], order: Option<Vec<Opti
 /// the peer's, or none the stack can read.
 fn answer_layout_on(state: &LegSdpSession, answers: Answers<'_>, sdp: &[u8]) -> Option<Layout> {
     match answers {
-        Answers::Nothing => None,
+        Answers::Nothing | Answers::Given | Answers::Unread => None,
         Answers::Crossed(p) => Some(answer_layout(sdp, &p.media, Some(&p.order))),
         Answers::Offer(offer) => {
             let offer = StatedSession::of(offer)?;
@@ -505,6 +538,7 @@ pub fn opened(invite: &OutboundSipEffect, author: Author<'_>) -> LegSdpSession {
         sent_origin: Some(stated.origin),
         sent_media: stated.media,
         sent_digest: Some(digest(&origin.body_excluding_origin)),
+        sent_description: Some(sdp.to_vec()),
         author_origin: matches!(author, Author::Leg(_)).then(|| origin.value().to_string()),
         session_author: match author {
             Author::Leg(from) => Some(from.to_string()),
@@ -542,7 +576,7 @@ fn is_session_author(state: &LegSdpSession, author: Author<'_>, session_id: &str
 
 /// Whether `sdp`, its author's own continuation of the session `state`
 /// carries, states a version past `absorbed` — the `o=` value of the
-/// author's last offer the stack answered itself — where that offer's version
+/// author's last version no other leg received — where that version
 /// lies above the one the peer holds: the peer never received it, so what it
 /// receives is restated to continue what it holds (RFC 3264 §8).
 fn skips_absorbed(state: &LegSdpSession, sdp: &[u8], absorbed: Option<&str>) -> bool {
@@ -627,31 +661,56 @@ pub fn note_answered_here(call: &mut Call, leg_id: &str, req: &SipRequest) {
     }
 }
 
-/// Record that the stack answered `offer`, received from `leg_id`'s peer,
-/// itself — refused it or answered it locally — so no other leg received its
-/// version ([`call::LegSdpSession::absorbed_origin`]).
+/// Record that no other leg received the version of `offer`, received from
+/// `leg_id`'s peer: the stack answered it itself — refused it or answered it
+/// locally — or sent the far party what it holds in its place
+/// ([`call::LegSdpSession::absorbed_origin`]).
 pub fn note_absorbed_offer(call: &mut Call, leg_id: &str, offer: &[u8]) {
     if let (Some(origin), Some(leg)) = (parse_origin(offer), leg_mut(call, leg_id)) {
         leg.sdp_session.absorbed_origin = Some(origin.value().to_string());
     }
 }
 
+/// The description last sent on `leg_id`'s dialog, byte for byte, which a
+/// response whose description the peer ignores carries in place of `sdp`
+/// ([`Answers::Given`]); `None` where none is held. `sdp`, where `author`'s
+/// peer wrote it as a version of the held session above the held one, is a
+/// version that peer spent and the far party never receives
+/// ([`note_absorbed_offer`]).
+fn held_repeat(call: &mut Call, leg_id: &str, author: Author<'_>, sdp: &[u8]) -> Option<Vec<u8>> {
+    let held = leg_ref(call, leg_id)?.sdp_session.sent_description.clone()?;
+    if let Author::Leg(from) = author {
+        let spent = match (parse_origin(sdp), parse_origin(&held)) {
+            (Some(now), Some(was)) => {
+                now.identifies_same_session(&was) && now.session_version > was.session_version
+            }
+            _ => false,
+        };
+        if spent {
+            note_absorbed_offer(call, from, sdp);
+        }
+    }
+    Some(held)
+}
+
 /// `sdp`, written by the peer of `from` and going to `to`, in the stream order
 /// of `to`'s description the stack last restated toward `from`, or `None`
 /// where that description was not `to`'s (or not restated or laid out at
-/// all); with it, where each of `sdp`'s m-lines went ([`author_order`]).
+/// all), an m-line rejected in a slot `to` never described as `undescribed`
+/// says; with it, where each of `sdp`'s m-lines went ([`author_order`]).
 fn in_restated_author_order(
     call: &Call,
     from: &str,
     to: &str,
     sdp: &[u8],
+    undescribed: Undescribed,
 ) -> Option<(Vec<u8>, Vec<Option<u32>>)> {
     let state = &leg_ref(call, from)?.sdp_session;
     if state.sent_slots_author.as_deref() != Some(to) || state.sent_slots.is_empty() {
         return None;
     }
-    let reordered = in_author_order(sdp, &state.sent_slots)?;
-    Some((reordered, author_order(sdp, &state.sent_slots)?))
+    let reordered = in_author_order(sdp, &state.sent_slots, undescribed)?;
+    Some((reordered, author_order(sdp, &state.sent_slots, undescribed)?))
 }
 
 /// Whether a description by `author` under `key` (the count of the exchanges

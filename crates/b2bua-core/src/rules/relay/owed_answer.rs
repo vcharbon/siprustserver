@@ -88,7 +88,7 @@ pub(crate) fn ack_answer_on_leg(
         dialog.as_ref(),
         author,
         Carried::InDialog,
-        deferred.as_deref().map_or(Answers::Nothing, Answers::Offer),
+        deferred.as_deref().map_or(Answers::Unread, Answers::Offer),
         sdp.to_vec(),
         Some(DescriptionAt::whole(sdp.len())),
         policy,

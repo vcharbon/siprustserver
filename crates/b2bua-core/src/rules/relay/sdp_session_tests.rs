@@ -209,11 +209,19 @@ fn a_failure_response_body_stays_outside_the_session() {
     assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &next), next);
 }
 
-/// With three parties sharing one sess-id, the far party's answer goes back
-/// in the order of the author restated toward the leg it came from — named by
-/// that leg, not guessed from the sess-id.
+/// A video-only description: `origin`, its one stream on `port`.
+fn video(origin: &str, port: u16) -> String {
+    format!(
+        "v=0\r\no={origin}\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video {port} RTP/AVP 96\r\n"
+    )
+}
+
+/// With three parties sharing one sess-id, the far party's next description
+/// goes back in the order of the author restated toward the leg it came from
+/// — named by that leg, not guessed from the sess-id — with the m-line that
+/// author never described after its own (RFC 3264 §8.1).
 #[test]
-fn the_answer_goes_back_through_the_leg_it_came_from() {
+fn the_far_description_goes_back_through_the_leg_it_came_from() {
     let mut c = call();
     let av = "v=0\r\no=- 0 0 IN IP4 192.0.2.2\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\nm=video 20002 RTP/AVP 96\r\n";
     send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, av);
@@ -223,12 +231,15 @@ fn the_answer_goes_back_through_the_leg_it_came_from() {
         "a",
         Author::Leg("b-2"),
         Carried::InDialog,
-        &sdp("- 0 0 IN IP4 192.0.2.3", 30000),
+        &video("- 0 0 IN IP4 192.0.2.3", 30000),
     );
-    assert!(spliced.ends_with("m=audio 30000 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\n"), "{spliced}");
-    let answer = "v=0\r\no=- 0 0 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\n";
-    let to_author = send(&mut c, "b-2", Author::Leg("a"), Carried::InDialog, answer);
-    assert!(to_author.ends_with("m=audio 10002 RTP/AVP 0\r\n"), "{to_author}");
+    assert!(spliced.ends_with("m=audio 0 RTP/AVP 0\r\nm=video 30000 RTP/AVP 96\r\n"), "{spliced}");
+    let next = "v=0\r\no=- 0 0 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=video 10002 RTP/AVP 96\r\n";
+    let to_author = send(&mut c, "b-2", Author::Leg("a"), Carried::InDialog, next);
+    assert!(
+        to_author.ends_with("m=video 10002 RTP/AVP 96\r\nm=audio 0 RTP/AVP 0\r\n"),
+        "{to_author}"
+    );
 }
 
 /// A stated version at the top of its range has no next one: the description
@@ -261,9 +272,9 @@ fn the_slot_map_only_serves_the_restated_author() {
         "a",
         Author::Leg("b-2"),
         Carried::InDialog,
-        &sdp("media 404 1 IN IP4 192.0.2.4", 40000),
+        &video("media 404 1 IN IP4 192.0.2.4", 40000),
     );
-    let alice = "v=0\r\no=alice 101 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\n";
+    let alice = "v=0\r\no=alice 101 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\nm=video 10004 RTP/AVP 96\r\n";
     send(&mut c, "b-1", Author::Leg("a"), Carried::Opening, alice);
     assert_eq!(
         send(&mut c, "b-1", Author::Leg("a"), Carried::InDialog, alice),
@@ -272,8 +283,8 @@ fn the_slot_map_only_serves_the_restated_author() {
     );
     assert!(
         send(&mut c, "b-2", Author::Leg("a"), Carried::InDialog, alice)
-            .ends_with("m=audio 10002 RTP/AVP 0\r\n"),
-        "to the media server: its one stream"
+            .ends_with("m=video 10004 RTP/AVP 96\r\nm=audio 10002 RTP/AVP 0\r\n"),
+        "to the media server: its own stream first"
     );
 }
 

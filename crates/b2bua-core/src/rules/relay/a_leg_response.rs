@@ -13,6 +13,8 @@ use crate::effects::{
     Provenance,
 };
 
+use super::sdp_session::Answers;
+
 /// Build a UAS response on the a-leg's inbound INVITE (toward alice). `to_tag`
 /// pins the stable a-facing dialog tag; `contact` is stamped only where
 /// [`response_states_own_contact`] states it for an INVITE response (a 3xx /
@@ -78,15 +80,14 @@ pub fn response_to_a_leg(
         .clone()
         .map(|our_tag| call::DialogId { our_tag, peer_tag: call.a_leg_invite.from_tag.clone() });
     let description = super::description_in(&body, content_type.as_ref(), &extra_headers);
+    let answers = answers_invite_offer(call, a_leg_invite, dialog.as_ref());
     let body = super::sdp_session::continue_on_leg(
         call,
         &a_leg,
         dialog.as_ref(),
         author,
         super::sdp_session::Carried::of(&Method::Invite, Some(status), false),
-        a_leg_invite.sdp().map_or(super::sdp_session::Answers::Nothing, |offer| {
-            super::sdp_session::Answers::Offer(offer)
-        }),
+        answers,
         body,
         description,
         // An opening description (the INVITE's own responses) consults no policy.
@@ -150,6 +151,23 @@ pub fn response_to_a_leg(
         leg_id: Some("a".to_string()),
         provenance,
     })
+}
+
+/// The caller's offer a response to her INVITE answers on her dialog `dialog`
+/// (RFC 3264 §6): the INVITE's, until a reliable provisional that left there
+/// carried the answer (RFC 3262 §5), after which the response's description
+/// is one she ignores ([`Answers::Given`]).
+fn answers_invite_offer<'a>(
+    call: &Call,
+    a_leg_invite: &'a SipRequest,
+    dialog: Option<&call::DialogId>,
+) -> Answers<'a> {
+    let Some(offer) = a_leg_invite.sdp() else { return Answers::Nothing };
+    let cseq = i64::from(a_leg_invite.cseq().seq());
+    match dialog {
+        Some(d) if b2bua_sdk::open_offer::answer_shown(call, &d.our_tag, cseq) => Answers::Given,
+        _ => Answers::Offer(offer),
+    }
 }
 
 /// Whether a provisional of `status` toward the a-leg's initial INVITE is

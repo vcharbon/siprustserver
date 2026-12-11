@@ -26,7 +26,7 @@ use sip_message::{
     rewrite_connection_and_ports, sdp_media_equivalent, sdp_range, sipfrag, sniff, stamp_session,
     validate_sdp_body, BuildHeldSdpOptions, Bytes, FormatPreference, HeaderProjection,
     InDialogRequest, InviteRequest, Method, SipMessage, SipParser, SipParserLimits, SipRequest,
-    SipResponse, SipResponseTagged,
+    SipResponse, SipResponseTagged, Undescribed,
 };
 
 /// FNV-1a over every outcome's label and `Debug` form: stable across runs and
@@ -554,9 +554,10 @@ pub fn description(a: &[u8], b: &[u8], d: &mut Digest) {
         d.note("restated-own", &restate_own_session(b, &stated));
         d.note("restated-own-again", &restate_own_session_again(b, &stated));
         if let Some(r) = restated {
-            d.note("author-order", &in_author_order(&r.sdp, &r.slots));
+            d.note("author-order", &in_author_order(&r.sdp, &r.slots, Undescribed::Follows));
         }
     }
-    d.note("author-order-gaps", &in_author_order(a, &[None, Some(u32::MAX), Some(0)]));
+    let gaps = [None, Some(u32::MAX), Some(0)];
+    d.note("author-order-gaps", &in_author_order(a, &gaps, Undescribed::Dropped));
     d.note("stamp", &(stamp_session(a, 0), stamp_session(a, u64::MAX)));
 }

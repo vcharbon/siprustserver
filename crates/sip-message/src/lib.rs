@@ -142,7 +142,7 @@ pub use sdp_layout::{answer_layout, held_layout, Layout};
 pub use sdp_session::{
     author_order, in_author_order, laid_out, restate_laid, restate_laid_again, restate_own_session,
     restate_own_session_again, restate_session, restate_session_again, stamp_session, under_origin,
-    Restated, StatedSession,
+    Restated, StatedSession, Undescribed,
 };
 pub use serializer::{message_summary, serialize, sip_summary};
 pub use sip_str::{SharedText, SipStr};

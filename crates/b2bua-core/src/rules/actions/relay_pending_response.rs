@@ -139,6 +139,7 @@ impl ActionExecutor<'_> {
                 our_tag: shown_tag_of(&pending).unwrap_or_default(),
                 peer_tag,
             });
+        let answers = answers_relayed_offer(call, r, &pending);
         let relay_body = match &holder {
             RecordHolder::Retired(_) => r.body.clone(),
             RecordHolder::Dialog(_) => relay::continue_on_leg(
@@ -147,10 +148,7 @@ impl ActionExecutor<'_> {
                 dialog.as_ref(),
                 relay::Author::Leg(source_leg_id),
                 relay::Carried::answering(&Method::from_wire(&r.cseq_method), status),
-                pending
-                    .offer_crossed
-                    .as_deref()
-                    .map_or(relay::Answers::Nothing, relay::Answers::Crossed),
+                answers,
                 r.body.clone(),
                 relay::description_in(&r.body, r.content_type.as_ref(), &transparent_headers),
                 self.config.sdp_form.as_ref(),
@@ -273,5 +271,29 @@ impl ActionExecutor<'_> {
             self.retire(call, fx, Scope::Transaction { leg_id: source_leg_id, cseq: r.cseq_num });
         }
         call::helpers::close_record(call, source_leg_id, holder, r.cseq_num);
+    }
+}
+
+/// The originator's offer `r`, a response to the relayed request `pending`,
+/// answers (RFC 3264 §6): the one the request carried as it crossed, unread
+/// where it crossed as none the stack could read, until a reliable
+/// provisional of that re-INVITE that left on the originator's dialog carried
+/// the answer (RFC 3262 §5), after which the response's description is one
+/// the originator ignores ([`relay::Answers::Given`]).
+fn answers_relayed_offer<'a>(
+    call: &Call,
+    r: &Relaying<'_>,
+    pending: &'a RequestRecord,
+) -> relay::Answers<'a> {
+    let answered = r.cseq_method == "INVITE"
+        && pending.offered
+        && shown_tag_of(pending).is_some_and(|shown| {
+            b2bua_sdk::open_offer::answer_shown(call, &shown, pending.inbound_cseq)
+        });
+    match pending.offer_crossed.as_deref() {
+        _ if answered => relay::Answers::Given,
+        Some(crossed) => relay::Answers::Crossed(crossed),
+        None if pending.offered => relay::Answers::Unread,
+        None => relay::Answers::Nothing,
     }
 }

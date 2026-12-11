@@ -16,6 +16,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
             proptest::option::of(any::<u64>()),
             proptest::option::of("[a-z0-9 .]{1,40}"),
             any::<bool>(),
+            proptest::option::of(proptest::collection::vec(any::<u8>(), 0..64)),
         ),
         (
             any::<bool>(),
@@ -32,13 +33,14 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
                 session_author,
                 session_id,
                 (restated, exchanges_opened, has_restated),
-                (sent_digest, absorbed_origin, sent_canonical),
+                (sent_digest, absorbed_origin, sent_canonical, sent_description),
                 (restated_in_place, author_origin, peer_described),
             )| {
                 LegSdpSession {
                     sent_origin,
                     sent_digest,
                     sent_canonical,
+                    sent_description,
                     absorbed_origin,
                     sent_media,
                     sent_slots,

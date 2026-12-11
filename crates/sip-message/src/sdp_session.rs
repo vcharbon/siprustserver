@@ -8,8 +8,8 @@
 //! up (§8), every m-line it was shown kept at its position (§8, §8.2), each of
 //! the author's streams in the slot of the same media type where one is live.
 //! What the far party then describes comes back to the author in the author's
-//! own stream order, without the slots the author never described (§6: an
-//! answer carries exactly the offer's m-lines). Every byte a rewrite does not
+//! own stream order, the m-lines the author never described after the
+//! author's own (§8.1). Every byte a rewrite does not
 //! change leaves as written, text fields that are no UTF-8 included
 //! (`sdp_octets`).
 //!
@@ -267,16 +267,33 @@ fn first_free(queue: Option<&mut VecDeque<usize>>, slots: &[Option<u32>]) -> Opt
     queue.front().copied()
 }
 
+/// What [`in_author_order`] does with an m-line at port 0 in a slot the author
+/// never described.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undescribed {
+    /// Kept after the author's streams: a description that is no answer
+    /// leaves with every m-line its writer wrote (RFC 3264 §8).
+    Follows,
+    /// Taken out: the description answers an offer of the author's that the
+    /// stack laid out with that m-line, its own padding (RFC 3264 §6).
+    Dropped,
+}
+
 /// `sdp`, described by the far party of a dialog whose last restatement
 /// carried `slots`, in the stream order of the author of that restatement, or
 /// `None` where it already is: the stream in the slot carrying the author's
-/// stream `j` becomes its `j`-th, a rejected slot the author never described is
-/// taken out, and any other stream (live in a slot the author never described,
-/// or past the last slot) follows in order as a stream the far party adds.
-pub fn in_author_order(sdp: &[u8], slots: &[Option<u32>]) -> Option<Vec<u8>> {
+/// stream `j` becomes its `j`-th, and every other m-line (in a slot the author
+/// never described, or past the last slot) follows in the far party's order,
+/// as new streams follow the existing ones (RFC 3264 §8.1), but one at port 0
+/// in a slot the author never described where `undescribed` drops it.
+pub fn in_author_order(
+    sdp: &[u8],
+    slots: &[Option<u32>],
+    undescribed: Undescribed,
+) -> Option<Vec<u8>> {
     let text = sdp_octets::decode(sdp)?;
     let described = Sections::of(&text)?;
-    let kept = author_order_of(sdp, &described.media, slots);
+    let kept = author_order_of(sdp, &described.media, slots, undescribed);
     let unchanged =
         kept.len() == described.media.len() && kept.iter().enumerate().all(|(i, &k)| i == k);
     if unchanged {
@@ -295,12 +312,16 @@ pub fn in_author_order(sdp: &[u8], slots: &[Option<u32>]) -> Option<Vec<u8>> {
 }
 
 /// For each m-line of `sdp`, its position in what [`in_author_order`] makes
-/// of it under `slots`, `None` for one it takes out; `None` where `sdp` is no
-/// readable description.
-pub fn author_order(sdp: &[u8], slots: &[Option<u32>]) -> Option<Vec<Option<u32>>> {
+/// of it under `slots` and `undescribed`, `None` for one it takes out; `None`
+/// where `sdp` is no readable description.
+pub fn author_order(
+    sdp: &[u8],
+    slots: &[Option<u32>],
+    undescribed: Undescribed,
+) -> Option<Vec<Option<u32>>> {
     let text = sdp_octets::decode(sdp)?;
     let described = Sections::of(&text)?;
-    let kept = author_order_of(sdp, &described.media, slots);
+    let kept = author_order_of(sdp, &described.media, slots, undescribed);
     let mut order = vec![None; described.media.len()];
     for (to, &from) in kept.iter().enumerate() {
         if let Some(at) = order.get_mut(from) {
@@ -311,16 +332,24 @@ pub fn author_order(sdp: &[u8], slots: &[Option<u32>]) -> Option<Vec<Option<u32>
 }
 
 /// The positions of `media`, `sdp`'s m-sections, in the order
-/// [`in_author_order`] puts them under `slots`.
-fn author_order_of(sdp: &[u8], media: &[Section<'_>], slots: &[Option<u32>]) -> Vec<usize> {
+/// [`in_author_order`] puts them under `slots` and `undescribed`.
+fn author_order_of(
+    sdp: &[u8],
+    media: &[Section<'_>],
+    slots: &[Option<u32>],
+    undescribed: Undescribed,
+) -> Vec<usize> {
     let ports: Vec<Option<i64>> =
         parse_sdp_body(sdp).map(|d| d.media.iter().map(|m| m.port).collect()).unwrap_or_default();
+    let dropped = |i: usize| {
+        undescribed == Undescribed::Dropped && ports.get(i).copied().flatten() == Some(0)
+    };
     let mut ordered: Vec<(u32, usize)> = Vec::new();
     let mut added: Vec<usize> = Vec::new();
     for i in 0..media.len() {
         match slots.get(i).copied().flatten() {
             Some(j) => ordered.push((j, i)),
-            None if ports.get(i).copied().flatten() == Some(0) => {}
+            None if dropped(i) => {}
             None => added.push(i),
         }
     }
@@ -548,28 +577,47 @@ mod tests {
         assert_eq!(restate_session(NEW_AUTHOR, &in_media), None);
     }
 
-    /// RFC 3264 §6: the answer to the restated offer comes back to its author
-    /// with exactly the author's m-lines, in the author's order.
+    /// The far party's description comes back to the author in the author's
+    /// order; an m-line in a slot the author never described, rejected
+    /// included, follows the author's (RFC 3264 §8.1).
     #[test]
-    fn the_far_answer_returns_in_the_author_order() {
-        let answer = b"v=0\r\no=a 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\n";
+    fn the_far_description_returns_in_the_author_order() {
+        let answer = b"v=0\r\no=a 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\na=inactive\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\n";
+        let follows = |slots: &[Option<u32>]| in_author_order(answer, slots, Undescribed::Follows);
         assert_eq!(
-            text(in_author_order(answer, &[None, Some(0)]).unwrap()),
-            "v=0\r\no=a 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\n"
+            text(follows(&[None, Some(0)]).unwrap()),
+            "v=0\r\no=a 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\nm=video 0 RTP/AVP 96\r\na=inactive\r\n"
         );
-        assert!(text(in_author_order(answer, &[Some(1), Some(0)]).unwrap()).ends_with(
-            "t=0 0\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\nm=video 0 RTP/AVP 96\r\n"
+        assert!(text(follows(&[Some(1), Some(0)]).unwrap()).ends_with(
+            "t=0 0\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\nm=video 0 RTP/AVP 96\r\na=inactive\r\n"
         ));
-        assert_eq!(in_author_order(answer, &[Some(0), Some(1)]), None, "already in order");
+        assert_eq!(follows(&[Some(0), Some(1)]), None, "already in order");
     }
 
-    /// Where each m-line goes: by its slot, out where rejected in no slot of
-    /// the author's, after the author's where live in none.
+    /// An answer to an offer the stack laid out comes back without the
+    /// m-line rejected in the slot the author never described: the stack's
+    /// padding of that offer (RFC 3264 §6).
+    #[test]
+    fn an_answer_returns_without_the_padding_of_its_offer() {
+        let answer = b"v=0\r\no=a 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\n";
+        assert_eq!(
+            text(in_author_order(answer, &[None, Some(0)], Undescribed::Dropped).unwrap()),
+            "v=0\r\no=a 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\n"
+        );
+    }
+
+    /// Where each m-line goes: by its slot, then those in no slot of the
+    /// author's in the far party's order, one rejected there out where
+    /// dropped.
     #[test]
     fn the_author_order_names_each_m_lines_new_position() {
-        let offer = b"v=0\r\no=a 1 3 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 8\r\nm=video 0 RTP/AVP 96\r\nm=video 5000 RTP/AVP 96\r\n";
-        assert_eq!(author_order(offer, &[Some(0), None]), Some(vec![Some(0), None, Some(1)]));
-        assert_eq!(author_order(offer, &[Some(1), Some(0)]), Some(vec![Some(1), Some(0), Some(2)]));
+        let offer = b"v=0\r\no=a 1 3 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\nm=audio 4000 RTP/AVP 8\r\nm=video 5000 RTP/AVP 96\r\n";
+        let follows = |slots: &[Option<u32>]| author_order(offer, slots, Undescribed::Follows);
+        assert_eq!(follows(&[None, Some(0)]), Some(vec![Some(1), Some(0), Some(2)]));
+        assert_eq!(follows(&[Some(1), Some(0)]), Some(vec![Some(1), Some(0), Some(2)]));
+        assert_eq!(follows(&[Some(0), Some(1)]), Some(vec![Some(0), Some(1), Some(2)]));
+        let dropped = author_order(offer, &[None, Some(0)], Undescribed::Dropped);
+        assert_eq!(dropped, Some(vec![None, Some(0), Some(1)]));
     }
 
     /// A layout keeps the `o=` line and places the streams it names, an
@@ -595,7 +643,7 @@ mod tests {
     fn a_stream_the_far_party_adds_follows_the_authors() {
         let offer = b"v=0\r\no=a 1 3 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video 5000 RTP/AVP 96\r\nm=audio 4000 RTP/AVP 8\r\n";
         assert_eq!(
-            text(in_author_order(offer, &[None, Some(0)]).unwrap()),
+            text(in_author_order(offer, &[None, Some(0)], Undescribed::Dropped).unwrap()),
             "v=0\r\no=a 1 3 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 8\r\nm=video 5000 RTP/AVP 96\r\n"
         );
     }

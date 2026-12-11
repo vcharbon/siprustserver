@@ -11,7 +11,7 @@ use sip_message::header::{HeaderName, Via};
 use sip_message::sdp_session::StatedSession;
 use sip_message::{
     in_author_order, restate_session, CustomParser, SdpOrigin, SipMessage, SipParser,
-    SipParserLimits, SipRequest, SipResponse, SipStr,
+    SipParserLimits, SipRequest, SipResponse, SipStr, Undescribed,
 };
 
 /// A description reordered for its author whose streams are all taken out
@@ -19,12 +19,13 @@ use sip_message::{
 /// character of its session-level text, multi-byte or not.
 #[test]
 fn a_reordered_description_keeps_its_last_character() {
+    let dropped = Undescribed::Dropped;
     let multibyte = "v=0\r\no=a 1 1 IN IP4 192.0.2.1\r\ns=€\nm=audio 0 RTP/AVP 0";
-    let out = in_author_order(multibyte.as_bytes(), &[]).expect("a reordered description");
+    let out = in_author_order(multibyte.as_bytes(), &[], dropped).expect("a reordered description");
     assert_eq!(String::from_utf8(out).unwrap(), "v=0\r\no=a 1 1 IN IP4 192.0.2.1\r\ns=€");
 
     let ascii = "v=0\r\no=a 1 1 IN IP4 192.0.2.1\r\ns=x\nm=audio 0 RTP/AVP 0";
-    let out = in_author_order(ascii.as_bytes(), &[]).expect("a reordered description");
+    let out = in_author_order(ascii.as_bytes(), &[], dropped).expect("a reordered description");
     assert_eq!(String::from_utf8(out).unwrap(), "v=0\r\no=a 1 1 IN IP4 192.0.2.1\r\ns=x");
 }
 
