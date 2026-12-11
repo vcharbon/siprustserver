@@ -67,7 +67,9 @@ fn offer_waits_for_ack(leg: &Leg) -> bool {
 
 /// The answer the caller's `ack` gives, as it leaves on `leg_id`'s confirmed
 /// dialog inside the PRACK of the offer deferred to it, its session state
-/// continued there; `None` when the ACK carries no description.
+/// continued there, laid on that offer (RFC 3264 §6); `None` when the ACK
+/// carries no description or the dialog defers no offer to it
+/// ([`offer_deferred_to_ack`]).
 pub(crate) fn ack_answer_on_leg(
     call: &mut Call,
     leg_id: &str,
@@ -81,14 +83,14 @@ pub(crate) fn ack_answer_on_leg(
     let deferred = confirmed.and_then(|d| match &d.owed_answer {
         Some(OwedAnswer::DeferredToAck { offer, .. }) => Some(offer.clone()),
         _ => None,
-    });
+    })?;
     Some(continue_on_leg(
         call,
         leg_id,
         dialog.as_ref(),
         author,
         Carried::InDialog,
-        deferred.as_deref().map_or(Answers::Unread, Answers::Offer),
+        Answers::Offer(&deferred),
         sdp.to_vec(),
         Some(DescriptionAt::whole(sdp.len())),
         policy,
