@@ -846,8 +846,10 @@ dependencies = [
  "callshapes",
  "e2e-model",
  "scenario-harness",
+ "serde",
  "serde_json",
  "sip-message",
+ "sip-pcap",
  "tokio",
 ]
 

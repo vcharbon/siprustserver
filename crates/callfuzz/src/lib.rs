@@ -27,7 +27,8 @@
 //! scenario's own. The verdict is that ending (the record's
 //! `producer_verdict`), the RFC audit, the reap and the records. [`seal`]
 //! stamps the seed into each call's Call-ID and records the draw; [`join()`]
-//! joins a run's `call-outcome.v1` records back to their draws.
+//! joins a run's `call-outcome.v1` records back to their draws. [`out`] is a
+//! run's output, the same four files whatever lane ran it.
 //!
 //! [`ActorCall`]: scenario_harness::actor::ActorCall
 //! [`ActorScenario`]: scenario_harness::actor::ActorScenario
@@ -45,6 +46,7 @@ pub mod identity;
 pub mod join;
 pub mod media;
 mod nat;
+pub mod out;
 pub mod payload;
 mod perturb;
 mod quiet;

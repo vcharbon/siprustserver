@@ -1,0 +1,157 @@
+//! The one writer of a run's four files, whatever lane feeds it: checks
+//! declared with what they judged, findings, then each call's datagrams.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use super::finding::{seed_text, signature, Finding, Section};
+use super::message::{Datagram, Message};
+use super::read::RunFiles;
+use super::verdict::{call_of, Run, Verdict};
+
+/// The passing calls of one shape a run keeps, at most, beside its failing
+/// ones of that shape: what the call looks like when it passes.
+pub const SAMPLES_PER_SHAPE: usize = 3;
+
+/// The commands a lane prints a call's ladder and replays it with, each a
+/// template: `{dir}` stands for the run's directory, `{seed}` for the call's
+/// seed.
+#[derive(Debug, Clone, Default)]
+pub struct Commands {
+    pub ladder: Option<String>,
+    pub replay: Option<String>,
+}
+
+/// Which calls `messages.jsonl` keeps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Keep {
+    /// Every call a finding names, and up to [`SAMPLES_PER_SHAPE`] passing
+    /// calls of each shape a finding names.
+    #[default]
+    Failing,
+    /// Every call.
+    All,
+}
+
+/// One call's datagrams, as the lane recorded them.
+#[derive(Debug, Clone, Default)]
+pub struct Call {
+    pub seed: Option<u64>,
+    pub call_id: String,
+    pub shape: Option<String>,
+    pub datagrams: Vec<Datagram>,
+}
+
+impl Call {
+    fn key(&self) -> String {
+        self.seed.map(seed_text).unwrap_or_else(|| self.call_id.clone())
+    }
+}
+
+/// A run's output under construction. A call's findings come before its
+/// datagrams ([`Output::call`]), so a call is known failing when they come.
+pub struct Output {
+    dir: PathBuf,
+    run: Run,
+    commands: Commands,
+    keep: Keep,
+    checks: BTreeMap<String, (Section, u64)>,
+    findings: Vec<Finding>,
+    failing: BTreeSet<String>,
+    kept: Vec<(Call, bool)>,
+    samples: BTreeMap<String, usize>,
+}
+
+impl Output {
+    /// The output of `run` under `dir`, the run named after `dir`.
+    pub fn new(dir: &Path, run: Run, commands: Commands, keep: Keep) -> Self {
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Output {
+            dir: dir.to_path_buf(),
+            run: Run { run: name, ..run },
+            commands,
+            keep,
+            checks: BTreeMap::new(),
+            findings: Vec::new(),
+            failing: BTreeSet::new(),
+            kept: Vec::new(),
+            samples: BTreeMap::new(),
+        }
+    }
+
+    /// The check `name` of `section` judged `n` more: calls, requests, or
+    /// whatever its unit is. A check declared with 0 is a check that ran.
+    pub fn judged(&mut self, section: Section, name: &str, n: u64) {
+        self.checks.entry(name.to_string()).or_insert((section, 0)).1 += n;
+    }
+
+    /// Record `f`, its run, signature and commands filled in. Its check must
+    /// be declared ([`Output::judged`]): a finding no check owns names no
+    /// section.
+    pub fn finding(&mut self, f: Finding) -> Result<(), String> {
+        if !self.checks.contains_key(&f.check) {
+            return Err(format!("finding of the undeclared check {:?}", f.check));
+        }
+        let command = |template: &Option<String>| {
+            let seed = f.seed.as_deref()?;
+            let dir = self.dir.display().to_string();
+            template.as_ref().map(|t| t.replace("{dir}", &dir).replace("{seed}", seed))
+        };
+        let f = Finding {
+            run: self.run.run.clone(),
+            sig: signature(&f),
+            ladder: f.ladder.clone().or_else(|| command(&self.commands.ladder)),
+            replay: f.replay.clone().or_else(|| command(&self.commands.replay)),
+            ..f
+        };
+        self.failing.extend(call_of(&f).map(str::to_string));
+        self.findings.push(f);
+        Ok(())
+    }
+
+    /// The datagrams of `call`, kept as [`Keep`] says.
+    pub fn call(&mut self, call: Call) {
+        let failing = self.failing.contains(&call.key());
+        let sample = !failing && {
+            let shape = call.shape.clone().unwrap_or_default();
+            let taken = self.samples.entry(shape).or_default();
+            *taken += 1;
+            *taken <= SAMPLES_PER_SHAPE
+        };
+        if failing || sample || self.keep == Keep::All {
+            self.kept.push((call, failing));
+        }
+    }
+
+    /// Write `verdict.json`, `findings.jsonl`, `messages.jsonl` and
+    /// `TRIAGE.md` under the run's directory; the verdict written.
+    pub fn write(self) -> std::io::Result<Verdict> {
+        let failing_shapes: BTreeSet<&str> =
+            self.findings.iter().filter_map(|f| f.shape.as_deref()).collect();
+        let shown = |call: &Call, failing: bool| {
+            failing
+                || self.keep == Keep::All
+                || failing_shapes.contains(call.shape.as_deref().unwrap_or_default())
+        };
+        let mut messages = Vec::new();
+        for (call, _) in self.kept.iter().filter(|(c, failing)| shown(c, *failing)) {
+            let seed = call.seed.map(seed_text);
+            let mut datagrams: Vec<&Datagram> = call.datagrams.iter().collect();
+            datagrams.sort_by_key(|d| d.t_ms);
+            messages
+                .extend(datagrams.iter().map(|d| Message::of(seed.as_deref(), &call.call_id, d)));
+        }
+        let verdict = Verdict::of(self.run, &self.checks, &self.findings);
+        let files = RunFiles { verdict, findings: self.findings, messages };
+        std::fs::create_dir_all(&self.dir)?;
+        files.write(&self.dir)?;
+        Ok(files.verdict)
+    }
+}
+
+/// `items` as JSON lines.
+pub(super) fn jsonl<T: Serialize>(items: &[T]) -> String {
+    items.iter().map(|i| serde_json::to_string(i).map(|l| l + "\n").unwrap_or_default()).collect()
+}
