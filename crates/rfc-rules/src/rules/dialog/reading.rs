@@ -9,19 +9,31 @@ use crate::rules::correlation::Parties;
 use crate::verdict::{Decision, Finding, RuleId};
 use crate::wire::{Kind, Msg};
 
-use super::message_facts::{record_route_set, remote_tag_of, set_if_empty};
+use super::message_facts::{local_tag_of, record_route_set, remote_tag_of, set_if_empty};
 use super::target::PendingTarget;
 
-/// One user agent's view of ONE dialog. Spelled out as a struct so the three
-/// parts can never swap places.
+/// One user agent's view of ONE dialog, its Call-ID and both tags (RFC 3261
+/// §12): a UAS that answers one INVITE under several tags holds a dialog per
+/// tag. Spelled out as a struct so the parts can never swap places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct DialogKey<'a> {
     /// The user agent whose dialog this is ([`Parties`]): a party sending from
     /// one socket and listening on another holds one dialog, not two.
     agent: &'a str,
     call_id: &'a str,
+    /// The agent's own dialog tag, `""` before it has minted one (a UAS
+    /// before its first tagged response).
+    local_tag: &'a str,
     /// The PEER's dialog tag, `""` before the peer has minted one.
     remote_tag: &'a str,
+}
+
+impl DialogKey<'_> {
+    /// The keys whose state a dialog first seen under this one inherits, in
+    /// order: the UAC's view before its peer's tag, the UAS's before its own.
+    fn untagged(self) -> [Self; 2] {
+        [Self { remote_tag: "", ..self }, Self { local_tag: "", ..self }]
+    }
 }
 
 /// What the establishing exchange fixed for one dialog, as one agent saw it.
@@ -156,13 +168,14 @@ impl<'a> Reading<'a> {
     /// judged against what the dialog was BEFORE it.
     fn absorb(&mut self, mi: usize, msg: &'a Msg, agent: &'a str, sent: bool) {
         let remote_tag = remote_tag_of(msg, sent);
-        let key = DialogKey { agent, call_id: msg.call_id.as_str(), remote_tag };
+        let local_tag = local_tag_of(msg, sent);
+        let key = DialogKey { agent, call_id: msg.call_id.as_str(), local_tag, remote_tag };
         // A tag first seen now inherits what the pending state fixed: the
-        // establishing INVITE the UAC sent before its peer had a tag.
-        if !remote_tag.is_empty() && !self.dialogs.contains_key(&key) {
-            let pending =
-                self.dialogs.get(&DialogKey { remote_tag: "", ..key }).cloned().unwrap_or_default();
-            self.dialogs.insert(key, pending);
+        // establishing INVITE the UAC sent before its peer had a tag, or the
+        // one the UAS took before it minted its own.
+        if !(remote_tag.is_empty() || local_tag.is_empty()) && !self.dialogs.contains_key(&key) {
+            let pending = key.untagged().iter().find_map(|k| self.dialogs.get(k)).cloned();
+            self.dialogs.insert(key, pending.unwrap_or_default());
         }
         let dialog = self.dialogs.entry(key).or_default();
         let establishing = match &msg.kind {
