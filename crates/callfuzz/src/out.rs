@@ -11,12 +11,12 @@
 //! - `findings.jsonl`, one [`Finding`] per failed check, a call's or the
 //!   run's: `run`, `sig`, `check`, `clause`, `shape`, `phase`, `step`,
 //!   `rule`, `expected`, `observed`, `seed`, `call_id`, `draw`, `ladder`,
-//!   `replay`. `sig` ([`signature`]) hashes check, clause, rule and step,
-//!   counters stripped: one failure mode is one signature across calls and
-//!   runs.
+//!   `replay`. `sig` ([`signature`]) hashes check, clause, rule and step
+//!   (a timeout's step left out), counters stripped: one failure mode is one
+//!   signature across calls and runs.
 //! - `messages.jsonl`, one [`Message`] per datagram of the calls [`Keep`]
-//!   keeps (every failing call and a few passing ones of a failing shape, or
-//!   every call): `seed`, `call_id`, `t_ms`, `leg`, `src`, `dst`, `fault`
+//!   keeps (every failing call, or every call): `seed`, `call_id`, `t_ms`,
+//!   `leg`, `src`, `dst`, `fault`
 //!   (`dup`, `late`, `dropped` or null), `kind`, `method`, `status`, `cseq`,
 //!   `headers`, `body`, and the exact bytes as `raw` (or `head` and
 //!   `body_b64`, or `raw_b64`, for bytes that are no UTF-8).
@@ -47,20 +47,24 @@ mod ladder;
 mod message;
 mod pcap;
 mod read;
+mod record;
 mod triage;
 mod verdict;
 mod writer;
 
 pub use baseline::{new_against, row as signature_row};
-pub use finding::{parse_seed, seed_text, signature, strip_counters, Finding, Section};
+pub use finding::{
+    parse_seed, seed_text, signature, signature_step, strip_counters, Finding, Section, TIMEOUT,
+};
 pub use ingest::ingest;
 pub use ladder::ladder;
 pub use message::{Datagram, Fault, Header, Message};
 pub use pcap::capture;
 pub use read::{RunFiles, FINDINGS, MESSAGES, TRIAGE, VERDICT};
+pub use record::{record_findings, OUTCOME};
 pub use triage::render as triage;
 pub use verdict::{Counts, Run, Signature, Verdict};
-pub use writer::{Call, Commands, Keep, Output, SAMPLES_PER_SHAPE};
+pub use writer::{Call, Commands, Keep, Output};
 
 #[cfg(test)]
 mod tests;

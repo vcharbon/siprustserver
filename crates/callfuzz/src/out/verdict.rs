@@ -43,6 +43,8 @@ pub struct Signature {
     pub check: String,
     pub clause: String,
     pub rule: Option<String>,
+    /// The step as the signature reads it: none for a timeout
+    /// ([`super::finding::signature_step`]).
     pub step: Option<String>,
     /// Its findings.
     pub findings: u64,
@@ -125,7 +127,7 @@ fn signatures(findings: &[Finding]) -> Vec<Signature> {
                 check: f.check.clone(),
                 clause: f.clause.clone(),
                 rule: f.rule.clone(),
-                step: f.step.as_deref().map(super::finding::strip_counters),
+                step: super::finding::signature_step(f),
                 findings: 0,
                 calls: 0,
             };

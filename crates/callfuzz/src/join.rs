@@ -2,7 +2,6 @@
 //! as, by the Call-ID the draw stamped.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -31,8 +30,10 @@ impl FaultCosts {
 /// A run's records, each joined to its draw.
 #[derive(Debug, Default)]
 pub struct Joined {
-    /// Every record as `{record, seed, draw}`; `seed` and `draw` are null for
-    /// a record whose Call-ID no draw carries.
+    /// Every record as `{record, seed, draw, unasked, late_final}`
+    /// ([`unasked`], [`late_final`]); `seed` and `draw` are null for a record
+    /// whose Call-ID no draw carries. A failed line's findings are
+    /// [`crate::out::record_findings`].
     pub lines: Vec<Value>,
     /// The joined lines of the failed records ([`record_passed`]).
     pub failed: Vec<Value>,
@@ -53,6 +54,17 @@ pub struct Joined {
 /// its draw asked for ([`Drawn::refusals`]), its final inside the bound its
 /// draw states, widened by what its faults `costs` ([`late_final`]).
 pub fn record_passed(record: &Value, draw: Option<&Drawn>, costs: FaultCosts) -> bool {
+    unasked(record, draw).is_empty()
+        && record["producer_verdict"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("ok:") || v.starts_with("degraded:"))
+        && late_final(record, draw, costs).is_none()
+}
+
+/// The failures of `record` its draw did not ask for: all but the refused
+/// in-dialog requests [`Drawn::refusals`] names, each on the requester's
+/// side, of its method and code, and of its body when the refusal names one.
+pub fn unasked(record: &Value, draw: Option<&Drawn>) -> Vec<Value> {
     let side = |f: &Value, r: Requester| match r {
         Requester::Caller => f["leg"].is_null(),
         Requester::Callee => !f["leg"].is_null(),
@@ -68,11 +80,8 @@ pub fn record_passed(record: &Value, draw: Option<&Drawn>, costs: FaultCosts) ->
         f["kind"] == "dialog_request"
             && draw.is_some_and(|d| d.refusals.iter().any(|r| meets(f, r)))
     };
-    record["failures"].as_array().is_none_or(|f| f.iter().all(asked))
-        && record["producer_verdict"]
-            .as_str()
-            .is_some_and(|v| v.starts_with("ok:") || v.starts_with("degraded:"))
-        && late_final(record, draw, costs).is_none()
+    let failures = record["failures"].as_array().into_iter().flatten();
+    failures.filter(|f| !asked(f)).cloned().collect()
 }
 
 /// The caller's final, or the instant it stopped waiting for one, past the
@@ -114,6 +123,7 @@ pub fn join(records: &[Value], draws: &BTreeMap<String, Drawn>, costs: FaultCost
             "record": r,
             "seed": draw.map(|d| format!("{:#x}", d.seed)),
             "draw": draw.map(|d| d.desc.clone()),
+            "unasked": unasked(r, draw),
             "late_final": late.map(|(took, bound)| json!({"took_ms": took, "bound_ms": bound})),
         });
         match draw {
@@ -136,13 +146,6 @@ impl Joined {
     /// Every record joined to a draw and every draw recorded.
     pub fn complete(&self) -> bool {
         self.unjoined.is_empty() && self.undrawn.is_empty()
-    }
-
-    /// Write `joined.jsonl` and `failed.jsonl` under `dir`, one line each.
-    pub fn write(&self, dir: &Path) -> std::io::Result<()> {
-        let jsonl = |lines: &[Value]| lines.iter().map(|l| format!("{l}\n")).collect::<String>();
-        std::fs::write(dir.join("joined.jsonl"), jsonl(&self.lines))?;
-        std::fs::write(dir.join("failed.jsonl"), jsonl(&self.failed))
     }
 }
 
@@ -216,6 +219,32 @@ mod tests {
         );
         let passing = record(ids[0], "abandoned", "ok:abandoned");
         assert!(join(&[passing], &draws, FaultCosts::default()).failed.is_empty());
+    }
+
+    /// A line has findings exactly when its record failed: the drawn
+    /// refusal is left out of `unasked`, every other failure is in it.
+    #[test]
+    fn a_line_finds_what_failed_its_record() {
+        let id = "fz-0000000000000003-0-1@x";
+        let draws = BTreeMap::from([("t".to_string(), draw(3, id))]);
+        let with = |verdict: &str, failures: Value| {
+            let mut r = record(id, "answered", verdict);
+            r["failures"] = failures;
+            r
+        };
+        let asked = json!({ "kind": "dialog_request", "method": "INVITE", "code": 488 });
+        let other = json!({ "kind": "dialog_request", "method": "INVITE", "code": 500 });
+        let records = [
+            with("ok:answered", json!([asked])),
+            with("ok:answered", json!([asked, other])),
+            with("timeout", json!([])),
+        ];
+        let j = join(&records, &draws, FaultCosts::default());
+        let found: Vec<usize> =
+            j.lines.iter().map(|l| crate::out::record_findings(l).len()).collect();
+        assert_eq!(found, [0, 1, 1]);
+        assert_eq!(j.lines[1]["unasked"], json!([other]));
+        assert_eq!(j.failed, j.lines[1..]);
     }
 
     /// A refused in-dialog request the draw asked for passes; another code,

@@ -4,7 +4,8 @@
 //! and the RFC audit when it finishes. The check names and their sections
 //! are [`CHECKS`].
 
-use callfuzz::out::{Finding, Section};
+use b2bua_harness::model_gate::Head;
+use callfuzz::out::{Finding, Section, TIMEOUT};
 use scenario_harness::actor::FailedAt;
 use scenario_harness::StepError;
 
@@ -65,7 +66,7 @@ fn step_error(cause: &StepError) -> (&'static str, Option<String>, Option<String
         StepError::Timeout { who, after, awaited } => {
             let within = after.map(|d| format!(" within {} ms", d.as_millis())).unwrap_or_default();
             let observed = format!("{who} met nothing{within}");
-            ("timeout", None, Some(awaited.clone()), Some(observed))
+            (TIMEOUT, None, Some(awaited.clone()), Some(observed))
         }
         StepError::QueueClosed { who } => ("queue_closed", None, None, Some(who.clone())),
         StepError::Unparseable { who, detail } => {
@@ -100,21 +101,13 @@ pub(super) fn echo(party: &str, message: String) -> Finding {
     Finding { step: Some(party.into()), observed: Some(message), ..finding(ECHO, "cap") }
 }
 
-/// A model invariant's violation, from its head line: `model invariant
-/// <name> violated after <turn>: <detail>` or `model defect <name>:
-/// <detail>`; any other head is the observed text of a `violation`. The
-/// turn is the phase, out of the signature: its label may name the call.
+/// A model invariant's violation, from its head line ([`Head`]): its name
+/// the clause, its detail observed. The turn is the phase, out of the
+/// signature: its label may name the call.
 pub(super) fn model(head: &str) -> Finding {
-    let named = |rest: &str| rest.split_once(": ").map(|(n, d)| (n.to_string(), d.to_string()));
-    if let Some((name, detail)) = head.strip_prefix("model invariant ").and_then(named) {
-        let (name, turn) = name.split_once(" violated after ").unwrap_or((&name, ""));
-        let phase = (!turn.is_empty()).then(|| format!("after {turn}"));
-        return Finding { phase, observed: Some(detail), ..finding(MODEL, name) };
-    }
-    if let Some((name, detail)) = head.strip_prefix("model defect ").and_then(named) {
-        return Finding { observed: Some(detail), ..finding(MODEL, &name) };
-    }
-    Finding { observed: Some(head.to_string()), ..finding(MODEL, "violation") }
+    let Head { name, turn, detail } = Head::read(head);
+    let phase = turn.map(|turn| format!("after {turn}"));
+    Finding { phase, observed: Some(detail), ..finding(MODEL, &name) }
 }
 
 /// A panic the reap check raised, by its first line.

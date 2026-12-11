@@ -1,14 +1,16 @@
 //! The writer fed from JSON lines, for a lane whose judge is no Rust test: a
-//! `head` line first, then `judged`, `finding` and `call` lines in the
-//! writer's order (a call's findings before its datagrams).
+//! `head` line first, then `judged`, `finding`, `record` and `call` lines in
+//! the writer's order (a call's findings before its datagrams).
 
 use std::path::Path;
 
 use serde::Deserialize;
+use serde_json::Value;
 use sip_message::payload::Payload;
 
 use super::finding::{parse_seed, Finding, Section};
 use super::message::{Datagram, Fault};
+use super::record::record_findings;
 use super::verdict::{Run, Verdict};
 use super::writer::{Call, Commands, Keep, Output};
 
@@ -40,10 +42,12 @@ enum Line {
         n: u64,
     },
     Finding(Box<Finding>),
+    /// A joined line of a call-outcome record: its findings
+    /// ([`record_findings`]), none when it passed.
+    Record(Box<Value>),
     Call {
         seed: Option<String>,
         call_id: String,
-        shape: Option<String>,
         datagrams: Vec<DatagramLine>,
     },
 }
@@ -74,13 +78,16 @@ pub fn ingest(dir: &Path, lines: &str) -> Result<Verdict, String> {
         match serde_json::from_str(text).map_err(|e| at(e.to_string()))? {
             Line::Judged { section, check, n } => out.judged(section, &check, n),
             Line::Finding(f) => out.finding(*f).map_err(at)?,
-            Line::Call { seed, call_id, shape, datagrams } => {
+            Line::Record(line) => {
+                record_findings(&line).into_iter().try_for_each(|f| out.finding(f)).map_err(at)?
+            }
+            Line::Call { seed, call_id, datagrams } => {
                 let seed = seed
                     .map(|text| parse_seed(&text).ok_or_else(|| at(format!("seed {text:?}"))))
                     .transpose()?;
                 let datagrams =
                     datagrams.into_iter().map(datagram).collect::<Result<_, _>>().map_err(at)?;
-                out.call(Call { seed, call_id, shape, datagrams });
+                out.call(Call { seed, call_id, datagrams });
             }
         }
     }

@@ -64,19 +64,35 @@ pub fn parse_seed(text: &str) -> Option<u64> {
     }
 }
 
+/// The clause of a wait that met nothing. Which party's wait gives up first
+/// on one stalled call is chance, so a timeout's signature leaves its step
+/// out ([`signature_step`]).
+pub const TIMEOUT: &str = "timeout";
+
 /// The signature of `f`: the stable hash of its check, clause, rule and
-/// step, each with its counters stripped ([`strip_counters`]), as 16 hex
-/// digits. Two calls failing the same way share it, whichever run they ran
-/// in; no per-call token (a tag, a seed, an address) enters it.
+/// step ([`signature_step`]), each with its counters stripped
+/// ([`strip_counters`]), as 16 hex digits. Two calls failing the same way
+/// share it, whichever run they ran in; no per-call token (a tag, a seed, an
+/// address) enters it.
 pub fn signature(f: &Finding) -> String {
+    let step = signature_step(f);
     let fields = [
         f.check.as_str(),
         f.clause.as_str(),
         f.rule.as_deref().unwrap_or(""),
-        f.step.as_deref().unwrap_or(""),
+        step.as_deref().unwrap_or(""),
     ];
     let key: Vec<String> = fields.iter().map(|s| strip_counters(s)).collect();
     format!("{:016x}", stable_hash(&key.join("\u{1f}")))
+}
+
+/// The step of `f` as its signature reads it, counters stripped: none for a
+/// [`TIMEOUT`], whose step stays in its finding alone.
+pub fn signature_step(f: &Finding) -> Option<String> {
+    if strip_counters(&f.clause) == TIMEOUT {
+        return None;
+    }
+    f.step.as_deref().map(strip_counters)
 }
 
 /// `s` without its counters: each `#` followed by digits loses both
@@ -110,16 +126,39 @@ mod tests {
         }
     }
 
+    fn wrong_status(step: &str) -> Finding {
+        Finding { clause: "wrong_status".into(), ..finding(step, "") }
+    }
+
     /// The step's counters and what was observed leave the signature alone;
     /// another step, clause or check is another signature.
     #[test]
     fn one_failure_mode_is_one_signature() {
-        let sig = signature(&finding("alice:ring#0@early", "tag=a1"));
-        assert_eq!(sig, signature(&finding("alice:ring#3@early", "tag=b7")));
+        let sig = signature(&wrong_status("alice:ring#0@early"));
+        let observed =
+            Finding { observed: Some("tag=b7".into()), ..wrong_status("alice:ring#3@early") };
+        assert_eq!(sig, signature(&observed));
         assert_eq!(sig.len(), 16);
-        assert_ne!(sig, signature(&finding("bob:ring#0@early", "tag=a1")));
-        let other_clause = Finding { clause: "wrong_status".into(), ..finding("alice:ring#0", "") };
-        assert_ne!(signature(&finding("alice:ring#0", "")), signature(&other_clause));
+        assert_ne!(sig, signature(&wrong_status("bob:ring#0@early")));
+        assert_ne!(
+            signature(&finding("alice:ring#0", "")),
+            signature(&wrong_status("alice:ring#0"))
+        );
+        let check = Finding { check: "echo".into(), ..wrong_status("alice:ring#0@early") };
+        assert_ne!(sig, signature(&check));
+    }
+
+    /// A timeout is one signature whichever party's wait gave up: its step
+    /// stays in the finding, out of the hash.
+    #[test]
+    fn a_timeout_signs_without_its_step() {
+        let alice = finding("alice:ring#0@early", "");
+        let bob = finding("bob:bye#2@merged", "");
+        assert_eq!(signature(&alice), signature(&bob));
+        assert_eq!(signature_step(&alice), None);
+        assert_eq!(signature_step(&wrong_status("bob:bye#2")).as_deref(), Some("bob:bye"));
+        let other_rule = Finding { rule: Some("r".into()), ..bob };
+        assert_ne!(signature(&alice), signature(&other_rule));
     }
 
     #[test]

@@ -356,7 +356,7 @@ async fn fuzz_one(config: FuzzConfig, faults: Faults, echo: u64, i: u64) -> Judg
         Some(sut) => output::datagrams(&entries, sut, &parties),
         None => Vec::new(),
     };
-    let call = Call { seed: Some(seed), call_id, shape: Some(label), datagrams };
+    let call = Call { seed: Some(seed), call_id, datagrams };
     Judged { stage, findings, call }
 }
 

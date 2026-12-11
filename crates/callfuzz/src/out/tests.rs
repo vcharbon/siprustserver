@@ -23,11 +23,10 @@ fn datagram(t_ms: u64, raw: &str, fault: Option<Fault>) -> Datagram {
     }
 }
 
-fn call(seed: u64, shape: &str) -> Call {
+fn call(seed: u64) -> Call {
     Call {
         seed: Some(seed),
         call_id: format!("c{seed}"),
-        shape: Some(shape.into()),
         datagrams: vec![datagram(20, BUSY, Some(Fault::Late)), datagram(10, INVITE, None)],
     }
 }
@@ -46,8 +45,9 @@ fn finding(seed: u64, check: &str, step: &str) -> Finding {
     }
 }
 
-/// An output of seed 1 and 2 failing the same way on shape `a`, a run-level
-/// SUT-internal finding, and passing calls: five of shape `a`, one of `b`.
+/// An output of seed 1 and 2 failing the same way, seed 2's finding naming
+/// its seed unpadded, a run-level SUT-internal finding, and six passing
+/// calls.
 fn output(dir: &std::path::Path, keep: Keep) -> Output {
     let run =
         Run { lane: "test".into(), seed: seed_text(7), asked: 8, placed: 8, ..Run::default() };
@@ -59,13 +59,14 @@ fn output(dir: &std::path::Path, keep: Keep) -> Output {
     out.judged(Section::BlackBox, "scenario", 8);
     out.judged(Section::SutInternal, "reaped", 1);
     out.finding(finding(1, "scenario", "alice:ring#0@early")).unwrap();
-    out.finding(finding(2, "scenario", "alice:ring#4@early")).unwrap();
+    let unpadded =
+        Finding { seed: Some("0x2".into()), ..finding(2, "scenario", "alice:ring#4@early") };
+    out.finding(unpadded).unwrap();
     out.finding(Finding { check: "reaped".into(), clause: "calls".into(), ..Finding::default() })
         .unwrap();
-    for seed in [1, 2, 10, 11, 12, 13, 14] {
-        out.call(call(seed, "a"));
+    for seed in [1, 10, 2, 11, 12, 13, 14, 20] {
+        out.call(call(seed));
     }
-    out.call(call(20, "b"));
     out
 }
 
@@ -76,11 +77,11 @@ fn seeds(files: &RunFiles) -> Vec<String> {
 }
 
 /// The four files land under the directory and read back: each finding
-/// carries the run, its signature and the lane's commands for its seed;
-/// the failing calls and three passing calls of the failing shape keep
-/// their datagrams in time order, a passing call of another shape none.
+/// carries the run, its signature, its seed padded and the lane's commands
+/// for that seed; the failing calls keep their datagrams in time order, a
+/// passing call none.
 #[test]
-fn the_writer_keeps_failing_calls_and_samples_of_their_shape() {
+fn the_writer_keeps_the_failing_calls_alone() {
     let dir = scratch("run-1");
     let verdict = output(&dir, Keep::Failing).write().unwrap();
     assert_eq!((verdict.verdict.as_str(), verdict.failed), ("FINDINGS", 2));
@@ -96,8 +97,9 @@ fn the_writer_keeps_failing_calls_and_samples_of_their_shape() {
         Some(format!("ladder {} 0x0000000000000001", dir.display()).as_str())
     );
     assert_eq!(f.replay.as_deref(), Some("REPLAY=0x0000000000000001 run"));
+    assert_eq!(files.findings[1].seed, Some(seed_text(2)), "a seed spelled one way");
     assert_eq!(files.findings[2].replay, None, "a run-level finding names no call");
-    let expected: Vec<String> = [1, 2, 10, 11, 12].map(seed_text).into();
+    let expected: Vec<String> = [1, 2].map(seed_text).into();
     assert_eq!(seeds(&files), expected);
     let first: Vec<(u64, Option<Fault>)> =
         files.messages_of(1).iter().map(|m| (m.t_ms, m.fault)).collect();
@@ -140,7 +142,10 @@ fn ingested_lines_write_the_same_files() {
         serde_json::json!({"head": {"run": {"lane": "test", "seed": "0x7"}, "replay": "R {seed}"}}),
         serde_json::json!({"judged": {"section": "black_box", "check": "scenario", "n": 2}}),
         serde_json::json!({"finding": {"check": "scenario", "clause": "c", "seed": "0x0000000000000001"}}),
-        serde_json::json!({"call": {"seed": "0x1", "call_id": "c1", "shape": null, "datagrams": [
+        serde_json::json!({"judged": {"section": "black_box", "check": OUTCOME, "n": 2}}),
+        serde_json::json!({"record": {"seed": "0x3", "record": {"producer_verdict": "timeout"}}}),
+        serde_json::json!({"record": {"seed": "0x4", "record": {"producer_verdict": "ok:answered"}}}),
+        serde_json::json!({"call": {"seed": "0x1", "call_id": "c1", "datagrams": [
             {"t_ms": 5, "leg": "bob", "src": "192.0.2.1:1", "dst": "192.0.2.2:2", "fault": "dup", "raw": INVITE}
         ]}}),
     ];
@@ -149,6 +154,9 @@ fn ingested_lines_write_the_same_files() {
     assert_eq!((verdict.verdict.as_str(), verdict.run.lane.as_str()), ("FINDINGS", "test"));
     let files = RunFiles::load(&dir).unwrap();
     assert_eq!(files.findings[0].replay.as_deref(), Some("R 0x0000000000000001"));
+    let outcome: Vec<(&str, Option<&str>)> =
+        files.findings[1..].iter().map(|f| (f.clause.as_str(), f.seed.as_deref())).collect();
+    assert_eq!(outcome, [("ending", Some(seed_text(3).as_str()))], "a passing record finds none");
     assert_eq!(files.messages[0].bytes().unwrap(), INVITE.as_bytes());
     assert_eq!(files.messages[0].fault, Some(Fault::Dup));
     let late = format!(
