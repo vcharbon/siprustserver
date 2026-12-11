@@ -4,6 +4,8 @@
 use super::*;
 use crate::types::RecvDisposition::{Delivered, LossModel};
 
+mod bounds;
+
 /// The SUT's description of its one session at `sess-version` `version`.
 fn sut_description(version: u32) -> String {
     AUDIO_OFFER.replace("o=alice 424242 1", &format!("o=alice 424242 {version}"))
