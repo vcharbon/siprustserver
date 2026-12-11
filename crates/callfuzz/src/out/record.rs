@@ -10,7 +10,7 @@ use super::finding::Finding;
 pub const OUTCOME: &str = "outcome";
 
 /// The findings of a joined line (`{record, seed, draw, unasked,
-/// late_final}`, [`crate::join`]): its ending when the call does not accept
+/// late_final}`, [`crate::join()`]): its ending when the call does not accept
 /// it (`producer_verdict` neither `ok:` nor `degraded:`), each failure of
 /// `unasked`, and its `late_final`. A passing line has none.
 pub fn record_findings(line: &Value) -> Vec<Finding> {
