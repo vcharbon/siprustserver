@@ -152,7 +152,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                         status_code: None,
                         reason: Some("cancel_crossing".into()),
                     },
-                    RuleAction::DestroyLeg { leg_id: b, headers: vec![] },
+                    RuleAction::DestroyLeg { headers: ctx.call.cancel_reason_sent(&b), leg_id: b },
                 ])
             },
         ),

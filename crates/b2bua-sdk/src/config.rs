@@ -328,11 +328,14 @@ pub struct B2buaConfig {
     /// [`RelayPolicy`]: sip_message::generators::RelayPolicy
     pub relay_policy: sip_message::generators::RelayPolicy,
     /// How a CANCEL this stack mints toward a pending leg restates the
-    /// canceller's `Reason` (RFC 3326 §2): verbatim by default.
+    /// canceller's `Reason` (RFC 3326 §2): verbatim by default. A BYE ending
+    /// a dialog whose 2xx crossed that CANCEL states the lines it carried.
     pub relayed_cancel_reason: crate::release_reason::CancelReason,
     /// The `Reason` (RFC 3326) on every BYE of a release the stack makes on
     /// its own, never one a peer's BYE or CANCEL asked for, where no other
-    /// `Reason` is stated. `None` (the default) states none.
+    /// `Reason` is stated: a BYE ending a dialog whose 2xx crossed this
+    /// stack's CANCEL states it only where that CANCEL carried none. `None`
+    /// (the default) states none.
     pub own_release_reason: Option<String>,
     /// **Default SDP source** (a service parameter). A canned SDP body a service
     /// rule can source (via `ctx.config`) to originate a deliberate *fake-offer*
