@@ -75,17 +75,22 @@ export const optionsAcrossLegs = (facts: RunFacts): boolean => {
  * Whether the BYE the stray `s` names reached its leg's actor where its sender
  * may send one (RFC 3261 §15): after a final to an INVITE that actor received,
  * or after an INVITE it took from that sender, the early dialog's UAC. The BYE
- * is the one the leg received under the stray's CSeq number, else the one its
- * step claimed. False where the run states no such BYE.
+ * is the one the leg received under the stray's CSeq number; for a stray its
+ * step claims, every BYE of that leg no other step claimed. False where the run
+ * states no such BYE.
  */
 export const byeMayEndDialog = (facts: RunFacts, s: Probe.ShapeProbe): boolean => {
   const leg = s.stray?.leg ?? facts.legOfStep.get(s.step)
   const received = leg === undefined ? [] : facts.run.receptions.get(leg) ?? []
-  const at = received.findIndex((r) =>
-    r.method === "BYE" && (s.stray === undefined ? r.step === s.step : r.cseq === s.stray.cseq)
+  const byes = received.flatMap((r, at) =>
+    r.method === "BYE" &&
+      (s.stray === undefined ? r.step === undefined || r.step === s.step : r.cseq === s.stray.cseq)
+      ? [at]
+      : []
   )
-  return at >= 0 &&
+  return byes.length > 0 && byes.every((at) =>
     received.slice(0, at).some((r) => r.method === "INVITE" || (r.cseqMethod === "INVITE" && (r.status ?? 0) >= 200))
+  )
 }
 
 /**
