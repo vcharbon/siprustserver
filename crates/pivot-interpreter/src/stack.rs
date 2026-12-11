@@ -71,7 +71,16 @@ impl ReliableProvisional {
     pub fn rack(&self) -> String {
         format!("{} {} {}", self.rseq, self.cseq, self.cseq_method)
     }
+
+    /// What names it among the copies a leg receives: its early dialog, its
+    /// RSeq and the CSeq of the request it answers (RFC 3262 §3, §7.2).
+    fn key(&self) -> ProvisionalKey {
+        (self.to_tag.clone(), self.rseq, self.cseq)
+    }
 }
+
+/// A reliable provisional's [`ReliableProvisional::key`].
+type ProvisionalKey = (Option<String>, u32, u32);
 
 /// An INVITE as its responses name it: its Call-ID and CSeq number. A CSeq
 /// number alone names no transaction across two calls on one leg.
@@ -130,8 +139,12 @@ pub struct LegStack {
     /// discards (§17.1.3) while the transaction it was owed stays open.
     finalled: BTreeSet<u32>,
     /// Reliable provisionals this leg RECEIVED and has not PRACKed, oldest
-    /// first: what an `RAck` is built out of (RFC 3262 §7.2).
+    /// first: what an `RAck` is built out of (RFC 3262 §7.2). Each one once,
+    /// however many copies of it arrive.
     unacknowledged: Vec<ReliableProvisional>,
+    /// The reliable provisionals this leg has PRACKed: a copy of one arriving
+    /// later is owed no second PRACK.
+    acknowledged: BTreeSet<ProvisionalKey>,
     /// The RSeq of the last reliable provisional this leg SIGHTED, sent or
     /// received — what `${leg:<id>.rseq}` publishes. It is one number per leg,
     /// so a leg ringing several forks at once reads the newest.
@@ -209,6 +222,7 @@ impl LegStack {
             received: Vec::new(),
             finalled: BTreeSet::new(),
             unacknowledged: Vec::new(),
+            acknowledged: BTreeSet::new(),
             last_rseq: None,
             early: Vec::new(),
             ids: 0,
