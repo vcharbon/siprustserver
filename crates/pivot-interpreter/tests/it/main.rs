@@ -12,4 +12,5 @@ mod lane_events;
 mod mscml_echo;
 mod plan_compilation;
 mod recording_bytes;
+mod relayed_refusal;
 mod run_ladder;

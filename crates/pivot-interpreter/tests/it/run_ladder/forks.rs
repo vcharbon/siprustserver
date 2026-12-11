@@ -9,7 +9,7 @@ use super::*;
 /// It relays the dialled Request-URI userpart onto the b-leg — which the 18x
 /// route decision alone does not do — so a `ruri-pos` claim still matches the
 /// callee it names.
-async fn reliable_provisional_scene(name: &str) -> B2buaScene {
+pub(super) async fn reliable_provisional_scene(name: &str) -> B2buaScene {
     B2buaScene::with_b2bua(name, |bob_port| {
         B2buaSut::builder(std::sync::Arc::new(
             b2bua::decision::ScriptedDecisionEngine::builder()
