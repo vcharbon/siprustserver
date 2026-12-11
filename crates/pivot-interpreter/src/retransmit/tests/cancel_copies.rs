@@ -41,10 +41,10 @@ fn cancel_ladder(ours: &[(&[u8], u64)], copies_us: &[u64]) -> Vec<Failure> {
 
 /// A system re-sends its CANCEL when a provisional to the INVITE reaches it
 /// after the CANCEL left: here a 100 sent 80 ms after the CANCEL arrived,
-/// well before any Timer E rung, and the copy that follows it.
+/// well before any Timer E rung, and the copy that follows it 20 ms later.
 #[test]
 fn a_copy_per_provisional_after_the_cancel_is_no_mismatch() {
-    let charged = cancel_ladder(&[(CANCEL_OK, 10_000), (TRYING, 80_000)], &[120_000]);
+    let charged = cancel_ladder(&[(CANCEL_OK, 10_000), (TRYING, 80_000)], &[100_000]);
     assert!(charged.is_empty(), "one copy for the one 100: {charged:#?}");
 }
 

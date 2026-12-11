@@ -65,6 +65,16 @@ const TWO_HOPS: Duration = Duration::from_millis(30);
 /// the fake clock fires rungs on time, so it changes nothing there.
 const LATE_RUNG_SLACK: Duration = Duration::from_millis(250);
 
+/// Whether a rung that arrived `gap_us` after the one before it (or the
+/// claim) fired on `wait`: no earlier than [`TWO_HOPS`] before it, what the
+/// two vantages may disagree by, and no later than [`LATE_RUNG_SLACK`] after
+/// it, a timer firing late on a loaded host.
+fn on_its_interval(gap_us: u64, wait: Duration) -> bool {
+    let wait_us = wait.as_micros() as u64;
+    gap_us.saturating_add(TWO_HOPS.as_micros() as u64) >= wait_us
+        && gap_us <= wait_us.saturating_add(LATE_RUNG_SLACK.as_micros() as u64)
+}
+
 /// What ends a ladder, by the class of the datagram that opened it.
 ///
 /// Each variant is one RFC sentence about when retransmissions CEASE, and they
@@ -161,9 +171,6 @@ struct StepLadder {
     /// ends its Timer E rungs (RFC 3261 §17.1.2.2), however early the
     /// INVITE's final closed the window.
     cancel_final_us: Option<u64>,
-    /// On a CANCEL ladder, how many provisionals to the INVITE it names our
-    /// side sent after it arrived: each may draw one copy of the CANCEL.
-    provisionals_since: u32,
     /// The schedule the RFC puts on `claimed`'s emitter ([`pacing_of`]):
     /// its class's, or [`Schedule::once`] where the class rides no timer of its
     /// own and its repeats are drawn.
@@ -275,7 +282,11 @@ impl StepLadder {
     /// Whether the only rungs missing from a paced expect-side ladder are those
     /// due within [`LATE_RUNG_SLACK`] before the closer we sent: the PRACK of
     /// a reliable provisional, or the final of a non-INVITE request or a
-    /// CANCEL. Every rung due earlier arrived, and no copy beyond `owed`.
+    /// CANCEL. Copy k is rung k: it arrived no later than [`LATE_RUNG_SLACK`]
+    /// past its due time, which counts from the copy before it (the claim for
+    /// the first), as a timer re-armed at each firing does. A rung missing is
+    /// due from the one before it on the schedule, and only one due inside the
+    /// slack before the closer may be. No copy beyond `owed`.
     fn missed_only_late_rungs(&self, owed: u32) -> bool {
         let stopper = matches!(self.closer, Closer::Prack { .. } | Closer::Final | Closer::Cancel);
         if self.side != LadderSide::Expect
@@ -286,39 +297,74 @@ impl StepLadder {
         {
             return false;
         }
-        let Some(dwell) = self.dwell() else { return false };
-        self.observed >= rungs_within(&self.pacing, dwell.saturating_sub(LATE_RUNG_SLACK))
+        let Some(closed_us) = self.closed_us else { return false };
+        let slack_us = LATE_RUNG_SLACK.as_micros() as u64;
+        let mut previous_us = self.claimed_us;
+        let mut copies = self.repeats_us.iter();
+        for rung in 1..=owed {
+            let Some(wait) = self.pacing.interval(rung) else { return false };
+            let due_us = previous_us.saturating_add(wait.as_micros() as u64);
+            previous_us = match copies.next() {
+                Some(&at_us) if at_us <= due_us.saturating_add(slack_us) => at_us,
+                None if due_us.saturating_add(slack_us) >= closed_us => due_us,
+                Some(_) | None => return false,
+            };
+        }
+        true
     }
 
-    /// Note a response our side sent on a CANCEL ladder's call and CSeq: the
-    /// CANCEL's own final, or a provisional to the INVITE it names.
+    /// Note our final to a CANCEL ladder's own CANCEL: what ends its Timer E.
     fn note_our_response(&mut self, status: Option<u16>, cseq_method: &str, at_us: u64) {
-        match status {
-            Some(status) if status >= 200 && cseq_method == "CANCEL" => {
-                self.cancel_final_us.get_or_insert(at_us);
-            }
-            Some(status) if status < 200 && cseq_method == "INVITE" => {
-                self.provisionals_since += 1;
-            }
-            _ => {}
+        if status.is_some_and(|status| status >= 200) && cseq_method == "CANCEL" {
+            self.cancel_final_us.get_or_insert(at_us);
         }
     }
 
-    /// Whether the copies of an expect-side CANCEL beyond `owed` are its own
-    /// transaction's: at most the Timer E rungs until the CANCEL's own final,
-    /// or the run's end where none was sent (RFC 3261 §17.1.2.2), plus one
-    /// copy per provisional to the INVITE our side sent after the CANCEL
-    /// arrived — a system may re-send its CANCEL on each, a 100 included. A
-    /// CANCEL on another branch is another message and never counts here.
-    fn copies_of_its_own_transaction(&self, owed: u32, run_end_us: u64) -> bool {
+    /// Whether every copy of an expect-side CANCEL, once more came than
+    /// `owed`, is one its own transaction accounts for, read off when it
+    /// arrived:
+    ///
+    /// - a copy one of our provisionals to the INVITE drew, inside
+    ///   [`TWO_HOPS`] after it, one copy each (`provisionals_us`, those sent
+    ///   from [`TWO_HOPS`] before the claim on, so one crossing the CANCEL
+    ///   counts) — a system may re-send its CANCEL on each, a 100 included;
+    /// - otherwise a Timer E rung (RFC 3261 §17.1.2.2) on its interval from
+    ///   the rung before it, or the claim ([`on_its_interval`]), arriving no
+    ///   later than [`TWO_HOPS`] after the CANCEL's own final (the run's end
+    ///   where none was sent).
+    ///
+    /// A CANCEL on another branch is another message and never counts here.
+    fn copies_of_its_own_transaction(
+        &self,
+        owed: u32,
+        run_end_us: u64,
+        provisionals_us: &[u64],
+    ) -> bool {
         if self.side != LadderSide::Expect || self.closer != Closer::Cancel || self.observed <= owed
         {
             return false;
         }
-        let end_us = self.cancel_final_us.unwrap_or(run_end_us);
-        let Some(ran) = end_us.checked_sub(self.claimed_us) else { return false };
-        let rungs = rungs_within(&self.pacing, Duration::from_micros(ran));
-        self.observed <= rungs + self.provisionals_since
+        let hops_us = TWO_HOPS.as_micros() as u64;
+        let end_us = self.cancel_final_us.map_or(run_end_us, |at| at.saturating_add(hops_us));
+        let mut drew = vec![false; provisionals_us.len()];
+        let mut rung = 0;
+        let mut previous_us = self.claimed_us;
+        for &at_us in &self.repeats_us {
+            let drawn_by = provisionals_us.iter().zip(drew.iter_mut()).find(|(&sent_us, used)| {
+                !**used && sent_us < at_us && at_us <= sent_us.saturating_add(hops_us)
+            });
+            if let Some((_, used)) = drawn_by {
+                *used = true;
+                continue;
+            }
+            rung += 1;
+            let Some(wait) = self.pacing.interval(rung) else { return false };
+            if at_us > end_us || !on_its_interval(at_us.saturating_sub(previous_us), wait) {
+                return false;
+            }
+            previous_us = at_us;
+        }
+        true
     }
 
     /// Whether a 2xx ladder its emitter's own BYE closed ran on past that BYE
@@ -363,6 +409,19 @@ impl StepLadder {
 #[derive(Debug, Default)]
 pub struct Repeats {
     ladders: Vec<StepLadder>,
+    /// Every provisional to an INVITE our side sent, claimed by a ladder or
+    /// not: each may draw one copy of a CANCEL the system sent for that
+    /// INVITE ([`StepLadder::copies_of_its_own_transaction`]).
+    provisionals: Vec<SentProvisional>,
+}
+
+/// A provisional to an INVITE our side sent, and when.
+#[derive(Debug)]
+struct SentProvisional {
+    leg: String,
+    call_id: Option<String>,
+    cseq: Option<u32>,
+    at_us: u64,
 }
 
 impl Repeats {
@@ -432,7 +491,6 @@ impl Repeats {
             closed_by_emitters_bye: false,
             acked_us: None,
             cancel_final_us: None,
-            provisionals_since: 0,
             pacing: pacing_of(raw),
             repeats_us: Vec::new(),
         });
@@ -468,6 +526,14 @@ impl Repeats {
         let status = sip_message::sniff::resp_status(raw);
         let method = sip_message::sniff::cseq_method_label(raw);
         let req_method = sip_message::sniff::req_method(raw);
+        if status.is_some_and(|s| s < 200) && method == "INVITE" {
+            self.provisionals.push(SentProvisional {
+                leg: leg.to_string(),
+                call_id: sip_message::sniff::call_id(raw),
+                cseq,
+                at_us,
+            });
+        }
         for ladder in self.ladders.iter_mut() {
             if ladder.leg != leg || !ladder.counts() || !ladder.same_dialog(raw) {
                 continue;
@@ -595,6 +661,19 @@ impl Repeats {
             && ack.observed <= ack.declared
     }
 
+    /// When our side sent each provisional to the INVITE the CANCEL ladder
+    /// `cancel` names, from [`TWO_HOPS`] before its claim on: those the system
+    /// received after its CANCEL left, each of which may draw a copy of it.
+    fn provisionals_drawing(&self, cancel: &StepLadder) -> Vec<u64> {
+        let from_us = cancel.claimed_us.saturating_sub(TWO_HOPS.as_micros() as u64);
+        self.provisionals
+            .iter()
+            .filter(|p| p.leg == cancel.leg && p.call_id == cancel.call_id && p.cseq == cancel.cseq)
+            .map(|p| p.at_us)
+            .filter(|&at_us| at_us >= from_us)
+            .collect()
+    }
+
     /// The INVITE final an ACK ladder acknowledges — ours or the SUT's: same
     /// dialog, same transaction, on the same leg. `None` where no step claimed
     /// it, in which case the wire drew nothing this side can count.
@@ -670,7 +749,11 @@ impl Repeats {
                     || ladder.raced_the_closer(expected)
                     || ladder.missed_only_late_rungs(expected)
                     || ladder.ran_on_past_its_bye(expected, run_end_us)
-                    || ladder.copies_of_its_own_transaction(expected, run_end_us)
+                    || ladder.copies_of_its_own_transaction(
+                        expected,
+                        run_end_us,
+                        &self.provisionals_drawing(ladder),
+                    )
                     || self.acked_crossing_copies(ladder, expected)
                     || self.reproduced_captured_reacks(ladder, expected)
                 {
