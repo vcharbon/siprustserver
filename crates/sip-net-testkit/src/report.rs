@@ -519,4 +519,53 @@ mod tests {
         assert_eq!(pos.get(&5), Some(&2), "arrival stamp of the 200 → entry 2");
         assert_eq!(pos.get(&0), None, "a bind stamp maps to no entry");
     }
+
+    fn sent_ok(from: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
+        Stamped {
+            event: SignalingNetworkEvent::SendResult {
+                bind_key: from.to_string(),
+                outcome: crate::contracts::SendOutcome::Ok,
+            },
+            seq,
+            at_ms: seq,
+        }
+    }
+
+    fn lost(from: &str, to: &str, raw: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
+        Stamped {
+            event: SignalingNetworkEvent::SendLost {
+                bind_key: from.to_string(),
+                to: to.parse().unwrap(),
+                msg: raw.as_bytes().to_vec(),
+            },
+            seq,
+            at_ms: seq,
+        }
+    }
+
+    /// A send toward a peer outside the recording left whole; its re-sends
+    /// below the recording, lost after the send returned, are each an entry of
+    /// their own, undelivered. A copy lost inside its own send is that send's.
+    #[test]
+    fn a_resend_lost_after_its_send_returned_is_its_own_entry() {
+        let invite = "INVITE sip:b SIP/2.0\r\n";
+        let bye = "BYE sip:b SIP/2.0\r\n";
+        let evs = vec![
+            bind(A, 0),
+            send(A, B, invite, 1),
+            sent_ok(A, 2),
+            lost(A, B, invite, 3),
+            lost(A, B, invite, 4),
+            send(A, B, bye, 5),
+            lost(A, B, bye, 6),
+            sent_ok(A, 7),
+        ];
+        let seen: Vec<(u64, bool, Option<RecvNote>)> =
+            to_sip_entries(&evs).iter().map(|e| (e.seq, e.delivered, e.recv_note)).collect();
+        let lost = Some(RecvNote::LossModel);
+        assert_eq!(
+            seen,
+            vec![(1, true, None), (3, false, lost), (4, false, lost), (5, false, lost)]
+        );
+    }
 }
