@@ -113,9 +113,7 @@ async fn an_ack_answer_with_fewer_m_lines_reaches_the_offerer_with_them_rejected
 /// her PRACKs. alice then sends an audio+video UPDATE offer on fork 1's early
 /// dialog and an audio-only one under the same `o=` on fork 2's, the second
 /// before the first is answered. Fork 1's answer to her first offer reaches
-/// her with that offer's two m-lines. An offerless UPDATE on fork 1 first
-/// gives each fork's offer its own CSeq: the RFC audit pairs rounds by CSeq
-/// alone.
+/// her with that offer's two m-lines.
 #[tokio::test(start_paused = true)]
 async fn an_answer_on_one_early_dialog_keeps_its_offers_m_lines_while_another_dialog_offers() {
     let s = B2buaScene::new("sdp-m-line-count-forked-updates").await;
@@ -148,10 +146,6 @@ async fn an_answer_on_one_early_dialog_keeps_its_offers_m_lines_while_another_di
         prack.expect(200).await;
         tags.push(tag);
     }
-    let mut bare = call.send_request(InDialogMethod::Update).with_to_tag(&tags[0]).send().await;
-    s.bob.receive("UPDATE").await.respond(200, "OK").await;
-    bare.expect(200).await;
-
     let both = alice(2, &format!("{AUDIO}m=video 10002 RTP/AVP 96\r\n"));
     let mut first = call
         .send_request(InDialogMethod::Update)
