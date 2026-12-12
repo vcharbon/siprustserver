@@ -53,13 +53,41 @@ describe("receptionsOf", () => {
   })
 
   it("states a reliable provisional's RSeq and a PRACK's RAck (RFC 3262 §7.1, §7.2)", () => {
-    const reliable = line(crlf(["SIP/2.0 180 Ringing", "CSeq: 1 INVITE", "RSeq: 7", "Content-Length: 0", ""]))
+    const reliable = line(crlf(["SIP/2.0 180 Ringing", "CSeq: 1 INVITE", "Require: 100rel", "RSeq: 7", "Content-Length: 0", ""]))
     const prack = line(crlf(["PRACK sip:t@192.0.2.2 SIP/2.0", "CSeq: 2 PRACK", "RAck: 7 1 INVITE", "Content-Length: 0", ""]))
     const unreadable = line(crlf(["PRACK sip:t@192.0.2.2 SIP/2.0", "CSeq: 3 PRACK", "RAck: 7 INVITE", "Content-Length: 0", ""]))
     expect(receptionsOf(new Map([["A", [reliable, prack, unreadable]]])).get("A")).toEqual([
       { atUs: 0, status: 180, cseqMethod: "INVITE", cseq: 1, rseq: 7 },
       { atUs: 0, method: "PRACK", cseqMethod: "PRACK", cseq: 2, rack: { rseq: 7, cseq: 1, method: "INVITE" } },
       { atUs: 0, method: "PRACK", cseqMethod: "PRACK", cseq: 3 }
+    ])
+  })
+
+  it("states an RSeq only on a provisional whose Require lists 100rel (RFC 3262 §3)", () => {
+    const required = line(crlf(["SIP/2.0 183 Session Progress", "CSeq: 1 INVITE", "Require: precondition, 100rel", "RSeq: 7", "Content-Length: 0", ""]))
+    const supported = line(crlf(["SIP/2.0 180 Ringing", "CSeq: 1 INVITE", "Supported: 100rel", "RSeq: 8", "Content-Length: 0", ""]))
+    expect(receptionsOf(new Map([["A", [required, supported]]])).get("A")?.map((r) => r.rseq)).toEqual([7, undefined])
+  })
+
+  it("reads an RSeq and a RAck's numbers up to 2**32 - 1, and a RAck's method as a token (RFC 3262 §7.1, §7.2)", () => {
+    const provisional = (rseq: string) =>
+      line(crlf(["SIP/2.0 180 Ringing", "CSeq: 1 INVITE", "Require: 100rel", `RSeq: ${rseq}`, "Content-Length: 0", ""]))
+    const prack = (rack: string) => line(crlf(["PRACK sip:t@192.0.2.2 SIP/2.0", "CSeq: 2 PRACK", `RAck: ${rack}`, "Content-Length: 0", ""]))
+    const got = receptionsOf(new Map([["A", [
+      provisional("4294967295"),
+      provisional("4294967296"),
+      prack("4294967295 4294967295 INVITE"),
+      prack("4294967296 1 INVITE"),
+      prack("1 4294967296 INVITE"),
+      prack("1 1 INV/ITE")
+    ]]])).get("A")
+    expect(got?.map((r) => r.rseq ?? r.rack ?? "none")).toEqual([
+      4294967295,
+      "none",
+      { rseq: 4294967295, cseq: 4294967295, method: "INVITE" },
+      "none",
+      "none",
+      "none"
     ])
   })
 

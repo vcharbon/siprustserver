@@ -1030,41 +1030,90 @@ const answering200: Classifier.Reception = { status: 200, cseqMethod: "INVITE", 
 /** The caller of leg A sent her INVITE, CSeq 1. */
 const CALLER_INVITED = { A: [{ step: "s1", method: "INVITE", cseqMethod: "INVITE", cseq: 1 }] }
 
+/** The RAck naming leg B's reliable 180: RSeq 1 to the INVITE of CSeq 1. */
+const RACK_1 = { rseq: 1, cseq: 1, method: "INVITE" }
+
 /**
- * Leg B's callee took the INVITE (CSeq 1) at s3 and sent a reliable 180,
- * RSeq 1, at s5; the flow expects the CANCEL at s10. A PRACK no step claimed,
- * its RAck `rack`, reached the callee first; `cancelled: false` leaves the
- * CANCEL out of the run.
+ * Leg B's callee took the INVITE (CSeq 1) at s3 and sent a reliable 180 on
+ * To-tag b1, RSeq 1, at s5; the flow expects the CANCEL at s10. A PRACK no step
+ * claimed, CSeq 2 on To-tag b1, its RAck `1 1 INVITE`, reached the callee first.
+ * Each option changes one thing: `prack` and `provisional` override fields of
+ * that PRACK and of that 180; `cancel` has the CANCEL claimed by another step,
+ * by none, or left out of the run; `earlier` are received after the INVITE and
+ * before the PRACK, `later` after the PRACK and before the CANCEL.
  */
 const prackAheadOfCancel = (
-  o: { readonly rack?: { readonly rseq: number; readonly cseq: number; readonly method: string }; readonly cancelled?: boolean } = {}
-): RfcFacts =>
-  ranWith({ s3: "B", s5: "B", s10: "B" }, {
+  o: {
+    readonly prack?: Partial<Classifier.Reception>
+    readonly provisional?: Partial<Classifier.Reception>
+    readonly cancel?: "s11" | "unclaimed" | "absent"
+    readonly earlier?: ReadonlyArray<Classifier.Reception>
+    readonly later?: ReadonlyArray<Classifier.Reception>
+  } = {}
+): RfcFacts => {
+  const cancel: Classifier.Reception = { method: "CANCEL", cseqMethod: "CANCEL", cseq: 1, atUs: 400_000 }
+  const claimed = o.cancel === undefined ? [{ ...cancel, step: "s10" }] : o.cancel === "s11" ? [{ ...cancel, step: "s11" }] : []
+  return ranWith({ s3: "B", s5: "B", s7: "B", s10: "B", s11: "B" }, {
     receptions: {
       B: [
-        { step: "s3", method: "INVITE", cseqMethod: "INVITE", cseq: 1 },
-        { method: "PRACK", cseqMethod: "PRACK", cseq: 2, rack: o.rack ?? { rseq: 1, cseq: 1, method: "INVITE" } },
-        ...(o.cancelled === false ? [] : [{ step: "s10", method: "CANCEL", cseqMethod: "CANCEL", cseq: 1 }])
+        { step: "s3", method: "INVITE", cseqMethod: "INVITE", cseq: 1, atUs: 100_000 },
+        ...(o.earlier ?? []),
+        { method: "PRACK", cseqMethod: "PRACK", cseq: 2, toTag: "b1", atUs: 300_000, rack: RACK_1, ...o.prack },
+        ...(o.later ?? []),
+        ...claimed,
+        ...(o.cancel === "unclaimed" ? [cancel] : [])
       ]
     },
-    sent: { B: [{ step: "s5", status: 180, cseqMethod: "INVITE", cseq: 1, rseq: 1 }] }
+    sent: { B: [{ step: "s5", status: 180, cseqMethod: "INVITE", cseq: 1, rseq: 1, toTag: "b1", atUs: 200_000, ...o.provisional }] }
   })
+}
 const inPlaceOfCancel = (observed: string) => shape({ shape: "method-substitution", expected: "CANCEL", observed }, undefined, "s10")
+/** A PRACK no step claimed that arrived on leg B under CSeq `cseq`, as a stray of `kind`. */
+const strayPrack = (kind: "serviced-stray" | "extra-message", cseq = 2): Probe.Probe => ({
+  ...(shape(kind === "serviced-stray" ? { shape: kind, method: "PRACK", action: "auto-reacted" } : { shape: kind, method: "PRACK" }) as Probe.ShapeProbe),
+  stray: { leg: "B", cseq }
+})
 
 const SHAPE: ReadonlyArray<RfcFixture> = [
   {
     id: "prack-automatic-stray",
     named: [
-      { probe: shape({ shape: "extra-message", method: "PRACK" }) },
+      { probe: strayPrack("serviced-stray"), facts: prackAheadOfCancel() },
+      { probe: strayPrack("extra-message"), facts: prackAheadOfCancel() },
+      { probe: shape({ shape: "extra-message", method: "PRACK" }, undefined, "s10"), facts: prackAheadOfCancel() },
       { probe: inPlaceOfCancel("PRACK"), facts: prackAheadOfCancel() }
     ],
     visible: [
       { defect: "an UPDATE the flow never scripted", leftTo: undefined, probe: shape({ shape: "extra-message", method: "UPDATE" }) },
       {
+        defect: "a stray PRACK whose RAck names no reliable provisional the leg sent",
+        leftTo: undefined,
+        probe: strayPrack("serviced-stray"),
+        facts: prackAheadOfCancel({ prack: { rack: { ...RACK_1, rseq: 2 } } })
+      },
+      {
+        defect: "a stray PRACK the leg's recording does not hold",
+        leftTo: undefined,
+        probe: strayPrack("serviced-stray", 9),
+        facts: prackAheadOfCancel()
+      },
+      {
         defect: "a PRACK where the CANCEL was due, the CANCEL never arriving",
         leftTo: undefined,
         probe: inPlaceOfCancel("PRACK"),
-        facts: prackAheadOfCancel({ cancelled: false })
+        facts: prackAheadOfCancel({ cancel: "absent" })
+      },
+      {
+        defect: "a PRACK where the CANCEL was due, the CANCEL arriving for no step",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ cancel: "unclaimed" })
+      },
+      {
+        defect: "a PRACK where the CANCEL was due, the CANCEL arriving for another step",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ cancel: "s11" })
       },
       {
         defect: "an UPDATE where the CANCEL was due, the CANCEL arriving after it",
@@ -1076,7 +1125,54 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
         defect: "a PRACK whose RAck names no reliable provisional the leg sent",
         leftTo: undefined,
         probe: inPlaceOfCancel("PRACK"),
-        facts: prackAheadOfCancel({ rack: { rseq: 2, cseq: 1, method: "INVITE" } })
+        facts: prackAheadOfCancel({ prack: { rack: { ...RACK_1, rseq: 2 } } })
+      },
+      {
+        defect: "a PRACK whose RAck names another INVITE's CSeq",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ prack: { rack: { ...RACK_1, cseq: 2 } } })
+      },
+      {
+        defect: "a PRACK whose RAck names a method other than INVITE",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ prack: { rack: { ...RACK_1, method: "UPDATE" } } })
+      },
+      {
+        defect: "a PRACK whose RAck names a reliable provisional to a request other than INVITE",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ provisional: { cseqMethod: "UPDATE" } })
+      },
+      {
+        defect: "a PRACK on another early dialog than the reliable provisional's",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ prack: { toTag: "b2" } })
+      },
+      {
+        defect: "a PRACK received before the reliable provisional it names was sent",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ provisional: { atUs: 350_000 } })
+      },
+      {
+        defect: "a PRACK naming a reliable provisional a step's PRACK already acknowledged",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({
+          earlier: [{ step: "s7", method: "PRACK", cseqMethod: "PRACK", cseq: 2, toTag: "b1", atUs: 250_000, rack: RACK_1 }],
+          prack: { cseq: 3 }
+        })
+      },
+      {
+        defect: "a second PRACK no step claimed, whose RAck names no reliable provisional the leg sent",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({
+          later: [{ method: "PRACK", cseqMethod: "PRACK", cseq: 3, toTag: "b1", atUs: 350_000, rack: { ...RACK_1, rseq: 2 } }]
+        })
       }
     ]
   },
