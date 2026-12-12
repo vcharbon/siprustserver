@@ -13,9 +13,9 @@ use super::message_facts::{local_tag_of, remote_tag_of};
 
 /// `(user agent, Call-ID, peer tag, own tag)`: one dialog as one of its user
 /// agents holds it (RFC 3261 §12). [`UnknownDialog481`] keeps each agent's
-/// confirmed, accepted and ended dialogs, and the calls that carried a
-/// dialog-creating response for it, as its walk goes: a request is judged
-/// against what its taker knew before it.
+/// confirmed, accepted and ended dialogs, and the calls that carried a tagged
+/// answer it sent or took, as its walk goes: a request is judged against what
+/// its taker knew before it.
 type Dialog<'m> = (&'m str, &'m str, &'m str, &'m str);
 
 /// How long an OPEN observation must keep running past an in-dialog request
@@ -34,7 +34,7 @@ pub const UNKNOWN_DIALOG_WINDOW_US: u64 = 1_000_000;
 /// that a real UAS would refuse.
 ///
 /// The occasion is ONE in-dialog request the user agent TOOK on a call where
-/// this vantage carried at least one dialog-CREATING response for it — without
+/// this vantage carried at least one tagged answer it sent or took — without
 /// that there is nothing to say which dialogs the agent has, and the request is
 /// not an occasion at all. The agent is every socket its transactions tie on
 /// the call ([`Parties`]), so a dialog its answers created at one socket is
@@ -43,14 +43,14 @@ pub const UNKNOWN_DIALOG_WINDOW_US: u64 = 1_000_000;
 /// transaction (`Sides`).
 ///
 /// **A dialog is known by both its tags (§12), each read from the agent's
-/// side**: the peer's and the agent's own ([`Dialog`]). Read so, the key is
+/// side**: the peer's and the agent's own (`Dialog`). Read so, the key is
 /// direction-independent, and one relay face that carried both directions of
 /// a call knows both of its peers and is not charged for either. A request
 /// whose To tag is not the one the agent's answers carried names no dialog.
 ///
 /// **A non-2xx final to the establishing INVITE (sent without a To-tag) ends
-/// the early dialog it rode (§12.3)**, so a request the UAS takes after sending
-/// that final names no dialog. A dialog a 2xx accepted stays, and every other
+/// every early dialog that INVITE created (§12.3)**, whatever To tag the final
+/// carries, so a request the UAS takes after sending that final names none. A dialog a 2xx accepted stays, and every other
 /// tagged answer shows its dialog, except an answer to a CANCEL, whose tag
 /// §9.2 copies while §12.1 creates no dialog from it, and an answer to a
 /// request already on an unknown dialog. A request is judged once, at its first
@@ -76,7 +76,7 @@ pub struct UnknownDialog481;
 impl Obligation for UnknownDialog481 {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let mut confirmed: BTreeSet<Dialog<'_>> = BTreeSet::new();
-        let mut creating_seen: BTreeSet<(&str, &str)> = BTreeSet::new();
+        let mut tagged_seen: BTreeSet<(&str, &str)> = BTreeSet::new();
         // The confirmed dialogs a 2xx to an INVITE accepted: no later non-2xx
         // final ends them.
         let mut accepted: BTreeSet<Dialog<'_>> = BTreeSet::new();
@@ -122,7 +122,7 @@ impl Obligation for UnknownDialog481 {
                     }
                     let Some(branch) = branch else { continue };
                     let taker = parties.took(msg);
-                    if !creating_seen.contains(&(taker, call)) {
+                    if !tagged_seen.contains(&(taker, call)) {
                         continue; // nothing says which dialogs this endpoint has
                     }
                     let dialog = (taker, call, from_tag, to_tag);
@@ -158,7 +158,7 @@ impl Obligation for UnknownDialog481 {
                         for (agent, sent) in
                             [(parties.sent_by(msg), true), (parties.took(msg), false)]
                         {
-                            creating_seen.insert((agent, call));
+                            tagged_seen.insert((agent, call));
                             if !shows_dialog {
                                 continue;
                             }
@@ -170,9 +170,8 @@ impl Obligation for UnknownDialog481 {
                                 if invite && (200..300).contains(status) {
                                     accepted.insert(key);
                                 }
-                            } else if !accepted.contains(&key) {
-                                confirmed.remove(&key);
-                                ended.insert(key);
+                            } else {
+                                end_early_dialogs(&mut confirmed, &mut ended, &accepted, key, sent);
                             }
                         }
                     }
@@ -224,6 +223,33 @@ impl Obligation for UnknownDialog481 {
         }
         out.sort_by_key(|f| f.anchor);
         out
+    }
+}
+
+/// §12.3: the non-2xx final whose key is `final_key` ends every early dialog
+/// its agent holds on the call with the caller's tag, whatever To tag each
+/// carries (each fork's, §12.1.2), except one a 2xx accepted. `uas` says the
+/// agent sent the final: the caller's tag is then its peer half, else its own.
+fn end_early_dialogs<'m>(
+    confirmed: &mut BTreeSet<Dialog<'m>>,
+    ended: &mut BTreeSet<Dialog<'m>>,
+    accepted: &BTreeSet<Dialog<'m>>,
+    final_key: Dialog<'m>,
+    uas: bool,
+) {
+    let callers_tag = |d: &Dialog<'m>| if uas { d.2 } else { d.3 };
+    let (agent, call, _, _) = final_key;
+    let early: Vec<Dialog<'m>> = confirmed
+        .range((agent, call, "", "")..)
+        .take_while(|d| (d.0, d.1) == (agent, call))
+        .filter(|d| callers_tag(d) == callers_tag(&final_key))
+        .copied()
+        .chain([final_key])
+        .filter(|d| !accepted.contains(d))
+        .collect();
+    for dialog in early {
+        confirmed.remove(&dialog);
+        ended.insert(dialog);
     }
 }
 
