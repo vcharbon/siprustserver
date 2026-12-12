@@ -90,7 +90,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         }
         self.sync_leg_state(&leg);
-        if self.unscripted_prack(&leg, &inbound) {
+        if self.unscripted_prack(&leg, &message) {
             self.take_unexpected(&leg, &inbound, &message).await;
             return true;
         }

@@ -108,23 +108,28 @@ impl<'a, 'p> Runner<'a, 'p> {
         !scripted_final::scripts_final_ack(&steps, leg, took, |id| cursor.node_complete(id))
     }
 
-    /// Whether `inbound` is a PRACK no pending `expect` of `leg` scripts: the
-    /// acknowledgement RFC 3262 §4 makes the sending stack's own, which no
-    /// captured choreography holds. It is an arrival no step waits on, whatever
-    /// method the leg's armed expects wait for; a PRACK an expect of the leg
-    /// still scripts is the document's, and the flow gates it.
-    pub(super) fn unscripted_prack(&self, leg: &str, inbound: &Inbound) -> bool {
-        if inbound.method.as_deref().map(Method::from_wire) != Some(Method::Prack) {
+    /// Whether `message`, recorded on `leg`, is a PRACK the leg answers 2xx (its
+    /// RAck names an unacknowledged reliable provisional the leg sent, RFC 3262
+    /// §3) and no pending `expect` of `leg` scripts: the sending stack's own
+    /// acknowledgement (§4), an arrival no step waits on. Any other PRACK, a
+    /// scripted one or one the leg refuses, is the flow's to gate.
+    pub(super) fn unscripted_prack(&self, leg: &str, message: &SipMessage) -> bool {
+        let SipMessage::Request(request) = message else { return false };
+        if *request.method() != Method::Prack {
             return false;
         }
         let cursor = self.instance.cursor();
-        !self.instance.plan().steps().iter().any(|step| {
+        let scripted = self.instance.plan().steps().iter().any(|step| {
             step.is_expect()
                 && step.leg == leg
                 && matches!(&step.discriminator, Discriminator::Request { method }
                     if Method::from_wire(method) == Method::Prack)
                 && cursor.status(&step.id) == Some(StepStatus::Pending)
-        })
+        });
+        let recording = self.instance.recording();
+        let ladder = recording.legs().remove(leg).unwrap_or_default();
+        let owed = close::unscripted(recording.reader(), &ladder, message);
+        !scripted && matches!(owed, Some(Owed::Answer { status: 200..=299, .. }))
     }
 
     /// Record `inbound` as an arrival no step of `leg` waits on, and answer
