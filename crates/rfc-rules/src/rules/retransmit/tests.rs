@@ -141,6 +141,44 @@ fn a_rung_swapping_two_rows_of_one_name_is_violated() {
     assert_eq!((first_line.as_deref(), rung_line.as_deref()), (Some(TOP), Some(BELOW)));
 }
 
+/// A header name is a byte of its row: a rung that spells one in another case
+/// or in its compact form re-composed it, and is charged in that row.
+#[test]
+fn a_rung_respelling_a_header_name_is_violated() {
+    let first = ok_200(&ROWS);
+    for (row, respelled) in [("Call-ID: c1", "i: c1"), ("CSeq: 1 INVITE", "CSEQ: 1 INVITE")] {
+        let rung = first.replace(row, respelled);
+        let f = eval(&[
+            rsp(1_000, 200, "INVITE", "tb", &first),
+            rsp(501_000, 200, "INVITE", "tb", &rung),
+        ]);
+        assert_eq!(f.len(), 1, "{f:?}");
+        let Evidence::RungDiverged { first_line, rung_line, .. } = violated(&f[0]) else {
+            panic!()
+        };
+        assert_eq!((first_line.as_deref(), rung_line.as_deref()), (Some(row), Some(respelled)));
+    }
+}
+
+/// The rows of one header keep their order whatever their names' spelling:
+/// a rung swapping a `Via` row and a `v` row is charged.
+#[test]
+fn a_rung_swapping_two_spellings_of_one_header_is_violated() {
+    let vias = |top: &str, below: &str| {
+        let mut rows = vec![top, below];
+        rows.extend_from_slice(&ROWS[1..]);
+        ok_200(&rows)
+    };
+    const LONG: &str = "Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-1";
+    const COMPACT: &str = "v: SIP/2.0/UDP 10.0.0.8:5060;branch=z9hG4bK-0";
+    let f = eval(&[
+        rsp(1_000, 200, "INVITE", "tb", &vias(LONG, COMPACT)),
+        rsp(501_000, 200, "INVITE", "tb", &vias(COMPACT, LONG)),
+    ]);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].violated(), "{f:?}");
+}
+
 /// A value changed on a rung that also moves rows across names is charged,
 /// and located in the changed row, not where the order first differs.
 #[test]
