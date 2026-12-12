@@ -221,11 +221,12 @@ describe("mainErrorOf", () => {
         records: [answeredDeath, unlistedHeader]
       })).toEqual({
         kind: "failure",
-        rule: "unlisted",
+        rule: "header changed: allow on 200 to OPTIONS",
         rfc: null,
         step: "s22",
         expected: null,
-        detail: "an-unlisted-rule: header:allow:response:200:OPTIONS"
+        detail: "header changed: allow on 200 to OPTIONS (INVITE, ACK → INVITE, ACK, BYE)",
+        headers: ["allow"]
       })
     })
 
@@ -520,7 +521,8 @@ describe("mainErrorOf", () => {
         rfc: null,
         step: "s7",
         expected: null,
-        detail: "header lost: x-session-tag on 404 to INVITE"
+        detail: "header lost: x-session-tag on 404 to INVITE",
+        headers: ["x-session-tag"]
       })
     })
 
@@ -558,7 +560,8 @@ describe("mainErrorOf", () => {
         rfc: null,
         step: "s7",
         expected: null,
-        detail: "header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE (a84f-1 → other)"
+        detail: "header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE (a84f-1 → other)",
+        headers: ["x-session-tag", "subject"]
       })
     })
 
@@ -571,7 +574,8 @@ describe("mainErrorOf", () => {
         rfc: null,
         step: "s5",
         expected: null,
-        detail: "header lost: x-session-tag on 180 to INVITE"
+        detail: "header lost: x-session-tag on 180 to INVITE",
+        headers: ["x-session-tag"]
       })
     })
 

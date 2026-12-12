@@ -94,17 +94,16 @@ describe("groups", () => {
     { id: "c6", error: stated("header lost: x-session-tag on 180 to INVITE") }
   ]
 
-  it("counts each cell in every group it lists, most cells first, as many in first-seen order", () => {
+  it("counts each cell in its header's group and in each message it lists, most cells first, as many in first-seen order", () => {
     const grouped = groups(cells, (cell) => cell.error)
     expect(grouped.map((group) => [groupLine(group), group.cells.map((cell) => cell.id)])).toEqual([
-      ["x-session-tag lost on 404 to INVITE: 3 cells", ["c2", "c3", "c5"]],
-      ["subject changed on 200 to INVITE: 2 cells", ["c1", "c2"]],
-      ["x-session-tag lost on 180 to INVITE: 1 cell", ["c6"]]
+      ["x-session-tag: 4 cells (lost on 404 to INVITE: 3 cells, lost on 180 to INVITE: 1 cell)", ["c2", "c3", "c5", "c6"]],
+      ["subject: 2 cells (changed on 200 to INVITE: 2 cells)", ["c1", "c2"]]
     ])
   })
 
   it("counts a cell once in a group it lists twice", () => {
     const twice = [{ id: "c1", error: stated("header lost: a on BYE; header lost: a on BYE") }]
-    expect(groups(twice, (cell) => cell.error).map(groupLine)).toEqual(["a lost on BYE: 1 cell"])
+    expect(groups(twice, (cell) => cell.error).map(groupLine)).toEqual(["a: 1 cell (lost on BYE: 1 cell)"])
   })
 })

@@ -1,20 +1,34 @@
 /**
- * A failed header check as a main error states it: the header, what happened
- * to it on the wire, and the message it rode. Its text is the grouping key a
- * store row holds, `header lost: <name> on <message>`: the name lowercased,
- * an item selector's index kept (`via[1]`), the message `<status> to <method>`
- * or the request's method, and absent where no confrontation record at the
- * check's step states it. The detail's entry of a changed header adds the
- * values, `(<expected> → <observed>)`. A check on no header, or whose header
- * could not be read or compared, is no header failure.
+ * A failed header check, or a header confrontation row no rule or declaration
+ * answers, as a main error states it: the header, what happened to it on the
+ * wire, and the message it rode. Its text is `header lost: <name> on
+ * <message>`: the name lowercased, an item selector's index kept (`via[1]`),
+ * the message `<status> to <method>` or the request's method, and absent
+ * where no confrontation record at the check's step states it. The detail's
+ * entry of a changed header adds the values, `(<expected> → <observed>)`. A
+ * check on no header, or whose header could not be read or compared, is no
+ * header failure.
  */
 import type * as Bundle from "./bundle/index.js"
 import type * as Records from "./confrontation.js"
+import * as HeaderDelta from "./header-delta.js"
 
-/** What the SUT did to the header: dropped it, sent another value, or sent one the check wants absent. */
-export type HeaderChange = "lost" | "changed" | "added"
+/**
+ * What the SUT did to the header: dropped it, sent another value, sent one the
+ * check wants absent, or (a confrontation row, `header-delta.ts`) carried it on
+ * one side where it never reached the SUT, or relayed one the capture did not.
+ */
+export type HeaderChange = "lost" | "changed" | "added" | "moved" | "relayed onward"
 
-const CHANGES: ReadonlyArray<HeaderChange> = ["lost", "changed", "added"]
+const CHANGES: ReadonlyArray<HeaderChange> = ["lost", "changed", "added", "moved", "relayed onward"]
+
+/** A row's delta in a main error's words: a rewritten header is `changed`. */
+const CHANGE_OF_DELTA: Readonly<Record<HeaderDelta.HeaderDelta, HeaderChange>> = {
+  lost: "lost",
+  moved: "moved",
+  "relayed-onward": "relayed onward",
+  rewritten: "changed"
+}
 
 export interface HeaderFailure {
   readonly name: string
@@ -35,14 +49,16 @@ type CheckFailed = Extract<Bundle.Failure, { readonly failure: "check-failed" }>
 /** How a main error's detail separates the header failures it lists. */
 export const SEPARATOR = "; "
 
+const CHANGE_WORDS = CHANGES.join("|")
+
 /** A {@link SEPARATOR} that starts another entry, so a value an entry states may hold one. */
-const ENTRY_START = /; (?=header (?:lost|changed|added): )/
+const ENTRY_START = new RegExp(`; (?=header (?:${CHANGE_WORDS}): )`)
 
 const SELECTOR = /^header\(([^)]+)\)(\[\d+\])?$/
 
 const STEP_SITE = /^step "(.+)"$/
 
-const TEXT = /^header (lost|changed|added): (\S+)(?: on (\S+(?: to \S+)?))?(?: \(.*\))?$/s
+const TEXT = new RegExp(`^header (${CHANGE_WORDS}): (\\S+)(?: on (\\S+(?: to \\S+)?))?(?: \\(.*\\))?$`, "s")
 
 /** The interpreter's observed values that state no header value: the check could not compare. */
 const NO_VALUE = ["unreadable: ", "pattern does not compile: ", "the check states no value"]
@@ -125,6 +141,27 @@ export const entryOf = (
     : text(header)
 }
 
+/**
+ * A header confrontation row as a header failure: its canonical name, its
+ * delta in a main error's words, the message its scope names; undefined for a
+ * row of another kind or one neither side carries.
+ */
+export const ofRecord = (record: Records.ConfrontationRecord): HeaderFailure | undefined => {
+  const name = HeaderDelta.nameOf(record)
+  const delta = HeaderDelta.kindOf(record)
+  if (name === undefined || delta === undefined) return undefined
+  return { name, change: CHANGE_OF_DELTA[delta], message: messageOfScope(record.scope) }
+}
+
+/** A row's entry in a main error's detail: its {@link text}, then for a changed header ` (<captured> → <replayed>)`. */
+export const entryOfRecord = (record: Records.ConfrontationRecord): string | undefined => {
+  const header = ofRecord(record)
+  if (header === undefined) return undefined
+  return header.change === "changed"
+    ? `${text(header)} (${record.captured.join(", ")} → ${record.replayed.join(", ")})`
+    : text(header)
+}
+
 /** One text {@link text} or {@link entryOf} wrote, read back without the values; undefined for any other text. */
 export const parse = (said: string): HeaderFailure | undefined => {
   const match = TEXT.exec(said)
@@ -141,36 +178,58 @@ export const ofMainError = (error: Stated | null): ReadonlyArray<HeaderFailure> 
 }
 
 /** The cells listing one header failure, in the order they were given. */
-export interface Group<A> {
+export interface MessageGroup<A> {
   readonly failure: HeaderFailure
   readonly cells: ReadonlyArray<A>
 }
 
+/** The cells listing a failure of one header, and those cells by change and message. */
+export interface Group<A> {
+  readonly name: string
+  readonly cells: ReadonlyArray<A>
+  readonly messages: ReadonlyArray<MessageGroup<A>>
+}
+
+/** `groups` of most cells first, as many in the order they came. */
+const byCells = <G extends { readonly cells: ReadonlyArray<unknown> }>(groups: ReadonlyArray<G>): ReadonlyArray<G> =>
+  groups.map((group, at) => ({ group, at }))
+    .sort((a, b) => b.group.cells.length - a.group.cells.length || a.at - b.at)
+    .map(({ group }) => group)
+
+const push = <A>(cells: Array<A>, cell: A): void => {
+  if (!cells.includes(cell)) cells.push(cell)
+}
+
 /**
- * The header failures of `cells` grouped by header, change and message, the
- * group of most cells first, groups of as many cells in the order their first
- * cell came. A cell listing several failures counts in each group, once.
+ * The header failures of `cells`, one group per header, the group of most
+ * cells first, groups of as many cells in the order their first cell came;
+ * each group's cells by change and message the same way. A cell listing a
+ * header several times counts in its group once.
  */
 export const groups = <A>(
   cells: ReadonlyArray<A>,
   errorOf: (cell: A) => Stated | null
 ): ReadonlyArray<Group<A>> => {
-  const byText = new Map<string, { failure: HeaderFailure; cells: Array<A> }>()
+  const byName = new Map<string, { cells: Array<A>; messages: Map<string, { failure: HeaderFailure; cells: Array<A> }> }>()
   for (const cell of cells) {
     for (const failure of ofMainError(errorOf(cell))) {
-      const key = text(failure)
-      const group = byText.get(key) ?? { failure, cells: [] }
-      if (!group.cells.includes(cell)) group.cells.push(cell)
-      byText.set(key, group)
+      const group = byName.get(failure.name) ?? { cells: [], messages: new Map() }
+      push(group.cells, cell)
+      const message = group.messages.get(text(failure)) ?? { failure, cells: [] }
+      push(message.cells, cell)
+      group.messages.set(text(failure), message)
+      byName.set(failure.name, group)
     }
   }
-  return [...byText.values()]
-    .map((group, at) => ({ group, at }))
-    .sort((a, b) => b.group.cells.length - a.group.cells.length || a.at - b.at)
-    .map(({ group }) => group)
+  return byCells([...byName].map(([name, group]) => ({ name, cells: group.cells, messages: byCells([...group.messages.values()]) })))
 }
 
-/** A group as a summary heads it, `x-example lost on 404 to INVITE: 13 cells`. */
+const cellsText = (count: number): string => `${count} cell${count === 1 ? "" : "s"}`
+
+/** A message group as a header's group lists it, `lost on 404 to INVITE: 13 cells`. */
+export const messageLine = <A>(group: MessageGroup<A>): string =>
+  `${group.failure.change}${on(group.failure)}: ${cellsText(group.cells.length)}`
+
+/** A group as a summary heads it, `x-example: 14 cells (lost on 404 to INVITE: 13 cells, moved on BYE: 1 cell)`. */
 export const groupLine = <A>(group: Group<A>): string =>
-  `${group.failure.name} ${group.failure.change}${on(group.failure)}: ` +
-  `${group.cells.length} cell${group.cells.length === 1 ? "" : "s"}`
+  `${group.name}: ${cellsText(group.cells.length)} (${group.messages.map(messageLine).join(", ")})`

@@ -53,7 +53,10 @@ export interface SourceFault extends Schema.Schema.Type<typeof SourceFault> {}
  * else `bad-body` (the first body row no rule accepts, the session
  * description's included, a row a rule names ahead of an unnamed one — `rule`
  * `bad-body`, `step` the row's, `detail` the naming rule, its signature and the
- * first differing captured → replayed line). A death or
+ * first differing captured → replayed line). Where the header gate refused the
+ * cell, its header rows lead right after a gating body row, in the header
+ * form a failed header check takes (`header-failure.ts`), and a header record
+ * no rule accepts reads in that form wherever it leads. A death or
  * failure a passing shape record answers at its own step is skipped where a
  * record no rule accepts, or a body row, can be named instead. Every kind
  * carries the cell's source fault, where it has one, in `source`. A cut's own
@@ -68,7 +71,13 @@ export const MainError = Schema.Struct({
   expected: Schema.NullOr(Schema.String),
   detail: Schema.String,
   /** The cell's source fault, beside the SUT's failure; absent where the cell has none. */
-  source: Schema.optionalKey(SourceFault)
+  source: Schema.optionalKey(SourceFault),
+  /**
+   * Every header the detail lists a failure of, canonical, each once in the
+   * detail's order: the key a store groups header failures by. Absent on any
+   * other main error.
+   */
+  headers: Schema.optionalKey(Schema.Array(Schema.String))
 })
 export interface MainError extends Schema.Schema.Type<typeof MainError> {}
 
@@ -90,6 +99,8 @@ export interface Input {
   readonly body?: ReadonlyArray<Records.ConfrontationRecord> | undefined
   /** The body gate refused the cell: without its rows, the bless would have held (`rule-hits.json`). */
   readonly bodyGated?: boolean | undefined
+  /** The header gate refused the cell: without its header rows no rule accepts, it would have passed (`rule-hits.json`). */
+  readonly headerGated?: boolean | undefined
 }
 
 /** The two confrontation classes that refuse a cell whose verdict is clean. */
@@ -276,19 +287,52 @@ const answered = (failure: Bundle.Failure, records: ReadonlyArray<Records.Confro
     records.some((r) => r.kind === "shape" && r.step === at && Records.recordPasses(r) && states(r))
 }
 
-/** A non-body record no rule accepts: its class, its step, the rule naming it and its signature. */
-const refusingRecord = (record: Records.ConfrontationRecord): MainError => ({
-  ...none("failure"),
-  rule: record.class,
-  step: record.step === "" ? null : record.step,
-  detail: `${record.rule === "" ? "" : `${record.rule}: `}${record.signature}`
-})
+/** The distinct header names `failures` list, in their order. */
+const headersOf = (failures: ReadonlyArray<HeaderFailure.HeaderFailure>): ReadonlyArray<string> => [
+  ...new Set(failures.map((failure) => failure.name))
+]
+
+/**
+ * The header rows no rule or declaration accepts, `rows` in record order: the
+ * leading row's {@link HeaderFailure.text} its `rule`, its step, every row's
+ * {@link HeaderFailure.entryOfRecord} once its `detail`, their headers named;
+ * undefined where no row states a header failure.
+ */
+const headerRowsError = (rows: ReadonlyArray<Records.ConfrontationRecord>): MainError | undefined => {
+  const stated = rows.flatMap((row) => {
+    const failure = HeaderFailure.ofRecord(row)
+    const entry = HeaderFailure.entryOfRecord(row)
+    return failure === undefined || entry === undefined ? [] : [{ row, failure, entry }]
+  })
+  const [first] = stated
+  if (first === undefined) return undefined
+  return {
+    ...none("failure"),
+    rule: HeaderFailure.text(first.failure),
+    step: first.row.step === "" ? null : first.row.step,
+    detail: [...new Set(stated.map((one) => one.entry))].join(HeaderFailure.SEPARATOR),
+    headers: headersOf(stated.map((one) => one.failure))
+  }
+}
+
+/**
+ * A non-body record no rule accepts: a header row in the header form
+ * ({@link headerRowsError}), any other its class, its step, the rule naming it
+ * and its signature.
+ */
+const refusingRecord = (record: Records.ConfrontationRecord): MainError =>
+  headerRowsError([record]) ?? {
+    ...none("failure"),
+    rule: record.class,
+    step: record.step === "" ? null : record.step,
+    detail: `${record.rule === "" ? "" : `${record.rule}: `}${record.signature}`
+  }
 
 /**
  * A cell whose leading failure is the header check at `site`: `rule` its
  * {@link HeaderFailure.text}, `step` its step, `detail` the
  * {@link HeaderFailure.entryOf} of every header failure of `failures` in
- * order, each once.
+ * order, each once, their headers named.
  */
 const headerError = (
   leading: HeaderFailure.HeaderFailure,
@@ -300,7 +344,8 @@ const headerError = (
   rule: HeaderFailure.text(leading),
   step: HeaderFailure.stepOfSite(site),
   detail: [...new Set(failures.flatMap((failure) => HeaderFailure.entryOf(failure, records) ?? []))]
-    .join(HeaderFailure.SEPARATOR)
+    .join(HeaderFailure.SEPARATOR),
+  headers: headersOf(failures.flatMap((failure) => HeaderFailure.of(failure, records) ?? []))
 })
 
 /** The SUT's side of a failing cell: what it failed on, the source fault aside. */
@@ -311,11 +356,13 @@ const sutErrorOf = (input: Input): MainError => {
   }
   const body = leadingBody(input.body ?? [])
   if (input.bodyGated === true && body !== undefined) return badBody(body)
+  const records = input.records ?? []
+  const gatedHeaders = input.headerGated === true ? headerRowsError(Records.failingHeaders(records)) : undefined
+  if (gatedHeaders !== undefined) return gatedHeaders
   const verdict = input.verdict ?? undefined
   if (verdict === undefined) {
     return { ...none("failure"), rule: "no-verdict", detail: "the cell wrote no verdict" }
   }
-  const records = input.records ?? []
   const refusing = records.find((r) => r.kind !== "body" && !Records.recordPasses(r))
   const all = verdict.failures ?? []
   const open = all.filter((failure) => !answered(failure, records))
