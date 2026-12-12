@@ -61,6 +61,18 @@ export const messageOf = (scope: string): string | undefined => {
 export const nameOf = (record: Pick<Records.ConfrontationRecord, "kind" | "signature">): string | undefined =>
   record.kind === "header" ? record.signature.split(":")[1] : undefined
 
+/** The rule-hit family a declared row counts its declaration under, its key as the rule, bucket `matched`. */
+export const HITS_FAMILY = "declared"
+
+/** The keys of `declared` no hit of `hits` counts as matched, in the declarations' order. */
+export const unmatched = (
+  declared: ReadonlyArray<string>,
+  hits: ReadonlyArray<{ readonly family: string; readonly rule: string }>
+): ReadonlyArray<string> => {
+  const matched = new Set(hits.filter((hit) => hit.family === HITS_FAMILY).map((hit) => hit.rule))
+  return declared.filter((key) => !matched.has(key))
+}
+
 /** The key a declaration and the rows it matches share, `<header>|<message>|<delta>`. */
 export const key = (header: string, message: string, delta: HeaderDelta): string => `${header}|${message}|${delta}`
 

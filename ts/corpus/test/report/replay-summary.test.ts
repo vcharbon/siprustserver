@@ -90,3 +90,26 @@ describe("ReplaySummary.lines", () => {
     expect(lines[1]).toContain("skipped blocked:x")
   })
 })
+
+describe("ReplaySummary.unusedLines", () => {
+  const declared = { sut: "example", keys: ["x-example|4xx to INVITE|lost", "x-other|BYE|moved", "x-third|re-INVITE|rewritten"] }
+
+  it("names each declaration no run's declared hit matched, in the file's order", () => {
+    const hits = [
+      { family: "declared", rule: "x-other|BYE|moved" },
+      { family: "delta", rule: "x-example|4xx to INVITE|lost" }
+    ]
+    expect(ReplaySummary.unusedLines(declared, hits)).toEqual([
+      "[summary] unused header declarations (example): 2",
+      "  x-example|4xx to INVITE|lost",
+      "  x-third|re-INVITE|rewritten"
+    ])
+  })
+
+  it("says nothing where the lane declares nothing, and why where the declarations did not read", () => {
+    expect(ReplaySummary.unusedLines(undefined, [])).toEqual([])
+    expect(ReplaySummary.unusedLines("example.json: entry 2 refused", [])).toEqual([
+      "[summary] header declarations not read: example.json: entry 2 refused"
+    ])
+  })
+})

@@ -85,6 +85,18 @@ export interface Interface {
     outcome: Reclassifier.RunOutcome,
     records: ReadonlyArray<Confrontation.ConfrontationRecord>
   ) => CellHits.Hits
+  /**
+   * The header-delta declarations a lane's system under test is classified
+   * under; undefined where the lane names none, a string saying why where
+   * they do not read. Absent: no lane declares any.
+   */
+  readonly declarations?: (lane: string) => Effect.Effect<Declarations | string | undefined>
+}
+
+/** One system's header-delta declarations, by `HeaderDelta.key`. */
+export interface Declarations {
+  readonly sut: string
+  readonly keys: ReadonlyArray<string>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/corpus/CellHost") {}

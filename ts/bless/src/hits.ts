@@ -17,7 +17,7 @@ import type * as RfcInherit from "./rfc-inherit.js"
 export const BLESS_PREMISE = "bless-premise"
 
 /** The family a declared header row counts its declaration under, `<header>|<message>|<delta>`. */
-export const DECLARED = "declared"
+export const DECLARED = HeaderDelta.HITS_FAMILY
 
 /** The rule a record with no name aggregates under: a hole, not a wide rule. */
 export const UNNAMED = "(unnamed)"

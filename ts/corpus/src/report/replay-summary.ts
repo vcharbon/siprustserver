@@ -3,12 +3,14 @@
  * its first failing step and main error — beside the call's current run (the
  * current population's, on the lane), failures first, under one line counting
  * what moved against it, then the cells' header failures grouped by header and
- * message. Read off the store, so it is the same reading a comparison makes of
- * the two sets.
+ * message, then the lane's header-delta declarations no cell matched. Read off
+ * the store, so it is the same reading a comparison makes of the two sets.
  */
-import { HeaderFailure } from "@sip/contracts"
-import { Compare, RunSets, Selector, StoreBinding } from "@sip/store"
+import { HeaderDelta, HeaderFailure } from "@sip/contracts"
+import { Compare, RuleHits, RunSets, Selector, StoreBinding } from "@sip/store"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import { CellHost } from "../deployment/index.js"
 import { errorLine, outcomeOf } from "./compare-report.js"
 
 const keyOf = (cell: Pick<Compare.Cell, "capture" | "caseId">): string => `${cell.capture}/${cell.caseId}`
@@ -55,8 +57,24 @@ export const lines = (
 }
 
 /**
+ * The declarations of `declared` no hit of `hits` (the runs' rule hits)
+ * matched, a count line and one line per key; nothing where the lane declares
+ * none, one line where they did not read.
+ */
+export const unusedLines = (
+  declared: CellHost.Declarations | string | undefined,
+  hits: ReadonlyArray<{ readonly family: string; readonly rule: string }>
+): ReadonlyArray<string> => {
+  if (declared === undefined) return []
+  if (typeof declared === "string") return [`[summary] header declarations not read: ${declared}`]
+  const unused = HeaderDelta.unmatched(declared.keys, hits)
+  return [`[summary] unused header declarations (${declared.sut}): ${unused.length}`, ...unused.map((key) => `  ${key}`)]
+}
+
+/**
  * The summary of the runs `ran` names (the invocation's sweep or job) against
- * the current population's runs of the same calls on `lane`.
+ * the current population's runs of the same calls on `lane`, closed by the
+ * lane's declarations those runs never matched.
  */
 export const read = Effect.fn("ReplaySummary.read")(function*(ran: string, lane: string) {
   const sets = yield* RunSets.Service
@@ -67,5 +85,15 @@ export const read = Effect.fn("ReplaySummary.read")(function*(ran: string, lane:
   if (Selector.isRefused(current)) return [`[summary] ${current.refused}`]
   const mine = yield* sets.pair(own, own, 0)
   const against = yield* sets.pair(own, Selector.onLane(current, lane), 0)
-  return lines(mine.after.cells, new Map(against.after.cells.map((cell) => [keyOf(cell), cell])), label)
+  const host = yield* Effect.serviceOption(CellHost.Service)
+  const declared = Option.isNone(host) || host.value.declarations === undefined
+    ? undefined
+    : yield* host.value.declarations(lane)
+  const hits = declared === undefined || typeof declared === "string"
+    ? []
+    : yield* (yield* RuleHits.Service).totalsOf(mine.after.cells.map((cell) => cell.runId))
+  return [
+    ...lines(mine.after.cells, new Map(against.after.cells.map((cell) => [keyOf(cell), cell])), label),
+    ...unusedLines(declared, hits)
+  ]
 })
