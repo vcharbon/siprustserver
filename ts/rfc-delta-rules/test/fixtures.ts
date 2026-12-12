@@ -915,6 +915,26 @@ const SENDER_OWNED: ReadonlyArray<RfcFixture> = [
   }
 ]
 
+/** The Supported line the peer handed in. */
+const PEER_SUPPORTED = "100rel, timer"
+
+/**
+ * A Supported `replayed` on a message `scope` at `step` whose captured side
+ * carried none, the peer's line driven in.
+ */
+const peerSupported = (scope: Probe.MsgScope, step: string, replayed = PEER_SUPPORTED): Probe.Probe =>
+  headerProbe({ name: "Supported", step, scope, replayed: [replayed], inbound: true, inboundValues: [PEER_SUPPORTED], driven: true })
+
+/**
+ * Leg A's party sent an INVITE of CSeq 2, on the dialog `toTag` names (none:
+ * outside any dialog), and received its 200 at s30.
+ */
+const answeredOnLeg = (toTag: string | undefined): RfcFacts =>
+  ranWith({ s30: "A" }, {
+    sent: { A: [{ method: "INVITE", cseqMethod: "INVITE", cseq: 2, atUs: 100, ...(toTag === undefined ? {} : { toTag }) }] },
+    receptions: { A: [{ step: "s30", status: 200, cseqMethod: "INVITE", cseq: 2, atUs: 200, toTag: "b" }] }
+  })
+
 const CAPABILITY: ReadonlyArray<RfcFixture> = [
   {
     id: "capability-set-relayed-past-release",
@@ -945,6 +965,31 @@ const CAPABILITY: ReadonlyArray<RfcFixture> = [
       leftTo: "capability-set-added-by-stack",
       probe: headerProbe({ name: "Allow-Events", scope: answering(404, "INVITE"), replayed: ["presence"] })
     }]
+  },
+  {
+    id: "in-dialog-supported-relayed",
+    named: [
+      { probe: peerSupported(inDialog("INVITE"), "s40") },
+      { probe: peerSupported(on200, "s30"), facts: answeredOnLeg("b") }
+    ],
+    visible: [
+      {
+        defect: "a Supported that is not the line the peer handed in",
+        leftTo: undefined,
+        probe: peerSupported(inDialog("INVITE"), "s40", `${PEER_SUPPORTED}, replaces`)
+      },
+      {
+        defect: "the peer's Supported relayed on the initial INVITE, where the capture's carried none",
+        leftTo: undefined,
+        probe: peerSupported({ kind: "initial-invite" }, "s2")
+      },
+      {
+        defect: "the peer's Supported relayed on the 2xx to the initial INVITE",
+        leftTo: undefined,
+        probe: peerSupported(on200, "s30"),
+        facts: answeredOnLeg(undefined)
+      }
+    ]
   },
   {
     id: "capability-set-added-by-stack",
