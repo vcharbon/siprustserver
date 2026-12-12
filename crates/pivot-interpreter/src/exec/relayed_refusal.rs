@@ -41,18 +41,18 @@ impl<'a, 'p> Runner<'a, 'p> {
         self.refusals.insert(call, sent);
     }
 
-    /// Whether `inbound`, the non-2xx INVITE final `step` waits on, rides a
-    /// To-tag that maps one to one onto the callee's own refusal: the tag rang
-    /// on no provisional of `step`'s leg, the final answers an INVITE that leg
-    /// sent, and the call's last refusal ended its last callee transaction on a
-    /// fork of its own, no INVITE dialled since. A 2xx stays tag-exact.
+    /// Whether `inbound`, the tagged non-2xx INVITE final `step` waits on,
+    /// relays the callee's own refusal under a To-tag of its own: it answers an
+    /// INVITE `step`'s leg sent, and the call's last refusal ended its last
+    /// callee transaction on a fork of its own, no INVITE dialled since. A 2xx
+    /// stays tag-exact.
     pub(super) fn relays_refusal_fork(&self, step: &CompiledStep, inbound: &Inbound) -> bool {
         let refusal = inbound.status.is_some_and(|status| status >= 300)
             && Method::from_wire(&inbound.cseq_method) == Method::Invite;
         if !refusal || !gate::ends_every_early_dialog(step) {
             return false;
         }
-        let (Some(tag), Some(stack), Some(call)) = (
+        let (Some(_), Some(stack), Some(call)) = (
             inbound.to_tag.as_deref(),
             self.stacks.get(&step.leg),
             self.instance.plan().call_of_leg(&step.leg),
@@ -62,7 +62,6 @@ impl<'a, 'p> Runner<'a, 'p> {
         let Some(sent) = self.refusals.get(call) else { return false };
         sent.last_on_own_fork
             && self.taken_on_call(call).count == sent.dialled
-            && !stack.rang(tag)
             && stack.sent_invite_cseqs().any(|cseq| cseq == inbound.cseq)
     }
 

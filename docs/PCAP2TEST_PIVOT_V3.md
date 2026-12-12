@@ -229,8 +229,8 @@ fork's own 2xx and the ACK for it.
 **An `early` id names one fork.** A response `send` answers under it, minting the fork's To-tag;
 an `expect` gates on it, so only the named fork's tag satisfies the step. A non-2xx INVITE final
 ends every early dialog (§12.3), so its expect also takes it under the tag of any fork the leg
-learned, or under a tag no provisional of the leg rang, on a CSeq of an INVITE the leg sent, when
-the callee's own refusal is what it relays: a forking proxy forwards a final under the tag of the
+learned, or under any other tag, on a CSeq of an INVITE the leg sent, when the callee's own refusal
+is what it relays: a forking proxy forwards a final under the tag of the
 branch it came from (§16.7). That reading holds while the last non-2xx INVITE final the call's legs
 sent rode a fork that rang nothing, no leg of the call then held an INVITE it took unanswered (a
 parallel fork still ringing), and no leg of the call took an INVITE since (a reroute past it); the
