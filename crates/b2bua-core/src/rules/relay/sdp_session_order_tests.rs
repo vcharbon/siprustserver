@@ -66,12 +66,14 @@ fn the_slot_map_only_serves_the_restated_author() {
     );
 }
 
-/// The caller's description going back to the media server, which described
-/// video alone in the slot after the audio it never described: an offer keeps
-/// the rejected audio after the video (RFC 3264 §8.1); an answer to an offer
-/// the stack holds no reading of leaves without it, the stack's own padding.
-#[test]
-fn only_an_answer_to_an_unread_offer_leaves_without_the_padding() {
+/// The caller's next description, its audio rejected, as it goes to the media
+/// server of [`on_media_server`].
+const ALICE: &str = "v=0\r\no=alice 101 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=video 10004 RTP/AVP 96\r\n";
+
+/// The caller `a` holding bob's audio and video from `b-1`, then the media
+/// server `b-2`'s video alone, which that server described in the slot after
+/// the audio it never described.
+fn on_media_server() -> Call {
     let mut c = call();
     let av = "v=0\r\no=bob 202 1 IN IP4 192.0.2.2\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\nm=video 20002 RTP/AVP 96\r\n";
     send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, av);
@@ -82,9 +84,17 @@ fn only_an_answer_to_an_unread_offer_leaves_without_the_padding() {
         Carried::InDialog,
         &video("media 404 1 IN IP4 192.0.2.4", 40000),
     );
-    let alice = "v=0\r\no=alice 101 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=video 10004 RTP/AVP 96\r\n";
+    c
+}
+
+/// The caller's description going back to the media server: an offer keeps
+/// the rejected audio after the video (RFC 3264 §8.1); an answer to an offer
+/// the stack holds no reading of leaves without it, the stack's own padding.
+#[test]
+fn only_an_answer_to_an_unread_offer_leaves_without_the_padding() {
+    let mut c = on_media_server();
     let to_media = |c: &mut Call, answers: Answers<'_>| {
-        let body = alice.as_bytes().to_vec();
+        let body = ALICE.as_bytes().to_vec();
         let at = Some(DescriptionAt::whole(body.len()));
         let author = Author::Leg("a");
         let crossing = Crossing { dialog: None, author, carried: Carried::InDialog, answers };
@@ -95,4 +105,17 @@ fn only_an_answer_to_an_unread_offer_leaves_without_the_padding() {
     assert!(offer.ends_with("m=video 10004 RTP/AVP 96\r\nm=audio 0 RTP/AVP 0\r\n"), "{offer}");
     let answer = to_media(&mut c, Answers::Unread);
     assert!(answer.ends_with("t=0 0\r\nm=video 10004 RTP/AVP 96\r\n"), "{answer}");
+}
+
+/// The caller's description in an ACK whose 2xx left no offer owed in it
+/// answers an offer the stack holds no reading of: it goes back to the media
+/// server without the padding.
+#[test]
+fn an_ack_owing_no_read_offer_leaves_without_the_padding() {
+    let mut c = on_media_server();
+    let leaving = Leaving::description(ALICE.as_bytes().to_vec());
+    let rides = Rides::Ack { owed: None };
+    let out = continue_on_leg(&mut c, "b-2", None, Author::Leg("a"), rides, leaving, &AsWritten);
+    let out = String::from_utf8(out.body).unwrap();
+    assert!(out.ends_with("t=0 0\r\nm=video 10004 RTP/AVP 96\r\n"), "{out}");
 }

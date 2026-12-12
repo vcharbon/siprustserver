@@ -4,12 +4,14 @@
 use call::{Call, LegState};
 use sip_message::header::{HeaderValue, MediaType};
 use sip_message::parser::custom::CustomParser;
-use sip_message::{description_at, DescriptionAt, Method, SipMessage, SipParser, SipStr};
+use sip_message::{
+    description_at, DescriptionAt, Method, SipMessage, SipParser, SipRequest, SipStr,
+};
 
-use super::{continue_crossing, Answers, Author, Carried, Crossing};
+use super::{continue_crossing, continue_on_leg, Answers, Author, Carried, Crossing, Leaving};
 use crate::config::{AsWritten, B2buaConfig, SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::initial_invite::build_initial_call;
-use crate::rules::relay::{adopt_confirmed_dialog, next_origin_in_dialog};
+use crate::rules::relay::{adopt_confirmed_dialog, next_origin_in_dialog, Rides};
 use crate::test_call::{invite, src};
 
 /// A service policy that re-serializes a peer's description once the call has
@@ -221,7 +223,16 @@ fn a_version_with_no_next_one_leaves_the_description_as_written() {
 /// description, as the router receives it.
 fn peer_sends(call: &mut Call, leg: &str, method: &str, with_sdp: bool) {
     let body = if with_sdp { sdp("x 1 1 IN IP4 192.0.2.9", 1) } else { String::new() };
-    let content_type = if with_sdp { "Content-Type: application/sdp\r\n" } else { "" };
+    let req = peer_request(method, &body);
+    // The dialog the gate resolves the request to: our tag `b`, the peer's `a`.
+    let source = call::DialogId { our_tag: "b".into(), peer_tag: "a".into() };
+    super::note_request(call, leg, &req, Some(&source));
+}
+
+/// A `method` request of the peer's inside its dialog, carrying `body` as its
+/// session description where it is not empty.
+fn peer_request(method: &str, body: &str) -> SipRequest {
+    let content_type = if body.is_empty() { "" } else { "Content-Type: application/sdp\r\n" };
     let raw = format!(
         "{method} sip:b2bua@192.0.2.100 SIP/2.0\r\nContact: <sip:fixture@192.0.2.99>\r\n\
          Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-{method}\r\n\
@@ -233,9 +244,7 @@ fn peer_sends(call: &mut Call, leg: &str, method: &str, with_sdp: bool) {
     let SipMessage::Request(req) = CustomParser::new().parse(raw.as_bytes()).unwrap() else {
         panic!("a request")
     };
-    // The dialog the gate resolves the request to: our tag `b`, the peer's `a`.
-    let source = call::DialogId { our_tag: "b".into(), peer_tag: "a".into() };
-    super::note_request(call, leg, &req, Some(&source));
+    req
 }
 
 /// The peer of `leg` sends a `method` request this stack relays: received as
@@ -273,6 +282,28 @@ fn peer_relays(call: &mut Call, leg: &str, method: &str, with_sdp: bool) {
 /// description.
 fn peer_offers(call: &mut Call, leg: &str, method: Method) {
     peer_sends(call, leg, method.as_str(), true);
+}
+
+/// The offer version that no other leg received after this stack gave its
+/// own 200 to the `method` request carrying `alice 1 5`, sent by the peer of
+/// `a`.
+fn absorbed_by_own_response(method: &str) -> Option<String> {
+    let mut c = call();
+    let request = peer_request(method, &sdp("alice 1 5 IN IP4 192.0.2.1", 10000));
+    let answer = Leaving::description(sdp("b2bua 7 7 IN IP4 192.0.2.9", 0).into_bytes());
+    let rides = Rides::OwnResponse { request: &request, status: 200 };
+    continue_on_leg(&mut c, "a", None, Author::Stack, rides, answer, &AsWritten);
+    c.a_leg.sdp_facts.absorbed_origin
+}
+
+/// This stack's own 200 to the peer's UPDATE answers the UPDATE's offer,
+/// which then reaches no other leg (RFC 3311 §5.2); its own 200 to the
+/// peer's PRACK records no offer of the PRACK's as absorbed.
+#[test]
+fn an_own_response_absorbs_an_update_offer_and_no_prack_offer() {
+    let update = absorbed_by_own_response("UPDATE");
+    assert_eq!(update.as_deref(), Some("alice 1 5 IN IP4 192.0.2.1"));
+    assert_eq!(absorbed_by_own_response("PRACK"), None);
 }
 
 /// A splice of `b-2` onto `a`, the dialog carrying `b-1`'s session.
