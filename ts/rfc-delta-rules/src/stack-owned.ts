@@ -204,10 +204,12 @@ export const dialogDisplayNameDropped: RfcRow = {
   why:
     "On an in-dialog request, a From/To whose display name differs from the one the capture " +
     "shows: RFC 3261 §12.2.1.1 builds both from the dialog's own addresses, which carry the " +
-    "display name its creating INVITE stated, on every leg role.",
-  header: (h) => {
+    "display name its creating INVITE stated, on every leg role. A replay stating that address " +
+    "is not this row's.",
+  header: (h, { facts }) => {
     const pair = addrPair(h)
-    return inDialogRequest(h.scope) && pair !== undefined && pair[0].display !== pair[1].display
+    return inDialogRequest(h.scope) && pair !== undefined && pair[0].display !== pair[1].display &&
+      !restatesDialogAddress(h, facts)
   }
 }
 
@@ -228,20 +230,45 @@ export const callerDialogAddressKept: RfcRow = {
   }
 }
 
+/**
+ * The address the dialog's own From/To states on `h`'s message: on a response,
+ * the request it answers as the run sent it, else (a response to the caller's
+ * INVITE) her INVITE; on an in-dialog request toward the caller, her INVITE's
+ * address swapped (RFC 3261 §12.2.1.1). Undefined elsewhere.
+ */
+const dialogOwnAddress = (h: Probe.HeaderProbe, facts: RunFacts): string | undefined => {
+  const name = canon(h.name)
+  if (h.scope.kind === "response") {
+    const answered = h.inAnsweredRequest.length === 1 ? h.inAnsweredRequest[0] : undefined
+    if (answered !== undefined) return answered
+    return onLeg(h, ["caller"]) && statusOf(h.scope, "INVITE") !== undefined ? openerValue(facts, h.step, name) : undefined
+  }
+  return onLeg(h, ["caller"]) && inDialogRequest(h.scope)
+    ? openerValue(facts, h.step, name === "to" ? "from" : "to")
+    : undefined
+}
+
+/**
+ * Whether the replay states {@link dialogOwnAddress} on `h`, every part but the
+ * tag, and the capture differs from it in the URI or the display name alone.
+ */
+const restatesDialogAddress = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
+  const replayed = single(h, "replayed")
+  const asked = dialogOwnAddress(h, facts)
+  const pair = addrPair(h)
+  return replayed !== undefined && asked !== undefined && pair !== undefined &&
+    sameAddressButTag(asked, replayed) && sameParams(paramsButTag(pair[0].params), paramsButTag(pair[1].params))
+}
+
 export const responseIdentityCopiedFromRequest: RfcRow = {
   id: "response-identity-copied-from-request",
   on: { kind: "header", family: ["from", "to"] },
-  rfc: "RFC 3261 §8.2.6.2",
+  rfc: "RFC 3261 §8.2.6.2, §12.2.1.1",
   why:
-    "On a response to the caller's INVITE, a From/To the replay copied from her request, every " +
-    "part but the tag, where the capture's differs: RFC 3261 §8.2.6.2 makes the response's From " +
-    "and To the request's, which the captured side rewrote.",
-  header: (h, { facts }) => {
-    const replayed = single(h, "replayed")
-    const asked = openerValue(facts, h.step, canon(h.name))
-    return onLeg(h, ["caller"]) && statusOf(h.scope, "INVITE") !== undefined &&
-      replayed !== undefined && asked !== undefined && sameAddressButTag(asked, replayed)
-  }
+    "A From/To the replay states as the dialog's own, every part but the tag, the capture's " +
+    "differing in URI or display name alone: a response's is its request's (RFC 3261 §8.2.6.2), " +
+    "an in-dialog request's toward the caller her INVITE's swapped (§12.2.1.1).",
+  header: (h, { facts }) => restatesDialogAddress(h, facts)
 }
 
 export const sdpOriginStackOwned: RfcRow = {
