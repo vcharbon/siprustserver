@@ -54,7 +54,7 @@ pub const UNKNOWN_DIALOG_WINDOW_US: u64 = 1_000_000;
 /// transaction, not by dialog (§9.1).
 ///
 /// **A BYE on the early dialog its sender CANCELled names that CANCEL**
-/// (`own_cancel_msg`, [`CancelledEarly`]): §12.2.2 lets a UAS accept a
+/// (`own_cancel_msg`, `CancelledEarly`): §12.2.2 lets a UAS accept a
 /// request carrying a To tag it issued, and makes 481 a MUST only for one
 /// that rejects it; RFC 5407 §2 moves the callee's early dialog to Mortal,
 /// where a BYE can be accepted. The decision stays `Violated`: whether that

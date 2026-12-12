@@ -85,13 +85,16 @@ fn a_2xx_to_any_invite_on_the_call_before_the_bye_names_nothing() {
     assert_eq!(own_cancel_of(&msgs, 6), Some(2), "without that 2xx");
 }
 
-/// An INVITE whose finals include a 2xx was not ended by the CANCEL.
+/// An INVITE whose finals include a 2xx, even one after the BYE, was not
+/// ended by the CANCEL.
 #[test]
 fn an_invite_with_a_2xx_final_names_nothing() {
     let mut msgs = cancelled();
-    msgs.push(rsp(6_500, 200, 1, "INVITE", "z9hG4bK-i", ""));
     msgs.push(in_dialog(7_000, "BYE", "z9hG4bK-b", 2, "at", "bt"));
-    assert_eq!(own_cancel_of(&msgs, 7), None);
+    msgs.push(rsp(8_000, 200, 1, "INVITE", "z9hG4bK-i", ""));
+    assert_eq!(own_cancel_of(&msgs, 6), None);
+    msgs.pop();
+    assert_eq!(own_cancel_of(&msgs, 6), Some(2), "without that 2xx");
 }
 
 /// A BYE before the INVITE's final rides the early dialog still alive.
