@@ -150,12 +150,7 @@ impl ActionExecutor<'_> {
                 target_leg,
                 dialog.as_ref(),
                 relay::Author::Leg(source_leg_id),
-                relay::Rides::RelayedResponse {
-                    record: &pending,
-                    method: &Method::from_wire(&r.cseq_method),
-                    status,
-                    answered_on,
-                },
+                relay::Rides::RelayedResponse { record: &pending, status, answered_on },
                 leaving,
                 self.config.sdp_form.as_ref(),
             ),

@@ -19,8 +19,7 @@ fn offerless() -> Call {
 fn composed(c: &mut Call, tag: &str) -> String {
     let id = call::DialogId { our_tag: "as".into(), peer_tag: tag.into() };
     let body = sdp(COMPOSED, 0).into_bytes();
-    let offerless = crate::rules::relay::Rides::Request { method: &Method::Invite, answers: None };
-    let out = composed_on_dialog(c, "b-1", &id, body, offerless, &AsWritten);
+    let out = composed_on_dialog(c, "b-1", &id, body, &Method::Invite, None, &AsWritten);
     String::from_utf8(out).unwrap()
 }
 

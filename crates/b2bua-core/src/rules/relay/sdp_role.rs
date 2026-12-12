@@ -26,14 +26,9 @@ pub enum Rides<'a> {
     /// A response of `status` to the caller's initial INVITE, `invite`.
     CallerInviteResponse { invite: &'a SipRequest, status: u16 },
     /// A response of `status` relayed back for the request `record` this
-    /// stack relayed, a `method` request; `answered_on` the dialog of the
+    /// stack relayed, of the record's method; `answered_on` the dialog of the
     /// leg the request was relayed on, where the response came from.
-    RelayedResponse {
-        record: &'a RequestRecord,
-        method: &'a Method,
-        status: u16,
-        answered_on: &'a DialogId,
-    },
+    RelayedResponse { record: &'a RequestRecord, status: u16, answered_on: &'a DialogId },
     /// A response of `status` this stack gives to `request`.
     OwnResponse { request: &'a SipRequest, status: u16 },
     /// A `method` request inside a dialog, relayed or this stack's own;
@@ -176,15 +171,18 @@ pub(super) fn role<'a>(rides: Rides<'a>, later: Option<LaterResponse>) -> Role<'
                 None => Answers::Nothing,
             },
         },
-        Rides::RelayedResponse { record, method, status, .. } => Role {
-            carried: Carried::answering(method, status),
-            answers: match record.offer_crossed.as_deref() {
-                _ if repeats => Answers::Given,
-                Some(crossed) => Answers::Crossed(crossed),
-                None if record.offered && offers_in(method) => Answers::Unread,
-                None => Answers::Nothing,
-            },
-        },
+        Rides::RelayedResponse { record, status, .. } => {
+            let method = Method::from_wire(&record.method);
+            Role {
+                carried: Carried::answering(&method, status),
+                answers: match record.offer_crossed.as_deref() {
+                    _ if repeats => Answers::Given,
+                    Some(crossed) => Answers::Crossed(crossed),
+                    None if record.offered && offers_in(&method) => Answers::Unread,
+                    None => Answers::Nothing,
+                },
+            }
+        }
         Rides::OwnResponse { request, status } => Role {
             carried: Carried::of(request.method(), Some(status), request.to().tag().is_some()),
             answers: match request.sdp() {
@@ -226,8 +224,8 @@ pub(super) fn later(
             let on = dialog?;
             (on.our_tag.clone(), i64::from(invite.cseq().seq()), Some(on))
         }
-        Rides::RelayedResponse { record, method, .. } => {
-            if *method != Method::Invite || !record.offered {
+        Rides::RelayedResponse { record, .. } => {
+            if Method::from_wire(&record.method) != Method::Invite || !record.offered {
                 return None;
             }
             (shown_tag_of(record)?, record.inbound_cseq, dialog)
@@ -249,8 +247,9 @@ pub(super) fn later(
 /// offer from every other leg ([`note_absorbed_offer`]).
 pub(super) fn note_answered(call: &mut Call, leg_id: &str, author: Author<'_>, rides: Rides<'_>) {
     match rides {
-        Rides::RelayedResponse { record, method, status, answered_on } => {
-            let completes = record.offered && (200..300).contains(&status) && offers_in(method);
+        Rides::RelayedResponse { record, status, answered_on } => {
+            let offers = offers_in(&Method::from_wire(&record.method));
+            let completes = record.offered && (200..300).contains(&status) && offers;
             if let (true, Some(responder)) = (completes, author.leg()) {
                 note_offer_answered(call, responder, answered_on);
             }

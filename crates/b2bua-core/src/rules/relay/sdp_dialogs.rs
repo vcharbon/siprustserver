@@ -6,6 +6,7 @@
 //! where it stated none.
 
 use call::{Call, Dialog, DialogId, DialogSdpSession, Leg, LegState};
+use sip_message::Method;
 
 use super::sdp_role::Rides;
 use super::sdp_session::{continue_on_leg, leg_mut, leg_ref, Author, Leaving};
@@ -163,21 +164,23 @@ pub fn in_dialog_session(sdp: Vec<u8>, origin: Option<&str>) -> Option<Vec<u8>> 
     }
 }
 
-/// `sdp`, a description the stack composed, as it leaves in the request
-/// `rides` names on `leg_id`'s dialog `dialog`: the next version of the
+/// `sdp`, a description the stack composed, as it leaves in its own `method`
+/// request on `leg_id`'s dialog `dialog`, answering `answers`, the peer's
+/// offer as the peer sent it, where it answers one: the next version of the
 /// session the stack stated there where it stated one ([`next_origin_on`]),
 /// and the dialog's session state records it ([`continue_on_leg`]), so what
 /// another author describes there later continues it (RFC 3264 §8). On a
-/// dialog beside the
-/// leg's confirmed one (a fork the answer retires) it leaves as composed and
-/// no state records it: the leg's state is the confirmed dialog's, and a
-/// response to the INVITE makes no second offer there (RFC 3261 §13.2.1).
+/// dialog beside the leg's confirmed one (a fork the answer retires) it leaves
+/// as composed and no state records it: the leg's state is the confirmed
+/// dialog's, and a response to the INVITE makes no second offer there (RFC
+/// 3261 §13.2.1).
 pub fn composed_on_dialog(
     call: &mut Call,
     leg_id: &str,
     dialog: &DialogId,
     sdp: Vec<u8>,
-    rides: Rides<'_>,
+    method: &Method,
+    answers: Option<&[u8]>,
     policy: &dyn SdpFormPolicy,
 ) -> Vec<u8> {
     let Some(leg) = leg_ref(call, leg_id) else { return sdp };
@@ -193,5 +196,6 @@ pub fn composed_on_dialog(
         None => sdp,
     };
     let leaving = Leaving::description(sdp);
+    let rides = Rides::Request { method, answers };
     continue_on_leg(call, leg_id, Some(dialog), Author::Stack, rides, leaving, policy).body
 }
