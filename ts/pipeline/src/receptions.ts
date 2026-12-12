@@ -3,7 +3,8 @@
  * datagram, read off the run's recording: which step claimed it, when it went
  * on the wire, its start line and CSeq number and method, its From, To-tag,
  * Contact and Record-Route, the Reason items, subscription state, sipfrag
- * status and session origin it carries; and the one order across both
+ * status and session origin it carries, a reliable provisional's RSeq and a
+ * PRACK's RAck; and the one order across both
  * directions a rule reads, a BYE ahead of the INVITE's final. The run-side
  * facts a rule reads beside a confrontation row, which states only the one
  * message it compares.
@@ -44,6 +45,10 @@ export const receptionOf = (message: Bundle.RecordedMessage): Reception | undefi
   const toTag = to === undefined ? undefined : tagOf(to)
   const contact = headerValuesOf(headers, "Contact")[0]?.trim()
   const reason = items("reason", headerValuesOf(headers, "Reason"))
+  const rseq = start.kind === "response" && start.status > 100 && start.status < 200
+    ? numberOf(headerValuesOf(headers, "RSeq")[0]?.trim() ?? "")
+    : undefined
+  const rack = start.kind === "request" && start.method === "PRACK" ? rackOf(headerValuesOf(headers, "RAck")[0] ?? "") : undefined
   return {
     atUs: message.at_us,
     ...(message.step === undefined ? {} : { step: message.step }),
@@ -57,8 +62,23 @@ export const receptionOf = (message: Bundle.RecordedMessage): Reception | undefi
     ...(recordRoute.length === 0 ? {} : { recordRoute }),
     ...(toTag === undefined ? {} : { toTag }),
     ...(contact === undefined || contact === "" ? {} : { contact }),
-    ...(reason.length === 0 ? {} : { reason })
+    ...(reason.length === 0 ? {} : { reason }),
+    ...(rseq === undefined ? {} : { rseq }),
+    ...(rack === undefined ? {} : { rack })
   }
+}
+
+/** RSeq and RAck's numbers: 1*DIGIT under 2**32 (RFC 3262 §7.1, §7.2), so ten digits at most. */
+const RESPONSE_NUMBER = /^\d{1,10}$/
+
+const numberOf = (text: string): number | undefined => (RESPONSE_NUMBER.test(text) ? Number(text) : undefined)
+
+/** A RAck value's three fields, `response-num CSeq-num Method` (RFC 3262 §7.2); undefined where one is missing or unreadable. */
+const rackOf = (value: string): Reception["rack"] => {
+  const [rseq = "", cseq = "", method = "", ...rest] = value.trim().split(/\s+/)
+  const r = numberOf(rseq)
+  const c = numberOf(cseq)
+  return r === undefined || c === undefined || method === "" || rest.length > 0 ? undefined : { rseq: r, cseq: c, method: method.toUpperCase() }
 }
 
 /** By leg, every datagram the leg's actor received, retransmissions left out, in wire order. */

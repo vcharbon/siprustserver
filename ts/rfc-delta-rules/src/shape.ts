@@ -5,22 +5,50 @@
  * rather than a header; and the report a REFER's NOTIFY carries where the RFC
  * lets the stack report progress first.
  */
-import { strays, substitution } from "@sip/delta-rules/families"
-import { byeMayEndDialog } from "@sip/delta-rules/run-facts"
+import { substitution } from "@sip/delta-rules/families"
+import { byeMayEndDialog, legRunFacts, type RunFacts } from "@sip/delta-rules/run-facts"
 import { statusOf } from "@sip/delta-rules/scope"
 import { autoAnswered, message, statusSubstitution, stray, substituted, TRYING_DEADLINE_MS } from "@sip/delta-rules/shapes"
+import type { Classifier, Probe } from "@sip/pipeline"
 import { type RfcFacts, referTerminalNotifyAt } from "./facts.js"
 import type { RfcRow } from "./row.js"
 
-export const [prackAutomaticStray]: ReadonlyArray<RfcRow> = strays<RfcFacts>({
-  PRACK: {
-    id: "prack-automatic-stray",
-    rfc: "RFC 3262 §4",
-    why:
-      "RFC 3262 §4 obliges the stack to emit and answer PRACK; it is a stack automatic of every " +
-      "replay (ADR-0024) and never part of the captured choreography."
-  }
-})
+export const prackAutomaticStray: RfcRow = {
+  id: "prack-automatic-stray",
+  on: { kind: "shape", family: ["serviced-stray", "extra-message", "method-substitution"] },
+  rfc: "RFC 3262 §4, §7.2",
+  why:
+    "RFC 3262 §4 obliges the stack to emit and answer PRACK; it is a stack automatic of every " +
+    "replay (ADR-0024) and never part of the captured choreography. Where the flow awaited another " +
+    "request, the PRACK names a reliable 1xx of the leg and that request still arrives after it.",
+  shape: (s, facts) => stray(s, "PRACK") || prackAheadOfAwaited(s, facts.facts)
+}
+
+/**
+ * A PRACK received where the flow awaited another request, which is only
+ * delayed by it: every PRACK no step claimed ahead of that request on the leg
+ * acknowledges a reliable provisional the leg sent (its RAck naming that RSeq
+ * and the INVITE's CSeq, RFC 3262 §7.2), and the awaited request still arrives,
+ * claimed by the probe's step.
+ */
+const prackAheadOfAwaited = (s: Probe.ShapeProbe, facts: RunFacts): boolean => {
+  const kind = s.shapeKind
+  if (kind.shape !== "method-substitution" || kind.observed !== "PRACK") return false
+  const leg = legRunFacts(facts, s.step)
+  if (leg === undefined) return false
+  const awaited = leg.received.findIndex((r) => r.step === s.step && r.method === kind.expected)
+  const pracks = leg.received.slice(0, Math.max(awaited, 0)).filter((r) => r.step === undefined && r.method === "PRACK")
+  return pracks.length > 0 && pracks.every((prack) => acknowledgesSentReliable(prack, leg.sent))
+}
+
+/** Whether `prack`'s RAck names a reliable provisional to an INVITE among `sent`. */
+const acknowledgesSentReliable = (prack: Classifier.Reception, sent: ReadonlyArray<Classifier.Reception>): boolean => {
+  const rack = prack.rack
+  if (rack === undefined || rack.method !== "INVITE") return false
+  return sent.some((r) =>
+    r.cseqMethod === "INVITE" && (r.status ?? 0) > 100 && (r.status ?? 0) < 200 && r.cseq === rack.cseq && r.rseq === rack.rseq
+  )
+}
 
 export const byeTeardownCrossStray: RfcRow = {
   id: "bye-teardown-cross-stray",
