@@ -174,9 +174,8 @@ pub(crate) fn first_usable(
     usable: impl Fn(usize) -> bool,
 ) -> Option<usize> {
     let queue = queue?;
-    while queue.front().is_some_and(|&i| !usable(i)) {
-        queue.pop_front();
-    }
+    let refused = queue.iter().take_while(|&&i| !usable(i)).count();
+    queue.drain(..refused);
     queue.front().copied()
 }
 
