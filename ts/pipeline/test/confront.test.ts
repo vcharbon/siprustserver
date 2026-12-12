@@ -209,6 +209,66 @@ describe("the relay input a reception was driven from", () => {
   })
 })
 
+describe("the body descriptors a scripted party's send puts on the wire", () => {
+  // The callee's 183 carries a session description as a resource; the caller's
+  // 486 the capture shows with the description's type and length, the replay without.
+  const captured486 = crlf([
+    "SIP/2.0 486 Busy Here",
+    "To: <sip:+15551@h.example>;tag=a",
+    "CSeq: 1 INVITE",
+    "Content-Type: application/sdp",
+    "Content-Length: 120"
+  ])
+  const replayed486 = crlf(["SIP/2.0 486 Busy Here", "To: <sip:+15551@h.example>;tag=a", "CSeq: 1 INVITE", "Content-Length: 0"])
+  const flows = { schema: 5, legs: [{ msgs: [{ raw: captured486 }] }] } as unknown as Flows.FlowsDoc
+  const recordings = new Map([
+    ["A", [{ seq: 1, dir: "in", at_us: 1200, step: "s9", raw: replayed486 }] as Array<Bundle.RecordedMessage>]
+  ])
+  const run = (body: Body.Body | undefined) => {
+    const send = step("s2", {
+      leg: "B",
+      op: "send",
+      msg: { status: 183, "cseq-method": "INVITE", headers: [], "headers-present": [], ...(body === undefined ? {} : { body }) }
+    })
+    const pivot: Pivot.PivotV3 = {
+      pivot_version: 3,
+      case: { id: "c", title: "t", family: "f", variant: "repro", origin: "capture", lanes: {} },
+      identities: [],
+      calls: [],
+      endpoints: [],
+      actors: [],
+      legs: [],
+      flow: [send, step("s9", { observed: { leg: 0, msg: 0, at_us: 0 } })],
+      timing: { expect_budget_ms: 1000, settle_budget_ms: 1000 }
+    }
+    const out = confront({ pivot, verdict: verdictWith([]), recordings, captured: capturedOf(flows) })
+    const probe = (name: string) => {
+      const found = out.probes.find((p) => p.probe.kind === "header" && p.probe.name === name)?.probe
+      return found?.kind === "header" ? { inbound: found.inbound, values: found.inboundValues } : undefined
+    }
+    return { type: probe("Content-Type"), length: probe("Content-Length") }
+  }
+
+  it("a send's resource body states its Content-Type and a Content-Length reaching the system", () => {
+    const { length, type } = run({ ref: "s2.sdp", "content-type": "application/sdp" })
+    expect(type).toEqual({ inbound: true, values: ["application/sdp"] })
+    expect(length).toEqual({ inbound: true, values: [] })
+  })
+
+  it("a send's multipart body states its own Content-Type", () => {
+    const { type } = run({
+      multipart: { "content-type": "multipart/mixed", parts: [{ "content-type": "application/sdp", ref: "p1" }] }
+    })
+    expect(type).toEqual({ inbound: true, values: ["multipart/mixed"] })
+  })
+
+  it("a send with no body states neither", () => {
+    const { length, type } = run(undefined)
+    expect(type?.inbound).toBe(false)
+    expect(length?.inbound).toBe(false)
+  })
+})
+
 describe("what a reception's recording states beside its own headers", () => {
   const capturedInvite = crlf([
     "INVITE sip:callee@platform SIP/2.0",
