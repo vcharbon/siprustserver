@@ -38,7 +38,6 @@ const EMPTY_RUN: Classifier.RunShape = {
   messages: 0,
   legs: 0,
   legsTornDownBySystem: 0,
-  sentRSeqs: new Map(),
   openers: new Map(),
   receptions: new Map(),
   sent: new Map(),

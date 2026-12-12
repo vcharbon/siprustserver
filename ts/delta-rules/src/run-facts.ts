@@ -21,8 +21,6 @@ export interface LegRunFacts {
   readonly received: ReadonlyArray<Classifier.Reception>
   /** Every datagram the leg's actor sent, retransmissions left out, in wire order. */
   readonly sent: ReadonlyArray<Classifier.Reception>
-  /** The `RSeq` of every reliable provisional the leg's actor sent, in run order. */
-  readonly sentRSeqs: ReadonlyArray<number>
   /** The headers of the dialog-creating INVITE recorded on the leg; empty where it recorded none. */
   readonly opener: ReadonlyArray<{ readonly name: string; readonly value: string }>
 }
@@ -43,7 +41,6 @@ export const legRunFacts = (facts: RunFacts, step: string): LegRunFacts | undefi
     leg,
     received: run.receptions.get(leg) ?? [],
     sent: run.sent.get(leg) ?? [],
-    sentRSeqs: run.sentRSeqs.get(leg) ?? [],
     opener: run.openers.get(leg) ?? []
   }
 }

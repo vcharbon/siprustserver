@@ -248,13 +248,6 @@ const runShape = (
     messages: legs.reduce((total, leg) => total + leg.length, 0),
     legs: legs.length,
     legsTornDownBySystem: legs.filter((leg) => leg.some((m) => m.dir === "in" && isBye(m))).length,
-    sentRSeqs: new Map(
-      [...recordings]
-        .map(([leg, recording]) =>
-          [leg, recording.flatMap((m) => (m.dir === "out" && m.repeat_of === undefined ? sentRSeqOf(m) : []))] as const
-        )
-        .filter(([, numbers]) => numbers.length > 0)
-    ),
     openers: new Map(
       [...recordings].flatMap(([leg, recording]) => {
         const opener = recording.find((m) => m.repeat_of === undefined && scopeOf(m)?.kind === "initial-invite")
@@ -265,15 +258,6 @@ const runShape = (
     sent: sentOf(recordings),
     byeAheadOfInviteFinal: byeAheadOfInviteFinal(recordings)
   }
-}
-
-/** The `RSeq` a recorded provisional states, read as a number; none on any other datagram. */
-const sentRSeqOf = (message: Bundle.RecordedMessage): ReadonlyArray<number> => {
-  const head = headText(message)
-  const start = startLineOf(head)
-  if (start === undefined || start.kind !== "response" || start.status <= 100 || start.status >= 200) return []
-  const value = headerValuesOf(headersInOrderRaw(head), "RSeq")[0]?.trim() ?? ""
-  return /^[0-9]+$/.test(value) ? [Number(value)] : []
 }
 
 /** One classified row, ready for `confrontation.ndjson`. */

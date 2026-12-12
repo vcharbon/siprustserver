@@ -224,7 +224,7 @@ describe("what a reception's recording states beside its own headers", () => {
     "Content-Type: multipart/mixed;boundary=y"
   ])
   const provisional = (rseq: string) =>
-    crlf(["SIP/2.0 183 Session Progress", "To: <sip:+15551@h.example>;tag=b", "CSeq: 1 INVITE", `RSeq: ${rseq}`])
+    crlf(["SIP/2.0 183 Session Progress", "To: <sip:+15551@h.example>;tag=b", "CSeq: 1 INVITE", "Require: 100rel", `RSeq: ${rseq}`])
 
   const doc: Pivot.PivotV3 = {
     pivot_version: 3,
@@ -266,7 +266,7 @@ describe("what a reception's recording states beside its own headers", () => {
   })
 
   it("the run states, by leg, the RSeq of each reliable provisional its actor sent, as a number, a retransmission once", () => {
-    expect(confronted.context.run.sentRSeqs).toEqual(new Map([["A", [92519, 92520]]]))
+    expect(confronted.context.run.sent.get("A")?.flatMap((r) => (r.rseq === undefined ? [] : [r.rseq]))).toEqual([92519, 92520])
   })
 
   it("the run states each leg's dialog-creating INVITE as it crossed the wire", () => {

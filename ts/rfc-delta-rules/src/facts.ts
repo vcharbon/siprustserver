@@ -117,12 +117,13 @@ export const acknowledgedRSeqAtStep = (
 ): ReadonlyMap<string, number> => {
   const out = new Map<string, number>()
   for (const leg of facts.legs.values()) {
+    const sentRSeqs = (run.sent.get(leg.leg) ?? []).flatMap((r) => (r.rseq === undefined ? [] : [r.rseq]))
     let k = 0
     for (const e of leg.entries) {
       const step = stepOf(e.step.id)
       if (!e.bySystem && step?.reliable === true && step.cseqMethod === "INVITE") k += 1
       else if (e.bySystem && isRequestOf(e, "PRACK")) {
-        const rseq = run.sentRSeqs.get(leg.leg)?.[k - 1]
+        const rseq = sentRSeqs[k - 1]
         if (rseq !== undefined) out.set(e.step.id, rseq)
       }
     }

@@ -153,12 +153,6 @@ export interface RunShape {
   /** Legs carrying a BYE the SYSTEM sent — legs it tore down itself. */
   readonly legsTornDownBySystem: number
   /**
-   * By leg, the `RSeq` of every reliable provisional the leg's scripted actor
-   * sent, in run order (RFC 3262 §7.1): the numbers a PRACK on that leg can
-   * acknowledge. A leg that sent none has no entry.
-   */
-  readonly sentRSeqs: ReadonlyMap<string, ReadonlyArray<number>>
-  /**
    * By leg, the headers of the dialog-creating INVITE the recording holds on
    * that leg, either direction, as it crossed the wire: the address a dialog's
    * later requests restate (RFC 3261 §12.2.1.1) and the set its re-INVITEs

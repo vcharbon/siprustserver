@@ -38,7 +38,6 @@ const runOf = (over: Partial<Classifier.RunShape> = {}): Classifier.RunShape => 
   messages: 10,
   legs: 2,
   legsTornDownBySystem: 0,
-  sentRSeqs: new Map(),
   openers: new Map(),
   receptions: new Map(),
   sent: new Map(),
@@ -46,8 +45,14 @@ const runOf = (over: Partial<Classifier.RunShape> = {}): Classifier.RunShape => 
   ...over
 })
 
+/** A run whose actor sent, by leg, a reliable 183 under each RSeq given, in that order, with a 100 Trying ahead. */
 const runSending = (rseqs: ReadonlyArray<readonly [string, ReadonlyArray<number>]>): Classifier.RunShape =>
-  runOf({ sentRSeqs: new Map(rseqs) })
+  runOf({
+    sent: new Map(rseqs.map(([leg, numbers]) => [leg, [
+      { status: 100, cseqMethod: "INVITE", cseq: 1 },
+      ...numbers.map((rseq) => ({ status: 183, cseqMethod: "INVITE", cseq: 1, rseq }))
+    ]]))
+  })
 
 const receiving = (received: Record<string, ReadonlyArray<Classifier.Reception>>): Classifier.RunShape =>
   runOf({ receptions: new Map(Object.entries(received)) })

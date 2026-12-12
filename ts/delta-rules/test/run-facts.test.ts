@@ -31,7 +31,6 @@ const RUN: Classifier.RunShape = {
   messages: 9,
   legs: 2,
   legsTornDownBySystem: 0,
-  sentRSeqs: new Map([["B", [4711, 4712]]]),
   openers: new Map([["A", [{ name: "f", value: "<sip:+15555550100@example.com>;tag=1" }]]]),
   receptions: new Map([
     ["A", [{ step: "s1", method: "INVITE", cseqMethod: "INVITE", origin: "o=alice 1 1 IN IP4 192.0.2.10" }]],
@@ -56,12 +55,11 @@ describe("a leg's run facts", () => {
     expect(b.leg).toBe("B")
     expect(b.received.map((r) => r.step)).toEqual(["s2", "s4"])
     expect(b.sent).toHaveLength(4)
-    expect(b.sentRSeqs).toEqual([4711, 4712])
     expect(b.opener).toEqual([])
   })
 
   it("are empty lists on a leg that recorded nothing, and none for a step the document does not state", () => {
-    expect(legRunFacts(FACTS, "s1")).toMatchObject({ leg: "A", sent: [], sentRSeqs: [] })
+    expect(legRunFacts(FACTS, "s1")).toMatchObject({ leg: "A", sent: [] })
     expect(legRunFacts(FACTS, "s99")).toBeUndefined()
   })
 })
