@@ -1,8 +1,9 @@
 //! The session a dialog's peer holds, as the exchanges crossing the dialog
 //! leave it, and what a later response then carries.
 
-use call::{Call, LegState};
-use sip_message::DescriptionAt;
+use call::{Call, Ladder, LegState, ResponderAck};
+use sip_message::parser::custom::CustomParser;
+use sip_message::{DescriptionAt, SipMessage, SipParser, SipRequest};
 
 use super::{later_response, LaterResponse};
 use crate::config::{AsWritten, B2buaConfig};
@@ -88,4 +89,50 @@ fn before_the_answer_only_another_authors_final_to_an_offerless_invite_withholds
     assert_eq!(later(&mut c, "b-1", true), None, "the offer's author");
     assert_eq!(later(&mut c, "b-2", true), Some(LaterResponse::Withholds), "another author");
     assert_eq!(later(&mut c, "b-2", false), None, "an INVITE that carried the offer");
+}
+
+/// `a`'s PRACK naming the reliable provisional of RSeq 1 shown to her
+/// offerless INVITE, describing `body`.
+fn prack(body: &str) -> SipRequest {
+    let raw = format!(
+        "PRACK sip:b2bua@192.0.2.100 SIP/2.0\r\nContact: <sip:fixture@192.0.2.99>\r\n\
+         Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-prack\r\n\
+         From: <sip:a@192.0.2.1>;tag=a\r\nTo: <sip:b@192.0.2.100>;tag=b\r\n\
+         Call-ID: c\r\nCSeq: 2 PRACK\r\nRAck: 1 1 INVITE\r\nMax-Forwards: 70\r\n\
+         Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let SipMessage::Request(req) = CustomParser::new().parse(raw.as_bytes()).unwrap() else {
+        panic!("a request")
+    };
+    req
+}
+
+/// This stack's bare 200 to `a`'s PRACK naming the reliable provisional that
+/// carried its offer to her offerless INVITE takes her answer: she holds that
+/// offer (RFC 3262 §5). Naming one that carried no description, the PRACK
+/// carries an offer of hers, which reaches no other leg.
+#[test]
+fn a_prack_answers_the_offer_its_provisional_carried_and_offers_otherwise() {
+    for carried_offer in [true, false] {
+        let mut c = call();
+        let offer = offered_to_a(&mut c);
+        let (ladder, responder) = (Ladder::Acknowledged, ResponderAck::RelayedPrack);
+        let mut shown =
+            call::testkit::shown_provisional("b-1", "bob", 1, 1, "", 1, ladder, responder);
+        shown.shown.as_mut().expect("shown").carried_sdp = carried_offer;
+        c.provisionals.push(shown);
+        let request = prack(&sdp("alice 1 1 IN IP4 192.0.2.10", 10000));
+        let rides = Rides::OwnResponse { request: &request, status: 200 };
+        let bare = Leaving { body: Vec::new(), content_type: None, headers: Vec::new() };
+        continue_on_leg(&mut c, "a", None, Author::Stack, rides, bare, &AsWritten);
+        let absorbed = c.a_leg.sdp_facts.absorbed_origin.clone();
+        if carried_offer {
+            assert_eq!(held_by_a(&c), Some(offer), "her answer completes the exchange");
+            assert_eq!(absorbed, None, "an answer is no offer");
+        } else {
+            assert_eq!(held_by_a(&c), None, "her offer completes nothing");
+            assert_eq!(absorbed.as_deref(), Some("alice 1 1 IN IP4 192.0.2.10"), "her offer");
+        }
+    }
 }

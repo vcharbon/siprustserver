@@ -221,12 +221,13 @@ pub(super) fn authored_on<'a>(rides: Rides<'a>) -> Option<&'a DialogId> {
 /// shown there carried a description for the INVITE the response is to: the
 /// answer to the INVITE's offer, or, for an offerless INVITE, the offer the
 /// peer's PRACK answers (RFC 3262 §5). It is then a later description the
-/// peer ignores (RFC 3261 §13.2.1, [`later_response`]). `None` before that
-/// provisional, for any message but a response to an INVITE, where the peer
-/// holds no session there, for a provisional to an offerless INVITE (its
-/// description is an offer its PRACK answers), and, for an INVITE that
-/// carried the offer, where the session the peer holds is another author's:
-/// the response then answers the INVITE's offer (RFC 3264 §6). The caller's
+/// peer ignores (RFC 3261 §13.2.1, [`later_response`]), the PRACK not yet
+/// answering that offer included. `None` before that provisional, for any
+/// message but a response to an INVITE, for a provisional to an offerless
+/// INVITE (its description is an offer its PRACK answers), for the final to
+/// one by that offer's author before the PRACK answers it, and, for an INVITE
+/// that carried the offer, where the peer holds no session there or another
+/// author's: the response then answers the INVITE's offer (RFC 3264 §6). The caller's
 /// INVITE is shown in `dialog`; a relayed INVITE's in the dialog its
 /// originator named.
 pub(super) fn later(
