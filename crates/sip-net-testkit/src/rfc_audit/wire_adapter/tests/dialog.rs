@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod cancelled_early_dialog;
+
 /// The establishing exchange every §12 test opens with: the SUT's INVITE
 /// and the 200 that confirms the dialog, with `extra` on the 200.
 fn established(extra: &str) -> Vec<Stamped<SignalingNetworkEvent>> {
