@@ -1,5 +1,5 @@
 //! §15.1.2 on the live surface: a BYE with no To tag matches no dialog, and
-//! the answer its UAS sends instead of the 481 it SHOULD send advises.
+//! the answer its UAS sends instead of the 481 gates.
 
 use super::*;
 
@@ -25,13 +25,13 @@ fn tagless_bye_answered(bye_status: u16) -> Vec<Stamped<SignalingNetworkEvent>> 
     ]
 }
 
-/// The 481 is a SHOULD there: a 200 advises, naming §15.1.2, and the 481
-/// discharges it.
+/// A 200 gates as on a BYE naming a To tag no dialog carries, its detail
+/// naming §15.1.2, and the 481 discharges it.
 #[test]
-fn a_2xx_to_a_bye_without_a_to_tag_advises() {
+fn a_2xx_to_a_bye_without_a_to_tag_gates() {
     let f = findings(&tagless_bye_answered(200));
     assert_eq!(f.len(), 1, "{f:?}");
-    assert!(f[0].0, "advisory: {}", f[0].1);
+    assert!(!f[0].0, "gating: {}", f[0].1);
     assert!(f[0].1.contains("§15.1.2") && f[0].1.contains("answered 200"), "{}", f[0].1);
     assert!(findings(&tagless_bye_answered(481)).is_empty());
 }

@@ -21,7 +21,8 @@ fn alice_answers(
 ) -> Msg {
     let mut m = rsp_tagged(at_us, status, cseq, method, branch, Some(tt), "");
     let head = String::from_utf8(m.head.take().unwrap_or_default()).unwrap_or_default();
-    m.head = Some(head.replace(";tag=at\r\n", &format!(";tag={ft}\r\n")).into_bytes());
+    let from = format!("From: <{A_URI}>;tag=");
+    m.head = Some(head.replace(&format!("{from}at"), &format!("{from}{ft}")).into_bytes());
     m.src = ALICE.to_string();
     m.dst = BOB.to_string();
     m.from_tag = Some(ft.to_string());

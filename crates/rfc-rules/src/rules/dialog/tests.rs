@@ -752,11 +752,13 @@ fn a_retransmitted_bye_is_one_occasion() {
     assert_eq!(eval(&NoByeOutsideOrEarlyDialog, &msgs).len(), 1);
 }
 
+mod branch_finals;
 mod bye_after_final;
 mod cancelled_early;
 mod ended_early_dialogs;
 mod forked_finals;
 mod known_dialog;
+mod prack_after_the_final;
 mod remote_target;
 mod route;
 mod unknown_dialog;
