@@ -403,7 +403,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::ResponseDestinationDiverged { .. } => "sent past the Via target",
         Evidence::CapabilitiesNotAdvertised { .. } => "allow/supported not advertised",
         Evidence::ExtraTryingForwarded { .. } => "downstream 100 forwarded",
-        Evidence::UnknownDialogRequest { .. } => "in-dialog request for an unknown dialog",
+        Evidence::UnknownDialogRequest(_) => "in-dialog request for an unknown dialog",
         Evidence::RejectionNotIssued { .. } => "unrecognised method or extension served",
         Evidence::ResponseHeadersMissing { .. } => "response carries none of the headers it owes",
         Evidence::NoTargetFinal { .. } => "error final without forwarding",

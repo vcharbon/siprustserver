@@ -29,12 +29,12 @@ fn a_request_for_an_unknown_peer_tag_is_violated() {
     ];
     let f = hits(&UnknownDialog481, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::UnknownDialogRequest {
+    let Decision::Violated(Evidence::UnknownDialogRequest(crate::UnknownDialogRequest {
         method,
         from_tag,
         answered_status,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision)
     };

@@ -753,6 +753,7 @@ fn a_retransmitted_bye_is_one_occasion() {
 }
 
 mod bye_after_final;
+mod cancelled_early;
 mod remote_target;
 mod route;
 mod unknown_dialog;

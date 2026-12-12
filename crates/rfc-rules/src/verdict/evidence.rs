@@ -450,27 +450,7 @@ pub enum Evidence {
         invites_sent: u32,
     },
     /// The in-dialog request that named a dialog its taker never confirmed.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `unknown_dialog_msg`/`answered_status`, and it carries none of the
-    /// required keys of any other variant (`uri_msg`, `reuse_msg`, `skip_msg`,
-    /// `ack_msg` included).
-    UnknownDialogRequest {
-        /// Index into the view's `msgs` of the request the emitter took.
-        unknown_dialog_msg: usize,
-        unknown_dialog_hop: usize,
-        unknown_dialog_ts_us: u64,
-        /// The request-line method, as the wire spelled it.
-        method: String,
-        /// The dialog the request named: `from_tag` is the PEER's half — the
-        /// one the taker never minted and cannot match — and `to_tag` the
-        /// taker's own.
-        from_tag: String,
-        to_tag: String,
-        /// The final the taker answered with, or 0 where it answered none —
-        /// §12.2.2 owes 481, and anything else (silence included) is the miss.
-        answered_status: u16,
-    },
+    UnknownDialogRequest(UnknownDialogRequest),
     /// The request whose method or `Require` tag the taker did not recognise
     /// and did not reject the way §8.2 states.
     ///
@@ -1254,6 +1234,7 @@ mod offer_answer;
 mod prack;
 mod remote_target;
 mod streams;
+mod unknown_dialog;
 
 pub use ack::{AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged, NoAck, UnackedReject};
 pub use offer_answer::{
@@ -1265,3 +1246,4 @@ pub use offer_answer::{
 pub use prack::Unacked;
 pub use remote_target::RemoteTargetDiverged;
 pub use streams::{RelayedPlan, StreamsRevived};
+pub use unknown_dialog::UnknownDialogRequest;

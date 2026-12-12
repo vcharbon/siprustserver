@@ -2,12 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
+use crate::verdict::{Decision, Evidence, Finding, RuleId, UnknownDialogRequest};
 use crate::wire::{Kind, Msg, WireView};
 
 use super::super::correlation::Parties;
 use super::super::sides::Sides;
 use super::super::Obligation;
+use super::cancelled_early::CancelledEarly;
 use super::message_facts::remote_tag_of;
 
 /// How long an OPEN observation must keep running past an in-dialog request
@@ -51,6 +52,14 @@ pub const UNKNOWN_DIALOG_WINDOW_US: u64 = 1_000_000;
 /// **ACK and CANCEL are not occasions.** An ACK elicits no response at all
 /// (§17.1.1.3), so it cannot be answered 481; a CANCEL is matched by
 /// transaction, not by dialog (§9.1).
+///
+/// **A BYE on the early dialog its sender CANCELled names that CANCEL**
+/// (`own_cancel_msg`, [`CancelledEarly`]): §12.2.2 lets a UAS accept a
+/// request carrying a To tag it issued, and makes 481 a MUST only for one
+/// that rejects it; RFC 5407 §2 moves the callee's early dialog to Mortal,
+/// where a BYE can be accepted. The decision stays `Violated`: whether that
+/// answer gates is consumer policy. Requiring the caller's own CANCEL is
+/// this audit's scoping, not RFC text.
 pub struct UnknownDialog481;
 
 impl Obligation for UnknownDialog481 {
@@ -74,6 +83,7 @@ impl Obligation for UnknownDialog481 {
         let mut unknown: Vec<usize> = Vec::new();
         let sides = Sides::of(wire.msgs);
         let parties = Parties::of(wire.msgs);
+        let cancelled_early = CancelledEarly::of(wire.msgs, &parties);
         let mut answers: BTreeMap<(&str, &str, &str), u16> = BTreeMap::new();
         let mut out: Vec<Finding> = Vec::new();
 
@@ -184,7 +194,7 @@ impl Obligation for UnknownDialog481 {
                     Kind::Request { method } => method.as_str(),
                     Kind::Response { .. } => "",
                 };
-                Decision::Violated(Evidence::UnknownDialogRequest {
+                Decision::Violated(Evidence::UnknownDialogRequest(UnknownDialogRequest {
                     unknown_dialog_msg: mi,
                     unknown_dialog_hop: msg.hop,
                     unknown_dialog_ts_us: msg.at_us,
@@ -192,7 +202,8 @@ impl Obligation for UnknownDialog481 {
                     from_tag: msg.from_tag.clone().unwrap_or_default(),
                     to_tag: msg.to_tag.clone().unwrap_or_default(),
                     answered_status: answered,
-                })
+                    own_cancel_msg: cancelled_early.own_cancel_of(mi),
+                }))
             };
             out.push(finding_481(mi, msg, decision));
         }

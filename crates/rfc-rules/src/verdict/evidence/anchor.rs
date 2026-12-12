@@ -39,7 +39,10 @@ impl Evidence {
             Evidence::ResponseDestinationDiverged { response_dest_msg, .. } => *response_dest_msg,
             Evidence::CapabilitiesNotAdvertised { capability_msg, .. } => *capability_msg,
             Evidence::ExtraTryingForwarded { trying_msg, .. } => *trying_msg,
-            Evidence::UnknownDialogRequest { unknown_dialog_msg, .. } => *unknown_dialog_msg,
+            Evidence::UnknownDialogRequest(super::UnknownDialogRequest {
+                unknown_dialog_msg,
+                ..
+            }) => *unknown_dialog_msg,
             Evidence::RejectionNotIssued { rejection_msg, .. } => *rejection_msg,
             Evidence::ResponseHeadersMissing { response_headers_msg, .. } => *response_headers_msg,
             Evidence::NoTargetFinal { no_target_msg, .. } => *no_target_msg,

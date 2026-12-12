@@ -194,15 +194,13 @@ fn a_request_for_an_unknown_dialog_is_flagged_on_the_lane_that_served_it() {
             sent(SUT, resp(bye_status, 2, "BYE", "bt", "z9hG4bK-b"), ALICE, 4),
         ]
     };
+    let gating = live_arm(RuleId::UnknownDialog481, false);
     assert!(
-        live(RuleId::UnknownDialog481).check_positioned(&confirmed("at", 200)).is_empty(),
+        gating.check_positioned(&confirmed("at", 200)).is_empty(),
         "the dialog the 200 confirmed is known"
     );
-    assert!(
-        live(RuleId::UnknownDialog481).check_positioned(&confirmed("zz", 481)).is_empty(),
-        "the 481 discharges it"
-    );
-    let out = live(RuleId::UnknownDialog481).check_positioned(&confirmed("zz", 200));
+    assert!(gating.check_positioned(&confirmed("zz", 481)).is_empty(), "the 481 discharges it");
+    let out = gating.check_positioned(&confirmed("zz", 200));
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0].0, SUT, "the lane that owed the 481 is charged");
     assert!(out[0].1.contains("481") && out[0].1.contains("answered 200"), "{}", out[0].1);
