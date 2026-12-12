@@ -116,8 +116,8 @@ export interface ProtectedMessage {
 
 /** What a deployment holds a header-delta file against. */
 export interface HeaderPolicy {
-  /** Every header name a declaration may name, canonical. */
-  readonly known: ReadonlySet<string>
+  /** Whether a declaration may name the header, by its canonical name. */
+  readonly knows: (header: string) => boolean
   /** The headers the stack manages, canonical: never declarable. */
   readonly stackManaged: ReadonlySet<string>
   readonly protected: ReadonlyArray<ProtectedMessage>
@@ -166,7 +166,7 @@ const protectsWholly = (rule: ProtectedMessage, declaration: Declaration): boole
 /** Why the declaration at `entry` refuses to load, given the keys `seen` earlier in its file; undefined where it loads. */
 const refusalOf = (declaration: Declaration, policy: HeaderPolicy, seen: ReadonlySet<string>): string | undefined => {
   const header = Wire.canonicalName(declaration.header)
-  if (!policy.known.has(header)) return `header ${header} is no header this deployment knows`
+  if (!policy.knows(header)) return `header ${header} is no header this deployment knows`
   if (policy.stackManaged.has(header)) return `header ${header} is managed by the stack, which no system file may declare`
   const message = declaration.message
   if ("request" in message && (message.request === "INVITE") !== (message.initial !== undefined)) {

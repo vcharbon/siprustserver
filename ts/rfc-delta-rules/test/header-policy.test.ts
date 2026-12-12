@@ -7,12 +7,12 @@ import { describe, expect, it } from "vitest"
 import { HEADER_MUSTS } from "../src/header-musts.js"
 import { headerPolicyWith } from "../src/header-policy.js"
 
-const policy = headerPolicyWith(["X-Route-Tag"])
+const policy = headerPolicyWith((header) => header === "x-route-tag")
 
 describe("the generic header policy", () => {
-  it("knows the registry's names, their compact forms, and a deployment's own", () => {
-    for (const name of ["allow", "p-asserted-identity", "user-to-user", "x-route-tag"]) expect(policy.known.has(name), name).toBe(true)
-    expect(policy.known.has("x-unheard-of")).toBe(false)
+  it("knows the registry's names and a deployment's own", () => {
+    for (const name of ["allow", "p-asserted-identity", "user-to-user", "x-route-tag"]) expect(policy.knows(name), name).toBe(true)
+    expect(policy.knows("x-unheard-of")).toBe(false)
   })
 
   it("manages the dialog and routing set, the bound set, the body descriptors, Supported and P-Early-Media", () => {
@@ -27,7 +27,7 @@ describe("the generic header policy", () => {
 
   it("names only headers it knows, each protected message citing its clause", () => {
     for (const must of HEADER_MUSTS) {
-      expect(policy.known.has(must.header), must.header).toBe(true)
+      expect(policy.knows(must.header), must.header).toBe(true)
       expect(must.rfc).toMatch(/^RFC \d+ §/)
     }
   })

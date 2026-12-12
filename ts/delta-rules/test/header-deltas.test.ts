@@ -14,7 +14,7 @@ import { declarationOf, type HeaderPolicy, loadHeaderDeltas } from "../src/heade
 import { headerProbe } from "./probes.js"
 
 const POLICY: HeaderPolicy = {
-  known: new Set(["allow", "x-route-tag", "warning", "via"]),
+  knows: (header) => ["allow", "x-route-tag", "warning", "via"].includes(header),
   stackManaged: new Set(["via"]),
   protected: [
     { header: "allow", delta: "lost", status: 405, rfc: "RFC 3261 §8.2.1" },

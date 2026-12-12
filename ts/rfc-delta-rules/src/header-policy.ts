@@ -5,14 +5,15 @@
  * protects.
  */
 import type { HeaderPolicy } from "@sip/delta-rules/header-deltas"
-import { Wire } from "@sip/pipeline"
 import { STACK_MANAGED } from "./header-lists.js"
 import { HEADER_MUSTS } from "./header-musts.js"
 import { SIP_HEADER_NAMES } from "./sip-header-names.js"
 
-/** The generic policy, knowing `own` (a deployment's private header names, any casing) besides the registry's. */
-export const headerPolicyWith = (own: ReadonlyArray<string>): HeaderPolicy => ({
-  known: new Set([...SIP_HEADER_NAMES, ...own].map(Wire.canonicalName)),
+const REGISTERED: ReadonlySet<string> = new Set(SIP_HEADER_NAMES)
+
+/** The generic policy, knowing the registry's names and those `ownKnows` answers for (a deployment's private headers, by canonical name). */
+export const headerPolicyWith = (ownKnows: (header: string) => boolean): HeaderPolicy => ({
+  knows: (header) => REGISTERED.has(header) || ownKnows(header),
   stackManaged: new Set(STACK_MANAGED),
   protected: HEADER_MUSTS
 })
