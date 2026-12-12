@@ -399,11 +399,13 @@ export const dialledAfterCancelSteps = ({ facts, shape }: DocumentReading): Read
 
 /**
  * `prack-skipped-after-own-cancel`: the system's PRACKs on a leg whose party's
- * nearest reliable provisional to the INVITE came after the system's CANCEL,
+ * acknowledged reliable provisional to the INVITE came after the system's CANCEL,
  * where the party's final to that INVITE, after the CANCEL, is a failure. The
  * CANCEL asked the UAS to end the INVITE (RFC 3261 §9.1) and the failure ends
- * every early dialog, so the stack may leave the RFC 3262 §4 PRACK out. A
- * provisional before the CANCEL, or a 2xx final, names none.
+ * every early dialog, so the stack may leave the RFC 3262 §4 PRACK out. The
+ * leg's k-th PRACK acknowledges its k-th reliable provisional: each is
+ * PRACKed once, in RSeq order (RFC 3262 §4). A provisional before the
+ * CANCEL, or a 2xx final, names none.
  */
 export const prackAfterOwnCancelSteps = ({ facts, stepOf }: DocumentReading): ReadonlySet<string> => {
   const out: Array<Entry> = []
@@ -411,12 +413,15 @@ export const prackAfterOwnCancelSteps = ({ facts, stepOf }: DocumentReading): Re
     const cancel = leg.entries.find((e) => e.bySystem && isRequestOf(e, "CANCEL"))
     const final = cancel && after(leg, cancel).find((e) => !e.bySystem && isFinalTo(e, "INVITE") && !e.inDialog)
     if (cancel === undefined || final === undefined || final.status! < 300) continue
-    let provisional: Entry | undefined
+    const provisionals: Array<Entry> = []
+    let pracks = 0
     for (const e of leg.entries) {
       const step = stepOf(e.step.id)
-      if (!e.bySystem && step?.reliable === true && step.cseqMethod === "INVITE") provisional = e
-      else if (e.bySystem && isRequestOf(e, "PRACK") && provisional !== undefined && provisional.index > cancel.index) {
-        out.push(e)
+      if (!e.bySystem && step?.reliable === true && step.cseqMethod === "INVITE") provisionals.push(e)
+      else if (e.bySystem && isRequestOf(e, "PRACK")) {
+        const acknowledged = provisionals[pracks]
+        pracks += 1
+        if (acknowledged !== undefined && acknowledged.index > cancel.index) out.push(e)
       }
     }
   }
