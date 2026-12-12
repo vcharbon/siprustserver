@@ -181,6 +181,24 @@ const cancelledWith = (reason: ReadonlyArray<string>): RfcFacts =>
     callers: { B: "A" }
   })
 
+/** A caller's Reason of the SIP protocol stating a text and no cause. */
+const HANDED_IN_TEXT = 'SIP;text="Caller hung up"'
+
+/** The Reason on the replay's BYE toward the callee at s14 on leg B. */
+const byeReason = (captured: ReadonlyArray<string>, replayed: ReadonlyArray<string>): Probe.Probe =>
+  headerProbe({ name: "Reason", step: "s14", scope: { kind: "request", method: "BYE", inDialog: true }, captured, replayed })
+
+/**
+ * The caller on leg A, whose call reached leg B, BYEs with Reason `reason` at
+ * 5 s; the replay's BYE reaches leg B at s14, at 5.002 s.
+ */
+const byedWith = (reason: ReadonlyArray<string>): RfcFacts =>
+  ranWith({ s14: "B" }, {
+    sent: { A: [{ method: "BYE", cseqMethod: "BYE", reason, atUs: 5_000_000 }] },
+    receptions: { B: [{ step: "s14", method: "BYE", cseqMethod: "BYE", atUs: 5_002_000 }] },
+    callers: { B: "A" }
+  })
+
 /** The Contact the replay alone states on its 2xx to the caller's PRACK at s10. */
 const contactOnPrackAnswer = headerProbe({ name: "Contact", step: "s10", scope: answering(200, "PRACK"), replayed: ["<sip:198.51.100.20:5090>"] })
 
@@ -852,9 +870,48 @@ const SENDER_OWNED: ReadonlyArray<RfcFixture> = [
     id: "reason-stated-on-cancel",
     named: [
       { probe: cancelReason(["Q.850;cause=16"], [HANDED_IN_CAUSE]), facts: cancelledWith([HANDED_IN_CAUSE]) },
-      { probe: cancelReason([], [HANDED_IN_CAUSE]), facts: cancelledWith([HANDED_IN_CAUSE]) }
+      { probe: cancelReason([], [HANDED_IN_CAUSE]), facts: cancelledWith([HANDED_IN_CAUSE]) },
+      { probe: cancelReason(["SIP;cause=0"], [HANDED_IN_TEXT]), facts: cancelledWith([HANDED_IN_TEXT]) },
+      { probe: byeReason(["Q.850;cause=16"], [HANDED_IN_CAUSE]), facts: byedWith([HANDED_IN_CAUSE]) },
+      { probe: byeReason([], [HANDED_IN_CAUSE]), facts: byedWith([HANDED_IN_CAUSE]) }
     ],
     visible: [
+      {
+        defect: "a captured cause the caller's item of that protocol states otherwise",
+        leftTo: undefined,
+        probe: cancelReason(["SIP;cause=0"], ["SIP;cause=487"]),
+        facts: cancelledWith(["SIP;cause=487"])
+      },
+      {
+        defect: "a captured parameter dropped beside a cause the caller never stated",
+        leftTo: undefined,
+        probe: cancelReason(['SIP;cause=0;text="Busy"'], [HANDED_IN_TEXT]),
+        facts: cancelledWith([HANDED_IN_TEXT])
+      },
+      {
+        defect: "a captured item of a protocol the caller's Reason does not state",
+        leftTo: undefined,
+        probe: cancelReason(["Q.850;cause=16"], [HANDED_IN_TEXT]),
+        facts: cancelledWith([HANDED_IN_TEXT])
+      },
+      {
+        defect: "a BYE whose Reason changed the caller's cause",
+        leftTo: undefined,
+        probe: byeReason(["Q.850;cause=16"], ["Q.850;cause=31"]),
+        facts: byedWith(["Q.850;cause=16"])
+      },
+      {
+        defect: "a BYE relaying one item of the caller's two",
+        leftTo: undefined,
+        probe: byeReason(["SIP;cause=200", "Q.850;cause=16"], ["Q.850;cause=16"]),
+        facts: byedWith(["SIP;cause=200", "Q.850;cause=16"])
+      },
+      {
+        defect: "a BYE stating a Reason no one handed in, where the capture's stated none",
+        leftTo: undefined,
+        probe: byeReason([], ["Q.850;cause=31"]),
+        facts: byedWith(["Q.850;cause=16"])
+      },
       {
         defect: "a CANCEL whose Reason lost the captured cause",
         leftTo: undefined,
@@ -906,12 +963,25 @@ const SENDER_OWNED: ReadonlyArray<RfcFixture> = [
 /** The Supported line the peer handed in. */
 const PEER_SUPPORTED = "100rel, timer"
 
+/** The Supported line the other party handed in on the call's earlier messages. */
+const OTHER_SUPPORTED = "replaces"
+
 /**
  * A Supported `replayed` on a message `scope` at `step` whose captured side
- * carried none, the peer's line driven in.
+ * carried none, `relayInput` the line of this message's relay input, every
+ * line of the call handed in.
  */
-const peerSupported = (scope: Probe.MsgScope, step: string, replayed = PEER_SUPPORTED): Probe.Probe =>
-  headerProbe({ name: "Supported", step, scope, replayed: [replayed], inbound: true, inboundValues: [PEER_SUPPORTED], driven: true })
+const peerSupported = (scope: Probe.MsgScope, step: string, replayed = PEER_SUPPORTED, relayInput = PEER_SUPPORTED): Probe.Probe =>
+  headerProbe({
+    name: "Supported",
+    step,
+    scope,
+    replayed: [replayed],
+    inbound: true,
+    inboundValues: [PEER_SUPPORTED, OTHER_SUPPORTED],
+    inRelayInput: [relayInput],
+    driven: true
+  })
 
 /**
  * Leg A's party sent an INVITE of CSeq 2, on the dialog `toTag` names (none:
@@ -978,6 +1048,16 @@ const CAPABILITY: ReadonlyArray<RfcFixture> = [
         leftTo: undefined,
         probe: peerSupported(on200, "s30"),
         facts: answeredOnLeg(undefined)
+      },
+      {
+        defect: "another party's Supported line stated on a re-INVITE whose relay input carried its own",
+        leftTo: undefined,
+        probe: peerSupported(inDialog("INVITE"), "s40", PEER_SUPPORTED, OTHER_SUPPORTED)
+      },
+      {
+        defect: "the peer's Supported relayed on an ACK, where RFC 3261 §20 Table 3 marks it not applicable",
+        leftTo: undefined,
+        probe: peerSupported(inDialog("ACK"), "s41")
       }
     ]
   },

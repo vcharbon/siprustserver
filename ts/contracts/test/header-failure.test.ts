@@ -70,12 +70,15 @@ describe("every change a header failure states", () => {
   })
 })
 
+/** A stored header failure: its detail, and the headers the main error names. */
+const naming = (detail: string, ...headers: ReadonlyArray<string>) => ({ ...stated(detail), headers })
+
 describe("groups, one per header", () => {
   const cells = [
-    { id: "c1", error: stated("header changed: subject on 200 to INVITE") },
-    { id: "c2", error: stated("header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE") },
-    { id: "c3", error: stated("header lost: x-session-tag on 404 to INVITE") },
-    { id: "c6", error: stated("header lost: x-session-tag on 180 to INVITE") }
+    { id: "c1", error: naming("header changed: subject on 200 to INVITE", "subject") },
+    { id: "c2", error: naming("header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE", "x-session-tag", "subject") },
+    { id: "c3", error: naming("header lost: x-session-tag on 404 to INVITE", "x-session-tag") },
+    { id: "c6", error: naming("header lost: x-session-tag on 180 to INVITE", "x-session-tag") }
   ]
 
   it("holds every cell listing the header once, whatever its message", () => {
@@ -86,12 +89,12 @@ describe("groups, one per header", () => {
 
 describe("groups", () => {
   const cells = [
-    { id: "c1", error: stated("header changed: subject on 200 to INVITE") },
-    { id: "c2", error: stated("header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE") },
-    { id: "c3", error: stated("header lost: x-session-tag on 404 to INVITE") },
+    { id: "c1", error: naming("header changed: subject on 200 to INVITE", "subject") },
+    { id: "c2", error: naming("header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE", "x-session-tag", "subject") },
+    { id: "c3", error: naming("header lost: x-session-tag on 404 to INVITE", "x-session-tag") },
     { id: "c4", error: { kind: "died", rule: null, detail: "" } },
-    { id: "c5", error: stated("header lost: x-session-tag on 404 to INVITE") },
-    { id: "c6", error: stated("header lost: x-session-tag on 180 to INVITE") }
+    { id: "c5", error: naming("header lost: x-session-tag on 404 to INVITE", "x-session-tag") },
+    { id: "c6", error: naming("header lost: x-session-tag on 180 to INVITE", "x-session-tag") }
   ]
 
   it("counts each cell in its header's group and in each message it lists, most cells first, as many in first-seen order", () => {
@@ -103,7 +106,22 @@ describe("groups", () => {
   })
 
   it("counts a cell once in a group it lists twice", () => {
-    const twice = [{ id: "c1", error: stated("header lost: a on BYE; header lost: a on BYE") }]
+    const twice = [{ id: "c1", error: naming("header lost: a on BYE; header lost: a on BYE", "a") }]
     expect(groups(twice, (cell) => cell.error).map(groupLine)).toEqual(["a: 1 cell (lost on BYE: 1 cell)"])
+  })
+
+  it("groups a cell under the headers its main error names, an item's and a compact form's entries in the header's own group", () => {
+    const named = [
+      { id: "c1", error: naming("header lost: via[1] on 180 to INVITE; header lost: k on BYE", "via", "supported") },
+      { id: "c2", error: naming("header lost: via on 180 to INVITE", "via") }
+    ]
+    expect(groups(named, (cell) => cell.error).map(groupLine)).toEqual([
+      "via: 2 cells (lost on 180 to INVITE: 2 cells)",
+      "supported: 1 cell (lost on BYE: 1 cell)"
+    ])
+  })
+
+  it("leaves out a cell whose main error names no header", () => {
+    expect(groups([{ id: "c1", error: stated("header lost: a on BYE") }], (cell) => cell.error)).toEqual([])
   })
 })

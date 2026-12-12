@@ -596,6 +596,13 @@ describe("mainErrorOf", () => {
       ).toEqual("header lost: via[1] on 180 to INVITE")
     })
 
+    it("groups an item of a header, and a header checked by its compact form, under the header's canonical name", () => {
+      const item = headerCheck("header(Via)[1]", "absent")
+      const compact = headerCheck("header(k)", "absent")
+      const error = mainErrorOf({ ...failed, verdict: verdict([item, compact]), charged: [], records: [headerRow("Via", "s7", "response:180:INVITE")] })
+      expect(error?.headers).toEqual(["via", "supported"])
+    })
+
     it("keeps the generic tag for a check on no header, or whose header could not be read", () => {
       const ruri = headerCheck("ruri.user", "1555", { expected: "1556" })
       expect(mainErrorOf({ ...failed, verdict: verdict([ruri]), charged: [], records: finalRows })?.rule)
