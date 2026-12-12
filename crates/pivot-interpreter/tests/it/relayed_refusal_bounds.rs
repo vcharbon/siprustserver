@@ -7,7 +7,6 @@
 //! the document's callees send under caller-side tags it chooses, and ends
 //! the caller's INVITE under a tag no callee dialog explains.
 
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;

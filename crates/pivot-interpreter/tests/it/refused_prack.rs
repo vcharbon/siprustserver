@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use pivot_interpreter::{Failure, Outcome};
 use pivot_schema::bundle::recording::Dir;
 use pivot_schema::bundle::Arrived;
-use scenario_harness::{Harness, OFFER_SDP};
+use scenario_harness::{Harness, WaiverScope, OFFER_SDP};
 use serde_json::json;
 use sip_message::generators::InDialogMethod;
 
@@ -34,12 +34,20 @@ fn prack_failures(outcome: &Outcome) -> Vec<&Failure> {
 }
 
 /// The callee B rings reliably under `f1` (RSeq 1) and waits on the CANCEL;
-/// the system PRACKs it with `RAck: 9 1 INVITE`, an RSeq B never sent, then
-/// relays the caller's CANCEL. B answers the PRACK `481`, so the PRACK is
-/// charged to B's CANCEL step, which still takes the CANCEL.
+/// the system PRACKs it under an RAck naming RSeq 9, which B never sent, and
+/// never PRACKs RSeq 1, then relays the caller's CANCEL. B answers the PRACK
+/// `481`, so the PRACK is charged to B's CANCEL step, which still takes the
+/// CANCEL.
 #[tokio::test(start_paused = true)]
 async fn a_prack_the_leg_refuses_481_is_charged_to_the_step_waiting_on_a_cancel() {
     let h = Harness::new("pivot-refused-prack-beside-cancel");
+    h.waive(
+        WaiverScope::rule(
+            "unacked-reliable-provisional",
+            "the system acknowledges no reliable provisional B sent, the shape under test",
+        )
+        .on_party("sys-out"),
+    );
     let alice = h.agent("alice", "127.0.0.1:6641").await;
     let bob = h.agent("bob", "127.0.0.1:6642").await;
     let sys_in = h.agent("sys", "127.0.0.1:6643").await;
@@ -70,9 +78,10 @@ async fn a_prack_the_leg_refuses_481_is_charged_to_the_step_waiting_on_a_cancel(
         let ringing = to_b.expect(180).await;
         caller_side.respond(180, "Ringing").with_to_tag("a1").await;
         let fork = ringing.to().tag().expect("the 180 rides a fork").to_string();
+        let rack = format!("9 {} INVITE", to_b.invite_cseq());
         let mut prack = to_b
             .send_request(InDialogMethod::Prack)
-            .with_rack("9 1 INVITE")
+            .with_rack(&rack)
             .with_to_tag(&fork)
             .send()
             .await;
