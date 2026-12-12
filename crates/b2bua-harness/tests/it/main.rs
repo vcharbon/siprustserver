@@ -275,6 +275,7 @@ mod ring_deadline_from_first_18x;
 mod route_fold_limiter_holds;
 mod router_admission;
 mod scene_addresses;
+mod sdp_early_answer_author_order;
 mod sdp_form_policy;
 mod sdp_held_description;
 mod sdp_m_line_count;
