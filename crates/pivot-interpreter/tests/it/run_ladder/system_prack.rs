@@ -80,6 +80,11 @@ async fn the_system_s_own_prack_charges_no_step_waiting_on_a_cancel() {
         .iter()
         .position(|m| m.dir == Dir::In && text(m).starts_with("PRACK "))
         .unwrap_or_else(|| panic!("no PRACK on leg B: {b_leg:#?}"));
+    let cancel = b_leg
+        .iter()
+        .position(|m| m.dir == Dir::In && text(m).starts_with("CANCEL "))
+        .unwrap_or_else(|| panic!("no CANCEL on leg B: {b_leg:#?}"));
+    assert!(prack < cancel, "the PRACK reaches B while B waits on the CANCEL: {b_leg:#?}");
     let answer = &b_leg[prack + 1];
     assert!(
         answer.dir == Dir::Out
