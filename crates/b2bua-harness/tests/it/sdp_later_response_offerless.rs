@@ -17,7 +17,7 @@
 //! ```
 //!
 //! A test whose party breaks a rule on purpose waives that rule on that party
-//! alone; one waiver on the B2BUA pins an open defect.
+//! alone, never on the B2BUA.
 
 use std::sync::Arc;
 
