@@ -266,13 +266,14 @@ pub(super) fn later(
 /// that carried an offer ([`Exchange::offers`]) completes that exchange on
 /// the dialog it answered; a request by a leg's peer describing the answer to
 /// an offer that peer was sent completes that exchange on the dialog it came
-/// on ([`authored_on`]), whatever leg it then leaves on; so does a PRACK
-/// describing a session that this stack answers with a 2xx describing none,
-/// on `dialog`: a PRACK offer takes its answer in that 2xx (RFC 3262 §5), so
-/// the PRACK answers the reliable provisional's offer (RFC 3264 §4,
-/// [`note_offer_answered`]). Any other response this stack gives to a request
-/// it answers ([`Exchange::answered_here`]) keeps that request's description
-/// from every other leg ([`note_absorbed_offer`]).
+/// on ([`authored_on`]), whatever leg it then leaves on; so does an ACK
+/// describing the answer to the offer its 2xx made, on its sender's dialog,
+/// and a PRACK naming a reliable provisional shown on `dialog` that carried
+/// this stack's offer, where this stack gives it a 2xx (RFC 3262 §5, RFC 3264
+/// §4, [`note_offer_answered`]). Any other response this stack gives to a
+/// request it answers ([`Exchange::answered_here`]), a PRACK carrying an
+/// offer included, keeps that request's description from every other leg
+/// ([`note_absorbed_offer`]).
 pub(super) fn note_answered(
     call: &mut Call,
     leg_id: &str,
@@ -294,11 +295,14 @@ pub(super) fn note_answered(
                 note_offer_answered(call, sender, from);
             }
         }
+        Rides::Ack { owed: Some(_) } => {
+            if let (true, Some(sender)) = (described, author.leg()) {
+                note_offer_answered(call, sender, None);
+            }
+        }
         Rides::OwnResponse { request, status } => {
             let Some(sdp) = request.sdp() else { return };
-            let prack_answer =
-                *request.method() == Method::Prack && (200..300).contains(&status) && !described;
-            if prack_answer {
+            if prack_answer_taken_here(call, leg_id, dialog, request, status) {
                 note_offer_answered(call, leg_id, dialog);
             } else if exchange(request.method()).answered_here {
                 note_absorbed_offer(call, leg_id, sdp);
@@ -306,4 +310,19 @@ pub(super) fn note_answered(
         }
         Rides::CallerInviteResponse { .. } | Rides::Request { .. } | Rides::Ack { .. } => {}
     }
+}
+
+/// This stack's 2xx of `status` to `request`, a PRACK by `leg_id`'s peer on
+/// its dialog `dialog`, takes the answer to a reliable provisional's offer
+/// shown there ([`b2bua_sdk::open_offer::prack_answers_shown_offer`]).
+fn prack_answer_taken_here(
+    call: &Call,
+    leg_id: &str,
+    dialog: Option<&DialogId>,
+    request: &SipRequest,
+    status: u16,
+) -> bool {
+    *request.method() == Method::Prack
+        && (200..300).contains(&status)
+        && b2bua_sdk::open_offer::prack_answers_shown_offer(call, leg_id, dialog, request)
 }

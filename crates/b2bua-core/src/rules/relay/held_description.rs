@@ -2,20 +2,20 @@
 //! offer/answer exchange completed on the dialog, as the peer received it.
 //! Each description that leaves on the dialog is recorded ([`note_sent`]): an
 //! answer completes its exchange, an offer only once the peer answers it, in
-//! a 2xx relayed back or in a PRACK it sends ([`note_offer_answered`]); a
-//! refused or open offer moves nothing.
+//! a 2xx relayed back or in a PRACK or ACK it sends ([`note_offer_answered`]);
+//! a refused or open offer moves nothing.
 //!
 //! A later response to an INVITE whose offer a reliable provisional already
 //! answered on the dialog, or the final to an offerless INVITE whose offer a
-//! reliable provisional carried and the PRACK answered (RFC 3262 §5), states
-//! a description the peer ignores (RFC 3261 §13.2.1)
-//! ([`later_response`]). From the author of the session the peer holds, it
-//! carries that session byte for byte where nothing left after it; where an
-//! offer did, it carries no description (RFC 6337 §3.1.1), as the held bytes
-//! would state a version below one already sent there. From another author
-//! (a destination rerouted to behind that provisional) it answers the
-//! INVITE's offer as a first response does; to an offerless INVITE it carries
-//! no description, a second offer being barred there (RFC 3261 §13.2.1).
+//! reliable provisional carried (RFC 3262 §5), states a description the peer
+//! ignores (RFC 3261 §13.2.1) ([`later_response`]). From the author of the
+//! session the peer holds, it carries that session byte for byte where
+//! nothing left after it; where an offer did, it carries no description (RFC
+//! 6337 §3.1.1), as the held bytes would state a version below one already
+//! sent there. From another author (a destination rerouted to behind that
+//! provisional) it answers the INVITE's offer as a first response does; to an
+//! offerless INVITE it carries no description, PRACKed or not, a second offer
+//! being barred there (RFC 3261 §13.2.1).
 
 use call::{Call, DialogId, DialogSdpSession, SentDescription};
 use sip_message::{parse_origin, parse_origin_value};
@@ -39,8 +39,10 @@ pub(super) enum LaterResponse {
 /// carried a description for the INVITE the response is to, `offerless` or
 /// not: `None` where the peer holds no session there, or, for an INVITE that
 /// carried the offer, where the session it holds is not `author`'s. For an
-/// offerless INVITE another author's response withholds: it has no offer left
-/// to answer. `sdp`, where it states a version of the last description sent
+/// offerless INVITE a response by another author than that of the session the
+/// peer holds withholds, as does one by another author than that of the offer
+/// shown there while the peer holds none: no offer is left for it to make
+/// (RFC 3261 §13.2.1). `sdp`, where it states a version of the last description sent
 /// there above that one's, is a version `author`'s peer spent that the peer
 /// never receives ([`note_absorbed_offer`]).
 pub(super) fn later_response(
@@ -52,16 +54,16 @@ pub(super) fn later_response(
     offerless: bool,
 ) -> Option<LaterResponse> {
     let state = dialog_session(call, leg_id, dialog)?;
-    let held = state.held_description.as_ref()?;
-    let later = if held.author.as_deref() != author.leg() {
-        if !offerless {
-            return None;
+    let by_author = |d: &SentDescription| d.author.as_deref() == author.leg();
+    let sent = state.sent_description.as_deref();
+    let later = match state.held_description.as_deref() {
+        Some(held) if by_author(held) && sent == Some(held) => LaterResponse::Repeats,
+        Some(held) if by_author(held) => LaterResponse::Withholds,
+        Some(_) if offerless => LaterResponse::Withholds,
+        None if offerless && sent.is_some_and(|shown| !by_author(shown)) => {
+            LaterResponse::Withholds
         }
-        LaterResponse::Withholds
-    } else if state.sent_description.as_ref() == Some(held) {
-        LaterResponse::Repeats
-    } else {
-        LaterResponse::Withholds
+        _ => return None,
     };
     let spent = match (sdp.and_then(parse_origin), state.sent_origin.as_deref()) {
         (Some(now), Some(sent)) => parse_origin_value(sent).is_some_and(|was| {
@@ -102,3 +104,7 @@ pub(super) fn note_offer_answered(call: &mut Call, leg_id: &str, dialog: Option<
         state.held_description.clone_from(&state.sent_description);
     }
 }
+
+#[cfg(test)]
+#[path = "held_description_tests.rs"]
+mod tests;

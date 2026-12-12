@@ -201,14 +201,15 @@ impl Leaving {
 /// session byte for byte (RFC 3261 §13.2.1, RFC 6337 §3.1.1). So does the
 /// final to an offerless INVITE whose offer a reliable provisional shown there
 /// carried and the peer's PRACK answered; by another author it leaves without
-/// its description. Every other message keeps its media type and lines as
-/// they are. A 2xx relayed back for a request that carried an offer records
-/// that the responding peer holds the offer this stack sent it on the dialog
-/// it answered; so does a request describing a peer's answer (its PRACK's)
-/// for the dialog it came on, and this stack's 2xx describing nothing to a
-/// PRACK describing that answer, for `dialog`; any other response this stack
-/// gives to an INVITE, UPDATE or PRACK records the request's description as
-/// one no other leg received. An answer going back to its author's leg is put in that author's
+/// its description, PRACKed or not. Every other message keeps its media type
+/// and lines as they are. A 2xx relayed back for a request that carried an
+/// offer records that the responding peer holds the offer this stack sent it
+/// on the dialog it answered; so does a request describing a peer's answer
+/// (its PRACK's) for the dialog it came on, an ACK describing the answer to
+/// its 2xx's offer for its sender's, and this stack's 2xx to a PRACK naming a
+/// reliable provisional that carried this stack's offer, for `dialog`; any
+/// other response this stack gives to an INVITE, UPDATE or PRACK records the
+/// request's description as one no other leg received. An answer going back to its author's leg is put in that author's
 /// stream order as the stack laid the offer on the author's dialog it came
 /// on. While `leg_id` is unconfirmed, each of its early dialogs
 /// carries its own state: on a leg this stack dialled the opening INVITE's

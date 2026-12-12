@@ -292,23 +292,26 @@ fn peer_offers(call: &mut Call, leg: &str, method: Method) {
 }
 
 /// The offer version that no other leg received after this stack gave its
-/// own 200 to the `method` request carrying `alice 1 5`, sent by the peer of
-/// `a`.
-fn absorbed_by_own_response(method: &str) -> Option<String> {
+/// own 200, `leaving` as its body, to the `method` request carrying
+/// `alice 1 5`, sent by the peer of `a`.
+fn absorbed_by_own_response(method: &str, leaving: Leaving) -> Option<String> {
     let mut c = call();
     let request = peer_request(method, &sdp("alice 1 5 IN IP4 192.0.2.1", 10000));
-    let answer = Leaving::description(sdp("b2bua 7 7 IN IP4 192.0.2.9", 0).into_bytes());
     let rides = Rides::OwnResponse { request: &request, status: 200 };
-    continue_on_leg(&mut c, "a", None, Author::Stack, rides, answer, &AsWritten);
+    continue_on_leg(&mut c, "a", None, Author::Stack, rides, leaving, &AsWritten);
     c.a_leg.sdp_facts.absorbed_origin
 }
 
-/// This stack's own 200 to the peer's UPDATE or PRACK answers the request's
-/// offer, which then reaches no other leg (RFC 3311 §5.2, RFC 3262 §5).
+/// This stack's own 200 to the peer's UPDATE describing its answer, or to a
+/// PRACK naming no provisional that carried an offer of this stack's,
+/// describing nothing, answers the request's offer, which then reaches no
+/// other leg (RFC 3311 §5.2, RFC 3262 §5).
 #[test]
 fn an_own_response_absorbs_an_update_or_prack_offer() {
-    for method in ["UPDATE", "PRACK"] {
-        let absorbed = absorbed_by_own_response(method);
+    let answer = Leaving::description(sdp("b2bua 7 7 IN IP4 192.0.2.9", 0).into_bytes());
+    let bare = Leaving { body: Vec::new(), content_type: None, headers: Vec::new() };
+    for (method, leaving) in [("UPDATE", answer), ("PRACK", bare)] {
+        let absorbed = absorbed_by_own_response(method, leaving);
         assert_eq!(absorbed.as_deref(), Some("alice 1 5 IN IP4 192.0.2.1"), "{method}");
     }
 }

@@ -10,8 +10,10 @@
 //! own, is open until her answer; one of its own toward the party her request
 //! would be relayed to, until that party's.
 
-use call::{Call, Dialog, DialogId, Ladder, Leg, LegState, RequestRecord, Shown};
-use sip_message::SipMessage;
+use call::helpers::RAckTokens;
+use call::{CSeq, Call, Dialog, DialogId, Ladder, Leg, LegState, RSeq, RequestRecord, Shown};
+use sip_message::header::RAck;
+use sip_message::{Method, SipMessage, SipRequest};
 
 /// The owner of the offer open on the sender's dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +210,31 @@ fn shown_answer(call: &Call, shown: &str, cseq: i64) -> bool {
 /// wire is not counted.
 pub fn answer_shown(call: &Call, shown: &str, cseq: i64) -> bool {
     shown_on(call, shown, cseq).any(|s| s.carried_sdp && !matches!(s.ladder, Ladder::Unsent))
+}
+
+/// The PRACK `prack` that `source_leg_id`'s peer sent on its dialog `source`
+/// names a reliable provisional shown there that carried an offer of this
+/// stack's: a description for an offerless INVITE (RFC 3262 §5). A
+/// description such a PRACK carries answers that offer; one any other PRACK
+/// carries is an offer of its sender's.
+pub fn prack_answers_shown_offer(
+    call: &Call,
+    source_leg_id: &str,
+    source: Option<&DialogId>,
+    prack: &SipRequest,
+) -> bool {
+    let Some(rack) = prack.header::<RAck>().and_then(Result::ok) else { return false };
+    let tokens = RAckTokens {
+        rseq: RSeq(rack.rseq()),
+        cseq: CSeq(rack.seq()),
+        names_invite: *rack.method() == Method::Invite,
+    };
+    let shown = source.map_or("", |id| id.our_tag.as_str());
+    let carried = call::helpers::named_by(call, shown, tokens)
+        .and_then(|p| p.shown.as_ref())
+        .is_some_and(|s| s.carried_sdp);
+    let peer = call::helpers::relay_peer_dialog(call, source_leg_id, source);
+    carried && !invite_offered(call, source_leg_id, tokens.cseq.as_i64(), peer)
 }
 
 /// A reliable provisional shown in the `shown` dialog for the offerless INVITE
