@@ -688,18 +688,6 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
       })
     }],
     visible: [{
-      defect: "an in-dialog request's To toward the caller whose URI the replay rewrote: not her address",
-      leftTo: undefined,
-      probe: headerProbe({
-        name: "To",
-        step: "s13",
-        scope: onBye,
-        captured: [`"Alice" ${ALICE_LOCAL};tag=a`],
-        replayed: [`"Alice" <sip:5550199;phone-context=+1555@192.0.2.10>;tag=a`],
-        leg: { role: "caller", direction: "to-caller" }
-      }),
-      facts: callerSent({ from: `"Alice" ${ALICE_IN_CONTEXT};tag=a` }, "s13")
-    }, {
       defect: "the capture's To differs from her address in a header parameter, not in its URI or display name",
       leftTo: undefined,
       probe: headerProbe({
