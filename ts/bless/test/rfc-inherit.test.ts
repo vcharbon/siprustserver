@@ -50,16 +50,37 @@ const peer = (over: Partial<Bundle.RfcFinding> = {}): Bundle.RfcFinding =>
 /**
  * The recording as the cell's files hold it: a datagram on the SUT's own call
  * (`b-…`) on leg `B`, any other on leg `A`, each leg numbered in the order
- * given.
+ * given. A response whose request the recording does not hold gets one, sent
+ * the other way at the run's start and numbered after the leg's own
+ * datagrams, so a scenario states the requests only where their time matters.
  */
 const onLegs = (recording: ReadonlyArray<Bundle.RecordedMessage>): ReadonlyArray<RfcInherit.LegMessage> => {
   const seqs = new Map<string, number>()
-  return recording.map((m) => {
-    const leg = /\r\nCall-ID: b-/.test(Wire.headBodyOf(m).head) ? "B" : "A"
+  const next = (leg: string) => {
     const seq = (seqs.get(leg) ?? 0) + 1
     seqs.set(leg, seq)
-    return { ...m, leg, seq }
+    return seq
+  }
+  const rowOf = (m: Bundle.RecordedMessage, name: string) =>
+    new RegExp(`\\r\\n${name}: ([^\\r]+)`).exec(Wire.headBodyOf(m).head)?.[1]
+  const laid = recording.map((m) => {
+    const leg = rowOf(m, "Call-ID")?.startsWith("b-") === true ? "B" : "A"
+    return { ...m, leg, seq: next(leg) }
   })
+  const asked = new Set(
+    laid.filter((m) => !Wire.headBodyOf(m).head.startsWith("SIP/2.0 ")).map((m) => `${rowOf(m, "Call-ID")} ${rowOf(m, "CSeq")}`)
+  )
+  const requests = laid.flatMap((m): Array<RfcInherit.LegMessage> => {
+    const callId = rowOf(m, "Call-ID")
+    const cseq = rowOf(m, "CSeq")
+    const key = `${callId} ${cseq}`
+    if (!Wire.headBodyOf(m).head.startsWith("SIP/2.0 ") || callId === undefined || cseq === undefined || asked.has(key)) {
+      return []
+    }
+    asked.add(key)
+    return [{ ...request(m.dir === "in" ? "out" : "in", callId, cseq), seq: next(m.leg), leg: m.leg }]
+  })
+  return [...laid, ...requests]
 }
 
 /** The ruling over `recording` laid on its legs. */
@@ -80,6 +101,14 @@ const message = (
   raw:
     `SIP/2.0 200 OK\r\nCall-ID: ${callId}\r\nCSeq: ${cseq} INVITE\r\n` +
     `Content-Type: application/sdp\r\nContent-Length: ${body.length}\r\n\r\n${body}`
+})
+
+/** A bodiless request of the method `cseq` names, at the run's start. */
+const request = (dir: Bundle.Dir, callId: string, cseq: string): Bundle.RecordedMessage => ({
+  seq: 1,
+  dir,
+  at_us: 0,
+  raw: `${cseq.split(" ")[1]} sip:x@192.0.2.2 SIP/2.0\r\nCall-ID: ${callId}\r\nCSeq: ${cseq}\r\nContent-Length: 0\r\n\r\n`
 })
 
 /** A bodiless response as a leg recorded it, stamped on the run clock. */
@@ -331,6 +360,18 @@ describe("a direction-pair-valid charge on an answer whose o= line the SUT re-or
     const got = ruling([charge, committed], [message("out", "A-9@pivot.invalid", 1, ANSWER), message("in", "b-1@203.0.113.1", 1, redirected)])
     expect(got.charged).toEqual([charge])
   })
+
+  it("leaves standing an answer the SUT composed to a re-INVITE it absorbed, from a description the peer sent before it", () => {
+    const absorbed = [
+      { ...request("in", "A-9@pivot.invalid", "1 INVITE"), at_us: 1_000 },
+      { ...message("out", "A-9@pivot.invalid", 1, ANSWER), at_us: 1_269_000 },
+      { ...request("out", "b-1@203.0.113.1", "2 INVITE"), at_us: 62_195_000 },
+      { ...message("in", "b-1@203.0.113.1", 2, REORIGINATED), at_us: 62_378_000 }
+    ]
+    const onReinvite = { ...charge, offending_message: { leg: "B", seq: 2 } }
+    const theirs = { ...committed, offending_message: { leg: "A", seq: 2 } }
+    expect(ruling([onReinvite, theirs], absorbed).charged).toEqual([onReinvite])
+  })
 })
 
 describe("a bodiless response the SUT relays after a peer emitted it", () => {
@@ -338,6 +379,20 @@ describe("a bodiless response the SUT relays after a peer emitted it", () => {
     response("out", 1_423_000, status, "A-9@pivot.invalid", cseqOut, "z9hG4bKf91b"),
     response("in", 1_427_000, status, "b-1@203.0.113.1", cseqIn, "z9hG4bK-B-1")
   ]
+
+  it("never reads the SUT's own 100 Trying as relayed: a 100 is hop by hop, a peer's from an earlier transaction too", () => {
+    const emptyRport = (party: string, callId: string) =>
+      `${party}: response 100 to INVITE (callId ${callId}) keeps an empty rport parameter — RFC 3581 §4`
+    const ours = missing421({ rule: "rport-echo", detail: emptyRport("203.0.113.1:5080", "b-1@203.0.113.1"), offending_message: { leg: "B", seq: 2 } })
+    const theirs = peer421({ rule: "rport-echo", detail: emptyRport("203.0.113.1:5060", "A-9@pivot.invalid"), offending_message: { leg: "A", seq: 2 } })
+    const hopByHop = [
+      { ...request("in", "A-9@pivot.invalid", "6 INVITE"), at_us: 1_000_000 },
+      response("out", 1_001_000, "100 Trying", "A-9@pivot.invalid", "6 INVITE", "z9hG4bKf91b"),
+      { ...request("out", "b-1@203.0.113.1", "1 INVITE"), at_us: 61_000_000 },
+      response("in", 61_001_000, "100 Trying", "b-1@203.0.113.1", "1 INVITE", "z9hG4bK-B-1")
+    ]
+    expect(ruling([ours, theirs], hopByHop).charged).toEqual([ours])
+  })
 
   it("reads a 421 without Require back to the peer whose 421 came first", () => {
     const got = ruling([missing421(), peer421()], peerFirst("421 Extension Required"))

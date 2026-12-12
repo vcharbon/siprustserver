@@ -156,9 +156,18 @@ const audited = (
   return dir
 }
 
+/** The INVITE the SUT's 200 answers, sent to it on its own call. */
+const asked: Bundle.RecordedMessage = {
+  seq: 3,
+  dir: "out",
+  at_us: 0,
+  raw: `INVITE sip:b@203.0.113.1 SIP/2.0\r\nCall-ID: b-1@203.0.113.1\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n`
+}
+
 const relayed = [
   message(1, "out", "A-9@pivot.invalid", OFFENDING),
-  message(2, "in", "b-1@203.0.113.1", OFFENDING)
+  message(2, "in", "b-1@203.0.113.1", OFFENDING),
+  asked
 ]
 
 /** A cell dir whose one gating charge reads back to a peer: the RFC ruling inherits it. */

@@ -17,14 +17,13 @@
  *    identity the two legs necessarily differ in is erased ({@link contentOf});
  * 3. the SUT's datagram the charge names as its offending message (the
  *    finding's `offending_message`: leg and `seq`) is what an actor put on the
- *    wire first — one of two arms: it carries a body BYTE FOR BYTE as an actor
- *    handed it over, but for an `o=` line the SUT re-originates on its own leg
- *    (RFC 3264 §8) and the order of the `a=` lines within one section
- *    ({@link carriesAPeersBody}), or it is a bodiless response
- *    restating the offending message of the actor's own finding, emitted no
- *    later than the SUT's on the run clock ({@link relaysAPeersResponse}). A
- *    charge that names no offending message the recording holds stays charged
- *    on both arms.
+ *    wire first, within the SUT's own transaction — one of two arms: it carries
+ *    a body BYTE FOR BYTE as an actor handed it over, but for an `o=` line the
+ *    SUT re-originates on its own leg (RFC 3264 §8) and the order of the `a=`
+ *    lines within one section ({@link carriesAPeersBody}), or it is a bodiless
+ *    response relaying the offending message of the actor's own finding
+ *    ({@link relaysAPeersResponse}). A charge that names no offending message
+ *    the recording holds stays charged on both arms.
  *
  * A charge whose cause sits on the other leg with no finding of the same words
  * is inherited on the recording alone, rule by rule (`./rfc-inherit-legs.ts`):
@@ -183,10 +182,37 @@ const offendingOf = (finding: Bundle.RfcFinding, recording: ReadonlyArray<LegMes
   return named?.repeat_of === undefined ? named : on(named.repeat_of)
 }
 
+/** A datagram's CSeq, number and method, its whitespace collapsed; `undefined` where it has none. */
+const cseqOf = (m: Bundle.RecordedMessage): string | undefined => headerOf(m, "CSeq")?.split(/\s+/).join(" ")
+
+/**
+ * The request a response answers: the first emission on the response's own
+ * leg, sent the other way, of the same Call-ID and CSeq, no later than the
+ * response. `undefined` where `m` is a request or its leg holds no such request.
+ */
+const requestOf = (m: LegMessage, recording: ReadonlyArray<LegMessage>): LegMessage | undefined => {
+  if (statusOf(m) === undefined) return undefined
+  const callId = headerOf(m, "Call-ID")
+  const cseq = cseqOf(m)
+  return recording.find((r) =>
+    r.leg === m.leg &&
+    r.dir !== m.dir &&
+    r.repeat_of === undefined &&
+    r.at_us <= m.at_us &&
+    statusOf(r) === undefined &&
+    headerOf(r, "Call-ID") === callId &&
+    cseqOf(r) === cseq
+  )
+}
+
 /**
  * Whether the SUT's datagram this charge names carries a body an actor had
  * already put on the wire unchanged but for its `o=` line and the order of its
- * `a=` lines within a section ({@link carriedBodyOf}).
+ * `a=` lines within a section ({@link carriedBodyOf}), within the SUT's
+ * transaction: emitted no earlier than the request the SUT's response answers
+ * on its own leg, and no later than the SUT's datagram. A body an actor sent
+ * before that request is one the SUT kept, not one it relayed; a response
+ * whose request its leg does not hold carries nothing inherited.
  *
  * `dir` is the leg actor's vantage: `out` is what the actor emitted, `in` what
  * reached it — the SUT's own output. An empty body evidences nothing and is
@@ -195,22 +221,30 @@ const offendingOf = (finding: Bundle.RfcFinding, recording: ReadonlyArray<LegMes
 const carriesAPeersBody = (finding: Bundle.RfcFinding, recording: ReadonlyArray<LegMessage>): boolean => {
   const sut = offendingOf(finding, recording)
   if (sut === undefined || sut.dir !== "in" || bodyOf(sut) === "") return false
+  const answers = statusOf(sut) !== undefined
+  const asked = answers ? requestOf(sut, recording) : undefined
+  if (answers && asked === undefined) return false
+  const since = asked?.at_us ?? -Infinity
   const body = carriedBodyOf(sut)
-  return recording.some((m) => m.dir === "out" && bodyOf(m) !== "" && carriedBodyOf(m) === body)
+  return recording.some((m) =>
+    m.dir === "out" && m.at_us >= since && m.at_us <= sut.at_us && bodyOf(m) !== "" && carriedBodyOf(m) === body
+  )
 }
 
 /**
  * Whether the SUT's datagram this charge names is a bodiless RESPONSE
- * restating one an actor emitted before it: the offending message of one of
- * the actor's same-content findings (`committed`), `out`, bodiless, same
- * status code and CSeq method, on another Call-ID, and no later on the run
- * clock.
+ * relaying one an actor emitted: the offending message of one of the actor's
+ * same-content findings (`committed`), `out`, bodiless, same status code and
+ * CSeq method, on another Call-ID, answering a request the SUT sent no earlier
+ * than the request its own response answers, and emitted no later than the
+ * SUT's response. A 100 (Trying) is hop by hop (RFC 3261 §16.7) and never
+ * relayed.
  *
- * The order is the guard: a response the SUT composes itself has no earlier
- * peer response to inherit from, and a peer response after the SUT's proves
- * nothing about what the SUT relayed. Equal clocks read as relayed — `at_us`
- * is coarser than a relay, and with both sides named by their own finding the
- * same tick is the relay, not a coincidence.
+ * The order is the guard: a response the SUT composes itself has no peer
+ * response inside its transaction to inherit from, and a peer response after
+ * the SUT's proves nothing about what the SUT relayed. Equal clocks read as
+ * relayed — `at_us` is coarser than a relay, and with both sides named by
+ * their own finding the same tick is the relay, not a coincidence.
  */
 const relaysAPeersResponse = (
   finding: Bundle.RfcFinding,
@@ -221,11 +255,16 @@ const relaysAPeersResponse = (
   if (sut === undefined || sut.dir !== "in" || bodyOf(sut) !== "") return false
   const status = statusOf(sut)
   const method = methodOf(sut)
-  if (status === undefined || method === undefined) return false
+  if (status === undefined || status === "100" || method === undefined) return false
+  const asked = requestOf(sut, recording)
+  if (asked === undefined) return false
   const callId = headerOf(sut, "Call-ID")
   return committed.some((f) => {
     const peer = offendingOf(f, recording)
-    return peer !== undefined &&
+    if (peer === undefined) return false
+    const relayed = requestOf(peer, recording)
+    return relayed !== undefined &&
+      relayed.at_us >= asked.at_us &&
       peer.dir === "out" &&
       peer.at_us <= sut.at_us &&
       bodyOf(peer) === "" &&
