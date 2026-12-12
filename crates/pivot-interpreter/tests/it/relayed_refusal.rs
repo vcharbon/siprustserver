@@ -1,5 +1,5 @@
-//! RFC 3261 §16.7, §12.3 at the run level: a non-2xx INVITE final forwarded
-//! toward the caller under the To-tag of the callee fork it came from.
+//! RFC 3261 §16.7, §13.2.2.3 at the run level: a non-2xx INVITE final
+//! forwarded toward the caller under a To-tag of the relay's choosing.
 //!
 //! The system side is a scripted relay between the document's two legs: it
 //! takes the caller's INVITE, dials the callee, and forwards each provisional
@@ -210,11 +210,12 @@ async fn a_refusal_relayed_under_the_tag_of_the_callee_s_own_fork_takes_the_fina
     let _ = h.finish().await;
 }
 
-/// The bound: the callee rejects under `f2`, a fork that rang and that the
-/// relay mirrored as `a2`, yet the relay forwards the `486` under `a3`. No
-/// callee dialog explains `a3`, so the caller's final expect refuses it.
+/// The callee rejects under `f2`, a fork that rang and that the relay mirrored
+/// as `a2`, yet the relay forwards the `486` under `a3`. The final ends every
+/// early dialog of the INVITE whatever tag it rides (RFC 3261 §13.2.2.3), so
+/// the caller's final expect takes it and the caller ACKs it under `a3`.
 #[tokio::test(start_paused = true)]
-async fn a_refusal_under_a_tag_no_callee_fork_explains_stays_unmatched() {
+async fn a_refusal_under_a_tag_no_callee_fork_explains_takes_the_final_expect() {
     let h = relay_harness("pivot-relayed-refusal-unexplained");
     let alice = h.agent("alice", "127.0.0.1:5165").await;
     let bob = h.agent("bob", "127.0.0.1:5073").await;
@@ -229,13 +230,9 @@ async fn a_refusal_under_a_tag_no_callee_fork_explains_stays_unmatched() {
     let run = run(document, &alice, &bob, sys_in.addr(), &sut, "relayed-refusal-unexplained");
     let (outcome, ()) = tokio::join!(run, system);
 
-    let refused = final_refused(&outcome);
-    assert!(
-        matches!(refused.as_slice(), [Failure::UnmatchedDatagram { reason, .. }]
-            if reason.contains("To-tag \"a3\" arrived")),
-        "{:#?}",
-        outcome.verdict.failures
-    );
-    assert_eq!(outcome.verdict.status, VerdictStatus::Failed);
+    assert!(final_refused(&outcome).is_empty(), "{:#?}", outcome.verdict.failures);
+    assert!(outcome.verdict.completed_steps.contains(&"s4".to_string()), "{:#?}", outcome.verdict);
+    assert_eq!(ack_tag(&outcome).as_deref(), Some("a3"), "the ACK rides the final's tag");
+    assert_eq!(outcome.verdict.status, VerdictStatus::Ok, "{:#?}", outcome.verdict.failures);
     let _ = h.finish().await;
 }

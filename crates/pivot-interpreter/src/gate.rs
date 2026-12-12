@@ -131,18 +131,8 @@ pub fn rides_early_dialog(
 /// takes any To-tag no other id on the leg holds, and that arm is the demux:
 /// two steps naming two observed forks cannot both be satisfied by one tag, so
 /// a system that collapses two early dialogs into one is refused at the second
-/// step.
-///
-/// A non-2xx final to the INVITE ends every early dialog of the leg (RFC 3261
-/// §13.2.2.3), so the To-tag it rides is the sender's choice among them: it is
-/// taken under the tag of any fork the leg has learned. A tag no fork of the
-/// leg holds is the runner's to read against the callee's own refusal
-/// (`exec::legs`).
-///
-/// A 2xx to the INVITE under the tag of an early dialog the leg learned
-/// confirms that dialog (RFC 3261 §13.2.2.4), and which one it confirms is the
-/// UAS's choice (§12.1.1): an id no arrival bound yet takes it, and binds to
-/// that tag too. A bound id still requires its own tag.
+/// step. A final to an INVITE the leg sent is the runner's to widen
+/// (`exec::legs`): it reads the leg's transactions, which this gate does not.
 pub fn rides_observed_fork(
     step: &CompiledStep,
     inbound: &Inbound,
@@ -158,16 +148,12 @@ pub fn rides_observed_fork(
             None => format!("gated on early dialog {early:?}; the message carries no To-tag"),
         });
     };
-    if ends_every_early_dialog(step) && learned.holder(&step.leg, got).is_some() {
-        return GateVerdict::Matches;
-    }
     match bound {
         Some(tag) if got == tag => GateVerdict::Matches,
         Some(tag) => GateVerdict::Rejects(format!(
             "gated on early dialog {early:?} (To-tag {tag:?}); To-tag {got:?} arrived"
         )),
         None => match learned.holder(&step.leg, got) {
-            Some(_) if confirms_the_invite(step) => GateVerdict::Matches,
             Some(holder) => GateVerdict::Rejects(format!(
                 "gated on early dialog {early:?}, which must be a dialog of its own; \
                  To-tag {got:?} already rides {holder:?}"
@@ -177,21 +163,11 @@ pub fn rides_observed_fork(
     }
 }
 
-/// Whether `step` expects a non-2xx final to an INVITE.
-pub(crate) fn ends_every_early_dialog(step: &CompiledStep) -> bool {
+/// Whether `step` expects a final response to an INVITE.
+pub(crate) fn settles_the_invite(step: &CompiledStep) -> bool {
     match &step.discriminator {
         Discriminator::Response { status, cseq_method: Some(method) } => {
-            *status >= 300 && Method::from_wire(method) == Method::Invite
-        }
-        _ => false,
-    }
-}
-
-/// Whether `step` expects a 2xx to an INVITE.
-fn confirms_the_invite(step: &CompiledStep) -> bool {
-    match &step.discriminator {
-        Discriminator::Response { status, cseq_method: Some(method) } => {
-            (200..300).contains(status) && Method::from_wire(method) == Method::Invite
+            *status >= 200 && Method::from_wire(method) == Method::Invite
         }
         _ => false,
     }

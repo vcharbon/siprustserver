@@ -234,7 +234,6 @@ impl<'a, 'p> Runner<'a, 'p> {
                 self.byes_sent.insert((step.leg.clone(), request.cseq().seq()));
             }
         }
-        self.note_refusal_sent(&step.leg, &message);
         // An expect-side ladder on this leg ends here where this is its answer:
         // the SUT stops on it, so a rung emitted just before it was a race.
         self.repeats.answered(&step.leg, &wire, self.now_us());

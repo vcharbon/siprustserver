@@ -84,9 +84,9 @@ impl LearnedForks {
     }
 
     /// An id on `leg` already bound to `tag`, if any — what keeps two observed
-    /// forks from riding one dialog. Two ids share a tag only where a 2xx
-    /// confirmed the early dialog of the first under the second
-    /// ([`rides_observed_fork`](crate::gate::rides_observed_fork)).
+    /// forks from riding one dialog. Two ids share a tag only where a final to
+    /// the INVITE, expected under the second, rode the first's tag
+    /// (`exec::legs`).
     pub fn holder(&self, leg: &str, tag: &str) -> Option<&str> {
         self.tags
             .iter()

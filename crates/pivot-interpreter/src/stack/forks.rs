@@ -85,12 +85,6 @@ impl LegStack {
         self.early.iter().find(|(known, _)| known == tag).map(|(_, early)| early)
     }
 
-    /// Whether a provisional, sent or received, opened an early dialog under
-    /// `tag` on this leg, still ringing or since ended (RFC 3261 §12.1).
-    pub fn rang(&self, tag: &str) -> bool {
-        self.early_dialog(tag).is_some()
-    }
-
     /// The RSeq of the last reliable provisional that rode ONE fork — what
     /// `${early:<id>.rseq}` publishes, where `${leg:<id>.rseq}` has room for
     /// only the newest of them.

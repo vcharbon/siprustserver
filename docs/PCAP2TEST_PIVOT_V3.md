@@ -227,16 +227,11 @@ message (a reliable provisional, its PRACK, an UPDATE before the final) takes no
 fork's own 2xx and the ACK for it.
 
 **An `early` id names one fork.** A response `send` answers under it, minting the fork's To-tag;
-an `expect` gates on it, so only the named fork's tag satisfies the step. A non-2xx INVITE final
-ends every early dialog (§12.3), so its expect also takes it under the tag of any fork the leg
-learned, or under any other tag, on a CSeq of an INVITE the leg sent, when the callee's own refusal
-is what it relays: a forking proxy forwards a final under the tag of the
-branch it came from (§16.7). That reading holds while the last non-2xx INVITE final the call's legs
-sent rode a fork that rang nothing, no leg of the call then held an INVITE it took unanswered (a
-parallel fork still ringing), and no leg of the call took an INVITE since (a reroute past it); the
-refusal of another call explains nothing. A 2xx stays tag-exact for an id an arrival already
-bound. An id no arrival bound takes a 2xx under the tag of a fork the leg learned: the UAS picks
-the early dialog its 2xx confirms (RFC 3261 §12.1.1, §13.2.2.4). A request a leg sends
+an `expect` gates on it, so only the named fork's tag satisfies the step. A final to the INVITE
+is the exception: its expect takes it under any To-tag, because the UAS picks the dialog the final
+settles (RFC 3261 §12.1.1). A 2xx confirms an early dialog the leg rang or opens one under a new
+tag (§13.2.2.4), and a non-2xx ends every early dialog whatever tag it rides (§13.2.2.3), a
+forking proxy forwarding it under the tag of the branch it came from (§16.7). A request a leg sends
 before any 2xx rides the fork `early` names, else the leg's one ringing early dialog, else its
 one early dialog a non-2xx final ended (the far side answers 481, §12.2.2). Several ringing forks
 and no name is a refusal. Readings and refusals: `crates/pivot-interpreter/src/early.rs`,

@@ -104,8 +104,10 @@ fn a_bound_observed_fork_refuses_every_other_tag() {
 }
 
 /// A FINAL under a second tag is a second observed fork exactly as a
-/// provisional is. This is the forking shape where one fork rings and another
-/// answers: 180 under tag X, 200 under tag Y, one INVITE transaction.
+/// provisional is — nothing in the fork gate reads the status. This is the
+/// forking shape where one fork rings and another answers: 180 under tag X,
+/// 200 under tag Y, one INVITE transaction. Taking a final under another
+/// fork's tag is the runner's reading, not the gate's (`exec::legs`).
 #[test]
 fn a_final_under_a_second_tag_is_a_second_observed_fork() {
     let mut learned = LearnedForks::default();
@@ -118,59 +120,8 @@ fn a_final_under_a_second_tag_is_a_second_observed_fork() {
     let mut ok = inbound_response(200, "INVITE");
     ok.to_tag = Some("sut-tag-2".into());
     assert!(rides_observed_fork(&answer, &ok, &learned).matches());
-}
-
-/// The UAS picks the early dialog its 2xx confirms (RFC 3261 §12.1.1,
-/// §13.2.2.4): a 2xx under the tag of a 1xx the leg already learned is taken by
-/// a step naming an id no arrival bound yet. A provisional under that tag stays
-/// a collapse, and a bound id still requires its own tag.
-#[test]
-fn a_2xx_confirms_the_early_dialog_another_unbound_id_names() {
-    let mut learned = LearnedForks::default();
-    learned.bind("A", "r1", "sut-tag-1");
-    let mut answer = step(
-        MsgSpec { status: Some(200), cseq_method: Some("INVITE".into()), ..MsgSpec::default() },
-        CheckMode::Record,
-    );
-    answer.early = Some("r2".into());
-    let mut ok = inbound_response(200, "INVITE");
     ok.to_tag = Some("sut-tag-1".into());
-    assert!(rides_observed_fork(&answer, &ok, &learned).matches(), "r1's dialog confirmed");
-
-    let mut ring = inbound_response(180, "INVITE");
-    ring.to_tag = Some("sut-tag-1".into());
-    assert!(!rides_observed_fork(&observed_step("r2"), &ring, &learned).matches());
-
-    learned.bind("A", "r2", "sut-tag-2");
-    assert!(!rides_observed_fork(&answer, &ok, &learned).matches(), "r2 is bound to tag 2");
-}
-
-/// A non-2xx final to the INVITE ends every early dialog of the leg, so it is
-/// taken under any learned fork's tag; an unknown tag, and a 2xx or a
-/// rejection of a PRACK or UPDATE under another fork's tag, stay refused.
-#[test]
-fn a_rejection_rides_any_learned_fork_of_the_leg() {
-    let mut learned = LearnedForks::default();
-    learned.bind("A", "f1", "sut-tag-1");
-    learned.bind("A", "f2", "sut-tag-2");
-    let mut rejection = step(
-        MsgSpec { status: Some(480), cseq_method: Some("INVITE".into()), ..MsgSpec::default() },
-        CheckMode::Record,
-    );
-    rejection.early = Some("f1".into());
-    let mut busy = inbound_response(480, "INVITE");
-    busy.to_tag = Some("sut-tag-2".into());
-    assert!(rides_observed_fork(&rejection, &busy, &learned).matches());
-    busy.to_tag = Some("sut-tag-9".into());
-    assert!(!rides_observed_fork(&rejection, &busy, &learned).matches(), "no fork rides tag 9");
-
-    for (status, method) in [(200, "INVITE"), (481, "PRACK"), (481, "UPDATE")] {
-        let mut own = rejection.clone();
-        own.discriminator = Discriminator::Response { status, cseq_method: Some(method.into()) };
-        let mut other = inbound_response(status, method);
-        other.to_tag = Some("sut-tag-2".into());
-        assert!(!rides_observed_fork(&own, &other, &learned).matches(), "{status} to {method}");
-    }
+    assert!(!rides_observed_fork(&answer, &ok, &learned).matches(), "r1's tag is not r2's");
 }
 
 /// A leg owns its own learned tag space: a binding on ANOTHER leg neither

@@ -1,7 +1,7 @@
-//! The bounds of reading a non-2xx INVITE final under a fresh caller-side
-//! To-tag as the relay of a callee fork's own refusal (RFC 3261 §16.7,
-//! §12.3): the refusal explains the tag only while it is the call's last
-//! callee transaction, on the same call, for the INVITE the caller sent.
+//! A non-2xx INVITE final under a fresh caller-side To-tag (RFC 3261
+//! §13.2.2.3): the caller's final expect takes it whatever callee dialog it
+//! follows, a reroute, a parallel fork or another call, and only on a CSeq of
+//! an INVITE the caller sent (§17.1.3).
 //!
 //! The system side is a scripted relay: it dials each callee, forwards what
 //! the document's callees send under caller-side tags it chooses, and ends
@@ -224,11 +224,10 @@ fn refused(outcome: &Outcome, step: &str, status: u16) -> Vec<String> {
 
 /// The callee B refuses `486` on a fork that rang nothing; the system then
 /// dials C, which rings under `g1` (relayed as `a1`). The caller CANCELs and
-/// the system ends the caller's INVITE `487` under `a9` while C still rings:
-/// B's refusal was relayed to nobody and C was dialled after it, so no
-/// callee dialog explains `a9`.
+/// the system ends the caller's INVITE `487` under `a9` while C still rings.
+/// No callee dialog explains `a9`, and the caller's final expect takes it.
 #[tokio::test(start_paused = true)]
-async fn a_refusal_the_call_rerouted_past_explains_no_later_final() {
+async fn a_final_under_a_fresh_tag_after_a_reroute_is_taken() {
     let h = relay_harness("pivot-refusal-rerouted-past");
     let alice = h.agent("alice", "127.0.0.1:6601").await;
     let bob = h.agent("bob", "127.0.0.1:6602").await;
@@ -267,23 +266,17 @@ async fn a_refusal_the_call_rerouted_past_explains_no_later_final() {
     let run = run(document, &agents, sys_in.addr(), &sut, "refusal-rerouted-past");
     let (outcome, ()) = tokio::join!(run, system);
 
-    let reasons = refused(&outcome, "s5", 487);
-    assert!(
-        matches!(reasons.as_slice(), [reason] if reason.contains("To-tag \"a9\" arrived")),
-        "the caller's 487 under a9 is refused: {:#?}",
-        outcome.verdict.failures
-    );
-    assert_eq!(outcome.verdict.status, VerdictStatus::Failed);
+    assert!(refused(&outcome, "s5", 487).is_empty(), "{:#?}", outcome.verdict.failures);
+    assert_eq!(outcome.verdict.status, VerdictStatus::Ok, "{:#?}", outcome.verdict.failures);
     let _ = h.finish().await;
 }
 
 /// The system dials B and C in parallel; C rings under `g1` (relayed as
 /// `a1`) and B refuses `486` on a fork that rang nothing while C still
 /// rings. The caller CANCELs and the system ends the caller's INVITE `487`
-/// under `a9`: B's refusal was not the call's last callee transaction when
-/// it was sent, so it explains no fresh tag.
+/// under `a9`, and the caller's final expect takes it.
 #[tokio::test(start_paused = true)]
-async fn a_refusal_while_a_parallel_fork_still_rings_explains_no_fresh_tag() {
+async fn a_final_under_a_fresh_tag_while_a_parallel_fork_rings_is_taken() {
     let h = relay_harness("pivot-refusal-parallel-ringing");
     let alice = h.agent("alice", "127.0.0.1:6611").await;
     let bob = h.agent("bob", "127.0.0.1:6612").await;
@@ -323,24 +316,18 @@ async fn a_refusal_while_a_parallel_fork_still_rings_explains_no_fresh_tag() {
     let run = run(document, &agents, sys_in.addr(), &sut, "refusal-parallel-ringing");
     let (outcome, ()) = tokio::join!(run, system);
 
-    let reasons = refused(&outcome, "s5", 487);
-    assert!(
-        matches!(reasons.as_slice(), [reason] if reason.contains("To-tag \"a9\" arrived")),
-        "the caller's 487 under a9 is refused: {:#?}",
-        outcome.verdict.failures
-    );
-    assert_eq!(outcome.verdict.status, VerdictStatus::Failed);
+    assert!(refused(&outcome, "s5", 487).is_empty(), "{:#?}", outcome.verdict.failures);
+    assert_eq!(outcome.verdict.status, VerdictStatus::Ok, "{:#?}", outcome.verdict.failures);
     let _ = h.finish().await;
 }
 
 /// Two calls. In the second, D rings under `g1` (relayed to C as `x1`) and
 /// refuses `486` on it; in the first, B then refuses on a fork that rang
-/// nothing, and the system relays it to A under the fresh `a3`, which A
-/// takes. The system relays D's refusal to C under the fresh `x9`: the first
-/// call's refusal explains no tag of the second's, and D's rode a fork that
-/// rang.
+/// nothing, and the system relays it to A under the fresh `a3`. The system
+/// relays D's refusal to C under the fresh `x9`. Each caller's final expect
+/// takes its own call's final.
 #[tokio::test(start_paused = true)]
-async fn a_refusal_of_another_call_explains_no_fresh_tag() {
+async fn a_final_under_a_fresh_tag_on_each_of_two_calls_is_taken() {
     let h = relay_harness("pivot-refusal-other-call");
     h.waive(
         WaiverScope::rule(
@@ -399,12 +386,8 @@ async fn a_refusal_of_another_call_explains_no_fresh_tag() {
 
     assert!(refused(&outcome, "s3", 486).is_empty(), "{:#?}", outcome.verdict.failures);
     assert!(outcome.verdict.completed_steps.contains(&"s3".to_string()), "{:#?}", outcome.verdict);
-    let reasons = refused(&outcome, "t3", 486);
-    assert!(
-        matches!(reasons.as_slice(), [reason] if reason.contains("To-tag \"x9\" arrived")),
-        "the second caller's 486 under x9 is refused: {:#?}",
-        outcome.verdict.failures
-    );
+    assert!(refused(&outcome, "t3", 486).is_empty(), "{:#?}", outcome.verdict.failures);
+    assert!(outcome.verdict.completed_steps.contains(&"t3".to_string()), "{:#?}", outcome.verdict);
     let _ = h.finish().await;
 }
 
