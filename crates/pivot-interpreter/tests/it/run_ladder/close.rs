@@ -2,65 +2,9 @@
 
 use super::*;
 
-/// **The generic close, doing real work** (§11.2): a script that ends BEFORE
-/// the teardown it scripts, so the scripted ends terminate the call themselves.
-///
-/// Gate `s7` on a 183 and the 200 that really arrives is a CONTRADICTING FINAL:
-/// it ends the very transaction `s7` waits on, so the 183 can never come and the
-/// run cannot go on. The delta is a step ahead of the ACKs and the BYE the flow
-/// holds, so the close is what acknowledges the 2xx (RFC 3261 §13.2.2.4), what
-/// closes the dialog leg A opened (§15), and what answers the teardown on leg B,
-/// which ANSWERED its dialog and therefore never starts one.
-///
-/// The ACK the system relays from the close's own reaches leg B where no expect
-/// is armed, so no failure names it: the delta alone fails the run.
-#[tokio::test(start_paused = true)]
-async fn a_script_that_ends_before_its_teardown_is_closed_by_the_scripted_ends() {
-    let scene = api_scene("pivot-answered-closed").await;
-    let mut case = fixture("linear-attempt.v3.json");
-    case.document.case.id = "answered-closed".into();
-    expect_status(&mut case, "s7", 183);
-    let (outcome, _dir) = replay_case(&scene, case, BTreeMap::new()).await;
-
-    assert_eq!(outcome.verdict.status, VerdictStatus::Failed);
-    assert!(
-        matches!(outcome.verdict.failures.as_slice(),
-            [Failure::UnmatchedDatagram { step, .. }] if step == "s7"),
-        "failures: {:#?}\nrecording: {:#?}",
-        outcome.verdict.failures,
-        outcome.recording.legs()
-    );
-    assert!(outcome.timing.settled_at_ms.is_some(), "the run settled");
-    assert!(
-        outcome.recording.legs()["B"]
-            .iter()
-            .any(|m| m.dir == Dir::In && m.step.is_none() && text(m).starts_with("ACK ")),
-        "{:#?}",
-        outcome.recording.legs()["B"]
-    );
-
-    // Three acts, and each is the RFC's own answer to what its leg held.
-    let abandoned = outcome.verdict.abandoned.as_ref().expect("the script was abandoned");
-    assert_eq!(abandoned.step.as_deref(), Some("s7"));
-    let acts: Vec<(&str, CloseOwed)> =
-        abandoned.closed.iter().map(|act| (act.leg.as_str(), act.owed)).collect();
-    assert_eq!(
-        acts,
-        [("A", CloseOwed::Ack), ("A", CloseOwed::Bye), ("B", CloseOwed::Answer)],
-        "{:#?}",
-        abandoned.closed
-    );
-    assert!(abandoned.closed[1].sent.starts_with("BYE "), "{:?}", abandoned.closed[1].sent);
-
-    assert_eq!(scene.b2bua.cdr_records().len(), 1, "the call was billed");
-    b2bua_harness::settle_until(|| scene.b2bua.is_reaped()).await;
-    scene.b2bua.assert_fully_reaped();
-    scene.finish().await;
-}
-
-/// The close's OTHER caller shape, on the other blocking trigger: a MISSING
-/// MESSAGE. An INVITE with a provisional and no final is cancelled (RFC 3261
-/// §9.1), and the callee end answers the INVITE it took.
+/// The close on a MISSING MESSAGE (the contradicting final is `flow_shapes`'
+/// wrong-final test). An INVITE with a provisional and no final is cancelled
+/// (RFC 3261 §9.1), and the callee end answers the INVITE it took.
 ///
 /// Gate `s5` on a 183 and the 180 that really arrives is a delta the run walks
 /// past: a provisional ends no transaction, so the 183 could still come. What

@@ -11,8 +11,6 @@ import type { ExclusionEvidence, ExclusionRecord } from "../exclusion/parse.ts"
 /** Where one datagram sits: its coordinates, then the call it is on. */
 const where = (entry: ExclusionEvidence): string =>
   [
-    entry.rule === undefined ? undefined : entry.rule,
-    entry.emitter === undefined ? undefined : `by ${entry.emitter}`,
     entry.group === undefined ? undefined : `group ${entry.group}`,
     entry.leg === undefined ? undefined : `leg ${entry.leg}`,
     entry.msg === undefined ? undefined : `msg ${entry.msg}`,

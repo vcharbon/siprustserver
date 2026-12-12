@@ -97,10 +97,6 @@ export interface RefusalEvidence {
   readonly hop?: number
   readonly msg?: number
   readonly callId?: string
-  /** The endpoint a hit was charged against, `ip:port`. */
-  readonly emitter?: string
-  /** The rule that charged it, where one did. */
-  readonly rule?: string
   /** What was seen, in one clause. */
   readonly detail: string
 }

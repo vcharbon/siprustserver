@@ -163,7 +163,7 @@ describe("deciding a whole capture", () => {
   const rulesOf = (refusals: ReadonlyArray<Refusal>): ReadonlyArray<CaseRule> =>
     refusals.map((r) => ({
       id: r.reason,
-      subject: r.reason.startsWith("sut-") ? "sut" : "scope",
+      subject: "scope",
       disposition: r.disposition,
       why: `${r.reason} as the canned case states it`,
       refuses: () => ({ line: r.line })

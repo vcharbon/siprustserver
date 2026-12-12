@@ -1,18 +1,17 @@
 import { describe, expect, it } from "vitest"
 import { exclusionCallIds, exclusionReasons, parseExclusions } from "../src/exclusion/parse.ts"
 
-/** A census-driven refusal, in the shape the generator writes it. */
-const censusRefusal = {
+/** A document refusal charged on one call, in the shape the generator writes it. */
+const callRefusal = {
   caseId: "trace_204.pcap.gz-auto",
-  reason: "sut-violates:no-ack-to-dialog-creating-2xx",
+  reason: "source-ack-not-captured",
   callIds: ["1-137264948_132375232@172.20.245.4"],
   evidence: [
     {
-      rule: "no-ack-to-dialog-creating-2xx",
       callId: "1-137264948_132375232@172.20.245.4",
-      emitter: "172.22.245.246:5072",
       leg: 12,
-      detail: "took the 200 confirming dialog tag 'SDvacs699' on CSeq 605367 and never ACKed it"
+      msg: 4,
+      detail: "the leg captured no ACK for the 200 confirming dialog tag 'SDvacs699' on CSeq 605367"
     }
   ],
   line: "trace_204.pcap.gz: case 'trace_204.pcap.gz-auto' EXCLUDED …"
@@ -37,18 +36,18 @@ const artifactRefusal = {
 }
 
 describe("parseExclusions", () => {
-  it("reads a census refusal down to the charged socket and its coordinates", () => {
-    const read = parseExclusions([censusRefusal])
+  it("reads a refusal down to its call and its coordinates", () => {
+    const read = parseExclusions([callRefusal])
     expect(read.ok).toBe(true)
     if (!read.ok) return
     expect(read.records).toHaveLength(1)
     const entry = read.records[0]!
     expect(entry.caseId).toBe("trace_204.pcap.gz-auto")
-    expect(entry.reason).toBe("sut-violates:no-ack-to-dialog-creating-2xx")
+    expect(entry.reason).toBe("source-ack-not-captured")
     expect(entry.callIds).toEqual(["1-137264948_132375232@172.20.245.4"])
-    expect(entry.evidence[0]?.emitter).toBe("172.22.245.246:5072")
     expect(entry.evidence[0]?.leg).toBe(12)
-    expect(entry.evidence[0]?.detail).toContain("never ACKed it")
+    expect(entry.evidence[0]?.msg).toBe(4)
+    expect(entry.evidence[0]?.detail).toContain("captured no ACK")
     expect(entry.line).toContain("EXCLUDED")
     expect(read.warnings).toEqual([])
   })
@@ -77,7 +76,7 @@ describe("parseExclusions", () => {
   })
 
   it("warns about a record it cannot read instead of dropping it silently", () => {
-    const read = parseExclusions([censusRefusal, { line: "no case, no reason" }, 7])
+    const read = parseExclusions([callRefusal, { line: "no case, no reason" }, 7])
     expect(read.ok).toBe(true)
     if (!read.ok) return
     expect(read.records).toHaveLength(1)
@@ -105,14 +104,14 @@ describe("parseExclusions", () => {
 
   it("lists the reasons and the calls a listing badges the entry with", () => {
     const read = parseExclusions([
-      censusRefusal,
-      { ...censusRefusal, reason: "sut-violates:unacked-reliable-provisional" }
+      callRefusal,
+      { ...callRefusal, reason: "source-request-not-captured" }
     ])
     expect(read.ok).toBe(true)
     if (!read.ok) return
     expect(exclusionReasons(read.records)).toEqual([
-      "sut-violates:no-ack-to-dialog-creating-2xx",
-      "sut-violates:unacked-reliable-provisional"
+      "source-ack-not-captured",
+      "source-request-not-captured"
     ])
     // The same call charged under two rules is named once.
     expect(exclusionCallIds(read.records)).toEqual(["1-137264948_132375232@172.20.245.4"])
