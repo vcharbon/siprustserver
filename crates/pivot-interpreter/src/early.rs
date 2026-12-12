@@ -83,8 +83,10 @@ impl LearnedForks {
         self.tags.get(&(leg.to_string(), early.to_string())).map(String::as_str)
     }
 
-    /// The id on `leg` already bound to `tag`, if any — what keeps two observed
-    /// forks from riding one dialog.
+    /// An id on `leg` already bound to `tag`, if any — what keeps two observed
+    /// forks from riding one dialog. Two ids share a tag only where a 2xx
+    /// confirmed the early dialog of the first under the second
+    /// ([`rides_observed_fork`](crate::gate::rides_observed_fork)).
     pub fn holder(&self, leg: &str, tag: &str) -> Option<&str> {
         self.tags
             .iter()

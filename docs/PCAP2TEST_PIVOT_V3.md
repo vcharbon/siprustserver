@@ -234,7 +234,9 @@ is what it relays: a forking proxy forwards a final under the tag of the
 branch it came from (§16.7). That reading holds while the last non-2xx INVITE final the call's legs
 sent rode a fork that rang nothing, no leg of the call then held an INVITE it took unanswered (a
 parallel fork still ringing), and no leg of the call took an INVITE since (a reroute past it); the
-refusal of another call explains nothing. A 2xx stays tag-exact. A request a leg sends
+refusal of another call explains nothing. A 2xx stays tag-exact for an id an arrival already
+bound. An id no arrival bound takes a 2xx under the tag of a fork the leg learned: the UAS picks
+the early dialog its 2xx confirms (RFC 3261 §12.1.1, §13.2.2.4). A request a leg sends
 before any 2xx rides the fork `early` names, else the leg's one ringing early dialog, else its
 one early dialog a non-2xx final ended (the far side answers 481, §12.2.2). Several ringing forks
 and no name is a refusal. Readings and refusals: `crates/pivot-interpreter/src/early.rs`,
