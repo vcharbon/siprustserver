@@ -316,6 +316,22 @@ describe("a PRACK the system owes a reliable provisional after its own CANCEL (R
     expect(prackAfterOwnCancel(crossed(487, true))).toEqual(new Set())
     expect(prackAfterOwnCancel(crossed(200))).toEqual(new Set())
   })
+
+  it("pairs the k-th PRACK with the k-th reliable provisional: the one owed a provisional before the CANCEL is not named", () => {
+    const steps = [
+      step("s1", "A", "send", { method: "INVITE" }),
+      step("s3", "B", "expect", { method: "INVITE" }),
+      step("s4", "B", "send", { status: 180, cseqMethod: "INVITE", reliable: true }),
+      step("s5", "A", "send", { method: "CANCEL" }),
+      step("s6", "B", "expect", { method: "CANCEL" }),
+      step("s7", "B", "send", { status: 183, cseqMethod: "INVITE", reliable: true }),
+      step("s8", "B", "expect", { method: "PRACK" }),
+      step("s9", "B", "expect", { method: "PRACK" }),
+      step("s12", "B", "send", { status: 487, cseqMethod: "INVITE" }),
+      step("s13", "B", "expect", { method: "ACK" })
+    ]
+    expect(prackAfterOwnCancel(steps)).toEqual(new Set(["s9"]))
+  })
 })
 
 describe("a REFER's outcome reported after a progress NOTIFY (RFC 3515 §2.4.5)", () => {
