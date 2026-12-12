@@ -22,6 +22,7 @@ use rfc_rules::verdict::{
     DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams, NoAck,
     OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
     RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
+    UnknownDialogRequest,
 };
 
 /// What one rule found across the whole sweep.
@@ -403,6 +404,11 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::ResponseDestinationDiverged { .. } => "sent past the Via target",
         Evidence::CapabilitiesNotAdvertised { .. } => "allow/supported not advertised",
         Evidence::ExtraTryingForwarded { .. } => "downstream 100 forwarded",
+        Evidence::UnknownDialogRequest(UnknownDialogRequest { method, to_tag, .. })
+            if method.eq_ignore_ascii_case("BYE") && to_tag.is_empty() =>
+        {
+            "bye without a to tag served"
+        }
         Evidence::UnknownDialogRequest(_) => "in-dialog request for an unknown dialog",
         Evidence::RejectionNotIssued { .. } => "unrecognised method or extension served",
         Evidence::ResponseHeadersMissing { .. } => "response carries none of the headers it owes",
