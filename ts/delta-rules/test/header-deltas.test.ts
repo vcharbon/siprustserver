@@ -74,10 +74,6 @@ describe("the loader refusals", () => {
       .toEqual("1: header x-unheard-of is no header this deployment knows")
   })
 
-  it("a header the stack manages refuses", async () => {
-    expect(await refusal(fileOf(declaration({ header: "v" })))).toMatch(/^0: header via is managed by the stack/)
-  })
-
   it("a declaration naming INVITE states initial, and one naming neither INVITE nor any does not", async () => {
     expect(await refusal(fileOf(declaration({ message: { request: ["BYE", "INVITE"] } })))).toMatch(/^0: a declaration naming INVITE states `initial`/)
     expect(await refusal(fileOf(declaration({ message: { request: ["BYE", "ACK"], initial: false } }))))
@@ -144,6 +140,14 @@ describe("the declaration a header probe matches", () => {
     expect(declarationOf(listed, lostOn("Warning", on486))).toBeDefined()
     expect(declarationOf(listed, lostOn("Allow", on486))).toBeUndefined()
     expect(declarationOf(anyHeader, lostOn("X-Unheard-Of", on486))).toBeDefined()
+    expect(declarationOf(anyHeader, lostOn("Via", on486))).toBeUndefined()
+  })
+
+  it("a declaration naming a stack-managed header loads and covers it, which \"*\" never does", async () => {
+    const named = await loaded(declaration({ header: "v" }))
+    const anyHeader = await loaded(declaration({ header: "*" }))
+    const on486 = { kind: "response", status: 486, cseqMethod: "INVITE" } as const
+    expect(declarationOf(named, lostOn("Via", on486))).toBeDefined()
     expect(declarationOf(anyHeader, lostOn("Via", on486))).toBeUndefined()
   })
 

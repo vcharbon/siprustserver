@@ -15,7 +15,7 @@
  * loader refuses, naming the entry:
  *
  * - a file that is not JSON, not the schema, or whose `sut` is not its name;
- * - a header named that the policy does not know, or one the stack manages;
+ * - a header named that the policy does not know;
  * - `initial` missing where the request set names INVITE, or stated where it
  *   names neither INVITE nor `"any"`;
  * - a named header on a named message an RFC MUST protects wholly for that delta.
@@ -24,7 +24,10 @@
  * header, else the first `"*"` covering it. At match time a protected
  * message is carved out of every declaration: a header lost on a status class
  * never covers the one status the RFC requires that header on, and `"*"`
- * never covers a header the stack manages.
+ * never covers a header the stack manages. A declaration naming a header the
+ * stack manages covers it: a system may leave out one whose absence states its
+ * default, as an absent MIME-Version states 1.0 (RFC 3261 §20.24, RFC 2616
+ * §19.4.1).
  */
 import { HeaderDelta } from "@sip/contracts"
 import { Probe, Wire } from "@sip/pipeline"
@@ -134,9 +137,9 @@ export interface HeaderDeltaFile extends Schema.Schema.Type<typeof HeaderDeltaFi
 
 /**
  * The published JSON Schema of {@link HeaderDeltaFile} (draft 2020-12). It
- * states the shape alone: a header the policy does not know, one it holds
- * stack-managed, a misplaced `initial` and a wholly protected message are
- * refused at load ({@link loadHeaderDeltas}).
+ * states the shape alone: a header the policy does not know, a misplaced
+ * `initial` and a wholly protected message are refused at load
+ * ({@link loadHeaderDeltas}).
  */
 export const jsonSchema = (): Record<string, unknown> => {
   const document = Schema.toJsonSchemaDocument(HeaderDeltaFile)
@@ -174,7 +177,7 @@ export interface ProtectedMessage {
 export interface HeaderPolicy {
   /** Whether a declaration may name the header, by its canonical name. */
   readonly knows: (header: string) => boolean
-  /** The headers the stack manages, canonical: never declarable, never covered by `"*"`. */
+  /** The headers the stack manages, canonical: never covered by `"*"`, only by a declaration naming them. */
   readonly stackManaged: ReadonlySet<string>
   readonly protected: ReadonlyArray<ProtectedMessage>
 }
@@ -289,8 +292,6 @@ const refusalOf = (declaration: Declaration, policy: HeaderPolicy): string | und
   const headers = headersOf(declaration) ?? []
   const unknown = headers.find((header) => !policy.knows(header))
   if (unknown !== undefined) return `header ${unknown} is no header this deployment knows`
-  const managed = headers.find((header) => policy.stackManaged.has(header))
-  if (managed !== undefined) return `header ${managed} is managed by the stack, which no system file may declare`
   const message = declaration.message
   if ("request" in message) {
     const methods = listOf(message.request)
