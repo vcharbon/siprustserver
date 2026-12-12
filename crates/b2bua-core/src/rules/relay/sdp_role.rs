@@ -260,19 +260,23 @@ pub(super) fn later(
     later_response(call, leg_id, on, author, stated, offerless)
 }
 
-/// Record what a message riding `rides`, by `author` toward `leg_id`'s peer,
-/// tells of the offers on its dialogs, `described` where it carries a session
-/// description: a 2xx relayed back for a request that carried an offer
-/// ([`Exchange::offers`]) completes that exchange on the dialog it answered;
-/// a request by a leg's peer describing the answer to an offer that peer was
-/// sent completes that exchange on the dialog it came on ([`authored_on`]),
-/// whatever leg it then leaves on (RFC 3264 §4, [`note_offer_answered`]). A
-/// response this stack gives to a request it answers
-/// ([`Exchange::answered_here`]) keeps that request's description from every
-/// other leg ([`note_absorbed_offer`]).
+/// Record what a message riding `rides`, by `author` toward `leg_id`'s peer
+/// on its dialog `dialog`, tells of the offers on its dialogs, `described`
+/// where it carries a session description: a 2xx relayed back for a request
+/// that carried an offer ([`Exchange::offers`]) completes that exchange on
+/// the dialog it answered; a request by a leg's peer describing the answer to
+/// an offer that peer was sent completes that exchange on the dialog it came
+/// on ([`authored_on`]), whatever leg it then leaves on; so does a PRACK
+/// describing a session that this stack answers with a 2xx describing none,
+/// on `dialog`: a PRACK offer takes its answer in that 2xx (RFC 3262 §5), so
+/// the PRACK answers the reliable provisional's offer (RFC 3264 §4,
+/// [`note_offer_answered`]). Any other response this stack gives to a request
+/// it answers ([`Exchange::answered_here`]) keeps that request's description
+/// from every other leg ([`note_absorbed_offer`]).
 pub(super) fn note_answered(
     call: &mut Call,
     leg_id: &str,
+    dialog: Option<&DialogId>,
     author: Author<'_>,
     rides: Rides<'_>,
     described: bool,
@@ -290,10 +294,14 @@ pub(super) fn note_answered(
                 note_offer_answered(call, sender, from);
             }
         }
-        Rides::OwnResponse { request, .. } => {
-            let offer = request.sdp().filter(|_| exchange(request.method()).answered_here);
-            if let Some(offer) = offer {
-                note_absorbed_offer(call, leg_id, offer);
+        Rides::OwnResponse { request, status } => {
+            let Some(sdp) = request.sdp() else { return };
+            let prack_answer =
+                *request.method() == Method::Prack && (200..300).contains(&status) && !described;
+            if prack_answer {
+                note_offer_answered(call, leg_id, dialog);
+            } else if exchange(request.method()).answered_here {
+                note_absorbed_offer(call, leg_id, sdp);
             }
         }
         Rides::CallerInviteResponse { .. } | Rides::Request { .. } | Rides::Ack { .. } => {}

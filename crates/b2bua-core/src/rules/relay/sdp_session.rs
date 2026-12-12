@@ -205,9 +205,10 @@ impl Leaving {
 /// they are. A 2xx relayed back for a request that carried an offer records
 /// that the responding peer holds the offer this stack sent it on the dialog
 /// it answered; so does a request describing a peer's answer (its PRACK's)
-/// for the dialog it came on; a response this stack gives to an INVITE,
-/// UPDATE or PRACK records the request's description as one no other leg
-/// received. An answer going back to its author's leg is put in that author's
+/// for the dialog it came on, and this stack's 2xx describing nothing to a
+/// PRACK describing that answer, for `dialog`; any other response this stack
+/// gives to an INVITE, UPDATE or PRACK records the request's description as
+/// one no other leg received. An answer going back to its author's leg is put in that author's
 /// stream order as the stack laid the offer on the author's dialog it came
 /// on. While `leg_id` is unconfirmed, each of its early dialogs
 /// carries its own state: on a leg this stack dialled the opening INVITE's
@@ -248,7 +249,7 @@ pub fn continue_on_leg(
     let authored_on = authored_on(rides);
     let crossing = Crossing { dialog, author, authored_on, carried, answers };
     let body = continue_crossing(call, leg_id, crossing, leaving.body, description, policy);
-    note_answered(call, leg_id, author, rides, described);
+    note_answered(call, leg_id, dialog, author, rides, described);
     Leaving { body, ..leaving }
 }
 
