@@ -23,9 +23,10 @@ use crate::verdict::{
 /// `o=<username> <sess-id> <sess-version> <nettype> <addrtype> <address>`
 /// identifies it: a later description repeats all five identity
 /// fields and raises `sess-version` by exactly one when the rest of the
-/// description changed. A byte-identical description may keep its version or
+/// description changed. An identical description may keep its version or
 /// raise it by one: §8 only has an unchanged version promise an identical
-/// description. A changed identity makes the description a different session
+/// description. Two descriptions are identical when their lines are
+/// ([`same_lines`]). A changed identity makes the description a different session
 /// the peer must treat as unrelated; a version that does not track the changes
 /// leaves the peer unable to tell a re-offer from a repeat.
 ///
@@ -66,7 +67,7 @@ impl Obligation for SdpOriginContinuity {
                 continue;
             };
             let same_session = before.identifies_same_session(now);
-            let body_changed = before.body_excluding_origin != now.body_excluding_origin;
+            let body_changed = !same_lines(before, now);
             let delta = i128::from(now.session_version) - i128::from(before.session_version);
             let ok = same_session && (delta == 1 || (delta == 0 && !body_changed));
             let relayed = !ok && same_session && inherited_gap(wire, &seen, s, now, before);
@@ -130,8 +131,21 @@ fn inherited_gap(
         first.is_some_and(|&(i, _)| refused(i)) && carriers.all(|&(i, _)| refused(i))
     };
     now.session_version > before.session_version.saturating_add(1)
-        && taken.iter().any(|(_, origin)| *origin == now)
+        && taken.iter().any(|(_, origin)| {
+            origin.raw_origin_line == now.raw_origin_line && same_lines(origin, now)
+        })
         && (before.session_version + 1..now.session_version).all(only_refused)
+}
+
+/// Whether two descriptions state the same lines besides their `o=` lines. A
+/// final line terminator ends the last line and states nothing: a description
+/// framed as a multipart part reaches the reader without it, since the CRLF
+/// before a boundary delimiter belongs to the delimiter (RFC 2046 §5.1.1).
+fn same_lines(one: &SdpOrigin, other: &SdpOrigin) -> bool {
+    fn lines(o: &SdpOrigin) -> &str {
+        o.body_excluding_origin.strip_suffix('\n').unwrap_or(&o.body_excluding_origin)
+    }
+    lines(one) == lines(other)
 }
 
 /// **RFC 3264 §8 — an agent's later description carries at least as many `m=`

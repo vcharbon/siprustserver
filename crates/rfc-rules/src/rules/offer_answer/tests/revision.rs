@@ -165,6 +165,45 @@ m=audio 27500 RTP/AVP 8\r\n";
     assert_eq!(f.len(), 1, "an identical description takes at most +1: {f:?}");
 }
 
+/// RFC 2046 §5.1.1: the CRLF before a boundary delimiter is the delimiter's,
+/// so a description framed as the last line of a multipart part reaches the
+/// reader without its final line terminator. The same description repeated in
+/// a plain body under the same version is identical, and keeps it.
+#[test]
+fn a_description_repeated_out_of_a_multipart_part_is_identical() {
+    use sip_message::{compose_multipart, MultipartPart};
+    let unterminated = AUDIO_OFFER.strip_suffix("\r\n").unwrap();
+    let framed = compose_multipart(
+        "multipart/mixed",
+        &[
+            MultipartPart::new("application/sdp", unterminated.as_bytes().to_vec()),
+            MultipartPart::new("application/vnd.example.indata", vec![0x77, 0x15]),
+        ],
+    )
+    .unwrap();
+    let initial = Msg {
+        head: Some(
+            format!(
+                "INVITE sip:bob@host SIP/2.0\r\nX: y\r\nContent-Type: {}\r\n\r\n",
+                framed.content_type
+            )
+            .into_bytes(),
+        ),
+        body: Some(framed.body),
+        ..req(1, ALICE, BOB, "INVITE", 1, None, None)
+    };
+    let msgs = vec![
+        initial,
+        resp(2, BOB, ALICE, 200, 1, "INVITE", Some(AUDIO_ANSWER)),
+        req(3, ALICE, BOB, "ACK", 1, Some("bt"), None),
+        req(4, ALICE, BOB, "INVITE", 3, Some("bt"), Some(AUDIO_OFFER)),
+    ];
+    let out = run(&SdpOriginContinuity, &msgs);
+    let repeat = out.iter().filter(|f| f.anchor == 3 && f.emitter == ALICE).collect::<Vec<_>>();
+    assert_eq!(repeat.len(), 1, "the re-INVITE is a step of alice's stream: {out:?}");
+    assert!(matches!(repeat[0].decision, Decision::Compliant), "{out:?}");
+}
+
 #[test]
 fn a_taken_peer_origin_never_lands_on_the_taker() {
     // ALICE only TAKES bob's descriptions here — its own origin stream is
