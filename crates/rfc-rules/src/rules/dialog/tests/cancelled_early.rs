@@ -96,6 +96,23 @@ fn a_cancel_another_user_agent_sent_names_nothing() {
     assert_eq!(own_cancel_of(&msgs, 6), None);
 }
 
+/// Bob's 200 to the CANCEL behind his 486, his tag on both, shows the CANCEL
+/// reached him after the final: it names nothing. Ahead of the 486, it does.
+#[test]
+fn a_tagged_cancel_answer_behind_the_final_names_nothing() {
+    let mut msgs = vec![
+        invite(1_000, "z9hG4bK-i", ""),
+        rsp(2_000, 180, 1, "INVITE", "z9hG4bK-i", ""),
+        cancel(3_000, "z9hG4bK-i"),
+        rsp(4_000, 486, 1, "INVITE", "z9hG4bK-i", ""),
+        rsp(5_000, 200, 1, "CANCEL", "z9hG4bK-i", ""),
+        in_dialog(6_000, "BYE", "z9hG4bK-b", 2, "at", "bt"),
+    ];
+    assert_eq!(own_cancel_of(&msgs, 5), None);
+    msgs.swap(3, 4);
+    assert_eq!(own_cancel_of(&msgs, 5), Some(2), "the 200 ahead of the 486");
+}
+
 /// A 2xx to another INVITE on the Call-ID before the BYE, from another user
 /// agent, leaves no early dialog to end.
 #[test]
