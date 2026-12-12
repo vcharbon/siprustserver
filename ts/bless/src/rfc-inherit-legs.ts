@@ -15,13 +15,16 @@
  *   forking proxy forwards a final under its own branch's tag (RFC 3261
  *   §16.7); a non-2xx final ends every early dialog. A 2xx stays charged.
  *
- * A response the SUT sent the caller relays the earliest callee response of
- * its class (a provisional's status; a final's success or failure) that
- * reached the SUT no later and that no earlier caller response relays. Each
- * neighbour the SUT composed itself stays charged: a PRACK the caller did
- * send, a provisional relayed unreliably, a caller that never offered
- * `100rel`, a final tag no callee final explains or that a callee tag already
- * shown under another tag maps to.
+ * A provisional the SUT sent the caller relays the earliest callee
+ * provisional of its status that reached the SUT no later, on an attempt not
+ * yet ended by a final, and that no earlier caller response relays. A final
+ * relays the latest callee final that reached the SUT no later, where both
+ * fail or both succeed. Each neighbour the SUT composed itself stays charged:
+ * a PRACK the caller did send, a provisional relayed unreliably, an RSeq two
+ * early dialogs share where one was not relayed reliably, a caller that never
+ * offered `100rel`, a response the caller saw that relays none, a final tag no
+ * callee final explains or that a callee tag already shown under another tag
+ * maps to.
  */
 import type { Bundle } from "@sip/contracts"
 import { answersInvite, callerCallsOf, type Rack, type RecordedSip } from "./recorded-sip.js"
@@ -37,17 +40,31 @@ const firstOf = (sips: ReadonlyArray<RecordedSip>, key: (s: RecordedSip) => stri
   })
 }
 
+/** By a callee response, when the INVITE it answers took its first final; `Infinity` before any. */
+const attemptEndOf = (sips: ReadonlyArray<RecordedSip>): (s: RecordedSip) => number => {
+  const ends = new Map<string, number>()
+  for (const s of sips) {
+    const key = `${s.callId} ${s.cseq}`
+    if (s.dir === "out" && answersInvite(s) && s.status! >= 200 && !ends.has(key)) ends.set(key, s.at)
+  }
+  return (s) => ends.get(`${s.callId} ${s.cseq}`) ?? Infinity
+}
+
 /** By each caller-side response, the callee response it relays (see the module doc). */
 const relayed = (
   callerSide: ReadonlyArray<RecordedSip>,
   calleeSide: ReadonlyArray<RecordedSip>,
-  classOf: (s: RecordedSip) => string
+  classOf: (s: RecordedSip) => string,
+  endOf: (s: RecordedSip) => number
 ): ReadonlyMap<RecordedSip, RecordedSip> => {
   const taken = new Set<RecordedSip>()
   const out = new Map<RecordedSip, RecordedSip>()
   for (const shown of callerSide) {
-    const source = calleeSide.find((c) => !taken.has(c) && c.at <= shown.at && classOf(c) === classOf(shown))
-    if (source === undefined) continue
+    const reached = (c: RecordedSip) => !taken.has(c) && c.at <= shown.at
+    const source = shown.status! >= 200
+      ? calleeSide.findLast((c) => reached(c) && c.status! >= 200)
+      : calleeSide.find((c) => reached(c) && c.status! < 200 && endOf(c) >= shown.at && classOf(c) === classOf(shown))
+    if (source === undefined || classOf(source) !== classOf(shown)) continue
     taken.add(source)
     out.set(shown, source)
   }
@@ -68,22 +85,26 @@ const prackWithheldByTheCaller = (detail: string, sips: ReadonlyArray<RecordedSi
   const callers = callerCallsOf(sips)
   const reliableKey = (s: RecordedSip) => `${s.callId} ${s.toTag} ${s.reliableRSeq}`
   const calleeSide = firstOf(sips.filter((s) => s.dir === "out" && !callers.has(s.callId) && reliableProvisional(s)), reliableKey)
-  const took = calleeSide.find((s) =>
+  const took = calleeSide.filter((s) =>
     s.callId === callee && s.status === status && s.reliableRSeq === rseq && s.cseq === cseq
   )
-  if (took === undefined) return false
   const callerSide = firstOf(sips.filter((s) => s.dir === "in" && callers.has(s.callId) && reliableProvisional(s)), reliableKey)
-  const shown = [...relayed(callerSide, calleeSide, (s) => String(s.status))].find(([, source]) => source === took)?.[0]
-  if (shown === undefined) return false
-  const sameInvite = (s: RecordedSip) => s.callId === shown.callId && s.cseq === shown.cseq
-  const offered = sips.some((s) => s.dir === "out" && s.method === "INVITE" && sameInvite(s) && s.offers100rel)
-  const answeredAt = sips.find((s) => s.dir === "in" && answersInvite(s) && sameInvite(s) && s.status! >= 200)?.at ?? Infinity
-  const names = (rack: Rack | undefined) =>
-    rack === "unreadable" || (rack?.rseq === shown.reliableRSeq && rack?.cseq === shown.cseq)
-  const pracked = sips.some((s) =>
-    s.dir === "out" && s.method === "PRACK" && s.callId === shown.callId && s.at < answeredAt && names(s.rack)
-  )
-  return offered && !pracked
+  const pairs = relayed(callerSide, calleeSide, (s) => String(s.status), attemptEndOf(sips))
+  const shownOf = new Map([...pairs].map(([shown, source]) => [source, shown]))
+  const withheld = (shown: RecordedSip | undefined): boolean => {
+    if (shown === undefined) return false
+    const sameInvite = (s: RecordedSip) => s.callId === shown.callId && s.cseq === shown.cseq
+    const offered = sips.some((s) => s.dir === "out" && s.method === "INVITE" && sameInvite(s) && s.offers100rel)
+    const answeredAt = sips.find((s) => s.dir === "in" && answersInvite(s) && sameInvite(s) && s.status! >= 200)?.at ??
+      Infinity
+    const names = (rack: Rack | undefined) =>
+      rack === "unreadable" || (rack?.rseq === shown.reliableRSeq && rack?.cseq === shown.cseq)
+    const pracked = sips.some((s) =>
+      s.dir === "out" && s.method === "PRACK" && s.callId === shown.callId && s.at < answeredAt && names(s.rack)
+    )
+    return offered && !pracked
+  }
+  return took.length > 0 && took.every((s) => withheld(shownOf.get(s)))
 }
 
 const TAG_DETAIL = /To-tag mismatch on (\d{3}) \(branch ([^)\s]+)\):.* but the final carries "([^"]*)"/
@@ -113,14 +134,13 @@ const finalTagMirrored = (detail: string, sips: ReadonlyArray<RecordedSip>): boo
     sips.filter((s) => s.dir === "out" && !callers.has(s.callId) && tagged(s)),
     (s) => `${s.callId} ${s.toTag} ${s.status}`
   )
-  const pairs = relayed(callerSide, calleeSide, answerClassOf)
+  const pairs = relayed(callerSide, calleeSide, answerClassOf, attemptEndOf(sips))
   const source = pairs.get(final)
   if (source === undefined) return false
   const dialogOf = (s: RecordedSip) => `${s.callId} ${s.toTag}`
   return callerSide.every((s) => {
     const from = pairs.get(s)
-    const mirrors = s.toTag === tag
-    return from === undefined ? !mirrors : mirrors === (dialogOf(from) === dialogOf(source))
+    return from !== undefined && (s.toTag === tag) === (dialogOf(from) === dialogOf(source))
   })
 }
 
