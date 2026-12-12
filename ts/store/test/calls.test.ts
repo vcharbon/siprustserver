@@ -190,6 +190,36 @@ describe.skipIf(!served)("Calls", () => {
       expect(hidden.rows.map((row) => row.caseId)).toEqual([`${capture}-case3`])
     })))
 
+  it("serves the failing headers a main error lists as a chip: counted, narrowed on and hidden by one", () =>
+    withStore(Effect.gen(function*() {
+      const calls = yield* Calls.Service
+      const capture = "capture_headers.pcap.gz"
+      const lost = (headers: ReadonlyArray<string>): MainError => ({
+        kind: "failure",
+        rule: `header lost: ${headers[0]} on BYE`,
+        rfc: null,
+        step: "s9",
+        expected: null,
+        detail: headers.map((header) => `header lost: ${header} on BYE`).join("\n"),
+        headers
+      })
+      yield* run(capture, [
+        caseOf(`${capture}-case1`, { failedStep: "s9", mainError: lost(["reason", "x-session-tag"]) }),
+        caseOf(`${capture}-case2`, { failedStep: "s9", mainError: lost(["reason"]) }),
+        caseOf(`${capture}-case3`, { failedStep: "s14", mainError: DIED })
+      ])
+      const queue = yield* calls.queue(LANE, { scope: "all", capture }, 0)
+      expect(queue.rows[0]?.mainError?.headers).toEqual(["reason", "x-session-tag"])
+      expect(Facets.facets(queue.groups, { scope: "all" }).headers).toEqual([
+        { value: "reason", count: 2 },
+        { value: "x-session-tag", count: 1 }
+      ])
+      const narrowed = yield* calls.queue(LANE, { scope: "all", capture, header: "x-session-tag" }, 0)
+      expect(narrowed.rows.map((row) => row.caseId)).toEqual([`${capture}-case1`])
+      const hidden = yield* calls.queue(LANE, { scope: "all", capture, exclude: { header: ["reason"] } }, 0)
+      expect(hidden.rows.map((row) => row.caseId)).toEqual([`${capture}-case3`])
+    })))
+
   it("queues the standing run's cases and the standing cut's refusals, one row per call", () =>
     withStore(Effect.gen(function*() {
       const calls = yield* Calls.Service

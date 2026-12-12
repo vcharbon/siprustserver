@@ -18,14 +18,15 @@ import {
 import { href } from "../src/router.ts"
 
 const filter: ChipFilter = {
-  include: { rule: "rport-echo", expected: "", refusal: "", outcome: "refused", feature: "", source: "" },
+  include: { rule: "rport-echo", expected: "", refusal: "", outcome: "refused", feature: "", source: "", header: "" },
   exclude: {
     rule: [],
     expected: ["200 to INVITE"],
     refusal: ["source-call-incomplete", "source-truncated-at-edge"],
     outcome: [],
     feature: [],
-    source: ["no-cancel-after-final"]
+    source: ["no-cancel-after-final"],
+    header: ["x-session-tag"]
   }
 }
 
@@ -47,6 +48,9 @@ describe("the URL", () => {
     // The source fault is a group of its own: information, filtered like any chip.
     expect(params.getAll("not-source")).toEqual(["no-cancel-after-final"])
     expect(readFilter(new URLSearchParams("source=prack-2xx-or-481")).include.source).toBe("prack-2xx-or-481")
+    // A failing header is a group of its own, one value per header the main error lists.
+    expect(params.getAll("not-header")).toEqual(["x-session-tag"])
+    expect(readFilter(new URLSearchParams("header=reason")).include.header).toBe("reason")
   })
 
   it("reads back what it wrote", () => {

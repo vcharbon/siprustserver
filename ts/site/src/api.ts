@@ -188,7 +188,9 @@ const TriageMainError = Schema.Struct({
   expected: Schema.NullOr(Schema.String),
   detail: Schema.String,
   /** The call's source fault, beside the SUT's failure; absent where it has none. */
-  source: Schema.optionalKey(TriageSourceFault)
+  source: Schema.optionalKey(TriageSourceFault),
+  /** Every header the detail lists a failure of, canonical; absent where it lists none. */
+  headers: Schema.optionalKey(Schema.Array(Schema.String))
 })
 
 /**
@@ -260,6 +262,8 @@ const TriageFacets = Schema.Struct({
   features: Schema.Array(TriageFacetCount),
   /** The source faults' rules, whatever the outcome: information, which no outcome count reads. */
   sources: Schema.Array(TriageFacetCount),
+  /** The failing headers; a call counts once under each header its main error lists. */
+  headers: Schema.Array(TriageFacetCount),
   /** Distinct captures among the rows the scope, the capture filter and the excludes keep. */
   captures: Schema.Number
 })
@@ -782,6 +786,8 @@ export class TriageGroup extends HttpApiGroup.make("triage")
       feature: Schema.optional(Schema.String),
       /** The rule of the source fault a case carries, passed or failed: information, never an outcome. */
       source: Schema.optional(Schema.String),
+      /** One header the case's main error lists a failure of, canonical. */
+      header: Schema.optional(Schema.String),
       /** The values hidden per group; the key repeats per value (`not-refusal=a&not-refusal=b`). */
       "not-rule": Schema.optional(Schema.Array(Schema.String)),
       "not-expected": Schema.optional(Schema.Array(Schema.String)),
@@ -789,6 +795,7 @@ export class TriageGroup extends HttpApiGroup.make("triage")
       "not-outcome": Schema.optional(Schema.Array(Schema.Literals(Facets.OUTCOMES))),
       "not-feature": Schema.optional(Schema.Array(Schema.String)),
       "not-source": Schema.optional(Schema.Array(Schema.String)),
+      "not-header": Schema.optional(Schema.Array(Schema.String)),
       /** Rows to serve after filtering; the rest are counted, not sent. */
       limit: Schema.optional(Schema.FiniteFromString)
     },
@@ -922,12 +929,14 @@ export class DeltasGroup extends HttpApiGroup.make("deltas")
       outcome: Schema.optional(Schema.Literals(Facets.OUTCOMES)),
       feature: Schema.optional(Schema.String),
       source: Schema.optional(Schema.String),
+      header: Schema.optional(Schema.String),
       "not-rule": Schema.optional(Schema.Array(Schema.String)),
       "not-expected": Schema.optional(Schema.Array(Schema.String)),
       "not-refusal": Schema.optional(Schema.Array(Schema.String)),
       "not-outcome": Schema.optional(Schema.Array(Schema.Literals(Facets.OUTCOMES))),
       "not-feature": Schema.optional(Schema.Array(Schema.String)),
-      "not-source": Schema.optional(Schema.Array(Schema.String))
+      "not-source": Schema.optional(Schema.Array(Schema.String)),
+      "not-header": Schema.optional(Schema.Array(Schema.String))
     },
     success: DeltaSheetView
   })
@@ -985,12 +994,14 @@ export const RequestSelection = Schema.Union([
     outcome: Schema.optional(Schema.String),
     feature: Schema.optional(Schema.String),
     source: Schema.optional(Schema.String),
+    header: Schema.optional(Schema.String),
     "not-rule": Schema.optional(Schema.Array(Schema.String)),
     "not-expected": Schema.optional(Schema.Array(Schema.String)),
     "not-refusal": Schema.optional(Schema.Array(Schema.String)),
     "not-outcome": Schema.optional(Schema.Array(Schema.String)),
     "not-feature": Schema.optional(Schema.Array(Schema.String)),
-    "not-source": Schema.optional(Schema.Array(Schema.String))
+    "not-source": Schema.optional(Schema.Array(Schema.String)),
+    "not-header": Schema.optional(Schema.Array(Schema.String))
   }),
   Schema.Struct({ kind: Schema.Literal("captures"), captures: Schema.Array(Schema.String) }),
   Schema.Struct({

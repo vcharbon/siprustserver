@@ -227,7 +227,7 @@ describe("the report view", () => {
     const from = drawn.indexOf("report-headers")
     const headers = drawn.slice(from, drawn.indexOf("</table>", from))
     expect(drawn).toContain(`header failures <span class="count">1</span>`)
-    expect(headers).toContain("x-session-tag lost on 404 to INVITE: 1 cell")
+    expect(headers).toContain("x-session-tag: 1 cell (lost on 404 to INVITE: 1 cell)")
     expect(drawn.indexOf("header failures")).toBeLessThan(drawn.indexOf("report-calls"))
     expect(headers).toContain(`href="/triage/c.pcap?lane=fake&amp;case=c-case2&amp;cell=run1051725%2Fc-case2__pivot-replay__fake"`)
     expect(headers).not.toContain("case=c-case1")

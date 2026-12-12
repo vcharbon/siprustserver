@@ -404,7 +404,8 @@ const FacetRow = (
     group("refusal", "refusals", facets.refusals),
     group("outcome", "outcome", facets.outcomes),
     group("feature", "features", facets.features),
-    group("source", "source faults", facets.sources)
+    group("source", "source faults", facets.sources),
+    group("header", "headers", facets.headers)
   ].filter((one) => one !== null)
   return groups.length === 0 ? null : <div className="facets">{groups}</div>
 }

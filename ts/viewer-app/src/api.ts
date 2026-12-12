@@ -120,6 +120,8 @@ export interface TriageMainError {
   readonly detail: string
   /** The call's source fault, beside the SUT's failure; absent where it has none. */
   readonly source?: TriageSourceFault
+  /** Every header the detail lists a failure of, canonical; absent where it lists none. */
+  readonly headers?: readonly string[]
 }
 
 /** A scripted party's violation the document does not state, as a main error carries it beside the SUT's failure. */
@@ -212,6 +214,8 @@ export interface TriageFacets {
   readonly features: readonly TriageFacetCount[]
   /** The source faults' rules, whatever the outcome: information, which no outcome count reads. */
   readonly sources: readonly TriageFacetCount[]
+  /** The failing headers; a call counts once under each header its main error lists. */
+  readonly headers: readonly TriageFacetCount[]
   /** Distinct captures among the rows the scope, the capture filter and the excludes keep. */
   readonly captures: number
 }
@@ -282,6 +286,8 @@ export interface TriageQuery {
   readonly feature?: string | undefined
   /** The rule of the source fault a call carries, passed or failed. */
   readonly source?: string | undefined
+  /** One header the call's main error lists a failure of. */
+  readonly header?: string | undefined
   /** The values hidden per group; the key repeats per value on the wire. */
   readonly "not-rule"?: ReadonlyArray<string> | undefined
   readonly "not-expected"?: ReadonlyArray<string> | undefined
@@ -289,6 +295,7 @@ export interface TriageQuery {
   readonly "not-outcome"?: ReadonlyArray<string> | undefined
   readonly "not-feature"?: ReadonlyArray<string> | undefined
   readonly "not-source"?: ReadonlyArray<string> | undefined
+  readonly "not-header"?: ReadonlyArray<string> | undefined
   readonly limit?: number | undefined
 }
 
@@ -675,12 +682,14 @@ export type RequestSelection =
     readonly outcome?: string
     readonly feature?: string
     readonly source?: string
+    readonly header?: string
     readonly "not-rule"?: readonly string[]
     readonly "not-expected"?: readonly string[]
     readonly "not-refusal"?: readonly string[]
     readonly "not-outcome"?: readonly string[]
     readonly "not-feature"?: readonly string[]
     readonly "not-source"?: readonly string[]
+    readonly "not-header"?: readonly string[]
   }
   | { readonly kind: "captures"; readonly captures: readonly string[] }
   | {
@@ -1493,12 +1502,14 @@ export const api = {
           outcome: query.outcome,
           feature: query.feature,
           source: query.source,
+          header: query.header,
           "not-rule": query["not-rule"],
           "not-expected": query["not-expected"],
           "not-refusal": query["not-refusal"],
           "not-outcome": query["not-outcome"],
           "not-feature": query["not-feature"],
           "not-source": query["not-source"],
+          "not-header": query["not-header"],
           limit: query.limit
         })
       }`
@@ -1517,12 +1528,14 @@ export const api = {
           outcome: query.outcome,
           feature: query.feature,
           source: query.source,
+          header: query.header,
           "not-rule": query["not-rule"],
           "not-expected": query["not-expected"],
           "not-refusal": query["not-refusal"],
           "not-outcome": query["not-outcome"],
           "not-feature": query["not-feature"],
-          "not-source": query["not-source"]
+          "not-source": query["not-source"],
+          "not-header": query["not-header"]
         })
       }`
     ),

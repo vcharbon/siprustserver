@@ -64,12 +64,14 @@ const QUEUE_FILTER: Readonly<Record<string, string>> = {
   outcome: "exact row kind: refused | failed | passed | skipped",
   feature: "one feature the call's document carries",
   source: "the rule of a source fault the call carries",
+  header: "one header the call's main error lists a failure of",
   "not-rule": "a rule the queue hides; repeated per value",
   "not-expected": "an expected message the queue hides; repeated per value",
   "not-refusal": "a refusal reason the queue hides; repeated per value",
   "not-outcome": "an outcome the queue hides; repeated per value",
   "not-feature": "a feature the queue hides; repeated per value",
-  "not-source": "a source-fault rule the queue hides; repeated per value"
+  "not-source": "a source-fault rule the queue hides; repeated per value",
+  "not-header": "a failing header the queue hides; repeated per value"
 }
 
 const QUEUE_KEYS = Object.keys(QUEUE_FILTER)

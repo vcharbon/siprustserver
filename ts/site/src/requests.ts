@@ -47,12 +47,14 @@ export type Selection =
     readonly outcome?: string | undefined
     readonly feature?: string | undefined
     readonly source?: string | undefined
+    readonly header?: string | undefined
     readonly "not-rule"?: ReadonlyArray<string> | undefined
     readonly "not-expected"?: ReadonlyArray<string> | undefined
     readonly "not-refusal"?: ReadonlyArray<string> | undefined
     readonly "not-outcome"?: ReadonlyArray<string> | undefined
     readonly "not-feature"?: ReadonlyArray<string> | undefined
     readonly "not-source"?: ReadonlyArray<string> | undefined
+    readonly "not-header"?: ReadonlyArray<string> | undefined
   }
   | { readonly kind: "captures"; readonly captures: ReadonlyArray<string> }
   | {
@@ -127,7 +129,8 @@ const filterQuery = (selection: Extract<Selection, { kind: "filter" }>): Facets.
       ? {}
       : { outcome: selection["not-outcome"] as ReadonlyArray<Facets.Outcome> }),
     ...(some(selection["not-feature"]) === undefined ? {} : { feature: selection["not-feature"] }),
-    ...(some(selection["not-source"]) === undefined ? {} : { source: selection["not-source"] })
+    ...(some(selection["not-source"]) === undefined ? {} : { source: selection["not-source"] }),
+    ...(some(selection["not-header"]) === undefined ? {} : { header: selection["not-header"] })
   }
   return {
     scope: scope as Facets.Scope | undefined,
@@ -138,6 +141,7 @@ const filterQuery = (selection: Extract<Selection, { kind: "filter" }>): Facets.
     outcome: outcome as Facets.Outcome | undefined,
     feature: blank(selection.feature),
     source: blank(selection.source),
+    header: blank(selection.header),
     ...(Object.keys(exclude).length === 0 ? {} : { exclude })
   }
 }
