@@ -73,6 +73,20 @@ export const reasonKeptIn = (earlier: string, later: string): boolean => {
 }
 
 /**
+ * Whether the Reason item `later`, stating no `cause`, keeps all of `earlier`
+ * but its cause: the same protocol and every other parameter of `earlier`, in
+ * {@link reasonForm}. A cause `later` never stated is no cause it changed.
+ */
+export const reasonKeptButUnstatedCause = (earlier: string, later: string): boolean => {
+  const before = tokenAndParams(earlier)
+  const after = tokenAndParams(later)
+  if (after.params.some((p) => p.name === "cause")) return false
+  const held = new Set(after.params.map((p) => `${p.name}=${p.value}`))
+  return before.token.toLowerCase() === after.token.toLowerCase() &&
+    before.params.every((p) => p.name === "cause" || held.has(`${p.name}=${p.value}`))
+}
+
+/**
  * Whether the Reason items `relayed` are those of `handed`, byte for byte and
  * in any order: each item once as `handed` states it, or an item `handed`
  * repeats byte for byte stated once, since RFC 3326 §2 lets a request carry

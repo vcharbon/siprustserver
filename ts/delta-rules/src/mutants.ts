@@ -11,7 +11,7 @@
  * - `scope=<scope>`: the message scope, one of method, status, CSeq method or
  *   in-dialog moved at a time (a shape probe also loses or gains a scope);
  * - `inbound=`, `driven=`, `bodiless=`, `carries-body=`: a header probe's flags;
- * - `inboundValues=`, `inAnsweredRequest=`, `inReplayedParts=`: item provenance,
+ * - `inboundValues=`, `inAnsweredRequest=`, `inRelayInput=`, `inReplayedParts=`: item provenance,
  *   set to none, the captured items or the replayed items;
  * - `gate:<name>`: one boolean case fact flipped, or the probe's step put in or
  *   taken out of a step-keyed fact; `<name>:leg` the same for the step's leg in
@@ -121,6 +121,7 @@ const probeMutants = (probe: Probe.Probe): ReadonlyArray<readonly [string, Probe
     for (const [name, values] of sources) {
       out.push([`inboundValues=${name}`, { ...probe, inboundValues: values }])
       out.push([`inAnsweredRequest=${name}`, { ...probe, inAnsweredRequest: values }])
+      out.push([`inRelayInput=${name}`, { ...probe, inRelayInput: values }])
       out.push([`inReplayedParts=${name}`, { ...probe, inReplayedParts: values }])
     }
   }

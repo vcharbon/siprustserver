@@ -354,7 +354,7 @@ const headerProbes = (
       compared += 1
       const scope = scopeOf(message)
       if (scope === undefined) continue
-      const driven = drivenNames(driving, leg, message.at_us, scope)
+      const driven = drivenHeaders(driving, leg, message.at_us, scope)
       const bodiless = !carriesBody(reference) && recordedBodiless(message)
       const around: ReceptionFacts = {
         replayedParts: partHeaders(message.body),
@@ -772,7 +772,18 @@ interface Driving {
   readonly leg: string
   readonly at_us: number
   readonly scope: MsgScope | undefined
-  readonly names: ReadonlySet<string>
+  /** Its header values by canonical name, wire order. */
+  readonly headers: ReadonlyMap<string, ReadonlyArray<string>>
+}
+
+/** `headers`' values by canonical name, wire order. */
+const valuesByName = (headers: ReadonlyArray<WireHeader>): ReadonlyMap<string, ReadonlyArray<string>> => {
+  const out = new Map<string, Array<string>>()
+  for (const header of headers) {
+    const key = canonicalName(header.name)
+    out.set(key, [...(out.get(key) ?? []), header.value])
+  }
+  return out
 }
 
 /** Every outbound datagram of the run, oldest first — the inputs the system saw. */
@@ -787,7 +798,7 @@ const drivenIndex = (
         leg,
         at_us: message.at_us,
         scope: scopeOf(message),
-        names: new Set(headersInOrder(message).map((h) => canonicalName(h.name)))
+        headers: valuesByName(headersInOrder(message))
       })
     }
   }
@@ -795,8 +806,8 @@ const drivenIndex = (
 }
 
 /**
- * The header names the run drove into the system as this reception's relay
- * input, or `undefined` when it drove none.
+ * The header values, by canonical name, the run drove into the system as this
+ * reception's relay input, or `undefined` when it drove none.
  *
  * A relay is PROMPT — the system emits what it was just handed — so the input
  * is the last datagram the run sent on any OTHER leg before the reception, and
@@ -804,12 +815,12 @@ const drivenIndex = (
  * means the system minted this message rather than relaying one, and the run
  * states no relay input at all.
  */
-const drivenNames = (
+const drivenHeaders = (
   driving: ReadonlyArray<Driving>,
   leg: string,
   at_us: number,
   scope: MsgScope
-): ReadonlySet<string> | undefined => {
+): ReadonlyMap<string, ReadonlyArray<string>> | undefined => {
   let last: Driving | undefined
   for (const candidate of driving) {
     if (candidate.at_us > at_us) break
@@ -817,7 +828,7 @@ const drivenNames = (
     last = candidate
   }
   if (last === undefined || last.scope === undefined) return undefined
-  return sameScope(last.scope, scope) ? last.names : undefined
+  return sameScope(last.scope, scope) ? last.headers : undefined
 }
 
 const sameScope = (a: MsgScope, b: MsgScope): boolean => {
@@ -894,12 +905,7 @@ const answeredRequestHeaders = (
   const request = recording.find(
     (m) => m.dir === "out" && m.repeat_of === undefined && startLineOf(headText(m))?.kind === "request" && cseqOf(m) === cseq
   )
-  const out = new Map<string, Array<string>>()
-  for (const header of request === undefined ? [] : headersInOrder(request)) {
-    const key = canonicalName(header.name)
-    out.set(key, [...(out.get(key) ?? []), header.value])
-  }
-  return out
+  return valuesByName(request === undefined ? [] : headersInOrder(request))
 }
 
 /** What the recording states around one reception, beside its own headers. */
@@ -924,7 +930,7 @@ export const diffHeaders = (
   replayed: ReadonlyArray<WireHeader>,
   scope: MsgScope,
   inbound: ReadonlyMap<string, ReadonlyArray<string>>,
-  driven?: ReadonlySet<string>,
+  driven?: ReadonlyMap<string, ReadonlyArray<string>>,
   step = "",
   bodiless = false,
   around: ReceptionFacts = {}
@@ -967,6 +973,7 @@ export const diffHeaders = (
       inbound: inbound.has(key),
       inboundValues: inbound.get(key) ?? [],
       driven: driven === undefined ? undefined : driven.has(key),
+      inRelayInput: driven?.get(key) ?? [],
       bodiless,
       inReplayedParts: around.replayedParts?.get(key) ?? [],
       inAnsweredRequest: around.answeredRequest?.get(key) ?? [],

@@ -8,7 +8,7 @@ import { itemsOf, onlyCaptured, onlyReplayed, type Side, single, valueDiffers } 
 import { amongInboundValues } from "@sip/delta-rules/provenance"
 import { relaysOneHandedInReason } from "@sip/delta-rules/run-facts"
 import { inDialogRequest, isRequest, onLeg } from "@sip/delta-rules/scope"
-import { reasonForm, reasonKeptIn, timestampOf } from "@sip/delta-rules/value-forms"
+import { reasonForm, reasonKeptButUnstatedCause, reasonKeptIn, timestampOf } from "@sip/delta-rules/value-forms"
 import { SESSION_TIMER } from "./header-lists.js"
 import type { RfcRow } from "./row.js"
 
@@ -105,15 +105,18 @@ export const responseTimestampEchoed: RfcRow = {
 
 export const reasonStatedOnCancel: RfcRow = {
   id: "reason-stated-on-cancel",
-  on: { kind: "header", family: ["reason"], scope: ["CANCEL"] },
+  on: { kind: "header", family: ["reason"], scope: ["CANCEL", "BYE"] },
   rfc: "RFC 3326 §2",
   why:
-    "A CANCEL stating, byte for byte, the Reason items of the CANCEL or BYE the caller sent before " +
-    "it, where the capture stated less: each captured item kept with every parameter (RFC 3326 §2). " +
-    "A changed cause, an item or parameter dropped, a value added, or another party's stays visible.",
+    "A CANCEL or BYE stating, byte for byte, the Reason of the caller's prior CANCEL or BYE, where " +
+    "the capture stated less: each captured item kept, its cause aside where the caller's states " +
+    "none (RFC 3326 §2). A changed cause, a dropped item or parameter, an added value, or another " +
+    "party's: visible.",
   header: (h, facts) => {
     const replayed = itemsOf(h, "replayed")
-    return isRequest(h.scope, "CANCEL") && relaysOneHandedInReason(facts.facts, h.step, ["CANCEL", "BYE"], replayed) &&
-      itemsOf(h, "captured").every((item) => replayed.some((kept) => reasonKeptIn(item, kept)))
+    const kept = (item: string): boolean =>
+      replayed.some((one) => reasonKeptIn(item, one) || reasonKeptButUnstatedCause(item, one))
+    return (isRequest(h.scope, "CANCEL") || isRequest(h.scope, "BYE")) &&
+      relaysOneHandedInReason(facts.facts, h.step, ["CANCEL", "BYE"], replayed) && itemsOf(h, "captured").every(kept)
   }
 }

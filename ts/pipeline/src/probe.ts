@@ -136,6 +136,11 @@ export interface HeaderProbe extends ProbeSite {
    */
   readonly driven: boolean | undefined
   /**
+   * Every value of this header THIS message's relay input carried, wire order
+   * ({@link driven}); empty where the run drove none of it in.
+   */
+  readonly inRelayInput: ReadonlyArray<string>
+  /**
    * Whether NEITHER side's message carries a body, so a header describing one
    * (RFC 3261 §20.11–§20.13, §20.24) describes nothing on either side.
    */

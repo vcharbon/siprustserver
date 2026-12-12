@@ -80,12 +80,13 @@ describe("diffHeaders", () => {
     ])
   })
 
-  it("the driven set rides the probe, and no set at all states no input", () => {
+  it("the driven set rides the probe with the relay input's values, and no set at all states no input", () => {
     const captured = headersInOrderRaw(invite)
     const replayed = headersInOrderRaw(invite.replace("Allow: INVITE, ACK", "Allow: INVITE, BYE"))
-    expect(diffHeaders(captured, replayed, scope, none)[0]?.driven).toBeUndefined()
-    expect(diffHeaders(captured, replayed, scope, none, new Set(["allow"]))[0]?.driven).toBe(true)
-    expect(diffHeaders(captured, replayed, scope, none, new Set())[0]?.driven).toBe(false)
+    expect(diffHeaders(captured, replayed, scope, none)[0]).toMatchObject({ driven: undefined, inRelayInput: [] })
+    expect(diffHeaders(captured, replayed, scope, none, new Map([["allow", ["INVITE, BYE"]]]))[0])
+      .toMatchObject({ driven: true, inRelayInput: ["INVITE, BYE"] })
+    expect(diffHeaders(captured, replayed, scope, none, new Map())[0]).toMatchObject({ driven: false, inRelayInput: [] })
   })
 
   it("inbound evidence rides the probe", () => {
@@ -186,9 +187,10 @@ describe("the relay input a reception was driven from", () => {
     expect(probe?.probe.kind === "header" && probe.probe.driven).toBe(false)
   })
 
-  it("an input that carried the header drove it", () => {
+  it("an input that carried the header drove it, its values riding the probe", () => {
     const probe = run(dressed).probes.find((p) => p.probe.kind === "header" && p.probe.name === "X-Vendor-Orig")
     expect(probe?.probe.kind === "header" && probe.probe.driven).toBe(true)
+    expect(probe?.probe.kind === "header" && probe.probe.inRelayInput).toEqual(["sbc.113"])
   })
 
   it("a message the run drove no input for states no relay input at all", () => {
@@ -1096,6 +1098,7 @@ describe("recordOf", () => {
           inbound: true,
           inboundValues: ["INVITE, ACK"],
           driven: true,
+          inRelayInput: ["INVITE, ACK"],
           bodiless: false,
           inReplayedParts: [],
           inAnsweredRequest: [],

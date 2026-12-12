@@ -19,6 +19,7 @@ const probe = (name: string): Probe => ({
   inbound: false,
   inboundValues: [],
   driven: undefined,
+  inRelayInput: [],
   bodiless: false,
   inReplayedParts: [],
   inAnsweredRequest: [],

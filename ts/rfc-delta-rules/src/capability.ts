@@ -74,13 +74,13 @@ const onInDialogExchange = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
 }
 
 /**
- * Whether the replayed side's option tags are, as a set, those of one value
- * handed in: the list's separators and whitespace are no part of the value
- * (RFC 3261 §7.3.1).
+ * Whether the replayed side's option tags are, as a set, those of one line of
+ * this message's relay input: the list's separators and whitespace are no
+ * part of the value (RFC 3261 §7.3.1).
  */
-const peerOptionTags = (h: Probe.HeaderProbe): boolean => {
+const relayedOptionTags = (h: Probe.HeaderProbe): boolean => {
   const replayed = new Set(itemsOf(h, "replayed"))
-  return h.inboundValues.some((value) => {
+  return h.inRelayInput.some((value) => {
     const handed = new Set(Fold.items(h.name, [value]))
     return handed.size === replayed.size && [...handed].every((tag) => replayed.has(tag))
   })
@@ -91,12 +91,12 @@ export const inDialogSupportedRelayed: RfcRow = {
   on: { kind: "header", family: ["supported"] },
   rfc: "RFC 3261 §20.37",
   why:
-    "A Supported the replay carries on an in-dialog request, or the 2xx to one, where the " +
-    "capture's carried none, its option tags one line's the peer handed in and drove: the " +
-    "sender's advertisement relayed (RFC 3261 §20.37). Any other set, or a message outside a " +
-    "dialog, stays visible.",
+    "A Supported the replay alone carries on an in-dialog request, or the 2xx to one, its option " +
+    "tags one line's of this message's relay input: the sender's advertisement relayed (RFC 3261 " +
+    "§20.37). Any other set, an ACK (§20 Table 3), or a message outside a dialog stays visible.",
   header: (h, { facts }) =>
-    onlyReplayed(h) && h.driven === true && peerOptionTags(h) && onInDialogExchange(h, facts)
+    onlyReplayed(h) && h.driven === true && !isRequest(h.scope, "ACK") && relayedOptionTags(h) &&
+    onInDialogExchange(h, facts)
 }
 
 export const capabilitySetAddedByStack: RfcRow = {
