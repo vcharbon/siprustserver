@@ -273,7 +273,7 @@ export const protects = (rule: ProtectedMessage, header: string, delta: HeaderDe
   return typeof rule.status === "number" ? status === rule.status : HeaderDelta.statusClass(status) === rule.status
 }
 
-/** Whether `rule` protects every message a declaration names for `header`; never for a message set under `any`. */
+/** Whether `rule` protects, for `header`, one whole message a declaration names; never one a set under `any` covers. */
 const protectsWholly = (rule: ProtectedMessage, header: string, declaration: Declaration): boolean => {
   if (rule.header !== header || rule.delta !== declaration.delta) return false
   const message = declaration.message
