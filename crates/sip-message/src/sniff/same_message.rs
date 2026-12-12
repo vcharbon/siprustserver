@@ -7,11 +7,13 @@ use crate::parser::custom::compact_forms::expanded_name;
 /// Whether `a` and `b` are the same message up to the order between header
 /// fields of DIFFERENT names, which RFC 3261 §7.3.1 makes insignificant.
 ///
-/// Equal means: the same start line; for each header name, the same rows in
-/// the same order, each row's bytes after its colon equal byte for byte
-/// (continuation lines and line ending included); and the same blank line and
-/// body byte for byte. A name compares as the header it names: ASCII case
-/// ignored, a compact form read as its long form (§7.3.3).
+/// Equal means: the same start line; for each header, the same rows in the
+/// same order, each row equal byte for byte (its name's spelling,
+/// continuation lines and line ending included); and the same blank line and
+/// body byte for byte. Rows belong to one header by the name they spell, ASCII
+/// case aside and a compact form read as its long form (§7.3.3), so a row
+/// re-spelled is another message and so are two spellings of one header
+/// swapped.
 ///
 /// A header block stored apart from its body, with or without the blank line
 /// that ends it, compares the same way: rows with no blank line behind them
@@ -36,7 +38,7 @@ pub fn same_message(a: &[u8], b: &[u8]) -> bool {
 /// follow in their own order. The start line, every row's bytes, and the
 /// blank line and body are kept as `copy` has them, so the result is `copy`'s
 /// bytes rearranged: where the two are [`same_message`], it is `reference`'s
-/// bytes but for name spellings, and where they are not, a byte comparison
+/// bytes, and where they are not, a byte comparison
 /// with `reference` finds the first row that truly differs. `None` where
 /// either has no start line.
 pub fn aligned_rows(reference: &[u8], copy: &[u8]) -> Option<Vec<u8>> {
@@ -64,8 +66,8 @@ pub fn aligned_rows(reference: &[u8], copy: &[u8]) -> Option<Vec<u8>> {
 #[derive(Debug, PartialEq, Eq)]
 struct Layout<'a> {
     start_line: &'a [u8],
-    /// Each row's name as the header it names, and its bytes after the colon;
-    /// sorted by name, stably, so the rows of one name keep their order.
+    /// Each row's name as the header it names, and the row's bytes; sorted by
+    /// that name, stably, so the rows of one header keep their order.
     rows: Vec<(Vec<u8>, &'a [u8])>,
     /// The blank line that ends the header block, and the body behind it;
     /// empty for a header block with no blank line.
@@ -77,7 +79,7 @@ impl<'a> Layout<'a> {
         let read = Rows::of(raw)?;
         let mut rows = Vec::with_capacity(read.rows.len());
         for row in read.rows {
-            rows.push((row.name, raw.get(row.value_from..row.span.end)?));
+            rows.push((row.name, raw.get(row.span)?));
         }
         rows.sort_by(|a, b| a.0.cmp(&b.0));
         Some(Layout {
@@ -97,12 +99,11 @@ struct Rows {
     tail_from: usize,
 }
 
-/// One header row: the header it names, its bytes (continuation lines and
-/// line ending included), and where its bytes after the colon start.
+/// One header row: the header it names, and its bytes (continuation lines and
+/// line ending included).
 struct Row {
     name: Vec<u8>,
     span: std::ops::Range<usize>,
-    value_from: usize,
 }
 
 impl Rows {
@@ -121,13 +122,12 @@ impl Rows {
                 Some(row) if matches!(line.first(), Some(b' ' | b'\t')) => {
                     row.span.end = pos + line.len();
                 }
-                _ => rows.push(match line.iter().position(|&b| b == b':') {
-                    Some(colon) => Row {
-                        name: name_of(line.get(..colon)?),
-                        span: pos..pos + line.len(),
-                        value_from: pos + colon + 1,
+                _ => rows.push(Row {
+                    name: match line.iter().position(|&b| b == b':') {
+                        Some(colon) => name_of(line.get(..colon)?),
+                        None => Vec::new(),
                     },
-                    None => Row { name: Vec::new(), span: pos..pos + line.len(), value_from: pos },
+                    span: pos..pos + line.len(),
                 }),
             }
             pos += line.len();
@@ -141,9 +141,10 @@ fn start_line(raw: &[u8]) -> Option<&[u8]> {
     raw.split_inclusive(|&b| b == b'\n').next()
 }
 
-/// A row's name as the header it names: a compact form expanded,
-/// ASCII-lowercased, every other byte kept (whitespace before the colon
-/// included). A name that is not UTF-8 is only lowercased.
+/// A row's name as the header it names, which groups the rows of one header:
+/// a compact form expanded, ASCII-lowercased, every other byte kept
+/// (whitespace before the colon included). A name that is not UTF-8 is only
+/// lowercased.
 fn name_of(raw: &[u8]) -> Vec<u8> {
     match std::str::from_utf8(raw) {
         Ok(name) => expanded_name(name).to_ascii_lowercase().into_bytes(),
@@ -179,11 +180,30 @@ mod tests {
         assert!(same(reordered));
     }
 
-    /// RFC 3261 §7.3.1, §7.3.3: a name is case-insensitive, and a compact
-    /// form names the header its long form does.
+    /// A name's spelling is a byte of its row: another case or the compact
+    /// form re-composes it, though it names the same header (RFC 3261 §7.3.3).
     #[test]
-    fn a_name_in_another_case_or_its_compact_form_is_the_same_header() {
-        assert!(same(&MSG.replace("Call-ID: c", "i: c").replace("To: <", "tO: <")));
+    fn a_name_in_another_case_or_its_compact_form_is_another_message() {
+        assert!(!same(&MSG.replace("Call-ID: c", "i: c")));
+        assert!(!same(&MSG.replace("To: <", "tO: <")));
+    }
+
+    /// The rows of one header keep their order across spellings: a `Via` row
+    /// and a `v` row swapped is another message.
+    #[test]
+    fn two_spellings_of_one_header_swapped_are_another_message() {
+        let mixed = MSG.replace("Via: SIP/2.0/UDP 192.0.2.9", "v: SIP/2.0/UDP 192.0.2.9");
+        let swapped = "SIP/2.0 180 Ringing\r\n\
+            v: SIP/2.0/UDP 192.0.2.9;branch=z9hG4bK-0\r\n\
+            Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\n\
+            To: <sip:b@192.0.2.2>;tag=t\r\n\
+            Call-ID: c\r\n\
+            CSeq: 1 INVITE\r\n\
+            Content-Length: 3\r\n\r\nv=0";
+        assert!(!same_message(mixed.as_bytes(), swapped.as_bytes()));
+        let in_order =
+            mixed.replace("Call-ID: c\r\n", "").replace("Via: SIP", "Call-ID: c\r\nVia: SIP");
+        assert!(same_message(mixed.as_bytes(), in_order.as_bytes()));
     }
 
     #[test]

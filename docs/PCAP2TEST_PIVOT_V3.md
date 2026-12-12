@@ -407,8 +407,8 @@ A captured retransmission collapses onto the step it repeats as a count. Run-tim
   ingest dedup window removes capture-stack duplicates and nothing else.
 - **At run time a repeat is the same message up to the order between header fields of
   different names** (RFC 3261 §7.3.1, `sip_message::sniff::same_message`): the start line, the
-  order of one name's rows, every value and the body still compare byte for byte, and a name by
-  its bytes but for case and compact form.
+  order of one header's rows, every row (its name's spelling included) and the body still
+  compare byte for byte.
 - **An unreliable provisional** (1xx above 100, no `RSeq`) rides no timer and states no repeat:
   a platform that rings twice has sent twice.
 - On an `expect`, `retransmits` is recorded evidence of what the capture held; the ladder the run
