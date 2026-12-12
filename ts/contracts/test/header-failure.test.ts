@@ -53,6 +53,37 @@ describe("a header failure's text", () => {
   })
 })
 
+describe("every change a header failure states", () => {
+  it("reads back as written, a two-word change included", () => {
+    for (const change of ["lost", "changed", "added", "moved", "relayed onward"] as const) {
+      const failure = { name: "x-route-tag", change, message: "180 to INVITE" }
+      expect(parse(text(failure as Parameters<typeof text>[0]))).toEqual(failure)
+    }
+  })
+
+  it("separates the entries of a detail whatever their change", () => {
+    const detail = "header moved: x-trace on CANCEL; header relayed onward: x-route-tag on 180 to INVITE"
+    expect(ofMainError({ kind: "failure", rule: "header moved: x-trace on CANCEL", detail }).map(text)).toEqual([
+      "header moved: x-trace on CANCEL",
+      "header relayed onward: x-route-tag on 180 to INVITE"
+    ])
+  })
+})
+
+describe("groups, one per header", () => {
+  const cells = [
+    { id: "c1", error: stated("header changed: subject on 200 to INVITE") },
+    { id: "c2", error: stated("header lost: x-session-tag on 404 to INVITE; header changed: subject on 200 to INVITE") },
+    { id: "c3", error: stated("header lost: x-session-tag on 404 to INVITE") },
+    { id: "c6", error: stated("header lost: x-session-tag on 180 to INVITE") }
+  ]
+
+  it("holds every cell listing the header once, whatever its message", () => {
+    const grouped = groups(cells, (cell) => cell.error)
+    expect(grouped.map((group) => group.cells.map((cell) => cell.id))).toEqual([["c2", "c3", "c6"], ["c1", "c2"]])
+  })
+})
+
 describe("groups", () => {
   const cells = [
     { id: "c1", error: stated("header changed: subject on 200 to INVITE") },

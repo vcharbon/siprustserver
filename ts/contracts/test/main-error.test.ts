@@ -616,6 +616,64 @@ describe("mainErrorOf", () => {
     })
   })
 
+  describe("a header row no rule accepts", () => {
+    const clean = { ...failed, verdict: verdict([], "ok"), charged: [], confrontation: { unknown: 0, unlisted: 2 } }
+    const row = (
+      name: string,
+      scope: string,
+      sides: { readonly captured: ReadonlyArray<string>; readonly replayed: ReadonlyArray<string>; readonly inbound: boolean },
+      step = "s9"
+    ): Confrontation.ConfrontationRecord =>
+      bodyRow({ kind: "header", step, signature: `header:${name}:${scope}`, name, scope, class: "unlisted", rule: "some-rule", ...sides })
+    const lost = row("x-route-tag", "response:404:INVITE", { captured: ["a1"], replayed: [], inbound: true })
+    const changed = row("subject", "request:BYE:in-dialog", { captured: ["a"], replayed: ["b"], inbound: true }, "s12")
+    const onward = row("x-route-tag", "response:180:INVITE", { captured: [], replayed: ["a1"], inbound: true }, "s5")
+    const moved = row("x-trace", "request:CANCEL", { captured: [], replayed: ["t"], inbound: false }, "s7")
+
+    it("leads, where the header gate refused the cell, with its first row in the header form, every row listed once and its headers named", () => {
+      expect(mainErrorOf({ ...clean, records: [lost, changed, onward, lost], headerGated: true })).toEqual({
+        kind: "failure",
+        rule: "header lost: x-route-tag on 404 to INVITE",
+        rfc: null,
+        step: "s9",
+        expected: null,
+        detail: "header lost: x-route-tag on 404 to INVITE; header changed: subject on BYE (a → b); " +
+          "header relayed onward: x-route-tag on 180 to INVITE",
+        headers: ["x-route-tag", "subject"]
+      })
+    })
+
+    it("states a one-sided row the capture shows never reaching the system as moved", () => {
+      expect(mainErrorOf({ ...clean, records: [moved], headerGated: true })?.rule).toEqual("header moved: x-trace on CANCEL")
+    })
+
+    it("comes after the body gate, and never over a refusal or a charge", () => {
+      const body = [bodyRow()]
+      expect(mainErrorOf({ ...clean, records: [lost], body, bodyGated: true, headerGated: true })?.kind).toEqual("bad-body")
+      expect(mainErrorOf({ ...failed, error: "refused", charged: [], records: [lost], headerGated: true })?.kind)
+        .toEqual("refused")
+      expect(mainErrorOf({ ...clean, charged: [finding("r", "x — RFC 3261 §8")], records: [lost], headerGated: true })?.kind)
+        .toEqual("rfc")
+    })
+
+    it("states the refusing record of a clean verdict in the header form too", () => {
+      expect(mainErrorOf({ ...clean, records: [lost] })?.rule).toEqual("header lost: x-route-tag on 404 to INVITE")
+    })
+
+    it("names the header of a failed header check", () => {
+      const check: Bundle.Failure = {
+        failure: "check-failed",
+        site: "step \"s9\"",
+        field: "header(X-Route-Tag)",
+        op: "eq",
+        expected: "a1",
+        observed: "absent"
+      }
+      expect(mainErrorOf({ ...failed, verdict: verdict([check]), charged: [], records: [lost] })?.headers)
+        .toEqual(["x-route-tag"])
+    })
+  })
+
   it("survives a death the contract could not decode: no gate, no reason", () => {
     const bare = { failure: "unmatched-datagram", step: "s3", leg: "A" } as unknown as Bundle.Failure
     expect(mainErrorOf({ ...failed, verdict: verdict([bare]), charged: [] })).toEqual({

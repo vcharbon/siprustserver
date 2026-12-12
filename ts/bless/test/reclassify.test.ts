@@ -359,6 +359,71 @@ describe("the reclassifier", () => {
     })
   })
 
+  describe("a header row no rule accepts fails its cell", () => {
+    const ok = { case: "cap-case1", lane: "lab", status: "ok" as const }
+    const headerRow = record({
+      kind: "header",
+      step: "s9",
+      name: "X-Route-Tag",
+      signature: "header:x-route-tag:response:404:INVITE",
+      scope: "response:404:INVITE",
+      captured: ["a1"],
+      replayed: [],
+      inbound: true,
+      class: "unlisted",
+      rule: "some-rule"
+    })
+    const bodyRow = record({
+      kind: "body",
+      step: "s3",
+      name: "application/sdp",
+      signature: "body:sdp:m0:a=rtpmap:response:200:INVITE",
+      scope: "response:200:INVITE",
+      captured: ["a=rtpmap:8 PCMA/8000"],
+      replayed: ["a=rtpmap:0 PCMU/8000"],
+      class: "unknown",
+      rule: ""
+    })
+    const gate = { family: "bless", rule: "bad-header", bucket: "fired", hits: 1 }
+    const bodyGate = { family: "bless", rule: "bad-body", bucket: "fired", hits: 1 }
+    /** A cell dir whose records are written as plain JSON lines, a class the encoder may not know included. */
+    const plainDir = (records: ReadonlyArray<Record<string, unknown>>): string => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reclassify-"))
+      fs.writeFileSync(path.join(dir, "confrontation.ndjson"), records.map((r) => `${JSON.stringify(r)}\n`).join(""))
+      return dir
+    }
+
+    it("a cell the interpreter passed is failed by it, the row named and the gate counted", async () => {
+      const got = await reclassify(outcome({ dir: cellDir([headerRow]), passed: true, verdict: ok }))
+      expect(got.passed).toBe(false)
+      expect(got.reason).toContain("bad-header")
+      expect(got.reason).toContain("header:x-route-tag:response:404:INVITE")
+      expect(got.hits).toContainEqual(gate)
+    })
+
+    it("names the gate where the header row alone kept the bless from a failed cell", async () => {
+      const got = await reclassify(outcome({ dir: cellDir([record({}), headerRow]) }))
+      expect(got.passed).toBe(false)
+      expect(got.hits).toContainEqual(gate)
+    })
+
+    it("a cell failing on a body row and a header row names both gates, the body's reason ahead", async () => {
+      const got = await reclassify(outcome({ dir: cellDir([headerRow, bodyRow]), passed: true, verdict: ok }))
+      expect(got.passed).toBe(false)
+      expect(got.reason).toContain("bad-body")
+      expect(got.hits).toContainEqual(gate)
+      expect(got.hits).toContainEqual(bodyGate)
+    })
+
+    it("a declared row passes the cell and counts the declaration it matched", async () => {
+      const declared = { ...headerRow, class: "declared", ticket: "" }
+      const got = await reclassify(outcome({ dir: plainDir([declared]), passed: true, verdict: ok }))
+      expect(got.passed).toBe(true)
+      expect(got.hits ?? []).toContainEqual({ family: "declared", rule: "x-route-tag|4xx to INVITE|lost", bucket: "matched", hits: 1 })
+      expect(got.hits ?? []).not.toContainEqual(gate)
+    })
+  })
+
   it("a failure kind the confrontation does not cover leaves the failure standing", async () => {
     const dir = cellDir([record({})])
     const got = await reclassify(
