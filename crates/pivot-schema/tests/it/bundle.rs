@@ -142,7 +142,6 @@ fn the_fixture_set_carries_every_failure_the_verdict_can_state() {
         .collect();
     assert!(declared.len() > 20, "the schema no longer enumerates the failures: {declared:?}");
 
-    // Read off the PARSED verdicts, at every place a failure may sit.
     let mut carried: BTreeSet<String> = BTreeSet::new();
     for (name, verdict) in verdicts() {
         let sites =

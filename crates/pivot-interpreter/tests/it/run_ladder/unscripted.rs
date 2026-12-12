@@ -14,7 +14,6 @@ async fn an_unscripted_prack_is_refused_and_answered_200_so_the_relay_walks_on()
     let scene = api_scene("pivot-unscripted-prack").await;
     let (outcome, _dir) = replay(&scene, "unscripted-prack.v3.json").await;
 
-    // Both refusals STAND, raised with their site on leg B, the PRACK first.
     assert_eq!(outcome.verdict.status, VerdictStatus::Failed);
     let refused: Vec<(&str, &Arrived)> = outcome.verdict.failures.iter().map(arrival_of).collect();
     assert!(

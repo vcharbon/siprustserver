@@ -158,8 +158,6 @@ async fn a_run_whose_document_asserts_the_wrong_final_fails_by_name_and_keeps_it
     assert_eq!(outcome.verdict.failures.len(), 1, "{:#?}", outcome.verdict.failures);
     assert!(outcome.timing.settled_at_ms.is_some(), "a run whose call was closed settles");
 
-    // A run that cannot go on abandons and closes: leg A acknowledges the 2xx it took and BYEs the dialog it opened,
-    // leg B answers the teardown that reaches the side which ANSWERED.
     let abandoned = outcome.verdict.abandoned.as_ref().expect("the script was abandoned");
     assert_eq!((abandoned.leg.as_deref(), abandoned.step.as_deref()), (Some("A"), Some("s5")));
     let acts: Vec<(&str, CloseOwed)> =
