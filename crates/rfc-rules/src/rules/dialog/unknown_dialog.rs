@@ -168,20 +168,14 @@ impl Obligation for UnknownDialog481 {
                             if !shows_dialog {
                                 continue;
                             }
-                            let key =
-                                (agent, call, remote_tag_of(msg, sent), local_tag_of(msg, sent));
                             let invite_branch = (agent, call, on_establishing);
                             if ends {
                                 let created = early_of.remove(&invite_branch).unwrap_or_default();
-                                end_early_dialogs(
-                                    &mut confirmed,
-                                    &mut ended,
-                                    &accepted,
-                                    created,
-                                    key,
-                                );
+                                end_early_dialogs(&mut confirmed, &mut ended, &accepted, created);
                                 continue;
                             }
+                            let key =
+                                (agent, call, remote_tag_of(msg, sent), local_tag_of(msg, sent));
                             confirmed.insert(key);
                             ended.remove(&key);
                             if invite && (200..300).contains(status) {
@@ -243,18 +237,17 @@ impl Obligation for UnknownDialog481 {
     }
 }
 
-/// §12.3: the non-2xx final whose key is `final_key` ends `created`, the early
-/// dialogs its INVITE transaction's provisionals showed the agent, whatever To
-/// tag each carries (each fork's, §12.1.2), and its own, except one a 2xx
-/// accepted.
+/// §12.3: a non-2xx final ends `created`, the early dialogs its INVITE
+/// transaction's provisionals showed the agent, whatever To tag each carries
+/// (each fork's, §12.1.2) and whatever To tag the final carries, except one a
+/// 2xx accepted. The final itself creates no dialog (§12.1).
 fn end_early_dialogs<'m>(
     confirmed: &mut BTreeSet<Dialog<'m>>,
     ended: &mut BTreeSet<Dialog<'m>>,
     accepted: &BTreeSet<Dialog<'m>>,
     created: BTreeSet<Dialog<'m>>,
-    final_key: Dialog<'m>,
 ) {
-    for dialog in created.into_iter().chain([final_key]) {
+    for dialog in created {
         if !accepted.contains(&dialog) {
             confirmed.remove(&dialog);
             ended.insert(dialog);
