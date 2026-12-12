@@ -7,7 +7,7 @@
 //! must still see one session: the `o=` identity it holds with the version one
 //! up (§8), every m-line it was shown kept at its position (§8, §8.2), each of
 //! the author's streams in the slot of the same media type where one is live,
-//! one of the same transport first.
+//! a live stream in one of the same transport first.
 //! What the far party then describes comes back to the author in the author's
 //! own stream order, the m-lines the author never described after the
 //! author's own (§8.1). Every byte a rewrite does not
@@ -115,7 +115,8 @@ pub enum OriginLine<'a> {
 pub enum Placement<'a> {
     /// Each of the author's streams, in order, takes the first stated slot
     /// not yet taken: one of its media type with a non-zero port, else one of
-    /// its media type, one of its transport first in each, else a rejected one
+    /// its media type, for a live stream one of its transport first in each,
+    /// else a rejected one
     /// (RFC 3264 §8.3.3 lets a slot change type), else a new slot appended
     /// (§8.1).
     ByKind,

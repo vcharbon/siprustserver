@@ -8,9 +8,11 @@
 //! (port 0) as the layout states it, its media type, transport and formats
 //! those of the m-line the peer holds there (`rejected_m_value`, the one
 //! writer of a rejected m-line). A stream a layout places nowhere does not
-//! leave. A stream matched to an m-line by media type takes one of its own
-//! transport where one fits (`MLineIndex`): an answered stream keeps the
-//! transport of the stream it answers (§6).
+//! leave. Among the m-lines a live stream may take by media type, it takes
+//! one of its own transport first (`MLineIndex`): an answered stream keeps
+//! the transport of the stream it answers (§6). Transport only breaks ties:
+//! it never overrides the order or live rules of a layout, and a stream at
+//! port 0 carries no media and has no preference.
 //!
 //! Streams grouped under BUNDLE (RFC 8843) are out of scope: an m-line is
 //! known by its `m=` value alone, no `mid` is recorded, so a stream left out
@@ -40,7 +42,7 @@ pub struct Layout {
 /// the answer's stream `order[i]`, the offer having reached the answerer
 /// with its streams so placed; without, each of the answer's streams takes
 /// the first free offered m-line of its media type, a live stream only one
-/// offered live, one of its transport first. An offered m-line no stream
+/// offered live and one of its transport first. An offered m-line no stream
 /// takes leaves rejected.
 pub fn answer_layout(
     answer: &[u8],
@@ -58,11 +60,10 @@ pub fn answer_layout(
 }
 
 /// `sdp` laid on the m-lines `held` the peer holds (RFC 3264 §8): each stream,
-/// in order, in the next held m-line of its media type, the next of its
-/// transport first, a held m-line no stream takes leaving rejected; where its
-/// streams do not so fit, each at
-/// its own position, an m-line past its last one leaving rejected. `None`
-/// where `sdp` describes at least as many streams.
+/// in order, in the next held m-line of its media type (`in_held_order`), a
+/// held m-line no stream takes leaving rejected; where its streams do not so
+/// fit, each at its own position, an m-line past its last one leaving
+/// rejected. `None` where `sdp` describes at least as many streams.
 pub fn held_layout(sdp: &[u8], held: &[String]) -> Option<Layout> {
     let streams = parse_sdp_body(sdp).map(|d| d.media).unwrap_or_default();
     if streams.len() >= held.len() {
@@ -77,14 +78,33 @@ pub fn held_layout(sdp: &[u8], held: &[String]) -> Option<Layout> {
 }
 
 /// Each stream of `streams`, in order, in the next m-line of `held` of its
-/// media type, the next of its transport first; `None` where one finds none.
+/// media type and transport, else of its media type; where they do not so
+/// fit, each in the next of its media type alone; `None` where one finds
+/// none.
 fn in_held_order(streams: &[MediaLine], held: &[String]) -> Option<Vec<Option<u32>>> {
     let held: Vec<MediaLine> = held.iter().map(|m| media_line(m)).collect();
+    in_order(streams, &held, |index, stream, next| index.first(stream, |i| i >= next)).or_else(
+        || {
+            in_order(streams, &held, |index, stream, next| {
+                index.first_of_type(stream, |i| i >= next)
+            })
+        },
+    )
+}
+
+/// Each stream of `streams`, in order, in the m-line of `held` that `pick`
+/// takes for it, given the first position it may take (one past the last
+/// placed); `None` where `pick` takes none.
+fn in_order(
+    streams: &[MediaLine],
+    held: &[MediaLine],
+    pick: impl Fn(&mut MLineIndex<'_>, &MediaLine, usize) -> Option<usize>,
+) -> Option<Vec<Option<u32>>> {
     let mut index = MLineIndex::of(held.iter().enumerate());
     let mut slots: Vec<Option<u32>> = vec![None; held.len()];
     let mut next = 0;
     for (j, stream) in streams.iter().enumerate() {
-        let i = index.first(stream, |i| i >= next)?;
+        let i = pick(&mut index, stream, next)?;
         *slots.get_mut(i)? = Some(u32::try_from(j).ok()?);
         next = i + 1;
     }
@@ -105,8 +125,8 @@ fn usize_of(j: u32) -> usize {
 }
 
 /// Each stream of `streams`, in order, in the first offered m-line of its
-/// media type no earlier stream took, one of its transport first: one offered
-/// live for a live stream, any for a rejected one.
+/// media type no earlier stream took: for a live stream one offered live,
+/// one of its transport first; for a rejected one any.
 fn by_media_type(streams: &[MediaLine], offer_media: &[String]) -> Vec<Option<u32>> {
     let offered: Vec<MediaLine> = offer_media.iter().map(|m| media_line(m)).collect();
     let mut offered_live =
@@ -125,12 +145,11 @@ fn by_media_type(streams: &[MediaLine], offer_media: &[String]) -> Vec<Option<u3
     slots
 }
 
-/// m-lines indexed for the streams that take them (RFC 3264 §6: an answered
-/// stream keeps the transport of the stream it answers): by media type and
-/// transport, and by media type, each in m-line order. A caller's test of an
-/// m-line it can take only ever turns from yes to no (taken, or behind the
-/// last one placed), so an m-line it refuses leaves the index for good, and
-/// placing every stream visits each m-line a bounded number of times.
+/// m-lines indexed by media type and transport, and by media type, each in
+/// m-line order, for the streams that take them (RFC 3264 §6: an answered
+/// stream keeps the transport of the stream it answers). A caller's test of
+/// an m-line only ever turns from usable to not: an m-line it refuses once
+/// is never offered again.
 pub(crate) struct MLineIndex<'a> {
     of_transport: LookupMap<&'a str, LookupMap<&'a str, VecDeque<usize>>>,
     of_type: LookupMap<&'a str, VecDeque<usize>>,
@@ -150,20 +169,32 @@ impl<'a> MLineIndex<'a> {
     }
 
     /// The first m-line `usable` takes of `stream`'s media type and
-    /// transport, else the first of its media type; `None` where it takes
-    /// none of that type.
+    /// transport, else the first of its media type; a stream at port 0
+    /// carries no media and takes the first of its media type. `None` where
+    /// `usable` takes none of that type.
     pub(crate) fn first(
         &mut self,
         stream: &MediaLine,
         usable: impl Fn(usize) -> bool + Copy,
     ) -> Option<usize> {
-        let kind = stream.r#type.as_str();
+        if stream.port == Some(0) {
+            return self.first_of_type(stream, usable);
+        }
         let of_transport = self
             .of_transport
-            .get_mut(kind)
+            .get_mut(stream.r#type.as_str())
             .and_then(|by_transport| by_transport.get_mut(stream.transport.as_str()));
-        first_usable(of_transport, usable)
-            .or_else(|| first_usable(self.of_type.get_mut(kind), usable))
+        first_usable(of_transport, usable).or_else(|| self.first_of_type(stream, usable))
+    }
+
+    /// The first m-line `usable` takes of `stream`'s media type, whatever
+    /// its transport.
+    fn first_of_type(
+        &mut self,
+        stream: &MediaLine,
+        usable: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        first_usable(self.of_type.get_mut(stream.r#type.as_str()), usable)
     }
 }
 
@@ -278,9 +309,9 @@ mod tests {
         assert_eq!(laid.slots, vec![None, Some(0)]);
     }
 
-    /// The held order binds before transport: a stream takes the next held
-    /// m-line of its transport, and a later stream finding none of its type
-    /// after it leaves every stream at its own position.
+    /// The held order binds before transport: the streams take the held
+    /// m-lines of their transport where they all so fit in order, else each
+    /// the next held m-line of its media type.
     #[test]
     fn the_held_order_binds_before_transport() {
         let held = media(&[
