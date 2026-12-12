@@ -117,6 +117,7 @@ const charge = (over: Partial<Bundle.RfcFinding> = {}): Bundle.RfcFinding => ({
   detail: `m=[0] offered 'audio', answered 'image' (callId b-1@203.0.113.1, CSeq 1)`,
   advisory: false,
   gating: true,
+  offending_message: { leg: "A", seq: 2 },
   charged: "203.0.113.1:5080",
   ...over
 })
@@ -124,12 +125,13 @@ const charge = (over: Partial<Bundle.RfcFinding> = {}): Bundle.RfcFinding => ({
 const committed: Bundle.RfcFinding = charge({
   detail: `m=[0] offered 'audio', answered 'image' (callId A-9@pivot.invalid, CSeq 6)`,
   gating: false,
+  offending_message: { leg: "A", seq: 1 },
   charged: "203.0.113.1:5060",
   actor: "ep0"
 })
 
-const message = (dir: Bundle.Dir, callId: string, body: string): Bundle.RecordedMessage => ({
-  seq: 1,
+const message = (seq: number, dir: Bundle.Dir, callId: string, body: string): Bundle.RecordedMessage => ({
+  seq,
   dir,
   at_us: 0,
   raw: `SIP/2.0 200 OK\r\nCall-ID: ${callId}\r\nCSeq: 1 INVITE\r\nContent-Length: ${body.length}\r\n\r\n${body}`
@@ -155,8 +157,8 @@ const audited = (
 }
 
 const relayed = [
-  message("out", "A-9@pivot.invalid", OFFENDING),
-  message("in", "b-1@203.0.113.1", OFFENDING)
+  message(1, "out", "A-9@pivot.invalid", OFFENDING),
+  message(2, "in", "b-1@203.0.113.1", OFFENDING)
 ]
 
 /** A cell dir whose one gating charge reads back to a peer: the RFC ruling inherits it. */
@@ -857,6 +859,7 @@ describe("the RFC gate's charges, read back to their author", () => {
     expect(got.passed).toBe(true)
     expect(got.reason).toContain("answer-media-type-matches-offer")
     expect(got.reason).toContain("rfc-violation-inherited-from-a-peer")
+    expect(got.hits).toContainEqual({ family: "rfc", rule: "answer-media-type-matches-offer", bucket: "inherited", hits: 1 })
   })
 
   it("leaves a cell red on a charge no peer committed", async () => {

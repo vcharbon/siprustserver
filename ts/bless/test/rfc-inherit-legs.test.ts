@@ -13,8 +13,9 @@ const SUT = "192.0.2.1:5060"
 const CALLER = "A-1@pivot.invalid"
 const CALLEE = "b-1@192.0.2.1"
 
-/** One recorded datagram: `out` an actor sent it, `in` the SUT sent it to the actor. */
-const sip = (dir: Bundle.Dir, at_us: number, start: string, rows: ReadonlyArray<string>): Bundle.RecordedMessage => ({
+/** One recorded datagram, on the caller's leg `A` or the callee's `B`: `out` an actor sent it, `in` the SUT sent it to the actor. */
+const sip = (dir: Bundle.Dir, at_us: number, start: string, rows: ReadonlyArray<string>): RfcInherit.LegMessage => ({
+  leg: rows.includes(`Call-ID: ${CALLER}`) ? "A" : "B",
   seq: 1,
   dir,
   at_us,
@@ -88,9 +89,9 @@ const ringing = (
   { offer = ["Supported: 100rel"], relayed = reliable(9), caller = [] }: {
     offer?: ReadonlyArray<string>
     relayed?: ReadonlyArray<string>
-    caller?: ReadonlyArray<Bundle.RecordedMessage>
+    caller?: ReadonlyArray<RfcInherit.LegMessage>
   } = {}
-): ReadonlyArray<Bundle.RecordedMessage> => [
+): ReadonlyArray<RfcInherit.LegMessage> => [
   invite("out", 0, CALLER, 1, offer),
   invite("in", 10, CALLEE, 7, ["Supported: 100rel"]),
   answer("out", 100, "183 Session Progress", CALLEE, 7, "tb", reliable(5)),

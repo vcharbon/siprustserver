@@ -49,6 +49,8 @@ class CellTally {
  * - `bless bless-premise fired`, and `delta <rule> blessed` for each rule
  *   the restated cell stood on.
  * - `bless <finding> fired`: each audit finding on a passing cell.
+ * - `rfc <rule> inherited`: each charge the run reads back to a peer
+ *   (`./rfc-inherit.ts`).
  * - `rfc <rule> relayed` and `rfc <rule> source-fault`: the findings the
  *   document attributes to a relayed peer, and a scripted party's own.
  */
@@ -75,6 +77,7 @@ export const cellHits = (
       tally.add("bless", finding.finding, "fired")
     }
   }
+  for (const finding of rfc?.inherited ?? []) tally.add("rfc", finding.rule, "inherited")
   for (const finding of rfc?.relayed ?? []) tally.add("rfc", finding.rule, "relayed")
   for (const finding of rfc?.source ?? []) tally.add("rfc", finding.rule, "source-fault")
   return tally.rows()
