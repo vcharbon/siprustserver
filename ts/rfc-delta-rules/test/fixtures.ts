@@ -958,7 +958,9 @@ const CAPABILITY: ReadonlyArray<RfcFixture> = [
     id: "in-dialog-supported-relayed",
     named: [
       { probe: peerSupported(inDialog("INVITE"), "s40") },
-      { probe: peerSupported(on200, "s30"), facts: answeredOnLeg("b") }
+      { probe: peerSupported(on200, "s30"), facts: answeredOnLeg("b") },
+      // The peer's option tags, the list re-joined without its whitespace: one value (RFC 3261 §7.3.1).
+      { probe: peerSupported(on200, "s30", "100rel,timer"), facts: answeredOnLeg("b") }
     ],
     visible: [
       {
