@@ -12,12 +12,12 @@
  *
  * - a file that is not JSON, not the schema, or whose `sut` is not its name;
  * - a header the policy does not know, or one the stack manages;
- * - a declaration whose message an RFC MUST protects wholly for that delta;
+ * - a declaration whose every row an RFC MUST protects: its message wholly, and a delta that always breaches it;
  * - two declarations of one header, message and delta.
  *
  * At match time a protected message is carved out of a declaration that
- * covers it: a header lost on a status class never covers the one status the
- * RFC requires that header on.
+ * covers it: a header lost, or moved off, on a status class never covers the
+ * one status the RFC requires that header on.
  */
 import { HeaderDelta } from "@sip/contracts"
 import { Probe, Wire } from "@sip/pipeline"
@@ -127,14 +127,21 @@ export const jsonSchemaText = (): string => `${JSON.stringify(jsonSchema(), null
 const decodeFile = Schema.decodeUnknownEffect(HeaderDeltaFile, { onExcessProperty: "error" })
 
 /**
- * A message an RFC MUST protects for one header and delta: the header the RFC
- * requires there, `lost`, or one it marks not applicable there,
- * `relayed-onward`. A request by its method, or a response by one status or
- * a status class, to `method` or to any method where none is named.
+ * How a system's message breaks an RFC MUST on one header: it leaves off a
+ * header the RFC requires there (a `lost` delta, or a `moved` one the capture
+ * alone carries), or states one the RFC marks not applicable there (a
+ * `relayed-onward` delta, or a `moved` one the replay alone carries).
+ */
+export type Breach = "left-off" | "stated"
+
+/**
+ * A message an RFC MUST protects for one header and {@link Breach}: a request
+ * by its method, or a response by one status or a status class, to `method`
+ * or to any method where none is named.
  */
 export interface ProtectedMessage {
   readonly header: string
-  readonly delta: HeaderDelta.HeaderDelta
+  readonly breach: Breach
   readonly request?: string
   readonly status?: number | string
   readonly method?: string
@@ -146,8 +153,8 @@ export interface ProtectedMessage {
 export interface HeaderPolicy {
   /** Whether a declaration may name the header, by its canonical name. */
   readonly knows: (header: string) => boolean
-  /** The headers the stack manages, canonical: never declarable. */
-  readonly stackManaged: ReadonlySet<string>
+  /** Whether the stack manages the header, by its canonical name: never declarable. */
+  readonly stackManages: (header: string) => boolean
   readonly protected: ReadonlyArray<ProtectedMessage>
 }
 
@@ -171,9 +178,23 @@ export const messageText = (message: Message): string => {
 export const keyOfDeclaration = (declaration: Declaration): string =>
   HeaderDelta.key(Wire.canonicalName(declaration.header), messageText(declaration.message), declaration.delta)
 
-/** Whether `rule` protects a row of `header`, `delta`, on the message `scope` (a probe's or a record's scope text). */
-export const protects = (rule: ProtectedMessage, header: string, delta: HeaderDelta.HeaderDelta, scope: string): boolean => {
-  if (rule.header !== header || rule.delta !== delta) return false
+/** The breach a row's sides make: the capture's header alone, or the replay's alone; undefined where both or neither carry it. */
+const breachOf = (row: { readonly captured: ReadonlyArray<string>; readonly replayed: ReadonlyArray<string> }): Breach | undefined => {
+  const captured = row.captured.length > 0
+  const replayed = row.replayed.length > 0
+  if (captured === replayed) return undefined
+  return captured ? "left-off" : "stated"
+}
+
+/** The breach every row of `delta` makes; undefined for a delta whose rows go either way or none. */
+const BREACH_OF_DELTA: Readonly<Partial<Record<HeaderDelta.HeaderDelta, Breach>>> = {
+  lost: "left-off",
+  "relayed-onward": "stated"
+}
+
+/** Whether `rule` protects a row of `header` making `breach` on the message `scope` (a probe's or a record's scope text). */
+export const protects = (rule: ProtectedMessage, header: string, breach: Breach | undefined, scope: string): boolean => {
+  if (rule.header !== header || rule.breach !== breach) return false
   const [kind, first, second] = scope.split(":")
   if (rule.request !== undefined) {
     return (kind === "request" && first === rule.request) || (kind === "initial-invite" && rule.request === "INVITE")
@@ -183,9 +204,12 @@ export const protects = (rule: ProtectedMessage, header: string, delta: HeaderDe
   return typeof rule.status === "number" ? status === rule.status : HeaderDelta.statusClass(status) === rule.status
 }
 
-/** Whether `rule` protects every message `declaration` names, for its header and delta. */
+/**
+ * Whether `rule` protects every row `declaration` covers: its header, every
+ * message it names, and a delta whose every row makes the rule's breach.
+ */
 const protectsWholly = (rule: ProtectedMessage, declaration: Declaration): boolean => {
-  if (rule.header !== Wire.canonicalName(declaration.header) || rule.delta !== declaration.delta) return false
+  if (rule.header !== Wire.canonicalName(declaration.header) || rule.breach !== BREACH_OF_DELTA[declaration.delta]) return false
   const message = declaration.message
   if ("request" in message) return rule.request === message.request
   return rule.status === message.status && (rule.method === undefined || rule.method === message.method)
@@ -195,7 +219,7 @@ const protectsWholly = (rule: ProtectedMessage, declaration: Declaration): boole
 const refusalOf = (declaration: Declaration, policy: HeaderPolicy, seen: ReadonlySet<string>): string | undefined => {
   const header = Wire.canonicalName(declaration.header)
   if (!policy.knows(header)) return `header ${header} is no header this deployment knows`
-  if (policy.stackManaged.has(header)) return `header ${header} is managed by the stack, which no system file may declare`
+  if (policy.stackManages(header)) return `header ${header} is managed by the stack, which no system file may declare`
   const message = declaration.message
   if ("request" in message && (message.request === "INVITE") !== (message.initial !== undefined)) {
     return message.request === "INVITE"
@@ -253,8 +277,8 @@ export const loadHeaderDeltas = Effect.fn("DeltaRules.loadHeaderDeltas")(functio
 
 /**
  * The declaration a header probe matches: its canonical name, message and
- * delta, outside every message the policy protects for that header and delta;
- * undefined for any other probe.
+ * delta, outside every message the policy protects for that header and the
+ * breach the probe makes; undefined for any other probe.
  */
 export const declarationOf = (deltas: HeaderDeltas, probe: Probe.Probe): Declaration | undefined => {
   if (probe.kind !== "header") return undefined
@@ -263,6 +287,6 @@ export const declarationOf = (deltas: HeaderDeltas, probe: Probe.Probe): Declara
   const message = HeaderDelta.messageOf(scope)
   const delta = HeaderDelta.kindOf(probe)
   if (message === undefined || delta === undefined) return undefined
-  if (deltas.policy.protected.some((rule) => protects(rule, header, delta, scope))) return undefined
+  if (deltas.policy.protected.some((rule) => protects(rule, header, breachOf(probe), scope))) return undefined
   return deltas.byKey.get(HeaderDelta.key(header, message, delta))
 }

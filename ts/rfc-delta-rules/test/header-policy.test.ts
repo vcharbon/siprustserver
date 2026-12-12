@@ -17,12 +17,19 @@ describe("the generic header policy", () => {
 
   it("manages the dialog and routing set, the bound set, the body descriptors, Supported and P-Early-Media", () => {
     for (const name of ["via", "from", "contact", "content-length", "rseq", "rack", "require", "session-expires", "content-type", "supported", "p-early-media"]) {
-      expect(policy.stackManaged.has(name), name).toBe(true)
+      expect(policy.stackManages(name), name).toBe(true)
     }
   })
 
+  it("manages every MIME entity header of the body, a Content- field the lists do not name included", () => {
+    for (const name of ["mime-version", "content-id", "content-transfer-encoding", "content-description"]) {
+      expect(policy.stackManages(name), name).toBe(true)
+    }
+    expect(policy.stackManages("content-")).toBe(false)
+  })
+
   it("leaves the advertisements a system relays or states, and its product banner, declarable", () => {
-    for (const name of ["allow", "accept", "allow-events", "server", "user-agent"]) expect(policy.stackManaged.has(name), name).toBe(false)
+    for (const name of ["allow", "accept", "allow-events", "server", "user-agent"]) expect(policy.stackManages(name), name).toBe(false)
   })
 
   it("names only headers it knows, each protected message citing its clause", () => {
@@ -32,8 +39,9 @@ describe("the generic header policy", () => {
     }
   })
 
-  it("protects Allow on a 405 and nowhere else in the class", () => {
-    expect(policy.protected.some((must) => protects(must, "allow", "lost", "response:405:INVITE"))).toBe(true)
-    expect(policy.protected.some((must) => protects(must, "allow", "lost", "response:403:INVITE"))).toBe(false)
+  it("protects Allow left off a 405 and nowhere else in the class", () => {
+    expect(policy.protected.some((must) => protects(must, "allow", "left-off", "response:405:INVITE"))).toBe(true)
+    expect(policy.protected.some((must) => protects(must, "allow", "left-off", "response:403:INVITE"))).toBe(false)
+    expect(policy.protected.some((must) => protects(must, "allow", "stated", "response:405:INVITE"))).toBe(false)
   })
 })

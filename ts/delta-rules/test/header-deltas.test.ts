@@ -15,10 +15,10 @@ import { headerProbe } from "./probes.js"
 
 const POLICY: HeaderPolicy = {
   knows: (header) => ["allow", "x-route-tag", "warning", "via"].includes(header),
-  stackManaged: new Set(["via"]),
+  stackManages: (header) => header === "via",
   protected: [
-    { header: "allow", delta: "lost", status: 405, rfc: "RFC 3261 §8.2.1" },
-    { header: "allow", delta: "relayed-onward", request: "ACK", rfc: "RFC 3261 §20 Table 2" }
+    { header: "allow", breach: "left-off", status: 405, rfc: "RFC 3261 §8.2.1" },
+    { header: "allow", breach: "stated", request: "ACK", rfc: "RFC 3261 §20 Table 2" }
   ]
 }
 
