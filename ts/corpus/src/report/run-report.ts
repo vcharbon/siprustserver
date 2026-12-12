@@ -154,7 +154,7 @@ const runLine = (run: RunReport.Run): string =>
   (run.jobId === null ? "" : `; job ${run.jobId}`)
 
 /**
- * The calls' header failures grouped by header and message
+ * The calls' header failures, one group per header with its messages counted
  * (`HeaderFailure.groups`), each group's calls with their text links; none
  * where no call's main error is a header failure.
  */

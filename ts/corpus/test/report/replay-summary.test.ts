@@ -64,7 +64,7 @@ describe("ReplaySummary.lines", () => {
     expect(lines[1]).toContain("died expect-timed-out at s18 waiting 200 to INVITE · beside it source-fault prack-2xx-or-481")
   })
 
-  it("closes on the cells' header failures, grouped by header and message", () => {
+  it("closes on the cells' header failures, one group per header with its messages", () => {
     const lost = "header lost: x-session-tag on 404 to INVITE"
     const red = (caseId: string): Compare.Cell =>
       cell(caseId, 9, {
@@ -76,7 +76,7 @@ describe("ReplaySummary.lines", () => {
     const lines = ReplaySummary.lines([red(`${C}-case1`), failed(`${C}-case3`, 9, "s24"), red(`${C}-case5`)], new Map(), "@current")
     expect(lines.slice(-4)).toEqual([
       "[summary] header failures:",
-      "  x-session-tag lost on 404 to INVITE: 2 cells",
+      "  x-session-tag: 2 cells (lost on 404 to INVITE: 2 cells)",
       `    ${C}-case1 run9`,
       `    ${C}-case5 run9`
     ])

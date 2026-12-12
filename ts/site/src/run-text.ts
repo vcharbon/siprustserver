@@ -146,7 +146,7 @@ const deltas = (value: unknown): string | undefined => {
   const record = value as Record<string, unknown>
   const count = (field: string): number => typeof record[field] === "number" ? record[field] : 0
   return `${count("unknown")} unknown · ${count("unlisted")} unlisted · ` +
-    `${count("known_bug")} known-bug · ${count("accepted")} accepted`
+    `${count("known_bug")} known-bug · ${count("declared")} declared · ${count("accepted")} accepted`
 }
 
 export const layer = Layer.effect(

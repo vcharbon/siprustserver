@@ -7,8 +7,9 @@
  * `verdict.json` through guards — the file is written by the Rust interpreter
  * and reaches the browser untyped, so a shape this reader does not recognize
  * contributes nothing rather than rendering something invented. The cell's
- * confrontation rows add one ruling: a body row no rule accepts, the session
- * description's included, is a `bad-body` failure on its own step.
+ * confrontation rows add two rulings: a body row no rule accepts, the session
+ * description's included, is a `bad-body` failure on its own step; a header
+ * row no rule accepts and no declaration answers is a `bad-header` one.
  */
 import type { LadderMark, MarkTone } from "@sip/viewer-core"
 import type { StepIndex } from "./steps.ts"
@@ -87,18 +88,33 @@ const bodyDetail = (row: Record<string, unknown>): string => {
   return `${str(row["signature"]) ?? ""}: ${said}`
 }
 
-/** A body row no rule accepts: neither `accepted` nor `known-bug` (`@sip/contracts` `MainError.failingBody`). */
-const isBadBody = (row: Record<string, unknown>): boolean =>
-  row["kind"] === "body" &&
+/** A row of `kind` no rule accepts and no declaration answers (`@sip/contracts` `Confrontation.classPasses`). */
+const isFailing = (row: Record<string, unknown>, kind: string): boolean =>
+  row["kind"] === kind &&
   row["class"] !== "accepted" &&
-  row["class"] !== "known-bug"
+  row["class"] !== "known-bug" &&
+  row["class"] !== "declared"
+
+/** A header row's signature and its two sides, `(none)` for a side the message did not carry. */
+const headerDetail = (row: Record<string, unknown>): string => {
+  const side = (value: unknown): string => list(value).map((v) => str(v) ?? "").join(", ") || "(none)"
+  return `${str(row["signature"]) ?? ""}: ${side(row["captured"])} → ${side(row["replayed"])}`
+}
+
+/** The failure a confrontation row adds on its step: a failing body row's `bad-body`, a failing header row's `bad-header`. */
+const confrontationFinding = (row: Record<string, unknown>): Finding | undefined =>
+  isFailing(row, "body")
+    ? { tone: "failure", tag: "bad-body", detail: bodyDetail(row) }
+    : isFailing(row, "header")
+    ? { tone: "failure", tag: "bad-header", detail: headerDetail(row) }
+    : undefined
 
 /** `step "s6"` — how `informative` names the step it was evaluated at. */
 const stepOfSite = (site: unknown): string | undefined =>
   /^step "([^"]+)"$/.exec(str(site) ?? "")?.[1]
 
 /**
- * Every ruling of a verdict, and every body row of the cell's
+ * Every ruling of a verdict, and every body or header row of the cell's
  * confrontation no rule accepts, by step. A step neither names carries
  * nothing: silence is the run holding, and must never be drawn as a finding.
  */
@@ -175,7 +191,7 @@ export const findingsByStep = (
   return withBody(found, confrontation)
 }
 
-/** The rulings with a `bad-body` failure added on the step of each failing body row. */
+/** The rulings with a `bad-body` or `bad-header` failure added on the step of each failing row. */
 const withBody = (
   found: Map<string, Finding[]>,
   confrontation: readonly unknown[]
@@ -183,8 +199,8 @@ const withBody = (
   for (const entry of confrontation) {
     const row = record(entry)
     const step = str(row?.["step"])
-    if (row === undefined || step === undefined || step === "" || !isBadBody(row)) continue
-    const finding: Finding = { tone: "failure", tag: "bad-body", detail: bodyDetail(row) }
+    const finding = row === undefined ? undefined : confrontationFinding(row)
+    if (finding === undefined || step === undefined || step === "") continue
     const at = found.get(step)
     if (at === undefined) found.set(step, [finding])
     else at.push(finding)

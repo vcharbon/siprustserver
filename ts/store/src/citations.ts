@@ -139,6 +139,8 @@ export const layer = Layer.effect(
                    'expected', cr.error_expected, 'detail', cr.error_detail
                  ) || CASE WHEN cr.error_source IS NULL THEN '{}'::jsonb
                            ELSE jsonb_build_object('source', cr.error_source) END
+                   || CASE WHEN cardinality(cr.error_headers) > 0 THEN jsonb_build_object('headers', to_jsonb(cr.error_headers))
+                           ELSE '{}'::jsonb END
                  END,
                  r.components, r.env, r.branch, r.sweep_id, r.job_id, r.prep_id, r.started_at
           FROM cited JOIN runs r ON r.id = cited.id JOIN case_results cr ON cr.run_id = r.id

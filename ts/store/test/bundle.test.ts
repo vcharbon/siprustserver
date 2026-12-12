@@ -40,7 +40,8 @@ describe("Bundle.read", () => {
       "case12",
       "case13",
       "case14",
-      "case15"
+      "case15",
+      "case16"
     ])
 
     expect(cells.get("case1")!.mainError).toEqual({
@@ -173,14 +174,15 @@ describe("Bundle.read", () => {
     expect(cells.get("case13")!.sourceFault).toEqual(source)
 
     // A death the accepted shape record at its step answers, on a cell a
-    // header record no rule accepts refused: that record is the main error.
+    // header record no rule accepts refused: that record, in the header form, is the main error.
     expect(cells.get("case14")!.mainError).toEqual({
       kind: "failure",
-      rule: "unlisted",
+      rule: "header changed: allow on 200 to OPTIONS",
       rfc: null,
       step: "s22",
       expected: null,
-      detail: "an-unlisted-rule: header:allow:response:200:OPTIONS"
+      detail: "header changed: allow on 200 to OPTIONS (INVITE, ACK → INVITE, ACK, BYE)",
+      headers: ["allow"]
     })
     expect(cells.get("case14")!.sourceFault).toBeUndefined()
 
@@ -189,6 +191,18 @@ describe("Bundle.read", () => {
     expect(cells.get("case15")!.mainError?.source).toEqual(source)
     expect(cells.get("case15")!.sourceFault).toEqual(source)
     expect(cells.get("case15")!.rfcGating).toEqual(0)
+
+    // A clean verdict the header gate refused reads the header row no rule
+    // accepts in the header form, past the declared one, its header named.
+    expect(cells.get("case16")!.mainError).toEqual({
+      kind: "failure",
+      rule: "header lost: x-route-tag on 404 to INVITE",
+      rfc: null,
+      step: "s5",
+      expected: null,
+      detail: "header lost: x-route-tag on 404 to INVITE",
+      headers: ["x-route-tag"]
+    })
   })
 
   it("honours the caller's ruling on the charges, and hands it the cell and the whole audit", async () => {

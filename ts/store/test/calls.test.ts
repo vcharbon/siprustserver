@@ -743,6 +743,19 @@ describe.skipIf(!served)("Calls.queue", () => {
     expect(sortedGroups(pooled.groups)).toEqual(sortedGroups(groupsOf(pooled.rows)))
   })
 
+  it("stores the headers a header main error groups under and reads them back with it", async () => {
+    const HQ = "headerq_a.pcap.gz"
+    const lost: MainError = {
+      ...failureOf("header lost: x-route-tag on 404 to INVITE"),
+      step: "s5",
+      detail: "header lost: x-route-tag on 404 to INVITE; header changed: subject on BYE (a → b)",
+      headers: ["x-route-tag", "subject"]
+    }
+    await withStore(run(HQ, [caseOf(`${HQ}-case1`, { mainError: lost }), caseOf(`${HQ}-case2`, { mainError: diedOf("s9", "BYE") })]))
+    const out = await queue({ capture: "headerq" })
+    expect(out.rows.map((row) => row.mainError?.headers)).toEqual([["x-route-tag", "subject"], undefined])
+  })
+
   it("hands back the pool's groups — the scope's and the capture's rows, whatever the chips — with their counts", async () => {
     const expected: ReadonlyArray<Facets.Group> = [
       { kind: "case", outcome: "failed", errorKind: "rfc", rule: "rport-echo", rfc: "RFC 3581 §4", expected: null, reasons: [], features: [], count: 1 },

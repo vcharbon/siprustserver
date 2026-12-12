@@ -221,7 +221,7 @@ export const layer = Layer.effect(
 
     /** The bucket every family's headline count is read from. */
     const HEADLINE: Readonly<Record<string, ReadonlyArray<string>>> = {
-      delta: ["accepted", "known-bug", "unlisted", "unknown"],
+      delta: ["accepted", "known-bug", "declared", "unlisted", "unknown"],
       bless: ["fired"]
     }
 

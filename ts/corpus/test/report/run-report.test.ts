@@ -168,16 +168,16 @@ describe("the header failures of a run report", () => {
   const text = (caseId: string): string =>
     `${VIEWER}/api/triage/${CAPTURE}/runs/run5/text?lane=${LANE}&case=${encodeURIComponent(caseId)}`
 
-  it("groups them by header and message after the runs, a cell counted in each group it lists, each linking its cells", () => {
+  it("groups them by header, its messages counted, after the runs, a cell counted in each group it lists, each linking its cells", () => {
     const lines = Report.render(doc, 20).split("\n")
     const at = lines.indexOf("header failures:")
     expect(at).toBeGreaterThan(lines.findIndex((line) => line.startsWith("  run5 ")))
     expect(lines.slice(at, at + 7)).toEqual([
       "header failures:",
-      "  x-session-tag lost on 404 to INVITE: 2 cells",
+      "  x-session-tag: 2 cells (lost on 404 to INVITE: 2 cells)",
       `    ${CAPTURE}-case1  ${text(`${CAPTURE}-case1`)}`,
       `    ${CAPTURE}-case4  ${text(`${CAPTURE}-case4`)}`,
-      "  subject changed on 200 to INVITE: 2 cells",
+      "  subject: 2 cells (changed on 200 to INVITE: 2 cells)",
       `    ${CAPTURE}-case4  ${text(`${CAPTURE}-case4`)}`,
       `    ${CAPTURE}-case5  ${text(`${CAPTURE}-case5`)}`
     ])

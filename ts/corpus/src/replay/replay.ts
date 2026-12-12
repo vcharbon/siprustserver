@@ -104,7 +104,7 @@ export const INTERRUPTED_EXIT = 130
 
 /** One line per capture off the run's own records, so the phase reads as a table. */
 export const summarise = (capture: string, name: string, bundle: Bundle.BundleReading): string => {
-  const counts = { accepted: 0, known_bug: 0, unlisted: 0, unknown: 0 }
+  const counts = { accepted: 0, known_bug: 0, declared: 0, unlisted: 0, unknown: 0 }
   let failed = 0
   let skipped = 0
   for (const entry of bundle.cases) {
@@ -118,7 +118,7 @@ export const summarise = (capture: string, name: string, bundle: Bundle.BundleRe
   }
   return `${capture}  ${name}: cells=${bundle.cases.length} failed=${failed} ` +
     (skipped === 0 ? "" : `skipped=${skipped} `) +
-    `accepted=${counts.accepted} known-bug=${counts.known_bug} ` +
+    `accepted=${counts.accepted} known-bug=${counts.known_bug} declared=${counts.declared} ` +
     `unlisted=${counts.unlisted} unknown=${counts.unknown}`
 }
 

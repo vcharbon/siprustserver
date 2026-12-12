@@ -229,7 +229,7 @@ export const layer = Layer.effect(
           SELECT c.capture, c.case_id, c.run_id, c.set_kind, c.bundle_path, c.finished_at,
                  c.document_hash, c.passed, c.skipped, c.failed_step, c.rfc_gating,
                  c.error_kind, c.error_rule, c.error_rfc, c.error_step, c.error_expected, c.error_detail,
-                 c.error_source, c.body_failing
+                 c.error_source, c.body_failing, c.error_headers
           FROM current_cells c
           WHERE c.lane = ${lane} AND ${captures}
             AND NOT EXISTS (SELECT 1 FROM refused x WHERE x.capture = c.capture AND x.case_id = c.case_id)
@@ -246,7 +246,7 @@ export const layer = Layer.effect(
                    c.run_id, c.set_kind, NULL::bigint AS prep_id, c.bundle_path, c.finished_at, c.document_hash,
                    c.passed, c.skipped, c.failed_step, c.rfc_gating, c.error_step, c.error_detail,
                    c.error_source, c.error_source->>'rule' AS source, c.body_failing,
-                   c.body_failing > 0 AS bad_body
+                   c.body_failing > 0 AS bad_body, c.error_headers
             FROM cases c
             LEFT JOIN case_documents d ON d.hash = c.document_hash
             UNION ALL
@@ -256,7 +256,7 @@ export const layer = Layer.effect(
                    NULL, NULL, prep_id, NULL, cut_at, NULL,
                    false, NULL, NULL, NULL, NULL, detail,
                    NULL::jsonb, NULL::text, 0,
-                   false
+                   false, NULL::text[]
             FROM refused
           ) u
           WHERE ${inScope}
@@ -301,7 +301,8 @@ export const layer = Layer.effect(
              'skipped', s.skipped, 'failed_step', s.failed_step, 'rfc_gating', s.rfc_gating,
              'reasons', to_jsonb(s.reasons), 'features', to_jsonb(s.features), 'error_kind', s.error_kind, 'error_rule', s.rule,
              'error_rfc', s.rfc, 'error_step', s.error_step, 'error_expected', s.expected,
-             'error_detail', s.error_detail, 'error_source', s.error_source, 'body_failing', s.body_failing
+             'error_detail', s.error_detail, 'error_source', s.error_source, 'body_failing', s.body_failing,
+             'error_headers', to_jsonb(s.error_headers)
            ) ORDER BY s.kind, s.capture COLLATE "C", s.case_id COLLATE "C"), '[]'::jsonb)
            FROM served s) AS rows
       `

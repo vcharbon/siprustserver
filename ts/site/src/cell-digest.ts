@@ -124,7 +124,8 @@ export const gatesOf = (detail: TriageCatalog.StudyCellDetail): ReadonlyArray<Ga
         gate: "deltas",
         passed: classification["passed"] !== false,
         line: `classification passed: ${text(classification["passed"])} · ${count("accepted")} accepted · ` +
-          `${count("known_bug")} known-bug · ${count("unknown")} unknown · ${count("unlisted")} unlisted`
+          `${count("known_bug")} known-bug · ${count("declared")} declared · ${count("unknown")} unknown · ` +
+          `${count("unlisted")} unlisted`
       }
   ]
 }

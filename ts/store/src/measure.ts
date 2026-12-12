@@ -92,7 +92,8 @@ export const layer = Layer.effect(
                   ${entry.sourceFault === undefined ? null : JSON.stringify(entry.sourceFault)}::jsonb,
                   error_source
                 ),
-                body_failing = ${entry.bodyFailing ?? 0}
+                body_failing = ${entry.bodyFailing ?? 0},
+                error_headers = ${error?.headers === undefined ? null : [...error.headers]}::text[]
             WHERE run_id = ${runId} AND case_id = ${entry.caseId}
             RETURNING case_id
           `

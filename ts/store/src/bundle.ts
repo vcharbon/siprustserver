@@ -16,8 +16,8 @@
  *
  * Each cell's main error is decided here from what the cell wrote
  * (`main-error.ts`), its confrontation records read off
- * `confrontation.ndjson` for a failing cell, and whether the body gate
- * refused it off `rule-hits.json`; which of the audit's charges STAND is the caller's ruling
+ * `confrontation.ndjson` for a failing cell, and whether the body gate or the
+ * header gate refused it off `rule-hits.json`; which of the audit's charges STAND is the caller's ruling
  * (`charges`), asked only where the audit holds a charge, and every gating
  * finding stands where the caller has none. A source fault the audit wrote is
  * read as it stands: it is never the SUT's, no ruling answers for it, and
@@ -32,7 +32,7 @@ import * as Attachments from "./attachments.js"
 import { answeredOf, linesOf, VERIFICATIONS_FILE } from "./cell-lines.js"
 import type { CaseResult, RunStatus } from "./model.js"
 
-const { BAD_BODY, failingBody, mainErrorOf, sourceFaultOf } = MainError
+const { BAD_BODY, BAD_HEADER, failingBody, mainErrorOf, sourceFaultOf } = MainError
 const { stepOrderOf } = StepOrder
 type Confrontation = MainError.Confrontation
 
@@ -220,14 +220,17 @@ const recordsOf = (dir: string, document: unknown) =>
   Effect.map(linesOfFile(path.join(dir, "confrontation.ndjson")), (lines) =>
     Records.inStepOrder(lines.flatMap((line) => recordOf(line) ?? []), stepOrderOf(document)))
 
-/** Whether the cell's `rule-hits.json` counts the body gate as what refused it. */
-const bodyGatedOf = (dir: string) =>
-  Effect.map(readJson(path.join(dir, "rule-hits.json")), (hits) =>
-    Array.isArray(hits) &&
-    hits.some((hit) => {
-      const one = asRecord(hit)
-      return one?.["family"] === "bless" && one["rule"] === BAD_BODY && one["bucket"] === "fired"
-    }))
+/** Which of the bless gates, the body's and the header's, the cell's `rule-hits.json` counts as what refused it. */
+const gatesOf = (dir: string) =>
+  Effect.map(readJson(path.join(dir, "rule-hits.json")), (hits) => {
+    const fired = (rule: string): boolean =>
+      Array.isArray(hits) &&
+      hits.some((hit) => {
+        const one = asRecord(hit)
+        return one?.["family"] === "bless" && one["rule"] === rule && one["bucket"] === "fired"
+      })
+    return { body: fired(BAD_BODY), header: fired(BAD_HEADER) }
+  })
 
 /** Reads `<runDir>` into the rows one run occupies. */
 export const read = Effect.fn("Bundle.read")(function*(runDir: string, options?: Options) {
@@ -272,6 +275,7 @@ export const read = Effect.fn("Bundle.read")(function*(runDir: string, options?:
     // carrying a body row no rule accepts, and nothing else reads them.
     const records = passed || skipped !== null || dir === undefined ? [] : yield* recordsOf(dir, document)
     const body = failingBody(records)
+    const gates = dir === undefined || records.length === 0 ? { body: false, header: false } : yield* gatesOf(dir)
     const source = findings.filter((finding) => finding.source_fault === true)
     const sourceFault = sourceFaultOf(source)
     const decoded = verdictOf(verdict)
@@ -301,7 +305,8 @@ export const read = Effect.fn("Bundle.read")(function*(runDir: string, options?:
         confrontation: confrontationOf(classification),
         records,
         body,
-        bodyGated: dir !== undefined && body.length > 0 && (yield* bodyGatedOf(dir))
+        bodyGated: body.length > 0 && gates.body,
+        headerGated: gates.header && Records.failingHeaders(records).length > 0
       }),
       ...(sourceFault === undefined ? {} : { sourceFault }),
       classification,

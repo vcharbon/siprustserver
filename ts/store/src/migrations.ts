@@ -105,6 +105,9 @@ const BASELINE_CELL_COLUMNS = [
 /** The case-result columns every cell view carries, read off `cr`: the source fault beside a main error included. */
 const CELL_COLUMNS = [...BASELINE_CELL_COLUMNS, "error_source"] as const
 
+/** The cell columns with the headers a main error groups under: what a migration restating the views from `26_error_headers` on carries. */
+const HEADER_CELL_COLUMNS = [...CELL_COLUMNS, "error_headers"] as const
+
 const listed = (alias: string, columns: ReadonlyArray<string>): string =>
   columns.map((column) => `${alias}.${column}`).join(", ")
 
@@ -1136,6 +1139,21 @@ const partialForeignKeyIndexes = Effect.gen(function*() {
 export const PARTIAL_FOREIGN_KEY_INDEXES = "25_partial_foreign_key_indexes"
 
 /**
+ * A case result names the headers its main error groups under
+ * (`MainError.headers`), indexed for the header chips; null where the main
+ * error names none.
+ */
+const errorHeaders = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  yield* sql`ALTER TABLE case_results ADD COLUMN IF NOT EXISTS error_headers text[]`
+  yield* sql`CREATE INDEX IF NOT EXISTS case_results_error_headers_idx ON case_results USING gin (error_headers)`
+  yield* viewsOf(HEADER_CELL_COLUMNS)
+})
+
+/** The key of the migration that stores the headers a main error groups under. */
+export const ERROR_HEADERS = "26_error_headers"
+
+/**
  * The migration record, static so `tsx` and a bundler both resolve it: the
  * filesystem loader would make the package's own layout a runtime dependency.
  */
@@ -1164,7 +1182,8 @@ export const record: Record<string, Effect.Effect<void, unknown, SqlClient>> = {
   [FOREIGN_KEY_INDEXES]: foreignKeyIndexes,
   [INGEST_FAILURE_KIND]: ingestFailureKind,
   [NOT_CHECKED]: notChecked,
-  [PARTIAL_FOREIGN_KEY_INDEXES]: partialForeignKeyIndexes
+  [PARTIAL_FOREIGN_KEY_INDEXES]: partialForeignKeyIndexes,
+  [ERROR_HEADERS]: errorHeaders
 }
 
 export const loader: Migrator.Loader = Migrator.fromRecord(record)
