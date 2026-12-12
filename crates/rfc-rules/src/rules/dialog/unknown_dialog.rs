@@ -146,12 +146,6 @@ impl Obligation for UnknownDialog481 {
                     unknown.push(mi);
                 }
                 Kind::Response { status } => {
-                    // A tagged answer names both halves: the peer tag this
-                    // endpoint learns, and the one it minted itself, and shows
-                    // the dialog — except a non-2xx final on an establishing
-                    // INVITE's branch, which ends the early dialogs that
-                    // branch's provisionals showed (§12.3) unless a 2xx
-                    // accepted them.
                     let tagged = (200..300).contains(status)
                         || (*status > 100 && msg.to_tag.as_deref().is_some_and(|t| !t.is_empty()));
                     let both = msg.from_tag.as_deref().is_some_and(|t| !t.is_empty())
