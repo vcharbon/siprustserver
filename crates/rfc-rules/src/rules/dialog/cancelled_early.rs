@@ -120,9 +120,9 @@ impl<'p, 'm> CancelledEarly<'p, 'm> {
     }
 
     /// Her CANCEL's index when `bye` is her first fresh BYE naming a To tag its taker sent on a
-    /// 101-199 to her INVITE with the BYE's From tag, the taker answered her CANCEL of that INVITE
-    /// 2xx with that tag before its first final, every final is non-2xx and precedes `bye`, and no
-    /// 2xx to an INVITE on the Call-ID precedes `bye`; `None` otherwise, any other method included.
+    /// 101-199 to her untagged INVITE with the BYE's From tag, the taker answered her CANCEL of it
+    /// 2xx with that tag before its first final, that final precedes `bye`, no final of it is 2xx,
+    /// and no 2xx to an INVITE on the Call-ID precedes `bye`; `None` otherwise, any other method.
     pub(super) fn own_cancel_of(&self, bye: usize) -> Option<usize> {
         let msg = &self.msgs[bye];
         let call = msg.call_id.as_str();
