@@ -15,7 +15,8 @@
 //!     Record-Route rides dialog-CREATING responses only, so a 100 must not
 //!     carry one and neither must a response to an in-dialog request.
 //!   - [`UnknownDialog481`] (§12.2.2) charges the TAKER: an in-dialog request
-//!     naming a dialog it never confirmed is answered 481, not served.
+//!     naming a dialog it never confirmed is answered with the 481 a UAS owes
+//!     when it does not recreate the dialog.
 //!   - [`NoByeOutsideOrEarlyDialog`] (§15) charges the BYE's sender: a BYE
 //!     names a dialog that exists, and the callee of one it has not accepted
 //!     rejects or CANCELs rather than BYE-ing.

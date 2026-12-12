@@ -18,10 +18,11 @@ use super::message_facts::remote_tag_of;
 /// collapses.
 pub const UNKNOWN_DIALOG_WINDOW_US: u64 = 1_000_000;
 
-/// **§12.2.2 — an in-dialog request for an unknown dialog is answered 481.** A
-/// request carrying both tags claims to ride a dialog; a UAS that has no such
-/// dialog cannot serve it — the state the request assumes does not exist — and
-/// says so with 481 Call/Transaction Does Not Exist. Serving it instead (the
+/// **§12.2.2 — an in-dialog request for an unknown dialog is answered with the
+/// 481 a UAS owes when it does not recreate the dialog.** A request carrying
+/// both tags claims to ride a dialog; a UAS that has no such dialog cannot
+/// serve it — the state the request assumes does not exist — and says so with
+/// 481 Call/Transaction Does Not Exist. Serving it instead (the
 /// test UA answers whatever it is handed) hides a stale or mis-copied dialog id
 /// that a real UAS would refuse.
 ///
@@ -54,12 +55,10 @@ pub const UNKNOWN_DIALOG_WINDOW_US: u64 = 1_000_000;
 /// transaction, not by dialog (§9.1).
 ///
 /// **A BYE on the early dialog its sender CANCELled names that CANCEL**
-/// (`own_cancel_msg`, `CancelledEarly`): §12.2.2 lets a UAS accept a
-/// request carrying a To tag it issued, and makes 481 a MUST only for one
-/// that rejects it; RFC 5407 §2 moves the callee's early dialog to Mortal,
-/// where a BYE can be accepted. The decision stays `Violated`: whether that
-/// answer gates is consumer policy. Requiring the caller's own CANCEL is
-/// this audit's scoping, not RFC text.
+/// (`own_cancel_msg`; clauses at `CancelledEarly::own_cancel_of`): §12.2.2 lets
+/// a UAS accept a To tag it issued, and RFC 5407 §2's Mortal early dialog
+/// accepts a BYE. The decision stays `Violated`, gating being consumer policy;
+/// the CANCEL clause is this audit's scoping, not RFC text.
 pub struct UnknownDialog481;
 
 impl Obligation for UnknownDialog481 {

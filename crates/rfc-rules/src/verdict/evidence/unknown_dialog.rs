@@ -25,13 +25,13 @@ pub struct UnknownDialogRequest {
     /// taker's own.
     pub from_tag: String,
     pub to_tag: String,
-    /// The final the taker answered with, or 0 where it answered none —
-    /// §12.2.2 owes 481, and anything else (silence included) is the miss.
+    /// The final the taker answered with, or 0 where it answered none: any
+    /// answer but the 481 a UAS owes when it does not recreate the dialog
+    /// (§12.2.2), silence included, is the miss.
     pub answered_status: u16,
     /// Index into the view's `msgs` of the sender's own CANCEL that ended
-    /// the early dialog this request names, where the request is the
-    /// sender's first BYE on it after that INVITE's non-2xx final and the
-    /// taker issued its To tag on a 101-199; `None` otherwise.
+    /// the early dialog this BYE names, on the clauses of the dialog rules'
+    /// `CancelledEarly::own_cancel_of`; `None` otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_cancel_msg: Option<usize>,
 }

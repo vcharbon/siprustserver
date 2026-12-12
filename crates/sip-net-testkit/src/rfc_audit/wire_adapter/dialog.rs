@@ -160,12 +160,9 @@ fn record_route_placement(f: &rfc_rules::Finding, _cid: &str) -> String {
     )
 }
 
-/// A 2xx to the caller's first BYE on the early dialog her own CANCEL ended,
-/// after that INVITE's non-2xx final (`own_cancel_msg`): RFC 3261 §12.2.2 lets
-/// the UAS accept a request carrying a To tag it issued and makes 481 a MUST
-/// only for one that rejects it, and RFC 5407 §2 has the callee's early dialog
-/// accept a BYE once Mortal, so this arm advises. Requiring the caller's own
-/// CANCEL is this audit's scoping, not RFC text. Any other answer gates.
+/// A 2xx to a BYE the finding names its sender's own CANCEL on (`own_cancel_msg`;
+/// the RFC basis at [`UnknownDialog481`](rfc_rules::rules::dialog::UnknownDialog481)):
+/// it advises. Any other answer gates.
 fn accepted_on_its_cancelled_early_dialog(f: &rfc_rules::Finding) -> bool {
     matches!(
         &f.decision,
