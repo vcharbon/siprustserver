@@ -106,13 +106,14 @@ pub(super) fn callee_cancelled(leg: &str, from: &str, early: &str) -> Vec<Value>
     ]
 }
 
-/// A document of one caller per call and one callee per attempt: `calls`
-/// names each call's caller leg and its attempts as `(leg, branch, position)`.
-pub(super) fn document(
-    id: &str,
-    calls: &[(&str, &[(&str, u32, u32)])],
-    flow: Vec<Value>,
-) -> PivotV3 {
+/// One attempt of a call: its callee leg, branch and position.
+pub(super) type Attempt<'a> = (&'a str, u32, u32);
+
+/// One call: its caller leg and its attempts.
+pub(super) type Call<'a> = (&'a str, &'a [Attempt<'a>]);
+
+/// A document of one caller per call and one callee per attempt.
+pub(super) fn document(id: &str, calls: &[Call<'_>], flow: Vec<Value>) -> PivotV3 {
     let mut actors = Vec::new();
     let mut endpoints = Vec::new();
     let mut identities =
@@ -168,7 +169,7 @@ pub(super) async fn run(
     let mut identities = IdentityBindings::new().bind("caller", "private", "0009001");
     for (n, (actor, _)) in agents.iter().enumerate() {
         if let Some(leg) = actor.strip_prefix("uas-") {
-            identities = identities.bind(&format!("called-{leg}"), "e164", &format!("55501{n:02}"));
+            identities = identities.bind(format!("called-{leg}"), "e164", format!("55501{n:02}"));
         }
     }
     let config = RunConfig::new("upstream-demo", ClockMode::Virtual, sys.to_string())
