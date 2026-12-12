@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest"
 import * as RfcInherit from "../src/rfc-inherit.js"
 
 const OFFENDING = `v=0\r\no=- 1 1 IN IP4 198.51.100.1\r\ns=-\r\nm=image 0 udptl\r\n`
-const COMPOSED = `v=0\r\no=- 2 2 IN IP4 198.51.100.2\r\ns=-\r\nm=image 0 udptl\r\n`
+const COMPOSED = `v=0\r\no=- 2 2 IN IP4 198.51.100.2\r\ns=-\r\nc=IN IP4 198.51.100.2\r\nm=image 0 udptl\r\n`
 
 /** The first datagram of the SUT's own call's leg, and of the scripted peer's. */
 const SUT_FIRST = { leg: "B", seq: 1 }
@@ -298,6 +298,33 @@ describe("an sdp-origin-continuity charge on a relayed description", () => {
   })
 })
 
+/**
+ * A peer's answer relayed under the `o=` line the SUT keeps on its own leg
+ * (RFC 3264 §8): the rest of the description is the peer's, line for line.
+ */
+describe("a direction-pair-valid charge on an answer whose o= line the SUT re-originated", () => {
+  const ANSWER = `v=0\r\no=- 5 5 IN IP4 198.51.100.1\r\ns=-\r\nc=IN IP4 198.51.100.1\r\nt=0 0\r\n` +
+    `m=audio 4000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n`
+  const REORIGINATED = ANSWER.replace("o=- 5 5", "o=- 5 6")
+  const invalid = (party: string, callId: string) =>
+    `${party}: Answer direction invalid for the offer's at 1 stream position(s) — m=[0] answer 'sendrecv' invalid ` +
+    `for offer 'sendonly' (callId ${callId}, CSeq 1) — RFC 3264 §6.1 / RFC3264-MUST-023`
+  const charge = finding({ rule: "direction-pair-valid", detail: invalid("203.0.113.1:5080", "b-1@203.0.113.1") })
+  const committed = peer({ rule: "direction-pair-valid", detail: invalid("203.0.113.1:5060", "A-9@pivot.invalid") })
+
+  it("reads the relayed answer back to the peer: only its o= line differs", () => {
+    const got = ruling([charge, committed], [message("out", "A-9@pivot.invalid", 1, ANSWER), message("in", "b-1@203.0.113.1", 1, REORIGINATED)])
+    expect(got.inherited).toEqual([charge])
+    expect(got.charged).toEqual([])
+  })
+
+  it("leaves the charge standing where ours also changed an a= direction line", () => {
+    const redirected = REORIGINATED.replace("a=sendrecv", "a=sendonly")
+    const got = ruling([charge, committed], [message("out", "A-9@pivot.invalid", 1, ANSWER), message("in", "b-1@203.0.113.1", 1, redirected)])
+    expect(got.charged).toEqual([charge])
+  })
+})
+
 describe("a bodiless response the SUT relays after a peer emitted it", () => {
   const peerFirst = (status: string, cseqIn = "1 INVITE", cseqOut = "6 INVITE") => [
     response("out", 1_423_000, status, "A-9@pivot.invalid", cseqOut, "z9hG4bKf91b"),
@@ -528,7 +555,7 @@ describe("the offending content a detail states", () => {
  */
 describe("the run's reading beside the document's relays statement", () => {
   const SDP = `v=0\r\no=- 7 7 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 18\r\n`
-  const RESTATED = SDP.replace("o=- 7 7", "o=- 3 4")
+  const REBOOKED = SDP.replace("c=IN IP4 192.0.2.1", "c=IN IP4 198.51.100.7")
   const ackBody = (callId: string, cseq: number) =>
     `${partyOf(callId)}: Sent an ACK (callId ${callId}, CSeq ${cseq}) carrying a session description (audio/RTP/AVP) although the ` +
     `offer/answer exchange it acknowledges was already complete — expected no body on this ACK ` +
@@ -548,8 +575,8 @@ describe("the run's reading beside the document's relays statement", () => {
     expect(RfcInherit.rulesOf(got.inherited)).toEqual(["ack-body-after-complete-offer-answer"])
   })
 
-  it("leaves standing a peer's body ours re-serialized (a restated origin, a rebooked c=/m=): only the relays statement clears it", () => {
-    const got = ruling([charge, committed], [ack("out", "A-9@pivot.invalid", 6, SDP), ack("in", "b-1@203.0.113.1", 1, RESTATED)])
+  it("leaves standing a peer's body ours rebooked (a c= of its own): only the relays statement clears it", () => {
+    const got = ruling([charge, committed], [ack("out", "A-9@pivot.invalid", 6, SDP), ack("in", "b-1@203.0.113.1", 1, REBOOKED)])
     expect(got.charged).toEqual([charge])
   })
 
@@ -569,7 +596,7 @@ describe("the run's reading beside the document's relays statement", () => {
 
   it("never re-rules a charge the relays statement cancelled in the run: it arrives non-gating, attributed", () => {
     const cancelled = { ...charge, gating: false, cancelled_by: "relayed: … the reference relays it too", caused_by: "uac1" }
-    const got = ruling([cancelled, committed], [ack("out", "A-9@pivot.invalid", 6, SDP), ack("in", "b-1@203.0.113.1", 1, RESTATED)])
+    const got = ruling([cancelled, committed], [ack("out", "A-9@pivot.invalid", 6, SDP), ack("in", "b-1@203.0.113.1", 1, REBOOKED)])
     expect(got).toEqual({ inherited: [], charged: [], relayed: [cancelled], source: [] })
   })
 })

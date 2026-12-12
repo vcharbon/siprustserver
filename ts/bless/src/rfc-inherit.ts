@@ -18,7 +18,8 @@
  * 3. the SUT's datagram the charge names as its offending message (the
  *    finding's `offending_message`: leg and `seq`) is what an actor put on the
  *    wire first — one of two arms: it carries a body BYTE FOR BYTE as an actor
- *    handed it over ({@link carriesAPeersBody}), or it is a bodiless response
+ *    handed it over, but for an `o=` line the SUT re-originates on its own leg
+ *    (RFC 3264 §8) ({@link carriesAPeersBody}), or it is a bodiless response
  *    restating the offending message of the actor's own finding, emitted no
  *    later than the SUT's on the run clock ({@link relaysAPeersResponse}). A
  *    charge that names no offending message the recording holds stays charged
@@ -42,7 +43,8 @@
  * (`crates/pivot-replay/src/cancellation.rs`): wherever the capture shows the reference
  * carrying the violation too, whatever bytes ours sends. Such a finding arrives here
  * non-gating, in {@link Ruling.relayed}. This ruling answers what no document states,
- * and only on bytes ours carried unchanged: a re-serialized or rebooked body stays charged.
+ * and only on bytes ours carried unchanged but for the `o=` line: a body with any other
+ * line re-serialized, reordered or rebooked stays charged.
  */
 import type { Bundle } from "@sip/contracts"
 import { Wire } from "@sip/contracts"
@@ -121,6 +123,14 @@ const bodyOf = (m: Bundle.RecordedMessage): string => {
   return body.length === 0 ? "" : Wire.base64Of(body)
 }
 
+/**
+ * The body as the carried-body arm compares it: every byte, one character per
+ * byte, but each SDP `o=` line, which a B2BUA re-originates on its own leg
+ * (RFC 3264 §8); every other line in its order.
+ */
+const carriedBodyOf = (m: Bundle.RecordedMessage): string =>
+  Wire.latin1Of(Wire.headBodyOf(m).body).replace(/^o=[^\r\n]*(?:\r?\n|$)/gm, "")
+
 /** The datagram's head as text; an opaque line's reads one character per byte. */
 const headOf = (m: Bundle.RecordedMessage): string => Wire.headBodyOf(m).head
 
@@ -159,7 +169,7 @@ const offendingOf = (finding: Bundle.RfcFinding, recording: ReadonlyArray<LegMes
 
 /**
  * Whether the SUT's datagram this charge names carries a body an actor had
- * already put on the wire unchanged.
+ * already put on the wire unchanged but for its `o=` line ({@link carriedBodyOf}).
  *
  * `dir` is the leg actor's vantage: `out` is what the actor emitted, `in` what
  * reached it — the SUT's own output. An empty body evidences nothing and is
@@ -167,9 +177,9 @@ const offendingOf = (finding: Bundle.RfcFinding, recording: ReadonlyArray<LegMes
  */
 const carriesAPeersBody = (finding: Bundle.RfcFinding, recording: ReadonlyArray<LegMessage>): boolean => {
   const sut = offendingOf(finding, recording)
-  if (sut === undefined || sut.dir !== "in") return false
-  const body = bodyOf(sut)
-  return body !== "" && recording.some((m) => m.dir === "out" && bodyOf(m) === body)
+  if (sut === undefined || sut.dir !== "in" || bodyOf(sut) === "") return false
+  const body = carriedBodyOf(sut)
+  return recording.some((m) => m.dir === "out" && bodyOf(m) !== "" && carriedBodyOf(m) === body)
 }
 
 /**
