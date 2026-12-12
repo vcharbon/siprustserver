@@ -33,7 +33,7 @@ const FACTS: Facts = {
   steps: new Set(["s9"]),
   statusAt: new Map(),
   count: 3,
-  run: { run: RUN, legOfStep: new Map([["s1", "B"]]) }
+  run: { run: RUN, legOfStep: new Map([["s1", "B"]]), callerLegOf: new Map() }
 }
 
 const bye = headerProbe({
@@ -85,7 +85,7 @@ describe("the probe mutants", () => {
 describe("the digest of a mutant set", () => {
   it("names the set by labels, probes and changed facts, whatever order a fact's Set or Map was built in", () => {
     const built = (steps: ReadonlyArray<string>, legs: ReadonlyArray<readonly [string, string]>): Facts =>
-      ({ ...FACTS, steps: new Set(steps), run: { run: RUN, legOfStep: new Map(legs) } })
+      ({ ...FACTS, steps: new Set(steps), run: { run: RUN, legOfStep: new Map(legs), callerLegOf: new Map() } })
     const one = built(["s2", "s9"], [["s1", "B"], ["s2", "B"]])
     const other = built(["s9", "s2"], [["s2", "B"], ["s1", "B"]])
     expect(mutantsDigest(mutantsOf(bye, other))).toBe(mutantsDigest(mutantsOf(bye, one)))

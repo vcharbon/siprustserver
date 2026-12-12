@@ -72,6 +72,19 @@ export const reasonKeptIn = (earlier: string, later: string): boolean => {
   return before.token.toLowerCase() === after.token.toLowerCase() && before.params.every((p) => held.has(`${p.name}=${p.value}`))
 }
 
+/**
+ * Whether the Reason items `relayed` are those of `handed`, byte for byte and
+ * in any order: each item once as `handed` states it, or an item `handed`
+ * repeats byte for byte stated once, since RFC 3326 §2 lets a request carry
+ * one Reason per protocol. Nothing dropped, changed or added; an item whose
+ * bytes differ from its twin's stays an item of its own.
+ */
+export const reasonRelayedWhole = (handed: ReadonlyArray<string>, relayed: ReadonlyArray<string>): boolean => {
+  const form = (items: ReadonlyArray<string>) => items.map((v) => v.trim()).sort().join("\n")
+  const once = [...new Set(handed.map((v) => v.trim()))]
+  return relayed.length > 0 && (form(relayed) === form(handed) || form(relayed) === form(once))
+}
+
 /** `(protocol, cause)` key of one Reason item, RFC 3326's identity for it. */
 export const reasonKey = (item: string): string => {
   const [protocol = "", ...params] = item.split(";")

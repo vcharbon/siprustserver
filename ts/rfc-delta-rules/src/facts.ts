@@ -16,6 +16,8 @@ import {
   releaseOf
 } from "@sip/delta-rules/document-reading"
 import { type RunFacts, runFactsOf, TRANSACTION_TIMEOUT_US } from "@sip/delta-rules/run-facts"
+import { inStatuses } from "@sip/delta-rules/shapes"
+import { reasonRelayedWhole } from "@sip/delta-rules/value-forms"
 import type { Classifier, DocumentFacts } from "@sip/pipeline"
 
 type DocumentLeg = DocumentFacts.DocumentLeg
@@ -256,10 +258,12 @@ export const byeBesideCancelSteps = ({ facts }: DocumentReading): ReadonlySet<st
 /**
  * `bye-after-own-cancel-answered-200-or-481`: the system's final to a BYE the
  * party sent on its early dialog after its own CANCEL of that INVITE, the
- * run's wire showing all three: the CANCEL (the INVITE's CSeq number) left
- * before the BYE, the INVITE's final reached the party non-2xx, and the BYE's
- * final reached it within 64·T1. The CANCEL ended the INVITE (RFC 3261 §9.1)
- * whichever of its final and the BYE the system took first.
+ * run's wire showing all of: the CANCEL left before the BYE, on the CSeq number
+ * of an INVITE the party sent with no To-tag (the dialog-creating one, RFC 3261
+ * §12.1.2); no 2xx to any INVITE reached the party before the BYE left; the
+ * INVITE's final reached it non-2xx; the BYE's final reached it within 64·T1.
+ * The CANCEL ended the INVITE (RFC 3261 §9.1) whichever of its final and the
+ * BYE the system took first.
  */
 export const byeAfterOwnCancelSteps = ({ facts }: DocumentReading, run: Classifier.RunShape): ReadonlySet<string> => {
   const out: Array<Entry> = []
@@ -271,15 +275,20 @@ export const byeAfterOwnCancelSteps = ({ facts }: DocumentReading, run: Classifi
       const bye = leg.entries.slice(0, i).findLast((x) => !x.bySystem && isRequestOf(x, "BYE"))
       if (bye === undefined || !leg.entries.some((x) => x.index < bye.index && !x.bySystem && isRequestOf(x, "CANCEL"))) continue
       const byeSent = sent.find((r) => r.step === bye.step.id && r.method === "BYE")
-      const cancel = byeSent?.atUs === undefined ? undefined : sent.find((r) =>
-        r.method === "CANCEL" && r.atUs !== undefined && r.atUs < byeSent.atUs! && r.cseq !== undefined &&
-        sent.some((invite) => invite.method === "INVITE" && invite.cseq === r.cseq)
+      if (byeSent?.atUs === undefined) continue
+      const byeAt = byeSent.atUs
+      const cancel = sent.find((r) =>
+        r.method === "CANCEL" && r.atUs !== undefined && r.atUs < byeAt && r.cseq !== undefined &&
+        sent.some((invite) => invite.method === "INVITE" && invite.cseq === r.cseq && invite.toTag === undefined)
       )
-      if (byeSent?.atUs === undefined || cancel === undefined) continue
+      const confirmed = received.some((r) =>
+        r.cseqMethod === "INVITE" && inStatuses(r.status, "2xx") && (r.atUs === undefined || r.atUs <= byeAt)
+      )
+      if (cancel === undefined || confirmed) continue
       const finals = received.filter((r) => r.cseqMethod === "INVITE" && r.cseq === cancel.cseq && r.status !== undefined && r.status >= 200)
       const answer = received.find((r) => r.cseqMethod === "BYE" && r.cseq === byeSent.cseq && r.status !== undefined && r.status >= 200)
       const nonSuccess = finals.length > 0 && finals.every((r) => r.status! >= 300)
-      if (nonSuccess && answer?.atUs !== undefined && answer.atUs - byeSent.atUs <= TRANSACTION_TIMEOUT_US) out.push(e)
+      if (nonSuccess && answer?.atUs !== undefined && answer.atUs - byeAt <= TRANSACTION_TIMEOUT_US) out.push(e)
     }
   }
   return idsOf(out)
@@ -289,8 +298,9 @@ export const byeAfterOwnCancelSteps = ({ facts }: DocumentReading, run: Classifi
  * `early-dialog-bye-relayed-as-bye`: the system's CANCEL steps on a callee's
  * leg where a party on another leg BYEd its early dialog ahead of its
  * INVITE's final, in the document and on the run's wire
- * (`RunShape.byeAheadOfInviteFinal`), and the callee's wire shows the
- * system ended that INVITE by a BYE instead — see {@link byeEndedEarlyDialog}.
+ * (`RunShape.byeAheadOfInviteFinal`), with no CANCEL of hers on the wire
+ * before that BYE, and the callee's wire shows the system ended that INVITE
+ * by a BYE instead — see {@link byeEndedEarlyDialog}.
  */
 export const earlyByeRelayedAsByeSteps = ({ facts }: DocumentReading, run: Classifier.RunShape): ReadonlySet<string> => {
   const out: Array<Entry> = []
@@ -298,22 +308,35 @@ export const earlyByeRelayedAsByeSteps = ({ facts }: DocumentReading, run: Class
     const bye = caller.entries.find((e) => !e.bySystem && isRequestOf(e, "BYE"))
     if (bye === undefined || !run.byeAheadOfInviteFinal.has(caller.leg)) continue
     if (caller.entries.some((e) => e.index < bye.index && e.bySystem && isFinalTo(e, "INVITE") && !e.inDialog)) continue
+    const sent = run.sent.get(caller.leg) ?? []
+    const at = sent.findIndex((r) => r.step === bye.step.id && r.method === "BYE")
+    if (at < 0 || sent[at]!.atUs === undefined || sent.slice(0, at).some((r) => r.method === "CANCEL")) continue
+    const handed = { bye: sent[at]!, cancels: sent.slice(at + 1).filter((r) => r.method === "CANCEL") }
     for (const leg of facts.legs.values()) {
-      if (leg === caller || !byeEndedEarlyDialog(run, leg.leg)) continue
+      if (leg === caller || !byeEndedEarlyDialog(run, leg.leg, handed)) continue
       out.push(...leg.entries.filter((e) => e.bySystem && isRequestOf(e, "CANCEL")))
     }
   }
   return idsOf(out)
 }
 
+/** A caller's BYE on her early dialog and the CANCELs she sent after it, as her leg's wire shows them. */
+export interface CallerRelease {
+  readonly bye: Classifier.Reception
+  readonly cancels: ReadonlyArray<Classifier.Reception>
+}
+
 /**
  * Whether the run's actor on `leg` rang on one early dialog alone, took the
- * system's BYE on it before its INVITE's final, sent that final within 64·T1
- * of the BYE, and took the system's ACK of it, and for a 2xx a BYE after that
- * ACK (RFC 3261 §15, §13.2.2.4): the INVITE ended and nothing was left open.
- * A fork that sent no provisional is invisible here and rings to its Timer C.
+ * system's BYE on it no earlier than the caller's BYE left and before its
+ * INVITE's final, sent that final within 64·T1 of the BYE, and took the
+ * system's ACK of it, and for a 2xx a BYE after that ACK (RFC 3261 §15,
+ * §13.2.2.4): the INVITE ended and nothing was left open. Where the caller's
+ * BYE, or a CANCEL of hers sent before the callee took that BYE, states a
+ * Reason, the callee's BYE carries one of them whole (RFC 3326 §2). A fork
+ * that sent no provisional is invisible here and rings to its Timer C.
  */
-export const byeEndedEarlyDialog = (run: Classifier.RunShape, leg: string): boolean => {
+export const byeEndedEarlyDialog = (run: Classifier.RunShape, leg: string, caller: CallerRelease): boolean => {
   const sent = run.sent.get(leg) ?? []
   const received = run.receptions.get(leg) ?? []
   const invite = received.find((r) => r.method === "INVITE")
@@ -324,11 +347,24 @@ export const byeEndedEarlyDialog = (run: Classifier.RunShape, leg: string): bool
   const bye = received.find((r) => r.method === "BYE" && r.toTag === tag && r.atUs !== undefined)
   const final = sent.find((r) => r.cseqMethod === "INVITE" && r.cseq === invite?.cseq && r.status !== undefined && r.status >= 200)
   if (invite === undefined || tags.size !== 1 || bye === undefined || final?.atUs === undefined) return false
+  if (bye.atUs! < caller.bye.atUs! || !carriesHandedInReason(bye, caller)) return false
   if (final.atUs <= bye.atUs! || final.atUs - bye.atUs! > TRANSACTION_TIMEOUT_US) return false
   const ack = received.find((r) => r.method === "ACK" && r.cseq === invite.cseq && r.atUs !== undefined && r.atUs > final.atUs!)
   if (ack === undefined) return false
   return final.status! >= 300 ||
     received.some((r) => r.method === "BYE" && r.atUs !== undefined && r.atUs > ack.atUs! && r.toTag === (final.toTag ?? tag))
+}
+
+/**
+ * Whether the callee's `bye` carries whole the Reason of the caller's BYE or
+ * of a CANCEL of hers it could relay (one sent no later than the callee took
+ * `bye`, or at a time the wire does not state); true where none of them
+ * states one.
+ */
+const carriesHandedInReason = (bye: Classifier.Reception, caller: CallerRelease): boolean => {
+  const asked = [caller.bye, ...caller.cancels.filter((r) => r.atUs === undefined || r.atUs <= bye.atUs!)]
+  const handed = asked.flatMap((r) => (r.reason === undefined ? [] : [r.reason]))
+  return handed.length === 0 || (bye.reason !== undefined && handed.some((items) => reasonRelayedWhole(items, bye.reason!)))
 }
 
 /**

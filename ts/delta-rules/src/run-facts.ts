@@ -4,11 +4,14 @@
  * it rides.
  */
 import { type Classifier, type Probe, Wire } from "@sip/pipeline"
+import { reasonRelayedWhole } from "./value-forms.js"
 
-/** The run's per-leg facts and the leg each document step rides. */
+/** The run's per-leg facts, the leg each document step rides, and the caller each attempt's leg rang for. */
 export interface RunFacts {
   readonly run: Classifier.RunShape
   readonly legOfStep: ReadonlyMap<string, string>
+  /** By the leg an attempt rang, the caller leg of its call (`DocumentShape.attempts`). */
+  readonly callerLegOf: ReadonlyMap<string, string>
 }
 
 /** One leg's run facts, as a rule reads them for the probe's step. */
@@ -27,7 +30,8 @@ export interface LegRunFacts {
 /** The run facts of `run`, beside the leg each step of `document` rides. */
 export const runFactsOf = (run: Classifier.RunShape, document: Classifier.DocumentShape): RunFacts => ({
   run,
-  legOfStep: new Map(document.steps.map((s) => [s.id, s.leg]))
+  legOfStep: new Map(document.steps.map((s) => [s.id, s.leg])),
+  callerLegOf: new Map(document.attempts.map((a) => [a.leg, a.callerLeg]))
 })
 
 /** The run facts of the leg `step` rides; `undefined` for a step the document does not state. */
@@ -97,35 +101,48 @@ export const byeMayEndDialog = (facts: RunFacts, s: Probe.ShapeProbe): boolean =
 export const TRANSACTION_TIMEOUT_US = 32_000_000
 
 /**
- * The Reason items of every request of `methods` the actor of a leg other
- * than the one `step` rides sent, one list per request as written (RFC 3326
- * §2): the release causes a party handed the system there.
+ * The requests of `methods` the caller handed the system ahead of the request
+ * the system sent at `step`: those the party of the caller leg whose call rang
+ * `step`'s leg (`callerLegOf`) sent no later than `step`'s leg received that
+ * request, in wire order. `undefined` where the run cannot tell: no attempt
+ * names `step`'s leg, or a wire time is missing.
+ */
+export const handedInBefore = (
+  facts: RunFacts,
+  step: string,
+  methods: ReadonlyArray<string>
+): ReadonlyArray<Classifier.Reception> | undefined => {
+  const own = facts.legOfStep.get(step)
+  const caller = own === undefined ? undefined : facts.callerLegOf.get(own)
+  const at = own === undefined ? undefined : facts.run.receptions.get(own)?.find((r) => r.step === step)?.atUs
+  if (caller === undefined || at === undefined) return undefined
+  const asked = (facts.run.sent.get(caller) ?? []).filter((r) => r.method !== undefined && methods.includes(r.method))
+  if (asked.some((r) => r.atUs === undefined)) return undefined
+  return asked.filter((r) => r.atUs! <= at)
+}
+
+/**
+ * The Reason items of each request {@link handedInBefore} reads, one list per
+ * request that states one, as written (RFC 3326 §2): the release causes the
+ * caller handed the system for the request at `step`.
  */
 export const reasonsHandedIn = (
   facts: RunFacts,
   step: string,
   methods: ReadonlyArray<string>
-): ReadonlyArray<ReadonlyArray<string>> => {
-  const own = facts.legOfStep.get(step)
-  return [...facts.run.sent].flatMap(([leg, sent]) =>
-    leg === own ? [] : sent.flatMap((r) => (r.method !== undefined && methods.includes(r.method) && r.reason !== undefined ? [r.reason] : []))
-  )
-}
+): ReadonlyArray<ReadonlyArray<string>> =>
+  (handedInBefore(facts, step, methods) ?? []).flatMap((r) => (r.reason === undefined ? [] : [r.reason]))
 
 /**
- * Whether `items` are, byte for byte and each once, the Reason items of one
- * request {@link reasonsHandedIn} reads: a party's release cause relayed
- * whole, no item dropped, changed or added.
+ * Whether `items` are the Reason items of one request {@link reasonsHandedIn}
+ * reads, relayed whole as {@link reasonRelayedWhole} states it.
  */
 export const relaysOneHandedInReason = (
   facts: RunFacts,
   step: string,
   methods: ReadonlyArray<string>,
   items: ReadonlyArray<string>
-): boolean => {
-  const sorted = (list: ReadonlyArray<string>) => list.map((v) => v.trim()).sort().join("\n")
-  return items.length > 0 && reasonsHandedIn(facts, step, methods).some((list) => sorted(list) === sorted(items))
-}
+): boolean => reasonsHandedIn(facts, step, methods).some((handed) => reasonRelayedWhole(handed, items))
 
 /**
  * What the leg `step` rides had its actor send before `step`: every sent

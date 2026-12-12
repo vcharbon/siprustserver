@@ -108,9 +108,9 @@ export const reasonStatedOnCancel: RfcRow = {
   on: { kind: "header", family: ["reason"], scope: ["CANCEL"] },
   rfc: "RFC 3326 §2",
   why:
-    "A CANCEL stating, byte for byte, the Reason items of the CANCEL or BYE a party sent that asked " +
-    "for it, where the capture stated less: each captured item kept with every parameter (RFC 3326 " +
-    "§2). A changed cause, an item or parameter dropped, or a value added stays visible.",
+    "A CANCEL stating, byte for byte, the Reason items of the CANCEL or BYE the caller sent before " +
+    "it, where the capture stated less: each captured item kept with every parameter (RFC 3326 §2). " +
+    "A changed cause, an item or parameter dropped, a value added, or another party's stays visible.",
   header: (h, facts) => {
     const replayed = itemsOf(h, "replayed")
     return isRequest(h.scope, "CANCEL") && relaysOneHandedInReason(facts.facts, h.step, ["CANCEL", "BYE"], replayed) &&

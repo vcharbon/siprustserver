@@ -146,17 +146,18 @@ export const contactHostIsReplaySocket: RfcRow = {
 
 /**
  * Whether the one Contact `h` states on a 2xx to PRACK is the one the SUT
- * stated on an 18x of the early dialog that 2xx rides: its To-tag, on the leg
- * the step rides, as the run received both.
+ * stated on the last 18x of the early dialog that 2xx rides before it: its
+ * To-tag, on the leg the step rides, in the wire order the run received both.
  */
 const restatesEarlyDialogContact = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
   const stated = single(h, "replayed")
   const received = legRunFacts(facts, h.step)?.received ?? []
-  const answer = received.find((r) => r.step === h.step && r.cseqMethod === "PRACK" && inStatuses(r.status, "2xx"))
-  return stated !== undefined && answer?.toTag !== undefined && received.some((r) =>
-    r.cseqMethod === "INVITE" && r.status !== undefined && r.status > 100 && r.status < 200 && r.toTag === answer.toTag &&
-    r.contact === stated
+  const at = received.findIndex((r) => r.step === h.step && r.cseqMethod === "PRACK" && inStatuses(r.status, "2xx"))
+  const tag = received[at]?.toTag
+  const ringing = tag === undefined ? undefined : received.slice(0, at).findLast((r) =>
+    r.cseqMethod === "INVITE" && r.status !== undefined && r.status > 100 && r.status < 200 && r.toTag === tag
   )
+  return stated !== undefined && ringing?.contact === stated
 }
 
 export const contactAdvertisedOnLocallyAnswered: RfcRow = {

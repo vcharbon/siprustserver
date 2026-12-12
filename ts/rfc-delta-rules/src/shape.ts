@@ -96,9 +96,9 @@ export const byeAfterOwnCancelAnswered200Or481: RfcRow = substitution<RfcFacts>(
   gate: "byeAfterOwnCancelSteps",
   rfc: "RFC 3261 §9.1, §12.2.2, §15",
   why:
-    "A BYE the party sent on its early dialog after its own CANCEL, the INVITE ended non-2xx: " +
-    "481 where the final had ended that dialog (RFC 3261 §12.2.2), 200 where the BYE reached it " +
-    "first (§15). Exactly 200 and 481 either way, within 64·T1; a 487 or 5xx stays visible."
+    "A BYE the party sent on its early dialog after CANCELling its dialog-creating INVITE, which " +
+    "ended non-2xx, no 2xx before: 481 where the final ended that dialog (RFC 3261 §12.2.2), 200 " +
+    "where the BYE came first (§15). Only 200 and 481, within 64·T1; a 487 or 5xx stays visible."
 }, { captured: [200, 481], observed: [200, 481], cseq: "BYE", at: "response" })
 
 export const earlyDialogByeRelayedAsBye: RfcRow = {
@@ -107,9 +107,9 @@ export const earlyDialogByeRelayedAsBye: RfcRow = {
   gate: "earlyByeRelayedAsByeSteps",
   rfc: "RFC 3261 §9.1, §15",
   why:
-    "A caller's early BYE ended toward the callee's one early dialog by a BYE, not the capture's " +
-    "CANCEL (RFC 3261 §9.1, §15); its final came within 64·T1 and was ACKed, a 2xx BYE'd. A fork " +
-    "that sent no 1xx is unseen and rings to Timer C: a residual.",
+    "A caller's early BYE, no CANCEL of hers before it, ended toward the callee's one early dialog " +
+    "by a later BYE with her Reason whole, not a CANCEL (RFC 3261 §9.1, §15); its final within " +
+    "64·T1 ACKed, a 2xx BYE'd. A fork that sent no 1xx is unseen and rings to Timer C: a residual.",
   shape: (s, facts) => {
     const kind = s.shapeKind
     const instead = kind.shape === "method-substitution" && kind.expected === "CANCEL" && ["BYE", "ACK"].includes(kind.observed)

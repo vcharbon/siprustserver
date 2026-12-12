@@ -61,7 +61,7 @@ export const NO_FACTS: RfcFacts = {
   untriedInviteSteps: new Set(),
   dialledAfterCancelSteps: new Set(),
   prackAfterOwnCancelSteps: new Set(),
-  facts: { run: EMPTY_RUN, legOfStep: new Map() }
+  facts: { run: EMPTY_RUN, legOfStep: new Map(), callerLegOf: new Map() }
 }
 
 /** {@link NO_FACTS} with the facts `over` states. */
@@ -69,7 +69,8 @@ const factsWith = (over: Partial<RfcFacts>): RfcFacts => ({ ...NO_FACTS, ...over
 
 /**
  * {@link NO_FACTS} with a run's per-leg facts stated: `legs` maps each step to
- * the leg it rides, and the run carries what each leg received, sent and opened with.
+ * the leg it rides, the run carries what each leg received, sent and opened
+ * with, and `callers` maps the leg an attempt rang to its call's caller leg.
  */
 const ranWith = (
   legs: Readonly<Record<string, string>>,
@@ -77,6 +78,7 @@ const ranWith = (
     readonly receptions?: Readonly<Record<string, ReadonlyArray<Classifier.Reception>>>
     readonly sent?: Readonly<Record<string, ReadonlyArray<Classifier.Reception>>>
     readonly openers?: Readonly<Record<string, ReadonlyArray<{ readonly name: string; readonly value: string }>>>
+    readonly callers?: Readonly<Record<string, string>>
   }
 ): RfcFacts =>
   factsWith({
@@ -87,7 +89,8 @@ const ranWith = (
         sent: new Map(Object.entries(run.sent ?? {})),
         openers: new Map(Object.entries(run.openers ?? {}))
       },
-      legOfStep: new Map(Object.entries(legs))
+      legOfStep: new Map(Object.entries(legs)),
+      callerLegOf: new Map(Object.entries(run.callers ?? {}))
     }
   })
 
@@ -164,19 +167,26 @@ const HANDED_IN_CAUSE = 'Q.850;cause=16;location=LN;text="Normal call clearing"'
 const cancelReason = (captured: ReadonlyArray<string>, replayed: ReadonlyArray<string>): Probe.Probe =>
   headerProbe({ name: "Reason", step: "s10", scope: { kind: "request", method: "CANCEL", inDialog: false }, captured, replayed })
 
-/** The caller on leg A CANCELs with Reason `reason`; the replay's CANCEL rides leg B at s10. */
+/**
+ * The caller on leg A, whose call rang leg B, CANCELs with Reason `reason` at
+ * 5 s; the replay's CANCEL reaches leg B at s10, at 5.002 s.
+ */
 const cancelledWith = (reason: ReadonlyArray<string>): RfcFacts =>
-  ranWith({ s10: "B" }, { sent: { A: [{ method: "CANCEL", cseqMethod: "CANCEL", reason }] } })
+  ranWith({ s10: "B" }, {
+    sent: { A: [{ method: "CANCEL", cseqMethod: "CANCEL", reason, atUs: 5_000_000 }] },
+    receptions: { B: [{ step: "s10", method: "CANCEL", cseqMethod: "CANCEL", atUs: 5_002_000 }] },
+    callers: { B: "A" }
+  })
 
 /** The Contact the replay alone states on its 2xx to the caller's PRACK at s10. */
 const contactOnPrackAnswer = headerProbe({ name: "Contact", step: "s10", scope: answering(200, "PRACK"), replayed: ["<sip:198.51.100.20:5090>"] })
 
-/** Leg A's early dialog `t1`: the replay's 180 under Contact `contact`, then its 2xx to her PRACK at s10 on that dialog. */
-const rangUnder = (contact: string): RfcFacts =>
+/** Leg A's early dialog `t1`: the replay's 18x under each Contact of `contacts` in turn, then its 2xx to her PRACK at s10 on that dialog. */
+const rangUnder = (...contacts: ReadonlyArray<string>): RfcFacts =>
   ranWith({ s10: "A" }, {
     receptions: {
       A: [
-        { status: 180, cseqMethod: "INVITE", toTag: "t1", contact },
+        ...contacts.map((contact) => ({ status: 180, cseqMethod: "INVITE", toTag: "t1", contact })),
         { step: "s10", status: 200, cseqMethod: "PRACK", toTag: "t1", contact: "<sip:198.51.100.20:5090>" }
       ]
     }
@@ -522,7 +532,8 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
     id: "contact-advertised-on-locally-answered",
     named: [
       { probe: headerProbe({ name: "Contact", scope: on200Bye, replayed: ["<sip:198.51.100.20:5090>"] }) },
-      { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.20:5090>") }
+      { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.20:5090>") },
+      { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.21:5090>", "<sip:198.51.100.20:5090>") }
     ],
     visible: [
       {
@@ -535,6 +546,12 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
         leftTo: undefined,
         probe: contactOnPrackAnswer,
         facts: rangUnder("<sip:198.51.100.21:5090>")
+      },
+      {
+        defect: "a Contact on a 2xx to PRACK restating an earlier 18x's, the last 18x having changed it",
+        leftTo: undefined,
+        probe: contactOnPrackAnswer,
+        facts: rangUnder("<sip:198.51.100.20:5090>", "<sip:198.51.100.21:5090>")
       },
       {
         defect: "a Contact the replay adds on a 2xx to UPDATE: a target refresh (RFC 3261 §12.2)",
@@ -804,6 +821,26 @@ const SENDER_OWNED: ReadonlyArray<RfcFixture> = [
         leftTo: undefined,
         probe: cancelReason(['Q.850;cause=16;text="Normal"'], ["Q.850;cause=16"]),
         facts: cancelledWith(["Q.850;cause=16"])
+      },
+      {
+        defect: "the Reason of a party whose call did not ring the callee",
+        leftTo: undefined,
+        probe: cancelReason([], [HANDED_IN_CAUSE]),
+        facts: ranWith({ s10: "B" }, {
+          sent: { C: [{ method: "BYE", cseqMethod: "BYE", reason: [HANDED_IN_CAUSE], atUs: 4_000_000 }] },
+          receptions: { B: [{ step: "s10", method: "CANCEL", cseqMethod: "CANCEL", atUs: 5_002_000 }] },
+          callers: { B: "A" }
+        })
+      },
+      {
+        defect: "the caller's Reason on a CANCEL she sent after ours reached the callee",
+        leftTo: undefined,
+        probe: cancelReason([], [HANDED_IN_CAUSE]),
+        facts: ranWith({ s10: "B" }, {
+          sent: { A: [{ method: "CANCEL", cseqMethod: "CANCEL", reason: [HANDED_IN_CAUSE], atUs: 5_003_000 }] },
+          receptions: { B: [{ step: "s10", method: "CANCEL", cseqMethod: "CANCEL", atUs: 5_002_000 }] },
+          callers: { B: "A" }
+        })
       }
     ]
   }

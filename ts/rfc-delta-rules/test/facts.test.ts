@@ -234,15 +234,28 @@ describe("a party's BYE after its own CANCEL of an INVITE ended non-2xx (RFC 326
     step("s15", "A", "send", { method: "BYE", inDialog: true }),
     step("s16", "A", "expect", { status: 481, cseqMethod: "BYE", inDialog: true })
   ]
-  /** The caller's wire: CANCEL at 10 s on CSeq 1 (`cancelCSeq`), the INVITE's `final`, her BYE at 10.004 s answered `answerAfterUs` later. */
-  const wire = (o: { readonly final?: number; readonly cancelCSeq?: number; readonly answerAfterUs?: number; readonly cancelAtUs?: number } = {}) =>
+  /**
+   * The caller's wire: her INVITE (with To-tag `inviteTag` where set), CANCEL
+   * at 10 s on CSeq 1 (`cancelCSeq`), the INVITE's `final`, her BYE at
+   * 10.004 s answered `answerAfterUs` later; a 200 to an INVITE at 5 s where
+   * `answeredBefore`.
+   */
+  const wire = (o: {
+    readonly final?: number
+    readonly cancelCSeq?: number
+    readonly answerAfterUs?: number
+    readonly cancelAtUs?: number
+    readonly inviteTag?: string
+    readonly answeredBefore?: boolean
+  } = {}) =>
     runOf({
       sent: new Map([["A", [
-        { step: "s1", method: "INVITE", cseqMethod: "INVITE", cseq: 1, atUs: 0 },
+        { step: "s1", method: "INVITE", cseqMethod: "INVITE", cseq: 1, atUs: 0, ...(o.inviteTag === undefined ? {} : { toTag: o.inviteTag }) },
         { step: "s11", method: "CANCEL", cseqMethod: "CANCEL", cseq: o.cancelCSeq ?? 1, atUs: o.cancelAtUs ?? 10_000_000 },
         { step: "s15", method: "BYE", cseqMethod: "BYE", cseq: 2, atUs: 10_004_000 }
       ]]]),
       receptions: new Map([["A", [
+        ...(o.answeredBefore === true ? [{ status: 200, cseqMethod: "INVITE", cseq: 0, toTag: "t0", atUs: 5_000_000 }] : []),
         { step: "s13", status: o.final ?? 487, cseqMethod: "INVITE", cseq: 1, atUs: 10_002_000 },
         { step: "s16", status: 481, cseqMethod: "BYE", cseq: 2, atUs: 10_004_000 + (o.answerAfterUs ?? 1_000) }
       ]]])
@@ -264,6 +277,11 @@ describe("a party's BYE after its own CANCEL of an INVITE ended non-2xx (RFC 326
   it("names nothing where the document scripts no CANCEL before the BYE", () => {
     expect(byeAfterOwnCancelSteps(read(ladder.filter((s) => s.id !== "s11")), wire()).size).toBe(0)
   })
+
+  it("names nothing where the CANCELled INVITE rode a dialog (its To-tag set), or a 2xx to an INVITE reached her before the BYE", () => {
+    expect(byeAfterOwnCancelSteps(read(ladder), wire({ inviteTag: "t1" })).size).toBe(0)
+    expect(byeAfterOwnCancelSteps(read(ladder), wire({ answeredBefore: true })).size).toBe(0)
+  })
 })
 
 describe("a caller's early-dialog BYE the system ends toward the callee by a BYE (RFC 3261 §15)", () => {
@@ -274,7 +292,13 @@ describe("a caller's early-dialog BYE the system ends toward the callee by a BYE
     step("s19", "B", "send", { status: 487, cseqMethod: "INVITE" }),
     step("s20", "B", "expect", { method: "ACK" })
   ]
-  /** The callee's wire: 183s under `rang`, our BYE on `byeTag` at 10 s, its `final` at `finalAtUs`, our ACK after it, a BYE after that ACK where `byeAfterAck`. */
+  /**
+   * The caller's wire: her BYE at `callerByeAtUs` (9.999 s) with `callerReason`,
+   * and a CANCEL with `cancelReason` 0.1 ms after it, or before it where
+   * `cancelFirst`. The callee's wire: 183s under `rang`, our BYE on `byeTag`
+   * at 10 s with `calleeReason`, its `final` at `finalAtUs`, our ACK after it,
+   * a BYE after that ACK where `byeAfterAck`.
+   */
   const callee = (o: {
     readonly rang?: ReadonlyArray<string>
     readonly byeTag?: string
@@ -282,17 +306,25 @@ describe("a caller's early-dialog BYE the system ends toward the callee by a BYE
     readonly finalAtUs?: number
     readonly acked?: boolean
     readonly byeAfterAck?: boolean
+    readonly callerByeAtUs?: number
+    readonly callerReason?: ReadonlyArray<string>
+    readonly cancelReason?: ReadonlyArray<string>
+    readonly cancelFirst?: boolean
+    readonly calleeReason?: ReadonlyArray<string>
   } = {}): Classifier.RunShape => {
     const finalAt = o.finalAtUs ?? 10_002_000
+    const byeAt = o.callerByeAtUs ?? 9_999_000
+    const bye = { step: "s11", method: "BYE", cseqMethod: "BYE", cseq: 2, atUs: byeAt, ...(o.callerReason === undefined ? {} : { reason: o.callerReason }) }
+    const cancel = { method: "CANCEL", cseqMethod: "CANCEL", cseq: 1, atUs: byeAt + (o.cancelFirst === true ? -100 : 100), ...(o.cancelReason === undefined ? {} : { reason: o.cancelReason }) }
     return runOf({
       byeAheadOfInviteFinal: new Set(["A"]),
-      sent: new Map([["B", [
+      sent: new Map([["A", o.cancelFirst === true ? [cancel, bye] : [bye, cancel]], ["B", [
         ...(o.rang ?? ["t1"]).map((toTag) => ({ status: 183, cseqMethod: "INVITE", cseq: 1, toTag, atUs: 1_000_000 })),
         { status: o.final ?? 487, cseqMethod: "INVITE", cseq: 1, toTag: "t1", atUs: finalAt }
       ]]]),
       receptions: new Map([["B", [
         { method: "INVITE", cseqMethod: "INVITE", cseq: 1, atUs: 0 },
-        { method: "BYE", cseqMethod: "BYE", cseq: 2, toTag: o.byeTag ?? "t1", atUs: 10_000_000 },
+        { method: "BYE", cseqMethod: "BYE", cseq: 2, toTag: o.byeTag ?? "t1", atUs: 10_000_000, ...(o.calleeReason === undefined ? {} : { reason: o.calleeReason }) },
         ...(o.acked === false ? [] : [{ method: "ACK", cseqMethod: "ACK", cseq: 1, toTag: "t1", atUs: finalAt + 1_000 }]),
         ...(o.byeAfterAck === true ? [{ method: "BYE", cseqMethod: "BYE", cseq: 3, toTag: "t1", atUs: finalAt + 2_000 }] : [])
       ]]])
@@ -315,6 +347,20 @@ describe("a caller's early-dialog BYE the system ends toward the callee by a BYE
 
   it("names nothing where the caller's final reached her before her BYE left", () => {
     expect(earlyByeRelayedAsByeSteps(read(ladder), { ...callee(), byeAheadOfInviteFinal: new Set() }).size).toBe(0)
+  })
+
+  it("names nothing where her CANCEL left before her BYE, or the callee took our BYE before hers left", () => {
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ cancelFirst: true })).size).toBe(0)
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ callerByeAtUs: 10_000_001 })).size).toBe(0)
+  })
+
+  it("holds our BYE to the Reason of her BYE, or of her CANCEL where her BYE stated none, relayed whole", () => {
+    const cause = 'Q.850;cause=16;text="Normal call clearing"'
+    expect([...earlyByeRelayedAsByeSteps(read(ladder), callee({ callerReason: [cause], calleeReason: [cause] }))]).toEqual(["s14"])
+    expect([...earlyByeRelayedAsByeSteps(read(ladder), callee({ cancelReason: [cause], calleeReason: [cause] }))]).toEqual(["s14"])
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ callerReason: [cause] })).size).toBe(0)
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ callerReason: [cause], calleeReason: ["Q.850;cause=16"] })).size).toBe(0)
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ cancelReason: [cause] })).size).toBe(0)
   })
 })
 
