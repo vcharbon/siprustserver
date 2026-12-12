@@ -18,6 +18,7 @@ import type { Confrontation, Pivot } from "@sip/contracts"
 import * as Context from "effect/Context"
 import * as Layer from "effect/Layer"
 import type { Probe } from "./probe.js"
+import type { RAck } from "./reliability.js"
 
 /** Case-wide facts a rule may gate on, read once off the pivot. */
 export interface CaseContext {
@@ -209,10 +210,10 @@ export interface Reception {
   readonly contact?: string
   /** Every Reason item it carries, as written, in header order (RFC 3326 §2); absent where it carries none. */
   readonly reason?: ReadonlyArray<string>
-  /** A provisional's RSeq (RFC 3262 §7.1), which makes it reliable; absent on any other datagram. */
+  /** A reliable provisional's RSeq: on a 101-199 whose Require lists `100rel` (RFC 3262 §3, §7.1); absent on any other datagram. */
   readonly rseq?: number
-  /** A PRACK's RAck (RFC 3262 §7.2): the RSeq it acknowledges and the CSeq number and method of the request that drew it; absent where unreadable. */
-  readonly rack?: { readonly rseq: number; readonly cseq: number; readonly method: string }
+  /** A PRACK's RAck (RFC 3262 §7.2), its method as written; absent on any other datagram and where unreadable. */
+  readonly rack?: RAck
 }
 
 /** What one lane's rule lists say about one probe. */

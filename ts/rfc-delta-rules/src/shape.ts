@@ -19,17 +19,29 @@ export const prackAutomaticStray: RfcRow = {
   rfc: "RFC 3262 §4, §7.2",
   why:
     "RFC 3262 §4 obliges the stack to emit and answer PRACK; it is a stack automatic of every " +
-    "replay (ADR-0024) and never part of the captured choreography. Where the flow awaited another " +
-    "request, the PRACK names a reliable 1xx of the leg and that request still arrives after it.",
-  shape: (s, facts) => stray(s, "PRACK") || prackAheadOfAwaited(s, facts.facts)
+    "replay (ADR-0024) and never part of the captured choreography. The PRACK acknowledges a reliable 1xx " +
+    "the leg sent; where the flow awaited another request, that request still arrives after it.",
+  shape: (s, facts) => strayPrack(s, facts.facts) || prackAheadOfAwaited(s, facts.facts)
+}
+
+/**
+ * A PRACK no step claimed, as a stray: the one its leg received under the
+ * stray's CSeq number, or for a stray its step names, every unclaimed PRACK of
+ * that step's leg; each acknowledges a reliable provisional the leg sent.
+ */
+const strayPrack = (s: Probe.ShapeProbe, facts: RunFacts): boolean => {
+  if (!stray(s, "PRACK")) return false
+  const leg = s.stray?.leg ?? facts.legOfStep.get(s.step)
+  const received = leg === undefined ? [] : facts.run.receptions.get(leg) ?? []
+  const pracks = received.filter((r) => unclaimedPrack(r) && (s.stray === undefined || r.cseq === s.stray.cseq))
+  return leg !== undefined && acknowledgeSentReliables(pracks, received, facts.run.sent.get(leg) ?? [])
 }
 
 /**
  * A PRACK received where the flow awaited another request, which is only
  * delayed by it: every PRACK no step claimed ahead of that request on the leg
- * acknowledges a reliable provisional the leg sent (its RAck naming that RSeq
- * and the INVITE's CSeq, RFC 3262 §7.2), and the awaited request still arrives,
- * claimed by the probe's step.
+ * acknowledges a reliable provisional the leg sent, and the awaited request
+ * still arrives, claimed by the probe's step.
  */
 const prackAheadOfAwaited = (s: Probe.ShapeProbe, facts: RunFacts): boolean => {
   const kind = s.shapeKind
@@ -37,18 +49,38 @@ const prackAheadOfAwaited = (s: Probe.ShapeProbe, facts: RunFacts): boolean => {
   const leg = legRunFacts(facts, s.step)
   if (leg === undefined) return false
   const awaited = leg.received.findIndex((r) => r.step === s.step && r.method === kind.expected)
-  const pracks = leg.received.slice(0, Math.max(awaited, 0)).filter((r) => r.step === undefined && r.method === "PRACK")
-  return pracks.length > 0 && pracks.every((prack) => acknowledgesSentReliable(prack, leg.sent))
+  const pracks = awaited < 0 ? [] : leg.received.slice(0, awaited).filter(unclaimedPrack)
+  return acknowledgeSentReliables(pracks, leg.received, leg.sent)
 }
 
-/** Whether `prack`'s RAck names a reliable provisional to an INVITE among `sent`. */
-const acknowledgesSentReliable = (prack: Classifier.Reception, sent: ReadonlyArray<Classifier.Reception>): boolean => {
-  const rack = prack.rack
-  if (rack === undefined || rack.method !== "INVITE") return false
-  return sent.some((r) =>
-    r.cseqMethod === "INVITE" && (r.status ?? 0) > 100 && (r.status ?? 0) < 200 && r.cseq === rack.cseq && r.rseq === rack.rseq
-  )
-}
+const unclaimedPrack = (r: Classifier.Reception): boolean => r.step === undefined && r.method === "PRACK"
+
+/**
+ * Whether `pracks`, received on a leg whose actor received `received` and
+ * sent `sent`, are some PRACKs and each acknowledges a reliable provisional of
+ * that leg (RFC 3262 §4, §7.2): its RAck names the RSeq and CSeq of a reliable
+ * provisional to the INVITE the actor sent before it on its To-tag, and no PRACK
+ * a step claimed before it acknowledged that provisional.
+ */
+const acknowledgeSentReliables = (
+  pracks: ReadonlyArray<Classifier.Reception>,
+  received: ReadonlyArray<Classifier.Reception>,
+  sent: ReadonlyArray<Classifier.Reception>
+): boolean =>
+  pracks.length > 0 && pracks.every((prack) => {
+    const rack = prack.rack
+    const at = prack.atUs
+    if (rack === undefined || rack.method !== "INVITE" || at === undefined || prack.toTag === undefined) return false
+    const provisional = sent.some((r) =>
+      r.cseqMethod === "INVITE" && r.cseq === rack.cseq && r.rseq === rack.rseq && r.toTag === prack.toTag &&
+      r.atUs !== undefined && r.atUs < at
+    )
+    const acknowledged = received.slice(0, received.indexOf(prack)).some((r) =>
+      r.step !== undefined && r.method === "PRACK" && r.toTag === prack.toTag && r.rack?.rseq === rack.rseq &&
+      r.rack.cseq === rack.cseq && r.rack.method === rack.method
+    )
+    return provisional && !acknowledged
+  })
 
 export const byeTeardownCrossStray: RfcRow = {
   id: "bye-teardown-cross-stray",
