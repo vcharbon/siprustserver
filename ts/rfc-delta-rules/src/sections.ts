@@ -111,6 +111,7 @@ export const RFC_SECTIONS: ReadonlyArray<{ readonly name: RfcSection; readonly r
       Shape.tryingOnNonInviteNotReproduced,
       Shape.byeNotRelayedOntoCancelledEarlyDialog,
       Shape.byeAfterOwnCancelAnswered200Or481,
+      Shape.earlyDialogByeRelayedAsBye,
       Shape.cancelledCallNotDialled,
       Shape.cancelPastAnswerNotRelayed,
       Shape.prackSkippedAfterOwnCancel,

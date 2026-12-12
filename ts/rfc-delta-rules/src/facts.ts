@@ -57,6 +57,11 @@ export interface RfcFacts {
    */
   readonly byeAfterOwnCancelSteps: ReadonlySet<string>
   /**
+   * The system's CANCEL steps on a callee's one early dialog it ended by a BYE
+   * after a caller's early-dialog BYE — see {@link earlyByeRelayedAsByeSteps}.
+   */
+  readonly earlyByeRelayedAsByeSteps: ReadonlySet<string>
+  /**
    * The 200-to-CANCEL expects (where a 200 to that CANCEL reached the leg) and
    * the CANCEL expects of a CANCEL sent past the INVITE's 2xx — see
    * {@link cancelPastAnswerSteps}.
@@ -281,6 +286,52 @@ export const byeAfterOwnCancelSteps = ({ facts }: DocumentReading, run: Classifi
 }
 
 /**
+ * `early-dialog-bye-relayed-as-bye`: the system's CANCEL steps on a callee's
+ * leg where a party on another leg BYEd its early dialog ahead of its
+ * INVITE's final, in the document and on the run's wire
+ * (`RunShape.byeAheadOfInviteFinal`), and the callee's wire shows the
+ * system ended that INVITE by a BYE instead — see {@link byeEndedEarlyDialog}.
+ */
+export const earlyByeRelayedAsByeSteps = ({ facts }: DocumentReading, run: Classifier.RunShape): ReadonlySet<string> => {
+  const out: Array<Entry> = []
+  for (const caller of facts.legs.values()) {
+    const bye = caller.entries.find((e) => !e.bySystem && isRequestOf(e, "BYE"))
+    if (bye === undefined || !run.byeAheadOfInviteFinal.has(caller.leg)) continue
+    if (caller.entries.some((e) => e.index < bye.index && e.bySystem && isFinalTo(e, "INVITE") && !e.inDialog)) continue
+    for (const leg of facts.legs.values()) {
+      if (leg === caller || !byeEndedEarlyDialog(run, leg.leg)) continue
+      out.push(...leg.entries.filter((e) => e.bySystem && isRequestOf(e, "CANCEL")))
+    }
+  }
+  return idsOf(out)
+}
+
+/**
+ * Whether the run's actor on `leg` rang on one early dialog alone, took the
+ * system's BYE on it before its INVITE's final, sent that final within 64·T1
+ * of the BYE, and took the system's ACK of it, and for a 2xx a BYE after that
+ * ACK (RFC 3261 §15, §13.2.2.4): the INVITE ended and nothing was left open.
+ * A fork that sent no provisional is invisible here and rings to its Timer C.
+ */
+export const byeEndedEarlyDialog = (run: Classifier.RunShape, leg: string): boolean => {
+  const sent = run.sent.get(leg) ?? []
+  const received = run.receptions.get(leg) ?? []
+  const invite = received.find((r) => r.method === "INVITE")
+  const tags = new Set(sent.flatMap((r) =>
+    r.cseqMethod === "INVITE" && r.status !== undefined && r.status > 100 && r.status < 200 && r.toTag !== undefined ? [r.toTag] : []
+  ))
+  const [tag] = tags
+  const bye = received.find((r) => r.method === "BYE" && r.toTag === tag && r.atUs !== undefined)
+  const final = sent.find((r) => r.cseqMethod === "INVITE" && r.cseq === invite?.cseq && r.status !== undefined && r.status >= 200)
+  if (invite === undefined || tags.size !== 1 || bye === undefined || final?.atUs === undefined) return false
+  if (final.atUs <= bye.atUs! || final.atUs - bye.atUs! > TRANSACTION_TIMEOUT_US) return false
+  const ack = received.find((r) => r.method === "ACK" && r.cseq === invite.cseq && r.atUs !== undefined && r.atUs > final.atUs!)
+  if (ack === undefined) return false
+  return final.status! >= 300 ||
+    received.some((r) => r.method === "BYE" && r.atUs !== undefined && r.atUs > ack.atUs! && r.toTag === (final.toTag ?? tag))
+}
+
+/**
  * `cancel-past-answer-not-relayed`: the CANCEL rounds past the
  * dialog-creating INVITE's 2xx with no re-INVITE between, which RFC 3261 §9.1
  * gives no effect: on a leg whose party CANCELs after it is answered 2xx, the
@@ -474,6 +525,7 @@ export const rfcFactsOf = (document: DocumentReading, run: Classifier.RunShape):
   tryingOnEarlyByeSteps: tryingOnEarlyByeSteps(document, run),
   byeBesideCancelSteps: byeBesideCancelSteps(document),
   byeAfterOwnCancelSteps: byeAfterOwnCancelSteps(document, run),
+  earlyByeRelayedAsByeSteps: earlyByeRelayedAsByeSteps(document, run),
   cancelPastAnswerSteps: cancelPastAnswerSteps(document, run),
   cancelCrossingAnswerSteps: cancelCrossingAnswerSteps(document),
   referOutcomeAtStep: referOutcomeAtStep(document, run),

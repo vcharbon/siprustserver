@@ -101,6 +101,22 @@ export const byeAfterOwnCancelAnswered200Or481: RfcRow = substitution<RfcFacts>(
     "first (§15). Exactly 200 and 481 either way, within 64·T1; a 487 or 5xx stays visible."
 }, { captured: [200, 481], observed: [200, 481], cseq: "BYE", at: "response" })
 
+export const earlyDialogByeRelayedAsBye: RfcRow = {
+  id: "early-dialog-bye-relayed-as-bye",
+  on: { kind: "shape", family: ["method-substitution", "missing-message"] },
+  gate: "earlyByeRelayedAsByeSteps",
+  rfc: "RFC 3261 §9.1, §15",
+  why:
+    "A caller's early BYE ended toward the callee's one early dialog by a BYE, not the capture's " +
+    "CANCEL (RFC 3261 §9.1, §15); its final came within 64·T1 and was ACKed, a 2xx BYE'd. A fork " +
+    "that sent no 1xx is unseen and rings to Timer C: a residual.",
+  shape: (s, facts) => {
+    const kind = s.shapeKind
+    const instead = kind.shape === "method-substitution" && kind.expected === "CANCEL" && ["BYE", "ACK"].includes(kind.observed)
+    return facts.earlyByeRelayedAsByeSteps.has(s.step) && (instead || message(s, "missing-message", "CANCEL"))
+  }
+}
+
 export const cancelledCallNotDialled: RfcRow = {
   id: "cancelled-call-not-dialled",
   on: { kind: "shape", family: ["missing-message"] },

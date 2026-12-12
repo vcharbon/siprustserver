@@ -54,6 +54,7 @@ export const NO_FACTS: RfcFacts = {
   tryingOnEarlyByeSteps: new Set(),
   byeBesideCancelSteps: new Set(),
   byeAfterOwnCancelSteps: new Set(),
+  earlyByeRelayedAsByeSteps: new Set(),
   cancelPastAnswerSteps: new Set(),
   cancelCrossingAnswerSteps: new Set(),
   referOutcomeAtStep: new Map(),
@@ -148,6 +149,9 @@ const on200Options = answering(200, "OPTIONS")
 const on302 = answering(302, "INVITE")
 
 const ALICE = "<sip:+15555550100@192.0.2.10>"
+
+/** The callee's one early dialog the replay ended by a BYE at its CANCEL step s14. */
+const BYED_EARLY = factsWith({ earlyByeRelayedAsByeSteps: new Set(["s14"]) })
 
 /** The replay's `observed` to the party's BYE at s16, where the capture answered `captured`. */
 const byeAnswered = (captured: number, observed: number): Probe.Probe =>
@@ -1090,6 +1094,27 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
         defect: "a 200 for a 481 to a BYE no CANCEL of the party went before",
         leftTo: undefined,
         probe: byeAnswered(481, 200)
+      }
+    ]
+  },
+  {
+    id: "early-dialog-bye-relayed-as-bye",
+    named: [
+      { probe: shape({ shape: "method-substitution", expected: "CANCEL", observed: "BYE" }, undefined, "s14"), facts: BYED_EARLY },
+      { probe: shape({ shape: "missing-message", method: "CANCEL" }, undefined, "s14"), facts: BYED_EARLY },
+      { probe: shape({ shape: "method-substitution", expected: "CANCEL", observed: "ACK" }, undefined, "s14"), facts: BYED_EARLY }
+    ],
+    visible: [
+      {
+        defect: "an INFO where the capture CANCELled the callee: no request that ends an INVITE",
+        leftTo: undefined,
+        probe: shape({ shape: "method-substitution", expected: "CANCEL", observed: "INFO" }, undefined, "s14"),
+        facts: BYED_EARLY
+      },
+      {
+        defect: "a CANCEL missing toward a callee the run shows no BYE ending",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "CANCEL" }, undefined, "s14")
       }
     ]
   },

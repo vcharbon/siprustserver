@@ -12,6 +12,7 @@ import {
   cancelCrossingAnswerSteps,
   cancelPastAnswerSteps,
   dialledAfterCancelSteps,
+  earlyByeRelayedAsByeSteps,
   referOutcomeAtStep,
   releasedLegSteps,
   rfcFactsOf,
@@ -262,6 +263,58 @@ describe("a party's BYE after its own CANCEL of an INVITE ended non-2xx (RFC 326
 
   it("names nothing where the document scripts no CANCEL before the BYE", () => {
     expect(byeAfterOwnCancelSteps(read(ladder.filter((s) => s.id !== "s11")), wire()).size).toBe(0)
+  })
+})
+
+describe("a caller's early-dialog BYE the system ends toward the callee by a BYE (RFC 3261 §15)", () => {
+  const ladder = [
+    ...ringing,
+    step("s11", "A", "send", { method: "BYE", inDialog: true }),
+    step("s14", "B", "expect", { method: "CANCEL" }),
+    step("s19", "B", "send", { status: 487, cseqMethod: "INVITE" }),
+    step("s20", "B", "expect", { method: "ACK" })
+  ]
+  /** The callee's wire: 183s under `rang`, our BYE on `byeTag` at 10 s, its `final` at `finalAtUs`, our ACK after it, a BYE after that ACK where `byeAfterAck`. */
+  const callee = (o: {
+    readonly rang?: ReadonlyArray<string>
+    readonly byeTag?: string
+    readonly final?: number
+    readonly finalAtUs?: number
+    readonly acked?: boolean
+    readonly byeAfterAck?: boolean
+  } = {}): Classifier.RunShape => {
+    const finalAt = o.finalAtUs ?? 10_002_000
+    return runOf({
+      byeAheadOfInviteFinal: new Set(["A"]),
+      sent: new Map([["B", [
+        ...(o.rang ?? ["t1"]).map((toTag) => ({ status: 183, cseqMethod: "INVITE", cseq: 1, toTag, atUs: 1_000_000 })),
+        { status: o.final ?? 487, cseqMethod: "INVITE", cseq: 1, toTag: "t1", atUs: finalAt }
+      ]]]),
+      receptions: new Map([["B", [
+        { method: "INVITE", cseqMethod: "INVITE", cseq: 1, atUs: 0 },
+        { method: "BYE", cseqMethod: "BYE", cseq: 2, toTag: o.byeTag ?? "t1", atUs: 10_000_000 },
+        ...(o.acked === false ? [] : [{ method: "ACK", cseqMethod: "ACK", cseq: 1, toTag: "t1", atUs: finalAt + 1_000 }]),
+        ...(o.byeAfterAck === true ? [{ method: "BYE", cseqMethod: "BYE", cseq: 3, toTag: "t1", atUs: finalAt + 2_000 }] : [])
+      ]]])
+    })
+  }
+
+  it("names the system's CANCEL step on the callee's one early dialog it BYEd, its final ACKed within 64·T1", () => {
+    expect([...earlyByeRelayedAsByeSteps(read(ladder), callee())]).toEqual(["s14"])
+    expect([...earlyByeRelayedAsByeSteps(read(ladder), callee({ final: 200, byeAfterAck: true }))]).toEqual(["s14"])
+  })
+
+  it("names nothing on two early dialogs, a BYE on no early dialog, a final before the BYE or past 64·T1, or one left open", () => {
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ rang: ["t1", "t2"] })).size).toBe(0)
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ byeTag: "t9" })).size).toBe(0)
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ finalAtUs: 9_999_000 })).size).toBe(0)
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ finalAtUs: 42_000_001 })).size).toBe(0)
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ acked: false })).size).toBe(0)
+    expect(earlyByeRelayedAsByeSteps(read(ladder), callee({ final: 200 })).size).toBe(0)
+  })
+
+  it("names nothing where the caller's final reached her before her BYE left", () => {
+    expect(earlyByeRelayedAsByeSteps(read(ladder), { ...callee(), byeAheadOfInviteFinal: new Set() }).size).toBe(0)
   })
 })
 
