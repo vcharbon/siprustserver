@@ -18,8 +18,9 @@ fn offerless() -> Call {
 /// under [`COMPOSED`], every stream rejected.
 fn composed(c: &mut Call, tag: &str) -> String {
     let id = call::DialogId { our_tag: "as".into(), peer_tag: tag.into() };
-    let (body, nothing) = (sdp(COMPOSED, 0).into_bytes(), crate::rules::relay::Answers::Nothing);
-    let out = composed_on_dialog(c, "b-1", &id, body, nothing, &AsWritten);
+    let body = sdp(COMPOSED, 0).into_bytes();
+    let offerless = crate::rules::relay::Rides::Request { method: &Method::Invite, answers: None };
+    let out = composed_on_dialog(c, "b-1", &id, body, offerless, &AsWritten);
     String::from_utf8(out).unwrap()
 }
 

@@ -87,17 +87,8 @@ fn only_an_answer_to_an_unread_offer_leaves_without_the_padding() {
         let body = alice.as_bytes().to_vec();
         let at = Some(DescriptionAt::whole(body.len()));
         let author = Author::Leg("a");
-        let out = continue_on_leg(
-            c,
-            "b-2",
-            None,
-            author,
-            Carried::InDialog,
-            answers,
-            body,
-            at,
-            policy(SdpForm::AsWritten),
-        );
+        let crossing = Crossing { dialog: None, author, carried: Carried::InDialog, answers };
+        let out = continue_crossing(c, "b-2", crossing, body, at, policy(SdpForm::AsWritten));
         String::from_utf8(out).unwrap()
     };
     let offer = to_media(&mut c.clone(), Answers::Nothing);

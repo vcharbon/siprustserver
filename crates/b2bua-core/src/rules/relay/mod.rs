@@ -19,6 +19,8 @@
 //! - `body` — the media type describing a body this stack emits
 //! - `failure_ext` — the relayed-failure-headers `Call.ext` slot
 //! - `sdp_session` — each dialog's one session across description authors
+//! - `sdp_role` — a description's role in its exchange, from the message it
+//!   rides
 //! - `session_timer` — which minted requests carry the RFC 4028 negotiation
 //! - `provisional_withhold` — the call's own withhold on relayed provisionals
 //! - `unbuilt` — the record of a message this stack could not build
@@ -45,6 +47,7 @@ mod passthrough;
 mod provisional_withhold;
 mod repeat;
 mod sdp_dialogs;
+mod sdp_role;
 mod sdp_session;
 mod session_timer;
 mod stated_text;
@@ -91,14 +94,14 @@ pub(crate) use stated_text::{
 pub(crate) use unbuilt::unbuilt;
 
 // One session per dialog, whoever authored the description (RFC 3264 §8).
-pub use held_description::{later_response, note_offer_answered, LaterResponse};
 pub use sdp_dialogs::{
     adopt_answered_caller_dialog, adopt_confirmed_dialog, composed_on_dialog, in_dialog_session,
     next_origin_in_dialog, next_origin_on, sent_reinvite_origins,
 };
+pub(crate) use sdp_role::offers_in;
+pub use sdp_role::Rides;
 pub use sdp_session::{
-    continue_on_leg, note_absorbed_offer, note_answered_here, note_request, offer_crossed, opened,
-    Answers, Author, Carried,
+    continue_on_leg, note_absorbed_offer, note_request, offer_crossed, opened, Author, Leaving,
 };
 
 // Wire routing for what those emit.
@@ -118,6 +121,7 @@ pub use body::{
     carries_sdp, describe_body, description_in, description_of, media_type, mints_offer, sdp,
     without_description, without_description_in,
 };
+pub(crate) use dialog::shown_tag_of;
 pub use dialog::{received_on, target_dest, to_gen_dialog, uas_addresses, wire_cseq};
 
 // The relayed-failure-headers Call.ext slot.

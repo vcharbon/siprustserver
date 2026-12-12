@@ -108,16 +108,14 @@ impl ActionExecutor<'_> {
         }
         let dialog = established.map(call::Dialog::id);
         let owed = established.and_then(call::helpers::offer_owed_in_ack).map(<[u8]>::to_vec);
-        let description = relay::description_in(&body, content_type.as_ref(), &extra_headers);
-        let body = relay::continue_on_leg(
+        let leaving = relay::Leaving { body, content_type, headers: extra_headers };
+        let relay::Leaving { body, content_type, headers: extra_headers } = relay::continue_on_leg(
             call,
             leg_id,
             dialog.as_ref(),
             author,
-            relay::Carried::InDialog,
-            owed.as_deref().map_or(relay::Answers::Unread, relay::Answers::Offer),
-            body,
-            description,
+            relay::Rides::Ack { owed: owed.as_deref() },
+            leaving,
             self.config.sdp_form.as_ref(),
         );
         let leg = if leg_id == call.a_leg.leg_id {

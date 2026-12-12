@@ -5,11 +5,11 @@
 //! the ACK that answers an offer the 2xx left to it.
 
 use call::{Call, Leg, OwedAnswer};
-use sip_message::DescriptionAt;
-use sip_message::{SipRequest, SipResponse};
+use sip_message::{Method, SipRequest, SipResponse};
 
 use super::ack::{acked_invite_carries_offer, parse_request};
-use super::sdp_session::{continue_on_leg, Answers, Author, Carried};
+use super::sdp_role::Rides;
+use super::sdp_session::{continue_on_leg, Author, Leaving};
 use crate::config::SdpFormPolicy;
 
 /// Whether the INVITE of CSeq `invite_cseq` this stack sent on `leg_id` — the
@@ -84,17 +84,9 @@ pub(crate) fn ack_answer_on_leg(
         Some(OwedAnswer::DeferredToAck { offer, .. }) => Some(offer.clone()),
         _ => None,
     })?;
-    Some(continue_on_leg(
-        call,
-        leg_id,
-        dialog.as_ref(),
-        author,
-        Carried::InDialog,
-        Answers::Offer(&deferred),
-        sdp.to_vec(),
-        Some(DescriptionAt::whole(sdp.len())),
-        policy,
-    ))
+    let rides = Rides::Request { method: &Method::Prack, answers: Some(&deferred) };
+    let leaving = Leaving::description(sdp.to_vec());
+    Some(continue_on_leg(call, leg_id, dialog.as_ref(), author, rides, leaving, policy).body)
 }
 
 /// Whether `leg`'s confirmed dialog holds a 2xx whose ACK this stack composes

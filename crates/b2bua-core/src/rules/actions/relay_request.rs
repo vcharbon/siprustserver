@@ -200,16 +200,18 @@ impl ActionExecutor<'_> {
         } else {
             None
         };
-        let content_type = req.raw(HeaderName::ContentType).next().and_then(relay::media_type);
-        let body = relay::continue_on_leg(
+        let leaving = relay::Leaving {
+            body: req.body().to_vec(),
+            content_type: req.raw(HeaderName::ContentType).next().and_then(relay::media_type),
+            headers: extra_headers,
+        };
+        let relay::Leaving { body, content_type, headers: extra_headers } = relay::continue_on_leg(
             call,
             target_leg,
             Some(&target_dialog.id()),
             relay::Author::Leg(ctx.source_leg_id),
-            relay::Carried::of(req.method(), None, true),
-            prack_answers.as_deref().map_or(relay::Answers::Nothing, relay::Answers::Offer),
-            req.body().to_vec(),
-            relay::description_in(req.body(), content_type.as_ref(), &extra_headers),
+            relay::Rides::Request { method: req.method(), answers: prack_answers.as_deref() },
+            leaving,
             self.config.sdp_form.as_ref(),
         );
         let branch = self.turn.ids.new_branch();
@@ -299,7 +301,7 @@ impl ActionExecutor<'_> {
                 offered: relay::carries_sdp(req) && prack_answers.is_none(),
                 offer_crossed: req
                     .sdp()
-                    .filter(|_| prack_answers.is_none() && offers_in(req.method()))
+                    .filter(|_| prack_answers.is_none() && relay::offers_in(req.method()))
                     .and_then(|offer| relay::offer_crossed(call, ctx.source_leg_id, offer)),
                 source_timestamp: req.raw(HeaderName::Timestamp).next().map(str::to_string),
                 relayed_by: self.owners.this.clone(),
@@ -360,12 +362,6 @@ impl ActionExecutor<'_> {
         };
         self.respond(call, fx, ctx, 405, "Method Not Allowed", &[], None, vec![allow]);
     }
-}
-
-/// A request of `method` can carry an offer: an INVITE, an UPDATE, a PRACK
-/// (RFC 3262 §5, RFC 3311 §5.1); no other method's body is one (RFC 3264 §4).
-fn offers_in(method: &Method) -> bool {
-    matches!(method, Method::Invite | Method::Update | Method::Prack)
 }
 
 /// Whether a BYE ended `leg_id`'s dialog: the peer's BYE answered, or one this

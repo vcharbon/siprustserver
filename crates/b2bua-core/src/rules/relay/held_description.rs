@@ -22,9 +22,9 @@ use super::sdp_session::{note_absorbed_offer, Author};
 /// What a later response to an INVITE whose offer the peer already holds the
 /// answer to carries toward that peer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LaterResponse {
+pub(super) enum LaterResponse {
     /// The description the peer holds, byte for byte
-    /// ([`Answers::Given`](super::Answers::Given)).
+    /// ([`Answers::Given`](super::sdp_role::Answers::Given)).
     Repeats,
     /// No description: an offer left toward the peer after the one it holds.
     Withholds,
@@ -37,7 +37,7 @@ pub enum LaterResponse {
 /// where it states a version of the last description sent there above that
 /// one's, is a version `author`'s peer spent that the peer never receives
 /// ([`note_absorbed_offer`]).
-pub fn later_response(
+pub(super) fn later_response(
     call: &mut Call,
     leg_id: &str,
     dialog: Option<&DialogId>,
@@ -84,7 +84,7 @@ pub(super) fn note_sent(
 
 /// Record that `leg_id`'s peer answered, on its dialog `dialog`, the offer
 /// this stack last sent there (RFC 3264 §4): the peer now holds that offer.
-pub fn note_offer_answered(call: &mut Call, leg_id: &str, dialog: &DialogId) {
+pub(super) fn note_offer_answered(call: &mut Call, leg_id: &str, dialog: &DialogId) {
     if let Some(state) = dialog_session_mut(call, leg_id, Some(dialog)) {
         state.held_description.clone_from(&state.sent_description);
     }

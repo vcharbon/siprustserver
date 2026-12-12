@@ -14,10 +14,9 @@ use crate::effects::{
     HandlerEffects, OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance,
 };
 use crate::rules::capabilities;
-use crate::rules::relay;
+use crate::rules::relay::{self, shown_tag_of};
 
 use super::relay_response::Relaying;
-use super::show_provisional::shown_tag_of;
 use super::snapshot_answer::{snapshot_response_opts, via_response_target};
 use super::{ActionExecutor, Owed, Settle};
 
@@ -139,51 +138,34 @@ impl ActionExecutor<'_> {
                 our_tag: shown_tag_of(&pending).unwrap_or_default(),
                 peer_tag,
             });
-        let later = match &holder {
-            RecordHolder::Retired(_) => None,
-            RecordHolder::Dialog(_) => later_relayed(
+        let leaving = relay::Leaving {
+            body: r.body.clone(),
+            content_type: r.content_type.clone(),
+            headers: transparent_headers,
+        };
+        let leaving = match &holder {
+            RecordHolder::Retired(_) => leaving,
+            RecordHolder::Dialog(answered_on) => relay::continue_on_leg(
                 call,
-                r,
-                &pending,
-                (target_leg, dialog.as_ref()),
-                &transparent_headers,
+                target_leg,
+                dialog.as_ref(),
+                relay::Author::Leg(source_leg_id),
+                relay::Rides::RelayedResponse {
+                    record: &pending,
+                    method: &Method::from_wire(&r.cseq_method),
+                    status,
+                    answered_on,
+                },
+                leaving,
+                self.config.sdp_form.as_ref(),
             ),
         };
-        let (body, content_type, transparent_headers) = match later {
-            Some(relay::LaterResponse::Withholds) => {
-                relay::without_description_in(&r.body, r.content_type.as_ref(), transparent_headers)
-            }
-            _ => (r.body.clone(), r.content_type.clone(), transparent_headers),
-        };
-        let relay_body = match &holder {
-            RecordHolder::Retired(_) => body,
-            RecordHolder::Dialog(_) => {
-                let description =
-                    relay::description_in(&body, content_type.as_ref(), &transparent_headers);
-                relay::continue_on_leg(
-                    call,
-                    target_leg,
-                    dialog.as_ref(),
-                    relay::Author::Leg(source_leg_id),
-                    relay::Carried::answering(&Method::from_wire(&r.cseq_method), status),
-                    answers_relayed_offer(r, &pending, later),
-                    body,
-                    description,
-                    self.config.sdp_form.as_ref(),
-                )
-            }
-        };
-        if let RecordHolder::Dialog(answered_on) = &holder {
-            if answers_sent_offer(r, &pending) {
-                relay::note_offer_answered(call, source_leg_id, answered_on);
-            }
-        }
         let opts = snapshot_response_opts(
             &pending,
             &r.cseq_method,
-            relay_body,
-            content_type,
-            transparent_headers,
+            leaving.body,
+            leaving.content_type,
+            leaving.headers,
             contact,
         );
         let Ok(mut relayed) = generators::generate_relayed_response(status, reason, &opts) else {
@@ -296,59 +278,4 @@ impl ActionExecutor<'_> {
         }
         call::helpers::close_record(call, source_leg_id, holder, r.cseq_num);
     }
-}
-
-/// What `r`, a response to the relayed re-INVITE `pending`, carries toward
-/// the originator on its dialog `on` (`target`'s, `dialog`), its description
-/// stated beside `lines`, once a reliable provisional of that re-INVITE that
-/// left there carried the answer to its offer (RFC 3262 §5): a later
-/// description the originator ignores ([`relay::later_response`]). `None`
-/// before that answer, for any other method or an offerless re-INVITE.
-fn later_relayed(
-    call: &mut Call,
-    r: &Relaying<'_>,
-    pending: &RequestRecord,
-    (target, dialog): (&str, Option<&call::DialogId>),
-    lines: &[sip_message::SipHeader],
-) -> Option<relay::LaterResponse> {
-    let answered = r.cseq_method == "INVITE"
-        && pending.offered
-        && shown_tag_of(pending).is_some_and(|shown| {
-            b2bua_sdk::open_offer::answer_shown(call, &shown, pending.inbound_cseq)
-        });
-    if !answered {
-        return None;
-    }
-    let stated = relay::description_of(&r.body, r.content_type.as_ref(), lines);
-    relay::later_response(call, target, dialog, relay::Author::Leg(&r.source_leg_id), stated)
-}
-
-/// The originator's offer `r`, a response to the relayed request `pending`,
-/// answers (RFC 3264 §6): the one the request carried as it crossed, unread
-/// where it crossed as none the stack could read; none where the response is
-/// a later one the originator ignores (`later`), repeating the session it
-/// holds ([`relay::Answers::Given`]).
-fn answers_relayed_offer<'a>(
-    r: &Relaying<'_>,
-    pending: &'a RequestRecord,
-    later: Option<relay::LaterResponse>,
-) -> relay::Answers<'a> {
-    match pending.offer_crossed.as_deref() {
-        _ if later == Some(relay::LaterResponse::Repeats) => relay::Answers::Given,
-        Some(crossed) => relay::Answers::Crossed(crossed),
-        None if pending.offered && offers_in(&r.cseq_method) => relay::Answers::Unread,
-        None => relay::Answers::Nothing,
-    }
-}
-
-/// Whether `r`, a response to the relayed request `pending`, answers the
-/// offer that request carried to its responder (RFC 3264 §4): a 2xx to an
-/// INVITE, UPDATE or PRACK that carried one.
-fn answers_sent_offer(r: &Relaying<'_>, pending: &RequestRecord) -> bool {
-    pending.offered && (200..300).contains(&r.status) && offers_in(&r.cseq_method)
-}
-
-/// A request of `method` can carry an offer (RFC 3262 §5, RFC 3311 §5.1).
-fn offers_in(method: &str) -> bool {
-    matches!(method, "INVITE" | "UPDATE" | "PRACK")
 }

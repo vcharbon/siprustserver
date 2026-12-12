@@ -110,7 +110,7 @@ impl ActionExecutor<'_> {
                 &id.leg,
                 &dialog,
                 answer,
-                relay::Answers::Offer(offer),
+                relay::Rides::Request { method: &Method::Prack, answers: Some(offer) },
                 self.config.sdp_form.as_ref(),
             ),
             None => answer,

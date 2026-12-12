@@ -13,8 +13,8 @@ use crate::effects::{
     Provenance,
 };
 
-use super::held_description::{later_response, LaterResponse};
-use super::sdp_session::Answers;
+use super::sdp_role::Rides;
+use super::sdp_session::{continue_on_leg, Leaving};
 
 /// Build a UAS response on the a-leg's inbound INVITE (toward alice). `to_tag`
 /// pins the stable a-facing dialog tag; `contact` is stamped only where
@@ -80,29 +80,14 @@ pub fn response_to_a_leg(
     let dialog = to_tag
         .clone()
         .map(|our_tag| call::DialogId { our_tag, peer_tag: call.a_leg_invite.from_tag.clone() });
-    let typed = (content_type.as_ref(), extra_headers.as_slice());
-    let later = later_on_caller_dialog(call, a_leg_invite, dialog.as_ref(), author, &body, typed);
-    let (body, content_type, extra_headers) = match later {
-        Some(LaterResponse::Withholds) => {
-            super::without_description_in(&body, content_type.as_ref(), extra_headers)
-        }
-        _ => (body, content_type, extra_headers),
-    };
-    let description = super::description_in(&body, content_type.as_ref(), &extra_headers);
-    let answers = match (later, a_leg_invite.sdp()) {
-        (Some(LaterResponse::Repeats), _) => Answers::Given,
-        (_, Some(offer)) => Answers::Offer(offer),
-        (_, None) => Answers::Nothing,
-    };
-    let body = super::sdp_session::continue_on_leg(
+    let leaving = Leaving { body, content_type, headers: extra_headers };
+    let Leaving { body, content_type, headers: extra_headers } = continue_on_leg(
         call,
         &a_leg,
         dialog.as_ref(),
         author,
-        super::sdp_session::Carried::of(&Method::Invite, Some(status), false),
-        answers,
-        body,
-        description,
+        Rides::CallerInviteResponse { invite: a_leg_invite, status },
+        leaving,
         // An opening description (the INVITE's own responses) consults no policy.
         &crate::config::AsWritten,
     );
@@ -164,29 +149,6 @@ pub fn response_to_a_leg(
         leg_id: Some("a".to_string()),
         provenance,
     })
-}
-
-/// What a response by `author` to the caller's INVITE, carrying `body` typed
-/// and described as `typed` says, carries on her dialog `dialog` once a
-/// reliable provisional that left there carried the answer to the INVITE's
-/// offer (RFC 3262 §5): her later description is one she ignores
-/// ([`later_response`]). `None` before that answer, for an offerless INVITE,
-/// and where the session she holds is another author's: the response then
-/// answers the INVITE's offer (RFC 3264 §6).
-fn later_on_caller_dialog(
-    call: &mut Call,
-    a_leg_invite: &SipRequest,
-    dialog: Option<&call::DialogId>,
-    author: super::sdp_session::Author<'_>,
-    body: &[u8],
-    (content_type, lines): (Option<&MediaType>, &[MsgHeader]),
-) -> Option<LaterResponse> {
-    a_leg_invite.sdp()?;
-    let cseq = i64::from(a_leg_invite.cseq().seq());
-    let dialog = dialog.filter(|d| b2bua_sdk::open_offer::answer_shown(call, &d.our_tag, cseq))?;
-    let stated = super::description_of(body, content_type, lines);
-    let caller = call.a_leg.leg_id.clone();
-    later_response(call, &caller, Some(dialog), author, stated)
 }
 
 /// Whether a provisional of `status` toward the a-leg's initial INVITE is

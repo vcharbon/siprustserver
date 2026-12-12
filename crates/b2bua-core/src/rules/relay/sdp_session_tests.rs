@@ -6,7 +6,7 @@ use sip_message::header::{HeaderValue, MediaType};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{description_at, DescriptionAt, Method, SipMessage, SipParser, SipStr};
 
-use super::{continue_on_leg, Answers, Author, Carried};
+use super::{continue_crossing, Answers, Author, Carried, Crossing};
 use crate::config::{AsWritten, B2buaConfig, SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::initial_invite::build_initial_call;
 use crate::rules::relay::{adopt_confirmed_dialog, next_origin_in_dialog};
@@ -69,17 +69,9 @@ fn send_in(
     body: &str,
     form: SdpForm,
 ) -> String {
-    let out = continue_on_leg(
-        call,
-        to,
-        None,
-        author,
-        carried,
-        Answers::Nothing,
-        body.as_bytes().to_vec(),
-        Some(DescriptionAt::whole(body.len())),
-        policy(form),
-    );
+    let crossing = Crossing { dialog: None, author, carried, answers: Answers::Nothing };
+    let at = Some(DescriptionAt::whole(body.len()));
+    let out = continue_crossing(call, to, crossing, body.as_bytes().to_vec(), at, policy(form));
     String::from_utf8(out).unwrap()
 }
 
@@ -89,9 +81,8 @@ fn in_f1(c: &mut Call, author: Author<'_>, carried: Carried, body: &str) -> Stri
     let f1 = call::DialogId { our_tag: String::new(), peer_tag: "f1".into() };
     let body = body.as_bytes().to_vec();
     let whole = Some(DescriptionAt::whole(body.len()));
-    let nothing = Answers::Nothing;
-    let out =
-        continue_on_leg(c, "b-1", Some(&f1), author, carried, nothing, body, whole, &AsWritten);
+    let crossing = Crossing { dialog: Some(&f1), author, carried, answers: Answers::Nothing };
+    let out = continue_crossing(c, "b-1", crossing, body, whole, &AsWritten);
     String::from_utf8(out).unwrap()
 }
 
@@ -668,8 +659,9 @@ fn framed(sdp: &str) -> String {
 fn send_framed(call: &mut Call, to: &str, carried: Carried, body: &str) -> String {
     let at = description_at(&mixed(), None, body.as_bytes());
     let bytes = body.as_bytes().to_vec();
-    let (from, nothing) = (Author::Leg("b-2"), Answers::Nothing);
-    let out = continue_on_leg(call, to, None, from, carried, nothing, bytes, at, &AsWritten);
+    let from = Author::Leg("b-2");
+    let crossing = Crossing { dialog: None, author: from, carried, answers: Answers::Nothing };
+    let out = continue_crossing(call, to, crossing, bytes, at, &AsWritten);
     String::from_utf8(out).unwrap()
 }
 
@@ -713,17 +705,13 @@ fn a_description_located_in_another_body_leaves_it_as_written() {
     let at = description_at(&mixed(), None, carol.as_bytes());
     let unread = format!("{carol}--b\r\n");
     let bytes = unread.as_bytes().to_vec();
-    let out = continue_on_leg(
-        &mut c,
-        "a",
-        None,
-        Author::Leg("b-2"),
-        Carried::InDialog,
-        Answers::Nothing,
-        bytes,
-        at,
-        &AsWritten,
-    );
+    let crossing = Crossing {
+        dialog: None,
+        author: Author::Leg("b-2"),
+        carried: Carried::InDialog,
+        answers: Answers::Nothing,
+    };
+    let out = continue_crossing(&mut c, "a", crossing, bytes, at, &AsWritten);
     assert_eq!(String::from_utf8(out).unwrap(), unread);
     assert_eq!((c.a_leg.sdp_session.clone(), c.a_leg.sdp_facts.clone()), held);
 }

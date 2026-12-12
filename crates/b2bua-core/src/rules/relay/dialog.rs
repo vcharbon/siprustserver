@@ -4,9 +4,9 @@
 //! Decision-supplied address *refusal* does NOT live here — see
 //! [`super::address`] (dialog text was already admitted by the inbound parser).
 
-use call::{Dialog, Leg};
+use call::{Dialog, Leg, RequestRecord};
 use sip_message::generators;
-use sip_message::header::{HeaderValue, HostPort, Uri};
+use sip_message::header::{HeaderValue, HostPort, To, Uri};
 use sip_message::{SipRequest, SipStr};
 
 /// The generators' `StackDialog` input for dialog `d` of `leg`: the Call-ID
@@ -31,6 +31,14 @@ pub fn received_on(req: &SipRequest) -> Option<call::DialogId> {
         our_tag: req.to().tag().unwrap_or_default().to_string(),
         peer_tag: req.from().tag()?.to_string(),
     })
+}
+
+/// The tag this stack showed the originator of `pending` — its own on the
+/// dialog the response is relayed into, read off the originator's `To` (RFC
+/// 3261 §12.2.1.1), which the relayed response echoes verbatim and the
+/// originator's PRACK names again. `None` when that `To` names no tag.
+pub(crate) fn shown_tag_of(pending: &RequestRecord) -> Option<String> {
+    To::parse(&SipStr::owned(&pending.source_to)).ok().and_then(|to| to.tag().map(str::to_string))
 }
 
 /// A dialog sequence number `call` keeps as an `i64`, as a CSeq header

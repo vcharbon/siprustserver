@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::leg::Leg;
+
 /// The session state of one dialog of a leg: the leg's own dialog (the one
 /// its opening INVITE created, then the confirmed one), or an early dialog
 /// keeping its own until one confirms. Empty until the first description
@@ -133,6 +135,16 @@ pub struct PeerDescribed {
     /// For each of them, its position in the description as it left, put in
     /// the stream order of the author it went back to.
     pub order: Vec<Option<u32>>,
+}
+
+impl Leg {
+    /// Whether this stack has sent a session description on the leg's own
+    /// dialog ([`Leg::sdp_session`]): that dialog carries a session the
+    /// stack stated, which the stack's next description there continues
+    /// (RFC 3264 §8).
+    pub fn has_stated_session(&self) -> bool {
+        self.sdp_session.sent_origin.is_some()
+    }
 }
 
 impl DialogSdpSession {

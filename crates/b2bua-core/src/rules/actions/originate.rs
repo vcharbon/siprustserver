@@ -212,6 +212,16 @@ impl ActionExecutor<'_> {
         let description = relay::description_in(body, content_type.as_ref(), &extra);
         let capabilities =
             capabilities::for_reinvite(call, leg_id, creating.as_ref(), description.is_some());
+        let leaving = relay::Leaving { body: body.to_vec(), content_type, headers: extra };
+        let relay::Leaving { body, content_type, headers: extra } = relay::continue_on_leg(
+            call,
+            leg_id,
+            Some(&dialog.id()),
+            author,
+            relay::Rides::Request { method: &Method::Invite, answers: None },
+            leaving,
+            self.config.sdp_form.as_ref(),
+        );
         let opts = GenerateInDialogRequestOpts {
             via: Some(relay::leg_via(
                 self.config,
@@ -226,17 +236,7 @@ impl ActionExecutor<'_> {
                 branch.clone(),
             )),
             contact: relay::leg_contact(call, leg_id),
-            body: relay::continue_on_leg(
-                call,
-                leg_id,
-                Some(&dialog.id()),
-                author,
-                relay::Carried::InDialog,
-                relay::Answers::Nothing,
-                body.to_vec(),
-                description,
-                self.config.sdp_form.as_ref(),
-            ),
+            body,
             content_type,
             cseq: Some(relay::wire_cseq(outbound_cseq)),
             extra_headers: extra,
@@ -388,7 +388,16 @@ impl ActionExecutor<'_> {
             return;
         };
         let gen_dialog = relay::to_gen_dialog(leg, &dialog);
-        let description = relay::description_in(body, content_type.as_ref(), &extra_headers);
+        let leaving = relay::Leaving { body: body.to_vec(), content_type, headers: extra_headers };
+        let relay::Leaving { body, content_type, headers: extra_headers } = relay::continue_on_leg(
+            call,
+            leg_id,
+            Some(&dialog.id()),
+            author,
+            relay::Rides::Request { method: &Method::from_wire(method), answers: None },
+            leaving,
+            self.config.sdp_form.as_ref(),
+        );
         let opts = GenerateInDialogRequestOpts {
             via: Some(relay::leg_via(
                 self.config,
@@ -404,17 +413,7 @@ impl ActionExecutor<'_> {
             )),
             contact: relay::leg_contact(call, leg_id),
             cseq: Some(relay::wire_cseq(outbound_cseq)),
-            body: relay::continue_on_leg(
-                call,
-                leg_id,
-                Some(&dialog.id()),
-                author,
-                relay::Carried::of(&Method::from_wire(method), None, true),
-                relay::Answers::Nothing,
-                body.to_vec(),
-                description,
-                self.config.sdp_form.as_ref(),
-            ),
+            body,
             content_type,
             extra_headers,
             ..Default::default()
