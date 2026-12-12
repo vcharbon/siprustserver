@@ -78,6 +78,7 @@ export const RFC_SECTIONS: ReadonlyArray<{ readonly name: RfcSection; readonly r
       Capability.capabilitySetRelayedPastRelease,
       Capability.methodNotAllowedStatesAllow,
       Capability.failureFinalAllowEventsRelayed,
+      Capability.inDialogSupportedRelayed,
       Capability.capabilitySetAddedByStack,
       Capability.locallyAnsweredNonInviteAdvertisement,
       Capability.capabilitySetInertOnTransactionDerived,

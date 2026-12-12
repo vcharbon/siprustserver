@@ -5,8 +5,9 @@
  * §20 marks them mandatory or not applicable.
  */
 import { delta, is, itemsOf, itemsRemoved, onlyReplayed } from "@sip/delta-rules/header-items"
-import { allHanded, drivenIn } from "@sip/delta-rules/provenance"
-import { isRequest, statusOf } from "@sip/delta-rules/scope"
+import { allHanded, amongInboundValues, drivenIn } from "@sip/delta-rules/provenance"
+import { legRunFacts, type RunFacts } from "@sip/delta-rules/run-facts"
+import { inDialogRequest, isRequest, statusOf } from "@sip/delta-rules/scope"
 import type { Probe } from "@sip/pipeline"
 import { ADVERTISEMENT } from "./header-lists.js"
 import type { RfcRow } from "./row.js"
@@ -52,6 +53,37 @@ export const failureFinalAllowEventsRelayed: RfcRow = {
     const status = statusOf(h.scope, "INVITE")
     return status !== undefined && status >= 300 && onlyReplayed(h) && allHanded(h, itemsOf(h, "replayed"))
   }
+}
+
+/**
+ * Whether `h` rides an in-dialog request, or a 2xx answering a request its
+ * leg's party sent on a dialog (a To tag, RFC 3261 §12.2.1.1): the request of
+ * the 2xx's CSeq the party sent last before it.
+ */
+const onInDialogExchange = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
+  if (inDialogRequest(h.scope)) return true
+  const status = statusOf(h.scope)
+  if (status === undefined || status < 200 || status >= 300) return false
+  const leg = legRunFacts(facts, h.step)
+  const answer = leg?.received.find((r) => r.step === h.step && r.status === status)
+  const request = leg?.sent.findLast((s) =>
+    s.method !== undefined && s.cseq === answer?.cseq && s.cseqMethod === answer?.cseqMethod &&
+    (s.atUs ?? 0) <= (answer?.atUs ?? 0)
+  )
+  return request?.toTag !== undefined
+}
+
+export const inDialogSupportedRelayed: RfcRow = {
+  id: "in-dialog-supported-relayed",
+  on: { kind: "header", family: ["supported"] },
+  rfc: "RFC 3261 §20.37",
+  why:
+    "A Supported the replay carries on an in-dialog request, or the 2xx to one, where the " +
+    "capture's carried none, each line the peer's own as handed in and driven: the sender's " +
+    "advertisement relayed (RFC 3261 §20.37). Any other line, or a message outside a dialog, " +
+    "stays visible.",
+  header: (h, { facts }) =>
+    onlyReplayed(h) && h.driven === true && amongInboundValues(h, h.replayed) && onInDialogExchange(h, facts)
 }
 
 export const capabilitySetAddedByStack: RfcRow = {
