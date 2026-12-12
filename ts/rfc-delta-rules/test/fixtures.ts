@@ -1031,11 +1031,55 @@ const answering200: Classifier.Reception = { status: 200, cseqMethod: "INVITE", 
 /** The caller of leg A sent her INVITE, CSeq 1. */
 const CALLER_INVITED = { A: [{ step: "s1", method: "INVITE", cseqMethod: "INVITE", cseq: 1 }] }
 
+/**
+ * Leg B's callee took the INVITE (CSeq 1) at s3 and sent a reliable 180,
+ * RSeq 1, at s5; the flow expects the CANCEL at s10. A PRACK no step claimed,
+ * its RAck `rack`, reached the callee first; `cancelled: false` leaves the
+ * CANCEL out of the run.
+ */
+const prackAheadOfCancel = (
+  o: { readonly rack?: { readonly rseq: number; readonly cseq: number; readonly method: string }; readonly cancelled?: boolean } = {}
+): RfcFacts =>
+  ranWith({ s3: "B", s5: "B", s10: "B" }, {
+    receptions: {
+      B: [
+        { step: "s3", method: "INVITE", cseqMethod: "INVITE", cseq: 1 },
+        { method: "PRACK", cseqMethod: "PRACK", cseq: 2, rack: o.rack ?? { rseq: 1, cseq: 1, method: "INVITE" } },
+        ...(o.cancelled === false ? [] : [{ step: "s10", method: "CANCEL", cseqMethod: "CANCEL", cseq: 1 }])
+      ]
+    },
+    sent: { B: [{ step: "s5", status: 180, cseqMethod: "INVITE", cseq: 1, rseq: 1 }] }
+  })
+const inPlaceOfCancel = (observed: string) => shape({ shape: "method-substitution", expected: "CANCEL", observed }, undefined, "s10")
+
 const SHAPE: ReadonlyArray<RfcFixture> = [
   {
     id: "prack-automatic-stray",
-    named: [{ probe: shape({ shape: "extra-message", method: "PRACK" }) }],
-    visible: [{ defect: "an UPDATE the flow never scripted", leftTo: undefined, probe: shape({ shape: "extra-message", method: "UPDATE" }) }]
+    named: [
+      { probe: shape({ shape: "extra-message", method: "PRACK" }) },
+      { probe: inPlaceOfCancel("PRACK"), facts: prackAheadOfCancel() }
+    ],
+    visible: [
+      { defect: "an UPDATE the flow never scripted", leftTo: undefined, probe: shape({ shape: "extra-message", method: "UPDATE" }) },
+      {
+        defect: "a PRACK where the CANCEL was due, the CANCEL never arriving",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ cancelled: false })
+      },
+      {
+        defect: "an UPDATE where the CANCEL was due, the CANCEL arriving after it",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("UPDATE"),
+        facts: prackAheadOfCancel()
+      },
+      {
+        defect: "a PRACK whose RAck names no reliable provisional the leg sent",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ rack: { rseq: 2, cseq: 1, method: "INVITE" } })
+      }
+    ]
   },
   {
     id: "bye-teardown-cross-stray",

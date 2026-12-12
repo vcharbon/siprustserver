@@ -52,6 +52,17 @@ describe("receptionsOf", () => {
     expect(got.has("B")).toBe(false)
   })
 
+  it("states a reliable provisional's RSeq and a PRACK's RAck (RFC 3262 §7.1, §7.2)", () => {
+    const reliable = line(crlf(["SIP/2.0 180 Ringing", "CSeq: 1 INVITE", "RSeq: 7", "Content-Length: 0", ""]))
+    const prack = line(crlf(["PRACK sip:t@192.0.2.2 SIP/2.0", "CSeq: 2 PRACK", "RAck: 7 1 INVITE", "Content-Length: 0", ""]))
+    const unreadable = line(crlf(["PRACK sip:t@192.0.2.2 SIP/2.0", "CSeq: 3 PRACK", "RAck: 7 INVITE", "Content-Length: 0", ""]))
+    expect(receptionsOf(new Map([["A", [reliable, prack, unreadable]]])).get("A")).toEqual([
+      { atUs: 0, status: 180, cseqMethod: "INVITE", cseq: 1, rseq: 7 },
+      { atUs: 0, method: "PRACK", cseqMethod: "PRACK", cseq: 2, rack: { rseq: 7, cseq: 1, method: "INVITE" } },
+      { atUs: 0, method: "PRACK", cseqMethod: "PRACK", cseq: 3 }
+    ])
+  })
+
   it("leaves retransmissions out", () => {
     const got = receptionsOf(new Map([["A", [notify("active", "SIP/2.0 100 Trying", "s11"), notify("active", "SIP/2.0 100 Trying", undefined, true)]]]))
     expect(got.get("A")).toHaveLength(1)
