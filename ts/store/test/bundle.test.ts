@@ -192,16 +192,16 @@ describe("Bundle.read", () => {
     expect(cells.get("case15")!.sourceFault).toEqual(source)
     expect(cells.get("case15")!.rfcGating).toEqual(0)
 
-    // A clean verdict the header gate refused reads the header row no rule
-    // accepts in the header form, past the declared one, its header named.
+    // A clean verdict the header gate refused reads every header row no rule
+    // accepts in the header form, past the declared one, each header named.
     expect(cells.get("case16")!.mainError).toEqual({
       kind: "failure",
       rule: "header lost: x-route-tag on 404 to INVITE",
       rfc: null,
       step: "s5",
       expected: null,
-      detail: "header lost: x-route-tag on 404 to INVITE",
-      headers: ["x-route-tag"]
+      detail: "header lost: x-route-tag on 404 to INVITE; header changed: organization on BYE (Organization: a → Organization: b)",
+      headers: ["x-route-tag", "organization"]
     })
   })
 
