@@ -1040,7 +1040,8 @@ const RACK_1 = { rseq: 1, cseq: 1, method: "INVITE" }
  * Each option changes one thing: `prack` and `provisional` override fields of
  * that PRACK and of that 180; `cancel` has the CANCEL claimed by another step,
  * by none, or left out of the run; `earlier` are received after the INVITE and
- * before the PRACK, `later` after the PRACK and before the CANCEL.
+ * before the PRACK, `later` after the PRACK and before the CANCEL, `trailing`
+ * after the CANCEL.
  */
 const prackAheadOfCancel = (
   o: {
@@ -1049,6 +1050,7 @@ const prackAheadOfCancel = (
     readonly cancel?: "s11" | "unclaimed" | "absent"
     readonly earlier?: ReadonlyArray<Classifier.Reception>
     readonly later?: ReadonlyArray<Classifier.Reception>
+    readonly trailing?: ReadonlyArray<Classifier.Reception>
   } = {}
 ): RfcFacts => {
   const cancel: Classifier.Reception = { method: "CANCEL", cseqMethod: "CANCEL", cseq: 1, atUs: 400_000 }
@@ -1061,7 +1063,8 @@ const prackAheadOfCancel = (
         { method: "PRACK", cseqMethod: "PRACK", cseq: 2, toTag: "b1", atUs: 300_000, rack: RACK_1, ...o.prack },
         ...(o.later ?? []),
         ...claimed,
-        ...(o.cancel === "unclaimed" ? [cancel] : [])
+        ...(o.cancel === "unclaimed" ? [cancel] : []),
+        ...(o.trailing ?? [])
       ]
     },
     sent: { B: [{ step: "s5", status: 180, cseqMethod: "INVITE", cseq: 1, rseq: 1, toTag: "b1", atUs: 200_000, ...o.provisional }] }
@@ -1081,7 +1084,20 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
       { probe: strayPrack("serviced-stray"), facts: prackAheadOfCancel() },
       { probe: strayPrack("extra-message"), facts: prackAheadOfCancel() },
       { probe: shape({ shape: "extra-message", method: "PRACK" }, undefined, "s10"), facts: prackAheadOfCancel() },
-      { probe: inPlaceOfCancel("PRACK"), facts: prackAheadOfCancel() }
+      { probe: inPlaceOfCancel("PRACK"), facts: prackAheadOfCancel() },
+      {
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({
+          earlier: [{ step: "s7", method: "PRACK", cseqMethod: "PRACK", cseq: 2, toTag: "b1", atUs: 250_000, rack: { ...RACK_1, rseq: 5 } }],
+          prack: { cseq: 3 }
+        })
+      },
+      {
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({
+          trailing: [{ method: "PRACK", cseqMethod: "PRACK", cseq: 3, toTag: "b1", atUs: 450_000, rack: { ...RACK_1, rseq: 5 } }]
+        })
+      }
     ],
     visible: [
       { defect: "an UPDATE the flow never scripted", leftTo: undefined, probe: shape({ shape: "extra-message", method: "UPDATE" }) },
