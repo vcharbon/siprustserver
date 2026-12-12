@@ -40,6 +40,7 @@ export interface Decision {
     | "excluded-sut-invalid"
     | "declared-negative"
     | "case-refused"
+    | "accepted-on-replay"
   /** Which side the cut's SUT set put the charged emitter on. */
   readonly side: ChargedSide
   /** Why, in the words a human reads on stderr. */
@@ -61,11 +62,18 @@ export interface Merged {
    * re-takes the cut, so a case that later materializes re-surfaces its hits.
    */
   readonly caseRefused: ReadonlyArray<Decision>
+  /**
+   * Hits charging the platform under a rule whose every answer a replaying
+   * platform can give is accepted by a delta rule every lane shares: the
+   * replay is ruled by that rule, so neither the document nor an entry answers
+   * the hit.
+   */
+  readonly acceptedOnReplay: ReadonlyArray<Decision>
 }
 
 /** What the cut says about the call a hit sits on, where that settles the hit. */
 export interface CutVerdict {
-  readonly outcome: "outside-cut" | "excluded-sut-invalid" | "declared-negative" | "case-refused"
+  readonly outcome: "outside-cut" | "excluded-sut-invalid" | "declared-negative" | "case-refused" | "accepted-on-replay"
   readonly reason: string
 }
 
@@ -171,7 +179,8 @@ export const mergeCensus = (
     outsideCut: of("outside-cut"),
     sutInvalid: of("excluded-sut-invalid"),
     declaredNegative: of("declared-negative"),
-    caseRefused: of("case-refused")
+    caseRefused: of("case-refused"),
+    acceptedOnReplay: of("accepted-on-replay")
   }
 }
 
