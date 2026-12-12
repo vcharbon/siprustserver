@@ -1,14 +1,19 @@
-//! The session descriptions exchanged on one leg's dialog, as far as the
-//! stack keeps them ([`LegSdpSession`]): whose session the dialog carries,
+//! The session descriptions exchanged on one leg, as far as the stack keeps
+//! them. Per dialog ([`DialogSdpSession`]): whose session the dialog carries,
 //! what the stack last stated in it, and enough for a description from
 //! another author to continue that session (RFC 3264 §8) and for the peer's
-//! own descriptions to go back in that author's stream order.
+//! own descriptions to go back in that author's stream order. Per leg
+//! ([`LegSdpFacts`]): what the leg's peer described and opened, whichever of
+//! the leg's dialogs it rode.
 
 use serde::{Deserialize, Serialize};
 
-/// A leg's session state. Empty until the first description crosses the leg.
+/// The session state of one dialog of a leg: the leg's own dialog (the one
+/// its opening INVITE created, then the confirmed one), or an early dialog
+/// keeping its own until one confirms. Empty until the first description
+/// crosses the dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LegSdpSession {
+pub struct DialogSdpSession {
     /// The `o=` value of the last description this stack sent on the leg.
     pub sent_origin: Option<String>,
     /// The `m=` values of that description, in order.
@@ -36,13 +41,6 @@ pub struct LegSdpSession {
     /// answered on the dialog repeats it (RFC 3261 §13.2.1).
     #[serde(default)]
     pub held_description: Option<Box<SentDescription>>,
-    /// The `o=` value of the last offer this leg's peer made that the stack
-    /// answered itself — refused (a glare 491 or 500) or answered locally —
-    /// or of its last description a response carried where the far party
-    /// ignores any, so no other leg received it: a version the peer spent
-    /// that the far parties never saw.
-    #[serde(default)]
-    pub absorbed_origin: Option<String>,
     /// Where that description restated another author's: for each of its
     /// m-lines, the position of the author's stream it carries (`None` for a
     /// slot kept rejected). Empty when it left as its author wrote it.
@@ -50,21 +48,14 @@ pub struct LegSdpSession {
     /// The leg whose peer wrote the description `sent_slots` restated: only a
     /// description going back to that leg is put in its stream order.
     pub sent_slots_author: Option<String>,
-    /// For that restatement: [`exchanges_opened`](Self::exchanges_opened) at
-    /// the time and the `o=` value of the description it was made from.
-    /// Unless [`restated_in_place`](Self::restated_in_place), the same
-    /// author's same version in no newer exchange of the peer is a repeat,
-    /// restated at the same version; only a response by that author can
-    /// repeat the recorded key.
+    /// For that restatement: the leg's
+    /// [`exchanges_opened`](LegSdpFacts::exchanges_opened) at the time and
+    /// the `o=` value of the description it was made from. Unless
+    /// [`restated_in_place`](Self::restated_in_place), the same author's same
+    /// version in no newer exchange of the peer is a repeat, restated at the
+    /// same version; only a response by that author can repeat the recorded
+    /// key.
     pub restated_from: Option<String>,
-    /// Offer/answer exchanges the leg's peer opened, counted on receipt: each
-    /// INVITE, offerless included, not meeting glare, and each UPDATE with a
-    /// description meeting no UPDATE of that peer awaiting its final and no
-    /// open INVITE offer (`b2bua_sdk::open_offer`). An
-    /// increment means only that the next restatement on the leg is a new
-    /// version, unless [`restated_in_place`](Self::restated_in_place); it
-    /// does not mean an offer arrived or was accepted.
-    pub exchanges_opened: u32,
     /// The leg whose peer's own session the dialog carries; `None` when it is
     /// a session this stack opened (or none yet).
     pub session_author: Option<String>,
@@ -74,10 +65,6 @@ pub struct LegSdpSession {
     /// restatement): the author's own next description no longer continues
     /// the versions the peer holds and is restated too.
     pub restated: bool,
-    /// This stack has restated a description on this leg at least once, other
-    /// than mending its session author's own `o=` break (RFC 3264 §8). Never
-    /// cleared: a call with any such leg has had a restatement.
-    pub has_restated: bool,
     /// Every restatement on the dialog since [`restated`](Self::restated) was
     /// set restated its session author's own description under that
     /// session's sess-id (a mended `o=` break, a version gap closed): the
@@ -90,11 +77,39 @@ pub struct LegSdpSession {
     /// the dialog, as the author wrote it.
     #[serde(default)]
     pub author_origin: Option<String>,
+}
+
+/// What the stack keeps of a leg's session descriptions across its dialogs:
+/// one value for the leg, whichever dialog a description rode. Empty until
+/// the leg's peer describes or opens something.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegSdpFacts {
+    /// Offer/answer exchanges the leg's peer opened, counted on receipt: each
+    /// INVITE, offerless included, not meeting glare, and each UPDATE with a
+    /// description meeting no UPDATE of that peer awaiting its final and no
+    /// open INVITE offer (`b2bua_sdk::open_offer`). An
+    /// increment means only that the next restatement on the leg is a new
+    /// version, unless
+    /// [`restated_in_place`](DialogSdpSession::restated_in_place); it does
+    /// not mean an offer arrived or was accepted.
+    pub exchanges_opened: u32,
     /// The last description this leg's peer wrote that left on another leg:
     /// the description an answer to the peer's offer is laid on (RFC 3264 §6).
     /// `None` where the peer's last one could not be read.
     #[serde(default)]
     pub peer_described: Option<Box<PeerDescribed>>,
+    /// The `o=` value of the last offer this leg's peer made that the stack
+    /// answered itself — refused (a glare 491 or 500) or answered locally —
+    /// or of its last description a response carried where the far party
+    /// ignores any, so no other leg received it: a version the peer spent
+    /// that the far parties never saw.
+    #[serde(default)]
+    pub absorbed_origin: Option<String>,
+    /// This stack has restated a description on this leg at least once, in
+    /// any of its dialogs, other than mending its session author's own `o=`
+    /// break (RFC 3264 §8). Never cleared: a call with any such leg has had a
+    /// restatement.
+    pub has_restated: bool,
 }
 
 /// A description this stack sent on a dialog, as it left.
@@ -120,7 +135,7 @@ pub struct PeerDescribed {
     pub order: Vec<Option<u32>>,
 }
 
-impl LegSdpSession {
+impl DialogSdpSession {
     /// The `o=` value the session author's own sequence on the dialog last
     /// reached: its own where every restatement there kept to its own
     /// description, the one the stack last sent otherwise.

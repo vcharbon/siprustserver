@@ -12,7 +12,7 @@ use super::owed_answer::OwedAnswer;
 use super::pending_target::PendingTarget;
 use super::queued_request::{Behind, Queued, QueuedRequest};
 use super::request_record::RequestRecord;
-use super::sdp_session::LegSdpSession;
+use super::sdp_session::DialogSdpSession;
 use super::subscription::Subscription;
 
 /// Direction of an original relayed request.
@@ -155,8 +155,9 @@ pub struct Dialog {
     /// something inside it before its leg is confirmed: each early dialog of a
     /// fork is its own offer/answer exchange (RFC 3261 §12.1.2, RFC 3264 §4),
     /// and the one that confirms hands this state to its leg. `None` while the
-    /// dialog carries what the leg's opening INVITE stated.
-    pub sdp_session: Option<LegSdpSession>,
+    /// dialog carries what the leg's opening INVITE stated. The leg's facts
+    /// ([`LegSdpFacts`](super::sdp_session::LegSdpFacts)) stay the leg's.
+    pub sdp_session: Option<DialogSdpSession>,
     /// The offer the dialog's responder made that this side still owes an
     /// answer to, and the message that carries it (RFC 3264 §4); `None` when
     /// nothing is owed. A fact of the session: the offer opens in one

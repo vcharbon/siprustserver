@@ -83,6 +83,7 @@ pub fn build_initial_call(
         in_session_timer: None,
         messages: Default::default(),
         sdp_session: Default::default(),
+        sdp_facts: Default::default(),
     };
     let a_leg_invite = ALegInviteSnapshot {
         uri: invite.request_uri().to_string(),

@@ -168,5 +168,5 @@ fn an_authors_own_skip_leaves_as_written() {
     );
     let skipped = sdp("bob 1 4 IN IP4 192.0.2.2", 20004);
     assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &skipped), skipped);
-    assert!(!c.a_leg.sdp_session.restated && !c.a_leg.sdp_session.has_restated);
+    assert!(!c.a_leg.sdp_session.restated && !c.a_leg.sdp_facts.has_restated);
 }

@@ -126,8 +126,8 @@ fn a_stack_description_at_the_next_version_is_no_restatement() {
 #[test]
 fn the_calls_restatement_is_recorded_on_the_leg_it_crossed() {
     let (c, _) = restated_once(SdpForm::AsWritten);
-    assert!(c.a_leg.sdp_session.has_restated, "the caller's leg carried a restatement");
-    assert!(c.b_legs.iter().all(|l| !l.sdp_session.has_restated));
+    assert!(c.a_leg.sdp_facts.has_restated, "the caller's leg carried a restatement");
+    assert!(c.b_legs.iter().all(|l| !l.sdp_facts.has_restated));
 }
 
 /// A restatement inside an early dialog whose fork then loses stays the
@@ -147,7 +147,7 @@ fn a_restatement_in_a_losing_fork_stays_the_calls() {
         };
     }
     call::testkit::stage_leg(&mut c.b_legs[0], LegState::Confirmed);
-    assert!(c.b_legs[0].sdp_session.has_restated, "the confirmed leg keeps the call's fact");
+    assert!(c.b_legs[0].sdp_facts.has_restated, "the confirmed leg keeps the call's fact");
     send(
         &mut c,
         "a",
@@ -166,8 +166,8 @@ fn a_restatement_in_a_losing_fork_stays_the_calls() {
     assert_eq!(out, in_form("dave 4 2 IN IP4 192.0.2.4", 40002));
 }
 
-/// The leg's own state, set aside while a description crosses one of its early
-/// dialogs, still states the call's restatement.
+/// The leg's restatement fact states the call's restatement to a description
+/// crossing one of its early dialogs, that dialog holding its own state.
 #[test]
 fn the_calls_restatement_is_read_through_an_early_dialog() {
     let mut c = forked();
@@ -187,7 +187,7 @@ fn the_calls_restatement_is_read_through_an_early_dialog() {
         String::from_utf8(out).unwrap()
     };
     relay_in_f1(&mut c, 2, SdpForm::AsWritten);
-    c.b_legs[0].sdp_session.has_restated = true;
+    c.b_legs[0].sdp_facts.has_restated = true;
     assert_eq!(
         relay_in_f1(&mut c, 3, SdpForm::Canonical),
         in_form("alice 1 3 IN IP4 192.0.2.1", 10002)

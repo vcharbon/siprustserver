@@ -273,6 +273,7 @@ pub(super) fn b_leg_pending() -> Leg {
         in_session_timer: None,
         messages: Default::default(),
         sdp_session: Default::default(),
+        sdp_facts: Default::default(),
     }
 }
 

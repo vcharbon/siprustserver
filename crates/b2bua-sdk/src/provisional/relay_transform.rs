@@ -19,7 +19,7 @@ pub fn relay_transform(ctx: &RuleContext) -> MessageTransform {
 /// than its author's sequence there reached: the same five `o=` identity
 /// fields, a smaller sess-version. Where the stack mended the callee's own
 /// `o=` break there, that sequence is the callee's own
-/// ([`call::LegSdpSession::authors_last_origin`]).
+/// ([`call::DialogSdpSession::authors_last_origin`]).
 fn goes_back_a_version(ctx: &RuleContext) -> bool {
     let Some(resp) = ctx.response() else { return false };
     let Some(now) = resp.sdp().and_then(parse_origin) else { return false };

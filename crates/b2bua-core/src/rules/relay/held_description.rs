@@ -13,10 +13,10 @@
 //! another author (a destination rerouted to behind that answer) it answers
 //! the INVITE's offer as a first response does.
 
-use call::{Call, DialogId, LegSdpSession, SentDescription};
+use call::{Call, DialogId, DialogSdpSession, SentDescription};
 use sip_message::{parse_origin, parse_origin_value};
 
-use super::sdp_dialogs::{dialog_state, dialog_state_mut};
+use super::sdp_dialogs::{dialog_session, dialog_session_mut};
 use super::sdp_session::{note_absorbed_offer, Author};
 
 /// What a later response to an INVITE whose offer the peer already holds the
@@ -44,7 +44,7 @@ pub fn later_response(
     author: Author<'_>,
     sdp: Option<&[u8]>,
 ) -> Option<LaterResponse> {
-    let state = dialog_state(call, leg_id, dialog)?;
+    let state = dialog_session(call, leg_id, dialog)?;
     let held = state.held_description.as_ref().filter(|h| h.author.as_deref() == author.leg())?;
     let later = if state.sent_description.as_ref() == Some(held) {
         LaterResponse::Repeats
@@ -67,7 +67,7 @@ pub fn later_response(
 /// dialog whose session state is `state`: the description the peer holds too
 /// where it `completes` an exchange, an answer to the peer's offer.
 pub(super) fn note_sent(
-    state: &mut LegSdpSession,
+    state: &mut DialogSdpSession,
     bytes: &[u8],
     author: Author<'_>,
     completes: bool,
@@ -85,7 +85,7 @@ pub(super) fn note_sent(
 /// Record that `leg_id`'s peer answered, on its dialog `dialog`, the offer
 /// this stack last sent there (RFC 3264 §4): the peer now holds that offer.
 pub fn note_offer_answered(call: &mut Call, leg_id: &str, dialog: &DialogId) {
-    if let Some(state) = dialog_state_mut(call, leg_id, Some(dialog)) {
+    if let Some(state) = dialog_session_mut(call, leg_id, Some(dialog)) {
         state.held_description.clone_from(&state.sent_description);
     }
 }

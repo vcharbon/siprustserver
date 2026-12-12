@@ -147,6 +147,7 @@ fn the_decoded_call_keeps_the_dialog_restated_after_a_break() {
     let codec = MsgpackCodec::new();
     let mut decoded = codec.decode(&codec.encode(&c).unwrap()).unwrap();
     assert_eq!(decoded.a_leg.sdp_session, c.a_leg.sdp_session);
+    assert_eq!(decoded.a_leg.sdp_facts, c.a_leg.sdp_facts);
     let out = from_bob(&mut decoded, "bob 202 9 IN IP4 192.0.2.2", 20004);
     assert_eq!(out, sdp("bob 202 7 IN IP4 192.0.2.2", 20004));
 }

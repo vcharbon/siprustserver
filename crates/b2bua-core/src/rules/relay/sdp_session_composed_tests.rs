@@ -10,7 +10,7 @@ const COMPOSED: &str = "b2bua 7 7 IN IP4 192.0.2.9";
 /// [`forked`] whose INVITE carried no description: `b-1` holds no session.
 fn offerless() -> Call {
     let mut c = forked();
-    c.b_legs[0].sdp_session = call::LegSdpSession::default();
+    c.b_legs[0].sdp_session = call::DialogSdpSession::default();
     c
 }
 

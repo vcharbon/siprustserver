@@ -110,6 +110,19 @@ fn a_relay_or_a_dialog_state_is_compared() {
     assert!(!same_state(&before, &ending), "a dialog ending");
 }
 
+/// A leg's session descriptions are compared: its dialog's session state and
+/// its facts across dialogs.
+#[test]
+fn a_legs_session_state_and_facts_are_compared() {
+    let before = call();
+    let mut stated = before.clone();
+    stated.a_leg.sdp_session.sent_origin = Some("bob 202 9 IN IP4 203.0.113.42".into());
+    assert!(!same_state(&before, &stated), "the dialog's session state");
+    let mut opened = before.clone();
+    opened.a_leg.sdp_facts.exchanges_opened += 1;
+    assert!(!same_state(&before, &opened), "the leg's facts");
+}
+
 /// A retired dialog's records are compared as a live dialog's: its keepalive
 /// is exempt, any other record compared.
 #[test]

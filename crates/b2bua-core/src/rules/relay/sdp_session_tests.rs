@@ -460,9 +460,9 @@ fn an_update_before_the_prack_opens_an_exchange() {
 fn an_update_inside_the_peers_open_offer_invite_opens_no_exchange() {
     let mut c = spliced();
     peer_relays(&mut c, "a", "INVITE", true);
-    let opened = c.a_leg.sdp_session.exchanges_opened;
+    let opened = c.a_leg.sdp_facts.exchanges_opened;
     peer_sends(&mut c, "a", "UPDATE", true);
-    assert_eq!(c.a_leg.sdp_session.exchanges_opened, opened);
+    assert_eq!(c.a_leg.sdp_facts.exchanges_opened, opened);
 }
 
 /// Once a reliable provisional shown on the peer's face carried the answer to
@@ -478,9 +478,9 @@ fn an_update_after_a_reliable_answer_to_the_peers_invite_opens_an_exchange() {
     shown.responder_sdp = true;
     shown.shown.as_mut().expect("shown").carried_sdp = true;
     c.provisionals.push(shown);
-    let opened = c.a_leg.sdp_session.exchanges_opened;
+    let opened = c.a_leg.sdp_facts.exchanges_opened;
     peer_sends(&mut c, "a", "UPDATE", true);
-    assert_eq!(c.a_leg.sdp_session.exchanges_opened, opened + 1);
+    assert_eq!(c.a_leg.sdp_facts.exchanges_opened, opened + 1);
 }
 
 /// A second UPDATE offer of the peer while its first is pending (RFC 3311
@@ -489,9 +489,9 @@ fn an_update_after_a_reliable_answer_to_the_peers_invite_opens_an_exchange() {
 fn an_update_inside_the_peers_open_update_opens_no_exchange() {
     let mut c = spliced();
     peer_relays(&mut c, "a", "UPDATE", true);
-    let opened = c.a_leg.sdp_session.exchanges_opened;
+    let opened = c.a_leg.sdp_facts.exchanges_opened;
     peer_sends(&mut c, "a", "UPDATE", true);
-    assert_eq!(c.a_leg.sdp_session.exchanges_opened, opened);
+    assert_eq!(c.a_leg.sdp_facts.exchanges_opened, opened);
 }
 
 /// The final to the peer's re-INVITE repeating the description the author
@@ -696,8 +696,8 @@ fn a_framed_description_restated_restates_its_parts_length() {
 }
 
 /// A description located in another body than the one leaving is no part's
-/// content there: the body leaves as it came, the leg's session state as it
-/// stood.
+/// content there: the body leaves as it came, the leg's session state and
+/// facts as they stood.
 #[test]
 fn a_description_located_in_another_body_leaves_it_as_written() {
     let mut c = call();
@@ -708,7 +708,7 @@ fn a_description_located_in_another_body_leaves_it_as_written() {
         Carried::Opening,
         &sdp("bob 202 1 IN IP4 192.0.2.2", 20000),
     );
-    let held = c.a_leg.sdp_session.clone();
+    let held = (c.a_leg.sdp_session.clone(), c.a_leg.sdp_facts.clone());
     let carol = framed(&sdp("carol 303 1 IN IP4 192.0.2.3", 30000));
     let at = description_at(&mixed(), None, carol.as_bytes());
     let unread = format!("{carol}--b\r\n");
@@ -725,5 +725,5 @@ fn a_description_located_in_another_body_leaves_it_as_written() {
         &AsWritten,
     );
     assert_eq!(String::from_utf8(out).unwrap(), unread);
-    assert_eq!(c.a_leg.sdp_session, held);
+    assert_eq!((c.a_leg.sdp_session.clone(), c.a_leg.sdp_facts.clone()), held);
 }

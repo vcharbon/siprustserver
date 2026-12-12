@@ -158,7 +158,7 @@ fn representative_a_leg() -> Leg {
         ring: Ring::Silent,
         in_session_timer: None,
         messages: Default::default(),
-        sdp_session: LegSdpSession {
+        sdp_session: DialogSdpSession {
             sent_origin: Some("bob 202 3 IN IP4 203.0.113.42".into()),
             sent_media: vec!["audio 20000 RTP/AVP 8".into(), "video 0 RTP/AVP 96".into()],
             sent_digest: Some(0x5eed_d16e_5700_0001),
@@ -171,22 +171,24 @@ fn representative_a_leg() -> Leg {
                 bytes: b"v=0\r\no=bob 202 2 IN IP4 203.0.113.42\r\n".to_vec(),
                 author: None,
             })),
-            absorbed_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
             sent_slots: vec![Some(0), None],
             sent_slots_author: Some("b-3".into()),
             restated_from: Some("1 carol 303 1 IN IP4 192.0.2.3".into()),
-            exchanges_opened: 1,
             session_author: Some("b-2".into()),
             session_id: Some("202".into()),
             restated: true,
-            has_restated: true,
             restated_in_place: true,
             author_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
+        },
+        sdp_facts: LegSdpFacts {
+            exchanges_opened: 1,
             peer_described: Some(Box::new(PeerDescribed {
                 origin: "alice 101 4 IN IP4 198.51.100.7".into(),
                 media: vec!["audio 10000 RTP/AVP 8".into(), "video 10002 RTP/AVP 96".into()],
                 order: vec![Some(0), None],
             })),
+            absorbed_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
+            has_restated: true,
         },
     };
     a_leg.dialogs.confirmed_mut().expect("the answered dialog").fronts =
@@ -238,7 +240,8 @@ fn representative_b_leg() -> Leg {
         ring: Ring::Silent,
         in_session_timer: None,
         messages: Default::default(),
-        sdp_session: LegSdpSession::default(),
+        sdp_session: DialogSdpSession::default(),
+        sdp_facts: LegSdpFacts::default(),
     };
     let b_dialog = b_leg.dialogs.confirmed_mut().expect("the confirmed dialog");
     let mut b_invite =
