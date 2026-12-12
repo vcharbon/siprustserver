@@ -32,7 +32,9 @@ use crate::stack;
 
 mod transactions;
 
-pub use transactions::{pending_invites, unacked_finals, PendingInvite, UnackedFinal};
+pub use transactions::{
+    pending_invites, taken_invites, unacked_finals, PendingInvite, TakenInvites, UnackedFinal,
+};
 
 /// What one scripted leg still owes once its script has ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +176,8 @@ struct LegView {
     /// (§12.1.2): the tag of each tagged provisional it took, until the 2xx
     /// under it, any non-2xx (§12.3), or the 200 this leg sends to a BYE on it.
     peer_rang: BTreeSet<String>,
+    /// How many INVITEs this leg TOOK, a repeat not counted.
+    taken_invites: usize,
     /// Whether this leg TOOK an INVITE, and the final it answered it with.
     took_invite: bool,
     answered_invite: Option<u16>,
@@ -537,7 +541,10 @@ fn view(reader: &dyn SipParser, messages: &[RecordedMessage]) -> LegView {
             (Dir::In, SipMessage::Request(request)) => {
                 let transaction = transaction_of(&request);
                 match request.method() {
-                    Method::Invite => view.took_invite = true,
+                    Method::Invite => {
+                        view.took_invite = true;
+                        view.taken_invites += 1;
+                    }
                     Method::Cancel => view.took_cancel = true,
                     Method::Bye => view.bye_seen = true,
                     Method::Prack => {

@@ -6,58 +6,78 @@
 use sip_message::{Method, SipMessage};
 
 use super::Runner;
+use crate::close::{self, TakenInvites};
 use crate::gate::{self, Inbound};
 use crate::plan::CompiledStep;
 
-/// The last non-2xx INVITE final the run sent, as a relay of it reads.
+/// The last non-2xx INVITE final a call's legs sent, as a relay of it reads.
 pub(super) struct SentRefusal {
-    /// The leg that sent it.
-    leg: String,
-    /// Whether it rode a To-tag no provisional of that leg rang: a fork whose
-    /// only message is its refusal.
-    own_fork: bool,
+    /// Whether it ended the call's last callee transaction on a fork of its
+    /// own: it rode a To-tag no provisional of its leg rang, and no leg of the
+    /// call held an INVITE it took unanswered.
+    last_on_own_fork: bool,
+    /// How many INVITEs the call's legs had taken when it was sent.
+    dialled: usize,
 }
 
 impl<'a, 'p> Runner<'a, 'p> {
-    /// Note `message` where it is a non-2xx INVITE final `leg` just sent.
+    /// Note `message` where it is a non-2xx INVITE final `leg` just sent: it
+    /// replaces what its call noted before.
     pub(super) fn note_refusal_sent(&mut self, leg: &str, message: &SipMessage) {
         let SipMessage::Response(response) = message else { return };
         if response.status() < 300 || *response.cseq().method() != Method::Invite {
             return;
         }
-        let Some(stack) = self.stacks.get(leg) else { return };
+        let (Some(stack), Some(call)) =
+            (self.stacks.get(leg), self.instance.plan().call_of_leg(leg))
+        else {
+            return;
+        };
+        let call = call.to_string();
         let own_fork = response.to().tag().is_some_and(|tag| !stack.rang(tag));
-        self.last_refusal = Some(SentRefusal { leg: leg.to_string(), own_fork });
+        let taken = self.taken_on_call(&call);
+        let sent =
+            SentRefusal { last_on_own_fork: own_fork && !taken.unanswered, dialled: taken.count };
+        self.refusals.insert(call, sent);
     }
 
     /// Whether `inbound`, the non-2xx INVITE final `step` waits on, rides a
-    /// To-tag that maps one to one onto the callee's own refusal: no
-    /// provisional of `step`'s leg rang that tag nor does a fork of the leg
-    /// hold it, the final answers an INVITE the leg sent, and the last non-2xx
-    /// INVITE final the run sent, on another leg of the same call, rode a fork
-    /// that rang nothing. One fresh tag mirrors one fresh fork; a fresh tag
-    /// while the callee refused on a fork that rang mirrors nothing, and a 2xx
-    /// stays tag-exact.
+    /// To-tag that maps one to one onto the callee's own refusal: the tag rang
+    /// on no provisional of `step`'s leg, the final answers an INVITE that leg
+    /// sent, and the call's last refusal ended its last callee transaction on a
+    /// fork of its own, no INVITE dialled since. A 2xx stays tag-exact.
     pub(super) fn relays_refusal_fork(&self, step: &CompiledStep, inbound: &Inbound) -> bool {
         let refusal = inbound.status.is_some_and(|status| status >= 300)
             && Method::from_wire(&inbound.cseq_method) == Method::Invite;
         if !refusal || !gate::ends_every_early_dialog(step) {
             return false;
         }
-        let (Some(tag), Some(stack)) = (inbound.to_tag.as_deref(), self.stacks.get(&step.leg))
-        else {
+        let (Some(tag), Some(stack), Some(call)) = (
+            inbound.to_tag.as_deref(),
+            self.stacks.get(&step.leg),
+            self.instance.plan().call_of_leg(&step.leg),
+        ) else {
             return false;
         };
-        let Some(sent) = self.last_refusal.as_ref().filter(|sent| sent.own_fork) else {
-            return false;
-        };
-        let plan = self.instance.plan();
-        let same_call = sent.leg != step.leg
-            && plan.call_of_leg(&step.leg).is_some()
-            && plan.call_of_leg(&sent.leg) == plan.call_of_leg(&step.leg);
-        same_call
+        let Some(sent) = self.refusals.get(call) else { return false };
+        sent.last_on_own_fork
+            && self.taken_on_call(call).count == sent.dialled
             && !stack.rang(tag)
-            && self.learned.holder(&step.leg, tag).is_none()
             && stack.sent_invite_cseqs().any(|cseq| cseq == inbound.cseq)
+    }
+
+    /// The INVITEs the legs of `call` took, read off their recorded ladders.
+    fn taken_on_call(&self, call: &str) -> TakenInvites {
+        let recording = self.instance.recording();
+        let plan = self.instance.plan();
+        recording
+            .legs()
+            .iter()
+            .filter(|(leg, _)| plan.call_of_leg(leg) == Some(call))
+            .map(|(_, ladder)| close::taken_invites(recording.reader(), ladder))
+            .fold(TakenInvites::default(), |sum, leg| TakenInvites {
+                count: sum.count + leg.count,
+                unanswered: sum.unanswered || leg.unanswered,
+            })
     }
 }

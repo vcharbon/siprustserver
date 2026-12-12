@@ -1,9 +1,10 @@
 //! The INVITE transactions a leg's ladder holds open, as the settle floor
 //! reads them (`crate::settle::floor`): the non-2xx finals it sent and is
-//! owed an ACK for, and the INVITEs it sent and is owed a final for.
+//! owed an ACK for, and the INVITEs it sent and is owed a final for; and the
+//! INVITEs it took, as a relayed refusal reads them (`crate::exec`).
 
 use pivot_schema::bundle::RecordedMessage;
-use sip_message::SipParser;
+use sip_message::{Method, SipParser};
 
 use super::view;
 
@@ -49,4 +50,23 @@ pub fn pending_invites(reader: &dyn SipParser, messages: &[RecordedMessage]) -> 
         .into_iter()
         .map(|(cseq, (sent_at_us, proceeding))| PendingInvite { cseq, sent_at_us, proceeding })
         .collect()
+}
+
+/// The INVITEs one leg TOOK, read off its recorded ladder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TakenInvites {
+    /// How many it took, a repeat not counted.
+    pub count: usize,
+    /// Whether one of them still awaits the final this leg owes it: its
+    /// server transaction is Proceeding (RFC 3261 §17.2.1).
+    pub unanswered: bool,
+}
+
+/// The INVITEs one leg took, and whether one is still unanswered.
+pub fn taken_invites(reader: &dyn SipParser, messages: &[RecordedMessage]) -> TakenInvites {
+    let view = view(reader, messages);
+    TakenInvites {
+        count: view.taken_invites,
+        unanswered: view.unanswered.iter().any(|open| open.method == Method::Invite),
+    }
 }
