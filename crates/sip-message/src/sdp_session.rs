@@ -6,7 +6,8 @@
 //! description it forwards. When the author changes mid-dialog, the far party
 //! must still see one session: the `o=` identity it holds with the version one
 //! up (§8), every m-line it was shown kept at its position (§8, §8.2), each of
-//! the author's streams in the slot of the same media type where one is live.
+//! the author's streams in the slot of the same media type where one is live,
+//! one of the same transport first.
 //! What the far party then describes comes back to the author in the author's
 //! own stream order, the m-lines the author never described after the
 //! author's own (§8.1). Every byte a rewrite does not
@@ -18,11 +19,9 @@
 use crate::sdp_doc::{
     media_line, parse_origin, parse_origin_value, parse_sdp_body, MediaLine, Section, Sections,
 };
-use crate::sdp_layout::Layout;
+use crate::sdp_layout::{first_usable, rejected_m_value, Layout, MLineIndex};
 use crate::sdp_octets;
 use std::collections::VecDeque;
-
-use lookup_map::LookupMap;
 
 /// What one party has stated about its session on a dialog: the value of the
 /// `o=` line it last sent and the value of each of its `m=` lines, in order.
@@ -116,8 +115,9 @@ pub enum OriginLine<'a> {
 pub enum Placement<'a> {
     /// Each of the author's streams, in order, takes the first stated slot
     /// not yet taken: one of its media type with a non-zero port, else one of
-    /// its media type, else a rejected one (RFC 3264 §8.3.3 lets a slot change
-    /// type), else a new slot appended (§8.1).
+    /// its media type, one of its transport first in each, else a rejected one
+    /// (RFC 3264 §8.3.3 lets a slot change type), else a new slot appended
+    /// (§8.1).
     ByKind,
     /// Each stream keeps the slot at its own position, for a description by
     /// the author whose own stream table the stated session carries (a party
@@ -147,26 +147,19 @@ fn placed(
         Placement::Given(layout) => return Some(layout.slots.clone()),
         Placement::ByKind => {}
     }
-    // The stated slots by preference, each queue in stated order; a slot taken
-    // through one queue is passed over by the others.
-    let mut live: LookupMap<&str, VecDeque<usize>> = LookupMap::new();
-    let mut of_kind: LookupMap<&str, VecDeque<usize>> = LookupMap::new();
-    let mut stated_rejected: VecDeque<usize> = VecDeque::new();
-    for (i, m) in stated_media.iter().enumerate() {
-        of_kind.entry(m.r#type.as_str()).or_default().push_back(i);
-        if m.port == Some(0) {
-            stated_rejected.push_back(i);
-        } else {
-            live.entry(m.r#type.as_str()).or_default().push_back(i);
-        }
-    }
+    let stated = stated_media.iter().enumerate();
+    let mut live = MLineIndex::of(stated.clone().filter(|(_, m)| m.port != Some(0)));
+    let mut of_kind = MLineIndex::of(stated.clone());
+    let mut stated_rejected: VecDeque<usize> =
+        stated.filter(|(_, m)| m.port == Some(0)).map(|(i, _)| i).collect();
     let mut slots: Vec<Option<u32>> = vec![None; stated_media.len()];
     for (j, stream) in described.iter().enumerate() {
         let j = u32::try_from(j).ok()?;
-        let kind = stream.r#type.as_str();
-        let slot = first_free(live.get_mut(kind), &slots)
-            .or_else(|| first_free(of_kind.get_mut(kind), &slots))
-            .or_else(|| first_free(Some(&mut stated_rejected), &slots));
+        let free = |i: usize| slots.get(i) == Some(&None);
+        let slot = live
+            .first(stream, free)
+            .or_else(|| of_kind.first(stream, free))
+            .or_else(|| first_usable(Some(&mut stated_rejected), free));
         match slot.and_then(|i| slots.get_mut(i)) {
             Some(free) => *free = Some(j),
             None => slots.push(Some(j)),
@@ -191,9 +184,9 @@ fn restate_under(
     let authored = Sections::of(&text)?;
     let described = parse_sdp_body(sdp).map(|d| d.media).unwrap_or_default();
     let stated_media: Vec<MediaLine> = stated.iter().map(|m| media_line(m)).collect();
-    let stub_media: Vec<MediaLine> = match placement {
-        Placement::Given(layout) => layout.stubs.iter().map(|m| media_line(m)).collect(),
-        Placement::ByKind | Placement::OwnSlots => stated_media.clone(),
+    let stubs: &[String] = match placement {
+        Placement::Given(layout) => &layout.stubs,
+        Placement::ByKind | Placement::OwnSlots => stated,
     };
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let slots = placed(&described, &stated_media, placement)?;
@@ -210,7 +203,7 @@ fn restate_under(
                 out.push_str(&with_line_end(section.text, eol));
             }
             None => {
-                out.push_str(&format!("m={}{eol}", rejected(stub_media.get(i)?)));
+                out.push_str(&format!("m={}{eol}", rejected_m_value(stubs.get(i)?)));
                 if let Some(c) = &stub_c {
                     out.push_str(&format!("c={c}{eol}"));
                 }
@@ -232,14 +225,6 @@ fn drop_line_end(out: &mut Vec<u8>) {
     } else if out.ends_with(b"\n") {
         out.truncate(out.len().saturating_sub(1));
     }
-}
-
-/// The first slot of `queue` still free, the taken ones ahead of it dropped.
-fn first_free(queue: Option<&mut VecDeque<usize>>, slots: &[Option<u32>]) -> Option<usize> {
-    let queue = queue?;
-    let taken = queue.iter().take_while(|&&i| slots.get(i) != Some(&None)).count();
-    queue.drain(..taken);
-    queue.front().copied()
 }
 
 /// What [`in_author_order`] does with an m-line at port 0 in a slot the author
@@ -361,17 +346,6 @@ pub fn stamp_session(sdp: &[u8], stamp: u64) -> Option<Vec<u8>> {
     Some(sdp_octets::encode(&text.replacen(&origin.raw_origin_line, &stamped, 1)))
 }
 
-/// A stated stream's `m=` value with its port set to 0 — the stream rejected
-/// (RFC 3264 §6), transport and formats as stated.
-fn rejected(m: &MediaLine) -> String {
-    let mut value = format!("{} 0 {}", m.r#type, m.transport);
-    for f in &m.formats {
-        value.push(' ');
-        value.push_str(f);
-    }
-    value
-}
-
 /// `piece` ending with `eol` — a last line written without one gets it.
 fn with_line_end(piece: &str, eol: &str) -> String {
     let mut s = piece.to_string();
@@ -429,6 +403,15 @@ mod tests {
         assert!(text(out.sdp).ends_with(
             "t=0 0\r\nm=video 0 RTP/AVP 96\r\nm=audio 0 RTP/AVP 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n"
         ));
+    }
+
+    /// Transport only breaks ties: a live slot of the stream's media type is
+    /// taken over a rejected one of its transport.
+    #[test]
+    fn a_live_slot_of_another_transport_comes_before_a_rejected_one_of_its_own() {
+        let held = b"v=0\r\no=b2b 700 7 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 0 RTP/AVP 8\r\nm=audio 20000 RTP/SAVP 8\r\n";
+        let out = restate(NEW_AUTHOR, OriginLine::Next(&stated(held)), Placement::ByKind).unwrap();
+        assert_eq!(out.slots, vec![None, Some(0)]);
     }
 
     /// A second stream of the author's takes a rejected slot of its type,

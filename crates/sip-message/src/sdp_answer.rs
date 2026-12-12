@@ -17,6 +17,7 @@ use crate::sdp_doc::{
     direction_of, extract_cryptos, extract_direction, extract_rtpmaps, parse_sdp_body,
     stated_direction, MediaLine, SdpDirection, Sections,
 };
+use crate::sdp_layout::rejected_m_value;
 
 mod formats;
 mod reject;
@@ -133,32 +134,21 @@ pub fn answer_from_own_agreeing(
         .flatten();
     for (i, stream) in offer_doc.media.iter().enumerate() {
         let offered_value = offered.media.get(i)?.value();
-        // A rejected m-line keeps the offer's `mid` (RFC 5888 §9.2).
         let mid = stream.attributes.iter().find_map(|a| a.strip_prefix("mid:"));
-        let reject = |out: &mut String, m_value: String| {
-            push_line(out, &format!("m={m_value}"), eol);
-            if let Some(c) = &stub_c {
-                push_line(out, &format!("c={c}"), eol);
-            }
-            if let Some(mid) = mid {
-                push_line(out, &format!("a=mid:{mid}"), eol);
-            }
+        let reject = |out: &mut String, m_value: &str| {
+            push_rejected(out, m_value, stub_c.as_deref(), mid, eol);
         };
         let agreed = agreed_media.get(i);
-        if agreed.is_some_and(|m| m.port == Some(0)) && stream.port != Some(0) {
-            reject(&mut out, with_port_zero(offered_value));
-            continue;
-        }
-        if stream.port == Some(0) {
-            reject(&mut out, offered_value.to_string());
+        if agreed.is_some_and(|m| m.port == Some(0)) || stream.port == Some(0) {
+            reject(&mut out, offered_value);
             continue;
         }
         let Some(mine) = own_doc.media.get(i).filter(|m| m.r#type == stream.r#type) else {
-            reject(&mut out, with_port_zero(offered_value));
+            reject(&mut out, offered_value);
             continue;
         };
         if mine.port == Some(0) {
-            reject(&mut out, owned.media.get(i)?.value().to_string());
+            reject(&mut out, owned.media.get(i)?.value());
             continue;
         }
         let answerable = mine.transport == stream.transport
@@ -169,7 +159,7 @@ pub fn answer_from_own_agreeing(
             agreed.and_then(|m| extract_cryptos(m).into_iter().next()).map(|(_, s, _)| s);
         let crypto = sdes_answer(stream, mine, preference, required.as_deref());
         let (Some(kept), Some(crypto)) = (kept, crypto) else {
-            reject(&mut out, with_port_zero(offered_value));
+            reject(&mut out, offered_value);
             continue;
         };
         let inherited = own_session_dir.unwrap_or(SdpDirection::SendRecv);
@@ -472,15 +462,23 @@ fn answered_section(out: &mut String, text: &str, answer: &Answered<'_>, eol: &s
     }
 }
 
-/// An `m=` value with its port set to 0, every other token as written.
-pub(super) fn with_port_zero(m_value: &str) -> String {
-    let mut tokens = crate::whitespace::split(m_value);
-    let kind = tokens.next().unwrap_or_default();
-    let rest: Vec<&str> = tokens.skip(1).collect();
-    if rest.is_empty() {
-        format!("{kind} 0")
-    } else {
-        format!("{kind} 0 {}", rest.join(" "))
+/// An answer's m-line rejecting a stream (RFC 3264 §6): `m_value` rejected
+/// as [`rejected_m_value`] writes it, then `stub_c` as its `c=` line where
+/// given, then the offered stream's `mid` where it has one (RFC 5888 §9.2),
+/// no other attribute.
+fn push_rejected(
+    out: &mut String,
+    m_value: &str,
+    stub_c: Option<&str>,
+    mid: Option<&str>,
+    eol: &str,
+) {
+    push_line(out, &format!("m={}", rejected_m_value(m_value)), eol);
+    if let Some(c) = stub_c {
+        push_line(out, &format!("c={c}"), eol);
+    }
+    if let Some(mid) = mid {
+        push_line(out, &format!("a=mid:{mid}"), eol);
     }
 }
 

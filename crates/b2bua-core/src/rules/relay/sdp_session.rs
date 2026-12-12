@@ -85,6 +85,12 @@
 //! §12.1.2): a leg the stack dialled tells them apart by the peer's tag, the
 //! caller's leg by this stack's.
 //!
+//! Streams grouped under BUNDLE (RFC 8843) are out of scope, as for an answer
+//! the stack composes ([`sip_message::answer_from_own`]): the seam records
+//! each m-line's `m=` value alone, no `mid`, so a laid description keeps its
+//! author's `group` line as written and a rejected m-line it adds carries no
+//! `mid`.
+//!
 //! A description that moves the version the peer holds leaves, inside a
 //! dialog, in the form the service's [`SdpFormPolicy`] gives it from what the
 //! seam knows ([`SdpCrossing`]): as written, or re-serialized

@@ -6,12 +6,23 @@
 //! A layout names, for each m-line the description leaves with, the stream of
 //! the description it carries, or none: that m-line then leaves rejected
 //! (port 0) as the layout states it, its media type, transport and formats
-//! those of the m-line the peer holds there. A stream a layout places nowhere
-//! does not leave.
+//! those of the m-line the peer holds there (`rejected_m_value`, the one
+//! writer of a rejected m-line). A stream a layout places nowhere does not
+//! leave. A stream matched to an m-line by media type takes one of its own
+//! transport where one fits (`MLineIndex`): an answered stream keeps the
+//! transport of the stream it answers (§6).
+//!
+//! Streams grouped under BUNDLE (RFC 8843) are out of scope: an m-line is
+//! known by its `m=` value alone, no `mid` is recorded, so a stream left out
+//! keeps its `mid` in the author's `group` line and a rejected m-line the
+//! layout adds carries none. The shared transport and its demultiplexing are
+//! the parties' own.
 //!
 //! Pure and deterministic: no clocks, no randomness, no I/O.
 
-use crate::sdp_doc::{media_line, parse_sdp_body, MediaLine};
+use crate::sdp_doc::{media_line, parse_sdp_body, port_field, MediaLine};
+use lookup_map::LookupMap;
+use std::collections::VecDeque;
 
 /// A description's streams laid on the m-lines a peer holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +40,8 @@ pub struct Layout {
 /// the answer's stream `order[i]`, the offer having reached the answerer
 /// with its streams so placed; without, each of the answer's streams takes
 /// the first free offered m-line of its media type, a live stream only one
-/// offered live. An offered m-line no stream takes leaves rejected.
+/// offered live, one of its transport first. An offered m-line no stream
+/// takes leaves rejected.
 pub fn answer_layout(
     answer: &[u8],
     offer_media: &[String],
@@ -46,8 +58,9 @@ pub fn answer_layout(
 }
 
 /// `sdp` laid on the m-lines `held` the peer holds (RFC 3264 §8): each stream,
-/// in order, in the next held m-line of its media type, a held m-line no
-/// stream takes leaving rejected; where its streams do not so fit, each at
+/// in order, in the next held m-line of its media type, the next of its
+/// transport first, a held m-line no stream takes leaving rejected; where its
+/// streams do not so fit, each at
 /// its own position, an m-line past its last one leaving rejected. `None`
 /// where `sdp` describes at least as many streams.
 pub fn held_layout(sdp: &[u8], held: &[String]) -> Option<Layout> {
@@ -64,13 +77,14 @@ pub fn held_layout(sdp: &[u8], held: &[String]) -> Option<Layout> {
 }
 
 /// Each stream of `streams`, in order, in the next m-line of `held` of its
-/// media type; `None` where one finds none.
+/// media type, the next of its transport first; `None` where one finds none.
 fn in_held_order(streams: &[MediaLine], held: &[String]) -> Option<Vec<Option<u32>>> {
     let held: Vec<MediaLine> = held.iter().map(|m| media_line(m)).collect();
+    let mut index = MLineIndex::of(held.iter().enumerate());
     let mut slots: Vec<Option<u32>> = vec![None; held.len()];
     let mut next = 0;
     for (j, stream) in streams.iter().enumerate() {
-        let i = next + held.get(next..)?.iter().position(|m| m.r#type == stream.r#type)?;
+        let i = index.first(stream, |i| i >= next)?;
         *slots.get_mut(i)? = Some(u32::try_from(j).ok()?);
         next = i + 1;
     }
@@ -91,23 +105,98 @@ fn usize_of(j: u32) -> usize {
 }
 
 /// Each stream of `streams`, in order, in the first offered m-line of its
-/// media type no earlier stream took: one offered live for a live stream,
-/// any for a rejected one.
+/// media type no earlier stream took, one of its transport first: one offered
+/// live for a live stream, any for a rejected one.
 fn by_media_type(streams: &[MediaLine], offer_media: &[String]) -> Vec<Option<u32>> {
     let offered: Vec<MediaLine> = offer_media.iter().map(|m| media_line(m)).collect();
+    let mut offered_live =
+        MLineIndex::of(offered.iter().enumerate().filter(|(_, m)| m.port != Some(0)));
+    let mut any_offered = MLineIndex::of(offered.iter().enumerate());
     let mut slots: Vec<Option<u32>> = vec![None; offered.len()];
     for (j, stream) in streams.iter().enumerate() {
-        let live = stream.port != Some(0);
-        let free = offered.iter().enumerate().position(|(i, m)| {
-            slots.get(i) == Some(&None) && m.r#type == stream.r#type && (!live || m.port != Some(0))
-        });
-        if let (Some(i), Ok(j)) = (free, u32::try_from(j)) {
+        let free = |i: usize| slots.get(i) == Some(&None);
+        let index = if stream.port == Some(0) { &mut any_offered } else { &mut offered_live };
+        if let (Some(i), Ok(j)) = (index.first(stream, free), u32::try_from(j)) {
             if let Some(slot) = slots.get_mut(i) {
                 *slot = Some(j);
             }
         }
     }
     slots
+}
+
+/// m-lines indexed for the streams that take them (RFC 3264 §6: an answered
+/// stream keeps the transport of the stream it answers): by media type and
+/// transport, and by media type, each in m-line order. A caller's test of an
+/// m-line it can take only ever turns from yes to no (taken, or behind the
+/// last one placed), so an m-line it refuses leaves the index for good, and
+/// placing every stream visits each m-line a bounded number of times.
+pub(crate) struct MLineIndex<'a> {
+    of_transport: LookupMap<&'a str, LookupMap<&'a str, VecDeque<usize>>>,
+    of_type: LookupMap<&'a str, VecDeque<usize>>,
+}
+
+impl<'a> MLineIndex<'a> {
+    /// The m-lines `lines` names, each with its position.
+    pub(crate) fn of(lines: impl IntoIterator<Item = (usize, &'a MediaLine)>) -> Self {
+        let mut index = Self { of_transport: LookupMap::new(), of_type: LookupMap::new() };
+        for (i, m) in lines {
+            let kind = m.r#type.as_str();
+            let by_transport = index.of_transport.entry(kind).or_default();
+            by_transport.entry(m.transport.as_str()).or_default().push_back(i);
+            index.of_type.entry(kind).or_default().push_back(i);
+        }
+        index
+    }
+
+    /// The first m-line `usable` takes of `stream`'s media type and
+    /// transport, else the first of its media type; `None` where it takes
+    /// none of that type.
+    pub(crate) fn first(
+        &mut self,
+        stream: &MediaLine,
+        usable: impl Fn(usize) -> bool + Copy,
+    ) -> Option<usize> {
+        let kind = stream.r#type.as_str();
+        let of_transport = self
+            .of_transport
+            .get_mut(kind)
+            .and_then(|by_transport| by_transport.get_mut(stream.transport.as_str()));
+        first_usable(of_transport, usable)
+            .or_else(|| first_usable(self.of_type.get_mut(kind), usable))
+    }
+}
+
+/// The first position of `queue` that `usable` takes, the refused ones ahead
+/// of it dropped.
+pub(crate) fn first_usable(
+    queue: Option<&mut VecDeque<usize>>,
+    usable: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let queue = queue?;
+    while queue.front().is_some_and(|&i| !usable(i)) {
+        queue.pop_front();
+    }
+    queue.front().copied()
+}
+
+/// The `m=` value of a stream rejected (RFC 3264 §6), the one writer of a
+/// rejected m-line's value: `m_value` with its port field set to 0 (a
+/// `/<number of ports>` dropped), every other token as written, one space
+/// apart; a value whose port already is 0 as written. What follows the
+/// m-line (a direction, a `mid`, a `c=` line) is the caller's to state.
+pub(crate) fn rejected_m_value(m_value: &str) -> String {
+    let mut tokens = crate::whitespace::split(m_value);
+    let kind = tokens.next().unwrap_or_default();
+    if tokens.next().and_then(port_field).is_some_and(|(port, _)| port == 0) {
+        return m_value.to_string();
+    }
+    let rest: Vec<&str> = tokens.collect();
+    if rest.is_empty() {
+        format!("{kind} 0")
+    } else {
+        format!("{kind} 0 {}", rest.join(" "))
+    }
 }
 
 #[cfg(test)]
@@ -179,6 +268,46 @@ mod tests {
             media(&["audio 1000 RTP/AVP 0", "video 1002 RTP/AVP 96", "audio 1004 RTP/AVP 0"]);
         let laid = held_layout(&sdp("m=audio 2000 RTP/AVP 0\r\nm=audio 2002 RTP/AVP 0\r\n"), &held);
         assert_eq!(laid.unwrap().slots, vec![Some(0), None, Some(1)]);
+    }
+
+    /// Transport only breaks ties: a live stream still takes no m-line
+    /// offered at port 0, though that one is of its transport.
+    #[test]
+    fn a_live_stream_takes_a_live_m_line_of_another_transport_over_a_rejected_one_of_its_own() {
+        let offer = media(&["audio 0 RTP/AVP 0", "audio 1002 RTP/SAVP 0"]);
+        let laid = answer_layout(&sdp("m=audio 2000 RTP/AVP 0\r\n"), &offer, None);
+        assert_eq!(laid.slots, vec![None, Some(0)]);
+    }
+
+    /// The held order binds before transport: a stream takes the next held
+    /// m-line of its transport, and a later stream finding none of its type
+    /// after it leaves every stream at its own position.
+    #[test]
+    fn the_held_order_binds_before_transport() {
+        let held = media(&[
+            "audio 1000 RTP/SAVP 0",
+            "audio 1002 RTP/AVP 0",
+            "video 1004 RTP/AVP 96",
+            "audio 1006 RTP/AVP 0",
+        ]);
+        let plain_then_video = sdp("m=audio 2000 RTP/AVP 0\r\nm=video 2002 RTP/AVP 96\r\n");
+        let laid = held_layout(&plain_then_video, &held).unwrap();
+        assert_eq!(laid.slots, vec![None, Some(0), Some(1), None]);
+        let held =
+            media(&["audio 1000 RTP/SAVP 0", "audio 1002 RTP/AVP 0", "video 1004 RTP/AVP 96"]);
+        let plain_then_secure = sdp("m=audio 2000 RTP/AVP 0\r\nm=audio 2002 RTP/SAVP 0\r\n");
+        let laid = held_layout(&plain_then_secure, &held).unwrap();
+        assert_eq!(laid.slots, vec![Some(0), Some(1), None]);
+    }
+
+    /// The port and its count go to 0, every other token kept, one space
+    /// apart; a value already at port 0 leaves as written.
+    #[test]
+    fn a_rejected_m_value_sets_the_port_to_zero() {
+        assert_eq!(rejected_m_value("audio 1000/2 RTP/AVP 0 8"), "audio 0 RTP/AVP 0 8");
+        assert_eq!(rejected_m_value("video  1002\tRTP/SAVP 96"), "video 0 RTP/SAVP 96");
+        assert_eq!(rejected_m_value("audio 0  RTP/AVP 0"), "audio 0  RTP/AVP 0");
+        assert_eq!(rejected_m_value("audio 1000"), "audio 0");
     }
 
     #[test]
