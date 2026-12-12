@@ -107,11 +107,9 @@ const section = (title: string, body: string): string => `== ${title}\n${body.re
 /**
  * A cell passed when the run's index says so — the verdict the store records,
  * the RFC audit and the bless included. A run that wrote no index answers by
- * its interpreter's word: `ok-negative` is a pass — a case that passed BY
- * failing exactly as declared — and nothing else is.
+ * its interpreter's word: `ok` is a pass and nothing else is.
  */
-const passed = (cell: TriageCatalog.StudyCell): boolean =>
-  cell.passed ?? (cell.status === "ok" || cell.status === "ok-negative")
+const passed = (cell: TriageCatalog.StudyCell): boolean => cell.passed ?? cell.status === "ok"
 
 /** The replay ladders an export of a run whole draws at most. */
 export const WHOLE_RUN_LADDERS = 20

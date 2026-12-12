@@ -10,7 +10,7 @@ use crate::close::{self, Owed};
 use crate::stack::reason_for;
 
 impl<'a, 'p> Runner<'a, 'p> {
-    /// A run that CANNOT GO ON ends its SCRIPT (§11.2), whatever its polarity.
+    /// A run that CANNOT GO ON ends its SCRIPT (§11.2).
     ///
     /// The failure is untouched: raised with its site and its evidence, the
     /// datagram recorded verbatim, whatever this does. What it marks is only

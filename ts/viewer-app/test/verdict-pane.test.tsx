@@ -1,6 +1,6 @@
 /**
  * Every step a verdict names is a link to the ladders: the steps a script
- * ended before, and the step a declared failure was observed at.
+ * ended before, and the step a failure was raised at.
  */
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
@@ -9,14 +9,9 @@ import { VerdictPane } from "../src/components/VerdictPane.tsx"
 const html = renderToStaticMarkup(
   <VerdictPane
     verdict={{
-      status: "ok-negative",
+      status: "failed",
       lane: "fake",
-      must_fail: [{
-        failure: "unexpected-final",
-        step: "s4",
-        derived_from: "capture",
-        observed: { failure: "unexpected-final", step: "s5", got: "486" }
-      }],
+      failures: [{ failure: "expect-timed-out", step: "s4", leg: "A" }],
       abandoned: { leg: "B", step: "s5", pending: ["s6", "s7"], closed: [] }
     }}
     onPickStep={() => {}}
@@ -24,14 +19,14 @@ const html = renderToStaticMarkup(
 )
 
 describe("verdict pane", () => {
-  it("links each step a script ended before", () => {
+  it("links each step a script ended before, and the step it ended at", () => {
+    expect(html).toContain(">s5</button>")
     expect(html).toContain(">s6</button>")
     expect(html).toContain(">s7</button>")
   })
 
-  it("links a declared failure's anchor and the step it was observed at", () => {
+  it("links the step a failure was raised at", () => {
     expect(html).toContain(">s4</button>")
-    expect(html.match(/>s5<\/button>/g)?.length).toBe(2)
   })
 })
 

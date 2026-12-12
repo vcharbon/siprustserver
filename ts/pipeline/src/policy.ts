@@ -19,7 +19,7 @@
  * Extension is Layer substitution and nothing else: a deployment builds one of
  * these and hands it to {@link CaseAssembler}.
  */
-import type { Call, Case, Flow, Flows, MustFail, Placement, Tokens } from "@sip/contracts"
+import type { Call, Case, Flow, Flows, Placement, Tokens } from "@sip/contracts"
 import type * as Captured from "./captured.js"
 import { CAPTURE_RULES, type CaptureRule } from "./capture-rules.js"
 import { CASE_RULES, type CaseRule } from "./case-rules.js"
@@ -77,13 +77,9 @@ export interface CaseView {
   readonly called: ReadonlyArray<ReadonlyArray<PartyIdentity>>
 }
 
-/** What a declaration is derived from: the case's own flow, at its own vantage. */
+/** What a document's captured statements are read from: the case's own flow, at its own vantage. */
 export interface DeclarationInput {
-  /**
-   * The topology the case was cut on. A declaration is MECHANISM-CONDITIONAL —
-   * which answer a platform mints itself rather than relaying depends on the
-   * call's shape, which the flow alone does not carry.
-   */
+  /** The topology the case was cut on. */
   readonly layout: Layout
   /** The source capture's file name, as a deployment's own records name it. */
   readonly capture: string
@@ -92,38 +88,6 @@ export interface DeclarationInput {
   readonly flows: Flows.FlowsDoc
   readonly sources: ReadonlyArray<StepSource>
   readonly steps: ReadonlyArray<Flow.Step>
-}
-
-/**
- * One charged coordinate a refusal rests on. A declaration ANSWERS a refusal by
- * anchoring every one of these on a step; a coordinate nothing anchors is what
- * keeps the refusal standing.
- */
-export interface ChargedHit {
-  /** The census rule that charged it — two rules on one coordinate stay two questions. */
-  readonly rule: string
-  readonly callId: string
-  /** The charged endpoint, `ip:port`. */
-  readonly emitter: string
-  /** Index into the swept document's `legs`. */
-  readonly leg: number
-}
-
-/** How this case answered one charged coordinate. Exactly one of the two is set. */
-export interface HitCoverage extends ChargedHit {
-  /** The step id that declares it. */
-  readonly anchor?: string
-  /** Why there is none. */
-  readonly refusal?: string
-}
-
-/** What a declaration derived: the entries, the evidence, and the ledger. */
-export interface Declared {
-  readonly entries: ReadonlyArray<MustFail.MustFail>
-  /** One flag per declaration: the evidence, in the detector's own words. */
-  readonly flags: ReadonlyArray<Case.Flag>
-  /** Every charged coordinate on this case's calls, answered or not. */
-  readonly coverage: ReadonlyArray<HitCoverage>
 }
 
 /** One datagram, leg or group a refusal rests on. Flows coordinates only. */
@@ -145,10 +109,6 @@ export interface RefusalEvidence {
  * What a refusal does to the case, beyond not generating it.
  *
  * - `refuses` — decided, final, and a replay could contradict it.
- * - `defers` — waits on the case's own document: refused only where the case
- *   cannot DECLARE the divergence it names, because a case that replays a
- *   divergence it never declared is worse than no case at all. Not recorded
- *   on a case refused before assembly: with no document it claims nothing.
  * - `not-proposed` — no case was ever on the table. The family is not a call.
  * - `unreachable` — no document can exist for it, so no replay can falsify it.
  *   A DECLARED zero, never a silent one.
@@ -159,7 +119,7 @@ export interface RefusalEvidence {
  *   case is dropped whatever a run of it would do: the refusal claims nothing
  *   a replay could contradict, and a quarantine carries no document for it.
  */
-export type Disposition = "refuses" | "defers" | "not-proposed" | "unreachable" | "unrunnable" | "untrusted"
+export type Disposition = "refuses" | "not-proposed" | "unreachable" | "unrunnable" | "untrusted"
 
 /**
  * One reason a proposed case is not generated, in the one shape every tier
@@ -186,26 +146,7 @@ export interface Refusal {
   readonly callIds?: ReadonlyArray<string>
   /** What it rests on, down to the datagram. */
   readonly evidence?: ReadonlyArray<RefusalEvidence>
-  /** The coordinates a declaration must anchor to withdraw it. */
-  readonly charged?: ReadonlyArray<ChargedHit>
 }
-
-/** Whether the case's declarations answered every coordinate `refusal` rests on. */
-export const withdrawnBy = (
-  refusal: Refusal,
-  coverage: ReadonlyArray<HitCoverage>
-): boolean =>
-  refusal.disposition === "defers" &&
-  (refusal.charged ?? []).every((hit) =>
-    coverage.some(
-      (c) =>
-        c.rule === hit.rule &&
-        c.callId === hit.callId &&
-        c.emitter === hit.emitter &&
-        c.leg === hit.leg &&
-        c.anchor !== undefined
-    )
-  )
 
 /** Every reading a deployment owns, as one substitutable value. */
 export interface CasePolicy {
@@ -269,8 +210,6 @@ export interface CasePolicy {
   ) => ReadonlyArray<Case.Flag>
   /** On which lanes the document is replayable, and why not. */
   readonly lanes: (view: CaseView) => Record<string, Tokens.LaneVerdict>
-  /** The failure this case's run MUST produce, derived rather than guessed. */
-  readonly declare: (input: DeclarationInput) => Declared
   /**
    * What a scripted party broke in the source at this case's vantage, as the
    * document's `rfc_violations` (`./captured.ts`): the statements a run's RFC
@@ -315,7 +254,6 @@ export const neutralPolicy: CasePolicy = {
   familyOf: () => UNCLASSIFIED,
   detectors: () => [],
   lanes: () => ({}),
-  declare: () => ({ entries: [], flags: [], coverage: [] }),
   captured: () => ({ violations: [], flags: [] }),
   refuseAtCapture: [],
   refuse: [],

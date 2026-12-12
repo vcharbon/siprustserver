@@ -23,7 +23,6 @@ import {
   CaseDocuments,
   Client,
   Cuts,
-  Declared,
   Jobs,
   Population,
   Refusals,
@@ -133,7 +132,6 @@ const StoreLayer = Layer.provideMerge(
     CallHistory.layer,
     Refusals.layer,
     RuleHits.layer,
-    Declared.layer,
     Cuts.layer
   )
 ).pipe(Layer.provideMerge(StoreBinding.layer))

@@ -55,8 +55,7 @@ const refusedBy = (flow: ReadonlyArray<Flow.FlowNode>) =>
       caseId: "c.pcap-case1",
       flow,
       calls: [],
-      document: ofDocument({ flow, calls: [] }),
-      declared: []
+      document: ofDocument({ flow, calls: [] })
     })
     return finding === undefined ? [] : [{ id: rule.id, line: finding.line }]
   })

@@ -49,7 +49,7 @@ describe("byte round trips", () => {
     expect(emitRunTiming(decodeRunTimingSync(JSON.parse(text) as unknown))).toBe(text)
   })
 
-  it.each(["verdict-ok.json", "verdict-failed.json", "verdict-negative.json"])("%s", (name) => {
+  it.each(["verdict-ok.json", "verdict-failed.json"])("%s", (name) => {
     const text = read(BUNDLE, name)
     expect(emitRunVerdict(decodeRunVerdictSync(JSON.parse(text) as unknown))).toBe(text)
   })
@@ -165,18 +165,12 @@ describe("the lane's facts", () => {
   })
 })
 
-describe("a negative run", () => {
-  const negative = decodeRunVerdictSync(JSON.parse(read(BUNDLE, "verdict-negative.json")) as unknown)
-
-  it("passes by failing exactly as declared", () => {
-    expect(negative.status).toBe("ok-negative")
-    expect(verdictPassed(negative)).toBe(true)
-    expect(negative.must_fail?.length).toBe(2)
-    expect(negative.tolerated?.length).toBe(1)
-  })
+describe("a green run", () => {
+  const ok = decodeRunVerdictSync(JSON.parse(read(BUNDLE, "verdict-ok.json")) as unknown)
 
   it("lists a scripted peer's violation without gating on it", () => {
-    expect(negative.rfc_violations?.[0].gating).toBe(false)
+    expect(verdictPassed(ok)).toBe(true)
+    expect(ok.rfc_violations?.[0].gating).toBe(false)
   })
 })
 

@@ -156,34 +156,3 @@ describe("the untagged shapes", () => {
     expect(() => decodePivotSync(withMsg({ body: { ref: "r.xml", compare: "loose" } }))).toThrow()
   })
 })
-
-describe("must_fail", () => {
-  it("sorts canonically and is omitted when empty", () => {
-    const declaration = {
-      failure: "unexpected-ack",
-      step: "s1",
-      derived_from: "no-ack-to-dialog-creating-2xx"
-    }
-    const withIt = decodePivotSync({ ...minimal, must_fail: [declaration] })
-    // §2.1 puts `derived_from` before `failure` before `step`, whatever order the source stated.
-    expect(emitPivot(withIt)).toContain(
-      '  "must_fail": [\n' +
-        "    {\n" +
-        '      "derived_from": "no-ack-to-dialog-creating-2xx",\n' +
-        '      "failure": "unexpected-ack",\n' +
-        '      "step": "s1"\n' +
-        "    }\n" +
-        "  ],\n"
-    )
-    const without = decodePivotSync(minimal)
-    expect(without.must_fail).toBeUndefined()
-    expect(emitPivot(without)).not.toContain("must_fail")
-  })
-
-  it("refuses a failure or a derived rule outside the closed vocabulary", () => {
-    const bad = (declaration: unknown) => () => decodePivotSync({ ...minimal, must_fail: [declaration] })
-    expect(bad({ failure: "unexpected-bye", step: "s1", derived_from: "no-ack-to-dialog-creating-2xx" })).toThrow()
-    expect(bad({ failure: "unexpected-ack", step: "s1", derived_from: "peer-was-rude" })).toThrow()
-    expect(bad({ failure: "unexpected-ack", step: "s1" })).toThrow()
-  })
-})

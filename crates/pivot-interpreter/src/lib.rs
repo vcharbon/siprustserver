@@ -57,7 +57,6 @@
 //!   counters.
 //! - `checks` — the one check vocabulary, evaluated over a matched message.
 //! - `scope` — lane scoping: what a classified check costs on THIS run.
-//! - `must_fail` — the verdict inversion a negative document earns (§11.2).
 //! - `progress` — whether a recorded failure leaves the run able to go on.
 //! - `close` — what a scripted leg owes when its script ends before its call.
 //! - `settle` — the settle contract and the postcondition evaluation.
@@ -94,7 +93,6 @@ pub(crate) mod injector;
 pub(crate) mod instance;
 pub(crate) mod media;
 pub(crate) mod mscml;
-pub(crate) mod must_fail;
 pub mod plan;
 pub(crate) mod preserve;
 pub(crate) mod program;
@@ -126,7 +124,7 @@ pub use stack::{dialog_identity, DialogIdentity};
 
 /// The run bundle's wire contracts, owned by [`pivot_schema::bundle`].
 pub use pivot_schema::bundle::{
-    Abandoned, BindingError, CheckDisposition, ClockMode, CloseAct, CloseOwed, DeclaredNote, Dir,
-    Failure, IdentityBindings, Informative, RecordedMessage, RetransmitNote, RunConfig, RunTiming,
+    Abandoned, BindingError, CheckDisposition, ClockMode, CloseAct, CloseOwed, Dir, Failure,
+    IdentityBindings, Informative, RecordedMessage, RetransmitNote, RunConfig, RunTiming,
     RunVerdict, TimingNote, VerdictStatus, ViolationNote,
 };

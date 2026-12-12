@@ -6,7 +6,7 @@
  * template; and, where the census root holds no run, an EMPTY census run.
  * Nothing that exists is overwritten.
  *
- * The cut refuses to run without a census run to declare its must-fail steps
+ * The cut refuses to run without a census run to state its source violations
  * from. A fresh workspace has swept nothing, and its empty run says exactly
  * that: no document, no capture, every rule measured over nothing. The cut
  * then states each of its captures uncovered (`census covers 0/N`), the

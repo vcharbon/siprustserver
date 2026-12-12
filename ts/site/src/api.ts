@@ -522,7 +522,7 @@ const RuleOffTier = Schema.Struct({
 })
 
 export const RuleRow = Schema.Struct({
-  /** refusal | delta | bless | declaration. */
+  /** refusal | delta | bless. */
   family: Schema.String,
   id: Schema.String,
   /** pre-run | post-run — whether the rule speaks before a run or about one. */
@@ -550,9 +550,7 @@ const RulePopulation = Schema.Struct({
   refusalCaptures: Schema.Number,
   refusalRecords: Schema.Number,
   standingRuns: Schema.Number,
-  measuredRuns: Schema.Number,
-  cutCaptures: Schema.Number,
-  cutCases: Schema.Number
+  measuredRuns: Schema.Number
 })
 
 const RuleOffTierPass = Schema.Struct({

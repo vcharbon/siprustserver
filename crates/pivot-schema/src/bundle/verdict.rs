@@ -6,17 +6,11 @@
 //! was still open when the budget ran out; a plan failure states every
 //! compilation refusal. Nothing is downgraded to a warning to make a run pass,
 //! and a run that did not fully settle is a FAILURE, always.
-//!
-//! A NEGATIVE document (§11.2) is decided here and nowhere else: the failures
-//! below are raised exactly as they are on any other run, and the interpreter
-//! reads them afterwards against the [`crate::must_fail`] declarations the
-//! document states.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::known_bug::KnownBug;
-use crate::must_fail::DeclaredFailure;
 use crate::scoping::CheckClass;
 use crate::violation::RfcRule;
 
@@ -32,12 +26,6 @@ pub use failure::{Arrived, Failure, GatedOn};
 pub enum VerdictStatus {
     /// Every step ran, the run settled, and every postcondition held.
     Ok,
-    /// A NEGATIVE document's run that failed exactly as it declared (§11.2):
-    /// every declared failure observed, and no other failure beside them.
-    /// Spelled apart from `ok` so nothing reads a case that passed BY FAILING
-    /// as a case that passed.
-    #[serde(rename = "ok-negative")]
-    OkNegative,
     /// At least one failure. The failures say which.
     Failed,
 }
@@ -63,34 +51,6 @@ pub struct ViolationNote {
     /// The step of the scripted party's entry a `sut` entry carries on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relays: Option<String>,
-}
-
-/// One `must_fail` declaration, against what the run produced (§11.2).
-///
-/// The declared failure is listed HERE rather than in `failures`, for the same
-/// reason an [`Informative`] finding is: the run's `failures` list is what went
-/// wrong, and a failure the document ordered up did not go wrong. It is the
-/// same [`Failure`] value the gate raised, moved rather than rewritten, so a
-/// reader sees the site and the evidence exactly as an ordinary run states them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
-pub struct DeclaredNote {
-    /// What the document declared the run would produce.
-    pub failure: DeclaredFailure,
-    /// The anchor the declaration names: the step the divergence turns on.
-    pub step: String,
-    /// The §11.1 rule the SOURCE broke, whose violation predicted this.
-    #[schemars(with = "crate::violation::RuleToken")]
-    pub derived_from: RfcRule,
-    /// The failure the run actually produced for it, where the gate raised one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observed: Option<Failure>,
-    /// The declared datagram as the RECORDING holds it, where it arrived after
-    /// the script had already ended and no gate was armed to refuse it (§11.2).
-    /// A declaration is satisfied by either field; `None` in both is the run
-    /// having produced none, which fails it and says so in `failures`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recorded: Option<String>,
 }
 
 /// One classified check that did not hold and did not gate (§9.1).
@@ -216,17 +176,6 @@ pub struct RunVerdict {
     /// The RFC violations the document declares, each with whether it gates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rfc_violations: Vec<ViolationNote>,
-    /// The `must_fail` declarations the document states, each against what the
-    /// run produced for it (§11.2). Non-empty exactly on a negative case.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub must_fail: Vec<DeclaredNote>,
-    /// Divergences a NEGATIVE case carried without turning red (§11.2): the
-    /// wire-class failures that co-occurred with the declared one, at or after
-    /// the divergence it declares. They are MOVED here rather than dropped, so
-    /// `failures` can be empty on `ok-negative` while a reader still sees
-    /// everything else the replay diverged on. Empty on every other run.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tolerated: Vec<Failure>,
     /// The script a run that could not go on ended, and the generic close that
     /// terminated its call instead (§11.2). Absent on every run that followed
     /// its flow to the end, whatever its verdict.
@@ -272,8 +221,6 @@ impl RunVerdict {
             released_optional: Vec::new(),
             retired: Vec::new(),
             rfc_violations: Vec::new(),
-            must_fail: Vec::new(),
-            tolerated: Vec::new(),
             abandoned: None,
             informative: Vec::new(),
             waived: Vec::new(),
@@ -315,11 +262,9 @@ impl RunVerdict {
         self.failures.push(failure);
     }
 
-    /// Whether the run PASSED — green, or green-as-negative (§11.2). Both are
-    /// outcomes a case can be built on; neither carries an open failure.
+    /// Whether the run PASSED: green, with no open failure.
     pub fn passed(&self) -> bool {
-        matches!(self.status, VerdictStatus::Ok | VerdictStatus::OkNegative)
-            && self.failures.is_empty()
+        self.status == VerdictStatus::Ok && self.failures.is_empty()
     }
 }
 

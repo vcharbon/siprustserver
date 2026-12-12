@@ -128,9 +128,8 @@ async fn a_claim_is_scoped_to_the_socket_the_invite_arrived_on() {
 /// its bundle behind.
 ///
 /// The 200 that arrives is a FINAL on the very transaction `s5` waits for, so
-/// the 486 it gates on can never come and the run CANNOT GO ON (§11.2). Polarity
-/// has nothing to do with it: this document declares nothing, and its script
-/// still ends, its call is still closed generically, and it still settles.
+/// the 486 it gates on can never come and the run CANNOT GO ON (§11.2): its
+/// script ends, its call is closed generically, and it still settles.
 #[tokio::test(start_paused = true)]
 async fn a_run_whose_document_asserts_the_wrong_final_fails_by_name_and_keeps_its_bundle() {
     let scene = api_scene("pivot-wrong-final-status").await;
@@ -159,8 +158,7 @@ async fn a_run_whose_document_asserts_the_wrong_final_fails_by_name_and_keeps_it
     assert_eq!(outcome.verdict.failures.len(), 1, "{:#?}", outcome.verdict.failures);
     assert!(outcome.timing.settled_at_ms.is_some(), "a run whose call was closed settles");
 
-    // A POSITIVE run that cannot go on abandons and closes exactly like any
-    // other: leg A acknowledges the 2xx it took and BYEs the dialog it opened,
+    // A run that cannot go on abandons and closes: leg A acknowledges the 2xx it took and BYEs the dialog it opened,
     // leg B answers the teardown that reaches the side which ANSWERED.
     let abandoned = outcome.verdict.abandoned.as_ref().expect("the script was abandoned");
     assert_eq!((abandoned.leg.as_deref(), abandoned.step.as_deref()), (Some("A"), Some("s5")));

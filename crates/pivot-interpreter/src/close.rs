@@ -1,8 +1,8 @@
 //! The **generic close** (`PCAP2TEST_PIVOT_V3.md` §11.2): what a scripted
 //! endpoint owes when its SCRIPT ends before its CALL does.
 //!
-//! A run that cannot go on ends its script, not its call — whatever the
-//! document's polarity. The flow stops where it stopped — the failure stands,
+//! A run that cannot go on ends its script, not its call. The flow stops where
+//! it stopped — the failure stands,
 //! the recording stays verbatim — and every scripted leg then ends what it holds
 //! by the RFC's own rules: it answers a request it took and never answered,
 //! acknowledges a final

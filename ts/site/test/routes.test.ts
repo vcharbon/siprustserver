@@ -127,8 +127,7 @@ describe("the rules page", () => {
         ruleHits: {
           standingTotals: () => Effect.succeed([]),
           standingCoverage: () => Effect.succeed({ runs: 2, measured: 0 })
-        },
-        declared: { declared: Effect.succeed([]), population: Effect.succeed({ captures: 0, cases: 0 }) }
+        }
       },
       "/api/rules"
     )

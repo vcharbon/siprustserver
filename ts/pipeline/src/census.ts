@@ -37,8 +37,6 @@ export interface Decision {
     | "duplicate"
     | "needs-ruling"
     | "outside-cut"
-    | "excluded-sut-invalid"
-    | "declared-negative"
     | "case-refused"
     | "accepted-on-replay"
   /** Which side the cut's SUT set put the charged emitter on. */
@@ -54,8 +52,6 @@ export interface Merged {
   readonly duplicates: ReadonlyArray<Decision>
   readonly needsRuling: ReadonlyArray<Decision>
   readonly outsideCut: ReadonlyArray<Decision>
-  readonly sutInvalid: ReadonlyArray<Decision>
-  readonly declaredNegative: ReadonlyArray<Decision>
   /**
    * Hits on a call the cut cases but the generator REFUSES: no case will ever
    * carry them, so no entry can anchor. Settled, not asked — the next census
@@ -73,7 +69,7 @@ export interface Merged {
 
 /** What the cut says about the call a hit sits on, where that settles the hit. */
 export interface CutVerdict {
-  readonly outcome: "outside-cut" | "excluded-sut-invalid" | "declared-negative" | "case-refused" | "accepted-on-replay"
+  readonly outcome: "outside-cut" | "case-refused" | "accepted-on-replay"
   readonly reason: string
 }
 
@@ -177,8 +173,6 @@ export const mergeCensus = (
     duplicates: of("duplicate"),
     needsRuling: of("needs-ruling"),
     outsideCut: of("outside-cut"),
-    sutInvalid: of("excluded-sut-invalid"),
-    declaredNegative: of("declared-negative"),
     caseRefused: of("case-refused"),
     acceptedOnReplay: of("accepted-on-replay")
   }

@@ -127,7 +127,7 @@ describe("a hit the registry must never answer on its own", () => {
 
 describe("what the cut settles outright", () => {
   it("reports each verdict in its own block, and never as a ruling owed", () => {
-    const outcomes = ["outside-cut", "excluded-sut-invalid", "declared-negative", "case-refused", "accepted-on-replay"] as const
+    const outcomes = ["outside-cut", "case-refused", "accepted-on-replay"] as const
     for (const outcome of outcomes) {
       const merged = mergeCensus(EMPTY, report(noAckHit()), () => ({
         sut: new SutSet(SUT_ADDRESSES),

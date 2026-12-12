@@ -669,10 +669,8 @@
 }
 
 .fv-mark-failure { --fv-mark: var(--nok); }
-.fv-mark-declared { --fv-mark: var(--info); }
 .fv-mark-abandoned { --fv-mark: var(--mute); }
 .fv-mark-violation { --fv-mark: var(--warn); }
-.fv-mark-tolerated { --fv-mark: var(--warn); }
 /* Informative findings gate nothing: they are marked, never shouted — a row
    banded as loudly as a failure is a row that hides the failure. */
 .fv-mark-informative { --fv-mark: var(--mute); }

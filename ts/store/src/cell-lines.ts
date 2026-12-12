@@ -72,8 +72,6 @@ export const RFC_AUDIT = "rfc-audit"
 export const RUN = "run"
 export const RECLASSIFIER = "reclassifier"
 
-const OK = new Set(["ok", "ok-negative"])
-
 /** One failure as a message: its kind, then what it names. */
 const failureLine = (failure: Bundle.Failure): string => {
   const { failure: kind, ...rest } = failure as { readonly failure: string } & Record<string, unknown>
@@ -85,7 +83,7 @@ const failureLine = (failure: Bundle.Failure): string => {
 
 const callOf = (verdict: Bundle.RunVerdict | null): Line => {
   if (verdict === null) return { name: CALL, source: INTERPRETER, answer: "fail", message: "the cell wrote no verdict" }
-  if (OK.has(verdict.status)) return { name: CALL, source: INTERPRETER, answer: "pass" }
+  if (verdict.status === "ok") return { name: CALL, source: INTERPRETER, answer: "pass" }
   const first = verdict.failures?.[0]
   return {
     name: CALL,

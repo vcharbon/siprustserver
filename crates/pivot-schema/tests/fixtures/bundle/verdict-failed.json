@@ -263,12 +263,6 @@
       "failure": "retransmit-ladder-refused",
       "leg": "A",
       "step": "s3"
-    },
-    {
-      "declared": "unexpected-ack",
-      "detail": "no ACK arrived on leg B after the 200",
-      "failure": "declared-failure-not-produced",
-      "step": "s14"
     }
   ],
   "lane": "upstream-fake",

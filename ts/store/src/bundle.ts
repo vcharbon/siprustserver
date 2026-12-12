@@ -133,7 +133,7 @@ const verdictOf = (raw: Record<string, unknown> | null): Bundle.RunVerdict | nul
     return {
       case: typeof raw["case"] === "string" ? raw["case"] : "",
       lane: typeof raw["lane"] === "string" ? raw["lane"] : "",
-      status: raw["status"] === "ok" || raw["status"] === "ok-negative" ? raw["status"] : "failed",
+      status: raw["status"] === "ok" ? "ok" : "failed",
       failures: failures as ReadonlyArray<Bundle.Failure>,
       ...(typeof raw["failed_step"] === "string" ? { failed_step: raw["failed_step"] } : {})
     }

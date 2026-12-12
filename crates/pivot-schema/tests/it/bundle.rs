@@ -6,8 +6,7 @@
 //! These bytes are the reference `@sip/contracts` decodes and re-emits, exactly
 //! as the pivot fixtures are for the document. They are hand-composed rather
 //! than cut from a run, so between them they hold what one run never does: every
-//! failure the verdict can state, both shapes of a `must_fail` note, both
-//! shapes of the RFC audit, a green run's four listings and an abandoned
+//! failure the verdict can state, both shapes of the RFC audit, a green run's four listings and an abandoned
 //! script's close.
 
 use std::collections::BTreeSet;
@@ -31,7 +30,7 @@ fn fixtures() -> Vec<(String, String)> {
         })
         .collect();
     out.sort();
-    assert_eq!(out.len(), 8, "the fixture set changed size");
+    assert_eq!(out.len(), 7, "the fixture set changed size");
     out
 }
 
@@ -143,17 +142,11 @@ fn the_fixture_set_carries_every_failure_the_verdict_can_state() {
         .collect();
     assert!(declared.len() > 20, "the schema no longer enumerates the failures: {declared:?}");
 
-    // Read off the PARSED verdicts, at every place a failure may sit: a text
-    // search would also see the `must_fail` vocabulary, which is a different
-    // enum that happens to share the key.
+    // Read off the PARSED verdicts, at every place a failure may sit.
     let mut carried: BTreeSet<String> = BTreeSet::new();
     for (name, verdict) in verdicts() {
-        let sites = verdict
-            .failures
-            .iter()
-            .chain(&verdict.tolerated)
-            .chain(verdict.informative.iter().map(|note| &note.finding))
-            .chain(verdict.must_fail.iter().filter_map(|note| note.observed.as_ref()));
+        let sites =
+            verdict.failures.iter().chain(verdict.informative.iter().map(|note| &note.finding));
         for failure in sites {
             let tag = serde_json::to_value(failure).unwrap_or_else(|e| panic!("{name}: {e}"));
             carried.insert(tag["failure"].as_str().expect("a tagged failure").to_string());

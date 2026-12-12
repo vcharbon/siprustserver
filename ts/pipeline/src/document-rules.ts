@@ -20,11 +20,8 @@
  * The array is read in ON-DISK order, not in match order: refusals are
  * ALL-THAT-APPLY, so a document holding two of these holes is recorded under
  * both tokens.
- *
- * A hole the DECLARATION lane already names is not one of them ({@link
- * undeclared}).
  */
-import type { Call, Flow, MustFail } from "@sip/contracts"
+import type { Call, Flow } from "@sip/contracts"
 import type { DocumentFacts, Stated } from "./document-facts.js"
 import { checkRefusalRoster } from "./refusal-roster.js"
 import { PRACK_UNANSWERABLE_RULE } from "./unanswered-prack.js"
@@ -59,38 +56,12 @@ export interface DocumentInput {
    * rule of the tier and freed with this input.
    */
   readonly document: DocumentFacts<Stated>
-  /**
-   * The divergences the document already OWES (`must_fail`), each at the step
-   * that predicts it. Empty on a positive case.
-   */
-  readonly declared: ReadonlyArray<MustFail.MustFail>
 }
 
 /** One rule of the case-document tier. */
 export interface DocumentRule extends RuleIdentity {
   readonly refuses: (input: DocumentInput) => Finding | undefined
 }
-
-/**
- * The charges no DECLARATION anchors.
- *
- * A hole the document already declares is not a refusal: the case is generated
- * as a NEGATIVE one owing exactly that failure at exactly that step, so the
- * divergence is stated in advance instead of replayed undeclared — which keeps
- * the coverage and states the outcome, where a refusal keeps neither. Only the
- * residue no declaration can anchor holds the refusal, the same ruling the
- * deferred capture-tier refusals stand on, taken at the tier that can read the
- * document.
- *
- * Matched on the CHARGED STEP, never on the failure alone: a document declaring
- * one un-ACKed 2xx says nothing about a second one it does not name.
- */
-const undeclared = <T extends { readonly final: string }>(
-  charged: ReadonlyArray<T>,
-  declared: ReadonlyArray<MustFail.MustFail>,
-  failure: MustFail.DeclaredFailure
-): ReadonlyArray<T> =>
-  charged.filter((c) => !declared.some((d) => d.failure === failure && d.step === c.final))
 
 /** A charged list, or `undefined` where the rule found nothing. */
 const found = <T>(
@@ -114,8 +85,7 @@ export const DOCUMENT_RULES: ReadonlyArray<DocumentRule> = [
     disposition: "refuses",
     why: "a 2xx the system under test took is scripted with no captured ACK, which it owes end to end (RFC 3261 §13.2.2.4)",
     refuses: (input) =>
-      found(undeclared(unackedFinals(input.flow), input.declared, "unexpected-ack"), (c) =>
-        unackedLine(input.capture, input.caseId, c))
+      found(unackedFinals(input.flow), (c) => unackedLine(input.capture, input.caseId, c))
   },
   {
     id: ACTOR_ACK_NOT_CAPTURED,
@@ -123,10 +93,7 @@ export const DOCUMENT_RULES: ReadonlyArray<DocumentRule> = [
     disposition: "refuses",
     why: "a 2xx the actor took is scripted with no captured ACK, which the stack relays end to end (RFC 3261 §13.2.2.4)",
     refuses: (input) =>
-      found(
-        undeclared(unackedTakenFinals(input.flow), input.declared, "unexpected-ack"),
-        (c) => unackedTakenLine(input.capture, input.caseId, c)
-      )
+      found(unackedTakenFinals(input.flow), (c) => unackedTakenLine(input.capture, input.caseId, c))
   },
   {
     id: REQUEST_NOT_CAPTURED,

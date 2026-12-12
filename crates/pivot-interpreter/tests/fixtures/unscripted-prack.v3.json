@@ -33,12 +33,12 @@
   ],
   "case": {
     "family": "transparent",
-    "id": "unacked-2xx-negative",
+    "id": "unscripted-prack",
     "lanes": {
       "upstream-fake": "ok"
     },
     "origin": "authored",
-    "title": "the source never delivered an ACK to the callee's 200, and this platform sends one",
+    "title": "the callee's reliable 180 is PRACKed by no step, and the caller's PRACK reaches it",
     "variant": "repro"
   },
   "endpoints": [
@@ -78,6 +78,10 @@
           "pos": "caller"
         },
         "headers": [
+          {
+            "name": "Supported",
+            "value": "100rel"
+          },
           {
             "name": "X-Api-Call",
             "value": "{\"destination\":{\"host\":\"127.0.0.1\",\"port\":5070,\"user\":\"bob5070\"}}"
@@ -139,10 +143,21 @@
         "ms": 20,
         "timer_linked": false
       },
+      "early": "f1",
       "id": "s4",
       "leg": "B",
       "msg": {
         "cseq-method": "INVITE",
+        "headers": [
+          {
+            "name": "Require",
+            "value": "100rel"
+          },
+          {
+            "name": "RSeq",
+            "value": "1"
+          }
+        ],
         "reason": "Ringing",
         "status": 180
       },
@@ -156,6 +171,7 @@
         "ms": 0,
         "timer_linked": false
       },
+      "early": "r1",
       "id": "s5",
       "leg": "A",
       "msg": {
@@ -169,10 +185,44 @@
       "delay": {
         "compressible": true,
         "from": "step:s5",
+        "ms": 10,
+        "timer_linked": false
+      },
+      "early": "r1",
+      "id": "s6",
+      "leg": "A",
+      "msg": {
+        "method": "PRACK"
+      },
+      "op": "send"
+    },
+    {
+      "check": "record",
+      "delay": {
+        "compressible": true,
+        "from": "step:s6",
+        "ms": 0,
+        "timer_linked": false
+      },
+      "early": "r1",
+      "id": "s7",
+      "leg": "A",
+      "msg": {
+        "cseq-method": "PRACK",
+        "reason": "OK",
+        "status": 200
+      },
+      "op": "expect"
+    },
+    {
+      "delay": {
+        "compressible": true,
+        "from": "step:s7",
         "ms": 30,
         "timer_linked": false
       },
-      "id": "s6",
+      "early": "f1",
+      "id": "s8",
       "leg": "B",
       "msg": {
         "body": {
@@ -207,11 +257,11 @@
       ],
       "delay": {
         "compressible": true,
-        "from": "step:s6",
+        "from": "step:s8",
         "ms": 0,
         "timer_linked": false
       },
-      "id": "s7",
+      "id": "s9",
       "leg": "A",
       "msg": {
         "body": {
@@ -228,11 +278,11 @@
       "confirms_dialog": true,
       "delay": {
         "compressible": true,
-        "from": "step:s7",
+        "from": "step:s9",
         "ms": 0,
         "timer_linked": false
       },
-      "id": "s8",
+      "id": "s10",
       "in_dialog": true,
       "leg": "A",
       "msg": {
@@ -244,11 +294,11 @@
     {
       "delay": {
         "compressible": true,
-        "from": "step:s8",
+        "from": "step:s10",
         "ms": 50,
         "timer_linked": false
       },
-      "id": "s9",
+      "id": "s11",
       "in_dialog": true,
       "leg": "A",
       "msg": {
@@ -260,11 +310,11 @@
       "check": "record",
       "delay": {
         "compressible": true,
-        "from": "step:s9",
+        "from": "step:s11",
         "ms": 0,
         "timer_linked": false
       },
-      "id": "s10",
+      "id": "s12",
       "in_dialog": true,
       "leg": "B",
       "msg": {
@@ -275,11 +325,11 @@
     {
       "delay": {
         "compressible": true,
-        "from": "step:s10",
+        "from": "step:s12",
         "ms": 0,
         "timer_linked": false
       },
-      "id": "s11",
+      "id": "s13",
       "in_dialog": true,
       "leg": "B",
       "msg": {
@@ -293,11 +343,11 @@
       "check": "record",
       "delay": {
         "compressible": true,
-        "from": "step:s11",
+        "from": "step:s13",
         "ms": 0,
         "timer_linked": false
       },
-      "id": "s12",
+      "id": "s14",
       "in_dialog": true,
       "leg": "A",
       "msg": {
@@ -334,13 +384,6 @@
       "actor": "uas1",
       "dir": "in",
       "id": "B"
-    }
-  ],
-  "must_fail": [
-    {
-      "derived_from": "no-ack-to-dialog-creating-2xx",
-      "failure": "unexpected-ack",
-      "step": "s6"
     }
   ],
   "pivot_version": 3,

@@ -67,7 +67,7 @@ export const cellHits = (
     const declared = record.class === "declared" ? HeaderDelta.keyOf(record) : undefined
     if (declared !== undefined) tally.add(DECLARED, declared, "matched")
   }
-  const blessed = blessing(outcome.verdict.failures ?? [], records, outcome.verdict.abandoned)
+  const blessed = blessing(outcome.verdict.failures ?? [], records)
   if (blessed !== undefined) {
     tally.add("bless", BLESS_PREMISE, "fired")
     for (const rule of blessed) tally.add("delta", rule, "blessed")

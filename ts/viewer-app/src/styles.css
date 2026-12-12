@@ -687,12 +687,6 @@ h3 {
   color: var(--nok);
 }
 
-/* Green-as-negative: a run that PASSED BY FAILING exactly as its document
-   declared. Amber, so it reads as neither of the other two. */
-.verdict-status.verdict-ok-negative {
-  color: var(--warn);
-}
-
 .verdict-section {
   border-left: 3px solid var(--line);
   border-radius: 0 6px 6px 0;
@@ -743,39 +737,6 @@ h3 {
 
 .verdict-failures h4 {
   color: var(--nok);
-}
-
-/* A declared failure: the case's own subject matter, like a declared RFC
-   violation, so it sits in the same amber and never in the failure red. */
-.verdict-declared {
-  border-left-color: var(--warn);
-  border-left-style: double;
-}
-
-.verdict-declared h4 {
-  color: var(--warn);
-}
-
-.verdict-declared-outcome {
-  padding-left: 12px;
-}
-
-/* Except when the run did not produce it: reality stopped failing, and that is
-   this case failing. */
-.verdict-declared-absent {
-  color: var(--nok);
-}
-
-/* A carried divergence is a real wire difference the negative case did not turn
-   on: dashed like an informative finding, amber like the declaration it rides
-   with, and never the failure red. */
-.verdict-tolerated {
-  border-left-style: dashed;
-  border-left-color: var(--warn);
-}
-
-.verdict-tolerated h4 {
-  color: var(--warn);
 }
 
 /* A script the first delta ended, and the close that ended its call instead:

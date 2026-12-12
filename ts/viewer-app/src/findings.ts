@@ -34,11 +34,9 @@ export interface Finding {
 
 /** How loudly a tone speaks: the loudest one on a step is what the row states. */
 const WEIGHT: Readonly<Record<MarkTone, number>> = {
-  failure: 6,
-  declared: 5,
-  abandoned: 4,
-  violation: 3,
-  tolerated: 2,
+  failure: 4,
+  abandoned: 3,
+  violation: 2,
   informative: 1
 }
 
@@ -135,22 +133,6 @@ export const findingsByStep = (
   for (const failure of list(read["failures"])) {
     const { tag, detail } = flatten(failure, [])
     add(str(record(failure)?.["step"]), { tone: "failure", tag, detail })
-  }
-  for (const declared of list(read["must_fail"])) {
-    const entry = record(declared)
-    const failure = str(entry?.["failure"]) ?? "must-fail"
-    const outcome = entry?.["observed"] !== undefined
-      ? `produced: ${flatten(entry["observed"], []).detail}`
-      : str(entry?.["recorded"]) ?? "the run did not produce it"
-    add(str(entry?.["step"]), {
-      tone: "declared",
-      tag: `must fail: ${failure}`,
-      detail: outcome
-    })
-  }
-  for (const tolerated of list(read["tolerated"])) {
-    const { tag, detail } = flatten(tolerated, [])
-    add(str(record(tolerated)?.["step"]), { tone: "tolerated", tag, detail })
   }
   for (const violation of list(read["rfc_violations"])) {
     const entry = record(violation)

@@ -5,8 +5,7 @@
  *
  * The one refinement it makes: a run the interpreter failed only within what
  * the lane's lists accept — every refused datagram and every absence answered
- * by a named rule, and any `must_fail` declaration the run abandoned before
- * reaching (`./premise.ts` `blessing`) — is restated as passed, and the reason
+ * by a named rule (`./premise.ts` `blessing`) — is restated as passed, and the reason
  * names the rules. Anything else (an unclassified record, a failure the
  * confrontation does not cover, a missing record file) leaves the verdict
  * exactly as the interpreter said it.
@@ -76,7 +75,7 @@ const restate = (
   const failures = outcome.verdict.failures ?? []
   const rules = failures.length === 0
     ? (Confrontation.recordsPass(records) ? [] : undefined)
-    : blessing(failures, records, outcome.verdict.abandoned)
+    : blessing(failures, records)
   if (rules === undefined) return { passed: false }
   const said: Array<string> = []
   if (failures.length > 0) {

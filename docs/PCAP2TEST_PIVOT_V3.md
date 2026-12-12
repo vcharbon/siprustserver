@@ -635,32 +635,12 @@ party's violation unchanged, and with the party's entry cancels the SUT's relaye
 (`caused_by`). A census hit on a hop the case does not carry is stated on the carried hop's copy
 of that message (`ts/pipeline/src/captured.ts`). Lint: `ref/violation-*`.
 
-### 11.2 must_fail
+### 11.2 Going on past a failure
 
-`crates/pivot-schema/src/must_fail.rs` (vocabulary), `crates/pivot-interpreter/src/must_fail.rs`
-(verdict). Some source non-compliance cannot be reproduced because the source PLATFORM answered
-it: where a peer never ACKed a 2xx, this platform ACKs it locally and emits a datagram the capture
-never carried. A `must_fail` declaration states the failure the run owes.
-
-- **A document declaring one is a NEGATIVE case.** It passes only by failing as declared, and
-  reports `ok-negative`, never `ok`. A declaration the run did not produce is
-  `declared-failure-not-produced`.
-- **A declaration is an inclusion, not an exhaustive prediction.** Past the divergence, WIRE-class
-  failures are carried to the verdict's `tolerated` list; every STRUCTURAL failure (settle, CDR,
-  postconditions, gating checks, emission, the SUT breaking a rule) still fails the run. A wire
-  failure before the anchor fails it, and carrying is all or nothing.
-- **Derived, never hand-guessed.** A declaration is read off the census hit of the detector its
-  `derived_from` names; a capture that merely stopped looks identical from inside the document.
-  The rule charges the endpoint that owed the answer, so a declaration exists only where the
-  scripted peer SENDS the message and this platform answers on replay.
-- **The inversion is the verdict's.** No gate, lint rule or recording softens for it; a
-  declaration is matched against the recording, never against a failure's wording.
-- Where the census charges the capture's own SUT, the generator writes a negative case wherever a
-  declaration anchors every charged hit; the `sut-violates:<rule>` refusal stands only on the
-  residue (`ts/pipeline/src/caseset.ts`). Lint holds placement (`must-fail/*`).
-
-**A failure does not end a run; being unable to go on does** (§14). This is polarity-free: a
-declaration changes nothing about when a script ends.
+**A failure does not end a run; being unable to go on does**, and the generic close then ends what
+the scripted legs still hold (§14). Where a replaying SUT answers a source's non-compliance
+differently from the source's own platform, the run fails on that difference and a lane's delta
+rule may accept it; the document states only what the capture holds.
 
 ## 12. media — RESERVED
 
@@ -685,9 +665,7 @@ flagged surplus), `after`, `awaits`, inline and postcondition `checks`, any run-
 `timing.capture_span_ms`, `observed` on every step.
 
 Readings OF the capture are not inferences and pass: the identity registry, `case.origin_lane`, a
-check class, an `rfc_violations` entry and a `must_fail` declaration (the one construct that lets a
-captured document state something the capture does not hold, because it pairs a detector's hit
-with lane knowledge).
+check class and an `rfc_violations` entry.
 
 ### 13.2 Lane adaptation the generator applies
 
@@ -753,8 +731,8 @@ Its whole job:
 
 **A failure does not end a run; being unable to GO ON does.** The run records every failure and
 keeps following its flow. The SCRIPT ends on a required `expect` whose budget ran out, or on an
-arrival that leaves the tail uncomposable (`crates/pivot-interpreter/src/progress.rs`). The rule
-is polarity-free. **The script ends; the call is closed generically**: every scripted endpoint ends
+arrival that leaves the tail uncomposable (`crates/pivot-interpreter/src/progress.rs`).
+**The script ends; the call is closed generically**: every scripted endpoint ends
 what it holds by the RFC's own rules, read off its recording and composed by its own stack, inside
 the settle budget (`crates/pivot-interpreter/src/close.rs`). Abandoned steps raise no
 `flow-incomplete`; the verdict's `abandoned` section names them.
@@ -773,7 +751,6 @@ Everything in this document is frozen except the following.
 
 | item | status | reason |
 |---|---|---|
-| `must_fail` vocabulary | **MINIMAL** | §11.2. `unexpected-ack`, `unexpected-prack`, `unexpected-cancel`. It grows one prediction at a time, each with the derivation that decides it |
 | `media` | **RESERVED** | §12 |
 | match-less retry chains | **UNEXERCISED** | `calls[].attempts` expresses a retry chain ordered by a match-less rule; nothing has produced one |
 | body-registry deployment overlay | **NOT MODELLED** | §8.2. A deployment handler that REWRITES a body has no field on a `body` or part to name itself with |

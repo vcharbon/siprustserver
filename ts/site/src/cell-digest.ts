@@ -107,7 +107,7 @@ export const gatesOf = (detail: TriageCatalog.StudyCellDetail): ReadonlyArray<Ga
   return [
     {
       gate: "verdict",
-      passed: status === "ok" || status === "ok-negative",
+      passed: status === "ok",
       line: `status ${status ?? "none"}${typeof failedStep === "string" ? ` at ${failedStep}` : ""}` +
         (failures.length === 0 ? "" : ` · ${failures.length} failures`)
     },

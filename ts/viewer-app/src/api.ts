@@ -611,8 +611,6 @@ export interface RulePopulation {
   readonly refusalRecords: number
   readonly standingRuns: number
   readonly measuredRuns: number
-  readonly cutCaptures: number
-  readonly cutCases: number
 }
 
 /** The last cheap-falsifier pass, where one left a report. */

@@ -135,9 +135,7 @@ impl RunSummary {
     /// RFC finding.
     pub fn passed(&self) -> bool {
         use pivot_schema::bundle::VerdictStatus;
-        matches!(self.verdict, VerdictStatus::Ok | VerdictStatus::OkNegative)
-            && self.cleanup.is_ok()
-            && self.rfc.passed()
+        self.verdict == VerdictStatus::Ok && self.cleanup.is_ok() && self.rfc.passed()
     }
 }
 

@@ -36,7 +36,7 @@ export const outcomeOf = (cell: CompareReport.Cell): string => {
   if (cell.skipped !== null) return `skipped ${cell.skipped}`
   const at = cell.failedStep === null ? "" : ` at ${cell.failedStep}`
   if (!cell.passed) return `failed${at}`
-  return cell.verdict === "ok" || cell.verdict === "ok-negative" ? "passed" : `passed · verdict ${cell.verdict}${at}`
+  return cell.verdict === "ok" ? "passed" : `passed · verdict ${cell.verdict}${at}`
 }
 
 /** The tone a cell's outcome is drawn in. */
