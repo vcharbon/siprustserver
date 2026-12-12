@@ -78,13 +78,21 @@ export type Message = typeof Message.Type
 /** One declared delta. */
 export const Declaration = Schema.Struct({
   /** The header's name, any casing, the compact form included. */
-  header: Text,
-  message: Message,
-  delta: HeaderDelta.HeaderDelta,
+  header: Text.annotate({ description: "The header's name, any casing, the compact form included." }),
+  message: Message.annotate({
+    description: "A request by its method (an INVITE with `initial`), or a response by its status class and its request's method."
+  }),
+  delta: HeaderDelta.HeaderDelta.annotate({
+    description: "lost, relayed-onward (the header reached the system), moved (it never did), rewritten (both sides carry it)."
+  }),
   /** Why the system makes this delta: its documented behaviour, or the defect. */
-  reason: Text,
+  reason: Text.annotate({ description: "Why the system makes this delta: its documented behaviour, or the defect." }),
   /** The ticket of a delta that is a defect, `KEY/N`. */
-  ticket: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]*\/\d+$/, { title: "KEY/N" })))
+  ticket: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]*\/\d+$/, { title: "KEY/N" })).annotate({
+      description: "The ticket of a delta that is a defect."
+    })
+  )
 })
 export interface Declaration extends Schema.Schema.Type<typeof Declaration> {}
 
@@ -95,6 +103,26 @@ export const HeaderDeltaFile = Schema.Struct({
   declarations: Schema.Array(Declaration)
 })
 export interface HeaderDeltaFile extends Schema.Schema.Type<typeof HeaderDeltaFile> {}
+
+/**
+ * The published JSON Schema of {@link HeaderDeltaFile} (draft 2020-12). It
+ * states the shape alone: a header the policy does not know, one it holds
+ * stack-managed, a wholly protected message and a repeated key are refused
+ * at load ({@link loadHeaderDeltas}).
+ */
+export const jsonSchema = (): Record<string, unknown> => {
+  const document = Schema.toJsonSchemaDocument(HeaderDeltaFile)
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    title: "Header-delta file",
+    description: "One system under test's declared header deltas against the capture, one entry per header, message and delta.",
+    ...document.schema,
+    ...(Object.keys(document.definitions).length === 0 ? {} : { $defs: document.definitions })
+  }
+}
+
+/** {@link jsonSchema} as a committed file holds it. */
+export const jsonSchemaText = (): string => `${JSON.stringify(jsonSchema(), null, 2)}\n`
 
 const decodeFile = Schema.decodeUnknownEffect(HeaderDeltaFile, { onExcessProperty: "error" })
 
