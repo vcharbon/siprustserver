@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod bye_matching_no_dialog;
 mod cancelled_early_dialog;
 
 /// The establishing exchange every §12 test opens with: the SUT's INVITE
