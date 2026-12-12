@@ -16,7 +16,7 @@
  * The default runs no cell, refusing by name when a sweep reaches for one,
  * and its readings state nothing.
  */
-import type { CellHits, Confrontation } from "@sip/contracts"
+import type { CellHits, Confrontation, HeaderDelta } from "@sip/contracts"
 import { LanePresets, RoutingCompiler, type TestInvocation } from "@sip/driver"
 import { Classifier, Reclassifier } from "@sip/pipeline"
 import { Bundle } from "@sip/store"
@@ -93,10 +93,10 @@ export interface Interface {
   readonly declarations?: (lane: string) => Effect.Effect<Declarations | string | undefined>
 }
 
-/** One system's header-delta declarations, by `HeaderDelta.key`. */
+/** One system's header-delta declarations, in its file's order, each over the row keys (`HeaderDelta.key`) it covers. */
 export interface Declarations {
   readonly sut: string
-  readonly keys: ReadonlyArray<string>
+  readonly declarations: ReadonlyArray<HeaderDelta.Covering>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/corpus/CellHost") {}

@@ -64,13 +64,19 @@ export const nameOf = (record: Pick<Records.ConfrontationRecord, "kind" | "signa
 /** The rule-hit family a declared row counts its declaration under, its key as the rule, bucket `matched`. */
 export const HITS_FAMILY = "declared"
 
-/** The keys of `declared` no hit of `hits` counts as matched, in the declarations' order. */
+/** A declaration as the unused count reads it: its text, and whether a declared row's {@link key} falls under it. */
+export interface Covering {
+  readonly text: string
+  readonly covers: (key: string) => boolean
+}
+
+/** The texts of the `declared` no hit of `hits` counts as matched, in the declarations' order. */
 export const unmatched = (
-  declared: ReadonlyArray<string>,
+  declared: ReadonlyArray<Covering>,
   hits: ReadonlyArray<{ readonly family: string; readonly rule: string }>
 ): ReadonlyArray<string> => {
-  const matched = new Set(hits.filter((hit) => hit.family === HITS_FAMILY).map((hit) => hit.rule))
-  return declared.filter((key) => !matched.has(key))
+  const matched = [...new Set(hits.filter((hit) => hit.family === HITS_FAMILY).map((hit) => hit.rule))]
+  return declared.filter((one) => !matched.some(one.covers)).map((one) => one.text)
 }
 
 /** The key a declaration and the rows it matches share, `<header>|<message>|<delta>`. */

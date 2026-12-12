@@ -58,8 +58,8 @@ export const lines = (
 
 /**
  * The declarations of `declared` no hit of `hits` (the runs' rule hits)
- * matched, a count line and one line per key; nothing where the lane declares
- * none, one line where they did not read.
+ * matched, a count line and one line per declaration; nothing where the lane
+ * declares none, one line where they did not read.
  */
 export const unusedLines = (
   declared: CellHost.Declarations | string | undefined,
@@ -67,8 +67,8 @@ export const unusedLines = (
 ): ReadonlyArray<string> => {
   if (declared === undefined) return []
   if (typeof declared === "string") return [`[summary] header declarations not read: ${declared}`]
-  const unused = HeaderDelta.unmatched(declared.keys, hits)
-  return [`[summary] unused header declarations (${declared.sut}): ${unused.length}`, ...unused.map((key) => `  ${key}`)]
+  const unused = HeaderDelta.unmatched(declared.declarations, hits)
+  return [`[summary] unused header declarations (${declared.sut}): ${unused.length}`, ...unused.map((text) => `  ${text}`)]
 }
 
 /**

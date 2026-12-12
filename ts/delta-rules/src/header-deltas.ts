@@ -1,23 +1,30 @@
 /**
  * A system's HEADER-DELTA FILE: the header deltas one system under test makes
- * against the capture, each declared per header, per message and per delta
- * (`@sip/contracts` `header-delta.ts`) with its reason, and the ticket where
- * the delta is a defect. A header row no lane rule accepts, matching a
- * declaration, classifies `declared`: visible, and passing.
+ * against the capture, each declared once for the headers, messages and
+ * delta (`@sip/contracts` `header-delta.ts`) it holds for, with its reason,
+ * and the ticket where the delta is a defect. A header row no lane rule
+ * accepts, matching a declaration, classifies `declared`: visible, and
+ * passing.
  *
  * The file is `<sut>.json`, `{ "sut": <sut>, "declarations": [...] }`. A
- * declaration names a message with no wildcard: a request by its method (an
- * INVITE with `initial`, which no other method states), a response by its
- * status class and method. The loader refuses, naming the entry:
+ * declaration names its headers (one, a list, or `"*"`), its message (a
+ * request by its method, a response by its status class and method; each a
+ * name, a list or `"any"`), its delta and, where stated, the side the
+ * system's message goes `toward`. The initial INVITE stays apart from every
+ * other request: a request set covers it only where `initial` says so. The
+ * loader refuses, naming the entry:
  *
  * - a file that is not JSON, not the schema, or whose `sut` is not its name;
- * - a header the policy does not know, or one the stack manages;
- * - a declaration whose message an RFC MUST protects wholly for that delta;
- * - two declarations of one header, message and delta.
+ * - a header named that the policy does not know, or one the stack manages;
+ * - `initial` missing where the request set names INVITE, or stated where it
+ *   names neither INVITE nor `"any"`;
+ * - a named header on a named message an RFC MUST protects wholly for that delta.
  *
- * At match time a protected message is carved out of a declaration that
- * covers it: a header lost on a status class never covers the one status the
- * RFC requires that header on.
+ * Declarations may overlap: a row takes the first declaration naming its
+ * header, else the first `"*"` covering it. At match time a protected
+ * message is carved out of every declaration: a header lost on a status class
+ * never covers the one status the RFC requires that header on, and `"*"`
+ * never covers a header the stack manages.
  */
 import { HeaderDelta } from "@sip/contracts"
 import { Probe, Wire } from "@sip/pipeline"
@@ -56,35 +63,56 @@ export type HeaderDeltasError = HeaderDeltasMissing | HeaderDeltasUnreadable | H
 
 const Text = Schema.String.check(Schema.isNonEmpty())
 
+/** The wildcard of a declaration's `header`: every header the stack does not manage. */
+export const ANY_HEADER = "*"
+
+/** The wildcard of a declaration's methods and status classes. */
+export const ANY = "any"
+
+/** One value, a non-empty list of them, or {@link ANY}. */
+const oneOrAny = <S extends Schema.Top>(item: S) => Schema.Union([Schema.Literal(ANY), item, Schema.NonEmptyArray(item)])
+
 /** A SIP method, as a request line spells it. */
 const Method = Schema.String.check(Schema.isPattern(/^[A-Z]+$/, { title: "an uppercase SIP method" }))
 
-/** A request: its method, and for an INVITE whether it is the initial one. */
+const StatusClass = Schema.Literals(["1xx", "2xx", "3xx", "4xx", "5xx", "6xx"])
+
+/** Requests by their methods; an INVITE named or covered by `any` is the initial one only as `initial` says. */
 export const RequestMessage = Schema.Struct({
-  request: Method,
-  /** The initial INVITE (`true`) or a re-INVITE (`false`); stated on an INVITE alone. */
+  request: oneOrAny(Method),
+  /**
+   * Where `request` names INVITE, which one: the initial INVITE (`true`) or a
+   * re-INVITE (`false`). Under `any`, `true` adds the initial INVITE to every
+   * other request.
+   */
   initial: Schema.optionalKey(Schema.Boolean)
 })
 
-/** A response: its status class and the method of the request it answers. */
+/** Responses by their status classes and the methods of the requests they answer. */
 export const ResponseMessage = Schema.Struct({
-  status: Schema.Literals(["1xx", "2xx", "3xx", "4xx", "5xx", "6xx"]),
-  method: Method
+  status: oneOrAny(StatusClass),
+  method: oneOrAny(Method)
 })
 
 export const Message = Schema.Union([RequestMessage, ResponseMessage])
 export type Message = typeof Message.Type
 
-/** One declared delta. */
+/** The side a system's message goes to. */
+export const Toward = Schema.Literals(["caller", "callee"])
+
+/** One declared delta, over every header and message it names. */
 export const Declaration = Schema.Struct({
-  /** The header's name, any casing, the compact form included. */
-  header: Text.annotate({ description: "The header's name, any casing, the compact form included." }),
+  header: Schema.Union([Schema.Literal(ANY_HEADER), Text, Schema.NonEmptyArray(Text)]).annotate({
+    description: "A header's name (any casing, the compact form included), a list of names, or \"*\": every header the stack does not manage."
+  }),
   message: Message.annotate({
-    description: "A request by its method (an INVITE with `initial`), or a response by its status class and its request's method."
+    description:
+      "Requests by their methods (a method, a list or \"any\"; `initial` says which INVITE, and adds the initial INVITE to \"any\"), or responses by their status classes and their requests' methods (each one, a list or \"any\")."
   }),
   delta: HeaderDelta.HeaderDelta.annotate({
     description: "lost, relayed-onward (the header reached the system), moved (it never did), rewritten (both sides carry it)."
   }),
+  toward: Schema.optionalKey(Toward.annotate({ description: "The side the system's message goes to; absent: either." })),
   /** Why the system makes this delta: its documented behaviour, or the defect. */
   reason: Text.annotate({ description: "Why the system makes this delta: its documented behaviour, or the defect." }),
   /** The ticket of a delta that is a defect, `KEY/N`. */
@@ -107,15 +135,15 @@ export interface HeaderDeltaFile extends Schema.Schema.Type<typeof HeaderDeltaFi
 /**
  * The published JSON Schema of {@link HeaderDeltaFile} (draft 2020-12). It
  * states the shape alone: a header the policy does not know, one it holds
- * stack-managed, a wholly protected message and a repeated key are refused
- * at load ({@link loadHeaderDeltas}).
+ * stack-managed, a misplaced `initial` and a wholly protected message are
+ * refused at load ({@link loadHeaderDeltas}).
  */
 export const jsonSchema = (): Record<string, unknown> => {
   const document = Schema.toJsonSchemaDocument(HeaderDeltaFile)
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     title: "Header-delta file",
-    description: "One system under test's declared header deltas against the capture, one entry per header, message and delta.",
+    description: "One system under test's declared header deltas against the capture, each stated once over the headers and messages it holds for.",
     ...document.schema,
     ...(Object.keys(document.definitions).length === 0 ? {} : { $defs: document.definitions })
   }
@@ -146,30 +174,92 @@ export interface ProtectedMessage {
 export interface HeaderPolicy {
   /** Whether a declaration may name the header, by its canonical name. */
   readonly knows: (header: string) => boolean
-  /** The headers the stack manages, canonical: never declarable. */
+  /** The headers the stack manages, canonical: never declarable, never covered by `"*"`. */
   readonly stackManaged: ReadonlySet<string>
   readonly protected: ReadonlyArray<ProtectedMessage>
 }
 
-/** One system's loaded declarations, by {@link HeaderDelta.key}. */
+/** One system's loaded declarations, in its file's order. */
 export interface HeaderDeltas {
   readonly sut: string
   readonly file: string
-  readonly byKey: ReadonlyMap<string, Declaration>
-  /** The policy the file was held against: its protected messages carve matches. */
+  readonly declarations: ReadonlyArray<Declaration>
+  /** The policy the file was held against: its stack-managed headers and protected messages carve matches. */
   readonly policy: HeaderPolicy
 }
 
-/** The message a declaration names, as {@link HeaderDelta.messageOf} spells a row's. */
-export const messageText = (message: Message): string => {
-  if ("status" in message) return `${message.status} to ${message.method}`
-  if (message.request !== "INVITE") return message.request
-  return message.initial === true ? "initial INVITE" : "re-INVITE"
+/** One value, a list, or {@link ANY}, as a list; undefined for `any`. */
+const listOf = <A extends string>(value: A | typeof ANY | ReadonlyArray<A>): ReadonlyArray<A> | undefined =>
+  value === ANY ? undefined : typeof value === "string" ? [value as A] : value
+
+/** The canonical names a declaration's `header` names; undefined for `"*"`. */
+const headersOf = (declaration: Declaration): ReadonlyArray<string> | undefined =>
+  declaration.header === ANY_HEADER ? undefined : listOf(declaration.header)?.map(Wire.canonicalName)
+
+/** A message as a row's {@link HeaderDelta.messageOf} text names it. */
+type MessageAt =
+  | { readonly kind: "request"; readonly method: string; readonly initial: boolean }
+  | { readonly kind: "response"; readonly status: string; readonly method: string }
+
+/** The message a {@link HeaderDelta.messageOf} text names; undefined for any other text. */
+const messageAt = (text: string): MessageAt | undefined => {
+  if (text === "initial INVITE") return { kind: "request", method: "INVITE", initial: true }
+  if (text === "re-INVITE") return { kind: "request", method: "INVITE", initial: false }
+  const response = /^([1-6]xx) to ([A-Z]+)$/.exec(text)
+  if (response !== null) return { kind: "response", status: response[1]!, method: response[2]! }
+  return /^[A-Z]+$/.test(text) ? { kind: "request", method: text, initial: false } : undefined
 }
 
-/** A declaration's {@link HeaderDelta.key}. */
-export const keyOfDeclaration = (declaration: Declaration): string =>
-  HeaderDelta.key(Wire.canonicalName(declaration.header), messageText(declaration.message), declaration.delta)
+/** Whether a declaration's message covers `at`, the initial INVITE apart. */
+const coversMessage = (message: Message, at: MessageAt): boolean => {
+  if ("request" in message) {
+    if (at.kind !== "request") return false
+    const methods = listOf(message.request)
+    if (methods === undefined) return !(at.method === "INVITE" && at.initial) || message.initial === true
+    return methods.includes(at.method) && (at.method !== "INVITE" || at.initial === (message.initial === true))
+  }
+  if (at.kind !== "response") return false
+  const statuses = listOf(message.status)
+  const methods = listOf(message.method)
+  return (statuses === undefined || statuses.includes(at.status as typeof StatusClass.Type)) &&
+    (methods === undefined || methods.includes(at.method))
+}
+
+/** Whether a probe's leg direction is the side `toward` names; a declaration stating none takes either. */
+const goesToward = (declaration: Declaration, direction: string | undefined): boolean =>
+  declaration.toward === undefined || direction === `to-${declaration.toward}`
+
+/** Whether `declaration` covers a row of canonical `header`, message text `message` and `delta`, `toward` aside. */
+const coversRow = (policy: HeaderPolicy, declaration: Declaration, header: string, message: string, delta: HeaderDelta.HeaderDelta) => {
+  if (declaration.delta !== delta) return false
+  const headers = headersOf(declaration)
+  if (headers === undefined ? policy.stackManaged.has(header) : !headers.includes(header)) return false
+  const at = messageAt(message)
+  return at !== undefined && coversMessage(declaration.message, at)
+}
+
+/** The text a declaration's message reads as: `4xx, 5xx to INVITE`, `any request`, `ACK, BYE`. */
+export const messageText = (message: Message): string => {
+  const names = (value: string | ReadonlyArray<string>): string => (typeof value === "string" ? value : value.join(", "))
+  if ("status" in message) {
+    const statuses = message.status === ANY ? "any status" : names(message.status)
+    return `${statuses} to ${message.method === ANY ? "any request" : names(message.method)}`
+  }
+  if (message.request === ANY) return message.initial === true ? "any request" : "any request but the initial INVITE"
+  const methods = listOf(message.request) ?? []
+  const invite = message.initial === true ? "initial INVITE" : "re-INVITE"
+  return methods.map((method) => (method === "INVITE" ? invite : method)).join(", ")
+}
+
+/** The text a declaration's headers read as: their names, or `*`. */
+export const headerText = (declaration: Declaration): string =>
+  declaration.header === ANY_HEADER ? ANY_HEADER : (listOf(declaration.header) ?? []).join(", ")
+
+/** One line naming a declaration: `<headers>|<message>|<delta>`, its `toward` after. */
+export const declarationText = (declaration: Declaration): string =>
+  `${headerText(declaration)}|${messageText(declaration.message)}|${declaration.delta}${
+    declaration.toward === undefined ? "" : ` toward ${declaration.toward}`
+  }`
 
 /** Whether `rule` protects a row of `header`, `delta`, on the message `scope` (a probe's or a record's scope text). */
 export const protects = (rule: ProtectedMessage, header: string, delta: HeaderDelta.HeaderDelta, scope: string): boolean => {
@@ -183,29 +273,38 @@ export const protects = (rule: ProtectedMessage, header: string, delta: HeaderDe
   return typeof rule.status === "number" ? status === rule.status : HeaderDelta.statusClass(status) === rule.status
 }
 
-/** Whether `rule` protects every message `declaration` names, for its header and delta. */
-const protectsWholly = (rule: ProtectedMessage, declaration: Declaration): boolean => {
-  if (rule.header !== Wire.canonicalName(declaration.header) || rule.delta !== declaration.delta) return false
+/** Whether `rule` protects every message a declaration names for `header`; never for a message set under `any`. */
+const protectsWholly = (rule: ProtectedMessage, header: string, declaration: Declaration): boolean => {
+  if (rule.header !== header || rule.delta !== declaration.delta) return false
   const message = declaration.message
-  if ("request" in message) return rule.request === message.request
-  return rule.status === message.status && (rule.method === undefined || rule.method === message.method)
+  if ("request" in message) return listOf(message.request)?.includes(rule.request ?? "") ?? false
+  const statuses = listOf(message.status)
+  const methods = listOf(message.method)
+  if (statuses === undefined || methods === undefined || !statuses.some((status) => status === rule.status)) return false
+  return rule.method === undefined || methods.includes(rule.method)
 }
 
-/** Why the declaration at `entry` refuses to load, given the keys `seen` earlier in its file; undefined where it loads. */
-const refusalOf = (declaration: Declaration, policy: HeaderPolicy, seen: ReadonlySet<string>): string | undefined => {
-  const header = Wire.canonicalName(declaration.header)
-  if (!policy.knows(header)) return `header ${header} is no header this deployment knows`
-  if (policy.stackManaged.has(header)) return `header ${header} is managed by the stack, which no system file may declare`
+/** Why a declaration refuses to load; undefined where it loads. */
+const refusalOf = (declaration: Declaration, policy: HeaderPolicy): string | undefined => {
+  const headers = headersOf(declaration) ?? []
+  const unknown = headers.find((header) => !policy.knows(header))
+  if (unknown !== undefined) return `header ${unknown} is no header this deployment knows`
+  const managed = headers.find((header) => policy.stackManaged.has(header))
+  if (managed !== undefined) return `header ${managed} is managed by the stack, which no system file may declare`
   const message = declaration.message
-  if ("request" in message && (message.request === "INVITE") !== (message.initial !== undefined)) {
-    return message.request === "INVITE"
-      ? "a declaration on an INVITE states `initial`: the initial INVITE apart from a re-INVITE"
-      : `\`initial\` is stated on an INVITE alone, not on ${message.request}`
+  if ("request" in message) {
+    const methods = listOf(message.request)
+    if (methods?.includes("INVITE") === true && message.initial === undefined) {
+      return "a declaration naming INVITE states `initial`: the initial INVITE apart from a re-INVITE"
+    }
+    if (methods !== undefined && !methods.includes("INVITE") && message.initial !== undefined) {
+      return `\`initial\` is stated where INVITE or "any" is named, not on ${methods.join(", ")}`
+    }
   }
-  const rule = policy.protected.find((one) => protectsWholly(one, declaration))
-  if (rule !== undefined) return `a ${declaration.delta} ${header} on ${messageText(message)} breaks ${rule.rfc}`
-  const key = keyOfDeclaration(declaration)
-  if (seen.has(key)) return `declared twice: ${key}`
+  for (const header of headers) {
+    const rule = policy.protected.find((one) => protectsWholly(one, header, declaration))
+    if (rule !== undefined) return `a ${declaration.delta} ${header} on ${messageText(message)} breaks ${rule.rfc}`
+  }
   return undefined
 }
 
@@ -242,19 +341,19 @@ export const loadHeaderDeltas = Effect.fn("DeltaRules.loadHeaderDeltas")(functio
   const json = yield* Effect.try({ try: () => JSON.parse(text) as unknown, catch: (cause) => corrupt(file, `not JSON: ${String(cause)}`) })
   const parsed = yield* decodeFile(json).pipe(Effect.mapError((issue) => corrupt(file, String(issue))))
   if (parsed.sut !== sut) return yield* corrupt(file, `the file declares ${parsed.sut}, not ${sut}`)
-  const byKey = new Map<string, Declaration>()
   for (const [entry, declaration] of parsed.declarations.entries()) {
-    const reason = refusalOf(declaration, source.policy, new Set(byKey.keys()))
-    if (reason !== undefined) return yield* corrupt(file, reason, entry, declaration.header)
-    byKey.set(keyOfDeclaration(declaration), declaration)
+    const reason = refusalOf(declaration, source.policy)
+    if (reason !== undefined) return yield* corrupt(file, reason, entry, headerText(declaration))
   }
-  return { sut, file, byKey, policy: source.policy } satisfies HeaderDeltas
+  return { sut, file, declarations: parsed.declarations, policy: source.policy } satisfies HeaderDeltas
 })
 
 /**
- * The declaration a header probe matches: its canonical name, message and
- * delta, outside every message the policy protects for that header and delta;
- * undefined for any other probe.
+ * The declaration a header probe matches: its canonical name, message, delta
+ * and leg direction, outside every message the policy protects for that
+ * header and delta; the first naming its header, else the first `"*"`;
+ * undefined for any other probe. A probe on no leg matches no declaration
+ * stating `toward`.
  */
 export const declarationOf = (deltas: HeaderDeltas, probe: Probe.Probe): Declaration | undefined => {
   if (probe.kind !== "header") return undefined
@@ -264,5 +363,19 @@ export const declarationOf = (deltas: HeaderDeltas, probe: Probe.Probe): Declara
   const delta = HeaderDelta.kindOf(probe)
   if (message === undefined || delta === undefined) return undefined
   if (deltas.policy.protected.some((rule) => protects(rule, header, delta, scope))) return undefined
-  return deltas.byKey.get(HeaderDelta.key(header, message, delta))
+  const covering = deltas.declarations.filter((one) =>
+    coversRow(deltas.policy, one, header, message, delta) && goesToward(one, probe.leg?.direction)
+  )
+  return covering.find((one) => one.header !== ANY_HEADER) ?? covering[0]
+}
+
+/**
+ * Whether `declaration` covers a declared row's {@link HeaderDelta.key}
+ * (`<header>|<message>|<delta>`): what the unused-declarations count reads.
+ * The key carries no leg, so `toward` is not read.
+ */
+export const coversKey = (deltas: HeaderDeltas, declaration: Declaration, key: string): boolean => {
+  const [header, message, delta] = key.split("|")
+  if (header === undefined || message === undefined || delta === undefined) return false
+  return coversRow(deltas.policy, declaration, header, message, delta as HeaderDelta.HeaderDelta)
 }

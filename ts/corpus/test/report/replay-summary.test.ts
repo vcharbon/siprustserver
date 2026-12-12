@@ -92,11 +92,19 @@ describe("ReplaySummary.lines", () => {
 })
 
 describe("ReplaySummary.unusedLines", () => {
-  const declared = { sut: "example", keys: ["x-example|4xx to INVITE|lost", "x-other|BYE|moved", "x-third|re-INVITE|rewritten"] }
+  const exactly = (key: string) => ({ text: key, covers: (row: string) => row === key })
+  const declared = {
+    sut: "example",
+    declarations: [
+      exactly("x-example|4xx to INVITE|lost"),
+      { text: "x-other, x-more|BYE|moved", covers: (row: string) => ["x-other|BYE|moved", "x-more|BYE|moved"].includes(row) },
+      exactly("x-third|re-INVITE|rewritten")
+    ]
+  }
 
-  it("names each declaration no run's declared hit matched, in the file's order", () => {
+  it("names each declaration no run's declared hit falls under, in the file's order", () => {
     const hits = [
-      { family: "declared", rule: "x-other|BYE|moved" },
+      { family: "declared", rule: "x-more|BYE|moved" },
       { family: "delta", rule: "x-example|4xx to INVITE|lost" }
     ]
     expect(ReplaySummary.unusedLines(declared, hits)).toEqual([
