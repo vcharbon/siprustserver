@@ -18,8 +18,11 @@ struct Establishing<'m> {
     issued: Vec<(&'m str, usize)>,
     /// The sender's first CANCEL of this transaction.
     cancel: Option<usize>,
-    /// The taker's first 2xx to that CANCEL.
-    cancel_2xx: Option<usize>,
+    /// The taker's first 2xx to that CANCEL, with its To tag. Carrying a tag a
+    /// 101-199 issued (§9.2), it is the UAS's answer, not a proxy's (§16.10).
+    /// A final the UAS sent before that 2xx can arrive behind it in transit:
+    /// that reordering reads as the CANCEL reaching the UAS first.
+    cancel_2xx: Option<(&'m str, usize)>,
     /// The taker's fresh finals to this INVITE: index and status.
     finals: Vec<(usize, u16)>,
 }
@@ -104,7 +107,7 @@ impl<'p, 'm> CancelledEarly<'p, 'm> {
         }
         if msg.cseq_method.eq_ignore_ascii_case("CANCEL") {
             if (200..300).contains(&status) && invite.cancel.is_some() {
-                invite.cancel_2xx.get_or_insert(mi);
+                invite.cancel_2xx.get_or_insert((local_tag_of(msg, true), mi));
             }
         } else if invite_answer && (101..200).contains(&status) {
             let tag = local_tag_of(msg, true);
@@ -116,17 +119,10 @@ impl<'p, 'm> CancelledEarly<'p, 'm> {
         }
     }
 
-    /// The index of the caller's own CANCEL when the request at `bye` is her
-    /// first fresh BYE on an early dialog that CANCEL ended, `None` otherwise
-    /// (any other method included). Every clause holds:
-    ///   - its From tag is that of an INVITE it sent without a To tag, to the
-    ///     user agent that took the BYE;
-    ///   - its To tag is one that user agent sent on a 101-199 to that INVITE;
-    ///   - the taker's 2xx to her CANCEL of that transaction precedes the
-    ///     INVITE's first final, so the CANCEL reached the taker before it;
-    ///   - every final to that INVITE is non-2xx and the first precedes the
-    ///     BYE, and no 2xx to any INVITE on the Call-ID precedes the BYE;
-    ///   - no fresh BYE of hers named that To tag before it.
+    /// Her CANCEL's index when `bye` is her first fresh BYE naming a To tag its taker sent on a
+    /// 101-199 to her INVITE with the BYE's From tag, the taker answered her CANCEL of that INVITE
+    /// 2xx with that tag before its first final, every final is non-2xx and precedes `bye`, and no
+    /// 2xx to an INVITE on the Call-ID precedes `bye`; `None` otherwise, any other method included.
     pub(super) fn own_cancel_of(&self, bye: usize) -> Option<usize> {
         let msg = &self.msgs[bye];
         let call = msg.call_id.as_str();
@@ -144,17 +140,18 @@ impl<'p, 'm> CancelledEarly<'p, 'm> {
             .map(|(_, invite)| invite)
             .filter(|i| (i.sender, i.taker, i.from_tag) == (sender, taker, from_tag))
             .filter(|i| i.issued.iter().any(|&(tag, at)| tag == to_tag && at < bye))
-            .find_map(|i| i.ended_by_its_cancel_before(bye))
+            .find_map(|i| i.ended_by_its_cancel_before(bye, to_tag))
     }
 }
 
 impl Establishing<'_> {
-    /// The CANCEL that ended this INVITE before `bye`: its 2xx precedes the
-    /// first final, every final is non-2xx, and the first precedes `bye`.
-    fn ended_by_its_cancel_before(&self, bye: usize) -> Option<usize> {
+    /// The CANCEL that ended this INVITE before `bye`: its 2xx, tagged `to_tag`,
+    /// precedes the first final, every final is non-2xx, and the first precedes `bye`.
+    fn ended_by_its_cancel_before(&self, bye: usize, to_tag: &str) -> Option<usize> {
         let &(first_final, _) = self.finals.first()?;
-        let answered = self.cancel_2xx?;
-        let ended = answered < first_final
+        let (tag, answered) = self.cancel_2xx?;
+        let ended = tag == to_tag
+            && answered < first_final
             && first_final < bye
             && self.finals.iter().all(|&(_, status)| status >= 300);
         ended.then_some(self.cancel?)
