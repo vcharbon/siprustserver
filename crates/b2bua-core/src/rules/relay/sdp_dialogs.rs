@@ -196,6 +196,6 @@ pub fn composed_on_dialog(
         None => sdp,
     };
     let leaving = Leaving::description(sdp);
-    let rides = Rides::Request { method, answers };
+    let rides = Rides::Request { method, answers, from: None };
     continue_on_leg(call, leg_id, Some(dialog), Author::Stack, rides, leaving, policy).body
 }

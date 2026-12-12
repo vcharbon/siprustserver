@@ -6,11 +6,12 @@
 //! method's messages are to the exchange.
 //!
 //! A later response to an INVITE whose offer a reliable provisional already
-//! answered on the dialog (RFC 3262 §5) states a description the peer ignores
-//! (RFC 3261 §13.2.1): [`later`] tells what it carries
-//! ([`LaterResponse`]), from the response's own INVITE and the dialog it is
-//! shown in. Once the description has left, [`note_answered`] records what
-//! the message told of the peer's offers.
+//! answered on the dialog, or the final to an offerless INVITE whose offer a
+//! reliable provisional carried (RFC 3262 §5), states a description the peer
+//! ignores (RFC 3261 §13.2.1): [`later`] tells what it
+//! carries ([`LaterResponse`]), from the response's own INVITE and the dialog
+//! it is shown in. Once the description has left, [`note_answered`] records
+//! what the message told of the offers on its dialogs.
 
 use call::{Call, DialogId, PeerDescribed, RequestRecord};
 use sip_message::{Method, SipRequest};
@@ -33,8 +34,10 @@ pub enum Rides<'a> {
     OwnResponse { request: &'a SipRequest, status: u16 },
     /// A `method` request inside a dialog, relayed or this stack's own;
     /// `answers` the peer's offer its description answers, as the peer sent
-    /// it (a PRACK's answer to the reliable provisional's offer).
-    Request { method: &'a Method, answers: Option<&'a [u8]> },
+    /// it (a PRACK's answer to the reliable provisional's offer); `from` the
+    /// dialog of its author's leg it came on (`None`: that leg's one dialog,
+    /// or a request of this stack's own).
+    Request { method: &'a Method, answers: Option<&'a [u8]>, from: Option<&'a DialogId> },
     /// An ACK; `owed` the offer of the 2xx it acknowledges, where the dialog
     /// holds one awaiting its answer.
     Ack { owed: Option<&'a [u8]> },
@@ -110,8 +113,9 @@ pub(super) enum Answers<'a> {
     /// padding of the offer ([`sip_message::Undescribed::Dropped`]).
     Unread,
     /// None any more: a reliable provisional already carried the answer to the
-    /// offer of the INVITE the description's response is to (RFC 3262 §5),
-    /// and the peer ignores any later description there (RFC 3261 §13.2.1).
+    /// offer of the INVITE the description's response is to, or the offer of
+    /// an offerless one that the peer's PRACK answered (RFC 3262 §5), and the
+    /// peer ignores any later description there (RFC 3261 §13.2.1).
     /// It leaves as the description the peer holds, byte for byte
     /// ([`LaterResponse::Repeats`]).
     Given,
@@ -127,17 +131,17 @@ struct Exchange {
     /// Its request carries an offer, which a 2xx relayed back for it answers.
     offers: bool,
     /// A response this stack gives to its request answers the offer the
-    /// request carries, which then reaches no other leg.
+    /// request carries (RFC 3264 §6; a PRACK's, RFC 3262 §5), and the
+    /// request's description then reaches no other leg.
     answered_here: bool,
 }
 
 /// The row of `method` in the method table.
 fn exchange(method: &Method) -> Exchange {
     match method {
-        Method::Invite | Method::Update => {
+        Method::Invite | Method::Update | Method::Prack => {
             Exchange { negotiates: true, offers: true, answered_here: true }
         }
-        Method::Prack => Exchange { negotiates: true, offers: true, answered_here: false },
         Method::Ack => Exchange { negotiates: true, offers: false, answered_here: false },
         _ => Exchange { negotiates: false, offers: false, answered_here: false },
     }
@@ -190,7 +194,7 @@ pub(super) fn role<'a>(rides: Rides<'a>, later: Option<LaterResponse>) -> Role<'
                 _ => Answers::Nothing,
             },
         },
-        Rides::Request { method, answers } => Role {
+        Rides::Request { method, answers, .. } => Role {
             carried: Carried::of(method, None, true),
             answers: answers.map_or(Answers::Nothing, Answers::Offer),
         },
@@ -201,15 +205,30 @@ pub(super) fn role<'a>(rides: Rides<'a>, later: Option<LaterResponse>) -> Role<'
     }
 }
 
+/// The dialog of the author's leg a message riding `rides` came on, where it
+/// names one: a relayed response's dialog of its responder, a relayed
+/// request's of its sender. `None`: that leg's one dialog.
+pub(super) fn authored_on<'a>(rides: Rides<'a>) -> Option<&'a DialogId> {
+    match rides {
+        Rides::RelayedResponse { answered_on, .. } => Some(answered_on),
+        Rides::Request { from, .. } => from,
+        Rides::CallerInviteResponse { .. } | Rides::OwnResponse { .. } | Rides::Ack { .. } => None,
+    }
+}
+
 /// What a response riding `rides`, by `author` and stating `stated`, carries
 /// toward `leg_id`'s peer on its dialog `dialog` once a reliable provisional
-/// shown there carried the answer to the offer of the INVITE the response is
-/// to (RFC 3262 §5): a later description the peer ignores
-/// ([`later_response`]). `None` before that answer, for an offerless INVITE,
-/// for any message but a response to an INVITE, and where the session the
-/// peer holds is another author's: the response then answers the INVITE's
-/// offer (RFC 3264 §6). The caller's INVITE is shown in `dialog`; a relayed
-/// INVITE's in the dialog its originator named.
+/// shown there carried a description for the INVITE the response is to: the
+/// answer to the INVITE's offer, or, for an offerless INVITE, the offer the
+/// peer's PRACK answers (RFC 3262 §5). It is then a later description the
+/// peer ignores (RFC 3261 §13.2.1, [`later_response`]). `None` before that
+/// provisional, for any message but a response to an INVITE, where the peer
+/// holds no session there, for a provisional to an offerless INVITE (its
+/// description is an offer its PRACK answers), and, for an INVITE that
+/// carried the offer, where the session the peer holds is another author's:
+/// the response then answers the INVITE's offer (RFC 3264 §6). The caller's
+/// INVITE is shown in `dialog`; a relayed INVITE's in the dialog its
+/// originator named.
 pub(super) fn later(
     call: &mut Call,
     leg_id: &str,
@@ -218,40 +237,57 @@ pub(super) fn later(
     rides: Rides<'_>,
     stated: Option<&[u8]>,
 ) -> Option<LaterResponse> {
-    let (shown, cseq, on) = match rides {
-        Rides::CallerInviteResponse { invite, .. } => {
-            invite.sdp()?;
+    let (shown, cseq, on, offerless, status) = match rides {
+        Rides::CallerInviteResponse { invite, status } => {
             let on = dialog?;
-            (on.our_tag.clone(), i64::from(invite.cseq().seq()), Some(on))
+            let cseq = i64::from(invite.cseq().seq());
+            (on.our_tag.clone(), cseq, Some(on), invite.sdp().is_none(), status)
         }
-        Rides::RelayedResponse { record, .. } => {
-            if Method::from_wire(&record.method) != Method::Invite || !record.offered {
+        Rides::RelayedResponse { record, status, .. } => {
+            if Method::from_wire(&record.method) != Method::Invite {
                 return None;
             }
-            (shown_tag_of(record)?, record.inbound_cseq, dialog)
+            (shown_tag_of(record)?, record.inbound_cseq, dialog, !record.offered, status)
         }
         Rides::OwnResponse { .. } | Rides::Request { .. } | Rides::Ack { .. } => return None,
     };
+    if offerless && status < 200 {
+        return None;
+    }
     if !b2bua_sdk::open_offer::answer_shown(call, &shown, cseq) {
         return None;
     }
-    later_response(call, leg_id, on, author, stated)
+    later_response(call, leg_id, on, author, stated, offerless)
 }
 
 /// Record what a message riding `rides`, by `author` toward `leg_id`'s peer,
-/// tells of the peer's offers, whatever description it carries: a 2xx
-/// relayed back for a request that carried an offer
-/// ([`Exchange::offers`]) completes that exchange on the dialog it answered
-/// ([`note_offer_answered`], RFC 3264 §4); a response this stack gives to a
-/// request whose offer it answers ([`Exchange::answered_here`]) keeps that
-/// offer from every other leg ([`note_absorbed_offer`]).
-pub(super) fn note_answered(call: &mut Call, leg_id: &str, author: Author<'_>, rides: Rides<'_>) {
+/// tells of the offers on its dialogs, `described` where it carries a session
+/// description: a 2xx relayed back for a request that carried an offer
+/// ([`Exchange::offers`]) completes that exchange on the dialog it answered;
+/// a request by a leg's peer describing the answer to an offer that peer was
+/// sent completes that exchange on the dialog it came on ([`authored_on`]),
+/// whatever leg it then leaves on (RFC 3264 §4, [`note_offer_answered`]). A
+/// response this stack gives to a request it answers
+/// ([`Exchange::answered_here`]) keeps that request's description from every
+/// other leg ([`note_absorbed_offer`]).
+pub(super) fn note_answered(
+    call: &mut Call,
+    leg_id: &str,
+    author: Author<'_>,
+    rides: Rides<'_>,
+    described: bool,
+) {
     match rides {
         Rides::RelayedResponse { record, status, answered_on } => {
             let offers = offers_in(&Method::from_wire(&record.method));
             let completes = record.offered && (200..300).contains(&status) && offers;
             if let (true, Some(responder)) = (completes, author.leg()) {
-                note_offer_answered(call, responder, answered_on);
+                note_offer_answered(call, responder, Some(answered_on));
+            }
+        }
+        Rides::Request { answers: Some(_), from, .. } => {
+            if let (true, Some(sender)) = (described, author.leg()) {
+                note_offer_answered(call, sender, from);
             }
         }
         Rides::OwnResponse { request, .. } => {

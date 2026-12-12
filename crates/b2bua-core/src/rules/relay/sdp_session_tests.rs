@@ -71,7 +71,8 @@ fn send_in(
     body: &str,
     form: SdpForm,
 ) -> String {
-    let crossing = Crossing { dialog: None, author, carried, answers: Answers::Nothing };
+    let crossing =
+        Crossing { dialog: None, author, authored_on: None, carried, answers: Answers::Nothing };
     let at = Some(DescriptionAt::whole(body.len()));
     let out = continue_crossing(call, to, crossing, body.as_bytes().to_vec(), at, policy(form));
     String::from_utf8(out).unwrap()
@@ -83,7 +84,13 @@ fn in_f1(c: &mut Call, author: Author<'_>, carried: Carried, body: &str) -> Stri
     let f1 = call::DialogId { our_tag: String::new(), peer_tag: "f1".into() };
     let body = body.as_bytes().to_vec();
     let whole = Some(DescriptionAt::whole(body.len()));
-    let crossing = Crossing { dialog: Some(&f1), author, carried, answers: Answers::Nothing };
+    let crossing = Crossing {
+        dialog: Some(&f1),
+        author,
+        authored_on: None,
+        carried,
+        answers: Answers::Nothing,
+    };
     let out = continue_crossing(c, "b-1", crossing, body, whole, &AsWritten);
     String::from_utf8(out).unwrap()
 }
@@ -296,14 +303,35 @@ fn absorbed_by_own_response(method: &str) -> Option<String> {
     c.a_leg.sdp_facts.absorbed_origin
 }
 
-/// This stack's own 200 to the peer's UPDATE answers the UPDATE's offer,
-/// which then reaches no other leg (RFC 3311 §5.2); its own 200 to the
-/// peer's PRACK records no offer of the PRACK's as absorbed.
+/// This stack's own 200 to the peer's UPDATE or PRACK answers the request's
+/// offer, which then reaches no other leg (RFC 3311 §5.2, RFC 3262 §5).
 #[test]
-fn an_own_response_absorbs_an_update_offer_and_no_prack_offer() {
-    let update = absorbed_by_own_response("UPDATE");
-    assert_eq!(update.as_deref(), Some("alice 1 5 IN IP4 192.0.2.1"));
-    assert_eq!(absorbed_by_own_response("PRACK"), None);
+fn an_own_response_absorbs_an_update_or_prack_offer() {
+    for method in ["UPDATE", "PRACK"] {
+        let absorbed = absorbed_by_own_response(method);
+        assert_eq!(absorbed.as_deref(), Some("alice 1 5 IN IP4 192.0.2.1"), "{method}");
+    }
+}
+
+/// This stack's own 200 to the peer's PRACK offering audio and video, its
+/// answer describing audio alone, answers that offer: it leaves with the
+/// offer's two m-lines, the video rejected at port 0 (RFC 3262 §5, RFC 3264
+/// §6).
+#[test]
+fn an_own_answer_to_a_prack_offer_is_laid_on_that_offer() {
+    let mut c = call();
+    let offer = sdp("alice 1 5 IN IP4 192.0.2.1", 10000) + "m=video 10002 RTP/AVP 96\r\n";
+    let request = peer_request("PRACK", &offer);
+    let answer = Leaving::description(sdp("b2bua 7 7 IN IP4 192.0.2.9", 20000).into_bytes());
+    let rides = Rides::OwnResponse { request: &request, status: 200 };
+    let out = continue_on_leg(&mut c, "a", None, Author::Stack, rides, answer, &AsWritten);
+    let m_lines: Vec<_> = std::str::from_utf8(&out.body)
+        .unwrap()
+        .split("\r\n")
+        .filter(|l| l.starts_with("m="))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(m_lines, ["m=audio 20000 RTP/AVP 0", "m=video 0 RTP/AVP 96"]);
 }
 
 /// A splice of `b-2` onto `a`, the dialog carrying `b-1`'s session.
@@ -691,7 +719,13 @@ fn send_framed(call: &mut Call, to: &str, carried: Carried, body: &str) -> Strin
     let at = description_at(&mixed(), None, body.as_bytes());
     let bytes = body.as_bytes().to_vec();
     let from = Author::Leg("b-2");
-    let crossing = Crossing { dialog: None, author: from, carried, answers: Answers::Nothing };
+    let crossing = Crossing {
+        dialog: None,
+        author: from,
+        authored_on: None,
+        carried,
+        answers: Answers::Nothing,
+    };
     let out = continue_crossing(call, to, crossing, bytes, at, &AsWritten);
     String::from_utf8(out).unwrap()
 }
@@ -739,6 +773,7 @@ fn a_description_located_in_another_body_leaves_it_as_written() {
     let crossing = Crossing {
         dialog: None,
         author: Author::Leg("b-2"),
+        authored_on: None,
         carried: Carried::InDialog,
         answers: Answers::Nothing,
     };

@@ -177,6 +177,7 @@ fn the_calls_restatement_is_read_through_an_early_dialog() {
         let crossing = Crossing {
             dialog: Some(&f1),
             author: Author::Leg("a"),
+            authored_on: None,
             carried: Carried::answering(&Method::Update, 200),
             answers: Answers::Nothing,
         };
@@ -261,7 +262,13 @@ fn to_caller_in(
 ) -> String {
     let id = super::caller::face(c, tag);
     let whole = Some(DescriptionAt::whole(body.len()));
-    let crossing = Crossing { dialog: Some(&id), author, carried, answers: Answers::Nothing };
+    let crossing = Crossing {
+        dialog: Some(&id),
+        author,
+        authored_on: None,
+        carried,
+        answers: Answers::Nothing,
+    };
     let bytes = body.as_bytes().to_vec();
     let out = continue_crossing(c, "a", crossing, bytes, whole, policy(SdpForm::Canonical));
     String::from_utf8(out).unwrap()
@@ -359,7 +366,13 @@ fn the_policy_sees_each_in_dialog_crossing_as_it_stands() {
     let mut c = call();
     let cross = |c: &mut Call, author: Author<'_>, carried: Carried, body: String| {
         let whole = Some(DescriptionAt::whole(body.len()));
-        let crossing = Crossing { dialog: None, author, carried, answers: Answers::Nothing };
+        let crossing = Crossing {
+            dialog: None,
+            author,
+            authored_on: None,
+            carried,
+            answers: Answers::Nothing,
+        };
         continue_crossing(c, "a", crossing, body.into_bytes(), whole, &rec);
     };
     cross(&mut c, Author::Leg("b-1"), Carried::Opening, peer_sdp("bob 202 1 IN IP4 192.0.2.2", 1));

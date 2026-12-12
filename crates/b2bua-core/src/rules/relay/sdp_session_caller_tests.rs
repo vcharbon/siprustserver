@@ -30,7 +30,13 @@ pub(super) fn face(c: &Call, tag: &str) -> call::DialogId {
 /// What reaches the caller of `body`, written by `author`, in her dialog `tag`.
 fn to_caller(c: &mut Call, tag: &str, author: Author<'_>, carried: Carried, body: &str) -> String {
     let id = face(c, tag);
-    let crossing = Crossing { dialog: Some(&id), author, carried, answers: Answers::Nothing };
+    let crossing = Crossing {
+        dialog: Some(&id),
+        author,
+        authored_on: None,
+        carried,
+        answers: Answers::Nothing,
+    };
     let at = Some(DescriptionAt::whole(body.len()));
     let bytes = body.as_bytes().to_vec();
     let out = continue_crossing(c, "a", crossing, bytes, at, policy(SdpForm::AsWritten));

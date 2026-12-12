@@ -1,17 +1,21 @@
 //! The session a dialog's peer holds (RFC 3264 §8): the far side of the last
 //! offer/answer exchange completed on the dialog, as the peer received it.
 //! Each description that leaves on the dialog is recorded ([`note_sent`]): an
-//! answer completes its exchange, an offer only once the peer answers it
-//! ([`note_offer_answered`]); a refused or open offer moves nothing.
+//! answer completes its exchange, an offer only once the peer answers it, in
+//! a 2xx relayed back or in a PRACK it sends ([`note_offer_answered`]); a
+//! refused or open offer moves nothing.
 //!
 //! A later response to an INVITE whose offer a reliable provisional already
-//! answered on the dialog (RFC 3262 §5) states a description the peer ignores
-//! (RFC 3261 §13.2.1) ([`later_response`]). From the author of the session the
-//! peer holds, it carries that session byte for byte where nothing left after
-//! it; where an offer did, it carries no description (RFC 6337 §3.1.1), as
-//! the held bytes would state a version below one already sent there. From
-//! another author (a destination rerouted to behind that answer) it answers
-//! the INVITE's offer as a first response does.
+//! answered on the dialog, or the final to an offerless INVITE whose offer a
+//! reliable provisional carried and the PRACK answered (RFC 3262 §5), states
+//! a description the peer ignores (RFC 3261 §13.2.1)
+//! ([`later_response`]). From the author of the session the peer holds, it
+//! carries that session byte for byte where nothing left after it; where an
+//! offer did, it carries no description (RFC 6337 §3.1.1), as the held bytes
+//! would state a version below one already sent there. From another author
+//! (a destination rerouted to behind that provisional) it answers the
+//! INVITE's offer as a first response does; to an offerless INVITE it carries
+//! no description, a second offer being barred there (RFC 3261 §13.2.1).
 
 use call::{Call, DialogId, DialogSdpSession, SentDescription};
 use sip_message::{parse_origin, parse_origin_value};
@@ -32,21 +36,29 @@ pub(super) enum LaterResponse {
 
 /// What a later response by `author`, stating `sdp`, carries toward `leg_id`'s
 /// peer on its dialog `dialog`, where a reliable provisional there already
-/// answered the offer of the INVITE the response is to; `None` where the
-/// session the peer holds there is not `author`'s, or none is held. `sdp`,
-/// where it states a version of the last description sent there above that
-/// one's, is a version `author`'s peer spent that the peer never receives
-/// ([`note_absorbed_offer`]).
+/// carried a description for the INVITE the response is to, `offerless` or
+/// not: `None` where the peer holds no session there, or, for an INVITE that
+/// carried the offer, where the session it holds is not `author`'s. For an
+/// offerless INVITE another author's response withholds: it has no offer left
+/// to answer. `sdp`, where it states a version of the last description sent
+/// there above that one's, is a version `author`'s peer spent that the peer
+/// never receives ([`note_absorbed_offer`]).
 pub(super) fn later_response(
     call: &mut Call,
     leg_id: &str,
     dialog: Option<&DialogId>,
     author: Author<'_>,
     sdp: Option<&[u8]>,
+    offerless: bool,
 ) -> Option<LaterResponse> {
     let state = dialog_session(call, leg_id, dialog)?;
-    let held = state.held_description.as_ref().filter(|h| h.author.as_deref() == author.leg())?;
-    let later = if state.sent_description.as_ref() == Some(held) {
+    let held = state.held_description.as_ref()?;
+    let later = if held.author.as_deref() != author.leg() {
+        if !offerless {
+            return None;
+        }
+        LaterResponse::Withholds
+    } else if state.sent_description.as_ref() == Some(held) {
         LaterResponse::Repeats
     } else {
         LaterResponse::Withholds
@@ -82,10 +94,11 @@ pub(super) fn note_sent(
     state.sent_description = Some(sent);
 }
 
-/// Record that `leg_id`'s peer answered, on its dialog `dialog`, the offer
-/// this stack last sent there (RFC 3264 §4): the peer now holds that offer.
-pub(super) fn note_offer_answered(call: &mut Call, leg_id: &str, dialog: &DialogId) {
-    if let Some(state) = dialog_session_mut(call, leg_id, Some(dialog)) {
+/// Record that `leg_id`'s peer answered, on its dialog `dialog` (`None`: the
+/// leg's one dialog), the offer this stack last sent there (RFC 3264 §4): the
+/// peer now holds that offer.
+pub(super) fn note_offer_answered(call: &mut Call, leg_id: &str, dialog: Option<&DialogId>) {
+    if let Some(state) = dialog_session_mut(call, leg_id, dialog) {
         state.held_description.clone_from(&state.sent_description);
     }
 }

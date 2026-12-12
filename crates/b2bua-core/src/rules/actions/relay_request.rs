@@ -210,7 +210,11 @@ impl ActionExecutor<'_> {
             target_leg,
             Some(&target_dialog.id()),
             relay::Author::Leg(ctx.source_leg_id),
-            relay::Rides::Request { method: req.method(), answers: prack_answers.as_deref() },
+            relay::Rides::Request {
+                method: req.method(),
+                answers: prack_answers.as_deref(),
+                from: ctx.request_dialog_id(),
+            },
             leaving,
             self.config.sdp_form.as_ref(),
         );

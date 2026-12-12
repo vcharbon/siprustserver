@@ -44,15 +44,18 @@
 //! those slots, its own padding of the offer ([`Answers::Unread`]).
 //!
 //! A later response to an INVITE whose offer a reliable provisional already
-//! answered on the dialog carries no description the peer reads (RFC 3261
-//! §13.2.1). Whatever its author wrote, it carries the session the peer holds
-//! where that is coherent, otherwise none (RFC 6337 §3.1.1): from the author
-//! of that session, the session byte for byte where nothing left after it
+//! answered on the dialog, and the final to an offerless INVITE whose offer a
+//! reliable provisional carried and the peer's PRACK answered (RFC 3262 §5),
+//! carry no description the peer reads (RFC 3261 §13.2.1). Whatever its
+//! author wrote, such a response carries the session the peer holds where that
+//! is coherent, otherwise none (RFC 6337 §3.1.1): from the author of that
+//! session, the session byte for byte where nothing left after it
 //! ([`Answers::Given`]), no description where an offer did
 //! ([`LaterResponse`]), its media type and the lines describing it going
 //! with it; a provisional stating a version below the one
 //! the peer holds leaves without its description. A response from another
-//! author answers the INVITE's offer as a first one does.
+//! author answers the INVITE's offer as a first one does; to an offerless
+//! INVITE it carries no description.
 //!
 //! What a peer receives continues what it last received: where the stack
 //! answered an offer of the author itself — refused it or answered it locally
@@ -112,7 +115,7 @@ use call::{
 use super::body::{description_in, description_of, without_description_in};
 use super::held_description::{note_sent, LaterResponse};
 use super::sdp_dialogs::{dialog_session, dialog_session_mut, start_early_session};
-use super::sdp_role::{later, note_answered, role, Answers, Carried, Rides, Role};
+use super::sdp_role::{authored_on, later, note_answered, role, Answers, Carried, Rides, Role};
 
 use crate::config::{SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::effects::{OutboundBody, OutboundSipEffect};
@@ -195,12 +198,18 @@ impl Leaving {
 /// session the peer holds there, leaves without its description, the media
 /// type and the lines describing it following what is left, where an offer
 /// left on the dialog after that session; below 300 it otherwise carries that
-/// session byte for byte (RFC 3261 §13.2.1, RFC 6337 §3.1.1). Every other
-/// message keeps its media type and lines as they are. A 2xx relayed back for
-/// a request that carried an offer records that the responding peer holds the
-/// offer this stack sent it on the dialog it answered; a response this stack
-/// gives to an INVITE or UPDATE records the offer it answers as one no other
-/// leg received. While `leg_id` is unconfirmed, each of its early dialogs
+/// session byte for byte (RFC 3261 §13.2.1, RFC 6337 §3.1.1). So does the
+/// final to an offerless INVITE whose offer a reliable provisional shown there
+/// carried and the peer's PRACK answered; by another author it leaves without
+/// its description. Every other message keeps its media type and lines as
+/// they are. A 2xx relayed back for a request that carried an offer records
+/// that the responding peer holds the offer this stack sent it on the dialog
+/// it answered; so does a request describing a peer's answer (its PRACK's)
+/// for the dialog it came on; a response this stack gives to an INVITE,
+/// UPDATE or PRACK records the request's description as one no other leg
+/// received. An answer going back to its author's leg is put in that author's
+/// stream order as the stack laid the offer on the author's dialog it came
+/// on. While `leg_id` is unconfirmed, each of its early dialogs
 /// carries its own state: on a leg this stack dialled the opening INVITE's
 /// until something crosses it, told apart by the peer's tag; on the caller's
 /// leg none until a description crosses it, told apart by this stack's tag
@@ -235,9 +244,11 @@ pub fn continue_on_leg(
     let Role { carried, answers } = role(rides, later);
     let description =
         description_in(&leaving.body, leaving.content_type.as_ref(), &leaving.headers);
-    let crossing = Crossing { dialog, author, carried, answers };
+    let described = description.is_some();
+    let authored_on = authored_on(rides);
+    let crossing = Crossing { dialog, author, authored_on, carried, answers };
     let body = continue_crossing(call, leg_id, crossing, leaving.body, description, policy);
-    note_answered(call, leg_id, author, rides);
+    note_answered(call, leg_id, author, rides, described);
     Leaving { body, ..leaving }
 }
 
@@ -260,12 +271,14 @@ pub(super) fn continue_crossing(
     continue_session(call, leg_id, crossing, body, description, formed)
 }
 
-/// What a description is as it crosses: the dialog it crosses, who wrote it,
-/// where it stands in its exchange, and the peer's offer it answers.
+/// What a description is as it crosses: the dialog it crosses, who wrote it
+/// and on which dialog of the author's leg it came (`None`: that leg's one
+/// dialog), where it stands in its exchange, and the peer's offer it answers.
 #[derive(Clone, Copy)]
 pub(super) struct Crossing<'a> {
     pub(super) dialog: Option<&'a DialogId>,
     pub(super) author: Author<'a>,
+    pub(super) authored_on: Option<&'a DialogId>,
     pub(super) carried: Carried,
     pub(super) answers: Answers<'a>,
 }
@@ -285,7 +298,7 @@ fn continue_session(
     description: Option<DescriptionAt>,
     formed: Formed<'_>,
 ) -> Vec<u8> {
-    let Crossing { dialog, author, carried, answers } = crossing;
+    let Crossing { dialog, author, authored_on, carried, answers } = crossing;
     if carried == Carried::Outside {
         return body;
     }
@@ -309,7 +322,7 @@ fn continue_session(
     };
     let reordered = match author {
         Author::Leg(from) if carried.in_dialog() => {
-            in_restated_author_order(call, from, leg_id, sdp, undescribed)
+            in_restated_author_order(call, from, authored_on, leg_id, sdp, undescribed)
         }
         _ => None,
     };
@@ -681,20 +694,22 @@ pub fn note_absorbed_offer(call: &mut Call, leg_id: &str, offer: &[u8]) {
     }
 }
 
-/// `sdp`, written by the peer of `from` and going to `to`, in the stream order
-/// of `to`'s description the stack last restated toward `from`, or `None`
-/// where that description was not `to`'s (or not restated or laid out at
-/// all), an m-line rejected in a slot `to` never described as `undescribed`
-/// says, or `None` where it already is; with it, where each of `sdp`'s
-/// m-lines went ([`in_author_order`]).
+/// `sdp`, written by the peer of `from` on its dialog `on` (`None`: the leg's
+/// one dialog) and going to `to`, in the stream order of `to`'s description
+/// the stack last restated toward `from` on that dialog ([`dialog_session`]),
+/// or `None` where that description was not `to`'s (or not restated or laid
+/// out at all), an m-line rejected in a slot `to` never described as
+/// `undescribed` says, or `None` where it already is; with it, where each of
+/// `sdp`'s m-lines went ([`in_author_order`]).
 fn in_restated_author_order(
     call: &Call,
     from: &str,
+    on: Option<&DialogId>,
     to: &str,
     sdp: &[u8],
     undescribed: Undescribed,
 ) -> Option<(Vec<u8>, Vec<Option<u32>>)> {
-    let state = &leg_ref(call, from)?.sdp_session;
+    let state = dialog_session(call, from, on)?;
     if state.sent_slots_author.as_deref() != Some(to) || state.sent_slots.is_empty() {
         return None;
     }

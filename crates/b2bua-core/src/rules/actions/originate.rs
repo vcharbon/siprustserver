@@ -218,7 +218,7 @@ impl ActionExecutor<'_> {
             leg_id,
             Some(&dialog.id()),
             author,
-            relay::Rides::Request { method: &Method::Invite, answers: None },
+            relay::Rides::Request { method: &Method::Invite, answers: None, from: None },
             leaving,
             self.config.sdp_form.as_ref(),
         );
@@ -394,7 +394,7 @@ impl ActionExecutor<'_> {
             leg_id,
             Some(&dialog.id()),
             author,
-            relay::Rides::Request { method: &Method::from_wire(method), answers: None },
+            relay::Rides::Request { method: &Method::from_wire(method), answers: None, from: None },
             leaving,
             self.config.sdp_form.as_ref(),
         );

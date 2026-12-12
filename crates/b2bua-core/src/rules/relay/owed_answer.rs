@@ -84,7 +84,7 @@ pub(crate) fn ack_answer_on_leg(
         Some(OwedAnswer::DeferredToAck { offer, .. }) => Some(offer.clone()),
         _ => None,
     })?;
-    let rides = Rides::Request { method: &Method::Prack, answers: Some(&deferred) };
+    let rides = Rides::Request { method: &Method::Prack, answers: Some(&deferred), from: None };
     let leaving = Leaving::description(sdp.to_vec());
     Some(continue_on_leg(call, leg_id, dialog.as_ref(), author, rides, leaving, policy).body)
 }
