@@ -9,8 +9,6 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::MidDialogRemoteTarget, mid_dialog_remote_target).skip(Skip::RelayLanes),
     Live::taker(RuleId::RecordRoutePlacement, record_route_placement).skip(Skip::RelayLanes),
-    // No relay skip: a relay face knows both its peers, so the rule's dialog key, read from each
-    // agent's side, never charges it.
     Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481).admits(owed_its_481),
     Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481).advisory().admits(advises_its_481),
     // No relay skip: the peer-tag dialog key spares a face that saw the dialog created.

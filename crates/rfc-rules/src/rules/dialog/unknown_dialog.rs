@@ -12,7 +12,10 @@ use super::cancelled_early::CancelledEarly;
 use super::message_facts::{local_tag_of, remote_tag_of};
 
 /// `(user agent, Call-ID, peer tag, own tag)`: one dialog as one of its user
-/// agents holds it (RFC 3261 §12).
+/// agents holds it (RFC 3261 §12). [`UnknownDialog481`] keeps each agent's
+/// confirmed, accepted and ended dialogs, and the calls that carried a
+/// dialog-creating response for it, as its walk goes: a request is judged
+/// against what its taker knew before it.
 type Dialog<'m> = (&'m str, &'m str, &'m str, &'m str);
 
 /// How long an OPEN observation must keep running past an in-dialog request
@@ -72,10 +75,6 @@ pub struct UnknownDialog481;
 
 impl Obligation for UnknownDialog481 {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        // Per endpoint: the dialogs it has seen CONFIRMED on a call, and
-        // whether that call ever carried a dialog-creating response for it at
-        // all. Built as the walk goes, so a request is judged against what the
-        // endpoint knew BEFORE it.
         let mut confirmed: BTreeSet<Dialog<'_>> = BTreeSet::new();
         let mut creating_seen: BTreeSet<(&str, &str)> = BTreeSet::new();
         // The confirmed dialogs a 2xx to an INVITE accepted: no later non-2xx
@@ -140,10 +139,9 @@ impl Obligation for UnknownDialog481 {
                 Kind::Response { status } => {
                     // A tagged answer names both halves: the peer tag this
                     // endpoint learns, and the one it minted itself, and shows
-                    // the dialog — except an answer to a CANCEL or to a
-                    // request on an unknown dialog, and a non-2xx final on an
-                    // establishing INVITE's branch, which ends the early
-                    // dialog (§12.3) unless a 2xx accepted it.
+                    // the dialog — except a non-2xx final on an establishing
+                    // INVITE's branch, which ends the early dialog (§12.3)
+                    // unless a 2xx accepted it.
                     let tagged = (200..300).contains(status)
                         || (*status > 100 && msg.to_tag.as_deref().is_some_and(|t| !t.is_empty()));
                     let both = msg.from_tag.as_deref().is_some_and(|t| !t.is_empty())
