@@ -173,6 +173,27 @@ fn a_cancel_answered_by_a_proxy_before_a_crossing_final_gates() {
     assert_eq!(verdicts(&on_lane(ALICE, &answered_by_the_hop)), [false]);
 }
 
+/// Her CANCEL ended her second INVITE's early dialog `bt2`, not the first's `bt`,
+/// which a 486 ended: a BYE on `bt` gates.
+#[test]
+fn a_bye_on_the_early_dialog_of_an_invite_she_did_not_cancel_gates() {
+    let two_invites = call(&[
+        ringing(),
+        vec![
+            bob(resp(486, 1, "INVITE", "bt", "z9hG4bK-i")),
+            alice(req("ACK", "z9hG4bK-i", 1, Some("bt"))),
+            alice(req("INVITE", "z9hG4bK-i2", 2, None)),
+            bob(resp(180, 2, "INVITE", "bt2", "z9hG4bK-i2")),
+            alice(req("CANCEL", "z9hG4bK-i2", 2, None)),
+            bob(resp(200, 2, "CANCEL", "bt2", "z9hG4bK-i2")),
+            bob(resp(487, 2, "INVITE", "bt2", "z9hG4bK-i2")),
+            alice(req("ACK", "z9hG4bK-i2", 2, Some("bt2"))),
+        ],
+        on_the_early_dialog("BYE", "z9hG4bK-b", 3, 200),
+    ]);
+    assert_eq!(verdicts(&on_lane(ALICE, &two_invites)), [false]);
+}
+
 /// Only a 2xx advises: a 487 to the BYE gates.
 #[test]
 fn a_487_to_the_bye_gates() {

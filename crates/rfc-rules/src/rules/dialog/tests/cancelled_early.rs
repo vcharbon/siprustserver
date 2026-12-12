@@ -69,11 +69,37 @@ fn own_cancel_of(msgs: &[Msg], bye: usize) -> Option<usize> {
     CancelledEarly::of(msgs, &parties).own_cancel_of(bye)
 }
 
+/// A third user agent, never tied to alice.
+const CAROL: &str = "127.0.0.1:5090";
+
+/// A BYE carol sent with alice's tags is not alice's: her CANCEL ended no
+/// early dialog of carol's.
+#[test]
+fn a_bye_another_user_agent_sent_names_nothing() {
+    let mut msgs = cancelled();
+    let mut carols = in_dialog(7_000, "BYE", "z9hG4bK-b", 2, "at", "bt");
+    carols.src = CAROL.to_string();
+    msgs.push(carols);
+    assert_eq!(own_cancel_of(&msgs, 6), None);
+    msgs[6].src = ALICE.to_string();
+    assert_eq!(own_cancel_of(&msgs, 6), Some(2), "alice's own BYE");
+}
+
+/// A CANCEL carol sent on alice's transaction, answered to carol, is not
+/// the caller's own: the INVITE's 487 ends the dialog, her CANCEL did not.
+#[test]
+fn a_cancel_another_user_agent_sent_names_nothing() {
+    let mut msgs = cancelled();
+    msgs[2].src = CAROL.to_string();
+    msgs[3].dst = CAROL.to_string();
+    msgs.push(in_dialog(7_000, "BYE", "z9hG4bK-b", 2, "at", "bt"));
+    assert_eq!(own_cancel_of(&msgs, 6), None);
+}
+
 /// A 2xx to another INVITE on the Call-ID before the BYE, from another user
 /// agent, leaves no early dialog to end.
 #[test]
 fn a_2xx_to_any_invite_on_the_call_before_the_bye_names_nothing() {
-    const CAROL: &str = "127.0.0.1:5090";
     let mut msgs = cancelled();
     let other = req(6_500, ALICE, CAROL, "INVITE", B_URI, "z9hG4bK-j", 3, A_URI, B_URI, None, "");
     let mut accepted = rsp_tagged(6_600, 200, 3, "INVITE", "z9hG4bK-j", Some("ct"), "");
