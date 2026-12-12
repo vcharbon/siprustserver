@@ -12,6 +12,7 @@
 import type * as Bundle from "./bundle/index.js"
 import type * as Records from "./confrontation.js"
 import * as HeaderDelta from "./header-delta.js"
+import * as HeaderName from "./header-name.js"
 
 /**
  * What the SUT did to the header: dropped it, sent another value, sent one the
@@ -42,6 +43,8 @@ export interface Stated {
   readonly kind: string
   readonly rule: string | null
   readonly detail: string
+  /** The canonical headers the main error names (`MainError.headers`), the key its failures group under. */
+  readonly headers?: ReadonlyArray<string> | undefined
 }
 
 type CheckFailed = Extract<Bundle.Failure, { readonly failure: "check-failed" }>
@@ -120,6 +123,14 @@ export const of = (
 }
 
 const on = (failure: HeaderFailure): string => (failure.message === null ? "" : ` on ${failure.message}`)
+
+/** What happened to the header and where, the header unnamed: `lost on 404 to INVITE`. */
+const changeOn = (failure: HeaderFailure): string => `${failure.change}${on(failure)}`
+
+const ITEM_SELECTOR = /\[\d+\]$/
+
+/** The canonical header `failure` names: its item selector dropped, a compact form resolved. */
+export const headerOf = (failure: HeaderFailure): string => HeaderName.canonical(failure.name.replace(ITEM_SELECTOR, ""))
 
 /** The main error's text of one header failure, `header lost: <name> on <message>`. */
 export const text = (failure: HeaderFailure): string => `header ${failure.change}: ${failure.name}${on(failure)}`
@@ -201,10 +212,12 @@ const push = <A>(cells: Array<A>, cell: A): void => {
 }
 
 /**
- * The header failures of `cells`, one group per header, the group of most
- * cells first, groups of as many cells in the order their first cell came;
- * each group's cells by change and message the same way. A cell listing a
- * header several times counts in its group once.
+ * The header failures of `cells`, one group per header its main error names
+ * ({@link Stated.headers}), the group of most cells first, groups of as many
+ * cells in the order their first cell came; each group's cells by change and
+ * message the same way, an entry counted under the header it names
+ * ({@link headerOf}). A cell listing a header several times counts in its
+ * group once; one whose main error names no header is in no group.
  */
 export const groups = <A>(
   cells: ReadonlyArray<A>,
@@ -212,13 +225,18 @@ export const groups = <A>(
 ): ReadonlyArray<Group<A>> => {
   const byName = new Map<string, { cells: Array<A>; messages: Map<string, { failure: HeaderFailure; cells: Array<A> }> }>()
   for (const cell of cells) {
-    for (const failure of ofMainError(errorOf(cell))) {
-      const group = byName.get(failure.name) ?? { cells: [], messages: new Map() }
+    const error = errorOf(cell)
+    const failures = ofMainError(error)
+    for (const name of error?.headers ?? []) {
+      const group = byName.get(name) ?? { cells: [], messages: new Map() }
       push(group.cells, cell)
-      const message = group.messages.get(text(failure)) ?? { failure, cells: [] }
-      push(message.cells, cell)
-      group.messages.set(text(failure), message)
-      byName.set(failure.name, group)
+      for (const failure of failures.filter((one) => headerOf(one) === name)) {
+        const key = changeOn(failure)
+        const message = group.messages.get(key) ?? { failure, cells: [] }
+        push(message.cells, cell)
+        group.messages.set(key, message)
+      }
+      byName.set(name, group)
     }
   }
   return byCells([...byName].map(([name, group]) => ({ name, cells: group.cells, messages: byCells([...group.messages.values()]) })))
@@ -228,7 +246,7 @@ const cellsText = (count: number): string => `${count} cell${count === 1 ? "" : 
 
 /** A message group as a header's group lists it, `lost on 404 to INVITE: 13 cells`. */
 export const messageLine = <A>(group: MessageGroup<A>): string =>
-  `${group.failure.change}${on(group.failure)}: ${cellsText(group.cells.length)}`
+  `${changeOn(group.failure)}: ${cellsText(group.cells.length)}`
 
 /** A group as a summary heads it, `x-example: 14 cells (lost on 404 to INVITE: 13 cells, moved on BYE: 1 cell)`. */
 export const groupLine = <A>(group: Group<A>): string =>

@@ -9,8 +9,10 @@
  * tag, else the first record no rule accepts, else the earliest body row no
  * rule accepts — the earliest a rule names, where one does. Where the body
  * gate is what refused the cell (every verdict failure a named rule accepts),
- * that row leads right after the refusal and the charges. A verdict failure a lane rule answered (a passing shape record
- * at its step) never leads over a record no rule accepts. A scripted party's
+ * that row leads right after the refusal and the charges, ahead of the header
+ * gate's rows: a body row leads where both gates refused the cell. A verdict
+ * failure a lane rule answered (a passing shape record at its step) never
+ * leads over a record no rule accepts. A scripted party's
  * source fault is never a main error: it fails no cell, and stands beside the
  * SUT's failure where one stands. A cell that passed or was skipped has no
  * main error. A failing cell with nothing to read is said to have none rather
@@ -73,9 +75,10 @@ export const MainError = Schema.Struct({
   /** The cell's source fault, beside the SUT's failure; absent where the cell has none. */
   source: Schema.optionalKey(SourceFault),
   /**
-   * Every header the detail lists a failure of, canonical, each once in the
-   * detail's order: the key a store groups header failures by. Absent on any
-   * other main error.
+   * Every header the detail lists a failure of, canonical (an item selector
+   * dropped, a compact form resolved), each once in the detail's order: the
+   * key a store and a report group header failures by. Absent on any other
+   * main error.
    */
   headers: Schema.optionalKey(Schema.Array(Schema.String))
 })
@@ -290,9 +293,9 @@ const answered = (failure: Bundle.Failure, records: ReadonlyArray<Records.Confro
     records.some((r) => r.kind === "shape" && r.step === at && Records.recordPasses(r) && states(r))
 }
 
-/** The distinct header names `failures` list, in their order. */
+/** The distinct canonical headers `failures` name ({@link HeaderFailure.headerOf}), in their order. */
 const headersOf = (failures: ReadonlyArray<HeaderFailure.HeaderFailure>): ReadonlyArray<string> => [
-  ...new Set(failures.map((failure) => failure.name))
+  ...new Set(failures.map(HeaderFailure.headerOf))
 ]
 
 /**

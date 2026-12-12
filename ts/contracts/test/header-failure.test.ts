@@ -106,8 +106,8 @@ describe("groups", () => {
   })
 
   it("counts a cell once in a group it lists twice", () => {
-    const twice = [{ id: "c1", error: naming("header lost: a on BYE; header lost: a on BYE", "a") }]
-    expect(groups(twice, (cell) => cell.error).map(groupLine)).toEqual(["a: 1 cell (lost on BYE: 1 cell)"])
+    const twice = [{ id: "c1", error: naming("header lost: x-tag on BYE; header lost: x-tag on BYE", "x-tag") }]
+    expect(groups(twice, (cell) => cell.error).map(groupLine)).toEqual(["x-tag: 1 cell (lost on BYE: 1 cell)"])
   })
 
   it("groups a cell under the headers its main error names, an item's and a compact form's entries in the header's own group", () => {

@@ -9,45 +9,13 @@
  * the package for exactly that reason: nothing outside it may grow a dependency
  * on a SIP parse living here.
  */
-import { Wire } from "@sip/contracts"
-
-/**
- * The compact forms of header names (RFC 3261 §7.3.3, §20), and those the RFCs
- * defining the header state: RFC 3515 (r), RFC 3892 (b), RFC 6665 (o, u),
- * RFC 4028 (x), RFC 8224 (y), RFC 3841 (a, j, d).
- */
-const COMPACT: Record<string, string> = {
-  v: "via",
-  i: "call-id",
-  f: "from",
-  t: "to",
-  m: "contact",
-  l: "content-length",
-  c: "content-type",
-  e: "content-encoding",
-  s: "subject",
-  k: "supported",
-  r: "refer-to",
-  b: "referred-by",
-  o: "event",
-  u: "allow-events",
-  x: "session-expires",
-  y: "identity",
-  a: "accept-contact",
-  j: "reject-contact",
-  d: "request-disposition"
-}
+import { HeaderName, Wire } from "@sip/contracts"
 
 /** Whether two header-name spellings name the same header. */
-export const sameHeader = (a: string, b: string): boolean => canon(a) === canon(b)
+export const sameHeader = (a: string, b: string): boolean => HeaderName.canonical(a) === HeaderName.canonical(b)
 
-/** The canonical (lowercase, compact-form-resolved) spelling of a header name. */
-export const canonicalName = (name: string): string => canon(name)
-
-const canon = (name: string): string => {
-  const lower = name.trim().toLowerCase()
-  return COMPACT[lower] ?? lower
-}
+/** The canonical (lowercase, compact-form-resolved) spelling of a header name ({@link HeaderName.canonical}). */
+export const canonicalName = (name: string): string => HeaderName.canonical(name)
 
 /**
  * The datagram's head as text and its body as bytes, through the one decoder

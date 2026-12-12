@@ -215,7 +215,7 @@ describe("the report view", () => {
     const red: CompareReport.Cell = {
       ...cell(1051725, false, null),
       bless: "unmeasured",
-      mainError: { kind: "failure", rule: lost, rfc: null, step: "s7", expected: null, detail: lost },
+      mainError: { kind: "failure", rule: lost, rfc: null, step: "s7", expected: null, detail: lost, headers: ["x-session-tag"] },
       links: {
         study: "http://localhost:5175/triage/c.pcap?lane=fake&case=c-case2&cell=run1051725%2Fc-case2__pivot-replay__fake",
         text: "http://localhost:5175/api/triage/c.pcap/runs/run1051725/text?lane=fake&case=c-case2"

@@ -1140,13 +1140,11 @@ export const PARTIAL_FOREIGN_KEY_INDEXES = "25_partial_foreign_key_indexes"
 
 /**
  * A case result names the headers its main error groups under
- * (`MainError.headers`), indexed for the header chips; null where the main
- * error names none.
+ * (`MainError.headers`); null where the main error names none.
  */
 const errorHeaders = Effect.gen(function*() {
   const sql = yield* SqlClient
   yield* sql`ALTER TABLE case_results ADD COLUMN IF NOT EXISTS error_headers text[]`
-  yield* sql`CREATE INDEX IF NOT EXISTS case_results_error_headers_idx ON case_results USING gin (error_headers)`
   yield* viewsOf(HEADER_CELL_COLUMNS)
 })
 

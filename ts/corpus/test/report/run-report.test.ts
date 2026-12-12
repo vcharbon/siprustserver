@@ -141,27 +141,28 @@ describe("the run report of a run set", () => {
 })
 
 describe("the header failures of a run report", () => {
-  const headerError = (detail: string) => ({
+  const headerError = (detail: string, ...headers: ReadonlyArray<string>) => ({
     kind: "failure" as const,
     rule: detail.split("; ")[0]!,
     rfc: null,
     step: "s7",
     expected: null,
-    detail
+    detail,
+    headers
   })
   const lost = "header lost: x-session-tag on 404 to INVITE"
   const changed = "header changed: subject on 200 to INVITE"
-  const red = (caseId: string, detail: string): Compare.Cell =>
-    cell(caseId, { passed: false, verdict: "failed", failedStep: "s7", mainError: headerError(detail) })
+  const red = (caseId: string, detail: string, ...headers: ReadonlyArray<string>): Compare.Cell =>
+    cell(caseId, { passed: false, verdict: "failed", failedStep: "s7", mainError: headerError(detail, ...headers) })
   const doc = Report.fromRuns({
     selector: "@run:5",
     runs: [run],
     total: 1,
     side: side([
-      red(`${CAPTURE}-case1`, lost),
+      red(`${CAPTURE}-case1`, lost, "x-session-tag"),
       failing,
-      red(`${CAPTURE}-case4`, `${lost}; ${changed}`),
-      red(`${CAPTURE}-case5`, changed)
+      red(`${CAPTURE}-case4`, `${lost}; ${changed}`, "x-session-tag", "subject"),
+      red(`${CAPTURE}-case5`, changed, "subject")
     ]),
     viewer: VIEWER
   })

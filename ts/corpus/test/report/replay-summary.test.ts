@@ -71,7 +71,7 @@ describe("ReplaySummary.lines", () => {
         passed: false,
         verdict: "failed",
         failedStep: "s7",
-        mainError: { kind: "failure", rule: lost, rfc: null, step: "s7", expected: null, detail: lost }
+        mainError: { kind: "failure", rule: lost, rfc: null, step: "s7", expected: null, detail: lost, headers: ["x-session-tag"] }
       })
     const lines = ReplaySummary.lines([red(`${C}-case1`), failed(`${C}-case3`, 9, "s24"), red(`${C}-case5`)], new Map(), "@current")
     expect(lines.slice(-4)).toEqual([
