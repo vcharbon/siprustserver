@@ -148,6 +148,17 @@ const on302 = answering(302, "INVITE")
 
 const ALICE = "<sip:+15555550100@192.0.2.10>"
 
+/** A caller's Reason with the location parameters RFC 3326 §2 lets a cause carry. */
+const HANDED_IN_CAUSE = 'Q.850;cause=16;location=LN;text="Normal call clearing"'
+
+/** The Reason on the replay's CANCEL toward the callee at s10 on leg B. */
+const cancelReason = (captured: ReadonlyArray<string>, replayed: ReadonlyArray<string>): Probe.Probe =>
+  headerProbe({ name: "Reason", step: "s10", scope: { kind: "request", method: "CANCEL", inDialog: false }, captured, replayed })
+
+/** The caller on leg A CANCELs with Reason `reason`; the replay's CANCEL rides leg B at s10. */
+const cancelledWith = (reason: ReadonlyArray<string>): RfcFacts =>
+  ranWith({ s10: "B" }, { sent: { A: [{ method: "CANCEL", cseqMethod: "CANCEL", reason }] } })
+
 /** The Contact the replay alone states on its 2xx to the caller's PRACK at s10. */
 const contactOnPrackAnswer = headerProbe({ name: "Contact", step: "s10", scope: answering(200, "PRACK"), replayed: ["<sip:198.51.100.20:5090>"] })
 
@@ -756,24 +767,36 @@ const SENDER_OWNED: ReadonlyArray<RfcFixture> = [
   },
   {
     id: "reason-stated-on-cancel",
-    named: [{
-      probe: headerProbe({
-        name: "Reason",
-        scope: { kind: "request", method: "CANCEL", inDialog: false },
-        captured: ["Q.850;cause=16"],
-        replayed: ["Q.850;cause=16", 'SIP;cause=487;text="Request Terminated"']
-      })
-    }],
-    visible: [{
-      defect: "a CANCEL whose Reason lost the captured cause",
-      leftTo: undefined,
-      probe: headerProbe({
-        name: "Reason",
-        scope: { kind: "request", method: "CANCEL", inDialog: false },
-        captured: ["Q.850;cause=16"],
-        replayed: ['SIP;cause=487;text="Request Terminated"']
-      })
-    }]
+    named: [
+      { probe: cancelReason(["Q.850;cause=16"], [HANDED_IN_CAUSE]), facts: cancelledWith([HANDED_IN_CAUSE]) },
+      { probe: cancelReason([], [HANDED_IN_CAUSE]), facts: cancelledWith([HANDED_IN_CAUSE]) }
+    ],
+    visible: [
+      {
+        defect: "a CANCEL whose Reason lost the captured cause",
+        leftTo: undefined,
+        probe: cancelReason(["Q.850;cause=16"], ['SIP;cause=487;text="Request Terminated"']),
+        facts: cancelledWith(['SIP;cause=487;text="Request Terminated"'])
+      },
+      {
+        defect: "a cause of the stack's own stated beside the caller's",
+        leftTo: undefined,
+        probe: cancelReason(["Q.850;cause=16"], [HANDED_IN_CAUSE, 'SIP;cause=487;text="Request Terminated"']),
+        facts: cancelledWith([HANDED_IN_CAUSE])
+      },
+      {
+        defect: "an item of the caller's Reason dropped",
+        leftTo: undefined,
+        probe: cancelReason(["Q.850;cause=16"], [HANDED_IN_CAUSE]),
+        facts: cancelledWith([HANDED_IN_CAUSE, "SIP;cause=200"])
+      },
+      {
+        defect: "a parameter the capture stated dropped",
+        leftTo: undefined,
+        probe: cancelReason(['Q.850;cause=16;text="Normal"'], ["Q.850;cause=16"]),
+        facts: cancelledWith(["Q.850;cause=16"])
+      }
+    ]
   }
 ]
 

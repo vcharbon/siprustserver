@@ -60,6 +60,18 @@ export const reasonForm = (item: string): string => {
   return [token.toLowerCase(), ...params.map((p) => `${p.name}=${p.value}`).sort()].join(";")
 }
 
+/**
+ * Whether the Reason item `later` keeps all of `earlier`: the same protocol
+ * and every one of its parameters, `cause` and `text` included, in
+ * {@link reasonForm}; `later` may add parameters.
+ */
+export const reasonKeptIn = (earlier: string, later: string): boolean => {
+  const before = tokenAndParams(earlier)
+  const after = tokenAndParams(later)
+  const held = new Set(after.params.map((p) => `${p.name}=${p.value}`))
+  return before.token.toLowerCase() === after.token.toLowerCase() && before.params.every((p) => held.has(`${p.name}=${p.value}`))
+}
+
 /** `(protocol, cause)` key of one Reason item, RFC 3326's identity for it. */
 export const reasonKey = (item: string): string => {
   const [protocol = "", ...params] = item.split(";")

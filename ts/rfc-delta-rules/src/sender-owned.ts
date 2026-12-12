@@ -6,8 +6,9 @@
  */
 import { itemsOf, onlyCaptured, onlyReplayed, type Side, single, valueDiffers } from "@sip/delta-rules/header-items"
 import { amongInboundValues } from "@sip/delta-rules/provenance"
+import { relaysOneHandedInReason } from "@sip/delta-rules/run-facts"
 import { inDialogRequest, isRequest, onLeg } from "@sip/delta-rules/scope"
-import { reasonForm, reasonKey, timestampOf } from "@sip/delta-rules/value-forms"
+import { reasonForm, reasonKeptIn, timestampOf } from "@sip/delta-rules/value-forms"
 import { SESSION_TIMER } from "./header-lists.js"
 import type { RfcRow } from "./row.js"
 
@@ -107,11 +108,12 @@ export const reasonStatedOnCancel: RfcRow = {
   on: { kind: "header", family: ["reason"], scope: ["CANCEL"] },
   rfc: "RFC 3326 §2",
   why:
-    "A CANCEL whose Reason holds every cause the capture's held and more: a cause of the stack's " +
-    "own, or a caller's cause the captured side dropped and the stack relayed (RFC 3326 §2). " +
-    "Every captured (protocol, cause) is still there, so a dropped one stays visible.",
-  header: (h) => {
-    const replayed = itemsOf(h, "replayed").map(reasonKey)
-    return isRequest(h.scope, "CANCEL") && itemsOf(h, "captured").every((item) => replayed.includes(reasonKey(item)))
+    "A CANCEL stating, byte for byte, the Reason items of the CANCEL or BYE a party sent that asked " +
+    "for it, where the capture stated less: each captured item kept with every parameter (RFC 3326 " +
+    "§2). A changed cause, an item or parameter dropped, or a value added stays visible.",
+  header: (h, facts) => {
+    const replayed = itemsOf(h, "replayed")
+    return isRequest(h.scope, "CANCEL") && relaysOneHandedInReason(facts.facts, h.step, ["CANCEL", "BYE"], replayed) &&
+      itemsOf(h, "captured").every((item) => replayed.some((kept) => reasonKeptIn(item, kept)))
   }
 }

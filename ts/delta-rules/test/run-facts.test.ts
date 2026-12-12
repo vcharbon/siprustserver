@@ -4,7 +4,15 @@
  */
 import type { Classifier } from "@sip/pipeline"
 import { describe, expect, it } from "vitest"
-import { legRunFacts, openedBefore, openerValue, runFactsOf, sentBefore } from "../src/run-facts.js"
+import {
+  legRunFacts,
+  openedBefore,
+  openerValue,
+  reasonsHandedIn,
+  relaysOneHandedInReason,
+  runFactsOf,
+  sentBefore
+} from "../src/run-facts.js"
 
 const step = (id: string, leg: string): Classifier.DocumentStep =>
   ({ id, leg, op: "send", auto: false, optional: false, inDialog: false })
@@ -77,5 +85,29 @@ describe("what a leg sent before a step", () => {
     expect(sentBefore(FACTS, "s4").map((r) => r.status)).toEqual([183])
     expect(sentBefore(FACTS, "s3")).toEqual([])
     expect(sentBefore(FACTS, "s99")).toEqual([])
+  })
+})
+
+describe("a Reason a party handed in", () => {
+  const HANDED = ['Q.850;cause=16;text="Normal call clearing"', "SIP;cause=487"]
+  const handing = runFactsOf({
+    ...RUN,
+    sent: new Map([
+      ["A", [{ method: "CANCEL", cseqMethod: "CANCEL", reason: HANDED }, { method: "INFO", cseqMethod: "INFO", reason: ["SIP;cause=200"] }]],
+      ["B", [{ method: "BYE", cseqMethod: "BYE", reason: ["Q.850;cause=31"] }]]
+    ])
+  }, DOCUMENT)
+
+  it("is read off the requests of the named methods the other legs' parties sent, one list per request", () => {
+    expect(reasonsHandedIn(handing, "s2", ["CANCEL", "BYE"])).toEqual([HANDED])
+    expect(reasonsHandedIn(handing, "s1", ["CANCEL", "BYE"])).toEqual([["Q.850;cause=31"]])
+  })
+
+  it("is relayed whole by the same items in any order, never by fewer, more or changed ones", () => {
+    expect(relaysOneHandedInReason(handing, "s2", ["CANCEL"], [...HANDED].reverse())).toBe(true)
+    expect(relaysOneHandedInReason(handing, "s2", ["CANCEL"], [HANDED[0]!])).toBe(false)
+    expect(relaysOneHandedInReason(handing, "s2", ["CANCEL"], [...HANDED, "Q.850;cause=16"])).toBe(false)
+    expect(relaysOneHandedInReason(handing, "s2", ["CANCEL"], ["Q.850;cause=16", "SIP;cause=487"])).toBe(false)
+    expect(relaysOneHandedInReason(handing, "s2", ["CANCEL"], [])).toBe(false)
   })
 })

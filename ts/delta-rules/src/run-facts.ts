@@ -94,6 +94,37 @@ export const byeMayEndDialog = (facts: RunFacts, s: Probe.ShapeProbe): boolean =
 }
 
 /**
+ * The Reason items of every request of `methods` the actor of a leg other
+ * than the one `step` rides sent, one list per request as written (RFC 3326
+ * §2): the release causes a party handed the system there.
+ */
+export const reasonsHandedIn = (
+  facts: RunFacts,
+  step: string,
+  methods: ReadonlyArray<string>
+): ReadonlyArray<ReadonlyArray<string>> => {
+  const own = facts.legOfStep.get(step)
+  return [...facts.run.sent].flatMap(([leg, sent]) =>
+    leg === own ? [] : sent.flatMap((r) => (r.method !== undefined && methods.includes(r.method) && r.reason !== undefined ? [r.reason] : []))
+  )
+}
+
+/**
+ * Whether `items` are, byte for byte and each once, the Reason items of one
+ * request {@link reasonsHandedIn} reads: a party's release cause relayed
+ * whole, no item dropped, changed or added.
+ */
+export const relaysOneHandedInReason = (
+  facts: RunFacts,
+  step: string,
+  methods: ReadonlyArray<string>,
+  items: ReadonlyArray<string>
+): boolean => {
+  const sorted = (list: ReadonlyArray<string>) => list.map((v) => v.trim()).sort().join("\n")
+  return items.length > 0 && reasonsHandedIn(facts, step, methods).some((list) => sorted(list) === sorted(items))
+}
+
+/**
  * What the leg `step` rides had its actor send before `step`: every sent
  * datagram the run attributed to an earlier step of the document, in wire order.
  * None for a step the document does not state.
