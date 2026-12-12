@@ -210,6 +210,35 @@ async fn an_answer_to_a_replaced_offer_reaches_the_caller_on_her_offer() {
     hang_up(s, alice_dialog).await;
 }
 
+/// alice offers best-effort SRTP, her audio as `RTP/SAVP` then as `RTP/AVP`;
+/// the routing decision replaces her offer with a plain audio one. bob's
+/// plain audio answer reaches alice in her `RTP/AVP` m-line, the transport it
+/// answers (RFC 3264 §6), her `RTP/SAVP` m-line rejected.
+#[tokio::test(start_paused = true)]
+async fn an_answer_to_a_replaced_offer_takes_the_callers_m_line_of_its_transport() {
+    let replacement = described("anchor 505 1 IN IP4 192.0.2.50", &audio(40000));
+    let replaced = replacement.clone();
+    let s = B2buaScene::with_b2bua("sdp-m-line-count-replaced-offer-transport", move |bob_port| {
+        let decision = std::sync::Arc::new(
+            ScriptedDecisionEngine::builder()
+                .fallback(move |_req| {
+                    let mut r = route_to("127.0.0.1", bob_port);
+                    r.update_body = BodyUpdate::Replace(replaced.clone());
+                    NewCallResponse::Route(r)
+                })
+                .build(),
+        );
+        B2buaSut::builder(decision)
+    })
+    .await;
+    let secure = "m=audio 10000 RTP/SAVP 0\r\na=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QUxJQ0VZQUxJQ0VZQUxJQ0VZQUxJQ0VZQUxJQ0VZ\r\n";
+    let a1 = alice(1, &(secure.to_string() + &audio(10002)));
+    let b1 = bob(1, &audio(20000));
+    let answered = bob(1, &("m=audio 0 RTP/SAVP 0\r\n".to_string() + &audio(20000)));
+    let (alice_dialog, _bob_dialog) = establish(&s, (&a1, &replacement), (&b1, &answered)).await;
+    hang_up(s, alice_dialog).await;
+}
+
 /// bob re-offers a changed description under the version he already stated:
 /// alice receives it restated in place. alice then re-offers audio only,
 /// dropping her video m-line (RFC 3264 §8 forbids it): bob receives both
