@@ -296,20 +296,38 @@ export const recordOf = (
 }
 
 /**
- * Every header a capture-side `send` step carries, keyed canonically: the
- * evidence that a header REACHED the replayed system. Case-wide and
- * direction-blind, exactly as broad as the capture's own sends.
+ * The body descriptors a send's body puts on the wire where its headers state
+ * none: the body's Content-Type as rendered (a resource rewritten as a session
+ * description defaults to `application/sdp`, a multipart its stated type, the
+ * boundary aside) and a Content-Length, whose value the document leaves to the
+ * render (RFC 3261 §20.14, §20.15).
+ */
+const bodyDescriptors = (msg: Flow.Step["msg"]): ReadonlyArray<readonly [string, ReadonlyArray<string>]> => {
+  const body = msg.body
+  if (body === undefined || Body.isShapeBody(body)) return []
+  const stated = new Set((msg.headers ?? []).map((h) => canonicalName(h.name)))
+  const type = Body.isMultipartBody(body)
+    ? body.multipart["content-type"]
+    : body["content-type"] ?? ((body.rewrite ?? []).length > 0 ? "application/sdp" : undefined)
+  const out: Array<readonly [string, ReadonlyArray<string>]> = []
+  if (type !== undefined && !stated.has("content-type")) out.push(["content-type", [type]])
+  if (!stated.has("content-length")) out.push(["content-length", []])
+  return out
+}
+
+/**
+ * Every header a capture-side `send` step carries, keyed canonically, and the
+ * descriptors of the body it carries ({@link bodyDescriptors}): the evidence
+ * that a header REACHED the replayed system. Case-wide and direction-blind,
+ * exactly as broad as the capture's own sends.
  */
 const inboundEvidence = (pivot: Pivot.PivotV3): ReadonlyMap<string, ReadonlyArray<string>> => {
   const out = new Map<string, Array<string>>()
+  const add = (key: string, values: ReadonlyArray<string>) => out.set(key, [...(out.get(key) ?? []), ...values])
   for (const step of Pivot.pivotSteps(pivot)) {
     if (step.op !== "send") continue
-    for (const header of step.msg.headers ?? []) {
-      const key = canonicalName(header.name)
-      const list = out.get(key) ?? []
-      list.push(header.value)
-      out.set(key, list)
-    }
+    for (const header of step.msg.headers ?? []) add(canonicalName(header.name), [header.value])
+    for (const [key, values] of bodyDescriptors(step.msg)) add(key, values)
   }
   return out
 }
