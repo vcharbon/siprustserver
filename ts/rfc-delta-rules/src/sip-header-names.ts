@@ -3,7 +3,7 @@
  * Parameters" registry, "Header Fields" sub-registry, holds (RFC 3261 §27.3,
  * RFC 5727 §4), deprecated ones included, lowercase and in their long form: the
  * names any deployment's header policy knows. A deployment knows its own
- * private headers besides.
+ * private headers besides, and a registered name this list leaves out.
  */
 export const SIP_HEADER_NAMES: ReadonlyArray<string> = [
   "accept",

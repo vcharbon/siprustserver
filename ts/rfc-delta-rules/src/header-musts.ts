@@ -8,14 +8,16 @@
  */
 import type { ProtectedMessage } from "@sip/delta-rules/header-deltas"
 
-/** The advertisements RFC 3261 §20 Tables 2 and 3 mark not applicable on an ACK and a CANCEL. */
-const NOT_ON_ACK_OR_CANCEL = ["allow", "accept", "accept-encoding", "accept-language", "supported"]
+/** The advertisements RFC 3261 §20 Tables 2 and 3 mark not applicable on an ACK and on a CANCEL. */
+const NOT_ON_ACK_OR_CANCEL = ["allow", "accept", "accept-encoding", "accept-language"]
 
+/**
+ * The Retry-After of §14.2 is owed on the 500 a re-INVITE glare draws; a
+ * response message names no dialog state, so every 500 to INVITE is protected.
+ */
 export const HEADER_MUSTS: ReadonlyArray<ProtectedMessage> = [
   { header: "allow", delta: "lost", status: 405, rfc: "RFC 3261 §8.2.1" },
   { header: "accept", delta: "lost", status: 415, rfc: "RFC 3261 §8.2.3" },
-  { header: "accept-encoding", delta: "lost", status: 415, rfc: "RFC 3261 §8.2.3" },
-  { header: "accept-language", delta: "lost", status: 415, rfc: "RFC 3261 §8.2.3" },
   { header: "retry-after", delta: "lost", status: 500, method: "INVITE", rfc: "RFC 3261 §14.2" },
   { header: "www-authenticate", delta: "lost", status: 401, rfc: "RFC 3261 §21.4.2" },
   { header: "proxy-authenticate", delta: "lost", status: 407, rfc: "RFC 3261 §21.4.8" },
@@ -26,5 +28,6 @@ export const HEADER_MUSTS: ReadonlyArray<ProtectedMessage> = [
     { header, delta: "relayed-onward", request: "ACK", rfc: "RFC 3261 §20 Table 2" },
     { header, delta: "relayed-onward", request: "CANCEL", rfc: "RFC 3261 §20 Table 2" }
   ]),
+  { header: "supported", delta: "relayed-onward", request: "ACK", rfc: "RFC 3261 §20 Table 3" },
   { header: "accept", delta: "relayed-onward", status: "2xx", method: "BYE", rfc: "RFC 3261 §20 Table 2" }
 ]
