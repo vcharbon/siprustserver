@@ -126,4 +126,13 @@ describe("countBundle", () => {
     expect(asked.get("d-unverdicted")).toBe(false)
     expect(asked.has("a-written")).toBe(false)
   })
+
+  it("keeps a rule whose name holds spaces whole", async () => {
+    const runDir = path.join(ROOT, "run2")
+    const spaced = "x-example|4xx to INVITE|lost"
+    cell(runDir, "a-written", { hits: CellHits.emitHits([{ family: "declared", rule: spaced, bucket: "matched", hits: 1 }]) })
+    cell(runDir, "b-written", { hits: CellHits.emitHits([{ family: "declared", rule: spaced, bucket: "matched", hits: 2 }]) })
+    const counted = await count(runDir)
+    expect(counted.hits).toEqual([{ family: "declared", rule: spaced, bucket: "matched", hits: 3, cells: 2, sample: "a-written" }])
+  })
 })
