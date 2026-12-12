@@ -13,10 +13,16 @@ use super::message_facts::{local_tag_of, remote_tag_of};
 
 /// `(user agent, Call-ID, peer tag, own tag)`: one dialog as one of its user
 /// agents holds it (RFC 3261 §12). [`UnknownDialog481`] keeps each agent's
-/// confirmed, accepted and ended dialogs, and the calls that carried a tagged
-/// answer it sent or took, as its walk goes: a request is judged against what
-/// its taker knew before it.
+/// confirmed, accepted and ended dialogs, the early dialogs each establishing
+/// INVITE's provisionals showed it ([`InviteBranch`]), and the calls that
+/// carried a tagged answer it sent or took, as its walk goes: a request is
+/// judged against what its taker knew before it.
 type Dialog<'m> = (&'m str, &'m str, &'m str, &'m str);
+
+/// `(user agent, Call-ID, top Via branch)`: one establishing INVITE
+/// transaction (§17.1.1) as one of its user agents holds it. A caller that
+/// forks on its own sends one per branch (§13.2.2.3 read at a UAC).
+type InviteBranch<'m> = (&'m str, &'m str, &'m str);
 
 /// How long an OPEN observation must keep running past an in-dialog request
 /// before "the taker never answered it" reads as silence rather than
@@ -48,19 +54,21 @@ pub const UNKNOWN_DIALOG_WINDOW_US: u64 = 1_000_000;
 /// a call knows both of its peers and is not charged for either. A request
 /// whose To tag is not the one the agent's answers carried names no dialog.
 ///
-/// **A non-2xx final to the establishing INVITE (sent without a To-tag) ends
-/// every early dialog that INVITE created (§12.3)**, whatever To tag the final
-/// carries, so a request the UAS takes after sending that final names none. A dialog a 2xx accepted stays, and every other
-/// tagged answer shows its dialog, except an answer to a CANCEL, whose tag
-/// §9.2 copies while §12.1 creates no dialog from it, and an answer to a
-/// request already on an unknown dialog. A request is judged once, at its first
-/// copy. A PRACK on the ended dialog is left to
-/// [`crate::rules::prack::Prack2xxOr481`], which judges it by the `RSeq` it names. A
-/// request the strict reading refuses ([`Msg::refused`]) owes its 400 instead
-/// and is no occasion.
+/// **A non-2xx final to an establishing INVITE (sent without a To-tag) ends
+/// every early dialog that INVITE transaction's provisionals created (§12.3)**,
+/// on its own branch only, whatever To tag the final carries, so a request
+/// the UAS takes after sending that final names none. A dialog a 2xx accepted
+/// stays, and every other tagged answer shows its dialog, except an answer to
+/// a CANCEL, whose tag §9.2 copies while §12.1 creates no dialog from it, and
+/// an answer to a request already on an unknown dialog. A request is judged
+/// once, at its first copy. A PRACK on the ended dialog is left to
+/// [`crate::rules::prack::Prack2xxOr481`], which judges it by the `RSeq` it
+/// names, and its answers show no dialog. A request the strict reading
+/// refuses ([`Msg::refused`]) owes its 400 instead and is no occasion.
 ///
-/// **A BYE with no To tag matches no dialog (§15.1.2)**: it is an occasion,
-/// and its UAS SHOULD answer 481.
+/// **A BYE with no To tag matches no dialog (§15.1.2)**: it is an occasion
+/// like a request on an unknown dialog, though §15.1.2 asks its 481 as a
+/// SHOULD.
 ///
 /// **ACK and CANCEL are not occasions.** An ACK elicits no response at all
 /// (§17.1.1.3), so it cannot be answered 481; a CANCEL is matched by
@@ -85,6 +93,7 @@ impl Obligation for UnknownDialog481 {
         // `(Call-ID, branch)` of every INVITE sent without a To-tag: the
         // establishing transactions whose non-2xx final ends an early dialog.
         let mut establishing: BTreeSet<(&str, &str)> = BTreeSet::new();
+        let mut early_of: BTreeMap<InviteBranch<'_>, BTreeSet<Dialog<'_>>> = BTreeMap::new();
         // Requests on an unknown dialog, awaiting the final the taker sent on
         // their transaction (0 = none yet).
         let mut unknown: Vec<usize> = Vec::new();
@@ -130,26 +139,29 @@ impl Obligation for UnknownDialog481 {
                         out.push(finding_481(mi, msg, Decision::Compliant));
                         continue;
                     }
+                    answers.entry((msg.dst.as_str(), call, branch)).or_insert(0);
                     if method.eq_ignore_ascii_case("PRACK") && ended.contains(&dialog) {
                         continue;
                     }
                     unknown.push(mi);
-                    answers.entry((msg.dst.as_str(), call, branch)).or_insert(0);
                 }
                 Kind::Response { status } => {
                     // A tagged answer names both halves: the peer tag this
                     // endpoint learns, and the one it minted itself, and shows
                     // the dialog — except a non-2xx final on an establishing
-                    // INVITE's branch, which ends the early dialog (§12.3)
-                    // unless a 2xx accepted it.
+                    // INVITE's branch, which ends the early dialogs that
+                    // branch's provisionals showed (§12.3) unless a 2xx
+                    // accepted them.
                     let tagged = (200..300).contains(status)
                         || (*status > 100 && msg.to_tag.as_deref().is_some_and(|t| !t.is_empty()));
                     let both = msg.from_tag.as_deref().is_some_and(|t| !t.is_empty())
                         && msg.to_tag.as_deref().is_some_and(|t| !t.is_empty());
                     let invite = msg.cseq_method.eq_ignore_ascii_case("INVITE");
-                    let ends = *status >= 300
-                        && invite
-                        && branch.is_some_and(|b| establishing.contains(&(call, b)));
+                    let on_establishing = branch
+                        .filter(|b| invite && establishing.contains(&(call, *b)))
+                        .unwrap_or_default();
+                    let ends = *status >= 300 && !on_establishing.is_empty();
+                    let early = (101..200).contains(status) && !on_establishing.is_empty();
                     let answers_unknown =
                         branch.is_some_and(|b| answers.contains_key(&(sides.uas(msg), call, b)));
                     let shows_dialog =
@@ -164,14 +176,25 @@ impl Obligation for UnknownDialog481 {
                             }
                             let key =
                                 (agent, call, remote_tag_of(msg, sent), local_tag_of(msg, sent));
-                            if !ends {
-                                confirmed.insert(key);
-                                ended.remove(&key);
-                                if invite && (200..300).contains(status) {
-                                    accepted.insert(key);
-                                }
-                            } else {
-                                end_early_dialogs(&mut confirmed, &mut ended, &accepted, key, sent);
+                            let invite_branch = (agent, call, on_establishing);
+                            if ends {
+                                let created = early_of.remove(&invite_branch).unwrap_or_default();
+                                end_early_dialogs(
+                                    &mut confirmed,
+                                    &mut ended,
+                                    &accepted,
+                                    created,
+                                    key,
+                                );
+                                continue;
+                            }
+                            confirmed.insert(key);
+                            ended.remove(&key);
+                            if invite && (200..300).contains(status) {
+                                accepted.insert(key);
+                            }
+                            if early {
+                                early_of.entry(invite_branch).or_default().insert(key);
                             }
                         }
                     }
@@ -226,30 +249,22 @@ impl Obligation for UnknownDialog481 {
     }
 }
 
-/// §12.3: the non-2xx final whose key is `final_key` ends every early dialog
-/// its agent holds on the call with the caller's tag, whatever To tag each
-/// carries (each fork's, §12.1.2), except one a 2xx accepted. `uas` says the
-/// agent sent the final: the caller's tag is then its peer half, else its own.
+/// §12.3: the non-2xx final whose key is `final_key` ends `created`, the early
+/// dialogs its INVITE transaction's provisionals showed the agent, whatever To
+/// tag each carries (each fork's, §12.1.2), and its own, except one a 2xx
+/// accepted.
 fn end_early_dialogs<'m>(
     confirmed: &mut BTreeSet<Dialog<'m>>,
     ended: &mut BTreeSet<Dialog<'m>>,
     accepted: &BTreeSet<Dialog<'m>>,
+    created: BTreeSet<Dialog<'m>>,
     final_key: Dialog<'m>,
-    uas: bool,
 ) {
-    let callers_tag = |d: &Dialog<'m>| if uas { d.2 } else { d.3 };
-    let (agent, call, _, _) = final_key;
-    let early: Vec<Dialog<'m>> = confirmed
-        .range((agent, call, "", "")..)
-        .take_while(|d| (d.0, d.1) == (agent, call))
-        .filter(|d| callers_tag(d) == callers_tag(&final_key))
-        .copied()
-        .chain([final_key])
-        .filter(|d| !accepted.contains(d))
-        .collect();
-    for dialog in early {
-        confirmed.remove(&dialog);
-        ended.insert(dialog);
+    for dialog in created.into_iter().chain([final_key]) {
+        if !accepted.contains(&dialog) {
+            confirmed.remove(&dialog);
+            ended.insert(dialog);
+        }
     }
 }
 
