@@ -14,9 +14,10 @@
 //!   - [`RecordRoutePlacement`] (§12.1.1 / §12.2.2) charges the responder:
 //!     Record-Route rides dialog-CREATING responses only, so a 100 must not
 //!     carry one and neither must a response to an in-dialog request.
-//!   - [`UnknownDialog481`] (§12.2.2) charges the TAKER: an in-dialog request
-//!     naming a dialog it never confirmed is answered with the 481 a UAS owes
-//!     when it does not recreate the dialog.
+//!   - [`UnknownDialog481`] (§12.2.2, §15.1.2) charges the TAKER: an in-dialog
+//!     request naming a dialog it never confirmed, or a BYE with no To tag, is
+//!     answered with the 481 a UAS owes when it does not recreate the dialog.
+//!     It alone keys a dialog on the agent's own tag as well.
 //!   - [`NoByeOutsideOrEarlyDialog`] (§15) charges the BYE's sender: a BYE
 //!     names a dialog that exists, and the callee of one it has not accepted
 //!     rejects or CANCELs rather than BYE-ing.

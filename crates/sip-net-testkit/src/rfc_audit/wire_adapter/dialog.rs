@@ -9,12 +9,10 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::MidDialogRemoteTarget, mid_dialog_remote_target).skip(Skip::RelayLanes),
     Live::taker(RuleId::RecordRoutePlacement, record_route_placement).skip(Skip::RelayLanes),
-    // No relay skip: a relay face knows both its peers, so the rule's peer-tag key never charges
-    // it.
+    // No relay skip: a relay face knows both its peers, so the rule's dialog key, read from each
+    // agent's side, never charges it.
     Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481).admits(owed_its_481),
-    Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481)
-        .advisory()
-        .admits(accepted_on_its_cancelled_early_dialog),
+    Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481).advisory().admits(advises_its_481),
     // No relay skip: the peer-tag dialog key spares a face that saw the dialog created.
     Live::emitter(RuleId::NoByeOutsideOrEarlyDialog, no_bye_outside_or_early_dialog),
 ];
@@ -176,9 +174,26 @@ fn accepted_on_its_cancelled_early_dialog(f: &rfc_rules::Finding) -> bool {
     )
 }
 
+/// A BYE with no To tag, which matches no dialog: RFC 3261 §15.1.2 has its
+/// UAS answer 481 as a SHOULD, so any other answer advises.
+fn a_bye_without_a_to_tag(f: &rfc_rules::Finding) -> bool {
+    matches!(
+        &f.decision,
+        Decision::Violated(rfc_rules::Evidence::UnknownDialogRequest(
+            rfc_rules::UnknownDialogRequest { method, to_tag, .. }
+        )) if method.eq_ignore_ascii_case("BYE") && to_tag.is_empty()
+    )
+}
+
+/// The findings that advise: an accepted BYE on the early dialog its sender
+/// cancelled, and a BYE with no To tag.
+fn advises_its_481(f: &rfc_rules::Finding) -> bool {
+    accepted_on_its_cancelled_early_dialog(f) || a_bye_without_a_to_tag(f)
+}
+
 /// Every other request served on a dialog its taker never confirmed: it gates.
 fn owed_its_481(f: &rfc_rules::Finding) -> bool {
-    !accepted_on_its_cancelled_early_dialog(f)
+    !advises_its_481(f)
 }
 
 fn unknown_dialog_481(f: &rfc_rules::Finding, cid: &str) -> String {
@@ -192,6 +207,13 @@ fn unknown_dialog_481(f: &rfc_rules::Finding, cid: &str) -> String {
         0 => "nothing at all".to_string(),
         st => st.to_string(),
     };
+    if a_bye_without_a_to_tag(f) {
+        return format!(
+            "Received BYE with no To tag (callId {cid}, From tag {from_tag}), which matches no \
+             dialog — {{Uas}} did not answer it with the 481 RFC 3261 §15.1.2 asks for; \
+             answered {answered}",
+        );
+    }
     let cancelled = match accepted_on_its_cancelled_early_dialog(f) {
         true => " on the early dialog the sender's own CANCEL ended, a To tag {Uas} issued",
         false => "",

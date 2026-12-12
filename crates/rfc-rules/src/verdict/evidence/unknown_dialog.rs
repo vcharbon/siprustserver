@@ -20,9 +20,8 @@ pub struct UnknownDialogRequest {
     pub unknown_dialog_ts_us: u64,
     /// The request-line method, as the wire spelled it.
     pub method: String,
-    /// The dialog the request named: `from_tag` is the PEER's half — the
-    /// one the taker never minted and cannot match — and `to_tag` the
-    /// taker's own.
+    /// The dialog the request named: `from_tag` is the PEER's half and
+    /// `to_tag` the taker's own, empty on a BYE with no To tag (§15.1.2).
     pub from_tag: String,
     pub to_tag: String,
     /// The final the taker answered with, or 0 where it answered none: any
