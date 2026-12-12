@@ -304,7 +304,7 @@ describe("an sdp-origin-continuity charge on a relayed description", () => {
  */
 describe("a direction-pair-valid charge on an answer whose o= line the SUT re-originated", () => {
   const ANSWER = `v=0\r\no=- 5 5 IN IP4 198.51.100.1\r\ns=-\r\nc=IN IP4 198.51.100.1\r\nt=0 0\r\n` +
-    `m=audio 4000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n`
+    `m=audio 4000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\na=ptime:20\r\n`
   const REORIGINATED = ANSWER.replace("o=- 5 5", "o=- 5 6")
   const invalid = (party: string, callId: string) =>
     `${party}: Answer direction invalid for the offer's at 1 stream position(s) — m=[0] answer 'sendrecv' invalid ` +
@@ -314,6 +314,14 @@ describe("a direction-pair-valid charge on an answer whose o= line the SUT re-or
 
   it("reads the relayed answer back to the peer: only its o= line differs", () => {
     const got = ruling([charge, committed], [message("out", "A-9@pivot.invalid", 1, ANSWER), message("in", "b-1@203.0.113.1", 1, REORIGINATED)])
+    expect(got.inherited).toEqual([charge])
+    expect(got.charged).toEqual([])
+  })
+
+  it("reads the relayed answer back to the peer where ours also reordered the a= lines of its m= section", () => {
+    const reordered = REORIGINATED.replace("a=sendrecv\r\na=ptime:20\r\n", "a=ptime:20\r\na=sendrecv\r\n")
+    expect(reordered, "the fixture reorders").not.toBe(REORIGINATED)
+    const got = ruling([charge, committed], [message("out", "A-9@pivot.invalid", 1, ANSWER), message("in", "b-1@203.0.113.1", 1, reordered)])
     expect(got.inherited).toEqual([charge])
     expect(got.charged).toEqual([])
   })
