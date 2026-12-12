@@ -91,6 +91,16 @@ export const byeNotRelayedOntoCancelledEarlyDialog: RfcRow = {
   shape: (s, facts) => message(s, "missing-message", "BYE") && facts.byeBesideCancelSteps.has(s.step)
 }
 
+export const byeAfterOwnCancelAnswered200Or481: RfcRow = substitution<RfcFacts>({
+  id: "bye-after-own-cancel-answered-200-or-481",
+  gate: "byeAfterOwnCancelSteps",
+  rfc: "RFC 3261 §9.1, §12.2.2, §15",
+  why:
+    "A BYE the party sent on its early dialog after its own CANCEL, the INVITE ended non-2xx: " +
+    "481 where the final had ended that dialog (RFC 3261 §12.2.2), 200 where the BYE reached it " +
+    "first (§15). Exactly 200 and 481 either way, within 64·T1; a 487 or 5xx stays visible."
+}, { captured: [200, 481], observed: [200, 481], cseq: "BYE", at: "response" })
+
 export const cancelledCallNotDialled: RfcRow = {
   id: "cancelled-call-not-dialled",
   on: { kind: "shape", family: ["missing-message"] },

@@ -53,6 +53,7 @@ export const NO_FACTS: RfcFacts = {
   tryingOnNonInviteSteps: new Map(),
   tryingOnEarlyByeSteps: new Set(),
   byeBesideCancelSteps: new Set(),
+  byeAfterOwnCancelSteps: new Set(),
   cancelPastAnswerSteps: new Set(),
   cancelCrossingAnswerSteps: new Set(),
   referOutcomeAtStep: new Map(),
@@ -147,6 +148,10 @@ const on200Options = answering(200, "OPTIONS")
 const on302 = answering(302, "INVITE")
 
 const ALICE = "<sip:+15555550100@192.0.2.10>"
+
+/** The replay's `observed` to the party's BYE at s16, where the capture answered `captured`. */
+const byeAnswered = (captured: number, observed: number): Probe.Probe =>
+  shape({ shape: "status-substitution", captured, observed }, answering(observed, "BYE"), "s16")
 
 /** A caller's Reason with the location parameters RFC 3326 §2 lets a cause carry. */
 const HANDED_IN_CAUSE = 'Q.850;cause=16;location=LN;text="Normal call clearing"'
@@ -1067,6 +1072,26 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
       leftTo: undefined,
       probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s16")
     }]
+  },
+  {
+    id: "bye-after-own-cancel-answered-200-or-481",
+    named: [
+      { probe: byeAnswered(481, 200), facts: factsWith({ byeAfterOwnCancelSteps: new Set(["s16"]) }) },
+      { probe: byeAnswered(200, 481), facts: factsWith({ byeAfterOwnCancelSteps: new Set(["s16"]) }) }
+    ],
+    visible: [
+      {
+        defect: "a 487 to the BYE after the party's CANCEL: no final RFC 3261 owes a BYE",
+        leftTo: undefined,
+        probe: byeAnswered(481, 487),
+        facts: factsWith({ byeAfterOwnCancelSteps: new Set(["s16"]) })
+      },
+      {
+        defect: "a 200 for a 481 to a BYE no CANCEL of the party went before",
+        leftTo: undefined,
+        probe: byeAnswered(481, 200)
+      }
+    ]
   },
   {
     id: "cancelled-call-not-dialled",

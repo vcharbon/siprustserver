@@ -34,5 +34,6 @@
   {"winner":"self-timestamp-regenerated","shadowed":"relay-input-not-driven","sections":["captured-only","captured-only"],"sources":["fixture-mutants"]},
   {"winner":"minted-final-timestamp-echoed","shadowed":"relay-input-not-driven","sections":["captured-only","captured-only"],"sources":["fixture-mutants"]},
   {"winner":"body-descriptor-dropped-with-its-body","shadowed":"body-metadata-not-generated","sections":["captured-only","captured-only"],"sources":["fixture-mutants"]},
-  {"winner":"trying-on-non-invite-not-reproduced","shadowed":"request-past-release-answered-481","sections":["shape","shape"],"sources":["fixture-mutants"]}
+  {"winner":"trying-on-non-invite-not-reproduced","shadowed":"request-past-release-answered-481","sections":["shape","shape"],"sources":["fixture-mutants"]},
+  {"winner":"bye-after-own-cancel-answered-200-or-481","shadowed":"request-past-release-answered-481","sections":["shape","shape"],"sources":["fixture-mutants"]}
 ]}

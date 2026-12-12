@@ -93,6 +93,9 @@ export const byeMayEndDialog = (facts: RunFacts, s: Probe.ShapeProbe): boolean =
   )
 }
 
+/** 64·T1 in µs: the longest a non-INVITE transaction waits on its final (RFC 3261 §17.1.2.2 Timer F). */
+export const TRANSACTION_TIMEOUT_US = 32_000_000
+
 /**
  * The Reason items of every request of `methods` the actor of a leg other
  * than the one `step` rides sent, one list per request as written (RFC 3326

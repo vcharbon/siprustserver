@@ -15,7 +15,7 @@ import {
   isSuccessTo,
   releaseOf
 } from "@sip/delta-rules/document-reading"
-import { type RunFacts, runFactsOf } from "@sip/delta-rules/run-facts"
+import { type RunFacts, runFactsOf, TRANSACTION_TIMEOUT_US } from "@sip/delta-rules/run-facts"
 import type { Classifier, DocumentFacts } from "@sip/pipeline"
 
 type DocumentLeg = DocumentFacts.DocumentLeg
@@ -51,6 +51,11 @@ export interface RfcFacts {
    * see {@link byeBesideCancelSteps}.
    */
   readonly byeBesideCancelSteps: ReadonlySet<string>
+  /**
+   * The system's finals to a BYE the party sent after its own CANCEL, on an
+   * INVITE that ended non-2xx — see {@link byeAfterOwnCancelSteps}.
+   */
+  readonly byeAfterOwnCancelSteps: ReadonlySet<string>
   /**
    * The 200-to-CANCEL expects (where a 200 to that CANCEL reached the leg) and
    * the CANCEL expects of a CANCEL sent past the INVITE's 2xx — see
@@ -238,6 +243,38 @@ export const byeBesideCancelSteps = ({ facts }: DocumentReading): ReadonlySet<st
         const early = !before.some((x) => !x.bySystem && isSuccessTo(x, "INVITE"))
         if (early && before.some((x) => x.bySystem && isRequestOf(x, "CANCEL"))) out.push(e)
       }
+    }
+  }
+  return idsOf(out)
+}
+
+/**
+ * `bye-after-own-cancel-answered-200-or-481`: the system's final to a BYE the
+ * party sent on its early dialog after its own CANCEL of that INVITE, the
+ * run's wire showing all three: the CANCEL (the INVITE's CSeq number) left
+ * before the BYE, the INVITE's final reached the party non-2xx, and the BYE's
+ * final reached it within 64·T1. The CANCEL ended the INVITE (RFC 3261 §9.1)
+ * whichever of its final and the BYE the system took first.
+ */
+export const byeAfterOwnCancelSteps = ({ facts }: DocumentReading, run: Classifier.RunShape): ReadonlySet<string> => {
+  const out: Array<Entry> = []
+  for (const leg of facts.legs.values()) {
+    const sent = run.sent.get(leg.leg) ?? []
+    const received = run.receptions.get(leg.leg) ?? []
+    for (const [i, e] of leg.entries.entries()) {
+      if (!e.bySystem || !isFinalTo(e, "BYE")) continue
+      const bye = leg.entries.slice(0, i).findLast((x) => !x.bySystem && isRequestOf(x, "BYE"))
+      if (bye === undefined || !leg.entries.some((x) => x.index < bye.index && !x.bySystem && isRequestOf(x, "CANCEL"))) continue
+      const byeSent = sent.find((r) => r.step === bye.step.id && r.method === "BYE")
+      const cancel = byeSent?.atUs === undefined ? undefined : sent.find((r) =>
+        r.method === "CANCEL" && r.atUs !== undefined && r.atUs < byeSent.atUs! && r.cseq !== undefined &&
+        sent.some((invite) => invite.method === "INVITE" && invite.cseq === r.cseq)
+      )
+      if (byeSent?.atUs === undefined || cancel === undefined) continue
+      const finals = received.filter((r) => r.cseqMethod === "INVITE" && r.cseq === cancel.cseq && r.status !== undefined && r.status >= 200)
+      const answer = received.find((r) => r.cseqMethod === "BYE" && r.cseq === byeSent.cseq && r.status !== undefined && r.status >= 200)
+      const nonSuccess = finals.length > 0 && finals.every((r) => r.status! >= 300)
+      if (nonSuccess && answer?.atUs !== undefined && answer.atUs - byeSent.atUs <= TRANSACTION_TIMEOUT_US) out.push(e)
     }
   }
   return idsOf(out)
@@ -436,6 +473,7 @@ export const rfcFactsOf = (document: DocumentReading, run: Classifier.RunShape):
   tryingOnNonInviteSteps: tryingOnNonInviteSteps(document),
   tryingOnEarlyByeSteps: tryingOnEarlyByeSteps(document, run),
   byeBesideCancelSteps: byeBesideCancelSteps(document),
+  byeAfterOwnCancelSteps: byeAfterOwnCancelSteps(document, run),
   cancelPastAnswerSteps: cancelPastAnswerSteps(document, run),
   cancelCrossingAnswerSteps: cancelCrossingAnswerSteps(document),
   referOutcomeAtStep: referOutcomeAtStep(document, run),

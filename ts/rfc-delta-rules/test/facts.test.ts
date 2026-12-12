@@ -7,6 +7,7 @@ import type { Classifier } from "@sip/pipeline"
 import { describe, expect, it } from "vitest"
 import {
   acknowledgedRSeqAtStep,
+  byeAfterOwnCancelSteps,
   byeBesideCancelSteps,
   cancelCrossingAnswerSteps,
   cancelPastAnswerSteps,
@@ -221,6 +222,46 @@ describe("a caller's CANCEL and BYE on an early dialog (RFC 3261 §9.1)", () => 
     const byeOnly = [...ringing, step("s12", "A", "send", { method: "BYE", inDialog: true }), tail[1]!]
     expect(byeBesideCancelSteps(read(confirmed)).size).toBe(0)
     expect(byeBesideCancelSteps(read(byeOnly)).size).toBe(0)
+  })
+})
+
+describe("a party's BYE after its own CANCEL of an INVITE ended non-2xx (RFC 3261 §9.1, §15)", () => {
+  const ladder = [
+    ...ringing,
+    step("s11", "A", "send", { method: "CANCEL" }),
+    step("s13", "A", "expect", { status: 487, cseqMethod: "INVITE" }),
+    step("s15", "A", "send", { method: "BYE", inDialog: true }),
+    step("s16", "A", "expect", { status: 481, cseqMethod: "BYE", inDialog: true })
+  ]
+  /** The caller's wire: CANCEL at 10 s on CSeq 1 (`cancelCSeq`), the INVITE's `final`, her BYE at 10.004 s answered `answerAfterUs` later. */
+  const wire = (o: { readonly final?: number; readonly cancelCSeq?: number; readonly answerAfterUs?: number; readonly cancelAtUs?: number } = {}) =>
+    runOf({
+      sent: new Map([["A", [
+        { step: "s1", method: "INVITE", cseqMethod: "INVITE", cseq: 1, atUs: 0 },
+        { step: "s11", method: "CANCEL", cseqMethod: "CANCEL", cseq: o.cancelCSeq ?? 1, atUs: o.cancelAtUs ?? 10_000_000 },
+        { step: "s15", method: "BYE", cseqMethod: "BYE", cseq: 2, atUs: 10_004_000 }
+      ]]]),
+      receptions: new Map([["A", [
+        { step: "s13", status: o.final ?? 487, cseqMethod: "INVITE", cseq: 1, atUs: 10_002_000 },
+        { step: "s16", status: 481, cseqMethod: "BYE", cseq: 2, atUs: 10_004_000 + (o.answerAfterUs ?? 1_000) }
+      ]]])
+    })
+
+  it("names the BYE's final where the CANCEL left first on the INVITE's CSeq and the BYE's final came within 64·T1", () => {
+    expect([...byeAfterOwnCancelSteps(read(ladder), wire())]).toEqual(["s16"])
+    expect([...byeAfterOwnCancelSteps(read(ladder), wire({ answerAfterUs: 32_000_000 }))]).toEqual(["s16"])
+  })
+
+  it("names nothing on a 2xx final, a CANCEL of another CSeq or sent after the BYE, a late final, or no run", () => {
+    expect(byeAfterOwnCancelSteps(read(ladder), wire({ final: 200 })).size).toBe(0)
+    expect(byeAfterOwnCancelSteps(read(ladder), wire({ cancelCSeq: 7 })).size).toBe(0)
+    expect(byeAfterOwnCancelSteps(read(ladder), wire({ cancelAtUs: 10_005_000 })).size).toBe(0)
+    expect(byeAfterOwnCancelSteps(read(ladder), wire({ answerAfterUs: 32_000_001 })).size).toBe(0)
+    expect(byeAfterOwnCancelSteps(read(ladder), runOf()).size).toBe(0)
+  })
+
+  it("names nothing where the document scripts no CANCEL before the BYE", () => {
+    expect(byeAfterOwnCancelSteps(read(ladder.filter((s) => s.id !== "s11")), wire()).size).toBe(0)
   })
 })
 
