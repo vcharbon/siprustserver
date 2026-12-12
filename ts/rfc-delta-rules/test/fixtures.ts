@@ -152,6 +152,10 @@ const on302 = answering(302, "INVITE")
 
 const ALICE = "<sip:+15555550100@192.0.2.10>"
 
+/** Alice's local number, and the same number with its context stated (RFC 3966 §5.1.5). */
+const ALICE_LOCAL = "<sip:5550100@192.0.2.10>"
+const ALICE_IN_CONTEXT = "<sip:5550100;phone-context=+1555@192.0.2.10>"
+
 /** The callee's one early dialog the replay ended by a BYE at its CANCEL step s14. */
 const BYED_EARLY = factsWith({ earlyByeRelayedAsByeSteps: new Set(["s14"]) })
 
@@ -652,8 +656,74 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
         leg: { role: "caller", direction: "to-caller" }
       }),
       facts: callerSent({ from: '"Alice" <sip:+15555550101@atlanta.example.com>;tag=d' }, "s2")
+    }, {
+      probe: headerProbe({
+        name: "To",
+        step: "s13",
+        scope: onBye,
+        captured: [`"Alice" ${ALICE_LOCAL};tag=a`],
+        replayed: [`"Alice" ${ALICE_IN_CONTEXT};tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      }),
+      facts: callerSent({ from: `"Alice" ${ALICE_IN_CONTEXT};tag=a` }, "s13")
+    }, {
+      probe: headerProbe({
+        name: "To",
+        step: "s13",
+        scope: inDialog("INVITE"),
+        captured: [`"Mueller" ${ALICE};tag=a`],
+        replayed: [`"Müller" ${ALICE};tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      }),
+      facts: callerSent({ from: `"Müller" ${ALICE};tag=a` }, "s13")
+    }, {
+      probe: headerProbe({
+        name: "From",
+        step: "s14",
+        scope: on200Bye,
+        captured: [`"Alice" ${ALICE_LOCAL};tag=a`],
+        replayed: [`"Alice" ${ALICE_IN_CONTEXT};tag=a`],
+        inAnsweredRequest: [`"Alice" ${ALICE_IN_CONTEXT};tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      })
     }],
     visible: [{
+      defect: "an in-dialog request's To toward the caller whose URI the replay rewrote: not her address",
+      leftTo: undefined,
+      probe: headerProbe({
+        name: "To",
+        step: "s13",
+        scope: onBye,
+        captured: [`"Alice" ${ALICE_LOCAL};tag=a`],
+        replayed: [`"Alice" <sip:5550199;phone-context=+1555@192.0.2.10>;tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      }),
+      facts: callerSent({ from: `"Alice" ${ALICE_IN_CONTEXT};tag=a` }, "s13")
+    }, {
+      defect: "the capture's To differs from her address in a header parameter, not in its URI or display name",
+      leftTo: undefined,
+      probe: headerProbe({
+        name: "To",
+        step: "s13",
+        scope: onBye,
+        captured: [`"Alice" ${ALICE_IN_CONTEXT};tag=a;x-note=1`],
+        replayed: [`"Alice" ${ALICE_IN_CONTEXT};tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      }),
+      facts: callerSent({ from: `"Alice" ${ALICE_IN_CONTEXT};tag=a` }, "s13")
+    }, {
+      defect: "a 2xx to BYE whose From is not the From of the BYE it answers",
+      leftTo: undefined,
+      probe: headerProbe({
+        name: "From",
+        step: "s14",
+        scope: on200Bye,
+        captured: [`"Alice" ${ALICE_LOCAL};tag=a`],
+        replayed: [`"Alice" ${ALICE_IN_CONTEXT};tag=a`],
+        inAnsweredRequest: [`"Alice" ${ALICE_LOCAL};tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      })
+    }, {
       defect: "a response From toward the caller that is not the From her INVITE carried",
       leftTo: undefined,
       probe: headerProbe({
