@@ -155,6 +155,24 @@ fn a_cancel_after_or_crossing_the_final_gates() {
     assert_eq!(verdicts(&on_lane(ALICE, &crossing)), [false], "crossing, at alice's lane");
 }
 
+/// A stateful proxy answers the CANCEL itself (RFC 3261 §16.10), untagged, before
+/// the 486 bob sent before the CANCEL reached him: that 2xx shows nothing of bob,
+/// and the BYE gates at alice's lane.
+#[test]
+fn a_cancel_answered_by_a_proxy_before_a_crossing_final_gates() {
+    let answered_by_the_hop = call(&[
+        ringing(),
+        vec![
+            alice(req("CANCEL", "z9hG4bK-i", 1, None)),
+            bob(resp(200, 1, "CANCEL", "", "z9hG4bK-i")),
+            bob(resp(486, 1, "INVITE", "bt", "z9hG4bK-i")),
+            alice(req("ACK", "z9hG4bK-i", 1, Some("bt"))),
+        ],
+        on_the_early_dialog("BYE", "z9hG4bK-b", 2, 200),
+    ]);
+    assert_eq!(verdicts(&on_lane(ALICE, &answered_by_the_hop)), [false]);
+}
+
 /// Only a 2xx advises: a 487 to the BYE gates.
 #[test]
 fn a_487_to_the_bye_gates() {
