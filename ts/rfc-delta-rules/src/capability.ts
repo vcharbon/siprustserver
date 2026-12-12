@@ -5,10 +5,10 @@
  * §20 marks them mandatory or not applicable.
  */
 import { delta, is, itemsOf, itemsRemoved, onlyReplayed } from "@sip/delta-rules/header-items"
-import { allHanded, amongInboundValues, drivenIn } from "@sip/delta-rules/provenance"
+import { allHanded, drivenIn } from "@sip/delta-rules/provenance"
 import { legRunFacts, type RunFacts } from "@sip/delta-rules/run-facts"
 import { inDialogRequest, isRequest, statusOf } from "@sip/delta-rules/scope"
-import type { Probe } from "@sip/pipeline"
+import { Fold, type Probe } from "@sip/pipeline"
 import { ADVERTISEMENT } from "./header-lists.js"
 import type { RfcRow } from "./row.js"
 
@@ -73,17 +73,30 @@ const onInDialogExchange = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
   return request?.toTag !== undefined
 }
 
+/**
+ * Whether the replayed side's option tags are, as a set, those of one value
+ * handed in: the list's separators and whitespace are no part of the value
+ * (RFC 3261 §7.3.1).
+ */
+const peerOptionTags = (h: Probe.HeaderProbe): boolean => {
+  const replayed = new Set(itemsOf(h, "replayed"))
+  return h.inboundValues.some((value) => {
+    const handed = new Set(Fold.items(h.name, [value]))
+    return handed.size === replayed.size && [...handed].every((tag) => replayed.has(tag))
+  })
+}
+
 export const inDialogSupportedRelayed: RfcRow = {
   id: "in-dialog-supported-relayed",
   on: { kind: "header", family: ["supported"] },
   rfc: "RFC 3261 §20.37",
   why:
     "A Supported the replay carries on an in-dialog request, or the 2xx to one, where the " +
-    "capture's carried none, each line the peer's own as handed in and driven: the sender's " +
-    "advertisement relayed (RFC 3261 §20.37). Any other line, or a message outside a dialog, " +
-    "stays visible.",
+    "capture's carried none, its option tags one line's the peer handed in and drove: the " +
+    "sender's advertisement relayed (RFC 3261 §20.37). Any other set, or a message outside a " +
+    "dialog, stays visible.",
   header: (h, { facts }) =>
-    onlyReplayed(h) && h.driven === true && amongInboundValues(h, h.replayed) && onInDialogExchange(h, facts)
+    onlyReplayed(h) && h.driven === true && peerOptionTags(h) && onInDialogExchange(h, facts)
 }
 
 export const capabilitySetAddedByStack: RfcRow = {
