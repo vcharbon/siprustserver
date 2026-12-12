@@ -66,94 +66,69 @@ pub struct Restated {
     pub slots: Vec<Option<u32>>,
 }
 
-/// `sdp` restated as the next description of the session `stated` names
-/// (RFC 3264 §8), or `None` where it cannot be: either side has no readable
-/// `o=` line, or the stated version has no next one. Whether a description is
+/// `sdp`, by an author whose description crosses a dialog, with the `o=` line
+/// `origin` gives it and its streams placed among the stated slots as
+/// `placement` says, every other byte as written (RFC 3264 §8). `None` where it
+/// cannot be: `sdp` or the stated session has no readable `o=` line, the
+/// stated version has no next one, or a text it would insert holds a
+/// character a rewrite cannot carry (`sdp_octets`). Whether a description is
 /// restated at all is the caller's: this states how.
 ///
-/// Session-level lines are the author's with the stated `o=` identity, the
-/// version one above the stated one (every restatement is a new version, an
-/// unchanged description included; §8 constrains only a version that does not
-/// move). Each of the author's streams, in order, takes the first stated slot
-/// not yet taken: one of its media type with a non-zero port, else one of its
-/// media type, else a rejected one (§8.3.3 lets a slot change type), else a new
-/// slot appended (§8.1). A stated slot left over keeps its position rejected:
-/// its `m=` line with port 0, no attribute (§8.2), and the author's first
-/// stream-level `c=` where the description states no session-level one
-/// (RFC 4566 §5.7).
-pub fn restate_session(sdp: &[u8], stated: &StatedSession) -> Option<Restated> {
-    restate_next(sdp, stated, Placement::ByKind)
+/// A slot no stream takes keeps its position rejected: its stated `m=` line
+/// (the layout's stub under [`Placement::Given`]) with port 0, no attribute
+/// (§8.2), and the author's first stream-level `c=` where the description
+/// states no session-level one (RFC 4566 §5.7).
+pub fn restate(sdp: &[u8], origin: OriginLine<'_>, placement: Placement<'_>) -> Option<Restated> {
+    let (stated_media, origin_line) = match origin {
+        OriginLine::Next(stated) => {
+            let previous =
+                parse_origin_value(&stated.origin).filter(|_| !stated.holds_stand_in())?;
+            (stated.media.as_slice(), previous.next_version_line()?)
+        }
+        OriginLine::Held(stated) => {
+            parse_origin_value(&stated.origin).filter(|_| !stated.holds_stand_in())?;
+            (stated.media.as_slice(), format!("o={}", stated.origin))
+        }
+        OriginLine::AsWritten => (&[][..], parse_origin(sdp)?.raw_origin_line),
+    };
+    restate_under(sdp, stated_media, origin_line, placement)
 }
 
-/// `sdp` restated again as the version `stated` already names: the repeat of a
-/// description the far party was already given under that version (a
-/// retransmitted provisional, the final repeating it), which RFC 3264 §8 keeps
-/// at its version. `None` where either side has no readable `o=` line.
-pub fn restate_session_again(sdp: &[u8], stated: &StatedSession) -> Option<Restated> {
-    restate_held(sdp, stated, Placement::ByKind)
-}
-
-/// [`restate_session`] for a description by the author whose own stream table
-/// `stated` already carries (a party mending its own `o=` sequence, a version
-/// gap the stack left in it): each stream keeps its own slot (RFC 3264 §8:
-/// the author's m-lines are the dialog's), and a stated slot past the
-/// author's last keeps its position rejected.
-pub fn restate_own_session(sdp: &[u8], stated: &StatedSession) -> Option<Restated> {
-    restate_next(sdp, stated, Placement::OwnSlots)
-}
-
-/// [`restate_session_again`] placing the streams as [`restate_own_session`]
-/// does.
-pub fn restate_own_session_again(sdp: &[u8], stated: &StatedSession) -> Option<Restated> {
-    restate_held(sdp, stated, Placement::OwnSlots)
-}
-
-/// [`restate_session`] placing the author's streams as `layout` lays them
-/// (an answer laid on the offer it answers, [`crate::sdp_layout`]): no stated
-/// slot is kept beyond the layout's.
-pub fn restate_laid(sdp: &[u8], stated: &StatedSession, layout: &Layout) -> Option<Restated> {
-    restate_next(sdp, stated, Placement::Given(layout))
-}
-
-/// [`restate_session_again`] placing the streams as [`restate_laid`] does.
-pub fn restate_laid_again(sdp: &[u8], stated: &StatedSession, layout: &Layout) -> Option<Restated> {
-    restate_held(sdp, stated, Placement::Given(layout))
-}
-
-/// `sdp` with its streams placed as `layout` lays them, its `o=` line and
-/// every other byte as written; `None` where it has no readable `o=` line or
-/// states text a rewrite cannot carry.
-pub fn laid_out(sdp: &[u8], layout: &Layout) -> Option<Restated> {
-    let origin = parse_origin(sdp)?;
-    restate_under(sdp, &[], origin.raw_origin_line, Placement::Given(layout))
+/// The `o=` line a restatement states.
+#[derive(Clone, Copy, Debug)]
+pub enum OriginLine<'a> {
+    /// The stated session's identity at the version one above the stated
+    /// one: every restatement is a new version, an unchanged description
+    /// included (RFC 3264 §8 constrains only a version that does not move).
+    Next(&'a StatedSession),
+    /// The stated session's `o=` line as stated: the repeat of a description
+    /// the far party was already given under that version (a retransmitted
+    /// provisional, the final repeating it), which §8 keeps at its version.
+    Held(&'a StatedSession),
+    /// The description's own `o=` line, under no stated session: no stated
+    /// slot exists, so [`Placement::ByKind`] and [`Placement::OwnSlots`] keep
+    /// every stream at its own position.
+    AsWritten,
 }
 
 /// Where a restatement puts the author's streams among the stated slots.
-#[derive(Clone, Copy)]
-enum Placement<'a> {
-    /// The first free stated slot of the stream's media type, live first.
+#[derive(Clone, Copy, Debug)]
+pub enum Placement<'a> {
+    /// Each of the author's streams, in order, takes the first stated slot
+    /// not yet taken: one of its media type with a non-zero port, else one of
+    /// its media type, else a rejected one (RFC 3264 §8.3.3 lets a slot change
+    /// type), else a new slot appended (§8.1).
     ByKind,
-    /// The slot at the stream's own position.
+    /// Each stream keeps the slot at its own position, for a description by
+    /// the author whose own stream table the stated session carries (a party
+    /// mending its own `o=` sequence, a version gap the stack left in it:
+    /// §8, the author's m-lines are the dialog's); a stated slot past the
+    /// author's last keeps its position rejected.
     OwnSlots,
-    /// The slots a layout names, a slot no stream takes rejected as the
-    /// layout states it.
+    /// The slots a layout names (an answer laid on the offer it answers,
+    /// [`crate::sdp_layout`]), a slot no stream takes rejected as the
+    /// layout's stub states it; no stated slot is kept beyond the layout's.
     Given(&'a Layout),
-}
-
-fn restate_next(sdp: &[u8], stated: &StatedSession, placement: Placement) -> Option<Restated> {
-    if stated.holds_stand_in() {
-        return None;
-    }
-    let previous = parse_origin_value(&stated.origin)?;
-    restate_under(sdp, &stated.media, previous.next_version_line()?, placement)
-}
-
-fn restate_held(sdp: &[u8], stated: &StatedSession, placement: Placement) -> Option<Restated> {
-    if stated.holds_stand_in() {
-        return None;
-    }
-    parse_origin_value(&stated.origin)?;
-    restate_under(sdp, &stated.media, format!("o={}", stated.origin), placement)
 }
 
 /// The stated slot each of `described`'s streams takes, `None` for a stated
@@ -279,46 +254,31 @@ pub enum Undescribed {
     Dropped,
 }
 
+/// A far party's description in its author's stream order
+/// ([`in_author_order`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorOrdered {
+    /// The description reordered; `None` where it already is in the author's
+    /// order.
+    pub sdp: Option<Vec<u8>>,
+    /// For each m-line of the description as written, its position in the
+    /// author's order, `None` for one taken out.
+    pub order: Vec<Option<u32>>,
+}
+
 /// `sdp`, described by the far party of a dialog whose last restatement
-/// carried `slots`, in the stream order of the author of that restatement, or
-/// `None` where it already is: the stream in the slot carrying the author's
-/// stream `j` becomes its `j`-th, and every other m-line (in a slot the author
-/// never described, or past the last slot) follows in the far party's order,
-/// as new streams follow the existing ones (RFC 3264 §8.1), but one at port 0
-/// in a slot the author never described where `undescribed` drops it.
+/// carried `slots`, in the stream order of the author of that restatement,
+/// with where each of its m-lines went; `None` where `sdp` is no readable
+/// description. The stream in the slot carrying the author's stream `j`
+/// becomes its `j`-th, and every other m-line (in a slot the author never
+/// described, or past the last slot) follows in the far party's order, as new
+/// streams follow the existing ones (RFC 3264 §8.1), but one at port 0 in a
+/// slot the author never described where `undescribed` drops it.
 pub fn in_author_order(
     sdp: &[u8],
     slots: &[Option<u32>],
     undescribed: Undescribed,
-) -> Option<Vec<u8>> {
-    let text = sdp_octets::decode(sdp)?;
-    let described = Sections::of(&text)?;
-    let kept = author_order_of(sdp, &described.media, slots, undescribed);
-    let unchanged =
-        kept.len() == described.media.len() && kept.iter().enumerate().all(|(i, &k)| i == k);
-    if unchanged {
-        return None;
-    }
-    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut out = with_line_end(described.session, eol);
-    for &k in &kept {
-        out.push_str(&with_line_end(described.media.get(k)?.text, eol));
-    }
-    let mut out = sdp_octets::encode(&out);
-    if !text.ends_with('\n') {
-        drop_line_end(&mut out);
-    }
-    Some(out)
-}
-
-/// For each m-line of `sdp`, its position in what [`in_author_order`] makes
-/// of it under `slots` and `undescribed`, `None` for one it takes out; `None`
-/// where `sdp` is no readable description.
-pub fn author_order(
-    sdp: &[u8],
-    slots: &[Option<u32>],
-    undescribed: Undescribed,
-) -> Option<Vec<Option<u32>>> {
+) -> Option<AuthorOrdered> {
     let text = sdp_octets::decode(sdp)?;
     let described = Sections::of(&text)?;
     let kept = author_order_of(sdp, &described.media, slots, undescribed);
@@ -328,7 +288,25 @@ pub fn author_order(
             *at = Some(u32::try_from(to).ok()?);
         }
     }
-    Some(order)
+    let unchanged =
+        kept.len() == described.media.len() && kept.iter().enumerate().all(|(i, &k)| i == k);
+    let sdp = if unchanged { None } else { Some(reordered(&text, &described, &kept)?) };
+    Some(AuthorOrdered { sdp, order })
+}
+
+/// `text`, cut into `described`, with its m-sections in the order of their
+/// positions in `kept`, ending as `text` does.
+fn reordered(text: &str, described: &Sections<'_>, kept: &[usize]) -> Option<Vec<u8>> {
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = with_line_end(described.session, eol);
+    for &k in kept {
+        out.push_str(&with_line_end(described.media.get(k)?.text, eol));
+    }
+    let mut out = sdp_octets::encode(&out);
+    if !text.ends_with('\n') {
+        drop_line_end(&mut out);
+    }
+    Some(out)
 }
 
 /// The positions of `media`, `sdp`'s m-sections, in the order
@@ -432,7 +410,8 @@ mod tests {
     /// does not describe keeps its position, rejected (§8.2).
     #[test]
     fn a_new_author_is_restated_under_the_held_session() {
-        let out = restate_session(NEW_AUTHOR, &stated(HELD)).expect("another session");
+        let out = restate(NEW_AUTHOR, OriginLine::Next(&stated(HELD)), Placement::ByKind)
+            .expect("another session");
         assert_eq!(
             text(out.sdp),
             "v=0\r\no=b2b 700 8 IN IP4 192.0.2.10\r\ns=carol\r\nc=IN IP4 198.51.100.7\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\nm=video 0 RTP/AVP 96\r\n"
@@ -445,7 +424,7 @@ mod tests {
     #[test]
     fn a_stream_takes_the_live_slot_of_its_media_type() {
         let held = b"v=0\r\no=b2b 700 7 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=video 20002 RTP/AVP 96\r\nm=audio 0 RTP/AVP 0\r\nm=audio 20000 RTP/AVP 0\r\n";
-        let out = restate_session(NEW_AUTHOR, &stated(held)).unwrap();
+        let out = restate(NEW_AUTHOR, OriginLine::Next(&stated(held)), Placement::ByKind).unwrap();
         assert_eq!(out.slots, vec![None, None, Some(0)]);
         assert!(text(out.sdp).ends_with(
             "t=0 0\r\nm=video 0 RTP/AVP 96\r\nm=audio 0 RTP/AVP 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n"
@@ -458,7 +437,7 @@ mod tests {
     fn further_streams_reuse_rejected_slots_then_append() {
         let held = b"v=0\r\no=b2b 700 7 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\nm=image 0 udptl t38\r\n";
         let two = b"v=0\r\no=carol 900 3 IN IP4 198.51.100.7\r\ns=-\r\nc=IN IP4 198.51.100.7\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\nm=audio 30002 RTP/AVP 8\r\nm=video 30004 RTP/AVP 96\r\n";
-        let out = restate_session(two, &stated(held)).unwrap();
+        let out = restate(two, OriginLine::Next(&stated(held)), Placement::ByKind).unwrap();
         assert_eq!(out.slots, vec![Some(0), Some(1), Some(2)]);
         assert!(text(out.sdp).ends_with(
             "m=audio 30000 RTP/AVP 8\r\nm=audio 30002 RTP/AVP 8\r\nm=video 30004 RTP/AVP 96\r\n"
@@ -473,13 +452,13 @@ mod tests {
     fn an_authors_own_streams_keep_their_own_slots() {
         let held = b"v=0\r\no=b2b 700 7 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=audio 20002 RTP/AVP 8\r\n";
         let own = b"v=0\r\no=b2b 700 3 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=audio 20004 RTP/AVP 8\r\n";
-        let out = restate_own_session(own, &stated(held)).unwrap();
+        let out = restate(own, OriginLine::Next(&stated(held)), Placement::OwnSlots).unwrap();
         assert_eq!(out.slots, vec![Some(0), Some(1)]);
         assert!(text(out.sdp)
             .ends_with("o=b2b 700 8 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\nm=audio 20004 RTP/AVP 8\r\n"));
-        let again = restate_own_session_again(own, &stated(held)).unwrap();
+        let again = restate(own, OriginLine::Held(&stated(held)), Placement::OwnSlots).unwrap();
         assert!(text(again.sdp).contains("o=b2b 700 7 IN IP4 192.0.2.10\r\n"));
-        let by_kind = restate_session(own, &stated(held)).unwrap();
+        let by_kind = restate(own, OriginLine::Next(&stated(held)), Placement::ByKind).unwrap();
         assert_eq!(by_kind.slots, vec![Some(1), Some(0)], "the contrast");
     }
 
@@ -487,7 +466,8 @@ mod tests {
     /// rejected.
     #[test]
     fn a_stated_slot_past_the_authors_streams_stays_rejected() {
-        let out = restate_own_session(NEW_AUTHOR, &stated(HELD)).unwrap();
+        let out =
+            restate(NEW_AUTHOR, OriginLine::Next(&stated(HELD)), Placement::OwnSlots).unwrap();
         assert_eq!(out.slots, vec![Some(0), None]);
         assert!(text(out.sdp).ends_with("m=video 0 RTP/AVP 96\r\n"));
     }
@@ -495,8 +475,10 @@ mod tests {
     /// An unchanged description from the new author is still a new version.
     #[test]
     fn every_restatement_is_a_new_version() {
-        let first = restate_session(NEW_AUTHOR, &stated(HELD)).unwrap();
-        let again = restate_session(NEW_AUTHOR, &stated(&first.sdp)).unwrap();
+        let first =
+            restate(NEW_AUTHOR, OriginLine::Next(&stated(HELD)), Placement::ByKind).unwrap();
+        let again =
+            restate(NEW_AUTHOR, OriginLine::Next(&stated(&first.sdp)), Placement::ByKind).unwrap();
         assert!(text(again.sdp).contains("o=b2b 700 9 IN IP4 192.0.2.10\r\n"));
         assert_eq!(again.slots, vec![Some(0), None]);
     }
@@ -504,8 +486,10 @@ mod tests {
     /// A repeat of what the far party already holds keeps the stated version.
     #[test]
     fn a_repeat_keeps_the_stated_version() {
-        let first = restate_session(NEW_AUTHOR, &stated(HELD)).unwrap();
-        let again = restate_session_again(NEW_AUTHOR, &stated(&first.sdp)).unwrap();
+        let first =
+            restate(NEW_AUTHOR, OriginLine::Next(&stated(HELD)), Placement::ByKind).unwrap();
+        let again =
+            restate(NEW_AUTHOR, OriginLine::Held(&stated(&first.sdp)), Placement::ByKind).unwrap();
         assert_eq!(again, first, "the same bytes, the same version");
     }
 
@@ -513,25 +497,29 @@ mod tests {
     /// no next one is never wrapped back (RFC 3264 §8: versions only rise).
     #[test]
     fn no_restatement_without_a_next_version() {
-        assert_eq!(restate_session(b"v=0\r\ns=-\r\n", &stated(HELD)), None, "no o= to restate");
+        assert_eq!(
+            restate(b"v=0\r\ns=-\r\n", OriginLine::Next(&stated(HELD)), Placement::ByKind),
+            None,
+            "no o= to restate"
+        );
         let top = StatedSession {
             origin: format!("b2b 700 {} IN IP4 192.0.2.10", u64::MAX),
             media: vec!["audio 20000 RTP/AVP 0".into()],
         };
-        assert_eq!(restate_session(NEW_AUTHOR, &top), None);
+        assert_eq!(restate(NEW_AUTHOR, OriginLine::Next(&top), Placement::ByKind), None);
     }
 
     #[test]
     fn a_rejected_slot_takes_a_connection_line_where_the_session_has_none() {
         let media_c = b"v=0\r\no=carol 900 3 IN IP4 198.51.100.7\r\ns=-\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\nc=IN IP4 198.51.100.7\r\n";
-        let out = restate_session(media_c, &stated(HELD)).unwrap();
+        let out = restate(media_c, OriginLine::Next(&stated(HELD)), Placement::ByKind).unwrap();
         assert!(text(out.sdp).ends_with("m=video 0 RTP/AVP 96\r\nc=IN IP4 198.51.100.7\r\n"));
     }
 
     #[test]
     fn a_bare_lf_description_keeps_its_line_ending() {
         let lf = b"v=0\no=carol 900 3 IN IP4 198.51.100.7\ns=-\nt=0 0\nm=audio 30000 RTP/AVP 8";
-        let out = restate_session(lf, &stated(HELD)).unwrap();
+        let out = restate(lf, OriginLine::Next(&stated(HELD)), Placement::ByKind).unwrap();
         assert_eq!(
             text(out.sdp),
             "v=0\no=b2b 700 8 IN IP4 192.0.2.10\ns=-\nt=0 0\nm=audio 30000 RTP/AVP 8\nm=video 0 RTP/AVP 96\n"
@@ -567,14 +555,14 @@ mod tests {
             origin: format!("{user} 7 7 IN IP4 192.0.2.10"),
             media: vec!["audio 20000 RTP/AVP 8".into()],
         };
-        assert_eq!(restate_session(NEW_AUTHOR, &stated), None);
-        assert_eq!(restate_session_again(NEW_AUTHOR, &stated), None);
+        assert_eq!(restate(NEW_AUTHOR, OriginLine::Next(&stated), Placement::ByKind), None);
+        assert_eq!(restate(NEW_AUTHOR, OriginLine::Held(&stated), Placement::ByKind), None);
         assert_eq!(under_origin(NEW_AUTHOR, &format!("{user} 7 8 IN IP4 192.0.2.10")), None);
         let in_media = StatedSession {
             origin: "b2b 700 7 IN IP4 192.0.2.10".into(),
             media: vec!["audio 20000 RTP/AVP 0".into(), "video\u{10FF0A}c=x 0 RTP/AVP 96".into()],
         };
-        assert_eq!(restate_session(NEW_AUTHOR, &in_media), None);
+        assert_eq!(restate(NEW_AUTHOR, OriginLine::Next(&in_media), Placement::ByKind), None);
     }
 
     /// The far party's description comes back to the author in the author's
@@ -583,7 +571,9 @@ mod tests {
     #[test]
     fn the_far_description_returns_in_the_author_order() {
         let answer = b"v=0\r\no=a 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\na=inactive\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\n";
-        let follows = |slots: &[Option<u32>]| in_author_order(answer, slots, Undescribed::Follows);
+        let follows = |slots: &[Option<u32>]| {
+            in_author_order(answer, slots, Undescribed::Follows).and_then(|o| o.sdp)
+        };
         assert_eq!(
             text(follows(&[None, Some(0)]).unwrap()),
             "v=0\r\no=a 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\nm=video 0 RTP/AVP 96\r\na=inactive\r\n"
@@ -601,7 +591,7 @@ mod tests {
     fn an_answer_returns_without_the_padding_of_its_offer() {
         let answer = b"v=0\r\no=a 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\n";
         assert_eq!(
-            text(in_author_order(answer, &[None, Some(0)], Undescribed::Dropped).unwrap()),
+            text(in_author_order(answer, &[None, Some(0)], Undescribed::Dropped).unwrap().sdp.unwrap()),
             "v=0\r\no=a 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 8\r\na=sendrecv\r\n"
         );
     }
@@ -612,11 +602,14 @@ mod tests {
     #[test]
     fn the_author_order_names_each_m_lines_new_position() {
         let offer = b"v=0\r\no=a 1 3 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\nm=audio 4000 RTP/AVP 8\r\nm=video 5000 RTP/AVP 96\r\n";
-        let follows = |slots: &[Option<u32>]| author_order(offer, slots, Undescribed::Follows);
+        let order = |slots: &[Option<u32>], undescribed| {
+            in_author_order(offer, slots, undescribed).map(|o| o.order)
+        };
+        let follows = |slots: &[Option<u32>]| order(slots, Undescribed::Follows);
         assert_eq!(follows(&[None, Some(0)]), Some(vec![Some(1), Some(0), Some(2)]));
         assert_eq!(follows(&[Some(1), Some(0)]), Some(vec![Some(1), Some(0), Some(2)]));
         assert_eq!(follows(&[Some(0), Some(1)]), Some(vec![Some(0), Some(1), Some(2)]));
-        let dropped = author_order(offer, &[None, Some(0)], Undescribed::Dropped);
+        let dropped = order(&[None, Some(0)], Undescribed::Dropped);
         assert_eq!(dropped, Some(vec![None, Some(0), Some(1)]));
     }
 
@@ -628,7 +621,7 @@ mod tests {
             slots: vec![Some(0), None],
             stubs: vec!["audio 1 RTP/AVP 0".into(), "video 2 RTP/AVP 96 97".into()],
         };
-        let out = laid_out(NEW_AUTHOR, &layout).unwrap();
+        let out = restate(NEW_AUTHOR, OriginLine::AsWritten, Placement::Given(&layout)).unwrap();
         assert_eq!(
             text(out.sdp),
             format!("{}m=video 0 RTP/AVP 96 97\r\n", text(NEW_AUTHOR.to_vec()))
@@ -643,7 +636,7 @@ mod tests {
     fn a_stream_the_far_party_adds_follows_the_authors() {
         let offer = b"v=0\r\no=a 1 3 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=video 5000 RTP/AVP 96\r\nm=audio 4000 RTP/AVP 8\r\n";
         assert_eq!(
-            text(in_author_order(offer, &[None, Some(0)], Undescribed::Dropped).unwrap()),
+            text(in_author_order(offer, &[None, Some(0)], Undescribed::Dropped).unwrap().sdp.unwrap()),
             "v=0\r\no=a 1 3 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 8\r\nm=video 5000 RTP/AVP 96\r\n"
         );
     }

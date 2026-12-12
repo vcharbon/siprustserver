@@ -21,12 +21,11 @@ use sip_message::{
     answer_from_own, answer_from_own_agreeing, answer_reoffer_both_ways,
     build_held_sdp_from_profile, canonical_form, canonical_header_items, decompose_multipart,
     entity_parts, extract_codec_profile, header_forms_equivalent, in_author_order, mscml,
-    parse_origin, parse_sdp_body, reject_offer, remote_target, restate_own_session,
-    restate_own_session_again, restate_session, restate_session_again,
+    parse_origin, parse_sdp_body, reject_offer, remote_target, restate,
     rewrite_connection_and_ports, sdp_media_equivalent, sdp_range, sipfrag, sniff, stamp_session,
     validate_sdp_body, BuildHeldSdpOptions, Bytes, FormatPreference, HeaderProjection,
-    InDialogRequest, InviteRequest, Method, SipMessage, SipParser, SipParserLimits, SipRequest,
-    SipResponse, SipResponseTagged, Undescribed,
+    InDialogRequest, InviteRequest, Method, OriginLine, Placement, SipMessage, SipParser,
+    SipParserLimits, SipRequest, SipResponse, SipResponseTagged, Undescribed,
 };
 
 /// FNV-1a over every outcome's label and `Debug` form: stable across runs and
@@ -548,16 +547,19 @@ pub fn description(a: &[u8], b: &[u8], d: &mut Digest) {
     d.note("reject", &reject_offer(a, &options));
     if let Some(stated) = StatedSession::of(a) {
         d.note("stated", &stated);
-        let restated = restate_session(b, &stated);
+        let (next, held) = (OriginLine::Next(&stated), OriginLine::Held(&stated));
+        let restated = restate(b, next, Placement::ByKind);
         d.note("restated", &restated);
-        d.note("restated-again", &restate_session_again(b, &stated));
-        d.note("restated-own", &restate_own_session(b, &stated));
-        d.note("restated-own-again", &restate_own_session_again(b, &stated));
+        d.note("restated-again", &restate(b, held, Placement::ByKind));
+        d.note("restated-own", &restate(b, next, Placement::OwnSlots));
+        d.note("restated-own-again", &restate(b, held, Placement::OwnSlots));
         if let Some(r) = restated {
-            d.note("author-order", &in_author_order(&r.sdp, &r.slots, Undescribed::Follows));
+            let ordered = in_author_order(&r.sdp, &r.slots, Undescribed::Follows);
+            d.note("author-order", &ordered.and_then(|o| o.sdp));
         }
     }
     let gaps = [None, Some(u32::MAX), Some(0)];
-    d.note("author-order-gaps", &in_author_order(a, &gaps, Undescribed::Dropped));
+    let ordered = in_author_order(a, &gaps, Undescribed::Dropped);
+    d.note("author-order-gaps", &ordered.and_then(|o| o.sdp));
     d.note("stamp", &(stamp_session(a, 0), stamp_session(a, u64::MAX)));
 }

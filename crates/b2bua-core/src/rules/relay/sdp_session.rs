@@ -8,7 +8,7 @@
 //! session, so a plain relay stays byte-transparent. Once the leg is confirmed
 //! (its dialog answered), any other description is restated under the session
 //! the dialog carries
-//! ([`sip_message::restate_session`]): another leg's (a transfer target, a
+//! ([`sip_message::restate`]): another leg's (a transfer target, a
 //! rerouted destination, a media server), one of the stack's own, the
 //! author's under a new sess-id, and the author's own once the stack has
 //! restated. The same author's same version again within one exchange the
@@ -65,7 +65,7 @@
 //! leaves as written: the skip is the author's. Such a restatement, and the
 //! author's later ones while the stack restates nothing else there, change
 //! only its `o=` line: each stream keeps its own slot
-//! ([`sip_message::restate_own_session`]), and mending a break is no
+//! ([`sip_message::Placement::OwnSlots`]), and mending a break is no
 //! restatement of the call's for the form policy. Each of those later ones is
 //! likewise a repeat at the held version when, so restated, it describes what
 //! the peer holds (a stated slot the author no longer describes kept rejected
@@ -104,10 +104,9 @@ use super::sdp_dialogs::{early_dialog_mut, enter_early_dialog};
 use crate::config::{SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use sip_message::{
-    answer_layout, author_order, canonical_form, held_layout, in_author_order, laid_out,
-    parse_origin, parse_origin_value, restate_laid, restate_laid_again, restate_own_session,
-    restate_own_session_again, restate_session, restate_session_again, DescriptionAt, Layout,
-    Method, SipRequest, StatedSession, Undescribed,
+    answer_layout, canonical_form, held_layout, in_author_order, parse_origin, parse_origin_value,
+    restate, DescriptionAt, Layout, Method, OriginLine, Placement, SipRequest, StatedSession,
+    Undescribed,
 };
 
 /// Who wrote a description the stack sends.
@@ -336,12 +335,13 @@ fn continue_session(
         return body;
     };
     let answer = answer_layout_on(&leg.sdp_session, answers, written);
+    let laid_out =
+        |layout: &Layout| restate(written, OriginLine::AsWritten, Placement::Given(layout));
     let laid = match &answer {
-        Some(layout) => {
-            (!layout.keeps(stream_count(written))).then(|| laid_out(written, layout)).flatten()
+        Some(layout) => (!layout.keeps(stream_count(written))).then(|| laid_out(layout)).flatten(),
+        None => {
+            held_layout(written, &leg.sdp_session.sent_media).and_then(|layout| laid_out(&layout))
         }
-        None => held_layout(written, &leg.sdp_session.sent_media)
-            .and_then(|layout| laid_out(written, &layout)),
     };
     let sdp = laid.as_ref().map_or(written, |l| l.sdp.as_slice());
     let repeat_key = carried
@@ -374,20 +374,19 @@ fn continue_session(
         .then(|| stated(leg))
         .flatten()
         .and_then(|stated| {
+            let placement = match &answer {
+                Some(layout) => Placement::Given(layout),
+                None if in_place => Placement::OwnSlots,
+                None => Placement::ByKind,
+            };
             let repeat = if in_place {
-                repeats_what_was_held(&leg.sdp_session, written, &stated, answer.as_ref())
+                repeats_what_was_held(&leg.sdp_session, written, &stated, placement)
             } else {
                 carried == Carried::Answering
                     && repeats(&leg.sdp_session, author, repeat_key.as_deref())
             };
-            match (repeat, in_place, &answer) {
-                (true, _, Some(layout)) => restate_laid_again(written, &stated, layout),
-                (false, _, Some(layout)) => restate_laid(written, &stated, layout),
-                (true, false, None) => restate_session_again(written, &stated),
-                (false, false, None) => restate_session(written, &stated),
-                (true, true, None) => restate_own_session_again(written, &stated),
-                (false, true, None) => restate_own_session(written, &stated),
-            }
+            let origin = if repeat { OriginLine::Held(&stated) } else { OriginLine::Next(&stated) };
+            restate(written, origin, placement)
         });
     let restating = restated.is_some();
     let held = at.is_framed().then(|| leg.sdp_session.clone());
@@ -655,19 +654,16 @@ fn keeps_held_version(state: &LegSdpSession, sdp: &[u8]) -> bool {
 /// Whether `sdp`, its author's own description restated in place over
 /// `stated`, would leave at the held version as what the peer last received
 /// under `state`, apart from the `o=` line: a repeat, kept at that version.
-/// The comparison is on the restatement, so a stated slot the author no
-/// longer describes, kept rejected, is part of the repeat; an answer is
-/// compared as laid on the offer it answers (`answer`).
+/// The comparison is on the restatement under `placement`, so a stated slot
+/// the author no longer describes, kept rejected, is part of the repeat; an
+/// answer is compared as laid on the offer it answers.
 fn repeats_what_was_held(
     state: &LegSdpSession,
     sdp: &[u8],
     stated: &StatedSession,
-    answer: Option<&Layout>,
+    placement: Placement<'_>,
 ) -> bool {
-    let again = match answer {
-        Some(layout) => restate_laid_again(sdp, stated, layout),
-        None => restate_own_session_again(sdp, stated),
-    };
+    let again = restate(sdp, OriginLine::Held(stated), placement);
     let now =
         again.and_then(|held| parse_origin(&held.sdp).map(|o| digest(&o.body_excluding_origin)));
     now.is_some() && now == state.sent_digest
@@ -705,7 +701,8 @@ pub fn note_absorbed_offer(call: &mut Call, leg_id: &str, offer: &[u8]) {
 /// of `to`'s description the stack last restated toward `from`, or `None`
 /// where that description was not `to`'s (or not restated or laid out at
 /// all), an m-line rejected in a slot `to` never described as `undescribed`
-/// says; with it, where each of `sdp`'s m-lines went ([`author_order`]).
+/// says, or `None` where it already is; with it, where each of `sdp`'s
+/// m-lines went ([`in_author_order`]).
 fn in_restated_author_order(
     call: &Call,
     from: &str,
@@ -717,8 +714,8 @@ fn in_restated_author_order(
     if state.sent_slots_author.as_deref() != Some(to) || state.sent_slots.is_empty() {
         return None;
     }
-    let reordered = in_author_order(sdp, &state.sent_slots, undescribed)?;
-    Some((reordered, author_order(sdp, &state.sent_slots, undescribed)?))
+    let ordered = in_author_order(sdp, &state.sent_slots, undescribed)?;
+    Some((ordered.sdp?, ordered.order))
 }
 
 /// Whether a description by `author` under `key` (the count of the exchanges

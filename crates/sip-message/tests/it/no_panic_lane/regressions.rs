@@ -10,8 +10,8 @@ use sip_message::generators::{
 use sip_message::header::{HeaderName, Via};
 use sip_message::sdp_session::StatedSession;
 use sip_message::{
-    in_author_order, restate_session, CustomParser, SdpOrigin, SipMessage, SipParser,
-    SipParserLimits, SipRequest, SipResponse, SipStr, Undescribed,
+    in_author_order, restate, CustomParser, OriginLine, Placement, SdpOrigin, SipMessage,
+    SipParser, SipParserLimits, SipRequest, SipResponse, SipStr, Undescribed,
 };
 
 /// A description reordered for its author whose streams are all taken out
@@ -19,13 +19,17 @@ use sip_message::{
 /// character of its session-level text, multi-byte or not.
 #[test]
 fn a_reordered_description_keeps_its_last_character() {
-    let dropped = Undescribed::Dropped;
+    let reordered = |sdp: &str| {
+        in_author_order(sdp.as_bytes(), &[], Undescribed::Dropped)
+            .and_then(|o| o.sdp)
+            .expect("a reordered description")
+    };
     let multibyte = "v=0\r\no=a 1 1 IN IP4 192.0.2.1\r\ns=€\nm=audio 0 RTP/AVP 0";
-    let out = in_author_order(multibyte.as_bytes(), &[], dropped).expect("a reordered description");
+    let out = reordered(multibyte);
     assert_eq!(String::from_utf8(out).unwrap(), "v=0\r\no=a 1 1 IN IP4 192.0.2.1\r\ns=€");
 
     let ascii = "v=0\r\no=a 1 1 IN IP4 192.0.2.1\r\ns=x\nm=audio 0 RTP/AVP 0";
-    let out = in_author_order(ascii.as_bytes(), &[], dropped).expect("a reordered description");
+    let out = reordered(ascii);
     assert_eq!(String::from_utf8(out).unwrap(), "v=0\r\no=a 1 1 IN IP4 192.0.2.1\r\ns=x");
 }
 
@@ -38,7 +42,8 @@ fn a_restated_description_keeps_its_last_character() {
     )
     .expect("a stated session");
     let authored = "v=0\r\no=a 1 1 IN IP4 192.0.2.1\r\ns=-\r\nt=0 0\r\nm=audio 4000 RTP/AVP 0\r\na=label:€\nm=video 0 RTP/AVP 31";
-    let restated = restate_session(authored.as_bytes(), &stated).expect("a restatement");
+    let restated = restate(authored.as_bytes(), OriginLine::Next(&stated), Placement::ByKind)
+        .expect("a restatement");
     assert_eq!(restated.slots, vec![Some(1), Some(0)]);
     let text = String::from_utf8(restated.sdp).unwrap();
     assert!(text.ends_with("m=audio 4000 RTP/AVP 0\r\na=label:€"), "{text:?}");
