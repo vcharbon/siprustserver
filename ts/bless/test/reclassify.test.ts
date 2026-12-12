@@ -184,12 +184,12 @@ describe("the reclassifier", () => {
     ])
   })
 
-  it("counts a record no rule names as a hole, and a green cell's stray shape against the audit", async () => {
+  it("counts a record no rule names as a hole, and a green cell's stray shape against the audit, the header gate aside", async () => {
     const dir = cellDir([record({}), record({ kind: "header", signature: "header:Allow", rule: "", class: "unknown" })])
     const got = await reclassify(
       outcome({ dir, passed: true, verdict: { case: "cap-case1", lane: "lab", status: "ok" } })
     )
-    expect(got.passed).toBe(true)
+    expect(got.passed).toBe(false)
     expect(got.hits).toContainEqual({ family: "delta", rule: "(unnamed)", bucket: "unknown", hits: 1 })
     expect(got.hits).toContainEqual({
       family: "bless",
@@ -251,9 +251,9 @@ describe("the reclassifier", () => {
       expect(got.passed).toBe(true)
     })
 
-    it("an unknown row of another kind leaves a passed cell as the interpreter said", async () => {
-      const header = record({ kind: "header", signature: "header:Allow", rule: "", class: "unknown" })
-      expect((await reclassify(outcome({ dir: cellDir([header]), passed: true, verdict: ok }))).passed).toBe(true)
+    it("an unknown shape row leaves a passed cell as the interpreter said", async () => {
+      const shape = record({ class: "unknown", rule: "" })
+      expect((await reclassify(outcome({ dir: cellDir([shape]), passed: true, verdict: ok }))).passed).toBe(true)
     })
 
     const gate = { family: "bless", rule: "bad-body", bucket: "fired", hits: 1 }
@@ -279,8 +279,9 @@ describe("the reclassifier", () => {
     })
 
     it("does not name the gate where the cell stays red without the body row", async () => {
-      const header = record({ kind: "header", signature: "header:Allow", rule: "", class: "unknown" })
-      const got = await reclassify(outcome({ dir: cellDir([record({}), bodyRow, header]) }))
+      const unanswered = { failure: "cdr-mismatch" as const, expected: "1 record", observed: "0 records" }
+      const verdict = { case: "cap-case1", lane: "lab", status: "failed" as const, failures: [unmatched, unanswered] }
+      const got = await reclassify(outcome({ dir: cellDir([record({}), bodyRow]), verdict }))
       expect(got.passed).toBe(false)
       expect(got.reason).toBeUndefined()
       expect(got.hits).not.toContainEqual(gate)

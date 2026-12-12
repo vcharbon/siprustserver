@@ -115,6 +115,9 @@ export const INTERPRETER_REFUSED = "interpreter-refused"
 /** The tag a body delta carries as its rule and its kind. */
 export const BAD_BODY = "bad-body"
 
+/** The gate a header row no rule or declaration accepts fails a cell under (`rule-hits.json`). */
+export const BAD_HEADER = "bad-header"
+
 /**
  * The body rows no lane rule answers for, in record order: every `body:` row,
  * the session description's `body:sdp:` rows included, whatever its media type.

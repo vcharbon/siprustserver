@@ -21,9 +21,10 @@
  * A PASSING run is read too and audited (`./audit.ts`): what the audit finds
  * is filed against the RULE, into the sweep's `BlessAudit.Sink`, and the
  * verdict is never touched by it — nor by a sink that cannot be written, which
- * is logged. The one reading that fails a passing run is the body gate
+ * is logged. The two readings that fail a passing run are the body gate
  * (`./bad-body.ts`): a body row no rule accepts, the session description's
- * included.
+ * included; and the header gate (`./bad-header.ts`): a header row no rule
+ * accepts and no declaration answers.
  *
  * The same reading yields the cell's per-rule counts (`./hits.ts`), returned on
  * `Reclassified.hits` for the driver to write beside the cell.
@@ -36,6 +37,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as BlessAudit from "./audit.js"
 import { badBody, failingBody, GATE_HIT, withoutFailingBody } from "./bad-body.js"
+import { badHeader, GATE_HIT as HEADER_GATE_HIT, withoutFailingHeaders } from "./bad-header.js"
 import { recordingOf, recordsOf, rfcAuditOf, stepsOf } from "./cell-files.js"
 import { cellHits } from "./hits.js"
 import { auditFindings, blessing } from "./premise.js"
@@ -124,14 +126,18 @@ const refine = (
       )
     }
     const body = failingBody(records).length > 0
-    if (outcome.passed && !body) return { passed: true, hits }
+    const header = Confrontation.failingHeaders(records).length > 0
+    if (outcome.passed && !body && !header) return { passed: true, hits }
     if (!outcome.passed) {
       const restated = restate(outcome, records, rfc)
-      if (restated.passed || !body || !passesWithout(outcome, withoutFailingBody(records), rfc)) {
+      const gated = body || header
+      if (restated.passed || !gated || !passesWithout(outcome, withoutFailingHeaders(withoutFailingBody(records)), rfc)) {
         return { ...restated, hits }
       }
     }
-    return { passed: false, reason: badBody(records, yield* stepsOf(outcome.dir)), hits: [...hits, GATE_HIT] }
+    const steps = yield* stepsOf(outcome.dir)
+    const gates = [...(body ? [GATE_HIT] : []), ...(header ? [HEADER_GATE_HIT] : [])]
+    return { passed: false, reason: badBody(records, steps) ?? badHeader(records, steps), hits: [...hits, ...gates] }
   })
 
 /**

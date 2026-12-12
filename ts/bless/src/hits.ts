@@ -8,12 +8,16 @@
  * `CellHits` form the driver writes beside the cell.
  */
 import type { CellHits, Confrontation } from "@sip/contracts"
+import { HeaderDelta } from "@sip/contracts"
 import type { Reclassifier } from "@sip/pipeline"
 import { auditFindings, blessing } from "./premise.js"
 import type * as RfcInherit from "./rfc-inherit.js"
 
 /** The bless premise's own token: what a restated cell is counted under. */
 export const BLESS_PREMISE = "bless-premise"
+
+/** The family a declared header row counts its declaration under, `<header>|<message>|<delta>`. */
+export const DECLARED = "declared"
 
 /** The rule a record with no name aggregates under: a hole, not a wide rule. */
 export const UNNAMED = "(unnamed)"
@@ -40,6 +44,8 @@ class CellTally {
  *
  * - `delta <rule> <class>`: each record under its delta rule, and `shape` beside
  *   it for a shape record, the only kind the bless premise reads.
+ * - `declared <header>|<message>|<delta> matched`: each declared header row
+ *   under the declaration it matched (`@sip/contracts` `HeaderDelta.keyOf`).
  * - `bless bless-premise fired`, and `delta <rule> blessed` for each rule
  *   the restated cell stood on.
  * - `bless <finding> fired`: each audit finding on a passing cell.
@@ -56,6 +62,8 @@ export const cellHits = (
     const rule = record.rule === "" ? UNNAMED : record.rule
     tally.add("delta", rule, record.class)
     if (record.kind === "shape") tally.add("delta", rule, "shape")
+    const declared = record.class === "declared" ? HeaderDelta.keyOf(record) : undefined
+    if (declared !== undefined) tally.add(DECLARED, declared, "matched")
   }
   const blessed = blessing(outcome.verdict.failures ?? [], records, outcome.verdict.abandoned)
   if (blessed !== undefined) {
