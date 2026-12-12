@@ -220,11 +220,11 @@ fn a_version_with_no_next_one_leaves_the_description_as_written() {
 }
 
 /// The peer of `leg` sends a `method` request, with or without a
-/// description, as the router receives it.
+/// description, as the router receives it on the dialog the gate resolves it
+/// to: our tag `b`, the peer's `a`.
 fn peer_sends(call: &mut Call, leg: &str, method: &str, with_sdp: bool) {
     let body = if with_sdp { sdp("x 1 1 IN IP4 192.0.2.9", 1) } else { String::new() };
     let req = peer_request(method, &body);
-    // The dialog the gate resolves the request to: our tag `b`, the peer's `a`.
     let source = call::DialogId { our_tag: "b".into(), peer_tag: "a".into() };
     super::note_request(call, leg, &req, Some(&source));
 }
