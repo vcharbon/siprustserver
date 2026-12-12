@@ -324,7 +324,7 @@ async fn a_2xx_confirming_another_observed_fork_s_early_dialog_completes_the_cal
     let to_of = |start: &str| {
         a_leg
             .iter()
-            .map(|m| text(m))
+            .map(text)
             .find(|raw| raw.starts_with(start))
             .and_then(|raw| raw.lines().find(|l| l.starts_with("To:")).map(str::to_string))
     };

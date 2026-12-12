@@ -23,7 +23,6 @@ fn an_expect_scoped_to_a_fork_takes_only_that_fork_s_message() {
                 .into()
         )
     );
-    // A message with no To-tag rides no early dialog at all.
     let mut untagged = prack.clone();
     untagged.to_tag = None;
     assert!(!rides_early_dialog(&step, &untagged, Some("B-early-f1")).matches());
@@ -71,7 +70,6 @@ fn a_second_observed_fork_refuses_a_tag_another_id_already_rides() {
                 .into()
         )
     );
-    // A fresh tag is a dialog of its own, and f2 is free to be it.
     let mut second = ring.clone();
     second.to_tag = Some("sut-tag-2".into());
     assert!(rides_observed_fork(&observed_step("f2"), &second, &learned).matches());
@@ -96,7 +94,6 @@ fn a_bound_observed_fork_refuses_every_other_tag() {
                 .into()
         )
     );
-    // A message with no To-tag rides no early dialog at all, bound or not.
     let mut untagged = same.clone();
     untagged.to_tag = None;
     assert!(!rides_observed_fork(&observed_step("f1"), &untagged, &learned).matches());
@@ -132,7 +129,6 @@ fn a_binding_on_another_leg_is_another_dialog() {
     learned.bind("B", "f1", "sut-tag-1");
     let mut ring = inbound_response(180, "INVITE");
     ring.to_tag = Some("sut-tag-1".into());
-    // The step under test rides leg "A", where nothing is bound.
     assert!(rides_observed_fork(&observed_step("f2"), &ring, &learned).matches());
     assert!(rides_observed_fork(&observed_step("f1"), &ring, &learned).matches());
 }

@@ -26,7 +26,7 @@ use crate::verdict::{
 /// description changed. An identical description may keep its version or
 /// raise it by one: §8 only has an unchanged version promise an identical
 /// description. Two descriptions are identical when their lines are
-/// ([`same_lines`]). A changed identity makes the description a different session
+/// (`same_lines`). A changed identity makes the description a different session
 /// the peer must treat as unrelated; a version that does not track the changes
 /// leaves the peer unable to tell a re-offer from a repeat.
 ///
