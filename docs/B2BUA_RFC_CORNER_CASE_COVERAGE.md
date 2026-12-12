@@ -108,7 +108,7 @@ Severity = operational risk if the behaviour is wrong.
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
 | BYE-1 | 15.1 | A-leg BYE | 200 to A, mint B-leg BYE, tear both | high | ✅ | basic_call, rules `in_dialog_bye_selects_relay_bye` |
-| BYE-2 | 15.1.2 | BYE unknown dialog | 481 | high | ✅ | orphan_reject_no_leak; rfc-audit `unknown-dialog-481` (advisory for a 2xx to the caller's first BYE on the early dialog her own CANCEL ended, its To tag issued on a 1xx, §12.2.2; advisory for any answer but 481 to a BYE with no To tag, a SHOULD); after the call's release: bye_on_an_ended_early_dialog `caller_bye_after_the_rejected_call_is_released_draws_481` |
+| BYE-2 | 15.1.2 | BYE unknown dialog | 481 | high | ✅ | orphan_reject_no_leak; rfc-audit `unknown-dialog-481` (advisory for a 2xx to the caller's first BYE on the early dialog her own CANCEL ended, its To tag issued on a 1xx, §12.2.2; any answer but 481 to a BYE with no To tag gates, stricter than the SHOULD); after the call's release: bye_on_an_ended_early_dialog `caller_bye_after_the_rejected_call_is_released_draws_481` |
 | BYE-3 | 15 | BYE on early dialog | Use CANCEL not BYE | med | ✅ | rfc-audit `no-bye-outside-or-early-dialog` |
 | BYE-4 | 12.2 | Simultaneous double BYE | Idempotent teardown | high | 🟡 | reaper covers wedge; add `simultaneous_double_bye_idempotent` |
 | BYE-5 | 12.2 | In-dialog request per-leg routing | Uses leg's remote target + route set | high | ✅ | b2bua-core `confirm_dialog_captures_b_leg_route_set...`, relay tests |

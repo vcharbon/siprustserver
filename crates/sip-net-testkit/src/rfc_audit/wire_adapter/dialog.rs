@@ -10,7 +10,9 @@ pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::MidDialogRemoteTarget, mid_dialog_remote_target).skip(Skip::RelayLanes),
     Live::taker(RuleId::RecordRoutePlacement, record_route_placement).skip(Skip::RelayLanes),
     Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481).admits(owed_its_481),
-    Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481).advisory().admits(advises_its_481),
+    Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481)
+        .advisory()
+        .admits(accepted_on_its_cancelled_early_dialog),
     // No relay skip: the peer-tag dialog key spares a face that saw the dialog created.
     Live::emitter(RuleId::NoByeOutsideOrEarlyDialog, no_bye_outside_or_early_dialog),
 ];
@@ -172,8 +174,7 @@ fn accepted_on_its_cancelled_early_dialog(f: &rfc_rules::Finding) -> bool {
     )
 }
 
-/// A BYE with no To tag, which matches no dialog: RFC 3261 §15.1.2 has its
-/// UAS answer 481 as a SHOULD, so any other answer advises.
+/// A BYE with no To tag, which matches no dialog (RFC 3261 §15.1.2).
 fn a_bye_without_a_to_tag(f: &rfc_rules::Finding) -> bool {
     matches!(
         &f.decision,
@@ -183,15 +184,10 @@ fn a_bye_without_a_to_tag(f: &rfc_rules::Finding) -> bool {
     )
 }
 
-/// The findings that advise: an accepted BYE on the early dialog its sender
-/// cancelled, and a BYE with no To tag.
-fn advises_its_481(f: &rfc_rules::Finding) -> bool {
-    accepted_on_its_cancelled_early_dialog(f) || a_bye_without_a_to_tag(f)
-}
-
-/// Every other request served on a dialog its taker never confirmed: it gates.
+/// Every other request served on a dialog its taker never confirmed: it gates,
+/// a BYE with no To tag included, this audit being stricter than §15.1.2's SHOULD.
 fn owed_its_481(f: &rfc_rules::Finding) -> bool {
-    !advises_its_481(f)
+    !accepted_on_its_cancelled_early_dialog(f)
 }
 
 fn unknown_dialog_481(f: &rfc_rules::Finding, cid: &str) -> String {
