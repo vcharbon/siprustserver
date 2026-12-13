@@ -88,7 +88,7 @@ impl Obligation for UnmatchedPrackProxied {
 /// arrived, whenever its 2xx left (§3), the right `RSeq`
 /// under another INVITE's CSeq names nothing, and a sibling fork's number
 /// names nothing here (§3, errata 4600). A matched PRACK reaching the UAS
-/// after its INVITE or its dialog ended ([`ended_before`]) may also draw the
+/// after its INVITE or its dialog ended (`ended_before`) may also draw the
 /// 481 of a transaction or dialog that is over (RFC 3261 §12.2.2), and one
 /// whose CSeq went backwards there (a later request of the dialog arrived
 /// first) the 500 of a request out of order (§12.2.2); the matched PRACK of
