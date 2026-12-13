@@ -51,7 +51,7 @@ property_lane := "test(/(^|::)no_panic_lane::/)"
 test-slow *filter:
     scripts/check-test-layout.sh
     cargo nextest run --workspace --release -P slow --run-ignored only --no-tests=warn -E {{ quote("(not " + property_lane + ")" + if filter == "" { "" } else { " & (" + filter + ")" }) }}
-    @just property-lanes {{ quote(filter) }}
+    @{{ just_executable() }} --justfile {{ quote(justfile()) }} property-lanes {{ quote(filter) }}
 
 # The property lanes alone, in the test profile `test` builds, under the same
 # optional filterset: `just property-lanes 'package(=sip-message)'`. A
