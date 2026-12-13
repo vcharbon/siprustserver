@@ -170,8 +170,9 @@ fn ends_nothing_named(status: u16) -> bool {
 
 /// Whether, by `prack`'s arrival, a BYE on its dialog had left or reached the
 /// UAS of `key`, or the INVITE of CSeq number `invite_cseq` its sender opened
-/// had ended: a final for it had reached the sender, or the sender had sent
-/// its CANCEL (RFC 3261 §9.1: the CANCEL's CSeq number is the INVITE's).
+/// had ended: a 3xx-6xx final for it had reached the sender, or the sender had
+/// sent its CANCEL (RFC 3261 §9.1: the CANCEL's CSeq number is the INVITE's).
+/// A 2xx ends no call: the provisional it follows is still owed its 2xx.
 fn ended_before(
     seen: &Reading<'_>,
     wire: &WireView<'_>,
@@ -181,9 +182,10 @@ fn ended_before(
 ) -> bool {
     let uac = seen.parties.sent_by(&wire.msgs[prack.msg]);
     let invite = (uac, key.call_id, invite_cseq);
+    let failed = seen.final_status.get(&invite).is_some_and(|status| *status >= 300);
     [
         seen.bye_ended_at.get(&(key.uas, key.call_id, prack.dialog)),
-        seen.final_at.get(&invite),
+        seen.final_at.get(&invite).filter(|_| failed),
         seen.cancelled_at.get(&invite),
     ]
     .into_iter()
