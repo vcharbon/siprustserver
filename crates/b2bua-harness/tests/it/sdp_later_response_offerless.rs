@@ -271,12 +271,13 @@ async fn a_reinvite_final_after_a_refused_offer_carries_no_description() {
 }
 
 /// bob's 2xx to the INVITE states his session moved, at version 2, a second
-/// offer in a response to the INVITE (RFC 3261 §13.2.1 forbids it): alice
-/// receives the reliable offer her PRACK answered, the session she holds,
-/// byte for byte.
+/// offer in a response to the INVITE (RFC 3261 §13.2.1 forbids it, waived on
+/// bob): alice receives the reliable offer her PRACK answered, the session she
+/// holds, byte for byte.
 #[tokio::test(start_paused = true)]
 async fn a_final_changing_the_session_reaches_the_caller_as_the_pracked_offer() {
     let s = B2buaScene::new("sdp-later-offerless-changed-final").await;
+    waive_on(&s.h, "second-answer-repeats-the-first", "bob");
     let mut early = offered_reliably(&s.alice, &s.bob, s.b2bua.addr).await;
     early.uas.respond(200, "OK").with_sdp(&bob(2, BOB_MOVED)).await;
     let ok = early.call.expect(200).await;

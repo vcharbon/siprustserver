@@ -32,7 +32,7 @@ t=0 0\r\n\
 m=audio 49170 RTP/AVP 0\r\n";
 
 /// bob's reliable 183 (`RSeq: 1`) to alice's INVITE of CSeq 1, carrying `body`.
-fn reliable_183(at_us: u64, body: &str) -> Msg {
+pub(super) fn reliable_183(at_us: u64, body: &str) -> Msg {
     Msg {
         head: Some(head(&status_line(183), "Require: 100rel\r\nRSeq: 1\r\n", Some(body))),
         ..resp(at_us, BOB, ALICE, 183, 1, "INVITE", Some(body))
@@ -41,7 +41,7 @@ fn reliable_183(at_us: u64, body: &str) -> Msg {
 
 /// alice's PRACK of CSeq 2 acknowledging that 183 (`RAck: 1 1 INVITE`),
 /// carrying `body`.
-fn prack(at_us: u64, body: &str) -> Msg {
+pub(super) fn prack(at_us: u64, body: &str) -> Msg {
     Msg {
         head: Some(head("PRACK sip:bob@host SIP/2.0", "RAck: 1 1 INVITE\r\n", Some(body))),
         ..req(at_us, ALICE, BOB, "PRACK", 2, Some("bt"), Some(body))

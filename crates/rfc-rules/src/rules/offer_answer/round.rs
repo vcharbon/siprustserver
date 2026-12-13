@@ -214,6 +214,12 @@ impl Obligation for DelayedOfferAnsweredInAck {
 /// re-latch on before the callee answers is RFC 3960's shape, not this
 /// obligation's.
 ///
+/// Where the INVITE carried no offer and a reliable provisional did, answered
+/// in a PRACK (RFC 3262 §5), the exchange is that provisional's and its
+/// PRACK's: "the UAS MUST NOT generate subsequent offers in any responses to
+/// the initial INVITE" (§13.2.1). A 2xx description on that dialog is then a
+/// second description after the provisional, judged the same way against it.
+///
 /// Two forks of one INVITE are two dialogs and two answers to one offer: this
 /// obligation is per dialog and never charges that. A B2BUA that COLLAPSES a
 /// fork onto one To tag is what it charges.

@@ -85,9 +85,10 @@ crate::registry::rules! {
     /// RFC 3261 §13.2.2.4 / §13.2.1: an ACK to a 2xx that carried a delayed offer carries the
     /// answer. Charges the ACK's sender.
     DelayedOfferAnsweredInAck = "delayed-offer-answered-in-ack";
-    /// RFC 3261 §13.2.1: one dialog carries ONE answer — a later description on that dialog
-    /// re-states the transport plan the first stated, or repeats byte for byte the session an
-    /// UPDATE or PRACK exchange since moved to, never another one. Charges the answerer.
+    /// RFC 3261 §13.2.1: one dialog carries ONE answer, and no response to the INVITE offers
+    /// after a reliable provisional's PRACKed offer — a later description on that dialog re-states
+    /// the transport plan the first stated, or repeats byte for byte the session an UPDATE or
+    /// PRACK exchange since moved to, never another one. Charges its sender.
     SecondAnswerRepeatsTheFirst = "second-answer-repeats-the-first";
     /// RFC 3264 §6: the `m=` line an answer sends back for an offered stream re-states that
     /// stream's media type and transport — rejecting it means port 0, never re-typing it. Charges

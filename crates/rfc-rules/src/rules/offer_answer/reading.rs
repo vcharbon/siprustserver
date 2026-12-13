@@ -84,7 +84,9 @@ pub(super) struct Reading<'a> {
     /// in send order. Read by [`Final2xxAnswersTheOffer`](super::Final2xxAnswersTheOffer).
     pub(super) answers_due: Vec<AnswerDue<'a>>,
     /// Every binding description an agent sent onto a dialog whose answer it
-    /// had already stated, in send order. Read by
+    /// had already stated, and every 2xx description it sent on an early
+    /// dialog whose offer its reliable provisional made and a PRACK answered,
+    /// in send order. Read by
     /// [`SecondAnswerRepeatsTheFirst`](super::SecondAnswerRepeatsTheFirst).
     pub(super) re_answers: Vec<ReAnswer<'a>>,
     /// Every ACK an agent sent acknowledging a delayed-offer 2xx — the round's
@@ -358,9 +360,20 @@ impl<'a> Reading<'a> {
                             }
                             return;
                         }
-                        if state.delayed_at.contains_key(&slot)
-                            || Reading::reliable_offer_answered(state, &slot)
-                        {
+                        if let Some(offer) = Reading::answered_reliable_offer(state, &slot) {
+                            if sent {
+                                self.re_answers.push(ReAnswer {
+                                    msg: mi,
+                                    src: msg.src.as_str(),
+                                    dst: msg.dst.as_str(),
+                                    offer,
+                                    offer_cseq: msg.cseq,
+                                    first: offer,
+                                });
+                            }
+                            return;
+                        }
+                        if state.delayed_at.contains_key(&slot) {
                             return;
                         }
                         self.note_offer(state, mi, msg, sent);
@@ -402,11 +415,20 @@ impl<'a> Reading<'a> {
         state.reliable_offer_at.insert(slot, ReliableOffer { rseq, offer: mi, answered_by: None });
     }
 
-    /// Whether a PRACK answered the reliable provisional's offer on `slot`'s
-    /// early dialog: a later response to that INVITE offers nothing (RFC 3261
-    /// §13.2.1), so its 2xx's description opens no delayed offer.
-    fn reliable_offer_answered(state: &AgentState<'a>, slot: &(u32, bool, Dialog<'a>)) -> bool {
-        state.reliable_offer_at.get(slot).is_some_and(|offer| offer.answered_by.is_some())
+    /// The view index of the reliable provisional whose offer a PRACK answered
+    /// on `slot`'s early dialog, `None` where no PRACK did. A later response to
+    /// that INVITE offers nothing (RFC 3261 §13.2.1): its 2xx's description
+    /// opens no delayed offer, and it is a second description on that dialog
+    /// after the sender's first, the provisional's.
+    fn answered_reliable_offer(
+        state: &AgentState<'a>,
+        slot: &(u32, bool, Dialog<'a>),
+    ) -> Option<usize> {
+        state
+            .reliable_offer_at
+            .get(slot)
+            .filter(|offer| offer.answered_by.is_some())
+            .map(|o| o.offer)
     }
 
     /// Answer a reliable provisional's offer with the PRACK `msg` (RFC 3262

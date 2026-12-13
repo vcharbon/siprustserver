@@ -169,20 +169,24 @@ pub(super) struct AnswerDue<'a> {
     pub(super) bound: Option<usize>,
 }
 
-/// One BINDING description an agent sent onto a dialog whose answer it had
-/// ALREADY stated there — a second answer, which the peer ignores (§13.2.1).
+/// One BINDING description an agent sent onto a dialog whose INVITE exchange
+/// it had ALREADY stated its side of there — a second answer, or a 2xx
+/// description after its reliable provisional's offer was answered in a PRACK
+/// (a second offer in a response to the INVITE). The peer ignores it (§13.2.1).
 #[derive(Debug)]
 pub(super) struct ReAnswer<'a> {
     /// Index into the view's `msgs` of the second description.
     pub(super) msg: usize,
     pub(super) src: &'a str,
     pub(super) dst: &'a str,
-    /// Index into the view's `msgs` of the description that opened the round.
+    /// Index into the view's `msgs` of the description that opened the round:
+    /// the reliable provisional, where it carried the offer.
     pub(super) offer: usize,
     /// The CSeq number of the transaction the OFFER rode.
     pub(super) offer_cseq: u32,
-    /// Index into the view's `msgs` of the answer that closed the round on this
-    /// dialog — the one the peer is acting on.
+    /// Index into the view's `msgs` of the agent's first binding description on
+    /// this dialog — the one the peer is acting on: the answer that closed the
+    /// round, or the reliable provisional's offer.
     pub(super) first: usize,
 }
 
@@ -222,7 +226,8 @@ pub(super) struct OriginStep<'a> {
 /// answers it (RFC 3262 §5). It is no round of [`AgentState::rounds`], so
 /// [`NoNewOfferWhileOfferPending`](super::NoNewOfferWhileOfferPending) neither
 /// judges it nor holds it pending. Once answered, the INVITE's 2xx description
-/// on that dialog opens no delayed offer (RFC 3261 §13.2.1).
+/// on that dialog opens no delayed offer (RFC 3261 §13.2.1): it is a
+/// [`ReAnswer`] of the provisional.
 #[derive(Debug)]
 pub(super) struct ReliableOffer {
     pub(super) rseq: u64,

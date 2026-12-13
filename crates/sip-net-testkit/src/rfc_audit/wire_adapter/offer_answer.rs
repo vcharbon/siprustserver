@@ -216,9 +216,10 @@ fn second_answer_repeats_the_first(f: &rfc_rules::Finding, cid: &str) -> String 
     };
     format!(
         "Sent a second session description on one dialog (callId {cid}, CSeq \
-         {cseq}) stating a transport plan its first answer did not — first \
-         [{first}], second [{second}]; the peer takes the first answer and ignores \
-         every later description on that dialog (RFC 3261 §13.2.1)",
+         {cseq}) stating a transport plan its first did not — first \
+         [{first}], second [{second}]; the peer acts on the first answer, or on \
+         the reliable provisional's answered offer, and ignores every later \
+         description on that dialog (RFC 3261 §13.2.1)",
         cseq = f.cseq,
         first = first_plan.join(", "),
         second = second_plan.join(", "),

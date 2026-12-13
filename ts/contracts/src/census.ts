@@ -131,8 +131,9 @@ export const LateCancelHit = Schema.Struct({
 export interface LateCancelHit extends Schema.Schema.Type<typeof LateCancelHit> {}
 
 /**
- * `second-answer-repeats-the-first`: the binding answer the dialog already
- * carried, and the second one that states another transport plan.
+ * `second-answer-repeats-the-first`: the binding description the dialog
+ * already carried from its sender (an answer, or a reliable provisional's
+ * PRACKed offer), and the second one that states another transport plan.
  */
 export const SecondAnswerHit = Schema.Struct({
   ...HitHead,

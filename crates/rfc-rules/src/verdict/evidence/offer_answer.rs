@@ -69,8 +69,10 @@ pub struct DelayedOfferUnanswered {
     pub delayed_offer_msg: usize,
 }
 
-/// The second description an answerer put on one dialog, stating a
-/// transport plan its first answer did not.
+/// The second binding description an agent put on one dialog's INVITE
+/// exchange, stating a transport plan its first did not: a second answer, or
+/// a 2xx description after its reliable provisional's offer was answered in a
+/// PRACK (RFC 3261 §13.2.1).
 ///
 /// Untagged and unambiguous both ways: it is the only variant carrying
 /// `second_answer_msg`/`first_plan`, so no other payload deserializes into
@@ -83,8 +85,9 @@ pub struct SecondAnswerDiverged {
     pub second_answer_hop: usize,
     pub second_answer_ts_us: u64,
     /// Index into the view's `msgs` of the description that opened the
-    /// round, and of the answer that closed it on this dialog — the plan
-    /// the peer is acting on.
+    /// round, and of the emitter's first binding description on this dialog
+    /// — the plan the peer is acting on: the answer that closed the round, or
+    /// the reliable provisional that offered, which both then name.
     pub offer_msg: usize,
     pub first_answer_msg: usize,
     /// Each answer's transport plan: the session `c=` line, then one row

@@ -252,9 +252,9 @@ export const describeHit = (hit: Census.CensusHit): string => {
       )
     case "second-answer-repeats-the-first":
       return (
-        `answered the offer on CSeq ${hit.cseq} toward ${hit.taker} a second time on the same ` +
+        `described the session on CSeq ${hit.cseq} toward ${hit.taker} a second time on the same ` +
         `dialog with another transport plan — first [${hit.first_plan.join(", ")}], then ` +
-        `[${hit.second_plan.join(", ")}], which the peer takes as no answer at all`
+        `[${hit.second_plan.join(", ")}], which the peer ignores`
       )
     case "unacked-invite-non-2xx-final":
       return (

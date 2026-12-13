@@ -901,8 +901,8 @@ pub enum Evidence {
     OfferLeftUnanswered(OfferLeftUnanswered),
     /// The ACK an agent sent on a delayed-offer round carrying no answer.
     DelayedOfferUnanswered(DelayedOfferUnanswered),
-    /// The second description an answerer put on one dialog, stating a
-    /// transport plan its first answer did not.
+    /// The second binding description an agent put on one dialog's INVITE
+    /// exchange, stating a transport plan its first did not.
     SecondAnswerDiverged(SecondAnswerDiverged),
     /// The answer that gave an offered stream a different media type or
     /// transport.
