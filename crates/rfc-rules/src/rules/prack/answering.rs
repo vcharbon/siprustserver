@@ -88,11 +88,11 @@ impl Obligation for UnmatchedPrackProxied {
 /// arrived, whenever its 2xx left (§3), the right `RSeq`
 /// under another INVITE's CSeq names nothing, and a sibling fork's number
 /// names nothing here (§3, errata 4600). A matched PRACK reaching the UAS
-/// after a BYE on its dialog left or reached it may also draw the 481 of a
-/// dialog it ended (RFC 3261 §12.2.2), and one whose CSeq went backwards
-/// there (a later request of the dialog arrived first) the 500 of a request
-/// out of order (§12.2.2). Wherever a 481 is honoured, so is a 487. Charges
-/// the UAS. A PRACK the strict
+/// after its INVITE or its dialog ended ([`ended_before`]) may also draw the
+/// 481 of a transaction or dialog that is over (RFC 3261 §12.2.2), and one
+/// whose CSeq went backwards there (a later request of the dialog arrived
+/// first) the 500 of a request out of order (§12.2.2). Wherever a 481 is
+/// honoured, so is a 487. Charges the UAS. A PRACK the strict
 /// reading refuses ([`crate::Msg::refused`]) owes its 400 instead and is no
 /// occasion.
 pub struct Prack2xxOr481;
@@ -136,10 +136,7 @@ impl Obligation for Prack2xxOr481 {
                     )
                     .contains(&(rack.rseq, rack.cseq))
                 && !acknowledged_before(&seen, key, prack);
-            let ended = seen
-                .bye_ended_at
-                .get(&(key.uas, key.call_id, prack.dialog))
-                .is_some_and(|at| *at <= prack.ts_us);
+            let ended = ended_before(&seen, wire, key, prack, rack.cseq);
             let honoured = match (matched, ended) {
                 (true, true) => (200..300).contains(&a.status) || ends_nothing_named(a.status),
                 (true, false) => (200..300).contains(&a.status),
@@ -169,6 +166,29 @@ impl Obligation for Prack2xxOr481 {
 /// asks, or a 487, the request terminated, which settles nothing either.
 fn ends_nothing_named(status: u16) -> bool {
     status == 481 || status == 487
+}
+
+/// Whether, by `prack`'s arrival, a BYE on its dialog had left or reached the
+/// UAS of `key`, or the INVITE of CSeq number `invite_cseq` its sender opened
+/// had ended: a final for it had reached the sender, or the sender had sent
+/// its CANCEL (RFC 3261 §9.1: the CANCEL's CSeq number is the INVITE's).
+fn ended_before(
+    seen: &Reading<'_>,
+    wire: &WireView<'_>,
+    key: &TxnKey<'_>,
+    prack: &Served<'_>,
+    invite_cseq: u32,
+) -> bool {
+    let uac = seen.parties.sent_by(&wire.msgs[prack.msg]);
+    let invite = (uac, key.call_id, invite_cseq);
+    [
+        seen.bye_ended_at.get(&(key.uas, key.call_id, prack.dialog)),
+        seen.final_at.get(&invite),
+        seen.cancelled_at.get(&invite),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|at| *at <= prack.ts_us)
 }
 
 /// Whether the UAS of `key` had taken a request of a higher CSeq on `prack`'s

@@ -266,9 +266,9 @@ fn a_sibling_forks_rseq_pracked_in_this_dialog_matches_nothing() {
     assert!(matches!(decide(&Prack2xxOr481, &own_fork)[0].decision, Decision::Compliant));
 }
 
-/// A PRACK after the final is answered by its match (RFC 3262 §3-§4): no
-/// registered rule charges a 481 to one naming nothing, and
-/// a non-2xx to one naming a provisional sent is still charged.
+/// A PRACK after the final: no registered rule charges a 481 to one naming
+/// nothing; one naming a provisional sent names an INVITE that is over and
+/// may draw its 481 or 487, while any other non-2xx is still charged.
 #[test]
 fn a_prack_after_the_final_draws_what_its_match_decides() {
     let unmatched = vec![
@@ -284,16 +284,22 @@ fn a_prack_after_the_final_draws_what_its_match_decides() {
         assert!(charged.is_empty(), "a 481 to a late PRACK naming nothing: {charged:?}");
     }
 
-    let matched = vec![
-        inv_resp(1_000_000, 180, &reliable_rows(1), false),
-        inv_resp(1_100_000, 486, "", false),
-        prack_on(1_200_000, "1 1 INVITE", false),
-        prack_answer(1_250_000, 481),
-    ];
-    let f = decide(&Prack2xxOr481, &matched);
+    let matched = |status: u16| {
+        vec![
+            inv_resp(1_000_000, 180, &reliable_rows(1), false),
+            inv_resp(1_100_000, 486, "", false),
+            prack_on(1_200_000, "1 1 INVITE", false),
+            prack_answer(1_250_000, status),
+        ]
+    };
+    for status in [481, 487] {
+        let f = decide(&Prack2xxOr481, &matched(status));
+        assert!(f.iter().all(|f| !f.violated()), "{status} to a PRACK of an ended INVITE: {f:?}");
+    }
+    let f = decide(&Prack2xxOr481, &matched(500));
     assert!(
         f.iter().any(|f| f.violated()),
-        "a late PRACK naming a provisional sent owes a 2xx: {f:?}"
+        "a 500 to a late PRACK naming a provisional sent: {f:?}"
     );
 }
 
