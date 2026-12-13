@@ -91,7 +91,8 @@ impl Obligation for UnmatchedPrackProxied {
 /// after a BYE on its dialog left or reached it may also draw the 481 of a
 /// dialog it ended (RFC 3261 §12.2.2), and one whose CSeq went backwards
 /// there (a later request of the dialog arrived first) the 500 of a request
-/// out of order (§12.2.2). Charges the UAS. A PRACK the strict
+/// out of order (§12.2.2). Wherever a 481 is honoured, so is a 487. Charges
+/// the UAS. A PRACK the strict
 /// reading refuses ([`crate::Msg::refused`]) owes its 400 instead and is no
 /// occasion.
 pub struct Prack2xxOr481;
@@ -140,9 +141,9 @@ impl Obligation for Prack2xxOr481 {
                 .get(&(key.uas, key.call_id, prack.dialog))
                 .is_some_and(|at| *at <= prack.ts_us);
             let honoured = match (matched, ended) {
-                (true, true) => (200..300).contains(&a.status) || a.status == 481,
+                (true, true) => (200..300).contains(&a.status) || ends_nothing_named(a.status),
                 (true, false) => (200..300).contains(&a.status),
-                (false, _) => a.status == 481,
+                (false, _) => ends_nothing_named(a.status),
             } || (a.status == 500 && out_of_order(&seen, wire, key, prack));
             out.push(head(if honoured {
                 Decision::Compliant
@@ -162,6 +163,12 @@ impl Obligation for Prack2xxOr481 {
         out.sort_by_key(|f| f.anchor);
         out
     }
+}
+
+/// Whether `status` answers a PRACK naming nothing live: the 481 RFC 3262 §3
+/// asks, or a 487, the request terminated, which settles nothing either.
+fn ends_nothing_named(status: u16) -> bool {
+    status == 481 || status == 487
 }
 
 /// Whether the UAS of `key` had taken a request of a higher CSeq on `prack`'s
