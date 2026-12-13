@@ -1,7 +1,7 @@
 //! The PRACK's own transaction (RFC 3262 §3): who answers it, and with what.
 
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
-use crate::wire::WireView;
+use crate::wire::{Msg, WireView};
 
 use crate::rules::Obligation;
 
@@ -91,8 +91,9 @@ impl Obligation for UnmatchedPrackProxied {
 /// after its INVITE or its dialog ended ([`ended_before`]) may also draw the
 /// 481 of a transaction or dialog that is over (RFC 3261 §12.2.2), and one
 /// whose CSeq went backwards there (a later request of the dialog arrived
-/// first) the 500 of a request out of order (§12.2.2). Wherever a 481 is
-/// honoured, so is a 487. Charges the UAS. A PRACK the strict
+/// first) the 500 of a request out of order (§12.2.2); the matched PRACK of
+/// an ended INVITE or dialog may draw a 487 too, an unmatched one only its
+/// 481. Charges the UAS. A PRACK the strict
 /// reading refuses ([`crate::Msg::refused`]) owes its 400 instead and is no
 /// occasion.
 pub struct Prack2xxOr481;
@@ -140,7 +141,7 @@ impl Obligation for Prack2xxOr481 {
             let honoured = match (matched, ended) {
                 (true, true) => (200..300).contains(&a.status) || ends_nothing_named(a.status),
                 (true, false) => (200..300).contains(&a.status),
-                (false, _) => ends_nothing_named(a.status),
+                (false, _) => a.status == 481,
             } || (a.status == 500 && out_of_order(&seen, wire, key, prack));
             out.push(head(if honoured {
                 Decision::Compliant
@@ -162,35 +163,51 @@ impl Obligation for Prack2xxOr481 {
     }
 }
 
-/// Whether `status` answers a PRACK naming nothing live: the 481 RFC 3262 §3
-/// asks, or a 487, the request terminated, which settles nothing either.
+/// Whether `status` answers a matched PRACK of a transaction or dialog that is
+/// over: the 481 of RFC 3261 §12.2.2, or a 487, the request terminated, which
+/// settles nothing either.
 fn ends_nothing_named(status: u16) -> bool {
     status == 481 || status == 487
 }
 
 /// Whether, by `prack`'s arrival, a BYE on its dialog had left or reached the
-/// UAS of `key`, or the INVITE of CSeq number `invite_cseq` its sender opened
-/// had ended: a 3xx-6xx final for it had reached the sender, or the sender had
-/// sent its CANCEL (RFC 3261 §9.1: the CANCEL's CSeq number is the INVITE's).
-/// A 2xx ends no call: the provisional it follows is still owed its 2xx.
-fn ended_before(
-    seen: &Reading<'_>,
-    wire: &WireView<'_>,
+/// UAS of `key`, or that UAS had ended the INVITE of CSeq number
+/// `invite_cseq`: it had sent a 3xx-6xx final for it, or taken its CANCEL
+/// (RFC 3261 §9.1: the CANCEL's CSeq number is the INVITE's) while its own
+/// final for it is none or a 3xx-6xx. A 2xx ends no call, and a CANCEL
+/// crossing it ends nothing (§9.2): the provisional is still owed its 2xx.
+/// Another UAS's final on the same INVITE (a failed-over branch) ends nothing
+/// here.
+fn ended_before<'a>(
+    seen: &Reading<'a>,
+    wire: &WireView<'a>,
     key: &TxnKey<'_>,
     prack: &Served<'_>,
     invite_cseq: u32,
 ) -> bool {
-    let uac = seen.parties.sent_by(&wire.msgs[prack.msg]);
-    let invite = (uac, key.call_id, invite_cseq);
-    let failed = seen.final_status.get(&invite).is_some_and(|status| *status >= 300);
-    [
-        seen.bye_ended_at.get(&(key.uas, key.call_id, prack.dialog)),
-        seen.final_at.get(&invite).filter(|_| failed),
-        seen.cancelled_at.get(&invite),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|at| *at <= prack.ts_us)
+    let byed = seen
+        .bye_ended_at
+        .get(&(key.uas, key.call_id, prack.dialog))
+        .is_some_and(|at| *at <= prack.ts_us);
+    let uas = seen.parties.agent(key.call_id, key.uas);
+    let of_the_invite = |m: &&'a Msg| m.call_id == key.call_id && m.cseq == invite_cseq;
+    let finals: Vec<&'a Msg> = wire
+        .msgs
+        .iter()
+        .filter(of_the_invite)
+        .filter(|m| {
+            m.cseq_method.eq_ignore_ascii_case("INVITE") && m.status().is_some_and(|s| s >= 200)
+        })
+        .filter(|m| seen.parties.sent_by(m) == uas)
+        .collect();
+    let failed_at = |m: &&Msg| m.status().is_some_and(|s| s >= 300) && m.at_us <= prack.ts_us;
+    let first_final_fails =
+        finals.iter().min_by_key(|m| m.at_us).is_none_or(|m| m.status().is_some_and(|s| s >= 300));
+    let cancelled =
+        wire.msgs.iter().filter(of_the_invite).any(|m| {
+            m.is_request("CANCEL") && seen.parties.took(m) == uas && m.at_us <= prack.ts_us
+        });
+    byed || finals.iter().any(failed_at) || (cancelled && first_final_fails)
 }
 
 /// Whether the UAS of `key` had taken a request of a higher CSeq on `prack`'s
