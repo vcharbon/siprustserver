@@ -23,6 +23,8 @@
 
 use call::helpers::{find_leg, update_leg, RelayPeer};
 use call::{Call, CallModelState, Dialog, DialogId, RequestRecord};
+use sip_message::header::{From, HeaderValue};
+use sip_message::SipStr;
 
 use crate::effects::HandlerEffects;
 use crate::rules::method_table::row_of;
@@ -51,10 +53,11 @@ pub(crate) enum Cause<'e, 'x> {
     /// The relays of other methods wait for their finals.
     TerminationBegins(&'e mut ActionExecutor<'x>),
     /// The legs end: each relayed re-INVITE still pending on their
-    /// established dialogs is answered 487 and its target CANCELled
-    /// (§15.1.2, §9.1) through the turn's executor, whether the call ends or
-    /// goes on; each non-INVITE relay toward them draws the method table's
-    /// owed final for its originator (§8.2.6), each request held on them 487,
+    /// established dialogs, or sent by them and pending toward another leg,
+    /// is answered 487 and its target CANCELled (§15.1.2, §9.1) through the
+    /// turn's executor, whether the call ends or goes on; each non-INVITE
+    /// relay toward them draws the method table's owed final for its
+    /// originator (§8.2.6), each request held on them 487,
     /// and each leaves the record. A late final from the target is never a
     /// second final (§17.2.1). This stack's own requests stay until their
     /// final or their timeout; a relayed INVITE a retired dialog still holds
@@ -100,6 +103,7 @@ pub(crate) fn settle(
         }
         Cause::LegEnd(exec) => {
             answer_pending_invites(exec, call, fx, &ids);
+            answer_originated_invites(exec, call, fx, &ids);
             Owes::AtLegEnd
         }
         Cause::UnansweredCallerEnd => Owes::AtLegEnd,
@@ -126,6 +130,52 @@ fn answer_pending_invites(
     for (leg_id, cseq) in pending_invites(call, ids) {
         exec.reject_pending_reinvite(call, fx, &leg_id, cseq, status, reason);
     }
+}
+
+/// Answer each relayed re-INVITE a leg of `ids` sent, still pending toward
+/// another leg, 487 and CANCEL it toward its target, once: the target's final
+/// is then this stack's to take (`resolve-cancelled-reinvite-response`), a
+/// 2xx ACKed (RFC 3261 §13.2.2.4), so the target never repeats it for 64·T1
+/// and then ends a dialog the call keeps (§13.3.1.4).
+fn answer_originated_invites(
+    exec: &mut ActionExecutor<'_>,
+    call: &mut Call,
+    fx: &mut HandlerEffects,
+    ids: &[String],
+) {
+    let (status, reason) = ENDED;
+    for (leg_id, cseq) in originated_invites(call, ids) {
+        exec.reject_pending_reinvite(call, fx, &leg_id, cseq, status, reason);
+    }
+}
+
+/// The relayed INVITEs still pending on any dialog, not yet CANCELled, whose
+/// originator sent them on a dialog of the legs `ids`: the request's Call-ID
+/// is that leg's and its From tag that dialog's peer tag. As `(target leg,
+/// outbound CSeq)`.
+fn originated_invites(call: &Call, ids: &[String]) -> Vec<(String, i64)> {
+    let sources: Vec<(&str, &str)> = ids
+        .iter()
+        .filter_map(|id| find_leg(call, id))
+        .flat_map(|leg| {
+            leg.dialogs.iter().map(move |d| (leg.call_id.as_str(), d.peer_tag.as_str()))
+        })
+        .collect();
+    let sent_from_ids = |p: &RequestRecord| {
+        let tag = From::parse(&SipStr::owned(&p.source_from))
+            .ok()
+            .and_then(|from| from.tag().map(str::to_string));
+        tag.is_some_and(|tag| sources.contains(&(p.source_call_id.as_str(), tag.as_str())))
+    };
+    std::iter::once(&call.a_leg)
+        .chain(call.b_legs.iter())
+        .flat_map(|leg| leg.dialogs.iter().map(move |d| (leg, d)))
+        .flat_map(|(leg, d)| {
+            call::helpers::invite_relay(d)
+                .filter(|p| !p.cancelled && sent_from_ids(p))
+                .map(|p| (leg.leg_id.clone(), p.outbound_cseq))
+        })
+        .collect()
 }
 
 /// The relayed INVITEs still pending on a dialog of the legs `ids`, not yet
@@ -200,3 +250,7 @@ pub(super) fn relay_originator(call: &Call, leg_id: &str, dialog: &DialogId) -> 
         RelayPeer::NoLeg | RelayPeer::Unadopted => call.a_leg.leg_id.clone(),
     }
 }
+
+#[cfg(test)]
+#[path = "settle_tests.rs"]
+mod tests;
