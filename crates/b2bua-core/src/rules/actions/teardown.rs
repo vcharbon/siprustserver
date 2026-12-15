@@ -268,7 +268,9 @@ impl ActionExecutor<'_> {
         call::helpers::update_leg(call, leg_id, retire_early_if_ended);
     }
 
-    /// Settle `leg_id` at its end ([`Cause::LegEnd`]).
+    /// At `leg_id`'s end, the re-INVITE relayed toward it and still pending is
+    /// answered 487 to its originator and CANCELled toward the leg, once; its
+    /// other records are settled as [`Cause::LegEnd`] states.
     fn settle_leg_end(&mut self, call: &mut Call, fx: &mut HandlerEffects, leg_id: &str) {
         let now_ms = self.now_ms;
         settle(call, fx, Legs::One(leg_id), Cause::LegEnd(self), now_ms);
