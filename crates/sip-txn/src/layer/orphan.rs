@@ -50,9 +50,9 @@ impl Owner {
     /// already left — the TU's, or one built here — draws that ACK again, where
     /// it went, and nothing else. A dialog no ACK left for draws one built from
     /// the INVITE ([`Owner::orphan_ack`]), kept for its repeats, and its BYE
-    /// when an initial INVITE opened it and no BYE ended it yet, this side's
-    /// or the peer's ([`Owner::bye_unheld_dialog`]). A new dialog past the remembered ones
-    /// draws a built ACK and no BYE.
+    /// when an initial INVITE opened it and no BYE ended it yet, this side's or
+    /// the peer's ([`Owner::bye_unheld_dialog`]). A new dialog past the
+    /// remembered ones draws a built ACK and no BYE.
     pub(super) async fn release_2xx(
         &mut self,
         endpoint: &dyn UdpEndpoint,
