@@ -336,9 +336,10 @@ pub struct B2buaConfig {
     /// its own, never one a peer's BYE or CANCEL asked for, where no other
     /// `Reason` is stated, a fork straggler's BYE included: a BYE ending a
     /// dialog whose 2xx crossed this stack's CANCEL states it only where that
-    /// CANCEL carried none. `None` (the default) states none. Where the call
-    /// ended under a cause [`Self::own_release_reason_by_cause`] names, that
-    /// entry's value is stated instead.
+    /// CANCEL carried none. `None` (the default) states none. On the BYEs of
+    /// the call's termination, where it ended under a cause
+    /// [`Self::own_release_reason_by_cause`] names, that entry's value is
+    /// stated instead; a leg ended alone and a straggler state this one.
     pub own_release_reason: Option<String>,
     /// The `Reason` a BYE of the stack's own release states when the call
     /// ended under the paired cause, in place of

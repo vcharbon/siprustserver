@@ -59,9 +59,10 @@ impl ActionExecutor<'_> {
     ///
     /// A BYE states, first found: the firing rule's `SIP;cause=…` value, the
     /// releasing peer's own `Reason` where the peer asked for the teardown,
-    /// else the deployment's own cause for the cause the termination record
-    /// names (`own_release_reason`, RFC 3326 §2: each is its
-    /// sender's statement). No `Reason` reaches a media leg.
+    /// the lines a `release` decision folded this turn states, else the
+    /// deployment's own cause for the cause the termination record names
+    /// (`own_release_reason`, RFC 3326 §2: each is its sender's statement).
+    /// No `Reason`, and no decided line, reaches a media leg.
     pub(super) fn begin_termination(
         &mut self,
         call: &mut Call,
@@ -88,6 +89,8 @@ impl ActionExecutor<'_> {
         // emitted on the wire.
         let reason_header = reason.filter(|r| r.trim_start().starts_with("SIP"));
         let ended_under = call.termination.as_ref().map(|t| t.cause);
+        let decided = decided_lines(ctx, fx);
+        let decided_reason = decided.iter().any(|h| HeaderName::Reason.matches(&h.name));
         // a-leg ∪ b-legs, in that order.
         let legs: Vec<(String, LegState, bool, bool)> = std::iter::once(&call.a_leg)
             .chain(call.b_legs.iter())
@@ -100,8 +103,13 @@ impl ActionExecutor<'_> {
             ended_leg_ringing |= ringing && state == LegState::Terminated;
             match state {
                 LegState::Confirmed => {
-                    let relayed = relayed(&Method::Bye, &id);
-                    let reason = reason_header.or_else(|| own_release_reason(ctx, ended_under));
+                    let mut relayed = relayed(&Method::Bye, &id);
+                    let media = call.b_legs.iter().find(|l| l.leg_id == id).is_some_and(is_media);
+                    if !media {
+                        relayed.headers.extend(decided.iter().cloned());
+                    }
+                    let own = own_release_reason(ctx, ended_under).filter(|_| !decided_reason);
+                    let reason = reason_header.or(own);
                     self.send_bye(call, fx, &id, reason, relayed, hops);
                     super::dialog_end::end_dialogs(call, ctx, &id, LegEnd::OurByeSent);
                 }
@@ -335,6 +343,20 @@ pub(super) fn own_release_reason<'a>(
         .and_then(|cause| config.own_release_reason_by_cause.iter().find(|(c, _)| *c == cause))
         .map(|(_, reason)| reason.as_str())
         .or(config.own_release_reason.as_deref())
+}
+
+/// The writable header lines the turn's `release` decision states on each
+/// BYE of its teardown (`release_reroute::release_headers`); none on any other
+/// turn. A media leg takes none of them.
+fn decided_lines(ctx: &RuleContext, fx: &mut HandlerEffects) -> Vec<SipHeader> {
+    let lines: Vec<SipHeader> = crate::rules::release_reroute::release_headers(ctx)
+        .into_iter()
+        .map(|(name, value)| SipHeader { name: name.into(), value: value.into() })
+        .collect();
+    if lines.is_empty() {
+        return lines;
+    }
+    relay::writable_lines("a release decision's teardown", lines, fx)
 }
 
 /// A media leg is the dialling service's resource, not a party a release

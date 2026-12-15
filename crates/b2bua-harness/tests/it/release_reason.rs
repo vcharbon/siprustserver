@@ -515,6 +515,65 @@ async fn a_fork_stragglers_bye_states_the_deployments_own_cause() {
     let _report = h.finish().await;
 }
 
+/// The stack's no-answer CANCEL is crossed by bob's 200: the BYE ending that
+/// dialog states the deployment's default cause, not the one it names for the
+/// no-answer give-up; only the call's termination BYEs state a by-cause entry.
+#[tokio::test(start_paused = true)]
+async fn the_bye_replacing_an_own_crossed_cancel_states_the_default_cause() {
+    let h = Harness::new("b2bua-own-crossed-cancel-default");
+    let alice = h.agent("alice", "127.0.0.1:5199").await;
+    let bob = h.agent("bob", "127.0.0.1:5209").await;
+    h.waive(
+        scenario_harness::WaiverScope::rule(
+            "no-200-after-cancel",
+            "bob answers 200 after taking the CANCEL (RFC 3261 §9.2): the crossing under test",
+        )
+        .on_party("bob"),
+    );
+    let decision = Arc::new(
+        ScriptedDecisionEngine::builder()
+            .fallback(|_| {
+                let mut r = route_to("127.0.0.1", 5209);
+                r.no_answer_ms = Some(30_000);
+                NewCallResponse::Route(r)
+            })
+            .build(),
+    );
+    let b2bua = B2buaSut::builder(decision)
+        .tune(|c| {
+            c.setup_timeout_ms = 300_000;
+            c.keepalive_interval_sec = 3_600;
+            c.reaper_enabled = false;
+            c.own_release_reason = Some(OWN_CAUSE.into());
+            c.own_release_reason_by_cause = vec![(
+                call::TerminationCause::Timeout(call::TimeoutKind::NoAnswer),
+                "Q.850;cause=102".into(),
+            )];
+        })
+        .start(&h, "b2bua", "127.0.0.1:5219")
+        .await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    h.advance(Duration::from_secs(30) + Duration::from_millis(300)).await;
+
+    let mut cancel = bob.receive("CANCEL").await;
+    assert_eq!(reasons(cancel.request()), Vec::<String>::new(), "the stack's own CANCEL");
+    cancel.respond(200, "OK").await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    bob.receive("ACK").await;
+    let mut bye = bob.receive("BYE").await;
+    assert_eq!(reasons(bye.request()), [OWN_CAUSE], "the BYE that replaces the CANCEL");
+    bye.respond(200, "OK").await;
+    call.expect(480).await;
+
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    let _report = h.finish().await;
+}
+
 const MRF_PORT: u16 = 5180;
 
 /// A SUT that plays an announcement from the media server at [`MRF_PORT`]

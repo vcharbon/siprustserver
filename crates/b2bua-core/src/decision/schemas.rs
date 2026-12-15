@@ -388,7 +388,7 @@ pub enum CallReleaseResponse {
         /// Header lines, `(name, value)`, the decision states on the BYE of
         /// each confirmed leg it releases (a `Reason`, RFC 3326, among them);
         /// a stated `Reason` replaces the deployment's own release cause. No
-        /// `Reason` reaches a media leg.
+        /// line reaches a media leg.
         headers: Vec<(String, String)>,
     },
     /// Reroute the established call to `RouteDecision::destination`.

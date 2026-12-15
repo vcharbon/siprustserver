@@ -59,27 +59,21 @@ use super::pending_reinvite;
 /// lines a `release` decision states on its teardown BYEs.
 pub const RELEASE_HEADERS: &str = "release_headers";
 
-/// The header lines the release decision of `payload` states, in order.
-fn release_headers(payload: &serde_json::Value) -> Vec<(String, String)> {
-    payload
-        .get(RELEASE_HEADERS)
-        .and_then(|h| serde_json::from_value(h.clone()).ok())
-        .unwrap_or_default()
-}
-
-/// A `DestroyLeg` carrying `headers` for each confirmed leg of the call that
-/// is not a media resource leg: each BYE states the decision's lines, its
-/// `Reason` in place of the deployment's own cause (RFC 3326 §2).
-fn release_with_headers(ctx: &RuleContext, headers: &[(String, String)]) -> Vec<RuleAction> {
-    if headers.is_empty() {
-        return Vec::new();
+/// The header lines a `release` decision states on its teardown BYEs, in
+/// order: those of the turn's `call-release-result` fold, empty on any other
+/// turn.
+pub(crate) fn release_headers(ctx: &RuleContext) -> Vec<(String, String)> {
+    match ctx.event {
+        b2bua_sdk::event::CallEvent::InternalEvent { topic, payload, .. }
+            if topic == "call-release-result" =>
+        {
+            payload
+                .get(RELEASE_HEADERS)
+                .and_then(|h| serde_json::from_value(h.clone()).ok())
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
     }
-    std::iter::once(ctx.call.a_leg())
-        .chain(ctx.call.b_legs().iter())
-        .filter(|leg| leg.state() == LegState::Confirmed)
-        .filter(|leg| call::helpers::leg_kind(leg) != call::LegKind::Media)
-        .map(|leg| RuleAction::DestroyLeg { leg_id: leg.leg_id.clone(), headers: headers.to_vec() })
-        .collect()
 }
 
 /// The duration cap the reroute's features arm at the replacement leg's
@@ -239,7 +233,6 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                     status_code: None,
                     reason: Some("max_duration".into()),
                 });
-                actions.extend(release_with_headers(ctx, &release_headers(payload)));
                 actions.push(RuleAction::BeginTermination {
                     reason: Some("max-duration".into()),
                     cause,
