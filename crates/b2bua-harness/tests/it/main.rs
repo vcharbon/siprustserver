@@ -192,6 +192,7 @@ mod prack_sibling_fork_after_2xx;
 mod prack_update_forking;
 mod promote_pem;
 mod promote_pem_answers;
+mod promote_resync_refusal_ack_lost;
 mod promote_resync_waits_for_refusal_ack;
 mod provisional_after_a_non_2xx_final;
 mod provisional_after_answer;
