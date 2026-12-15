@@ -501,6 +501,31 @@ async fn the_a_realign_leaves_on_the_transferees_ack_of_a_refusal() {
     transfer_completes(t, a_realign).await;
 }
 
+/// [`the_a_realign_leaves_on_the_transferees_ack_of_a_refusal`], where the
+/// fabric delivers a copy of A's earlier ACK, the one of her INVITE's 2xx,
+/// while her ACK of the refusal is in flight: it confirms nothing, so the
+/// a-realign re-INVITE goes on waiting. Her held ACK then releases it.
+#[tokio::test(start_paused = true)]
+async fn a_copy_of_an_earlier_ack_releases_nothing_while_a_refusal_awaits_its_ack() {
+    let name = "refer-realign-awaits-refusal-ack-earlier-copy";
+    let setup =
+        Setup { answer: 488, ..Setup::alice_acks_held(FirstOffer::Transferee, &[ACK_HELD]) };
+    let mut t = a_realign_due(name, 10, setup).await;
+
+    let earlier = t.sent(t.alice.addr(), t.b2bua.addr, "ACK ", None);
+    let earlier = earlier.first().expect("A's ACK of her INVITE's 2xx").1.raw.clone();
+    t.alice.try_send_datagram(&earlier, t.b2bua.addr).await.expect("the copy leaves");
+    t.h.advance(PAST_THE_TRANSFERS_ROUND_TRIPS).await;
+    t.assert_no_refusal();
+    assert!(t.invites_to_alice().is_empty(), "the earlier ACK's copy releases no re-INVITE");
+    t.bob.drain().await;
+
+    let a_realign = t.alice.receive("INVITE").await;
+    assert_eq!(t.invites_to_alice().len(), 1, "the held ACK releases the a-realign re-INVITE");
+    t.bob.drain().await;
+    transfer_completes(t, a_realign).await;
+}
+
 /// B re-INVITEs before his REFER, and his ACK of A's 2xx is in flight while
 /// C answers its INVITE and the c-realign re-INVITE: A's dialog awaits that
 /// ACK, which the stack relays to her, so the a-realign re-INVITE does not

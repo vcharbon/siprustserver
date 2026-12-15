@@ -580,3 +580,44 @@ async fn the_resync_waits_for_the_callers_ack_of_the_promoted_200() {
     b2bua.assert_fully_reaped();
     let _ = h.finish().await;
 }
+
+/// A's ACK of a refusal of her re-INVITE is hers to a final ≥300, not to the
+/// promoted 200: the promotion's rule absorbing her ACK of that 200 takes it
+/// once, and her ACK of the refusal (RFC 3261 §17.1.1.3) adds no CDR line.
+#[tokio::test]
+async fn her_ack_of_a_refused_reinvite_adds_no_absorbed_ack_line() {
+    use sip_message::generators::InDialogMethod;
+
+    let h = Harness::with_transit_delay("promote-pem-refused-reinvite-ack", 0);
+    let alice = h.agent("alice", "127.0.0.1:6871").await;
+    let bob = h.agent("bob", "127.0.0.1:6872").await;
+    let b2bua =
+        B2buaSut::route_all_to_with_18x("127.0.0.1", 6872, RelayFirst18xStrategy::PromotePemTo200)
+            .keep_terminated_calls()
+            .start(&h, "b2bua", "127.0.0.1:6873")
+            .await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(183, "Session Progress")
+        .with_header("P-Early-Media", "sendrecv")
+        .with_sdp(EARLY)
+        .await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    let mut reinvite = dialog.request(InDialogMethod::Invite, Some(OFFER)).await;
+    reinvite.expect(491).await;
+    uas.respond(200, "OK").with_sdp(EARLY).await;
+    bob.receive("ACK").await;
+    hangup(&mut dialog, &bob).await;
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    let calls = b2bua.terminated_calls();
+    let absorbed = calls[0]
+        .cdr_events
+        .iter()
+        .filter(|e| e.reason.as_deref() == Some("promote-pem-to-200:ack-absorbed"))
+        .count();
+    assert_eq!(absorbed, 1, "one ack-absorbed line, for her ACK of the promoted 200");
+    let _ = h.finish().await;
+}
