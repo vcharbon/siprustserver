@@ -65,13 +65,12 @@ fn window_open(ctx: &RuleContext) -> bool {
     ctx.call.promote_pem_window_open()
 }
 
-/// An ACK of Alice's is awaited on her dialog, so no resync re-INVITE may
-/// leave (RFC 3261 §14.1): her ACK of the synthetic 200, which keeps her
-/// INVITE transaction in progress, or of a refusal of her re-INVITE in the
-/// window (rule 2).
+/// The synthetic 200 awaits Alice's ACK: her INVITE transaction is in
+/// progress until it, and no resync re-INVITE may leave (RFC 3261 §14.1). A
+/// resync due while a refusal of her re-INVITE awaits her ACK instead waits
+/// unsent in the core, as its retries do (§14.1 rule 2, ADR-0064 §5).
 fn a_ack_awaited(ctx: &RuleContext) -> bool {
     call::helpers::carrying_dialog(ctx.call.a_leg()).and_then(call::helpers::answered_2xx).is_some()
-        || ctx.call.refusal_unacknowledged("a").is_some()
 }
 
 /// Whether `resp` answers the resync re-INVITE that first left under
@@ -311,15 +310,10 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
         rule(
             "promote-resync-on-a-ack",
             &["relay-ack"],
-            Match::request()
-                .method("ACK")
-                .direction(Direction::FromA)
-                .taking_refusal_acks()
-                .filter(|ctx| {
-                    promote_pem_active(ctx)
-                        && ctx.call.promote_pem_state().is_some_and(|s| s.pending_resync.is_some())
-                        && pending_reinvite::ack_frees_her_dialog(ctx)
-                }),
+            Match::request().method("ACK").direction(Direction::FromA).filter(|ctx| {
+                promote_pem_active(ctx)
+                    && ctx.call.promote_pem_state().is_some_and(|s| s.pending_resync.is_some())
+            }),
             |ctx| {
                 let state = ctx.call.promote_pem_state()?.clone();
                 let pending = state.pending_resync.clone()?;

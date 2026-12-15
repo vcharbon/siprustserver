@@ -151,7 +151,10 @@ impl ActionExecutor<'_> {
     /// [`Self::send_reinvite`] carrying the lines `stated`: the one path an
     /// INVITE this stack originates on a dialog takes, so each becomes the
     /// dialog's INVITE record (RFC 3261 §13.2.2.4), holding the `retries` its
-    /// refusals for now still draw, and is guarded (§14.1).
+    /// refusals for now still draw, and is guarded (§14.1). One with retries,
+    /// asked while this stack's refusal of the peer's INVITE there awaits its
+    /// ACK (§14.1 rule 2), waits unsent as a retry does
+    /// ([`Self::defer_reinvite`]).
     #[allow(clippy::too_many_arguments)]
     fn reinvite_stating(
         &mut self,
@@ -183,10 +186,14 @@ impl ActionExecutor<'_> {
             })
         };
         let outbound_cseq = dialog.our_cseq + 1;
+        let deferred =
+            retries > 0 && call::helpers::refusal_unacknowledged(call, leg_id, &t_id).is_some();
         // The call as it stands before the re-INVITE records anything: one
         // that is not built leaves it so.
         let unsent = call.clone();
-        bump_our_cseq(call, leg_id, &t_id, 1);
+        if !deferred {
+            bump_our_cseq(call, leg_id, &t_id, 1);
+        }
 
         let branch = self.turn.ids.new_branch();
         let Some(leg) = leg_at(call, leg_id) else {
@@ -276,6 +283,10 @@ impl ActionExecutor<'_> {
             invite: Some(call::InviteExchange { retries_left: retries, ..Default::default() }),
             ..call::RequestRecord::relayed("INVITE", i64::from(out_req.cseq().seq()), 0)
         };
+        if deferred {
+            self.defer_reinvite(call, fx, leg_id, &t_id, record);
+            return;
+        }
         call::helpers::open_sent_invite(call, leg_id, &t_id, record);
 
         fx.outbound.push(OutboundSipEffect {

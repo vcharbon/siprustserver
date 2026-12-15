@@ -45,7 +45,9 @@ refusal that only says "not now".
    ride it, draws 491 too (RFC 3311 §5.2): relayed, its answer would restate the session the
    retry then offers again unchanged (RFC 3264 §8). This stack's own INVITEs do not leave on
    that dialog. No response answers the dialog's last INVITE while it waits
-   (`answers_last_sent_invite`).
+   (`answers_last_sent_invite`). A request that opted in, asked while this stack's refusal of
+   the peer's INVITE there awaits its ACK (§14.1 rule 2, ADR-0064 §5), waits the same way
+   before its first send, which spends none of its retries.
 6. **The retry.** It is the same request under the dialog's next CSeq, with a new branch and a
    freshly stamped Via, sent as a new client transaction. Its record keeps the CSeq of the
    first send (`retry_of`). It has one retry fewer than the send it replaces.

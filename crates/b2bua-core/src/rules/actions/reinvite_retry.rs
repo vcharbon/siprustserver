@@ -12,7 +12,9 @@
 //! refusal's own instant. A retry due while this stack's refusal of an INVITE
 //! of the peer's on that dialog awaits its ACK (§14.1 rule 2) is snoozed
 //! [`ACK_RECHECK_MS`], as often as it takes: the refusal's record ends with
-//! that ACK or Timer H. A `Retry-After` past [`MAX_RETRY_AFTER_SEC`], a
+//! that ACK or Timer H. A re-INVITE taking retries, asked while such a refusal
+//! awaits its ACK, waits the same way before its first send
+//! ([`ActionExecutor::defer_reinvite`]). A `Retry-After` past [`MAX_RETRY_AFTER_SEC`], a
 //! refusal of the last retry, or one arriving while its leg or the call is
 //! going away is the request's answer; a leg or call going away during the
 //! wait drops the retry, and nothing reads the refusal.
@@ -21,7 +23,7 @@ use call::helpers::{
     bump_our_cseq, leg_is_going_away, open_sent_invite, refusal_unacknowledged, update_dialog,
     Resolved,
 };
-use call::{Call, Dialog, InviteExchange, RequestRecord, TimerKey, TimerType, TxnKind};
+use call::{Call, Dialog, DialogId, InviteExchange, RequestRecord, TimerKey, TimerType, TxnKind};
 use sip_message::header::retry_after_seconds;
 use sip_message::{HeaderName, Method, SipMessage, SipResponse};
 
@@ -50,9 +52,9 @@ const NON_OWNER_WAIT_MS: (i64, i64) = (WAIT_STEP_MS, 2_000);
 /// shortest wait.
 const WAIT_STEP_MS: i64 = 10;
 
-/// The snooze, in ms, of a retry due while a refusal of the peer's INVITE on
-/// its dialog awaits the peer's ACK (§14.1 rule 2): that ACK reaches no rule,
-/// so the retry looks again.
+/// The snooze, in ms, of a retry, or of a deferred first send, due while a
+/// refusal of the peer's INVITE on its dialog awaits the peer's ACK (§14.1
+/// rule 2): that ACK reaches no rule, so the retry looks again.
 const ACK_RECHECK_MS: i64 = 100;
 
 impl ActionExecutor<'_> {
@@ -90,16 +92,39 @@ impl ActionExecutor<'_> {
         true
     }
 
+    /// Keep `record`, this stack's own re-INVITE built for `leg_id`'s dialog
+    /// `id` while a refusal of the peer's INVITE there awaits its ACK, unsent:
+    /// it waits as a retry does, rechecked every [`ACK_RECHECK_MS`] (module
+    /// doc), and its leaving spends none of the retries it holds.
+    pub(crate) fn defer_reinvite(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        leg_id: &str,
+        id: &DialogId,
+        mut record: RequestRecord,
+    ) {
+        if let Some(x) = record.invite.as_mut() {
+            x.retries_left = x.retries_left.saturating_add(1);
+        }
+        let kept = Box::new(record);
+        update_dialog(call, leg_id, id, |d| d.retry_waits = Some(kept));
+        let key = TimerKey::leg(TimerType::ReinviteRetry, leg_id);
+        self.schedule(call, fx, key, ACK_RECHECK_MS);
+    }
+
     /// The [`TimerType::ReinviteRetry`] of `key` fired: the re-INVITE its
     /// leg's dialog keeps leaves again, with one retry less, unless the leg
     /// is going away; it is snoozed while a refusal of the peer's INVITE
-    /// there awaits its ACK (module doc).
+    /// there awaits its ACK (module doc), a refusal whose Timer H passed
+    /// dropped first.
     pub(crate) fn retry_reinvite(
         &mut self,
         call: &mut Call,
         fx: &mut HandlerEffects,
         key: &TimerKey,
     ) {
+        call::helpers::expire_refused_invites(call, self.now_ms);
         let Some(leg_id) = key.leg_id() else { return };
         let Some(leg) = leg_at(call, leg_id) else { return };
         let Some((id, kept)) =

@@ -105,11 +105,17 @@ with `taking_refusal_acks` sees that ACK: `relay-ack`, which absorbs it, and the
 releasing what waits on it. A rule written for the ACK of a 2xx never sees it.
 
 The peer's next INVITE meets no glare for it, and the executor does not refuse this side's
-re-INVITE for it. The transfer's and the release reroute's a-realign wait for that ACK (§3),
-and so does every other producer: the core's re-INVITE retry is snoozed while the note stands,
-and the promotion's resync parks and leaves on that ACK. A node lost after the ACK reached it and before its turn replicated leaves
-the note to Timer H on the node taking over, which has no transaction to repeat the refusal:
-what waits on it is then ended by its own watchdog.
+re-INVITE for it. A re-INVITE taking retries (ADR-0075) asked while the note stands waits
+unsent as a retry does, on `ReinviteRetry`: the core's re-INVITE retry and the promotion's
+resync are snoozed 100 ms at a time, the note dropped on each snooze past Timer H, and leave
+on the first snooze after the ACK or Timer H. The transfer's and the release reroute's
+a-realign wait for that ACK in their own state (§3), and so does a service's re-INVITE.
+
+A node lost after the ACK reached it and before its turn replicated leaves the note to Timer H
+on the node taking over, which has no transaction to repeat the refusal. A re-INVITE waiting
+on `ReinviteRetry` then leaves at Timer H; one waiting in a rule's state for an ACK that never
+comes is ended by what ends that rule's treatment: the transfer's a-realign by its re-INVITE
+watchdog, the release reroute's by its guard, a service's by its own.
 
 ## Consequences
 
