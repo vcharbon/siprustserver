@@ -56,7 +56,7 @@ export const endpointOfLegOf = (seating: Seating): ReadonlyMap<string, string> =
   }))
 }
 
-/** The SIP port a sent-by without one names (RFC 3261 §18.2.1). */
+/** The port a sent-by without one names: the default, 5060 over UDP (RFC 3261 §18.2.2, §19.1.2). */
 const SIP_PORT = 5060
 
 /** Where a `route_target` that is no IP socket, or names port 0, is placed (RFC 5737). */

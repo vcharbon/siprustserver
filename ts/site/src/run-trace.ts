@@ -158,7 +158,10 @@ export const layer = Layer.effect(
       const legs = new Map<string, ReadonlyArray<Bundle.RecordedMessage>>()
       for (const leg of yield* legsOf(dir)) {
         const text = yield* fs.readFileString(path.join(dir, "recording", `${leg}.jsonl`))
-        legs.set(leg, yield* Bundle.decodeRecording(text))
+        const lines = yield* Effect.try(() =>
+          text.split("\n").filter((line) => line.trim().length > 0).map((line) => JSON.parse(line) as unknown)
+        )
+        legs.set(leg, yield* Effect.forEach(lines, (line) => Bundle.decodeRecordedMessage(line)))
       }
       const runConfig = yield* json("run-config.json").pipe(Effect.flatMap(Bundle.decodeRunConfig))
       const timing = yield* json("timing.json").pipe(
