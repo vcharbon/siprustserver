@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { focusCalls } from "../src/layout/focus.ts"
+import { focusCalls, focusedEventIds } from "../src/layout/focus.ts"
 import { isMessageEvent, type LadderLayout, type MessageEvent } from "../src/layout/model.ts"
 import { buildScenarioLayout } from "../src/layout/scenario.ts"
 import { buildRecordingLayout } from "../src/recording/layout.ts"
@@ -59,6 +59,16 @@ describe("focusCalls on interleaved calls", () => {
     expect(focusCalls(whole, ["c2"]).calls.map((call) => call.id)).toEqual(["c1", "c2"])
   })
 
+  it("keeps a lifeline of a focused call that no message touches", () => {
+    const silent = buildScenarioLayout(document([send("s1", "A", "INVITE"), send("s2", "C", "INVITE")], twoCalls))
+    expect(focusCalls(silent, ["c1"]).lifelines.map((lifeline) => lifeline.id)).toEqual(["uac1", "__sut__", "uas1"])
+  })
+
+  it("names the kept events, or none where the focus keeps everything", () => {
+    expect(focusedEventIds(whole, ["c2"])).toEqual(new Set(["s2", "s4"]))
+    expect(focusedEventIds(whole, [])).toBeUndefined()
+  })
+
   it("shows both calls when both are focused", () => {
     expect(messages(focusCalls(whole, ["c1", "c2"])).map((event) => event.id)).toEqual(messages(whole).map((event) => event.id))
   })
@@ -103,6 +113,16 @@ describe("focusCalls on blocks", () => {
     const group = block(focused, "u1")!
     expect([group.rowStart, group.rowEnd, group.y1]).toEqual([7, 8, rowY(whole, 7) + 23])
     expect(byId(focused, "s9").row).toBe(8)
+  })
+
+  it("spans every block and section over the kept lifelines only", () => {
+    const first = focused.lifelines[0]!.x
+    const last = focused.lifelines[focused.lifelines.length - 1]!.x
+    expect(last).toBeLessThan(whole.lifelines[whole.lifelines.length - 1]!.x)
+    const alt = block(focused, "a1")!
+    expect([alt.x0, alt.x1]).toEqual([first, last])
+    expect(alt.branches.map((section) => [section.x0, section.x1])).toEqual([[first, last], [first, last]])
+    expect([block(focused, "u1")!.x0, block(focused, "u1")!.x1]).toEqual([first, last])
   })
 
   it("drops a group left with no row", () => {

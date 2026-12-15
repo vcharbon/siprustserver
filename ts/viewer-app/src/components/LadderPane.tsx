@@ -9,6 +9,7 @@
 import {
   CallLegend,
   focusCalls,
+  focusedEventIds,
   Ladder,
   ladderToText,
   LadderLegend,
@@ -16,7 +17,8 @@ import {
   type LadderLayout,
   type LadderMark
 } from "@sip/viewer-core"
-import { useEffect, useMemo, useState, type JSX, type ReactNode } from "react"
+import { useMemo, type JSX, type ReactNode } from "react"
+import { type CallFocus, useCallFocus } from "./call-focus.ts"
 import { CopyText } from "./CopyText.tsx"
 import { useScrollToRow } from "./scroll.ts"
 
@@ -32,6 +34,8 @@ export interface LadderPaneProps {
   readonly legend?: boolean | undefined
   /** The copy-as-text button; on by default, off where the host puts its own. */
   readonly copy?: boolean | undefined
+  /** The call focus, held by a host that copies the ladder itself; absent, the pane holds its own. */
+  readonly callFocus?: CallFocus | undefined
   /** The warnings folded behind a summary; open by default. */
   readonly compact?: boolean | undefined
   /** The host's own controls, after the legends. */
@@ -44,45 +48,13 @@ export interface LadderPaneProps {
   readonly detail?: ReactNode | undefined
 }
 
-/** Toggles one call in a focus; `undefined` empties it. */
-const toggled = (focus: ReadonlySet<string>, callId: string | undefined): ReadonlySet<string> => {
-  if (callId === undefined) return new Set()
-  const next = new Set(focus)
-  if (!next.delete(callId)) next.add(callId)
-  return next
-}
-
-/**
- * The ladder the pane draws: the calls its strip focuses. A selection the
- * focus hides, made by the host, clears the focus.
- */
-const useCallFocus = (layout: LadderLayout, selectedId: string | undefined) => {
-  const [focus, setFocus] = useState<ReadonlySet<string>>(new Set())
-  const shown = useMemo(() => focusCalls(layout, focus), [layout, focus])
-  const hidesSelection = selectedId !== undefined &&
-    shown !== layout &&
-    !shown.events.some((event) => event.id === selectedId) &&
-    layout.events.some((event) => event.id === selectedId)
-  useEffect(() => {
-    if (hidesSelection) setFocus(new Set())
-  }, [hidesSelection])
-  const shownIds = useMemo(
-    () => shown === layout ? undefined : new Set(shown.events.map((event) => event.id)),
-    [layout, shown]
-  )
-  return {
-    focus,
-    shown,
-    shownIds,
-    onFocus: (callId: string | undefined) => setFocus((current) => toggled(current, callId))
-  }
-}
-
 export const LadderPane = (
-  { layout: whole, heading, selectedId, onSelect, statusById, marksById, legend, copy, compact, controls, detail }:
+  { layout: whole, heading, selectedId, onSelect, statusById, marksById, legend, copy, callFocus, compact, controls, detail }:
     LadderPaneProps
 ): JSX.Element => {
-  const { focus, shown: layout, shownIds, onFocus } = useCallFocus(whole, selectedId)
+  const own = useCallFocus(whole, selectedId)
+  const { focus, onFocus } = callFocus ?? own
+  const layout = useMemo(() => focusCalls(whole, focus), [whole, focus])
   const selected = layout.events.find((event) => event.id === selectedId)
   const scroll = useScrollToRow(
     selected?.y,
@@ -99,7 +71,7 @@ export const LadderPane = (
       <div className="pane-controls">
         {(copy ?? true) && (
           <div className="ladder-actions">
-            <CopyText text={() => ladderToText(whole, shownIds)} />
+            <CopyText text={() => ladderToText(whole, focusedEventIds(whole, focus))} />
           </div>
         )}
         <CallLegend layout={whole} focus={focus} onFocus={onFocus} />

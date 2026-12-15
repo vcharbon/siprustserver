@@ -57,7 +57,9 @@ const keptLifelines = (
  * The layout reduced to the focused calls. An empty focus, or one naming no
  * call of the layout, returns the layout itself. The i-th kept lifeline takes
  * the i-th original slot and the i-th kept row the i-th original row, so the
- * spacing never changes. `calls` stays whole: the strip lists every call.
+ * spacing never changes. `calls` stays whole: the strip lists every call. An
+ * `alt` section left with no message keeps its heading row alone; an
+ * `unordered` group left with none is dropped.
  */
 export const focusCalls = (layout: LadderLayout, callIds: Iterable<string>): LadderLayout => {
   const focus = new Set([...callIds].filter((id) => layout.calls.some((call) => call.id === id)))
@@ -138,4 +140,10 @@ export const focusCalls = (layout: LadderLayout, callIds: Iterable<string>): Lad
     width: layout.width - (oldX1 - x1),
     height: layout.height - rows.count * layout.options.rowHeight
   }
+}
+
+/** The ids of the events a focus keeps; `undefined` where the focus keeps the whole layout. */
+export const focusedEventIds = (layout: LadderLayout, callIds: Iterable<string>): ReadonlySet<string> | undefined => {
+  const shown = focusCalls(layout, callIds)
+  return shown === layout ? undefined : new Set(shown.events.map((event) => event.id))
 }
