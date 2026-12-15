@@ -156,7 +156,8 @@ impl ActionExecutor<'_> {
                 self.answer_relay_originator(call, fx, ctx, *status, reason);
             }
             RuleAction::TerminateCall { cause, by_leg } => {
-                settle(call, fx, Legs::Every, Cause::LegEnd, self.now_ms);
+                let now_ms = self.now_ms;
+                settle(call, fx, Legs::Every, Cause::LegEnd(self), now_ms);
                 terminate_all(call, self.now_ms, *cause, by_leg.clone());
             }
             RuleAction::BeginTermination { reason, cause, by_leg } => {

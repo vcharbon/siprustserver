@@ -15,7 +15,8 @@
 //!   a_transferor           bob REFERs alice to charlie (RFC 3515), then BYEs
 //!                          while charlie is realigned: his leg alone ends,
 //!                          alice takes 487, then the re-INVITE moving her onto
-//!                          charlie
+//!                          charlie; bob's late final is a 487, or a 200 the
+//!                          stack ACKs
 //! ```
 
 use std::time::Duration;
@@ -29,6 +30,8 @@ use crate::common::transfer::transferee_answers;
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 const REOFFER: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\n";
+/// Bob's answer to [`REOFFER`], his session one version up.
+const BOB_REANSWER: &str = "v=0\r\no=bob 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20002 RTP/AVP 0\r\n";
 /// Charlie's answer to the INVITE that dials him with alice's offer.
 const CHARLIE_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
 /// Charlie's offer in his 2xx to the offerless re-INVITE realigning him.
@@ -85,10 +88,11 @@ async fn pending_call(name: &str) -> Pending {
 }
 
 impl Pending {
-    /// Bob's BYE, answered 200, and alice's re-INVITE answered 487.
-    async fn bob_hangs_up(&mut self) {
+    /// Bob's BYE, answered 200, and alice's re-INVITE answered 487; the CSeq
+    /// number of her re-INVITE.
+    async fn bob_hangs_up(&mut self) -> u32 {
         self.bob_dialog.bye().await.expect(200).await;
-        self.hers.expect(487).await;
+        self.hers.expect(487).await.cseq().seq()
     }
 
     /// Bob answers his re-INVITE 487 and takes its hop ACK.
@@ -97,17 +101,22 @@ impl Pending {
         self.at_bob.expect_ack().await;
     }
 
-    /// The call reaps clean, alice holding one final to her re-INVITE.
-    async fn finish(self) {
+    /// The call reaps clean, alice holding one final, the 487, to her
+    /// re-INVITE numbered `cseq`.
+    async fn finish(self, cseq: u32) {
         settle_until(|| self.b2bua.is_reaped()).await;
         self.alice.sight_queued().await;
-        let finals = self
+        let finals: Vec<String> = self
             .alice
             .wire_view()
             .iter()
-            .filter(|e| !e.is_repeat() && e.start_line().starts_with("SIP/2.0 487"))
-            .count();
-        assert_eq!(finals, 1, "her re-INVITE holds one final");
+            .filter(|e| !e.is_repeat() && e.start_line().starts_with("SIP/2.0 "))
+            .filter(|e| !e.start_line().starts_with("SIP/2.0 1"))
+            .filter(|e| sip_message::sniff::cseq_number(&e.raw) == Some(cseq))
+            .filter(|e| sip_message::sniff::cseq_method_token(&e.raw).as_deref() == Some("INVITE"))
+            .map(|e| e.start_line())
+            .collect();
+        assert_eq!(finals, ["SIP/2.0 487 Request Terminated"], "her re-INVITE holds one final");
         self.alice.drain().await;
         self.bob.drain().await;
         self.b2bua.assert_fully_reaped();
@@ -121,11 +130,11 @@ impl Pending {
 async fn a_provisional_targets_bye_draws_one_487_for_the_relayed_reinvite() {
     let mut p = pending_call("reinvite-target-bye-provisional").await;
     p.at_bob.respond(100, "Trying").await;
-    p.bob_hangs_up().await;
+    let cseq = p.bob_hangs_up().await;
     p.alice.receive("BYE").await.respond(200, "OK").await;
     p.bob.receive("CANCEL").await.respond(200, "OK").await;
     p.bob_answers_late().await;
-    p.finish().await;
+    p.finish(cseq).await;
 }
 
 /// Bob hangs up with nothing sent for the relayed re-INVITE, and answers it
@@ -133,21 +142,29 @@ async fn a_provisional_targets_bye_draws_one_487_for_the_relayed_reinvite() {
 #[tokio::test(start_paused = true)]
 async fn a_silent_targets_bye_draws_one_487_for_the_relayed_reinvite() {
     let mut p = pending_call("reinvite-target-bye-silent").await;
-    p.bob_hangs_up().await;
+    let cseq = p.bob_hangs_up().await;
     p.alice.receive("BYE").await.respond(200, "OK").await;
     p.bob_answers_late().await;
-    p.finish().await;
+    p.finish(cseq).await;
+}
+
+/// How the transferor answers his re-INVITE once his BYE is answered.
+#[derive(Clone, Copy)]
+enum LateFinal {
+    /// 487 (§15.1.2), ACKed hop by hop (§17.1.1.3).
+    Terminated,
+    /// 200 with his answer, ACKed by the stack (§13.2.2.4).
+    Accepted,
 }
 
 /// Bob REFERs alice to charlie while her re-INVITE waits at him; charlie
 /// answers, bob is told the transfer succeeded, and the stack re-INVITEs
 /// charlie onto her session. Bob then hangs up: his leg alone ends and the
 /// stack answers her re-INVITE 487. Charlie offers in his 2xx, and the
-/// re-INVITE carrying that offer moves alice onto charlie. Bob's own 487
-/// reaches no one.
-#[tokio::test(start_paused = true)]
-async fn a_transferors_bye_draws_one_487_for_the_relayed_reinvite_and_the_transfer_goes_on() {
-    let h = Harness::new("reinvite-target-bye-transferor");
+/// re-INVITE carrying that offer moves alice onto charlie. Bob's own final,
+/// `late`, reaches no one.
+async fn transferor_hangs_up(name: &str, late: LateFinal) {
+    let h = Harness::new(name);
     let alice = h.agent_auto("alice").await;
     let bob = h.agent_auto("bob").await;
     let charlie = h.agent_auto("charlie").await.transfer_target();
@@ -176,16 +193,35 @@ async fn a_transferors_bye_draws_one_487_for_the_relayed_reinvite_and_the_transf
     success.respond(200, "OK").await;
     let mut c_realign = charlie.receive("INVITE").await;
 
-    p.bob_hangs_up().await;
+    let cseq = p.bob_hangs_up().await;
     p.h.advance(SETTLED).await;
     c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
     let mut a_realign = p.alice.receive("INVITE").await;
     transferee_answers(&mut a_realign, &p.alice, &charlie, ALICE_REALIGN_ANSWER).await;
-    p.bob_answers_late().await;
+    match late {
+        LateFinal::Terminated => p.bob_answers_late().await,
+        LateFinal::Accepted => {
+            p.at_bob.respond(200, "OK").with_sdp(BOB_REANSWER).await;
+            let ack = p.bob.receive("ACK").await;
+            assert!(ack.request().body().is_empty(), "his 200 answered her offer: a bare ACK");
+        }
+    }
 
     let mut charlie_bye = charlie_dialog.bye().await;
     p.alice.receive("BYE").await.respond(200, "OK").await;
     charlie_bye.expect(200).await;
     charlie.drain().await;
-    p.finish().await;
+    p.finish(cseq).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transferors_bye_draws_one_487_for_the_relayed_reinvite_and_the_transfer_goes_on() {
+    transferor_hangs_up("reinvite-target-bye-transferor", LateFinal::Terminated).await;
+}
+
+/// [`transferor_hangs_up`] where bob's late final is a 200: the stack ACKs
+/// it, and alice still holds only the 487.
+#[tokio::test(start_paused = true)]
+async fn a_transferors_late_200_after_his_bye_is_acked_and_reaches_no_one() {
+    transferor_hangs_up("reinvite-target-bye-transferor-200", LateFinal::Accepted).await;
 }

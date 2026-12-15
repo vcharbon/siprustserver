@@ -120,7 +120,7 @@ impl ActionExecutor<'_> {
                 // are answered too.
                 _ if is_a => {
                     if call.a_leg.invite_final_sent().is_some() {
-                        settle(call, fx, Legs::One(&id), Cause::LegEnd, self.now_ms);
+                        self.settle_leg_end(call, fx, &id);
                     }
                 }
                 // A b-leg whose INVITE still rings is CANCELled (§9.1), an
@@ -129,7 +129,7 @@ impl ActionExecutor<'_> {
                 _ if ringing => {
                     let relayed = relayed(&Method::Cancel, &id);
                     self.send_cancel(call, fx, &id, &relayed.headers);
-                    settle(call, fx, Legs::One(&id), Cause::LegEnd, self.now_ms);
+                    self.settle_leg_end(call, fx, &id);
                 }
                 // Already ended or being ended: its CANCEL or BYE left, its
                 // INVITE took its final.
@@ -209,7 +209,7 @@ impl ActionExecutor<'_> {
         // re-offers a torn-down leg's answer, short of the 2xx its BYE waits
         // behind (RFC 3261 §15).
         self.retire_byed_leg(call, fx, leg_id);
-        settle(call, fx, Legs::One(leg_id), Cause::LegEnd, self.now_ms);
+        self.settle_leg_end(call, fx, leg_id);
         call::helpers::update_leg(call, leg_id, retire_early_if_ended);
     }
 
@@ -229,7 +229,7 @@ impl ActionExecutor<'_> {
         self.retire(call, fx, Scope::Leg(leg_id));
         let situation = RelaySituation::request(&Method::Cancel, relay::toward_leg(leg_id));
         self.send_cancel(call, fx, leg_id, &relayed_teardown(ctx, situation).headers);
-        settle(call, fx, Legs::One(leg_id), Cause::LegEnd, self.now_ms);
+        self.settle_leg_end(call, fx, leg_id);
     }
 
     /// End `leg_id` as `end` records
@@ -250,7 +250,7 @@ impl ActionExecutor<'_> {
         } else {
             self.retire(call, fx, Scope::Leg(leg_id));
         }
-        settle(call, fx, Legs::One(leg_id), Cause::LegEnd, self.now_ms);
+        self.settle_leg_end(call, fx, leg_id);
         match end {
             LegEnd::InviteRejected => match rejecting_final(ctx, leg_id) {
                 Some((cseq, status)) => {
@@ -266,6 +266,12 @@ impl ActionExecutor<'_> {
             | LegEnd::OurByeTimedOut => super::dialog_end::end_dialogs(call, ctx, leg_id, end),
         }
         call::helpers::update_leg(call, leg_id, retire_early_if_ended);
+    }
+
+    /// Settle `leg_id` at its end ([`Cause::LegEnd`]).
+    fn settle_leg_end(&mut self, call: &mut Call, fx: &mut HandlerEffects, leg_id: &str) {
+        let now_ms = self.now_ms;
+        settle(call, fx, Legs::One(leg_id), Cause::LegEnd(self), now_ms);
     }
 
     /// CANCEL `leg_id`'s INVITE carrying `relayed` (RFC 3261 §9.1): the PRACKs
