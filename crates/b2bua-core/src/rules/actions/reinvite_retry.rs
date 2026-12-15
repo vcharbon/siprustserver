@@ -9,12 +9,18 @@
 //! The wait is a 500's `Retry-After`, else §14.1's: 2.1–4 s on a leg this
 //! stack dialled, whose Call-ID is this stack's, and up to 2 s on the
 //! caller's; never under [`WAIT_STEP_MS`], so the retry never leaves on the
-//! refusal's own instant. A `Retry-After` past [`MAX_RETRY_AFTER_SEC`], a
+//! refusal's own instant. A retry due while this stack's refusal of an INVITE
+//! of the peer's on that dialog awaits its ACK (§14.1 rule 2) is snoozed
+//! [`ACK_RECHECK_MS`], as often as it takes: the refusal's record ends with
+//! that ACK or Timer H. A `Retry-After` past [`MAX_RETRY_AFTER_SEC`], a
 //! refusal of the last retry, or one arriving while its leg or the call is
 //! going away is the request's answer; a leg or call going away during the
 //! wait drops the retry, and nothing reads the refusal.
 
-use call::helpers::{bump_our_cseq, leg_is_going_away, open_sent_invite, update_dialog, Resolved};
+use call::helpers::{
+    bump_our_cseq, leg_is_going_away, open_sent_invite, refusal_unacknowledged, update_dialog,
+    Resolved,
+};
 use call::{Call, Dialog, InviteExchange, RequestRecord, TimerKey, TimerType, TxnKind};
 use sip_message::header::retry_after_seconds;
 use sip_message::{HeaderName, Method, SipMessage, SipResponse};
@@ -43,6 +49,11 @@ const NON_OWNER_WAIT_MS: (i64, i64) = (WAIT_STEP_MS, 2_000);
 /// The resolution §14.1's wait is drawn at (its "units of 10 ms"), and the
 /// shortest wait.
 const WAIT_STEP_MS: i64 = 10;
+
+/// The snooze, in ms, of a retry due while a refusal of the peer's INVITE on
+/// its dialog awaits the peer's ACK (§14.1 rule 2): that ACK reaches no rule,
+/// so the retry looks again.
+const ACK_RECHECK_MS: i64 = 100;
 
 impl ActionExecutor<'_> {
     /// Keep the own re-INVITE `event`'s final refuses for now on `leg_id`
@@ -81,7 +92,8 @@ impl ActionExecutor<'_> {
 
     /// The [`TimerType::ReinviteRetry`] of `key` fired: the re-INVITE its
     /// leg's dialog keeps leaves again, with one retry less, unless the leg
-    /// is going away.
+    /// is going away; it is snoozed while a refusal of the peer's INVITE
+    /// there awaits its ACK (module doc).
     pub(crate) fn retry_reinvite(
         &mut self,
         call: &mut Call,
@@ -95,6 +107,10 @@ impl ActionExecutor<'_> {
         else {
             return;
         };
+        if may_retry(call, leg_id) && refusal_unacknowledged(call, leg_id, &id).is_some() {
+            self.snooze(call, fx, key.clone(), ACK_RECHECK_MS);
+            return;
+        }
         update_dialog(call, leg_id, &id, |d| d.retry_waits = None);
         if !may_retry(call, leg_id) || !self.invite_may_leave(call, leg_id, &id, "re-INVITE retry")
         {

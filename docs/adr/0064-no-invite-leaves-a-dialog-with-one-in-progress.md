@@ -105,9 +105,9 @@ with `taking_refusal_acks` sees that ACK: `relay-ack`, which absorbs it, and the
 releasing what waits on it. A rule written for the ACK of a 2xx never sees it.
 
 The peer's next INVITE meets no glare for it, and the executor does not refuse this side's
-re-INVITE for it. The transfer's and the release reroute's a-realign wait for that ACK (§3);
-any other producer, the core's re-INVITE retry and the promotion's resync included, is owed
-the same wait. A node lost after the ACK reached it and before its turn replicated leaves
+re-INVITE for it. The transfer's and the release reroute's a-realign wait for that ACK (§3),
+and so does every other producer: the core's re-INVITE retry is snoozed while the note stands,
+and the promotion's resync parks and leaves on that ACK. A node lost after the ACK reached it and before its turn replicated leaves
 the note to Timer H on the node taking over, which has no transaction to repeat the refusal:
 what waits on it is then ended by its own watchdog.
 
