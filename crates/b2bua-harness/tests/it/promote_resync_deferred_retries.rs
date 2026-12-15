@@ -27,16 +27,25 @@ const FINAL_DIFF: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 1
 /// How long the fabric holds A's ACK to the stack's refusal of her re-INVITE.
 const ACK_HELD: Duration = Duration::from_millis(1_500);
 
-/// A's ACK to the stack's 491 of her re-INVITE, CSeq 2 on her dialog, and its
-/// repeats, held [`ACK_HELD`] on the fabric; her ACKs to the promoted 200 and
-/// to the stack's re-INVITEs pass.
+/// How long after B's 200 A is checked for the resync: before [`ACK_HELD`].
+const CHECKED: Duration = Duration::from_millis(500);
+
+/// Every ACK of `alice`'s but her first, the one to the promoted 200, held
+/// [`ACK_HELD`] on the fabric: her ACK to the stack's 491 of her re-INVITE,
+/// and its repeats. She sends no other: her refusals are the stack's to ACK.
 fn her_refusal_acks_held(alice: &str) -> sip_net_testkit::SendDelay {
     let alice: SocketAddr = alice.parse().expect("an address");
-    let refused = AtomicU32::new(2);
+    let first = AtomicU32::new(0);
     Arc::new(move |src, _dst, datagram| {
-        let is_ack = src == alice && datagram.starts_with(b"ACK ");
+        if src != alice || !datagram.starts_with(b"ACK ") {
+            return None;
+        }
         let cseq = sip_message::sniff::cseq_number(datagram)?;
-        (is_ack && cseq == refused.load(Ordering::Relaxed)).then_some(ACK_HELD)
+        let first = match first.compare_exchange(0, cseq, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => cseq,
+            Err(seen) => seen,
+        };
+        (cseq != first).then_some(ACK_HELD)
     })
 }
 
@@ -72,6 +81,11 @@ async fn a_resync_that_waited_for_her_ack_keeps_its_three_retries() {
     reinvite.expect(491).await;
     uas.respond(200, "OK").with_sdp(FINAL_DIFF).await;
     bob.receive("ACK").await;
+    h.advance(CHECKED).await;
+    assert!(
+        alice.try_receive_tolerating("INVITE", &[]).await.is_none(),
+        "no re-INVITE reaches A while her ACK to the stack's refusal is in flight",
+    );
 
     let mut resync = alice.receive("INVITE").await;
     assert!(
