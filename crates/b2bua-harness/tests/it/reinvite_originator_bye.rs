@@ -4,8 +4,8 @@
 //! 487 (RFC 3261 §15.1.2). The re-INVITE toward alice is then the stack's to
 //! end: it is CANCELled once she sent a provisional (§9.1), and her final
 //! reaches no one. Her 2xx, crossing the CANCEL or with none sent, is ACKed by
-//! the stack (§13.2.2.4), so she never repeats it to Timer H and ends her
-//! dialog with a BYE (§13.3.1.4). Her dialog is then free of any INVITE
+//! the stack (§13.2.2.4), so she never repeats it for 64·T1 and then ends
+//! her dialog with a BYE (§13.3.1.4). Her dialog is then free of any INVITE
 //! transaction, and the call ends on her BYE.
 //!
 //! ```text
@@ -34,6 +34,9 @@ const ALICE_REANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=I
 
 /// Past the last hop of an exchange on the harness's links.
 const SETTLED: Duration = Duration::from_millis(100);
+/// How long after bob's BYE leaves alice's crossing 200 leaves: past the BYE
+/// and before the CANCEL its turn sends could reach her, each a 100 ms hop.
+const CROSS: Duration = Duration::from_millis(50);
 
 /// The Call-ID and From tag of alice's call, so the test reads its live copy.
 const CALL_ID: &str = "reinvite-originator-bye@192.0.2.10";
@@ -94,7 +97,9 @@ enum HerFinal {
     Silent,
     /// 100, then 487 to the CANCEL she takes.
     Trying,
-    /// 100, then 200 with her answer, crossing the CANCEL she takes.
+    /// 100, then 200 with her answer [`CROSS`] after bob's BYE left: it
+    /// crosses the CANCEL his BYE's turn sends her, which she answers 200
+    /// (§9.2).
     Crossing,
 }
 
@@ -137,13 +142,20 @@ async fn originator_hangs_up(name: &str, her_final: HerFinal) {
         at_alice.respond(100, "Trying").await;
     }
 
-    bob_dialog.bye().await.expect(200).await;
+    let mut bye = bob_dialog.bye().await;
+    if her_final == HerFinal::Crossing {
+        h.advance(CROSS).await;
+        at_alice.respond(200, "OK").with_sdp(ALICE_REANSWER).await;
+    }
+    bye.expect(200).await;
     if her_final != HerFinal::Silent {
         alice.receive("CANCEL").await.respond(200, "OK").await;
     }
     match her_final {
         HerFinal::Silent | HerFinal::Crossing => {
-            at_alice.respond(200, "OK").with_sdp(ALICE_REANSWER).await;
+            if her_final == HerFinal::Silent {
+                at_alice.respond(200, "OK").with_sdp(ALICE_REANSWER).await;
+            }
             let ack = alice.receive("ACK").await;
             assert!(ack.request().body().is_empty(), "her 200 answered his offer: a bare ACK");
         }
