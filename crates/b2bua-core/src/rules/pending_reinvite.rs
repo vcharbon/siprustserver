@@ -46,6 +46,7 @@ pub(crate) fn ack_frees_her_dialog(ctx: &RuleContext) -> bool {
     from_her_peer
         && matches!(in_progress, Some(InviteInProgress::TakenUnacknowledged { .. }))
         && owed
+        && ctx.call.refusal_unacknowledged("a").is_none()
 }
 
 /// The re-INVITE offering `body`, written by the peer of `leg_id`, with the

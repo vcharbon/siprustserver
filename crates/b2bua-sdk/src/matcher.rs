@@ -71,6 +71,10 @@ pub struct Match {
     pub lifecycle: Option<&'static str>,
     /// A corner-case predicate (pure, sync) over the resolved context.
     pub filter: Option<fn(&RuleContext) -> bool>,
+    /// Whether the rule sees the peer's ACK of a refusal this side awaits
+    /// ([`call::helpers::Resolved::acked_refusal`]): only a rule releasing
+    /// what waits on that ACK, or relaying ACKs, asks for it.
+    pub takes_refusal_acks: bool,
 }
 
 impl Match {
@@ -89,6 +93,7 @@ impl Match {
             outcome: None,
             lifecycle: None,
             filter: None,
+            takes_refusal_acks: false,
         }
     }
     pub fn request() -> Self {
@@ -179,6 +184,12 @@ impl Match {
         self.filter = Some(f);
         self
     }
+    /// Also see the peer's ACK of a refusal this side awaits (RFC 3261 §14.1
+    /// rule 2), which a rule otherwise never sees.
+    pub fn taking_refusal_acks(mut self) -> Self {
+        self.takes_refusal_acks = true;
+        self
+    }
 
     /// Does `ctx`'s event match this descriptor (columns only; the `filter` is
     /// applied by the matcher after column acceptance)?
@@ -205,6 +216,9 @@ impl Match {
             (MatchKind::Response, _, Some(_)) => {}
             (MatchKind::Response, _, None) => return false,
             _ => {}
+        }
+        if ctx.resolved.acked_refusal && !self.takes_refusal_acks {
+            return false;
         }
 
         if let Some(methods) = &self.methods {

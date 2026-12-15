@@ -101,7 +101,7 @@ async fn caller_turn(event: &CallEvent) -> HandlerResult {
         call_ref: &call_ref,
         source_leg_id: "a",
         direction: Direction::FromA,
-        resolved: Resolved { dialog: Some(on_fork_b), record: None },
+        resolved: Resolved { dialog: Some(on_fork_b), record: None, acked_refusal: false },
         matched_client_txn: false,
         now_ms: 1_000,
         owners: Default::default(),

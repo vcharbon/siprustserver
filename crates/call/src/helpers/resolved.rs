@@ -20,10 +20,14 @@ pub struct Resolved {
     /// The sent request a response answers or a timeout ends, and where it is
     /// kept, as it stood when the event arrived.
     pub record: Option<Box<(RecordHolder, RequestRecord)>>,
+    /// The message is the peer's ACK of the refusal of its INVITE this side
+    /// awaits on that dialog (`Dialog::refused_invite`, RFC 3261 §14.1 rule
+    /// 2). Only a rule that asks for such an ACK sees it.
+    pub acked_refusal: bool,
 }
 
 /// The resolution of an event that names no dialog.
-pub static UNRESOLVED: Resolved = Resolved { dialog: None, record: None };
+pub static UNRESOLVED: Resolved = Resolved { dialog: None, record: None, acked_refusal: false };
 
 /// What a received response answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,7 +71,11 @@ pub fn response_origin(call: &Call, leg_id: &str, facts: ResponseFacts<'_>) -> R
     if let Some(d) = named {
         let answers = Answers { method: facts.method, cseq: facts.cseq, branch: facts.branch };
         let record = answered_record(call, leg_id, facts.to, facts.from, answers).map(Box::new);
-        return ResponseOrigin::Dialog(Resolved { dialog: Some(d.id()), record });
+        return ResponseOrigin::Dialog(Resolved {
+            dialog: Some(d.id()),
+            record,
+            acked_refusal: false,
+        });
     }
     let Some(from) = facts.from.filter(|f| holds_our_tag(leg, f)) else {
         return ResponseOrigin::Stray;

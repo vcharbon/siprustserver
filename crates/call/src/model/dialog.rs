@@ -82,12 +82,12 @@ pub struct PeerDialog {
 }
 
 /// The peer's INVITE numbered `cseq` that this side answered with a final of
-/// 300 or more, whose ACK its server transaction awaits until `ack_by_ms`,
+/// 300 or more, whose ACK its server transaction awaits until `timer_h_at_ms`,
 /// the instant Timer H ends that wait (RFC 3261 §17.2.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefusedInvite {
     pub cseq: i64,
-    pub ack_by_ms: i64,
+    pub timer_h_at_ms: i64,
 }
 
 /// The two tags that name a dialog within its leg (RFC 3261 §12): with the

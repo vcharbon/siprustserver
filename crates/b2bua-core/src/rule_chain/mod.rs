@@ -367,7 +367,7 @@ fn chain_turn(
 /// `result`, the turn's outcome on `before`, finalized and held to the
 /// invariants the framework enforces, what it meets noted on `notes`. The
 /// refusals of a peer's INVITE it sends await their ACKs from `now_ms`
-/// ([`refused_invite::note_sent`]).
+/// (`refused_invite::note_sent`).
 pub fn enforced(
     fw: &Framework<'_>,
     before: &Call,

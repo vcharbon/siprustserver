@@ -201,7 +201,9 @@ pub fn request_verdict(call: &Call, leg_id: &str, req: &SipRequest) -> Verdict {
     if carried_in_dialog(method) && dialog.peer_cseq.is_some_and(|last| cseq < last) {
         return Verdict::OutOfOrder;
     }
-    taken(Resolved { dialog: Some(dialog.id()), record: None })
+    let acked_refusal =
+        *method == Method::Ack && dialog.refused_invite.is_some_and(|r| r.cseq == cseq);
+    taken(Resolved { dialog: Some(dialog.id()), record: None, acked_refusal })
 }
 
 /// Whether this stack carries a request of `method` in a dialog. A request of

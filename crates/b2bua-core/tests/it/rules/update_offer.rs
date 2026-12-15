@@ -56,6 +56,7 @@ fn an_update_offer_answered_on_the_caller_face_waits_on_the_current_peer() {
     let resolved = call::helpers::Resolved {
         dialog: Some(call::DialogId { our_tag: "a1".into(), peer_tag: "atag".into() }),
         record: None,
+        acked_refusal: false,
     };
     let config = B2buaConfig::default();
     let refusal = |call: &call::Call| {

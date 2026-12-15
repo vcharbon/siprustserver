@@ -616,7 +616,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
         // initial 2xx or a re-INVITE 2xx on either face (RFC 3261 §13.3.1.4)
         // — the engine already retired before this rule ran, matched on the
         // ACK's To-tag and CSeq (`ctx.discharged`); no rule cancels a ladder.
-        rule("relay-ack", &[], Match::request().method("ACK"), |_ctx| {
+        rule("relay-ack", &[], Match::request().method("ACK").taking_refusal_acks(), |_ctx| {
             ok(vec![RuleAction::RelayToPeer { transform: no_transform() }])
         }),
         // A BYE on a live dialog of a leg that reads `Terminated` (its CANCEL

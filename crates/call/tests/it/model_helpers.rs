@@ -638,7 +638,7 @@ fn a_refusal_holds_this_sides_next_invite_until_its_ack_or_timer_h() {
     let glare_before = invite_glare(&call, &leg, Some(&b_id()));
     assert_eq!(refusal_unacknowledged(&call, &leg, &b_id()), None, "no refusal awaits its ACK");
 
-    assert!(note_refused_invite(&mut call, &leg, &b_id(), 4012, 32_000), "a confirmed dialog");
+    note_refused_invite(&mut call, &leg, &b_id(), 4012, 32_000);
     assert_eq!(refusal_unacknowledged(&call, &leg, &b_id()), Some(4012));
     assert_eq!(invite_in_progress(&call, &leg, &b_id()), before, "no INVITE transaction opens");
     let glare = invite_glare(&call, &leg, Some(&b_id()));
@@ -650,7 +650,7 @@ fn a_refusal_holds_this_sides_next_invite_until_its_ack_or_timer_h() {
     confirm_refused_invite(&mut call, &leg, &b_id(), 4012);
     assert_eq!(refusal_unacknowledged(&call, &leg, &b_id()), None, "its ACK confirms it");
 
-    assert!(note_refused_invite(&mut call, &leg, &b_id(), 4014, 32_000));
+    note_refused_invite(&mut call, &leg, &b_id(), 4014, 32_000);
     expire_refused_invites(&mut call, 32_000);
     assert_eq!(refusal_unacknowledged(&call, &leg, &b_id()), None, "Timer H ends the wait");
 }

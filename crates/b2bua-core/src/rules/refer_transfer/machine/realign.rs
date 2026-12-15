@@ -120,6 +120,7 @@ pub(super) fn a_realign_on_ack() -> RuleDefinition {
         ],
         matcher: Match::request()
             .method("ACK")
+            .taking_refusal_acks()
             .filter(|ctx| {
                 state(ctx).is_some_and(|s| s.pending_a_realign.is_some())
                     && pending_reinvite::ack_frees_her_dialog(ctx)

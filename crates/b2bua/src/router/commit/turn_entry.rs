@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use call::{Call, TxnKind};
 use sip_message::header::Via;
-use sip_message::{Method, SipRequest};
+use sip_message::{Method, SipRequest, SipResponse};
 use sip_txn::ServerTxnKey;
 
 use super::held::HeldCancel;
@@ -267,11 +267,10 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
             // The layer holds the To-tag to the bound one; a rule that
             // retained this image for a repeat must have composed it
             // right, or the repeat and the wire disagree.
-            let sent = match mode {
-                OutboundTxnMode::ServerRefusalAwaitingAck => {
-                    ctx.txn.send_refusal_awaiting_ack(resp.clone(), dest).await
-                }
-                _ => ctx.txn.send_response(resp.clone(), dest).await,
+            let sent = if refusal_awaiting_ack(call, eff, resp) {
+                ctx.txn.send_refusal_awaiting_ack(resp.clone(), dest).await
+            } else {
+                ctx.txn.send_response(resp.clone(), dest).await
             };
             if let Ok(sent) = sent {
                 debug_assert!(
@@ -298,14 +297,26 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
                 let _ = ctx.txn.send_raw(req.call_id().as_str(), req.image().to_vec(), dest).await;
             }
         }
-        (
-            OutboundBody::Request(req),
-            OutboundTxnMode::ServerResponse | OutboundTxnMode::ServerRefusalAwaitingAck,
-        ) => {
+        (OutboundBody::Request(req), OutboundTxnMode::ServerResponse) => {
             // A request tagged ServerResponse is a misuse; send raw as a fallback.
             let _ = ctx.txn.send_raw(req.call_id().as_str(), req.image().to_vec(), dest).await;
         }
     }
+}
+
+/// Whether `resp`, sent on `eff`'s leg, refuses the peer's INVITE whose
+/// refusal the landed `call` awaits the ACK of (ADR-0064 §5): its server
+/// transaction then hands that ACK up.
+fn refusal_awaiting_ack(call: &Call, eff: &OutboundSipEffect, resp: &SipResponse) -> bool {
+    let refuses_invite = resp.status() >= 300 && *resp.cseq().method() == Method::Invite;
+    let (Some(leg_id), Some(our_tag), Some(peer_tag)) =
+        (eff.leg_id.as_deref(), resp.to().tag(), resp.from().tag())
+    else {
+        return false;
+    };
+    let id = call::DialogId { our_tag: our_tag.to_string(), peer_tag: peer_tag.to_string() };
+    let awaited = call::helpers::refusal_unacknowledged(call, leg_id, &id);
+    refuses_invite && awaited == Some(i64::from(resp.cseq().seq()))
 }
 
 /// The Call-ID the repeat `eff` of a retained emission counts under: its

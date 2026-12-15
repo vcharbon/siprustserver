@@ -41,6 +41,7 @@ fn every_instant_present() -> Call {
             notify: Some(NotifyInFlight { cseq: 9000, sent_at_ms: 1_779_440_065_000 }),
             ..Subscription::new("refer", None)
         }];
+        dialog.refused_invite = Some(RefusedInvite { cseq: 7, timer_h_at_ms: 1_779_440_067_000 });
         if let Some(x) = call::helpers::sent_exchange_mut(dialog) {
             x.re_acked_copy = Some(ReAckedCopy { copy: 11, at_ms: 1_779_440_066_000 });
             x.earlier_acks = vec![EarlierAck {
@@ -136,6 +137,7 @@ fn every_instant_moves_by_the_offset_and_nothing_else_moves() {
         "subscriptions",
         "messages",
         "earlier_acks",
+        "refused_invite",
     ] {
         assert!(
             instants.iter().any(|p| p.contains(kind)),

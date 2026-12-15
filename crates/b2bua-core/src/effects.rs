@@ -16,10 +16,6 @@ pub enum OutboundTxnMode {
     NewClient(TxnKind),
     /// Send a UAS response through its server transaction.
     ServerResponse,
-    /// Send a refusal of a peer's INVITE through its server transaction,
-    /// which hands up the ACK confirming it: this stack's next INVITE on the
-    /// dialog waits for that ACK (RFC 3261 §14.1 rule 2).
-    ServerRefusalAwaitingAck,
     /// No client transaction of its own (ACK-for-2xx, CANCEL). An ACK bypasses
     /// the transaction layer outright; a CANCEL is routed through its INVITE
     /// client txn, which owns WHEN it goes on the wire (RFC 3261 §9.1: held

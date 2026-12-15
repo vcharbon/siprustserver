@@ -158,7 +158,7 @@ fn a_realign_on_ack() -> RuleDefinition {
     rule(
         "reroute-a-realign-on-ack",
         &["relay-ack"],
-        Match::request().method("ACK").filter(|ctx| {
+        Match::request().method("ACK").taking_refusal_acks().filter(|ctx| {
             ctx.call.reroute_state().is_some_and(|r| r.pending_a_realign.is_some())
                 && pending_reinvite::ack_frees_her_dialog(ctx)
         }),

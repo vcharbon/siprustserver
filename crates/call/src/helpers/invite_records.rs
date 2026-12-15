@@ -270,24 +270,20 @@ pub fn hold_answered_2xx(d: &mut Dialog, cseq: i64, answer: crate::model::Unacke
 
 /// Note on `leg_id`'s dialog `id` that this side answered the peer's INVITE
 /// numbered `cseq` with a final of 300 or more: its ACK is awaited until
-/// `ack_by_ms`, the end of Timer H (RFC 3261 §17.2.1). Only a confirmed
+/// `timer_h_at_ms`, the end of Timer H (RFC 3261 §17.2.1). Only a confirmed
 /// dialog notes it: a dialling INVITE's refusal ends its early dialogs.
-/// Whether it was noted.
 pub fn note_refused_invite(
     call: &mut Call,
     leg_id: &str,
     id: &DialogId,
     cseq: i64,
-    ack_by_ms: i64,
-) -> bool {
-    let mut noted = false;
+    timer_h_at_ms: i64,
+) {
     update_dialog(call, leg_id, id, |d| {
         if d.is_confirmed() {
-            d.refused_invite = Some(RefusedInvite { cseq, ack_by_ms });
-            noted = true;
+            d.refused_invite = Some(RefusedInvite { cseq, timer_h_at_ms });
         }
-    });
-    noted
+    })
 }
 
 /// The peer's ACK on `leg_id`'s dialog `id`, numbered `cseq`, confirms the
@@ -304,7 +300,7 @@ pub fn confirm_refused_invite(call: &mut Call, leg_id: &str, id: &DialogId, cseq
 pub fn expire_refused_invites(call: &mut Call, now_ms: i64) {
     for leg in std::iter::once(&mut call.a_leg).chain(call.b_legs.iter_mut()) {
         for d in leg.dialogs.iter_mut() {
-            d.refused_invite = d.refused_invite.filter(|r| r.ack_by_ms > now_ms);
+            d.refused_invite = d.refused_invite.filter(|r| r.timer_h_at_ms > now_ms);
         }
     }
 }

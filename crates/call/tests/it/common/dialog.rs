@@ -47,7 +47,7 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
             any::<u32>(),
             proptest::option::of(
                 (any::<i64>(), any::<i64>())
-                    .prop_map(|(cseq, ack_by_ms)| RefusedInvite { cseq, ack_by_ms }),
+                    .prop_map(|(cseq, timer_h_at_ms)| RefusedInvite { cseq, timer_h_at_ms }),
             ),
         ),
     );

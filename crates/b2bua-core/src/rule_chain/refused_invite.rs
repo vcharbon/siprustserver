@@ -15,15 +15,12 @@ use b2bua_sdk::event::CallEvent;
 
 /// Note every final of 300 or more the turn's `result` sends to an INVITE of
 /// a leg's peer on a confirmed dialog, its ACK awaited until Timer H from
-/// `now_ms`, and send it so that its transaction hands that ACK up.
+/// `now_ms`. The router sends a final so noted awaiting that ACK.
 pub fn note_sent(result: &mut HandlerResult, now_ms: i64) {
-    let ack_by_ms = now_ms.saturating_add(i64::try_from(TIMER_H).unwrap_or(i64::MAX));
+    let timer_h_at_ms = now_ms.saturating_add(i64::try_from(TIMER_H).unwrap_or(i64::MAX));
     let call = &mut result.call;
-    for effect in &mut result.effects.outbound {
-        let Some((leg_id, id, cseq)) = refusal(effect) else { continue };
-        if note_refused_invite(call, &leg_id, &id, cseq, ack_by_ms) {
-            effect.mode = OutboundTxnMode::ServerRefusalAwaitingAck;
-        }
+    for (leg_id, id, cseq) in result.effects.outbound.iter().filter_map(refusal) {
+        note_refused_invite(call, &leg_id, &id, cseq, timer_h_at_ms);
     }
 }
 
