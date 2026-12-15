@@ -8,6 +8,8 @@
 //! dialog: the a-realign re-INVITE waits for her ACK and leaves on it, carrying
 //! C's description, and the transfer completes. A repeat of her ACK releases
 //! nothing more, and a copy of an earlier 2xx of hers completes no transfer.
+//! Where B refuses her re-INVITE instead, her ACK of the refusal ends her
+//! transaction (§14.1 rule 2): the a-realign re-INVITE leaves on that ACK.
 //! Where B re-INVITEs instead and his ACK of A's 2xx is in flight, her dialog
 //! awaits that ACK: the a-realign re-INVITE leaves once the stack relayed it
 //! to her. Where her ACK never comes, the a-realign watchdog rolls the
@@ -106,6 +108,8 @@ struct ARealignDue {
     reinviter: SocketAddr,
     /// The CSeq number of that re-INVITE, which its ACK carries.
     reinvite_cseq: u32,
+    /// The final status the stack relayed the re-inviter.
+    reinvite_final: u16,
 }
 
 impl ARealignDue {
@@ -134,8 +138,9 @@ impl ARealignDue {
     /// Every INVITE the stack sent A once it answered the re-INVITE before
     /// the REFER: the a-realign re-INVITEs.
     fn invites_to_alice(&self) -> Vec<(usize, RecordedSipEntry)> {
+        let status = format!("SIP/2.0 {} ", self.reinvite_final);
         let answered =
-            self.sent(self.b2bua.addr, self.reinviter, "SIP/2.0 200 ", Some(self.reinvite_cseq));
+            self.sent(self.b2bua.addr, self.reinviter, &status, Some(self.reinvite_cseq));
         let after = answered.first().map_or(0, |(at, _)| *at);
         let invites = self.sent(self.b2bua.addr, self.alice.addr(), "INVITE ", None);
         invites.into_iter().filter(|(at, _)| *at > after).collect()
@@ -209,6 +214,10 @@ struct Setup {
     holds: &'static [Duration],
     /// Whether the re-inviter ACKs that 2xx.
     acks: bool,
+    /// The other party's final to that re-INVITE: 200 with its answer, or a
+    /// refusal, whose ACK the re-inviter's transaction sends hop by hop (RFC
+    /// 3261 §17.1.1.3).
+    answer: u16,
     /// Whether B refreshes the session first: his re-INVITE re-offers his
     /// description unchanged, A answers hers unchanged (RFC 3264 §8) and B
     /// ACKs at once. Only where A re-INVITEs before the REFER, so the fabric
@@ -221,11 +230,19 @@ struct Setup {
 
 impl Setup {
     /// The first offer as `first` has it; A re-INVITEs and ACKs the 2xx over
-    /// a fabric holding her ACKs as `holds` says; no refresh; C answers the
-    /// c-realign re-INVITE at once.
+    /// a fabric holding her ACKs as `holds` says; B answers 200; no refresh;
+    /// C answers the c-realign re-INVITE at once.
     fn alice_acks_held(first: FirstOffer, holds: &'static [Duration]) -> Self {
         let reinviter = ReInviter::Transferee;
-        Setup { first, reinviter, holds, acks: true, refresh: false, c_answers_after: None }
+        Setup {
+            first,
+            reinviter,
+            holds,
+            acks: true,
+            answer: 200,
+            refresh: false,
+            c_answers_after: None,
+        }
     }
 
     /// [`Setup::alice_acks_held`] where B re-INVITEs, his ACKs held.
@@ -243,7 +260,7 @@ impl Setup {
 /// for A's answer. The stack runs its production keepalive
 /// interval, past every scenario's span.
 async fn a_realign_due(name: &str, n: u16, setup: Setup) -> ARealignDue {
-    let Setup { first, reinviter, holds, acks, refresh, c_answers_after } = setup;
+    let Setup { first, reinviter, holds, acks, answer, refresh, c_answers_after } = setup;
     let (alice_port, bob_port, b2bua_port, charlie_port) = (5641 + n, 5651 + n, 5661 + n, 5671 + n);
     let alice_addr: SocketAddr = format!("127.0.0.1:{alice_port}").parse().expect("an address");
     let bob_addr: SocketAddr = format!("127.0.0.1:{bob_port}").parse().expect("an address");
@@ -291,9 +308,14 @@ async fn a_realign_due(name: &str, n: u16, setup: Setup) -> ARealignDue {
             let mut reinvite =
                 alice_dialog.request(InDialogMethod::Invite, Some(ALICE_SECOND)).await;
             let cseq = reinvite.sent_invite().expect("A's re-INVITE").cseq().seq();
-            bob.receive("INVITE").await.respond(200, "OK").with_sdp(BOB_SECOND).await;
-            reinvite.expect(200).await;
-            if acks {
+            let mut at_bob = bob.receive("INVITE").await;
+            if answer == 200 {
+                at_bob.respond(200, "OK").with_sdp(BOB_SECOND).await;
+            } else {
+                at_bob.respond(answer, "Not Acceptable Here").await;
+            }
+            reinvite.expect(answer).await;
+            if acks && answer == 200 {
                 alice_dialog.ack(None).await;
             }
             cseq
@@ -350,6 +372,7 @@ async fn a_realign_due(name: &str, n: u16, setup: Setup) -> ARealignDue {
         c_realign,
         reinviter: reinviter_addr,
         reinvite_cseq,
+        reinvite_final: answer,
     }
 }
 
@@ -441,6 +464,41 @@ async fn the_a_realign_leaves_on_the_transferees_ack_her_invite_offering() {
 async fn the_a_realign_leaves_on_the_transferees_ack_her_invite_offerless() {
     let name = "refer-realign-awaits-ack-c-offers";
     the_a_realign_leaves_on_the_transferees_ack(name, 3, FirstOffer::Callee).await;
+}
+
+/// B refuses A's re-INVITE `488` and the stack relays the refusal to her; her
+/// ACK of it is in flight, hop by hop, while B REFERs, C answers its INVITE
+/// and the c-realign re-INVITE. Her INVITE server transaction at the stack
+/// awaits that ACK, so no re-INVITE of the stack's may leave on her dialog
+/// (RFC 3261 §14.1 rule 2): the a-realign re-INVITE leaves once her ACK
+/// arrives, the ACK relayed to no one, and the transfer completes.
+#[tokio::test(start_paused = true)]
+async fn the_a_realign_leaves_on_the_transferees_ack_of_a_refusal() {
+    let name = "refer-realign-awaits-refusal-ack";
+    let setup =
+        Setup { answer: 488, ..Setup::alice_acks_held(FirstOffer::Transferee, &[ACK_HELD]) };
+    let mut t = a_realign_due(name, 9, setup).await;
+
+    t.h.advance(PAST_THE_TRANSFERS_ROUND_TRIPS).await;
+    t.assert_no_refusal();
+    assert!(
+        t.invites_to_alice().is_empty(),
+        "no a-realign re-INVITE before A's ACK of the refusal arrives"
+    );
+
+    let a_realign = t.alice.receive("INVITE").await;
+    let acks = t.reinviters_acks();
+    let invites = t.invites_to_alice();
+    assert_eq!((acks.len(), invites.len()), (1, 1), "one ACK of A's, one a-realign re-INVITE");
+    let arrived_ms = acks[0].1.sent_ms + ACK_HELD.as_millis() as u64;
+    assert!(
+        invites[0].1.sent_ms >= arrived_ms,
+        "the a-realign re-INVITE leaves on A's ACK: sent at {} ms, the ACK arrived at {arrived_ms} ms",
+        invites[0].1.sent_ms
+    );
+    let to_bob = t.sent(t.b2bua.addr, t.bob.addr(), "ACK ", Some(t.reinvite_cseq));
+    assert!(to_bob.is_empty(), "A's ACK of the refusal is hop by hop, never relayed to B");
+    transfer_completes(t, a_realign).await;
 }
 
 /// B re-INVITEs before his REFER, and his ACK of A's 2xx is in flight while
