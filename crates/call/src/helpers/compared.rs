@@ -191,6 +191,7 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         sent_invite,
         untaken_invite,
         answered_invite,
+        refused_invite,
         cached_sdp,
         sdp_session,
         owed_answer,
@@ -218,6 +219,7 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         && same_option(sent_invite, &b.sent_invite, same_record)
         && *untaken_invite == b.untaken_invite
         && same_option(answered_invite, &b.answered_invite, same_record)
+        && *refused_invite == b.refused_invite
         && *cached_sdp == b.cached_sdp
         && *sdp_session == b.sdp_session
         && *owed_answer == b.owed_answer

@@ -267,7 +267,13 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
             // The layer holds the To-tag to the bound one; a rule that
             // retained this image for a repeat must have composed it
             // right, or the repeat and the wire disagree.
-            if let Ok(sent) = ctx.txn.send_response(resp.clone(), dest).await {
+            let sent = match mode {
+                OutboundTxnMode::ServerRefusalAwaitingAck => {
+                    ctx.txn.send_refusal_awaiting_ack(resp.clone(), dest).await
+                }
+                _ => ctx.txn.send_response(resp.clone(), dest).await,
+            };
+            if let Ok(sent) = sent {
                 debug_assert!(
                     sent == *resp.image(),
                     "{}: the response left re-rendered under the bound To-tag",
@@ -292,7 +298,10 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
                 let _ = ctx.txn.send_raw(req.call_id().as_str(), req.image().to_vec(), dest).await;
             }
         }
-        (OutboundBody::Request(req), OutboundTxnMode::ServerResponse) => {
+        (
+            OutboundBody::Request(req),
+            OutboundTxnMode::ServerResponse | OutboundTxnMode::ServerRefusalAwaitingAck,
+        ) => {
             // A request tagged ServerResponse is a misuse; send raw as a fallback.
             let _ = ctx.txn.send_raw(req.call_id().as_str(), req.image().to_vec(), dest).await;
         }

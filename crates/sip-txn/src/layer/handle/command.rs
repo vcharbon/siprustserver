@@ -23,9 +23,13 @@ pub(in crate::layer) enum Command {
         txn_type: TxnKind,
         reply: oneshot::Sender<ClientTransactionHandle>,
     },
+    /// Send a response through its server transaction; replies with the
+    /// datagram that left. `awaits_ack`: a non-2xx INVITE final whose ACK is
+    /// handed up.
     SendResponse {
         msg: Box<SipResponse>,
         dest: SocketAddr,
+        awaits_ack: bool,
         reply: oneshot::Sender<Bytes>,
     },
     /// Send a final as a stateless UAS, its request's server transaction

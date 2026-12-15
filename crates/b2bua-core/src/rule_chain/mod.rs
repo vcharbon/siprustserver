@@ -7,6 +7,7 @@
 mod dead_hop;
 pub mod message_cap;
 pub mod quiet_turn;
+mod refused_invite;
 pub mod response_facts;
 pub mod timer_screen;
 mod unheld_final;
@@ -204,6 +205,7 @@ fn chain_turn(
     // its scope is read as the call stands at the fire.
     let rules_read = rules_read && !screened && !setup_spent(event, &call);
     let discharged = exec.discharge(&mut call, &mut ladder_fx, event, source_leg_id);
+    refused_invite::confirm(&mut call, event, source_leg_id, now_ms);
     let fx = &mut ladder_fx;
     let resent = exec.resend_overtaken(&mut call, fx, event, source_leg_id, &mut resolved);
     let held = exec.hold_refused_reinvite(&mut call, fx, event, source_leg_id, &resolved);
@@ -357,19 +359,23 @@ fn chain_turn(
     // the turn ended, is PRACKed by the engine whatever the rules made of it
     // (RFC 3262 §4).
     exec.settle_owed_pracks(&mut result.call, &mut result.effects, Owed::Call, Settle::TurnEnd);
+    refused_invite::note_sent(&mut result, now_ms);
     // The turn's lifecycle closes over what every layer above made of it.
     close_turn(fw.rules, &start, result, &mut exec)
 }
 
 /// `result`, the turn's outcome on `before`, finalized and held to the
-/// invariants the framework enforces, what it meets noted on `notes`.
+/// invariants the framework enforces, what it meets noted on `notes`. The
+/// refusals of a peer's INVITE it sends await their ACKs from `now_ms`
+/// ([`refused_invite::note_sent`]).
 pub fn enforced(
     fw: &Framework<'_>,
     before: &Call,
-    result: HandlerResult,
+    mut result: HandlerResult,
     now_ms: i64,
     notes: &mut TurnNotes,
 ) -> HandlerResult {
+    refused_invite::note_sent(&mut result, now_ms);
     crate::rules::invariants::enforce(
         fw.obligations,
         before,

@@ -81,6 +81,15 @@ pub struct PeerDialog {
     pub peer_tag: String,
 }
 
+/// The peer's INVITE numbered `cseq` that this side answered with a final of
+/// 300 or more, whose ACK its server transaction awaits until `ack_by_ms`,
+/// the instant Timer H ends that wait (RFC 3261 §17.2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedInvite {
+    pub cseq: i64,
+    pub ack_by_ms: i64,
+}
+
 /// The two tags that name a dialog within its leg (RFC 3261 §12): with the
 /// leg's Call-ID, the dialog ID.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -146,6 +155,12 @@ pub struct Dialog {
     /// caller-facing dialog, or a relayed re-INVITE's. The discharging ACK,
     /// the give-up or the call's end closes it.
     pub answered_invite: Option<RequestRecord>,
+    /// The INVITE the peer sent on the dialog that this side answered with a
+    /// final of 300 or more, while its server transaction awaits the ACK
+    /// (RFC 3261 §17.2.1): this side initiates no INVITE on the dialog until
+    /// that ACK arrives or Timer H passes (§14.1 rule 2).
+    #[serde(default)]
+    pub refused_invite: Option<RefusedInvite>,
     /// Under the `fake-prack` strategy, the description a 2xx without one gives
     /// the caller: the reliable 18x's answer, or her offer answered from the
     /// latest early UPDATE offer.
@@ -221,6 +236,7 @@ impl Dialog {
             sent_invite: None,
             untaken_invite: None,
             answered_invite: None,
+            refused_invite: None,
             cached_sdp: None,
             sdp_session: None,
             owed_answer: None,

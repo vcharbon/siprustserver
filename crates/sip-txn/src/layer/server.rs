@@ -121,6 +121,28 @@ impl Owner {
         buf
     }
 
+    /// Mark the server INVITE transaction `msg` answers as handing up the ACK
+    /// of the non-2xx final `msg` is: its consumer may initiate its own
+    /// INVITE on the dialog only once that ACK confirms the transaction
+    /// (RFC 3261 §14.1 rule 2).
+    pub(super) fn await_refusal_ack(&mut self, msg: &SipResponse) {
+        let refusal = msg.status() >= 300 && *msg.cseq().method() == Method::Invite;
+        let Some(id) = ServerTxnId::of_response(msg).filter(|_| refusal) else { return };
+        if let Some(txn) = self.server_mut(id) {
+            txn.hands_up_refusal_ack = true;
+        }
+    }
+
+    /// Hand up `req`, received from `src` as `datagram`: the ACK that moved a
+    /// server INVITE transaction from Completed to Confirmed, its final sent
+    /// awaiting it ([`await_refusal_ack`](Self::await_refusal_ack)): the TU may
+    /// initiate its own INVITE on the dialog from then on (RFC 3261 §14.1
+    /// rule 2). The ACK of any other non-2xx final ends at its transaction.
+    fn hand_up_refusal_ack(&mut self, req: SipRequest, src: SocketAddr, datagram: Bytes) {
+        let event = self.upward(req, src, datagram);
+        self.emit(event);
+    }
+
     /// Park the Completed INVITE server txn `id` names in Confirmed for
     /// Timer I (RFC 3261 §17.2.1): the ACK ends Timer G, Timer I replaces
     /// Timer H, and the branch keeps absorbing ACK retransmissions and
@@ -186,7 +208,12 @@ impl Owner {
     /// stamped or judged, and before any transaction opens. An out-of-dialog
     /// OPTIONS under `stateless_options` opens no transaction: a signed probe
     /// rides the keepalive lane, any other the lane its request names. An ACK a 2xx's
-    /// Accepted transaction matches rides the event queue.
+    /// Accepted transaction matches rides the event queue, and so does the
+    /// ACK that confirms a non-2xx final its consumer sent awaiting that ACK
+    /// (RFC 3261 §17.2.1): the TU may
+    /// initiate its own INVITE on the dialog only from then on (§14.1 rule 2).
+    /// Its copies in Confirmed, and the ACK of a non-2xx final its consumer
+    /// sent awaiting no ACK, are absorbed.
     pub(super) async fn handle_inbound_request(
         &mut self,
         endpoint: &dyn UdpEndpoint,
@@ -207,9 +234,12 @@ impl Owner {
                     match (existing.state, existing.last_response_status) {
                         // A retransmitted ACK in Confirmed — absorbed (§17.2.1).
                         (TxnState::Confirmed, _) => return,
-                        // ACK for non-2xx (3xx-6xx) — absorb, hold for Timer I.
                         (TxnState::Completed, Some(s)) if s >= 300 => {
+                            let hands_up = existing.hands_up_refusal_ack;
                             self.hold_for_timer_i(id);
+                            if hands_up {
+                                self.hand_up_refusal_ack(req, src, datagram);
+                            }
                             return;
                         }
                         // An ACK for the 2xx (RFC 6026 §8.7): passed up, every

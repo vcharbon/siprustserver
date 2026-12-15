@@ -4,7 +4,8 @@
 //! the image of a leg's dialling INVITE, which every dialog it created reads.
 
 use crate::model::{
-    Call, Dialog, DialogId, InviteExchange, Leg, RequestRecord, RetainedEmission, SentRequest,
+    Call, Dialog, DialogId, InviteExchange, Leg, RefusedInvite, RequestRecord, RetainedEmission,
+    SentRequest,
 };
 
 use super::lens::{update_dialog, update_leg};
@@ -265,4 +266,45 @@ pub fn hold_answered_2xx(d: &mut Dialog, cseq: i64, answer: crate::model::Unacke
     }
     d.drop_answered_invite();
     d.answered_invite = Some(record);
+}
+
+/// Note on `leg_id`'s dialog `id` that this side answered the peer's INVITE
+/// numbered `cseq` with a final of 300 or more: its ACK is awaited until
+/// `ack_by_ms`, the end of Timer H (RFC 3261 §17.2.1). Only a confirmed
+/// dialog notes it: a dialling INVITE's refusal ends its early dialogs.
+/// Whether it was noted.
+pub fn note_refused_invite(
+    call: &mut Call,
+    leg_id: &str,
+    id: &DialogId,
+    cseq: i64,
+    ack_by_ms: i64,
+) -> bool {
+    let mut noted = false;
+    update_dialog(call, leg_id, id, |d| {
+        if d.is_confirmed() {
+            d.refused_invite = Some(RefusedInvite { cseq, ack_by_ms });
+            noted = true;
+        }
+    });
+    noted
+}
+
+/// The peer's ACK on `leg_id`'s dialog `id`, numbered `cseq`, confirms the
+/// refusal [`note_refused_invite`] noted there with that number (RFC 3261
+/// §17.2.1): the dialog no longer awaits it.
+pub fn confirm_refused_invite(call: &mut Call, leg_id: &str, id: &DialogId, cseq: i64) {
+    update_dialog(call, leg_id, id, |d| {
+        d.refused_invite = d.refused_invite.filter(|r| r.cseq != cseq);
+    })
+}
+
+/// Drop every refusal whose ACK wait ended by `now_ms` (Timer H, RFC 3261
+/// §17.2.1): its server transaction is terminated.
+pub fn expire_refused_invites(call: &mut Call, now_ms: i64) {
+    for leg in std::iter::once(&mut call.a_leg).chain(call.b_legs.iter_mut()) {
+        for d in leg.dialogs.iter_mut() {
+            d.refused_invite = d.refused_invite.filter(|r| r.ack_by_ms > now_ms);
+        }
+    }
 }

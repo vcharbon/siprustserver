@@ -66,8 +66,8 @@ callee's 200, which may overtake the caller's ACK of the promoted 200: the resyn
 in the promotion's state (`PendingResync`) and leaves on that ACK (`promote-resync-on-a-ack`).
 The transfer's a-realign, due while the originator's dialog awaits an ACK, waits the same way
 in the transfer state and leaves on that ACK (`transfer-a-realign-on-ack`), bounded by its
-re-INVITE watchdog. The ACK is hers, of a 2xx this side sent her, or her peer's, of her 2xx to
-his re-INVITE, which this side relays to her. The release reroute's a-realign waits the same
+re-INVITE watchdog. The ACK is hers, of a 2xx this side sent her or of its refusal of her
+re-INVITE (§5), or her peer's, of her 2xx to his re-INVITE, which this side relays to her. The release reroute's a-realign waits the same
 way in the reroute state (`reroute-a-realign-on-ack`), bounded by the reroute guard. Until the
 a-realign leaves, no response of hers answers it. A refusal met later is a rule defect,
 ticketed on its own.
@@ -89,6 +89,19 @@ there still unanswered draws the other party's UPDATE a 500 (RFC 3311 §5.2), an
 nothing else. A description in any other method offers nothing. The executor does not refuse this stack's own re-INVITE
 toward a party whose UPDATE offer it relayed and has not answered; a rule asking for one is
 owed the wait for that final, which §3's producers do not make (they wait for an ACK only).
+
+### §5 A refusal awaiting its ACK holds this side's own INVITE
+
+A final of 300 or more this side sends to the peer's INVITE on a confirmed dialog leaves its
+server transaction Completed until the peer's ACK confirms it (RFC 3261 §17.2.1), and until
+then this side initiates no INVITE there (§14.1 rule 2). The turn that sends it notes it on
+the dialog (`Dialog::refused_invite`, `call::helpers::refusal_unacknowledged`) and sends it
+through the transaction layer's `send_refusal_awaiting_ack`, whose transaction hands that ACK
+up once. The ACK clears the note before any rule reads it; a turn past Timer H drops it. The
+ACK of any other non-2xx final, the router's own included, ends at its transaction. The
+peer's next INVITE meets no glare for it. The executor does not refuse this side's re-INVITE
+for it: §3's producers wait for that ACK, and any other producer asking for one is owed the
+same wait.
 
 ## Consequences
 

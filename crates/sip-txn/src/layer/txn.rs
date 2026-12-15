@@ -236,6 +236,7 @@ impl Transaction {
     /// once. `lifetime` comes from `layer::lifetime`, which arms it.
     pub(super) fn new(head: NewTransaction, lifetime: Lifetime) -> Self {
         Self {
+            hands_up_refusal_ack: false,
             id: head.id,
             kind: head.kind,
             method: head.method,
@@ -496,4 +497,8 @@ pub(super) struct Transaction {
     /// not left this node, so the first copy of the INVITE draws it (RFC
     /// 6026 §7.1 has an Accepted transaction absorb every other copy).
     pub(super) unsent_2xx: bool,
+    /// On a server INVITE: its consumer sent its non-2xx final awaiting the
+    /// ACK that confirms it (RFC 3261 §14.1 rule 2), so that ACK is handed up
+    /// ([`TransactionLayer::send_refusal_awaiting_ack`](crate::TransactionLayer::send_refusal_awaiting_ack)).
+    pub(super) hands_up_refusal_ack: bool,
 }

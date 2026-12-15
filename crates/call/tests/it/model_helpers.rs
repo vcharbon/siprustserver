@@ -626,6 +626,35 @@ fn every_open_invite_transaction_mark_makes_a_newcomer_glare() {
     assert!(invite_transaction_open(&owes_ack));
 }
 
+/// RFC 3261 §14.1 rule 2: a refusal this side sent to the peer's re-INVITE
+/// holds this side's next INVITE on the dialog until the ACK naming that
+/// re-INVITE's number arrives, or Timer H ends the wait; it opens no INVITE
+/// transaction the peer's next INVITE would meet.
+#[test]
+fn a_refusal_holds_this_sides_next_invite_until_its_ack_or_timer_h() {
+    let mut call = representative_call();
+    let leg = call.b_legs[0].leg_id.clone();
+    let before = invite_in_progress(&call, &leg, &b_id());
+    let glare_before = invite_glare(&call, &leg, Some(&b_id()));
+    assert_eq!(refusal_unacknowledged(&call, &leg, &b_id()), None, "no refusal awaits its ACK");
+
+    assert!(note_refused_invite(&mut call, &leg, &b_id(), 4012, 32_000), "a confirmed dialog");
+    assert_eq!(refusal_unacknowledged(&call, &leg, &b_id()), Some(4012));
+    assert_eq!(invite_in_progress(&call, &leg, &b_id()), before, "no INVITE transaction opens");
+    let glare = invite_glare(&call, &leg, Some(&b_id()));
+    assert_eq!(glare, glare_before, "the peer's next INVITE meets nothing new");
+    confirm_refused_invite(&mut call, &leg, &b_id(), 4011);
+    expire_refused_invites(&mut call, 31_999);
+    let still = refusal_unacknowledged(&call, &leg, &b_id());
+    assert_eq!(still, Some(4012), "another ACK, before Timer H");
+    confirm_refused_invite(&mut call, &leg, &b_id(), 4012);
+    assert_eq!(refusal_unacknowledged(&call, &leg, &b_id()), None, "its ACK confirms it");
+
+    assert!(note_refused_invite(&mut call, &leg, &b_id(), 4014, 32_000));
+    expire_refused_invites(&mut call, 32_000);
+    assert_eq!(refusal_unacknowledged(&call, &leg, &b_id()), None, "Timer H ends the wait");
+}
+
 /// A released call leaves, per shown dialog, the provisionals a PRACK still
 /// draws 200 for, under that dialog's Call-ID: one its party acknowledged
 /// draws 481 instead, and an unknown tag is an a-facing fork tag, the a-leg's

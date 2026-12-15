@@ -100,8 +100,9 @@ impl fmt::Display for InviteInProgress {
 /// What holds an INVITE transaction in progress on `leg_id`'s dialog `id`,
 /// in either direction (RFC 3261 §14.1): one open on the dialog
 /// ([`invite_transaction_open`]), else the peer's INVITE this side has sent
-/// no final to ([`sender_invite_unanswered`]). `None`: this side may
-/// initiate an INVITE on the dialog.
+/// no final to ([`sender_invite_unanswered`]). `None`: this side may initiate
+/// an INVITE on the dialog, once no refusal of the peer's INVITE awaits its
+/// ACK there ([`refusal_unacknowledged`]).
 pub fn invite_in_progress(call: &Call, leg_id: &str, id: &DialogId) -> Option<InviteInProgress> {
     let d = named_dialog(call, leg_id, Some(id))?;
     if let Some(waiting) = d.retry_waits.as_ref() {
@@ -122,6 +123,16 @@ pub fn invite_in_progress(call: &Call, leg_id: &str, id: &DialogId) -> Option<In
         return Some(InviteInProgress::AnsweredUnacknowledged { cseq: answered.inbound_cseq });
     }
     sender_invite_unanswered(call, leg_id, Some(id)).then_some(InviteInProgress::PeerUnanswered)
+}
+
+/// The CSeq of the peer's INVITE on `leg_id`'s dialog `id` that this side
+/// refused with a final of 300 or more and whose ACK has not arrived
+/// ([`Dialog::refused_invite`]): its server transaction is not Confirmed,
+/// so this side's own INVITE there waits (RFC 3261 §14.1 rule 2). A service
+/// that parks its re-INVITE reads it beside [`invite_in_progress`]; it holds
+/// nothing of the peer's next INVITE.
+pub fn refusal_unacknowledged(call: &Call, leg_id: &str, id: &DialogId) -> Option<i64> {
+    named_dialog(call, leg_id, Some(id))?.refused_invite.map(|r| r.cseq)
 }
 
 /// Whether an INVITE from `source_leg_id`'s peer, on its dialog `source`,

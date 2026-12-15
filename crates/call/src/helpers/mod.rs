@@ -79,17 +79,18 @@ pub use decision_log::mark_decision;
 pub use dialog::{
     advance_peer_cseq, bump_our_cseq, cache_sdp_on_leg_dialog, cached_sdp_for_leg_dialog,
     invite_glare, invite_in_progress, invite_transaction_open, own_request_offer_unanswered,
-    peer_update_pending, request_offer_unanswered, sender_invite_unacknowledged,
-    sender_invite_unanswered, InviteInProgress,
+    peer_update_pending, refusal_unacknowledged, request_offer_unanswered,
+    sender_invite_unacknowledged, sender_invite_unanswered, InviteInProgress,
 };
 pub use earlier_acks::{earlier_ack, earlier_ack_mut};
 pub use instants::shift_instants;
 pub use invite_records::{
     answered_2xx, answered_2xx_mut, close_rejected_invite_round, close_untaken_invite,
-    end_invite_at_timer_b, hold_answered_2xx, invite_awaits_final, invite_image, invite_relay,
-    invite_round_ended, invite_taken, invite_untaken, leave_invite_relay, offer_owed_in_ack,
-    open_sent_invite, relayed_ack_owed, relayed_invite_pending, retain_ack_branch,
-    retain_emitted_ack, sent_exchange, sent_exchange_mut, sent_invite_image, set_awaited_ack_cseq,
+    confirm_refused_invite, end_invite_at_timer_b, expire_refused_invites, hold_answered_2xx,
+    invite_awaits_final, invite_image, invite_relay, invite_round_ended, invite_taken,
+    invite_untaken, leave_invite_relay, note_refused_invite, offer_owed_in_ack, open_sent_invite,
+    relayed_ack_owed, relayed_invite_pending, retain_ack_branch, retain_emitted_ack, sent_exchange,
+    sent_exchange_mut, sent_invite_image, set_awaited_ack_cseq,
 };
 pub use leg::{
     add_b_leg, callee_dialog, callee_dialog_mut, caller_answered, caller_dialog, caller_dialog_mut,
