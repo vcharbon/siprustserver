@@ -145,43 +145,45 @@ async fn the_orphan_bye_cseq_is_above_an_early_prack() {
     assert!(bye.cseq().seq() > 2, "BYE CSeq {} not above the PRACK's 2", bye.cseq().seq());
 }
 
-/// The peer's BYE on the dialog `tag` opened, addressed to the call `call_ref`
-/// in its Request-URI as an in-dialog request reaching this node carries it.
-fn peer_bye(call_ref: &str, call_id: &str, tag: &str) -> Vec<u8> {
+/// The peer's `method` request on the dialog `tag` opened, addressed to the
+/// call `call_ref` in its Request-URI as an in-dialog request reaching this
+/// node carries it.
+fn peer_request(method: &str, call_ref: &str, call_id: &str, tag: &str) -> Vec<u8> {
     let call_ref = sip_message::param_codec::encode_param(call_ref);
     format!(
-        "BYE sip:b2bua@127.0.0.1:15071;callRef={call_ref} SIP/2.0\r\n\
-         Via: SIP/2.0/UDP {PEER};branch=z9hG4bK-peer-bye-{tag}\r\n\
+        "{method} sip:b2bua@127.0.0.1:15071;callRef={call_ref} SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {PEER};branch=z9hG4bK-peer-{method}-{tag}\r\n\
          Max-Forwards: 70\r\n\
          From: <sip:bob@192.0.2.20:5060>;tag={tag}\r\n\
          To: <sip:b2bua@127.0.0.1:15071>;tag=b2bua-b-1\r\n\
          Call-ID: {call_id}\r\n\
-         CSeq: 1 BYE\r\n\
+         CSeq: 1 {method}\r\n\
          Content-Length: 0\r\n\r\n"
     )
     .into_bytes()
 }
 
-/// The final `status` to [`peer_bye`].
-fn peer_bye_answer(status: u16, call_id: &str, tag: &str) -> sip_message::SipResponse {
+/// The final `status` to the [`peer_request`] of `method`.
+fn peer_answer(method: &str, status: u16, call_id: &str, tag: &str) -> sip_message::SipResponse {
     parse_response(
         format!(
             "SIP/2.0 {status} Answer\r\n\
-             Via: SIP/2.0/UDP {PEER};branch=z9hG4bK-peer-bye-{tag}\r\n\
+             Via: SIP/2.0/UDP {PEER};branch=z9hG4bK-peer-{method}-{tag}\r\n\
              From: <sip:bob@192.0.2.20:5060>;tag={tag}\r\n\
              To: <sip:b2bua@127.0.0.1:15071>;tag=b2bua-b-1\r\n\
              Call-ID: {call_id}\r\n\
-             CSeq: 1 BYE\r\n\
+             CSeq: 1 {method}\r\n\
              Content-Length: 0\r\n\r\n"
         )
         .as_bytes(),
     )
 }
 
-/// An initial INVITE's 2xx taken by the call, unACKed; the peer's BYE on its
-/// dialog answered `status`; then the call released and the 2xx repeated by
-/// the UAS that awaits its ACK (RFC 3261 §13.3.1.4): what the layer sends.
-async fn a_2xx_repeated_after_the_peers_bye(status: u16, id: &str) -> Vec<SipMessage> {
+/// An initial INVITE's 2xx taken by the call, unACKed; the peer's `method`
+/// request on its dialog answered `status`; then the call released and the
+/// 2xx repeated by the UAS that awaits its ACK (RFC 3261 §13.3.1.4): what the
+/// layer sends.
+async fn a_2xx_repeated_after_the_peers(method: &str, status: u16, id: &str) -> Vec<SipMessage> {
     let mut stack = Stack::build(5, 64, 64).await;
     let call_ref = format!("self|call-{id}");
     let (call_id, branch, tag) = (format!("callid-{id}"), format!("z9hG4bK-{id}"), "t-bye");
@@ -192,10 +194,11 @@ async fn a_2xx_repeated_after_the_peers_bye(status: u16, id: &str) -> Vec<SipMes
     stack.drain_peer();
     let _ = stack.drain_events();
 
-    stack.inject(&peer_bye(&call_ref, &call_id, tag)).await;
+    stack.inject(&peer_request(method, &call_ref, &call_id, tag)).await;
     elapse_ms(20).await;
     let _ = stack.drain_events();
-    stack.txn.send_response(peer_bye_answer(status, &call_id, tag), addr(PEER)).await.unwrap();
+    let answer = peer_answer(method, status, &call_id, tag);
+    stack.txn.send_response(answer, addr(PEER)).await.unwrap();
     elapse_ms(20).await;
     stack.drain_peer();
 
@@ -209,7 +212,7 @@ async fn a_2xx_repeated_after_the_peers_bye(status: u16, id: &str) -> Vec<SipMes
 /// ended, answered 200, draws its ACK and no BYE of this side.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_on_a_dialog_the_peers_bye_ended_is_acked_and_draws_no_bye() {
-    let out = a_2xx_repeated_after_the_peers_bye(200, "PB1").await;
+    let out = a_2xx_repeated_after_the_peers("BYE", 200, "PB1").await;
     assert_eq!(reqs(&out, "ACK").len(), 1, "the repeat is ACKed: {out:?}");
     assert!(reqs(&out, "BYE").is_empty(), "the peer's BYE already ended the dialog: {out:?}");
 }
@@ -218,9 +221,19 @@ async fn a_2xx_on_a_dialog_the_peers_bye_ended_is_acked_and_draws_no_bye() {
 /// it still draws its ACK and the BYE of the dialog nothing holds.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_after_a_refused_peer_bye_is_acked_and_byed() {
-    let out = a_2xx_repeated_after_the_peers_bye(500, "PB2").await;
+    let out = a_2xx_repeated_after_the_peers("BYE", 500, "PB2").await;
     assert_eq!(reqs(&out, "ACK").len(), 1, "the repeat is ACKed: {out:?}");
     assert_eq!(reqs(&out, "BYE").len(), 1, "the dialog is still up: {out:?}");
+}
+
+/// A peer's INFO answered 200 ends no dialog: only a 2xx to a BYE does (RFC
+/// 3261 §15.1.2). The 2xx repeated after it still draws its ACK and the BYE of
+/// the dialog nothing holds.
+#[tokio::test(start_paused = true)]
+async fn a_2xx_after_an_answered_peer_info_is_acked_and_byed() {
+    let out = a_2xx_repeated_after_the_peers("INFO", 200, "PB3").await;
+    assert_eq!(reqs(&out, "ACK").len(), 1, "the repeat is ACKed: {out:?}");
+    assert_eq!(reqs(&out, "BYE").len(), 1, "the INFO left the dialog up: {out:?}");
 }
 
 const FRONT: &str = "192.0.2.77:5060";
