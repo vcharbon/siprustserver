@@ -11,7 +11,7 @@
  * read (`recorded-datagrams.ts`), stored nowhere, served for download under
  * the cell's name.
  */
-import { Bundle } from "@sip/contracts"
+import { Bundle, Wire } from "@sip/contracts"
 import { Effect, Layer } from "effect"
 import * as Context from "effect/Context"
 import { FileSystem } from "effect/FileSystem"
@@ -79,6 +79,9 @@ const LOG = /\.log$/
 
 /** A per-leg recording file, its leg the name. */
 const RECORDING = /^(.+)\.jsonl$/
+
+/** What a failure says: its message, else its text. */
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** One listed trace before its size is read: generated or a file of the bundle. */
 interface Entry {
@@ -149,21 +152,36 @@ export const layer = Layer.effect(
       return entries
     })
 
-    /** The capture of a cell's recording, from its recording, run config, timing and document. */
-    const generatedPcap = Effect.fn("RunTrace.generatedPcap")(function*(dir: string) {
+    /**
+     * The capture of a cell's recording, from its recording, run config, timing
+     * and document; `Unreadable` as `id`, its reason naming the file (and the
+     * recording line) that does not make one. Each line's wire bytes are read
+     * as the line is decoded, so bytes that do not decode name their line too.
+     */
+    const generatedPcap = Effect.fn("RunTrace.generatedPcap")(function*(id: string, dir: string) {
+      const unreadable = (where: string) => (error: unknown) => new Unreadable({ id, reason: `${where}: ${messageOf(error)}` })
+      const text = (file: string) => fs.readFileString(path.join(dir, file)).pipe(Effect.mapError(unreadable(file)))
       const json = (file: string) =>
-        fs.readFileString(path.join(dir, file)).pipe(
-          Effect.flatMap((text) => Effect.try(() => JSON.parse(text) as unknown))
+        text(file).pipe(
+          Effect.flatMap((body) => Effect.try({ try: () => JSON.parse(body) as unknown, catch: unreadable(file) }))
         )
       const legs = new Map<string, ReadonlyArray<Bundle.RecordedMessage>>()
       for (const leg of yield* legsOf(dir)) {
-        const text = yield* fs.readFileString(path.join(dir, "recording", `${leg}.jsonl`))
-        const lines = yield* Effect.try(() =>
-          text.split("\n").filter((line) => line.trim().length > 0).map((line) => JSON.parse(line) as unknown)
-        )
-        legs.set(leg, yield* Effect.forEach(lines, (line) => Bundle.decodeRecordedMessage(line)))
+        const file = `recording/${leg}.jsonl`
+        const messages: Array<Bundle.RecordedMessage> = []
+        for (const [at, line] of (yield* text(file)).split("\n").entries()) {
+          if (line.trim().length === 0) continue
+          const where = `${file} line ${at + 1}`
+          const parsed = yield* Effect.try({ try: () => JSON.parse(line) as unknown, catch: unreadable(where) })
+          const message = yield* Bundle.decodeRecordedMessage(parsed).pipe(Effect.mapError(unreadable(where)))
+          yield* Effect.try({ try: () => Wire.datagramOf(message), catch: unreadable(where) })
+          messages.push(message)
+        }
+        legs.set(leg, messages)
       }
-      const runConfig = yield* json("run-config.json").pipe(Effect.flatMap(Bundle.decodeRunConfig))
+      const runConfig = yield* json("run-config.json").pipe(
+        Effect.flatMap((config) => Bundle.decodeRunConfig(config).pipe(Effect.mapError(unreadable("run-config.json"))))
+      )
       const timing = yield* json("timing.json").pipe(
         Effect.flatMap(Bundle.decodeRunTiming),
         Effect.orElseSucceed(() => undefined)
@@ -178,7 +196,7 @@ export const layer = Layer.effect(
         timing,
         endpointOfLeg: RecordedDatagrams.endpointOfLegOf(seating)
       })
-      return yield* Pcapng.encode(datagrams)
+      return yield* Pcapng.encode(datagrams).pipe(Effect.mapError(unreadable("recording")))
     })
 
     const list = Effect.fn("RunTrace.list")(function*(
@@ -190,7 +208,7 @@ export const layer = Layer.effect(
       const found: Trace[] = []
       for (const entry of yield* entriesOf(dir)) {
         const bytes = entry.generated
-          ? yield* generatedPcap(dir).pipe(
+          ? yield* generatedPcap(`${capture}/${run}/${cell}/${entry.file}`, dir).pipe(
             Effect.map((pcap) => pcap.length),
             Effect.orElseSucceed(() => 0)
           )
@@ -212,9 +230,7 @@ export const layer = Layer.effect(
       if (entry === undefined) return yield* new NotFound({ id })
       if (entry.generated) {
         return {
-          bytes: yield* generatedPcap(dir).pipe(
-            Effect.mapError((error) => new Unreadable({ id, reason: error.message }))
-          ),
+          bytes: yield* generatedPcap(id, dir),
           download: { filename: `${cell}.pcapng`, contentType: Pcapng.CONTENT_TYPE }
         } satisfies Served
       }

@@ -82,4 +82,31 @@ describe("the datagrams of a run's recording", () => {
       "C seq 2 [0:0:0:0:0:0:0:1]:5060 > [2001:db8:0:0:0:0:0:20]:5080 @40"
     ])
   })
+
+  it("seats a leg alone on its endpoint at its bound socket before any is synthesized, and reads no sent-by off a response", () => {
+    const legs = new Map([
+      ["A", [
+        line(1, "in", 10, request("INVITE", "192.0.2.30:5070")),
+        line(2, "out", 20, response("100 Trying", "192.0.2.30:5070"))
+      ]],
+      ["B", [
+        line(1, "in", 30, request("OPTIONS", "127.0.0.1:5080")),
+        line(2, "out", 40, response("200 OK", "127.0.0.1:5080"))
+      ]],
+      ["C", [line(1, "out", 50, request("INVITE", "127.0.0.1:5061"))]]
+    ])
+    const datagrams = RecordedDatagrams.datagramsOf({
+      legs,
+      config: { route_target: "127.0.0.1:5080", endpoint_addresses: { ep0: "127.0.0.1:5060", ep1: "127.0.0.1:5061" } },
+      timing: undefined,
+      endpointOfLeg: new Map([["A", "ep0"], ["B", "ep0"], ["C", "ep1"]])
+    })
+    expect(flow(datagrams)).toEqual([
+      "A seq 1 127.0.0.1:5080 > 127.0.0.1:5060 @10",
+      "A seq 2 127.0.0.1:5060 > 127.0.0.1:5080 @20",
+      "B seq 1 127.0.0.1:5080 > 127.0.0.1:5062 @30",
+      "B seq 2 127.0.0.1:5062 > 127.0.0.1:5080 @40",
+      "C seq 1 127.0.0.1:5061 > 127.0.0.1:5080 @50"
+    ])
+  })
 })

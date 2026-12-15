@@ -11,7 +11,9 @@
  * alone never places a line.
  *
  * Every leg gets a socket of its own, none the peer's and none with port 0.
- * Taken in leg-name order, the first of these no earlier leg holds:
+ * In leg-name order, each leg takes the first of rules 1 and 2 that names a
+ * socket no earlier leg holds; then, in the same order, each leg left takes
+ * rule 3:
  * 1. the address the run bound the leg's endpoint at (`endpoint_addresses`),
  *    where its port is not 0 and no other leg sits on that endpoint;
  * 2. the sent-by of the top Via of the leg's first `out` request, where it is
@@ -66,7 +68,7 @@ const UNPLACED_PEER: Pcapng.Socket = { ip: Uint8Array.of(198, 51, 100, 1), port:
 const DOCUMENTATION_IPV4 = Uint8Array.of(192, 0, 2, 1)
 const DOCUMENTATION_IPV6 = Uint8Array.of(0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)
 
-/** The datagrams of `run`, in time order, each from its sender's socket to its receiver's. */
+/** The datagrams of `run`, in time order, each from its sender's socket to its receiver's; a line whose bytes do not decode (`Wire.datagramOf`) throws. */
 export const datagramsOf = (run: RunWire): ReadonlyArray<Pcapng.Datagram> => {
   const target = socketOf(run.config.route_target)
   const peer = target === undefined || target.port === 0 ? UNPLACED_PEER : target
@@ -88,22 +90,34 @@ export const datagramsOf = (run: RunWire): ReadonlyArray<Pcapng.Datagram> => {
   })
 }
 
-/** Each leg's socket, by the rule the module states. */
+/**
+ * Each leg's socket, by the rule the module states: every leg the first two
+ * rules place is placed before any socket is synthesized, so a synthesized
+ * socket never takes one a later leg states.
+ */
 const legSocketsOf = (run: RunWire, peer: Pcapng.Socket): ReadonlyMap<string, Pcapng.Socket> => {
   const taken = new Set([keyOf(peer)])
   const sockets = new Map<string, Pcapng.Socket>()
   const legs = [...run.legs.keys()].sort(compareNames)
   const seated = (endpoint: string) => legs.filter((leg) => run.endpointOfLeg.get(leg) === endpoint).length
-  for (const leg of legs) {
+  const claims = legs.map((leg) => {
     const endpoint = run.endpointOfLeg.get(leg)
     const boundAt = endpoint === undefined ? undefined : run.config.endpoint_addresses?.[endpoint]
     const bound = boundAt === undefined ? undefined : socketOf(boundAt)
     const stated = endpoint !== undefined && seated(endpoint) === 1 ? bound : undefined
     const sentBy = sentByOf(run.legs.get(leg) ?? [])
-    const socket = [stated, sentBy].find((one) => one !== undefined && one.port !== 0 && !taken.has(keyOf(one))) ??
-      synthesized(bound ?? sentBy, peer, taken)
+    return { leg, own: bound ?? sentBy, candidates: [stated, sentBy] }
+  })
+  const take = (leg: string, socket: Pcapng.Socket) => {
     taken.add(keyOf(socket))
     sockets.set(leg, socket)
+  }
+  for (const { leg, candidates } of claims) {
+    const socket = candidates.find((one) => one !== undefined && one.port !== 0 && !taken.has(keyOf(one)))
+    if (socket !== undefined) take(leg, socket)
+  }
+  for (const { leg, own } of claims) {
+    if (!sockets.has(leg)) take(leg, synthesized(own, peer, taken))
   }
   return sockets
 }

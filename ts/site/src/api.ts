@@ -419,7 +419,7 @@ export const TriageTrace = Schema.Struct({
   kind: Schema.Literals(["sip", "http", "pcap", "log"])
 })
 
-/** A generated trace its cell's bundle does not make: the reason, the datagram it names where one is at fault. */
+/** A generated trace its cell's bundle does not make: the reason, naming the bundle file (and recording line or datagram) at fault. */
 export class TraceUnreadable extends Schema.TaggedError<TraceUnreadable>()("Site.TraceUnreadable", {
   id: Schema.String,
   reason: Schema.String

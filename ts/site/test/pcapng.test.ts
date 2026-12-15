@@ -72,6 +72,8 @@ describe("pcapng encoding of UDP datagrams", () => {
 
     const ip4 = packets[0]!.packet
     expect(ip4[0]).toBe(0x45)
+    expect([...ip4.subarray(2, 4)]).toEqual(word16(20 + 8 + invite.length))
+    expect(ip4.length).toBe(20 + 8 + invite.length)
     expect(ip4[9]).toBe(17)
     expect(onesSum(ip4.subarray(0, 20))).toBe(0xffff)
     expect([...ip4.subarray(12, 16)]).toEqual([...v4.ip])
@@ -83,6 +85,8 @@ describe("pcapng encoding of UDP datagrams", () => {
 
     const ip6 = packets[1]!.packet
     expect(ip6[0]! >> 4).toBe(6)
+    expect([...ip6.subarray(4, 6)]).toEqual(word16(8 + ok.length))
+    expect(ip6.length).toBe(40 + 8 + ok.length)
     expect(ip6[6]).toBe(17)
     expect([...ip6.subarray(8, 24)]).toEqual([...peer6.ip])
     expect([...ip6.subarray(24, 40)]).toEqual([...v6.ip])
