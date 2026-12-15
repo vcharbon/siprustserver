@@ -59,7 +59,8 @@ impl ActionExecutor<'_> {
     ///
     /// A BYE states, first found: the firing rule's `SIP;cause=…` value, the
     /// releasing peer's own `Reason` where the peer asked for the teardown,
-    /// else the deployment's `own_release_reason` (RFC 3326 §2: each is its
+    /// else the deployment's own cause for the cause the termination record
+    /// names (`own_release_reason`, RFC 3326 §2: each is its
     /// sender's statement). No `Reason` reaches a media leg.
     pub(super) fn begin_termination(
         &mut self,
@@ -86,6 +87,7 @@ impl ActionExecutor<'_> {
         // ("BYE"/"CANCEL"/"481"); those are not RFC 3326 values and are not
         // emitted on the wire.
         let reason_header = reason.filter(|r| r.trim_start().starts_with("SIP"));
+        let ended_under = call.termination.as_ref().map(|t| t.cause);
         // a-leg ∪ b-legs, in that order.
         let legs: Vec<(String, LegState, bool, bool)> = std::iter::once(&call.a_leg)
             .chain(call.b_legs.iter())
@@ -99,7 +101,7 @@ impl ActionExecutor<'_> {
             match state {
                 LegState::Confirmed => {
                     let relayed = relayed(&Method::Bye, &id);
-                    let reason = reason_header.or_else(|| own_release_reason(ctx));
+                    let reason = reason_header.or_else(|| own_release_reason(ctx, ended_under));
                     self.send_bye(call, fx, &id, reason, relayed, hops);
                     super::dialog_end::end_dialogs(call, ctx, &id, LegEnd::OurByeSent);
                 }
@@ -184,7 +186,7 @@ impl ActionExecutor<'_> {
                 // A release no peer asked for states the deployment's cause
                 // where the rule states none (RFC 3326 §2).
                 let stated_reason = stated.iter().any(|h| HeaderName::Reason.matches(&h.name));
-                let own = own_release_reason(ctx).filter(|_| !stated_reason);
+                let own = own_release_reason(ctx, None).filter(|_| !stated_reason);
                 self.send_bye(call, fx, leg_id, own, Relayed::headers(stated), None);
                 super::dialog_end::end_dialogs(call, ctx, leg_id, LegEnd::OurByeSent);
             }
@@ -314,13 +316,25 @@ impl ActionExecutor<'_> {
     }
 }
 
-/// The deployment's `own_release_reason` for a teardown in this turn: `None`
-/// where a peer asked for it (its BYE or CANCEL is the turn's event), whose
-/// own `Reason` is the one relayed.
-pub(super) fn own_release_reason<'a>(ctx: &RuleContext<'a>) -> Option<&'a str> {
+/// The deployment's own `Reason` for a teardown in this turn, the call having
+/// ended under `ended_under`: the `own_release_reason_by_cause` entry naming
+/// that cause, else `own_release_reason`. `None` where a peer asked for it
+/// (its BYE or CANCEL is the turn's event), whose own `Reason` is the one
+/// relayed.
+pub(super) fn own_release_reason<'a>(
+    ctx: &RuleContext<'a>,
+    ended_under: Option<TerminationCause>,
+) -> Option<&'a str> {
     let asked_by_peer = matches!(ctx.event, CallEvent::Cancelled { .. })
         || ctx.request().is_some_and(|r| r.method() == Method::Bye);
-    ctx.config.own_release_reason.as_deref().filter(|_| !asked_by_peer)
+    if asked_by_peer {
+        return None;
+    }
+    let config = ctx.config;
+    ended_under
+        .and_then(|cause| config.own_release_reason_by_cause.iter().find(|(c, _)| *c == cause))
+        .map(|(_, reason)| reason.as_str())
+        .or(config.own_release_reason.as_deref())
 }
 
 /// A media leg is the dialling service's resource, not a party a release

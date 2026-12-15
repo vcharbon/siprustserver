@@ -147,7 +147,9 @@ impl ActionExecutor<'_> {
 /// The `Reason` (RFC 3326 §2) on the BYE ending a straggler dialog of `leg`
 /// (`leg_id`): the lines the CANCEL this stack sent its INVITE carried, that
 /// BYE ending the dialog in the CANCEL's place; where it sent none or it
-/// stated none, the deployment's own cause; none toward a media leg.
+/// stated none, the deployment's default own cause, whatever ended the call
+/// (the straggler's dialog stands in for a CANCEL, which states no cause of
+/// its own); none toward a media leg.
 fn straggler_release_reason<'a>(
     ctx: &RuleContext<'a>,
     leg: &Leg,
@@ -163,7 +165,7 @@ fn straggler_release_reason<'a>(
         .map(|(name, value)| SipHeader { name: name.into(), value: value.into() })
         .collect();
     if cancelled.is_empty() {
-        (own_release_reason(ctx), Relayed::none())
+        (own_release_reason(ctx, None), Relayed::none())
     } else {
         (None, Relayed::headers(cancelled))
     }

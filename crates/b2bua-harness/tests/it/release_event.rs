@@ -116,6 +116,7 @@ async fn unsubscribed_max_duration_keeps_local_teardown_without_consult() {
                 ReleaseOutcome::Respond(CallReleaseResponse::Release {
                     label: None,
                     service_ext: Default::default(),
+                    headers: Vec::new(),
                 })
             })
             .build(),
@@ -180,6 +181,7 @@ async fn subscribed_release_consults_engine_then_tears_down() {
                 ReleaseOutcome::Respond(CallReleaseResponse::Release {
                     label: Some("hangup".into()),
                     service_ext: Default::default(),
+                    headers: Vec::new(),
                 })
             })
             .build(),
@@ -232,6 +234,66 @@ async fn subscribed_release_consults_engine_then_tears_down() {
         cdr.decision_log.iter().map(|m| (m.kind, m.label.as_deref())).collect();
     assert_eq!(marks, vec![(DecisionKind::Route, None), (DecisionKind::Release, Some("hangup"))]);
     assert_eq!(max_duration.unwrap().decision_ordinal, 2);
+
+    let _ = h.finish().await;
+}
+
+// ── 2b. subscribed + Release stating a Reason → each BYE states it ─────────
+
+/// The deployment's own release cause in [`release_stating_a_reason_rides_each_bye`].
+const OWN_CAUSE: &str = "Q.850;cause=16";
+/// The cause the release decision states there.
+const DECIDED_CAUSE: &str = "Q.850;cause=31";
+
+fn reasons(req: &sip_message::SipRequest) -> Vec<String> {
+    req.raw_text(sip_message::header::HeaderName::Reason).map(|v| v.as_str().to_string()).collect()
+}
+
+/// A `Release` stating header lines: each teardown BYE carries them, its
+/// `Reason` in place of the deployment's own cause (RFC 3326 §2).
+#[tokio::test(start_paused = true)]
+async fn release_stating_a_reason_rides_each_bye() {
+    let h = Harness::new("release-subscribed-stated-reason");
+    let alice = h.agent("alice", "127.0.0.1:5067").await;
+    let bob = h.agent("bob", "127.0.0.1:5077").await;
+    let decision = Arc::new(
+        ScriptedDecisionEngine::builder()
+            .fallback(move |_req| NewCallResponse::Route(route_with_cap(5077, true)))
+            .on_release(move |_req| {
+                ReleaseOutcome::Respond(CallReleaseResponse::Release {
+                    label: Some("hangup".into()),
+                    service_ext: Default::default(),
+                    headers: vec![("Reason".into(), DECIDED_CAUSE.into())],
+                })
+            })
+            .build(),
+    );
+    let b2bua = B2buaSut::builder(decision)
+        .tune(|c| {
+            c.keepalive_interval_sec = 3_600;
+            c.reaper_enabled = false;
+            c.own_release_reason = Some(OWN_CAUSE.into());
+        })
+        .start(&h, "b2bua", "127.0.0.1:5087")
+        .await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let _dialog = call.ack().await;
+    bob.receive("ACK").await;
+
+    h.advance(Duration::from_secs(61)).await;
+
+    let mut to_alice = alice.receive("BYE").await;
+    assert_eq!(reasons(to_alice.request()), [DECIDED_CAUSE], "the caller's BYE");
+    to_alice.respond(200, "OK").await;
+    let mut to_bob = bob.receive("BYE").await;
+    assert_eq!(reasons(to_bob.request()), [DECIDED_CAUSE], "the callee's BYE");
+    to_bob.respond(200, "OK").await;
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
 
     let _ = h.finish().await;
 }

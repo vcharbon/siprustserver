@@ -786,9 +786,7 @@ impl CallDecisionEngine for ScriptedDecisionEngine {
     ) -> Result<CallReleaseResponse, CallDecisionError> {
         match &self.release {
             // Unscripted: the trait's back-compat default (local teardown).
-            None => {
-                Ok(CallReleaseResponse::Release { label: None, service_ext: Default::default() })
-            }
+            None => Ok(CallReleaseResponse::plain()),
             Some(f) => match f(&req) {
                 ReleaseOutcome::Respond(resp) => Ok(resp),
                 ReleaseOutcome::Error => {

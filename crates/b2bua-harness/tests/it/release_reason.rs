@@ -199,6 +199,37 @@ async fn an_own_release_states_the_deployments_cause_toward_both_parties() {
     let _report = h.finish().await;
 }
 
+/// The duration cap ends the call under a deployment that states a cause per
+/// termination cause: each BYE states the cap's entry, not the default.
+#[tokio::test(start_paused = true)]
+async fn an_own_release_states_the_cause_its_termination_cause_names() {
+    const CAP_CAUSE: &str = "Q.850;cause=31";
+    let (h, alice, bob, b2bua) = scene("b2bua-own-release-cause-by-cause", 5157, 20, |c| {
+        c.own_release_reason = Some(OWN_CAUSE.into());
+        c.own_release_reason_by_cause = vec![
+            (
+                call::TerminationCause::Timeout(call::TimeoutKind::Keepalive),
+                "Q.850;cause=41".into(),
+            ),
+            (call::TerminationCause::MaxDuration, CAP_CAUSE.into()),
+        ];
+    })
+    .await;
+    let _dialog = establish(&alice, &bob, &b2bua).await;
+
+    h.advance(Duration::from_secs(21)).await;
+    let mut to_alice = alice.receive("BYE").await;
+    assert_eq!(reasons(to_alice.request()), [CAP_CAUSE], "the caller learns the cap's cause");
+    to_alice.respond(200, "OK").await;
+    let mut to_bob = bob.receive("BYE").await;
+    assert_eq!(reasons(to_bob.request()), [CAP_CAUSE], "the callee learns the cap's cause");
+    to_bob.respond(200, "OK").await;
+
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    let _report = h.finish().await;
+}
+
 /// A release the caller asked for keeps her own words: the BYE minted toward
 /// bob relays her `Reason` unchanged, and states none where she stated none,
 /// whatever the deployment states for its own releases.

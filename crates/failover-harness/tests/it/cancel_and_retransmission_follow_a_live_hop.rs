@@ -388,6 +388,7 @@ impl b2bua::decision::CallDecisionEngine for SlowRelease {
         Ok(b2bua::decision::CallReleaseResponse::Release {
             label: None,
             service_ext: Default::default(),
+            headers: Vec::new(),
         })
     }
 }

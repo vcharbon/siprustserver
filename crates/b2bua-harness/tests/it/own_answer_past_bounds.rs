@@ -90,7 +90,11 @@ impl CallDecisionEngine for SlowConsults {
         _req: CallReleaseRequest,
     ) -> Result<CallReleaseResponse, CallDecisionError> {
         tokio::time::sleep(CONSULT_DELAY).await;
-        Ok(CallReleaseResponse::Release { label: None, service_ext: Default::default() })
+        Ok(CallReleaseResponse::Release {
+            label: None,
+            service_ext: Default::default(),
+            headers: Vec::new(),
+        })
     }
 }
 

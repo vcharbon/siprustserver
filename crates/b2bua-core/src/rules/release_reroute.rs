@@ -55,6 +55,33 @@ use b2bua_sdk::model::{
 
 use super::pending_reinvite;
 
+/// The `call-release-result` payload key holding the `(name, value)` header
+/// lines a `release` decision states on its teardown BYEs.
+pub const RELEASE_HEADERS: &str = "release_headers";
+
+/// The header lines the release decision of `payload` states, in order.
+fn release_headers(payload: &serde_json::Value) -> Vec<(String, String)> {
+    payload
+        .get(RELEASE_HEADERS)
+        .and_then(|h| serde_json::from_value(h.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// A `DestroyLeg` carrying `headers` for each confirmed leg of the call that
+/// is not a media resource leg: each BYE states the decision's lines, its
+/// `Reason` in place of the deployment's own cause (RFC 3326 §2).
+fn release_with_headers(ctx: &RuleContext, headers: &[(String, String)]) -> Vec<RuleAction> {
+    if headers.is_empty() {
+        return Vec::new();
+    }
+    std::iter::once(ctx.call.a_leg())
+        .chain(ctx.call.b_legs().iter())
+        .filter(|leg| leg.state() == LegState::Confirmed)
+        .filter(|leg| call::helpers::leg_kind(leg) != call::LegKind::Media)
+        .map(|leg| RuleAction::DestroyLeg { leg_id: leg.leg_id.clone(), headers: headers.to_vec() })
+        .collect()
+}
+
 /// The duration cap the reroute's features arm at the replacement leg's
 /// answer: under the answer anchor (`MaxDurationAnchor`), where the fold did
 /// not arm it at route time.
@@ -206,19 +233,18 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                 if !service_ext.is_empty() {
                     actions.push(RuleAction::MergeCallExt { ext: service_ext });
                 }
-                actions.extend([
-                    RuleAction::AddCdrEvent {
-                        event_type: CdrEventType::Bye,
-                        leg_id: ctx.call.a_leg().leg_id.clone(),
-                        status_code: None,
-                        reason: Some("max_duration".into()),
-                    },
-                    RuleAction::BeginTermination {
-                        reason: Some("max-duration".into()),
-                        cause,
-                        by_leg: None,
-                    },
-                ]);
+                actions.push(RuleAction::AddCdrEvent {
+                    event_type: CdrEventType::Bye,
+                    leg_id: ctx.call.a_leg().leg_id.clone(),
+                    status_code: None,
+                    reason: Some("max_duration".into()),
+                });
+                actions.extend(release_with_headers(ctx, &release_headers(payload)));
+                actions.push(RuleAction::BeginTermination {
+                    reason: Some("max-duration".into()),
+                    cause,
+                    by_leg: None,
+                });
                 ok(actions)
             },
         ),

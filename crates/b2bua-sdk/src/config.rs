@@ -336,8 +336,15 @@ pub struct B2buaConfig {
     /// its own, never one a peer's BYE or CANCEL asked for, where no other
     /// `Reason` is stated, a fork straggler's BYE included: a BYE ending a
     /// dialog whose 2xx crossed this stack's CANCEL states it only where that
-    /// CANCEL carried none. `None` (the default) states none.
+    /// CANCEL carried none. `None` (the default) states none. Where the call
+    /// ended under a cause [`Self::own_release_reason_by_cause`] names, that
+    /// entry's value is stated instead.
     pub own_release_reason: Option<String>,
+    /// The `Reason` a BYE of the stack's own release states when the call
+    /// ended under the paired cause, in place of
+    /// [`Self::own_release_reason`]; the first entry naming the cause wins.
+    /// Empty (the default): one value for every cause.
+    pub own_release_reason_by_cause: Vec<(call::TerminationCause, String)>,
     /// **Default SDP source** (a service parameter). A canned SDP body a service
     /// rule can source (via `ctx.config`) to originate a deliberate *fake-offer*
     /// INVITE — e.g. a delayed-offer flow where the service sends `INVITE(SDP)` it
