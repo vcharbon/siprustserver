@@ -3,8 +3,18 @@ import { IdForms } from "@sip/corpus"
 import { CallHistory } from "@sip/store"
 import { overviewToMarkdown, refusalToMarkdown } from "@sip/viewer-core/routes"
 import { Effect, Layer } from "effect"
+import { HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
-import { Api, CaptureRefused, JobRefused, NotFound, ReportRefused, ReportUnavailable, RequestRefused } from "./api.ts"
+import {
+  Api,
+  CaptureRefused,
+  JobRefused,
+  NotFound,
+  ReportRefused,
+  ReportUnavailable,
+  RequestRefused,
+  TraceUnreadable
+} from "./api.ts"
 import { AttachmentReads } from "./attachments.ts"
 import { Collect } from "./collect.ts"
 import { HOLDER_FORMS, holderOf } from "./attachment-holder.ts"
@@ -195,7 +205,17 @@ export const TriageHandlers = HttpApiBuilder.group(
         ),
       triageCellTrace: ({ params, query }) =>
         traces.read(params.capture, params.run, params.cell, query.file).pipe(
-          Effect.mapError(notFound)
+          Effect.map(({ bytes, download }) =>
+            download === undefined ? bytes : HttpServerResponse.uint8Array(bytes, {
+              contentType: download.contentType,
+              headers: { "content-disposition": `attachment; filename="${download.filename.replace(/["\\\r\n]/g, "_")}"` }
+            })
+          ),
+          Effect.mapError((error) =>
+            error._tag === "RunTrace.Unreadable"
+              ? new TraceUnreadable({ id: error.id, reason: error.reason })
+              : notFound(error)
+          )
         ),
     })
   })

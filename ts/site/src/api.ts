@@ -407,13 +407,23 @@ export const TriageStudyCellDetail = Schema.Struct({
   verifications: Schema.NullOr(Schema.Struct({ status: Verification.FinalStatus, lines: Schema.Array(VerificationLineView) }))
 })
 
-/** One recorded trace of a cell: a file of its bundle holding what went over the wire. */
+/**
+ * One recorded trace of a cell: a file of its bundle holding what went over
+ * the wire, or `recording.pcapng`, the capture generated from its recording.
+ */
 export const TriageTrace = Schema.Struct({
-  /** The file's path inside the cell directory. */
+  /** The file's path inside the cell directory, or the generated capture's name. */
   file: Schema.String,
+  /** Its size; the generated capture's as generated, 0 where it cannot be. */
   bytes: Schema.Number,
   kind: Schema.Literals(["sip", "http", "pcap", "log"])
 })
+
+/** A generated trace its cell's bundle does not make: the reason, the datagram it names where one is at fault. */
+export class TraceUnreadable extends Schema.TaggedError<TraceUnreadable>()("Site.TraceUnreadable", {
+  id: Schema.String,
+  reason: Schema.String
+}) {}
 
 const TriageStudySession = Schema.Struct({
   name: Schema.String,
@@ -901,15 +911,23 @@ export class TriageGroup extends HttpApiGroup.make("triage")
     success: Schema.Array(TriageTrace),
     error: NotFound.pipe(HttpApiSchema.status(404))
   })
-    .annotate(OpenApi.Description, "The recorded traces of one cell: per-leg SIP, HTTP exchanges, pcaps, kept logs."))
+    .annotate(
+      OpenApi.Description,
+      "The recorded traces of one cell: per-leg SIP, HTTP exchanges, pcaps, kept logs; " +
+        "a cell with a recording and no lane pcap also lists `recording.pcapng`, generated from the recording on read."
+    ))
   .add(HttpApiEndpoint.get("triageCellTrace", "/triage/:capture/runs/:run/cells/:cell/trace", {
     params: { capture: Schema.String, run: Schema.String, cell: Schema.String },
     /** The trace's own name, as the listing states it; a name it does not hold is a 404. */
     query: { file: Schema.String },
     success: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
-    error: NotFound.pipe(HttpApiSchema.status(404))
+    error: [NotFound.pipe(HttpApiSchema.status(404)), TraceUnreadable.pipe(HttpApiSchema.status(422))]
   })
-    .annotate(OpenApi.Description, "One recorded trace's bytes, by the name the listing gave it (`file`)."))
+    .annotate(
+      OpenApi.Description,
+      "One recorded trace's bytes, by the name the listing gave it (`file`); " +
+        "`recording.pcapng` downloads as `<cell>.pcapng`, a 422 where the recording does not make one."
+    ))
   .prefix("/api")
 {}
 
