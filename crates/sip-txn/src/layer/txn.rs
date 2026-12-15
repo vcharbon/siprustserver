@@ -198,11 +198,11 @@ pub(super) const MAX_DIALOGS: usize = 16;
 
 /// A dialog of an INVITE client txn, by its To-tag (one per fork, RFC 3261
 /// §12.1.2): the highest CSeq this layer sent on it, so a BYE it sends there
-/// numbers above it (§12.2.1.1); whether a BYE already left on it; and the
-/// ACK of its 2xx once one left, with where it went — the TU's, seen leaving
-/// through the layer, or the one the layer built for an orphan (§13.2.2.4).
-/// A dialog whose ACK left was held by the TU, or already released by the
-/// layer; one a BYE left on is ended.
+/// numbers above it (§12.2.1.1); whether a BYE ended it, this side's sent or
+/// the peer's answered 2xx (§15.1.2); and the ACK of its 2xx once one left,
+/// with where it went — the TU's, seen leaving through the layer, or the one
+/// the layer built for an orphan (§13.2.2.4). A dialog whose ACK left was held
+/// by the TU, or already released by the layer; one a BYE ended draws none.
 pub(super) struct InviteDialog {
     pub(super) to_tag: Option<String>,
     pub(super) cseq: u32,

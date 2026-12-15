@@ -80,6 +80,7 @@ impl Owner {
                 in_txn = true;
                 dest = held.unwrap_or(dest);
                 self.record_uas_tag(id, &msg);
+                self.note_peer_bye(id, &msg);
                 if let Some(txn) = self.server_mut(id) {
                     let is_final = status >= 200;
                     // Pin the UAS To-tag on the first >100 response (§17.2.1).
