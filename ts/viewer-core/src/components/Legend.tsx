@@ -52,20 +52,56 @@ const callLine = (call: LadderLayout["calls"][number]): string =>
     }`
   ).join("")
 
-/** The call colour strip: which colour is which `calls[]` entry. */
-export const CallLegend = ({ layout }: { layout: LadderLayout }): JSX.Element | null => {
+export interface CallLegendProps {
+  readonly layout: LadderLayout
+  /** The focused call ids; empty or absent, every call is shown. */
+  readonly focus?: ReadonlySet<string> | undefined
+  /** Makes each chip a toggle of its call in the focus; `undefined` clears the focus. */
+  readonly onFocus?: ((callId: string | undefined) => void) | undefined
+}
+
+/**
+ * The call colour strip: which colour is which `calls[]` entry. With
+ * `onFocus`, each chip toggles its call in the focus, and an `all` button
+ * clears a focus.
+ */
+export const CallLegend = ({ layout, focus, onFocus }: CallLegendProps): JSX.Element | null => {
   // One call still earns the strip once a leg JOINED it: the joined leg sits on
   // its own branch, and unlabelled that reads as a parallel fork.
   const joined = layout.calls.some((call) => call.attempts.some((a) => a.joinedBy !== undefined))
   if (layout.calls.length < 2 && !joined) return null
+  const focused = focus !== undefined && layout.calls.some((call) => focus.has(call.id))
+  const chipClass = (call: LadderLayout["calls"][number]): string =>
+    `fv-call-chip ${callSlotClass(call.slot)}${focused && !focus.has(call.id) ? " fv-call-muted" : ""}`
   return (
     <div className="fv-call-legend">
-      {layout.calls.map((call) => (
-        <span key={call.id} className={`fv-call-chip ${callSlotClass(call.slot)}`} title={callLine(call)}>
-          <b>{call.id}</b>
-          <span>{callLine(call)}</span>
-        </span>
-      ))}
+      {layout.calls.map((call) =>
+        onFocus === undefined
+          ? (
+            <span key={call.id} className={chipClass(call)} title={callLine(call)}>
+              <b>{call.id}</b>
+              <span>{callLine(call)}</span>
+            </span>
+          )
+          : (
+            <button
+              key={call.id}
+              type="button"
+              className={chipClass(call)}
+              aria-pressed={focused && focus.has(call.id)}
+              title={callLine(call)}
+              onClick={() => onFocus(call.id)}
+            >
+              <b>{call.id}</b>
+              <span>{callLine(call)}</span>
+            </button>
+          )
+      )}
+      {onFocus !== undefined && focused && (
+        <button type="button" className="fv-call-all" title="show every call" onClick={() => onFocus(undefined)}>
+          all
+        </button>
+      )}
     </div>
   )
 }

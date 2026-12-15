@@ -10,7 +10,7 @@ import { captureSelection } from "../src/flows/selection.ts"
 import { buildScenarioLayout } from "../src/layout/scenario.ts"
 import { buildRecordingLayout } from "../src/recording/layout.ts"
 import { parseRecording } from "../src/recording/parse.ts"
-import { document, expectRequest, expectResponse, send } from "./documents.ts"
+import { document, expectRequest, expectResponse, send, twoCalls } from "./documents.ts"
 
 const layout = buildScenarioLayout(document([
   send("s1", "A", "INVITE"),
@@ -244,5 +244,36 @@ describe("FlowsLadder", () => {
     expect(legend).toContain("● selected")
     expect(legend).toContain("○ discarded")
     expect(legend).toContain("derived from leg 1")
+  })
+})
+
+describe("call strip focus", () => {
+  const twoCallLayout = buildScenarioLayout(document([send("s1", "A", "INVITE"), send("s2", "C", "INVITE")], twoCalls))
+  const strip = (focus: ReadonlySet<string> | undefined, onFocus?: (id: string | undefined) => void): string =>
+    renderToStaticMarkup(<CallLegend layout={twoCallLayout} focus={focus} onFocus={onFocus} />)
+
+  it("draws static chips without a focus handler", () => {
+    expect(strip(undefined)).not.toContain("<button")
+  })
+
+  it("draws one toggle per call, none pressed, and no clear button while nothing is focused", () => {
+    const markup = strip(new Set(), () => undefined)
+    expect(markup.match(/<button/g)).toHaveLength(2)
+    expect(markup).not.toContain("aria-pressed=\"true\"")
+    expect(markup).not.toContain("fv-call-muted")
+    expect(markup).not.toContain("fv-call-all")
+  })
+
+  it("presses the focused call, mutes the other and offers to show all", () => {
+    const markup = strip(new Set(["c2"]), () => undefined)
+    expect(markup).toMatch(/fv-call-chip fv-call-0 fv-call-muted" aria-pressed="false"/)
+    expect(markup).toMatch(/fv-call-chip fv-call-1" aria-pressed="true"/)
+    expect(markup).toContain("fv-call-all")
+  })
+
+  it("ignores a focus that names no call of the layout", () => {
+    const markup = strip(new Set(["gone"]), () => undefined)
+    expect(markup).not.toContain("fv-call-muted")
+    expect(markup).not.toContain("fv-call-all")
   })
 })
