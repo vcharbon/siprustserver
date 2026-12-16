@@ -3,7 +3,10 @@
 //! the system under test holds no dialog for, during the call or once the
 //! party's dialog ended (its own identity, or its Call-ID reused). The system
 //! owes each one 481 (RFC 3261 §12.2.2), nothing to an ACK, and no effect on
-//! the call it resembles ([`scenario_harness::actor::Stray`]).
+//! the call it resembles ([`scenario_harness::actor::Stray`]). An untagged
+//! stray during the call is a CANCEL: the live call's Call-ID and From tag
+//! under no To tag, which an element matching a CANCEL on its Call-ID alone
+//! takes for the call's own.
 
 use std::time::Duration;
 
@@ -16,7 +19,7 @@ use crate::quiet::{bye_at, once_quiet};
 use crate::{FuzzConfig, Rng};
 
 /// The aims of a stray sent during the call.
-const IN_CALL: [StrayAim; 2] = [StrayAim::UnknownCall, StrayAim::UnknownDialog];
+const IN_CALL: [StrayAim; 3] = [StrayAim::UnknownCall, StrayAim::UnknownDialog, StrayAim::Untagged];
 
 /// The aims of a stray sent once the dialog ended.
 const AFTER_END: [StrayAim; 2] = [StrayAim::EndedDialog, StrayAim::ReusedCallId];
@@ -106,7 +109,9 @@ fn confirms(actor: &ActorSpec) -> bool {
 /// The stray of party `idx` during the call.
 fn one_in_call(rng: &mut Rng, call: &mut ActorCall, idx: usize, notes: &mut Vec<String>) {
     let method = *rng.pick(&StrayMethod::ALL);
-    let stray = Stray { method, aim: *rng.pick(&IN_CALL) };
+    let aim = *rng.pick(&IN_CALL);
+    let method = if aim == StrayAim::Untagged { StrayMethod::Cancel } else { method };
+    let stray = Stray { method, aim };
     let caller = originating_role(&call.actors);
     let actor = &mut call.actors[idx];
     let sender = actor.role;

@@ -24,7 +24,9 @@ pub struct Drawn {
     /// while a party held an ACK or an answer (§14.1); and, to the INFO that
     /// asks for it, `420` for an extension no party implements, of its UAS
     /// (§8.2.2.3) or of a proxy (§16.3), and `415` for a body its UAS cannot
-    /// process (§21.4.13).
+    /// process (§21.4.13); to an INFO the caller sends before the answer
+    /// ([`GoalStep::EarlyInfo`]), `500`: its peer may have nobody to relay it
+    /// to yet (§21.5.1).
     pub refusals: Vec<Refusal>,
     /// The bound the caller's final to its INVITE arrives within, counted
     /// from the INVITE, when the draw states one ([`seal_bounded`]).
@@ -60,6 +62,9 @@ pub(crate) fn refusals(call: &ActorCall) -> Vec<Refusal> {
             (Requester::Callee, Requester::Caller)
         };
         for step in a.goals.iter().map(|g| &g.step) {
+            if let GoalStep::EarlyInfo { body, .. } = step {
+                out.push((own, "INFO", 500, sip_message::body_digest(body)));
+            }
             let GoalStep::InDialog { method: InDialogMethod::Info, body, headers, .. } = step
             else {
                 continue;

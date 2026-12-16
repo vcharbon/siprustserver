@@ -116,8 +116,7 @@ async fn a_seed_fixes_the_whole_perturbation() {
 async fn the_header_budget_bounds_every_invite() {
     let (h, alice, bob) = agents("callfuzz-budget").await;
     let env = env(&alice, &bob, "t");
-    let budget = 700;
-    let bytes = |header_budget| {
+    let drawn = |header_budget| {
         (0..400)
             .map(|seed| {
                 let mut call = basic(&env);
@@ -125,19 +124,29 @@ async fn the_header_budget_bounds_every_invite() {
                 perturb(&mut Rng::new(seed), &mut call, &config, &mut Vec::new());
                 let plan = invite_plan(&call);
                 let p = &plan.presentation;
-                plan.headers.iter().map(|(n, v)| n.len() + v.len() + 4).sum::<usize>()
+                let run = p.head_quirks.run_bytes();
+                let bytes = plan.headers.iter().map(|(n, v)| n.len() + v.len() + 4).sum::<usize>()
                     + [&p.from_display, &p.to_display]
                         .into_iter()
                         .flatten()
                         .map(|d| written(d))
                         .sum::<usize>()
+                    + run;
+                (bytes, run)
             })
             .collect::<Vec<_>>()
     };
-    let bounded = bytes(budget);
-    assert!(bounded.iter().all(|&b| b <= budget), "{bounded:?}");
-    assert!(bounded.iter().any(|&b| b > budget / 2), "the budget is used: {bounded:?}");
-    assert!(bytes(usize::MAX).iter().any(|&b| b > budget), "the draws pass it unbounded");
+    let wide = scenario_harness::head_quirks::WIDE_RUN;
+    for budget in [700, wide + 476] {
+        let bounded = drawn(budget);
+        assert!(bounded.iter().all(|&(b, _)| b <= budget), "{budget}: {bounded:?}");
+        assert!(bounded.iter().any(|&(b, _)| b > budget / 2), "{budget} is used: {bounded:?}");
+        let unbounded = drawn(usize::MAX);
+        assert!(unbounded.iter().any(|&(b, _)| b > budget), "the draws pass {budget} unbounded");
+        if budget > wide {
+            assert!(bounded.iter().any(|&(_, run)| run > 0), "{budget} holds the long run");
+        }
+    }
     h.finish().await;
 }
 
@@ -483,6 +492,21 @@ async fn the_finals_a_draw_accepts_follow_its_holds_and_requirements() {
     for owed in owed {
         assert!(held.contains(&owed), "{owed:?} accepted: {held:?}");
     }
+    h.finish().await;
+}
+
+/// The caller's INFO sent before the answer may be refused 500, that INFO's
+/// body alone.
+#[tokio::test(start_paused = true)]
+async fn an_info_before_the_answer_may_draw_a_500() {
+    let (h, alice, bob) = agents("callfuzz-early-info").await;
+    let mut call = basic(&env(&alice, &bob, "early-info"));
+    let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("alice");
+    let digit = GoalStep::EarlyInfo { content_type: "application/dtmf-relay", body: b"Signal=5" };
+    let rang = scenario_harness::actor::Barrier::pred("rang", |s| s.leg_rang("alice"));
+    caller.goals.insert(1, scenario_harness::actor::Goal::new(rang, digit));
+    let owed = (Requester::Caller, "INFO", 500, sip_message::body_digest(b"Signal=5"));
+    assert_eq!(crate::stamp::refusals(&call), [owed]);
     h.finish().await;
 }
 

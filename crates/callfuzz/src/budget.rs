@@ -1,7 +1,9 @@
 //! The INVITE header budget every draw that adds to an INVITE spends from:
-//! the bytes its added headers and display names take, so the message stays
-//! inside the receiver's size bound with room for what a proxy adds.
+//! the bytes its added headers, display names and long white-space runs take,
+//! so the message stays inside the receiver's size bound with room for what a
+//! proxy adds. A party's decoration of its other messages spends half of it.
 
+use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
 use scenario_harness::realcall::InvitePlan;
 use sip_message::header::HeaderName;
 
@@ -17,11 +19,21 @@ pub(crate) fn holds(plan: &InvitePlan, name: &str) -> bool {
     plan.headers.iter().any(|(h, _)| name.matches(h))
 }
 
-/// Whether `extra` more bytes keep `plan`'s headers and display names inside
-/// `budget`.
+/// Whether `extra` more bytes keep `plan`'s headers, display names and head
+/// quirk runs inside `budget`.
 pub(crate) fn fits(plan: &InvitePlan, budget: usize, extra: usize) -> bool {
     let headers: usize = plan.headers.iter().map(|(h, v)| header_bytes(h, v)).sum();
-    headers + plan.presentation.display_bytes() + extra <= budget
+    let runs = plan.presentation.head_quirks.run_bytes();
+    headers + plan.presentation.display_bytes() + runs + extra <= budget
+}
+
+/// `quirks`, their long run left out unless `room` holds for its bytes.
+pub(crate) fn affordable(quirks: HeadQuirks, room: impl Fn(usize) -> bool) -> HeadQuirks {
+    if room(quirks.run_bytes()) {
+        quirks
+    } else {
+        quirks.without(HeadQuirk::WideSpace)
+    }
 }
 
 /// `name: value` pushed on `plan` when no header of that name is there and
