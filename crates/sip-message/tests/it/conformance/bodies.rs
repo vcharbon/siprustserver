@@ -205,6 +205,7 @@ fn body_rows() -> Vec<Row> {
         answered("no-content-type", "no Content-Type", Template::request("INVITE").body(SDP)),
         answered("content-type-with-no-subtype", HEADER_READ, invite("application", &[], SDP)),
         answered("multipart-no-boundary", "states no boundary", invite("multipart/mixed", &[], format!("--b\r\n{part}\r\n--b--\r\n"))),
+        answered("multipart-param-with-an-open-quote", HEADER_READ, invite("multipart/mixed;boundary=b;x=\"open", &[], format!("--b\r\n{part}\r\n--b\r\nContent-Type: application/pidf+xml\r\n\r\n<presence/>\r\n--b--\r\n"))),
         answered("multipart-boundary-with-no-value", HEADER_READ, invite("multipart/mixed;boundary", &[], format!("--b\r\n{part}\r\n--b--\r\n"))),
         answered("multipart-boundary-of-80-bytes", BOUNDARY_FORM, invite(&format!("multipart/mixed;boundary={long}"), &[], format!("--{long}\r\n{part}\r\n--{long}--\r\n"))),
         answered("multipart-boundary-ending-in-a-space", BOUNDARY_FORM, invite("multipart/mixed;boundary=\"b \"", &[], format!("--b \r\n{part}\r\n--b --\r\n"))),
