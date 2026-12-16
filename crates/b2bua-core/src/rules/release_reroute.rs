@@ -438,8 +438,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
             },
         ),
         // ── A answers the realign re-INVITE → bridge complete: ACK A,
-        // then the new leg's ACK held for her answer, carrying it (RFC 3725
-        // §4.1), merge(a, new), BYE the old b-leg, clear the slice. The call
+        // merge(a, new), BYE the old b-leg, clear the slice. The call
         // continues A↔new under the route's re-armed cap; a later hangup
         // rides the ordinary `relay-bye`.
         rule(
