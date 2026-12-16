@@ -7,11 +7,21 @@ classes (`classes/`), `streams.json` (each generator's own counters),
 `integrity.jsonl` (what the runner saw go wrong while it ran), `host.jsonl`
 (the host's pressure, host_stress.py) and `report-metrics.json` (the series the
 profile asks the report to read per window, report_metrics.py).
+
+The per-call verdict holds every record in memory, 2.5 to 3.5 bytes for a byte
+of the file: about 1.6 KB for a SIPp record of 0.6 KB, 8 KB for a loadgen one of
+2.3 KB. So the limit is on the file's size, not its count: a `records.jsonl`
+larger than `HAKIT_VERDICT_MAX_RECORD_BYTES` (3 GiB by default, about 5 million
+SIPp records or 1.3 million loadgen ones, and 10 GiB of memory) is only counted
+per stream: the verdict then judges no call, reconciles the counts against the
+generators' counters, and states the skip as a `verdict_skipped` finding, which
+makes the run invalid.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -20,7 +30,7 @@ from . import loadgen
 from .cdr_check import cdr_impacts_of
 from .cdrjoin import DIFFERS
 from .classes import read_counts
-from .jsonl import read_jsonl
+from .jsonl import read_jsonl, stream_counts
 from .classify import FINAL_LATE, SETUP_FAILED, SILENT_AFTER_PROVISIONAL, Classified, Impact, SetupLatency, classify
 from .established import established_row, hurts, until_next
 from .judge import ALL_CALL_IDS, budget_of, judge
@@ -45,6 +55,16 @@ from .window_recovery import recover_windows
 from .windows import Window, build_windows
 
 MAX_CALL_IDS = 50
+MAX_RECORD_BYTES_ENV = "HAKIT_VERDICT_MAX_RECORD_BYTES"
+MAX_RECORD_BYTES = 3 << 30
+
+
+def max_record_bytes() -> int:
+    raw = os.environ.get(MAX_RECORD_BYTES_ENV, "")
+    try:
+        return int(raw) if raw else MAX_RECORD_BYTES
+    except ValueError:
+        return MAX_RECORD_BYTES
 
 
 def _load_json(p: Path) -> Json:
@@ -201,7 +221,20 @@ class _Run:
         for p in sorted((run_dir / "catalogs").glob("*.json")):
             for s in parse_catalog(_load_json(p)).shapes:
                 self.shapes[s.shape] = s
-        self.calls = _Calls(read_jsonl(run_dir / "records.jsonl"), self.shapes, schemas, self.profile)
+        records = run_dir / "records.jsonl"
+        size = records.stat().st_size if records.is_file() else 0
+        limit = max_record_bytes()
+        self.skipped: Json | None = None
+        if size > limit:
+            self.calls = _Calls([], self.shapes, schemas, self.profile)
+            self.calls.per_stream, n = stream_counts(records)
+            self.skipped = integrity(
+                "verdict_skipped",
+                f"too many records: per-call verdict skipped ({n} records, {size} bytes > {limit} bytes;"
+                f" {MAX_RECORD_BYTES_ENV} raises the limit)",
+            )
+        else:
+            self.calls = _Calls(read_jsonl(records), self.shapes, schemas, self.profile)
         load_start = jv.opt_number(self.meta, "load_started_at_ms") or jv.number(self.meta, "started_at_ms")
         self.load_start_ms = load_start
         self.stalls = run_stalls(run_dir, self.calls.starts(), self.profile, load_start)
@@ -267,9 +300,11 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         found.append(integrity("generator_failure", f"{len(errs)} records unreadable, first: {errs[0]}", stream=stream))
     if calls.dups:
         found.append(integrity("record_gap", f"{calls.dups} records repeat a Call-ID already recorded"))
+    if run.skipped is not None:
+        found.append(run.skipped)
 
-    recovered = recover_windows(windows, _samples(calls, stalls, profile), budgets)
-    cdr_all, cdr_found = cdr_impacts_of(run_dir, profile, [r for r, _ in calls.valid], schemas)
+    recovered = {} if run.skipped else recover_windows(windows, _samples(calls, stalls, profile), budgets)
+    cdr_all, cdr_found = ([], []) if run.skipped else cdr_impacts_of(run_dir, profile, [r for r, _ in calls.valid], schemas)
     cdr_impacts: list[Impact] = []
     for imp in cdr_all:
         st = _spoiled_cdr(imp, calls.by_id, stalls)
@@ -315,7 +350,7 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
     found = stress_findings(run_dir, host_t, stalls, spoiled, found, run.load_start_ms) + found
 
     load_end_ms = run.load_start_ms + profile.duration_s * 1000
-    limiters = judge_limiters(profile, [r for r, _ in calls.valid], windows, budgets, run.load_start_ms, load_end_ms)
+    limiters = [] if run.skipped else judge_limiters(profile, [r for r, _ in calls.valid], windows, budgets, run.load_start_ms, load_end_ms)
     windows_out: list[Json] = []
     read_series = kept_report_metrics(run_dir)
     findings = len(judged.in_dialog) + len(judged.unattributed) + len(limiters)
@@ -324,7 +359,7 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         recs, rec_rows = recovered.get(w.event, ([], []))
         rows = judged.per_window.get(w.event, []) + rec_rows
         established_min = budget_of(w, budgets).established_min
-        if established_min is not None:
+        if established_min is not None and run.skipped is None:
             rows.append(
                 established_row(w, established_min, (r for r, _ in calls.valid), hurt, until_next(windows, w))
             )

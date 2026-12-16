@@ -97,3 +97,17 @@ def test_an_interruption_during_a_step_kills_its_process_group(tmp_path: Path, m
     while Path(f"/proc/{child}").exists() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not Path(f"/proc/{child}").exists()
+
+
+def test_a_step_run_to_a_file_streams_its_stdout_there_and_keeps_its_stderr(tmp_path: Path) -> None:
+    dest = tmp_path / "out"
+    res = RealExecutor().run_to_file(["sh", "-c", "seq 1 100000; echo oops >&2; exit 2"], dest, timeout_s=30)
+    assert (res.rc, res.stdout, res.stderr) == (2, "", "oops\n")
+    assert dest.read_text().splitlines()[-1] == "100000"
+
+
+def test_a_step_run_to_a_file_overrunning_its_timeout_is_ended() -> None:
+    t0 = time.monotonic()
+    res = RealExecutor().run_to_file(["sh", "-c", "sleep 30 & sleep 30"], Path("/dev/null"), timeout_s=0.5)
+    assert res.timed_out and res.rc == -15
+    assert time.monotonic() - t0 < 5

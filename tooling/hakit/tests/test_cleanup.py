@@ -41,7 +41,8 @@ def test_a_dead_runs_generators_go_and_a_live_runs_stay(tmp_path: Path) -> None:
     removed = [c.argv for c in fake.calls if c.argv[:3] == ["docker", "rm", "-f"]]
     deleted = [c.argv for c in fake.calls if c.argv[:1] == ["kubectl"] and "delete" in c.argv]
     assert removed == [["docker", "rm", "-f", "c1"]]
-    assert len(deleted) == 1 and "hakit-run=dead-run" in deleted[0]
+    # Its pods, and the ConfigMaps of their test cases.
+    assert [d[6] for d in deleted] == ["pods", "configmaps"] and all("hakit-run=dead-run" in d for d in deleted)
     assert not any("live-run" in " ".join(a) for a in removed + deleted)
 
 
@@ -52,4 +53,4 @@ def test_naming_a_run_dir_restricts_the_removal_to_it(tmp_path: Path) -> None:
     fake = lab_with(["a-run", "b-run"])
     cleanup(CONTENT, lab_from_env({}), fake, FakeClock(), root, [root / "a-run"], dry_run=False)
     deleted = [" ".join(c.argv) for c in fake.calls if c.argv[:1] == ["kubectl"] and "delete" in c.argv]
-    assert len(deleted) == 1 and "hakit-run=a-run" in deleted[0]
+    assert len(deleted) == 2 and all("hakit-run=a-run" in d for d in deleted)

@@ -319,7 +319,7 @@
         },
         "max_concurrent": { "type": "integer", "exclusiveMinimum": 0 },
         "params": {
-          "description": "Other driver parameters: a SIPp `-key` value; for `loadgen` the product `image` and `command`, every other one a flag of the binary.",
+          "description": "Other driver parameters: a SIPp `-key` value; for `loadgen` the product `image` and `command`, an optional `case_file` (a test case on the host, absolute or relative to the profile's file, at most 1 MiB, mounted read-only and passed as `--case`; a pod's comes from a ConfigMap of the run), an optional `memory_mib` (a pod generator's memory limit; by default the calls its peak rate keeps in flight for ring, hold and setup, 96 KiB each with half again as margin, above 256 MiB, at least 1024 MiB), every other one a flag of the binary.",
           "type": "object",
           "additionalProperties": { "type": ["string", "number", "boolean"] }
         }

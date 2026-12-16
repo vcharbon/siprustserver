@@ -684,7 +684,13 @@ made. A run profile joins the two.
    tests check). VictoriaLogs is the live view. At the end of a run the
    runner exports the run's records into the run directory, and the verdict
    reads that copy, so a verdict can be recomputed after VictoriaLogs
-   retention has dropped the run.
+   retention has dropped the run. The export reads two minutes of records per
+   query and writes each record as it comes. The per-call verdict holds every
+   record in memory, 2.5 to 3.5 bytes for a byte of the copy: a copy larger
+   than `HAKIT_VERDICT_MAX_RECORD_BYTES` (3 GiB by default, half again what
+   the `endurance` profile writes, 10 GiB of memory) is only counted per
+   stream and reconciled, no call is judged, and the `verdict_skipped`
+   finding makes the run `invalid`.
 5. **Reconciliation.** For each stream, the records plus the calls not placed
    plus the calls the generator failed equal the delta of the generator's own
    offered-call counter (every slot of its rate, shed included) over the
@@ -739,7 +745,12 @@ made. A run profile joins the two.
    stream's `params` name the product's `image` and its binary (`command`);
    every other parameter is one more flag of the binary, and the flags the
    runner sets (address, rate, run, stream, call limit as `--max-in-flight`,
-   records file and URL) are refused there. Its counters are those of its
+   records file and URL) are refused there. `case_file` names a test case on
+   the host (absolute, or relative to the profile's file, at most 1 MiB): a
+   docker generator mounts it read-only, a pod generator reads it from a
+   ConfigMap of the run (`hakit-case-<run>-<stream>`, labelled with the run,
+   deleted with the pod), and either passes it as `--case`; it does not go
+   with `case`, a path inside the image. Its counters are those of its
    last `/metrics` body, which loadgen leaves in the stream directory as it
    exits (`metrics.prom`).
 5. **Generator placement.** A stream's generator is a docker container on the
@@ -753,8 +764,9 @@ made. A run profile joins the two.
    (`HAKIT_VLOGS_URL_PODS`); its `keeper` container (a POSIX shell of the same
    image) outlives the binary so the `/stats` both share is read after it
    exited; the drain is `POST /drain` and a rate step `POST /rate` through the
-   API server's pod proxy; every file of `/stats` and the binary's log are
-   copied into the stream directory before the pod goes; the pod is annotated
+   API server's pod proxy; its records are counted in the pod, and every file
+   of `/stats` and the binary's log are streamed into the stream directory
+   before the pod goes, never held in the runner's memory; the pod is annotated
    for the in-cluster scrape. A `target` host that is not an IPv4 address
    names a Service of the namespace, resolved to its cluster IP when the
    stream starts. Only a loadgen stream runs as a pod: it plays its own
@@ -796,14 +808,21 @@ made. A run profile joins the two.
    never share one. A generator never waits on the host's disk or swap: a
    docker generator works in `$HAKIT_GENERATOR_SCRATCH/<run>/` (tmpfs,
    `/dev/shm/hakit` by default), its files copied into the run directory
-   once its containers are removed, every generator container runs with no
-   swap and as the runner's user, and a pod generator's directory is
-   memory-backed. A tmpfs page is charged to the memory of the container
-   that wrote it, so each limit holds the files its container writes beside
-   its process, and none grows with the run's calls: the SIPp UAC the kept
-   tails of its stat and error files, the exporter twin its
+   once its containers are removed, and every generator container runs with
+   no swap and as the runner's user. A tmpfs page is charged to the memory of
+   the container that wrote it, so each limit holds the files its container
+   writes beside its process, and none grows with the run's calls: the SIPp
+   UAC the kept tails of its stat and error files, the exporter twin its
    `errors.kept.log` (64 MiB at most) and its record buffer (100 MiB) in
-   512 MiB, a pod generator its emptyDir (512 MiB at most in 1536 MiB). The
+   512 MiB. A pod generator's directory is an emptyDir on the node's disk
+   (32 GiB at most; 100 calls/s write about 1 GiB of records an hour), so its
+   memory holds the process and its calls in flight alone: 256 MiB, plus
+   96 KiB a call for the calls the peak rate keeps in flight over ring, hold
+   and 2 s of setup, with half again as margin, at least 1024 MiB
+   (`params.memory_mib` sets it outright; a limit set alone is also the pod's
+   request, so the node must have it free). loadgen writes its records from one
+   thread off the call path, through a queue of 65 536 records, so a disk
+   stall delays no call. The
    SIPp UAC's records (about 0.5 KB a call) leave through a FIFO the runner
    makes in the working directory: the twin reads them out of the pipe into
    its bounded buffer and appends them to `records.jsonl` of the stream

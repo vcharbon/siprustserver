@@ -19,7 +19,7 @@ from hakit.jsonl import read_jsonl
 from hakit.jsonval import Json, as_obj
 from hakit.lab import lab_from_env
 from hakit.paths import BASE_CONTENT
-from hakit.pod_loadgen import pod_name
+from hakit.pod_loadgen import gen_memory_mib, pod_name
 from hakit.profile import parse_profile
 from hakit.runner import Runner
 from hakit.schemas import SchemaSet
@@ -103,6 +103,100 @@ def test_a_pod_stream_drains_through_the_pod_proxy_and_its_files_are_copied_out(
     assert (run_dir / "streams" / "cell_a" / "metrics.prom").is_file()
     deleted = kubectl(calls, "delete")
     assert deleted[-1][5:8] == ["delete", "pod", "hakit-cell-a"]
+
+
+def test_a_pods_records_are_counted_in_the_pod_and_streamed_to_the_host(tmp_path: Path) -> None:
+    lines = "".join(f'{{"n":{i}}}\n' for i in range(3))
+
+    def pod_files(c: Call) -> ProcResult | None:
+        a = c.argv
+        if a[:1] != ["kubectl"] or "exec" not in a:
+            return None
+        if a[-1] == "/stats/records.jsonl" and "grep" in a:
+            return ProcResult(0, "5\n", "")
+        if a[-1] == "/stats/records.jsonl" and "cat" in a:
+            return ProcResult(0, lines, "")
+        if a[-1] == "/stats/broken.log":
+            return ProcResult(1, "half", "lost")
+        if a[-2:] == ["-1", "/stats"]:
+            return ProcResult(0, "metrics.prom\nrecords.jsonl\nbroken.log\n", "")
+        return None
+
+    run_dir, _ = run(tmp_path, [cell("cell_a")], [pod_files])
+    (doc,) = json.loads((run_dir / "streams.json").read_text())
+    assert doc["local_records"] == 5, "the pod's own count, not the 3 lines of the host's copy"
+    stream_dir = run_dir / "streams" / "cell_a"
+    assert (stream_dir / "records.jsonl").read_text() == lines
+    # A copy that failed leaves no file, whole or partial.
+    assert not list(stream_dir.glob("broken.log*"))
+
+
+def with_case(tmp_path: Path, **params: object) -> Json:
+    """A pod stream whose test case lies beside its profile, in `cases/`."""
+    case = tmp_path / "entry" / "profiles" / "cases" / "c.json"
+    case.parent.mkdir(parents=True, exist_ok=True)
+    case.write_text('{"bindings": []}')
+    return cell("cell_a", params={"image": "product:dev", "command": "/bin/product", "case_file": "cases/c.json", **params})
+
+
+def test_a_pod_streams_case_file_ships_as_a_configmap_of_the_run_mounted_read_only(tmp_path: Path) -> None:
+    run_dir, calls = run(tmp_path, [with_case(tmp_path)])
+    stream_dir = run_dir / "streams" / "cell_a"
+    name = f"hakit-case-{run_dir.name.lower()}-cell-a"
+    cm = as_obj(json.loads((stream_dir / "case-configmap.json").read_text()))
+    assert (cm["kind"], as_obj(cm["metadata"])["name"]) == ("ConfigMap", name)
+    assert as_obj(as_obj(cm["metadata"])["labels"]) == {"hakit-run": run_dir.name, "hakit-stream": "cell_a"}
+    assert cm["data"] == {"c.json": '{"bindings": []}'}
+    created = [a[a.index("-f") + 1] for a in kubectl(calls, "create") if "-f" in a and "--raw" not in a]
+    assert created == [str(stream_dir / "case-configmap.json"), str(stream_dir / "pod.json")]
+    spec = as_obj(as_obj(json.loads((stream_dir / "pod.json").read_text()))["spec"])
+    assert {"name": "case", "configMap": {"name": name}} in spec["volumes"]  # type: ignore[operator]
+    gen, keeper = (as_obj(c) for c in spec["containers"])  # type: ignore[union-attr]
+    assert {"name": "case", "mountPath": "/case", "readOnly": True} in gen["volumeMounts"]  # type: ignore[operator]
+    assert keeper["volumeMounts"] == [{"name": "stats", "mountPath": "/stats"}]
+    args = [str(a) for a in gen["args"]]  # type: ignore[union-attr]
+    assert "--case=/case/c.json" in args and not any(a.startswith("--case-file") for a in args)
+    # The ConfigMap goes with its pod.
+    deleted = [a[5:7] for a in kubectl(calls, "delete")]
+    assert deleted[-2:] == [["delete", "pod"], ["delete", "configmap"]]
+    assert kubectl(calls, "delete")[-1][7] == name
+
+
+def test_a_case_file_that_is_missing_or_doubles_the_case_param_is_refused(tmp_path: Path) -> None:
+    c = content(tmp_path, [with_case(tmp_path)])
+    assert profile_errors(c.profiles["pods"], c) == []
+    gone = parse_profile({**c.profiles["pods"].raw, "streams": [with_case(tmp_path, case_file="/nowhere/c.json")]})
+    assert any("params.case_file '/nowhere/c.json' is not a file" in e for e in profile_errors(gone, c))
+    both = parse_profile({**c.profiles["pods"].raw, "streams": [with_case(tmp_path, case="/in/image.json")]})
+    assert any("params.case_file and params.case both name the test case" in e for e in profile_errors(both, c))
+
+
+def gen_limit(run_dir: Path, name: str) -> str:
+    spec = as_obj(as_obj(json.loads((run_dir / "streams" / name / "pod.json").read_text()))["spec"])
+    gen = next(as_obj(c) for c in spec["containers"] if as_obj(c)["name"] == "gen")  # type: ignore[union-attr]
+    return str(as_obj(as_obj(gen["resources"])["limits"])["memory"])
+
+
+def test_a_pod_generators_memory_grows_with_the_calls_it_keeps_in_flight(tmp_path: Path) -> None:
+    """A slow, long-call stream gets room for every call in flight; a light one
+    keeps the floor; `params.memory_mib` overrides both and is no binary flag."""
+    small = cell("small")
+    long = cell("long", cps=100, ring_s=2, hold_s=96)
+    given = cell("given", params={"image": "product:dev", "command": "/bin/product", "memory_mib": 3000})
+    c = content(tmp_path, [small, long, given])
+    streams = {s.name: s for s in c.profiles["pods"].streams}
+    assert gen_memory_mib(streams["small"]) == 1024
+    # 100 cps x 100 s in flight x 96 KiB x 1.5, above 256 MiB of process.
+    assert gen_memory_mib(streams["long"]) == 256 + 1407
+    assert gen_memory_mib(streams["given"]) == 3000
+    run_dir, _ = run(tmp_path, [small, given])
+    assert gen_limit(run_dir, "small") == "1024Mi"
+    assert gen_limit(run_dir, "given") == "3000Mi"
+    pod = as_obj(json.loads((run_dir / "streams" / "given" / "pod.json").read_text()))
+    args = [str(a) for c_ in as_obj(pod["spec"])["containers"] for a in as_obj(c_).get("args", [])]  # type: ignore[union-attr]
+    assert not any("memory" in a for a in args)
+    bad = parse_profile({**c.profiles["pods"].raw, "streams": [cell("bad", params={"image": "i", "command": "c", "memory_mib": "2G"})]})
+    assert any("params.memory_mib must be a whole number of MiB" in e for e in profile_errors(bad, c))
 
 
 def test_a_pod_that_never_gets_ready_refuses_the_run(tmp_path: Path) -> None:

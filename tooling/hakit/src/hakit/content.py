@@ -21,7 +21,8 @@ import yaml
 
 from .classes import ProductClass
 from .dashboards import read_dashboard
-from .jsonval import Json, as_obj
+from .jsonval import Json, as_list, as_obj
+from .loadgen import CASE_FILE
 from .metrics import read_catalogues
 from .model import Budget, Catalog, Incident, Shape, parse_budget, parse_catalog, parse_incident
 from .profile import Profile, parse_profile
@@ -137,6 +138,17 @@ def _dashboards_and_metrics(c: _Collector, position: int, root: Path, out: Conte
                 out.metric_families[name] = p
 
 
+def _case_files_resolved(doc: Json, base: Path) -> Json:
+    """The profile with each stream's `params.case_file` made absolute, a
+    relative one read from the profile's own directory."""
+    for s in as_list(doc.get("streams", [])):
+        params = as_obj(as_obj(s).get("params", {}))
+        case = params.get(CASE_FILE)
+        if isinstance(case, str) and case:
+            params[CASE_FILE] = str((base / case).resolve())
+    return doc
+
+
 def discover(path: list[Path], schemas: SchemaSet) -> Content:
     """Read and validate every entry of the search path; raise `ContentError` on any refusal."""
     c = _Collector(schemas)
@@ -149,8 +161,8 @@ def discover(path: list[Path], schemas: SchemaSet) -> Content:
         for _, doc in _files(c, root, "budgets", "budget", ".yaml"):
             b = parse_budget(doc)
             out.budgets[b.name] = b
-        for _, doc in _files(c, root, "profiles", "profile", ".yaml"):
-            pr = parse_profile(doc)
+        for p, doc in _files(c, root, "profiles", "profile", ".yaml"):
+            pr = parse_profile(_case_files_resolved(doc, p.parent))
             out.profiles[pr.name] = pr
         for p, doc in _files(c, root, "catalogs", "treatment-catalog", ".json"):
             cat = parse_catalog(doc)
