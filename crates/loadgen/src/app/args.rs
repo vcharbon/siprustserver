@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use clap::{ArgMatches, Parser};
 use e2e_model::{load_endpoint_config, EndpointConfig, LoadProfile};
 
-use crate::outcome::{LogsTarget, OutcomeSink};
+use crate::outcome::{LogsTarget, MessageLog, OutcomeSink};
 use crate::{CallTuning, Correlation};
 
 /// The `loadgen` CLI surface. Parse with [`Args::parse_from`] or through a
@@ -133,6 +133,11 @@ pub struct Args {
     /// calls of each scenario record their flow.
     #[arg(long, default_value_t = 10)]
     pub sample_cap: u32,
+    /// Seconds the process stays up once the run is reported, its sockets
+    /// open: a released dialog still answers what its hold states (an
+    /// endpoint's `OPTIONS` answered after release among them).
+    #[arg(long, default_value_t = 0)]
+    pub linger_s: u64,
     /// Output directory for the on-disk report.
     #[arg(long, default_value = "./loadgen-report")]
     pub out_dir: PathBuf,
@@ -158,6 +163,12 @@ pub struct Args {
     /// `<out-dir>/call-outcomes.jsonl`.
     #[arg(long)]
     pub records_file: Option<PathBuf>,
+    /// A JSON-lines file each datagram a call sent or took is logged to: its
+    /// time, side, direction, method or status, CSeq, Content-Type, body
+    /// length and digest, and the `o=` line of the session description it
+    /// carries. Default: no message log.
+    #[arg(long)]
+    pub message_records: Option<PathBuf>,
     /// A VictoriaLogs base URL (`http://host:port`) the records are also pushed
     /// to, on `/insert/jsonline` with `_stream_fields=run,source,stream`.
     #[arg(long)]
@@ -421,7 +432,8 @@ pub(super) fn endpoint_config(args: &Args, recv_timeout_ms: u64) -> EndpointConf
 }
 
 /// The run's outcome-record sink: `--run` (else `<source>-<started_ms>`),
-/// `--stream`, `--records-file` (else under `--out-dir`), `--records-url`.
+/// `--stream`, `--records-file` (else under `--out-dir`), `--records-url`,
+/// `--message-records`.
 pub(super) fn outcome_sink(
     args: &Args,
     source: &str,
@@ -453,6 +465,10 @@ pub(super) fn outcome_sink(
         args.records_file.clone().unwrap_or_else(|| args.out_dir.join("call-outcomes.jsonl"));
     let logs = args.records_url.as_deref().map(LogsTarget::parse).transpose().map_err(invalid)?;
     let sink = OutcomeSink::new(&run, source, stream, &file, logs)?.with_call_id_tag(tag);
+    let sink = match args.message_records.as_deref() {
+        Some(file) => sink.with_message_log(MessageLog::open(file)?),
+        None => sink,
+    };
     Ok(sink.with_leg_headers(args.record_leg_headers.clone()))
 }
 

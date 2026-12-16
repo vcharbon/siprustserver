@@ -270,6 +270,7 @@ impl SignalingNetwork for MuxNetwork {
             answers,
             requests: SentRequests::default(),
             sendtap: OnceLock::new(),
+            options_after_release: OnceLock::new(),
         }))
     }
 
@@ -328,6 +329,9 @@ struct MuxEndpoint {
     requests: SentRequests,
     /// The recording's send tap, told of each send the loss model drops.
     sendtap: OnceLock<SendTap>,
+    /// How long, once released, an in-dialog `OPTIONS` on this endpoint's
+    /// dialogs still draws a `200` ([`UdpEndpoint::answer_options_after_release`]).
+    options_after_release: OnceLock<Duration>,
 }
 
 impl MuxEndpoint {
@@ -488,6 +492,12 @@ impl UdpEndpoint for MuxEndpoint {
         let _ = self.sendtap.set(tap);
         true
     }
+
+    /// The first hold asked for is kept.
+    fn answer_options_after_release(&self, hold: Duration) -> bool {
+        let _ = self.options_after_release.set(hold);
+        true
+    }
 }
 
 impl Drop for MuxEndpoint {
@@ -496,12 +506,15 @@ impl Drop for MuxEndpoint {
         // leg's Call-ID into its keyset under the registry lock).
         let mut g = self.mux.reg.lock().unwrap();
         let keys: Vec<Key> = self.keyset.lock().unwrap().drain(..).collect();
+        let now = Instant::now();
+        let options_until = self.options_after_release.get().map(|hold| now + *hold);
         let held = |c: &str| Released {
             invite: self.invites.as_ref().and_then(|i| i.take(c)),
             answers: self.answers.take(c),
             requests: self.requests.take(c),
+            options_until,
         };
-        g.release_keys(keys, held, Instant::now() + RELEASE_HOLD, &self.mux.stats);
+        g.release_keys(keys, held, now + RELEASE_HOLD, &self.mux.stats);
         drop(g);
         self.queue.close();
         // Stop this call's resender tasks now (call ended) rather than letting them

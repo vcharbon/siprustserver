@@ -170,7 +170,8 @@ async fn a_held_answer_expires_with_the_hold() {
     let ok = resp(200, "BYE", 3, "z9hG4bKbye");
     let mut answers = Some(held(std::slice::from_ref(&ok)));
     let keys = vec![Key::CallId("c1".into())];
-    let released = |answers| Released { invite: None, answers, requests: None };
+    let released =
+        |answers| Released { invite: None, answers, requests: None, options_until: None };
     reg.release_keys(keys, |_| released(answers.take()), Instant::now() + RELEASE_HOLD, &stats);
     let bye = req("BYE", 3, "z9hG4bKbye");
     let bye = Datagram::sniff(&bye);
@@ -188,6 +189,100 @@ async fn a_held_answer_expires_with_the_hold() {
     let keys = vec![Key::CallId("c1".into())];
     reg.release_keys(keys, |_| released(None), Instant::now() + RELEASE_HOLD, &stats);
     assert_eq!(drawn(&mut reg), None, "freed by the sweep: a later release of c1 holds nothing");
+}
+
+/// A dialog released with an `OPTIONS` hold answers `OPTIONS` until that
+/// hold's deadline, past the release hold; another dialog does not.
+#[tokio::test(start_paused = true)]
+async fn a_released_dialog_answers_options_until_its_own_deadline() {
+    let stats = MuxStats::new(0);
+    let mut reg = SocketRegistry::default();
+    let hold = std::time::Duration::from_secs(600);
+    let until = Some(Instant::now() + hold);
+    let held =
+        |_: &str| Released { invite: None, answers: None, requests: None, options_until: until };
+    reg.release_keys(vec![Key::CallId("c1".into())], held, Instant::now() + RELEASE_HOLD, &stats);
+    let plain =
+        |_: &str| Released { invite: None, answers: None, requests: None, options_until: None };
+    reg.release_keys(vec![Key::CallId("c2".into())], plain, Instant::now() + RELEASE_HOLD, &stats);
+
+    tokio::time::advance(hold - std::time::Duration::from_secs(1)).await;
+    assert!(reg.answers_options("c1", Instant::now()), "answered past the release hold");
+    assert!(!reg.answers_options("c2", Instant::now()), "a dialog released without it");
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    assert!(!reg.answers_options("c1", Instant::now()), "gone at its deadline");
+}
+
+/// A dialog released with an `OPTIONS` hold of `secs`, at the registry's now.
+fn release_with_options(reg: &mut SocketRegistry, call_id: &str, secs: u64, stats: &MuxStats) {
+    let until = Some(Instant::now() + std::time::Duration::from_secs(secs));
+    let held =
+        |_: &str| Released { invite: None, answers: None, requests: None, options_until: until };
+    reg.release_keys(vec![Key::CallId(call_id.into())], held, Instant::now() + RELEASE_HOLD, stats);
+}
+
+/// A dialog answering `OPTIONS` past its release answers a retransmission
+/// of an `OPTIONS` its agent refused with that refusal, one transaction one
+/// final (RFC 3261 §17.2.2); a new `OPTIONS`, and one that reached the agent
+/// unanswered, draw the `200`.
+#[tokio::test(start_paused = true)]
+async fn an_options_refusal_held_outranks_the_200_past_the_release() {
+    let stats = MuxStats::new(0);
+    let mut reg = SocketRegistry::default();
+    let answers = SentAnswers::default();
+    answers.on_outbound(&Datagram::sniff(&resp(405, "OPTIONS", 5, "z9hG4bKo5")), None);
+    answers.on_request_in(&Datagram::sniff(&req("OPTIONS", 7, "z9hG4bKo7")));
+    let mut answers = answers.take("c1");
+    let until = Some(Instant::now() + std::time::Duration::from_secs(600));
+    let held = |_: &str| Released {
+        invite: None,
+        answers: answers.take(),
+        requests: None,
+        options_until: until,
+    };
+    reg.release_keys(vec![Key::CallId("c1".into())], held, Instant::now() + RELEASE_HOLD, &stats);
+    let status = |reg: &mut SocketRegistry, raw: &[u8]| match reg.released_answer(
+        "c1",
+        &Datagram::sniff(raw),
+        Instant::now(),
+    ) {
+        LateReply::Reanswer(bytes, _) => Some(String::from_utf8_lossy(&bytes[..11]).into_owned()),
+        _ => None,
+    };
+    let retransmitted = req("OPTIONS", 5, "z9hG4bKo5");
+    assert_eq!(status(&mut reg, &retransmitted).as_deref(), Some("SIP/2.0 405"), "its own final");
+    let fresh = req("OPTIONS", 6, "z9hG4bKo6");
+    assert_eq!(status(&mut reg, &fresh).as_deref(), Some("SIP/2.0 200"), "a new OPTIONS");
+    let unanswered = req("OPTIONS", 7, "z9hG4bKo7");
+    assert_eq!(status(&mut reg, &unanswered).as_deref(), Some("SIP/2.0 200"), "never answered");
+}
+
+/// A shorter `OPTIONS` hold set after a longer one ends at its own deadline.
+#[tokio::test(start_paused = true)]
+async fn a_shorter_options_hold_set_after_a_longer_one_ends_at_its_own_deadline() {
+    let stats = MuxStats::new(0);
+    let mut reg = SocketRegistry::default();
+    release_with_options(&mut reg, "c1", 600, &stats);
+    release_with_options(&mut reg, "c2", 10, &stats);
+    tokio::time::advance(std::time::Duration::from_secs(11)).await;
+    assert!(reg.answers_options("c1", Instant::now()), "c1 inside its hold");
+    assert!(!reg.answers_options("c2", Instant::now()), "c2 past its 10 s hold");
+}
+
+/// The release sweep drops the `OPTIONS` holds past their deadline, though no
+/// `OPTIONS` ever arrives to read them.
+#[tokio::test(start_paused = true)]
+async fn the_release_sweep_drops_the_options_holds_past_their_deadline() {
+    let stats = MuxStats::new(0);
+    let mut reg = SocketRegistry::default();
+    release_with_options(&mut reg, "c1", 600, &stats);
+    release_with_options(&mut reg, "c2", 10, &stats);
+    tokio::time::advance(std::time::Duration::from_secs(11)).await;
+    reg.expire_released(Instant::now());
+    assert_eq!(reg.options_held(), 1, "c2's hold dropped, c1's kept");
+    tokio::time::advance(std::time::Duration::from_secs(600)).await;
+    reg.expire_released(Instant::now());
+    assert_eq!(reg.options_held(), 0, "every hold dropped");
 }
 
 #[tokio::test(start_paused = true)]

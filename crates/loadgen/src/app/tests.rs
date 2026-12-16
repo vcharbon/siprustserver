@@ -18,6 +18,31 @@ fn parse_records_explicit_flags() {
     assert!(args.drop);
 }
 
+/// `--linger-s` keeps the run up, its sockets bound, that long past its
+/// report; then it ends.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_lingering_run_keeps_its_sockets_bound_past_its_report() {
+    let bound = |port: u16| std::net::UdpSocket::bind(("127.0.0.1", port)).is_err();
+    let free = std::net::UdpSocket::bind("127.0.0.1:0").expect("a free port");
+    let port = free.local_addr().expect("its address").port();
+    drop(free);
+    let dir = std::env::temp_dir().join(format!("loadgen-linger-{}", std::process::id()));
+    let (base_port, out_dir) = (port.to_string(), dir.display().to_string());
+    let argv = ["loadgen", "--duration", "0", "--shared-socket", "--base-port", &base_port];
+    let argv = argv.into_iter().chain(["--out-dir", &out_dir, "--metrics-addr", "127.0.0.1:0"]);
+    let args = Args::parse_from(argv.chain(["--linger-s", "600"]));
+    let run = tokio::spawn(async move { run(&Shipped, &NoFlags {}, args).await });
+
+    tokio::time::sleep(Duration::from_secs(599)).await;
+    assert!(dir.join(FINAL_METRICS_FILE).is_file(), "the run is reported");
+    assert!(!run.is_finished() && bound(port), "it lingers, its socket open");
+    tokio::time::sleep(Duration::from_secs(300)).await;
+    assert!(run.is_finished(), "the linger is over");
+    run.await.expect("the run's task").expect("the run");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `--shared-socket` synthesizes one address for alice, bob and charlie:
 /// the base port, on the bind IP.
 #[test]

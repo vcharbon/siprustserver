@@ -343,9 +343,13 @@ pub(crate) async fn run_one(
             .with_rtt_sink(rtts.sink())
             .with_tally(tally.clone())
             .with_copy_tap(copies.clone());
-        let net = Arc::new(match &wire {
-            Some(w) => mux_net.with_wire_tap(w.tap()),
-            None => mux_net,
+        let messages = outcomes.as_ref().and_then(|sink| sink.messages.as_ref());
+        let net = Arc::new(match (&wire, messages) {
+            (Some(w), Some(log)) => {
+                mux_net.with_wire_tap(log.tap(transport.clock.clone(), w.tap()))
+            }
+            (Some(w), None) => mux_net.with_wire_tap(w.tap()),
+            (None, _) => mux_net,
         });
         let timing = (transport.clock.clone(), transport.recv_timeout);
         let binder = call_binder(net.clone(), timing, record, &losses);

@@ -40,7 +40,10 @@ pub(super) async fn dispatch_loop(mux: std::sync::Weak<MuxSocket>, endpoint: Arc
 /// no token or R-URI cooperation, except a new INVITE on a caller's own
 /// Call-ID (`call_id_reuse` orphan); (2) a retransmitted request a released
 /// dialog's agent answered, answered again with the held final (its ACK
-/// absorbed for an INVITE's non-2xx); (3) correlation token — an initial
+/// absorbed for an INVITE's non-2xx), and after it any other in-dialog
+/// OPTIONS on a released dialog whose agent keeps answering it after
+/// release, a 200 to its source (RFC 3261 §12.2.2 asks for 481);
+/// (3) correlation token — an initial
 /// INVITE spawning a new leg of a known call, unless its Call-ID was released
 /// by a finished call (`released`) or the call's caller has not sent its
 /// INVITE yet (`early`); (4) a final to the INVITE a released caller dialog

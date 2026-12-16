@@ -40,6 +40,21 @@ fn records_reach_the_file_and_the_counters() {
     ), "{text}");
 }
 
+/// The lines the message log lost are rendered under the sink's stream.
+#[test]
+fn the_message_log_s_lost_lines_are_counted_by_stream() {
+    let dir = scratch("msglog");
+    let log = MessageLog::open(&dir.join("messages.jsonl")).unwrap();
+    let sink = OutcomeSink::in_memory("r1", "loadgen", "main").with_message_log(log);
+    let log = sink.messages.clone().expect("the sink holds its log");
+    log.close();
+    log.write(&json!({ "t_ms": 1 }));
+    let mut text = String::new();
+    sink.render_prometheus(&mut text);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(text.contains("loadgen_message_records_dropped_total{stream=\"main\"} 1"), "{text}");
+}
+
 /// The file a live run's reader opens ends on a newline after every write:
 /// records reach it as whole lines, a batch past the gathering bound in one
 /// write, the rest when the writer writes what it gathered.

@@ -822,7 +822,9 @@ made. A run profile joins the two.
    (`params.memory_mib` sets it outright; a limit set alone is also the pod's
    request, so the node must have it free). loadgen writes its records from one
    thread off the call path, through a queue of 65 536 records, so a disk
-   stall delays no call. The
+   stall delays no call; its message log (`--message-records`) likewise,
+   through a queue of 65 536 lines, a line lost counted in
+   `loadgen_message_records_dropped_total`. The
    SIPp UAC's records (about 0.5 KB a call) leave through a FIFO the runner
    makes in the working directory: the twin reads them out of the pipe into
    its bounded buffer and appends them to `records.jsonl` of the stream
