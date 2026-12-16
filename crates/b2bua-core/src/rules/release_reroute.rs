@@ -19,7 +19,7 @@
 //!     at once where it answers an offer; where the INVITE offered nothing
 //!     its 2xx makes the offer, and the ACK waits for A's 2xx and carries
 //!     her answer (RFC 3725 §4.1, flow I), at most 60·T1
-//!     ([`held_ack::HELD_ACK_BOUND_MS`]). While A's dialog awaits an
+//!     (`held_ack::HELD_ACK_BOUND_MS`). While A's dialog awaits an
 //!     ACK, hers or the old b-leg's of her 2xx, that re-INVITE waits in the
 //!     slice and leaves on that ACK (ADR-0064 §3). The whole treatment is
 //!     bounded by one overall guard timer (`release_reroute_guard_sec`).

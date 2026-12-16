@@ -9,6 +9,8 @@
 //! ahead of the teardown's BYE; it never leaves bare. The wait ends inside
 //! C's 64·T1 window, so that ACK reaches C before C gives the 2xx up
 //! (§13.3.1.4); a C that gives up first by its own BYE is owed nothing more.
+//! The INVITE that dials C, offering nothing once A is answered, solicits no
+//! reliable provisional though A stated `100rel` (RFC 3262 §3, §5).
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -19,6 +21,7 @@ use call::CdrEventType;
 use crate::common::sdp::{apart_from_origin, rejects_every_stream};
 use scenario_harness::{Agent, Dialog, Harness, ServerTxn};
 use sip_message::generators::InDialogMethod;
+use sip_message::header::HeaderName;
 use sip_net_testkit::RecordedSipEntry;
 
 /// B's offer in the 2xx to A's offerless INVITE.
@@ -117,7 +120,8 @@ async fn realigning(name: &str, n: u16) -> Realigning {
     Realigning { h, b2bua, alice, bob, charlie, alice_dialog, bob_dialog, c_realign, a_realign }
 }
 
-/// A INVITEs B with no offer, B offers in its 2xx and A answers in her ACK.
+/// A INVITEs B with no offer, stating `Supported: 100rel`; B offers in its
+/// 2xx and A answers in her ACK.
 /// B REFERs A to C; the stack dials C with no offer, C offers in its 2xx and
 /// B is told the transfer succeeded; C receives the c-realign re-INVITE, with
 /// no body. The stack runs its default realign watchdog, and its production
@@ -134,7 +138,8 @@ async fn c_realigning(name: &str, n: u16) -> CRealigning {
         .start(&h, "b2bua", &format!("127.0.0.1:{b2bua_port}"))
         .await;
 
-    let mut call = alice.invite(&bob).through(b2bua.addr).send().await;
+    let mut call =
+        alice.invite(&bob).through(b2bua.addr).with_header("Supported", "100rel").send().await;
     let mut bob_uas = bob.receive("INVITE").await;
     bob_uas.respond(200, "OK").with_sdp(BOB_OFFER).await;
     call.expect(200).await;
@@ -155,6 +160,14 @@ async fn c_realigning(name: &str, n: u16) -> CRealigning {
     bob.receive("NOTIFY").await.respond(200, "OK").await;
 
     let mut charlie_uas = charlie.receive("INVITE").await;
+    for name in [HeaderName::Supported, HeaderName::Require] {
+        let lines: Vec<String> =
+            charlie_uas.request().raw_text(name).map(|v| v.as_str().to_ascii_lowercase()).collect();
+        assert!(
+            !lines.iter().any(|l| l.contains("100rel")),
+            "the offerless INVITE to C states no 100rel: {lines:?}"
+        );
+    }
     charlie_uas.respond(200, "OK").with_sdp(CHARLIE_FIRST_OFFER).await;
     let first_ack = charlie.receive("ACK").await;
     assert!(

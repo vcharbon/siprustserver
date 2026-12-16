@@ -153,6 +153,18 @@ fn cdr_events(b2bua: &B2buaSut) -> Vec<(CdrEventType, Option<String>)> {
 /// a-realign re-INVITE carrying C's description. The reroute guard is the
 /// stack's default.
 async fn realigning(name: &str, n: u16, invite: CallerInvite) -> Realigning {
+    realigning_under(name, n, invite, None, Duration::ZERO).await
+}
+
+/// [`realigning`] under a reroute guard of `guard` where one is given, C
+/// ringing `carol_rings` before its 200.
+async fn realigning_under(
+    name: &str,
+    n: u16,
+    invite: CallerInvite,
+    guard: Option<Duration>,
+    carol_rings: Duration,
+) -> Realigning {
     let (alice_port, bob_port, b2bua_port, carol_port) = (6901 + n, 6921 + n, 6941 + n, 6961 + n);
     let h = Harness::with_transit_delay(name, 1);
     let alice = h.agent("alice", &format!("127.0.0.1:{alice_port}")).await;
@@ -176,7 +188,12 @@ async fn realigning(name: &str, n: u16, invite: CallerInvite) -> Realigning {
             .build(),
     );
     let b2bua = B2buaSut::builder(decision)
-        .tune(|c| c.keepalive_interval_sec = 3_600)
+        .tune(move |c| {
+            c.keepalive_interval_sec = 3_600;
+            if let Some(guard) = guard {
+                c.release_reroute_guard_sec = guard.as_secs() as i64;
+            }
+        })
         .start(&h, "b2bua", &format!("127.0.0.1:{b2bua_port}"))
         .await;
 
@@ -216,6 +233,10 @@ async fn realigning(name: &str, n: u16, invite: CallerInvite) -> Realigning {
             CAROL_OFFER
         }
     };
+    if !carol_rings.is_zero() {
+        replacement.respond(180, "Ringing").await;
+        h.advance(carol_rings).await;
+    }
     replacement.respond(200, "OK").with_sdp(carols_description).await;
 
     let a_realign = alice.receive("INVITE").await;
@@ -437,4 +458,39 @@ async fn an_offering_replacement_is_acked_at_once_under_the_whole_guard() {
     t.a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
     t.alice.receive("ACK").await;
     completes(t).await;
+}
+
+/// A reroute guard shorter than the hold: C rings 2 s, then offers in its
+/// 200, and A never answers the a-realign re-INVITE. The 20 s guard ends
+/// the reroute about 18 s after C's 2xx, before [`HOLD_BOUND`]: C's ACK
+/// answers its offer rejecting every stream at the guard's configured
+/// instant, then the teardown BYEs A, B and C.
+#[tokio::test(start_paused = true)]
+async fn a_guard_ending_before_the_hold_bound_keeps_its_instant() {
+    let guard = Duration::from_secs(20);
+    let rings = Duration::from_secs(2);
+    let t = realigning_under(
+        "release-reroute-delayed-offer-short-guard",
+        7,
+        CallerInvite::Offerless,
+        Some(guard),
+        rings,
+    )
+    .await;
+
+    let guard_left_at_2xx = guard - rings;
+    t.h.advance(guard_left_at_2xx - T1).await;
+    assert!(t.acks_to_carol().is_empty(), "C's ACK still waits for A's answer");
+    let expired_at = t.wire_mark();
+    t.h.advance(2 * T1).await;
+    let ack = carol_released(&t, expired_at).await;
+    let first_2xx_ms = t.carols_2xx()[0].1.sent_ms;
+    let held = Duration::from_millis(ack.sent_ms - first_2xx_ms);
+    assert!(
+        held <= guard_left_at_2xx + Duration::from_millis(100),
+        "the guard ends the reroute at its configured instant, not at 60·T1: {held:?}"
+    );
+    t.alice.receive_tolerating("BYE", &["INVITE", "CANCEL"]).await.respond(200, "OK").await;
+    t.bob.receive("BYE").await.respond(200, "OK").await;
+    torn_down(t, "release-reroute-timeout").await;
 }

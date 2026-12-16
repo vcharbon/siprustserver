@@ -272,8 +272,9 @@ pub fn withheld_by_strategy_in(
 /// offering nothing dials once the originator holds this stack's final: an
 /// offer a reliable provisional made would be owed its answer in the PRACK
 /// (RFC 3262 §5), which the answered originator has no transaction to give,
-/// so the offer comes in the 2xx and its ACK carries her answer (RFC 3725
-/// §4.1). One set: what `build_b_leg` narrows the assembled
+/// so the offer comes in the 2xx (§3), answered in its ACK. That covers a
+/// release reroute's replacement leg and a transfer target's first INVITE
+/// alike. One set: what `build_b_leg` narrows the assembled
 /// `Supported`/`Require` lines by.
 pub fn withheld_option_tags(call: &Call, kind: Option<LegKind>, offers_sdp: bool) -> Vec<String> {
     let mut withheld = withheld_option_tags_in(call.features.as_ref(), kind, offers_sdp);
