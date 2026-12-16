@@ -23,7 +23,7 @@ use b2bua_harness::{settle_until, B2buaSut};
 use call::CdrEventType;
 
 use crate::common::held_acks::{acks_held, reinvite_acks_held};
-use crate::common::sdp::apart_from_origin;
+use crate::common::sdp::{apart_from_origin, rejects_every_stream};
 use crate::common::transfer::transferee_answers;
 use scenario_harness::{Agent, Dialog, Harness, ServerTxn, WaiverScope};
 use sip_message::generators::InDialogMethod;
@@ -383,16 +383,6 @@ fn cdr_events(b2bua: &B2buaSut) -> Vec<(CdrEventType, Option<String>)> {
         .iter()
         .flat_map(|r| r.events.iter().map(|e| (e.event_type, e.reason.clone())))
         .collect()
-}
-
-/// Whether `sdp` lists media, every stream of it at port 0 (RFC 3264 §6).
-fn rejects_every_stream(sdp: &str) -> bool {
-    let ports: Vec<&str> = sdp
-        .lines()
-        .filter_map(|l| l.strip_prefix("m="))
-        .map(|m| m.split(' ').nth(1).unwrap_or_default())
-        .collect();
-    !ports.is_empty() && ports.iter().all(|p| *p == "0")
 }
 
 /// A receives the a-realign re-INVITE, carrying C's offer of the c-realign
