@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Signal the picked process of each target (lib/proc.sh; SIGKILL by default)
+# and, for KILL, prove it gone within 10 s. Facts: the processes, the kill
+# instant, the restart counts before.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+# shellcheck source=proc.sh
+source "$HAKIT_LIB/proc.sh"
+hk_pick_targets
+pr_record "$HAKIT_PARAM_CONTAINER" "$HAKIT_PARAM_MATCH" "$HAKIT_PARAM_PID" "$HAKIT_PARAM_SKIP_INIT" "$HAKIT_PARAM_CHOOSE"
+restarts="{}"
+while read -r pod _ _ _ _; do
+  [ -n "$pod" ] || continue
+  n="$(hk_restarts "$pod")" || hk_die "$pod cannot be read"
+  restarts="$(jq -c --arg p "$pod" --argjson n "${n:-null}" '. + {($p): $n}' <<<"$restarts")"
+done < <(hk_state procs)
+echo "$restarts" > "$HAKIT_EVENT_DIR/restarts_before"
+at="$(hk_now_ms)"
+echo "$at" > "$HAKIT_EVENT_DIR/killed_at_ms"
+while read -r pod node hp _ st; do
+  [ -n "$pod" ] || continue
+  pr_signal "$node" "$hp" "$st" "$HAKIT_PARAM_SIGNAL" || hk_die "process $hp of $pod cannot be signalled"
+  if [ "$HAKIT_PARAM_SIGNAL" = KILL ]; then
+    for i in $(seq 1 100); do
+      [ "$(pr_state "$node" "$hp" "$st")" != gone ] || break
+      [ "$i" -lt 100 ] || hk_die "process $hp of $pod is still there 10 s after SIGKILL"
+      sleep 0.1
+    done
+  fi
+done < <(hk_state procs)
+jq -cn --argjson procs "$(pr_procs_json)" --argjson at "$at" --argjson r "$restarts" --arg sig "$HAKIT_PARAM_SIGNAL" \
+  '{procs: $procs, signal: $sig, killed_at_ms: $at, restarts_before: $r}'

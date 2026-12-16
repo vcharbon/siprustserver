@@ -170,11 +170,16 @@ tolerated (§3).
     | `pod_kill` | fault | crash one pod of any selector |
     | `force_delete` | fault | force-delete one pod through the API, its processes left running: two incarnations at once |
     | `pod_restart` | fault | delete one pod of any selector with its grace period |
-    | `pod_freeze` | fault | freeze one pod's pod-level cgroup for `duration_s` |
-    | `net_delay` | fault | netem delay on one pod for `duration_s` |
-    | `net_loss` | fault | netem loss on one pod for `duration_s` |
+    | `pod_freeze` | fault | freeze one pod's pod-level cgroup for `duration_s`; with `freeze_ms`, for that long only, once or every `every_ms` until heal |
+    | `proc_freeze` | fault | stop one process of a multi-process container (SIGSTOP) for `duration_s`; with `freeze_ms`, for that long only, once or every `every_ms` until heal |
+    | `proc_kill` | fault | kill one process of a multi-process container, not the container |
+    | `net_delay` | fault | netem delay on one pod for `duration_s`, with an optional jitter (`jitter_ms`, `distribution`); with `port`, on that port's packets only |
+    | `net_loss` | fault | netem loss on one pod for `duration_s`, bursty with `correlation_pct`; with `port`, on that port's packets only |
+    | `dns_delay` | fault | netem delay on one pod's DNS packets (port 53) only, for `duration_s` |
     | `tcp_reset` | fault | reset new TCP connections to one pod's port for `duration_s` |
+    | `broker_alarm` | fault | raise a RabbitMQ memory or disk alarm on every broker for `duration_s`: publishers blocked, connections kept |
     | `cpu_starve` | fault | cap the CPU of one pod (pick `one`) or all (pick `all`) for `duration_s` |
+    | `cpu_hog` | fault | busy workers on one pod's node for `duration_s`, outside its cgroup: the pod waits for a CPU, unthrottled; the window fails when no stall proves it |
     | `node_stop` | fault | stop the nodes `node_selector` names, or the node that hosts a pod of the selector; start them at heal, each at the kubelet address inject recorded; with `internal_vip`, time the withdrawal of the VIPs' routes |
     | `partition` | fault | cut the network between the targets and their peers for `duration_s` (Chaos Mesh); by default one worker from the others, the replication link |
     | `sip_loss` | fault | netem loss, duplication and delay on one pod's SIP datagrams only, for `duration_s` |

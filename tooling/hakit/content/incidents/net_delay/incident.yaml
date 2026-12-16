@@ -1,10 +1,14 @@
 schema: incident.v1
 name: net_delay
 description: >-
-  Delay every packet the target pods send by delay_ms (netem on eth0) for
-  duration_s: a component that answers, later than its clients wait.
-  On a host-network pod the fault hits its whole node: such a target is
-  refused unless allow_host_network.
+  Delay the packets the target pods send by delay_ms (netem on eth0) for
+  duration_s: a component that answers, later than its clients wait. With
+  jitter_ms the delay spreads around delay_ms (uniform, or the named
+  distribution: normal, pareto, paretonormal for a heavy tail); with port
+  only that port's packets (from or to it) are delayed, so a client's link to
+  one server is slowed and its others are not. On a host-network pod the
+  fault hits its whole node: such a target is refused unless
+  allow_host_network.
 kind: fault
 target:
   selector: app=call-limiter
@@ -18,6 +22,26 @@ params:
     type: integer
     default: 300
     description: The added one-way delay in milliseconds.
+  jitter_ms:
+    type: integer
+    default: 0
+    description: The spread of the delay around delay_ms in milliseconds; 0 is a fixed delay. netem reorders packets whose delays cross.
+  correlation_pct:
+    type: number
+    default: 0
+    description: How much each packet's jitter follows the previous one's, in percent (with jitter_ms).
+  distribution:
+    type: string
+    default: ""
+    description: The distribution of the jitter, one of normal, pareto, paretonormal (netem's tables on the node); empty is uniform.
+  port:
+    type: integer
+    default: 0
+    description: Delay only the packets from or to this port; 0 delays every packet.
+  protocol:
+    type: string
+    default: tcp
+    description: With port, the transport of the delayed packets, tcp, udp or any.
 duration_s: 60
 timeouts:
   inject_s: 60

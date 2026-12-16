@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The window counts only when its starvation was proven (heal's `proof`):
+# otherwise it fails, so a pass under no real starvation is never a pass,
+# unless require_proof is false. Facts: the verdict and why.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+proof="$(hk_state proof)"
+[ -n "$proof" ] || hk_die "heal left no starvation verdict"
+verdict="${proof%% *}" why="${proof#* }"
+if [ "$verdict" != proven ] && [ "$HAKIT_PARAM_REQUIRE_PROOF" = true ]; then
+  hk_die "starvation not proven: $why"
+fi
+jq -cn --arg v "$verdict" --arg w "$why" '{starvation: $v, why: $w}'

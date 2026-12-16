@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Stop the event's loops, continue every recorded process still the same one
+# and prove it running, twice, the second time a second later. Facts: per pod
+# the process state (`running`, or `gone`: it exited or its pod was replaced)
+# and the container restarts since inject.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+# shellcheck source=timed.sh
+source "$HAKIT_LIB/timed.sh"
+# shellcheck source=node-loop.sh
+source "$HAKIT_LIB/node-loop.sh"
+# shellcheck source=proc.sh
+source "$HAKIT_LIB/proc.sh"
+hk_loops_stop 10 || hk_die "a stop loop cannot be stopped"
+undo() {
+  local pod node hp st state
+  while read -r pod node hp _ st; do
+    [ -n "$pod" ] || continue
+    state="$(pr_state "$node" "$hp" "$st")" || hk_die "process $hp of $pod cannot be read"
+    if [ "$state" = stopped ]; then
+      docker exec "$node" kill -s CONT "$hp" >&2 || hk_die "process $hp of $pod cannot be continued"
+      state="$(pr_state "$node" "$hp" "$st")" || hk_die "process $hp of $pod cannot be read"
+    fi
+    [ "$state" != stopped ] || hk_die "process $hp of $pod is still stopped after SIGCONT"
+    echo "$pod $state"
+  done < <(hk_state procs)
+}
+states="$(undo)"
+sleep "${HK_RECHECK_S:-1}"
+undo >/dev/null
+facts="{}"
+while read -r pod state; do
+  [ -n "$pod" ] || continue
+  facts="$(jq -c --arg p "$pod" --arg s "$state" '. + {($p): {process: $s}}' <<<"$facts")"
+done <<<"$states"
+jq -cn --argjson f "$facts" --argjson r "$(hk_restarts_since_inject)" --argjson at "$(hk_now_ms)" \
+  '{pods: $f, restarts: $r, healed_at_ms: $at}'
