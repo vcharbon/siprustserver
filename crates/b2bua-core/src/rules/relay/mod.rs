@@ -72,7 +72,9 @@ mod originate_typing_tests;
 pub use a_leg_invite::{caller_invite, note_unrebuilt, rebuild_a_leg_invite};
 pub use a_leg_response::{provisional_after_final, response_to_a_leg};
 pub use ack::{ack_b_leg, ack_lost_non_2xx};
-pub(crate) use ack::{acked_invite, acked_invite_carries_offer, acked_invite_cseq};
+pub(crate) use ack::{
+    acked_invite, acked_invite_carries_offer, acked_invite_cseq, dialled_invite_carries_offer,
+};
 pub use cancelled_final::cancelled_final;
 pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel};
 pub use originate::build_b_leg;

@@ -268,10 +268,20 @@ pub fn withheld_by_strategy_in(
 /// `kind`: the call-scoped declaration (`features.withhold_option_tags`), the
 /// armed strategy's own ([`withheld_by_strategy_in`]) and, toward a media leg,
 /// `100rel` — a media leg's provisionals are shown to no one, so none is
-/// invited reliably (RFC 3262 §3) — as one set: what `build_b_leg` narrows the
-/// assembled `Supported`/`Require` lines by.
+/// invited reliably (RFC 3262 §3) — and `100rel` toward any leg an INVITE
+/// offering nothing dials once the originator holds this stack's final: an
+/// offer a reliable provisional made would be owed its answer in the PRACK
+/// (RFC 3262 §5), which the answered originator has no transaction to give,
+/// so the offer comes in the 2xx and its ACK carries her answer (RFC 3725
+/// §4.1). One set: what `build_b_leg` narrows the assembled
+/// `Supported`/`Require` lines by.
 pub fn withheld_option_tags(call: &Call, kind: Option<LegKind>, offers_sdp: bool) -> Vec<String> {
-    withheld_option_tags_in(call.features.as_ref(), kind, offers_sdp)
+    let mut withheld = withheld_option_tags_in(call.features.as_ref(), kind, offers_sdp);
+    let answered = call.a_leg.invite_final_sent().is_some();
+    if !offers_sdp && answered && !withheld.iter().any(|t| t.eq_ignore_ascii_case("100rel")) {
+        withheld.push("100rel".to_string());
+    }
+    withheld
 }
 
 /// [`withheld_option_tags`] for the call-scoped `features`.

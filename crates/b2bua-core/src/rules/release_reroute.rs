@@ -12,10 +12,14 @@
 //!   - `reroute` → apply the `Route`-shaped decision to the CONNECTED call:
 //!     create the replacement b-leg (INVITE toward the new destination,
 //!     carrying A's INVITE-snapshot offer unless the route overrides the
-//!     body), on its 2xx ACK it and **re-INVITE the a-leg** with the new
-//!     leg's answer SDP (the bridge — same one-way-audio discipline as the
+//!     body), on its 2xx **re-INVITE the a-leg** with the new leg's
+//!     description (the bridge — same one-way-audio discipline as the
 //!     REFER machine's a-realign, `refer_transfer.rs`), and on A's 2xx
-//!     `Merge(a, new)` + **BYE the old b-leg**. While A's dialog awaits an
+//!     `Merge(a, new)` + **BYE the old b-leg**. The new leg's 2xx is ACKed
+//!     at once where it answers an offer; where the INVITE offered nothing
+//!     its 2xx makes the offer, and the ACK waits for A's 2xx and carries
+//!     her answer (RFC 3725 §4.1, flow I), at most 60·T1
+//!     ([`held_ack::HELD_ACK_BOUND_MS`]). While A's dialog awaits an
 //!     ACK, hers or the old b-leg's of her 2xx, that re-INVITE waits in the
 //!     slice and leaves on that ACK (ADR-0064 §3). The whole treatment is
 //!     bounded by one overall guard timer (`release_reroute_guard_sec`).
@@ -53,7 +57,7 @@ use b2bua_sdk::model::{
     RuleHandleResult, TimerDelay, CORE_LAYER,
 };
 
-use super::pending_reinvite;
+use super::{held_ack, pending_reinvite, relay};
 
 /// The `call-release-result` payload key holding the `(name, value)` header
 /// lines a `release` decision states on its teardown BYEs.
@@ -106,6 +110,30 @@ fn rule(
 /// The event's source leg is the reroute's replacement b-leg.
 fn is_new_leg(ctx: &RuleContext) -> bool {
     ctx.call.reroute_state().map(|r| r.new_leg_id.as_str()) == Some(ctx.source_leg_id)
+}
+
+/// Whether `resp`, the replacement leg's 2xx, makes an offer its ACK owes the
+/// answer to: it carries a session description and the INVITE that dialled
+/// the leg carried none (RFC 3264 §4). That INVITE solicits no reliable
+/// provisional (`capabilities::withheld_option_tags`), so the offer comes in
+/// this 2xx.
+fn offers_to_its_ack(ctx: &RuleContext, resp: &sip_message::SipResponse) -> bool {
+    resp.sdp().is_some()
+        && ctx
+            .call
+            .b_legs()
+            .iter()
+            .find(|l| l.leg_id == ctx.source_leg_id)
+            .is_some_and(|l| !relay::dialled_invite_carries_offer(l))
+}
+
+/// The reroute guard re-armed to end the wait of the ACK held for A's answer
+/// within [`held_ack::HELD_ACK_BOUND_MS`], or where the guard already ends
+/// the treatment, whichever comes first.
+fn guard_bounding_held_ack(ctx: &RuleContext, st: &RerouteState) -> RuleAction {
+    let guard_ends = st.started_at_ms + ctx.config.release_reroute_guard_sec * 1000;
+    let bound = i64::try_from(held_ack::HELD_ACK_BOUND_MS).unwrap_or(i64::MAX);
+    RuleAction::arm(guard_timer(), TimerDelay::millis((guard_ends - ctx.now_ms).min(bound)))
 }
 
 /// The a-realign re-INVITE has left toward A: the reroute realigns her and
@@ -326,13 +354,16 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                 new_state.phase = ReroutePhase::ARealigning;
                 let cap = cap_at_answer(ctx)
                     .map(|delay| RuleAction::arm(TimerKey::call(TimerType::GlobalDuration), delay));
+                let held_ack_bound =
+                    offers_to_its_ack(ctx, resp).then(|| guard_bounding_held_ack(ctx, &new_state));
                 let mut actions: Vec<RuleAction> = cap
                     .into_iter()
                     .chain([
                         RuleAction::ConfirmDialog { leg_id: new_leg.clone() },
-                        RuleAction::AckLeg { leg_id: new_leg.clone(), body: None },
+                        RuleAction::AckLegAnswering { leg_id: new_leg.clone(), answer: None },
                         RuleAction::cancel(TimerKey::leg(TimerType::NoAnswer, &new_leg)),
                     ])
+                    .chain(held_ack_bound)
                     .collect();
                 if pending_reinvite::ack_awaited_on_her_dialog(ctx) {
                     let parked = pending_reinvite::park(&new_leg, resp.body(), resp.headers());
@@ -407,7 +438,8 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
             },
         ),
         // ── A answers the realign re-INVITE → bridge complete: ACK A,
-        // merge(a, new), BYE the old b-leg, clear the slice. The call
+        // then the new leg's ACK held for her answer, carrying it (RFC 3725
+        // §4.1), merge(a, new), BYE the old b-leg, clear the slice. The call
         // continues A↔new under the route's re-armed cap; a later hangup
         // rides the ordinary `relay-bye`.
         rule(
@@ -422,11 +454,15 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
             ),
             |ctx| {
                 let st = ctx.call.reroute_state()?.clone();
-                let mut actions = vec![
-                    RuleAction::AckLeg { leg_id: "a".to_string(), body: None },
+                let resp = ctx.response()?;
+                let mut actions: Vec<RuleAction> =
+                    std::iter::once(RuleAction::AckLeg { leg_id: "a".to_string(), body: None })
+                        .chain(held_ack::ack_carrying_callers_answer(ctx, &st.new_leg_id, resp))
+                        .collect();
+                actions.extend([
                     RuleAction::cancel(guard_timer()),
                     RuleAction::Merge { leg_a: "a".to_string(), leg_b: st.new_leg_id.clone() },
-                ];
+                ]);
                 if let Some(old) = st.old_leg_id.clone() {
                     // BYE the displaced b-leg (DestroyLeg: confirmed → BYE +
                     // `bye_sent`; its 200 resolves via `resolve-bye-response`).

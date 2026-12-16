@@ -6,20 +6,16 @@
 
 use b2bua_sdk::sm_rule;
 use call::{CdrEventType, Direction, LegState, TerminationCause, TimeoutKind, TransferPhase};
-use sip_message::{Method, SipResponse};
+use sip_message::Method;
 
 use super::{state, Phase, TRANSFER_MACHINE};
+use crate::rules::held_ack::{self, HELD_ACK_BOUND_MS};
 use crate::rules::refer_transfer::ok;
 use crate::rules::{pending_reinvite, relay, Terminal};
 use b2bua_sdk::model::{
     Body, Effect, Match, MessageTransform, RuleAction, RuleContext, RuleDefinition, TimerDelay,
 };
 use call::TimerKey;
-
-/// The longest the ACK of C's offering c-realign 2xx waits for A's answer:
-/// four T1 inside C's 64·T1 give-up on that 2xx (RFC 3261 §13.3.1.4), so the
-/// rollback's ACK reaches C before C gives the 2xx up.
-const HELD_ACK_BOUND_MS: u64 = (64 - 4) * sip_retransmit::timers::T1;
 
 /// transfer-c-realign-200 — C answers the c-realign re-INVITE (200).
 /// Distinguished from `transfer-c-200-initial` by `legState: confirmed`
@@ -223,17 +219,6 @@ pub(super) fn c_realign_200_without_offer() -> RuleDefinition {
     }
 }
 
-/// The ACK of C's c-realign 2xx, held for A's answer
-/// ([`transfer-c-realign-200`](c_realign_200)), carrying `answer`, A's 2xx
-/// to the a-realign re-INVITE: nothing where C's ACK holds for no answer (it
-/// left bare).
-fn ack_c_with(ctx: &RuleContext, c_leg_id: &str, answer: &SipResponse) -> Option<RuleAction> {
-    let c_leg = ctx.call.b_legs().iter().find(|l| l.leg_id == c_leg_id)?;
-    relay::offer_owed_in_ack(c_leg)?;
-    let answer = Body::from_leg(answer.body().to_vec(), "a").described_by(answer.headers());
-    Some(RuleAction::AckLegAnswering { leg_id: c_leg_id.to_string(), answer: Some(answer) })
-}
-
 /// transfer-c-realign-fail — C rejects the c-realign re-INVITE → rollback;
 /// a refusal for now does so only past its retries (ADR-0075).
 /// `legState: confirmed` distinguishes this from `transfer-c-fail-initial`.
@@ -398,7 +383,7 @@ pub(super) fn a_realign_200() -> RuleDefinition {
             let c_leg_id = st.c_leg_id.clone()?;
             let resp = ctx.response()?;
             let acks = std::iter::once(RuleAction::AckLeg { leg_id: "a".to_string(), body: None })
-                .chain(ack_c_with(ctx, &c_leg_id, resp));
+                .chain(held_ack::ack_carrying_callers_answer(ctx, &c_leg_id, resp));
             ok(acks.chain([
                 RuleAction::cancel(TimerKey::leg(call::TimerType::ReferReinviteAnswer, "a")),
                 RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),

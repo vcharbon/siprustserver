@@ -151,6 +151,14 @@ pub(crate) fn acked_invite_carries_offer(leg: &Leg, dialog: &Dialog) -> bool {
     acked_invite(leg, dialog).is_some_and(|r| r.sdp().is_some())
 }
 
+/// `true` when the INVITE that dialled `leg` carried the offer, or the leg
+/// keeps no image of it; a delayed-offer INVITE answers this `false`, a body
+/// framing no session description included (RFC 5621 §3.1): the 2xx that
+/// it draws makes the offer (RFC 3264 §4).
+pub(crate) fn dialled_invite_carries_offer(leg: &Leg) -> bool {
+    leg.dialled_sent().and_then(|s| parse_request(&s.image)).is_none_or(|r| r.sdp().is_some())
+}
+
 /// The INVITE last sent on `leg`'s `dialog`, re-parsed from its record's
 /// image.
 pub(crate) fn acked_invite(leg: &Leg, dialog: &Dialog) -> Option<sip_message::SipRequest> {
