@@ -126,9 +126,8 @@ fn answer_pending_invites(
     fx: &mut HandlerEffects,
     ids: &[String],
 ) {
-    let (status, reason) = ENDED;
     for (leg_id, cseq) in pending_invites(call, ids) {
-        exec.reject_pending_reinvite(call, fx, &leg_id, cseq, status, reason);
+        exec.reject_pending_reinvite(call, fx, (&leg_id, cseq), ENDED, None);
     }
 }
 
@@ -136,44 +135,49 @@ fn answer_pending_invites(
 /// another leg, 487 and CANCEL it toward its target, once: the target's final
 /// is then this stack's to take (`resolve-cancelled-reinvite-response`), a
 /// 2xx ACKed (RFC 3261 §13.2.2.4), so the target never repeats it for 64·T1
-/// and then ends a dialog the call keeps (§13.3.1.4).
+/// and then ends a dialog the call keeps (§13.3.1.4). The 487 is the sending
+/// leg's.
 fn answer_originated_invites(
     exec: &mut ActionExecutor<'_>,
     call: &mut Call,
     fx: &mut HandlerEffects,
     ids: &[String],
 ) {
-    let (status, reason) = ENDED;
-    for (leg_id, cseq) in originated_invites(call, ids) {
-        exec.reject_pending_reinvite(call, fx, &leg_id, cseq, status, reason);
+    for (leg_id, cseq, sender) in originated_invites(call, ids) {
+        exec.reject_pending_reinvite(call, fx, (&leg_id, cseq), ENDED, Some(&sender));
     }
 }
 
 /// The relayed INVITEs still pending on any dialog, not yet CANCELled, whose
 /// originator sent them on a dialog of the legs `ids`: the request's Call-ID
 /// is that leg's and its From tag that dialog's peer tag. As `(target leg,
-/// outbound CSeq)`.
-fn originated_invites(call: &Call, ids: &[String]) -> Vec<(String, i64)> {
-    let sources: Vec<(&str, &str)> = ids
+/// outbound CSeq, sending leg)`.
+fn originated_invites(call: &Call, ids: &[String]) -> Vec<(String, i64, String)> {
+    let sources: Vec<(&str, &str, &str)> = ids
         .iter()
         .filter_map(|id| find_leg(call, id))
         .flat_map(|leg| {
-            leg.dialogs.iter().map(move |d| (leg.call_id.as_str(), d.peer_tag.as_str()))
+            leg.dialogs
+                .iter()
+                .map(move |d| (leg.call_id.as_str(), d.peer_tag.as_str(), leg.leg_id.as_str()))
         })
         .collect();
-    let sent_from_ids = |p: &RequestRecord| {
+    let sender_of = |p: &RequestRecord| {
         let tag = From::parse(&SipStr::owned(&p.source_from))
             .ok()
-            .and_then(|from| from.tag().map(str::to_string));
-        tag.is_some_and(|tag| sources.contains(&(p.source_call_id.as_str(), tag.as_str())))
+            .and_then(|from| from.tag().map(str::to_string))?;
+        sources
+            .iter()
+            .find(|(call_id, peer_tag, _)| *call_id == p.source_call_id && *peer_tag == tag)
+            .map(|(_, _, sender)| (*sender).to_string())
     };
     std::iter::once(&call.a_leg)
         .chain(call.b_legs.iter())
         .flat_map(|leg| leg.dialogs.iter().map(move |d| (leg, d)))
         .flat_map(|(leg, d)| {
-            call::helpers::invite_relay(d)
-                .filter(|p| !p.cancelled && sent_from_ids(p))
-                .map(|p| (leg.leg_id.clone(), p.outbound_cseq))
+            call::helpers::invite_relay(d).filter(|p| !p.cancelled).and_then(|p| {
+                sender_of(p).map(|sender| (leg.leg_id.clone(), p.outbound_cseq, sender))
+            })
         })
         .collect()
 }

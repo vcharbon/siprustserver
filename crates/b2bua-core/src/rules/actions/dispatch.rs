@@ -147,7 +147,8 @@ impl ActionExecutor<'_> {
                 self.cancel_pending_reinvite(call, fx, leg_id, *outbound_cseq);
             }
             RuleAction::RejectPendingReinvite { leg_id, outbound_cseq, status, reason } => {
-                self.reject_pending_reinvite(call, fx, leg_id, *outbound_cseq, *status, reason);
+                let relay = (leg_id.as_str(), *outbound_cseq);
+                self.reject_pending_reinvite(call, fx, relay, (*status, reason), None);
             }
             RuleAction::ResolveCancelledReinvite { leg_id, outbound_cseq } => {
                 self.resolve_cancelled_reinvite(call, fx, ctx, leg_id, *outbound_cseq);

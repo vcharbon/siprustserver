@@ -40,10 +40,24 @@ fn ids(legs: &[&str]) -> Vec<String> {
     legs.iter().map(|l| (*l).to_string()).collect()
 }
 
+/// The relay found, as `(target leg, outbound CSeq, sending leg)`.
+fn found(target: &str, sender: &str) -> [(String, i64, String); 1] {
+    [(target.to_string(), ROUND_CSEQ, sender.to_string())]
+}
+
 #[test]
 fn the_ending_leg_finds_the_relay_it_sent_toward_another_leg() {
     let call = call_with_round("b-1-call-id", "staged-peer");
-    assert_eq!(originated_invites(&call, &ids(&["b-1"])), [("a".to_string(), ROUND_CSEQ)]);
+    assert_eq!(originated_invites(&call, &ids(&["b-1"])), found("a", "b-1"));
+}
+
+/// Among several ending legs, the relay names the one whose dialog sent it.
+#[test]
+fn the_relay_names_the_ending_leg_that_sent_it() {
+    let call = call_with_round("b-1-call-id", "staged-peer");
+    assert_eq!(originated_invites(&call, &ids(&["b-2", "b-1"])), found("a", "b-1"));
+    let call = call_with_round("b-2-call-id", "staged-peer");
+    assert_eq!(originated_invites(&call, &ids(&["b-1", "b-2"])), found("a", "b-2"));
 }
 
 #[test]
