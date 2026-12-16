@@ -85,6 +85,10 @@ pub enum StrayAim {
     /// The live dialog's Call-ID, From tag and remote target, under a To tag
     /// its peer never gave.
     UnknownDialog,
+    /// The live dialog's Call-ID, From tag and remote target under no To tag,
+    /// as a CANCEL of its INVITE carries one (RFC 3261 §9.1), on a branch no
+    /// INVITE carried.
+    Untagged,
     /// The dialog itself after it ended: its Call-ID, tags and remote target.
     EndedDialog,
     /// The ended dialog's Call-ID and remote target under tags it never had.
@@ -97,6 +101,7 @@ impl StrayAim {
         match self {
             StrayAim::UnknownCall => "unknown-call",
             StrayAim::UnknownDialog => "unknown-dialog",
+            StrayAim::Untagged => "untagged",
             StrayAim::EndedDialog => "ended-dialog",
             StrayAim::ReusedCallId => "reused-call-id",
         }
@@ -196,6 +201,7 @@ fn stray_view(
             view.route_set.clear();
         }
         StrayAim::UnknownDialog => view.remote_tag = to_tag,
+        StrayAim::Untagged => view.remote_tag = String::new(),
         StrayAim::EndedDialog => {}
         StrayAim::ReusedCallId => {
             view.local_tag = from_tag;
@@ -244,10 +250,25 @@ mod tests {
     #[test]
     fn an_aim_on_the_dialogs_call_id_keeps_its_route_set() {
         let d = routed();
-        for aim in [StrayAim::UnknownDialog, StrayAim::EndedDialog, StrayAim::ReusedCallId] {
+        for aim in [
+            StrayAim::UnknownDialog,
+            StrayAim::Untagged,
+            StrayAim::EndedDialog,
+            StrayAim::ReusedCallId,
+        ] {
             let view = stray_view(&d, aim, "f".into(), "t".into(), || "c2".into());
             assert_eq!(view.route_set, d.route_set, "{aim:?}");
             assert_eq!(view.call_id, d.call_id, "{aim:?}");
         }
+    }
+
+    /// An untagged stray keeps the live dialog's Call-ID and From tag and
+    /// states no To tag.
+    #[test]
+    fn an_untagged_stray_states_no_to_tag() {
+        let d = routed();
+        let view = stray_view(&d, StrayAim::Untagged, "f".into(), "t".into(), || "c2".into());
+        assert_eq!((view.call_id.as_str(), view.local_tag.as_str()), ("c1@example.com", "a1"));
+        assert!(view.remote_tag.is_empty(), "{:?}", view.remote_tag);
     }
 }

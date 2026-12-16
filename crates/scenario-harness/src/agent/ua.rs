@@ -255,6 +255,14 @@ impl Agent {
         unwrap_step(self.try_recv().await)
     }
 
+    /// Once this UA's endpoint is released, it keeps answering an in-dialog
+    /// `OPTIONS` on its dialogs `200` for `hold`, where RFC 3261 §12.2.2 asks
+    /// for a `481`. `false` where the endpoint holds nothing past its release
+    /// ([`UdpEndpoint::answer_options_after_release`]).
+    pub fn answer_options_after_release(&self, hold: Duration) -> bool {
+        self.ep.answer_options_after_release(hold)
+    }
+
     /// Add `decoration` to every message this UA sends on a dialog from now
     /// on, in place of the one it had ([`Decoration::apply`]).
     pub fn decorate(&self, decoration: Decoration) {

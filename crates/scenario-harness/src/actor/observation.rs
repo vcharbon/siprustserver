@@ -43,6 +43,8 @@ pub enum Observation {
     InDialogRequest { stream: CseqStreamKey, cseq: u32, method: String },
     /// An in-dialog request the dialog table refused still arrived: its CSeq is no hole.
     RefusedInDialog { stream: CseqStreamKey, cseq: u32 },
+    /// `leg` received an initial INVITE, a retransmission or not, under `call_id`.
+    Invited { leg: &'static str, call_id: String },
     /// What an in-dialog request `leg` received said, once per `(call_id, cseq, method)`.
     LegRequest { leg: &'static str, call_id: String, cseq: u32, fact: RequestFact },
     /// `leg`'s establishing INVITE drew a non-2xx final (the reject path) —

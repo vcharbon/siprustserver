@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use scenario_harness::actor::answers::{Hold, Reply};
+use scenario_harness::actor::answers::{Hold, OptionsReply, Reply};
 use scenario_harness::actor::{
     phase, ActorSpec, Barrier, BarrierPhase, Branch, Expect, Goal, GoalStep, LegPhase, StateInner,
 };
@@ -81,7 +81,7 @@ impl ShapePlan {
             }
             Teardown::KeepaliveUnanswered => {
                 for callee in actors.iter_mut().filter(|a| a.role == winner) {
-                    callee.answers.options = Reply::Never;
+                    callee.answers.options = OptionsReply::Never;
                 }
                 Some(KEEPALIVE_GIVE_UP_CEILING)
             }

@@ -25,6 +25,7 @@ mod forking;
 mod future_size;
 mod held;
 mod held_answers;
+mod info_and_bye_answers;
 mod long_call_ping;
 mod long_dwell;
 mod offer_in_2xx;

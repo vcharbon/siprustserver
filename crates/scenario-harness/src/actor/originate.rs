@@ -236,11 +236,13 @@ pub(super) async fn send_request_template(
 /// Originate `method` on the caller's EARLY dialog — the still-pending
 /// INVITE's, addressed by the To-tag its provisional taught, so the request
 /// rides that early dialog's own CSeq sequence (RFC 3261 §12.2.1.1). An
-/// UPDATE carries this leg's offer and marks it outstanding (RFC 3311 §5.1).
-/// Opens the method's obligation, closed by its 2xx.
+/// UPDATE carries this leg's offer and marks it outstanding (RFC 3311 §5.1);
+/// another method carries `typed`, a media type and its body.
+/// Opens the method's obligation, closed by its final.
 pub(super) async fn originate_early(
     st: &mut ActorState<'_>,
     method: InDialogMethod,
+    typed: Option<(&str, &[u8])>,
 ) -> Result<(), StepError> {
     let now = Instant::now();
     let framing = st.media.framing();
@@ -258,6 +260,9 @@ pub(super) async fn originate_early(
     let mut req = inv.send_request(method);
     if let Some(offer) = &offer {
         req = req.framed(framing, offer);
+    }
+    if let Some((content_type, body)) = typed {
+        req = req.with_body(content_type, body.to_vec());
     }
     if !tag.is_empty() {
         req = req.with_to_tag(&tag);
@@ -375,7 +380,7 @@ pub(super) async fn retry_update(st: &mut ActorState<'_>) -> Result<(), StepErro
         let fork = st.early_update_fork;
         super::held::callee_early_request(st, InDialogMethod::Update, fork).await
     } else {
-        originate_early(st, InDialogMethod::Update).await
+        originate_early(st, InDialogMethod::Update, None).await
     }
 }
 

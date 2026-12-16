@@ -560,8 +560,16 @@ pub(super) fn confront_body_expect(
 
 /// Whether the caller's early UPDATE may fire: the early dialog it names, the
 /// one her first provisional opened, settled its offer and answer (RFC 3311
-/// §5.1).
+/// §5.1), its PRACK's 2xx awaited unless the caller is
+/// [`early_offer_eager`](super::answers::Answers::early_offer_eager).
 fn early_update_ready(st: &ActorState<'_>) -> bool {
     let tag = st.dialogs.pending_invite.as_ref().map(|inv| inv.early_remote_tag());
-    tag.is_some_and(|t| st.offers.early_update_may_offer(t))
+    let eager = st.holds.answers.early_offer_eager;
+    tag.is_some_and(|t| {
+        if eager {
+            st.offers.early_update_may_offer_eagerly(t)
+        } else {
+            st.offers.early_update_may_offer(t)
+        }
+    })
 }

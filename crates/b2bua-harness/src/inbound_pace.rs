@@ -101,4 +101,49 @@ impl UdpEndpoint for PacedInbound {
     fn install_send_tap(&self, tap: sip_net::SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }
+    fn answer_options_after_release(&self, hold: Duration) -> bool {
+        self.inner.answer_options_after_release(hold)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An endpoint that keeps answering `OPTIONS` past a release when asked.
+    struct HoldsPastRelease;
+
+    #[async_trait]
+    impl UdpEndpoint for HoldsPastRelease {
+        async fn send_to(&self, _: &[u8], _: SocketAddr) -> Result<(), SendError> {
+            Ok(())
+        }
+        async fn recv(&self) -> Option<UdpPacket> {
+            None
+        }
+        fn try_recv(&self) -> Option<UdpPacket> {
+            None
+        }
+        fn local_addr(&self) -> SocketAddr {
+            "192.0.2.1:5060".parse().expect("an address")
+        }
+        fn queue_depth(&self) -> usize {
+            0
+        }
+        fn queue_max(&self) -> usize {
+            0
+        }
+        fn counters(&self) -> UdpEndpointCounters {
+            UdpEndpointCounters::default()
+        }
+        fn answer_options_after_release(&self, _: Duration) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_paced_endpoint_passes_the_options_hold_to_the_endpoint_it_wraps() {
+        let paced = PacedInbound::new(Box::new(HoldsPastRelease), InboundPace::new());
+        assert!(paced.answer_options_after_release(Duration::from_secs(60)));
+    }
 }

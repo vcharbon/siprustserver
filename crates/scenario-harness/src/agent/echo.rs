@@ -150,6 +150,9 @@ impl UdpEndpoint for EchoEndpoint {
     fn install_send_tap(&self, tap: SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }
+    fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
+        self.inner.answer_options_after_release(hold)
+    }
 }
 
 #[cfg(test)]

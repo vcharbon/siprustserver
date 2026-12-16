@@ -156,6 +156,11 @@ pub enum GoalStep {
     /// session description as an offer (RFC 3311 §5.1). Opens the method's
     /// obligation, which its 2xx closes.
     EarlyRequest { method: InDialogMethod, fork: Option<&'static str> },
+    /// Send an INFO carrying `body` on the early dialog of the caller's
+    /// pending INVITE: a digit pressed before the answer. Opens the INFO's
+    /// obligation, which any final closes: a peer with nobody to relay it to
+    /// yet may refuse it `500` (RFC 3261 §21.5.1).
+    EarlyInfo { content_type: &'static str, body: &'static [u8] },
     /// Send the provisionals of a [`Disposition::Held`](super::Disposition::Held) callee's INVITE: one
     /// per tag in `forks` (distinct early dialogs on the one transaction, RFC
     /// 3261 §12.1.2), or one under the transaction's own tag when `forks` is
@@ -332,6 +337,7 @@ impl GoalStep {
             GoalStep::UpdateEarly => "update_early",
             GoalStep::Reoffer { change, .. } => change.label(),
             GoalStep::EarlyRequest { .. } => "early_request",
+            GoalStep::EarlyInfo { .. } => "early_info",
             GoalStep::Ring { .. } => "ring",
             GoalStep::Provisional(_) => "provisional",
             GoalStep::Final(_) => "final",

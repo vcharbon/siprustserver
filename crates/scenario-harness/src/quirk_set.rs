@@ -37,6 +37,11 @@ impl<Q: Quirk> QuirkSet<Q> {
         Self::raw(bits & Self::of(Q::ALL).bits)
     }
 
+    /// The set without `q`.
+    pub fn without(self, q: Q) -> Self {
+        Self::raw(self.bits & !q.bit())
+    }
+
     pub fn has(self, q: Q) -> bool {
         self.bits & q.bit() != 0
     }

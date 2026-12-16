@@ -1,8 +1,9 @@
 //! Lawful oddities of a request's header block, applied to the datagram as it
 //! leaves (RFC 3261 §7.3.1, §25.1): each [`HeadQuirk`] is a spelling the
 //! grammar allows and a tidy writer never produces. The transaction keeps the
-//! message as built; no quirk changes a header's value, its `Call-ID` or its
-//! `CSeq`, and the body and its `Content-Length` are left as they are.
+//! message as built; no quirk changes a header's value past its linear white
+//! space, its `Call-ID` or its `CSeq` number and method, and the body and its
+//! `Content-Length` are left as they are.
 
 use crate::quirk_set::{Quirk, QuirkSet};
 
@@ -24,7 +25,19 @@ pub enum HeadQuirk {
     /// Spaces around each `;` and `=` of the header parameters of `From`,
     /// `To`, `Contact` and `Via` (`SEMI`, `EQUAL`, §25.1).
     ParamSpace = 1 << 4,
+    /// No white space after any colon: `Name:value` (`HCOLON` ends in `SWS`,
+    /// which may be empty, §25.1).
+    Tight = 1 << 5,
+    /// An HTAB, not a SP, between the `CSeq` number and method (`LWS`,
+    /// §20.16).
+    CseqTab = 1 << 6,
+    /// A run of [`WIDE_RUN`] SP after the `To` colon (`SWS`, §25.1).
+    WideSpace = 1 << 7,
 }
+
+/// The SP a [`HeadQuirk::WideSpace`] puts after the `To` colon: a long line
+/// well inside a datagram's size bound.
+pub const WIDE_RUN: usize = 1024;
 
 impl Quirk for HeadQuirk {
     const ALL: &'static [HeadQuirk] = &[
@@ -33,6 +46,9 @@ impl Quirk for HeadQuirk {
         HeadQuirk::Fold,
         HeadQuirk::Split,
         HeadQuirk::ParamSpace,
+        HeadQuirk::Tight,
+        HeadQuirk::CseqTab,
+        HeadQuirk::WideSpace,
     ];
 
     fn bit(self) -> u16 {
@@ -46,6 +62,9 @@ impl Quirk for HeadQuirk {
             HeadQuirk::Fold => "fold",
             HeadQuirk::Split => "split",
             HeadQuirk::ParamSpace => "param-space",
+            HeadQuirk::Tight => "tight",
+            HeadQuirk::CseqTab => "cseq-tab",
+            HeadQuirk::WideSpace => "wide-space",
         }
     }
 }
@@ -54,6 +73,16 @@ impl Quirk for HeadQuirk {
 pub type HeadQuirks = QuirkSet<HeadQuirk>;
 
 impl QuirkSet<HeadQuirk> {
+    /// The bytes these quirks add that a size budget counts: the
+    /// [`HeadQuirk::WideSpace`] run (each other quirk adds a few per line).
+    pub fn run_bytes(self) -> usize {
+        if self.has(HeadQuirk::WideSpace) {
+            WIDE_RUN
+        } else {
+            0
+        }
+    }
+
     /// `datagram` with its header block spelled under these quirks, its
     /// start line and body unchanged. A datagram with no blank line ending
     /// its head is returned as it is.
@@ -85,10 +114,24 @@ impl QuirkSet<HeadQuirk> {
                 if self.has(HeadQuirk::ParamSpace) { param_spaced(&name, &value) } else { value };
             let value =
                 if self.has(HeadQuirk::Fold) && separated(&name) { folded(&value) } else { value };
-            let colon = if self.has(HeadQuirk::ColonSpace) { " \t:  " } else { ": " };
+            let value = if self.has(HeadQuirk::CseqTab) && named(&name, "CSeq", None) {
+                value.replacen(' ', "\t", 1)
+            } else {
+                value
+            };
+            let before = if self.has(HeadQuirk::ColonSpace) { " \t:" } else { ":" };
+            let after = match (self.has(HeadQuirk::Tight), self.has(HeadQuirk::ColonSpace)) {
+                (true, _) => "",
+                (false, true) => "  ",
+                (false, false) => " ",
+            };
             out.push_str("\r\n");
             out.push_str(&name);
-            out.push_str(colon);
+            out.push_str(before);
+            out.push_str(after);
+            if self.has(HeadQuirk::WideSpace) && named(&name, "To", Some("t")) {
+                out.push_str(&" ".repeat(WIDE_RUN));
+            }
             out.push_str(&value);
         }
         let mut bytes = out.into_bytes();
@@ -250,7 +293,8 @@ Content-Length: 4\r\n\r\nv=0\n";
 
     #[test]
     fn the_quirks_spell_what_they_name() {
-        let all = HeadQuirks::from_bits(u16::MAX);
+        let tight = [HeadQuirk::Tight, HeadQuirk::CseqTab, HeadQuirk::WideSpace];
+        let all = tight.into_iter().fold(HeadQuirks::from_bits(u16::MAX), HeadQuirks::without);
         let odd = String::from_utf8(all.apply(INVITE.as_bytes())).expect("utf-8");
         assert!(odd.starts_with("INVITE sip:bob@192.0.2.2 SIP/2.0\r\nVia \t:  "), "{odd}");
         assert!(odd.contains("\"a;b=c, d\""), "a quoted string is left alone: {odd}");
@@ -259,5 +303,19 @@ Content-Length: 4\r\n\r\nv=0\n";
         assert_eq!(odd.matches("\r\nSupported \t:  ").count(), 2, "{odd}");
         assert!(odd.ends_with("\r\n\r\nv=0\n"), "{odd}");
         assert_eq!(HeadQuirks::NONE.apply(INVITE.as_bytes()), INVITE.as_bytes());
+    }
+
+    /// `Name:value` on every line, an HTAB in the `CSeq`, the long run after
+    /// the `To` colon, and the CSeq still read as number and method.
+    #[test]
+    fn the_tight_quirks_spell_what_they_name() {
+        let quirks = HeadQuirks::of(&[HeadQuirk::Tight, HeadQuirk::CseqTab, HeadQuirk::WideSpace]);
+        let odd = String::from_utf8(quirks.apply(INVITE.as_bytes())).expect("utf-8");
+        assert!(odd.contains("\r\nMax-Forwards:70\r\n"), "{odd}");
+        assert!(odd.contains("\r\nCSeq:1\tINVITE\r\n"), "{odd}");
+        let run = format!("\r\nTo:{}<sip:bob@192.0.2.2>\r\n", " ".repeat(WIDE_RUN));
+        assert!(odd.contains(&run), "{odd}");
+        assert_eq!(quirks.run_bytes(), WIDE_RUN);
+        assert_eq!(parsed(odd.as_bytes()).cseq().method().to_string(), "INVITE");
     }
 }

@@ -41,6 +41,9 @@ struct Settling {
     /// The early dialogs whose described reliable provisional's PRACK drew a
     /// 2xx: an UPDATE there may carry an offer (RFC 3311 §5.1).
     settled: HashSet<String>,
+    /// Caller: the early dialogs whose reliable provisional answered the
+    /// INVITE's offer.
+    answered_early: HashSet<String>,
     /// Callee: the early dialogs whose reliable provisional carried the answer
     /// to the INVITE's offer.
     answered: HashSet<String>,
@@ -78,6 +81,24 @@ impl Offers {
     /// §5.1).
     pub(super) fn early_update_may_offer(&self, tag: &str) -> bool {
         self.settling.settled.contains(tag)
+    }
+
+    /// Caller: whether an UPDATE on the early dialog `tag` may carry an offer
+    /// by the letter of RFC 3311 §5.1: a reliable provisional of that dialog
+    /// answered the INVITE's offer, or carried an offer the PRACK sent has
+    /// answered; that PRACK's 2xx is not awaited.
+    pub(super) fn early_update_may_offer_eagerly(&self, tag: &str) -> bool {
+        self.settling.answered_early.contains(tag)
+            || self.settling.described_pracks.iter().any(|(t, _)| t == tag)
+            || self.early_update_may_offer(tag)
+    }
+
+    /// Caller: the reliable provisional `resp` arrived; when the INVITE made
+    /// the offer and `resp` carries a description, it is the answer.
+    pub(super) fn reliable_heard(&mut self, resp: &SipResponse) {
+        if self.invite_offered && resp.sdp().is_some() {
+            self.settling.answered_early.insert(tag_of(resp));
+        }
     }
 
     /// Caller: whether the PRACK to the reliable provisional `resp` answers
@@ -151,6 +172,22 @@ mod tests {
         o.prack_answered("a", 2);
         assert!(o.early_update_may_offer("a"));
         assert!(!o.early_update_may_offer("b"), "each dialog its own");
+    }
+
+    /// Eagerly, the UPDATE may offer on the provisional that answered the
+    /// INVITE's offer, or once the PRACK answering the provisional's offer
+    /// left; each dialog its own.
+    #[test]
+    fn an_eager_early_update_awaits_no_prack_2xx() {
+        let mut o = Offers { invite_offered: true, ..Offers::default() };
+        o.settling.answered_early.insert("a".to_string());
+        assert!(o.early_update_may_offer_eagerly("a"));
+        assert!(!o.early_update_may_offer("a"), "the strict reading awaits the PRACK's 2xx");
+        assert!(!o.early_update_may_offer_eagerly("b"));
+        let mut delayed = Offers::default();
+        assert!(!delayed.early_update_may_offer_eagerly("a"), "the PRACK has not left");
+        delayed.settling.described_pracks.insert(("a".to_string(), 2));
+        assert!(delayed.early_update_may_offer_eagerly("a"));
     }
 
     #[test]

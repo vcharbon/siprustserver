@@ -218,6 +218,10 @@ impl UdpEndpoint for SubEndpoint {
     fn counters(&self) -> UdpEndpointCounters {
         self.shared.counters()
     }
+
+    fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
+        self.shared.answer_options_after_release(hold)
+    }
 }
 
 /// A set of logical [`Agent`]s that share one bound socket, demultiplexed by
@@ -379,5 +383,57 @@ impl<'h> CalleeGroupBuilder<'h> {
         }
 
         CalleeGroup { agents, addr: self.addr, lane_name }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// A shared socket that keeps answering `OPTIONS` past a release when asked.
+    struct HoldsPastRelease;
+
+    #[async_trait]
+    impl UdpEndpoint for HoldsPastRelease {
+        async fn send_to(&self, _: &[u8], _: SocketAddr) -> Result<(), SendError> {
+            Ok(())
+        }
+        async fn recv(&self) -> Option<UdpPacket> {
+            None
+        }
+        fn try_recv(&self) -> Option<UdpPacket> {
+            None
+        }
+        fn local_addr(&self) -> SocketAddr {
+            "192.0.2.1:5060".parse().expect("an address")
+        }
+        fn queue_depth(&self) -> usize {
+            0
+        }
+        fn queue_max(&self) -> usize {
+            0
+        }
+        fn counters(&self) -> UdpEndpointCounters {
+            UdpEndpointCounters::default()
+        }
+        fn answer_options_after_release(&self, _: Duration) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_member_passes_the_options_hold_to_the_shared_socket() {
+        let router =
+            Router { pick: Box::new(|_| None), call_owner: HashMap::new(), stash: HashMap::new() };
+        let member = SubEndpoint {
+            owner: "bob".into(),
+            addr: "192.0.2.1:5060".parse().expect("an address"),
+            shared: Arc::new(HoldsPastRelease),
+            router: Arc::new(Mutex::new(router)),
+            stashed: Arc::new(tokio::sync::Notify::new()),
+        };
+        assert!(member.answer_options_after_release(Duration::from_secs(60)));
     }
 }

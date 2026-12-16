@@ -69,6 +69,7 @@ pub(super) async fn cancel_pending_initial(
             Some(st.parked.remove(i).txn)
         });
     if let Some(mut inv) = held {
+        ring_on_cancel(st, &mut inv).await?;
         super::refusal::refusal(&mut inv, 487, &[], None).try_send().await?;
         arm_reject_final(st, &inv, 487);
         if let Some(action) = consumed {
@@ -94,6 +95,19 @@ pub(super) async fn cancel_pending_initial(
     Ok(())
 }
 
+/// The provisional [`super::answers::Answers::ring_on_cancel`] states, sent
+/// unreliably and bodyless on the cancelled INVITE `inv`; none on an INVITE
+/// requiring `100rel`, whose provisionals all go reliably (RFC 3262 §3).
+async fn ring_on_cancel(st: &ActorState<'_>, inv: &mut ServerTxn) -> Result<(), StepError> {
+    let Some(status) = st.holds.answers.ring_on_cancel else { return Ok(()) };
+    if inv.request().requires_100rel().unwrap_or(false) {
+        return Ok(());
+    }
+    let reason = if status == 180 { "Ringing" } else { "Session Progress" };
+    inv.respond(status, reason).try_send().await?;
+    Ok(())
+}
+
 /// The reactive answer policy — dispatch one inbound message. Extracted and
 /// generalized from the answer table in
 /// [`Agent::try_receive_tolerating_blocking`]: react to WHATEVER arrives (rather
@@ -114,6 +128,8 @@ async fn react_request(st: &mut ActorState<'_>, uas: ServerTxn) -> Result<(), St
         return Ok(());
     }
     if is_initial_invite {
+        let call_id = uas.request().call_id().to_string();
+        st.obs.record(Observation::Invited { leg: st.role, call_id }, Instant::now());
         let Some(uas) = super::side_acts::new_call::take(st, uas).await? else { return Ok(()) };
         return apply_disposition(st, uas).await;
     }
@@ -216,6 +232,11 @@ fn take_invite(st: &mut ActorState<'_>, uas: &ServerTxn) -> bool {
     let key = format!("{branch} {host}:{port} {} {from_tag} {}", req.call_id(), req.cseq().seq());
     branch.is_empty() || st.taken_invites.insert(key)
 }
+
+/// The `Allow` of a `405` refusing an `OPTIONS` (RFC 3261 §21.4.6): the
+/// methods the endpoint takes, `OPTIONS` not among them.
+const OPTIONS_REFUSED_ALLOW: &[(&str, &str)] =
+    &[("Allow", "INVITE, ACK, CANCEL, BYE, PRACK, UPDATE, INFO, NOTIFY, MESSAGE")];
 
 /// The reactive in-dialog answer table — shared by the live dispatch and the
 /// requeue-on-advance auto-react (a re-recorded `InDialogRequest` observation
@@ -322,11 +343,14 @@ pub(super) async fn react_in_dialog_request(
                 .as_ref()
                 .is_some_and(|d| uas.request().to().tag().is_some_and(|t| t != d.local_tag()));
             st.ctx.anchor(&st.agent, "bye", uas.request());
-            uas.respond(200, "OK").try_send().await?;
-            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+            let arrival = in_dialog_arrival(st.role, uas.request());
             if is_fork_teardown {
+                uas.respond(200, "OK").try_send().await?;
+                st.obs.record(arrival, now);
                 return Ok(());
             }
+            super::answers::answer_bye(st, uas).await?;
+            st.obs.record(arrival, now);
             // An in-dialog ack this leg still awaits (a re-INVITE it answered, a
             // PRACK/UPDATE, …) is moot now the dialog ends (§15) — discharge it so
             // settle does not wait 32 s for an ack the torn-down peer can never send.
@@ -352,7 +376,17 @@ pub(super) async fn react_in_dialog_request(
         // In-dialog non-offer requests: 200 and fold the CSeq into the dialog's
         // gap detector (all methods share the dialog CSeq space, §12.2.1.1).
         // A NOTIFY ending her own subscription is a clean end too.
-        "OPTIONS" if st.holds.answers.options == super::answers::Reply::Never => {
+        "OPTIONS" if st.holds.answers.options == super::answers::OptionsReply::Never => {
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+        }
+        "OPTIONS"
+            if matches!(st.holds.answers.options, super::answers::OptionsReply::Refused(_)) =>
+        {
+            let super::answers::OptionsReply::Refused(status) = st.holds.answers.options else {
+                return Ok(());
+            };
+            let allow: &[(&str, &str)] = if status == 405 { OPTIONS_REFUSED_ALLOW } else { &[] };
+            super::refusal::refusal(&mut uas, status, allow, None).try_send().await?;
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
         }
         "NOTIFY" if st.holds.answers.notify == super::answers::Reply::Never => {
@@ -361,6 +395,11 @@ pub(super) async fn react_in_dialog_request(
                 super::clean_end::end_cleanly(st, Ending::Notify, now);
             }
             st.holds.unanswered.push(uas);
+        }
+        "INFO" if st.holds.answers.info.is_some() => {
+            let status = st.holds.answers.info.unwrap_or(500);
+            super::refusal::refusal(&mut uas, status, &[], None).try_send().await?;
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
         }
         "NOTIFY" | "OPTIONS" | "INFO" | "MESSAGE" => {
             let mark = super::probe::mark_of_request(uas.request());
@@ -495,7 +534,7 @@ async fn held_or_refused(st: &mut ActorState<'_>, uas: ServerTxn) -> Result<bool
         return Ok(true);
     }
     if let Some(status) = answer.refuse {
-        super::answers::refuse(st, uas, status).await?;
+        super::answers::refuse_as_answered(st, uas, status).await?;
         return Ok(true);
     }
     answer_reoffer(st, uas).await?;

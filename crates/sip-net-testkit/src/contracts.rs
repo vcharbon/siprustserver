@@ -496,6 +496,9 @@ impl UdpEndpoint for RecordedEndpoint {
     fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
         self.inner.socket_buffers()
     }
+    fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
+        self.inner.answer_options_after_release(hold)
+    }
 }
 
 impl Drop for RecordedEndpoint {

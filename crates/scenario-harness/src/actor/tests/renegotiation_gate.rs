@@ -95,6 +95,43 @@ async fn a_held_reinvite_is_trying_refuses_a_second_offer_and_gates_her_own_unti
     h.finish().await;
 }
 
+/// The 500 a request draws while a renegotiation is held is no refusal of
+/// her answers: her two refusals both go to his re-INVITEs.
+#[tokio::test(start_paused = true)]
+async fn a_500_while_a_renegotiation_is_held_spends_none_of_her_refusals() {
+    let h = Harness::new("actor-held-500-uncounted").describe(
+        "alice holds bob's re-INVITE 2 s, then refuses it 491; his UPDATE meanwhile draws 500; \
+         her second refusal still goes to his next re-INVITE, then his BYE ends the call",
+    );
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let bob_task = {
+        let bob = bob.clone();
+        tokio::spawn(async move {
+            let mut invite = bob.receive("INVITE").await;
+            invite.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+            let mut dialog = invite.dialog();
+            bob.receive("ACK").await;
+            let mut first = dialog.reinvite(Some(BOB_V2)).await;
+            first.expect(100).await;
+            let mut update = dialog.send_request(InDialogMethod::Update).send().await;
+            update.expect(500).await;
+            first.expect(491).await;
+            let mut second = dialog.reinvite(Some(BOB_V3)).await;
+            second.expect(100).await;
+            second.expect(491).await;
+            dialog.bye().await.expect(200).await;
+        })
+    };
+    let refuse = Answer { hold: Duration::from_secs(2), refuse: Some(491) };
+    let answers = Answers { reinvite: refuse, refusals: Some(2), ..Default::default() };
+    let verdict =
+        run_call(alice_calls(&alice, &bob, answers, vec![]), Duration::from_secs(20)).await;
+    assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
+    bob_task.await.expect("both re-INVITEs refused 491");
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_reinvite_requiring_an_unknown_extension_is_refused_420_and_hop_acked() {
     let h = Harness::new("actor-reinvite-require-420").describe(

@@ -99,6 +99,17 @@ pub trait UdpEndpoint: Send + Sync {
         let _ = tap;
         false
     }
+
+    /// Once released, keep answering an in-dialog `OPTIONS` on this
+    /// endpoint's dialogs with `200` for `hold`, where RFC 3261 §12.2.2 asks
+    /// for a `481`: it models a UA that answers any `OPTIONS` without matching
+    /// it to a dialog, so a keepalive never reveals the ended call. Returns
+    /// `false` when the impl holds nothing past its release (every endpoint
+    /// but the loadgen mux).
+    fn answer_options_after_release(&self, hold: Duration) -> bool {
+        let _ = hold;
+        false
+    }
 }
 
 /// Forwarding impl so a single bound endpoint can be **shared**: one owner is
@@ -147,6 +158,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn install_send_tap(&self, tap: crate::types::SendTap) -> bool {
         (**self).install_send_tap(tap)
+    }
+    fn answer_options_after_release(&self, hold: Duration) -> bool {
+        (**self).answer_options_after_release(hold)
     }
 }
 

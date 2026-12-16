@@ -54,6 +54,7 @@ async fn absorb_establishing_provisional(
     if let Some(rseq) = reliable_rseq(resp) {
         let fork = resp.to().tag().map(str::to_owned).unwrap_or_default();
         if st.pracked_rseqs.insert((fork.to_string(), rseq)) {
+            st.offers.reliable_heard(resp);
             let answer = st.offers.prack_answers(resp).then(|| delayed_answer(st, resp));
             if st.holds.answers.own_prack != super::answers::Hold::Now {
                 super::held_pracks::hold(st, resp.clone(), answer);

@@ -37,13 +37,13 @@ async fn a_decorated_dialog_carries_its_headers_both_ways_and_completes() {
     let ok = call.expect(200).await;
     let ok = String::from_utf8_lossy(ok.image()).into_owned();
     assert!(ok.starts_with("SIP/2.0 200 \r\n"), "bob's 200 has an empty reason:\n{ok}");
-    assert!(ok.contains("X-Fz-Bob \t:  "), "bob's 200 is decorated:\n{ok}");
+    assert!(ok.contains("X-Fz-Bob \t:a; b"), "bob's 200 is decorated:\n{ok}");
     let mut dialog = call.ack().await;
     bob.receive("ACK").await;
     let mut bye = dialog.bye().await;
     let mut uas_bye = bob.receive("BYE").await;
     let sent = String::from_utf8_lossy(uas_bye.request().image()).into_owned();
-    assert!(sent.contains("X-Fz-Alice \t:  "), "alice's BYE is decorated:\n{sent}");
+    assert!(sent.contains("X-Fz-Alice \t:a; b"), "alice's BYE is decorated:\n{sent}");
     uas_bye.respond(200, "OK").send().await;
     bye.expect(200).await;
 

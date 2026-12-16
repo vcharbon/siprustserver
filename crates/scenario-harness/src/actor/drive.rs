@@ -150,13 +150,16 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         // EARLY dialog (its reliable provisional already PRACKed); its 200
         // releases the callee's held INVITE 200.
         GoalStep::UpdateEarly => {
-            originate_early(st, InDialogMethod::Update).await?;
+            originate_early(st, InDialogMethod::Update, None).await?;
+        }
+        GoalStep::EarlyInfo { content_type, body } => {
+            originate_early(st, InDialogMethod::Info, Some((content_type, body))).await?;
         }
         // A request on an early dialog: the caller's pending INVITE's, or a
         // held callee's own.
         GoalStep::EarlyRequest { method, fork } => {
             if st.dialogs.pending_invite.is_some() {
-                originate_early(st, method).await?;
+                originate_early(st, method, None).await?;
             } else {
                 callee_early_request(st, method, fork).await?;
             }
