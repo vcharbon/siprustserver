@@ -331,6 +331,17 @@ impl Via {
         let first = top_level_comma_entries(line.as_str()).next().unwrap_or_default();
         Self::parse(&line.reslice(first))
     }
+
+    /// Hop `n` (0 the top) of the Via lines `lines`, top line first, read
+    /// strictly. Hops are counted across lines, each line folding any number of
+    /// them with commas (RFC 3261 §7.3.1). `None` past the last hop.
+    pub fn nth_of_lines<'a>(
+        lines: impl IntoIterator<Item = &'a str>,
+        n: usize,
+    ) -> Option<Result<Self, SipParseError>> {
+        let hop = lines.into_iter().flat_map(top_level_comma_entries).nth(n)?;
+        Some(Self::parse(&SipStr::owned(hop)))
+    }
 }
 
 impl HeaderValue for Via {
@@ -454,6 +465,22 @@ mod tests {
         );
         assert_eq!(Via::first_of_line(&line).unwrap().host_port(), ("192.0.2.10", 5070));
         assert!(Via::parse(&line).is_err());
+    }
+
+    /// Hops are counted across lines, a folded line counting each of its hops.
+    #[test]
+    fn the_nth_hop_counts_across_lines() {
+        let lines = [
+            "SIP/2.0/UDP 192.0.2.10:5070;branch=z9hG4bK-a, SIP/2.0/UDP 192.0.2.20;branch=z9hG4bK-b",
+            "SIP/2.0/UDP 192.0.2.30:5080;branch=z9hG4bK-c",
+        ];
+        let host_port =
+            |n| Via::nth_of_lines(lines, n).map(|hop| hop.unwrap().host_port().0.to_string());
+        assert_eq!(host_port(0).as_deref(), Some("192.0.2.10"));
+        assert_eq!(host_port(1).as_deref(), Some("192.0.2.20"));
+        assert_eq!(host_port(2).as_deref(), Some("192.0.2.30"));
+        assert_eq!(host_port(3), None);
+        assert!(Via::nth_of_lines(["not a via"], 0).is_some_and(|hop| hop.is_err()));
     }
 
     /// The one reader holds a hop to §25.1 whole: the transport a token then
