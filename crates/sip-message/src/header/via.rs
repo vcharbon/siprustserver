@@ -334,7 +334,8 @@ impl Via {
 
     /// Hop `n` (0 the top) of the Via lines `lines`, top line first, read
     /// strictly. Hops are counted across lines, each line folding any number of
-    /// them with commas (RFC 3261 §7.3.1). `None` past the last hop.
+    /// them with commas (RFC 3261 §7.3.1); a blank line states no hop. Only the
+    /// hop asked for is read. `None` past the last hop.
     pub fn nth_of_lines<'a>(
         lines: impl IntoIterator<Item = &'a str>,
         n: usize,
