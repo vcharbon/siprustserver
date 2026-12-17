@@ -127,10 +127,10 @@ def test_without_a_scratch_generators_write_into_the_stream_dir(tmp_path: Path) 
     assert not any(c.kind == "run" and (c.argv[:1] == ["cp"] or c.argv[:2] == ["rm", "-r"]) for c in calls)
 
 
-def test_a_pod_generators_shared_directory_is_memory_backed(tmp_path: Path) -> None:
+def test_a_pod_generators_shared_directory_is_on_the_node_disk(tmp_path: Path) -> None:
     run_dir, _ = run(tmp_path, {"HAKIT_GENERATOR_SCRATCH": SCRATCH})
     pod = json.loads((run_dir / "streams" / "pod" / "pod.json").read_text())
-    assert pod["spec"]["volumes"] == [{"name": "stats", "emptyDir": {"medium": "Memory", "sizeLimit": "512Mi"}}]
+    assert pod["spec"]["volumes"] == [{"name": "stats", "emptyDir": {"sizeLimit": "32Gi"}}]
 
 
 def test_cleanup_copies_out_what_a_crashed_run_left_in_the_scratch(tmp_path: Path) -> None:
@@ -261,9 +261,9 @@ def test_a_record_copy_not_complete_by_the_settle_deadline_is_a_record_gap_namin
 
 
 def test_a_pod_generators_files_leave_its_process_room_in_its_memory(tmp_path: Path) -> None:
-    """A memory-backed emptyDir's pages are charged to the container that writes them."""
+    """A disk-backed emptyDir charges no page of its files to the container's memory."""
     run_dir, _ = run(tmp_path, {"HAKIT_GENERATOR_SCRATCH": SCRATCH})
     pod = json.loads((run_dir / "streams" / "pod" / "pod.json").read_text())
     gen = next(c for c in pod["spec"]["containers"] if c["name"] == "gen")
-    size = pod["spec"]["volumes"][0]["emptyDir"]["sizeLimit"]
-    assert mib(size) + GENERATOR_RSS <= mib(gen["resources"]["limits"]["memory"])
+    assert "medium" not in pod["spec"]["volumes"][0]["emptyDir"]
+    assert GENERATOR_RSS <= mib(gen["resources"]["limits"]["memory"])

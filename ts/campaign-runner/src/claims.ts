@@ -6,7 +6,9 @@
  * simulated cell's exports, and over the records the `call-records`
  * collector gathers on a hosted lane); any other claim is answered on a
  * lane by the collector of its name the lane wires ({@link requestedOn}), a
- * pack's own on a lane with the part it needs. Where a claim's collector is
+ * pack's own on a lane with the part it needs. A claim whose every check the
+ * lane does not make (`[not_checked]`) is answered by its `not-checked`
+ * lines, never refused nor skipped. Where a claim's collector is
  * `required` on the rig path and the lane does not wire it, the lane's batch
  * is refused before any call ({@link requiredUnansweredOf}); otherwise the
  * claim is not requested, and a cell whose every check passed is skipped
@@ -75,12 +77,13 @@ export const requiredUnansweredOf = (rig: RigPath.RigPath, lane: string, cells: 
  * Why a batch on `lane` is refused before any call, or `undefined`: `lane` is
  * hosted and the `call-records` collector `rig` defines as `required` is not
  * wired on it (a part it needs is missing, or the lane excludes it), so no
- * cell's call records would be judged.
+ * cell's call records would be judged. A lane stating its checks among those
+ * it does not make (`[not_checked]`) is never refused for it.
  */
 export const callRecordsUnwiredOf = (rig: RigPath.RigPath, lane: LaneView.View): string | undefined => {
   const defined = rig.collectors.get(Postcondition.CALL_RECORDS)
   if (lane.kind !== "hosted" || defined === undefined || !Collector.isRequired(defined.manifest)) return undefined
-  if (CollectorPlan.isWiredOn(defined, lane.loaded)) return undefined
+  if (CollectorPlan.isWiredOn(defined, lane.loaded) || CollectorPlan.isNotCheckedOn(defined, lane.loaded)) return undefined
   const needs = (defined.manifest.needs ?? []).join(", ")
   return `the required collector ${Postcondition.CALL_RECORDS} is not wired on ${lane.id} (it needs the part(s) ${needs}): ` +
     "every cell's call records are judged, so the batch is refused before any call"

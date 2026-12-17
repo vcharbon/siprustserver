@@ -61,10 +61,10 @@ impl FailoverHarness {
     /// **Flap `ordinal` not ready at the same address** — the restarted-in-place
     /// shape (ADR-0031 case 4): a readiness probe fails, the endpoint reads
     /// `ready=false, terminating=false` and stays in the slice. While another
-    /// member reads ready the proxy departs the ordinal and tombstones its address,
-    /// and tells a worker it read `Alive` dead (ADR-0050 §3); with none ready it
-    /// routes on the probe's answers (§11). Every other live worker keeps pulling
-    /// it (D1). The process is untouched.
+    /// member reads ready the proxy places no new call on the ordinal and keeps
+    /// its dialogs on its health, with no verdict (ADR-0050 §3); with none ready
+    /// it places on the probe's answers (§11). Every other live worker keeps
+    /// pulling it (D1). The process is untouched.
     pub fn flap_not_ready(&mut self, ordinal: &str) {
         self.mark(
             ordinal,
@@ -78,8 +78,8 @@ impl FailoverHarness {
 
     /// **Flap `ordinal` ready again** — the counterpart of
     /// [`flap_not_ready`](Self::flap_not_ready): the endpoint reads `ready=true`
-    /// at the same address. The proxy routes it on the health it holds (`Unknown`
-    /// when no probe answered since its flip); every other live worker's link is a
+    /// at the same address. The proxy places new calls on it again on the health
+    /// it holds; every other live worker's link is a
     /// plain active peer again, with no puller respawn (ADR-0031 D1).
     pub fn flap_ready(&mut self, ordinal: &str) {
         self.mark(ordinal, None, "flap_ready", "endpoint ready again at the same address");
@@ -136,6 +136,61 @@ impl FailoverHarness {
         for (observer, membership) in self.views.live_peers_of(ordinal) {
             membership.remove(ordinal);
             self.views.record(&observer, ordinal, Belief::PeerParked, "depart");
+        }
+    }
+
+    /// **Empty the slice: every endpoint leaves it at once** — the orchestrator
+    /// deleted the Service, so its endpoint set is gone, every worker's own
+    /// included, while every process runs on untouched. The proxy's registry
+    /// drops every ordinal, and every live worker's membership is reconciled
+    /// to the empty set as its informer's is
+    /// ([`SimulatedMembership::reconcile_to`](topology::SimulatedMembership::reconcile_to)).
+    /// Records the orchestrator's and the proxy's belief at this instant; what
+    /// each worker makes of the empty view is its own, read by the sampler.
+    pub fn empty_the_slice(&mut self) {
+        let live = self.views.live_incarnations();
+        for ordinal in distinct_ordinals(&live) {
+            self.mark(&ordinal, None, "empty_the_slice", "every endpoint left the slice at once");
+            self.views.record("orchestrator", &ordinal, Belief::Withdrawn, "empty_the_slice");
+            if let Some(registry) = self.views.proxy_registry() {
+                registry.remove(&ordinal);
+                self.views.record("proxy", &ordinal, Belief::Absent, "empty_the_slice");
+            }
+        }
+        for (_, _, _, membership) in &live {
+            membership.reconcile_to(Vec::new());
+        }
+    }
+
+    /// **Fill the slice again** — the counterpart of
+    /// [`empty_the_slice`](Self::empty_the_slice): the recreated Service lists
+    /// every live ordinal again, bound to its newest incarnation at that
+    /// incarnation's address. The proxy publishes each at `Unknown` health
+    /// (nothing has probed it since), and every live worker's membership is
+    /// reconciled to the whole set. Records the orchestrator's and the
+    /// proxy's belief; each worker's is read by the sampler.
+    pub fn fill_the_slice(&mut self) {
+        let live = self.views.live_incarnations();
+        let ordinals = distinct_ordinals(&live);
+        let members: Vec<Peer> = ordinals.iter().map(|o| self.bound_member(o)).collect();
+        for ordinal in &ordinals {
+            self.mark(ordinal, None, "fill_the_slice", "every endpoint listed again");
+            self.views.record("orchestrator", ordinal, Belief::Admitted, "fill_the_slice");
+            let newest = live.iter().rev().find(|(_, o, _, _)| o == ordinal);
+            if let (Some(registry), Some((_, _, addr, _))) = (self.views.proxy_registry(), newest) {
+                registry.add(sip_proxy::registry::WorkerEntry {
+                    health: WorkerHealth::Unknown,
+                    ..sip_proxy::registry::WorkerEntry::alive(
+                        ordinal,
+                        ProxyAddr::new(addr.ip().to_string(), addr.port()),
+                    )
+                });
+                let belief = Belief::Registered(WorkerHealth::Unknown);
+                self.views.record("proxy", ordinal, belief, "fill_the_slice");
+            }
+        }
+        for (_, _, _, membership) in &live {
+            membership.reconcile_to(members.clone());
         }
     }
 
@@ -228,4 +283,15 @@ impl FailoverHarness {
             membership.add(member.clone());
         }
     }
+}
+
+/// The ordinals of `live` incarnations, each once, in first-seen order.
+fn distinct_ordinals<T, U, V>(live: &[(T, String, U, V)]) -> Vec<String> {
+    let mut ordinals: Vec<String> = Vec::new();
+    for (_, ordinal, _, _) in live {
+        if !ordinals.contains(ordinal) {
+            ordinals.push(ordinal.clone());
+        }
+    }
+    ordinals
 }

@@ -13,6 +13,9 @@ use crate::effects::{
     Provenance,
 };
 
+use super::sdp_role::Rides;
+use super::sdp_session::{continue_on_leg, Leaving};
+
 /// Build a UAS response on the a-leg's inbound INVITE (toward alice). `to_tag`
 /// pins the stable a-facing dialog tag; `contact` is stamped only where
 /// [`response_states_own_contact`] states it for an INVITE response (a 3xx /
@@ -77,15 +80,14 @@ pub fn response_to_a_leg(
     let dialog = to_tag
         .clone()
         .map(|our_tag| call::DialogId { our_tag, peer_tag: call.a_leg_invite.from_tag.clone() });
-    let description = super::description_in(&body, content_type.as_ref(), &extra_headers);
-    let body = super::sdp_session::continue_on_leg(
+    let leaving = Leaving { body, content_type, headers: extra_headers };
+    let Leaving { body, content_type, headers: extra_headers } = continue_on_leg(
         call,
         &a_leg,
         dialog.as_ref(),
         author,
-        super::sdp_session::Carried::of(&Method::Invite, Some(status), false),
-        body,
-        description,
+        Rides::CallerInviteResponse { invite: a_leg_invite, status },
+        leaving,
         // An opening description (the INVITE's own responses) consults no policy.
         &crate::config::AsWritten,
     );

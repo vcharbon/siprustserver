@@ -29,7 +29,8 @@
 //!   - [`unheld`] — what a UAC owes a final to an INVITE it holds no record
 //!     of: the ACK and BYE of a 2xx, the ACK of a non-2xx (§13.2.2.4, §17.1.1.3)
 //!   - [`response`] — UAS responses echoing the request (§8.2.6.2)
-//!   - [`invalid_request`] — the stateless 400 to a request the parser refused
+//!   - [`invalid_request`] — the stateless 400 or 415 to a request the parser
+//!     refused
 //!   - [`relay`] — B2BUA relay transparency + rebuilt responses (§16.6)
 
 mod emit;
@@ -65,17 +66,18 @@ pub use contact_policy::{
     response_states_own_contact, retain_retry_targets_for, retry_targets,
 };
 pub use error::GenerateError;
-pub use in_dialog::{generate_in_dialog_request, GenerateInDialogRequestOpts, InDialogResult};
-pub use invalid_request::{
-    generate_invalid_request, INVALID_REQUEST_REASON, INVALID_REQUEST_STATUS,
+pub use in_dialog::{
+    generate_in_dialog_request, in_dialog_request_uri, GenerateInDialogRequestOpts, InDialogResult,
 };
+pub use invalid_request::generate_invalid_request;
 pub use methods::{InDialogMethod, OutOfDialogMethod};
 pub use out_of_dialog::{generate_out_of_dialog_request, GenerateOutOfDialogRequestOpts};
 pub use relay::{
-    body_descriptors, body_media_type, describes_body, generate_relayed_response, relayable,
-    relayable_from, relayable_headers, relayable_request_headers, stated_timestamp,
-    states_send_time, timestamp_value, GenerateRelayedResponseOpts, IdentityPrivacy, RelayScope,
-    RelayTarget, SourceBody, SourceMoment,
+    body_descriptors, body_media_type, challenge_less_as_forbidden, describes_body,
+    generate_relayed_response, relayable, relayable_from, relayable_headers,
+    relayable_request_headers, stated_timestamp, states_send_time, timestamp_value,
+    GenerateRelayedResponseOpts, IdentityPrivacy, RelayScope, RelayTarget, SourceBody,
+    SourceMoment,
 };
 pub use relay_policy::{
     MessageClass, RelayDirection, RelayDrop, RelayPolicy, RelaySituation, RelayedMessage,

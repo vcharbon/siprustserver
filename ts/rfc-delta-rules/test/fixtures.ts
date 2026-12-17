@@ -38,7 +38,6 @@ const EMPTY_RUN: Classifier.RunShape = {
   messages: 0,
   legs: 0,
   legsTornDownBySystem: 0,
-  sentRSeqs: new Map(),
   openers: new Map(),
   receptions: new Map(),
   sent: new Map(),
@@ -53,12 +52,15 @@ export const NO_FACTS: RfcFacts = {
   tryingOnNonInviteSteps: new Map(),
   tryingOnEarlyByeSteps: new Set(),
   byeBesideCancelSteps: new Set(),
+  byeAfterOwnCancelSteps: new Set(),
+  earlyByeRelayedAsByeSteps: new Set(),
   cancelPastAnswerSteps: new Set(),
   cancelCrossingAnswerSteps: new Set(),
   referOutcomeAtStep: new Map(),
   untriedInviteSteps: new Set(),
   dialledAfterCancelSteps: new Set(),
-  facts: { run: EMPTY_RUN, legOfStep: new Map() }
+  prackAfterOwnCancelSteps: new Set(),
+  facts: { run: EMPTY_RUN, legOfStep: new Map(), callerLegOf: new Map() }
 }
 
 /** {@link NO_FACTS} with the facts `over` states. */
@@ -66,7 +68,8 @@ const factsWith = (over: Partial<RfcFacts>): RfcFacts => ({ ...NO_FACTS, ...over
 
 /**
  * {@link NO_FACTS} with a run's per-leg facts stated: `legs` maps each step to
- * the leg it rides, and the run carries what each leg received, sent and opened with.
+ * the leg it rides, the run carries what each leg received, sent and opened
+ * with, and `callers` maps the leg an attempt rang to its call's caller leg.
  */
 const ranWith = (
   legs: Readonly<Record<string, string>>,
@@ -74,6 +77,7 @@ const ranWith = (
     readonly receptions?: Readonly<Record<string, ReadonlyArray<Classifier.Reception>>>
     readonly sent?: Readonly<Record<string, ReadonlyArray<Classifier.Reception>>>
     readonly openers?: Readonly<Record<string, ReadonlyArray<{ readonly name: string; readonly value: string }>>>
+    readonly callers?: Readonly<Record<string, string>>
   }
 ): RfcFacts =>
   factsWith({
@@ -84,7 +88,8 @@ const ranWith = (
         sent: new Map(Object.entries(run.sent ?? {})),
         openers: new Map(Object.entries(run.openers ?? {}))
       },
-      legOfStep: new Map(Object.entries(legs))
+      legOfStep: new Map(Object.entries(legs)),
+      callerLegOf: new Map(Object.entries(run.callers ?? {}))
     }
   })
 
@@ -147,6 +152,67 @@ const on302 = answering(302, "INVITE")
 
 const ALICE = "<sip:+15555550100@192.0.2.10>"
 
+/** Alice's local number, and the same number with its context stated (RFC 3966 §5.1.5). */
+const ALICE_LOCAL = "<sip:5550100@192.0.2.10>"
+const ALICE_IN_CONTEXT = "<sip:5550100;phone-context=+1555@192.0.2.10>"
+
+/** The callee's one early dialog the replay ended by a BYE at its CANCEL step s14. */
+const BYED_EARLY = factsWith({ earlyByeRelayedAsByeSteps: new Set(["s14"]) })
+
+/** The replay's `observed` to the party's BYE at s16, where the capture answered `captured`. */
+const byeAnswered = (captured: number, observed: number): Probe.Probe =>
+  shape({ shape: "status-substitution", captured, observed }, answering(observed, "BYE"), "s16")
+
+/** A caller's Reason with the location parameters RFC 3326 §2 lets a cause carry. */
+const HANDED_IN_CAUSE = 'Q.850;cause=16;location=LN;text="Normal call clearing"'
+
+/** The Reason on the replay's CANCEL toward the callee at s10 on leg B. */
+const cancelReason = (captured: ReadonlyArray<string>, replayed: ReadonlyArray<string>): Probe.Probe =>
+  headerProbe({ name: "Reason", step: "s10", scope: { kind: "request", method: "CANCEL", inDialog: false }, captured, replayed })
+
+/**
+ * The caller on leg A, whose call rang leg B, CANCELs with Reason `reason` at
+ * 5 s; the replay's CANCEL reaches leg B at s10, at 5.002 s.
+ */
+const cancelledWith = (reason: ReadonlyArray<string>): RfcFacts =>
+  ranWith({ s10: "B" }, {
+    sent: { A: [{ method: "CANCEL", cseqMethod: "CANCEL", reason, atUs: 5_000_000 }] },
+    receptions: { B: [{ step: "s10", method: "CANCEL", cseqMethod: "CANCEL", atUs: 5_002_000 }] },
+    callers: { B: "A" }
+  })
+
+/** A caller's Reason of the SIP protocol stating a text and no cause. */
+const HANDED_IN_TEXT = 'SIP;text="Caller hung up"'
+
+/** The Reason on the replay's BYE toward the callee at s14 on leg B. */
+const byeReason = (captured: ReadonlyArray<string>, replayed: ReadonlyArray<string>): Probe.Probe =>
+  headerProbe({ name: "Reason", step: "s14", scope: { kind: "request", method: "BYE", inDialog: true }, captured, replayed })
+
+/**
+ * The caller on leg A, whose call reached leg B, BYEs with Reason `reason` at
+ * 5 s; the replay's BYE reaches leg B at s14, at 5.002 s.
+ */
+const byedWith = (reason: ReadonlyArray<string>): RfcFacts =>
+  ranWith({ s14: "B" }, {
+    sent: { A: [{ method: "BYE", cseqMethod: "BYE", reason, atUs: 5_000_000 }] },
+    receptions: { B: [{ step: "s14", method: "BYE", cseqMethod: "BYE", atUs: 5_002_000 }] },
+    callers: { B: "A" }
+  })
+
+/** The Contact the replay alone states on its 2xx to the caller's PRACK at s10. */
+const contactOnPrackAnswer = headerProbe({ name: "Contact", step: "s10", scope: answering(200, "PRACK"), replayed: ["<sip:198.51.100.20:5090>"] })
+
+/** Leg A's early dialog `t1`: the replay's 18x under each Contact of `contacts` in turn, then its 2xx to her PRACK at s10 on that dialog. */
+const rangUnder = (...contacts: ReadonlyArray<string>): RfcFacts =>
+  ranWith({ s10: "A" }, {
+    receptions: {
+      A: [
+        ...contacts.map((contact) => ({ status: 180, cseqMethod: "INVITE", toTag: "t1", contact })),
+        { step: "s10", status: 200, cseqMethod: "PRACK", toTag: "t1", contact: "<sip:198.51.100.20:5090>" }
+      ]
+    }
+  })
+
 const RELAYED_SET = "INVITE, ACK, PRACK, CANCEL, BYE"
 
 /** The peer's Allow the replay alone carries on a 200 to a NOTIFY at `step`, handed in and driven. */
@@ -207,9 +273,30 @@ const steppedOrigin = (readings: { readonly versionStepOne?: true }): Probe.Prob
     sdp: { section: "session", line: "o=", ...readings }
   })
 
+/** An in-dialog ACK's `session:o=` row whose captured origin moved to another address, the replay's kept. */
+const mendedOrigin = (readings: { readonly originBreakMended?: true }): Probe.Probe =>
+  bodyProbe({
+    mediaType: "application/sdp",
+    scope: onAck,
+    compare: "sdp",
+    step: "s34",
+    captured: ["o=- 222 105 IN IP4 192.0.2.99"],
+    replayed: ["o=- 222 106 IN IP4 192.0.2.10"],
+    sdp: { section: "session", line: "o=", ...readings }
+  })
+
 /** An in-dialog INVITE's To or From toward the caller at s13, as the capture and the replay carried it. */
 const towardCaller = (name: "To" | "From", captured: string, replayed: string): Probe.Probe =>
   headerProbe({ name, step: "s13", scope: inDialog("INVITE"), captured: [captured], replayed: [replayed], leg: { role: "caller", direction: "to-caller" } })
+
+/**
+ * A run in which the party of leg A sent an in-dialog OPTIONS at s20 and the
+ * party of leg B received one: the replay may have relayed the exchange.
+ */
+const OPTIONS_ACROSS_LEGS = ranWith({ s20: "A" }, {
+  sent: { A: [{ step: "s20", method: "OPTIONS", cseqMethod: "OPTIONS" }] },
+  receptions: { B: [{ method: "OPTIONS", cseqMethod: "OPTIONS" }] }
+})
 
 const KEEPALIVE: ReadonlyArray<RfcFixture> = [
   {
@@ -249,15 +336,47 @@ const KEEPALIVE: ReadonlyArray<RfcFixture> = [
         inbound: true,
         inboundValues: ["application/isup"]
       })
+    }, {
+      defect: "a handed-in Accept the replay lost on a run that carried an OPTIONS across its legs: a relay loss",
+      leftTo: undefined,
+      facts: OPTIONS_ACROSS_LEGS,
+      probe: headerProbe({
+        name: "Accept",
+        step: "s20",
+        scope: on200Options,
+        captured: ["application/sdp"],
+        inbound: true,
+        inboundValues: ["application/sdp"]
+      })
     }]
   },
   {
     id: "keepalive-exchange-advertisement",
-    named: [{ probe: headerProbe({ name: "Accept", scope: on200Options, captured: ["application/sdp"] }) }],
+    named: [
+      { probe: headerProbe({ name: "Accept", scope: on200Options, captured: ["application/sdp"] }) },
+      {
+        probe: headerProbe({ name: "Allow", step: "s20", scope: on200Options, replayed: ["INVITE, ACK, BYE, OPTIONS"] }),
+        facts: ranWith({ s20: "A" }, { sent: { A: [{ step: "s20", method: "OPTIONS", cseqMethod: "OPTIONS" }] } })
+      }
+    ],
     visible: [{
       defect: "an Accept on the 200 to an in-dialog INFO: off the keepalive exchange",
       leftTo: "capability-set-not-generated",
       probe: headerProbe({ name: "Accept", scope: answering(200, "INFO"), captured: ["application/sdp"] })
+    }, {
+      defect: "a handed-in Allow narrowed on the keepalive answer of a run that carried an OPTIONS across its legs",
+      leftTo: undefined,
+      facts: OPTIONS_ACROSS_LEGS,
+      probe: headerProbe({
+        name: "Allow",
+        step: "s20",
+        scope: on200Options,
+        captured: ["INVITE, ACK, BYE, OPTIONS"],
+        replayed: ["INVITE, ACK, BYE"],
+        inbound: true,
+        inboundValues: ["INVITE, ACK, BYE, OPTIONS"],
+        driven: true
+      })
     }]
   },
   {
@@ -267,6 +386,11 @@ const KEEPALIVE: ReadonlyArray<RfcFixture> = [
       defect: "a P-Charging-Vector on a 2xx to the INVITE: off the keepalive exchange",
       leftTo: undefined,
       probe: headerProbe({ name: "P-Charging-Vector", scope: on200, replayed: ["icid-value=b"] })
+    }, {
+      defect: "a P-Charging-Vector on the keepalive answer of a run that carried an OPTIONS across its legs",
+      leftTo: undefined,
+      facts: OPTIONS_ACROSS_LEGS,
+      probe: headerProbe({ name: "P-Charging-Vector", step: "s20", scope: on200Options, replayed: ["icid-value=b"] })
     }]
   },
   {
@@ -278,6 +402,17 @@ const KEEPALIVE: ReadonlyArray<RfcFixture> = [
       defect: "a Reason on an out-of-dialog OPTIONS: not the keepalive exchange",
       leftTo: undefined,
       probe: headerProbe({ name: "Reason", scope: { kind: "request", method: "OPTIONS", inDialog: false }, captured: ["Q.850;cause=16"], inbound: true })
+    }, {
+      defect: "a Reason lost from an in-dialog OPTIONS on a run that carried an OPTIONS across its legs",
+      leftTo: undefined,
+      facts: OPTIONS_ACROSS_LEGS,
+      probe: headerProbe({
+        name: "Reason",
+        step: "s20",
+        scope: { kind: "request", method: "OPTIONS", inDialog: true },
+        captured: ["Q.850;cause=16"],
+        inbound: true
+      })
     }]
   }
 ]
@@ -416,12 +551,36 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
   },
   {
     id: "contact-advertised-on-locally-answered",
-    named: [{ probe: headerProbe({ name: "Contact", scope: on200Bye, replayed: ["<sip:198.51.100.20:5090>"] }) }],
-    visible: [{
-      defect: "a Contact the replay states on a 302: a redirect target, never the stack's own",
-      leftTo: undefined,
-      probe: headerProbe({ name: "Contact", scope: on302, replayed: ["<sip:198.51.100.20:5090>"] })
-    }]
+    named: [
+      { probe: headerProbe({ name: "Contact", scope: on200Bye, replayed: ["<sip:198.51.100.20:5090>"] }) },
+      { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.20:5090>") },
+      { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.21:5090>", "<sip:198.51.100.20:5090>") }
+    ],
+    visible: [
+      {
+        defect: "a Contact the replay states on a 302: a redirect target, never the stack's own",
+        leftTo: undefined,
+        probe: headerProbe({ name: "Contact", scope: on302, replayed: ["<sip:198.51.100.20:5090>"] })
+      },
+      {
+        defect: "a Contact on a 2xx to PRACK other than the one its early dialog's 18x stated",
+        leftTo: undefined,
+        probe: contactOnPrackAnswer,
+        facts: rangUnder("<sip:198.51.100.21:5090>")
+      },
+      {
+        defect: "a Contact on a 2xx to PRACK restating an earlier 18x's, the last 18x having changed it",
+        leftTo: undefined,
+        probe: contactOnPrackAnswer,
+        facts: rangUnder("<sip:198.51.100.20:5090>", "<sip:198.51.100.21:5090>")
+      },
+      {
+        defect: "a Contact the replay adds on a 2xx to UPDATE: a target refresh (RFC 3261 §12.2)",
+        leftTo: undefined,
+        probe: headerProbe({ name: "Contact", step: "s10", scope: { kind: "response", status: 200, cseqMethod: "UPDATE" }, replayed: ["<sip:198.51.100.20:5090>"] }),
+        facts: rangUnder("<sip:198.51.100.20:5090>")
+      }
+    ]
   },
   {
     id: "from-to-tag-stack-owned",
@@ -515,8 +674,62 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
         leg: { role: "caller", direction: "to-caller" }
       }),
       facts: callerSent({ from: '"Alice" <sip:+15555550101@atlanta.example.com>;tag=d' }, "s2")
+    }, {
+      probe: headerProbe({
+        name: "To",
+        step: "s13",
+        scope: onBye,
+        captured: [`"Alice" ${ALICE_LOCAL};tag=a`],
+        replayed: [`"Alice" ${ALICE_IN_CONTEXT};tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      }),
+      facts: callerSent({ from: `"Alice" ${ALICE_IN_CONTEXT};tag=a` }, "s13")
+    }, {
+      probe: headerProbe({
+        name: "To",
+        step: "s13",
+        scope: inDialog("INVITE"),
+        captured: [`"Mueller" ${ALICE};tag=a`],
+        replayed: [`"Müller" ${ALICE};tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      }),
+      facts: callerSent({ from: `"Müller" ${ALICE};tag=a` }, "s13")
+    }, {
+      probe: headerProbe({
+        name: "From",
+        step: "s14",
+        scope: on200Bye,
+        captured: [`"Alice" ${ALICE_LOCAL};tag=a`],
+        replayed: [`"Alice" ${ALICE_IN_CONTEXT};tag=a`],
+        inAnsweredRequest: [`"Alice" ${ALICE_IN_CONTEXT};tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      })
     }],
     visible: [{
+      defect: "the capture's To differs from her address in a header parameter, not in its URI or display name",
+      leftTo: undefined,
+      probe: headerProbe({
+        name: "To",
+        step: "s13",
+        scope: onBye,
+        captured: [`"Alice" ${ALICE_IN_CONTEXT};tag=a;x-note=1`],
+        replayed: [`"Alice" ${ALICE_IN_CONTEXT};tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      }),
+      facts: callerSent({ from: `"Alice" ${ALICE_IN_CONTEXT};tag=a` }, "s13")
+    }, {
+      defect: "a 2xx to BYE whose From is not the From of the BYE it answers",
+      leftTo: undefined,
+      probe: headerProbe({
+        name: "From",
+        step: "s14",
+        scope: on200Bye,
+        captured: [`"Alice" ${ALICE_LOCAL};tag=a`],
+        replayed: [`"Alice" ${ALICE_IN_CONTEXT};tag=a`],
+        inAnsweredRequest: [`"Alice" ${ALICE_LOCAL};tag=a`],
+        leg: { role: "caller", direction: "to-caller" }
+      })
+    }, {
       defect: "a response From toward the caller that is not the From her INVITE carried",
       leftTo: undefined,
       probe: headerProbe({
@@ -569,6 +782,17 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
         defect: "the same gap the confrontation did not read as a step of one: the replay jumped too, or stands above the capture",
         leftTo: undefined,
         probe: steppedOrigin({})
+      }
+    ]
+  },
+  {
+    id: "sdp-origin-break-mended",
+    named: [{ probe: mendedOrigin({ originBreakMended: true }) }],
+    visible: [
+      {
+        defect: "the same row the confrontation did not read as a mended break: the replay stepped over an unchanged description, or broke its own session too",
+        leftTo: undefined,
+        probe: mendedOrigin({})
       }
     ]
   }
@@ -644,26 +868,130 @@ const SENDER_OWNED: ReadonlyArray<RfcFixture> = [
   },
   {
     id: "reason-stated-on-cancel",
-    named: [{
-      probe: headerProbe({
-        name: "Reason",
-        scope: { kind: "request", method: "CANCEL", inDialog: false },
-        captured: ["Q.850;cause=16"],
-        replayed: ["Q.850;cause=16", 'SIP;cause=487;text="Request Terminated"']
-      })
-    }],
-    visible: [{
-      defect: "a CANCEL whose Reason lost the captured cause",
-      leftTo: undefined,
-      probe: headerProbe({
-        name: "Reason",
-        scope: { kind: "request", method: "CANCEL", inDialog: false },
-        captured: ["Q.850;cause=16"],
-        replayed: ['SIP;cause=487;text="Request Terminated"']
-      })
-    }]
+    named: [
+      { probe: cancelReason(["Q.850;cause=16"], [HANDED_IN_CAUSE]), facts: cancelledWith([HANDED_IN_CAUSE]) },
+      { probe: cancelReason([], [HANDED_IN_CAUSE]), facts: cancelledWith([HANDED_IN_CAUSE]) },
+      { probe: cancelReason(["SIP;cause=0"], [HANDED_IN_TEXT]), facts: cancelledWith([HANDED_IN_TEXT]) },
+      { probe: byeReason(["Q.850;cause=16"], [HANDED_IN_CAUSE]), facts: byedWith([HANDED_IN_CAUSE]) },
+      { probe: byeReason([], [HANDED_IN_CAUSE]), facts: byedWith([HANDED_IN_CAUSE]) }
+    ],
+    visible: [
+      {
+        defect: "a captured cause the caller's item of that protocol states otherwise",
+        leftTo: undefined,
+        probe: cancelReason(["SIP;cause=0"], ["SIP;cause=487"]),
+        facts: cancelledWith(["SIP;cause=487"])
+      },
+      {
+        defect: "a captured parameter dropped beside a cause the caller never stated",
+        leftTo: undefined,
+        probe: cancelReason(['SIP;cause=0;text="Busy"'], [HANDED_IN_TEXT]),
+        facts: cancelledWith([HANDED_IN_TEXT])
+      },
+      {
+        defect: "a captured item of a protocol the caller's Reason does not state",
+        leftTo: undefined,
+        probe: cancelReason(["Q.850;cause=16"], [HANDED_IN_TEXT]),
+        facts: cancelledWith([HANDED_IN_TEXT])
+      },
+      {
+        defect: "a BYE whose Reason changed the caller's cause",
+        leftTo: undefined,
+        probe: byeReason(["Q.850;cause=16"], ["Q.850;cause=31"]),
+        facts: byedWith(["Q.850;cause=16"])
+      },
+      {
+        defect: "a BYE relaying one item of the caller's two",
+        leftTo: undefined,
+        probe: byeReason(["SIP;cause=200", "Q.850;cause=16"], ["Q.850;cause=16"]),
+        facts: byedWith(["SIP;cause=200", "Q.850;cause=16"])
+      },
+      {
+        defect: "a BYE stating a Reason no one handed in, where the capture's stated none",
+        leftTo: undefined,
+        probe: byeReason([], ["Q.850;cause=31"]),
+        facts: byedWith(["Q.850;cause=16"])
+      },
+      {
+        defect: "a CANCEL whose Reason lost the captured cause",
+        leftTo: undefined,
+        probe: cancelReason(["Q.850;cause=16"], ['SIP;cause=487;text="Request Terminated"']),
+        facts: cancelledWith(['SIP;cause=487;text="Request Terminated"'])
+      },
+      {
+        defect: "a cause of the stack's own stated beside the caller's",
+        leftTo: undefined,
+        probe: cancelReason(["Q.850;cause=16"], [HANDED_IN_CAUSE, 'SIP;cause=487;text="Request Terminated"']),
+        facts: cancelledWith([HANDED_IN_CAUSE])
+      },
+      {
+        defect: "an item of the caller's Reason dropped",
+        leftTo: undefined,
+        probe: cancelReason(["Q.850;cause=16"], [HANDED_IN_CAUSE]),
+        facts: cancelledWith([HANDED_IN_CAUSE, "SIP;cause=200"])
+      },
+      {
+        defect: "a parameter the capture stated dropped",
+        leftTo: undefined,
+        probe: cancelReason(['Q.850;cause=16;text="Normal"'], ["Q.850;cause=16"]),
+        facts: cancelledWith(["Q.850;cause=16"])
+      },
+      {
+        defect: "the Reason of a party whose call did not ring the callee",
+        leftTo: undefined,
+        probe: cancelReason([], [HANDED_IN_CAUSE]),
+        facts: ranWith({ s10: "B" }, {
+          sent: { C: [{ method: "BYE", cseqMethod: "BYE", reason: [HANDED_IN_CAUSE], atUs: 4_000_000 }] },
+          receptions: { B: [{ step: "s10", method: "CANCEL", cseqMethod: "CANCEL", atUs: 5_002_000 }] },
+          callers: { B: "A" }
+        })
+      },
+      {
+        defect: "the caller's Reason on a CANCEL she sent after ours reached the callee",
+        leftTo: undefined,
+        probe: cancelReason([], [HANDED_IN_CAUSE]),
+        facts: ranWith({ s10: "B" }, {
+          sent: { A: [{ method: "CANCEL", cseqMethod: "CANCEL", reason: [HANDED_IN_CAUSE], atUs: 5_003_000 }] },
+          receptions: { B: [{ step: "s10", method: "CANCEL", cseqMethod: "CANCEL", atUs: 5_002_000 }] },
+          callers: { B: "A" }
+        })
+      }
+    ]
   }
 ]
+
+/** The Supported line the peer handed in. */
+const PEER_SUPPORTED = "100rel, timer"
+
+/** The Supported line the other party handed in on the call's earlier messages. */
+const OTHER_SUPPORTED = "replaces"
+
+/**
+ * A Supported `replayed` on a message `scope` at `step` whose captured side
+ * carried none, `relayInput` the line of this message's relay input, every
+ * line of the call handed in.
+ */
+const peerSupported = (scope: Probe.MsgScope, step: string, replayed = PEER_SUPPORTED, relayInput = PEER_SUPPORTED): Probe.Probe =>
+  headerProbe({
+    name: "Supported",
+    step,
+    scope,
+    replayed: [replayed],
+    inbound: true,
+    inboundValues: [PEER_SUPPORTED, OTHER_SUPPORTED],
+    inRelayInput: [relayInput],
+    driven: true
+  })
+
+/**
+ * Leg A's party sent an INVITE of CSeq 2, on the dialog `toTag` names (none:
+ * outside any dialog), and received its 200 at s30.
+ */
+const answeredOnLeg = (toTag: string | undefined): RfcFacts =>
+  ranWith({ s30: "A" }, {
+    sent: { A: [{ method: "INVITE", cseqMethod: "INVITE", cseq: 2, atUs: 100, ...(toTag === undefined ? {} : { toTag }) }] },
+    receptions: { A: [{ step: "s30", status: 200, cseqMethod: "INVITE", cseq: 2, atUs: 200, toTag: "b" }] }
+  })
 
 const CAPABILITY: ReadonlyArray<RfcFixture> = [
   {
@@ -671,7 +999,7 @@ const CAPABILITY: ReadonlyArray<RfcFixture> = [
     named: [{ probe: relayedAllow("s20"), facts: factsWith({ releasedLegSteps: new Set(["s20"]) }) }],
     visible: [{
       defect: "the peer's advertisement carried on a response before its leg released, where the capture stated none",
-      leftTo: "capability-set-added-by-stack",
+      leftTo: undefined,
       probe: relayedAllow("s17"),
       facts: factsWith({ releasedLegSteps: new Set(["s20"]) })
     }]
@@ -697,9 +1025,64 @@ const CAPABILITY: ReadonlyArray<RfcFixture> = [
     }]
   },
   {
+    id: "in-dialog-supported-relayed",
+    named: [
+      { probe: peerSupported(inDialog("INVITE"), "s40") },
+      { probe: peerSupported(on200, "s30"), facts: answeredOnLeg("b") },
+      // The peer's option tags, the list re-joined without its whitespace: one value (RFC 3261 §7.3.1).
+      { probe: peerSupported(on200, "s30", "100rel,timer"), facts: answeredOnLeg("b") }
+    ],
+    visible: [
+      {
+        defect: "a Supported that is not the line the peer handed in",
+        leftTo: undefined,
+        probe: peerSupported(inDialog("INVITE"), "s40", `${PEER_SUPPORTED}, replaces`)
+      },
+      {
+        defect: "the peer's Supported relayed on the initial INVITE, where the capture's carried none",
+        leftTo: undefined,
+        probe: peerSupported({ kind: "initial-invite" }, "s2")
+      },
+      {
+        defect: "the peer's Supported relayed on the 2xx to the initial INVITE",
+        leftTo: undefined,
+        probe: peerSupported(on200, "s30"),
+        facts: answeredOnLeg(undefined)
+      },
+      {
+        defect: "another party's Supported line stated on a re-INVITE whose relay input carried its own",
+        leftTo: undefined,
+        probe: peerSupported(inDialog("INVITE"), "s40", PEER_SUPPORTED, OTHER_SUPPORTED)
+      },
+      {
+        defect: "the peer's Supported relayed on an ACK, where RFC 3261 §20 Table 3 marks it not applicable",
+        leftTo: undefined,
+        probe: peerSupported(inDialog("ACK"), "s41")
+      }
+    ]
+  },
+  {
     id: "capability-set-added-by-stack",
-    named: [{ probe: headerProbe({ name: "Allow", captured: ["INVITE, ACK"], replayed: ["INVITE, ACK, BYE"] }) }],
-    visible: [{ defect: "a set narrowed as well as widened", leftTo: "capability-set-not-generated", probe: headerProbe({ name: "Allow", captured: ["INVITE, ACK"], replayed: ["INVITE, BYE"] }) }]
+    named: [
+      { probe: headerProbe({ name: "Allow", captured: ["INVITE, ACK"], replayed: ["INVITE, ACK, BYE"] }) },
+      {
+        probe: headerProbe({ name: "Supported", scope: on200, replayed: ["100rel, replaces"], inbound: true, inboundValues: ["timer"] })
+      }
+    ],
+    visible: [
+      { defect: "a set narrowed as well as widened", leftTo: "capability-set-not-generated", probe: headerProbe({ name: "Allow", captured: ["INVITE, ACK"], replayed: ["INVITE, BYE"] }) },
+      {
+        defect: "a peer's set handed in and relayed, where the capture's message carried none: the sender's statement, not the stack's",
+        leftTo: undefined,
+        probe: headerProbe({
+          name: "Allow-Events",
+          replayed: ["talk, hold"],
+          inbound: true,
+          inboundValues: ["talk, hold"],
+          driven: true
+        })
+      }
+    ]
   },
   {
     id: "locally-answered-non-invite-advertisement",
@@ -821,16 +1204,208 @@ const CAPTURED_ONLY: ReadonlyArray<RfcFixture> = [
   }
 ]
 
+/** A BYE no step claimed, CSeq 2, that leg `leg`'s actor answered on its own. */
+const servicedBye = (leg: string): Probe.Probe => ({
+  ...(shape({ shape: "serviced-stray", method: "BYE", action: "auto-reacted" }) as Probe.ShapeProbe),
+  stray: { leg, cseq: 2 }
+})
+const BYE_2: Classifier.Reception = { method: "BYE", cseqMethod: "BYE", cseq: 2 }
+const answering180: Classifier.Reception = { status: 180, cseqMethod: "INVITE", cseq: 1 }
+const answering200: Classifier.Reception = { status: 200, cseqMethod: "INVITE", cseq: 1 }
+/** The caller of leg A sent her INVITE, CSeq 1. */
+const CALLER_INVITED = { A: [{ step: "s1", method: "INVITE", cseqMethod: "INVITE", cseq: 1 }] }
+
+/** The RAck naming leg B's reliable 180: RSeq 1 to the INVITE of CSeq 1. */
+const RACK_1 = { rseq: 1, cseq: 1, method: "INVITE" }
+
+/**
+ * Leg B's callee took the INVITE (CSeq 1) at s3 and sent a reliable 180 on
+ * To-tag b1, RSeq 1, at s5; the flow expects the CANCEL at s10. A PRACK no step
+ * claimed, CSeq 2 on To-tag b1, its RAck `1 1 INVITE`, reached the callee first.
+ * Each option changes one thing: `prack` and `provisional` override fields of
+ * that PRACK and of that 180; `cancel` has the CANCEL claimed by another step,
+ * by none, or left out of the run; `earlier` are received after the INVITE and
+ * before the PRACK, `later` after the PRACK and before the CANCEL, `trailing`
+ * after the CANCEL.
+ */
+const prackAheadOfCancel = (
+  o: {
+    readonly prack?: Partial<Classifier.Reception>
+    readonly provisional?: Partial<Classifier.Reception>
+    readonly cancel?: "s11" | "unclaimed" | "absent"
+    readonly earlier?: ReadonlyArray<Classifier.Reception>
+    readonly later?: ReadonlyArray<Classifier.Reception>
+    readonly trailing?: ReadonlyArray<Classifier.Reception>
+  } = {}
+): RfcFacts => {
+  const cancel: Classifier.Reception = { method: "CANCEL", cseqMethod: "CANCEL", cseq: 1, atUs: 400_000 }
+  const claimed = o.cancel === undefined ? [{ ...cancel, step: "s10" }] : o.cancel === "s11" ? [{ ...cancel, step: "s11" }] : []
+  return ranWith({ s3: "B", s5: "B", s7: "B", s10: "B", s11: "B" }, {
+    receptions: {
+      B: [
+        { step: "s3", method: "INVITE", cseqMethod: "INVITE", cseq: 1, atUs: 100_000 },
+        ...(o.earlier ?? []),
+        { method: "PRACK", cseqMethod: "PRACK", cseq: 2, toTag: "b1", atUs: 300_000, rack: RACK_1, ...o.prack },
+        ...(o.later ?? []),
+        ...claimed,
+        ...(o.cancel === "unclaimed" ? [cancel] : []),
+        ...(o.trailing ?? [])
+      ]
+    },
+    sent: { B: [{ step: "s5", status: 180, cseqMethod: "INVITE", cseq: 1, rseq: 1, toTag: "b1", atUs: 200_000, ...o.provisional }] }
+  })
+}
+const inPlaceOfCancel = (observed: string) => shape({ shape: "method-substitution", expected: "CANCEL", observed }, undefined, "s10")
+/** A PRACK no step claimed that arrived on leg B under CSeq `cseq`, as a stray of `kind`. */
+const strayPrack = (kind: "serviced-stray" | "extra-message", cseq = 2): Probe.Probe => ({
+  ...(shape(kind === "serviced-stray" ? { shape: kind, method: "PRACK", action: "auto-reacted" } : { shape: kind, method: "PRACK" }) as Probe.ShapeProbe),
+  stray: { leg: "B", cseq }
+})
+
 const SHAPE: ReadonlyArray<RfcFixture> = [
   {
     id: "prack-automatic-stray",
-    named: [{ probe: shape({ shape: "extra-message", method: "PRACK" }) }],
-    visible: [{ defect: "an UPDATE the flow never scripted", leftTo: undefined, probe: shape({ shape: "extra-message", method: "UPDATE" }) }]
+    named: [
+      { probe: strayPrack("serviced-stray"), facts: prackAheadOfCancel() },
+      { probe: strayPrack("extra-message"), facts: prackAheadOfCancel() },
+      { probe: shape({ shape: "extra-message", method: "PRACK" }, undefined, "s10"), facts: prackAheadOfCancel() },
+      { probe: inPlaceOfCancel("PRACK"), facts: prackAheadOfCancel() },
+      {
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({
+          earlier: [{ step: "s7", method: "PRACK", cseqMethod: "PRACK", cseq: 2, toTag: "b1", atUs: 250_000, rack: { ...RACK_1, rseq: 5 } }],
+          prack: { cseq: 3 }
+        })
+      },
+      {
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({
+          trailing: [{ method: "PRACK", cseqMethod: "PRACK", cseq: 3, toTag: "b1", atUs: 450_000, rack: { ...RACK_1, rseq: 5 } }]
+        })
+      }
+    ],
+    visible: [
+      { defect: "an UPDATE the flow never scripted", leftTo: undefined, probe: shape({ shape: "extra-message", method: "UPDATE" }) },
+      {
+        defect: "a stray PRACK whose RAck names no reliable provisional the leg sent",
+        leftTo: undefined,
+        probe: strayPrack("serviced-stray"),
+        facts: prackAheadOfCancel({ prack: { rack: { ...RACK_1, rseq: 2 } } })
+      },
+      {
+        defect: "a stray PRACK the leg's recording does not hold",
+        leftTo: undefined,
+        probe: strayPrack("serviced-stray", 9),
+        facts: prackAheadOfCancel()
+      },
+      {
+        defect: "a PRACK where the CANCEL was due, the CANCEL never arriving",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ cancel: "absent" })
+      },
+      {
+        defect: "a PRACK where the CANCEL was due, the CANCEL arriving for no step",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ cancel: "unclaimed" })
+      },
+      {
+        defect: "a PRACK where the CANCEL was due, the CANCEL arriving for another step",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ cancel: "s11" })
+      },
+      {
+        defect: "an UPDATE where the CANCEL was due, the CANCEL arriving after it",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("UPDATE"),
+        facts: prackAheadOfCancel()
+      },
+      {
+        defect: "a PRACK whose RAck names no reliable provisional the leg sent",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ prack: { rack: { ...RACK_1, rseq: 2 } } })
+      },
+      {
+        defect: "a PRACK whose RAck names another INVITE's CSeq",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ prack: { rack: { ...RACK_1, cseq: 2 } } })
+      },
+      {
+        defect: "a PRACK whose RAck names a method other than INVITE",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ prack: { rack: { ...RACK_1, method: "UPDATE" } } })
+      },
+      {
+        defect: "a PRACK whose RAck names a reliable provisional to a request other than INVITE",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ provisional: { cseqMethod: "UPDATE" } })
+      },
+      {
+        defect: "a PRACK on another early dialog than the reliable provisional's",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ prack: { toTag: "b2" } })
+      },
+      {
+        defect: "a PRACK received before the reliable provisional it names was sent",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({ provisional: { atUs: 350_000 } })
+      },
+      {
+        defect: "a PRACK naming a reliable provisional a step's PRACK already acknowledged",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({
+          earlier: [{ step: "s7", method: "PRACK", cseqMethod: "PRACK", cseq: 2, toTag: "b1", atUs: 250_000, rack: RACK_1 }],
+          prack: { cseq: 3 }
+        })
+      },
+      {
+        defect: "a second PRACK no step claimed, whose RAck names no reliable provisional the leg sent",
+        leftTo: undefined,
+        probe: inPlaceOfCancel("PRACK"),
+        facts: prackAheadOfCancel({
+          later: [{ method: "PRACK", cseqMethod: "PRACK", cseq: 3, toTag: "b1", atUs: 350_000, rack: { ...RACK_1, rseq: 2 } }]
+        })
+      }
+    ]
   },
   {
     id: "bye-teardown-cross-stray",
-    named: [{ probe: shape({ shape: "serviced-stray", method: "BYE", action: "auto-reacted" }) }],
-    visible: [{ defect: "a BYE the system sent that no endpoint answered on its own", leftTo: undefined, probe: shape({ shape: "extra-message", method: "BYE" }) }]
+    named: [
+      { probe: servicedBye("A"), facts: ranWith({}, { receptions: { A: [answering180, answering200, BYE_2] }, sent: CALLER_INVITED }) },
+      { probe: servicedBye("B"), facts: ranWith({}, { receptions: { B: [{ method: "INVITE", cseqMethod: "INVITE", cseq: 1 }, BYE_2] } }) },
+      {
+        probe: shape({ shape: "serviced-stray", method: "BYE", action: "auto-reacted" }, undefined, "s24"),
+        facts: ranWith({ s24: "B" }, { receptions: { B: [{ step: "s3", method: "INVITE", cseqMethod: "INVITE", cseq: 1 }, BYE_2] } })
+      }
+    ],
+    visible: [
+      { defect: "a BYE the system sent that no endpoint answered on its own", leftTo: undefined, probe: shape({ shape: "extra-message", method: "BYE" }) },
+      {
+        defect: "a BYE that reached the caller's early dialog, her INVITE unanswered: RFC 3261 §15 bars the UAS that BYE",
+        leftTo: undefined,
+        probe: servicedBye("A"),
+        facts: ranWith({}, { receptions: { A: [answering180, BYE_2] }, sent: CALLER_INVITED })
+      },
+      { defect: "a serviced BYE the run states on no leg", leftTo: undefined, probe: servicedBye("A") },
+      {
+        defect: "a serviced BYE its step places on the caller's early dialog, one of the BYEs no step claimed there coming before any final",
+        leftTo: undefined,
+        probe: shape({ shape: "serviced-stray", method: "BYE", action: "auto-reacted" }, undefined, "s11"),
+        facts: ranWith({ s11: "A" }, {
+          receptions: { A: [answering180, BYE_2, answering200, { method: "BYE", cseqMethod: "BYE", cseq: 3 }] },
+          sent: CALLER_INVITED
+        })
+      }
+    ]
   },
   {
     id: "ack-copy-relayed-once",
@@ -880,6 +1455,47 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
     }]
   },
   {
+    id: "bye-after-own-cancel-answered-200-or-481",
+    named: [
+      { probe: byeAnswered(481, 200), facts: factsWith({ byeAfterOwnCancelSteps: new Set(["s16"]) }) },
+      { probe: byeAnswered(200, 481), facts: factsWith({ byeAfterOwnCancelSteps: new Set(["s16"]) }) }
+    ],
+    visible: [
+      {
+        defect: "a 487 to the BYE after the party's CANCEL: no final RFC 3261 owes a BYE",
+        leftTo: undefined,
+        probe: byeAnswered(481, 487),
+        facts: factsWith({ byeAfterOwnCancelSteps: new Set(["s16"]) })
+      },
+      {
+        defect: "a 200 for a 481 to a BYE no CANCEL of the party went before",
+        leftTo: undefined,
+        probe: byeAnswered(481, 200)
+      }
+    ]
+  },
+  {
+    id: "early-dialog-bye-relayed-as-bye",
+    named: [
+      { probe: shape({ shape: "method-substitution", expected: "CANCEL", observed: "BYE" }, undefined, "s14"), facts: BYED_EARLY },
+      { probe: shape({ shape: "missing-message", method: "CANCEL" }, undefined, "s14"), facts: BYED_EARLY },
+      { probe: shape({ shape: "method-substitution", expected: "CANCEL", observed: "ACK" }, undefined, "s14"), facts: BYED_EARLY }
+    ],
+    visible: [
+      {
+        defect: "an INFO where the capture CANCELled the callee: no request that ends an INVITE",
+        leftTo: undefined,
+        probe: shape({ shape: "method-substitution", expected: "CANCEL", observed: "INFO" }, undefined, "s14"),
+        facts: BYED_EARLY
+      },
+      {
+        defect: "a CANCEL missing toward a callee the run shows no BYE ending",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "CANCEL" }, undefined, "s14")
+      }
+    ]
+  },
+  {
     id: "cancelled-call-not-dialled",
     named: [{ probe: shape({ shape: "missing-message", method: "INVITE" }, undefined, "s4"), facts: factsWith({ dialledAfterCancelSteps: new Set(["s4"]) }) }],
     visible: [{
@@ -912,6 +1528,32 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
         defect: "a CANCEL missing toward a callee that had not answered when it left",
         leftTo: undefined,
         probe: shape({ shape: "missing-message", method: "CANCEL" }, undefined, "s13")
+      }
+    ]
+  },
+  {
+    id: "prack-skipped-after-own-cancel",
+    named: [
+      {
+        probe: shape({ shape: "missing-message", method: "PRACK" }, undefined, "s10"),
+        facts: factsWith({ prackAfterOwnCancelSteps: new Set(["s10"]) })
+      },
+      {
+        probe: shape({ shape: "method-substitution", expected: "PRACK", observed: "ACK" }, undefined, "s10"),
+        facts: factsWith({ prackAfterOwnCancelSteps: new Set(["s10"]) })
+      }
+    ],
+    visible: [
+      {
+        defect: "a PRACK missing for a reliable provisional that came before the system's CANCEL",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "PRACK" }, undefined, "s10")
+      },
+      {
+        defect: "a BYE where the capture PRACKed a provisional after the system's CANCEL",
+        leftTo: undefined,
+        probe: shape({ shape: "method-substitution", expected: "PRACK", observed: "BYE" }, undefined, "s10"),
+        facts: factsWith({ prackAfterOwnCancelSteps: new Set(["s10"]) })
       }
     ]
   },

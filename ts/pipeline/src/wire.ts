@@ -9,36 +9,13 @@
  * the package for exactly that reason: nothing outside it may grow a dependency
  * on a SIP parse living here.
  */
-import { Wire } from "@sip/contracts"
-
-/** RFC 3261 compact forms of the header names the tier model names. */
-const COMPACT: Record<string, string> = {
-  v: "via",
-  i: "call-id",
-  f: "from",
-  t: "to",
-  m: "contact",
-  l: "content-length",
-  c: "content-type",
-  e: "content-encoding",
-  s: "subject",
-  k: "supported",
-  r: "refer-to",
-  b: "referred-by",
-  o: "event",
-  x: "session-expires"
-}
+import { HeaderName, Wire } from "@sip/contracts"
 
 /** Whether two header-name spellings name the same header. */
-export const sameHeader = (a: string, b: string): boolean => canon(a) === canon(b)
+export const sameHeader = (a: string, b: string): boolean => HeaderName.canonical(a) === HeaderName.canonical(b)
 
-/** The canonical (lowercase, compact-form-resolved) spelling of a header name. */
-export const canonicalName = (name: string): string => canon(name)
-
-const canon = (name: string): string => {
-  const lower = name.trim().toLowerCase()
-  return COMPACT[lower] ?? lower
-}
+/** The canonical (lowercase, compact-form-resolved) spelling of a header name ({@link HeaderName.canonical}). */
+export const canonicalName = (name: string): string => HeaderName.canonical(name)
 
 /**
  * The datagram's head as text and its body as bytes, through the one decoder
@@ -282,6 +259,20 @@ export const identityNameAddr = (value: string): string => {
     .slice(1)
     .filter((p) => (p.split("=")[0] ?? "").trim().toLowerCase() !== "tag")
   return [addr, ...kept].join(";")
+}
+
+/** The `tag` parameter of a From/To value (RFC 3261 §19.3), read outside its address as {@link identityNameAddr} splits it; `undefined` where it carries none. */
+export const tagOf = (value: string): string | undefined => {
+  const text = value.trim()
+  const open = indexOutsideQuotes(text, "<")
+  const close = open < 0 ? -1 : text.indexOf(">", open)
+  const semi = indexOutsideQuotes(text, ";")
+  const params = close >= 0 ? text.slice(close + 1) : semi < 0 ? "" : text.slice(semi)
+  const tag = splitOutsideQuotes(params, ";")
+    .slice(1)
+    .find((p) => (p.split("=")[0] ?? "").trim().toLowerCase() === "tag")
+  const at = tag?.indexOf("=") ?? -1
+  return tag === undefined || at < 0 ? undefined : tag.slice(at + 1).trim()
 }
 
 const indexOutsideQuotes = (text: string, needle: string): number => {

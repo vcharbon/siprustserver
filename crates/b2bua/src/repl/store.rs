@@ -30,6 +30,7 @@ use repl_net::frame::Partition;
 use sip_clock::Clock;
 
 use super::changelog::{BodySource, Changelog, RefMeta};
+use super::discharged::DischargedIdentities;
 use super::resurrection::ResurrectionTombstones;
 use crate::store::{
     locked, CallStore, InMemoryCallStore, PartitionRole, PropagateDirection, PutOpts, StoreError,
@@ -103,6 +104,9 @@ pub struct ReplicatingCallStore {
     /// the latest write of each by incarnation: nobody settled them, so
     /// [`take_displaced`](Self::take_displaced) hands them to the replica reap.
     displaced: Arc<Mutex<HashMap<String, Arc<[u8]>>>>,
+    /// The identities of the calls a peer discharged, refused to new INVITEs
+    /// for [`DISCHARGED_WINDOW`](crate::repl::DISCHARGED_WINDOW) (ADR-0057 §6).
+    discharged: DischargedIdentities,
     /// Backstop TTL applied when a call is stored with `ttl_ms <= 0`
     /// ([`DEFAULT_REPLICATED_TTL_MS`] by default; tests inject a short value).
     default_ttl_ms: i64,
@@ -125,8 +129,16 @@ impl ReplicatingCallStore {
             refusals: Arc::default(),
             tombstones: Arc::new(Mutex::new(ResurrectionTombstones::default())),
             displaced: Arc::new(Mutex::new(HashMap::new())),
+            discharged: DischargedIdentities::default(),
             default_ttl_ms: DEFAULT_REPLICATED_TTL_MS,
         }
+    }
+
+    /// The identities of the calls a peer discharged, which this node
+    /// refuses to new INVITEs (ADR-0057 §6): recorded as the discharge's
+    /// delete applies, read at router ingress.
+    pub fn discharged(&self) -> &DischargedIdentities {
+        &self.discharged
     }
 
     /// `(bodies, indexes, meta, tombstones)` map lengths — leak-localisation
@@ -182,6 +194,19 @@ impl ReplicatingCallStore {
         locked(&self.meta, REPLICA_METADATA)
             .get(call_ref)
             .map(|m| (m.meta.call_gen, m.meta.call_bgen))
+    }
+
+    /// Whether this node wrote the body held for `call_ref` and no peer's
+    /// write has been applied over it since: the body's skew offset is `None`
+    /// exactly then ([`RefMeta::skew_offset_ms`]). `false` for a ref absent
+    /// or expired.
+    pub fn written_here(&self, call_ref: &str) -> bool {
+        if self.is_expired(call_ref) {
+            return false;
+        }
+        locked(&self.meta, REPLICA_METADATA)
+            .get(call_ref)
+            .is_some_and(|m| m.meta.skew_offset_ms.is_none())
     }
 
     /// This node's clock minus the clock the instants of the body held for a
@@ -288,6 +313,15 @@ impl ReplicatingCallStore {
             return None;
         }
         locked(&self.meta, REPLICA_METADATA).get(call_ref).and_then(|m| m.meta.incarnation.clone())
+    }
+
+    /// The index keys stored with the body held for a callRef; empty when
+    /// absent.
+    pub fn held_indexes(&self, call_ref: &str) -> Vec<String> {
+        locked(&self.meta, REPLICA_METADATA)
+            .get(call_ref)
+            .map(|m| m.meta.indexes.clone())
+            .unwrap_or_default()
     }
 
     /// Account one `meta` entry leaving role `old` for role `new` (`None` =

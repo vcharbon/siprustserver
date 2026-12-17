@@ -120,6 +120,8 @@ export interface TriageMainError {
   readonly detail: string
   /** The call's source fault, beside the SUT's failure; absent where it has none. */
   readonly source?: TriageSourceFault
+  /** Every header the detail lists a failure of, canonical; absent where it lists none. */
+  readonly headers?: readonly string[]
 }
 
 /** A scripted party's violation the document does not state, as a main error carries it beside the SUT's failure. */
@@ -212,6 +214,8 @@ export interface TriageFacets {
   readonly features: readonly TriageFacetCount[]
   /** The source faults' rules, whatever the outcome: information, which no outcome count reads. */
   readonly sources: readonly TriageFacetCount[]
+  /** The failing headers; a call counts once under each header its main error lists. */
+  readonly headers: readonly TriageFacetCount[]
   /** Distinct captures among the rows the scope, the capture filter and the excludes keep. */
   readonly captures: number
 }
@@ -282,6 +286,8 @@ export interface TriageQuery {
   readonly feature?: string | undefined
   /** The rule of the source fault a call carries, passed or failed. */
   readonly source?: string | undefined
+  /** One header the call's main error lists a failure of. */
+  readonly header?: string | undefined
   /** The values hidden per group; the key repeats per value on the wire. */
   readonly "not-rule"?: ReadonlyArray<string> | undefined
   readonly "not-expected"?: ReadonlyArray<string> | undefined
@@ -289,6 +295,7 @@ export interface TriageQuery {
   readonly "not-outcome"?: ReadonlyArray<string> | undefined
   readonly "not-feature"?: ReadonlyArray<string> | undefined
   readonly "not-source"?: ReadonlyArray<string> | undefined
+  readonly "not-header"?: ReadonlyArray<string> | undefined
   readonly limit?: number | undefined
 }
 
@@ -604,8 +611,6 @@ export interface RulePopulation {
   readonly refusalRecords: number
   readonly standingRuns: number
   readonly measuredRuns: number
-  readonly cutCaptures: number
-  readonly cutCases: number
 }
 
 /** The last cheap-falsifier pass, where one left a report. */
@@ -675,12 +680,14 @@ export type RequestSelection =
     readonly outcome?: string
     readonly feature?: string
     readonly source?: string
+    readonly header?: string
     readonly "not-rule"?: readonly string[]
     readonly "not-expected"?: readonly string[]
     readonly "not-refusal"?: readonly string[]
     readonly "not-outcome"?: readonly string[]
     readonly "not-feature"?: readonly string[]
     readonly "not-source"?: readonly string[]
+    readonly "not-header"?: readonly string[]
   }
   | { readonly kind: "captures"; readonly captures: readonly string[] }
   | {
@@ -1076,8 +1083,8 @@ export interface CampaignCheck {
   readonly step?: string | null
 }
 
-/** What a verification line answered. */
-export type VerificationAnswer = "pass" | "fail" | "not-checkable" | "pending"
+/** What a verification line answered; `not-checked`, a check its lane does not make, decides nothing. */
+export type VerificationAnswer = "pass" | "fail" | "not-checkable" | "pending" | "not-checked"
 
 /**
  * One verification line of a cell, a batch or a job: a named question, who
@@ -1251,6 +1258,14 @@ export interface CampaignChecked {
   readonly field: string
   readonly op: string
   readonly expected: string | null
+  /** The verification line answering a gate: a lane whose line reads `not-checked` did not check it. */
+  readonly line?: string
+}
+
+/** Which environment a campaign read reads (the server's choice where none is named) and which run it holds. */
+export interface CampaignQuery {
+  readonly env?: string | undefined
+  readonly run?: number | undefined
 }
 
 /** One campaign the server knows, with its title; null where none is stated. */
@@ -1291,6 +1306,65 @@ export interface Campaign {
   } | null
   /** The environment the server starts this campaign's runs in; null where it starts none. */
   readonly own: string | null
+}
+
+/** One case ref's runs, newest first, at most the limit (the run asked among them); `total` counts every run holding it. */
+export interface CampaignCaseView extends Campaign {
+  readonly total: number
+}
+
+/** A verification line as a line key reads it: no source, message or detail. */
+export type CampaignLineKey = Pick<VerificationLine, "name" | "answer" | "informative" | "waived">
+
+/** A case result as a landing carries it: its lines as indices into the landing's `lineTable`. */
+export interface CampaignKeyedResult extends Omit<CampaignResult, "lines"> {
+  readonly lines: readonly number[]
+}
+
+/** A campaign run as a landing carries it: its results keyed, no checks declared. */
+export interface CampaignKeyedRun extends Omit<CampaignRun, "lanes" | "checked"> {
+  readonly lanes: ReadonlyArray<Omit<CampaignLane, "results"> & { readonly results: readonly CampaignKeyedResult[] }>
+}
+
+/** A campaign run as the picker lists it: each lane's row and how many case results it holds. */
+export interface CampaignHeader extends Omit<CampaignRun, "lanes" | "checked"> {
+  readonly lanes: ReadonlyArray<Pick<CampaignLane, "lane" | "runId" | "session" | "status" | "detail"> & { readonly results: number }>
+}
+
+/** The newest replay of a cell of the run read by a later partial run, older than the next full run. */
+export interface CampaignReplay {
+  readonly lane: string
+  readonly caseId: string
+  readonly run: number
+  readonly outcome: CampaignResult["outcome"]
+  readonly status: CellStatus
+}
+
+/** A campaign page's landing: the full runs listed, the run read and the run compared, the replays of the run read's cells. */
+export interface CampaignOverview extends Omit<Campaign, "runs"> {
+  readonly runs: readonly CampaignHeader[]
+  readonly run: CampaignKeyedRun | null
+  readonly vs: CampaignKeyedRun | null
+  readonly lineTable: readonly CampaignLineKey[]
+  readonly replays: readonly CampaignReplay[]
+}
+
+/** The full runs before the run read, newest first, with the results of every case one of them or the run read failed. */
+export interface CampaignStreaks {
+  readonly runs: readonly CampaignKeyedRun[]
+  readonly lineTable: readonly CampaignLineKey[]
+}
+
+/**
+ * A page of the run grid: full runs oldest first and per run and lane one outcome code per case (`p`, `f`, `e`, `-`);
+ * `earlier` the run the next older page reads before, null where none is older.
+ */
+export interface CampaignGridPage {
+  readonly runs: readonly number[]
+  readonly earlier: number | null
+  readonly lanes: readonly string[]
+  readonly cases: readonly CampaignCase[]
+  readonly cells: ReadonlyArray<{ readonly run: number; readonly lane: string; readonly outcomes: string }>
 }
 
 /** One case tag the server declares: what a start offers it as, the lanes excluding it, whether the campaign opts into it. */
@@ -1426,12 +1500,14 @@ export const api = {
           outcome: query.outcome,
           feature: query.feature,
           source: query.source,
+          header: query.header,
           "not-rule": query["not-rule"],
           "not-expected": query["not-expected"],
           "not-refusal": query["not-refusal"],
           "not-outcome": query["not-outcome"],
           "not-feature": query["not-feature"],
           "not-source": query["not-source"],
+          "not-header": query["not-header"],
           limit: query.limit
         })
       }`
@@ -1450,12 +1526,14 @@ export const api = {
           outcome: query.outcome,
           feature: query.feature,
           source: query.source,
+          header: query.header,
           "not-rule": query["not-rule"],
           "not-expected": query["not-expected"],
           "not-refusal": query["not-refusal"],
           "not-outcome": query["not-outcome"],
           "not-feature": query["not-feature"],
-          "not-source": query["not-source"]
+          "not-source": query["not-source"],
+          "not-header": query["not-header"]
         })
       }`
     ),
@@ -1510,9 +1588,24 @@ export const api = {
   retirePlan: (capture: string) => request<RetirePlan>(`/api/sources/${encodeURIComponent(capture)}/retire-plan`),
   pcaps: () => request<PcapsView>("/api/pcaps"),
   campaigns: () => request<readonly CampaignListed[]>("/api/campaign"),
-  /** One environment's latest runs of a campaign (the server's choice where none is named), `run` among them. */
-  campaign: (capture: string, query: { readonly env?: string | undefined; readonly run?: number | undefined } = {}) =>
-    request<Campaign>(`/api/campaign/${encodeURIComponent(capture)}${search({ env: query.env, run: query.run })}`),
+  /** A campaign's landing in an environment (the server's choice where none is named): the run read and the run compared. */
+  campaign: (capture: string, query: CampaignQuery & { readonly vs?: number | undefined } = {}) =>
+    request<CampaignOverview>(
+      `/api/campaign/${encodeURIComponent(capture)}${search({ env: query.env, run: query.run, vs: query.vs })}`
+    ),
+  /** The full runs a failing check's streak is read over. */
+  campaignStreaks: (capture: string, query: CampaignQuery = {}) =>
+    request<CampaignStreaks>(`/api/campaign/${encodeURIComponent(capture)}/streaks${search({ env: query.env, run: query.run })}`),
+  /** A page of the run grid, its runs those before `before`, the run `run` among them. */
+  campaignGrid: (capture: string, query: CampaignQuery & { readonly before?: number | undefined } = {}) =>
+    request<CampaignGridPage>(
+      `/api/campaign/${encodeURIComponent(capture)}/grid${search({ env: query.env, run: query.run, before: query.before })}`
+    ),
+  /** One case ref's runs, `run` among them, at most `limit`. */
+  campaignCase: (capture: string, ref: string, query: CampaignQuery & { readonly limit?: number | undefined } = {}) =>
+    request<CampaignCaseView>(
+      `/api/campaign/${encodeURIComponent(capture)}/case${search({ ref, env: query.env, run: query.run, limit: query.limit })}`
+    ),
   /** What `holder` holds attached, in its order. */
   attachments: (holder: AttachmentHolder) => request<readonly AttachmentListed[]>(`/api/attachments${search(holder)}`),
   /** The attachment `id` read for its kind. */
@@ -1531,12 +1624,15 @@ export type Async<A> =
   | { readonly state: "ok"; readonly value: A }
   | { readonly state: "error"; readonly message: string }
 
-/** Runs a request when its key changes, and drops results that arrived late. */
-export const useAsync = <A>(load: () => Promise<A>, key: string): Async<A> => {
+/**
+ * Runs a request when its key changes, and drops results that arrived late.
+ * With `keep`, a value already loaded stays while the next key loads.
+ */
+export const useAsync = <A>(load: () => Promise<A>, key: string, keep: boolean = false): Async<A> => {
   const [result, setResult] = useState<Async<A>>({ state: "loading" })
   useEffect(() => {
     let live = true
-    setResult({ state: "loading" })
+    setResult((now) => (keep && now.state === "ok" ? now : { state: "loading" }))
     load()
       .then((value) => {
         if (live) setResult({ state: "ok", value })

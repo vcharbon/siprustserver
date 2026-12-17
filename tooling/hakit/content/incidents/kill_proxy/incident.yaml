@@ -41,7 +41,7 @@ params:
       the guard restarted onto a fit proxy.
   dead_ms:
     type: integer
-    default: 1000
+    default: 2000
     description: >-
       The route guard's dead-man bound (ROUTE_GUARD_DEAD_MS): the last
       refresh of a dead guard runs out at most this long after the kill.

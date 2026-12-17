@@ -271,7 +271,7 @@ export const layer = Layer.effect(
           INSERT INTO case_results
             (run_id, case_id, passed, verdict, skipped, failed_step, rfc_gating, classification, document_hash,
              error_kind, error_rule, error_rfc, error_step, error_expected, error_detail, error_source,
-             body_failing)
+             body_failing, error_headers)
           VALUES (
             ${runId}, ${entry.caseId}, ${entry.passed}, ${entry.verdict}, ${entry.skipped},
             ${entry.failedStep}, ${entry.rfcGating},
@@ -282,7 +282,8 @@ export const layer = Layer.effect(
             ${error?.kind ?? null}, ${error?.rule ?? null}, ${error?.rfc ?? null},
             ${error?.step ?? null}, ${error?.expected ?? null}, ${error?.detail ?? null},
             ${entry.sourceFault === undefined ? null : JSON.stringify(entry.sourceFault)}::jsonb,
-            ${entry.bodyFailing ?? 0}
+            ${entry.bodyFailing ?? 0},
+            ${error?.headers === undefined ? null : [...error.headers]}::text[]
           )
           ON CONFLICT (run_id, case_id) DO UPDATE SET
             passed = EXCLUDED.passed,
@@ -299,7 +300,8 @@ export const layer = Layer.effect(
             error_expected = EXCLUDED.error_expected,
             error_detail = EXCLUDED.error_detail,
             error_source = EXCLUDED.error_source,
-            body_failing = EXCLUDED.body_failing
+            body_failing = EXCLUDED.body_failing,
+            error_headers = EXCLUDED.error_headers
         `
         yield* Verifications.replace({ scope: "cell", runId, caseId: entry.caseId }, entry.verifications ?? []).pipe(
           Effect.provideService(SqlClient, sql)

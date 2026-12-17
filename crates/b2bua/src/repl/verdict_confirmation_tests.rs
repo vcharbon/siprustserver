@@ -20,6 +20,13 @@
 //!   a connect taken with no frame                → confirmed at the idle bound
 //!   the puller respawned meanwhile               → confirmed
 //!   the last frame at the verdict, then silence  → the one connect, never refuted
+//!   only Noops past the router-age bound          → confirmed past the silence bound
+//!   hearing: a new generation that wrote nothing  → unheard until its first write
+//!   hearing: the peer left the set, still speaking → heard, then no flow once confirmed
+//!   a freeze shared with the peer after the connect → not confirmed at the thaw
+//!   the same freeze as a clock jump, any poll order  → not confirmed
+//!   no address found, one kept                   → the connect goes to it: not confirmed
+//!   no address found or kept                     → no connect, not confirmed at the bound
 //! ```
 
 use std::net::SocketAddr;
@@ -39,7 +46,10 @@ use tokio::time::Instant;
 use topology::{Peer, SimulatedMembership};
 
 use super::test_support::{fast_config, one_peer, tick};
-use super::{FnPeerResolver, PullerConfig, ReplicatingCallStore, ReplicationSupervisor};
+use super::{
+    FnPeerResolver, Hearing, PeerResolver, PullerConfig, ReplicatingCallStore,
+    ReplicationSupervisor, ROUTER_AGE_BOUND,
+};
 
 const PEER: &str = "w0";
 const CONNECT_BOUND: Duration = Duration::from_millis(2_000);
@@ -66,10 +76,13 @@ struct Script {
     connects: Mutex<Vec<Instant>>,
     hang_up: watch::Sender<u64>,
     gen: AtomicU64,
-    /// Every stream delivers nothing more, open until hung up.
+    /// Every stream delivers nothing while it is set, open until hung up.
     mute: AtomicBool,
     /// A stream's first frame is a write.
     writes: AtomicBool,
+    /// Every `Noop` states a router age past the bound: the peer's router is
+    /// stuck while its replication server runs.
+    stuck: AtomicBool,
 }
 
 impl Script {
@@ -145,8 +158,8 @@ impl ReplicationConnection for Stream {
         tokio::select! {
             () = async {
                 tokio::time::sleep(gap).await;
-                if self.script.mute.load(Ordering::SeqCst) {
-                    std::future::pending::<()>().await;
+                while self.script.mute.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             } => (!self.hung_up()).then(|| self.frame(first)),
             _ = hang_up.changed() => None,
@@ -170,8 +183,12 @@ impl Stream {
     /// A `Noop`, or a write for the stream's first frame when the peer writes.
     fn frame(&self, first: bool) -> Frame {
         let at = Watermark::new(self.gen, 1);
+        if self.script.stuck.load(Ordering::SeqCst) {
+            let router_age_ms = sip_clock::wall::millis_u64(ROUTER_AGE_BOUND) + 1;
+            return Frame::Noop { at, router_age_ms };
+        }
         if !first || !self.script.writes.load(Ordering::SeqCst) {
-            return Frame::Noop { at };
+            return Frame::noop(at);
         }
         Frame::Data {
             at,
@@ -186,6 +203,7 @@ impl Stream {
             body: None,
             answered: false,
             incarnation: None,
+            discharged: false,
         }
     }
 }
@@ -201,6 +219,14 @@ async fn backing_up(config: PullerConfig) -> (ReplicationSupervisor, Arc<Script>
 async fn backing_up_in(
     config: PullerConfig,
 ) -> (ReplicationSupervisor, Arc<Script>, Arc<SimulatedMembership>) {
+    backing_up_resolved(config, FnPeerResolver(|_: &Peer| peer_addr())).await
+}
+
+/// [`backing_up_in`], the peer's address found by `resolve`.
+async fn backing_up_resolved(
+    config: PullerConfig,
+    resolve: impl PeerResolver + 'static,
+) -> (ReplicationSupervisor, Arc<Script>, Arc<SimulatedMembership>) {
     let script = Arc::new(Script {
         answer: watch::Sender::new(Answer::Take),
         connects: Mutex::default(),
@@ -208,10 +234,11 @@ async fn backing_up_in(
         gen: AtomicU64::new(1),
         mute: AtomicBool::new(false),
         writes: AtomicBool::new(false),
+        stuck: AtomicBool::new(false),
     });
     let clock = Clock::test_at(0);
     let store = ReplicatingCallStore::new(1, clock.clone());
-    let resolve = Arc::new(FnPeerResolver(|_: &Peer| peer_addr()));
+    let resolve = Arc::new(resolve);
     let net = Arc::new(ScriptNet(script.clone()));
     let sup = ReplicationSupervisor::with_config("w1", net, store, resolve, config);
     let membership = one_peer(PEER, &clock);
@@ -484,6 +511,59 @@ async fn a_connect_taken_with_no_frame_confirms_at_the_idle_bound() {
     assert!(confirmed.await.unwrap(), "no frame: confirmed");
 }
 
+/// A whole-process freeze shared with the peer, right after the peer took the
+/// verdict's connect and before its first frame: only the time this node ran
+/// counts toward the new stream's idle bound and the confirmation's wait, so
+/// the thaw finds the stream open, the peer's frame arrives on it, and the
+/// verdict is refuted.
+///
+/// Timing axes: the freeze starts at the connect and lasts 5 s, past the idle
+/// and connect bounds; this node thaws first, the peer 10 ms later. One bound
+/// armed before the freeze, the stream's idle bound, decides.
+#[tokio::test(start_paused = true)]
+async fn a_freeze_shared_with_the_peer_after_the_connect_refutes_the_verdict() {
+    let (sup, script) = backing_up(fast_config()).await;
+    tick(1_000).await;
+    into_a_long_backoff(&script).await;
+    script.mute.store(true, Ordering::SeqCst);
+    let at = Instant::now();
+    let confirmed = verdict(&sup);
+    settle().await;
+    assert_eq!(script.last_connect(), at, "the peer took the verdict's connect");
+    let awake = sup.awake();
+    awake.hold();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    awake.release();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    script.mute.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    settle().await;
+    assert!(confirmed.is_finished(), "answered by the peer's first frame");
+    assert!(!confirmed.await.unwrap(), "a frame from the peer: not confirmed");
+}
+
+/// [`a_freeze_shared_with_the_peer_after_the_connect_refutes_the_verdict`],
+/// the freeze made as a real one is: the clock jumps 5 s with no task polled,
+/// so the heartbeat's late beat alone tells the gap, and the thaw finds the
+/// peer's frame and every overdue bound ready at once. Whichever the thaw
+/// polls first, the verdict is refuted; without the running time it is
+/// confirmed on some poll orders only.
+#[tokio::test(start_paused = true)]
+async fn a_freeze_made_by_a_clock_jump_after_the_connect_refutes_the_verdict() {
+    let (sup, script) = backing_up(fast_config()).await;
+    tick(1_000).await;
+    into_a_long_backoff(&script).await;
+    let at = Instant::now();
+    let confirmed = verdict(&sup);
+    settle().await;
+    assert_eq!(script.last_connect(), at, "the verdict's connect was taken");
+    tokio::time::advance(Duration::from_secs(5)).await;
+    settle().await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(confirmed.is_finished());
+    assert!(!confirmed.await.unwrap(), "a shared freeze: the peer's frame refutes it");
+}
+
 /// The Backup flow's puller is replaced while the one connect waits (the
 /// peer's binding moved): the request is dropped with it, which confirms.
 #[tokio::test(start_paused = true)]
@@ -540,4 +620,161 @@ async fn a_silent_stream_ending_at_the_silence_bound_is_never_read_alive() {
     let confirmed = verdict(&sup);
     tokio::time::sleep(Duration::from_millis(2_100)).await;
     assert!(confirmed.await.unwrap(), "silent through the bound, refused: confirmed");
+}
+
+/// [`a_silent_stream_ending_at_the_silence_bound_is_never_read_alive`], this
+/// node held frozen for 3 s inside the bound: both bounds count the same
+/// running time, the stream's idle end still comes first, and the verdict is
+/// confirmed once this node ran the bound, never sooner.
+#[tokio::test(start_paused = true)]
+async fn a_silent_stream_ending_at_the_silence_bound_after_a_freeze_is_never_read_alive() {
+    let (sup, script) = backing_up(fast_config()).await;
+    tick(1_000).await;
+    let mut before = Instant::now();
+    while !sup.heard_from_since(PEER, before) {
+        before = Instant::now();
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        settle().await;
+    }
+    script.mute.store(true, Ordering::SeqCst);
+    script.answer(Answer::Refuse);
+    let confirmed = verdict(&sup);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let awake = sup.awake();
+    awake.hold();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    awake.release();
+    tokio::time::sleep(Duration::from_millis(1_400)).await;
+    settle().await;
+    assert!(!confirmed.is_finished(), "1.9 s of running time: within the bound");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(confirmed.await.unwrap(), "silent through the bound, refused: confirmed");
+}
+
+/// The peer's router stopped while its replication server streams on: its
+/// `Noop`s state an age past [`ROUTER_AGE_BOUND`], speak for no one, and the
+/// open stream confirms the verdict a tick past the silence bound.
+#[tokio::test(start_paused = true)]
+async fn an_open_stream_of_stale_noops_confirms_the_verdict_past_the_silence_bound() {
+    let (sup, script) = backing_up(fast_config()).await;
+    tick(1_000).await;
+    script.stuck.store(true, Ordering::SeqCst);
+    tick(1_000).await;
+    let at = Instant::now();
+    let confirmed = verdict(&sup);
+    tokio::time::sleep_until(at + sup.silence_bound()).await;
+    settle().await;
+    assert!(!confirmed.is_finished(), "still within the silence bound");
+    tokio::time::sleep_until(at + sup.silence_bound() + Duration::from_millis(2)).await;
+    settle().await;
+    assert!(confirmed.is_finished(), "answered a tick past the silence bound");
+    assert!(confirmed.await.unwrap(), "only stale Noops arrived: confirmed");
+    assert_eq!(sup.hearing(PEER), Hearing::Unheard, "stale Noops leave the peer unheard");
+}
+
+/// A stuck router's stream reopened by the one connect: its stale `Noop`s
+/// confirm the verdict as on a stream open at it.
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_carrying_stale_noops_confirms_the_verdict() {
+    let (sup, script) = backing_up(fast_config()).await;
+    tick(1_000).await;
+    into_a_long_backoff(&script).await;
+    script.stuck.store(true, Ordering::SeqCst);
+    let confirmed = verdict(&sup);
+    tokio::time::sleep(sup.silence_bound() + Duration::from_millis(500)).await;
+    settle().await;
+    assert!(confirmed.is_finished(), "answered within the silence bound of the reconnect");
+    assert!(confirmed.await.unwrap(), "only stale Noops arrived: confirmed");
+}
+
+/// The peer wrote, then restarted: its new generation's `Noop`s speak for
+/// none of the calls its writes carried, so the flow does not hear it until
+/// that generation writes.
+#[tokio::test(start_paused = true)]
+async fn a_restarted_peer_is_not_heard_until_its_new_generation_writes() {
+    let (sup, script) = backing_up(fast_config()).await;
+    script.writes.store(true, Ordering::SeqCst);
+    script.hang_up();
+    tick(1_000).await;
+    assert_eq!(sup.hearing(PEER), Hearing::Heard, "the writer's own generation: heard");
+
+    script.writes.store(false, Ordering::SeqCst);
+    script.gen.store(2, Ordering::SeqCst);
+    script.hang_up();
+    tick(1_000).await;
+    assert_eq!(sup.heard_generation(PEER), Some(2), "the new generation's frames arrive");
+    assert_eq!(sup.hearing(PEER), Hearing::Unheard, "a generation that wrote nothing: unheard");
+
+    script.writes.store(true, Ordering::SeqCst);
+    script.hang_up();
+    tick(1_000).await;
+    assert_eq!(sup.hearing(PEER), Hearing::Heard, "its first write: heard");
+}
+
+/// A peer that left the membership set is heard as a member is while its
+/// departure waits on its stream's confirmation and the stream speaks; once
+/// the stream ends and the departure is confirmed, no flow runs.
+#[tokio::test(start_paused = true)]
+async fn a_peer_leaving_the_set_is_heard_until_its_departure_is_confirmed() {
+    let (sup, script, membership) = backing_up_in(fast_config()).await;
+    tick(1_000).await;
+    assert_eq!(sup.hearing(PEER), Hearing::Heard, "a streaming member: heard");
+
+    membership.remove(PEER);
+    tick(500).await;
+    assert!(sup.heard_from_since(PEER, Instant::now() - Duration::from_millis(450)));
+    assert_eq!(sup.hearing(PEER), Hearing::Heard, "it left the set, its stream speaks: heard");
+
+    script.answer(Answer::Refuse);
+    script.hang_up();
+    tick(1_000).await;
+    assert_eq!(sup.hearing(PEER), Hearing::NoFlow, "the departure confirmed: no flow runs");
+}
+
+/// A resolver that finds the peer while `finds` reads `true`, and no address
+/// otherwise, as a name lookup during a name service outage.
+struct Outage(Arc<AtomicBool>);
+
+#[async_trait]
+impl PeerResolver for Outage {
+    async fn resolve(&self, _peer: &Peer) -> Option<SocketAddr> {
+        self.0.load(Ordering::SeqCst).then(peer_addr)
+    }
+}
+
+/// A peer found once, then never: its stream ends and the verdict's connect
+/// goes to the address kept, where the peer answers, so it is not confirmed.
+#[tokio::test(start_paused = true)]
+async fn a_lookup_finding_no_address_connects_to_the_kept_one_and_refutes_the_verdict() {
+    let finds = Arc::new(AtomicBool::new(true));
+    let (sup, script, _) = backing_up_resolved(fast_config(), Outage(finds.clone())).await;
+    tick(1_000).await;
+    finds.store(false, Ordering::SeqCst);
+    into_a_long_backoff(&script).await;
+    let at = Instant::now();
+    let confirmed = verdict(&sup);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(confirmed.is_finished(), "answered by the connect to the kept address");
+    assert!(!confirmed.await.unwrap(), "a frame from the peer: not confirmed");
+    assert_eq!(script.last_connect(), at, "the connect was made at the verdict");
+}
+
+/// A peer no lookup ever found: the verdict's attempt waits out the connect
+/// bound, connects nowhere, and confirms nothing.
+#[tokio::test(start_paused = true)]
+async fn no_address_found_or_kept_confirms_nothing_at_the_connect_bound() {
+    let finds = Arc::new(AtomicBool::new(false));
+    let (sup, script, _) = backing_up_resolved(fast_config(), Outage(finds)).await;
+    tick(5_000).await;
+    assert_eq!(sup.hearing(PEER), Hearing::Unheard, "past both hard timers the Backup flow runs");
+    let at = Instant::now();
+    let confirmed = verdict(&sup);
+    tokio::time::sleep_until(at + CONNECT_BOUND - Duration::from_millis(1)).await;
+    settle().await;
+    assert!(!confirmed.is_finished(), "undecided within the connect bound");
+    tokio::time::sleep_until(at + CONNECT_BOUND).await;
+    settle().await;
+    assert!(confirmed.is_finished(), "answered at the connect bound");
+    assert!(!confirmed.await.unwrap(), "no address: not confirmed");
+    assert!(script.connects.lock().unwrap().is_empty(), "no connect was made");
 }

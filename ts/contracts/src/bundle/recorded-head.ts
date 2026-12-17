@@ -1,8 +1,9 @@
 /**
  * What a recorded datagram's head states that a reader keys a recorded call
  * on: its start line (a request's method, a response's status), its CSeq
- * method and its Call-ID. It reads the head `Wire` decodes and never
- * validates: a recording holds what crossed the wire, malformations included.
+ * method and its Call-ID; and the top Via's sent-by, the socket a request
+ * names as its sender. It reads the head `Wire` decodes and never validates:
+ * a recording holds what crossed the wire, malformations included.
  * A user identity is never read here: the line states it (`identities`).
  */
 import * as Wire from "../wire.js"
@@ -18,7 +19,12 @@ export interface RecordedHead {
   readonly cseqMethod?: string | undefined
   /** The Call-ID header's value (compact form `i` included, RFC 3261 §7.3.3). */
   readonly callId?: string | undefined
+  /** The sent-by (`host[:port]`, an IPv6 host in brackets) of the top Via (compact form `v` included). */
+  readonly topViaSentBy?: string | undefined
 }
+
+/** The sent-by of a Via header value's first via-parm (RFC 3261 §20.42). */
+const SENT_BY = /^SIP\s*\/\s*[^/\s]+\s*\/\s*\S+\s+(\[[^\]]*\](?::\d+)?|[^;,\s]+)/i
 
 /** Every header line of a head, continuation lines unfolded, as `[lower-cased name, value]`. */
 const headersOf = (head: string): ReadonlyArray<readonly [string, string]> => {
@@ -48,6 +54,7 @@ export const recordedHeadOf = (message: RecordedMessage): RecordedHead => {
     method: request?.[1]?.toUpperCase(),
     status: response === null ? undefined : Number(response[1]),
     cseqMethod: cseq?.[1]?.toUpperCase(),
-    callId: valueOf("call-id", "i")
+    callId: valueOf("call-id", "i"),
+    topViaSentBy: SENT_BY.exec(valueOf("via", "v") ?? "")?.[1]
   }
 }

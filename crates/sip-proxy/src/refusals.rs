@@ -15,7 +15,7 @@
 //! is answered without another forward.
 //! A request a check before forwarding rejects (483, 482, 420, 400, 416, or
 //! a stickiness token it cannot decode) is remembered the same way in a memo
-//! of its own, its copies answered by that check again; so is the 400 to an
+//! of its own, its copies answered by that check again; so is the final to an
 //! in-dialog INVITE the parser refused. Such a reject answers no CANCEL here,
 //! which is routed on; it claims the ACK of the INVITE it rejected.
 //! Every copy is answered on the RFC schedule (ADR-0063 §1): the copies up to
@@ -199,8 +199,8 @@ impl Refusals {
         }
     }
 
-    /// Remember, at `now_ms`, the 400 this hop answered the in-dialog INVITE
-    /// whose parse the parser refused with `partial`: the 400 echoes the
+    /// Remember, at `now_ms`, the final this hop answered the in-dialog INVITE
+    /// whose parse the parser refused with `partial`: the final echoes the
     /// dialog's To-tag, so only the memo recognises its ACK
     /// ([`acknowledges_refusal`](Self::acknowledges_refusal)). A copy keeps
     /// it 64·T1 longer. Any other request is not remembered.

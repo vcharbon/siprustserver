@@ -208,6 +208,20 @@ impl ServerTxn {
         self.dialog_tag = Some(tag.to_string());
     }
 
+    /// The To-tag a response naming none carries: the request's own where it
+    /// names one, else the sticky tag, minted now where no response minted it
+    /// yet, as the first such response would.
+    pub fn response_tag(&mut self) -> String {
+        if let Some(tag) = self.request.to().tag() {
+            return tag.to_string();
+        }
+        let minted = || self.provisional_tag.clone().unwrap_or_else(|| self.agent.tag());
+        if self.to_tag.is_none() {
+            self.to_tag = Some(minted());
+        }
+        self.to_tag.clone().unwrap_or_default()
+    }
+
     /// Open (or return) the early dialog `early_id` on THIS INVITE server
     /// transaction: mint a distinct To-tag the first time it is named, stable
     /// thereafter. A UAS drives arbitrary early dialogs by tagging its

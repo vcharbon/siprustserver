@@ -9,9 +9,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::owed_answer::OwedAnswer;
+use super::pending_target::PendingTarget;
 use super::queued_request::{Behind, Queued, QueuedRequest};
 use super::request_record::RequestRecord;
-use super::sdp_session::LegSdpSession;
+use super::sdp_session::DialogSdpSession;
 use super::subscription::Subscription;
 
 /// Direction of an original relayed request.
@@ -80,6 +81,15 @@ pub struct PeerDialog {
     pub peer_tag: String,
 }
 
+/// The peer's INVITE numbered `cseq` that this side answered with a final of
+/// 300 or more, whose ACK its server transaction awaits until `timer_h_at_ms`,
+/// the instant Timer H ends that wait (RFC 3261 §17.2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedInvite {
+    pub cseq: i64,
+    pub timer_h_at_ms: i64,
+}
+
 /// The two tags that name a dialog within its leg (RFC 3261 §12): with the
 /// leg's Call-ID, the dialog ID.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -145,6 +155,12 @@ pub struct Dialog {
     /// caller-facing dialog, or a relayed re-INVITE's. The discharging ACK,
     /// the give-up or the call's end closes it.
     pub answered_invite: Option<RequestRecord>,
+    /// The INVITE the peer sent on the dialog that this side answered with a
+    /// final of 300 or more, while its server transaction awaits the ACK
+    /// (RFC 3261 §17.2.1): this side initiates no INVITE on the dialog until
+    /// that ACK arrives or Timer H passes (§14.1 rule 2).
+    #[serde(default)]
+    pub refused_invite: Option<RefusedInvite>,
     /// Under the `fake-prack` strategy, the description a 2xx without one gives
     /// the caller: the reliable 18x's answer, or her offer answered from the
     /// latest early UPDATE offer.
@@ -154,8 +170,9 @@ pub struct Dialog {
     /// something inside it before its leg is confirmed: each early dialog of a
     /// fork is its own offer/answer exchange (RFC 3261 §12.1.2, RFC 3264 §4),
     /// and the one that confirms hands this state to its leg. `None` while the
-    /// dialog carries what the leg's opening INVITE stated.
-    pub sdp_session: Option<LegSdpSession>,
+    /// dialog carries what the leg's opening INVITE stated. The leg's facts
+    /// ([`LegSdpFacts`](super::sdp_session::LegSdpFacts)) stay the leg's.
+    pub sdp_session: Option<DialogSdpSession>,
     /// The offer the dialog's responder made that this side still owes an
     /// answer to, and the message that carries it (RFC 3264 §4); `None` when
     /// nothing is owed. A fact of the session: the offer opens in one
@@ -173,6 +190,26 @@ pub struct Dialog {
     /// stack's 2xx leaves on that ACK or the 2xx's give-up (§15).
     #[serde(default)]
     pub queued: Vec<Queued>,
+    /// This stack's own re-INVITE its target refused for now, as it left,
+    /// until its retry leaves at the dialog's
+    /// [`TimerType::ReinviteRetry`](crate::TimerType::ReinviteRetry) (RFC 3261
+    /// §14.1): meanwhile the dialog counts an INVITE of this side's in
+    /// progress, so a peer's INVITE on it, or one relayed onto it, meets glare.
+    /// Boxed: every turn future holding a call carries its size.
+    #[serde(default)]
+    pub retry_waits: Option<Box<RequestRecord>>,
+    /// The target refreshes the peer sent on the dialog that this stack has
+    /// sent no reliable provisional or final to yet, oldest first: the one
+    /// answered moves [`Self::remote_target`] or is dropped
+    /// ([`Dialog::settle_refresh`], RFC 6141 §4.6).
+    #[serde(default)]
+    pub pending_targets: Vec<PendingTarget>,
+    /// How many target refreshes this dialog settled or took since it was
+    /// opened ([`Dialog::settle_refresh`], [`Dialog::take_target`]): of two
+    /// copies of the dialog at the same peer sequence, the one further along
+    /// holds the later [`Self::remote_target`] and [`Self::pending_targets`].
+    #[serde(default)]
+    pub target_revision: u32,
 }
 
 impl Dialog {
@@ -199,11 +236,15 @@ impl Dialog {
             sent_invite: None,
             untaken_invite: None,
             answered_invite: None,
+            refused_invite: None,
             cached_sdp: None,
             sdp_session: None,
             owed_answer: None,
             subscriptions: Vec::new(),
             queued: Vec::new(),
+            retry_waits: None,
+            pending_targets: Vec::new(),
+            target_revision: 0,
         }
     }
 

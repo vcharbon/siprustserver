@@ -1,5 +1,6 @@
 //! The core's two loops, the transaction owner and the router: an idle core
-//! never reads stalled, a minute idle against a 5 s threshold; a router turn
+//! never reads stalled, a minute idle against a 5 s threshold, its router
+//! ticking through the wait; a router turn
 //! held past the threshold reads stalled; a bulk reclaim meeting held call
 //! locks does not, since it waits on none; a crashed core's loops read ended
 //! within one supervision poll.

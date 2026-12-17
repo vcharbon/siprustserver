@@ -42,7 +42,8 @@ fn the_first_held(method: &'static str) -> sip_net_testkit::SendDelay {
     })
 }
 
-/// A confirmed call alice ↔ b2bua ↔ bob, alice's dialog and its Call-ID.
+/// A confirmed call alice ↔ b2bua ↔ bob, alice's dialog, its Call-ID and
+/// its remote target (the Contact of the B2BUA's 2xx, RFC 3261 §12.1.2).
 struct Confirmed {
     h: Harness,
     alice: Agent,
@@ -50,6 +51,7 @@ struct Confirmed {
     b2bua: B2buaSut,
     dialog: Dialog,
     call_id: String,
+    remote_target: String,
 }
 
 /// A call confirmed over a fabric that holds the first request of `held`.
@@ -67,10 +69,16 @@ async fn confirmed(name: &str, held: &'static str) -> Confirmed {
     let mut call = alice.invite(&bob).with_sdp(OFFER_SDP).through(b2bua.addr).send().await;
     let call_id = call.call_id();
     bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER_SDP).await;
-    call.expect(200).await;
+    let answer = call.expect(200).await;
+    let remote_target = answer
+        .contacts()
+        .as_slice()
+        .first()
+        .map(|c| c.uri().to_string())
+        .expect("the 2xx carries a Contact");
     let dialog = call.ack().await;
     bob.receive("ACK").await;
-    Confirmed { h, alice, bob, b2bua, dialog, call_id }
+    Confirmed { h, alice, bob, b2bua, dialog, call_id, remote_target }
 }
 
 fn uri(text: &str) -> Uri {
@@ -88,7 +96,7 @@ async fn send_unrelayable(c: &mut Confirmed, method: OutOfDialogMethod) {
     let request = generate_out_of_dialog_request(
         method,
         &GenerateOutOfDialogRequestOpts {
-            request_uri: Some(uri(&format!("sip:{}", c.b2bua.addr))),
+            request_uri: Some(uri(&c.remote_target)),
             call_id: c.call_id.clone(),
             from: Some(
                 header::From::from_uri(uri(&format!("sip:alice@{}", c.alice.addr().ip())))

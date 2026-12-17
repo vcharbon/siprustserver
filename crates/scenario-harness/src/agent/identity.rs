@@ -1,12 +1,15 @@
 //! What an [`Agent`] mints on what it sends: branch, tag, Via and Contact,
-//! and the sent-by its Via names ([`Agent::behind_nat`]).
+//! the sent-by its Via names ([`Agent::behind_nat`]) and the form its Contact
+//! takes ([`Agent::contact_in`]).
 
 use std::net::SocketAddr;
+use std::sync::PoisonError;
 
-use sip_message::header::{self, Uri, Via};
+use sip_message::header::{self, Via};
 use sip_message::SipStr;
 
 use super::Agent;
+use crate::contact_form::ContactForm;
 
 impl Agent {
     /// This UA behind a port-translating NAT: its requests name `advertised`
@@ -15,9 +18,15 @@ impl Agent {
     /// its request came from (RFC 3261 §18.2.2, RFC 3581 §4), never at
     /// `advertised`. Its Contact stays its socket, so the requests of its
     /// dialogs reach it.
-    pub fn behind_nat(mut self, advertised: SocketAddr) -> Self {
-        self.advertised = Some(advertised);
+    pub fn behind_nat(self, advertised: SocketAddr) -> Self {
+        self.advertise(advertised);
         self
+    }
+
+    /// [`behind_nat`](Self::behind_nat) on this UA and every clone of it, for
+    /// the requests it sends from now on.
+    pub fn advertise(&self, advertised: SocketAddr) {
+        *self.advertised.lock().unwrap_or_else(PoisonError::into_inner) = Some(advertised);
     }
 
     pub(super) fn branch(&self) -> String {
@@ -28,7 +37,8 @@ impl Agent {
     }
     pub(super) fn via(&self) -> Via {
         let branch = SipStr::owned(&self.branch());
-        match self.advertised {
+        let advertised = *self.advertised.lock().unwrap_or_else(PoisonError::into_inner);
+        match advertised {
             Some(at) => Via::udp(SipStr::owned(&at.ip().to_string()), at.port())
                 .with_branch(branch)
                 .requesting_rport(),
@@ -36,10 +46,14 @@ impl Agent {
                 .with_branch(branch),
         }
     }
+    /// This UA and every clone of it state their Contact under `form` on the
+    /// messages they send from now on.
+    pub fn contact_in(&self, form: ContactForm) {
+        *self.contact_form.lock().unwrap_or_else(PoisonError::into_inner) = form;
+    }
+
     pub(super) fn contact(&self) -> header::Contact {
-        header::Contact::from_uri(
-            Uri::sip_user(SipStr::owned(&self.name), SipStr::owned(&self.addr.ip().to_string()))
-                .with_port(self.addr.port()),
-        )
+        let form = self.contact_form.lock().unwrap_or_else(PoisonError::into_inner);
+        form.contact(&self.name, self.addr)
     }
 }

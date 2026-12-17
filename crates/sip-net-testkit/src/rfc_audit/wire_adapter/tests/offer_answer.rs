@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod loss;
+
 const T38_OFFER: &str = "v=0\r\n\
 o=alice 424242 2 IN IP4 10.0.0.1\r\n\
 s=-\r\n\
@@ -369,10 +371,14 @@ fn a_bad_answer_is_named_at_the_offerers_lane() {
     assert_eq!(out[0].0, BOB);
 }
 
+/// The direction and zero-port pairings gate a system under test, and are
+/// advisory for the simulated parties.
 #[test]
-fn the_direction_and_zero_port_pairings_are_advisory() {
+fn the_direction_and_zero_port_pairings_gate_the_sut() {
     assert!(live(RuleId::DirectionPairValid).force_advisory());
+    assert!(crate::rfc_rule_gates_sut("direction-pair-valid"));
     assert!(live(RuleId::ZeroPortPropagation).force_advisory());
+    assert!(crate::rfc_rule_gates_sut("zero-port-propagation"));
 
     let held = OFFER_1AUDIO.replace("a=sendrecv", "a=inactive");
     let out = live(RuleId::DirectionPairValid).check_positioned(&sdp_round(&held, ANSWER_1AUDIO));

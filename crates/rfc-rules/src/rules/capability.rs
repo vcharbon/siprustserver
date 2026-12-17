@@ -11,6 +11,8 @@
 //!   - [`Unsupported415Accepts`] (§8.2.3): a 415 names the formats its sender
 //!     does accept.
 //!   - [`UnsupportedExtension421`] (§21.4.15): a 421 lists what it demands.
+//!   - [`ChallengeCarriesAuthenticate`] (§21.4.2 / §21.4.8): an in-dialog 401
+//!     or 407 carries the challenge its status names.
 //!   - [`OptionsResponseEchoes`] (§11.2): a 2xx to OPTIONS describes the
 //!     sender's capabilities.
 //!   - [`NoRequireOnCancelOrAck`] (§8.2.2.3): a CANCEL, and the ACK of a
@@ -31,7 +33,7 @@
 //! all; where the occasion stands on wire-model facts and only its verdict
 //! needs the bytes, the occasion is `Undecidable`.
 
-use std::collections::{btree_map::Entry, BTreeMap};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 use sip_message::sniff;
 
@@ -59,6 +61,9 @@ crate::registry::rules! {
     /// RFC 3261 §21.4.15: a 421 lists the extensions it demands of the UAC in a `Require` header.
     /// Charges the endpoint that sent it.
     UnsupportedExtension421 = "unsupported-extension-421";
+    /// RFC 3261 §21.4.2 / §21.4.8 / §22.2 / §22.3: a 401 to an in-dialog request carries
+    /// `WWW-Authenticate`, a 407 `Proxy-Authenticate`. Charges the endpoint that sent it.
+    ChallengeCarriesAuthenticate = "challenge-carries-authenticate";
     /// RFC 3261 §11.2: a 2xx to OPTIONS describes the sender's capabilities (`Allow` / `Supported`
     /// / `Accept`). Charges the sender; its bare relay of a far UAS's bare 2xx is marked relayed.
     OptionsResponseEchoes = "options-response-echoes", relayable;
@@ -115,6 +120,8 @@ fn uas_key<'a>(sides: &Sides<'a>, msg: &'a Msg) -> Option<TxnKey<'a>> {
 /// how many rows of the header the correct rejection owes it carried.
 #[derive(Clone, Copy)]
 struct Answer {
+    /// Index into the view's `msgs`.
+    msg: usize,
     status: u16,
     /// `None` where the vantage carried no header block for the answer.
     listed_rows: Option<u32>,
@@ -219,11 +226,12 @@ impl Obligation for AllowSupportedOnInvite {
 ///
 /// The occasion is ONE unrecognised request the endpoint TOOK, keyed by its
 /// transaction. Charges that endpoint. The answer that discharges it is a 405
-/// carrying at least one `Allow` row, or a 481 to a request naming a dialog a
-/// BYE had ended at its taker (§12.2.2: the dialog is matched first) — any
-/// other final, or none at all, is the miss. A request the vantage carried no branch for names no transaction and
-/// is no occasion; an answer whose header block the vantage lost is
-/// `Undecidable`.
+/// carrying at least one `Allow` row, or a 481 to a request that reached its
+/// taker after a BYE on its dialog (§12.2.2: the dialog is matched first) —
+/// any other final, or none at all, is the miss. A 481 to a request that may
+/// have crossed its taker's own BYE is `Undecidable`. A request the vantage
+/// carried no branch for names no transaction and is no occasion; an answer
+/// whose header block the vantage lost is `Undecidable`.
 pub struct UnsupportedMethod405Allow;
 
 impl Obligation for UnsupportedMethod405Allow {
@@ -262,16 +270,23 @@ impl Obligation for UnsupportedMethod405Allow {
 /// The occasion is ONE request the endpoint TOOK whose `Require` names a tag
 /// outside the recognised set, keyed by its transaction. Charges that endpoint.
 /// A 420 carrying at least one `Unsupported` row discharges it, and so does a
-/// 481 to a request naming a dialog a BYE had ended at its taker: the taker
-/// matches the dialog before it reads `Require` (§12.2.2). A request whose
-/// header block the vantage lost is NOT an occasion — the `Require` tags are
-/// what would make it one.
+/// 481 to a request that reached its taker after a BYE on its dialog: the
+/// taker matches the dialog before it reads `Require` (§12.2.2). A 481 to a
+/// request that may have crossed its taker's own BYE is `Undecidable`. A
+/// request whose header block the vantage lost is NOT an occasion — the
+/// `Require` tags are what would make it one. Nor is a CANCEL or an ACK: the
+/// UAS ignores their `Require` (§8.2.2.3), and no ACK draws a response.
 pub struct UnsupportedExtension420;
 
 impl Obligation for UnsupportedExtension420 {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let taken = |msg: &Msg| {
-            matches!(msg.kind, Kind::Request { .. }) && !unsupported_require(msg).is_empty()
+        let taken = |msg: &Msg| match &msg.kind {
+            Kind::Request { method } => {
+                !method.eq_ignore_ascii_case("CANCEL")
+                    && !method.eq_ignore_ascii_case("ACK")
+                    && !unsupported_require(msg).is_empty()
+            }
+            Kind::Response { .. } => false,
         };
         rejections(
             wire,
@@ -354,6 +369,49 @@ impl Obligation for UnsupportedExtension421 {
             |status| status == 421,
             &["Require"],
         )
+    }
+}
+
+/// The challenge each challenging status carries (RFC 3261 §21.4.2, §21.4.8).
+const CHALLENGES: &[(u16, &str)] = &[(401, "WWW-Authenticate"), (407, "Proxy-Authenticate")];
+
+/// **§21.4.2 / §21.4.8 — a 401 carries `WWW-Authenticate`, a 407
+/// `Proxy-Authenticate`.** A challenge without the header names no realm and
+/// no nonce, so the UAC has nothing to retry with (§22.2, §22.3). A real UAS
+/// states it; the test UA answers whatever status it is told.
+///
+/// The occasion is ONE 401 or 407 the endpoint SENT to a request this vantage
+/// saw carry a To tag: an in-dialog request. Charges the sender. A final to a
+/// request the vantage never saw, or to one without a To tag, is no occasion.
+/// Only the header its own status names meets it. A §17.2.1 retransmission of
+/// that final is the same answer again, not a second occasion.
+pub struct ChallengeCarriesAuthenticate;
+
+impl Obligation for ChallengeCarriesAuthenticate {
+    fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
+        let sides = Sides::of(wire.msgs);
+        let mut in_dialog: BTreeSet<(TxnKey<'_>, &str)> = BTreeSet::new();
+        let mut judged: BTreeSet<(TxnKey<'_>, u16)> = BTreeSet::new();
+        let mut out = Vec::new();
+        for (mi, msg) in wire.msgs.iter().enumerate() {
+            let Some(key) = uas_key(&sides, msg) else { continue };
+            let method = msg.cseq_method.as_str();
+            let status = match &msg.kind {
+                Kind::Request { .. } => {
+                    if msg.to_tag.as_deref().is_some_and(|t| !t.is_empty()) {
+                        in_dialog.insert((key, method));
+                    }
+                    continue;
+                }
+                Kind::Response { status } => *status,
+            };
+            let Some((_, owed)) = CHALLENGES.iter().find(|(s, _)| *s == status) else { continue };
+            if !in_dialog.contains(&(key, method)) || !judged.insert((key, status)) {
+                continue;
+            }
+            out.push(response_finding(RuleId::ChallengeCarriesAuthenticate, mi, msg, &[*owed]));
+        }
+        out
     }
 }
 

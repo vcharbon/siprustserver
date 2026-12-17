@@ -28,12 +28,11 @@ pub fn stored_images(call: &Call) -> Vec<&[u8]> {
 fn record_images<'a>(record: &'a RequestRecord, images: &mut Vec<&'a [u8]>) {
     images.extend(record.sent.iter().map(|s| s.image.as_slice()));
     let Some(x) = &record.invite else { return };
-    let emissions: [Option<&RetainedEmission>; 5] = [
-        x.emitted_ack.as_ref(),
-        x.ack_ahead.as_ref().map(|a| &a.ack),
+    let acks = x.emitted_ack.iter().chain(x.earlier_acks.iter().map(|a| &a.ack));
+    let others: [Option<&RetainedEmission>; 3] = [
         x.answered_2xx.as_ref().map(|u| &u.emission),
         x.rejection.as_ref(),
         x.provisional.as_ref(),
     ];
-    images.extend(emissions.into_iter().flatten().map(|e| e.wire().0));
+    images.extend(acks.chain(others.into_iter().flatten()).map(|e| e.wire().0));
 }

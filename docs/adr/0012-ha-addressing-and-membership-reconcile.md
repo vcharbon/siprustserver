@@ -43,7 +43,8 @@ The puller resolves its peer's stable per-pod DNS name
 `B2BUA_PEERS`. A restarted peer's new IP is reached with no membership delta. DNS adds
 robustness and replaces nothing: the EndpointSlice informer stays the source of the
 membership set and its readiness (D1, D2). `publishNotReadyAddresses: false` keeps an
-un-rehydrated peer unreachable, and backoff absorbs the NXDOMAIN.
+un-rehydrated peer unreachable, and backoff absorbs the NXDOMAIN. A lookup that finds no
+address reuses the one last found (ADR-0045 item 6).
 [Detail](appendix/0012-ha-addressing-and-membership-reconcile.md#decision-d3-repl-addressing-stable-per-pod-dns-name-resolved-fresh-per-connect-attempt).
 
 ## Decision D4. The proxy joins the same informer (ADR-0011 X7); it still reaches workers by direct Pod IP

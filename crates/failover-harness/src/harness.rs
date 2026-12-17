@@ -27,12 +27,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use b2bua::cdr::{CdrRecord, InMemoryCdrWriter};
+use b2bua::cdr::CdrRecord;
 use b2bua::decision::{CallDecisionEngine, ScriptedDecisionEngine};
-use b2bua::drain::{DrainBounds, DrainExit, DrainOutcome};
+use b2bua::drain::{DrainBounds, DrainOutcome};
 use b2bua::limiter::{CallLimiter, NoopLimiter};
 use b2bua::metrics::B2buaMetrics;
 use b2bua::repl::ReplicatingCallStore;
@@ -51,12 +51,15 @@ use topology::{Peer, SimulatedMembership};
 
 use crate::rfc_acceptance::RfcAcceptance;
 use crate::turn_points::TurnPoints;
-use crate::views::{Belief, Incarnation, ViewLedger};
+use crate::views::ViewLedger;
 
 mod acceptance;
+mod exits;
 mod flows;
+mod lifecycle;
 mod live;
 mod membership;
+mod peer_streams;
 mod peer_view;
 pub(crate) mod proxy_pair;
 mod proxy_spawn;
@@ -71,6 +74,7 @@ mod rfc_audit;
 mod settle;
 mod signalling;
 mod strike;
+pub use exits::PendingDrain;
 pub use proxy_sut::ProxySut;
 pub(crate) use repl_wiring::sync_level_from_env;
 use repl_wiring::ReplWiring;
@@ -97,7 +101,7 @@ pub struct ReplicatedB2buaSut {
     sip_name: String,
     sip_bind: String,
     gen: u64,
-    cdr: InMemoryCdrWriter,
+    cdr: lifecycle::NodeCdr,
     metrics: B2buaMetrics,
     /// The default route destination (kept for reference; the live decision is
     /// stored in `decision`, which a limiter scenario may override).
@@ -152,11 +156,11 @@ pub struct ReplicatedB2buaSut {
 }
 
 /// A shared handle to the `scenario_harness::Harness` so a worker can re-bind its
-/// SIP endpoint on reboot (`Harness::bind_sut` takes `&self`). The `Harness` is
-/// not `Sync` (its panic-dump guard holds a `Cell`), so we keep it behind a
-/// `Mutex` and bind under a brief lock — making `Arc<HarnessHandle>` `Send + Sync`
-/// for sharing across the SUTs. The whole harness runs on one (current-thread)
-/// test task, so the lock is never contended.
+/// SIP endpoint on reboot (`Harness::bind_sut` takes `&self`). The `Harness` holds
+/// `Rc`s, so the handle is neither `Send` nor `Sync`: one current-thread test task
+/// runs the whole harness and shares the handle among its SUTs by `Arc`. The
+/// `Mutex` lets `bind_sut` take the harness out and put it back through `&self`;
+/// it is never contended.
 pub struct HarnessHandle {
     inner: std::sync::Mutex<Option<Harness>>,
     /// The test rewrote what replication carries, through the harness or a
@@ -177,10 +181,6 @@ impl HarnessHandle {
         name: &str,
         addr: &str,
     ) -> (Box<dyn sip_net::UdpEndpoint>, SocketAddr) {
-        // `bind_udp` is async; the harness is `!Sync`, so we cannot hold the
-        // std Mutex guard across the await. `Harness::bind_sut` only registers a
-        // lane (sync) + binds — but to keep the guard off the await boundary we
-        // take the harness out, bind, then put it back.
         let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
         let res = h.bind_sut(name, addr).await;
         *self.inner.lock().unwrap() = Some(h);
@@ -271,28 +271,6 @@ impl ReplicatedB2buaSut {
     /// (ADR-0031 D6). `false` while crashed, as [`is_draining`](Self::is_draining).
     pub fn is_withdrawn(&self) -> bool {
         self.core.as_ref().map(|c| c.is_withdrawn()).unwrap_or(false)
-    }
-
-    /// This node's replication link toward `peer` as its supervisor holds it
-    /// (`Absent` while crashed or unreplicated).
-    pub fn peer_link(&self, peer: &str) -> b2bua::repl::PeerLink {
-        self.core
-            .as_ref()
-            .and_then(|c| c.supervisor())
-            .map(|s| s.peer_link(peer))
-            .unwrap_or(b2bua::repl::PeerLink::Absent)
-    }
-
-    /// The retained watermark of the **Backup** flow this node pulls from
-    /// `peer` — the stream that carries the peer's forward flushes into this
-    /// node's backup partition. Continuous across a condition flip (no puller
-    /// respawn); `(0,0)` while crashed or unreplicated.
-    pub fn backup_flow_watermark(&self, peer: &str) -> repl_net::frame::Watermark {
-        self.core
-            .as_ref()
-            .and_then(|c| c.supervisor())
-            .map(|s| s.flow_watermark(peer, repl_net::frame::Partition::Bak))
-            .unwrap_or_else(|| repl_net::frame::Watermark::new(0, 0))
     }
 
     /// This node's changelog head: the position of the last change it logged
@@ -475,196 +453,6 @@ impl ReplicatedB2buaSut {
         }
     }
 
-    /// CRASH: abort the core's tasks + park its pullers, then drop it and replace
-    /// the store with a fresh empty one (memory wiped). The node is inert until
-    /// [`reboot`](Self::reboot). Closing the core's tasks closes its repl
-    /// connections cleanly (crash-to-close, not a fabric partition).
-    pub fn crash(&mut self) {
-        if let Some(mut core) = self.core.take() {
-            core.abort();
-            // Dropping `core` releases the last store/supervisor `Arc`s it held.
-        }
-        // Wipe memory: a lingering `get` now sees an empty store at this gen.
-        self.store = Arc::new(ReplicatingCallStore::new(self.gen, self.clock.clone()));
-        self.retire_incarnation("crash");
-    }
-
-    /// The ledger key of this node's live incarnation (`b1#g2`), also its
-    /// worker identity.
-    pub fn incarnation_key(&self) -> String {
-        incarnation_key(&self.ordinal, self.gen)
-    }
-
-    /// Whether this incarnation observed its ordinal bound to another worker
-    /// identity and stopped authoring (ADR-0055 §6). `false` while crashed.
-    pub fn is_superseded(&self) -> bool {
-        self.core.as_ref().is_some_and(|c| c.is_superseded())
-    }
-
-    /// Mark the live incarnation's process gone and record it on the ledger.
-    fn retire_incarnation(&self, signal: &str) {
-        self.alive.store(false, Ordering::SeqCst);
-        self.views.record(
-            &self.incarnation_key(),
-            &self.ordinal,
-            Belief::Dead { gen: self.gen },
-            signal,
-        );
-    }
-
-    /// Register the incarnation this node just spawned with the views ledger:
-    /// its identity plus the live handles (supervisor peer links, drain latch,
-    /// membership) the sampler and the cluster primitives read.
-    fn register_incarnation(&self, core: &B2buaCore) {
-        self.views.register(Incarnation {
-            ordinal: self.ordinal.clone(),
-            gen: self.gen,
-            sip_addr: self.sip_addr,
-            repl_addr: self.wiring.listen_addr,
-            alive: self.alive.clone(),
-            supervisor: core.supervisor().cloned(),
-            readiness: core.readiness(),
-            membership: self.membership.clone(),
-        });
-    }
-
-    /// Begin a graceful drain of this incarnation ([`B2buaCore::drain`]): latch
-    /// `Draining` — the proxy's OPTIONS probe then steers new calls away — and
-    /// wait for the first of the live calls clearing, a withdrawn worker's
-    /// backups holding them past the floor, or the grace. Returns the named
-    /// exit + residual. The process keeps serving throughout: draining is not
-    /// death.
-    pub async fn begin_drain(&self, bounds: DrainBounds) -> DrainOutcome {
-        self.views.record(
-            &self.incarnation_key(),
-            &self.ordinal,
-            Belief::Draining { gen: self.gen },
-            "drain",
-        );
-        match self.core.as_ref() {
-            Some(core) => core.drain(bounds).await,
-            None => DrainOutcome {
-                exit: DrainExit::Quiescent,
-                residual: 0,
-                elapsed: Duration::ZERO,
-                release_flush: Default::default(),
-            },
-        }
-    }
-
-    /// [`begin_drain`](Self::begin_drain) without the wait: latch `Draining`
-    /// now and hand the wait back as a [`PendingDrain`] the test polls while it
-    /// drives the timeline. The wait holds only the core's owned probes, its
-    /// release flush included, so the process can still be killed mid-drain;
-    /// a killed incarnation's flush returns at once.
-    pub fn begin_drain_detached(&self, bounds: DrainBounds) -> PendingDrain {
-        self.views.record(
-            &self.incarnation_key(),
-            &self.ordinal,
-            Belief::Draining { gen: self.gen },
-            "drain",
-        );
-        let probe = self.core.as_ref().map(|core| {
-            core.begin_draining();
-            core.drain_probe()
-        });
-        let metrics = self.core.as_ref().map(|core| core.metrics().clone());
-        let limiter = self.core.as_ref().map(|core| core.limiter().clone());
-        let mut pending = PendingDrain {
-            fut: Box::pin(async move {
-                match probe {
-                    Some(p) => {
-                        // The core's own drain, flush included, without the
-                        // borrow of the core; it records the same exit, unless
-                        // the incarnation was killed mid-drain.
-                        let out = b2bua::drain::drain_until_quiescent(p, bounds).await;
-                        let killed = limiter.is_some_and(|l| l.is_stopped());
-                        if let (Some(m), false) = (metrics, killed) {
-                            m.record_drain_exit(&out);
-                        }
-                        out
-                    }
-                    None => DrainOutcome {
-                        exit: DrainExit::Quiescent,
-                        residual: 0,
-                        elapsed: Duration::ZERO,
-                        release_flush: Default::default(),
-                    },
-                }
-            }),
-            outcome: None,
-        };
-        // One poll arms the first poll-interval sleep on the paused clock.
-        pending.poll();
-        pending
-    }
-
-    /// The SIP address a reboot at the current `gen` binds on. Models a new pod
-    /// IP: same port, a gen-stamped HOST (`127.0.<gen>.1`) so the reborn worker
-    /// shares NO network endpoint with the dead incarnation — in-flight SIP toward
-    /// the old IP is undeliverable, and the proxy must re-learn the address (via
-    /// `registry.set_address`, the real k8s-EndpointSlice path) before in-dialog
-    /// traffic routes to it again. Deterministic in `(base_port, gen)`.
-    fn reboot_sip_addr(&self) -> SocketAddr {
-        let octet = u8::try_from(self.gen).expect("gen fits a host octet (< 256 reboots)");
-        SocketAddr::from(([127, 0, octet, 1], self.sip_base_addr.port()))
-    }
-
-    /// REBOOT: same ordinal + same repl listen addr, a fresh SIP endpoint on a
-    /// NEW address (new pod IP — `reboot_sip_addr`), an
-    /// EMPTY store at a NEW higher incarnation gen, a fresh server + supervisor →
-    /// it re-bootstraps + resubscribes from its peers (the reboot path).
-    /// Returns the new SIP address so the caller re-learns it into the proxy
-    /// registry (and the report). After driving the clock its
-    /// [`is_ready`](Self::is_ready) flips true once re-hydration completes.
-    ///
-    /// PRISTINE GUARANTEE (endurance invariant): aborting the prior core drops its
-    /// `TimerService` (every per-call timer dies) and its SIP endpoint; the store
-    /// is replaced with a fresh empty one. This method then HARD-ASSERTS the
-    /// reborn node holds nothing — no live calls, no per-call locks — BEFORE any
-    /// reclaim re-hydrates it. If a future change ever lets call context or a timer
-    /// survive the wipe, this trips here at reboot, not three hours into endurance.
-    pub async fn reboot(&mut self) -> SocketAddr {
-        // Defensive: ensure any prior core is gone. Abort drops its TimerService +
-        // SIP endpoint; the `store` swap below frees the prior store/changelog.
-        if let Some(mut core) = self.core.take() {
-            core.abort();
-        }
-        self.retire_incarnation("reboot");
-        self.alive = Arc::new(AtomicBool::new(true));
-        self.gen += 1;
-        // New pod IP: rebind on a fresh address so there is no network continuity
-        // with the dead incarnation. Update both the typed addr and the bind str
-        // BEFORE `spawn_core` (which reads `sip_addr` for the worker's own config
-        // and `sip_bind` for `bind_sut`).
-        let new_addr = self.reboot_sip_addr();
-        self.sip_addr = new_addr;
-        self.sip_bind = new_addr.to_string();
-        let (setup, store, membership) = self.wiring.setup(self.gen, &self.clock).await;
-        self.store = store;
-        self.membership = membership;
-        self.list_own_endpoint();
-        let core = self.spawn_core(Some(setup)).await;
-        self.register_incarnation(&core);
-        self.core = Some(core);
-
-        // Pristine BEFORE reclaim: no settle/advance has run since spawn, so the
-        // supervisor's bootstrap pull has not materialised anything yet.
-        assert_eq!(
-            self.active_calls(),
-            0,
-            "rebooted {} must come up with zero live calls (pristine restart invariant)",
-            self.ordinal,
-        );
-        assert_eq!(
-            self.lock_count(),
-            0,
-            "rebooted {} must come up with zero per-call locks (pristine restart invariant)",
-            self.ordinal,
-        );
-        new_addr
-    }
-
     /// Id-stream seed for the live incarnation: FNV-1a over `ordinal ‖ gen`. Two
     /// workers mint distinct Call-ID / Via-branch / To-tag streams (they share one
     /// masqueraded sent-by at the peer, where equal branches merge transactions),
@@ -694,7 +482,7 @@ impl ReplicatedB2buaSut {
             replication,
             clock: self.clock.clone(),
             id_gen: Arc::new(IdGen::seeded(self.id_seed())),
-            cdr: Arc::new(self.cdr.clone()),
+            cdr: Arc::new(self.cdr.incarnation_sink()),
             // DETERMINISTIC overload signal (ELU pinned to 0). The default `None`
             // rides `OverloadSignal::live`, whose `LiveLoadSampler` reads the REAL
             // tokio `worker_total_busy_duration` over REAL wall-clock — a signal
@@ -766,11 +554,11 @@ pub struct FailoverHarness {
     /// `ordinal → DECLARED repl addr` (stable across reboots), for fault/lane
     /// mapping. A replacement listens elsewhere — see `repl_resolver`.
     repl_addrs: HashMap<String, SocketAddr>,
-    /// The cluster's LIVE `ordinal → repl addr` map every node's resolver reads
+    /// The cluster's LIVE replication addresses every node's resolver reads
     /// per connect attempt (ADR-0012 D3). Initialised from `repl_addrs`;
     /// [`spawn_replacement`](Self::spawn_replacement) re-points an ordinal at
     /// the new incarnation's listen address.
-    repl_resolver: Arc<Mutex<HashMap<String, SocketAddr>>>,
+    repl_resolver: Arc<repl_wiring::ClusterAddresses>,
     /// EVERY worker SIP addr ever bound, across all incarnations. The
     /// endpoint-scoped RFC CSeq audit excludes worker binds (a transparent
     /// failover splits one dialog's CSeq stream across workers, which the audit
@@ -887,32 +675,6 @@ fn repl_addr_for(index: usize) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], 9400 + index as u16))
 }
 
-/// A drain the test started and has not waited out: the node is latched
-/// `Draining` and keeps serving its live calls while the timeline runs. Owns
-/// its wait (an active-call probe, not the node), so the caller stays free to
-/// kill the process mid-drain. Created by
-/// [`FailoverHarness::begin_drain_pending`].
-pub struct PendingDrain {
-    fut: std::pin::Pin<Box<dyn std::future::Future<Output = DrainOutcome> + Send>>,
-    outcome: Option<DrainOutcome>,
-}
-
-impl PendingDrain {
-    /// The drain's outcome once it has returned — why it exited, the residual
-    /// live-call count and how long it waited — `None` while it still waits.
-    /// Re-polls the drain, so call it after every advance: nothing else drives
-    /// this future.
-    pub fn poll(&mut self) -> Option<DrainOutcome> {
-        if self.outcome.is_none() {
-            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-            if let std::task::Poll::Ready(out) = self.fut.as_mut().poll(&mut cx) {
-                self.outcome = Some(out);
-            }
-        }
-        self.outcome
-    }
-}
-
 impl FailoverHarness {
     /// Build the harness over a fresh paused clock at t=0. `name` names the SIP
     /// recording; the SIP fabric uses a 1 ms transit delay (deterministic under a
@@ -970,13 +732,17 @@ impl FailoverHarness {
             since: b2bua_harness::model_gate::Mark::now(),
             repl_recording,
             repl_sim,
-            repl_resolver: Arc::new(Mutex::new(repl_addrs.clone())),
+            repl_resolver: Arc::new(repl_wiring::ClusterAddresses::new(repl_addrs.clone())),
             repl_addrs,
             all_worker_sip_addrs: Vec::new(),
             relay_lanes: Vec::new(),
             sip_net,
             markers: Vec::new(),
             event_seq,
+            #[expect(
+                clippy::arc_with_non_send_sync,
+                reason = "the harness runs on one current-thread task"
+            )]
             harness: Arc::new(HarnessHandle::new(harness)),
             worker_clock_offsets: HashMap::new(),
             rfc_acceptance: RfcAcceptance::default(),
@@ -1264,16 +1030,10 @@ impl FailoverHarness {
             .map(|p| self.bound_member(p))
             .chain(published.map(|p| Peer::new(p, p).with_identity(incarnation_key(p, gen))))
             .collect();
-        // The node connects through its own handle on the fabric: a stream it
-        // opens is attributed to its listen address at `connect`, so a
-        // partition refuses the connect rather than holding a stream the puller
-        // already counts as reached, and an elder incarnation still running
-        // beside its replacement keeps its own streams. A reboot keeps the
-        // handle — it listens where the incarnation it replaces did.
-        let network = self.repl_recording.over(Arc::new(self.repl_sim.as_node(listen_addr)));
         let wiring = ReplWiring {
-            network: Arc::new(network) as Arc<dyn ReplicationNetwork>,
-            addr_map: self.repl_resolver.clone(),
+            network: self.node_network(listen_addr),
+            fabric: self.repl_sim.clone(),
+            addresses: self.repl_resolver.clone(),
             peers: peer_list,
             listen_addr,
             replica: self.worker_replica,
@@ -1286,7 +1046,7 @@ impl FailoverHarness {
         // flushes stamps `origin_now_ms` from ITS wall clock and the receiver
         // computes the true cross-node skew offset (clock-skew hardening harness).
         let node_clock = self.worker_clock(ordinal);
-        let cdr = InMemoryCdrWriter::new();
+        let cdr = lifecycle::NodeCdr::default();
         let mut sut = ReplicatedB2buaSut {
             ordinal: ordinal.to_string(),
             sip_addr,

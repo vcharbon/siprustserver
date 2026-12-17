@@ -49,6 +49,7 @@ pub enum ReferOutcome {
 }
 
 /// What the scripted adapter decides for a `call_release` consult.
+#[expect(clippy::large_enum_variant, reason = "test support: one value per scripted consult")]
 pub enum ReleaseOutcome {
     /// A decided response (`Release` or a reroute `Route`).
     Respond(CallReleaseResponse),
@@ -189,7 +190,8 @@ impl ScriptedDecisionEngine {
             .build()
     }
 
-    /// Route every call to `host:port` with LOCAL REFER processing activated,
+    /// Route every call to `host:port`, the user it dialled kept
+    /// (`routed_ruri`), with LOCAL REFER processing activated,
     /// and authorize the transfers via the default `X-Api-Call`-keyed behavior.
     /// This is the common REFER-scenario constructor: the two halves belong
     /// together — a backend that answers `/call/refer` is one whose routes state
@@ -197,8 +199,10 @@ impl ScriptedDecisionEngine {
     pub fn route_all_with_refer(host: impl Into<String>, port: u16) -> Self {
         let dest = (host.into(), port);
         Self::builder()
-            .fallback(move |_req| {
-                NewCallResponse::Route(route_to_processing_refer(&dest.0, dest.1))
+            .fallback(move |req| {
+                let mut r = route_to_processing_refer(&dest.0, dest.1);
+                r.new_ruri = Some(routed_ruri(req, &dest.0, dest.1));
+                NewCallResponse::Route(r)
             })
             .on_refer(default_call_refer)
             .build()
@@ -576,21 +580,16 @@ pub fn route_user_from_api_call(req: &NewCallRequest) -> Option<String> {
 }
 
 /// The b-leg Request-URI for a call routed to `host:port`: the ROUTED TARGET,
-/// carrying the userpart the a-leg named where it named one.
-///
+/// carrying the user the a-leg named where it named one, a tel subscriber in
+/// the user part with `user=phone` (RFC 3261 §19.1.6).
 /// Keeping the userpart is what makes the rewrite lossless — the callee's own
 /// identity is what a Request-URI is for, and a downstream registrar front
 /// proxy resolves the AOR from it — while the host:port is non-negotiable (the
 /// anti-loop invariant on [`route_to`]). URI reading is `sip-message`'s; this
 /// module never parses one itself.
 fn routed_ruri(req: &NewCallRequest, host: &str, port: u16) -> String {
-    let user = sip_message::header::Uri::parse(&sip_message::SipStr::owned(&req.ruri))
-        .ok()
-        .and_then(|uri| uri.user().map(str::to_string));
-    match user {
-        Some(user) if !user.is_empty() => format!("sip:{user}@{host}:{port}"),
-        _ => format!("sip:{host}:{port}"),
-    }
+    let ruri = sip_message::header::Uri::parse(&sip_message::SipStr::owned(&req.ruri));
+    ruri.map_or_else(|_| format!("sip:{host}:{port}"), |uri| uri.sip_at(host, port).to_string())
 }
 
 /// Build a [`RouteDecision`] to `host:port` with default platform features.
@@ -716,8 +715,7 @@ impl ScriptedBuilder {
     }
 
     /// Script the `call_release` consult (subscribed release events).
-    /// Unset = the trait's back-compat default (`Release` —
-    /// local teardown).
+    /// Unset = the trait's back-compat default (`Release` — local teardown).
     pub fn on_release(
         mut self,
         f: impl Fn(&CallReleaseRequest) -> ReleaseOutcome + Send + Sync + 'static,
@@ -788,9 +786,7 @@ impl CallDecisionEngine for ScriptedDecisionEngine {
     ) -> Result<CallReleaseResponse, CallDecisionError> {
         match &self.release {
             // Unscripted: the trait's back-compat default (local teardown).
-            None => {
-                Ok(CallReleaseResponse::Release { label: None, service_ext: Default::default() })
-            }
+            None => Ok(CallReleaseResponse::plain()),
             Some(f) => match f(&req) {
                 ReleaseOutcome::Respond(resp) => Ok(resp),
                 ReleaseOutcome::Error => {

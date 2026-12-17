@@ -6,7 +6,7 @@
 use sip_message::sdp::validate_offer_answer_body;
 use sip_message::{
     decompose_multipart, extract_direction, parse_origin, parse_sdp_body, sdp_media_equivalent,
-    stamp_session, write_check, LocatedPart, SdpDirection, SipMessage,
+    stamp_session, write_check, LocatedPart, RefusalAnswer, SdpDirection, SipMessage,
 };
 
 use super::break_rule::refused;
@@ -49,10 +49,40 @@ fn offers_nothing(name: &str, template: Template) -> Row {
     Row::new(format!("body/{name}"), outcome)
 }
 
-fn answered(name: &str, template: Template) -> Row {
-    let because = Some("content-type|boundary|multipart|body");
-    Row::new(format!("body/{name}"), refused(&template.bytes(), true, because))
+/// Ingress refuses the request for the rule `because` names (one of its
+/// `|`-separated words in the reason), and answers it `400`.
+fn answered(name: &str, because: &str, template: Template) -> Row {
+    let raw = template.bytes();
+    let outcome = refused(&raw, true, Some(because)).and_then(|()| match read(&raw) {
+        Err(e) if e.answer == RefusalAnswer::InvalidRequest => Ok(()),
+        Err(e) => Err(format!("answered {:?}: {}", e.answer, e.reason)),
+        Ok(_) => Err("accepted".to_string()),
+    });
+    Row::new(format!("body/{name}"), outcome)
 }
+
+/// Ingress refuses the request for a content coding it does not decode, and
+/// answers it `415` (RFC 3261 §8.2.3).
+fn answered_415(name: &str, template: Template) -> Row {
+    let raw = template.bytes();
+    let outcome = refused(&raw, true, Some("Content-Encoding")).and_then(|()| match read(&raw) {
+        Err(e) if e.answer == RefusalAnswer::UnsupportedEncoding => Ok(()),
+        Err(e) => Err(format!("answered {:?}: {}", e.answer, e.reason)),
+        Ok(_) => Err("accepted".to_string()),
+    });
+    Row::new(format!("body/{name}"), outcome)
+}
+
+/// The reason words of each body rule ingress applies.
+const NO_DELIMITER: &str = "is no delimiter line";
+const BARE_BREAK: &str = "follows a bare lf or cr";
+const SHARED_BREAK: &str = "shares its crlf";
+const PAST_CLOSE: &str = "past the close delimiter";
+const OTHER_CASE: &str = "boundary in another case";
+const PART_HEAD: &str = "part header line is no field";
+const TWICE: &str = "more than once";
+const BOUNDARY_FORM: &str = "1 to 70 bchars";
+const HEADER_READ: &str = "content-type|boundary";
 
 fn mixed(parts: &str) -> Template {
     invite("multipart/mixed;boundary=b", &[], parts)
@@ -62,91 +92,136 @@ fn sdp_part() -> String {
     format!("Content-Type: application/sdp\r\n\r\n{SDP}")
 }
 
+/// The body rows, in groups: the framing of RFC 2046 §5.1.1 (a delimiter is
+/// a line, recognised by its start, so a line that starts with one and is
+/// none leaves no reading, and a body closes); part heads of fields, each a
+/// header line a writer could write (RFC 2045 §3, RFC 2046 §5.1), stating
+/// its type, disposition and transfer encoding once; a body or part the
+/// stack reads coded as it is read (RFC 2045 §6.2, §6.4, RFC 5621 §3.2); no content
+/// coding decoded, and none of a body or part the stack does not read refused (RFC 3261
+/// §8.2.3).
 fn body_rows() -> Vec<Row> {
     let part = sdp_part();
     let long = "b".repeat(80);
+    let alternative = |parts: &str| invite("multipart/alternative;boundary=b", &[], parts);
+    let other_sdp = SDP.replace("49170", "40000");
+    let head_line = |line: &str| mixed(&format!("--b\r\n{line}\r\n{part}\r\n--b--\r\n"));
+    let nested_under_c = |inner: &str| {
+        mixed(&format!(
+            "--b\r\nContent-Type: multipart/mixed;boundary=c\r\n\r\n{inner}\r\n--b--\r\n"
+        ))
+    };
+    let sdp_coded = |encoding: &str| {
+        mixed(&format!("--b\r\nContent-Transfer-Encoding: {encoding}\r\n{part}\r\n--b--\r\n"))
+    };
     vec![
         // A body that frames its description as RFC 2046 §5.1 and RFC 5621 say.
         offers("bare-description", invite("application/sdp", &[], SDP)),
         offers("one-part", mixed(&format!("--b\r\n{part}\r\n--b--\r\n"))),
         offers("preamble", mixed(&format!("a preamble\r\n--b\r\n{part}\r\n--b--\r\n"))),
+        offers("preamble-and-epilogue", mixed(&format!("a preamble\r\n--b\r\n{part}\r\n--b--\r\nan epilogue\r\n"))),
         offers("head-starts-with-a-blank-line", mixed(&format!("\r\n--b\r\n{part}\r\n--b--\r\n"))),
-        offers("padding-on-the-delimiter", mixed(&format!("--b  \t\r\n{part}\r\n--b--\r\n"))),
+        offers("padding-on-the-delimiter", mixed(&format!("--b  \t\r\n{part}\r\n--b-- \t\r\n"))),
         offers("session-required-on-the-multipart", invite(
             "multipart/mixed;boundary=b",
             &["Content-Disposition: session;handling=required"],
             format!("--b\r\n{part}\r\n--b--\r\n"),
         )),
         offers("session-part", mixed(&format!("--b\r\nContent-Disposition: session;handling=required\r\n{part}\r\n--b--\r\n"))),
-        Row::new("body/no-closing-delimiter".to_string(), last_part_kept()),
         // RFC 3261 §25.1: SLASH = SWS "/" SWS.
         offers("spaces-around-the-slash", invite("application / sdp", &[], SDP)),
         offers("media-type-case", invite("APPLICATION/SDP", &[], SDP)),
-        // RFC 2046 §5.1.1: a delimiter is a line, recognised by its start, so
-        // a line that starts with one and is none leaves no reading.
         Row::new("body/delimiter-text-inside-a-line".to_string(), inside_a_line()),
-        answered("line-starting-with-the-delimiter", mixed(&format!("--b\r\nContent-Type: application/sdp\r\n\r\n{SDP}--bb\r\n\r\n--b--\r\n"))),
-        answered("delimiter-line-ended-by-lf", mixed(&format!("--b\nContent-Type: application/sdp\n\n{SDP}\n--b--\n"))),
-        answered("first-delimiter-closes", mixed(&format!("--b--\r\n--b\r\n{part}\r\n--b--\r\n"))),
-        answered("two-delimiters-on-one-crlf", mixed(&format!("--b\r\n--b\r\n{part}\r\n--b--\r\n"))),
-        offers_nothing("description-in-the-epilogue", mixed(&format!("--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n--b--\r\n--b\r\n{part}"))),
-        // RFC 2045 §3, RFC 2046 §5.1: a part's head.
+        answered("line-starting-with-the-delimiter", NO_DELIMITER, mixed(&format!("--b\r\nContent-Type: application/sdp\r\n\r\n{SDP}--bb\r\n\r\n--b--\r\n"))),
+        answered("text-after-a-close-before-the-close", NO_DELIMITER, alternative(&format!("--b\r\n{part}\r\n--b--x\r\n--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
+        answered("delimiter-line-ended-by-lf", NO_DELIMITER, mixed(&format!("--b\nContent-Type: application/sdp\n\n{SDP}\n--b--\n"))),
+        answered("delimiter-after-a-bare-lf", BARE_BREAK, alternative(&format!("--b\r\n{part}\n--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
+        answered("delimiter-after-a-bare-cr", BARE_BREAK, alternative(&format!("--b\r\n{part}\r--b\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b--\r\n"))),
+        answered("nested-delimiter-after-a-bare-lf", BARE_BREAK, nested_under_c(&format!("--c\r\n{part}\n--c\r\n{part}\r\n--c--\r\n"))),
+        answered("first-delimiter-closes", "opens a part", mixed(&format!("--b--\r\n--b\r\n{part}\r\n--b--\r\n"))),
+        answered("two-delimiters-on-one-crlf", SHARED_BREAK, mixed(&format!("--b\r\n--b\r\n{part}\r\n--b--\r\n"))),
+        answered("no-closing-delimiter", "no close delimiter", mixed(&format!("--b\r\n{part}"))),
+        answered("description-in-the-epilogue", PAST_CLOSE, mixed(&format!("--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n--b--\r\n--b\r\n{part}"))),
+        answered("close-in-the-epilogue", PAST_CLOSE, mixed(&format!("--b\r\n{part}\r\n--b--\r\n--b--\r\n"))),
+        offers("delimiter-text-in-the-epilogue", mixed(&format!("--b\r\n{part}\r\n--b--\r\nsee --b\r\n"))),
+        answered("delimiter-in-another-case", OTHER_CASE, invite("multipart/mixed;boundary=Ab", &[], format!("--Ab\r\nContent-Type: text/plain\r\n\r\nhi\r\n--AB\r\n{part}\r\n--Ab--\r\n"))),
+        answered("control-byte-in-the-preamble", "control byte", mixed(&format!("pre\0amble\r\n--b\r\n{part}\r\n--b--\r\n"))),
+        answered("control-byte-in-the-epilogue", "control byte", mixed(&format!("--b\r\n{part}\r\n--b--\r\nepi\x07logue\r\n"))),
         offers("folded-part-header", mixed(&format!("--b\r\nContent-Type:\r\n application/sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
         offers("folded-part-subtype", mixed(&format!("--b\r\nContent-Type: application/\r\n sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
         offers("part-content-length", mixed(&format!("--b\r\nContent-Length: {}\r\n{part}\r\n--b--\r\n", SDP.len()))),
+        answered("part-content-length-off-the-framing", "content-length", mixed(&format!("--b\r\nContent-Length: {}\r\n{part}\r\n--b--\r\n", SDP.len() + 1))),
+        offers_nothing("part-compact-type-is-opaque", mixed(&format!("--b\r\nc: application/sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
+        offers("part-mime-version", head_line("MIME-Version: 1.0")),
         offers_nothing("continuation-is-no-header", mixed(&format!("--b\r\nX-Note: first\r\n Content-Type: application/sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
         offers_nothing("part-with-no-headers-is-text", mixed(&format!("--b\r\n\r\nContent-Type: application/sdp\r\n\r\n{SDP}\r\n--b--\r\n"))),
         Row::new("body/part-with-no-headers-keeps-its-content".to_string(), part_content("--b\r\n\r\nline one\r\n\r\nline: three\r\n--b--\r\n", "line one\r\n\r\nline: three")),
         Row::new("body/part-with-headers-only-keeps-its-type".to_string(), part_type("--b\r\nContent-Type: application/x\r\nContent-ID: <p1>\r\n--b--\r\n", "application/x")),
+        answered("part-head-bare-lf", PART_HEAD, head_line("X-A: a\nInjected: 1")),
+        answered("part-head-bare-cr", PART_HEAD, head_line("X-A: a\rInjected: 1")),
+        answered("part-head-nul", PART_HEAD, head_line("X-N: a\0b")),
+        answered("part-head-name-off-token", PART_HEAD, head_line("X B: 2")),
+        answered("part-head-line-with-no-colon", PART_HEAD, head_line("no colon here")),
+        answered("part-head-leading-continuation", PART_HEAD, mixed(&format!("--b\r\n X-A: 1\r\n{part}\r\n--b--\r\n"))),
         // RFC 5621 §4.2, §6.1: nesting and alternatives.
         offers("nested-alternative", mixed(&format!("--b\r\nContent-Type: multipart/alternative;boundary=c\r\n\r\n--c\r\nContent-Type: text/plain\r\n\r\nhi\r\n--c\r\n{part}\r\n--c--\r\n\r\n--b--\r\n"))),
-        offers("last-of-an-alternative", invite(
-            "multipart/alternative;boundary=b",
-            &[],
-            format!("--b\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n\r\n--b\r\n{part}\r\n--b--\r\n"),
-        )),
+        offers("last-of-an-alternative", alternative(&format!("--b\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n\r\n--b\r\n{part}\r\n--b--\r\n"))),
         offers("nesting-at-the-depth-cap", nested(4)),
-        offers_nothing("nesting-past-the-depth-cap", nested(5)),
+        answered("nesting-past-the-depth-cap", "nest past", nested(5)),
+        answered("nested-boundary-off-form", BOUNDARY_FORM, mixed(&format!("--b\r\nContent-Type: multipart/mixed;boundary=\"c \"\r\n\r\n--c \r\n{part}\r\n--c --\r\n\r\n--b--\r\n"))),
+        answered("nested-line-starting-with-the-delimiter", NO_DELIMITER, nested_under_c(&format!("--c\r\n{part}--cc\r\n\r\n--c--\r\n"))),
+        answered("nested-with-no-close", "no close delimiter", nested_under_c(&format!("--c\r\n{part}"))),
         // RFC 5621 §8.2: a description's disposition.
         offers_nothing("bare-early-session", invite("application/sdp", &["Content-Disposition: early-session"], SDP)),
         offers_nothing("bare-render", invite("application/sdp", &["Content-Disposition: render"], SDP)),
-        // A part stating its type or disposition twice has no one reading.
-        offers_nothing("part-content-type-twice", mixed(&format!("--b\r\nContent-Type: text/plain\r\n{part}\r\n--b--\r\n"))),
-        offers_nothing("part-content-type-twice-sdp-first", mixed(&format!("--b\r\nContent-Type: application/sdp\r\nContent-Type: text/plain\r\n\r\n{SDP}\r\n--b--\r\n"))),
-        offers_nothing("part-disposition-twice", mixed(&format!("--b\r\nContent-Disposition: session\r\nContent-Disposition: render\r\n{part}\r\n--b--\r\n"))),
         offers_nothing("early-session-part", mixed(&format!("--b\r\nContent-Disposition: early-session\r\n{part}\r\n--b--\r\n"))),
-        offers("session-after-an-early-session-part", mixed(&format!("--b\r\nContent-Disposition: early-session\r\nContent-Type: application/sdp\r\n\r\n{}\r\n--b\r\n{part}\r\n--b--\r\n", SDP.replace("49170", "40000")))),
+        offers("session-after-an-early-session-part", mixed(&format!("--b\r\nContent-Disposition: early-session\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b\r\n{part}\r\n--b--\r\n"))),
         offers("session-on-a-bare-description", invite("application/sdp", &["Content-Disposition: session;handling=required"], SDP)),
+        answered("part-content-type-twice", TWICE, head_line("Content-Type: text/plain")),
+        answered("part-content-type-twice-sdp-first", TWICE, mixed(&format!("--b\r\nContent-Type: application/sdp\r\nContent-Type: text/plain\r\n\r\n{SDP}\r\n--b--\r\n"))),
+        answered("part-disposition-twice", TWICE, mixed(&format!("--b\r\nContent-Disposition: session\r\nContent-Disposition: render\r\n{part}\r\n--b--\r\n"))),
+        answered("part-transfer-encoding-twice", TWICE, mixed(&format!("--b\r\nContent-Transfer-Encoding: binary\r\nContent-Transfer-Encoding: 8bit\r\n{part}\r\n--b--\r\n"))),
+        offers("sdp-part-binary", sdp_coded("binary")),
+        offers("sdp-part-8bit", sdp_coded("8bit")),
+        answered("sdp-part-base64", "not an identity encoding", sdp_coded("base64")),
+        answered("sdp-part-quoted-printable", "not an identity encoding", sdp_coded("quoted-printable")),
+        offers("sdp-body-binary", invite("application/sdp", &["Content-Transfer-Encoding: binary"], SDP)),
+        offers("sdp-body-8bit", invite("application/sdp", &["Content-Transfer-Encoding: 8bit"], SDP)),
+        answered("sdp-body-base64", "not an identity encoding", invite("application/sdp", &["Content-Transfer-Encoding: base64"], SDP)),
+        answered("sdp-body-quoted-printable", "not an identity encoding", invite("application/sdp", &["Content-Transfer-Encoding: quoted-printable"], SDP)),
+        answered("multipart-body-base64", "not 7bit, 8bit or binary", invite("multipart/mixed;boundary=b", &["Content-Transfer-Encoding: base64"], format!("--b\r\n{}\r\n--b--\r\n", sdp_part()))),
+        answered("multipart-part-base64", "not 7bit, 8bit or binary", mixed(&format!("--b\r\nContent-Type: multipart/mixed;boundary=c\r\nContent-Transfer-Encoding: base64\r\n\r\n--c\r\n{part}\r\n--c--\r\n\r\n--b--\r\n"))),
+        answered_415("sdp-body-content-encoding-gzip", invite("application/sdp", &["Content-Encoding: gzip"], SDP)),
+        answered_415("sdp-body-compact-content-encoding", invite("application/sdp", &["e: identity, gzip"], SDP)),
+        answered_415("sdp-part-content-encoding-gzip", head_line("Content-Encoding: gzip")),
+        offers("sdp-body-identity-encoding", invite("application/sdp", &["Content-Encoding: identity"], SDP)),
+        answered_415("nested-multipart-content-encoding-gzip", mixed(&format!("--b\r\nContent-Type: multipart/mixed;boundary=c\r\nContent-Encoding: gzip\r\n\r\n--c\r\n{part}\r\n--c--\r\n\r\n--b--\r\n"))),
+        answered_415("optional-session-part-content-encoding-gzip", head_line("Content-Disposition: session;handling=optional\r\nContent-Encoding: gzip")),
+        offers("coded-optional-render-part", mixed(&format!("--b\r\n{part}\r\n--b\r\nContent-Type: application/sdp\r\nContent-Disposition: render;handling=optional\r\nContent-Encoding: gzip\r\n\r\nzz\r\n--b--\r\n"))),
+        offers("coded-early-session-part", mixed(&format!("--b\r\nContent-Disposition: early-session\r\nContent-Transfer-Encoding: base64\r\nContent-Type: application/sdp\r\n\r\ndj0w\r\n--b\r\n{part}\r\n--b--\r\n"))),
+        offers("coded-opaque-part", mixed(&format!("--b\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Transfer-Encoding: base64\r\n\r\naGk=\r\n--b\r\n{part}\r\n--b--\r\n"))),
+        offers_nothing("coded-bare-render", invite("application/sdp", &["Content-Disposition: render", "Content-Encoding: gzip"], SDP)),
         // RFC 3261 §20.15, RFC 2046 §5.1.1: ingress refuses what no reader frames.
-        answered("no-content-type", Template::request("INVITE").body(SDP)),
-        answered("content-type-with-no-subtype", invite("application", &[], SDP)),
-        answered("multipart-no-boundary", invite("multipart/mixed", &[], format!("--b\r\n{part}\r\n--b--\r\n"))),
-        answered("multipart-boundary-with-no-value", invite("multipart/mixed;boundary", &[], format!("--b\r\n{part}\r\n--b--\r\n"))),
-        answered("multipart-boundary-of-80-bytes", invite(&format!("multipart/mixed;boundary={long}"), &[], format!("--{long}\r\n{part}\r\n--{long}--\r\n"))),
-        answered("multipart-boundary-ending-in-a-space", invite("multipart/mixed;boundary=\"b \"", &[], format!("--b \r\n{part}\r\n--b --\r\n"))),
-        answered("multipart-empty-boundary", invite("multipart/mixed;boundary=\"\"", &[], format!("--\r\n{part}\r\n----\r\n"))),
-        answered("multipart-boundary-with-a-comma", invite("multipart/mixed;boundary=a,b", &[], format!("--a,b\r\n{part}\r\n--a,b--\r\n"))),
-        answered("multipart-two-boundaries", invite("multipart/mixed;boundary=a;boundary=b", &[], format!("--a\r\n{part}\r\n--a--\r\n"))),
+        answered("no-content-type", "no Content-Type", Template::request("INVITE").body(SDP)),
+        answered("content-type-with-no-subtype", HEADER_READ, invite("application", &[], SDP)),
+        answered("multipart-no-boundary", "states no boundary", invite("multipart/mixed", &[], format!("--b\r\n{part}\r\n--b--\r\n"))),
+        answered("multipart-param-with-an-open-quote", HEADER_READ, invite("multipart/mixed;boundary=b;x=\"open", &[], format!("--b\r\n{part}\r\n--b\r\nContent-Type: application/pidf+xml\r\n\r\n<presence/>\r\n--b--\r\n"))),
+        answered("multipart-boundary-with-no-value", HEADER_READ, invite("multipart/mixed;boundary", &[], format!("--b\r\n{part}\r\n--b--\r\n"))),
+        answered("multipart-boundary-of-80-bytes", BOUNDARY_FORM, invite(&format!("multipart/mixed;boundary={long}"), &[], format!("--{long}\r\n{part}\r\n--{long}--\r\n"))),
+        answered("multipart-boundary-ending-in-a-space", BOUNDARY_FORM, invite("multipart/mixed;boundary=\"b \"", &[], format!("--b \r\n{part}\r\n--b --\r\n"))),
+        answered("multipart-empty-boundary", BOUNDARY_FORM, invite("multipart/mixed;boundary=\"\"", &[], format!("--\r\n{part}\r\n----\r\n"))),
+        answered("multipart-boundary-with-a-comma", HEADER_READ, invite("multipart/mixed;boundary=a,b", &[], format!("--a,b\r\n{part}\r\n--a,b--\r\n"))),
+        answered("multipart-two-boundaries", HEADER_READ, invite("multipart/mixed;boundary=a;boundary=b", &[], format!("--a\r\n{part}\r\n--a--\r\n"))),
         // RFC 3261 §20.11: the disposition decides whether a body is a session's.
         Row::new("body/unreadable-disposition".to_string(), refused(&invite("application/sdp", &["Content-Disposition: session;;"], SDP).bytes(), true, Some("content-disposition"))),
         Row::new("body/empty-disposition".to_string(), refused(&invite("application/sdp", &["Content-Disposition:"], SDP).bytes(), true, Some("content-disposition"))),
-        answered("multipart-unquoted-non-token-boundary", invite("multipart/mixed;boundary=----=_Part_1", &[], format!("------=_Part_1\r\n{part}\r\n------=_Part_1--\r\n"))),
+        answered("multipart-unquoted-non-token-boundary", HEADER_READ, invite("multipart/mixed;boundary=----=_Part_1", &[], format!("------=_Part_1\r\n{part}\r\n------=_Part_1--\r\n"))),
     ]
-}
-
-/// The last part of a body that never closes keeps its content, up to the CRLF
-/// that may or may not begin a delimiter.
-fn last_part_kept() -> Result<(), String> {
-    let body = format!("--b\r\n{}", sdp_part());
-    match sdp_of(&mixed(&body).bytes())? {
-        Some(found) if found.trim_ascii_end() == SDP.as_bytes().trim_ascii_end() => Ok(()),
-        other => Err(format!("read {other:?}")),
-    }
 }
 
 /// The one part of `body` under boundary `b`, as `decompose` reads it.
 fn the_part(body: &str) -> Result<LocatedPart, String> {
-    let parts = decompose_multipart(body.as_bytes(), "b");
+    let parts = decompose_multipart(body.as_bytes(), "b").expect("the body reads");
     let mut parts = parts.into_iter();
     parts.next().ok_or("no part".to_string())
 }
@@ -160,7 +235,9 @@ fn part_content(body: &str, content: &str) -> Result<(), String> {
 
 fn part_type(body: &str, content_type: &str) -> Result<(), String> {
     let part = the_part(body)?;
-    (part.content_type == content_type).then_some(()).ok_or(format!("type {:?}", part.content_type))
+    (part.content_type() == content_type)
+        .then_some(())
+        .ok_or(format!("type {:?}", part.content_type()))
 }
 
 /// A line of the description holding the delimiter's text ends no part.

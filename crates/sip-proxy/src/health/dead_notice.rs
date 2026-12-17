@@ -1,6 +1,8 @@
 //! The dead notice (ADR-0050 §3): each dead verdict of the proxy's health
 //! view is told to every other `Alive` or `Slow` worker, on an out-of-dialog
-//! OPTIONS carrying `X-Worker-Dead` signed with the cluster key. A worker that
+//! OPTIONS carrying `X-Worker-Dead` signed with the cluster key, and itself
+//! signed as a liveness probe is, so the worker takes it on its keepalive
+//! lane. A worker that
 //! turns `Alive` from `Slow` is told every verdict standing then
 //! ([`WorkerRegistry::read_dead_now`]), so a survivor slow at a death never
 //! stays unaware of it (ADR-0069). A worker that backs
@@ -9,18 +11,18 @@
 //!
 //! The verdict is the registry's ([`WorkerRegistry::read_dead`]): a turn to
 //! `Dead` of the health view, whatever wrote it, the probe's misses in a runner
-//! or a harness's health write in a test, and the flip of a worker read `Alive`
-//! to not ready, not terminating, with another member still ready. A membership
-//! departure and a terminating flip are no verdict. The notice's instant is when
-//! it is told, so another proxy's notice of the same flip is the same verdict only
-//! at the same instant, a later one otherwise. Each notice is one non-INVITE client
+//! or a harness's health write in a test. A membership departure and a
+//! readiness flip are no verdict. Each notice names this
+//! process's incarnation, drawn at start, and a number above every notice it
+//! told before; no clock is stated, so a worker whose clock stands apart from
+//! the proxy's takes it all the same. Each notice is one non-INVITE client
 //! transaction, retransmitted on Timer E until it is answered or Timer F ends it; the
 //! answer is the worker's ordinary OPTIONS report, read by the probe only.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use call::TxnKind;
-use sip_clock::Clock;
 use sip_ids::SigningKey;
 use sip_message::dead_notice::{DeadNotice, X_WORKER_DEAD};
 use sip_message::generators::{
@@ -28,6 +30,7 @@ use sip_message::generators::{
 };
 use sip_message::header::{self, Uri, Via};
 use sip_message::parser::custom::CustomParser;
+use sip_message::probe_signature::X_PROBE_SIGNATURE;
 use sip_message::{SipHeader, SipRequest, SipStr};
 use sip_net::UdpEndpoint;
 use sip_txn::{IdGen, TransactionConfig, TransactionLayer, TransactionLayerClosed};
@@ -47,20 +50,23 @@ pub struct DeadNotifier {
     verdicts: broadcast::Receiver<WorkerId>,
     recoveries: broadcast::Receiver<WorkerId>,
     key: SigningKey,
-    clock: Clock,
     id_gen: Arc<IdGen>,
+    /// This process's incarnation, drawn at start, which every notice names.
+    incarnation: u64,
+    /// The number of the last notice told.
+    told: AtomicU64,
 }
 
 impl DeadNotifier {
     /// Must be called within a tokio runtime (it spawns the transaction-layer
     /// owner task over `endpoint`). Every verdict from now on is told.
-    /// `parser` is the process's ingress parser.
+    /// `parser` is the process's ingress parser. The incarnation every
+    /// notice names is drawn from `id_gen`.
     pub fn new(
         endpoint: Box<dyn UdpEndpoint>,
         parser: CustomParser,
         registry: Arc<dyn WorkerRegistry>,
         key: SigningKey,
-        clock: Clock,
         id_gen: Arc<IdGen>,
     ) -> Self {
         let local = endpoint.local_addr();
@@ -80,8 +86,9 @@ impl DeadNotifier {
             verdicts,
             recoveries,
             key,
-            clock,
+            incarnation: id_gen.draw(),
             id_gen,
+            told: AtomicU64::new(0),
         }
     }
 
@@ -163,10 +170,12 @@ impl DeadNotifier {
         Ok(())
     }
 
-    /// The signed `X-Worker-Dead` value telling `dead` is read dead now;
-    /// `None` where the ordinal makes no header.
+    /// The signed `X-Worker-Dead` value telling `dead` is read dead now,
+    /// numbered past every notice told before it; `None` where the ordinal
+    /// makes no header.
     fn notice_value(&self, dead: &str) -> Option<String> {
-        let notice = DeadNotice { ordinal: dead.to_string(), at_ms: self.clock.now_ms() };
+        let seq = self.told.fetch_add(1, Ordering::Relaxed) + 1;
+        let notice = DeadNotice { ordinal: dead.to_string(), proxy: self.incarnation, seq };
         let fields = notice.signed_fields();
         let signature = self.key.sign(&fields.each_ref().map(Vec::as_slice));
         let value = notice.header_value(&signature);
@@ -183,18 +192,20 @@ impl DeadNotifier {
         Ok(())
     }
 
-    /// The OPTIONS carrying the notice `value` to `w`; `None` where its
-    /// address does not make one.
+    /// The OPTIONS carrying the notice `value` to `w`, signed over its
+    /// Call-ID as a probe; `None` where its address does not make one.
     fn build_options(&self, w: &WorkerEntry, value: &str) -> Option<SipRequest> {
         let branch = self.id_gen.new_branch();
         let tag = self.id_gen.new_tag();
+        let call_id = format!("dead-notice-{branch}@{}", self.host);
+        let signed = sip_txn::probe_signature_value(&self.key, &call_id);
         generate_out_of_dialog_request(
             OutOfDialogMethod::Options,
             &GenerateOutOfDialogRequestOpts {
                 request_uri: Some(
                     Uri::sip(SipStr::owned(&w.address.host)).with_port(w.address.port),
                 ),
-                call_id: format!("dead-notice-{branch}@{}", self.host),
+                call_id,
                 from: Some(
                     header::From::from_uri(Uri::sip_user(
                         SipStr::from_static("proxy"),
@@ -217,7 +228,10 @@ impl DeadNotifier {
                         .with_port(self.port),
                 )),
                 max_forwards: Some(70),
-                extra_headers: vec![SipHeader::new(X_WORKER_DEAD, value.to_string())],
+                extra_headers: vec![
+                    SipHeader::new(X_WORKER_DEAD, value.to_string()),
+                    SipHeader::new(X_PROBE_SIGNATURE, signed),
+                ],
                 ..Default::default()
             },
         )

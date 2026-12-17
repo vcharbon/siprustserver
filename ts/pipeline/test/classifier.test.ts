@@ -5,7 +5,7 @@ import type { Probe } from "../src/probe.js"
 
 const context: Classifier.CaseContext = {
   pack: undefined,
-  run: { messages: 1, legs: 1, legsTornDownBySystem: 0, sentRSeqs: new Map(), openers: new Map(), receptions: new Map(), sent: new Map(), byeAheadOfInviteFinal: new Set() },
+  run: { messages: 1, legs: 1, legsTornDownBySystem: 0, openers: new Map(), receptions: new Map(), sent: new Map(), byeAheadOfInviteFinal: new Set() },
   document: { unackedFinals: [], calls: 1, steps: [], attempts: [] }
 }
 
@@ -19,6 +19,7 @@ const probe = (name: string): Probe => ({
   inbound: false,
   inboundValues: [],
   driven: undefined,
+  inRelayInput: [],
   bodiless: false,
   inReplayedParts: [],
   inAnsweredRequest: [],

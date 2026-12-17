@@ -158,23 +158,29 @@ tolerated (§3).
     |---|---|---|
     | `kill_worker` | fault | crash one worker: SIGKILL its processes from the node, proven dead; the kubelet restarts it |
     | `kill_worker_graceful` | fault | delete one worker pod with its grace period |
+    | `worker_rollout` | fault | a rollout restart of the workers' StatefulSet, one pod at a time, watched to its end |
     | `kill_worker_held` | fault | crash one worker and keep it absent for `duration_s` (the nodes it may run on tainted NoSchedule), then let it start once |
     | `kill_worker_loop` | fault | crash one worker and each restart of it, `kill_after_s` after it runs, until the kubelet's backoff kept it away `away_s` |
     | `kill_proxy` | fault | crash one front proxy; time its node's withdrawal from the VIPs' routes |
     | `proxy_rollout` | fault | a rollout restart of the proxies, each drained past its node's withdrawal; time the drain-to-withdrawal |
     | `speaker_restart` | fault | restart the BGP speakers of one proxy's node |
-    | `cut_proxy_workers` | fault | cut one proxy off every worker for `duration_s`; time its node's withdrawal |
+    | `cut_proxy_workers` | fault | cut one proxy off every worker, or the ones `worker_selector` names, for `duration_s`; with `withdraw`, time its node's withdrawal |
     | `freeze_proxy` | fault | freeze one proxy's container for `duration_s` (a hung process, the pod's other containers running); time its node's withdrawal |
     | `backend_outage` | fault | freeze every worker for `duration_s`; time every proxy node's withdrawal |
     | `pod_kill` | fault | crash one pod of any selector |
     | `force_delete` | fault | force-delete one pod through the API, its processes left running: two incarnations at once |
     | `pod_restart` | fault | delete one pod of any selector with its grace period |
-    | `pod_freeze` | fault | freeze one pod's pod-level cgroup for `duration_s` |
-    | `net_delay` | fault | netem delay on one pod for `duration_s` |
-    | `net_loss` | fault | netem loss on one pod for `duration_s` |
+    | `pod_freeze` | fault | freeze one pod's pod-level cgroup for `duration_s`; with `freeze_ms`, for that long only, once or every `every_ms` until heal |
+    | `proc_freeze` | fault | stop one process of a multi-process container (SIGSTOP) for `duration_s`; with `freeze_ms`, for that long only, once or every `every_ms` until heal |
+    | `proc_kill` | fault | kill one process of a multi-process container, not the container |
+    | `net_delay` | fault | netem delay on one pod for `duration_s`, with an optional jitter (`jitter_ms`, `distribution`); with `port`, on that port's packets only |
+    | `net_loss` | fault | netem loss on one pod for `duration_s`, bursty with `correlation_pct`; with `port`, on that port's packets only |
+    | `dns_delay` | fault | netem delay on one pod's DNS packets (port 53) only, for `duration_s` |
     | `tcp_reset` | fault | reset new TCP connections to one pod's port for `duration_s` |
+    | `broker_alarm` | fault | raise a RabbitMQ memory or disk alarm on every broker for `duration_s`: publishers blocked, connections kept |
     | `cpu_starve` | fault | cap the CPU of one pod (pick `one`) or all (pick `all`) for `duration_s` |
-    | `node_stop` | fault | stop the nodes `node_selector` names, or the node that hosts a pod of the selector; start them at heal; with `internal_vip`, time the withdrawal of the VIPs' routes |
+    | `cpu_hog` | fault | busy workers on one pod's node for `duration_s`, outside its cgroup: the pod waits for a CPU, unthrottled; the window fails when no stall proves it |
+    | `node_stop` | fault | stop the nodes `node_selector` names, or the node that hosts a pod of the selector; start them at heal, each at the kubelet address inject recorded; with `internal_vip`, time the withdrawal of the VIPs' routes |
     | `partition` | fault | cut the network between the targets and their peers for `duration_s` (Chaos Mesh); by default one worker from the others, the replication link |
     | `sip_loss` | fault | netem loss, duplication and delay on one pod's SIP datagrams only, for `duration_s` |
     | `io_stall` | fault | delay the file operations of one pod's volume for `duration_s` (Chaos Mesh) |
@@ -250,11 +256,14 @@ made. A run profile joins the two.
    `protocol_anomaly`) and an `unexpected_ending` after answer take no budget
    by default: an established call is what HA protects, and a call answered
    where the treatment should have refused it is a treatment that stopped
-   working. A budget may allow in-dialog impacts by class and detail
-   (`in_dialog`) only for a fault whose stated mechanism outlasts an
+   working. A budget may allow in-dialog impacts by class and detail, or the
+   detail's leading words such as an RFC audit finding's rule id
+   (`in_dialog`), only for a fault whose stated mechanism outlasts an
    in-dialog transaction's timeout (a total outage) or reorders a dialog's
-   requests, which an RFC-compliant receiver refuses (RFC 3261 §12.2.2),
-   each impact charged to the window holding its instant. One exception for the unexpected ending: a catalog
+   requests, which an RFC-compliant receiver refuses (RFC 3261 §12.2.2), or
+   for a split residual the budget bounds by a call count (a whole-process
+   freeze over an answer not yet replicated, ADR-0055 appendix), each impact
+   charged to the window holding its instant. One exception for the unexpected ending: a catalog
    leg declared `after_consult` opens only after an in-dialog consult of a
    decision service that another leg (`by`) asks for, and the catalog states
    the answers the consult's contract gives `by` when that service fails
@@ -357,13 +366,20 @@ made. A run profile joins the two.
    (`cdr_observations_unread_total`). After the drain the runner exports
    the observations whose `call_id` carries the run id (the Call-ID nonce of
    §6.4) into `cdrs.jsonl`, once the run's distinct shipped observations
-   cover every CDR the system under test wrote (the lab's written counter over
-   the run; the consumer's own counter loses what it counted after its last
-   scrape when it is killed, its shipped observations stay) and have stopped
+   cover every CDR the system under test wrote (what each series of the lab's
+   written counter counted after the run started, read from its raw samples:
+   no CDR of an earlier run, and a worker replaced or restarted counts on its
+   new series; a target killed between two scrapes loses what it counted since
+   the last, so the count never exceeds the CDRs written, and the consumer's
+   own counter is no measure, its shipped observations stay) and have stopped
    growing for 10 s, at most
    300 s, long enough for a broker thawing late. The consumer acknowledges a
    CDR only once its observation has landed, so a consumer killed in between
-   leaves the CDR to the broker's redelivery. `cdrs-collect.json` keeps
+   leaves the CDR to the broker's redelivery, and the broker's queue read empty
+   after the observations stopped growing holds no CDR still owed. The export
+   waits for that reading too; without one (the lab names no queue gauge, or
+   the broker was not scraped since) it completes only on a written count no
+   ended or reset series made a lower bound. `cdrs-collect.json` keeps
    whether that happened and the counts. Byte-identical observations (a
    redelivery, a re-post) count once. Joined on `call_id`, each mismatch of a
    kind:
@@ -533,7 +549,9 @@ made. A run profile joins the two.
    `first_provisional_at_ms`, `trying_at_ms`, `setup_ended_at_ms`,
    `answered_at_ms`, `ended_at_ms`, `phase_reached`, `final_code`, `reason`,
    `retry_after_s`, `ending`, `early_media`, `failures`, `legs`) and never a
-   judgement. The first provisional is the first past 100 Trying, which is
+   judgement, but for one reading of the generator's own: its `failures` are
+   the caller's failures a loss its call recorded does not explain (ADR-0071).
+   The first provisional is the first past 100 Trying, which is
    the next hop's own acknowledgement (RFC 3261 §8.2.6.1), so it measures the
    setup; `trying_at_ms` is that 100, which is what stops the caller's
    retransmissions; `retry_after_s` is
@@ -666,7 +684,13 @@ made. A run profile joins the two.
    tests check). VictoriaLogs is the live view. At the end of a run the
    runner exports the run's records into the run directory, and the verdict
    reads that copy, so a verdict can be recomputed after VictoriaLogs
-   retention has dropped the run.
+   retention has dropped the run. The export reads two minutes of records per
+   query and writes each record as it comes. The per-call verdict holds every
+   record in memory, 2.5 to 3.5 bytes for a byte of the copy: a copy larger
+   than `HAKIT_VERDICT_MAX_RECORD_BYTES` (3 GiB by default, half again what
+   the `endurance` profile writes, 10 GiB of memory) is only counted per
+   stream and reconciled, no call is judged, and the `verdict_skipped`
+   finding makes the run `invalid`.
 5. **Reconciliation.** For each stream, the records plus the calls not placed
    plus the calls the generator failed equal the delta of the generator's own
    offered-call counter (every slot of its rate, shed included) over the
@@ -721,7 +745,12 @@ made. A run profile joins the two.
    stream's `params` name the product's `image` and its binary (`command`);
    every other parameter is one more flag of the binary, and the flags the
    runner sets (address, rate, run, stream, call limit as `--max-in-flight`,
-   records file and URL) are refused there. Its counters are those of its
+   records file and URL) are refused there. `case_file` names a test case on
+   the host (absolute, or relative to the profile's file, at most 1 MiB): a
+   docker generator mounts it read-only, a pod generator reads it from a
+   ConfigMap of the run (`hakit-case-<run>-<stream>`, labelled with the run,
+   deleted with the pod), and either passes it as `--case`; it does not go
+   with `case`, a path inside the image. Its counters are those of its
    last `/metrics` body, which loadgen leaves in the stream directory as it
    exits (`metrics.prom`).
 5. **Generator placement.** A stream's generator is a docker container on the
@@ -735,8 +764,9 @@ made. A run profile joins the two.
    (`HAKIT_VLOGS_URL_PODS`); its `keeper` container (a POSIX shell of the same
    image) outlives the binary so the `/stats` both share is read after it
    exited; the drain is `POST /drain` and a rate step `POST /rate` through the
-   API server's pod proxy; every file of `/stats` and the binary's log are
-   copied into the stream directory before the pod goes; the pod is annotated
+   API server's pod proxy; its records are counted in the pod, and every file
+   of `/stats` and the binary's log are streamed into the stream directory
+   before the pod goes, never held in the runner's memory; the pod is annotated
    for the in-cluster scrape. A `target` host that is not an IPv4 address
    names a Service of the namespace, resolved to its cluster IP when the
    stream starts. Only a loadgen stream runs as a pod: it plays its own
@@ -778,14 +808,23 @@ made. A run profile joins the two.
    never share one. A generator never waits on the host's disk or swap: a
    docker generator works in `$HAKIT_GENERATOR_SCRATCH/<run>/` (tmpfs,
    `/dev/shm/hakit` by default), its files copied into the run directory
-   once its containers are removed, every generator container runs with no
-   swap and as the runner's user, and a pod generator's directory is
-   memory-backed. A tmpfs page is charged to the memory of the container
-   that wrote it, so each limit holds the files its container writes beside
-   its process, and none grows with the run's calls: the SIPp UAC the kept
-   tails of its stat and error files, the exporter twin its
+   once its containers are removed, and every generator container runs with
+   no swap and as the runner's user. A tmpfs page is charged to the memory of
+   the container that wrote it, so each limit holds the files its container
+   writes beside its process, and none grows with the run's calls: the SIPp
+   UAC the kept tails of its stat and error files, the exporter twin its
    `errors.kept.log` (64 MiB at most) and its record buffer (100 MiB) in
-   512 MiB, a pod generator its emptyDir (512 MiB at most in 1536 MiB). The
+   512 MiB. A pod generator's directory is an emptyDir on the node's disk
+   (32 GiB at most; 100 calls/s write about 1 GiB of records an hour), so its
+   memory holds the process and its calls in flight alone: 256 MiB, plus
+   96 KiB a call for the calls the peak rate keeps in flight over ring, hold
+   and 2 s of setup, with half again as margin, at least 1024 MiB
+   (`params.memory_mib` sets it outright; a limit set alone is also the pod's
+   request, so the node must have it free). loadgen writes its records from one
+   thread off the call path, through a queue of 65 536 records, so a disk
+   stall delays no call; its message log (`--message-records`) likewise,
+   through a queue of 65 536 lines, a line lost counted in
+   `loadgen_message_records_dropped_total`. The
    SIPp UAC's records (about 0.5 KB a call) leave through a FIFO the runner
    makes in the working directory: the twin reads them out of the pipe into
    its bounded buffer and appends them to `records.jsonl` of the stream
@@ -825,7 +864,8 @@ made. A run profile joins the two.
    VictoriaLogs, whose count must grow once the stream's first calls could
    have ended, and each VictoriaMetrics selector of the lab's `live_series`
    (`HAKIT_LIVE_SERIES`, `;`-separated; the system under test's call gauge
-   by default), whose newest sample must be recent. One that stops updating
+   by default), whose newest sample over all its series must be recent, read
+   past VictoriaMetrics' latency offset. One that stops updating
    for three scrape intervals (for records, at least five calls of the
    stream's rate) is a `series_stale` integrity finding with the instant it
    was last fresh. An open incident window holds that count and a silence

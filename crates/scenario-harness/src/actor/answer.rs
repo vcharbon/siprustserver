@@ -14,10 +14,12 @@ use super::endpoint::{Disposition, ForkWinner};
 use super::facts::received_stream;
 use super::framing::{CarriesBody, Framing};
 use super::ledger::{ObligationKey, ObligationKind};
+use super::offer_rounds::Round;
 use super::pacing::Dwell;
 use super::provisional::reliable_allowed;
 use super::runner::{ActorState, ParkedRequest, PendingRejectAck};
 use super::script::scripted_wants_initial;
+use super::session::DialogKey;
 use super::state::Observation;
 use crate::agent::top_via_branch;
 use crate::{ServerTxn, StepError};
@@ -47,7 +49,7 @@ pub(super) fn arm_reject_final(st: &mut ActorState<'_>, uas: &ServerTxn, code: u
         Observation::RequestSent { key, detail: format!("{code} final awaiting hop-ACK") },
         Instant::now(),
     );
-    st.pending_reject_ack = Some(PendingRejectAck { key, call_id: call_id.to_string(), branch });
+    st.pending_reject_acks.push(PendingRejectAck { key, call_id: call_id.to_string(), branch });
 }
 
 /// The forking-UAS answer plan carried from the 18x emission to the moment the
@@ -76,13 +78,14 @@ impl ForkAnswer {
 }
 
 /// Send the non-2xx final `code` on the initial INVITE `uas`: the leg ends
-/// and the final awaits its hop-ACK.
+/// and the final awaits its hop-ACK; `retry_after` states its Retry-After.
 pub(super) async fn reject_initial(
     st: &mut ActorState<'_>,
     mut uas: ServerTxn,
     code: u16,
+    retry_after: Option<u32>,
 ) -> Result<(), StepError> {
-    uas.respond(code, reject_reason(code)).try_send().await?;
+    super::refusal::refusal(&mut uas, code, &[], retry_after).try_send().await?;
     arm_reject_final(st, &uas, code);
     st.obs.record(Observation::LegTerminated { leg: st.role }, Instant::now());
     st.scope.mark_terminated();
@@ -100,9 +103,9 @@ pub(super) async fn reject_initial(
 /// strands when the peer BYEs (`reinvite_gap = 0`) before a lost ack could be
 /// recovered. The `RejectFinal` obligation is deliberately preserved (it outlives
 /// the call on a REROUTE-abandoned leg — never a BYE — see its ledger doc). The
-/// `answered_reinvites` set is drained in lockstep for hygiene.
+/// rounds our 2xx opened are discharged with it.
 pub(super) fn discharge_on_teardown(st: &mut ActorState<'_>, now: Instant) {
-    st.answered_reinvites.clear();
+    st.rounds.discharge_answers();
     // A re-INVITE still pending outlives this actor: its endpoint ACKs a
     // non-2xx final crossing the BYE (RFC 3261 §17.1.1.3).
     st.sent_reinvite_txns.values().for_each(crate::InDialogTxn::abandon);
@@ -113,7 +116,7 @@ pub(super) fn discharge_on_teardown(st: &mut ActorState<'_>, now: Instant) {
 /// respond-200 path shared by the timed answer, the reactive re-INVITE/UPDATE
 /// arm, and the immediate-answer disposition. Always carries SDP on an
 /// answer-to-INVITE/UPDATE (never a bodyless 200, RFC 3264 §5); callers pass the
-/// media-resolved answer via [`ActorState::answer_body`].
+/// media-resolved answer via [`ActorState::uas_answer`].
 pub(super) async fn respond_200_sdp(
     uas: &mut ServerTxn,
     framing: Framing,
@@ -128,11 +131,14 @@ pub(super) async fn respond_200_sdp(
 /// must be ACKed — the mux/SUT retransmit heals a dropped leg, and the settle
 /// barrier holds the verdict until it does), and stamp the declared
 /// answer-sent feed. Shared by the timed answer and the immediate disposition.
+/// The 200 carries no description where a later exchange on the dialog changed
+/// the session its reliable provisional answered (RFC 3261 §13.2.1).
 ///
 /// A forking callee (`fork: Some`) answers under the WINNER fork's tag, or a
 /// fresh tag for an unrung winner (adopted as the txn's dialog tag, so
-/// `uas.dialog()` keys the confirmed dialog under it), then optionally emits a losing fork's LATE `200` (distinct tag on the
-/// same transaction — §13.2.2.4: the caller ACKs then BYEs it). Both 200s share
+/// `uas.dialog()` keys the confirmed dialog under it), then optionally owes a
+/// losing fork's LATE `200` ([`send_late_loser`], distinct tag on the same
+/// transaction — §13.2.2.4: the caller ACKs then BYEs it). Both 200s share
 /// the INVITE's CSeq, so the ONE answered-awaiting-ACK obligation covers them
 /// (the wire-level per-fork ACK completeness is the RFC audit's to judge).
 pub(super) async fn answer_initial_invite(
@@ -140,7 +146,6 @@ pub(super) async fn answer_initial_invite(
     mut uas: ServerTxn,
     fork: Option<ForkAnswer>,
 ) -> Result<(), StepError> {
-    let sdp = st.answer_body();
     let framing = st.media.framing();
     let offered = uas.request().sdp().is_some();
     let key = match fork.as_ref().map(|f| f.winner) {
@@ -154,23 +159,40 @@ pub(super) async fn answer_initial_invite(
         }
         None => Some(""),
     };
+    let carries =
+        key.is_none_or(|k| st.offers.final_carries(offered, k)) && !st.answer_superseded(&mut uas);
+    let sdp = carries.then(|| st.uas_answer(&mut uas, None));
     let mut ok = uas.respond(200, "OK");
-    if key.is_none_or(|k| st.offers.final_carries(offered, k)) {
+    if let Some(sdp) = &sdp {
         ok = ok.framed(framing, sdp);
     }
     ok.try_send().await?;
+    if !offered && sdp.is_some() {
+        let cseq = uas.request().cseq().seq();
+        st.rounds.open(DialogKey::of_uas(&mut uas, None), Round::OfferIn2xx, cseq);
+    }
     note_uas_answered(st, &uas);
     if let Some(loser) = fork.and_then(|f| f.loser_late_200) {
-        // The losing fork's LATE 200 — after the winner's, under the losing
-        // fork's own tag (the txn's sticky tag stays the winner's).
-        let mut late = uas.respond(200, "OK").with_to_tag(loser);
-        if st.offers.final_carries(offered, loser) {
-            late = late.framed(framing, sdp);
-        }
-        late.try_send().await?;
+        st.late_loser = Some(Box::new((uas, loser)));
     }
     st.feed.on_answer_sent.stamp(st.ctx);
     Ok(())
+}
+
+/// The losing fork's LATE 200 the answer left owed, once the winner's ACK
+/// arrived: under the losing fork's own tag on the same transaction, the
+/// txn's sticky tag staying the winner's (RFC 3261 §13.2.2.4).
+pub(super) async fn send_late_loser(st: &mut ActorState<'_>) -> Result<(), StepError> {
+    let Some(late) = st.late_loser.take() else { return Ok(()) };
+    let (mut uas, loser) = *late;
+    let framing = st.media.framing();
+    let offered = uas.request().sdp().is_some();
+    let sdp = st.offers.final_carries(offered, loser).then(|| st.uas_answer(&mut uas, Some(loser)));
+    let mut late = uas.respond(200, "OK").with_to_tag(loser);
+    if let Some(sdp) = &sdp {
+        late = late.framed(framing, sdp);
+    }
+    late.try_send().await
 }
 
 /// The bookkeeping a 2xx to a dialog-creating INVITE requires, response
@@ -190,6 +212,7 @@ pub(super) fn note_uas_answered(st: &mut ActorState<'_>, uas: &ServerTxn) {
     dialog.set_shared_cseq_dev(st.cseq_dev.clone());
     // A call that fails from here leaves the leg confirmed: teardown BYEs it,
     // as a UAS whose 2xx is never ACKed must (§13.3.1.4).
+    let key = ObligationKey::on_dialog(st.role, ObligationKind::ReInvite, cseq, dialog.local_tag());
     st.scope.set_confirmed(dialog.clone());
     st.dialogs.confirmed = Some(dialog);
     st.obs.record(
@@ -197,10 +220,7 @@ pub(super) fn note_uas_answered(st: &mut ActorState<'_>, uas: &ServerTxn) {
         now,
     );
     st.obs.record(
-        Observation::RequestSent {
-            key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),
-            detail: "answered 2xx awaiting ACK".to_string(),
-        },
+        Observation::RequestSent { key, detail: "answered 2xx awaiting ACK".to_string() },
         now,
     );
 }
@@ -227,6 +247,7 @@ pub(super) async fn apply_disposition(
     // from a previous initial (a reroute-retry to this actor) must not leak
     // into the policy snapshot. A retransmit re-inserts the same tags.
     st.early_provisionals.clear();
+    st.rerung = 0;
     st.unpracked.clear();
     st.offers.reset();
     st.ctx.anchor(&st.agent, "initialInvite", uas.request());
@@ -243,7 +264,7 @@ pub(super) async fn apply_disposition(
         }
         Disposition::RingThenAnswer { ring } => {
             uas.respond(180, "Ringing").try_send().await?;
-            st.early_provisionals.insert(String::new());
+            st.early_provisionals.sent(String::new());
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             st.pending_answer =
                 Some(Box::new(TimedAnswer { at: st.dwell(Dwell::Ring, ring), uas, fork: None }));
@@ -255,7 +276,7 @@ pub(super) async fn apply_disposition(
         // obligation).
         Disposition::RingThenSilent => {
             uas.respond(180, "Ringing").try_send().await?;
-            st.early_provisionals.insert(String::new());
+            st.early_provisionals.sent(String::new());
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             st.held_silent = Some(Box::new(uas));
         }
@@ -278,7 +299,6 @@ pub(super) async fn apply_disposition(
                         .to_string(),
                 });
             }
-            let sdp = st.answer_body();
             let framing = st.media.framing();
             let offered = uas.request().sdp().is_some();
             for tag in tags {
@@ -286,17 +306,18 @@ pub(super) async fn apply_disposition(
                     // RFC 3262 §3: each fork's reliable 183 carries its own RSeq
                     // space (RSeq:1 per early dialog) + the answer SDP.
                     st.offers.provisional_carries(offered, tag, true, true);
+                    let sdp = st.uas_answer(&mut uas, Some(tag));
                     uas.respond(183, "Session Progress")
                         .with_to_tag(tag)
                         .reliable(1)
-                        .framed(framing, sdp)
+                        .framed(framing, &sdp)
                         .try_send()
                         .await?;
                     st.unpracked.entry((*tag).to_string()).or_insert(now);
                 } else {
                     uas.respond(180, "Ringing").with_to_tag(tag).try_send().await?;
                 }
-                st.early_provisionals.insert((*tag).to_string());
+                st.early_provisionals.sent((*tag).to_string());
             }
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             let fork = ForkAnswer {
@@ -317,7 +338,7 @@ pub(super) async fn apply_disposition(
                 st.pending_answer = Some(Box::new(TimedAnswer { at, uas, fork: Some(fork) }));
             }
         }
-        Disposition::Reject(code) => reject_initial(st, uas, code).await?,
+        Disposition::Reject(code) => reject_initial(st, uas, code, None).await?,
         // RFC 3262: answer RELIABLY with a 183 (Require:100rel + RSeq:1 + the
         // answer SDP) and HOLD the INVITE txn — the 200 to the INVITE waits for
         // the PRACK (MUST-014, fired from the PRACK arm of `react_request`).
@@ -329,26 +350,30 @@ pub(super) async fn apply_disposition(
             if !reliable_allowed(&uas) =>
         {
             let offered = uas.request().sdp().is_some();
+            let sdp = st
+                .offers
+                .provisional_carries(offered, "", false, true)
+                .then(|| st.uas_answer(&mut uas, None));
             let mut r = uas.respond(183, "Session Progress");
-            if st.offers.provisional_carries(offered, "", false, true) {
-                r = r.framed(st.media.framing(), st.answer_body());
+            if let Some(sdp) = &sdp {
+                r = r.framed(st.media.framing(), sdp);
             }
             r.try_send().await?;
-            st.early_provisionals.insert(String::new());
+            st.early_provisionals.sent(String::new());
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             answer_initial_invite(st, uas, None).await?;
         }
         Disposition::ReliableAnswer | Disposition::ReliableAnswerEarlyUpdate => {
-            let sdp = st.answer_body();
             let framing = st.media.framing();
             st.offers.provisional_carries(uas.request().sdp().is_some(), "", true, true);
+            let sdp = st.uas_answer(&mut uas, None);
             uas.respond(183, "Session Progress")
                 .reliable(1)
-                .framed(framing, sdp)
+                .framed(framing, &sdp)
                 .try_send()
                 .await?;
             st.unpracked.insert(uas.dialog().local_tag().to_string(), now);
-            st.early_provisionals.insert(String::new());
+            st.early_provisionals.sent(String::new());
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             st.pending_prack_answer = Some(Box::new(uas));
         }
@@ -387,17 +412,5 @@ pub(super) fn provisional_reason(status: u16) -> &'static str {
         180 => "Ringing",
         183 => "Session Progress",
         _ => "Progress",
-    }
-}
-
-/// The stock reason phrase for a rejection disposition's status code.
-pub(super) fn reject_reason(code: u16) -> &'static str {
-    match code {
-        486 => "Busy Here",
-        603 => "Decline",
-        487 => "Request Terminated",
-        480 => "Temporarily Unavailable",
-        504 => "Server Time-out",
-        _ => "Error",
     }
 }

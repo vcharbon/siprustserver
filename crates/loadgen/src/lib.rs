@@ -29,6 +29,8 @@
 //!   [`MixEntry`] is built from.
 //! - [`driver`] — the CPS governor + max-in-flight semaphore + per-call
 //!   `catch_unwind` boundary + [`scope`]-based teardown.
+//! - `settlement` — a finished call, from its Load body's return to its
+//!   facts freed: hold or settle in place, audit, class, record.
 //! - [`app`] — the whole CLI application ([`app::main`]) behind the
 //!   [`app::Product`] seam: a product names its bin, adds its flags and builds
 //!   the [`ShapeRegistry`] they select, so its load bin is one line (the
@@ -60,8 +62,8 @@ pub mod ctx;
 pub mod driver;
 #[cfg(test)]
 mod driver_future_size;
-mod failed_call;
 mod hist;
+mod loss_store;
 mod metrics_server;
 mod mix_entry;
 pub mod mux;
@@ -70,13 +72,18 @@ pub mod rate;
 pub mod report;
 pub mod scenarios;
 pub mod scope;
+mod settlement;
+mod timers;
 pub mod waiver;
 
 pub use case::{DwellOverrides, LoadCase, ResolvedCall};
 pub use catalogue::CATALOGUE;
-pub use class::{CallOutcome, ResultClass};
+pub use class::{CallOutcome, Panicked, ResultClass};
 pub use ctx::{CallCtx, CallEnv, CoreIdentity, CorrelationStamp};
-pub use driver::{CallConfig, CallTuning, Driver, DriverCfg, MuxTransport};
+pub use driver::{
+    CallConfig, CallTuning, Driver, DriverCfg, FaultSeed, LossViews, MuxTransport, OneCall,
+};
+pub use loss_store::loss_fact_store;
 pub use metrics_server::{serve_metrics, serve_metrics_on, LiveReport, MetricsSurface};
 pub use mix_entry::MixEntry;
 pub use mux::{
@@ -84,7 +91,7 @@ pub use mux::{
     EndpointSpec, Exchange, LegInfo, LegPicker, MuxCore, Role, RttSink, TargetedDrop,
 };
 pub use rate::{Governor, RateHandle};
-pub use report::{CallEvidence, Reporter, ReporterCfg, SERIES_TICK};
+pub use report::{CallEvidence, JudgeBytes, JudgeTally, Reporter, ReporterCfg, SERIES_TICK};
 // The machine-readable run index (`load-result.json`) the reporter writes, from
 // the e2e axis data model. Re-exported so the CLI/tests use
 // one path (`loadgen::LoadRunIndex`) without a direct e2e-model dependency.

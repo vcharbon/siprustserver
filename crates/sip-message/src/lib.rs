@@ -29,6 +29,7 @@
 )]
 
 mod access;
+mod base64_text;
 pub mod capture;
 pub mod char_class;
 mod checked;
@@ -48,7 +49,10 @@ pub mod types;
 pub mod datagram;
 pub mod dead_notice;
 pub mod deviation;
+mod digest;
+pub use digest::body_digest;
 pub mod emergency;
+pub mod exchange;
 pub mod generators;
 pub mod hops;
 pub mod info_package;
@@ -61,6 +65,7 @@ pub mod param_codec;
 pub mod payload;
 #[cfg(feature = "sniff")]
 pub mod preparse;
+pub mod probe_signature;
 pub mod projection;
 pub mod received;
 pub mod remote_target;
@@ -69,6 +74,7 @@ pub mod sdp_answer;
 pub mod sdp_diff;
 pub mod sdp_doc;
 pub mod sdp_form;
+pub mod sdp_layout;
 mod sdp_octets;
 pub mod sdp_session;
 pub mod sdp_text;
@@ -86,16 +92,17 @@ pub mod write_check;
 /// The body and image type the public surface hands out and takes back.
 pub use bytes::Bytes;
 pub use deviation::{
-    Automatic, CseqDeviation, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic, DeviationError,
+    Automatic, AutomaticHold, CseqDeviation, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic,
+    DeviationError,
 };
-pub use error::SipParseError;
+pub use error::{RefusalAnswer, SipParseError};
 /// Header identity and the one ownership table (ADR-0025).
 pub use header::{canonical_header_items, header_forms_equivalent, HeaderClass, HeaderName};
 pub use method::Method;
 pub use multipart::{
     attach as attach_parts, compose as compose_multipart, decompose as decompose_multipart,
-    description_entity, entity_parts, head_sdp_range, is_entity_header, sdp_range, Attached,
-    Composed, LocatedPart, MultipartError, MultipartPart,
+    description_at, description_entity, detach as detach_description, entity_parts, head_sdp_range,
+    is_entity_header, sdp_range, Composed, DescriptionAt, LocatedPart, MultipartPart,
 };
 /// RFC 3261 §7.3.3 compact-form expansion, probed one name at a time.
 pub use parser::custom::compact_forms::compact_form_canonical;
@@ -122,7 +129,8 @@ pub use sdp_diff::sdp_media_equivalent;
 pub use sdp_doc::{
     canonical_rtpmap, direction_of, extract_cryptos, extract_direction, extract_fmtps,
     extract_format_list, extract_rtpmaps, is_non_zero_int_or_real, media_line, parse_origin,
-    parse_sdp_body, ptime_value, stated_direction, MediaLine, SdpDirection, SdpDoc, SdpOrigin,
+    parse_origin_value, parse_sdp_body, ptime_value, stated_direction, MediaLine, SdpDirection,
+    SdpDoc, SdpOrigin,
 };
 /// A description serialized by the stack itself: canonical attribute order,
 /// the direction always stated.
@@ -130,9 +138,10 @@ pub use sdp_form::canonical_form;
 /// One party's session across a dialog whose description author changes (RFC 3264 §8):
 /// it cuts a description at its `m=` lines byte for byte and reads every value
 /// through `sdp_doc`.
+pub use sdp_layout::{answer_layout, held_layout, Layout};
 pub use sdp_session::{
-    in_author_order, restate_session, restate_session_again, stamp_session, under_origin, Restated,
-    StatedSession,
+    in_author_order, restate, stamp_session, under_origin, AuthorOrdered, OriginLine, Placement,
+    Restated, StatedSession, Undescribed,
 };
 pub use serializer::{message_summary, serialize, sip_summary};
 pub use sip_str::{SharedText, SipStr};

@@ -60,6 +60,7 @@ mod shared {
             leg_id: "a".into(),
             body: Some(Body::from_leg(super::BOB_2.as_bytes().to_vec(), b)),
             add_headers: vec![],
+            retry_refused: false,
         })
     }
 
@@ -70,6 +71,7 @@ mod shared {
             leg_id: b,
             body: Some(Body::from_leg(super::ALICE_2.as_bytes().to_vec(), "a")),
             add_headers: vec![],
+            retry_refused: false,
         })
     }
 }

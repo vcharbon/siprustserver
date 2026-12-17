@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use sip_message::header::HeaderName;
-use sip_message::{SipParser, ToolReading};
+use sip_message::ToolReading;
 
 use crate::callfacts;
 use crate::doc::{FlowsDoc, Identities, EMIT_SCHEMA_VERSION};
@@ -49,8 +49,11 @@ impl EnrichOptions {
 
 /// Recompute `doc`'s schema version and every derived field.
 ///
-/// Fails loudly on a message whose bytes no longer parse: a document that
-/// cannot be re-derived must not be emitted with a stale enrichment.
+/// A message whose body alone does not read as its type says is derived from
+/// its head, its body recorded unreadable with the reason
+/// ([`MsgJson::body_unreadable`](crate::doc::MsgJson::body_unreadable)). Fails
+/// loudly on a message whose head does not parse: a document that cannot be
+/// re-derived must not be emitted with a stale enrichment.
 pub fn enrich(doc: &mut FlowsDoc, opts: &EnrichOptions) -> Result<(), String> {
     doc.schema = EMIT_SCHEMA_VERSION;
     doc.emit_headers = opts.headers.iter().map(|h| h.as_wire_str().to_string()).collect();
@@ -58,8 +61,10 @@ pub fn enrich(doc: &mut FlowsDoc, opts: &EnrichOptions) -> Result<(), String> {
     for (li, leg) in doc.legs.iter_mut().enumerate() {
         for (mi, msg) in leg.msgs.iter_mut().enumerate() {
             let raw = msg.payload.bytes().map_err(|e| at(li, mi, &e))?;
-            let parsed = opts.reading.parse(&raw).map_err(|e| at(li, mi, &e.reason))?;
+            let (parsed, unread) =
+                opts.reading.parse_body_aside(&raw).map_err(|e| at(li, mi, &e.reason))?;
             msgfacts::apply(&parsed, &opts.headers, msg);
+            msg.body_unreadable = unread.map(|refusal| refusal.reason);
         }
         callfacts::mark_repeats(leg);
     }
@@ -87,6 +92,7 @@ pub fn strip(doc: &mut FlowsDoc) {
             msg.replaces = None;
             msg.refer_to = None;
             msg.body = None;
+            msg.body_unreadable = None;
         }
     }
     for group in &mut doc.groups {
@@ -265,5 +271,120 @@ Content-Length: 0\r\n\r\n";
         let again = enrich_str(&serde_json::to_string(&marked).unwrap(), &opts).unwrap();
         let back: FlowsDoc = serde_json::from_str(&again).unwrap();
         assert_eq!(back.rewritten.as_deref(), Some("anonymised"));
+    }
+
+    /// The 200 of [`OK`] carrying a `multipart/mixed` body whose second part
+    /// states `Content-Length: <stated>` over the two bytes it frames.
+    fn ok_with_parts(stated: &str) -> String {
+        let body = format!(
+            "--b1\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n\
+--b1\r\nContent-Type: application/isup\r\nContent-Length: {stated}\r\n\r\nab\r\n--b1--\r\n"
+        );
+        format!(
+            "SIP/2.0 200 OK\r\nContact: <sip:fixture@192.0.2.98>\r\n\
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK1\r\n\
+From: <sip:001555900@h>;tag=f1\r\n\
+To: <sip:+1555123@h>;tag=t1\r\n\
+Call-ID: enrich-1\r\n\
+CSeq: 1 INVITE\r\n\
+Content-Type: multipart/mixed;boundary=b1\r\n\
+Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// [`doc`] serialized with its 200 replaced by `raw`, enriched again.
+    fn enriched_with_ok(raw: &str) -> Result<serde_json::Value, String> {
+        enriched_with_ok_under(raw, ToolReading::plain_rfc())
+    }
+
+    /// [`enriched_with_ok`] under `reading`.
+    fn enriched_with_ok_under(
+        raw: &str,
+        reading: ToolReading,
+    ) -> Result<serde_json::Value, String> {
+        let opts = EnrichOptions::with_headers(&["X-Api-Call"], reading);
+        let mut value = serde_json::to_value(doc()).unwrap();
+        value["legs"][0]["msgs"][1]["raw"] = serde_json::json!(raw);
+        let out = enrich_str(&value.to_string(), &opts)?;
+        Ok(serde_json::from_str(&out).unwrap())
+    }
+
+    /// A body that does not read as its type says (RFC 2046 §5.1: a part
+    /// field off its grammar) is recorded on its message with the reason; the
+    /// message's head and every other message still enrich, and no part of
+    /// that body is located. Stripping clears the record.
+    #[test]
+    fn a_body_that_does_not_read_is_recorded_on_its_message_and_the_rest_enriches() {
+        let out = enriched_with_ok(&ok_with_parts("xx"))
+            .expect("one unreadable body leaves the document enriched");
+        let ok = &out["legs"][0]["msgs"][1];
+        let reason = ok["body_unreadable"].as_str().expect("the unreadable body is recorded");
+        assert!(reason.contains("Content-Length"), "{reason}");
+        assert_eq!(ok["via"][0]["branch"], "z9hG4bK1", "the head enriches: {ok}");
+        assert_eq!(ok["body"]["content_type"], "multipart/mixed", "{ok}");
+        assert!(ok["body"].get("parts").is_none(), "no part is located: {ok}");
+        assert_eq!(out["legs"][0]["msgs"][0]["identities"]["to"]["digits"], "1555123");
+        assert!(out["legs"][0]["msgs"][0].get("body_unreadable").is_none());
+        assert_eq!(out["groups"][0]["final_status"], 200);
+        let mut stripped: FlowsDoc = serde_json::from_value(out).unwrap();
+        strip(&mut stripped);
+        let value = serde_json::to_value(&stripped).unwrap();
+        assert!(value["legs"][0]["msgs"][1].get("body_unreadable").is_none(), "{value}");
+    }
+
+    /// A multipart body that reads is located part by part and carries no record.
+    #[test]
+    fn a_body_that_reads_is_located_and_carries_no_record() {
+        let out = enriched_with_ok(&ok_with_parts("2")).expect("the document enriches");
+        let ok = &out["legs"][0]["msgs"][1];
+        assert!(ok.get("body_unreadable").is_none(), "{ok}");
+        assert_eq!(ok["body"]["parts"].as_array().map(Vec::len), Some(2), "{ok}");
+    }
+
+    /// A message whose head does not read still fails the document: only a
+    /// body is set aside.
+    #[test]
+    fn a_head_that_does_not_read_still_fails_the_document() {
+        let raw = ok_with_parts("2").replace("CSeq: 1 INVITE", "CSeq: x INVITE");
+        let refused = enriched_with_ok(&raw).expect_err("a head that does not read fails");
+        assert!(refused.starts_with("leg 0 msg 1: "), "{refused}");
+    }
+
+    /// A body under a head that states no Content-Type breaks a rule of the
+    /// head (RFC 3261 §20.15), not the body's own reading: it fails the
+    /// document.
+    #[test]
+    fn an_untyped_body_fails_the_document() {
+        let raw = ok_with_parts("2").replace("Content-Type: multipart/mixed;boundary=b1\r\n", "");
+        let refused = enriched_with_ok(&raw).expect_err("an untyped body fails");
+        assert!(refused.starts_with("leg 0 msg 1: "), "{refused}");
+        assert!(refused.contains("no Content-Type"), "{refused}");
+    }
+
+    /// A `multipart/…` type that states no boundary is a Content-Type line
+    /// that reads over a body that does not (RFC 2046 §5.1.1): the body is
+    /// recorded unreadable and the document enriches.
+    #[test]
+    fn a_multipart_type_with_no_boundary_records_its_body_unreadable() {
+        let raw = ok_with_parts("2").replace("multipart/mixed;boundary=b1", "multipart/mixed");
+        let out = enriched_with_ok(&raw).expect("the document enriches");
+        let ok = &out["legs"][0]["msgs"][1];
+        let reason = ok["body_unreadable"].as_str().expect("the unreadable body is recorded");
+        assert!(reason.contains("no boundary"), "{reason}");
+    }
+
+    /// A message past the reading's datagram bound fails the document, even
+    /// when only its body does not read.
+    #[test]
+    fn a_message_past_the_datagram_bound_fails_the_document() {
+        let padding = format!("Subject: {}\r\nCall-ID", "s".repeat(200));
+        let raw = ok_with_parts("xx").replace("Call-ID", &padding);
+        let bound = raw.len() - 1;
+        assert!(INVITE.len() <= bound, "only the 200 is past the bound");
+        let reading = ToolReading::stated(&format!("max-datagram = {bound}\n")).expect("reads");
+        let refused = enriched_with_ok_under(&raw, reading).expect_err("past the bound fails");
+        assert!(refused.starts_with("leg 0 msg 1: "), "{refused}");
+        assert!(refused.contains("exceeds the reading's bound"), "{refused}");
     }
 }

@@ -20,15 +20,17 @@ fn partition_strat() -> impl Strategy<Value = Partition> {
 }
 
 fn frame_strat() -> impl Strategy<Value = Frame> {
-    let pull =
-        (any::<u16>(), ".*", proptest::option::of(".*"), partition_strat(), watermark_strat())
-            .prop_map(|(proto_ver, caller, identity, partition, since)| Frame::PullRequest {
-                proto_ver,
-                caller,
-                identity,
-                partition,
-                since,
-            });
+    let pull = (
+        any::<u16>(),
+        ".*",
+        ".*",
+        proptest::option::of(".*"),
+        partition_strat(),
+        watermark_strat(),
+    )
+        .prop_map(|(proto_ver, caller, server, identity, partition, since)| {
+            Frame::PullRequest { proto_ver, caller, server, identity, partition, since }
+        });
 
     let data = (
         watermark_strat(),
@@ -41,7 +43,7 @@ fn frame_strat() -> impl Strategy<Value = Frame> {
         any::<i64>(),
         proptest::collection::vec(".*", 0..5),
         proptest::option::of(proptest::collection::vec(any::<u8>(), 0..256)),
-        any::<bool>(),
+        (any::<bool>(), any::<bool>()),
         proptest::option::of(".*"),
     )
         .prop_map(
@@ -56,7 +58,7 @@ fn frame_strat() -> impl Strategy<Value = Frame> {
                 origin_now_ms,
                 indexes,
                 body,
-                answered,
+                (answered, discharged),
                 incarnation,
             )| {
                 Frame::Data {
@@ -72,11 +74,13 @@ fn frame_strat() -> impl Strategy<Value = Frame> {
                     body: body.map(|b| Arc::from(b.as_slice())),
                     answered,
                     incarnation,
+                    discharged,
                 }
             },
         );
 
-    let noop = watermark_strat().prop_map(|at| Frame::Noop { at });
+    let noop = (watermark_strat(), any::<u64>())
+        .prop_map(|(at, router_age_ms)| Frame::Noop { at, router_age_ms });
 
     let reset = ".*".prop_map(|reason| Frame::ResetToBootstrap { reason });
 

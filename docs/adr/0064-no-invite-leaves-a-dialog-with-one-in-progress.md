@@ -4,7 +4,8 @@
 
 **Owner:** `crates/b2bua-core/src/rules/actions/mod.rs` (`invite_may_leave`), its callers in
 `originate.rs` (`send_reinvite`, `send_request_to_leg`) and `relay_request.rs`;
-`crates/call/src/helpers/dialog.rs` (`invite_in_progress`).
+`crates/call/src/helpers/dialog.rs` (`invite_in_progress`, `invite_glare`);
+`crates/b2bua-sdk/src/open_offer.rs` (§4).
 
 ## Context
 
@@ -58,15 +59,17 @@ final and ACK, and asks then.
 
 ### §3 Every producer waits on its own
 
-The transfer realign and the release reroute ACK the answer that calls for their re-INVITE
-earlier in the same action list. The early-media promotion's resync is called for by the
+The release reroute ACKs the answer that calls for its re-INVITE earlier in the same action
+list. The transfer realign holds the ACK of the target's offering 2xx until the originator
+answers the a-realign (ADR-0074). The early-media promotion's resync is called for by the
 callee's 200, which may overtake the caller's ACK of the promoted 200: the resync then waits
 in the promotion's state (`PendingResync`) and leaves on that ACK (`promote-resync-on-a-ack`).
 The transfer's a-realign, due while the originator's dialog awaits an ACK, waits the same way
 in the transfer state and leaves on that ACK (`transfer-a-realign-on-ack`), bounded by its
-re-INVITE watchdog. The ACK is hers, of a 2xx this side sent her, or her peer's, of her 2xx to
-his re-INVITE, which this side relays to her. The release reroute's a-realign waits the same
-way in the reroute state (`reroute-a-realign-on-ack`), bounded by the reroute guard. Until the
+re-INVITE watchdog. The ACK is hers, of a 2xx this side sent her or of its refusal of her
+re-INVITE (§5), or her peer's, of her 2xx to his re-INVITE, which this side relays to her.
+The release reroute's a-realign waits the same way in the reroute state
+(`reroute-a-realign-on-ack`), bounded by the reroute guard. Until the
 a-realign leaves, no response of hers answers it. A refusal met later is a rule defect,
 ticketed on its own.
 
@@ -74,6 +77,45 @@ Neither the transfer's nor the reroute's a-realign waits for a re-INVITE of the 
 own that is still relayed and unanswered when it is due: that realign is refused, the transfer
 rolls back when its re-INVITE watchdog fires, and the reroute ends the call when its guard
 fires.
+
+### §4 An unanswered offer holds its dialog for the peer's offers
+
+An offer this stack sent on a dialog, relayed or its own, in an INVITE, an UPDATE or a PRACK,
+holds that dialog until the peer answers it (RFC 3264 §4). The peer's UPDATE offer on it draws
+491 (RFC 3311 §5.2) and its re-INVITE draws 491 as glare (`open_offer`, `invite_glare`); a
+bodiless UPDATE is still relayed. An offer of this stack's own holds the dialog it rides for the
+other party too: that party's offer, which would be relayed onto it, draws the same 491. Of the
+UPDATEs and PRACKs on that dialog the guard reads this stack's own only: a relayed UPDATE
+there still unanswered draws the other party's UPDATE a 500 (RFC 3311 §5.2), and holds
+nothing else. A description in any other method offers nothing. The executor does not refuse this stack's own re-INVITE
+toward a party whose UPDATE offer it relayed and has not answered; a rule asking for one is
+owed the wait for that final, which §3's producers do not make (they wait for an ACK only).
+
+### §5 A refusal awaiting its ACK holds this side's own INVITE
+
+A final of 300 or more this side sends to the peer's INVITE on a confirmed dialog leaves its
+server transaction Completed until the peer's ACK confirms it (RFC 3261 §17.2.1), and until
+then this side initiates no INVITE there (§14.1 rule 2). The turn that sends it notes it on
+the dialog (`Dialog::refused_invite`, `call::helpers::refusal_unacknowledged`); the router sends
+a final so noted through `send_refusal_awaiting_ack`, whose transaction hands that ACK up once.
+The ACK of any other non-2xx final, the router's own included, ends at its transaction. The
+dialog gate marks the ACK naming the noted refusal (`Resolved::acked_refusal`), and it clears
+the note before any rule reads it; a turn past Timer H drops the note. Only a rule matching
+with `taking_refusal_acks` sees that ACK: `relay-ack`, which absorbs it, and the rules
+releasing what waits on it. A rule written for the ACK of a 2xx never sees it.
+
+The peer's next INVITE meets no glare for it, and the executor does not refuse this side's
+re-INVITE for it. A re-INVITE taking retries (ADR-0075) asked while the note stands waits
+unsent as a retry does, on `ReinviteRetry`: the core's re-INVITE retry and the promotion's
+resync are snoozed 100 ms at a time, the note dropped on each snooze past Timer H, and leave
+on the first snooze after the ACK or Timer H. The transfer's and the release reroute's
+a-realign wait for that ACK in their own state (§3), and so does a service's re-INVITE.
+
+A node lost after the ACK reached it and before its turn replicated leaves the note to Timer H
+on the node taking over, which has no transaction to repeat the refusal. A re-INVITE waiting
+on `ReinviteRetry` then leaves at Timer H; one waiting in a rule's state for an ACK that never
+comes is ended by what ends that rule's treatment: the transfer's a-realign by its re-INVITE
+watchdog, the release reroute's by its guard, a service's by its own.
 
 ## Consequences
 

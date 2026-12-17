@@ -223,18 +223,6 @@ fn final_status(at_us: u64, status: u16, cseq: u32, to_tag: &str) -> Msg {
     msg(at_us, UAS, UAC, Kind::Response { status }, cseq, Some(to_tag), head)
 }
 
-/// The UAC's CANCEL of its INVITE.
-fn cancel(at_us: u64, cseq: u32) -> Msg {
-    let head = format!(
-        "CANCEL sip:bob@h SIP/2.0\r\nMax-Forwards: 70\r\nFrom: <sip:a@h>;tag=fa\r\nTo: <sip:b@h>\r\n\
-             CSeq: {cseq} CANCEL\r\nContent-Length: 0\r\n\r\n"
-    );
-    let mut m =
-        msg(at_us, UAC, UAS, Kind::Request { method: "CANCEL".to_string() }, cseq, None, head);
-    m.cseq_method = "CANCEL".to_string();
-    m
-}
-
 /// RFC 3262 §4: a CANCEL does not end the INVITE transaction, so a reliable
 /// provisional taken after it, the final still a window away, is owed its
 /// PRACK — in an open observation and a closed one alike.

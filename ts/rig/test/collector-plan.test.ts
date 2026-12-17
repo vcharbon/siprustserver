@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import * as Collection from "../src/collection.js"
 import type * as Collector from "../src/collector.js"
 import * as CollectorPlan from "../src/collector-plan.js"
+import * as CollectorRun from "../src/collector-run.js"
 import type * as Lanes from "../src/lanes.js"
 import * as RigPath from "../src/rig-path.js"
 import { SAMPLES } from "./collectors.js"
@@ -116,6 +117,47 @@ describe("the collectors a batch runs", () => {
     const tuned = CollectorPlan.batchPlanOf(rig, wiring(lane, { tidy: { poll_s: 5 } }), "/b", "/b")
     expect(excluded.map((instance) => instance.id)).not.toContain("tidy")
     expect(tuned.find((instance) => instance.id === "tidy")?.params).toEqual({ poll_s: 5 })
+  })
+
+  it("leaves out a collector whose every check its lane does not make, a required one included, and runs one it makes some of", async () => {
+    const rig = await samples()
+    const notChecked = new Map([["tidy", "no tidy view"], ["records", "no record source"], ["lab-reachable", "no lab view"]])
+    const lane: Lanes.Loaded = { ...laneOf("a", { [STORE]: "targets/x.toml" }), notChecked }
+    const ids = CollectorPlan.batchPlanOf(rig, lane, "/b", "/b").map((instance) => instance.id)
+    expect(ids).not.toContain("tidy")
+    expect(ids).not.toContain("required-blind")
+    expect(ids, "it answers count too").toContain("failing-collect")
+    const partly = CollectorPlan.batchPlanOf(rig, lane, "/b", "/b").find((instance) => instance.id === "failing-collect")
+    expect(partly?.notChecked, "its lines of records not-checked").toEqual(notChecked)
+    const judged = { ...partly!, judge: { name: "records-judge" } as CollectorRun.Instance["judge"] }
+    const entry = (label: string): CollectorRun.Collected => ({
+      label,
+      scope: { verifications: [{ name: "records", source: "records-judge", answer: "fail" }], attachments: [] },
+      cells: new Map(),
+      keyed: [],
+      assigned: [],
+      keys: []
+    })
+    const rewritten = CollectorRun.scopeNotChecked([entry("failing-collect"), entry("judge records-judge of failing-collect"), entry("exports x")], [judged])
+    expect(rewritten.map((one) => one.scope.verifications.map((line) => `${one.label}: ${line.answer}`))).toEqual([
+      ["failing-collect: not-checked"],
+      ["judge records-judge of failing-collect: not-checked"],
+      ["exports x: fail"]
+    ])
+    expect(CollectorPlan.notCheckedNamesOn(rig, lane, ["tidy", "failing-collect", "records"])).toEqual(["tidy", "records"])
+  })
+
+  it("lists a check its lanes do not make in the scopes its lines stand in, where every lane states it", async () => {
+    const rig = await samples()
+    const notChecked = new Map([["tidy", "a"], ["copy", "b"], ["lab-reachable", "c"], ["job-plain", "d"], ["in-process", "e"]])
+    const lane: Lanes.Loaded = { ...laneOf("a"), notChecked }
+    const namesIn = (lanes: ReadonlyArray<Lanes.Loaded>, scope: Collector.Scope) => [...CollectorPlan.notCheckedIn(rig, lanes, scope).keys()]
+    expect(namesIn([lane], "cell"), "a cell's: no pre-check's nor scope-only one's").toEqual(["tidy", "job-plain", "in-process"])
+    expect(namesIn([lane], "batch")).toEqual(["tidy", "copy", "lab-reachable"])
+    expect(namesIn([lane], "job")).toEqual(["job-plain"])
+    expect(namesIn([lane, { ...laneOf("b"), notChecked: new Map([["job-plain", "f"]]) }], "job")).toEqual(["job-plain"])
+    expect(namesIn([lane, laneOf("b")], "job"), "a lane of the job makes it").toEqual([])
+    expect(CollectorPlan.notCheckedIn(rig, [lane], "job").get("job-plain"), "the first lane's reason").toBe("d")
   })
 })
 

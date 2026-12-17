@@ -8,18 +8,18 @@
  * documents and `source-actor-ack-not-captured` refused about one, and a table
  * that lists only what fired shows neither.
  *
- * Three readings, from where each is DURABLE. Refusals come off the session
+ * Two readings, from where each is DURABLE. Refusals come off the session
  * tree's `excluded.json`, which the cut writes and retention never touches, so
  * it is the standing cut entire. Delta and bless counts come off
  * `run_rule_hits`, because a bundle survives only while it is a (capture,
  * lane)'s latest or last-green one and a reading taken from disk answers for
- * the survivors alone. Declarations come off the standing cut's own documents.
+ * the survivors alone.
  *
  * Every count carries the population it was taken over. A rule reading zero on
  * a population nothing measured is not a finding, and the two must not be told
  * apart by eye.
  */
-import { Declared, RuleHits, Runs } from "@sip/store"
+import { RuleHits, Runs } from "@sip/store"
 import * as Context from "effect/Context"
 import { Effect, Layer } from "effect"
 import { FileSystem } from "effect/FileSystem"
@@ -89,8 +89,6 @@ export interface Population {
   readonly standingRuns: number
   /** Those of them whose per-rule counts were recorded. */
   readonly measuredRuns: number
-  readonly cutCaptures: number
-  readonly cutCases: number
 }
 
 /** The last cheap-falsifier pass, where one left a report. */
@@ -145,7 +143,6 @@ export const layer = Layer.effect(
     const pack = yield* SitePack.Service
     const runs = yield* Runs.Service
     const ruleHits = yield* RuleHits.Service
-    const declared = yield* Declared.Service
 
     const readJson = (file: string) =>
       fs.readFileString(file).pipe(
@@ -221,7 +218,7 @@ export const layer = Layer.effect(
 
     /** The bucket every family's headline count is read from. */
     const HEADLINE: Readonly<Record<string, ReadonlyArray<string>>> = {
-      delta: ["accepted", "known-bug", "unlisted", "unknown"],
+      delta: ["accepted", "known-bug", "declared", "unlisted", "unknown"],
       bless: ["fired"]
     }
 
@@ -237,9 +234,7 @@ export const layer = Layer.effect(
             refusalCaptures: 0,
             refusalRecords: 0,
             standingRuns: 0,
-            measuredRuns: 0,
-            cutCaptures: 0,
-            cutCases: 0
+            measuredRuns: 0
           },
           rows: []
         } satisfies RulesView
@@ -252,10 +247,6 @@ export const layer = Layer.effect(
       const coverage = yield* ruleHits.standingCoverage(lane).pipe(
         Effect.orElseSucceed(() => ({ runs: 0, measured: 0 }))
       )
-      const declarations = yield* declared.declared.pipe(Effect.orElseSucceed(() => []))
-      const population = yield* declared.population.pipe(
-        Effect.orElseSucceed(() => ({ captures: 0, cases: 0 }))
-      )
 
       const byRule = new Map<string, Array<RuleHits.Total>>()
       for (const total of totals) {
@@ -264,7 +255,6 @@ export const layer = Layer.effect(
         at.push(total)
         byRule.set(key, at)
       }
-      const declaredBy = new Map(declarations.map((d) => [d.rule, d]))
 
       const rows: Array<RuleRow> = entries.map((entry) => {
         const buckets = (byRule.get(`${entry.family} ${entry.id}`) ?? []).map((total) => ({
@@ -288,11 +278,6 @@ export const layer = Layer.effect(
           hits = refused?.hits ?? 0
           cells = refused?.captures.size ?? 0
           samples.push(...(refused?.samples ?? []))
-        }
-        if (entry.family === "declaration") {
-          const held = declaredBy.get(entry.id)
-          hits = held?.entries ?? 0
-          cells = held?.cases ?? 0
         }
         const standing: Standing = hits > 0
           ? "measured"
@@ -379,9 +364,7 @@ export const layer = Layer.effect(
           refusalCaptures: refusals.captures,
           refusalRecords: refusals.records,
           standingRuns: coverage.runs,
-          measuredRuns: coverage.measured,
-          cutCaptures: population.captures,
-          cutCases: population.cases
+          measuredRuns: coverage.measured
         },
         ...(offTier === undefined ? {} : { offTierPass: offTier.pass }),
         rows

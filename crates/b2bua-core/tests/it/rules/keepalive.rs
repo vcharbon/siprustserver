@@ -150,9 +150,9 @@ fn a_keepalive_re_armed_at_zero_fires_one_interval_out() {
     assert!(id_gen.notes.defects().is_empty(), "{:?}", id_gen.notes.defects());
 }
 
-/// `Rung`, `NotifyAnswerCap` and `HeldAnswer` are the framework's: neither
-/// message cap counts their fires, so a rule's arm of one is dropped as a
-/// defect (ADR-0057 §1).
+/// `Rung`, `NotifyAnswerCap`, `HeldAnswer` and `ReinviteRetry` are the
+/// framework's: neither message cap counts their fires, so a rule's arm of
+/// one is dropped as a defect (ADR-0057 §1).
 #[test]
 fn a_rule_arming_a_framework_timer_is_refused() {
     let config = B2buaConfig::default();
@@ -165,6 +165,7 @@ fn a_rule_arming_a_framework_timer_is_refused() {
         TimerKey::obligation(TimerType::Rung, obligation),
         TimerKey::call(TimerType::NotifyAnswerCap),
         TimerKey::call(TimerType::HeldAnswer),
+        TimerKey::leg(TimerType::ReinviteRetry, "a"),
     ] {
         let mut id_gen = scope(0x65);
         let mut exec = executor(&config, &mut id_gen);

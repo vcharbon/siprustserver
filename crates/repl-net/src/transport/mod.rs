@@ -29,7 +29,7 @@ use std::net::SocketAddr;
 
 use async_trait::async_trait;
 
-use crate::framing::{frame_with_len_prefix, MAX_FRAME_LEN};
+use crate::framing::MAX_FRAME_LEN;
 use crate::Frame;
 
 pub use real::RealReplicationNetwork;
@@ -110,7 +110,53 @@ pub fn payload(frame: &Frame) -> Result<Vec<u8>, SendError> {
 /// `frame` encoded and length-prefixed, as a connection writes it; one that
 /// does not encode or frame is [`SendError::Unencodable`].
 pub fn wire_bytes(frame: &Frame) -> Result<Vec<u8>, SendError> {
-    frame_with_len_prefix(&payload(frame)?).map_err(|e| SendError::Unencodable(e.to_string()))
+    let mut wire = Vec::new();
+    append_wire_bytes(frame, &mut wire)?;
+    Ok(wire)
+}
+
+/// Append [`wire_bytes`] of `frame` to `out`, encoded in place behind its
+/// length prefix: a batch of frames is one buffer, never a buffer per frame
+/// beside it. On an error `out` is left as it was.
+pub fn append_wire_bytes(frame: &Frame, out: &mut Vec<u8>) -> Result<(), SendError> {
+    let start = out.len();
+    out.extend_from_slice(&[0; 4]);
+    if let Err(e) = crate::codec::encode_frame_onto(frame, out) {
+        out.truncate(start);
+        return Err(SendError::Unencodable(e.to_string()));
+    }
+    let len = out.len().saturating_sub(start).saturating_sub(4);
+    let Some(prefix) = u32::try_from(len).ok().filter(|len| *len <= MAX_FRAME_LEN) else {
+        out.truncate(start);
+        return Err(SendError::Unencodable(format!("{len} bytes past the {MAX_FRAME_LEN} cap")));
+    };
+    if let Some(slot) = out.get_mut(start..).and_then(<[u8]>::first_chunk_mut::<4>) {
+        *slot = prefix.to_be_bytes();
+    }
+    Ok(())
+}
+
+/// The fixed part of a `Data` frame's [`wire_bytes`], above its 84 bytes at
+/// msgpack's widest headers: the length prefix, the integers and the headers
+/// of its four variable-length fields.
+const DATA_FIXED_WIRE_BYTES: usize = 128;
+
+/// The bytes a buffer reserves for [`wire_bytes`] of `frame`: at least them
+/// for a `Data` frame, whose indexes each add a header of at most 5 bytes;
+/// the 128 bytes of a `Data` frame's fixed part for the other frames, which
+/// carry no body.
+pub fn wire_len_bound(frame: &Frame) -> usize {
+    match frame {
+        Frame::Data { call_ref, indexes, body, incarnation, .. } => {
+            let indexes: usize = indexes.iter().map(|idx| idx.len().saturating_add(5)).sum();
+            DATA_FIXED_WIRE_BYTES
+                .saturating_add(call_ref.len())
+                .saturating_add(indexes)
+                .saturating_add(body.as_ref().map_or(0, |body| body.len()))
+                .saturating_add(incarnation.as_ref().map_or(0, String::len))
+        }
+        _ => DATA_FIXED_WIRE_BYTES,
+    }
 }
 
 /// A connection-oriented, reliable, ordered, framed replication network.
@@ -169,10 +215,11 @@ pub trait ReplicationConnection: Send + Sync {
     /// hundreds–thousands of small bodies stream back-to-back and a per-frame
     /// flush collapses throughput on any non-loopback link. A batch holding a
     /// frame that does not encode is [`SendError::Unencodable`] and nothing of
-    /// it is sent: the default checks every frame before the first send.
+    /// it is sent: the default checks every frame before the first send. The
+    /// batch's encoded bytes are held once, in the one buffer the write takes.
     async fn send_batch(&self, frames: Vec<Frame>) -> Result<(), SendError> {
         for frame in &frames {
-            wire_bytes(frame)?;
+            payload(frame)?;
         }
         for frame in frames {
             self.send(frame).await?;

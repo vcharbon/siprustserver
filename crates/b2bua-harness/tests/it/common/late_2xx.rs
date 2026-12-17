@@ -100,7 +100,7 @@ fn moved(was: &call::Leg, is: &call::Leg) -> Vec<String> {
             parts.push(format!("dialog {} {differ:?}", a.our_tag));
         }
     }
-    if was.sdp_session != is.sdp_session {
+    if was.sdp_session != is.sdp_session || was.sdp_facts != is.sdp_facts {
         parts.push("session".into());
     }
     if was.messages != is.messages {

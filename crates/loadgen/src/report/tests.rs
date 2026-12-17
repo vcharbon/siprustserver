@@ -611,3 +611,37 @@ async fn a_tick_closes_a_window_of_deltas() {
     let idx = r.build_index(LoadRunMeta::default(), Canaries::default());
     assert_eq!(idx.series, vec![first, second]);
 }
+
+/// A degraded call counts apart from ok and failed calls in the headline and
+/// the series, keeps its branch, and is its own failure row; its bucket
+/// stores message samples up to the cap, beside a recorded call's sample.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_degraded_call_counts_apart_and_stores_its_message_sample() {
+    let r = Reporter::new(ReporterCfg { sample_cap: 1, background_record_every: 0 });
+    let ok = CallOutcome::Ok { branch: "answered" };
+    let degraded =
+        CallOutcome::Degraded { branch: "answered", failed: vec!["caller.PRACK.500".into()] };
+    let case = degraded.case(None);
+    for outcome in [&ok, &degraded, &degraded] {
+        let e2e = Duration::from_millis(100);
+        let case = if matches!(outcome, CallOutcome::Ok { .. }) { "" } else { case.as_str() };
+        r.record("basic_call", outcome, case, e2e, &[], CallEvidence::default());
+    }
+    let p = r.progress();
+    assert_eq!((p.ok, p.degraded, p.failed), (1, 2, 0));
+    assert_eq!(r.tick(0).degraded, 2);
+    let class = ResultClass::from(&degraded);
+    let sample = || RenderedSample { html: Some(Arc::from("page")), detail: None, e2e_ms: 1.0 };
+    let recorded =
+        CallEvidence { recorded: true, sample: Some(sample()), ..CallEvidence::default() };
+    r.record("basic_call", &degraded, &case, Duration::ZERO, &[], recorded);
+    assert!(!r.wants_sample("basic_call", &class, &case), "the recorded sample filled its cap");
+    assert!(r.wants_message_sample("basic_call", &class, &case));
+    assert!(r.store_message_sample("basic_call", &class, &case, sample()));
+    assert!(!r.store_message_sample("basic_call", &class, &case, sample()), "past the cap");
+    assert_eq!(r.sample_pages().len(), 2, "a recorded sample and a message sample");
+    let idx = r.build_index(LoadRunMeta::default(), Canaries::default());
+    let row = idx.counts.iter().find(|c| c.class == "degraded").expect("a degraded row");
+    assert_eq!((row.count, row.ok, row.case.as_str()), (3, false, "caller.PRACK.500"));
+}

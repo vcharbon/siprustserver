@@ -22,9 +22,9 @@ pub enum TransferPhase {
     ReferAuthorizing,
     /// C-leg INVITE sent, awaiting its final response.
     CRinging,
-    /// Re-INVITE toward C with A's SDP in flight.
+    /// Offerless re-INVITE toward C in flight.
     CRealigning,
-    /// Re-INVITE toward A with C's endpoint in flight.
+    /// Re-INVITE toward A with C's offer in flight.
     ARealigning,
 }
 
@@ -54,10 +54,6 @@ pub struct TransferState {
     pub started_at_ms: i64,
     /// Last 1xx status C sent: a repeat of it is accounted no second time.
     pub last_c_leg_provisional_status: Option<u16>,
-    /// C-leg's initial 200-OK answer SDP, carried across `c-realigning` so the
-    /// a-realign re-INVITE can offer it back to A.
-    #[serde(with = "serde_bytes")]
-    pub c_initial_sdp: Option<Vec<u8>>,
     /// The a-realign re-INVITE C's c-realign 2xx called for while A's dialog
     /// awaited an ACK, hers of a 2xx this stack sent her or B's of hers: it
     /// leaves on that ACK (RFC 3261 §14.1). Boxed: every turn future holding
@@ -147,7 +143,9 @@ pub struct PromotePemState {
     pub promoted_sdp: Vec<u8>,
     /// While true, Alice's in-dialog requests (other than BYE) are rejected.
     pub window_open: bool,
-    /// CSeq of an outstanding B2BUA-originated resync re-INVITE toward Alice.
+    /// CSeq of an outstanding B2BUA-originated resync re-INVITE toward Alice,
+    /// as it first left; a send of it again after a refusal for now leaves
+    /// under a later one.
     pub resync_reinvite_cseq: Option<i64>,
     /// Alice's answer in her ACK of the synthetic 200, where her INVITE made
     /// no offer and the promoted description was B's offer (RFC 3264 §4): the

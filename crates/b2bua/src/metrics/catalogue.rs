@@ -67,6 +67,8 @@ assert_exposition_order!(
     SetupBudget,
     StartBound,
     OnSight,
+    Discharged,
+    Draining,
 );
 assert_exposition_order!(Class: Normal, Emergency, InDialog);
 
@@ -144,12 +146,13 @@ pub const NEW_CALL_REFUSED_COPIES: Family = Family::counter(
 /// plain counters first, in row order, then the rest.
 pub const WORKER: &[Family] = &WORKER_FAMILIES;
 
-const WORKER_FAMILIES: [Family; plain::FAMILIES.len() + WORKER_REST.len()] =
+static WORKER_FAMILIES: [Family; plain::FAMILIES.len() + WORKER_REST.len()] =
     concat(plain::FAMILIES, WORKER_REST);
 
 const WORKER_REST: &[Family] = &[
     cdr::WRITTEN,
     cdr::DROPPED,
+    cdr::QUEUE_OLDEST_AGE,
     cdr::BROKER_CONNECTED,
     cdr::BROKER_CONNECTS,
     cdr::BROKER_SESSION_ENDS,
@@ -183,7 +186,9 @@ const WORKER_REST: &[Family] = &[
     worker::REPL_APPLIED,
     worker::REPL_NOOPS_SENT,
     worker::REPL_FORWARD_FLUSH_REFUSED,
+    worker::REPL_BOOTSTRAP_SWEPT,
     worker::REPL_INBOUND_DROPPED,
+    worker::REPL_BOOTSTRAP_DROPPED,
     worker::DRAIN_EXITS,
     worker::DRAIN_SECONDS,
     setup::TURN_WAIT_SECONDS,
@@ -240,6 +245,7 @@ const WORKER_REST: &[Family] = &[
     worker::REPL_CHANGELOG_PEERS,
     worker::WITHDRAWN_RUNNING,
     worker::REPL_PEERS_PULLED_NOT_READY,
+    worker::REPL_REAP_READ_DEAD_DISCHARGED,
     worker::REPL_BOOTSTRAP_LAST_APPLIED,
     worker::REPL_RECLAIM_SCANNED,
     worker::REPL_RECLAIM_MATERIALIZED,

@@ -1,4 +1,6 @@
+use super::pacing::class_of;
 use super::*;
+use sip_retransmit::Class;
 
 /// A run window wide enough that a CLOSED ladder's dwell is what bounds it.
 const RUN_END: u64 = 60_000_000;
@@ -786,4 +788,11 @@ fn copies_of_the_2xx_after_our_ack_stay_a_mismatch_on_the_rfc_cadence() {
     assert_eq!(charged.len(), 1, "three copies after our ACK: {charged:#?}");
 }
 
+mod cancel_copies;
+mod cancel_copy_timing;
+mod late_rung;
+mod late_rung_stoppers;
+mod late_rung_timing;
+mod repeat_identity;
+mod repeat_name_bytes;
 mod sut_acks;

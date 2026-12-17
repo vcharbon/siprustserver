@@ -36,6 +36,7 @@ fn roundtrip_pull_request_backup_tail() {
     assert_roundtrip(&Frame::PullRequest {
         proto_ver: 1,
         caller: "worker-3".into(),
+        server: "worker-1".into(),
         identity: Some("pod-uid-3".into()),
         partition: Partition::Bak,
         since: Watermark::new(7, 42),
@@ -48,6 +49,7 @@ fn roundtrip_pull_request_reclaim_bootstrap_empty_caller() {
     assert_roundtrip(&Frame::PullRequest {
         proto_ver: u16::MAX,
         caller: String::new(),
+        server: String::new(),
         identity: None,
         partition: Partition::Pri,
         since: Watermark::new(0, 0),
@@ -69,6 +71,7 @@ fn roundtrip_data_body_some_multi_index() {
         body: Some(Arc::from(&b"\x00\x01\x02encoded-call\xff"[..])),
         answered: false,
         incarnation: Some("pri1|callid|fromtag#n1".into()),
+        discharged: false,
     });
 }
 
@@ -88,6 +91,7 @@ fn roundtrip_data_body_none_delete_negatives() {
         body: None,
         answered: true,
         incarnation: None,
+        discharged: true,
     });
 }
 
@@ -107,6 +111,7 @@ fn roundtrip_data_empty_body_is_some_not_none() {
         body: Some(Arc::from(&[][..])),
         answered: false,
         incarnation: Some(String::new()),
+        discharged: false,
     };
     assert_roundtrip(&f);
     if let Frame::Data { body, .. } = decode_frame(&enc(&f)).unwrap() {
@@ -132,12 +137,14 @@ fn roundtrip_data_large_body() {
         body: Some(Arc::from(big.as_slice())),
         answered: false,
         incarnation: None,
+        discharged: false,
     });
 }
 
 #[test]
 fn roundtrip_noop() {
-    assert_roundtrip(&Frame::Noop { at: Watermark::new(5, 0) });
+    assert_roundtrip(&Frame::noop(Watermark::new(5, 0)));
+    assert_roundtrip(&Frame::Noop { at: Watermark::new(5, 0), router_age_ms: 12_345 });
 }
 
 #[test]
@@ -223,10 +230,27 @@ fn a_v4_pull_request_decodes_for_its_refusal() {
 }
 
 #[test]
+fn a_v9_pull_request_naming_no_server_decodes_for_its_refusal() {
+    let mut bytes = Vec::new();
+    rmp::encode::write_array_len(&mut bytes, 7).unwrap();
+    rmp::encode::write_uint(&mut bytes, 0).unwrap(); // tag PullRequest
+    rmp::encode::write_uint(&mut bytes, 9).unwrap(); // proto_ver
+    rmp::encode::write_str(&mut bytes, "w").unwrap(); // caller
+    rmp::encode::write_nil(&mut bytes).unwrap(); // identity
+    rmp::encode::write_uint(&mut bytes, 1).unwrap(); // partition
+    rmp::encode::write_uint(&mut bytes, 0).unwrap(); // since_gen
+    rmp::encode::write_uint(&mut bytes, 0).unwrap(); // since_counter
+    let Ok(Frame::PullRequest { proto_ver: 9, server, .. }) = decode_frame(&bytes) else {
+        panic!("a v9 PullRequest decodes: {:?}", decode_frame(&bytes));
+    };
+    assert!(server.is_empty(), "it names no server");
+}
+
+#[test]
 fn err_unknown_enum_discriminant_op() {
     // Data with op = 5.
     let mut bytes = Vec::new();
-    rmp::encode::write_array_len(&mut bytes, 14).unwrap();
+    rmp::encode::write_array_len(&mut bytes, 15).unwrap();
     rmp::encode::write_uint(&mut bytes, 1).unwrap(); // tag Data
     rmp::encode::write_uint(&mut bytes, 0).unwrap(); // gen
     rmp::encode::write_uint(&mut bytes, 0).unwrap(); // counter
@@ -241,15 +265,16 @@ fn err_unknown_enum_discriminant_op() {
     rmp::encode::write_nil(&mut bytes).unwrap(); // body
     rmp::encode::write_bool(&mut bytes, false).unwrap(); // answered
     rmp::encode::write_nil(&mut bytes).unwrap(); // incarnation
+    rmp::encode::write_bool(&mut bytes, false).unwrap(); // discharged
     match decode_frame(&bytes) {
         Err(ReplCodecError::UnknownDiscriminant { field: "Op", value: 5 }) => {}
         other => panic!("expected UnknownDiscriminant Op 5, got {other:?}"),
     }
 }
 
+/// A Noop of two elements, where it has four, is refused.
 #[test]
 fn err_wrong_array_length() {
-    // Noop must be len 3; give it 2.
     let mut bytes = Vec::new();
     rmp::encode::write_array_len(&mut bytes, 2).unwrap();
     rmp::encode::write_uint(&mut bytes, 2).unwrap(); // tag Noop
@@ -276,6 +301,7 @@ fn err_truncated_payload() {
         body: Some(Arc::from(&b"abc"[..])),
         answered: false,
         incarnation: None,
+        discharged: false,
     });
     let truncated = &full[..full.len() - 1];
     match decode_frame(truncated) {
@@ -307,7 +333,7 @@ fn err_empty_input() {
 
 #[test]
 fn framing_wrap_then_read_one() {
-    let payload = enc(&Frame::Noop { at: Watermark::new(1, 2) });
+    let payload = enc(&Frame::noop(Watermark::new(1, 2)));
     let wire = wrap(&payload);
     assert_eq!(&wire[..4], &(payload.len() as u32).to_be_bytes());
 
@@ -321,7 +347,7 @@ fn framing_wrap_then_read_one() {
 
 #[test]
 fn framing_two_concatenated_pop_in_order() {
-    let a = enc(&Frame::Noop { at: Watermark::new(1, 0) });
+    let a = enc(&Frame::noop(Watermark::new(1, 0)));
     let b = enc(&Frame::ResetToBootstrap { reason: "x".into() });
     let mut buf = Vec::new();
     buf.extend_from_slice(&wrap(&a));
@@ -333,7 +359,7 @@ fn framing_two_concatenated_pop_in_order() {
     assert_eq!(second, b);
     assert!(try_read_framed(&mut buf).unwrap().is_none());
     // Decodes back to the original frames.
-    assert_eq!(decode_frame(&first).unwrap(), Frame::Noop { at: Watermark::new(1, 0) });
+    assert_eq!(decode_frame(&first).unwrap(), Frame::noop(Watermark::new(1, 0)));
 }
 
 #[test]
@@ -341,6 +367,7 @@ fn framing_partial_then_completes() {
     let payload = enc(&Frame::PullRequest {
         proto_ver: 3,
         caller: "abc".into(),
+        server: "def".into(),
         identity: None,
         partition: Partition::Pri,
         since: Watermark::new(2, 2),
@@ -416,7 +443,7 @@ fn watermark_gen_is_high_word() {
 #[test]
 fn err_data_inflated_indexes_count_is_typed_error_not_oom() {
     let mut b = Vec::new();
-    rmp::encode::write_array_len(&mut b, 14).unwrap(); // DATA arity
+    rmp::encode::write_array_len(&mut b, 15).unwrap(); // DATA arity
     rmp::encode::write_uint(&mut b, 1).unwrap(); // tag Data
     rmp::encode::write_uint(&mut b, 0).unwrap(); // gen
     rmp::encode::write_uint(&mut b, 0).unwrap(); // counter

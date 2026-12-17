@@ -92,7 +92,8 @@ impl ShapePlan {
         let ready = Barrier::pred("transfer_ready", move |s| before.holds(s) && both.holds(s));
         let bob = b.callee_mut("bob");
         bob.goals.push(
-            Goal::new(ready, GoalStep::Refer { refer_to, authorization }).after(env.reinvite_gap),
+            Goal::new(ready, GoalStep::Refer { refer_to, authorization, referred_by: None })
+                .after(env.reinvite_gap),
         );
         if let Some(h) = hangup {
             bob.goals.push(hangup_goal(h));
@@ -126,6 +127,7 @@ impl ShapePlan {
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         });
 

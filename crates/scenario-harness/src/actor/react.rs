@@ -15,9 +15,11 @@ use super::clean_end::Ending;
 use super::endpoint::{Disposition, SUBFLOW_REALIGN};
 use super::facts::{in_dialog_arrival, record_request, refused_arrival};
 use super::ledger::{ObligationKey, ObligationKind};
+use super::offer_rounds::Round;
 use super::response::react_response;
 use super::runner::{ActorState, ParkedRequest};
 use super::script::{scripted_wants_cancel, scripted_wants_in_dialog};
+use super::session::DialogKey;
 use super::shared_endpoint::Inbox;
 use super::state::{LegPhase, Observation, SubflowState};
 use crate::{Inbound, ServerTxn, StepError};
@@ -67,7 +69,8 @@ pub(super) async fn cancel_pending_initial(
             Some(st.parked.remove(i).txn)
         });
     if let Some(mut inv) = held {
-        inv.respond(487, "Request Terminated").try_send().await?;
+        ring_on_cancel(st, &mut inv).await?;
+        super::refusal::refusal(&mut inv, 487, &[], None).try_send().await?;
         arm_reject_final(st, &inv, 487);
         if let Some(action) = consumed {
             st.parked_initial_consumed = Some("CANCEL answered 200 + 487");
@@ -92,6 +95,19 @@ pub(super) async fn cancel_pending_initial(
     Ok(())
 }
 
+/// The provisional [`super::answers::Answers::ring_on_cancel`] states, sent
+/// unreliably and bodyless on the cancelled INVITE `inv`; none on an INVITE
+/// requiring `100rel`, whose provisionals all go reliably (RFC 3262 §3).
+async fn ring_on_cancel(st: &ActorState<'_>, inv: &mut ServerTxn) -> Result<(), StepError> {
+    let Some(status) = st.holds.answers.ring_on_cancel else { return Ok(()) };
+    if inv.request().requires_100rel().unwrap_or(false) {
+        return Ok(());
+    }
+    let reason = if status == 180 { "Ringing" } else { "Session Progress" };
+    inv.respond(status, reason).try_send().await?;
+    Ok(())
+}
+
 /// The reactive answer policy — dispatch one inbound message. Extracted and
 /// generalized from the answer table in
 /// [`Agent::try_receive_tolerating_blocking`]: react to WHATEVER arrives (rather
@@ -112,8 +128,12 @@ async fn react_request(st: &mut ActorState<'_>, uas: ServerTxn) -> Result<(), St
         return Ok(());
     }
     if is_initial_invite {
+        let call_id = uas.request().call_id().to_string();
+        st.obs.record(Observation::Invited { leg: st.role, call_id }, Instant::now());
+        let Some(uas) = super::side_acts::new_call::take(st, uas).await? else { return Ok(()) };
         return apply_disposition(st, uas).await;
     }
+    let Some(uas) = super::side_acts::new_call::in_dialog(st, uas).await? else { return Ok(()) };
 
     // The UA's dialog table judged the request when it was sighted (RFC 3261
     // §12.2.2): one on no dialog or an ended one draws 481, one whose CSeq
@@ -213,11 +233,17 @@ fn take_invite(st: &mut ActorState<'_>, uas: &ServerTxn) -> bool {
     branch.is_empty() || st.taken_invites.insert(key)
 }
 
+/// The `Allow` of a `405` refusing an `OPTIONS` (RFC 3261 §21.4.6): the
+/// methods the endpoint takes, `OPTIONS` not among them.
+const OPTIONS_REFUSED_ALLOW: &[(&str, &str)] =
+    &[("Allow", "INVITE, ACK, CANCEL, BYE, PRACK, UPDATE, INFO, NOTIFY, MESSAGE")];
+
 /// The reactive in-dialog answer table — shared by the live dispatch and the
 /// requeue-on-advance auto-react (a re-recorded `InDialogRequest` observation
 /// is idempotent, so re-entry for a previously parked request is harmless).
 /// A request requiring an extension this UA does not implement is refused 420
-/// (RFC 3261 §8.2.2.3), an ACK or CANCEL aside. A BYE ending the dialog sends the
+/// (RFC 3261 §8.2.2.3), one whose body it cannot process 415 (§8.2.3), an ACK
+/// or CANCEL aside. A BYE ending the dialog sends the
 /// held PRACKs of sibling forks' reliable provisionals (RFC 3262 §4).
 pub(super) async fn react_in_dialog_request(
     st: &mut ActorState<'_>,
@@ -229,12 +255,19 @@ pub(super) async fn react_in_dialog_request(
 
     if !matches!(method.as_str(), "ACK" | "CANCEL") {
         if let Some(unknown) = super::extensions::unsupported_required(uas.request()) {
-            uas.respond(420, "Bad Extension")
-                .with_header("Unsupported", &unknown)
+            super::refusal::refusal(&mut uas, 420, &[("Unsupported", &unknown)], None)
                 .try_send()
                 .await?;
             if method == "INVITE" {
                 arm_reject_final(st, &uas, 420);
+            }
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+            return Ok(());
+        }
+        if let Some((name, value)) = super::media_types::refusal_of(uas.request()) {
+            super::refusal::refusal(&mut uas, 415, &[(name, value)], None).try_send().await?;
+            if method == "INVITE" {
+                arm_reject_final(st, &uas, 415);
             }
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
             return Ok(());
@@ -257,6 +290,12 @@ pub(super) async fn react_in_dialog_request(
             // never-opened key is a harmless no-op.
             let already_terminated =
                 st.obs.with_snapshot(|s| s.leg(st.role).phase() == LegPhase::Terminated);
+            let answered = ObligationKey::on_dialog(
+                st.role,
+                ObligationKind::ReInvite,
+                cseq,
+                uas.request().to().tag().unwrap_or_default(),
+            );
             if already_terminated {
                 st.obs.record(
                     Observation::ResponseObserved {
@@ -264,24 +303,14 @@ pub(super) async fn react_in_dialog_request(
                     },
                     now,
                 );
-                st.obs.record(
-                    Observation::ResponseObserved {
-                        key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),
-                    },
-                    now,
-                );
-                if st.pending_reject_ack.as_ref().is_some_and(|p| p.key.cseq == cseq) {
-                    st.pending_reject_ack = None;
-                }
+                st.obs.record(Observation::ResponseObserved { key: answered }, now);
+                st.pending_reject_acks.retain(|p| p.key.cseq != cseq);
                 return Ok(());
             }
-            st.obs.record(
-                Observation::ResponseObserved {
-                    key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),
-                },
-                now,
-            );
-            if st.answered_reinvites.remove(&cseq) {
+            st.obs.record(Observation::ResponseObserved { key: answered }, now);
+            let rode = DialogKey::of_message(uas.request().from().tag(), uas.request().to().tag());
+            st.rounds.close(&rode, Round::OfferIn2xx, cseq);
+            if st.rounds.close(&rode, Round::Answered, cseq) {
                 // The ACK to a realign re-INVITE we answered — the sub-flow the
                 // refer `merged` barrier conjuncts over is confirmed.
                 st.obs.record(
@@ -296,6 +325,10 @@ pub(super) async fn react_in_dialog_request(
                 st.obs.record(Observation::LegConfirmed { leg: st.role }, now);
                 st.ctx.anchor(&st.agent, "ack", uas.request());
                 st.feed.on_ack_rx.stamp(st.ctx);
+                let loser = st.late_loser.as_ref().map(|late| late.1);
+                if loser.is_some_and(|l| uas.request().to().tag() != Some(l)) {
+                    super::answer::send_late_loser(st).await?;
+                }
             }
         }
         // A BYE tears this leg down — UNLESS it names a dialog other than the
@@ -310,11 +343,14 @@ pub(super) async fn react_in_dialog_request(
                 .as_ref()
                 .is_some_and(|d| uas.request().to().tag().is_some_and(|t| t != d.local_tag()));
             st.ctx.anchor(&st.agent, "bye", uas.request());
-            uas.respond(200, "OK").try_send().await?;
-            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+            let arrival = in_dialog_arrival(st.role, uas.request());
             if is_fork_teardown {
+                uas.respond(200, "OK").try_send().await?;
+                st.obs.record(arrival, now);
                 return Ok(());
             }
+            super::answers::answer_bye(st, uas).await?;
+            st.obs.record(arrival, now);
             // An in-dialog ack this leg still awaits (a re-INVITE it answered, a
             // PRACK/UPDATE, …) is moot now the dialog ends (§15) — discharge it so
             // settle does not wait 32 s for an ack the torn-down peer can never send.
@@ -340,8 +376,38 @@ pub(super) async fn react_in_dialog_request(
         // In-dialog non-offer requests: 200 and fold the CSeq into the dialog's
         // gap detector (all methods share the dialog CSeq space, §12.2.1.1).
         // A NOTIFY ending her own subscription is a clean end too.
+        "OPTIONS" if st.holds.answers.options == super::answers::OptionsReply::Never => {
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+        }
+        "OPTIONS"
+            if matches!(st.holds.answers.options, super::answers::OptionsReply::Refused(_)) =>
+        {
+            let super::answers::OptionsReply::Refused(status) = st.holds.answers.options else {
+                return Ok(());
+            };
+            let allow: &[(&str, &str)] = if status == 405 { OPTIONS_REFUSED_ALLOW } else { &[] };
+            super::refusal::refusal(&mut uas, status, allow, None).try_send().await?;
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+        }
+        "NOTIFY" if st.holds.answers.notify == super::answers::Reply::Never => {
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+            if super::clean_end::ends_own_subscription(st, uas.request()) {
+                super::clean_end::end_cleanly(st, Ending::Notify, now);
+            }
+            st.holds.unanswered.push(uas);
+        }
+        "INFO" if st.holds.answers.info.is_some() => {
+            let status = st.holds.answers.info.unwrap_or(500);
+            super::refusal::refusal(&mut uas, status, &[], None).try_send().await?;
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+        }
         "NOTIFY" | "OPTIONS" | "INFO" | "MESSAGE" => {
-            uas.respond(200, "OK").try_send().await?;
+            let mark = super::probe::mark_of_request(uas.request());
+            let mut ok = uas.respond(200, "OK");
+            if let Some(mark) = mark {
+                ok = ok.with_header(super::probe::PROBE_HEADER, &mark);
+            }
+            ok.try_send().await?;
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
             if method == "NOTIFY" && super::clean_end::ends_own_subscription(st, uas.request()) {
                 super::clean_end::end_cleanly(st, Ending::Notify, now);
@@ -362,8 +428,8 @@ pub(super) async fn react_in_dialog_request(
             // offer/answer rounds on one dialog). Hop-ACK obligation armed like
             // any non-2xx INVITE final; the peer closes it, backs off, and
             // retries. No realign sub-flow advances (the round did not complete).
-            if !st.sent_reinvites.is_empty() || !st.sent_updates.is_empty() {
-                uas.respond(491, "Request Pending").try_send().await?;
+            if offer_glares(st, &uas) {
+                super::refusal::refusal(&mut uas, 491, &[], None).try_send().await?;
                 arm_reject_final(st, &uas, 491);
                 st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
                 return Ok(());
@@ -380,8 +446,8 @@ pub(super) async fn react_in_dialog_request(
         // takes NO hop-ACK (UPDATE is a non-INVITE transaction), so no
         // reject-final obligation is armed.
         "UPDATE" => {
-            if !st.sent_reinvites.is_empty() || !st.sent_updates.is_empty() {
-                uas.respond(491, "Request Pending").try_send().await?;
+            if offer_glares(st, &uas) {
+                super::refusal::refusal(&mut uas, 491, &[], None).try_send().await?;
                 st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
                 return Ok(());
             }
@@ -390,7 +456,8 @@ pub(super) async fn react_in_dialog_request(
             // also PRACKed (MUST-014); if the UPDATE raced ahead of the PRACK
             // the PRACK arm releases it instead.
             if st.hold_for_early_update {
-                respond_200_sdp(&mut uas, st.media.framing(), st.answer_body()).await?;
+                let sdp = st.uas_answer(&mut uas, None);
+                respond_200_sdp(&mut uas, st.media.framing(), &sdp).await?;
                 st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
                 st.early_updated = true;
                 maybe_answer_held_invite(st).await?;
@@ -435,6 +502,13 @@ pub(super) async fn react_queued(
     Ok(())
 }
 
+/// Whether the offer `uas` brings glares with one of ours still awaiting its
+/// answer on the dialog it rides (RFC 3261 §14.2, RFC 3311 §5.2).
+fn offer_glares(st: &ActorState<'_>, uas: &ServerTxn) -> bool {
+    let rode = DialogKey::of_message(uas.request().from().tag(), uas.request().to().tag());
+    st.rounds.offer_open(&rode)
+}
+
 /// A renegotiation under this endpoint's [`Answers`](super::answers::Answers):
 /// held, refused, or answered at once; one on an early dialog is answered at
 /// once, and one arriving while another is held is refused 500 with
@@ -460,7 +534,7 @@ async fn held_or_refused(st: &mut ActorState<'_>, uas: ServerTxn) -> Result<bool
         return Ok(true);
     }
     if let Some(status) = answer.refuse {
-        super::answers::refuse(st, uas, status).await?;
+        super::answers::refuse_as_answered(st, uas, status).await?;
         return Ok(true);
     }
     answer_reoffer(st, uas).await?;
@@ -475,15 +549,21 @@ pub(super) async fn answer_reoffer(
     mut uas: ServerTxn,
 ) -> Result<(), StepError> {
     let now = Instant::now();
-    respond_200_sdp(&mut uas, st.media.framing(), st.answer_body()).await?;
+    let sdp = st.uas_answer(&mut uas, None);
+    respond_200_sdp(&mut uas, st.media.framing(), &sdp).await?;
     if uas.request().method().as_str() != "INVITE" {
         return Ok(());
     }
     let cseq = uas.request().cseq().seq();
-    st.answered_reinvites.insert(cseq);
+    let rode = DialogKey::of_message(uas.request().from().tag(), uas.request().to().tag());
+    if uas.request().body().is_empty() {
+        st.rounds.open(rode.clone(), Round::OfferIn2xx, cseq);
+    }
+    st.rounds.open(rode, Round::Answered, cseq);
+    let local_tag = uas.request().to().tag().unwrap_or_default();
     st.obs.record(
         Observation::RequestSent {
-            key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),
+            key: ObligationKey::on_dialog(st.role, ObligationKind::ReInvite, cseq, local_tag),
             detail: "realign 200 awaiting ACK".to_string(),
         },
         now,

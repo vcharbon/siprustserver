@@ -26,7 +26,7 @@ use call::{CdrEventType, ReleaseEventKind};
 
 use crate::common::held_acks::{acks_held, reinvite_acks_held};
 use crate::common::sdp::apart_from_origin;
-use scenario_harness::{Agent, Dialog, Harness, ServerTxn};
+use scenario_harness::{Agent, Dialog, Harness, ServerTxn, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_net_testkit::RecordedSipEntry;
 
@@ -525,6 +525,13 @@ async fn the_guard_ends_a_reroute_still_waiting_for_the_callers_ack() {
     let name = "reroute-realign-awaits-ack-guard";
     let setup = Setup { acks: false, guard: Some(GUARD), ..Setup::alice_acks_held(&[]) };
     let mut t = a_realign_due(name, 3, setup).await;
+    t.h.waive(
+        WaiverScope::rule(
+            "no-ack-to-reinvite-2xx",
+            "the caller deliberately never ACKs her re-INVITE's 2xx; the guard ending that wait is under test",
+        )
+        .on_party("alice"),
+    );
 
     t.h.advance(GUARD - Duration::from_millis(500)).await;
     t.assert_no_refusal();

@@ -82,8 +82,11 @@ pub struct RunnerEnv {
     /// peers. Unset in a static pool: a per-boot token drawn from the OS RNG.
     pub identity: Option<String>,
     /// `B2BUA_CLUSTER_KEY` — the secret every worker of the cluster shares to
-    /// sign the via-extension on its own requests (ADR-0055 §12), 32 to 64
-    /// bytes. Unset: the worker states none and trusts none.
+    /// sign the via-extension on its own requests (ADR-0055 §12), and the
+    /// proxies to sign their dead notices and probes (ADR-0050 §3, §12), 32 to
+    /// 64 bytes. Unset: the worker states none, trusts none, takes every
+    /// out-of-dialog OPTIONS on its keepalive lanes as a probe, and warns at
+    /// start.
     pub cluster_key: Option<sip_ids::SigningKey>,
     /// `B2BUA_CONCURRENCY` — handler concurrency ceiling (default 8192; a
     /// back-pressure SAFETY limit, not a rate governor).
@@ -214,8 +217,10 @@ pub struct RunnerEnv {
     /// The planned exit's bounds, the grammar in `drain_env`:
     /// `B2BUA_DRAIN_GRACE_MS` (the wait for the live calls), `B2BUA_DRAIN_MIN_MS`
     /// (the floor of a withdrawn worker's caught-up exit, ADR-0031 D2),
-    /// `B2BUA_DRAIN_RELEASE_FLUSH_MS` (the wait for the queued limiter releases)
-    /// and `B2BUA_DRAIN_CDR_FLUSH_MS` (the wait for the CDRs the sink holds).
+    /// `B2BUA_DRAIN_RELEASE_FLUSH_MS` (the wait for the queued limiter releases),
+    /// `B2BUA_DRAIN_CDR_FLUSH_MS` (the wait for the CDRs the sink holds) and
+    /// `B2BUA_DRAIN_HEAD_READ_MS` (the wait for the peers to read the changelog
+    /// head).
     pub drain: b2bua::drain::DrainBounds,
     /// The memory ceilings (ADR-0037), every one off unless stated; the
     /// grammar is in `capacity_env`.

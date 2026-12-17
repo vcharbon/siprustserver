@@ -38,10 +38,13 @@ export const failedLines = (
 /**
  * A cell's case result as the store holds it, its failed checks typed over
  * `own`: the lines of a cell that ran end with what the rig's collectors
- * answered of it.
+ * answered of it, then a `not-checked` line of each check its lane does not
+ * make that none of them states (`Verification.withNotChecked`).
  */
 export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.CaseResult => {
   const caseId = Results.caseIdOf(result.cell.ref, result.cell.subcase)
+  const listed = (lines: ReadonlyArray<Verification.Verification>) =>
+    Verification.withNotChecked(lines, result.notChecked ?? Verification.CHECKS_ALL)
   const base = {
     caseId,
     verdict: result.verdict,
@@ -58,16 +61,16 @@ export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.Cas
         ...base,
         passed: true,
         mainError: null,
-        verifications: [...CheckLines.linesOf(own, [], result.answered, result.audit), ...collected]
+        verifications: listed([...CheckLines.linesOf(own, [], result.answered, result.audit), ...collected])
       }
     case "skipped": {
       const skipped = result.skipped ?? result.message
       const lines = Results.ranUnchecked(skipped)
-        ? [
+        ? listed([
           ...CheckLines.linesOf(own, [], result.answered, result.audit),
           ...(result.unchecked === undefined ? [] : [result.unchecked]),
           ...collected
-        ]
+        ])
         : undefined
       return { ...base, passed: false, skipped, mainError: null, ...(lines === undefined ? {} : { verifications: lines }) }
     }
@@ -91,7 +94,7 @@ export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.Cas
           detail: firstLine(result.message)
         },
         verifications: failedLines(
-          [...CheckLines.linesOf(own, result.checks, result.answered, result.audit), ...collected],
+          listed([...CheckLines.linesOf(own, result.checks, result.answered, result.audit), ...collected]),
           firstLine(result.message)
         )
       }

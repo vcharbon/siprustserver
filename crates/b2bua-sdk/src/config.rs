@@ -34,8 +34,11 @@ pub struct B2buaConfig {
     pub self_ordinal: String,
     /// The key every worker of the cluster shares to sign what it states
     /// about its own requests (the via-extension, ADR-0055 §12): a peer
-    /// verifies the statement on a response its request drew. `None`: the
-    /// worker states nothing and trusts no statement.
+    /// verifies the statement on a response its request drew. The proxies
+    /// hold it too: it verifies their dead notices (ADR-0050 §3) and the
+    /// liveness probes the keepalive lanes take (ADR-0050 §12). `None`: the
+    /// worker states nothing, trusts no statement, and takes no OPTIONS
+    /// ahead of its queued work.
     pub cluster_key: Option<sip_ids::SigningKey>,
     /// Local signaling IP stamped into Via, and into Contact standalone.
     pub sip_local_ip: String,
@@ -113,7 +116,8 @@ pub struct B2buaConfig {
     /// UAC is not expecting it. Overridable per worker via `B2BUA_KEEPALIVE_SEC`.
     /// The test harness lowers this to 30 s so paused-clock tests stay fast.
     /// A probe's only deadline is its own transaction's Timer F (32 s, RFC 3261
-    /// §17.1.2.2): unanswered by then, it ends the call.
+    /// §17.1.2.2): unanswered by then, it ends the call. At most
+    /// [`MAX_KEEPALIVE_SEC`](Self::MAX_KEEPALIVE_SEC).
     pub keepalive_interval_sec: i64,
     /// Limiter-refresh cadence, seconds — how often a counted call extends its
     /// lease on the limiter. The lease is the limiter's own, stated in its
@@ -324,12 +328,24 @@ pub struct B2buaConfig {
     /// [`RelayPolicy`]: sip_message::generators::RelayPolicy
     pub relay_policy: sip_message::generators::RelayPolicy,
     /// How a CANCEL this stack mints toward a pending leg restates the
-    /// canceller's `Reason` (RFC 3326 §2): verbatim by default.
+    /// canceller's `Reason` (RFC 3326 §2): verbatim by default. A BYE ending
+    /// a dialog whose 2xx crossed that CANCEL, each fork's, states the
+    /// `Reason` lines it carried.
     pub relayed_cancel_reason: crate::release_reason::CancelReason,
     /// The `Reason` (RFC 3326) on every BYE of a release the stack makes on
     /// its own, never one a peer's BYE or CANCEL asked for, where no other
-    /// `Reason` is stated. `None` (the default) states none.
+    /// `Reason` is stated, a fork straggler's BYE included: a BYE ending a
+    /// dialog whose 2xx crossed this stack's CANCEL states it only where that
+    /// CANCEL carried none. `None` (the default) states none. On the BYEs of
+    /// the call's termination, where it ended under a cause
+    /// [`Self::own_release_reason_by_cause`] names, that entry's value is
+    /// stated instead; a leg ended alone and a straggler state this one.
     pub own_release_reason: Option<String>,
+    /// The `Reason` a BYE of the stack's own release states when the call
+    /// ended under the paired cause, in place of
+    /// [`Self::own_release_reason`]; the first entry naming the cause wins.
+    /// Empty (the default): one value for every cause.
+    pub own_release_reason_by_cause: Vec<(call::TerminationCause, String)>,
     /// **Default SDP source** (a service parameter). A canned SDP body a service
     /// rule can source (via `ctx.config`) to originate a deliberate *fake-offer*
     /// INVITE — e.g. a delayed-offer flow where the service sends `INVITE(SDP)` it

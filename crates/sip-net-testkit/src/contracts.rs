@@ -151,7 +151,9 @@ impl RecordingSignalingNetwork {
     }
 
     /// Hand `watch` each `SendLost` recorded from now on, right after it is
-    /// recorded, inside the send its endpoint's loss model dropped; replaces
+    /// recorded: inside the send its endpoint's loss model dropped, or, for a
+    /// re-send made below the recording, outside any recorded send
+    /// ([`crate::report::lost_in_their_call`] tells the two apart); replaces
     /// an earlier watch. `watch` must not send.
     pub fn watch_losses(&self, watch: impl Fn(&SignalingNetworkEvent) + Send + Sync + 'static) {
         *self.0.loss_watch.lock().unwrap() = Some(Arc::new(watch));
@@ -159,7 +161,7 @@ impl RecordingSignalingNetwork {
 
     /// The send-side twin of the bind `bind_key`'s delivery tap: what its
     /// endpoint does below this decorator goes on the channel, a re-emitted
-    /// recovery frame as `ReEmit` (on the ladder, invisible to the audit), a
+    /// recovery frame as `ReEmit` (on the ladder, judged by no rule), a
     /// datagram its loss model dropped as `SendLost`, then handed to the loss
     /// watch.
     fn send_tap(&self, bind_key: LaneKey) -> SendTap {
@@ -408,7 +410,8 @@ struct RecordedEndpoint {
     /// legacy fallback, `recv` records arrival + consumption adjacently.
     tapped: bool,
     /// The bind's §17.2 tables — the tap's, so whichever path records the
-    /// arrival classifies against the same first-sightings.
+    /// arrival classifies against the same fresh images per key
+    /// (ADR-0072 §4).
     repeat_tables: Arc<crate::repeat::RepeatTables>,
 }
 
@@ -492,6 +495,9 @@ impl UdpEndpoint for RecordedEndpoint {
     }
     fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
         self.inner.socket_buffers()
+    }
+    fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
+        self.inner.answer_options_after_release(hold)
     }
 }
 

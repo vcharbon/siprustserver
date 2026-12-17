@@ -12,6 +12,7 @@ mod call_lock_tests;
 mod call_store;
 mod census;
 pub mod containment;
+mod discharging;
 pub mod envelope;
 mod faults;
 mod flush_body;
@@ -123,6 +124,9 @@ struct Inner {
     /// Reclaimed calls resident here and not yet armed (`parked`): cleared on
     /// arming and on drop_local.
     parked: std::collections::HashSet<String>,
+    /// Resident calls a stuck poll holds, being discharged (ADR-0057 §6):
+    /// the delete of each states the discharge. Cleared on drop_local.
+    discharging: std::collections::HashSet<String>,
     /// **Last-touched stamps** (ADR-0020 X4) — the call reaper's only liveness
     /// input: epoch-ms of the last dispatched event that reached the handler
     /// (`router::process` touches), stamped at every entry
@@ -367,6 +371,20 @@ impl CallState {
             .collect()
     }
 
+    /// The resident calls `self_ordinal` is primary of and `peer` backs;
+    /// takeover copies are not among them. One pass under the inner lock.
+    pub(crate) fn backed_by(&self, self_ordinal: &str, peer: &str) -> Vec<String> {
+        let inner = self.locked();
+        inner
+            .topologies
+            .iter()
+            .filter(|(call_ref, t)| {
+                t.pri == self_ordinal && t.bak == peer && !inner.takeover.contains(call_ref)
+            })
+            .map(|(call_ref, _)| call_ref.clone())
+            .collect()
+    }
+
     /// Snapshot a call (clone) from memory, if present. The copy is made
     /// after the map lock is released.
     pub fn peek(&self, call_ref: &str) -> Option<Call> {
@@ -551,8 +569,10 @@ impl CallState {
     /// replication store is wired, leaving the call resident: a terminal turn
     /// logs its delete before its effects leave (ADR-0055 §3) and evicts the
     /// call after them. The delete states whether the copy had answered the
-    /// caller (ADR-0031 D3) and names the call it removes, so its tombstone
-    /// buries that call, not a later one born on the same ref.
+    /// caller (ADR-0031 D3) and whether the call is being discharged
+    /// ([`mark_discharging`](Self::mark_discharging)), and names the call it
+    /// removes, so its tombstone buries that call, not a later one born on
+    /// the same ref.
     pub fn log_delete(&self, call_ref: &str) {
         let Some(repl) = self.repl.as_ref() else {
             return;
@@ -563,6 +583,7 @@ impl CallState {
             let Some(call) = inner.calls.get(call_ref) else {
                 return;
             };
+            opts.discharged = inner.discharging.contains(call_ref);
             let keys = inner.indexed.get(call_ref).cloned().unwrap_or_default();
             (keys, call::helpers::caller_answered(call), call.incarnation().to_string())
         };
@@ -713,6 +734,29 @@ impl CallState {
     /// `assert_fully_reaped` 4th invariant — ADR-0020).
     pub fn touched_count(&self) -> usize {
         self.locked().touched.len()
+    }
+
+    /// Every per-call index still holding an entry, by name, with its size
+    /// (`uncounted` its count of calls): empty once every call is reaped.
+    pub fn residue(&self) -> Vec<(&'static str, usize)> {
+        let i = self.locked();
+        [
+            ("calls", i.calls.len()),
+            ("topologies", i.topologies.len()),
+            ("sip_index", i.sip_index.len()),
+            ("indexed", i.indexed.len()),
+            ("locks", i.locks.len()),
+            ("takeover", i.takeover.len()),
+            ("parked", i.parked.len()),
+            ("discharging", i.discharging.len()),
+            ("touched", i.touched.len()),
+            ("setup_cancelled", i.setup_cancelled.len()),
+            ("setup_cancel_watches", i.setup_cancel_watches.len()),
+            ("uncounted", usize::try_from(i.uncounted).unwrap_or(usize::MAX)),
+        ]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .collect()
     }
 
     /// Push the store's map lengths into the memory-attribution gauges, and

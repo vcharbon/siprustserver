@@ -146,8 +146,10 @@ async fn withdrawn_endpoint_replaced_while_its_process_still_runs() {
 
     let survivor_view = ledger.beliefs(&format!("{bak_ord}#g1"), &pri_ord);
     assert!(
-        survivor_view.contains(&Belief::PeerParked),
-        "the survivor parked the departed peer: {survivor_view:?}",
+        survivor_view.contains(&Belief::PeerLeaving)
+            && !survivor_view.contains(&Belief::PeerParked),
+        "the survivor kept pulling the withdrawn peer, whose stream it still heard: \
+         {survivor_view:?}",
     );
     assert_eq!(
         survivor_view.last(),

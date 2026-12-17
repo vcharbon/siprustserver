@@ -7,6 +7,7 @@
 //! never blocks the reactor from answering inbound traffic (the structural fix
 //! for the cascade).
 
+use super::session::Reoffer;
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -19,7 +20,7 @@ use super::barrier::{await_paced, await_pred};
 use super::endpoint::ForkWinner;
 use super::pacing::{Dwell, Pacing};
 pub use super::provisional::{HeldFinal, Provisional};
-use super::state::ObservedState;
+use super::state::{ObservedState, StateInner};
 use crate::realcall::InvitePlan;
 use crate::StepError;
 
@@ -97,6 +98,21 @@ pub enum FinalAssert {
     NonError,
 }
 
+/// An in-dialog body the actor builds as its goal fires, from what the call
+/// observed so far: a request that echoes one it took (an MSCML response
+/// naming its command's id, RFC 5022 §4).
+#[derive(Clone)]
+pub struct BodyFrom(pub std::sync::Arc<BodyFn>);
+
+/// What a [`BodyFrom`] runs: the call's observed state in, the body out.
+pub type BodyFn = dyn Fn(&StateInner) -> Vec<u8> + Send + Sync;
+
+impl std::fmt::Debug for BodyFrom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BodyFrom(..)")
+    }
+}
+
 /// One deliberate action an endpoint drives. `Clone` (not `Copy` — the REFER
 /// goal carries owned env-derived strings) so the reactor's `select!` arm can
 /// lift it out of the cursor without a borrow escaping the future.
@@ -110,8 +126,9 @@ pub enum GoalStep {
     /// Send a REFER on the confirmed dialog (the blind transfer). `refer_to` is
     /// the `Refer-To` value; `authorization` the optional `X-Api-Call` payload
     /// the SUT's REFER backend authorizes. Both are extracted OWNED from the
-    /// `CallEnv` at build time.
-    Refer { refer_to: String, authorization: Option<String> },
+    /// `CallEnv` at build time. `referred_by` the optional `Referred-By` value
+    /// (RFC 3892 §3).
+    Refer { refer_to: String, authorization: Option<String>, referred_by: Option<String> },
     /// Send a DELAYED-OFFER (bodyless) re-INVITE on the confirmed dialog (the
     /// `reinvite` renegotiation). Opens a `ReInvite` obligation keyed on its
     /// CSeq; the reactor ACKs the 2xx WITH the answer SDP (RFC 3264 §4) and
@@ -127,6 +144,11 @@ pub enum GoalStep {
     /// (`ReliableAnswerEarlyUpdate`) answers it 200 and only THEN sends the final
     /// 200 INVITE. Opens an `Update` obligation on the early dialog's CSeq.
     UpdateEarly,
+    /// Change the endpoint's session by `change`, then re-offer it on the
+    /// confirmed dialog by `by`. A re-INVITE carries the offer and opens a
+    /// `ReInvite` obligation; an UPDATE opens an `Update` one. Either advances
+    /// the leg's `reneg` sub-flow once answered.
+    Reoffer { change: super::SessionChange, by: Reoffer },
     /// Send `method` on an EARLY dialog, before the INVITE's final: a caller on
     /// its pending INVITE's early dialog, a [`Disposition::Held`](super::Disposition::Held) callee on the
     /// early dialog of `fork` (`None`: its own tag) once that dialog's
@@ -134,6 +156,11 @@ pub enum GoalStep {
     /// session description as an offer (RFC 3311 §5.1). Opens the method's
     /// obligation, which its 2xx closes.
     EarlyRequest { method: InDialogMethod, fork: Option<&'static str> },
+    /// Send an INFO carrying `body` on the early dialog of the caller's
+    /// pending INVITE: a digit pressed before the answer. Opens the INFO's
+    /// obligation, which any final closes: a peer with nobody to relay it to
+    /// yet may refuse it `500` (RFC 3261 §21.5.1).
+    EarlyInfo { content_type: &'static str, body: &'static [u8] },
     /// Send the provisionals of a [`Disposition::Held`](super::Disposition::Held) callee's INVITE: one
     /// per tag in `forks` (distinct early dialogs on the one transaction, RFC
     /// 3261 §12.1.2), or one under the transaction's own tag when `forks` is
@@ -147,14 +174,18 @@ pub enum GoalStep {
     /// Answer a [`Disposition::Held`](super::Disposition::Held) callee's INVITE `200` + SDP under
     /// `winner` (`None`: the transaction's own tag). The goal waits until the
     /// answering early dialog's reliable provisional is PRACKed, and every
-    /// fork's for an unrung winner (RFC 3262 §3).
-    Answer { winner: Option<ForkWinner> },
+    /// fork's for an unrung winner (RFC 3262 §3). `loser_late_200: Some(tag)`
+    /// owes a LATE `200` under that rung, losing fork's tag, sent once the
+    /// winner's ACK arrives: the §13.2.2.4 loser its requester ACKs then BYEs.
+    /// The goal also waits for that fork's PRACK.
+    Answer { winner: Option<ForkWinner>, loser_late_200: Option<&'static str> },
     /// Reject a [`Disposition::Held`](super::Disposition::Held) callee's INVITE
     /// with the non-2xx final `status`. RFC 3262 §3 allows a non-2xx final
     /// before the PRACK; the goal is stricter and waits until every reliable
     /// provisional the INVITE drew is PRACKed, so no PRACK crosses the final.
-    /// The final then awaits its hop-ACK (RFC 3261 §17.2.1).
-    Reject { status: u16 },
+    /// The final then awaits its hop-ACK (RFC 3261 §17.2.1). `retry_after`
+    /// states a `Retry-After` of that many seconds (RFC 3261 §20.33).
+    Reject { status: u16, retry_after: Option<u32> },
     /// Send ONE in-dialog OPTIONS keepalive ping on the confirmed dialog — the
     /// `long_call` single ping. The goal ends once the ping is sent; its final
     /// arrives through the reactor, and the first 200 stamps the
@@ -188,6 +219,18 @@ pub enum GoalStep {
         body: Option<Vec<u8>>,
         headers: Vec<(String, String)>,
     },
+    /// [`InDialog`](Self::InDialog) whose body `body` builds from the call's
+    /// observed state as the goal fires.
+    InDialogFrom {
+        method: InDialogMethod,
+        content_type: Option<String>,
+        body: BodyFrom,
+        headers: Vec<(String, String)>,
+    },
+    /// Send a stray beside the confirmed dialog ([`super::Stray`]): its
+    /// receiver owes it the final [`StrayMethod::owed`](crate::StrayMethod::owed)
+    /// names, which the reactor judges as it arrives.
+    Stray(super::Stray),
     /// Hang up — send a BYE on the confirmed dialog.
     Bye,
     /// Hang up IF the dialog confirmed, else a NO-OP — the branch-conditional
@@ -292,7 +335,9 @@ impl GoalStep {
             GoalStep::Reinvite => "reinvite",
             GoalStep::Update => "update",
             GoalStep::UpdateEarly => "update_early",
+            GoalStep::Reoffer { change, .. } => change.label(),
             GoalStep::EarlyRequest { .. } => "early_request",
+            GoalStep::EarlyInfo { .. } => "early_info",
             GoalStep::Ring { .. } => "ring",
             GoalStep::Provisional(_) => "provisional",
             GoalStep::Final(_) => "final",
@@ -302,6 +347,8 @@ impl GoalStep {
             GoalStep::EveryOptions { .. } => "every_options",
             GoalStep::Cancel { .. } => "cancel",
             GoalStep::InDialog { .. } => "in_dialog",
+            GoalStep::InDialogFrom { .. } => "in_dialog_from",
+            GoalStep::Stray(_) => "stray",
             GoalStep::Bye => "bye",
             GoalStep::ByeIfConfirmed => "bye_if_confirmed",
             GoalStep::ByeWith { .. } => "bye_with",
@@ -393,11 +440,29 @@ pub struct GoalCursor {
     /// The call's scheduled dwells: a goal's dwell joins them, and leaves them
     /// when the goal is abandoned.
     pacing: Pacing,
+    /// The strays among the goals passed over unfired, not yet noted.
+    unsent: Vec<super::Stray>,
 }
 
 impl GoalCursor {
     pub fn new(goals: Vec<Goal>, role: &'static str, pacing: Pacing) -> Self {
-        Self { goals, cursor: 0, ready_at: None, waiting_since: None, role, pacing }
+        let unsent = Vec::new();
+        Self { goals, cursor: 0, ready_at: None, waiting_since: None, role, pacing, unsent }
+    }
+
+    /// Keep the strays among the goals from the cursor to `end`, passed over
+    /// unfired.
+    fn pass_over(&mut self, end: usize) {
+        let passed = self.goals.get(self.cursor..end).unwrap_or_default();
+        self.unsent.extend(passed.iter().filter_map(|g| match g.step {
+            GoalStep::Stray(stray) => Some(stray),
+            _ => None,
+        }));
+    }
+
+    /// The strays passed over unfired since the last call.
+    pub(super) fn take_unsent(&mut self) -> Vec<super::Stray> {
+        std::mem::take(&mut self.unsent)
     }
 
     /// Whether an un-fired goal remains.
@@ -431,6 +496,7 @@ impl GoalCursor {
     /// Drop every un-fired goal: the actor's call ended on an accepted final
     /// before they could fire, so none of them is owed.
     pub(super) fn abandon(&mut self) {
+        self.pass_over(self.goals.len());
         self.cursor = self.goals.len();
         self.ready_at = None;
         self.waiting_since = None;
@@ -478,6 +544,7 @@ impl GoalCursor {
             return Ok(None);
         }
         if !obs.with_snapshot(|s| guard.holds(s)) {
+            self.pass_over(self.cursor + 1);
             return Ok(None);
         }
         if !delay.is_zero() {

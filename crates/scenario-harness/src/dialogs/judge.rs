@@ -5,16 +5,19 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
+use rfc_rules::loss::Explanation;
 use sip_message::{SipMessage, SipRequest, SipResponse};
+use sip_net::UdpPacket;
 use tokio::time::Instant;
 
+use super::loss_vantage::LossVantage;
 use super::reliable::ReliableSent;
 use super::table::{BackwardsCseq, DialogTable};
 use super::verdict::DialogVerdict;
 use super::wire_ahead::AheadOfFinal;
-use super::wire_crossing::SentBeforeEnd;
-use super::wire_loss::LostOnTheWay;
 use crate::WaiverScope;
+
+mod held;
 
 /// The opt-ins a run declared for dialog verdicts: the `dialog-…` waivers,
 /// shared by the harness with every UA it binds.
@@ -34,6 +37,30 @@ pub enum DialogJudging {
     Off,
 }
 
+/// The party a message the UA sighted came from, and the place its arrival
+/// took in its lane's order where the network keeps one
+/// ([`UdpPacket::place`]): the place a table that stamps places dates it at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sender {
+    pub addr: SocketAddr,
+    pub place: Option<u64>,
+}
+
+impl Sender {
+    /// The sender of `pkt`, at the place it carries.
+    pub fn of(pkt: &UdpPacket) -> Self {
+        Sender { addr: pkt.src, place: pkt.place }
+    }
+}
+
+/// A sender at no place, for the crate's own table tests.
+#[cfg(test)]
+impl From<SocketAddr> for Sender {
+    fn from(addr: SocketAddr) -> Self {
+        Sender { addr, place: None }
+    }
+}
+
 /// A verdict as the judge recorded it.
 #[derive(Debug, Clone)]
 pub struct RecordedVerdict {
@@ -43,6 +70,27 @@ pub struct RecordedVerdict {
     /// The address the UA read the judged message from: the party the
     /// verdict charges.
     pub sender: SocketAddr,
+    /// The lane's place in its loss facts' order as the UA's refusal of the
+    /// judged request left, where the table stamps places
+    /// ([`LossVantage::stamp`]); `None` until it leaves.
+    pub placed: Option<u64>,
+}
+
+impl RecordedVerdict {
+    /// Whether `response`, a response the UA sends, is its first refusal of
+    /// the request this verdict judged ([`VerdictKind::refusal`]).
+    ///
+    /// [`VerdictKind::refusal`]: crate::dialogs::VerdictKind::refusal
+    fn refused_by(&self, response: &SipResponse) -> bool {
+        let v = &self.verdict;
+        self.placed.is_none()
+            && v.kind.refusal().is_some_and(|(code, _)| code == response.status())
+            && v.call_id == response.call_id().as_str()
+            && v.cseq == response.cseq().seq()
+            && v.method == response.cseq().method().as_str()
+            && v.from_tag == response.from().tag().unwrap_or_default()
+            && v.to_tag == response.to().tag().unwrap_or_default()
+    }
 }
 
 struct Inner {
@@ -86,29 +134,15 @@ impl DialogJudge {
         DialogJudge::new(party, opt_ins, DialogJudging::Harness)
     }
 
-    /// This judge, its table reading from the wire record which requests the
-    /// network lost on their way to the UA (`lost`), whether a request
-    /// reaching a dialog a final or a BYE ended crossed that end (`crossed`),
-    /// and whether a request the UA sent reached the peer before the final
-    /// that ended its dialog took effect there (`ahead`): the judge of a run
-    /// that declares a loss model.
-    pub fn explaining_losses(
-        mut self,
-        lost: LostOnTheWay,
-        crossed: SentBeforeEnd,
-        ahead: AheadOfFinal,
-    ) -> Self {
-        let table = &mut self.inner.get_mut().unwrap().table;
-        table.set_lost_on_the_way(lost);
-        table.set_sent_before_end(crossed);
+    /// Explain from now on the verdicts the lane's loss facts explain, read
+    /// through `losses` ([`DialogTable::set_losses`]), and read from `ahead`
+    /// whether a request the UA sent reached the peer before the final that
+    /// ended its dialog took effect there: the judge of a run that declares a
+    /// loss model, or of a load call.
+    pub fn explain_losses(&self, losses: LossVantage, ahead: AheadOfFinal) {
+        let table = &mut self.inner.lock().unwrap().table;
+        table.set_losses(losses);
         table.set_ahead_of_final(ahead);
-        self
-    }
-
-    /// Read from `ahead` whether a request the UA sent reached the peer before
-    /// the final that ended its dialog took effect there, from now on.
-    pub fn set_ahead_of_final(&self, ahead: AheadOfFinal) {
-        self.inner.lock().unwrap().table.set_ahead_of_final(ahead);
     }
 
     /// The UA this judge belongs to.
@@ -141,6 +175,10 @@ impl DialogJudge {
             SipMessage::Response(r) => {
                 inner.reliable.note(r);
                 inner.table.note_sent_response(r, now_us);
+                let placed = inner.table.stamp();
+                if let Some(refused) = inner.recorded.iter_mut().find(|v| v.refused_by(r)) {
+                    refused.placed = placed;
+                }
             }
         }
     }
@@ -156,22 +194,25 @@ impl DialogJudge {
         self.inner.lock().unwrap().judging != DialogJudging::Off
     }
 
-    /// Feed a message the UA received from `sender` (sighted once, not a
-    /// §17.2 duplicate) and record the verdict on it, if any, charged to
-    /// `sender`.
-    pub fn sight(&self, msg: &SipMessage, sender: SocketAddr) {
+    /// Feed a message the UA received from `from` (sighted once, not a §17.2
+    /// duplicate) and record the verdict on it, if any, charged to its
+    /// sender.
+    pub fn sight(&self, msg: &SipMessage, from: impl Into<Sender>) {
+        let from = from.into();
         let now_us = self.now_us();
         let mut inner = self.inner.lock().unwrap();
         if inner.judging == DialogJudging::Off {
             return;
         }
         let verdict = match msg {
-            SipMessage::Response(r) => inner.table.note_received_response(r, now_us),
-            SipMessage::Request(r) => inner.table.judge_received(r, now_us),
+            SipMessage::Response(r) => inner.table.note_received_response_at(r, now_us, from.place),
+            SipMessage::Request(r) => inner.table.judge_received(r, now_us, from),
         };
         if let Some(verdict) = verdict {
             if !inner.recorded.iter().any(|r| r.verdict == verdict) {
-                inner.recorded.push(RecordedVerdict { verdict, at: Instant::now(), sender });
+                let at = Instant::now();
+                let sender = from.addr;
+                inner.recorded.push(RecordedVerdict { verdict, at, sender, placed: None });
             }
         }
     }
@@ -196,13 +237,14 @@ impl DialogJudge {
             .cloned()
     }
 
-    /// The verdict on `request` that fails a scripted receive: a finding
-    /// recorded under harness judging and not opted in.
+    /// The verdict on `request` that fails a scripted receive: one recorded
+    /// under harness judging that fails in run ([`DialogVerdict::fails_in_run`])
+    /// and is not opted in.
     pub fn failure_for(&self, request: &SipRequest) -> Option<DialogVerdict> {
         if self.inner.lock().unwrap().judging != DialogJudging::Harness {
             return None;
         }
-        self.verdict_for(request).filter(|v| v.kind.is_finding() && !self.opted_in(v))
+        self.verdict_for(request).filter(|v| v.fails_in_run() && !self.opted_in(v))
     }
 
     /// The verdict on `response` that fails a scripted expect: one recorded
@@ -261,6 +303,23 @@ impl DialogJudge {
             lines.push(format!("verdict [{}]{judged_by}{finding}: {v}", v.rule()));
         }
         lines
+    }
+
+    /// The verdicts recorded under harness judging that a loss explanation
+    /// excused ([`DialogVerdict::explained`]) and the UA refused on the wire,
+    /// each with that explanation and the lane's place as the refusal left:
+    /// refusals the system under test may relay to another side of the call.
+    pub fn loss_refusals(&self) -> Vec<(DialogVerdict, Explanation, u64)> {
+        let inner = self.inner.lock().unwrap();
+        if inner.judging != DialogJudging::Harness {
+            return Vec::new();
+        }
+        inner
+            .recorded
+            .iter()
+            .filter(|r| r.verdict.kind.refusal().is_some())
+            .filter_map(|r| Some((r.verdict.clone(), r.verdict.explained?, r.placed?)))
+            .collect()
     }
 
     /// Every verdict the harness gates: the findings recorded under harness

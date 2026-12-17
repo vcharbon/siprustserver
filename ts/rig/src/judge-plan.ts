@@ -7,7 +7,8 @@
  * answering what it answers, its records joined on its `[join] key`. A name
  * no collector of the path bears, or whose collector names no judge, is judged
  * by the judge of the path of that name, answering its name, joined on its
- * collector's `[join] key`, else on {@link Cell.CALL_ID}.
+ * collector's `[join] key`, else on {@link Cell.CALL_ID}. A name whose every
+ * answer the lane does not check (its `[not_checked]`) is judged by none.
  */
 import * as Cell from "./cell.js"
 import * as Collector from "./collector.js"
@@ -34,9 +35,9 @@ export const exportJudgesOn = (rig: RigPath.RigPath, lane: Lanes.Loaded, holder:
       CollectorPlan.plannedOn(rig, scope, lane).filter((defined) => defined.manifest.at !== "before").map((defined) => defined.name)
     )
   )
-  const names = [...new Set([...rig.collectors.keys(), ...rig.judges.keys()])]
-    .filter((name) => !running.has(name))
-    .sort()
+  const all = [...new Set([...rig.collectors.keys(), ...rig.judges.keys()])]
+  const unmade = new Set(CollectorPlan.notCheckedNamesOn(rig, lane, all))
+  const names = all.filter((name) => !running.has(name) && !unmade.has(name)).sort()
   const judges = names.flatMap((name) => exportJudgeOf(rig, name) ?? [])
   return { judges, holder, lane }
 }

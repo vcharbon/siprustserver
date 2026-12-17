@@ -1,5 +1,8 @@
 //! RFC 3261 §17 / §13.3.1.4, RFC 3262 §3 — a retransmission is the SAME
-//! message, byte for byte.
+//! message, byte for byte but for the order between header fields of
+//! different names, which §7.3.1 makes insignificant
+//! ([`sip_message::sniff::same_message`]): the rows of one name keep their
+//! order and every value and the body their bytes.
 //!
 //! Every retransmitting class the RFCs name re-sends what it sent: the client
 //! transaction "retransmits the request" (§17.1.1.2 Timer A, §17.1.2.2 Timer
@@ -65,7 +68,7 @@
 //! each copy on its own, unpaired.
 //!
 //! **The repeat mark does not decide it.** Both adapters mark a repeat only
-//! where the bytes ALREADY match, so a re-composed rung arrives unmarked and
+//! where the copies ALREADY match, so a re-composed rung arrives unmarked and
 //! looks, to every other rule, like a second emission of the same status. This
 //! rule keys on the identity alone and compares the bytes itself, which is what
 //! lets it see the divergence the mark cannot carry.
@@ -90,7 +93,8 @@ mod divergence;
 use divergence::Divergence;
 
 crate::registry::rules! {
-    /// RFC 3261 §17 / §13.3.1.4, RFC 3262 §3: a retransmission is the same message, byte for byte.
+    /// RFC 3261 §17 / §13.3.1.4, RFC 3262 §3: a retransmission is the same message, byte for byte
+    /// but for the order between header fields of different names (§7.3.1).
     RungByteIdentical = "rung-byte-identical";
 }
 
@@ -98,9 +102,10 @@ crate::registry::rules! {
 /// transaction rather than a fresh emission under a reused key.
 const ENVELOPE_US: u64 = super::T1_64_US;
 
-/// **RFC 3261 §17 / §13.3.1.4, RFC 3262 §3 — a rung is byte-identical to the
-/// emission it repeats** (see the module doc). Charges the sender of the
-/// divergent copy; repeating the same bytes, or emitting once, discharges it.
+/// **RFC 3261 §17 / §13.3.1.4, RFC 3262 §3 — a rung is the message it
+/// repeats, byte for byte but for the order between header fields of
+/// different names** (see the module doc). Charges the sender of the
+/// divergent copy; repeating the same message, or emitting once, discharges it.
 pub struct RungByteIdentical;
 
 impl Obligation for RungByteIdentical {

@@ -51,8 +51,10 @@
 //! module reads a description, it never parses one.
 
 mod answer;
+mod cross_leg;
 mod description;
 mod doc;
+mod plan;
 mod reading;
 mod records;
 mod revision;
@@ -63,12 +65,14 @@ pub use answer::{
     AnswerMLineCountMatchesOffer, AnswerMediaTypeMatchesOffer, AnswerStreamMatchesOffer,
     AnswerTLineEqualsOffer, DirectionPairValid, RejectedStreamMinimalAnswer, ZeroPortPropagation,
 };
+pub use cross_leg::RelayedSessionPlanAgrees;
 pub use description::{C0PortNonZero, SdpBodyParseable};
 pub use revision::{PayloadTypeMappingStable, ReOfferMLineCountMonotonic, SdpOriginContinuity};
 pub use round::{
     AckBodyAfterCompleteOfferAnswer, DelayedOfferAnsweredInAck, Final2xxAnswersTheOffer,
     NoNewOfferWhileOfferPending, SecondAnswerRepeatsTheFirst,
 };
+pub(crate) use stream::rides_a_session_step;
 
 crate::registry::rules! {
     /// RFC 3261 §13.2.2.4: an ACK closing a completed offer/answer exchange carries no body — the
@@ -81,8 +85,10 @@ crate::registry::rules! {
     /// RFC 3261 §13.2.2.4 / §13.2.1: an ACK to a 2xx that carried a delayed offer carries the
     /// answer. Charges the ACK's sender.
     DelayedOfferAnsweredInAck = "delayed-offer-answered-in-ack";
-    /// RFC 3261 §13.2.1: one dialog carries ONE answer — a later description on that dialog
-    /// re-states the transport plan the first stated, never another one. Charges the answerer.
+    /// RFC 3261 §13.2.1: one dialog carries ONE answer, and no response to the INVITE offers
+    /// after a reliable provisional's PRACKed offer — a later description on that dialog re-states
+    /// the transport plan the first stated, or repeats byte for byte the session an UPDATE or
+    /// PRACK exchange since moved to, never another one. Charges its sender.
     SecondAnswerRepeatsTheFirst = "second-answer-repeats-the-first";
     /// RFC 3264 §6: the `m=` line an answer sends back for an offered stream re-states that
     /// stream's media type and transport — rejecting it means port 0, never re-typing it. Charges
@@ -127,6 +133,10 @@ crate::registry::rules! {
     /// RFC 3264 §6 / §8.4: a stream held at `c=0.0.0.0` is not ALSO rejected at port 0 — the two
     /// together state no disposition a peer can act on. Charges the sender.
     C0PortNonZero = "c0-port-non-zero", one_message;
+    /// RFC 3264 §5-6 / RFC 7092 §3: a back-to-back user agent's two legs at rest agree one session
+    /// plan — the same streams, rejected alike, carrying the same payload formats. Charges the
+    /// relay.
+    RelayedSessionPlanAgrees = "relayed-session-plan-agrees";
 }
 
 #[cfg(test)]

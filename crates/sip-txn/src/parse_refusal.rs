@@ -1,9 +1,10 @@
 //! What an ingress does with a datagram the parser refused: a request whose
-//! refusal carries a partial is answered with a stateless `400 Invalid
-//! Request` (RFC 3261 §8.2.6, §16.3), anything else is dropped unanswered.
-//! One token bucket per ingress caps those 400s, so a flood of malformed
-//! requests (whose source address may be forged) draws a bounded rate of
-//! answers.
+//! refusal carries a partial is answered statelessly with the answer the
+//! refusal names, `400 Invalid Request` (RFC 3261 §8.2.6, §16.3) or `415
+//! Unsupported Media Type` for a body coded in an encoding the stack does not
+//! decode (§8.2.3); anything else is dropped unanswered. One token bucket per
+//! ingress caps those answers, so a flood of malformed requests (whose source
+//! address may be forged) draws a bounded rate of them.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -14,25 +15,25 @@ use sip_message::{SipParseError, SipResponse};
 
 use crate::StatelessTagger;
 
-/// The 400s an ingress sends back to back before the rate binds.
+/// The answers an ingress sends back to back before the rate binds.
 pub const PARSE_REFUSAL_BURST: u32 = 100;
 
-/// The 400s per second an ingress sends once its burst is spent.
+/// The answers per second an ingress sends once its burst is spent.
 pub const PARSE_REFUSAL_PER_SEC: u32 = 100;
 
 /// The fate of a datagram the parser refused.
 #[derive(Debug)]
 pub enum ParseRefusal {
-    /// The 400 to send to its stamped top Via's response target.
+    /// The answer to send to its stamped top Via's response target.
     Answer(Box<SipResponse>),
-    /// A 400 could answer it, but the cap is spent: dropped.
+    /// An answer could answer it, but the cap is spent: dropped.
     Capped,
     /// No response answers it (a response, an ACK, a request whose echoed
     /// fields do not read, a limit): dropped.
     Dropped,
 }
 
-/// One ingress's cap on the 400s answering refused requests: a full bucket of
+/// One ingress's cap on the answers to refused requests: a full bucket of
 /// [`PARSE_REFUSAL_BURST`] tokens refilling at [`PARSE_REFUSAL_PER_SEC`].
 #[derive(Debug, Clone)]
 pub struct ParseRefusalCap {
@@ -59,8 +60,9 @@ impl ParseRefusalCap {
 
 /// The fate of the datagram from `source` that `error` refused. Without a
 /// partial it is dropped before `take` is asked for a token; with one and a
-/// token, it is answered under the To-tag `tagger` derives from the request
-/// (§8.2.6.2), naming `agent()` in the Warning.
+/// token, it is answered by the response `error` names ([`SipParseError::answer`])
+/// under the To-tag `tagger` derives from the request (§8.2.6.2), naming
+/// `agent()` in the Warning.
 pub fn refuse(
     error: &SipParseError,
     source: SocketAddr,
@@ -74,7 +76,9 @@ pub fn refuse(
     }
     let to_tag = tagger.for_partial(partial).0;
     let source = sip_message::received::observed_source(source);
-    match generate_invalid_request(partial, &error.reason, &agent(), &to_tag, &source) {
+    let answered =
+        generate_invalid_request(partial, error.answer, &error.reason, &agent(), &to_tag, &source);
+    match answered {
         Ok(response) => ParseRefusal::Answer(Box::new(response)),
         Err(_) => ParseRefusal::Dropped,
     }

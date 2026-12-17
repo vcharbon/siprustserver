@@ -28,11 +28,6 @@ const FAMILIES = [
     what: "hits = cases refused · reach = captures refused"
   },
   {
-    id: "declaration",
-    title: "declaration · must_fail",
-    what: "hits = must_fail entries · reach = case documents"
-  },
-  {
     id: "delta",
     title: "delta · after the run",
     what: "hits = confrontation records named · reach = cells"
@@ -73,8 +68,6 @@ const stateOf = (row: RuleRow, population: RulesView["population"]): string => {
   if (row.standing === "unrostered") return `unrostered · hits ${row.hits}`
   const over = row.family === "refusal"
     ? plural(population.refusalCaptures, "capture")
-    : row.family === "declaration"
-    ? plural(population.cutCases, "cut case")
     : plural(population.measuredRuns, "measured run")
   return `NEVER FIRED over ${over}`
 }
@@ -220,8 +213,7 @@ const FamilyTable = (
 const Population = ({ view }: { view: RulesView }): JSX.Element => (
   <p className="muted rule-population">
     refusals {view.population.refusalCaptures} captures ({view.population.refusalRecords} records) · post-run{" "}
-    {view.population.measuredRuns}/{view.population.standingRuns} runs on {view.lane} · declarations{" "}
-    {view.population.cutCases} cases / {view.population.cutCaptures} captures ·{" "}
+    {view.population.measuredRuns}/{view.population.standingRuns} runs on {view.lane} ·{" "}
     {view.offTierPass === undefined
       ? "no off-tier pass"
       : `off-tier ${view.offTierPass.at.slice(0, 19)} · ${view.offTierPass.evaluated} green cells · ${view.offTierPass.findings} findings`}

@@ -11,14 +11,14 @@
 
 use std::sync::Arc;
 
-/// The protocol version a [`Frame::PullRequest`] announces: **v7**, the seven
+/// The protocol version a [`Frame::PullRequest`] announces: **v10**, the seven
 /// frames `{PullRequest, Data, Noop, ResetToBootstrap, Position,
 /// ReplicaRefused, StreamRefused}`, one socket = one flow, scan-then-tail,
-/// `Op` = `{Put, Delete}`. Bumped on every change to a frame's shape, to the
-/// frame set or to the shape of the call record the frames carry; a server
-/// refuses a stream announcing another version ([`Frame::StreamRefused`]), and
-/// no upgrade compatibility is kept.
-pub const PROTO_VER: u16 = 7;
+/// `Op` = `{Put, Delete}`, a `Delete` stating a discharge. Bumped on every
+/// change to a frame's shape, to the frame set or to the shape of the call
+/// record the frames carry; a server refuses a stream announcing another
+/// version ([`Frame::StreamRefused`]), and no upgrade compatibility is kept.
+pub const PROTO_VER: u16 = 10;
 
 /// Discriminant outside the accepted range for an enum-coded byte field.
 ///
@@ -143,16 +143,21 @@ impl Ord for Watermark {
 /// whose element 0 is the integer tag in the doc-comment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Frame {
-    /// `[0, proto_ver, caller, identity, partition, since_gen, since_counter]`
+    /// `[0, proto_ver, caller, identity, partition, since_gen, since_counter, server]`
     ///
     /// Client → server: opens **one flow's** stream (`partition` selects Reclaim
     /// vs Backup). The server does a store-scan **bootstrap then tail** when
-    /// `since == (0,0)`, else tails from `since`.
+    /// `since == (0,0)`, else tails from `since`; a server that is not
+    /// `server` refuses it ([`Frame::StreamRefused`]).
     PullRequest {
         /// Protocol version.
         proto_ver: u16,
         /// The pulling node's identifier.
         caller: String,
+        /// The identifier of the node the puller pulls: the server it expects
+        /// to reach at the address it connected to. Empty when an older
+        /// peer's request, which states none, is read to refuse its version.
+        server: String,
         /// The pulling worker's identity (ADR-0055 §6): the server's flow
         /// state toward `caller` follows the latest identity that opened a
         /// flow. `None` when the worker states none.
@@ -162,7 +167,7 @@ pub enum Frame {
         /// Watermark to resume from; `(0,0)` ⇒ bootstrap-then-tail.
         since: Watermark,
     },
-    /// `[1, gen, counter, op, partition, call_ref, call_gen, call_bgen, body_ttl_ms, origin_now_ms, indexes, body, answered, incarnation]`
+    /// `[1, gen, counter, op, partition, call_ref, call_gen, call_bgen, body_ttl_ms, origin_now_ms, indexes, body, answered, incarnation, discharged]`
     ///
     /// Server → client: one changelog entry. `body` is opaque msgpack `bin`
     /// (the `Arc<[u8]>` read straight from the store) or `nil` for
@@ -213,8 +218,14 @@ pub enum Frame {
         /// call_bgen)` vector orders versions of one incarnation only. Not the
         /// node incarnation `at.gen`. `None` when the sender named none.
         incarnation: Option<String>,
+        /// On a `Delete`: the deleting node discharged the call because a
+        /// poll of its turn never returned (ADR-0057 §6), so the receiver
+        /// refuses a new INVITE on the call's identity (Call-ID and From-tag)
+        /// for a previous hop's Timer C plus 64·T1. `false` on a `Put` and on
+        /// every other `Delete`.
+        discharged: bool,
     },
-    /// `[2, gen, counter]`
+    /// `[2, gen, counter, router_age_ms]`
     ///
     /// Server → client: caught-up marker. Emitted on the **catch-up edge**
     /// (backlog drained to head) and on the idle keepalive interval. The
@@ -222,6 +233,10 @@ pub enum Frame {
     Noop {
         /// The head position.
         at: Watermark,
+        /// How long ago the server's router last turned or ticked, in
+        /// milliseconds, when the frame left: a stream that keeps talking
+        /// from a router that no longer turns says so here.
+        router_age_ms: u64,
     },
     /// `[3, reason]`
     ///
@@ -259,15 +274,23 @@ pub enum Frame {
     /// `[6, proto_ver, reason]`
     ///
     /// Server → client: the server refuses the stream the opening
-    /// `PullRequest` asked for, stating the protocol version it speaks; it
-    /// sends nothing else and closes. The client does not pull again from this
-    /// peer before its backoff.
+    /// `PullRequest` asked for, announcing another protocol version or naming
+    /// another server, and states the protocol version it speaks; it sends
+    /// nothing else and closes. The client does not pull again from this peer
+    /// before its backoff.
     StreamRefused {
         /// The protocol version the server speaks.
         proto_ver: u16,
         /// Human-readable cause (for logs).
         reason: String,
     },
+}
+
+impl Frame {
+    /// The `Noop` at `at` of a server whose router last turned this instant.
+    pub fn noop(at: Watermark) -> Self {
+        Frame::Noop { at, router_age_ms: 0 }
+    }
 }
 
 /// Integer tags, element 0 of each frame array. Kept in one place so the

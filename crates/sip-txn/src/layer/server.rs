@@ -80,6 +80,7 @@ impl Owner {
                 in_txn = true;
                 dest = held.unwrap_or(dest);
                 self.record_uas_tag(id, &msg);
+                self.note_peer_bye(id, &msg);
                 if let Some(txn) = self.server_mut(id) {
                     let is_final = status >= 200;
                     // Pin the UAS To-tag on the first >100 response (§17.2.1).
@@ -113,12 +114,34 @@ impl Owner {
             }
         }
 
-        if !in_txn && self.on_keepalive_lane(&cseq_method, true) {
+        if !in_txn && self.answers_statelessly(&cseq_method, true) {
             self.send_uncounted(endpoint, &buf, dest).await;
         } else {
             self.send_buffer(endpoint, msg.call_id().as_str(), &buf, dest).await;
         }
         buf
+    }
+
+    /// Mark the server INVITE transaction `msg` answers as handing up the ACK
+    /// of the non-2xx final `msg` is: its consumer may initiate its own
+    /// INVITE on the dialog only once that ACK confirms the transaction
+    /// (RFC 3261 §14.1 rule 2).
+    pub(super) fn await_refusal_ack(&mut self, msg: &SipResponse) {
+        let refusal = msg.status() >= 300 && *msg.cseq().method() == Method::Invite;
+        let Some(id) = ServerTxnId::of_response(msg).filter(|_| refusal) else { return };
+        if let Some(txn) = self.server_mut(id) {
+            txn.hands_up_refusal_ack = true;
+        }
+    }
+
+    /// Hand up `req`, received from `src` as `datagram`: the ACK that moved a
+    /// server INVITE transaction from Completed to Confirmed, its final sent
+    /// awaiting it ([`await_refusal_ack`](Self::await_refusal_ack)): the TU may
+    /// initiate its own INVITE on the dialog from then on (RFC 3261 §14.1
+    /// rule 2). The ACK of any other non-2xx final ends at its transaction.
+    fn hand_up_refusal_ack(&mut self, req: SipRequest, src: SocketAddr, datagram: Bytes) {
+        let event = self.upward(req, src, datagram);
+        self.emit(event);
     }
 
     /// Park the Completed INVITE server txn `id` names in Confirmed for
@@ -183,8 +206,15 @@ impl Owner {
     /// it re-opens carries the count on. A request no transaction absorbed
     /// that rides the unattributed lane ([`lane_of`](Self::lane_of)) and
     /// finds it full is dropped before its copy record is read, before it is
-    /// stamped or judged, and before any transaction opens. An ACK a 2xx's
-    /// Accepted transaction matches rides the event queue.
+    /// stamped or judged, and before any transaction opens. An out-of-dialog
+    /// OPTIONS under `stateless_options` opens no transaction: a signed probe
+    /// rides the keepalive lane, any other the lane its request names. An ACK a 2xx's
+    /// Accepted transaction matches rides the event queue, and so does the
+    /// ACK that confirms a non-2xx final its consumer sent awaiting that ACK
+    /// (RFC 3261 §17.2.1): the TU may
+    /// initiate its own INVITE on the dialog only from then on (§14.1 rule 2).
+    /// Its copies in Confirmed, and the ACK of a non-2xx final its consumer
+    /// sent awaiting no ACK, are absorbed.
     pub(super) async fn handle_inbound_request(
         &mut self,
         endpoint: &dyn UdpEndpoint,
@@ -205,9 +235,12 @@ impl Owner {
                     match (existing.state, existing.last_response_status) {
                         // A retransmitted ACK in Confirmed — absorbed (§17.2.1).
                         (TxnState::Confirmed, _) => return,
-                        // ACK for non-2xx (3xx-6xx) — absorb, hold for Timer I.
                         (TxnState::Completed, Some(s)) if s >= 300 => {
+                            let hands_up = existing.hands_up_refusal_ack;
                             self.hold_for_timer_i(id);
+                            if hands_up {
+                                self.hand_up_refusal_ack(req, src, datagram);
+                            }
                             return;
                         }
                         // An ACK for the 2xx (RFC 6026 §8.7): passed up, every
@@ -249,9 +282,7 @@ impl Owner {
         }
 
         // ── Out-of-dialog OPTIONS, stateless (RFC 3261 §8.2.7) ─────────────────
-        // No transaction: every copy reaches the TU, on the keepalive lane when
-        // the layer runs one, and its answer leaves raw.
-        if self.on_keepalive_lane(req.method(), req.to().tag().is_none()) {
+        if self.rides_keepalive_lane(&req) {
             let event = self.upward(req, src, datagram);
             self.emit_keepalive(event);
             return;
@@ -259,6 +290,11 @@ impl Owner {
 
         let lane = self.lane_of(&req);
         if !self.lane_has_room(lane) {
+            return;
+        }
+        if self.answers_statelessly(req.method(), req.to().tag().is_none()) {
+            let event = self.upward(req, src, datagram);
+            self.emit_on(lane, event);
             return;
         }
         let retired = self.retired_copy(&req);
@@ -303,8 +339,6 @@ impl Owner {
             cseq: req.cseq().seq(),
             call_id: req.call_id().as_str().to_string(),
             from_tag: req.from().tag().unwrap_or_default().to_string(),
-            // INVITE server txns keep the request for the CANCEL→487 path; a
-            // non-INVITE server txn never reads it, so skip that clone.
             original_request: is_invite.then(|| req.clone()),
             call_ref,
             leg_id: None,

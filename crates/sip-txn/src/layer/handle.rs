@@ -181,7 +181,34 @@ impl TransactionLayer {
         msg: SipResponse,
         dest: SocketAddr,
     ) -> Result<Bytes, TransactionLayerClosed> {
-        self.roundtrip(|reply| Command::SendResponse { msg: Box::new(msg), dest, reply }).await
+        let awaits_ack = false;
+        self.roundtrip(|reply| Command::SendResponse {
+            msg: Box::new(msg),
+            dest,
+            awaits_ack,
+            reply,
+        })
+        .await
+    }
+
+    /// Send `msg`, a non-2xx final to an INVITE, as
+    /// [`send_response`](Self::send_response) sends it, its transaction
+    /// handing up the ACK that confirms it, once: the consumer may initiate
+    /// its own INVITE on the dialog only from then on (RFC 3261 §14.1 rule
+    /// 2). The ACK of a final sent otherwise ends at its transaction.
+    pub async fn send_refusal_awaiting_ack(
+        &self,
+        msg: SipResponse,
+        dest: SocketAddr,
+    ) -> Result<Bytes, TransactionLayerClosed> {
+        let awaits_ack = true;
+        self.roundtrip(|reply| Command::SendResponse {
+            msg: Box::new(msg),
+            dest,
+            awaits_ack,
+            reply,
+        })
+        .await
     }
 
     /// Send `msg`, the final to a request the consumer found no call for, as
@@ -330,9 +357,10 @@ impl TransactionLayer {
         self.cmd_tx.send(attach).await.map_err(|_| TransactionLayerClosed)
     }
 
-    /// The consumer released `call_ref` for good: nothing will answer a request
-    /// of it any more. Every non-INVITE server transaction attributed to it
-    /// that has sent no final is forgotten, so the UAC's retransmission
+    /// The consumer released `call_ref` for good. Every non-INVITE server
+    /// transaction attributed to it that has sent no final is forgotten: an
+    /// answer to one of them has no transaction to ride unless a copy of its
+    /// request reopened it. The UAC's retransmission
     /// (RFC 3261 §17.1.2.2) is admitted afresh — and meets no call — instead
     /// of being absorbed until its Timer F. INVITE transactions are kept.
     /// Returns how many were forgotten.

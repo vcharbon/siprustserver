@@ -6,7 +6,8 @@ so callRef ownership, the proxy's cookie and replication membership agree by
 construction. Readiness is /ready: 503 while re-hydrating or draining, so a
 NotReady worker leaves the EndpointSlice the proxy and its peers watch.
 Liveness is /healthz: 503 while a loop has been on one piece of work past
-B2BUA_LOOP_STALL_MS; a loop still on it past B2BUA_LOOP_EXIT_MS exits the
+B2BUA_LOOP_STALL_MS of the time the process ran, so a process frozen whole
+reads live at its thaw; a loop still on it past B2BUA_LOOP_EXIT_MS exits the
 process first, and the probe stays the backstop for a runtime wedged whole.
 The probe server binds every address of the pod by default (B2BUA_METRICS),
 its pod IP and its loopback, so kubectl port-forward reaches it too; the
@@ -88,6 +89,7 @@ spec:
       {{- with include "siprust.pullSecrets" . | trim }}{{ . | nindent 6 }}{{- end }}
       {{- $ws := deepCopy $w }}
       {{- $_ := set $ws "affinity" (include "siprust.workerAffinity" $ | fromYaml) }}
+      {{- $_ := set $ws "tolerations" (include "siprust.workerTolerations" $ | fromYamlArray) }}
       {{- with include "siprust.scheduling" $ws | trim }}{{ . | nindent 6 }}{{- end }}
       {{- with include "siprust.podSecurity" $w | trim }}{{ . | nindent 6 }}{{- end }}
       terminationGracePeriodSeconds: {{ int $w.terminationGracePeriodSeconds }}
@@ -120,7 +122,9 @@ spec:
             - name: POD_IP
               valueFrom: { fieldRef: { fieldPath: status.podIP } }
             {{- with $clusterKeySecret }}
-            # The key the workers share to sign the via-extension (ADR-0055 §12).
+            # The key the cluster shares: the workers sign the via-extension
+            # (ADR-0055 §12) and the relay envelope (ADR-0047 D1) with it, and
+            # check the proxies' probes and dead notices (ADR-0050 §3, §12).
             - name: B2BUA_CLUSTER_KEY
               valueFrom: { secretKeyRef: { name: {{ . }}, key: key } }
             {{- end }}
@@ -139,9 +143,9 @@ spec:
             httpGet: { path: /ready, port: 9091 }
             initialDelaySeconds: 1
             periodSeconds: 2
-            # A flip to not ready tells the proxies' dead verdict (ADR-0050 §3):
-            # the timeout holds on a CPU-starved node, and a process that died
-            # refuses at once.
+            # Readiness places new calls and backups; the proxies' probe alone
+            # reads the worker dead (ADR-0050 §3). The timeout holds on a
+            # CPU-starved node, and a process that died refuses at once.
             timeoutSeconds: 2
             failureThreshold: 2
           # Three misses 10 s apart restart the container, a worker whose runtime
@@ -169,7 +173,9 @@ spec:
 {{- /*
 Headless Service: stable per-pod DNS, and the Service whose EndpointSlices the
 membership informer (replication and the proxy's worker discovery) watches. A
-NotReady or draining worker drops out of the slice.
+NotReady or draining worker drops out of the slice. `keep` leaves it in place
+when a helm operation would delete it: its deletion empties every slice at once,
+and the proxy routes to no worker until it is recreated (ADR-0031 D6).
 */}}
 apiVersion: v1
 kind: Service
@@ -178,6 +184,8 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "siprust.labels" (dict "root" $ "app" "b2bua-worker") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
 spec:
   clusterIP: None
   selector: { app: b2bua-worker }

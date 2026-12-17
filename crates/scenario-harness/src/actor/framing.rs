@@ -11,6 +11,8 @@
 
 use sip_message::multipart::{compose, MultipartPart};
 
+use crate::ugly_framing::{self, Quirks};
+
 use crate::agent::{InDialogRequest, Invite, Respond};
 
 /// A part beside the description that no receiver needs to read.
@@ -24,6 +26,10 @@ pub enum Extra {
     Xml,
     /// A signalling payload of the RFC 3204 ISUP type, `signal` disposition.
     Isup,
+    /// A location object (RFC 4119 PIDF-LO), `render` disposition: the part
+    /// an emergency caller frames beside her offer (RFC 6442). Not in
+    /// [`Extra::ALL`]: a shape frames it by name.
+    Pidf,
 }
 
 impl Extra {
@@ -36,6 +42,7 @@ impl Extra {
             Extra::Binary => "application/octet-stream",
             Extra::Xml => "application/resource-lists+xml",
             Extra::Isup => "application/isup;version=itu-t92+",
+            Extra::Pidf => "application/pidf+xml",
         }
     }
 
@@ -57,6 +64,12 @@ impl Extra {
 <list><entry uri=\"sip:carol@example.com\"/></list>\r\n</resource-lists>\r\n"
                 .to_vec(),
             Extra::Isup => vec![0x01, 0x00, 0x20, 0x00, 0x0a, 0x00, 0x02, 0x0a, 0x08, 0x83, 0x90],
+            Extra::Pidf => b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n\
+<presence xmlns=\"urn:ietf:params:xml:ns:pidf\" \
+xmlns:gp=\"urn:ietf:params:xml:ns:pidf:geopriv10\" entity=\"pres:alice@example.com\">\r\n\
+<tuple id=\"loc\"><status><gp:geopriv><gp:location-info>0.0 0.0\
+</gp:location-info></gp:geopriv></status></tuple>\r\n</presence>\r\n"
+                .to_vec(),
         }
     }
 
@@ -65,12 +78,13 @@ impl Extra {
             .with_header("Content-Disposition", self.disposition())
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Extra::Text => "text",
             Extra::Binary => "binary",
             Extra::Xml => "xml",
             Extra::Isup => "isup",
+            Extra::Pidf => "pidf",
         }
     }
 }
@@ -90,6 +104,9 @@ pub enum Framing {
     /// `multipart/mixed` holding `extra` and a `multipart/alternative` whose
     /// last part is the description.
     Nested { extra: Extra },
+    /// A `multipart/mixed` body framed by hand under `quirks`
+    /// ([`crate::ugly_framing`]).
+    Ugly { extra: Extra, quirks: Quirks },
 }
 
 /// A body as it goes on the wire.
@@ -116,6 +133,10 @@ impl Framing {
         let description = || MultipartPart::new("application/sdp", sdp.as_bytes().to_vec());
         let composed = match self {
             Framing::Bare => return Framed::Sdp(sdp),
+            Framing::Ugly { extra, quirks } => {
+                let (content_type, bytes) = ugly_framing::frame(extra, quirks, sdp);
+                return Framed::Body { content_type, bytes };
+            }
             Framing::Mixed { extra, sdp_first } => {
                 let mut parts = vec![extra.part(), description()];
                 if sdp_first {
@@ -150,6 +171,7 @@ impl Framing {
             }
             Framing::Alternative { extra } => format!("alt-{}", extra.label()),
             Framing::Nested { extra } => format!("nested-{}", extra.label()),
+            Framing::Ugly { extra, quirks } => format!("ugly-{}-{}", extra.label(), quirks.label()),
         }
     }
 }
@@ -220,6 +242,8 @@ carries_body!(Invite<'_>, Respond<'_>, InDialogRequest<'_>);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::quirk_set::Quirk as _;
+    use crate::ugly_framing::Quirk;
     use sip_message::header::HeaderValue;
 
     const SDP: &str = crate::OFFER_SDP;
@@ -241,6 +265,10 @@ mod tests {
             all.push(Framing::Mixed { extra, sdp_first: false });
             all.push(Framing::Alternative { extra });
             all.push(Framing::Nested { extra });
+            for q in Quirk::ALL {
+                all.push(Framing::Ugly { extra, quirks: Quirks::of(&[*q]) });
+            }
+            all.push(Framing::Ugly { extra, quirks: Quirks::from_bits(u16::MAX) });
         }
         all
     }
@@ -254,6 +282,30 @@ mod tests {
             };
             let found = description(&ct, None, &bytes).map(|r| &bytes[r]);
             assert_eq!(found, Some(SDP.as_bytes()), "{}", f.label());
+        }
+    }
+
+    /// The location part rides beside the description, optional to handle and
+    /// read back whole, and hides it from no reader, on either side of it.
+    #[test]
+    fn a_location_part_frames_beside_the_description() {
+        for sdp_first in [true, false] {
+            let framing = Framing::Mixed { extra: Extra::Pidf, sdp_first };
+            let (ct, bytes) = framing.frame(SDP).into_body();
+            let found = description(&ct, None, &bytes).map(|r| &bytes[r]);
+            assert_eq!(found, Some(SDP.as_bytes()), "{}", framing.label());
+            let parts = sip_message::multipart::entity_parts(Some(&ct), &[], &bytes);
+            let types: Vec<&str> = parts.iter().map(|p| p.content_type.as_str()).collect();
+            let at = usize::from(sdp_first);
+            assert_eq!((types.len(), types[at]), (2, "application/pidf+xml"));
+            let optional = ("Content-Disposition".into(), "render;handling=optional".into());
+            assert_eq!(parts[at].headers, [optional]);
+            let location = String::from_utf8(parts[at].payload.clone()).expect("utf-8");
+            assert!(location.starts_with("<?xml") && location.ends_with("</presence>\r\n"));
+            assert!(
+                location.contains("<gp:location-info>0.0 0.0</gp:location-info>"),
+                "{location}"
+            );
         }
     }
 

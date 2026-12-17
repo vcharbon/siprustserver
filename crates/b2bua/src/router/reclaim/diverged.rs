@@ -133,7 +133,7 @@ fn only_here_to_end(live: &Call, ending: &Call, by: &RelayOwner) -> bool {
 /// and the two tags; a dialog both hold at the further of its two states with
 /// that copy's INVITE exchange and owed answer, the higher of each sequence,
 /// and the remote target and route set of the copy that read the peer's later request (a
-/// target refresh is the peer's request, RFC 3261 §12.2); a leg only `other`
+/// target refresh is the peer's request, RFC 3261 §12.2; [`union_dialog`]); a leg only `other`
 /// dialled; a leg's own tag where `base` holds none; the caller answered, under
 /// `other`'s own tag, when `other` answered her; and every early dialog of a
 /// leg whose INVITE took a final ended by it. A leg id names one leg in both
@@ -170,8 +170,9 @@ fn union_of(base: Enveloped, other: &Call, live: &Call, by: &RelayOwner) -> Enve
 /// `call` with, on each dialog, the open request records of the same dialog
 /// of `live` the worker `by` made and no other: an INVITE relay another
 /// worker made is left to it, its round not noted ended, and the dialog holds
-/// again the INVITE before it, from the ACK that relay carried ahead, so a
-/// copy of that INVITE's 2xx still draws its ACK here (RFC 3261 §13.2.2.4).
+/// again the INVITE before it, from the newest earlier ACK that relay kept,
+/// with the older ones, so a copy of any of their 2xx still draws its ACK
+/// here (RFC 3261 §13.2.2.4).
 pub(super) fn own_records(mut call: Call, live: &Call, by: &RelayOwner) -> Call {
     let mine = |r: &RequestRecord| r.relayed_by == *by;
     let legs = std::iter::once(&mut call.a_leg).chain(call.b_legs.iter_mut());
@@ -209,15 +210,25 @@ fn union_leg(ours: &mut Leg, theirs: &Leg) {
     }
 }
 
-fn union_dialog(ours: &mut Dialog, theirs: &Dialog) {
+/// `ours`, a dialog both copies hold, with `theirs` folded in: the further of
+/// the two states with that copy's INVITE exchange and owed answer; the route
+/// set of the copy that read the peer's later request; the remote target and
+/// pending refreshes of the copy that read it, or, at the same peer sequence,
+/// of the copy further along its target revisions (a refresh settled or taken
+/// moves no sequence); the higher of each sequence.
+pub(super) fn union_dialog(ours: &mut Dialog, theirs: &Dialog) {
     if rank(&theirs.state) > rank(&ours.state) {
         ours.state = theirs.state.clone();
         ours.sent_invite.clone_from(&theirs.sent_invite);
         ours.owed_answer.clone_from(&theirs.owed_answer);
     }
     if theirs.peer_cseq > ours.peer_cseq {
-        ours.remote_target = theirs.remote_target.clone();
         ours.route_set = theirs.route_set.clone();
+    }
+    if (theirs.peer_cseq, theirs.target_revision) > (ours.peer_cseq, ours.target_revision) {
+        ours.remote_target = theirs.remote_target.clone();
+        ours.pending_targets = theirs.pending_targets.clone();
+        ours.target_revision = theirs.target_revision;
     }
     ours.our_cseq = ours.our_cseq.max(theirs.our_cseq);
     ours.peer_cseq = ours.peer_cseq.max(theirs.peer_cseq);

@@ -9,8 +9,12 @@
  */
 import * as Schema from "effect/Schema"
 
-/** What a line answered. `pending`: a collector that has not answered yet. */
-export const Answer = Schema.Literals(["pass", "fail", "not-checkable", "pending"])
+/**
+ * What a line answered. `pending`: a collector that has not answered yet;
+ * `not-checked`: the lane declares it does not make the check
+ * ({@link NotChecked}), so the line never decides the cell.
+ */
+export const Answer = Schema.Literals(["pass", "fail", "not-checkable", "pending", "not-checked"])
 export type Answer = typeof Answer.Type
 
 /** Where a failing line points: the flow step, what was expected and seen, and whose fault it is typed to. */
@@ -44,7 +48,7 @@ export interface Verification extends Schema.Schema.Type<typeof Verification> {}
  * scope's collectors and judges. No collector is named like one (`@sip/rig`
  * refuses it at load), so a collector's answer never stands for the base's.
  */
-export const BASE_SOURCES = { interpreter: "interpreter", rfcAudit: "rfc audit", driver: "driver", rig: "rig" } as const
+export const BASE_SOURCES = { interpreter: "interpreter", rfcAudit: "rfc audit", driver: "driver", rig: "rig", lane: "lane" } as const
 
 /** Every source of {@link BASE_SOURCES}. */
 export const baseSources: ReadonlyArray<string> = Object.values(BASE_SOURCES)
@@ -53,16 +57,16 @@ export const baseSources: ReadonlyArray<string> = Object.values(BASE_SOURCES)
 export const FinalStatus = Schema.Literals(["pass", "fail", "fail, still verifying", "ok so far", "unverified"])
 export type FinalStatus = typeof FinalStatus.Type
 
-/** Whether the line takes part in the cell's final status: neither informative nor waived. */
-export const decides = (line: Pick<Verification, "informative" | "waived">): boolean =>
-  line.informative !== true && line.waived !== true
+/** Whether the line takes part in the cell's final status: neither informative, waived nor `not-checked`. */
+export const decides = (line: Pick<Verification, "answer" | "informative" | "waived">): boolean =>
+  line.informative !== true && line.waived !== true && line.answer !== "not-checked"
 
 /**
  * The final status of a cell that ran, over the lines that decide it: a
  * `fail` fails it (still verifying while a line is `pending`), a `pending`
  * leaves it `ok so far`, a `not-checkable` leaves it `unverified`, and only
  * lines that all pass make it `pass`. A cell no line decides was verified by
- * nothing: `unverified`, never `pass`.
+ * nothing: `unverified`, never `pass`; a `not-checked` line decides nothing.
  */
 export const finalStatusOf = (lines: ReadonlyArray<Pick<Verification, "answer" | "informative" | "waived">>): FinalStatus => {
   const deciding = lines.filter(decides)
@@ -137,3 +141,56 @@ export const pending = <L extends Pick<Verification, "answer" | "informative" | 
 export const failing = <L extends Pick<Verification, "answer" | "informative" | "waived">>(
   lines: ReadonlyArray<L>
 ): ReadonlyArray<L> => lines.filter((line) => line.answer === "fail" && decides(line))
+
+/**
+ * The verification lines a lane declares it does not make, each with the
+ * lane's reason (its `[not_checked]`, ADR-0060 appendix §11). Empty on a lane
+ * that makes every check.
+ */
+export type NotChecked = ReadonlyMap<string, string>
+
+/** A lane that makes every check. */
+export const CHECKS_ALL: NotChecked = new Map()
+
+/**
+ * The lines no lane may declare it does not make: the call's, the RFC
+ * audit's, and those the base answers of a cell (`run`, `reclassifier`), of
+ * a batch's end (`end-gate`) and of a scope's input (`input`).
+ */
+export const ALWAYS_CHECKED: ReadonlyArray<string> = ["call", "rfc-audit", "run", "reclassifier", "end-gate", "input"]
+
+/**
+ * `lines` as a lane that does not make the checks `notChecked` names leaves
+ * them: the lines of each such name, whatever they answered, are one
+ * `not-checked` line in the place of the first, its source kept and the
+ * lane's reason its message. Every other line is kept as it is.
+ */
+export const notCheckedOf = (lines: ReadonlyArray<Verification>, notChecked: NotChecked): ReadonlyArray<Verification> => {
+  if (notChecked.size === 0) return lines
+  const seen = new Set<string>()
+  return lines.flatMap((line): ReadonlyArray<Verification> => {
+    const reason = notChecked.get(line.name)
+    if (reason === undefined) return [line]
+    if (seen.has(line.name)) return []
+    seen.add(line.name)
+    return [{ name: line.name, source: line.source, answer: "not-checked", message: reason }]
+  })
+}
+
+/**
+ * The lines of a scope that landed on a lane not making the checks
+ * `notChecked` names: {@link notCheckedOf}, then a `not-checked` line of each
+ * such name no line holds, the lane its source, so every check the lane does
+ * not make is listed.
+ */
+export const withNotChecked = (lines: ReadonlyArray<Verification>, notChecked: NotChecked): ReadonlyArray<Verification> => {
+  const kept = notCheckedOf(lines, notChecked)
+  const named = new Set(kept.map((line) => line.name))
+  const added = [...notChecked].filter(([name]) => !named.has(name)).map(([name, reason]): Verification => ({
+    name,
+    source: BASE_SOURCES.lane,
+    answer: "not-checked",
+    message: reason
+  }))
+  return added.length === 0 ? kept : [...kept, ...added]
+}

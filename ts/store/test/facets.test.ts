@@ -129,6 +129,7 @@ describe("facets", () => {
       // The outcomes in their own order, only those the population holds.
       features: [],
       sources: [],
+      headers: [],
       outcomes:[
         { value: "refused", count: 2 },
         { value: "failed", count: 8 }
@@ -160,6 +161,7 @@ describe("facets", () => {
       refusals: [],
       features: [],
       sources: [],
+      headers: [],
       outcomes:[{ value: "passed", count: 1 }]
     })
     expect(chips({ scope: "refused" }).refusals).toEqual([
@@ -290,6 +292,25 @@ describe("facets", () => {
       .toEqual([{ value: "prack-2xx-or-481", count: 2 }])
   })
 
+  it("counts a call once under each header its main error lists, and narrows and hides by one", () => {
+    const lost = (headers: ReadonlyArray<string>): MainError => ({ ...failure(`header lost: ${headers[0]} on BYE`), headers })
+    const headed: ReadonlyArray<CallRow> = [
+      row("capture_h.pcap.gz", "case1", { mainError: lost(["reason", "x-session-tag"]) }),
+      row("capture_h.pcap.gz", "case2", { mainError: lost(["reason"]) }),
+      row("capture_h.pcap.gz", "case3", { mainError: died("s3", "BYE") })
+    ]
+    expect(chips({}, headed).headers).toEqual([
+      { value: "reason", count: 2 },
+      { value: "x-session-tag", count: 1 }
+    ])
+    const narrowed = queueOf(headed, { header: "x-session-tag" }, 0)
+    expect(narrowed.rows.map((one) => one.caseId)).toEqual(["capture_h.pcap.gz-case1"])
+    const hidden = queueOf(headed, { exclude: { header: ["reason"] } }, 0)
+    expect(hidden.rows.map((one) => one.caseId)).toEqual(["capture_h.pcap.gz-case3"])
+    // An excluded header's chip answers how many calls it hides.
+    expect(chips({ exclude: { header: ["reason"] } }, headed).headers).toEqual([{ value: "reason", count: 2 }])
+  })
+
   it("breaks a tie on the value, so the chip order is stable", () => {
     const tied = chips({ capture: "B231e" })
     expect(tied.rules).toEqual([{ value: "no-200-after-cancel", count: 1, rfc: "RFC 3261 §9.1" }])
@@ -317,6 +338,7 @@ describe("facets", () => {
       ],
       features: [],
       sources: [],
+      headers: [],
       outcomes:[
         { value: "refused", count: 6 },
         { value: "failed", count: 8 }

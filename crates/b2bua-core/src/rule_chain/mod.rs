@@ -7,6 +7,7 @@
 mod dead_hop;
 pub mod message_cap;
 pub mod quiet_turn;
+mod refused_invite;
 pub mod response_facts;
 pub mod timer_screen;
 mod unheld_final;
@@ -21,7 +22,7 @@ use crate::config::B2buaConfig;
 use crate::effects::{HandlerEffects, HandlerResult, QuietTurn};
 use crate::obligations::ObligationSet;
 use crate::owners::Owners;
-use crate::rules::actions::{possibly_confirmed, Owed, Settle, Taken};
+use crate::rules::actions::{possibly_confirmed, target_refresh, Owed, Settle, Taken};
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
 use crate::rules::relay::CountedCopy;
 use crate::rules::{execute_turn, ActionExecutor, RuleCall, RuleContext, RuleDefinition};
@@ -118,6 +119,7 @@ fn chain_turn(
     } else if fired(event, &TimerType::Rung)
         || fired(event, &TimerType::NotifyAnswerCap)
         || fired(event, &TimerType::HeldAnswer)
+        || fired(event, &TimerType::ReinviteRetry)
     {
         call.message_count.unwrap_or(0)
     } else {
@@ -185,6 +187,14 @@ fn chain_turn(
         let answered = HandlerResult { call, effects: ladder_fx };
         return enforced(fw, &before, answered, now_ms, &mut exec.turn.notes);
     }
+    if let CallEvent::Timer { key, .. } = event {
+        if key.timer_type == TimerType::ReinviteRetry {
+            let before = call.clone();
+            exec.retry_reinvite(&mut call, &mut ladder_fx, key);
+            let retried = HandlerResult { call, effects: ladder_fx };
+            return enforced(fw, &before, retried, now_ms, &mut exec.turn.notes);
+        }
+    }
     let start = TurnStart::of(&call);
     // A reliable provisional is the engine's before it is any rule's (RFC
     // 3262): recorded with its early dialog and offer, or — a repeat, or out
@@ -195,6 +205,11 @@ fn chain_turn(
     // its scope is read as the call stands at the fire.
     let rules_read = rules_read && !screened && !setup_spent(event, &call);
     let discharged = exec.discharge(&mut call, &mut ladder_fx, event, source_leg_id);
+    refused_invite::confirm(&mut call, event, source_leg_id, now_ms);
+    let fx = &mut ladder_fx;
+    let resent = exec.resend_overtaken(&mut call, fx, event, source_leg_id, &mut resolved);
+    let held = exec.hold_refused_reinvite(&mut call, fx, event, source_leg_id, &resolved);
+    let rules_read = rules_read && !resent && !held;
     if let CallEvent::Sip { message, .. } = event {
         if let SipMessage::Response(resp) = message.as_ref() {
             let leg = source_leg_id;
@@ -243,6 +258,11 @@ fn chain_turn(
         exec.turn.notes.copy_past_schedule(crate::copy_schedule::kind(class));
     }
     let absorbed_copy = matches!(counted, Some(CountedCopy::Absorbed(_)));
+    if let CallEvent::Sip { message, .. } = event {
+        if let (SipMessage::Response(resp), false, None) = (message.as_ref(), screened, counted) {
+            target_refresh::take_answer(&mut call, source_leg_id, resp, &resolved);
+        }
+    }
     // The record names the message before the rules read it, so what the
     // turn sends follows what it received.
     if let Some(ring) = crate::message_ring::Ring::of(fw.config) {
@@ -264,6 +284,7 @@ fn chain_turn(
         if let SipMessage::Request(req) = message.as_ref() {
             let source = resolved.dialog.as_ref();
             crate::rules::relay::note_request(&mut call, source_leg_id, req, source);
+            target_refresh::note_received(&mut call, source_leg_id, req, source);
         }
     }
     // A decision folding back while its consult is awaited records the routes
@@ -338,19 +359,23 @@ fn chain_turn(
     // the turn ended, is PRACKed by the engine whatever the rules made of it
     // (RFC 3262 §4).
     exec.settle_owed_pracks(&mut result.call, &mut result.effects, Owed::Call, Settle::TurnEnd);
+    refused_invite::note_sent(&mut result, now_ms);
     // The turn's lifecycle closes over what every layer above made of it.
     close_turn(fw.rules, &start, result, &mut exec)
 }
 
 /// `result`, the turn's outcome on `before`, finalized and held to the
-/// invariants the framework enforces, what it meets noted on `notes`.
+/// invariants the framework enforces, what it meets noted on `notes`. The
+/// refusals of a peer's INVITE it sends await their ACKs from `now_ms`
+/// (`refused_invite::note_sent`).
 pub fn enforced(
     fw: &Framework<'_>,
     before: &Call,
-    result: HandlerResult,
+    mut result: HandlerResult,
     now_ms: i64,
     notes: &mut TurnNotes,
 ) -> HandlerResult {
+    refused_invite::note_sent(&mut result, now_ms);
     crate::rules::invariants::enforce(
         fw.obligations,
         before,

@@ -128,8 +128,8 @@ impl ActionExecutor<'_> {
             RuleAction::ReleaseStraggler2xx { leg_id } => {
                 self.release_straggler(call, fx, ctx, leg_id);
             }
-            RuleAction::ReAckAhead { leg_id } => {
-                super::ack_leg::re_ack_ahead(call, fx, ctx, leg_id)
+            RuleAction::ReAckEarlier { leg_id } => {
+                super::ack_leg::re_ack_earlier(call, fx, ctx, leg_id)
             }
             RuleAction::ConfirmDialog { leg_id } => {
                 self.confirm(call, fx, ctx, leg_id);
@@ -147,7 +147,8 @@ impl ActionExecutor<'_> {
                 self.cancel_pending_reinvite(call, fx, leg_id, *outbound_cseq);
             }
             RuleAction::RejectPendingReinvite { leg_id, outbound_cseq, status, reason } => {
-                self.reject_pending_reinvite(call, fx, leg_id, *outbound_cseq, *status, reason);
+                let relay = (leg_id.as_str(), *outbound_cseq);
+                self.reject_pending_reinvite(call, fx, relay, (*status, reason), None);
             }
             RuleAction::ResolveCancelledReinvite { leg_id, outbound_cseq } => {
                 self.resolve_cancelled_reinvite(call, fx, ctx, leg_id, *outbound_cseq);
@@ -156,7 +157,8 @@ impl ActionExecutor<'_> {
                 self.answer_relay_originator(call, fx, ctx, *status, reason);
             }
             RuleAction::TerminateCall { cause, by_leg } => {
-                settle(call, fx, Legs::Every, Cause::LegEnd, self.now_ms);
+                let now_ms = self.now_ms;
+                settle(call, fx, Legs::Every, Cause::LegEnd(self), now_ms);
                 terminate_all(call, self.now_ms, *cause, by_leg.clone());
             }
             RuleAction::BeginTermination { reason, cause, by_leg } => {
@@ -246,8 +248,9 @@ impl ActionExecutor<'_> {
             RuleAction::RelayFirstBare180 { leg_id, b_tag } => {
                 self.relay_first_bare_180(call, fx, ctx, leg_id, b_tag);
             }
-            RuleAction::SendReinvite { leg_id, body, add_headers } => {
+            RuleAction::SendReinvite { leg_id, body, add_headers, retry_refused } => {
                 let (bytes, content_type, author, descriptors) = parts(body);
+                let retries = if *retry_refused { super::reinvite_retry::RETRIES } else { 0 };
                 self.send_reinvite(
                     call,
                     fx,
@@ -257,6 +260,7 @@ impl ActionExecutor<'_> {
                     descriptors,
                     add_headers,
                     author,
+                    retries,
                 );
             }
             RuleAction::SendNotify { leg_id, event, subscription_state, content_type, body } => {

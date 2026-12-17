@@ -14,6 +14,7 @@
 
 mod held;
 mod rider;
+mod thaw_landing;
 mod turn_entry;
 
 use std::sync::Arc;
@@ -171,9 +172,13 @@ impl Prepared<'_> {
 /// it handled, when it handled one. `notes` is the turn's scope when its
 /// notes are still undrained: they are drained once the record-size cap held
 /// the landed record, and drained as a discarded turn's when it tripped
-/// ([`super::record_cap`]): the turn then fails before its write. `false`
-/// when it tripped, so no outbox entry took what the layer holds for
-/// `trigger` ([`release_untaken`]).
+/// ([`super::record_cap`]): the turn then fails before its write. A turn the
+/// thaw fence holds or rechecks lands once the call's backup caught up, and
+/// not at all when that backup wrote the call meanwhile ([`thaw_landing`]):
+/// the request `trigger` carries is then left unanswered for its next copy.
+/// `false`
+/// when it tripped or landed nothing, so no outbox entry took what the layer
+/// holds for `trigger` ([`release_untaken`]).
 pub(super) async fn commit_turn(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -183,6 +188,16 @@ pub(super) async fn commit_turn(
     trigger: Option<&CallEvent>,
     notes: Option<&mut TurnScope>,
 ) -> bool {
+    if thaw_landing::reads_the_store(ctx, call_ref)
+        && Box::pin(thaw_landing::superseded(ctx, call_ref)).await
+    {
+        drop(result);
+        if let Some(scope) = notes {
+            super::notes::drain_discarded(ctx, scope);
+        }
+        Box::pin(thaw_landing::relinquish(ctx, trigger)).await;
+        return false;
+    }
     let Some(prepared) = prepare(ctx, call_ref, result, now_ms, trigger) else {
         drain_notes(ctx, call_ref, notes);
         return true;
@@ -218,7 +233,7 @@ fn drain_notes(ctx: &RouterCtx, call_ref: &str, notes: Option<&mut TurnScope>) {
 
 /// Commit `result`, the safepoint of `call_ref`'s turn past a per-call cap,
 /// as [`commit_turn`] does with the record-size cap off: the record is the
-/// call before that turn.
+/// call before that turn, as [`super::tripped::fail_turn`] states it.
 pub(super) async fn commit_safepoint(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,

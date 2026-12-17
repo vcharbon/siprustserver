@@ -127,7 +127,7 @@ impl RuleAction {
             | RuleAction::AckLegAnswering { .. }
             | RuleAction::EndOnEvidence { .. }
             | RuleAction::ReleaseStraggler2xx { .. }
-            | RuleAction::ReAckAhead { .. }
+            | RuleAction::ReAckEarlier { .. }
             | RuleAction::CreateLeg { .. }
             | RuleAction::DestroyLeg { .. }
             | RuleAction::CancelLeg { .. }

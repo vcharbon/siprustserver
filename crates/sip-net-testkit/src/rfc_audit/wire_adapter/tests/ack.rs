@@ -144,7 +144,10 @@ fn an_ack_at_another_socket_names_both_ends_of_its_hop() {
         .map(|id| id.token())
         .filter(|token| crate::rfc_rule_informative_inside_sut(token))
         .collect();
-    assert_eq!(informative, ["unacked-invite-non-2xx-final"]);
+    assert_eq!(
+        informative,
+        ["direction-pair-valid", "unacked-invite-non-2xx-final", "zero-port-propagation"]
+    );
 }
 
 /// A finding is informative only when its rule is and the consumer holds both
@@ -219,4 +222,102 @@ fn a_missing_ack_on_a_lossless_call_is_charged_to_its_unrecorded_sender() {
         assert_eq!(charged.len(), 1, "{rule}: {findings:?}");
         assert_eq!((charged[0].lane.as_str(), charged[0].charged.as_deref()), (BOB, Some(ALICE)));
     }
+}
+
+/// The callee's lane, the caller no recorded bind, her ACK to the first 2xx
+/// never in the view and `dropped` the loss model's drops on the call; the
+/// no-ACK and re-INVITE-overlap findings, by rule.
+fn missing_ack_under(dropped: Vec<Stamped<SignalingNetworkEvent>>) -> Vec<RfcFinding> {
+    let ok = resp(200, 1, "INVITE", "bt", "z9hG4bK-i");
+    let mut evs =
+        vec![recv(BOB, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0), sent(BOB, ok, ALICE, 1)];
+    evs.extend(dropped);
+    evs.extend([
+        recv(BOB, req("INVITE", "z9hG4bK-r", 2, Some("bt")), ALICE, 10),
+        sent(BOB, resp(200, 2, "INVITE", "bt", "z9hG4bK-r"), ALICE, 11),
+        recv(BOB, req("ACK", "z9hG4bK-a2", 2, Some("bt")), ALICE, 12),
+        recv(BOB, req("BYE", "z9hG4bK-b", 3, Some("bt")), ALICE, 13),
+        sent(BOB, resp(200, 3, "BYE", "bt", "z9hG4bK-b"), ALICE, 14),
+    ]);
+    evaluate_rfc_findings(&evs)
+        .into_iter()
+        .filter(|f| {
+            f.rule == RuleId::NoAckToDialogCreating2xx.token()
+                || f.rule == RuleId::NoReInviteWhileInviteInProgress.token()
+        })
+        .collect()
+}
+
+/// A drop of another message on the call explains neither the missing ACK
+/// (RFC 3261 §13.2.2.4) nor the re-INVITE over its INVITE (§14.1): both stay
+/// charged to the unrecorded caller.
+#[test]
+fn another_drop_on_the_call_explains_no_missing_ack() {
+    use crate::types::RecvDisposition::LossModel;
+    let info = req("INFO", "z9hG4bK-n", 5, Some("bt"));
+    let charged = missing_ack_under(vec![arrival(BOB, info, ALICE, 2, LossModel, None)]);
+    let mut rules: Vec<&str> = charged.iter().map(|f| f.rule.as_str()).collect();
+    rules.sort_unstable();
+    assert_eq!(
+        rules,
+        [RuleId::NoAckToDialogCreating2xx.token(), RuleId::NoReInviteWhileInviteInProgress.token()],
+        "{charged:?}"
+    );
+}
+
+/// The arrival of `raw` at `bind`, stamped against the bind's `tables` as the
+/// recording stamps it at delivery.
+fn recorded(
+    tables: &crate::repeat::RepeatTables,
+    bind: &str,
+    raw: Vec<u8>,
+    src: &str,
+    seq: u64,
+) -> Stamped<SignalingNetworkEvent> {
+    Stamped {
+        event: SignalingNetworkEvent::RecvItem {
+            bind_key: bind.to_string(),
+            disposition: crate::types::RecvDisposition::Delivered,
+            wire: crate::contracts::WireStamp::classify(tables, &raw, seq),
+            packet: UdpPacket::unparsed(raw, src.parse().unwrap(), seq),
+        },
+        seq,
+        at_ms: seq,
+    }
+}
+
+/// A UAC that takes the 2xx of fork `f1`, then fork `f2`'s, then `f1`'s
+/// again, and ACKs neither owes an ACK to each fork (RFC 3261 §13.2.2.4):
+/// the third copy repeats `f1`'s first, so both missing ACKs are charged.
+#[test]
+fn a_forked_2xx_taken_again_after_its_sibling_still_owes_its_ack() {
+    let tables = crate::repeat::RepeatTables::default();
+    let fork = |tag: &str| resp(200, 1, "INVITE", tag, "z9hG4bK-u");
+    let evs = vec![
+        sent(ALICE, req("INVITE", "z9hG4bK-u", 1, None), BOB, 0),
+        recorded(&tables, ALICE, fork("f1"), BOB, 1),
+        recorded(&tables, ALICE, fork("f2"), BOB, 2),
+        recorded(&tables, ALICE, fork("f1"), BOB, 3),
+    ];
+    let charged: Vec<Option<usize>> = live(RuleId::NoAckToDialogCreating2xx)
+        .check_positioned(&evs)
+        .into_iter()
+        .map(|f| f.2)
+        .collect();
+    assert_eq!(charged, [Some(2), Some(3)], "each fork's first 2xx is charged");
+}
+
+/// RFC 3261 §13.3.1.4: every copy of the 2xx lost on send, its first and
+/// its re-sends below the recording, so the caller took none and owed no
+/// ACK. One re-send delivered owes it.
+#[test]
+fn a_2xx_every_copy_of_which_was_lost_owes_no_ack() {
+    let ok = || resp(200, 1, "INVITE", "bt", "z9hG4bK-i");
+    let every_copy = vec![lost_send(BOB, ok(), ALICE, 2), lost_send(BOB, ok(), ALICE, 3)];
+    let no_ack = |found: &[RfcFinding]| {
+        found.iter().filter(|f| f.rule == RuleId::NoAckToDialogCreating2xx.token()).count()
+    };
+    assert_eq!(no_ack(&missing_ack_under(every_copy)), 0);
+    let one_taken = vec![lost_send(BOB, ok(), ALICE, 2), re_emit(BOB, ok(), ALICE, 3)];
+    assert_eq!(no_ack(&missing_ack_under(one_taken)), 1);
 }

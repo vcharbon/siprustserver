@@ -60,6 +60,45 @@ export const reasonForm = (item: string): string => {
   return [token.toLowerCase(), ...params.map((p) => `${p.name}=${p.value}`).sort()].join(";")
 }
 
+/**
+ * Whether the Reason item `later` keeps all of `earlier`: the same protocol
+ * and every one of its parameters, `cause` and `text` included, in
+ * {@link reasonForm}; `later` may add parameters.
+ */
+export const reasonKeptIn = (earlier: string, later: string): boolean => {
+  const before = tokenAndParams(earlier)
+  const after = tokenAndParams(later)
+  const held = new Set(after.params.map((p) => `${p.name}=${p.value}`))
+  return before.token.toLowerCase() === after.token.toLowerCase() && before.params.every((p) => held.has(`${p.name}=${p.value}`))
+}
+
+/**
+ * Whether the Reason item `later`, stating no `cause`, keeps all of `earlier`
+ * but its cause: the same protocol and every other parameter of `earlier`, in
+ * {@link reasonForm}. A cause `later` never stated is no cause it changed.
+ */
+export const reasonKeptButUnstatedCause = (earlier: string, later: string): boolean => {
+  const before = tokenAndParams(earlier)
+  const after = tokenAndParams(later)
+  if (after.params.some((p) => p.name === "cause")) return false
+  const held = new Set(after.params.map((p) => `${p.name}=${p.value}`))
+  return before.token.toLowerCase() === after.token.toLowerCase() &&
+    before.params.every((p) => p.name === "cause" || held.has(`${p.name}=${p.value}`))
+}
+
+/**
+ * Whether the Reason items `relayed` are those of `handed`, byte for byte and
+ * in any order: each item once as `handed` states it, or an item `handed`
+ * repeats byte for byte stated once, since RFC 3326 §2 lets a request carry
+ * one Reason per protocol. Nothing dropped, changed or added; an item whose
+ * bytes differ from its twin's stays an item of its own.
+ */
+export const reasonRelayedWhole = (handed: ReadonlyArray<string>, relayed: ReadonlyArray<string>): boolean => {
+  const form = (items: ReadonlyArray<string>) => items.map((v) => v.trim()).sort().join("\n")
+  const once = [...new Set(handed.map((v) => v.trim()))]
+  return relayed.length > 0 && (form(relayed) === form(handed) || form(relayed) === form(once))
+}
+
 /** `(protocol, cause)` key of one Reason item, RFC 3326's identity for it. */
 export const reasonKey = (item: string): string => {
   const [protocol = "", ...params] = item.split(";")

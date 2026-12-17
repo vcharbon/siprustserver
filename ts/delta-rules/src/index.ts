@@ -21,6 +21,7 @@
 export * as Canonical from "./canonical.js"
 export * as DocumentReading from "./document-reading.js"
 export * as Families from "./families.js"
+export * as HeaderDeltas from "./header-deltas.js"
 export * as HeaderItems from "./header-items.js"
 export * as Identity from "./identity.js"
 export * as LaneLists from "./lane-lists.js"

@@ -2,6 +2,7 @@ use super::*;
 use crate::close;
 use sip_message::CustomParser;
 
+mod cancel_final;
 mod messages;
 mod transactions;
 
@@ -223,10 +224,13 @@ fn a_cancelled_invite_is_answered_487_and_the_cancel_itself_first() {
     let cancel = (Dir::In, taken("CANCEL", "1 CANCEL", None, ""));
     assert_eq!(
         leg(&[invite.clone(), ringing.clone(), cancel.clone()]),
-        answer("CANCEL", 1, None, 200)
+        answer_under("CANCEL", 1, None, 200, "b1")
     );
     let answered = (Dir::Out, response(200, "1 CANCEL"));
-    assert_eq!(leg(&[invite, ringing, cancel, answered]), answer("INVITE", 1, None, 487));
+    assert_eq!(
+        leg(&[invite, ringing, cancel, answered]),
+        answer_under("INVITE", 1, None, 487, "b1")
+    );
 }
 
 /// RFC 3262 §3, both halves: a PRACK whose RAck names the reliable
@@ -279,7 +283,10 @@ fn an_unscripted_cancel_still_draws_the_487_past_an_open_prack() {
         (Dir::In, cancel_raw.clone()),
         (Dir::Out, response(200, "1 CANCEL")),
     ]);
-    assert_eq!(unscripted(&ladder, &message(&cancel_raw)), Some(answer("INVITE", 1, None, 487)));
+    assert_eq!(
+        unscripted(&ladder, &message(&cancel_raw)),
+        Some(answer_under("INVITE", 1, None, 487, "b1"))
+    );
 }
 
 /// A byte-identical repeat of a request the leg already answered re-opens
@@ -379,11 +386,11 @@ fn an_unscripted_cancel_draws_the_200_and_then_the_487() {
     let trigger = message(&raw);
 
     let first = ladder(&[invite.clone(), ringing.clone(), cancel.clone()]);
-    assert_eq!(unscripted(&first, &trigger), Some(answer("CANCEL", 1, None, 200)));
+    assert_eq!(unscripted(&first, &trigger), Some(answer_under("CANCEL", 1, None, 200, "b1")));
 
     let answered = (Dir::Out, response(200, "1 CANCEL"));
     let second = ladder(&[invite.clone(), ringing.clone(), cancel.clone(), answered.clone()]);
-    assert_eq!(unscripted(&second, &trigger), Some(answer("INVITE", 1, None, 487)));
+    assert_eq!(unscripted(&second, &trigger), Some(answer_under("INVITE", 1, None, 487, "b1")));
 
     let terminated = (Dir::Out, response(487, "1 INVITE"));
     let third = ladder(&[invite, ringing, cancel, answered, terminated]);
@@ -777,24 +784,4 @@ fn an_unscripted_bye_answered_200_then_487s_the_re_invite_pending_on_that_dialog
     // another dialog and is not this BYE's to answer.
     let other = ladder(&[invite, ok, ack, stray_reinvite, bye, answered]);
     assert_eq!(unscripted(&other, &trigger), None, "a pending INVITE on another dialog");
-}
-
-/// A leg holding an unanswered request that is NOT the cancelled INVITE
-/// answers nothing for it: the CANCEL's own pair is the whole scope.
-#[test]
-fn a_cancel_answers_its_own_pair_and_no_other_request_the_leg_holds() {
-    let options = (Dir::In, taken("OPTIONS", "9 OPTIONS", None, ""));
-    let raw = taken("CANCEL", "1 CANCEL", None, "");
-    let cancel = (Dir::In, raw.clone());
-    let trigger = message(&raw);
-    let answered = (Dir::Out, response(200, "1 CANCEL"));
-    assert_eq!(
-        unscripted(&ladder(&[options.clone(), cancel.clone()]), &trigger),
-        Some(answer("CANCEL", 1, None, 200))
-    );
-    assert_eq!(
-        unscripted(&ladder(&[options, cancel, answered]), &trigger),
-        None,
-        "the OPTIONS this leg holds is not the CANCEL's to answer"
-    );
 }

@@ -21,9 +21,7 @@
 //! arrival that left an armed expect unsatisfiable ([`crate::progress`]) — and
 //! then [`crate::close`] terminates what the scripted legs still hold and the
 //! run settles like any other. Any other failure is recorded and the flow
-//! continues, so the verdict sees the whole divergence. This is polarity-free: a
-//! declaration (§11.2) changes nothing about it, and what a failure MEANS is the
-//! verdict's ([`crate::must_fail`]), decided once the run is over.
+//! continues, so the verdict sees the whole divergence.
 
 mod arbitration;
 mod awaits;
@@ -57,6 +55,7 @@ use tokio::time::Instant;
 use crate::early::{EarlyDialogs, LearnedForks};
 use crate::gate::Inbound;
 use crate::instance::Instance;
+use crate::mscml::Counterparts;
 use crate::plan::Plan;
 use crate::recording::Recording;
 use crate::records::{self, RecordsClaim};
@@ -192,7 +191,7 @@ struct Runner<'a, 'p> {
     drawn: DrawnAcks,
     /// Whether the settle window has already reported a late arrival.
     late_datagram_reported: bool,
-    /// Where a NEGATIVE document's first aborting delta ended the script
+    /// Where the first failure the run cannot go on past ended the script
     /// (§11.2), and what the generic close then emitted. `None` on every run
     /// that followed its flow.
     abandoned: Option<Abandoned>,
@@ -220,6 +219,9 @@ struct Runner<'a, 'p> {
     held: Option<Held>,
     /// The injects the lane's injector is performing (§6.6).
     injections: injects::Injections,
+    /// The recorded request each recorded MSCML response answered, read off
+    /// the document's order once: what a replayed response answers live.
+    mscml_counterparts: Counterparts,
     started: Instant,
     /// The wall clock's reading when [`Self::started`] was taken.
     wall_started_ms: u64,
@@ -295,6 +297,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         for (leg, id, tag) in early.iter() {
             instance.mint_early(id, leg, tag);
         }
+        let mscml_counterparts = Counterparts::of_plan(instance.plan(), &lane.base_dir);
         Runner {
             instance,
             lane,
@@ -316,6 +319,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             pending_repeats: Vec::new(),
             held: None,
             injections: injects::Injections::default(),
+            mscml_counterparts,
             started,
             wall_started_ms,
         }

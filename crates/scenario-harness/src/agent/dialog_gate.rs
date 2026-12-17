@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use super::waiver::WaiverState;
 use crate::dialogs::{covers_at, DialogJudge, DialogVerdict, RecordedVerdict};
-use crate::realcall::LostMessage;
 
 /// One verdict that survived the waivers, with the UA that recorded it and
 /// the address it read the judged message from.
@@ -16,20 +15,6 @@ pub(crate) struct GatedVerdict {
     pub party: String,
     pub verdict: DialogVerdict,
     pub sender: SocketAddr,
-}
-
-impl GatedVerdict {
-    /// Whether the requests the loss model dropped on their way to the UA
-    /// explain the verdict ([`DialogVerdict::explained_by`]); `lost` holds
-    /// each dropped datagram with the party it was to or from.
-    pub(crate) fn explained_by_loss(&self, lost: &[(String, LostMessage)]) -> bool {
-        let to_party: Vec<&LostMessage> = lost
-            .iter()
-            .filter(|(party, m)| *party == self.party && m.inbound && m.method.is_some())
-            .map(|(_, m)| m)
-            .collect();
-        self.verdict.explained_by(&to_party)
-    }
 }
 
 /// The verdicts of `judges` no waiver covers, marking each covering waiver
@@ -61,7 +46,7 @@ pub(crate) fn classify(
     let mut out = Vec::new();
     let mut covered_dialogs: HashSet<(usize, String, String, String, String)> = HashSet::new();
     for judge in judges {
-        for RecordedVerdict { verdict, at, sender } in judge.gated() {
+        for RecordedVerdict { verdict, at, sender, .. } in judge.gated() {
             let mut first = None;
             for (i, w) in waivers.iter().enumerate() {
                 if !covers_at(&w.scope, judge.party(), &verdict, at) {

@@ -80,7 +80,7 @@ pub const INVARIANTS: &[(&str, Check)] = &[
 /// Every name a violation is counted under: each invariant of
 /// [`INVARIANTS`], then each defect a turn reports
 /// ([`crate::turn_notes::DEFECTS`]), in that order.
-pub const NAMES: [&str; 31] = [
+pub const NAMES: [&str; 32] = [
     "dialog-named-once",
     "one-confirmed-dialog-per-leg",
     "confirmed-a-leg-one-dialog",
@@ -106,6 +106,7 @@ pub const NAMES: [&str; 31] = [
     crate::turn_notes::CALLER_INVITE_REBUILDS,
     crate::turn_notes::TERMINATION_RECORDED,
     crate::turn_notes::KEEPALIVE_WITHIN_CADENCE,
+    crate::turn_notes::DELAY_WITHIN_MAXIMUM,
     crate::turn_notes::REQUEST_KEEPS_ITS_LEG,
     crate::turn_notes::STATED_TEXT_FITS,
     crate::turn_notes::STORED_IMAGE_READS,
@@ -121,9 +122,7 @@ pub fn check(turn: &Turn<'_>, label: &(dyn fmt::Display + Sync), metrics: &B2bua
     for (name, check) in INVARIANTS {
         if let Err(detail) = check(turn) {
             let head = format!("model invariant {name} violated after {label}: {detail}");
-            report(metrics, name, &turn.after.call_ref, head, &detail, || {
-                format!("{:#?}", turn.after)
-            });
+            report(metrics, name, turn.after, head, &detail, || format!("{:#?}", turn.after));
         }
     }
 }
@@ -134,7 +133,7 @@ pub fn check(turn: &Turn<'_>, label: &(dyn fmt::Display + Sync), metrics: &B2bua
 /// counted on `metrics`.
 pub fn defect(metrics: &B2buaMetrics, defect: &Defect) {
     let head = format!("model defect {}: {}", defect.name, defect.detail);
-    report(metrics, defect.name, &defect.call.call_ref, head, &defect.detail, || {
+    report(metrics, defect.name, &defect.call, head, &defect.detail, || {
         format!("{:#?}", defect.call)
     });
 }
@@ -146,23 +145,31 @@ pub fn defect(metrics: &B2buaMetrics, defect: &Defect) {
 pub fn stated_text_skipped(metrics: &B2buaMetrics, call: &Call, detail: &str) {
     let name = crate::turn_notes::STATED_TEXT_FITS;
     let head = format!("model defect {name}: {detail}");
-    report(metrics, name, &call.call_ref, head, detail, || format!("{call:#?}"));
+    report(metrics, name, call, head, detail, || format!("{call:#?}"));
 }
 
-/// One violation of `name` on `call_ref`, headed `head` with `detail`: kept
-/// in the process's record ([`violations`]), the first since the last
-/// [`mark`] with the call's `dump`, a later one as its one line, once per
-/// name and detail, at most [`KEPT_AFTER_FIRST`] of them; logged as one error
-/// line; counted on `metrics`. The turn goes on.
+/// One violation of `name` on `call`, headed `head` with `detail`: kept in
+/// the process's record ([`violations`]) under the call's a-leg Call-ID, the
+/// first since the last [`mark`] with the call's `dump`, a later one as its
+/// one line, once per name, detail and call, at most [`KEPT_AFTER_FIRST`] of
+/// them; logged as one error line; counted on `metrics`. The turn goes on.
 fn report(
     metrics: &B2buaMetrics,
     name: &'static str,
-    call_ref: &str,
+    call: &Call,
     head: String,
     detail: &str,
     dump: impl FnOnce() -> String,
 ) {
-    record(format!("{name}: {detail}"), head, dump);
+    record(
+        Kept {
+            what: format!("{name}: {detail}"),
+            message: head,
+            call_id: call.a_leg.call_id.clone(),
+        },
+        dump,
+    );
+    let call_ref = &call.call_ref;
     tracing::error!(%call_ref, invariant = name, "{detail}");
     metrics.record_model_defect(name);
 }
@@ -171,10 +178,18 @@ fn report(
 /// [`mark`].
 pub const KEPT_AFTER_FIRST: usize = 32;
 
-/// The process's record of violations: each kept one as `(invariant and
-/// detail, message)`, and where the last [`mark`] was taken.
+/// One kept violation: its invariant and detail, its message, and the a-leg
+/// Call-ID of the call it was met on.
+struct Kept {
+    what: String,
+    message: String,
+    call_id: String,
+}
+
+/// The process's record of violations, and where the last [`mark`] was
+/// taken.
 struct Record {
-    kept: Vec<(String, String)>,
+    kept: Vec<Kept>,
     mark: usize,
 }
 
@@ -182,22 +197,23 @@ struct Record {
 /// exact under a runner that gives each test its own process.
 static VIOLATIONS: Mutex<Record> = Mutex::new(Record { kept: Vec::new(), mark: 0 });
 
-/// Keep the violation `what` (its invariant and detail) headed `head`: with
-/// the call's `dump` for the first since the mark, as `head` alone for a later
-/// one, and not again for one already kept.
-fn record(what: String, head: String, dump: impl FnOnce() -> String) {
+/// Keep the violation `kept`, its message its head line: with the call's
+/// `dump` for the first since the mark, as its head alone for a later one, and
+/// not again for one already kept on the same call.
+fn record(mut kept: Kept, dump: impl FnOnce() -> String) {
     let mut record = locked(&VIOLATIONS, MODEL_VIOLATIONS);
     let since = record.mark;
     let later = record.kept.get(since..).unwrap_or_default();
     if later.is_empty() {
-        let message = format!("{head}\n{}", dump());
-        record.kept.push((what, message));
+        kept.message = format!("{}\n{}", kept.message, dump());
+        record.kept.push(kept);
         return;
     }
-    if later.iter().any(|(w, _)| *w == what) || later.len() > KEPT_AFTER_FIRST {
+    let again = |k: &Kept| k.what == kept.what && k.call_id == kept.call_id;
+    if later.iter().any(again) || later.len() > KEPT_AFTER_FIRST {
         return;
     }
-    record.kept.push((what, head));
+    record.kept.push(kept);
 }
 
 /// A point in the process's record: the number of violations kept so far.
@@ -212,7 +228,14 @@ pub fn mark() -> usize {
 /// line, and the call's dump for the first since a mark.
 pub fn violations() -> Vec<String> {
     let record = locked(&VIOLATIONS, MODEL_VIOLATIONS);
-    record.kept.iter().map(|(_, message)| message.clone()).collect()
+    record.kept.iter().map(|k| k.message.clone()).collect()
+}
+
+/// The a-leg Call-ID of each violation [`violations`] holds, in the same
+/// order: which call met it.
+pub fn violation_calls() -> Vec<String> {
+    let record = locked(&VIOLATIONS, MODEL_VIOLATIONS);
+    record.kept.iter().map(|k| k.call_id.clone()).collect()
 }
 
 /// Every dialog of a leg is reachable by exactly one name: its own tag is set

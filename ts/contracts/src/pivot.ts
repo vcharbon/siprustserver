@@ -21,7 +21,6 @@ import { Case } from "./case.js"
 import { Deviation } from "./deviation.js"
 import { FlowNode, flowNodeSteps, type Step } from "./flow.js"
 import { Identity } from "./identity.js"
-import { MustFail } from "./must-fail.js"
 import { Actor, Endpoint, Leg } from "./placement.js"
 import { Postconditions } from "./postcondition.js"
 import { STRICT } from "./strict.js"
@@ -50,7 +49,6 @@ export const PivotV3 = Schema.Struct({
   flow: Schema.Array(FlowNode),
   deviations: Schema.optionalKey(Schema.Array(Deviation)),
   rfc_violations: Schema.optionalKey(Schema.Array(RfcViolation)),
-  must_fail: Schema.optionalKey(Schema.Array(MustFail)),
   postconditions: Schema.optionalKey(Postconditions),
   /** RESERVED (§12): the deployment-extensible media vocabulary. Nothing reads it yet. */
   media: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),

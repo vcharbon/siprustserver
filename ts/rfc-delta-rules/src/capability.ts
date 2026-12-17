@@ -6,8 +6,9 @@
  */
 import { delta, is, itemsOf, itemsRemoved, onlyReplayed } from "@sip/delta-rules/header-items"
 import { allHanded, drivenIn } from "@sip/delta-rules/provenance"
-import { isRequest, statusOf } from "@sip/delta-rules/scope"
-import type { Probe } from "@sip/pipeline"
+import { legRunFacts, type RunFacts } from "@sip/delta-rules/run-facts"
+import { inDialogRequest, isRequest, statusOf } from "@sip/delta-rules/scope"
+import { Fold, type Probe } from "@sip/pipeline"
 import { ADVERTISEMENT } from "./header-lists.js"
 import type { RfcRow } from "./row.js"
 
@@ -54,17 +55,61 @@ export const failureFinalAllowEventsRelayed: RfcRow = {
   }
 }
 
+/**
+ * Whether `h` rides an in-dialog request, or a 2xx answering a request its
+ * leg's party sent on a dialog (a To tag, RFC 3261 §12.2.1.1): the request of
+ * the 2xx's CSeq the party sent last before it.
+ */
+const onInDialogExchange = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
+  if (inDialogRequest(h.scope)) return true
+  const status = statusOf(h.scope)
+  if (status === undefined || status < 200 || status >= 300) return false
+  const leg = legRunFacts(facts, h.step)
+  const answer = leg?.received.find((r) => r.step === h.step && r.status === status)
+  const request = leg?.sent.findLast((s) =>
+    s.method !== undefined && s.cseq === answer?.cseq && s.cseqMethod === answer?.cseqMethod &&
+    (s.atUs ?? 0) <= (answer?.atUs ?? 0)
+  )
+  return request?.toTag !== undefined
+}
+
+/**
+ * Whether the replayed side's option tags are, as a set, those of one line of
+ * this message's relay input: the list's separators and whitespace are no
+ * part of the value (RFC 3261 §7.3.1).
+ */
+const relayedOptionTags = (h: Probe.HeaderProbe): boolean => {
+  const replayed = new Set(itemsOf(h, "replayed"))
+  return h.inRelayInput.some((value) => {
+    const handed = new Set(Fold.items(h.name, [value]))
+    return handed.size === replayed.size && [...handed].every((tag) => replayed.has(tag))
+  })
+}
+
+export const inDialogSupportedRelayed: RfcRow = {
+  id: "in-dialog-supported-relayed",
+  on: { kind: "header", family: ["supported"] },
+  rfc: "RFC 3261 §20.37",
+  why:
+    "A Supported the replay alone carries on an in-dialog request, or the 2xx to one, its option " +
+    "tags one line's of this message's relay input: the sender's advertisement relayed (RFC 3261 " +
+    "§20.37). Any other set, an ACK (§20 Table 3), or a message outside a dialog stays visible.",
+  header: (h, { facts }) =>
+    onlyReplayed(h) && h.driven === true && !isRequest(h.scope, "ACK") && relayedOptionTags(h) &&
+    onInDialogExchange(h, facts)
+}
+
 export const capabilitySetAddedByStack: RfcRow = {
   id: "capability-set-added-by-stack",
   on: { kind: "header", family: ADVERTISEMENT },
   rfc: "RFC 3261 §20.1, §20.5, §20.37",
   why:
-    "The replay advertises more than the capture and drops nothing: a set widened or minted. An " +
-    "advertisement states its sender's own capabilities (RFC 3261 §20.1, §20.5, §20.37), so a " +
-    "stack answering in its own name may state more than the captured one.",
+    "The replay advertises more than the capture and drops nothing, no relay input carrying it: the " +
+    "stack's own set, as on the 200 it sends back to an OPTIONS as that leg's UAS (RFC 3261 " +
+    "§11.2, §20.1, §20.5, §20.37). A peer's set relayed where the capture dropped it stays visible.",
   header: (h) => {
     const d = delta(h)
-    return d !== undefined && d.added.length > 0 && d.removed.length === 0
+    return d !== undefined && d.added.length > 0 && d.removed.length === 0 && (!h.inbound || h.driven !== true)
   }
 }
 

@@ -44,7 +44,7 @@ fn handled(
     let record = call::helpers::record_with_branch(call, leg_id, &format!("z9hG4bK{leg_id}"))
         .filter(|(_, r)| r.outbound_cseq == i64::from(cseq) && r.method == method)
         .map(Box::new);
-    let resolved = call::helpers::Resolved { dialog: None, record };
+    let resolved = call::helpers::Resolved { dialog: None, record, acked_refusal: false };
     let config = B2buaConfig::default();
     let ctx = context(call, &event, leg_id, &config).resolving(&resolved);
     let rules = default_rules();

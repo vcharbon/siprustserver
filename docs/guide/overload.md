@@ -47,9 +47,19 @@ The first two run before the worker creates a transaction, so a refusal there is
 | 6 | Rate | A token bucket of new calls | 500 a second, burst 1 000 | Refused | Passes |
 | 7 | Event queue | Depth and age of the event queue, and the wait of the oldest datagram in the UDP input queue | 512 events, or 300 ms for 150 ms | Refused | Passes |
 
+Before check 3, the worker refuses a new INVITE with the Call-ID and From tag of a call that a
+peer ended after a stuck poll, for 212 s, normal or emergency. This is not a load check. See
+[ha.md](ha.md#incidents-and-timings).
+
 The proxy has two gates of its own before these. It refuses new calls when its own CPU use is
 above 0.8 or its rate bucket is empty. It also sends new calls away from a worker that reports a
 high load. See [proxy-integration.md](proxy-integration.md).
+
+Past a half-full input queue, the proxy drops a new call with no answer. Emergency calls pass,
+and so do the calls a worker places. A dual-face proxy drops new calls on its external face only:
+its internal face carries the workers' calls alone, and its first gate answers with a 503 any
+call it refuses there. A single-face proxy knows a worker's call by the signs its routing trusts (ADR-0048), and
+trusts them from strangers too when strangers can reach it.
 
 The capacity ceilings are off by default. A worker with no ceiling relies on checks 1, 2 and 4
 to 7 only. Set the ceilings for production. See [Sizing](#sizing).
@@ -69,6 +79,10 @@ Three refusals have no `Retry-After`, because an early retry does not help:
 - the setup budget is spent;
 - the decision backend is down;
 - an operator cordoned the worker.
+
+The refusal of the Call-ID and From tag of a call that a peer ended after a stuck poll has no
+`Retry-After` either: the worker is not loaded, and a `Retry-After` stops the previous hop from
+sending it any request for that time (RFC 3261 §21.5.4).
 
 ## What is never refused
 
@@ -163,7 +177,8 @@ check. These refuse it:
 - a backlog at twice the normal limit;
 - a cordoned worker;
 - a call that starts after its start bound;
-- a spent setup budget, or a decision backend that is down.
+- a spent setup budget, or a decision backend that is down;
+- the Call-ID and From tag of a call that a peer ended after a stuck poll, for 212 s.
 
 ## When the worker sends 100 Trying
 
@@ -254,7 +269,7 @@ A call cannot stay in a worker with no owner.
 |---|---|---|
 | Keepalive | An OPTIONS in each dialog each 300 s | No answer in 32 s, or an answer that shows the dialog is gone, ends the call. |
 | Teardown timer | 32 s | A teardown that gets no answer ends at this time. |
-| Maximum duration | Set by the decision for each call. 1 h when the decision gives no value. | The call is ended at this time. |
+| Maximum duration | Set by the decision for each call, at most 2 147 483 647 ms (about 24.8 days). 1 h when the decision gives no value. | The call is ended at this time. |
 | Reaper | A sweep each 30 s | A call with no activity for 900 s is released, with its CDR. |
 
 ## The process

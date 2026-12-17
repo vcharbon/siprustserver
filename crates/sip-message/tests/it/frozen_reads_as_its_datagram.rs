@@ -31,7 +31,7 @@ fn invite() -> RequestDraft {
         .push(Contact::from_uri(
             Uri::sip_user("b2bua", "10.0.0.1")
                 .with_port(5060)
-                .with_param("callRef", ParamValue::text("c1")),
+                .with_param("callRef", ParamValue::Token("c1".into())),
         ))
 }
 

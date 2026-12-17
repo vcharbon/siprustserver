@@ -6,8 +6,9 @@
 //!   stateless UAS sends it (RFC 3261 §8.2.7, [`send_no_call_answer`]): no
 //!   transaction absorbs a copy, so each copy reaches the router, draws the
 //!   same answer and counts again.
-//! - A PRACK a released call still answers draws 200 instead
-//!   ([`super::late_prack`], `b2bua_late_prack_answered_total`).
+//! - A PRACK a released call still answers draws 200 instead, and so does
+//!   each copy of it ([`super::late_prack`]); `b2bua_late_prack_answered_total`
+//!   counts each PRACK transaction once, its copies not.
 //! - An ACK or a response is owed nothing and is dropped
 //!   (`b2bua_unroutable_dropped_total{kind}`).
 //! - This node's own event — a client transaction released from its call
@@ -29,7 +30,8 @@ use super::reply_to::reply_to;
 use super::responses::{build_405, build_481, build_unborn_503};
 use super::store_fault_gate::refuse_on_store_fault;
 use super::RouterCtx;
-use crate::store::StoreFaultPoint;
+use crate::repl::ReadinessState;
+use crate::store::{partition_of, PartitionRole, StoreFaultPoint};
 use b2bua_sdk::event::CallEvent;
 
 /// How the dialog lookups that found no call ended.
@@ -139,8 +141,9 @@ pub(super) async fn answer_vanished(ctx: &RouterCtx, event: &CallEvent, ids: &mu
 }
 
 /// A request whose `callRef` names no call here, or an earlier incarnation of
-/// the one it names, every read having answered: the 200 of a PRACK its released call still answers, through its
-/// transaction ([`super::late_prack::answer`]), else the answer a request
+/// the one it names, every read having answered: the 200 of a PRACK its
+/// released call still answers, through its transaction while one holds it
+/// ([`super::late_prack::answer`]), else the answer a request
 /// naming no call is owed ([`refusal`]), sent by [`send_no_call_answer`]; a
 /// final to an INVITE draws what an unknown dialog owes it
 /// ([`super::unheld::answer`]), its ACK drawn from the turn's `ids`; an ACK or
@@ -157,6 +160,28 @@ pub(super) async fn answer_no_call(ctx: &RouterCtx, event: &CallEvent, ids: &mut
         }
         SipMessage::Response(resp) => super::unheld::answer(ctx, resp, *src, ids).await,
     }
+}
+
+/// Whether `event`, a request whose `call_ref` names this node the call's
+/// primary and finds no call here, is left unanswered: the node has not yet
+/// read ready, so its bootstrap may still reclaim the call (ADR-0055 §8). Its
+/// server transaction is relinquished, so the sender's next copy reaches the
+/// reclaimed call; a 481 would end the sender's dialog alone.
+pub(super) async fn left_for_the_reclaim(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    event: &CallEvent,
+) -> bool {
+    let CallEvent::Sip { message, .. } = event else { return false };
+    let SipMessage::Request(req) = message.as_ref() else { return false };
+    let own = partition_of(&ctx.config.self_ordinal, call_ref).0 == PartitionRole::Primary;
+    if !own || ctx.readiness.state() != ReadinessState::NotReady {
+        return false;
+    }
+    if let Some(key) = sip_txn::ServerTxnKey::of(req) {
+        let _ = ctx.txn.relinquish_unanswered_server(key).await;
+    }
+    true
 }
 
 /// Send `answer` to `req`, from `src`, a request naming no call here, as a
@@ -225,8 +250,9 @@ fn wave_label(method: &Method) -> &str {
 ///
 /// - A To-tag names a dialog this node does not hold: 481 whatever the method
 ///   (§12.2.2), the answer that ends the peer's dialog (§12.2.1.2).
-/// - A CANCEL matching no INVITE: 481 (§9.2), under the tag the transaction
-///   layer binds from the INVITE's final, so none is chosen here.
+/// - A CANCEL matching no INVITE: 481 (§9.2), its To echoed when tagged
+///   (§8.2.6.2), else under the tag the transaction layer binds from the
+///   INVITE's final, so none is chosen here.
 /// - Any other untagged request, under a To-tag minted here (§8.2.6.2): 481
 ///   for a method in the node's `Allow` (a BYE, §15.1.2), else 405 with
 ///   `Allow` (§8.2.1, extension methods included, as the stack's

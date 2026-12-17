@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Thaw the target pods and prove them thawed. Facts: per pod its state and the
-# container restarts during the freeze (a liveness verdict).
+# Stop the event's freeze loops (none unless every_ms), then thaw the target
+# pods and prove them thawed. Facts: per pod its state and the container
+# restarts during the freeze (a liveness verdict).
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=timed.sh
 source "$HAKIT_LIB/timed.sh"
+# shellcheck source=node-loop.sh
+source "$HAKIT_LIB/node-loop.sh"
+hk_loops_stop 10 || hk_die "a freeze loop cannot be stopped"
 hk_timed_heal frozen pf_thaw

@@ -30,17 +30,20 @@ use super::run_guards::{
     render_rfc_panic, rfc_hard_gate_findings, waived_sut_line, CseqGate, HardGate,
 };
 use super::step::StepCounter;
-use super::waiver::{unused_waivers, WaiverScope, WaiverState};
+use super::waiver::{unused_waivers, WaiverState};
 use super::weak_agent::WeakAgent;
 use super::{Agent, Proxy};
 use crate::absorption::Absorption;
 use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
+use echo_parties::EchoParties;
 mod dialog_judges;
+mod echo_parties;
 mod loss_notes;
 mod peer_binds;
 mod serve;
 mod shared_lanes;
+mod waivers;
 
 /// Fake-fabric per-`recv` silent-wait bound (virtual time — a paused clock
 /// auto-advances to it, so it costs no wall time). Sits above the longest
@@ -116,6 +119,8 @@ pub struct Harness {
     /// Whether the fabric runs a loss model: its datagrams may be lost or
     /// held ([`with_transit_delay_and_send_fate`](Self::with_transit_delay_and_send_fate)).
     lossy: bool,
+    /// The parties [`echo_party`](Self::echo_party) made echo peers.
+    echoes: EchoParties,
 }
 
 impl Harness {
@@ -229,6 +234,7 @@ impl Harness {
             dialog_opt_ins: DialogOptIns::default(),
             addrs: AddrAlloc::default(),
             lossy: false,
+            echoes: EchoParties::default(),
         }
     }
 
@@ -285,52 +291,10 @@ impl Harness {
         self
     }
 
-    /// Allow a single RFC rule to be violated on this run WITHOUT failing the
-    /// hard gate — the **only** sanctioned way to deactivate a rule in a test.
-    ///
-    /// Reserve this for a deliberate non-compliance fixture, where Alice/Bob
-    /// intentionally emit non-conforming SIP to exercise the SUT's reject /
-    /// error path (e.g. an out-of-dialog BYE to drive a 481). The `justification`
-    /// is mandatory and logged.
-    ///
-    /// `rule` is the rule's `name()` (e.g. `"no-bye-outside-or-early-dialog"`). The
-    /// finding is still recorded (advisory) so the report shows what was waived.
-    ///
-    /// This is the COARSE form, reimplemented over the scoped machinery: it
-    /// waives the rule for any SIMULATED party and message and does not error
-    /// if it happens to filter nothing (a conditional waiver). It never covers a
-    /// finding charged to the SUT: an accepted SUT deviation is waived with
-    /// [`waive`](Self::waive) and `.on_party(<the SUT's lane name>)`, and is
-    /// counted on the report ([`RunReport::waived_sut_findings`]).
-    pub fn allow_violation(&self, rule: impl Into<String>, justification: impl Into<String>) {
-        self.waive(WaiverScope::rule(rule, justification).conditional());
-    }
-
-    /// Register a scoped RFC-audit [`WaiverScope`] — waive exactly this named
-    /// violation on the chosen emitting party / message position; every other
-    /// finding (and the SAME rule on any other party) stays gated. A declared
-    /// waiver that filters nothing is an error at [`finish`](Self::finish)
-    /// unless it is [`conditional`](WaiverScope::conditional). The `justification`
-    /// is logged.
-    pub fn waive(&self, scope: WaiverScope) {
-        eprintln!(
-            "[harness] waive '{}'{}{} on '{}': {}",
-            scope.rule,
-            scope.party.as_ref().map(|p| format!(" party={p}")).unwrap_or_default(),
-            scope.position.map(|p| format!(" @{p}")).unwrap_or_default(),
-            self.name,
-            scope.justification,
-        );
-        if scope.rule.starts_with("dialog-") {
-            self.dialog_opt_ins.lock().unwrap().push(scope.clone());
-        }
-        self.waivers.borrow_mut().push(WaiverState::new(scope));
-    }
-
     /// The recorded wire messages the AUDIT sees, one per message, so a test can
     /// locate the 1-based index of an offending message to scope a
-    /// [`WaiverScope::at_position`] before `finish` — the SAME index a finding's
-    /// `offending` field carries.
+    /// [`WaiverScope::at_position`](super::waiver::WaiverScope::at_position)
+    /// before `finish` — the SAME index a finding's `offending` field carries.
     pub fn wire_entries(&self) -> Vec<sip_net_testkit::RecordedSipEntry> {
         sip_net_testkit::audit_wire_entries(&self.recording.channel().snapshot())
     }
@@ -371,6 +335,13 @@ impl Harness {
         self.cseq_gate.disarm();
     }
 
+    /// Write no failure dump to stderr when the run unwinds: for a caller
+    /// that writes each failing run's wire and verdict itself (the fuzz
+    /// lanes' output files). The gates still fail the run.
+    pub fn quiet_failure_dump(&self) {
+        self.dump.disarm();
+    }
+
     /// A fresh loopback address on this harness's simulated network: unique
     /// within the harness, never one it already bound. Ports run 5060, 5070,
     /// 5080, … so a fresh harness's first three are the canonical ones.
@@ -385,11 +356,11 @@ impl Harness {
         self.agent(name, &addr).await
     }
 
-    /// Declare and bind a named UA at `addr` (e.g. `"127.0.0.1:5060"`). The
-    /// bind is role-tagged `{Uac, Uas}` — a test UA originates and answers but
-    /// is never a proxy, so proxy-subject RFC rules (no-target-404,
-    /// 100-within-200ms, strict-route rewrite, PRACK forwarding) do not judge
-    /// its lane. Use [`agent_with_roles`](Self::agent_with_roles) to override.
+    /// Declare and bind a named UA at `addr` (e.g. `"127.0.0.1:5060"`, port 0
+    /// resolved to the OS's). The bind is role-tagged `{Uac, Uas}` — a test UA
+    /// originates and answers but is never a proxy, so proxy-subject RFC rules
+    /// (no-target-404, 100-within-200ms, strict-route rewrite, PRACK forwarding)
+    /// do not judge its lane. Use [`agent_with_roles`](Self::agent_with_roles) to override.
     pub async fn agent(&self, name: impl Into<String>, addr: &str) -> Agent {
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         self.agent_with_roles(name, addr, roles).await
@@ -437,8 +408,6 @@ impl Harness {
     ) -> Agent {
         let name = name.into();
         let addr: SocketAddr = addr.parse().unwrap_or_else(|e| panic!("bad addr {addr:?}: {e}"));
-        self.addrs.note_bound(addr);
-        self.recorder.register_lane(addr, name.clone(), NetworkTag::Ext);
         // A proxy relays requests it is not a party to: it holds no dialogs.
         let holds_dialogs =
             roles.contains(&sip_net::UaRole::Uac) || roles.contains(&sip_net::UaRole::Uas);
@@ -447,12 +416,14 @@ impl Harness {
         let opts = BindUdpOpts { pre_ingress, ..opts };
         let ep =
             self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
+        let addr = ep.local_addr();
+        self.register_lane(addr, name.clone(), NetworkTag::Ext);
         let rr_fold = decide_rr_fold(&name);
         eprintln!(
             "[harness] UA {name}: Record-Route fold = {rr_fold:?} \
              (set HARNESS_RR_FOLD=separate|combined to pin)"
         );
-        let dialogs = self.dialog_judge(&name);
+        let dialogs = self.dialog_judge(&name, addr);
         if !holds_dialogs {
             dialogs.set_judging(DialogJudging::Off);
         }
@@ -460,7 +431,7 @@ impl Harness {
             name: name.clone(),
             addr,
             uri: format!("sip:{name}@{}", addr.ip()),
-            ep: Arc::from(ep),
+            ep: self.echoing(&name, Arc::from(ep)),
             ids: self.ids.clone(),
             rr_fold,
             recv_timeout: self.recv_timeout,
@@ -470,8 +441,10 @@ impl Harness {
             dialogs,
             steps: self.steps.clone(),
             answers_as: Party::Callee,
-            advertised: None,
+            advertised: Arc::default(),
             arrivals: Some(arrivals),
+            decoration: Default::default(),
+            contact_form: Default::default(),
         };
         self.keep_bound(&agent);
         agent
@@ -495,9 +468,9 @@ impl Harness {
         self.network.clone()
     }
 
-    /// Register a recorder lane (one per bound socket) — used by
-    /// [`agent_with_roles`](Self::agent_with_roles) and the `callee_group`
-    /// builder, which registers a single lane for the shared callee socket.
+    /// Register a recorder lane (one per bound socket) — used by `agent_with_opts`,
+    /// `bind_sut_with_opts`, `bind_peer_opts` and the `callee_group` builder,
+    /// which registers a single lane for the shared callee socket.
     pub(crate) fn register_lane(&self, addr: SocketAddr, name: String, tag: NetworkTag) {
         self.addrs.note_bound(addr);
         self.recorder.register_lane(addr, name, tag);
@@ -524,13 +497,13 @@ impl Harness {
     }
 
     /// Bind a **System-Under-Test** endpoint on the shared, recording-wrapped
-    /// fabric and register a `Core` lane for it. Returns the raw
-    /// [`UdpEndpoint`] + its bound address so a real SUT (e.g. `sip-proxy`'s
-    /// `ProxyCore`) can run its own recv loop against the same network the
-    /// agents use — every `send_to`/`recv` still flows through the recorder, so
-    /// the recording remains the trace. The caller owns the spawned loop (abort
-    /// it on drop). This is the seam that lets the harness drive a real proxy,
-    /// not just peer-to-peer agents (ADR-0006 → ADR-0009).
+    /// fabric and register a `Core` lane for it. Returns the raw [`UdpEndpoint`]
+    /// and the address the bind was given (port 0 resolved to the OS's port) so
+    /// a real SUT (e.g. `sip-proxy`'s `ProxyCore`) can run its own recv loop on
+    /// the same network the agents use — every `send_to`/`recv` still flows
+    /// through the recorder, so the recording remains the trace. The caller owns
+    /// the spawned loop (abort it on drop). This is the seam that lets the harness
+    /// drive a real proxy, not just peer-to-peer agents (ADR-0006 → ADR-0009).
     pub async fn bind_sut(
         &self,
         name: impl Into<String>,
@@ -566,14 +539,14 @@ impl Harness {
     ) -> (Box<dyn UdpEndpoint>, SocketAddr) {
         let name = name.into();
         let addr: SocketAddr = addr.parse().unwrap_or_else(|e| panic!("bad addr {addr:?}: {e}"));
-        self.addrs.note_bound(addr);
-        self.recorder.register_lane(addr, name, NetworkTag::Core);
         let mut opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX).with_roles(roles);
         if let Some(hook) = pre_ingress {
             opts = opts.with_pre_ingress(hook);
         }
         let ep =
             self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
+        let addr = ep.local_addr();
+        self.register_lane(addr, name, NetworkTag::Core);
         (ep, addr)
     }
 

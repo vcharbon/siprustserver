@@ -5,7 +5,9 @@
 ADR-0014 owns takeover (reactive-only), acting-backup self-release (terminal discharge
 deferred to the primary), `(p,b)` reconciliation and the wire (five frames over two
 single-flow sockets). The sections below hold what ADR-0014 did not replace. X5 amended by
-ADR-0055 §6 (fencing by worker identity compared for equality).
+ADR-0055 §6 (fencing by worker identity compared for equality). X6's OPTIONS answers amended by
+ADR-0050 §2 (`200` while the node serves dialogs, Draining with `new=refuse; cause=draining`;
+`503` only while NotReady).
 
 The rationale of each choice and the rejected alternatives are in the
 [appendix](appendix/0011-ha-replication-peer-to-peer.md).
@@ -58,7 +60,9 @@ again, idempotent under `(p,b)`, so snapshot consistency does not matter.
 A rebooting primary reclaims its calls by re-materialising its `pri:{self}` partition.
 Recovery is purely causal (ADR-0014), with no time-based ownership flip. The hard timer only
 bounds readiness: a node boots and serves even when peers are unreachable (liveness over
-completeness). ADR-0014 owns the backup half.
+completeness). A timer's completion never reads as a backup caught up: that read takes the
+`Position` claim a catch-up `Noop` answers. A scan that cannot finish is counted on
+`b2bua_repl_bootstrap_dropped_total`. ADR-0014 owns the backup half.
 [Detail](appendix/0011-ha-replication-peer-to-peer.md#decision-x5-fail-back-readiness-gated-reclaim-hard-timer-is-a-readiness-bound-only).
 
 ## Decision X6. Readiness/OPTIONS gate: re-hydrated and backup-current

@@ -18,9 +18,10 @@ use b2bua_sdk::model::{
     LegEnd, Match, MessageTransform, RuleAction, RuleCall, RuleContext, RuleDefinition,
     RuleHandleResult, TimerDelay, CORE_LAYER,
 };
-use b2bua_sdk::provisional::{absorbed_provisional_actions, shown_to_no_one};
+use b2bua_sdk::provisional::{absorbed_provisional_actions, relay_transform, shown_to_no_one};
 
 use super::straggler::{fork_straggler, straggler_release};
+use crate::rules::relay;
 
 /// A CORE_LAYER rule.
 pub(super) fn rule(
@@ -83,7 +84,7 @@ pub(crate) fn unacked_2xx_give_up_actions(
 }
 
 /// Every leg still holding a 2xx whose ACK this stack can compose alone
-/// ([`crate::rules::relay::bare_ack_owed`]). Either face qualifies — a b-leg
+/// ([`relay::bare_ack_owed`]). Either face qualifies — a b-leg
 /// answering the call, or the caller's face answering a relayed callee
 /// re-INVITE. Absent: a 2xx that made the offer, whose ACK the teardown composes
 /// rejecting every stream (RFC 3264 §6), and the a-leg's initial round, where
@@ -91,7 +92,7 @@ pub(crate) fn unacked_2xx_give_up_actions(
 pub(crate) fn still_owed_bare_ack<'a>(call: &'a RuleCall) -> impl Iterator<Item = String> + 'a {
     std::iter::once(call.a_leg())
         .chain(call.b_legs().iter())
-        .filter(|leg| crate::rules::relay::bare_ack_owed(leg))
+        .filter(|leg| relay::bare_ack_owed(leg))
         .map(|leg| leg.leg_id.clone())
 }
 
@@ -151,7 +152,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                         status_code: None,
                         reason: Some("cancel_crossing".into()),
                     },
-                    RuleAction::DestroyLeg { leg_id: b, headers: vec![] },
+                    RuleAction::DestroyLeg { headers: ctx.call.cancel_reason_sent(&b), leg_id: b },
                 ])
             },
         ),
@@ -282,7 +283,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
             |_ctx| ok(vec![RuleAction::RelayToPeer { transform: no_transform() }]),
         ),
         super::re_ack::re_ack_retransmitted_2xx(),
-        super::re_ack::re_ack_2xx_ahead(),
+        super::re_ack::re_ack_earlier_2xx(),
         rule(
             "release-fork-straggler-2xx",
             &[],
@@ -322,7 +323,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                 let b = ctx.source_leg_id.to_string();
                 let status = ctx.response().map(|r| r.status() as i64);
                 ok(vec![
-                    RuleAction::RelayToPeer { transform: no_transform() },
+                    RuleAction::RelayToPeer { transform: relay_transform(ctx) },
                     RuleAction::AddCdrEvent {
                         event_type: CdrEventType::Provisional,
                         leg_id: b,
@@ -372,11 +373,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                     // X2); an answered call carries none of it in replicated
                     // state.
                     RuleAction::MergeCallExt {
-                        ext: crate::rules::relay::failure_headers_ext(
-                            None,
-                            ctx.call.a_leg_invite(),
-                            ctx.config,
-                        ),
+                        ext: relay::failure_headers_ext(None, ctx.call.a_leg_invite(), ctx.config),
                     },
                 ]);
                 // RFC 3261 §13.3.1.4: the a-leg 2xx's ladder is armed where
@@ -460,7 +457,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                         // is restated on EVERY consult, so a superseded
                         // attempt's image never answers a later failure.
                         actions.push(RuleAction::MergeCallExt {
-                            ext: crate::rules::relay::failure_headers_ext(
+                            ext: relay::failure_headers_ext(
                                 ctx.response(),
                                 ctx.call.a_leg_invite(),
                                 ctx.config,
@@ -619,7 +616,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
         // initial 2xx or a re-INVITE 2xx on either face (RFC 3261 §13.3.1.4)
         // — the engine already retired before this rule ran, matched on the
         // ACK's To-tag and CSeq (`ctx.discharged`); no rule cancels a ladder.
-        rule("relay-ack", &[], Match::request().method("ACK"), |_ctx| {
+        rule("relay-ack", &[], Match::request().method("ACK").taking_refusal_acks(), |_ctx| {
             ok(vec![RuleAction::RelayToPeer { transform: no_transform() }])
         }),
         // A BYE on a live dialog of a leg that reads `Terminated` (its CANCEL
@@ -863,11 +860,7 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
                 // that never answered, not for an earlier attempt that did.
                 Some(cbctx) => actions.extend([
                     RuleAction::MergeCallExt {
-                        ext: crate::rules::relay::failure_headers_ext(
-                            None,
-                            ctx.call.a_leg_invite(),
-                            ctx.config,
-                        ),
+                        ext: relay::failure_headers_ext(None, ctx.call.a_leg_invite(), ctx.config),
                     },
                     RuleAction::FailureAsyncHttp {
                         request: serde_json::json!({

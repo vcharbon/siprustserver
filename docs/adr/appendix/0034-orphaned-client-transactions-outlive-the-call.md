@@ -32,7 +32,8 @@ When the 2xx carries the offer of an offerless INVITE
 3262 §5: its PRACK answered it), the ACK answers it rejecting every stream
 (RFC 3264 §6, port 0), the least a dialog about to be released can commit
 to. A 2xx to an initial INVITE created a dialog nothing holds: unless a
-BYE already left on it (the TU hung up before any ACK), the layer then
+BYE already ended it (the TU hung up before any ACK, or answered 2xx the
+peer's BYE, §15.1.2), the layer then
 sends its BYE (§15.1.1, `generate_bye_for_2xx_from_invite`), numbered
 above every request this layer sent on that dialog, to the same next hop,
 on an orphaned non-INVITE transaction of its own, whose final reaches no

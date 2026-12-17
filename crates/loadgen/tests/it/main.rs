@@ -9,18 +9,23 @@
 //! Select one (the workspace build `just test` made, no rebuild):
 //! `cargo nextest run --workspace -E 'package(=loadgen) & binary(it)' --run-ignored only <module>::`.
 
+mod callee_reinvite_net;
 mod drain;
 mod fake_net;
 mod fake_rig;
 mod from_user_net;
 mod governor;
+mod held_early_media_net;
+mod judge_bytes;
 mod ladder_net;
 mod late_answer_net;
 mod late_final;
 mod live_report;
+mod loss_views;
 mod lost_ring_net;
 mod mux_claims;
 mod mux_from_user;
+mod options_after_release_net;
 mod outcome_records;
 mod pending_request;
 mod samples;

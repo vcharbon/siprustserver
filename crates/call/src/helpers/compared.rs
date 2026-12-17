@@ -22,8 +22,8 @@
 use std::collections::BTreeSet;
 
 use crate::model::{
-    Call, CdrEvent, Dialog, InviteExchange, Ladder, Leg, MessageEntry, MessageRing, Provisional,
-    ReAckedCopy, RequestRecord, Shown, TimerEntry, TimerType, Unacked2xx,
+    Call, CdrEvent, Dialog, EarlierAck, InviteExchange, Ladder, Leg, MessageEntry, MessageRing,
+    Provisional, ReAckedCopy, RequestRecord, Shown, TimerEntry, TimerType, Unacked2xx,
 };
 
 use super::instants::REANCHOR_DEADBAND_MS;
@@ -152,6 +152,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         adopted,
         messages: _,
         sdp_session,
+        sdp_facts,
     } = a;
     *leg_id == b.leg_id
         && *call_id == b.call_id
@@ -171,6 +172,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         && *in_session_timer == b.in_session_timer
         && *adopted == b.adopted
         && *sdp_session == b.sdp_session
+        && *sdp_facts == b.sdp_facts
 }
 
 fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
@@ -189,11 +191,15 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         sent_invite,
         untaken_invite,
         answered_invite,
+        refused_invite,
         cached_sdp,
         sdp_session,
         owed_answer,
         subscriptions,
         queued,
+        retry_waits,
+        pending_targets,
+        target_revision,
     } = a;
     let compared = |r: &&RequestRecord| !r.is_keepalive();
     *our_tag == b.our_tag
@@ -213,11 +219,15 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         && same_option(sent_invite, &b.sent_invite, same_record)
         && *untaken_invite == b.untaken_invite
         && same_option(answered_invite, &b.answered_invite, same_record)
+        && *refused_invite == b.refused_invite
         && *cached_sdp == b.cached_sdp
         && *sdp_session == b.sdp_session
         && *owed_answer == b.owed_answer
         && *subscriptions == b.subscriptions
         && *queued == b.queued
+        && same_option(retry_waits, &b.retry_waits, |x, y| same_record(x, y))
+        && *pending_targets == b.pending_targets
+        && *target_revision == b.target_revision
 }
 
 /// A request record, the rung of the 2xx ladder it holds left out.
@@ -238,9 +248,11 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         cancel_relayed,
         offered_100rel,
         offered,
+        offer_crossed,
         source_timestamp,
         relayed_by,
         author,
+        resend_barred,
         invite,
     } = a;
     *method == b.method
@@ -258,9 +270,11 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         && *cancel_relayed == b.cancel_relayed
         && *offered_100rel == b.offered_100rel
         && *offered == b.offered
+        && *offer_crossed == b.offer_crossed
         && *source_timestamp == b.source_timestamp
         && *relayed_by == b.relayed_by
         && *author == b.author
+        && *resend_barred == b.resend_barred
         && same_option(invite, &b.invite, same_exchange)
 }
 
@@ -268,7 +282,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
     let InviteExchange {
         ack_branch,
         emitted_ack,
-        ack_ahead,
+        earlier_acks,
         copies_received: _,
         re_acked_copy: _,
         awaited_ack_cseq,
@@ -279,6 +293,8 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         provisional,
         answer_preempted,
         ended_at_timer_b,
+        retries_left,
+        retry_of,
     } = a;
     let same_2xx = |x: &Unacked2xx, y: &Unacked2xx| {
         let Unacked2xx { dialog_tag, cseq, emission } = x;
@@ -286,9 +302,8 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
     };
     *ack_branch == b.ack_branch
         && *emitted_ack == b.emitted_ack
-        && same_option(ack_ahead, &b.ack_ahead, |x, y| {
-            x.ack == y.ack && x.invite_cseq == y.invite_cseq && x.ack_branch == y.ack_branch
-        })
+        && earlier_acks.len() == b.earlier_acks.len()
+        && earlier_acks.iter().zip(&b.earlier_acks).all(|(x, y)| same_earlier_ack(x, y))
         && *awaited_ack_cseq == b.awaited_ack_cseq
         && same_option(answered_2xx, &b.answered_2xx, same_2xx)
         && *dialled == b.dialled
@@ -297,6 +312,15 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         && *provisional == b.provisional
         && *answer_preempted == b.answer_preempted
         && *ended_at_timer_b == b.ended_at_timer_b
+        && *retries_left == b.retries_left
+        && *retry_of == b.retry_of
+}
+
+/// An earlier ACK, its 2xx's copy count and last re-ACKed copy left out
+/// (exempt, ADR-0055 §7).
+fn same_earlier_ack(a: &EarlierAck, b: &EarlierAck) -> bool {
+    let EarlierAck { ack, invite_cseq, ack_branch, copies_received: _, re_acked_copy: _ } = a;
+    *ack == b.ack && *invite_cseq == b.invite_cseq && *ack_branch == b.ack_branch
 }
 
 /// A reliable provisional, the rung of its shown ladder left out.
@@ -350,10 +374,10 @@ pub fn merge_exempt(container: Call, other: &Call) -> Call {
 }
 
 /// `leg` with, for every 2xx a dialog `other` holds too counts the copies of
-/// — the one to its last sent INVITE, and the one before it whose ACK that
-/// INVITE carries ahead — the higher count of that 2xx's copies and the later
-/// of the copies the two re-ACKed, wherever each copy counts it: one copy may
-/// have sent the next INVITE while the other has not.
+/// — the one to its last sent INVITE, and each one whose earlier ACK that
+/// INVITE keeps — the higher count of that 2xx's copies and the later of the
+/// copies the two re-ACKed, wherever each copy counts it: one copy may have
+/// sent a later INVITE while the other has not.
 fn raise_copy_counts(leg: &mut Leg, other: &Call) {
     let Some(theirs) = super::leg::find_leg(other, &leg.leg_id) else { return };
     for d in leg.dialogs.iter_mut() {
@@ -367,7 +391,7 @@ fn raise_copy_counts(leg: &mut Leg, other: &Call) {
         if let Some(counts) = copy_counts(their_invite, cseq) {
             raise(&mut x.copies_received, &mut x.re_acked_copy, counts);
         }
-        if let Some(a) = x.ack_ahead.as_mut() {
+        for a in &mut x.earlier_acks {
             if let Some(counts) = copy_counts(their_invite, a.invite_cseq) {
                 raise(&mut a.copies_received, &mut a.re_acked_copy, counts);
             }
@@ -377,17 +401,14 @@ fn raise_copy_counts(leg: &mut Leg, other: &Call) {
 
 /// The count of the copies of the 2xx to the INVITE numbered `cseq`, and the
 /// last of them re-ACKed, as `record`, a dialog's last sent INVITE, holds
-/// them: on its own exchange when it is that INVITE, on the ACK it carries
-/// ahead when that ACK acknowledges it.
+/// them: on its own exchange when it is that INVITE, on the earlier ACK it
+/// keeps of that INVITE otherwise.
 fn copy_counts(record: &RequestRecord, cseq: i64) -> Option<(u32, Option<ReAckedCopy>)> {
     let x = record.invite.as_ref()?;
     if record.outbound_cseq == cseq {
         return Some((x.copies_received, x.re_acked_copy));
     }
-    x.ack_ahead
-        .as_ref()
-        .filter(|a| a.invite_cseq == cseq)
-        .map(|a| (a.copies_received, a.re_acked_copy))
+    super::earlier_ack(x, cseq).map(|a| (a.copies_received, a.re_acked_copy))
 }
 
 /// `copies` and `re_acked` raised to the higher count and the later re-ACKed

@@ -1,4 +1,5 @@
 use super::*;
+use crate::{Frame, SendError};
 use std::sync::Arc as StdArc;
 use std::time::Duration;
 
@@ -22,11 +23,12 @@ fn data_frame(counter: u64, body: &[u8]) -> Frame {
         body: Some(StdArc::from(body)),
         answered: false,
         incarnation: None,
+        discharged: false,
     }
 }
 
 fn noop(counter: u64) -> Frame {
-    Frame::Noop { at: crate::Watermark::new(1, counter) }
+    Frame::noop(crate::Watermark::new(1, counter))
 }
 
 /// The opening frame of a puller that names itself `caller` — what
@@ -35,6 +37,7 @@ fn pull_request(caller: &str) -> Frame {
     Frame::PullRequest {
         proto_ver: 3,
         caller: caller.into(),
+        server: "b".into(),
         identity: None,
         partition: crate::Partition::Bak,
         since: crate::Watermark::new(1, 0),
@@ -489,6 +492,33 @@ async fn attributed_stream_obeys_a_stall_named_on_the_listen_pair() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_served_stall_holds_only_what_the_listener_serves() {
+    let net = SimulatedReplicationNetwork::with_delay(1);
+    let (a, b) = (addr(3103), addr(3203));
+    net.declare_endpoint("A", a);
+    net.declare_endpoint("B", b);
+    let at_b = net.listen(b).await.unwrap();
+    let at_a = net.listen(a).await.unwrap();
+    let (a_pulls, b_serves) = attributed_pair(&net, &*at_b, b, "A").await;
+    let (b_pulls, a_serves) = attributed_pair(&net, &*at_a, a, "B").await;
+
+    net.apply_fault(Fault::StallServed { src: b, dst: a });
+    send_now(&*b_serves, noop(1)).await.unwrap();
+    send_now(&*a_pulls, noop(2)).await.unwrap();
+    send_now(&*b_pulls, noop(3)).await.unwrap();
+    send_now(&*a_serves, noop(4)).await.unwrap();
+    advance_settled(Duration::from_millis(50)).await;
+    assert_eq!(has_frame(&*a_pulls).await, None, "what B's listener serves A is held");
+    assert_eq!(b_serves.recv().await, Some(noop(2)), "A's requests still reach B");
+    assert_eq!(a_serves.recv().await, Some(noop(3)), "B's requests still reach A");
+    assert_eq!(b_pulls.recv().await, Some(noop(4)), "A's listener still serves B");
+
+    net.apply_fault(Fault::Resume { src: b, dst: a });
+    advance_settled(Duration::from_millis(50)).await;
+    assert_eq!(a_pulls.recv().await, Some(noop(1)), "the held frame lands on the resume");
+}
+
+#[tokio::test(start_paused = true)]
 async fn attributed_stream_obeys_a_cut_named_on_the_listen_pair() {
     let net = SimulatedReplicationNetwork::with_delay(1);
     let (a, b) = (addr(3102), addr(3202));
@@ -707,4 +737,36 @@ async fn an_undeclared_pair_keeps_per_direction_semantics() {
     );
     advance_settled(Duration::from_millis(50)).await;
     assert_eq!(explicit.recv().await, Some(noop(1)));
+}
+
+/// A node's crash kills every wire it sends on, its listener's and its
+/// puller's alike, with the frames in transit on them; a stream opened after
+/// it starts clean.
+#[tokio::test(start_paused = true)]
+async fn a_crash_delivers_nothing_its_node_left_in_transit() {
+    let net = SimulatedReplicationNetwork::with_delay(1);
+    let (a, b) = (addr(3107), addr(3207));
+    net.declare_endpoint("A", a);
+    net.declare_endpoint("B", b);
+    let listener = net.listen(b).await.unwrap();
+    let (client, server) = attributed_pair(&net, &*listener, b, "A").await;
+    net.apply_fault(Fault::Delay { src: b, dst: a, ms: 50 });
+    net.apply_fault(Fault::Delay { src: a, dst: b, ms: 50 });
+    send_now(&*server, noop(1)).await.unwrap();
+    send_now(&*client, noop(2)).await.unwrap();
+
+    net.apply_fault(Fault::Crash { node: b });
+    advance_settled(Duration::from_millis(100)).await;
+    assert_eq!(client.recv().await, None, "the crashed listener's frame never lands");
+    assert_eq!(server.recv().await, Some(noop(2)), "the live node's frame still lands");
+
+    net.apply_fault(Fault::Crash { node: a });
+    send_now(&*client, noop(3)).await.ok();
+    advance_settled(Duration::from_millis(100)).await;
+    assert_eq!(server.recv().await, None, "the crashed puller's frame never lands");
+
+    let (fresh, fresh_server) = attributed_pair(&net, &*listener, b, "A").await;
+    send_now(&*fresh_server, noop(4)).await.unwrap();
+    advance_settled(Duration::from_millis(100)).await;
+    assert_eq!(fresh.recv().await, Some(noop(4)), "a stream opened after the crash starts clean");
 }

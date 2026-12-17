@@ -112,7 +112,9 @@ impl ActionExecutor<'_> {
     /// CSeq = the dialog's `our_cseq` + 1. Nothing leaves while an INVITE
     /// transaction is in progress on the dialog ([`Self::invite_may_leave`]).
     /// The response comes back classified by the leg the B2BUA's stamped Via
-    /// names (cr/lg) and is claimed by the asking rule's service.
+    /// names (cr/lg) and is claimed by the asking rule's service; a refusal
+    /// for now is sent again up to `retries` times first
+    /// ([`super::reinvite_retry`]).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn send_reinvite(
         &mut self,
@@ -124,6 +126,7 @@ impl ActionExecutor<'_> {
         descriptors: &[sip_message::SipHeader],
         add_headers: &[sip_message::draft::Entry],
         author: relay::Author<'_>,
+        retries: u8,
     ) {
         let stated: Vec<sip_message::SipHeader> = add_headers
             .iter()
@@ -132,12 +135,26 @@ impl ActionExecutor<'_> {
                 value: e.text(),
             })
             .collect();
-        self.reinvite_stating(call, fx, leg_id, body, content_type, descriptors, stated, author);
+        self.reinvite_stating(
+            call,
+            fx,
+            leg_id,
+            body,
+            content_type,
+            descriptors,
+            stated,
+            author,
+            retries,
+        );
     }
 
     /// [`Self::send_reinvite`] carrying the lines `stated`: the one path an
     /// INVITE this stack originates on a dialog takes, so each becomes the
-    /// dialog's INVITE record (RFC 3261 §13.2.2.4) and is guarded (§14.1).
+    /// dialog's INVITE record (RFC 3261 §13.2.2.4), holding the `retries` its
+    /// refusals for now still draw, and is guarded (§14.1). One with retries,
+    /// asked while this stack's refusal of the peer's INVITE there awaits its
+    /// ACK (§14.1 rule 2), waits unsent as a retry does
+    /// ([`Self::defer_reinvite`]).
     #[allow(clippy::too_many_arguments)]
     fn reinvite_stating(
         &mut self,
@@ -149,6 +166,7 @@ impl ActionExecutor<'_> {
         descriptors: &[sip_message::SipHeader],
         stated: Vec<sip_message::SipHeader>,
         author: relay::Author<'_>,
+        retries: u8,
     ) {
         let Some(leg) = leg_at(call, leg_id) else { return };
         let Some(dialog) = call::helpers::carrying_dialog(leg).cloned() else { return };
@@ -168,10 +186,14 @@ impl ActionExecutor<'_> {
             })
         };
         let outbound_cseq = dialog.our_cseq + 1;
+        let deferred =
+            retries > 0 && call::helpers::refusal_unacknowledged(call, leg_id, &t_id).is_some();
         // The call as it stands before the re-INVITE records anything: one
         // that is not built leaves it so.
         let unsent = call.clone();
-        bump_our_cseq(call, leg_id, &t_id, 1);
+        if !deferred {
+            bump_our_cseq(call, leg_id, &t_id, 1);
+        }
 
         let branch = self.turn.ids.new_branch();
         let Some(leg) = leg_at(call, leg_id) else {
@@ -195,6 +217,18 @@ impl ActionExecutor<'_> {
         let content_type = (!body.is_empty())
             .then(|| content_type.and_then(relay::media_type).unwrap_or_else(relay::sdp));
         let description = relay::description_in(body, content_type.as_ref(), &extra);
+        let capabilities =
+            capabilities::for_reinvite(call, leg_id, creating.as_ref(), description.is_some());
+        let leaving = relay::Leaving { body: body.to_vec(), content_type, headers: extra };
+        let relay::Leaving { body, content_type, headers: extra } = relay::continue_on_leg(
+            call,
+            leg_id,
+            Some(&dialog.id()),
+            author,
+            relay::Rides::Request { method: &Method::Invite, answers: None, from: None },
+            leaving,
+            self.config.sdp_form.as_ref(),
+        );
         let opts = GenerateInDialogRequestOpts {
             via: Some(relay::leg_via(
                 self.config,
@@ -209,20 +243,11 @@ impl ActionExecutor<'_> {
                 branch.clone(),
             )),
             contact: relay::leg_contact(call, leg_id),
-            body: relay::continue_on_leg(
-                call,
-                leg_id,
-                Some(&dialog.id()),
-                author,
-                relay::Carried::InDialog,
-                body.to_vec(),
-                description,
-                self.config.sdp_form.as_ref(),
-            ),
+            body,
             content_type,
             cseq: Some(relay::wire_cseq(outbound_cseq)),
             extra_headers: extra,
-            capabilities: Some(capabilities::for_reinvite(call, leg_id, creating.as_ref())),
+            capabilities: Some(capabilities),
             ..Default::default()
         };
         let res = match generators::generate_in_dialog_request(
@@ -252,10 +277,16 @@ impl ActionExecutor<'_> {
         let record = call::RequestRecord {
             origin: call::RequestOrigin::Own,
             sent: Some(super::request_record::sent_request(&out_req, &dest)),
+            offered: relay::carries_sdp(&out_req),
             relayed_by: self.owners.this.clone(),
             author: self.turn.rule.map(str::to_string),
+            invite: Some(call::InviteExchange { retries_left: retries, ..Default::default() }),
             ..call::RequestRecord::relayed("INVITE", i64::from(out_req.cseq().seq()), 0)
         };
+        if deferred {
+            self.defer_reinvite(call, fx, leg_id, &t_id, record);
+            return;
+        }
         call::helpers::open_sent_invite(call, leg_id, &t_id, record);
 
         fx.outbound.push(OutboundSipEffect {
@@ -334,6 +365,7 @@ impl ActionExecutor<'_> {
                 descriptors,
                 stated,
                 author,
+                0,
             );
         }
         // Advance + persist the dialog CSeq by exactly one (§12.2.1.1), exactly as
@@ -367,7 +399,16 @@ impl ActionExecutor<'_> {
             return;
         };
         let gen_dialog = relay::to_gen_dialog(leg, &dialog);
-        let description = relay::description_in(body, content_type.as_ref(), &extra_headers);
+        let leaving = relay::Leaving { body: body.to_vec(), content_type, headers: extra_headers };
+        let relay::Leaving { body, content_type, headers: extra_headers } = relay::continue_on_leg(
+            call,
+            leg_id,
+            Some(&dialog.id()),
+            author,
+            relay::Rides::Request { method: &Method::from_wire(method), answers: None, from: None },
+            leaving,
+            self.config.sdp_form.as_ref(),
+        );
         let opts = GenerateInDialogRequestOpts {
             via: Some(relay::leg_via(
                 self.config,
@@ -383,16 +424,7 @@ impl ActionExecutor<'_> {
             )),
             contact: relay::leg_contact(call, leg_id),
             cseq: Some(relay::wire_cseq(outbound_cseq)),
-            body: relay::continue_on_leg(
-                call,
-                leg_id,
-                Some(&dialog.id()),
-                author,
-                relay::Carried::of(&Method::from_wire(method), None, true),
-                body.to_vec(),
-                description,
-                self.config.sdp_form.as_ref(),
-            ),
+            body,
             content_type,
             extra_headers,
             ..Default::default()
@@ -412,16 +444,13 @@ impl ActionExecutor<'_> {
             res.request,
             dest,
         );
-        // The one in-dialog OPTIONS this stack originates is the keepalive.
-        let provenance =
-            if m == InDialogMethod::Options { Provenance::Probe } else { Provenance::Authored };
         let request = OutboundSipEffect {
             body: OutboundBody::Request(out_req),
             mode: OutboundTxnMode::NewClient(TxnKind::NonInvite),
             destination: dest,
             label: format!("{method} → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
-            provenance,
+            provenance: own_provenance(method),
         };
         self.record_own_effect(call, leg_id, &t_id, &request);
         fx.outbound.push(request);
@@ -438,6 +467,16 @@ impl ActionExecutor<'_> {
                 now_ms: self.now_ms,
             },
         )
+    }
+}
+
+/// The provenance of this stack's own in-dialog request of `method`: an
+/// OPTIONS leaves as a probe, any other as authored.
+pub(super) fn own_provenance(method: &str) -> Provenance {
+    if method == "OPTIONS" {
+        Provenance::Probe
+    } else {
+        Provenance::Authored
     }
 }
 

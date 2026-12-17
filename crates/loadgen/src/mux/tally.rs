@@ -147,23 +147,26 @@ impl CallTally {
 
     /// The report of a late re-send of `answer`, the final the endpoint `leg`
     /// sent: the arrow of the request it answers (as that endpoint received
-    /// it). `None` without a sink, or when the request has no arrow of its own.
+    /// it), an in-dialog request's under the answer's To-tag, else a request's
+    /// out of any dialog, untagged. `None` without a sink, or when the
+    /// request has no arrow of its own.
     pub(in crate::mux) fn late_repair(
         &self,
         leg: Option<&str>,
         answer: &Identity<'_>,
     ) -> Option<LateRepair> {
         let sink = self.late.clone()?;
-        let request = Identity {
+        let request = |to_tag| Identity {
             call_id: answer.call_id,
             cseq: answer.cseq,
             cseq_method: answer.cseq_method,
             method: answer.cseq_method,
+            to_tag,
             ..Identity::default()
         };
-        let key = dup_key(leg, Dir::In, &request);
+        let keys = [answer.to_tag, None].map(|tag| dup_key(leg, Dir::In, &request(tag)));
         let g = self.state.lock().unwrap();
-        let arrow = g.entries.iter().find(|e| e.key == key)?.arrow.clone();
+        let arrow = keys.iter().find_map(|k| g.entries.iter().find(|e| e.key == *k))?.arrow.clone();
         Some(LateRepair { sink, arrow })
     }
 
@@ -247,6 +250,13 @@ impl CallTally {
         }
     }
 
+    /// The arrows the call crossed so far, in first-seen order; the tally
+    /// stays open.
+    pub fn snapshot(&self) -> Vec<(ArrowKey, ArrowStat)> {
+        let g = self.state.lock().unwrap();
+        g.entries.iter().map(|e| (e.arrow.clone(), e.stat)).collect()
+    }
+
     /// The call's tally, for its scenario's ladder. The tally is then closed
     /// and emptied: a later datagram (a late copy, a resender still running)
     /// is not tallied, and nothing of the call stays held.
@@ -306,14 +316,16 @@ fn write_label(id: &Identity<'_>, out: &mut String) {
 }
 
 /// A datagram's identity in one hash: one call's few hundred messages never
-/// collide in 64 bits. A request is its method (its CSeq method is the same);
-/// a response its status, CSeq method, RSeq and To-tag, so a forked final is a
-/// new occurrence and a re-sent provisional a copy.
+/// collide in 64 bits. A request is its method (its CSeq method is the same)
+/// and To-tag, so the PRACKs of forked early dialogs, which share a CSeq
+/// number, are distinct occurrences; a response its status, CSeq method, RSeq
+/// and To-tag, so a forked final is a new occurrence and a re-sent
+/// provisional a copy.
 fn dup_key(leg: Option<&str>, dir: Dir, id: &Identity<'_>) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (dir, leg, id.call_id, id.cseq).hash(&mut h);
+    (dir, leg, id.call_id, id.cseq, id.to_tag).hash(&mut h);
     match id.status {
-        Some(status) => (status, id.cseq_method, id.rseq, id.to_tag).hash(&mut h),
+        Some(status) => (status, id.cseq_method, id.rseq).hash(&mut h),
         None => id.method.hash(&mut h),
     }
     h.finish()

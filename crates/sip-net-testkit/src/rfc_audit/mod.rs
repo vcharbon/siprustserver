@@ -75,8 +75,16 @@ mod occasions;
 // The parties the recording holds a lane for.
 mod recorded;
 
-// The datagrams the loss model dropped before their taker.
-mod dropped;
+// The recording's loss facts, the provider of the loss explanations.
+mod loss_facts;
+
+/// The loss facts of the recorded `events` ([`rfc_rules::loss`]): every copy
+/// the record shows of every message one record shows a copy of lost.
+pub fn recorded_loss_facts(
+    events: &[Stamped<SignalingNetworkEvent>],
+) -> rfc_rules::loss::LossFacts {
+    loss_facts::of(events)
+}
 
 // The projection builds a pass made, for the tests that bound them.
 #[cfg(test)]

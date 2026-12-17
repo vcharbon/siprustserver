@@ -5,8 +5,9 @@ A shipped line carries the record verbatim in `_msg` and its stream fields
 `_msg` back, so a record leaves VictoriaLogs exactly as the generator wrote it.
 The CDR consumer ships its observations the same way under `source`
 `cdr-consumer` (§3.8). An export reads its range one `SLICE_MS` query at a
-time and yields as it parses: neither VictoriaLogs nor the runner ever holds a
-long run's records in one response.
+time and yields as it parses, and the caller writes each record as it comes:
+neither VictoriaLogs nor the runner ever holds a long run's records in one
+response. A slice of 100 calls/s holds about 32 MB of records.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from .jsonval import Json, as_obj
 
 
 CDR_FILTER = '_stream:{source="cdr-consumer"}'
-SLICE_MS = 600_000
+SLICE_MS = 120_000
 
 
 def _stream_filter(run: str, stream: str | None) -> str:

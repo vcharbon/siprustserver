@@ -154,7 +154,7 @@ none), reads the proxy's `/fitz` at the node's address (`ROUTE_GUARD_FITNESS`, w
 `PROXY_METRICS` binds) every `ROUTE_GUARD_POLL_MS` (100 ms) and owns one nftables table. Its
 output chain drops the node's BFD control (UDP 3784) and BGP (TCP 179, either end) toward the
 routers (`proxy.routeGuard.peers`, by default MetalLB's peers) unless the router is in a set
-whose entries time out `ROUTE_GUARD_DEAD_MS` (1 s) after each refresh. While the proxy reads
+whose entries time out `ROUTE_GUARD_DEAD_MS` (2 s) after each refresh. While the proxy reads
 fit the guard refreshes the set every quarter of that bound; the second unfit answer since the
 last fit one empties it, so one reading of a passing blip does not; a proxy or a guard that
 stops refreshing (hung, crashed, killed with its pod) lets it run out in the kernel, with no
@@ -249,12 +249,13 @@ hops in the table: the kernel drops a gateway route when its interface goes and 
 with it, with no pod restart. Each turn (`proxy.egressRoutes.periodSeconds`, 1 s) it reads the
 table and writes only on a difference, so no route or cached entry churns. A write failing three
 turns in a row with the interface up and addressed exits it. Its readiness probe reads the table
-and passes while it holds a next hop, so a pod whose table is empty stays out of Ready across
-the container's restarts: the node withdraws by the slow path (§3) and stays out until the routes
-are in. It is not the route guard: the guard is optional, its image
-has no `ip`, and a stuck route call there would delay its refresh and falsely withdraw the
-node. The render requires next hops and a period below `routeGuard.holdMs`, so the table is
-filled before the guard lets the node out. A pod stop removes nothing, as for the VIPs on `lo`
+and passes while it holds a next hop, on the pod's readiness period and threshold with a 2 s
+timeout; at a threshold of 2 or more (the default), one slow exec on a busy node does not
+withdraw it. A pod whose table is empty stays out of Ready across the container's restarts: the
+node withdraws by the slow path (§3) and stays out until the routes are in. It is not the route
+guard: the guard is optional, its image has no `ip`, and a stuck route call there would delay
+its refresh and falsely withdraw the node. The render requires next hops and a period below
+`routeGuard.holdMs`, so the table is filled before the guard lets the node out. A pod stop removes nothing, as for the VIPs on `lo`
 (§7); `deploy/helm/README.md` states the uninstall commands.
 
 ## Rejected
@@ -308,8 +309,10 @@ Via.
 - A flow move splits transactions across the proxies (ADR-0009 X7): a CANCEL or ACK reaching a
   proxy without the memo entry its call needed, an INVITE repeat placed like a new call.
 - The two proxies can hold different views of one worker; each routes the traffic it receives by
-  its own view. The failover harness cell `split_proxy_views` judges that case with real B2BUAs:
-  no leak, full cleanup, one CDR, no copy left serving.
+  its own view. The failover harness judges that case with real B2BUAs: the backup relays to
+  the primary it hears (`routed_request_while_the_stream_hears_the_primary`), and behind a
+  two-plane partition two copies meet (`split_proxy_views`): no leak, full cleanup, one CDR, no
+  copy left serving.
 - An internal-plane blip both proxies see for about 2.1 s or more (the isolation window, two
   readings), or for as little as about 1.1 s when the last probe answer was one interval old at
   the cut, withdraws both nodes, the total-outage rule of §3. The VIP is unreachable from the

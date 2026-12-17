@@ -1,14 +1,34 @@
-//! A call's agent layout on the mux: its routing, its agent binds, its
-//! correlation key, and the outcome of a refused bind.
+//! A call's agent layout on the mux: its routing, its binder, its agent
+//! binds, its correlation key, and the outcome of a refused bind.
+
+use std::sync::Arc;
+use std::time::Duration;
 
 use e2e_model::LegSpec;
 use scenario_harness::{Agent, AgentBinder};
+use sip_clock::Clock;
 
 use super::seeds::mint_token;
 use super::MuxTransport;
 use crate::class::CallOutcome;
-use crate::mux::{labelled_prefix_leg_picker_defaulting, CallRouting};
+use crate::loss_store::LossStore;
+use crate::mux::{labelled_prefix_leg_picker_defaulting, CallRouting, MuxNetwork};
 use crate::Correlation;
+
+/// The binder of one call's agents on `net`, recording when `record`, each
+/// `recv` bounded by `recv_timeout`. Its dialog judges explain their verdicts
+/// from `losses`, the call's loss facts, and read from it whether a request
+/// reached the peer ahead of its UA's own final.
+pub(super) fn call_binder(
+    net: Arc<MuxNetwork>,
+    (clock, recv_timeout): (Clock, Duration),
+    record: bool,
+    losses: &Arc<LossStore>,
+) -> AgentBinder {
+    let binder = AgentBinder::mux(net, clock, recv_timeout, record);
+    binder.judge_losses(losses.clone(), losses.ahead_of_final());
+    binder
+}
 
 /// The per-call routing the driver declares: one correlation token per call,
 /// the callee legs on the callee address, and the R-URI picker when there are
@@ -98,7 +118,7 @@ pub(super) fn bind_refusal(e: &sip_net::BindError) -> CallOutcome {
     match e.reason {
         sip_net::BindErrorReason::AlreadyBound => CallOutcome::Rejected("key_in_flight"),
         sip_net::BindErrorReason::HeldBack => CallOutcome::Rejected("key_cooling"),
-        _ => CallOutcome::Panic(format!("agent bind refused: {e}")),
+        _ => CallOutcome::Panic(format!("agent bind refused: {e}").into()),
     }
 }
 
@@ -108,3 +128,6 @@ pub(crate) const CALLER: &str = "alice";
 /// How many numbers a from-user call draws from its case's pool before it is
 /// rejected for contention (every draw held or cooling).
 pub(super) const KEY_DRAWS: usize = 8;
+
+#[cfg(test)]
+mod tests;

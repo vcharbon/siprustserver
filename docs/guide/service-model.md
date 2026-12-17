@@ -118,6 +118,10 @@ A handler returns actions. These are the ones a service uses most.
 
 The rule owns the meaning of a message: the method, the body, the target leg and the headers it
 needs. The engine fills the mechanical part: Via, CSeq, tags, Contact, and the retransmissions.
+A peer can refuse an INFO, MESSAGE, NOTIFY or OPTIONS of the service with 500 when a later
+request of the dialog got to it first. In that case the engine sends the request one more time,
+with the next CSeq, and no rule gets that 500 (ADR-0073). If the service already sent a later
+request of the same method on that dialog, the engine does not resend, and the rules get the 500.
 
 A rule declares the kinds of effects it can have (`effects`): a message on a leg, a command on
 the life of the call, a timer. The engine compares the actions of each turn with the
@@ -132,7 +136,9 @@ A service arms a timer for a delay. When the delay ends, the call gets a timer e
   names the service and the timer. The scope is what the timer guards: the call, one attempt,
   or one leg. Two more scopes exist, and only the engine uses them.
 - **Arm.** `RuleAction::arm(key, TimerDelay::secs(10))`. A call holds one timer for each key.
-  If you arm a key again, the new timer replaces the old one.
+  If you arm a key again, the new timer replaces the old one. A delay is at most
+  `MAX_DELAY_MS`, about 24.8 days: the engine arms a longer one at that maximum and records a
+  defect.
 - **Cancel.** `RuleAction::cancel(key)`.
 - **Fire.** A rule takes the event with `Match::timer().service_timers(MACHINE)`. The handler
   reads the full key with `ctx.timer_key()`. `ctx.service_timer_key()` gives the service and

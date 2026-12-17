@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rfc_rules::loss::Fate;
 use scenario_harness::claim::{resolve_claim, ClaimRule};
 use scenario_harness::legpick::LegInfo;
 use sip_message::preparse::is_invite_request_buffer;
@@ -20,7 +21,6 @@ use super::datagram::Datagram;
 use super::late_answer::{refuse_cancel, LateReply};
 use super::late_final::Reply;
 use super::stats::{MuxStats, OrphanReason};
-use super::taps::Dir;
 use super::{CallSlot, Delivery, Key, MuxSocket};
 
 /// One socket's dispatcher: parse the routing key, deliver or count-and-drop.
@@ -40,12 +40,16 @@ pub(super) async fn dispatch_loop(mux: std::sync::Weak<MuxSocket>, endpoint: Arc
 /// no token or R-URI cooperation, except a new INVITE on a caller's own
 /// Call-ID (`call_id_reuse` orphan); (2) a retransmitted request a released
 /// dialog's agent answered, answered again with the held final (its ACK
-/// absorbed for an INVITE's non-2xx); (3) correlation token — an initial
+/// absorbed for an INVITE's non-2xx), and after it any other in-dialog
+/// OPTIONS on a released dialog whose agent keeps answering it after
+/// release, a 200 to its source (RFC 3261 §12.2.2 asks for 481);
+/// (3) correlation token — an initial
 /// INVITE spawning a new leg of a known call, unless its Call-ID was released
 /// by a finished call (`released`) or the call's caller has not sent its
 /// INVITE yet (`early`); (4) a final to the INVITE a released caller dialog
 /// last sent, answered with the datagrams this returns (its ACK, and for a 2xx
-/// the BYE ending the dialog); (5) the answer to a copy the simulated network
+/// the BYE ending the dialog), and a final to a non-INVITE request the
+/// released dialog's agent sent absorbed; (5) the answer to a copy the simulated network
 /// delivered after the call ended, or the ACK of an echoed final, counted
 /// and dropped; (6) a CANCEL nothing held answers, refused with a 481 built
 /// from itself; (7) orphan. The datagram is sniffed once,
@@ -202,7 +206,7 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
                 drop: recv.drop.clone(),
                 txns: recv.txns.clone(),
                 taps: recv.taps.clone(),
-                invites: None,
+                invites: Some(recv.invites.clone()),
                 answers: recv.answers.clone(),
             }
         };
@@ -229,6 +233,10 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
         }
         Reply::NotHeld => {}
     }
+    if cid.is_some_and(|c| g.answers_released_request(c, &dg, Instant::now())) {
+        mux.stats.late_final_absorbed.fetch_add(1, Ordering::Relaxed);
+        return Vec::new();
+    }
     if mux.stats.answers_a_copy(dg.id()) {
         mux.stats.copy_answered.fetch_add(1, Ordering::Relaxed);
         return Vec::new();
@@ -247,21 +255,23 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
 /// retransmit re-delivers it fresh), time it against the call's open exchanges,
 /// then let the retransmit engine dedup / stop-resenders / re-answer; a datagram
 /// the engine ABSORBS (a duplicate the app must not see) is not enqueued. The
-/// app is handed the received bytes themselves, not a copy.
+/// app is handed the received bytes themselves, not a copy, with the place the
+/// call's copy tap gave their arrival.
 fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPacket) {
+    let _gate = d.txns.as_ref().map(|txns| txns.inbound_gate());
     if d.drop.drops_inbound(dg.id()) {
         mux.stats.dropped_in.fetch_add(1, Ordering::Relaxed);
         // A recorded (sampled) call still shows the arrival on its ladder,
         // tagged as modeled loss — the RFC audit filters it out.
         tap_discard(mux, d, pkt, sip_net::RecvDisposition::LossModel);
         if let Some(taps) = &d.taps {
-            taps.on_lost(Dir::In, dg);
+            taps.on_received(dg, pkt.src, Fate::Lost);
         }
         d.answers.on_request_in(dg);
         return;
     }
     if let Some(taps) = &d.taps {
-        taps.on_inbound(dg, Instant::now());
+        taps.on_inbound(dg, pkt.src, Instant::now());
     }
     if dg.id().method == Some("ACK") {
         d.answers.on_ack(dg.id());
@@ -278,8 +288,10 @@ fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPac
             return;
         }
     }
+    let place = d.taps.as_ref().and_then(|taps| taps.on_received(dg, pkt.src, Fate::Delivered));
     let arrival_ms = mux.clock.now_ms().max(0) as u64;
-    deliver(&mux.stats, &d.queue, UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms));
+    let packet = UdpPacket { place, ..UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms) };
+    deliver(&mux.stats, &d.queue, packet);
 }
 
 /// Report a demuxed-but-discarded datagram to a recorded inbox's delivery tap

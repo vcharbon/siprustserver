@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::dialogs::Dialogs;
 use super::message_ring::MessageRing;
 use super::request_record::RequestRecord;
-use super::sdp_session::LegSdpSession;
+use super::sdp_session::{DialogSdpSession, LegSdpFacts};
 use super::services::ExtMap;
 
 /// Remote peer endpoint.
@@ -101,8 +101,14 @@ pub struct Leg {
     /// configured cap; empty while the ring is off. Written only by
     /// [`crate::helpers::record_message`].
     pub messages: MessageRing,
-    /// The session descriptions crossing the leg's dialog, kept so another
-    /// author's description continues the session its peer holds (RFC 3264
-    /// §8). Written only by the stack's description seam.
-    pub sdp_session: LegSdpSession,
+    /// The session descriptions crossing the leg's own dialog (its opening
+    /// INVITE's, then the confirmed one), kept so another author's
+    /// description continues the session its peer holds (RFC 3264 §8). An
+    /// early dialog keeping its own holds it in
+    /// [`Dialog::sdp_session`](super::dialog::Dialog::sdp_session). Written only
+    /// by the stack's description seam.
+    pub sdp_session: DialogSdpSession,
+    /// What the stack keeps of the leg's session descriptions whichever of
+    /// its dialogs they rode. Written only by the stack's description seam.
+    pub sdp_facts: LegSdpFacts,
 }

@@ -24,6 +24,7 @@ async fn stack(messages: u64) -> Stack {
         TransactionConfig {
             id_gen: Arc::new(IdGen::seeded(0xb0d6)),
             stateless_options: true,
+            keepalive_key: Some(probe_key()),
             call_id_budget: Some(CallIdBudget { messages, entries: CallIdBudget::ENTRIES }),
             ..common::config()
         },
@@ -125,7 +126,7 @@ async fn out_of_dialog_options_on_the_keepalive_lane_spend_no_budget() {
     let mut stack = stack(1).await;
     for i in 0..3 {
         let branch = format!("z9hG4bK-probe-{i}");
-        stack.inject(&inbound_request("OPTIONS", &branch, "prober", None)).await;
+        stack.inject(&signed_probe(&branch, "prober")).await;
     }
     elapse_ms(TRANSIT + 1).await;
     let probes = stack.drain_events();
@@ -143,6 +144,21 @@ async fn out_of_dialog_options_on_the_keepalive_lane_spend_no_budget() {
     assert_eq!(count_responses(&stack.drain_peer(), 200), 3, "every probe is answered");
     assert!(trips(&stack.drain_events()).is_empty());
     assert_eq!(stack.txn.metrics().message_budget_trips(), 0);
+}
+
+/// Unsigned out-of-dialog OPTIONS under one Call-ID are counted as any
+/// request is: past the budget the Call-ID is muted and the rest reach no one.
+#[tokio::test(start_paused = true)]
+async fn unsigned_out_of_dialog_options_spend_their_call_ids_budget() {
+    let mut stack = stack(1).await;
+    for i in 0..3 {
+        let branch = format!("z9hG4bK-stranger-{i}");
+        stack.inject(&inbound_request("OPTIONS", &branch, "stranger", None)).await;
+    }
+    elapse_ms(TRANSIT + 1).await;
+    let events = stack.drain_events();
+    assert_eq!(requests(&events), 1, "the first reaches the consumer");
+    assert_eq!(stack.txn.metrics().message_budget_trips(), 1, "the second trips the budget");
 }
 
 /// A datagram re-offered under a muted Call-ID is dropped as one from the

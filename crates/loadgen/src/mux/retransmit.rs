@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use sip_message::exchange::{ExchangeId, ProvisionalId};
 use sip_message::sniff::Identity;
 use sip_net::{ReEmitKind, SendTap, UdpEndpoint};
 
@@ -16,21 +17,19 @@ use super::datagram::{key_of, Datagram};
 use super::loss::DropModel;
 use super::stats::MuxStats;
 use super::taps::Taps;
-use echo::{Echo, Verdict};
+use crate::timers::T1_64;
+use echo::Echo;
 use resender::{spawn_resender, Reports, ResendCtl, Sent};
+use scenario_harness::echo::Verdict;
 
 mod echo;
 mod resender;
 
-pub(crate) use echo::PACES as ECHO_PACES;
+pub(crate) use scenario_harness::echo::ECHO_PACES;
 
-/// RFC 3261 default transaction timers driving the engine.
-const T1: Duration = Duration::from_millis(500); // first retransmit interval
-const T2: Duration = Duration::from_secs(4); // non-INVITE / 2xx backoff cap
-const TXN_TIMEOUT: Duration = Duration::from_secs(32); // Timer B/F/H = 64·T1
 /// How long a released Call-ID, or a key whose call ended not ok, is held
 /// back: 64·T1, the longest a peer keeps retransmitting an INVITE (Timer B).
-pub const RELEASE_HOLD: Duration = TXN_TIMEOUT;
+pub const RELEASE_HOLD: Duration = T1_64;
 
 /// Per-call SIP transaction engine.
 ///
@@ -58,6 +57,10 @@ pub(super) struct CallTxns {
     drop: Arc<DropModel>,
     stats: Arc<MuxStats>,
     inner: Mutex<TxnInner>,
+    /// Held by the demux while it hands one inbound datagram through the
+    /// engine to the endpoint's inbox: an exchange that datagram ends has
+    /// settled only once the datagram is delivered and recorded.
+    inbound: Mutex<()>,
     /// Send-time recording tap for re-emissions (installed by the recording
     /// decorator on sampled calls; `None` on the non-recording path). Shared as
     /// an `Arc<OnceLock>` so the detached resender tasks can read it at fire
@@ -78,16 +81,19 @@ fn txn_key(branch: &str, method: &str) -> u64 {
     key_of((branch, method))
 }
 
-/// A dialog-scoped key: the Call-ID, hashed, and a sequence number.
-fn cid_key<N>(call_id: &str, n: N) -> (u64, N) {
-    (key_of(call_id), n)
+/// The key of an INVITE final's handshake with its ACK ([`ExchangeId`]),
+/// hashed: each fork's 2xx is a dialog of its own, its ACK carrying its tags
+/// (RFC 3261 §12.1.2, §13.2.2.4), so each goes again until its own ACK
+/// (§13.3.1.4). `None` on a message naming no Call-ID or CSeq.
+fn answer_key(id: &Identity<'_>) -> Option<u64> {
+    ExchangeId::of(id).map(key_of)
 }
 
-/// A reliable provisional's key: its Call-ID, hashed, and its early dialog's
-/// To-tag with the CSeq and RSeq a PRACK's RAck names, hashed. RSeq is
-/// numbered per early dialog (RFC 3262 §3), so each fork's starts afresh.
-fn provisional_key(call_id: &str, to_tag: &str, cseq: u32, rseq: u64) -> (u64, u64) {
-    (key_of(call_id), key_of((to_tag, cseq, rseq)))
+/// A reliable provisional's key: its Call-ID, hashed, and the provisional a
+/// PRACK's RAck names ([`ProvisionalId`]), hashed. RSeq is numbered per early
+/// dialog (RFC 3262 §3), so each fork's starts afresh.
+fn provisional_key(call_id: &str, provisional: ProvisionalId<'_>) -> (u64, u64) {
+    (key_of(call_id), key_of(provisional))
 }
 
 /// A proactive INVITE-final resender, and the key of the final it resends in
@@ -99,9 +105,10 @@ struct TxnInner {
     /// Our in-flight client transactions, by [`txn_key`] → its resender
     /// (stopped when the response arrives).
     client: HashMap<u64, Arc<ResendCtl>>,
-    /// Our proactive 2xx (INVITE server txn) resenders, keyed by (Call-ID, CSeq
-    /// number) so the inbound ACK — which carries a *different* branch — can stop them.
-    invite_2xx: HashMap<(u64, u32), FinalResend>,
+    /// Our proactive 2xx (INVITE server txn) resenders, keyed by
+    /// [`answer_key`] so the inbound ACK — which carries a *different* branch —
+    /// stops the one of its dialog.
+    invite_2xx: HashMap<u64, FinalResend>,
     /// Our proactive NON-2xx INVITE-final resenders (RFC 3261 §17.2.1: a real UAS
     /// retransmits its non-2xx final via Timer G until the ACK arrives, giving up
     /// at Timer H = 64·T1), keyed by the INVITE's [`txn_key`]: the hop-ACK is on
@@ -119,8 +126,8 @@ struct TxnInner {
     /// with its ACK: a retransmitted INVITE is then absorbed (RFC 3261
     /// §17.2.1 Confirmed, RFC 6026 Accepted).
     server: HashMap<u64, Sent>,
-    /// ACKs we sent, keyed by (Call-ID, CSeq number), for re-ACK on a duplicate 2xx.
-    acks: HashMap<(u64, u32), Sent>,
+    /// ACKs we sent, keyed by [`answer_key`], for re-ACK on a duplicate 2xx.
+    acks: HashMap<u64, Sent>,
     /// Inbound datagrams already delivered, by branch and discriminator,
     /// hashed — duplicate detection.
     seen_in: HashSet<u64>,
@@ -136,12 +143,10 @@ impl TxnInner {
     /// §7.2). Idempotent, so a retransmitted PRACK runs it before it is
     /// absorbed.
     fn stop_acknowledged_provisional(&mut self, prack: &Identity<'_>) {
-        let (Some(cid), Some(rseq), Some(cseq)) = (prack.call_id, prack.rack_rseq, prack.rack_cseq)
-        else {
+        let (Some(cid), Some(acked)) = (prack.call_id, ProvisionalId::acked_by(prack)) else {
             return;
         };
-        let key = provisional_key(cid, prack.to_tag.unwrap_or_default(), cseq, rseq);
-        if let Some(ctl) = self.reliable_1xx.remove(&key) {
+        if let Some(ctl) = self.reliable_1xx.remove(&provisional_key(cid, acked)) {
             ctl.stop();
         }
     }
@@ -161,6 +166,7 @@ impl CallTxns {
             drop,
             stats,
             inner: Mutex::new(inner),
+            inbound: Mutex::new(()),
             sendtap: Arc::new(OnceLock::new()),
             taps,
             live: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -181,22 +187,23 @@ impl CallTxns {
     /// Best-effort fire-and-forget send for the reactive resends (re-ACK /
     /// re-answer) that run on the inbound (sync, lock-holding) path — re-applies
     /// the loss model. The actual transmission is a detached task (the fabric's
-    /// `send_to` is async). `kind` classifies the re-emission for the ladder; a
-    /// frame the loss model dropped is reported as lost.
+    /// `send_to` is async), which records the re-emission just before its send
+    /// ([`Reports::reemitted`]). `kind` classifies the re-emission for the
+    /// ladder; a frame the loss model dropped is reported as lost.
     fn send(&self, sent: Sent, kind: ReEmitKind) {
         let Sent { bytes, dst, count } = sent;
         if let Some(count) = &count {
             count.record();
         }
         let reports = self.reports();
-        if self.drop.drops() {
+        if self.drop.drops(&sip_message::sniff::identity(&bytes)) {
             self.stats.dropped_out.fetch_add(1, Ordering::Relaxed);
             reports.lost(&bytes, dst);
             return;
         }
-        reports.reemitted(&bytes, dst, kind);
         let endpoint = self.endpoint.clone();
         tokio::spawn(async move {
+            reports.reemitted(&bytes, dst, kind);
             let _ = endpoint.as_ref().send_to(&bytes, dst).await;
         });
     }
@@ -213,7 +220,7 @@ impl CallTxns {
             if !live.load(Ordering::Relaxed) {
                 return;
             }
-            if drop.drops() {
+            if drop.drops(&sip_message::sniff::identity(&sent.bytes)) {
                 stats.dropped_out.fetch_add(1, Ordering::Relaxed);
                 reports.lost(&sent.bytes, sent.dst);
                 return;
@@ -254,11 +261,11 @@ impl CallTxns {
                     });
                 }
             }
-            let (Some(cid), Some(cseq)) = (id.call_id, id.cseq) else { return };
+            let (Some(cid), Some(answer)) = (id.call_id, answer_key(id)) else { return };
             // Proactive 2xx-until-ACK for an INVITE answer (Timer G).
             if (200..300).contains(&status) {
                 g.invite_2xx
-                    .entry(cid_key(cid, cseq))
+                    .entry(answer)
                     .or_insert_with(|| (self.spawn_response_resender(d, dst), server));
             }
             // Proactive non-2xx-until-ACK for an INVITE reject (Timer G, §17.2.1):
@@ -276,13 +283,10 @@ impl CallTxns {
             // this, a dropped reliable 183 is unrecoverable: the peer's INVITE
             // resender already stopped on the 100 Trying, so nobody would resend
             // anything. (A plain 18x stays best-effort by design.)
-            if (101..200).contains(&status) && id.reliable {
-                if let Some(rseq) = id.rseq {
-                    let key = provisional_key(cid, id.to_tag.unwrap_or_default(), cseq, rseq);
-                    g.reliable_1xx
-                        .entry(key)
-                        .or_insert_with(|| self.spawn_response_resender(d, dst));
-                }
+            if let Some(provisional) = ProvisionalId::of(id) {
+                g.reliable_1xx
+                    .entry(provisional_key(cid, provisional))
+                    .or_insert_with(|| self.spawn_response_resender(d, dst));
             }
             return;
         }
@@ -290,8 +294,8 @@ impl CallTxns {
         let method = id.method.unwrap_or_default();
         if method == "ACK" {
             // ACK is not a retransmitting transaction; remember it for re-ACK.
-            if let (Some(cid), Some(cseq)) = (id.call_id, id.cseq) {
-                g.acks.insert(cid_key(cid, cseq), self.sent(d, dst));
+            if let Some(answer) = answer_key(id) {
+                g.acks.insert(answer, self.sent(d, dst));
             }
             return;
         }
@@ -350,7 +354,7 @@ impl CallTxns {
             let pace = echo.pace;
             match echo.on_inbound(id) {
                 Verdict::Echo(sent) => self.echo(sent, pace),
-                Verdict::Overrun => self.stats.note_echo_overrun(id.call_id),
+                Verdict::Overrun(_) => self.stats.note_echo_overrun(id.call_id),
                 Verdict::None => {}
             }
         }
@@ -380,10 +384,8 @@ impl CallTxns {
             let key = key_of((branch, "r", method, status, id.to_tag.unwrap_or_default(), id.rseq));
             if !g.seen_in.insert(key) {
                 if status >= 200 && is_invite {
-                    if let (Some(cid), Some(cseq)) = (id.call_id, id.cseq) {
-                        if let Some(ack) = g.acks.get(&cid_key(cid, cseq)).cloned() {
-                            self.send(ack, ReEmitKind::ReAck);
-                        }
+                    if let Some(ack) = answer_key(id).and_then(|key| g.acks.get(&key).cloned()) {
+                        self.send(ack, ReEmitKind::ReAck);
                     }
                 }
                 return false;
@@ -402,8 +404,7 @@ impl CallTxns {
                 let server = txn_key(branch, "INVITE");
                 g.invite_non2xx.remove(&server).map(|ctl| (ctl, server))
             } else {
-                let key = id.call_id.zip(id.cseq).map(|(cid, cseq)| cid_key(cid, cseq));
-                key.and_then(|key| g.invite_2xx.remove(&key))
+                answer_key(id).and_then(|key| g.invite_2xx.remove(&key))
             };
             if let Some((ctl, server)) = acked {
                 ctl.stop();
@@ -424,21 +425,35 @@ impl CallTxns {
         true
     }
 
-    /// Whether a client transaction is still open: its final not arrived and
-    /// Timer B/F not expired.
-    pub(super) fn client_open(&self) -> bool {
-        self.inner.lock().unwrap().client.values().any(|ctl| ctl.open())
+    /// Whether an exchange still awaits the peer: a client transaction its
+    /// final (Timer B/F not expired), or our INVITE 2xx its ACK (RFC 3261
+    /// §13.3.1.4, not past 64·T1).
+    pub(super) fn awaits_peer(&self) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.client.values().chain(g.invite_2xx.values().map(|(ctl, _)| ctl)).any(|ctl| ctl.open())
     }
 
-    /// Park until every client transaction open now has ended: its final
-    /// arrived, or Timer B/F expired. Retransmission runs meanwhile, so a
-    /// teardown CANCEL or BYE lost on the wire still reaches its peer.
-    pub(super) async fn clients_ended(&self) {
-        let open: Vec<Arc<ResendCtl>> =
-            self.inner.lock().unwrap().client.values().cloned().collect();
+    /// Park until every exchange awaiting the peer now has ended: a client
+    /// transaction's final arrived or Timer B/F expired, our 2xx ACKed or
+    /// given up. Retransmission runs meanwhile, so a teardown CANCEL or BYE
+    /// lost on the wire still reaches its peer, and the peer's ACK to a 2xx
+    /// re-sent at the call's end is still taken. It returns once the datagram
+    /// that ended the last of them is in the endpoint's inbox.
+    pub(super) async fn peer_settled(&self) {
+        let open: Vec<Arc<ResendCtl>> = {
+            let g = self.inner.lock().unwrap();
+            g.client.values().chain(g.invite_2xx.values().map(|(ctl, _)| ctl)).cloned().collect()
+        };
         for ctl in open {
             ctl.ended().await;
         }
+        drop(self.inbound.lock().unwrap());
+    }
+
+    /// The gate the demux holds while it hands one inbound datagram to the
+    /// endpoint ([`Self::peer_settled`]).
+    pub(super) fn inbound_gate(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.inbound.lock().unwrap()
     }
 
     /// Stop every resender and drop tracked state (call ended).

@@ -162,13 +162,23 @@ pub enum Automatic {
     AckTo2xx,
 }
 
-/// Hold a stack automatic for a declared duration before it fires. This delays
-/// only WHEN the automatic fires; its content is unchanged (the stack emits the
-/// automatic, never a template).
+/// How long a [`DelayedAutomatic`] holds its automatic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutomaticHold {
+    /// The automatic fires after this many milliseconds.
+    For(u64),
+    /// The automatic never fires: the transaction ends by the peer's own
+    /// give-up (for an unacknowledged 2xx, 64·T1, RFC 3261 §13.3.1.4).
+    Withheld,
+}
+
+/// Hold a stack automatic for a declared duration before it fires, or
+/// withhold it. This changes only WHEN the automatic fires, if ever; its
+/// content is unchanged (the stack emits the automatic, never a template).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DelayedAutomatic {
     pub which: Automatic,
-    pub delay_ms: u64,
+    pub hold: AutomaticHold,
     /// The ONE transaction whose automatic is held: the 0-based ordinal in the
     /// owning endpoint's originated-INVITE space — its establishing INVITE
     /// first when it originates one, then each in-dialog INVITE, in
@@ -180,7 +190,24 @@ pub struct DelayedAutomatic {
 impl DelayedAutomatic {
     /// Hold every automatic ACK to a 2xx for `delay_ms` milliseconds.
     pub fn ack_after(delay_ms: u64) -> Self {
-        DelayedAutomatic { which: Automatic::AckTo2xx, delay_ms, invite_ordinal: None }
+        let hold = AutomaticHold::For(delay_ms);
+        DelayedAutomatic { which: Automatic::AckTo2xx, hold, invite_ordinal: None }
+    }
+
+    /// Never ACK the 2xx to the endpoint's establishing INVITE (ordinal 0):
+    /// the answerer re-sends it, then gives up and ends the dialog with a BYE
+    /// (RFC 3261 §13.3.1.4), which the endpoint still answers.
+    pub fn establishing_ack_withheld() -> Self {
+        let hold = AutomaticHold::Withheld;
+        DelayedAutomatic { which: Automatic::AckTo2xx, hold, invite_ordinal: Some(0) }
+    }
+
+    /// The hold in milliseconds, `None` for a withheld automatic.
+    pub fn delay_ms(&self) -> Option<u64> {
+        match self.hold {
+            AutomaticHold::For(ms) => Some(ms),
+            AutomaticHold::Withheld => None,
+        }
     }
 
     /// Scope the hold to the endpoint's `ordinal`-th originated INVITE

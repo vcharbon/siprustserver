@@ -304,3 +304,18 @@ def test_parse_metrics_sums_the_streams_series_over_their_labels() -> None:
     t = parse_metrics(body, "burst")
     assert (t.calls, t.not_placed, t.generator_failures) == (10, 1, 0)
     assert parse_metrics("", "burst").calls is None
+
+
+def test_a_docker_streams_case_file_is_mounted_read_only_and_passed_as_the_case(tmp_path: Path) -> None:
+    case = tmp_path / "entry" / "profiles" / "c.json"
+    case.parent.mkdir(parents=True)
+    case.write_text("{}")
+    run_dir, calls = run(tmp_path, [final_metrics(metrics(0))], streams=[base(), burst(case_file="c.json")])
+    [argv] = started(calls)
+    mount = f"{case.resolve()}:/case/c.json:ro"
+    assert mount in argv and flag(argv, "--case") == "/case/c.json"
+    assert not any(a.startswith("--case-file") for a in argv)
+    # The image is asked for its shapes with the same mount the stream runs with.
+    (listing,) = [c.argv for c in calls if c.argv[:2] == ["docker", "run"] and "--list-shapes" in c.argv and IMAGE in c.argv]
+    assert mount in listing
+    assert json.loads((run_dir / "profile.json").read_text())["streams"][1]["params"]["case_file"] == str(case.resolve())

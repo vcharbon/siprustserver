@@ -23,6 +23,8 @@
 //!   - [`invite_records`] — the INVITE records: the one a dialog last sent
 //!     and the ACK its 2xx owes, the one it answered 2xx, a dialling
 //!     INVITE's image
+//!   - [`earlier_acks`] — the ACKs a dialog keeps of the INVITEs it sent
+//!     before its last, and their bounds
 //!   - [`peering`] — caller-facing fronts, active peer pair, relay-peer
 //!     resolution
 //!   - [`reliable`] — the reliable provisionals the call received and where
@@ -46,6 +48,7 @@ pub mod attempt;
 pub mod compared;
 pub mod decision_log;
 pub mod dialog;
+pub mod earlier_acks;
 pub mod instants;
 pub mod invite_records;
 pub mod leg;
@@ -75,14 +78,17 @@ pub use compared::{merge_exempt, same_state, with_own_running};
 pub use decision_log::mark_decision;
 pub use dialog::{
     advance_peer_cseq, bump_our_cseq, cache_sdp_on_leg_dialog, cached_sdp_for_leg_dialog,
-    invite_glare, invite_in_progress, invite_transaction_open, peer_update_pending,
+    invite_glare, invite_in_progress, invite_transaction_open, own_request_offer_unanswered,
+    peer_update_pending, refusal_unacknowledged, request_offer_unanswered,
     sender_invite_unacknowledged, sender_invite_unanswered, InviteInProgress,
 };
+pub use earlier_acks::{earlier_ack, earlier_ack_mut};
 pub use instants::shift_instants;
 pub use invite_records::{
     answered_2xx, answered_2xx_mut, close_rejected_invite_round, close_untaken_invite,
-    end_invite_at_timer_b, hold_answered_2xx, invite_awaits_final, invite_image, invite_relay,
-    invite_round_ended, invite_taken, invite_untaken, leave_invite_relay, open_sent_invite,
+    confirm_refused_invite, end_invite_at_timer_b, expire_refused_invites, hold_answered_2xx,
+    invite_awaits_final, invite_image, invite_relay, invite_round_ended, invite_taken,
+    invite_untaken, leave_invite_relay, note_refused_invite, offer_owed_in_ack, open_sent_invite,
     relayed_ack_owed, relayed_invite_pending, retain_ack_branch, retain_emitted_ack, sent_exchange,
     sent_exchange_mut, sent_invite_image, set_awaited_ack_cseq,
 };

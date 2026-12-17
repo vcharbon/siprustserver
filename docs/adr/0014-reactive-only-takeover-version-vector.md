@@ -13,7 +13,8 @@ primary and backup mutations. [Detail](appendix/0014-reactive-only-takeover-vers
 
 1. **Remove eager takeover.** The rebooting primary's reclaim (smoothed, §4) recovers
    quiescent failed-over dialogs, or reactive takeover does earlier when the LB reroutes
-   in-dialog traffic to a survivor. SIP retransmission cannot bridge an outage. A call with
+   in-dialog traffic to a survivor whose stream confirms the primary dead, else it relays
+   there (ADR-0047 D1). SIP retransmission cannot bridge an outage. A call with
    an INVITE in flight is taken over when its primary leaves the membership (ADR-0047).
 2. **Remove the `Deactivate` handback.** The acting backup self-releases when the last
    in-flight transaction of a taken-over call ends. On a terminal it writes no CDR and
@@ -86,8 +87,8 @@ No probe storm, no double-serve. [Detail](appendix/0014-reactive-only-takeover-v
 
 ## Accepted trade-offs
 
-A quiescent call on a lost node dies after the slack. A keepalive racing a backup
-transaction may drop one call. A call confirming at the kill instant may stay `Early`.
+A quiescent call on a lost node dies after the slack. A two-plane partition gives a call
+two owners. A keepalive racing a backup transaction may drop one call. A call confirming at the kill instant may stay `Early`.
 [Detail](appendix/0014-reactive-only-takeover-version-vector.md#accepted-trade-offs).
 
 ## Consequences for tests

@@ -31,9 +31,8 @@ export interface StudyCells {
   readonly picker: ReadonlyArray<StudyCellEntry>
 }
 
-/** A cell passed when the run's index says so, else by its interpreter's word (`ok-negative` included). */
-export const cellPassed = (cell: TriageStudyCell): boolean =>
-  cell.passed ?? (cell.status === "ok" || cell.status === "ok-negative")
+/** A cell passed when the run's index says so, else by its interpreter's word. */
+export const cellPassed = (cell: TriageStudyCell): boolean => cell.passed ?? cell.status === "ok"
 
 /** The CALL a cell replayed: a cell dir is `<case>__<shape>__<lane>`. */
 export const caseIdOf = (cellName: string): string => cellName.split("__")[0] ?? cellName

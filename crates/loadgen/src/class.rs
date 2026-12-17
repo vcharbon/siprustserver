@@ -15,17 +15,61 @@
 use scenario_harness::actor::{FailedAt, ScenarioVerdict};
 use scenario_harness::StepError;
 
+/// A panic a call's boundary caught: its message, best-effort, and where it
+/// was raised when the boundary read it ([`scenario_harness::panic_site`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Panicked {
+    pub message: String,
+    /// `file:line` under its crate.
+    pub site: Option<String>,
+}
+
+impl Panicked {
+    /// The panic `payload` carries, its site read on the thread that caught
+    /// it: called at the boundary, before any await.
+    pub fn caught(payload: Box<dyn std::any::Any + Send>) -> Self {
+        let site = scenario_harness::panic_site::site_of(&*payload);
+        let message = scenario_harness::panic_site::message(&*payload)
+            .unwrap_or_else(|| "non-string panic payload".to_string());
+        Panicked { message, site }
+    }
+}
+
+impl From<String> for Panicked {
+    fn from(message: String) -> Self {
+        Panicked { message, site: None }
+    }
+}
+
+impl From<&str> for Panicked {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl std::fmt::Display for Panicked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 /// The raw outcome of one load call, before bucketing.
 #[derive(Debug, Clone)]
 pub enum CallOutcome {
     /// The call ended on one of its scenario's accepted branches.
     Ok { branch: &'static str },
+    /// The call ended on an accepted branch, but an in-dialog exchange of it
+    /// failed: a request answered non-2xx by other than the call's own UAs,
+    /// or left unanswered. Carries each failed exchange's bounded id
+    /// (`<side>.<method>.<code|unanswered>`), read from the call's wire facts
+    /// ([`crate::outcome::record::degraded`]).
+    Degraded { branch: &'static str, failed: Vec<String> },
     /// The call failed at `at` (the agent, its pending goal, the pending
     /// barrier) because of `cause`.
     Step { at: FailedAt, cause: StepError },
     /// The scenario future panicked (caught at the per-call `catch_unwind`
-    /// boundary); the string is the panic message, best-effort.
-    Panic(String),
+    /// boundary).
+    Panic(Panicked),
     /// The call otherwise succeeded but its sampled trace failed the RFC audit
     /// — carries the structured findings so the case key can bucket by rule id
     /// (the joined human detail is derived in [`detail`](Self::detail)).
@@ -47,6 +91,9 @@ pub enum CallOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ResultClass {
     Ok,
+    /// An accepted ending with a failed in-dialog exchange
+    /// ([`CallOutcome::Degraded`]): neither ok nor failed.
+    Degraded,
     Timeout,
     /// Wrong response status — carries the code so e.g. a 486 and a 503 are
     /// distinct buckets (bounded cardinality: SIP status codes).
@@ -69,6 +116,7 @@ impl ResultClass {
     pub fn label(&self) -> String {
         match self {
             ResultClass::Ok => "ok".to_string(),
+            ResultClass::Degraded => "degraded".to_string(),
             ResultClass::Timeout => "timeout".to_string(),
             ResultClass::WrongStatus(c) => format!("status_{c}"),
             ResultClass::WrongMethod => "wrong_method".to_string(),
@@ -89,6 +137,11 @@ impl ResultClass {
         matches!(self, ResultClass::Ok)
     }
 
+    /// Whether the call ended on an accepted branch: `ok`, or `degraded`.
+    pub fn is_accepted(&self) -> bool {
+        matches!(self, ResultClass::Ok | ResultClass::Degraded)
+    }
+
     /// [`is_ok`](Self::is_ok) of the class whose [`label`](Self::label) is
     /// `label`.
     pub fn label_is_ok(label: &str) -> bool {
@@ -106,6 +159,7 @@ impl From<&CallOutcome> for ResultClass {
     fn from(o: &CallOutcome) -> Self {
         match o {
             CallOutcome::Ok { .. } => ResultClass::Ok,
+            CallOutcome::Degraded { .. } => ResultClass::Degraded,
             CallOutcome::RfcAuditFail(_) => ResultClass::RfcAuditFail,
             CallOutcome::CheckFail(_) => ResultClass::CheckFail,
             CallOutcome::Panic(_) => ResultClass::Panic,
@@ -161,6 +215,9 @@ impl CallOutcome {
     pub fn detail(&self) -> Option<String> {
         match self {
             CallOutcome::Ok { .. } => None,
+            CallOutcome::Degraded { failed, .. } => {
+                Some(format!("failed exchanges: {}", failed.join(", ")))
+            }
             CallOutcome::Step { at, cause } => Some(format!("{cause} (at {at})")),
             CallOutcome::Panic(m) => Some(format!("panic: {m}")),
             CallOutcome::Rejected(reason) => {
@@ -197,6 +254,7 @@ impl CallOutcome {
     pub fn case(&self, last_phase: Option<&'static str>) -> String {
         let case = match self {
             CallOutcome::Ok { .. } => String::new(),
+            CallOutcome::Degraded { failed, .. } => joined_distinct(failed.iter().cloned()),
             CallOutcome::Step { at, .. } => at.to_string(),
             CallOutcome::Panic(_) => last_phase.unwrap_or("start").to_string(),
             CallOutcome::Rejected(reason) => reason.to_string(),

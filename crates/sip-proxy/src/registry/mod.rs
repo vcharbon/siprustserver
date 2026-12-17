@@ -23,8 +23,8 @@ pub type WorkerId = String;
 /// `Unknown` is a worker no probe has answered `200` since it joined, since
 /// the proxy started, or since its incarnation changed; `Alive` one that
 /// answers within its reply windows; `Slow` one that missed its probes but
-/// answered one of them late, past the reply window and inside the slow window,
-/// or whose endpoint flipped not ready while it did; `Dead` one that missed its
+/// answered one of them late, past the reply window and inside the slow window;
+/// `Dead` one that missed its
 /// probes with no answer at all within the slow window, or whose address
 /// departed. An `Alive` or `Slow`
 /// worker serves its dialogs; only an `Alive` one takes a new dialog, but for an
@@ -82,9 +82,9 @@ impl WorkerEntry {
 ///
 /// [`read_dead`]: WorkerRegistry::read_dead
 pub trait WorkerRegistry: Send + Sync {
-    /// Snapshot the current worker set: the workers requests are routed among.
+    /// Snapshot the current worker set: the workers new calls are placed among.
     fn snapshot(&self) -> Vec<WorkerEntry>;
-    /// Every worker the probe judges, routed or not: each member present and
+    /// Every worker the probe judges, placed on or not: each member present and
     /// not terminating, and any ready one. A superset of [`snapshot`].
     ///
     /// [`snapshot`]: WorkerRegistry::snapshot
@@ -94,7 +94,13 @@ pub trait WorkerRegistry: Send + Sync {
     ///
     /// [`snapshot`]: WorkerRegistry::snapshot
     fn routes_on_answers(&self) -> bool;
+    /// The worker `id` among those the probe judges ([`probed`]): its dialogs
+    /// follow its health, whatever its endpoint's readiness.
+    ///
+    /// [`probed`]: WorkerRegistry::probed
     fn resolve(&self, id: &str) -> Option<WorkerEntry>;
+    /// The judged worker bound at `addr`, or a departed address's last
+    /// ordinal read `Dead` while its tombstone is open.
     fn lookup_by_address(&self, addr: &ProxyAddr) -> Option<WorkerEntry>;
     /// The ordinals the pool knows but does not route: members whose
     /// endpoint reads not ready, and the last ordinals of departed addresses
@@ -112,18 +118,13 @@ pub trait WorkerRegistry: Send + Sync {
     fn synced(&self) -> bool;
     /// Every later dead verdict: the ordinal of a worker whose health turns
     /// `Dead` from `Alive` or `Slow`, or from `Unknown` while its endpoint reads
-    /// ready, or of a worker read `Alive` or `Slow` whose endpoint flips not
-    /// ready and not terminating while another member reads ready and no late
-    /// answer of its is fresh (ADR-0050 §3, ADR-0069). A departure, a
-    /// terminating flip and a flip that empties the view of ready members are
-    /// none.
+    /// ready (ADR-0050 §3). A departure and a readiness flip are none.
     fn read_dead(&self) -> tokio::sync::broadcast::Receiver<WorkerId>;
     /// Every later recovery: the ordinal of a worker whose health turns `Alive`
     /// from `Slow`, which is told the standing verdicts again (ADR-0069).
     fn read_recovered(&self) -> tokio::sync::broadcast::Receiver<WorkerId>;
     /// The ordinals a verdict may stand on now, for a reader that lagged
-    /// behind [`read_dead`]: every worker read `Dead`, and every unrouted member
-    /// whose endpoint reads not ready and not terminating.
+    /// behind [`read_dead`]: every worker read `Dead`.
     ///
     /// [`read_dead`]: WorkerRegistry::read_dead
     fn read_dead_now(&self) -> Vec<WorkerId>;

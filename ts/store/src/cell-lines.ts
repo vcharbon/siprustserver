@@ -72,8 +72,6 @@ export const RFC_AUDIT = "rfc-audit"
 export const RUN = "run"
 export const RECLASSIFIER = "reclassifier"
 
-const OK = new Set(["ok", "ok-negative"])
-
 /** One failure as a message: its kind, then what it names. */
 const failureLine = (failure: Bundle.Failure): string => {
   const { failure: kind, ...rest } = failure as { readonly failure: string } & Record<string, unknown>
@@ -85,7 +83,7 @@ const failureLine = (failure: Bundle.Failure): string => {
 
 const callOf = (verdict: Bundle.RunVerdict | null): Line => {
   if (verdict === null) return { name: CALL, source: INTERPRETER, answer: "fail", message: "the cell wrote no verdict" }
-  if (OK.has(verdict.status)) return { name: CALL, source: INTERPRETER, answer: "pass" }
+  if (verdict.status === "ok") return { name: CALL, source: INTERPRETER, answer: "pass" }
   const first = verdict.failures?.[0]
   return {
     name: CALL,
@@ -167,17 +165,25 @@ const restatedOf = (
   { name: RECLASSIFIER, source: RECLASSIFIER, answer: "pass", message: restated.reason }
 ]
 
-/** The lines of a cell that ran, in the order the lane's (or the call's), audit, run. */
-export const linesOf = (reading: CellReading): ReadonlyArray<Line> => {
+/**
+ * The lines of a cell that ran, in the order the lane's (or the call's),
+ * audit, run, on a lane not making the checks `notChecked` names: each such
+ * line `not-checked` for the lane's reason, one added for each such name no
+ * line holds (`Verification.withNotChecked`).
+ */
+export const linesOf = (reading: CellReading, notChecked: Verification.NotChecked = Verification.CHECKS_ALL): ReadonlyArray<Line> => {
   const own = reading.answered ?? [callOf(reading.verdict), ...waivedOf(reading.verdict)]
   const audit = reading.audit !== null
     ? auditOf(reading.audit, reading.charged)
     : reading.unaudited !== null
     ? [unauditedOf(reading.unaudited)]
     : []
-  const lines = reading.restated === null
-    ? [...own, ...audit]
-    : restatedOf(own, audit, reading.answered !== null, reading.restated)
+  const lines = Verification.withNotChecked(
+    reading.restated === null
+      ? [...own, ...audit]
+      : restatedOf(own, audit, reading.answered !== null, reading.restated),
+    notChecked
+  )
   const short = lines.some((line) => (line.answer === "fail" || line.answer === "pending") && Verification.decides(line))
   if (reading.passed || short) return lines
   return [...lines, {

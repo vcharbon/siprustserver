@@ -21,6 +21,7 @@ mod prack;
 mod proxy;
 mod register;
 mod reinvite;
+mod relayed_plan;
 mod retransmit;
 mod via;
 mod wellformed;
@@ -50,6 +51,35 @@ fn sent(bind: &str, raw: Vec<u8>, to: &str, seq: u64) -> Stamped<SignalingNetwor
             bind_key: bind.to_string(),
             to: to.parse().unwrap(),
             msg: raw,
+        },
+        seq,
+        at_ms: seq,
+    }
+}
+
+/// The `SendLost` of `raw` from `bind` to `to`: right after its `SendCalled`,
+/// that send's copy; else a re-send below the recording the loss model
+/// dropped.
+fn lost_send(bind: &str, raw: Vec<u8>, to: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
+    Stamped {
+        event: SignalingNetworkEvent::SendLost {
+            bind_key: bind.to_string(),
+            to: to.parse().unwrap(),
+            msg: raw,
+        },
+        seq,
+        at_ms: seq,
+    }
+}
+
+/// A re-send of `raw` from `bind` to `to` below the recording, delivered.
+fn re_emit(bind: &str, raw: Vec<u8>, to: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
+    Stamped {
+        event: SignalingNetworkEvent::ReEmit {
+            bind_key: bind.to_string(),
+            to: to.parse().unwrap(),
+            msg: raw,
+            kind: crate::types::ReEmitKind::Retransmit,
         },
         seq,
         at_ms: seq,
@@ -430,4 +460,35 @@ fn a_retransmission_of_a_lost_arrival_is_the_first_copy_the_view_holds() {
         !findings.iter().any(|f| f.rule == rfc_rules::RuleId::DelayedOfferAnsweredInAck.token()),
         "{findings:?}",
     );
+}
+
+/// The live repeat mark has no time bound (ADR-0072 §4): a final a bind sends
+/// again byte for byte 40 s later, past the capture's 32 s envelope, is still
+/// a repeat in the audit view.
+#[test]
+fn a_final_sent_again_past_the_capture_envelope_is_still_a_repeat() {
+    let answer = resp(200, 1, "INVITE", "bt", "z9hG4bK-i1");
+    let evs = vec![sent(BOB, answer.clone(), ALICE, 0), sent(BOB, answer, ALICE, 40_000)];
+    let pass = AuditPass::new(&evs);
+    let msgs = &pass.views()[0].0.msgs;
+    assert_eq!(msgs[1].at_us - msgs[0].at_us, 40_000_000);
+    let repeats: Vec<bool> = msgs.iter().map(|m| m.repeat).collect();
+    assert_eq!(repeats, vec![false, true]);
+}
+
+/// A bind's send table remembers every image under a final key (ADR-0072 §4):
+/// the 2xx of fork `f1` sent again after its sibling `f2`'s, on one
+/// transaction, repeats `f1`'s in the audit view, and so does every later copy.
+#[test]
+fn a_forked_2xx_sent_again_after_its_sibling_is_a_repeat_of_its_fork() {
+    let fork = |tag: &str| resp(200, 1, "INVITE", tag, "z9hG4bK-i1");
+    let evs = vec![
+        sent(BOB, fork("f1"), ALICE, 0),
+        sent(BOB, fork("f2"), ALICE, 1),
+        sent(BOB, fork("f1"), ALICE, 2),
+        sent(BOB, fork("f1"), ALICE, 3),
+    ];
+    let pass = AuditPass::new(&evs);
+    let repeats: Vec<bool> = pass.views()[0].0.msgs.iter().map(|m| m.repeat).collect();
+    assert_eq!(repeats, vec![false, false, true, true]);
 }

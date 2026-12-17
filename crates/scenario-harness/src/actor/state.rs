@@ -200,6 +200,9 @@ impl LegObservation {
 /// ledger. Barrier predicates read this via [`StateInner`]'s accessors.
 pub struct StateInner {
     legs: HashMap<&'static str, LegObservation>,
+    /// The Call-IDs of the initial INVITEs each role received, outside `legs`:
+    /// an INVITE alone is no dialog, so it makes no leg appear.
+    invited: HashMap<&'static str, std::collections::BTreeSet<String>>,
     ledger: ObligationLedger,
     /// The caller's establishing INVITE ended on a final the call accepts
     /// ([`Observation::AcceptedEnding`]): the remaining phase barriers are moot.
@@ -217,6 +220,7 @@ impl StateInner {
     fn new() -> Self {
         Self {
             legs: HashMap::new(),
+            invited: HashMap::new(),
             ledger: ObligationLedger::default(),
             accepted_ending: false,
             caller_ended_cleanly: false,
@@ -290,6 +294,28 @@ impl StateInner {
         self.legs.get(role).is_some_and(|l| l.requests.values().any(pred))
     }
 
+    /// How many distinct in-dialog requests `role` received that `pred` holds
+    /// for, a retransmission counted once (borrows).
+    pub fn leg_received_count(&self, role: &str, pred: impl Fn(&RequestFact) -> bool) -> usize {
+        self.legs.get(role).map_or(0, |l| l.requests.values().filter(|r| pred(r)).count())
+    }
+
+    /// How many calls `role` was invited to: its initial INVITEs of distinct
+    /// Call-IDs, those past its first dialog's end included.
+    pub fn leg_invited_count(&self, role: &str) -> usize {
+        self.invited.get(role).map_or(0, std::collections::BTreeSet::len)
+    }
+
+    /// The in-dialog request of highest CSeq `role` received that `pred`
+    /// holds for: what an answer echoing a request reads (borrows).
+    pub fn leg_received_last(
+        &self,
+        role: &str,
+        pred: impl Fn(&RequestFact) -> bool,
+    ) -> Option<&RequestFact> {
+        self.legs.get(role)?.requests.values().filter(|r| pred(r)).last()
+    }
+
     /// Whether EVERY leg that has appeared is `Terminated` — the `torn_down`
     /// predicate. Vacuously false before any leg appears (a call that never
     /// started has not "torn down").
@@ -334,6 +360,12 @@ impl StateInner {
         self.ledger.is_closed()
     }
 
+    /// Whether `role` awaits the final of a request it sent on its dialog
+    /// ([`ObligationLedger::awaits_own_final`]).
+    pub fn leg_awaits_own_final(&self, role: &'static str) -> bool {
+        self.ledger.awaits_own_final(role)
+    }
+
     /// Human descriptions of the still-open obligations (the settle FAIL detail).
     pub fn describe_open(&self) -> Vec<String> {
         self.ledger.describe_open()
@@ -364,6 +396,9 @@ impl StateInner {
             }
             Observation::RefusedInDialog { stream, cseq } => {
                 self.ledger.record_in_dialog(stream, cseq)
+            }
+            Observation::Invited { leg, call_id } => {
+                self.invited.entry(leg).or_default().insert(call_id);
             }
             Observation::LegRequest { leg, call_id, cseq, fact } => {
                 self.leg_mut(leg)

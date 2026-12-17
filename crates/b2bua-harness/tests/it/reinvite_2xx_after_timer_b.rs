@@ -85,6 +85,7 @@ mod renegotiate {
                         leg_id: callee,
                         body: Some(Body::from_leg(super::ALICE_V2.as_bytes().to_vec(), "a")),
                         add_headers: vec![],
+                        retry_refused: false,
                     },
                     RuleAction::SetState {
                         machine: RENEGOTIATE_MACHINE,

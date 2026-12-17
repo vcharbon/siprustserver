@@ -7,8 +7,8 @@
 `crates/sip-proxy/src/registry/` and `health/probe.rs`; the full list is in the
 [appendix](appendix/0050-a-workers-two-readiness-axes.md), with each section in full.
 
-Amends ADR-0043 §11–12, ADR-0031 D1 and D4, ADR-0046 §2 and D4, ADR-0012 D4, ADR-0014 §5 and
-ADR-0009 (the fresh-pod guard and the drain grace).
+Amends ADR-0010 X8, ADR-0011 X6, ADR-0043 §11–12, ADR-0031 D1 and D4, ADR-0046 §2 and D4,
+ADR-0012 D4, ADR-0014 §5 and ADR-0009 (the fresh-pod guard and the drain grace).
 Detail: [appendix, amended](appendix/0050-a-workers-two-readiness-axes.md#amended).
 
 ## Context
@@ -30,11 +30,13 @@ Detail: [appendix, context](appendix/0050-a-workers-two-readiness-axes.md#contex
    The proxy acts on `new` alone. No transaction is held for an out-of-dialog OPTIONS.
    [Detail](appendix/0050-a-workers-two-readiness-axes.md#2-the-options-answer).
 3. **The proxy's view of a worker** is health `Unknown | Alive | Dead` plus acceptance. A turn
-   to `Dead` from `Alive` (or a flip of an `Alive` worker to not ready, not terminating, with
-   another member ready) is a **dead verdict**, told to every other `Alive` worker on a signed
-   `X-Worker-Dead` notice. A worker takes a verified notice fresh within
-   `B2BUA_DEAD_NOTICE_FRESH_MS` (10 s), holds the verdict `B2BUA_DEAD_VERDICT_HOLD_MS` (42 s), and
-   takes over the dead worker's calls once its own stream from it is down (ADR-0047 D1, D2).
+   to `Dead` from `Alive`, or an answer of an `Alive` worker naming another incarnation, is a
+   **dead verdict**; a readiness flip is none. It is told to every other `Alive` worker on a
+   signed `X-Worker-Dead` notice numbered within the telling proxy's incarnation. A worker
+   takes a verified notice numbered above the last it took of that incarnation on that worker,
+   reading no clock, holds what an incarnation told `B2BUA_DEAD_VERDICT_HOLD_MS` (42 s), and
+   takes over the dead worker's calls once its own stream from it confirms the death
+   (ADR-0047 D1, D2).
    [Detail](appendix/0050-a-workers-two-readiness-axes.md#3-the-proxys-view-of-a-worker).
 4. **In-dialog routing reads liveness only.** A cookied request goes to `w_pri` while `Alive`,
    else to `w_bak` while `Alive`, never to a fresh selection. An `Unknown` worker is not routed.
@@ -65,10 +67,13 @@ Detail: [appendix, context](appendix/0050-a-workers-two-readiness-axes.md#contex
     stalled and one worker is `Alive`; acceptance plays no part. The proxy probes every member
     present and not `terminating`. While none reads ready, it routes on the probe's answers.
     [Detail](appendix/0050-a-workers-two-readiness-axes.md#11-the-proxys-readiness).
-12. **The keepalive lane.** The transaction layer passes each out-of-dialog OPTIONS up on a
+12. **The keepalive lane.** The transaction layer passes each out-of-dialog OPTIONS signed
+    with the cluster key (`X-Probe-Signature`, the proxies' probes and dead notices) up on a
     small bounded lane apart from the event queue, taken first by the router, and the ingress
     brake queues it on a lane of the inbound UDP queue taken ahead of what waits, so a probe
-    does not wait behind the queued events or datagrams while those lanes have room.
+    does not wait behind the queued events or datagrams while those lanes have room. Any other
+    out-of-dialog OPTIONS names no call and rides as such (§13). A worker with no cluster key
+    (replication off) takes every out-of-dialog OPTIONS on the lane and warns at start.
     [Detail](appendix/0050-a-workers-two-readiness-axes.md#12-the-keepalive-lane).
 13. **The unattributed lane.** The transaction layer passes each request that matches no
     transaction and states no `callRef` in its Request-URI, other than an initial INVITE and a

@@ -284,7 +284,12 @@ deviation hook.
   addr-to-first-bind map; a finding-preserving `apply_waivers` variant
   returns the surviving `RfcFinding`s (the load driver buckets on
   structured findings); unused-waiver enforcement aggregates per CAMPAIGN
-  across sampled calls, never per call. Capture-derived waivers are lowered
+  across sampled calls, never per call. Each call carries its own list (a
+  drawn non-compliance waives its party on that call alone), and the tally
+  folds each waiver by its scope (`CampaignWaivers::record`). A failed call
+  is audited too: its surviving findings are reported beside its class and
+  never change it, and the waivers its audit used count as used.
+  Capture-derived waivers are lowered
   `.conditional()` (a divergent branch may legitimately never trip the
   waived rule), so the unused-waiver gate stays meaningful for hand-written
   scopes and silent for capture-scoped ones.

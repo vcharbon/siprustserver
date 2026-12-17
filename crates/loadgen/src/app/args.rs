@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use clap::{ArgMatches, Parser};
 use e2e_model::{load_endpoint_config, EndpointConfig, LoadProfile};
 
-use crate::outcome::{LogsTarget, OutcomeSink};
+use crate::outcome::{LogsTarget, MessageLog, OutcomeSink};
 use crate::{CallTuning, Correlation};
 
 /// The `loadgen` CLI surface. Parse with [`Args::parse_from`] or through a
@@ -133,6 +133,11 @@ pub struct Args {
     /// calls of each scenario record their flow.
     #[arg(long, default_value_t = 10)]
     pub sample_cap: u32,
+    /// Seconds the process stays up once the run is reported, its sockets
+    /// open: a released dialog still answers what its hold states (an
+    /// endpoint's `OPTIONS` answered after release among them).
+    #[arg(long, default_value_t = 0)]
+    pub linger_s: u64,
     /// Output directory for the on-disk report.
     #[arg(long, default_value = "./loadgen-report")]
     pub out_dir: PathBuf,
@@ -158,10 +163,20 @@ pub struct Args {
     /// `<out-dir>/call-outcomes.jsonl`.
     #[arg(long)]
     pub records_file: Option<PathBuf>,
+    /// A JSON-lines file each datagram a call sent or took is logged to: its
+    /// time, side, direction, method or status, CSeq, Content-Type, body
+    /// length and digest, and the `o=` line of the session description it
+    /// carries. Default: no message log.
+    #[arg(long)]
+    pub message_records: Option<PathBuf>,
     /// A VictoriaLogs base URL (`http://host:port`) the records are also pushed
     /// to, on `/insert/jsonline` with `_stream_fields=run,source,stream`.
     #[arg(long)]
     pub records_url: Option<String>,
+    /// A header whose first value each record's legs state from the INVITE
+    /// that opened them (the SUT's own call reference, say); repeatable.
+    #[arg(long = "record-leg-header", value_name = "NAME")]
+    pub record_leg_headers: Vec<String>,
     /// Print the id of every shape with a load body the registry holds, one
     /// per line, and exit without placing a call.
     #[arg(long, default_value_t = false)]
@@ -231,6 +246,11 @@ pub struct Args {
     /// Per-scenario override: `--scenario basic_call=4,drop=0.002`.
     #[arg(long, default_value_t = 0.0)]
     pub drop_rate: f64,
+    /// Drop one message deterministically on every call, a lost-message
+    /// repro: `<request|final|provisional>:<METHOD>:<nth>:<in|out>` then
+    /// `:leg=<role>`, `:permanent` ([`TargetedDrop::parse`](crate::mux::TargetedDrop::parse)).
+    #[arg(long, value_parser = crate::mux::TargetedDrop::parse)]
+    pub drop_nth: Option<crate::mux::TargetedDrop>,
     /// Probability that a datagram a call's leg sends is sent twice, the copy
     /// within `--late-max-ms` (RFC 3261 §18: UDP may duplicate). 0 = off.
     #[arg(long, default_value_t = 0.0)]
@@ -247,6 +267,10 @@ pub struct Args {
     /// and the run counts each one the SUT loops with. 0 = off.
     #[arg(long, default_value_t = 0.0)]
     pub echo_rate: f64,
+    /// The most copies of one exchange (a request and its responses) the loss
+    /// and the hold fault at an endpoint; later copies pass on time. 0 = no cap.
+    #[arg(long, default_value_t = 0)]
+    pub exchange_faults_max: u8,
     /// Shorthand for `--drop-rate 0.001` (the default 1/1000 loss, so P(3 drops in
     /// a row) ≈ 1e-9). Ignored when `--drop-rate` is set > 0.
     #[arg(long, default_value_t = false)]
@@ -329,6 +353,7 @@ pub(super) fn base_tuning(args: &Args, profile: &LoadProfile) -> CallTuning {
         }
     };
     t.faults = faults(args);
+    t.drop_nth = args.drop_nth;
     if explicit_drop {
         t.drop_rate = default_tuning(args).drop_rate;
     }
@@ -348,7 +373,8 @@ fn default_tuning(args: &Args) -> CallTuning {
     } else {
         0.0
     };
-    CallTuning { drop_rate, retransmit: args.auto_retransmit, drop_nth: None, faults: faults(args) }
+    let (retransmit, drop_nth) = (args.auto_retransmit, args.drop_nth);
+    CallTuning { drop_rate, retransmit, drop_nth, faults: faults(args) }
 }
 
 /// The duplication and late delivery the flags ask for.
@@ -358,6 +384,7 @@ fn faults(args: &Args) -> crate::mux::NetFaults {
         late_rate: args.late_rate,
         late_max: std::time::Duration::from_millis(args.late_max_ms),
         echo_rate: args.echo_rate,
+        exchange_faults_max: args.exchange_faults_max,
     }
 }
 
@@ -405,7 +432,8 @@ pub(super) fn endpoint_config(args: &Args, recv_timeout_ms: u64) -> EndpointConf
 }
 
 /// The run's outcome-record sink: `--run` (else `<source>-<started_ms>`),
-/// `--stream`, `--records-file` (else under `--out-dir`), `--records-url`.
+/// `--stream`, `--records-file` (else under `--out-dir`), `--records-url`,
+/// `--message-records`.
 pub(super) fn outcome_sink(
     args: &Args,
     source: &str,
@@ -436,7 +464,12 @@ pub(super) fn outcome_sink(
     let file =
         args.records_file.clone().unwrap_or_else(|| args.out_dir.join("call-outcomes.jsonl"));
     let logs = args.records_url.as_deref().map(LogsTarget::parse).transpose().map_err(invalid)?;
-    Ok(OutcomeSink::new(&run, source, stream, &file, logs)?.with_call_id_tag(tag))
+    let sink = OutcomeSink::new(&run, source, stream, &file, logs)?.with_call_id_tag(tag);
+    let sink = match args.message_records.as_deref() {
+        Some(file) => sink.with_message_log(MessageLog::open(file)?),
+        None => sink,
+    };
+    Ok(sink.with_leg_headers(args.record_leg_headers.clone()))
 }
 
 /// The run's [`Correlation`] from `--correlate` and the header knobs.

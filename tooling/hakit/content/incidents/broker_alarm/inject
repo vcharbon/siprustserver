@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Raise the alarm on every target broker (rabbitmqctl in its container) and
+# prove it raised; each prior limit is kept in `limits` ("pod value") for
+# heal first. Facts: the pods, the alarm, the prior limits, the applied
+# instant.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+# shellcheck source=broker.sh
+source "$HAKIT_LIB/broker.sh"
+case "$HAKIT_PARAM_ALARM" in memory | disk) ;; *) hk_die "alarm '$HAKIT_PARAM_ALARM' is none of memory, disk" ;; esac
+hk_pick_targets
+: > "$HAKIT_EVENT_DIR/limits"
+prior="{}"
+targets="$(hk_targets)"
+while read -r pod _ _; do
+  [ -n "$pod" ] || continue
+  c="$(br_container "$pod" "$HAKIT_PARAM_CONTAINER")" || hk_die "the container of $pod cannot be read"
+  was="$(br_limit "$pod" "$c" "$HAKIT_PARAM_ALARM")" || hk_die "the $HAKIT_PARAM_ALARM limit of $pod cannot be read"
+  echo "$pod $c $was" >> "$HAKIT_EVENT_DIR/limits"
+  prior="$(jq -c --arg p "$pod" --arg w "$was" '. + {($p): $w}' <<<"$prior")"
+  br_set_alarm "$pod" "$c" "$HAKIT_PARAM_ALARM" >&2 || hk_die "the $HAKIT_PARAM_ALARM alarm of $pod cannot be set"
+  br_wait_alarm "$pod" "$c" "$HAKIT_PARAM_ALARM" yes "$HAKIT_PARAM_WAIT_S" || hk_die "$pod reports no $HAKIT_PARAM_ALARM alarm"
+done <<<"$targets"
+jq -cn --argjson pods "$(hk_target_pods_json)" --arg a "$HAKIT_PARAM_ALARM" --argjson w "$prior" --argjson at "$(hk_now_ms)" \
+  '{pods: $pods, alarm: $a, prior_limit: $w, applied_at_ms: $at}'

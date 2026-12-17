@@ -17,8 +17,9 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
 
 ## Decision
 
-1. **Connect bound and backoff ceiling.** A puller gives up a connect after
-   `connect_timeout_ms` (2 s) in every phase, bootstrap or not, and backs off
+1. **Connect bound and backoff ceiling.** A puller gives up a connect attempt,
+   lookup and connect together, after `connect_timeout_ms` (2 s) in every
+   phase, bootstrap or not, and backs off
    from 100 ms doubling to `backoff_max_ms` (2 s). One attempt costs at most
    one connect bound, so the low ceiling is cheap, and it bounds how long a
    healed link waits for its next reconnect.
@@ -50,7 +51,10 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
 6. **Bounded lookup.** Each peer name lookup is bounded at 2 s, single-flight
    per name, with the stuck-lookup cap of `ResolvedTarget` (ADR-0043, the
    outbound backend client policy). A lookup past its bound reads as
-   unresolvable; a discovered peer then falls back to its pod IP.
+   unresolvable; a discovered peer then falls back to its pod IP. A lookup
+   that finds no address falls back on the address the flow last found; with
+   none, the attempt ends unresolved at the connect bound, and an unresolved
+   attempt confirms no dead verdict (ADR-0047 D1).
 7. **Boot refusals.** With replication on, a malformed peer list, a malformed
    link bound, an idle bound under twice the `Noop` interval, and a listen
    address that cannot be bound refuse the boot naming the variable. The host
@@ -71,6 +75,33 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    ordinary state after a reboot and is never a configuration error. It never
    gates readiness: peers stay excused by the bootstrap hard timer, and
    replication never gates readiness after the latch.
+11. **Running time.** The connect and idle bounds, a confirmation's wait on
+   an open stream and how recent a frame is for the peer to be heard count
+   the node's running time: the wall time less the gaps a 100 ms heartbeat on
+   the pullers' runtime could not beat through (a process or host freeze, a
+   starved runtime). A freeze shared with the peer reads as no silence of it.
+   A bound ending while the heartbeat has not beaten since a gap waits one
+   beat, then reads the wall time.
+12. **Thaw fence.** A gap in the node's running past `B2BUA_FREEZE_GAP_MS`
+   (the router's, from its last stamp, or the heartbeat's), or a Reclaim
+   stream that opens, starts a catch-up per backup peer: the router, the
+   commit and the outbox act on no call this node is primary of until a
+   Reclaim stream of its backup answers with its first `Noop` a request sent
+   after the start, or `B2BUA_THAW_CATCHUP_MS` passes. OPTIONS are answered.
+   A turn dispatched or in flight across the gap lands its write only then
+   (a turn acts off the node only through its commit and the outbox, so the
+   dispatcher holds nothing), and none when the backup wrote the call
+   meanwhile: the backup's write is the record. A turn's outbox entry queued
+   before that write sends none of the turn's SIP.
+   After the answer, each call the backup backs keeps that check until a turn
+   finds no backup write past its live copy, so a turn taken before the
+   answer and run ahead of the meeting lands nothing either. A request whose
+   turn lands nothing leaves its server transaction unanswered and
+   relinquished: its next copy is served on the met call. An unanswered catch-up starts no other on a reconnect until one answers.
+   Once caught up, the node writes once, on the call's own queue behind the
+   flushes the catch-up brought, each such call with an INVITE to serve its
+   backup wrote nothing of: a copy taken over on the verdict stands down on
+   it (ADR-0047 D7).
 
 ### Settings and their env keys
 
@@ -79,21 +110,7 @@ positive integer refuses the boot. The idle timeout is at least twice the `Noop`
 and since a node's pullers read its peers' `Noop`s, a change raises the idle timeout first
 and the interval after.
 
-| key | default |
-|---|---|
-| `B2BUA_REPL_CONNECT_TIMEOUT_MS` | 2000 |
-| `B2BUA_REPL_BACKOFF_MAX_MS` (floor 100 ms) | 2000 |
-| `B2BUA_REPL_IDLE_TIMEOUT_MS` | 2000 |
-| `B2BUA_REPL_NOOP_INTERVAL_MS` | 500 |
-| `B2BUA_REPL_SEND_STALL_MS` | 15000 |
-| `B2BUA_REPL_OPEN_TIMEOUT_MS` | 4000 |
-| `B2BUA_REPL_MAX_CONNECTIONS` | 64 |
-| `B2BUA_REPL_KEEPALIVE_IDLE_MS` / `_INTERVAL_MS` / `_RETRIES` | 5000 / 2000 / 3 |
-| `B2BUA_REPL_USER_TIMEOUT_MS` | 15000 |
-| `B2BUA_REPL_LOOKUP_TIMEOUT_MS` | 2000 |
-| `B2BUA_REPL_DEAD_PEER_TTL_MS` | 60000 |
-
-Meanings and bounds: [appendix](appendix/0045-replication-link-liveness.md#settings-and-their-env-keys).
+Keys, meanings, bounds and defaults: [appendix](appendix/0045-replication-link-liveness.md#settings-and-their-env-keys).
 
 ## Consequences
 

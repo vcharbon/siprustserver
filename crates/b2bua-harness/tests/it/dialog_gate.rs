@@ -523,10 +523,10 @@ async fn a_transferee_request_under_an_unknown_from_tag_is_refused_481() {
     ghost.send_request(InDialogMethod::Info).send().await.expect(481).await;
 
     realign.respond(200, "OK").with_sdp(ANSWER).await;
-    charlie.receive("ACK").await;
     bob.receive("NOTIFY").await.respond(200, "OK").await;
     alice.receive("INVITE").await.respond(200, "OK").with_sdp(OFFER).await;
     alice.receive("ACK").await;
+    charlie.receive("ACK").await;
 
     let mut bye = alice_dialog.bye().await;
     charlie.receive("BYE").await.respond(200, "OK").await;

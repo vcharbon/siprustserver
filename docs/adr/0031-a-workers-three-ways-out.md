@@ -46,12 +46,14 @@ routable on its probe's answers (ADR-0050 §11). A member that is only pullable 
 target.
 Detail: [appendix D1](appendix/0031-a-workers-three-ways-out.md#d1).
 
-**D2. The drain of a withdrawn worker exits when its backups hold its calls.** All three hold:
-(i) the worker observed its own withdrawal (D6); (ii) `B2BUA_DRAIN_MIN_MS` (1000 ms) elapsed
-since SIGTERM; (iii) for every live call, the Backup flow from `topology.bak` is connected and
-applied this worker's changelog head, per the puller's position frame (stale after two `Noop`
-intervals). The grace (`B2BUA_DRAIN_GRACE_MS`, 5 s) is the ceiling and
-live calls clearing is an exit. Exit reasons are counted: `quiescent`, `caught_up`,
+**D2. The drain of a withdrawn worker exits when its backups hold its calls.** For the accept
+window W (`B2BUA_DRAIN_ACCEPT_MS`, 2600 ms) from `Draining` the worker accepts a new call, then
+answers each the bare 503; no exit comes before W ends. Then all three hold: (i) the worker
+observed its own withdrawal (D6), or W ended; (ii) `B2BUA_DRAIN_MIN_MS` (2600 ms, ≥ W) elapsed;
+(iii) no call awaits its routing decision, and for every live call the Backup flow from
+`topology.bak` applied this worker's changelog head, per the puller's position frame. The grace
+(`B2BUA_DRAIN_GRACE_MS`, 8 s) is the ceiling and live calls clearing is an exit. Exit reasons are
+counted: `quiescent`, `caught_up`,
 `grace_peers_behind`, and `grace` for a worker that is not withdrawn, which keeps
 quiescence-or-grace. Every exit first flushes the queued limiter releases within
 `B2BUA_DRAIN_RELEASE_FLUSH_MS` (3 s, ADR-0040 decision 9). Exiting `caught_up` with live calls
@@ -85,7 +87,9 @@ Detail: [appendix D5](appendix/0031-a-workers-three-ways-out.md#d5).
 **D6. A worker observes its own endpoint.** One predicate on its own `targetRef.name` reads it
 withdrawn: `terminating` and not `ready`, or absent, once it has seen itself `ready`. On that
 signal it latches `Draining` even if SIGTERM is late. A worker on a static membership never
-observes itself. Detail: [appendix D6](appendix/0031-a-workers-three-ways-out.md#d6).
+observes itself. A synced view that lists no member after one that listed the worker is no
+withdrawal and no departure; the proxy routes nowhere until the list returns.
+Detail: [appendix D6](appendix/0031-a-workers-three-ways-out.md#d6).
 
 Case 1 engages D1, D2, D3, D6; case 2 only the tombstone (the elder's own timers in its 2 s are
 lost); case 3 D3, and D1 in 3b; case 4 D1. Detail: [appendix, the cases](appendix/0031-a-workers-three-ways-out.md#the-cases-after-this-decision).
@@ -109,13 +113,7 @@ ADR-0055 §7 replaces this fold with containment.
 
 Detail: [appendix, amendment](appendix/0031-a-workers-three-ways-out.md#amendment).
 
-## Considered and rejected
-
-- Stop authoring on SIGTERM: a direct-bound worker must finish its calls (D5).
-- A fixed tombstone TTL from departure: it expires under a live elder whose grace was raised.
-- A compaction that keeps a `Put` ahead of a `Delete`: every call end ships a body plus a
-  `Delete`, and a re-bootstrap still sees the `Delete` alone.
-- A push-based flush: replication stays pull-only (ADR-0011).
+Considered and rejected: [appendix](appendix/0031-a-workers-three-ways-out.md#considered-and-rejected).
 
 ## Consequences
 

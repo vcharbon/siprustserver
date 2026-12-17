@@ -1,6 +1,7 @@
 //! `AckCseqMatchesInvite` (RFC 3261 §13.2.2.4).
 
 use super::*;
+use crate::verdict::AckCseqUnmatched;
 
 /// Each ACK reuses its own INVITE's CSeq — the obligation met, twice.
 #[test]
@@ -27,8 +28,12 @@ fn an_ack_on_a_number_no_invite_used_is_violated() {
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].emitter, ALICE, "the endpoint that sent the ACK is charged");
     assert_eq!(f[0].taker, BOB);
-    let Decision::Violated(Evidence::AckCseqUnmatched { ack_cseq, invite_cseqs, from_tag, .. }) =
-        &f[0].decision
+    let Decision::Violated(Evidence::AckCseqUnmatched(AckCseqUnmatched {
+        ack_cseq,
+        invite_cseqs,
+        from_tag,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision)
     };

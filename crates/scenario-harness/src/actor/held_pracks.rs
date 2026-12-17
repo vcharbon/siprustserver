@@ -1,6 +1,7 @@
-//! The PRACKs a caller holds back ([`Answers::prack`](super::answers::Answers)):
+//! The PRACKs a caller holds back ([`Answers::own_prack`](super::answers::Answers)):
 //! each reliable provisional is acknowledged a drawn time after it arrived,
-//! while its sender re-sends it (RFC 3262 §3). A PRACK that comes due after
+//! or at the INVITE's final, while its sender re-sends it (RFC 3262 §3).
+//! A PRACK that comes due after
 //! the INVITE's 2xx still goes out, on the dialog the 2xx confirmed or on the
 //! sibling fork's early dialog, which lives on for 64·T1 (RFC 3261
 //! §13.2.2.4); one whose INVITE ended with no dialog is dropped.
@@ -16,22 +17,24 @@ use super::state::{Observation, SubflowState};
 use crate::agent::rack_for;
 use crate::StepError;
 
-/// A PRACK not yet sent.
+/// A PRACK not yet sent, and when it is due: none when only the INVITE's
+/// final sends it.
 pub(super) struct HeldPrack {
-    pub(super) at: Instant,
+    pub(super) at: Option<Instant>,
     resp: SipResponse,
     answer: Option<(String, Vec<u8>)>,
 }
 
-/// Hold the PRACK of `resp`, carrying `answer`, for the endpoint's drawn time.
+/// Hold the PRACK of `resp`, carrying `answer`, under the endpoint's
+/// [`Hold`](super::answers::Hold).
 pub(super) fn hold(st: &mut ActorState<'_>, resp: SipResponse, answer: Option<(String, Vec<u8>)>) {
-    let at = Instant::now() + st.holds.answers.prack;
+    let at = st.holds.answers.own_prack.delay().map(|after| Instant::now() + after);
     st.holds.pracks.push(HeldPrack { at, resp, answer });
 }
 
 /// When the earliest held PRACK is due.
 pub(super) fn due(st: &ActorState<'_>) -> Option<Instant> {
-    st.holds.pracks.iter().map(|h| h.at).min()
+    st.holds.pracks.iter().filter_map(|h| h.at).min()
 }
 
 /// A final to the INVITE arrived: send at once every held PRACK it would
@@ -57,11 +60,11 @@ pub(super) async fn before_final(
     Ok(())
 }
 
-/// Send every held PRACK due by `until`.
+/// Send every held PRACK due by `until`, every one with no `until`.
 pub(super) async fn fire(st: &mut ActorState<'_>, until: Option<Instant>) -> Result<(), StepError> {
     let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut st.holds.pracks)
         .into_iter()
-        .partition(|h| until.is_none_or(|t| h.at <= t));
+        .partition(|h| until.is_none_or(|t| h.at.is_some_and(|at| at <= t)));
     st.holds.pracks = kept;
     for held in due {
         send(st, held).await?;
@@ -98,10 +101,16 @@ async fn send(st: &mut ActorState<'_>, held: HeldPrack) -> Result<(), StepError>
         }
         req.try_send_with_request().await?.1
     };
+    st.offers.prack_sent(&resp, request.cseq().seq());
     let now = Instant::now();
     st.obs.record(
         Observation::RequestSent {
-            key: ObligationKey::new(st.role, ObligationKind::Prack, request.cseq().seq()),
+            key: ObligationKey::on_dialog(
+                st.role,
+                ObligationKind::Prack,
+                request.cseq().seq(),
+                request.to().tag().unwrap_or_default(),
+            ),
             detail: "prack awaiting 200".to_string(),
         },
         now,

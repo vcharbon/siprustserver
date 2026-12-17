@@ -21,7 +21,7 @@ struct Identifiers {
 
 impl Identifiers {
     fn read(&mut self, raw: &[u8], reading: &Reading) {
-        let Ok(msg) = reading.parse(raw) else { return };
+        let Ok(msg) = reading.parse_or_stored(raw) else { return };
         self.call_ids.insert(msg.call_id().as_str().to_string());
         self.branches.extend(msg.via().iter().filter_map(|v| v.branch().map(str::to_string)));
         self.from_tags.extend(msg.from().tag().map(str::to_string));

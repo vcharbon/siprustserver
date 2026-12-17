@@ -4,9 +4,9 @@
 //! Decision-supplied address *refusal* does NOT live here — see
 //! [`super::address`] (dialog text was already admitted by the inbound parser).
 
-use call::{Dialog, Leg};
+use call::{Dialog, Leg, RequestRecord};
 use sip_message::generators;
-use sip_message::header::{HeaderValue, HostPort, Uri};
+use sip_message::header::{HeaderValue, HostPort, To, Uri};
 use sip_message::{SipRequest, SipStr};
 
 /// The generators' `StackDialog` input for dialog `d` of `leg`: the Call-ID
@@ -33,6 +33,14 @@ pub fn received_on(req: &SipRequest) -> Option<call::DialogId> {
     })
 }
 
+/// The tag this stack showed the originator of `pending` — its own on the
+/// dialog the response is relayed into, read off the originator's `To` (RFC
+/// 3261 §12.2.1.1), which the relayed response echoes verbatim and the
+/// originator's PRACK names again. `None` when that `To` names no tag.
+pub(crate) fn shown_tag_of(pending: &RequestRecord) -> Option<String> {
+    To::parse(&SipStr::owned(&pending.source_to)).ok().and_then(|to| to.tag().map(str::to_string))
+}
+
 /// A dialog sequence number `call` keeps as an `i64`, as a CSeq header
 /// carries it (RFC 3261 §8.1.1.5 keeps a CSeq below 2³¹, which a `u32`
 /// holds): a negative number reads as `0`, one past `u32::MAX` as `u32::MAX`.
@@ -53,13 +61,16 @@ pub fn uas_addresses(invite: &SipRequest) -> (String, String) {
 /// The `call` crate keeps dialog targets and route
 /// sets as text (it has no sip-message dependency by design, ADR-0008), so
 /// reading one back is a parse; a URI no reader accepts, or whose scheme names
-/// no host, falls back to its own text on the default port, and says so — the
-/// fallback resolves a host nothing routes to, so it must not pass unnamed.
+/// no host (`tel` included: its number is no host name, RFC 3966), falls back
+/// to its own text on the default port, and says so. A `tel` target's text is
+/// no IP literal, so a request toward it does not leave the worker: one
+/// opening a client transaction reports its timeout at once (`b2bua`
+/// `cannot_leave`).
 pub fn target_dest(target: &str) -> (String, u16) {
     let read = Uri::parse(&SipStr::owned(target)).map_err(|e| e.reason).and_then(|uri| {
-        match uri.opaque_part() {
-            None => Ok(uri),
-            Some(_) => Err(format!("a {} URI names no host", uri.scheme())),
+        match uri.is_sip_or_sips() {
+            true => Ok(uri),
+            false => Err(format!("a {} URI names no host", uri.scheme())),
         }
     });
     match read {
@@ -113,10 +124,16 @@ mod tests {
         );
     }
 
-    /// A target whose scheme names no host resolves to no part of its text.
+    /// A target whose scheme names no host resolves to no part of its text: a
+    /// `tel` number, even one spelled as dotted digits (RFC 3966), is no host.
     #[test]
-    fn a_target_of_an_opaque_scheme_names_no_host() {
-        for target in ["urn:service:sos", "http://example.com/a:b"] {
+    fn a_target_of_a_scheme_naming_no_host_names_no_host() {
+        for target in [
+            "urn:service:sos",
+            "http://example.com/a:b",
+            "tel:+15555550100",
+            "tel:10.0.0.1;phone-context=example.com",
+        ] {
             assert_eq!(target_dest(target), (target.to_string(), 5060));
         }
     }

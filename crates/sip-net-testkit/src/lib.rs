@@ -10,7 +10,8 @@
 //!     [`ParanoidSignalingNetwork`]. ADR-0004 states the wrapper pattern.
 //!   - [`report`] — the wire-trace projection of a recording; [`repeat`] — the
 //!     RFC 3261 §17.2 repeat classification; [`RandomLoss`] — the fabric's
-//!     random-loss model; [`Flood`] — an endpoint whose inbound queue an
+//!     random-loss model; [`holdable`] — which datagrams a random fault
+//!     model may delay in the network; [`Flood`] — an endpoint whose inbound queue an
 //!     overload holds non-empty.
 //!
 //! The crate declares no purity tier (ADR-0051 §1): a production binary that
@@ -21,6 +22,7 @@ mod audit_view;
 pub mod contracts;
 mod event;
 pub mod flood;
+mod hold;
 pub mod loss;
 mod paranoid;
 pub mod repeat;
@@ -39,6 +41,7 @@ pub use contracts::{
     WrappedNetwork, SIGNALING_TAG,
 };
 pub use flood::Flood;
+pub use hold::holdable;
 pub use loss::RandomLoss;
 pub use report::{to_sip_entries, wire_positions_by_stamp, RecordedSipEntry, RecvNote};
 pub use rfc_audit::capture_index::{CaptureIndex, Captured, DialogKey, Kind, Transaction, TxnKey};
@@ -47,7 +50,7 @@ pub use rfc_audit::wire_adapter::{
 };
 pub use rfc_audit::{
     audit_wire_entries, bind_roles_of, evaluate_rfc_audit, evaluate_rfc_findings,
-    rfc_cross_message_rules, rfc_cross_message_rules_scoped, AuditPass, CrossMessageRules,
-    RfcAudit, RfcFinding,
+    recorded_loss_facts, rfc_cross_message_rules, rfc_cross_message_rules_scoped, AuditPass,
+    CrossMessageRules, RfcAudit, RfcFinding,
 };
 pub use simulated::{Fate, FlowPick, SendDelay, SendFate, SendFault, SimulatedSignalingNetwork};

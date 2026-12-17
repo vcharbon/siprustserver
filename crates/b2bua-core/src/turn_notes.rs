@@ -40,6 +40,10 @@ pub const CALLER_INVITE_REBUILDS: &str = "caller-invite-rebuilds";
 pub const TERMINATION_RECORDED: &str = "terminal-call-records-its-termination";
 /// A `Keepalive` was armed beyond one keepalive interval; it is held to one.
 pub const KEEPALIVE_WITHIN_CADENCE: &str = "keepalive-armed-within-one-cadence";
+/// A timer was armed or snoozed past
+/// [`MAX_DELAY_MS`](b2bua_sdk::timer_delay::MAX_DELAY_MS); it is armed at the
+/// maximum.
+pub const DELAY_WITHIN_MAXIMUM: &str = "timer-armed-within-the-maximum-delay";
 /// The leg an in-dialog request was being built for left the record while
 /// it was built; the request is not sent.
 pub const REQUEST_KEEPS_ITS_LEG: &str = "request-keeps-its-leg";
@@ -53,7 +57,8 @@ pub const STATED_TEXT_FITS: &str = "stated-text-fits-its-position";
 pub const STORED_IMAGE_READS: &str = "stored-image-reads";
 
 /// A rule armed a timer type only the framework arms (`Rung`,
-/// `NotifyAnswerCap`, `HeldAnswer`); the arm is dropped (ADR-0057 §1).
+/// `NotifyAnswerCap`, `HeldAnswer`, `ReinviteRetry`); the arm is dropped
+/// (ADR-0057 §1).
 pub const FRAMEWORK_TIMER: &str = "framework-arms-its-own-timers";
 
 /// An INVITE this stack would originate or relay on a dialog while another
@@ -68,7 +73,7 @@ pub const ONE_INVITE_PER_DIALOG: &str = "one-invite-in-progress-per-dialog";
 pub const REQUEST_TO_LEG_METHOD: &str = "request-to-leg-names-a-method-it-sends";
 
 /// Every defect a turn reports, by name.
-pub const DEFECTS: [&str; 14] = [
+pub const DEFECTS: [&str; 15] = [
     PRACK_HAS_A_LEG,
     PRACK_HAS_A_DIALOG,
     UNDECLARED_TRANSITION,
@@ -77,6 +82,7 @@ pub const DEFECTS: [&str; 14] = [
     CALLER_INVITE_REBUILDS,
     TERMINATION_RECORDED,
     KEEPALIVE_WITHIN_CADENCE,
+    DELAY_WITHIN_MAXIMUM,
     REQUEST_KEEPS_ITS_LEG,
     STATED_TEXT_FITS,
     STORED_IMAGE_READS,

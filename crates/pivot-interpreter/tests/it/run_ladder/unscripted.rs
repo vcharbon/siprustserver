@@ -5,34 +5,26 @@ use super::*;
 
 /// The act RFC 3262 §3 makes the endpoint's own: a PRACK no step scripts is
 /// answered `200` when its RAck names the reliable provisional this leg sent,
-/// while the arrival stays the refusal it is. The document declares it — the
-/// source never PRACKed its callee's reliable 180, and this platform relays the
-/// caller's PRACK end to end — so the callee's `200` is what lets the relayed
-/// `200 PRACK` reach the caller and the flow walk on to the 2xx, the ACK the
-/// document also declares, and the scripted teardown.
+/// while the arrival stays the refusal it is. Leg B's script states neither the
+/// PRACK nor the ACK the system relays end to end, so the callee's `200` is
+/// what lets the relayed `200 PRACK` reach the caller and the flow walk on to
+/// the 2xx and the scripted teardown.
 #[tokio::test(start_paused = true)]
 async fn an_unscripted_prack_is_refused_and_answered_200_so_the_relay_walks_on() {
     let scene = api_scene("pivot-unscripted-prack").await;
-    let (outcome, _dir) = replay(&scene, "unscripted-prack-negative.v3.json").await;
+    let (outcome, _dir) = replay(&scene, "unscripted-prack.v3.json").await;
 
-    assert_eq!(
-        outcome.verdict.status,
-        VerdictStatus::OkNegative,
+    assert_eq!(outcome.verdict.status, VerdictStatus::Failed);
+    let refused: Vec<(&str, &Arrived)> = outcome.verdict.failures.iter().map(arrival_of).collect();
+    assert!(
+        matches!(refused.as_slice(), [
+            ("B", Arrived::Request { method: prack, .. }),
+            ("B", Arrived::Request { method: ack, .. }),
+        ] if prack == "PRACK" && ack == "ACK"),
         "failures: {:#?}\nrecording: {:#?}",
         outcome.verdict.failures,
         outcome.recording.legs()
     );
-    assert!(outcome.verdict.failures.is_empty(), "{:#?}", outcome.verdict.failures);
-
-    // Both declarations were produced, the PRACK first: the refusal STANDS,
-    // raised with its site, and the verdict inverts on it.
-    let declared: Vec<DeclaredFailure> =
-        outcome.verdict.must_fail.iter().map(|note| note.failure).collect();
-    assert_eq!(declared, [DeclaredFailure::UnexpectedPrack, DeclaredFailure::UnexpectedAck]);
-    for note in &outcome.verdict.must_fail {
-        let observed = note.observed.as_ref().unwrap_or_else(|| panic!("{note:#?}"));
-        assert_eq!(arrival_of(observed).0, "B", "the anchor's own leg: {note:#?}");
-    }
 
     // And the endpoint answered the PRACK all the same, out of leg B's own
     // stack, right behind the arrival it refused.

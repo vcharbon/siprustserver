@@ -5,7 +5,7 @@
 //!
 //! | settled by | relay | own | held |
 //! |---|---|---|---|
-//! | its final | the final is relayed to the originator | nothing more | — |
+//! | its final | the final is relayed to the originator | nothing more; a 500 behind a later CSeq may send it once more (ADR-0073) | — |
 //! | its timeout (RFC 3261 §17.1.2.2) | nothing: no 408 to a non-INVITE (RFC 4320 §4.2) | the method table's own timeout, read by `handle-timeout` | — |
 //! | its leg's end | the method table's owed final (RFC 3261 §8.2.6) | stays until its final or timeout | 487 (§15.1.2) |
 //! | the call's release | as its leg's end | as its leg's end | 487 |
@@ -13,7 +13,9 @@
 //! | a service's answer | — | — | that answer |
 //!
 //! A relay's final settles it as it is relayed
-//! ([`super::relay_pending_response`]); every other final and every timeout
+//! ([`super::relay_pending_response`]); an own request a 500 sends again
+//! is replaced by its resend, and no rule reads the 500
+//! ([`super::resend_overtaken`]); every other final and every timeout
 //! settles its record before the rules read the event, which they read
 //! through [`call::helpers::Resolved::record`].
 //!
@@ -68,7 +70,10 @@ pub(super) fn sent_request(req: &SipRequest, dest: &(String, u16)) -> SentReques
 
 impl ActionExecutor<'_> {
     /// Record this stack's own non-INVITE `req`, leaving toward `dest` on
-    /// `leg_id`'s dialog `id`: it awaits its final until Timer F.
+    /// `leg_id`'s dialog `id`: it awaits its final until Timer F, an UPDATE
+    /// carrying a description holds its offer open until then, and it bars
+    /// the earlier own requests of its kind there from a resend
+    /// ([`super::resend_overtaken::bar_earlier`]).
     fn record_own(
         &mut self,
         call: &mut Call,
@@ -78,16 +83,18 @@ impl ActionExecutor<'_> {
         dest: &(String, u16),
     ) {
         let record = RequestRecord {
+            offered: *req.method() == Method::Update && relay::carries_sdp(req),
             relayed_by: self.owners.this.clone(),
             author: self.turn.rule.map(str::to_string),
             ..RequestRecord::own(
                 req.method().as_str(),
                 i64::from(req.cseq().seq()),
                 sent_request(req, dest),
-                self.now_ms + RequestRecord::TIMER_F_MS,
+                self.now_ms.saturating_add(RequestRecord::TIMER_F_MS),
                 usage_of(req),
             )
         };
+        super::resend_overtaken::bar_earlier(call, leg_id, id, &record);
         add_record(call, leg_id, id, record);
     }
 
@@ -115,7 +122,7 @@ impl ActionExecutor<'_> {
     ) -> RequestRecord {
         RequestRecord {
             sent: Some(sent_request(out, dest)),
-            deadline_ms: Some(self.now_ms + RequestRecord::TIMER_F_MS),
+            deadline_ms: Some(self.now_ms.saturating_add(RequestRecord::TIMER_F_MS)),
             usage: usage_of(out),
             ..record
         }
@@ -193,7 +200,7 @@ impl ActionExecutor<'_> {
         let record = RequestRecord {
             origin: RequestOrigin::Held,
             usage: usage_of(req),
-            deadline_ms: Some(self.now_ms + RequestRecord::HELD_ANSWER_MS),
+            deadline_ms: Some(self.now_ms.saturating_add(RequestRecord::HELD_ANSWER_MS)),
             source_vias: req.raw(HeaderName::Via).map(str::to_string).collect(),
             source_call_id: req.call_id().as_str().to_string(),
             source_from: req.raw(HeaderName::From).next().unwrap_or_default().to_string(),

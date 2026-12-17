@@ -28,9 +28,14 @@ pub(super) enum Cause {
     Reclaim,
     /// An acting backup's reverse flush of this node's call.
     ReverseFlush,
-    /// A call no node ended whose departed primary's replica outlived its TTL.
+    /// A call no node ended whose replica outlived its TTL, its primary gone:
+    /// departed, or read dead here and not ready.
     Ghost,
-    /// A deferred terminal no primary came back for, evicted at the reap.
+    /// A deferred terminal whose replica outlived its TTL, its primary gone:
+    /// departed, or read dead here and not ready.
+    Unclaimed,
+    /// A deferred terminal whose replica outlived its TTL, its primary a member
+    /// that may still reconcile it, evicted at the reap.
     Evicted,
 }
 
@@ -61,8 +66,10 @@ pub(super) struct Disposition {
 ///   limiter release, and leaves the discharge to the departure;
 /// - a ghost is discharged forced, with no final: no node ended it, so its
 ///   record holds none;
+/// - an unclaimed deferred terminal is discharged as a departure discharges
+///   it, with no final: its TTL outlived the caller's transaction;
 /// - an evicted deferred terminal is owed its limiter release alone: its TTL
-///   outlived the caller's transaction, and no node is left to write its CDR.
+///   outlived the caller's transaction, and its CDR is left to its primary.
 pub(super) fn disposition(cause: Cause, body: &Call) -> Disposition {
     let as_found = match body.state {
         CallModelState::Terminating => Discharge::Forced,
@@ -76,6 +83,7 @@ pub(super) fn disposition(cause: Cause, body: &Call) -> Disposition {
         Cause::ReverseFlush => (false, false, None),
         Cause::ReadDead { still } => (true, still, None),
         Cause::Ghost => (false, false, Some(Discharge::Forced)),
+        Cause::Unclaimed => (false, false, Some(as_found)),
         Cause::Evicted => (false, true, None),
     };
     Disposition { owed_final, limiter_release, discharge }

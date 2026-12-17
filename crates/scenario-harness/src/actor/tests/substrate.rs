@@ -39,6 +39,7 @@ async fn two_actor_toy_call_reaches_torn_down() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -54,6 +55,7 @@ async fn two_actor_toy_call_reaches_torn_down() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],
@@ -110,6 +112,7 @@ async fn two_actor_crossing_bye_both_terminate() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -126,6 +129,7 @@ async fn two_actor_crossing_bye_both_terminate() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],
@@ -232,7 +236,7 @@ async fn fold_order_is_deterministic() {
             Observation::LegConfirmed { leg: "alice" },
             Observation::LegConfirmed { leg: "bob" },
             Observation::RequestSent {
-                key: ObligationKey::new("alice", ObligationKind::Bye, 2),
+                key: ObligationKey::on_dialog("alice", ObligationKind::Bye, 2, "t"),
                 detail: "hangup".to_string(),
             },
             Observation::InDialogRequest {
@@ -241,7 +245,7 @@ async fn fold_order_is_deterministic() {
                 method: "BYE".to_string(),
             },
             Observation::ResponseObserved {
-                key: ObligationKey::new("alice", ObligationKind::Bye, 2),
+                key: ObligationKey::on_dialog("alice", ObligationKind::Bye, 2, "t"),
             },
             Observation::LegTerminated { leg: "alice" },
             Observation::LegTerminated { leg: "bob" },
@@ -287,10 +291,10 @@ async fn fold_order_is_deterministic_when_open() {
             },
             // An obligation closed before it is opened (permutation hazard).
             Observation::ResponseObserved {
-                key: ObligationKey::new("bob", ObligationKind::Notify, 3),
+                key: ObligationKey::on_dialog("bob", ObligationKind::Notify, 3, "t"),
             },
             Observation::RequestSent {
-                key: ObligationKey::new("bob", ObligationKind::Notify, 3),
+                key: ObligationKey::on_dialog("bob", ObligationKind::Notify, 3, "t"),
                 detail: "progress".to_string(),
             },
         ]

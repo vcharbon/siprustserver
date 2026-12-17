@@ -1,5 +1,5 @@
 //! RFC 3261 §12 — what establishing a dialog FIXES, what every later message on
-//! it must reproduce, and (§15) what may end it. SIX obligations, each read
+//! it must reproduce, and (§15) what may end it. SEVEN obligations, each read
 //! against one user agent's own view of one dialog:
 //!
 //!   - [`MidDialogUri`] (§12.2.1.1) charges the UAC: an in-dialog request
@@ -9,11 +9,15 @@
 //!     first route, in the Request-URI behind a strict one.
 //!   - [`MidDialogWireDestination`] (§8.1.2 + RFC 3263 §4) charges the UAC: the
 //!     bytes go to the destination the request's own routing names.
+//!   - [`MidDialogRemoteTarget`] (§12.2.1.1) charges the UAC: an in-dialog
+//!     request's Request-URI is the remote target the peer's Contact set.
 //!   - [`RecordRoutePlacement`] (§12.1.1 / §12.2.2) charges the responder:
 //!     Record-Route rides dialog-CREATING responses only, so a 100 must not
 //!     carry one and neither must a response to an in-dialog request.
-//!   - [`UnknownDialog481`] (§12.2.2) charges the TAKER: an in-dialog request
-//!     naming a dialog it never confirmed is answered 481, not served.
+//!   - [`UnknownDialog481`] (§12.2.2, §15.1.2) charges the TAKER: an in-dialog
+//!     request naming a dialog it never confirmed, or a BYE with no To tag, is
+//!     answered with the 481 a UAS owes when it does not recreate the dialog.
+//!     It alone keys a dialog on the agent's own tag as well.
 //!   - [`NoByeOutsideOrEarlyDialog`] (§15) charges the BYE's sender: a BYE
 //!     names a dialog that exists, and the callee of one it has not accepted
 //!     rejects or CANCELs rather than BYE-ing.
@@ -60,12 +64,16 @@ use super::Obligation;
 use message_facts::request_uri_target;
 use reading::Reading;
 
+mod cancelled_early;
 mod message_facts;
 mod reading;
 mod record_route;
+mod remote_target;
+mod target;
 mod unknown_dialog;
 
 pub use record_route::RecordRoutePlacement;
+pub use remote_target::MidDialogRemoteTarget;
 pub use unknown_dialog::{UnknownDialog481, UNKNOWN_DIALOG_WINDOW_US};
 
 crate::registry::rules! {
@@ -80,6 +88,10 @@ crate::registry::rules! {
     /// topmost Route (or, with an empty route set, its Request-URI) resolves to. Charges the UAC
     /// that sent it.
     MidDialogWireDestination = "mid-dialog-wire-destination";
+    /// RFC 3261 §12.2.1.1: an in-dialog request's Request-URI is the dialog's remote target — the
+    /// Contact URI the establishment or the latest target refresh fixed. Charges the UAC that sent
+    /// it.
+    MidDialogRemoteTarget = "mid-dialog-remote-target";
     /// RFC 3261 §12.1.1 / §12.2.2: Record-Route rides dialog-CREATING responses only — never a 100,
     /// never a response to an in-dialog request. Charges the endpoint that sent the response.
     RecordRoutePlacement = "record-route-placement";

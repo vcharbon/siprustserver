@@ -133,8 +133,9 @@ class Allowance:
 
 @dataclass(frozen=True)
 class InDialogAllowance:
-    """One `in_dialog` entry: an in-dialog impact class, its detail (`*` any)
-    and its allowance, per stream."""
+    """One `in_dialog` entry: an in-dialog impact class, its detail (`*` any,
+    else the impact's detail or its leading words, as an RFC audit finding's
+    rule id leads its detail) and its allowance, per stream."""
 
     stream: str
     cls: str
@@ -146,7 +147,7 @@ class InDialogAllowance:
         return (
             (self.stream == "*" or self.stream == stream)
             and self.cls == cls
-            and (self.detail == "*" or self.detail == detail)
+            and (self.detail == "*" or self.detail == detail or detail.startswith(f"{self.detail} "))
         )
 
     def allowed(self, cps: float, outage_s: float = 0.0) -> float:

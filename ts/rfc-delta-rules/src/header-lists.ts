@@ -56,3 +56,49 @@ export const SESSION_TIMER = ["session-expires", "min-se"]
  * Content-Language and MIME-Version (RFC 3261 §20.11, §20.12, §20.13, §20.24).
  */
 export const BODY_METADATA = ["content-disposition", "content-encoding", "content-language", "mime-version"]
+
+/**
+ * A grouping: the headers a value of which the transaction, a negotiation, an
+ * authentication exchange or a dialog reference binds, as the B2BUA's
+ * restatement reads them (`sip-message` `header/restatement.rs` BOUND, but
+ * Allow-Events, an advertisement): the extensions a request requires (RFC
+ * 3261 §20.29, §20.32, §20.40), the challenge and its answer (§22), the
+ * dialog a request names (RFC 3891, RFC 3911), the Timestamp echo (§8.2.6.1),
+ * reliable provisionals (RFC 3262 §7), an event subscription (RFC 6665 §8.2),
+ * the transfer target (RFC 3515 §2.1) and the session timer (RFC 4028).
+ */
+export const NEGOTIATION_BOUND = [
+  "proxy-require",
+  "unsupported",
+  "authorization",
+  "proxy-authorization",
+  "www-authenticate",
+  "proxy-authenticate",
+  "authentication-info",
+  "replaces",
+  "join",
+  "timestamp",
+  "require",
+  "rseq",
+  "rack",
+  "event",
+  "subscription-state",
+  "refer-to",
+  ...SESSION_TIMER
+]
+
+/**
+ * A grouping: the headers a stack manages on every message it sends, which a
+ * system under test never declares as its own delta: the {@link STACK_COMPOSED}
+ * set, the {@link NEGOTIATION_BOUND} set, the descriptors of the body it
+ * carries (RFC 3261 §20.11-§20.15, {@link BODY_METADATA}), the extensions it
+ * supports (§20.37) and the early-media authorization it states (RFC 5009 §8).
+ */
+export const STACK_MANAGED = [
+  ...STACK_COMPOSED,
+  ...NEGOTIATION_BOUND,
+  "content-type",
+  ...BODY_METADATA,
+  "supported",
+  "p-early-media"
+]

@@ -21,7 +21,10 @@ import { sourceLines } from "../source-lines.ts"
 /** How many of the runs the case ran in the drawer shows before "show all". */
 const LATEST = 12
 
-const MARK: Readonly<Record<string, string>> = { pass: "✓", failure: "✗", error: "!", none: "—" }
+const MARK: Readonly<Record<string, string>> = { pass: "✓", failure: "✗", error: "!", "not-checked": "–", none: "—" }
+
+/** What a check's mark says on hover, where its glyph alone is ambiguous. */
+const TITLE: Readonly<Record<string, string>> = { "not-checked": "not checked on this lane", none: "not judged on this lane" }
 
 /** A run's column head: its id, a partial run's marked with `°` and its scope as the tooltip. */
 const RunHead = ({ id, scope }: { readonly id: number; readonly scope: string | null }): JSX.Element => (
@@ -31,8 +34,10 @@ const RunHead = ({ id, scope }: { readonly id: number; readonly scope: string | 
 /** How an operator reads before its expected value. */
 const OP: Readonly<Record<string, string>> = { eq: "=", regex: "~", absent: "absent", exists: "present" }
 
-export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
+export const CaseHistory = ({ view, total, caseId, lanes, onClose, onDelta }: {
   readonly view: Campaign
+  /** The runs holding the case, those `view` does not read among them. */
+  readonly total: number
   readonly caseId: string
   readonly lanes: readonly string[]
   readonly onClose: () => void
@@ -40,6 +45,7 @@ export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
 }): JSX.Element => {
   const [all, setAll] = useState(false)
   const h = history(view, caseId, lanes, all ? Number.POSITIVE_INFINITY : LATEST)
+  const held = Math.max(total, h.runs.length + h.hidden)
   const checks = checkList(view, caseId, lanes)
   const scopeOf = (id: number): string | null => view.runs.find((r) => r.id === id)?.scope ?? null
   const known = view.cases.find((c) => c.caseId === caseId)
@@ -100,9 +106,9 @@ export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
       <section className="cp-panel">
         <h3>
           Verdicts{" "}
-          {(h.hidden > 0 || all) && (
+          {(h.hidden > 0 || all || held > h.runs.length) && (
             <span className="muted cp-small">
-              {all ? `all ${h.runs.length} runs` : `latest ${h.runs.length} of ${h.runs.length + h.hidden} runs`}{" "}
+              {all && held === h.runs.length ? `all ${h.runs.length} runs` : `latest ${h.runs.length} of ${held} runs`}{" "}
               <button type="button" onClick={() => setAll(!all)}>{all ? `latest ${LATEST}` : "show all"}</button>
             </span>
           )}
@@ -187,7 +193,9 @@ export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
                     </td>
                     {lanes.map((lane) => (
                       <td key={lane}>
-                        <span className={`cp-dot ${row.marks[lane]}`}>{MARK[row.marks[lane] ?? "none"]}</span>
+                        <span className={`cp-dot ${row.marks[lane]}`} title={TITLE[row.marks[lane] ?? "none"]}>
+                          {MARK[row.marks[lane] ?? "none"]}
+                        </span>
                       </td>
                     ))}
                   </tr>

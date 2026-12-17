@@ -15,18 +15,27 @@
 pub mod absorption;
 pub mod actor;
 pub mod agent;
+pub use agent::echo;
 pub mod anchors;
 pub mod callee_group;
 pub mod callflow;
 pub mod claim;
+pub mod contact_form;
+pub mod decoration;
 pub mod dialogs;
 pub mod dsl;
 pub mod egress;
+pub mod head_quirks;
+pub mod held;
 pub mod legpick;
 pub mod loadbind;
+pub mod panic_site;
+pub mod quirk_set;
 pub mod realcall;
 pub mod report;
+pub mod rfc_timers;
 pub mod run;
+pub mod ugly_framing;
 
 /// Default one-hop transit delay (ms) the harness gives the simulated fabric.
 /// A non-zero delay makes the fake network behave like a real one: a sent
@@ -44,7 +53,7 @@ pub use agent::{
     expect_failure, forwarded_request, forwarded_response, request_next_hop, response_next_hop,
     Agent, CancelHandle, ClientInvite, ClientReinvite, Dialog, DumpSection, FailedRun, FailureView,
     Harness, InDialogRequest, InDialogTxn, Inbound, Invite, OutOfDialogRequest, Party, Proxy,
-    Respond, ServerTxn, StepError, WaiverScope,
+    Respond, ServerTxn, StepError, StrayAim, StrayMethod, WaiverScope,
 };
 // Captured-message replay vocabulary (`sip_template` + matching), re-exported
 // so a `send_template`/`expect_template` caller reaches the harness and its
@@ -62,7 +71,7 @@ pub use claim::{resolve_claim, ClaimRule};
 pub use legpick::{labelled_prefix_leg_picker, prefix_leg_picker, LegInfo, LegPicker};
 // The Send agent factory for the load-test driver (`crates/loadgen`), plus the
 // dependency-light check-verdict projection a sampled page renders.
-pub use loadbind::{AgentBinder, CheckNote};
+pub use loadbind::{AgentBinder, CheckNote, JudgeState, LossRefusal};
 // The low-level scenarios-as-data DSL — for raw/torture cases that must send
 // exact (possibly malformed) bytes. `dsl::Agent` is the data-DSL agent handle;
 // the fluent `agent::Agent` (re-exported above) is the stateful UA.

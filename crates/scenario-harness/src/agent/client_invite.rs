@@ -21,7 +21,10 @@ use crate::realcall::auth::{parse_challenge, ChallengeResponder};
 mod ack;
 mod fallible;
 mod final_wait;
+mod reemit;
 mod won;
+
+pub(crate) use reemit::Reemission;
 
 pub(crate) use won::WonInvite;
 
@@ -273,6 +276,11 @@ impl ClientInvite {
     /// dialog's own CSeq sequence.
     pub fn early_remote_tag(&self) -> &str {
         &self.dialog.remote_tag
+    }
+
+    /// The INVITE's own (From) tag: this end's tag on every dialog it creates.
+    pub fn local_tag(&self) -> &str {
+        &self.dialog.local_tag
     }
 
     /// The confirmed [`Dialog`] a FORK's 2xx establishes, keyed by the

@@ -1,9 +1,11 @@
 //! The live surfacing of the ACK family rules.
 
 use super::*;
+use rfc_rules::verdict::{AckRequireNotSubset, AckRouteDiverged, NoAck, UnackedReject};
 
 pub(super) const LIVE: &[Live] = &[
-    Live::emitter_unless_lost(RuleId::NoAckToDialogCreating2xx, no_ack_to_dialog_creating_2xx),
+    Live::emitter_unless(RuleId::NoAckToDialogCreating2xx, ack_lost, no_ack_to_dialog_creating_2xx),
+    Live::emitter_unless(RuleId::NoAckToReinvite2xx, ack_lost, no_ack_to_reinvite_2xx),
     Live::emitter(RuleId::Unacked2xxNotCleared, unacked_2xx_not_cleared),
     Live::emitter(RuleId::AckRequireSubsetOfInvite, ack_require_subset_of_invite)
         .skip(Skip::RelayLanes),
@@ -17,11 +19,22 @@ pub(super) const LIVE: &[Live] = &[
 fn evidence_to_tag(f: &rfc_rules::Finding) -> &str {
     match &f.decision {
         Decision::Violated(
-            rfc_rules::Evidence::NoAck { to_tag, .. }
+            rfc_rules::Evidence::NoAck(NoAck { to_tag, .. })
             | rfc_rules::Evidence::Uncleared { to_tag, .. },
         ) => to_tag,
         _ => "",
     }
+}
+
+/// A missing ACK the loss facts explain ([`rfc_rules::loss::ack_missing`]),
+/// off the 2xx the lane sent.
+fn ack_lost(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::NoAck(NoAck { final_msg, .. })) = &f.decision
+    else {
+        return Explanation::NotExplained;
+    };
+    let Some(ok) = view.ident(*final_msg) else { return Explanation::NotExplained };
+    rfc_rules::loss::ack_missing(facts, &ok)
 }
 
 fn no_ack_to_dialog_creating_2xx(f: &rfc_rules::Finding, cid: &str) -> String {
@@ -29,6 +42,16 @@ fn no_ack_to_dialog_creating_2xx(f: &rfc_rules::Finding, cid: &str) -> String {
         "Took a 2xx confirming the dialog (callId {cid}, To-tag {tt}) to its own \
          INVITE (CSeq {cseq}) and never ACKed it; RFC 3261 §13.2.2.4 has the UAC \
          core ACK every 2xx received",
+        tt = evidence_to_tag(f),
+        cseq = f.cseq,
+    )
+}
+
+fn no_ack_to_reinvite_2xx(f: &rfc_rules::Finding, cid: &str) -> String {
+    format!(
+        "Took a 2xx (callId {cid}, To-tag {tt}) to its own re-INVITE (CSeq {cseq}) \
+         and never ACKed it; RFC 3261 §13.2.2.4 has the UAC core ACK every 2xx \
+         received, a re-INVITE's included (§14.1)",
         tt = evidence_to_tag(f),
         cseq = f.cseq,
     )
@@ -45,12 +68,12 @@ fn unacked_2xx_not_cleared(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn ack_require_subset_of_invite(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::AckRequireNotSubset {
+    let Decision::Violated(rfc_rules::Evidence::AckRequireNotSubset(AckRequireNotSubset {
         ack_tags,
         invite_tags,
         branch,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -63,12 +86,12 @@ fn ack_require_subset_of_invite(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn ack_preserves_invite_route(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::AckRouteDiverged {
+    let Decision::Violated(rfc_rules::Evidence::AckRouteDiverged(AckRouteDiverged {
         ack_routes,
         invite_routes,
         branch,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -81,9 +104,12 @@ fn ack_preserves_invite_route(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn unacked_invite_non_2xx_final(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::UnackedReject {
-        status, branch, ack_sent_to, ..
-    }) = &f.decision
+    let Decision::Violated(rfc_rules::Evidence::UnackedReject(UnackedReject {
+        status,
+        branch,
+        ack_sent_to,
+        ..
+    })) = &f.decision
     else {
         return String::new();
     };

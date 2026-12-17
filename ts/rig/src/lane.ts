@@ -2,7 +2,9 @@
  * The lane file, `lanes/<id>.toml` (`lane.v1`, ADR-0060 appendix §11): what
  * the base reads of one place a system under test runs. Its clock; on a real
  * lane its SIP target (`[sip]`) and backend (`[backend]`); its pacing, its
- * system's timers a case names, the failures it waives, its order, its tags;
+ * system's timers a case names, the failures it waives, the checks it does
+ * not make (`[not_checked]`, never the call's nor the base's own lines,
+ * `Verification.ALWAYS_CHECKED`), its order, its tags;
  * the parts it names by kind (`[parts]`, `part.ts`); its collectors' wiring
  * (`[collectors]`, `collection.ts`) and the operations bound to the names a
  * case asks for (`[operations]`). Every other property is a part.
@@ -11,6 +13,7 @@
  * ({@link NO_SCHEMA}); then a key the schema does not name, or a value of the
  * wrong shape, is refused naming the file and the dotted key.
  */
+import { Verification } from "@sip/contracts"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Collection from "./collection.js"
@@ -134,6 +137,8 @@ const LaneShape = Schema.Struct({
   timers: Schema.optionalKey(Schema.Record(TimerName, Millis)),
   /** Failures this lane waives. */
   known_bugs: Schema.optionalKey(Schema.Array(Text)),
+  /** The verification lines this lane does not make, each with its reason: each reads `not-checked` and decides no cell. */
+  not_checked: Schema.optionalKey(Schema.Record(Name, Text)),
   /** Per part kind, the name of the part file (`targets/<kind>/<name>.toml`). */
   parts: Schema.optionalKey(Schema.Record(Name, Name)),
   tags: Schema.optionalKey(Tags),
@@ -167,6 +172,8 @@ const meaningOf = (lane: LaneFile): string | undefined => {
   }
   const both = (lane.tags?.run ?? []).filter((tag) => (lane.tags?.exclude ?? []).includes(tag))
   if (both.length > 0) return `tags: ${both.join(", ")} stands in both run and exclude`
+  const always = Object.keys(lane.not_checked ?? {}).find((name) => Verification.ALWAYS_CHECKED.includes(name))
+  if (always !== undefined) return `not_checked.${always}: every lane checks ${always}`
   return undefined
 }
 

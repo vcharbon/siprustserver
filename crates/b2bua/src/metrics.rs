@@ -16,6 +16,7 @@ mod dispatch_labels;
 mod durations;
 mod limiter;
 mod operator;
+mod read_dead_reaps;
 mod record_sizes;
 mod removal_class;
 mod repl_gauges;
@@ -34,6 +35,7 @@ pub use limiter::{
     RefreshGiveUp, ReleaseGiveUp,
 };
 pub use operator::OPERATOR_RELEASE_KINDS;
+pub use read_dead_reaps::ReapedReplica;
 pub use removal_class::RemovalClass;
 use retransmit_row::retransmit_row;
 use rows::Rows;
@@ -157,6 +159,8 @@ struct Inner {
     // at every supervisor reconcile. Non-zero for longer than a drain grace names
     // a member stuck `Terminating` or a readiness probe that will not recover.
     repl_peers_pulled_not_ready: AtomicU64,
+    /// The replicas the reap discharged, their primary read dead and not ready.
+    read_dead_reaps: read_dead_reaps::ReadDeadReaps,
     // Per-call Vec census (sampled, summed across the live call map under the
     // store lock). The count-gauges above bound the MAP sizes; these bound the
     // BYTES held *inside* each call. A per-call Vec that grows per in-dialog
@@ -355,6 +359,19 @@ impl B2buaMetrics {
         self.inner.rows.repl_forward_flush_refused.get(&[op])
     }
 
+    /// `b2bua_repl_bootstrap_swept_total{flow}`: `n` copies one bootstrap
+    /// dropped as it caught up (ADR-0014 §8). `flow` is `recovery` (the
+    /// Reclaim flow) or `backup` (the Backup flow).
+    pub fn record_repl_bootstrap_swept(&self, flow: &str, n: u64) {
+        self.inner.rows.repl_bootstrap_swept.add(&[flow], n);
+    }
+
+    /// Copies the bootstraps of `flow` dropped as they caught up
+    /// (test/observability).
+    pub fn repl_bootstrap_swept(&self, flow: &str) -> u64 {
+        self.inner.rows.repl_bootstrap_swept.get(&[flow])
+    }
+
     /// `b2bua_repl_inbound_dropped_total{reason}`: one inbound replication
     /// connection closed before it opened a flow (ADR-0045). `reason` is `cap`
     /// (accepted at the cap on concurrent connections) or `open_timeout` (no
@@ -366,6 +383,19 @@ impl B2buaMetrics {
     /// Inbound replication connections dropped for `reason` (test/observability).
     pub fn repl_inbound_dropped(&self, reason: &str) -> u64 {
         self.inner.rows.repl_inbound_dropped.get(&[reason])
+    }
+
+    /// `b2bua_repl_bootstrap_dropped_total{flow}`: one cold replication stream
+    /// ended before its first catch-up `Noop` (ADR-0011 X5). `flow` is
+    /// `recovery` (the Reclaim flow) or `backup` (the Backup flow).
+    pub fn record_repl_bootstrap_dropped(&self, flow: &str) {
+        self.inner.rows.repl_bootstrap_dropped.add(&[flow], 1);
+    }
+
+    /// Cold streams of `flow` that ended before their first catch-up `Noop`
+    /// (test/observability).
+    pub fn repl_bootstrap_dropped(&self, flow: &str) -> u64 {
+        self.inner.rows.repl_bootstrap_dropped.get(&[flow])
     }
 
     /// Count one inbound request by SIP method, as written (a method is
@@ -578,7 +608,9 @@ impl B2buaMetrics {
         rows.repl_applied.render(&mut s);
         rows.repl_noops_sent.render(&mut s);
         rows.repl_forward_flush_refused.render(&mut s);
+        rows.repl_bootstrap_swept.render(&mut s);
         rows.repl_inbound_dropped.render(&mut s);
+        rows.repl_bootstrap_dropped.render(&mut s);
         catalogue::worker::DRAIN_EXITS.render(&mut s, |series| {
             cells::get_at(&i.drain_exits, series.index(&catalogue::worker::DRAIN_REASON))
         });
@@ -646,6 +678,7 @@ impl B2buaMetrics {
             .render_value(&mut s, self.inner.withdrawn_running.load(Ordering::Relaxed));
         catalogue::worker::REPL_PEERS_PULLED_NOT_READY
             .render_value(&mut s, self.repl_peers_pulled_not_ready());
+        self.inner.read_dead_reaps.render(&mut s);
         catalogue::worker::REPL_BOOTSTRAP_LAST_APPLIED
             .render_value(&mut s, self.repl_bootstrap_last_applied());
         catalogue::worker::REPL_RECLAIM_SCANNED.render_value(&mut s, self.repl_reclaim_scanned());

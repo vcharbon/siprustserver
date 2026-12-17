@@ -197,8 +197,15 @@ fn a_header_block_that_is_not_utf8_is_refused_and_answered() {
     assert!(err.reason.contains("UTF-8"), "{}", err.reason);
     let partial = err.partial().expect("the five read: a partial");
     let source = ("198.51.100.7".to_string(), 40000);
-    let answer = generate_invalid_request(partial, &err.reason, "192.0.2.1:5060", "t400", &source)
-        .expect("built");
+    let answer = generate_invalid_request(
+        partial,
+        err.answer,
+        &err.reason,
+        "192.0.2.1:5060",
+        "t400",
+        &source,
+    )
+    .expect("built");
     let image = String::from_utf8(answer.image().to_vec()).expect("text");
     assert!(image.starts_with("SIP/2.0 400 Invalid Request\r\n"), "{image}");
     for line in [

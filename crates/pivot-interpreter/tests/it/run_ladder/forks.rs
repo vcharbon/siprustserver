@@ -9,7 +9,7 @@ use super::*;
 /// It relays the dialled Request-URI userpart onto the b-leg — which the 18x
 /// route decision alone does not do — so a `ruri-pos` claim still matches the
 /// callee it names.
-async fn reliable_provisional_scene(name: &str) -> B2buaScene {
+pub(super) async fn reliable_provisional_scene(name: &str) -> B2buaScene {
     B2buaScene::with_b2bua(name, |bob_port| {
         B2buaSut::builder(std::sync::Arc::new(
             b2bua::decision::ScriptedDecisionEngine::builder()
@@ -300,5 +300,37 @@ async fn a_caller_side_collapse_of_two_observed_forks_fails_by_name() {
         assert!(dir.join(file).is_file(), "{file} missing from a failed run's bundle");
     }
 
+    scene.finish().await;
+}
+
+/// RFC 3261 §12.1.1, §13.2.2.4: the UAS picks the early dialog its 2xx
+/// confirms. The caller's 180 and 200 expects name two observed forks `r1` and
+/// `r2`, and the system answers under the To-tag of its 180: the 2xx confirms
+/// `r1`'s early dialog, the `r2` expect takes it, and the call is ACKed and
+/// torn down on that dialog.
+#[tokio::test(start_paused = true)]
+async fn a_2xx_confirming_another_observed_fork_s_early_dialog_completes_the_call() {
+    let scene = api_scene("pivot-2xx-confirms-early-dialog").await;
+    let mut case = fixture("linear-attempt.v3.json");
+    case.document.case.id = "2xx-confirms-early-dialog".into();
+    step_of(&mut case, "s5").early = Some("r1".into());
+    step_of(&mut case, "s7").early = Some("r2".into());
+    let (outcome, dir) = replay_case(&scene, case, BTreeMap::new()).await;
+
+    assert_bundle_is_complete(&outcome, &dir);
+    assert_eq!(outcome.verdict.status, VerdictStatus::Ok, "{:#?}", outcome.verdict.failures);
+    assert_eq!(outcome.verdict.completed_steps.len(), 13, "every step ran");
+    let a_leg = &outcome.recording.legs()["A"];
+    let to_of = |start: &str| {
+        a_leg
+            .iter()
+            .map(text)
+            .find(|raw| raw.starts_with(start))
+            .and_then(|raw| raw.lines().find(|l| l.starts_with("To:")).map(str::to_string))
+    };
+    let ring = to_of("SIP/2.0 180").expect("the 180 reached the caller");
+    assert_eq!(to_of("SIP/2.0 200"), Some(ring), "the 2xx rides the 180's dialog");
+    b2bua_harness::settle_until(|| scene.b2bua.is_reaped()).await;
+    scene.b2bua.assert_fully_reaped();
     scene.finish().await;
 }

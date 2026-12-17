@@ -10,7 +10,9 @@ import {
   mediaTypeApartFromBoundary,
   rackParts,
   reasonForm,
+  reasonKeptIn,
   reasonKey,
+  reasonRelayedWhole,
   sessIdAlone,
   sessIdOf,
   timestampOf,
@@ -50,6 +52,24 @@ describe("a Reason item (RFC 3326)", () => {
   it("keys an item by its protocol and cause, the text left out", () => {
     expect(reasonKey('SIP;cause=200;text="Call completed elsewhere"')).toBe("sip;200")
     expect(reasonKey("Q.850;text=x")).toBe("q.850;")
+  })
+
+  it("holds an item kept where a later one states its protocol and every parameter, adding any", () => {
+    expect(reasonKeptIn("Q.850;cause=16", 'q.850 ; cause=16 ; text="Normal"')).toBe(true)
+    expect(reasonKeptIn('Q.850;cause=16;text="Normal"', "Q.850;cause=16")).toBe(false)
+    expect(reasonKeptIn("Q.850;cause=16", "Q.850;cause=17")).toBe(false)
+    expect(reasonKeptIn("Q.850;cause=16", "SIP;cause=16")).toBe(false)
+  })
+
+  it("holds items relayed whole: the same bytes in any order, a byte-identical repeat stated once or as handed", () => {
+    const cause = 'Q.850;cause=16;text="Normal"'
+    expect(reasonRelayedWhole([cause, "SIP;cause=487"], ["SIP;cause=487", cause])).toBe(true)
+    expect(reasonRelayedWhole([cause, cause], [cause])).toBe(true)
+    expect(reasonRelayedWhole([cause, cause], [cause, cause])).toBe(true)
+    expect(reasonRelayedWhole([cause], [cause, cause])).toBe(false)
+    expect(reasonRelayedWhole([cause, 'Q.850;cause=16;text="normal"'], [cause])).toBe(false)
+    expect(reasonRelayedWhole([cause], ["Q.850;cause=16"])).toBe(false)
+    expect(reasonRelayedWhole([cause], [])).toBe(false)
   })
 })
 

@@ -250,6 +250,15 @@ describe("a leg whose opening request was set aside", () => {
   })
 })
 
+describe("a message whose body does not read", () => {
+  it("reads the record, and its absence as none", () => {
+    const doc = wrap({ ...base, raw: "X" }) as { legs: Array<{ msgs: Array<Record<string, unknown>> }> }
+    expect(decodeFlowsSync(doc).legs[0].msgs[0].body_unreadable).toBeUndefined()
+    doc.legs[0].msgs[0] = { ...doc.legs[0].msgs[0], body_unreadable: "a part header line is no field" }
+    expect(decodeFlowsSync(doc).legs[0].msgs[0].body_unreadable).toBe("a part header line is no field")
+  })
+})
+
 describe("a leniently decoded document", () => {
   it("accepts a document carrying an unknown field rather than refusing it", () => {
     const grown: Record<string, unknown> = { ...(wrap({ ...base, raw: "X" }) as object) }

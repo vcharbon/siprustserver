@@ -60,6 +60,11 @@ to reconstruct. A `Finding` names the charged `emitter`, the `taker`, whether th
    one. Removing a rule is the same three steps.
 6. **Doc comments are contracts**: `/// **RFC XXXX §Y — <one-line MUST>.**`, then which party
    is charged, what discharges the obligation, and what is undecidable and why.
+7. **A rule never reads loss.** Whether a lost copy explains a finding is a question of
+   `src/loss.rs`, one function per question over the `LossFacts` a lane's provider records,
+   answering explained, not explained or can't tell (ADR-0071). Can't tell is returned only
+   where a recorded loss of the message the finding rests on stands, so it keeps that loss's
+   excuse.
 
 ## Adapter policies (where a finding is surfaced, not decided)
 
@@ -72,13 +77,17 @@ to reconstruct. A `Finding` names the charged `emitter`, the `taker`, whether th
   no recorded bind is judged at the taker, with two exceptions. An emitter-only row (an
   ordering of what it took and sent, which the taker's clock cannot show) never falls back to
   the taker. An emitter-unless-lost row (a message it never sent) falls back to the taker
-  except where the taker recorded the loss model dropping its datagrams on that call. Lane
-  classification
-  comes from `rfc_audit::relay_lanes`, per-message reads from `rfc_audit::msg_reads`.
+  except where its explanation in `src/loss.rs` excuses the finding over the recording's loss
+  facts; a taker-unless-lost row reads its explanation the same way. Lane classification comes
+  from `rfc_audit::relay_lanes`, per-message reads from `rfc_audit::msg_reads`. A `relayed`
+  finding is dropped because the live audit gates the system under test, and a replay cancels
+  the SUT's finding only through a `relays` statement (ADR-0072 §1).
 - **Capture** (`sip-pcap/src/rfc/`): one view per leg, the recording span as the observation
   (conservatism windows live), `relayed` findings kept, and `census.rs` folding the
   population statistics. Conformance pins for the merged bodies run through this adapter
-  (`rfc/{ack,cancel,prack}.rs`).
+  (`rfc/{ack,cancel,prack}.rs`). A `relayed` finding is kept because the census counts what
+  the wire carries; a replay needs its statement only where a forwarding scripted party's copy
+  differs in content from the originator's (ADR-0072 §1).
 
 ## Each rule needs
 

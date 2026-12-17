@@ -12,9 +12,10 @@ use b2bua::config::{B2buaConfig, Front};
 use b2bua::decision::CallDecisionEngine;
 use b2bua::limiter::CallLimiter;
 use b2bua::metrics::B2buaMetrics;
-use b2bua::store::{CallStore, FaultInjectingCallStore, InMemoryCallStore, StoreFaults};
+use b2bua::store::{CallStore, StoreFaults};
 use b2bua::wire_faults::WireFaults;
-use b2bua::{B2buaCore, B2buaDeps};
+use b2bua::B2buaCore;
+use callshapes::timers::HARNESS_KEEPALIVE;
 use scenario_harness::Harness;
 
 // The canonical INVITE/180/200/ACK choreography lives in
@@ -33,12 +34,14 @@ pub mod limiter;
 mod live;
 pub mod model_gate;
 mod operator;
+mod probe;
 mod proxy_core;
 mod reaped;
 pub mod router_pace;
 mod routes;
 mod scene;
 mod settle;
+mod spawn_core;
 mod spawn_params;
 pub mod terminated;
 mod wire_reads;
@@ -47,122 +50,16 @@ pub mod witness;
 pub use backlog::{drop_backlog_answers, send_backlog, send_strays, BurstAnswers, BACKLOG_METHOD};
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
+pub use probe::{probe_signature, signed_probe};
 pub use proxy_core::{spawn_proxy_core, spawn_proxy_reading, ExternalProxyFace, ProxyCoreParts};
 pub use router_pace::{Pace, RouterPace};
 pub use scene::{B2buaScene, ALICE_PORT, B2BUA_PORT, BOB_PORT};
 pub use settle::settle_until;
+pub use spawn_core::spawn_b2bua_core;
 pub use spawn_params::{cluster_key, B2buaSpawnParams};
 use terminated::{TerminatedCalls, TerminatedCallsWriter};
 pub use wire_reads::{invite_final_statuses, stated, stated_by_response};
 pub use witness::{WitnessRig, WITNESS_IDS, WITNESS_LIMITER_ADDR};
-
-// ===========================================================================
-// Shared b2bua spawn primitive
-// ===========================================================================
-//
-// The bind→config→deps→spawn wiring for a `b2bua::B2buaCore` is identical
-// between the single-SUT harness here (`B2buaSut::start_inner`) and the
-// multi-node `failover-harness` (`ReplicatedB2buaSut::spawn_core`): the only
-// things that vary are the `replication` value, the `clock`, the `id_gen`
-// seed, the config tuning, and the `services` vec. Both bind their own
-// endpoint (this crate uses `bind_sut_with_roles`, failover binds via its
-// harness handle); the SHARED part is everything from "build the config" to
-// "spawn the core", captured by [`B2buaSpawnParams`] + [`spawn_b2bua_core`].
-// `failover-harness` reuses these (it depends on this crate).
-
-/// Builds the base [`B2buaConfig`] (ip/port/ordinal/front wired),
-/// applies `tune`, assembles [`B2buaDeps`], and spawns the core on the
-/// already-bound `endpoint`. The single home for the spawn wiring that
-/// `B2buaSut` and `failover-harness`'s `ReplicatedB2buaSut` share.
-///
-/// The `store` slot defaults to a fresh [`InMemoryCallStore`]; on the
-/// replicating path the replication store is the drain target and the slot is
-/// unused. An empty `services` vec registers no callflow service: the engine runs
-/// the built-in rules `compose` selects.
-pub fn spawn_b2bua_core(
-    endpoint: Box<dyn UdpEndpoint>,
-    params: B2buaSpawnParams,
-    tune: impl FnOnce(&mut B2buaConfig),
-) -> B2buaCore {
-    let B2buaSpawnParams {
-        ordinal,
-        identity,
-        sip_addr,
-        decision,
-        limiter,
-        services,
-        front,
-        replication,
-        clock,
-        id_gen,
-        cdr,
-        overload,
-        adaptation_http,
-        compose,
-        store,
-        store_faults,
-        wire_faults,
-        turn_probe,
-        capacity,
-        deferred_ceilings,
-        node,
-    } = params;
-    let node: Arc<str> = Arc::from(node.as_deref().unwrap_or(&ordinal));
-    let mut config = B2buaConfig {
-        self_ordinal: ordinal,
-        sip_local_ip: sip_addr.ip().to_string(),
-        sip_local_port: sip_addr.port(),
-        front,
-        // Every harness B2BUA checks the model invariants after each turn, and
-        // shares one cluster key with every other (ADR-0055 §12).
-        model_invariants: true,
-        cluster_key: Some(cluster_key()),
-        ..Default::default()
-    };
-    tune(&mut config);
-    // `InMemoryCallStore` is the default store (ADR-0023). A `store_faults`
-    // handle wraps whichever store is in play in the fault decorator AND rides
-    // into the core as the live-path probe — one handle, both halves of the seam.
-    let base_store: Arc<dyn CallStore> =
-        store.unwrap_or_else(|| Arc::new(InMemoryCallStore::new()));
-    let (store, store_faults) = match store_faults {
-        Some(f) => {
-            (Arc::new(FaultInjectingCallStore::new(base_store, f.clone())) as Arc<dyn CallStore>, f)
-        }
-        None => (base_store, StoreFaults::default()),
-    };
-    // The worker's refusals, from the tuned `Retry-After`, under a seeded
-    // To-tag secret so a simulated run is reproducible; an ingress brake takes
-    // them from the core ([`B2buaCore::refusals`]).
-    let refusals = b2bua::admission::Refusals::new(
-        config.retry_after_base_sec,
-        config.retry_after_jitter_sec,
-        sip_txn::REFUSED_MEMO_MAX,
-        &IdGen::seeded(0x0503),
-    );
-    let deps = B2buaDeps {
-        config,
-        identity,
-        decision,
-        limiter,
-        cdr,
-        store,
-        store_faults,
-        wire_faults: wire_faults.unwrap_or_default(),
-        turn_probe: turn_probe.unwrap_or_default(),
-        clock,
-        id_gen,
-        refusals: Some(refusals),
-        deferred_ceilings,
-        replication,
-        metrics: B2buaMetrics::new(),
-        adaptation_http,
-        compose,
-        capacity,
-    };
-    observe::NodeScope::named(node)
-        .enter(|| B2buaCore::spawn_with_overload(endpoint, deps, services, overload))
-}
 
 // The multi-node HA failover harness (FailoverHarness / ReplicatedB2buaSut /
 // ProxySut) lives in the `failover-harness` crate (ADR-0013 §0). This crate is
@@ -218,10 +115,14 @@ pub struct B2buaSutBuilder {
     deferred_ceilings: Option<sip_txn::DeferredBound>,
     keep_terminated_calls: bool,
     cdr_tap: Option<Arc<dyn CdrWriter>>,
+    cdr_behind: Option<CdrBehind>,
     turn_probe: Option<b2bua::TurnProbes>,
     untraced: bool,
     clock: Option<Clock>,
 }
+
+/// What the core writes its CDRs to, made from the SUT's own writer.
+pub type CdrBehind = Box<dyn FnOnce(Arc<dyn CdrWriter>) -> Arc<dyn CdrWriter> + Send>;
 
 impl B2buaSutBuilder {
     /// Stamp the core's records on `clock` in place of `Clock::test_at(0)`: the
@@ -252,6 +153,15 @@ impl B2buaSutBuilder {
     /// written.
     pub fn cdr_tap(mut self, tap: Arc<dyn CdrWriter>) -> Self {
         self.cdr_tap = Some(tap);
+        self
+    }
+
+    /// Have the core write its CDRs to what `behind` makes of the SUT's own
+    /// writer (a buffer in front of a sink that stalls): the records
+    /// [`B2buaSut::cdr_records`] reads are those that reached the SUT's
+    /// writer through it.
+    pub fn cdr_behind(mut self, behind: CdrBehind) -> Self {
+        self.cdr_behind = Some(behind);
         self
     }
 
@@ -377,14 +287,14 @@ impl B2buaSutBuilder {
     }
 
     /// Override the [`CallStore`] (ADR-0023). Default: a fresh
-    /// [`InMemoryCallStore`].
+    /// [`InMemoryCallStore`](b2bua::store::InMemoryCallStore).
     pub fn with_store(mut self, store: Arc<dyn CallStore>) -> Self {
         self.store = Some(store);
         self
     }
 
     /// Inject a store fault-control handle (ADR-0023). The SAME handle wraps
-    /// the store in a [`FaultInjectingCallStore`] (per-op `StoreError::Backend`
+    /// the store in a [`FaultInjectingCallStore`](b2bua::store::FaultInjectingCallStore) (per-op `StoreError::Backend`
     /// switches) AND rides into the core as the router's live-path probe
     /// (`LiveInitialInvite`/`LiveInDialog`/`LiveAudit`), so a test retains its
     /// clone and flips per-path switches mid-call. Default: no faults.
@@ -423,6 +333,7 @@ impl B2buaSutBuilder {
             deferred_ceilings,
             keep_terminated_calls,
             cdr_tap,
+            cdr_behind,
             turn_probe,
             untraced,
             clock,
@@ -495,7 +406,10 @@ impl B2buaSutBuilder {
             replication: None,
             clock: clock.clone(),
             id_gen: Arc::new(IdGen::seeded(0xB2B0)),
-            cdr: Arc::new(cdr.clone()),
+            cdr: match cdr_behind {
+                Some(behind) => behind(Arc::new(cdr.clone())),
+                None => Arc::new(cdr.clone()),
+            },
             overload,
             adaptation_http,
             compose,
@@ -510,7 +424,7 @@ impl B2buaSutBuilder {
         let core = spawn_b2bua_core(endpoint, params, |config| {
             // Production default is 300 s; the paused-clock keepalive tests advance
             // in 30 s steps, so the baseline is 30 s. A scenario overrides via `tune`.
-            config.keepalive_interval_sec = 30;
+            config.keepalive_interval_sec = HARNESS_KEEPALIVE.as_secs().cast_signed();
             // Panic-ELU rung: off in the harness baseline. The live
             // sampler reads a paused-clock `Harness::advance` as a saturated loop
             // (ELU ≈ 1.0) and would panic-503 the next new INVITE; the backstop is
@@ -528,6 +442,7 @@ impl B2buaSutBuilder {
                 counters.clone(),
                 core.refusals().clone(),
                 core.parser(),
+                core.cluster_key(),
             );
             assert!(slot.set(hook).is_ok(), "the brake is installed once");
             (counters, forced)
@@ -584,6 +499,7 @@ impl B2buaSut {
             deferred_ceilings: None,
             keep_terminated_calls: false,
             cdr_tap: None,
+            cdr_behind: None,
             turn_probe: None,
             untraced: false,
             clock: None,
@@ -770,10 +686,11 @@ impl B2buaSut {
     ///   8. the store's sweep corrected nothing, and no lock was poisoned
     ///      nor supervised task restarted since the SUT started, unless the
     ///      test declared it ([`expect_shell_faults`](Self::expect_shell_faults)).
+    ///   9. every per-call index of the worker's state is empty.
+    ///  10. the timer service holds no live timer and no tombstone.
     ///
-    /// A new leak dimension (e.g. the `b2bua_timer_queue_len − b2bua_timer_live`
-    /// tombstone gap from the CLAUDE.md timer hazard) is added here once and is
-    /// then checked by every reap test — the locality this oracle exists for.
+    /// A new leak dimension is added here once and is then checked by every
+    /// reap test — the locality this oracle exists for.
     ///
     /// Call it *after* the teardown has drained: settle on
     /// [`is_reaped`](Self::is_reaped) (see [`settle_until`]), which waits for

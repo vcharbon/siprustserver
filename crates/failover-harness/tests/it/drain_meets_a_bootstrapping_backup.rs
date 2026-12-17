@@ -13,9 +13,23 @@
 //!            once b3 holds the three, inside the grace · b2 exits ·
 //!            BYEs ─▶ b3 ─▶ 200
 //!   past     as inside, nothing from b2 reaches b3 · b2 drains to its grace
-//!            ⇒ grace_peers_behind, three CDRs, no SIP · b2 exits · the
+//!            ⇒ grace_peers_behind, three CDRs, no SIP · b2 exits · b3's
+//!            stream ends and confirms the departure · the link heals · the
 //!            caller's and the callee's BYEs ─▶ b3 ─▶ 481
+//!   healed   as past, the link heals before b3 confirms the departure:
+//!            while b2 still runs, or the instant it exits · what the stalled
+//!            stream held reaches b3 · the BYEs ─▶ b3 ─▶ 481, one CDR each
+//!   reached  b3 receives the three calls, then nothing it sends reaches b2:
+//!            no report of them · b2 drains to its grace and ends the calls
+//!            off the wire, three CDRs · b2 exits, its endings on the slow
+//!            link, delivered behind its exit · b3 reads the stream to its
+//!            end, then the link heals · the BYEs ─▶ b3 ─▶ 481, one CDR each
 //! ```
+//!
+//! In `reached` the link heals only once b3 read b2's stream to its end:
+//! healed while the endings are still in flight, b3's held reports reach the
+//! exited b2 and reset the stream, and the endings not yet delivered are lost
+//! (ADR-0031 appendix, Residuals).
 //!
 //! Every call writes one CDR.
 //!
@@ -24,7 +38,7 @@
 
 use std::time::Duration;
 
-use failover_harness::{total_cdrs_for, DrainExit, FailoverHarness};
+use failover_harness::{total_cdrs_for, DrainExit, FailoverHarness, PeerLink};
 
 use crate::away_backup_support::{
     answered_with, caller_hangs_up, drain, exits, settle, Answered, ALICE, BOB, GRACE,
@@ -130,6 +144,110 @@ async fn calls_a_returned_backup_has_not_received_by_the_grace_are_ended_off_the
         .count();
     assert_eq!(sent_by_b2, 0, "the drain ends the calls off the wire");
     exits(&mut fh, &mut b2).await;
+    let departed = fh
+        .pump_until(Duration::from_millis(100), Duration::from_secs(10), async || {
+            b3.peer_link("b2") == PeerLink::Parked
+        })
+        .await;
+    assert!(departed, "b3's stream from the exited b2 ends and confirms its departure");
+    fh.heal("b2", "b3");
+    published_once_ready(&mut fh, &b3, &proxy).await;
+
+    for call in &mut calls {
+        let mut bye = call.dialog.bye().await;
+        bye.expect(481).await;
+        let mut bye = call.bob_dialog.bye().await;
+        bye.expect(481).await;
+    }
+    let refs: Vec<&str> = calls.iter().map(|c| c.call_ref.as_str()).collect();
+    let nodes = [&b1, &b2, &b3];
+    settle(&fh, &nodes, &refs, &[&alice, &bob]).await;
+    for r in refs {
+        assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}, the drain's");
+    }
+    fh.assert_sip_rfc_clean(name);
+    drop(proxy);
+}
+
+/// The `past` case, the stalled link healing before b3 confirms b2's
+/// departure: `before_exit` heals it while b2 still runs after its drain,
+/// otherwise at the instant b2 exits. The calls the drain ended off the wire
+/// stay ended: b3 takes none of them over.
+async fn ended_off_the_wire_then_healed(name: &str, before_exit: bool) {
+    let (mut fh, alice, bob, proxy, [b1, mut b2, b3], mut calls) =
+        b3_returns_behind(name, |fh| fh.stall("b2", "b3")).await;
+
+    let out = drain(&mut fh, &b2).await;
+    assert_eq!(out.exit, DrainExit::GracePeersBehind, "b3 never reported holding: {out:?}");
+    assert_eq!(out.residual, 3, "the three calls no peer holds");
+    if before_exit {
+        fh.heal("b2", "b3");
+        fh.advance(Duration::from_millis(500)).await;
+        exits(&mut fh, &mut b2).await;
+    } else {
+        fh.depart("b2");
+        fh.mark("b2", None, "crash", "the drained process exits");
+        b2.crash();
+        fh.heal("b2", "b3");
+        fh.advance(Duration::from_millis(300)).await;
+    }
+    published_once_ready(&mut fh, &b3, &proxy).await;
+    assert_eq!(b3.metrics().repl_takeover_hydrated_total(), 0, "b3 takes no ended call over");
+
+    for call in &mut calls {
+        let mut bye = call.dialog.bye().await;
+        bye.expect(481).await;
+        let mut bye = call.bob_dialog.bye().await;
+        bye.expect(481).await;
+    }
+    let refs: Vec<&str> = calls.iter().map(|c| c.call_ref.as_str()).collect();
+    let nodes = [&b1, &b2, &b3];
+    settle(&fh, &nodes, &refs, &[&alice, &bob]).await;
+    for r in refs {
+        assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}, the drain's");
+    }
+    fh.assert_sip_rfc_clean(name);
+    drop(proxy);
+}
+
+#[tokio::test(start_paused = true)]
+async fn calls_ended_off_the_wire_stay_ended_when_the_link_heals_before_the_exit() {
+    ended_off_the_wire_then_healed("drain-grace-healed-before-the-exit", true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn calls_ended_off_the_wire_stay_ended_when_the_link_heals_at_the_exit() {
+    ended_off_the_wire_then_healed("drain-grace-healed-at-the-exit", false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn calls_ended_off_the_wire_whose_copies_reached_the_backup_stay_ended() {
+    let name = "drain-grace-copies-reached-the-report-did-not";
+    let (mut fh, alice, bob, proxy, [b1, mut b2, b3], mut calls) =
+        b3_returns_behind(name, |fh| fh.delay("b2", "b3", FLOW_DELAY_MS)).await;
+    let all_landed = fh
+        .pump_until(Duration::from_millis(50), Duration::from_secs(5), async || {
+            b3.scan_backed_up("b2").len() == calls.len()
+        })
+        .await;
+    assert!(all_landed, "b3 receives the three calls");
+    fh.stall("b3", "b2");
+
+    let out = drain(&mut fh, &b2).await;
+    assert_eq!(out.exit, DrainExit::GracePeersBehind, "b3 never reported holding: {out:?}");
+    let held = b3.scan_backed_up("b2");
+    assert!(calls.iter().all(|c| held.contains(&c.call_ref)), "b3 holds every copy: {held:?}");
+    for call in &calls {
+        let cdrs = b2.cdr_records().iter().filter(|r| r.call_ref == call.call_ref).count();
+        assert_eq!(cdrs, 1, "b2 wrote {}'s CDR at the grace", call.call_ref);
+    }
+    exits(&mut fh, &mut b2).await;
+    let departed = fh
+        .pump_until(Duration::from_millis(100), Duration::from_secs(10), async || {
+            b3.peer_link("b2") == PeerLink::Parked
+        })
+        .await;
+    assert!(departed, "b3 reads b2's stream to its end and confirms its departure");
     fh.heal("b2", "b3");
     published_once_ready(&mut fh, &b3, &proxy).await;
 

@@ -7,14 +7,16 @@
  * where the job asks for it), each instance's directory under the one its
  * caller names, as the job's collection level ({@link Level}) sets them; the
  * pre-checks a job must run that its lanes leave unwired (`PreCheck.unwiredOf`); the
- * judges a batch runs over its exports alone (`@sip/rig` `JudgePlan`); and the
- * instance an on-demand run of one collector takes on a lane.
+ * judges a batch runs over its exports alone (`@sip/rig` `JudgePlan`); the
+ * instance an on-demand run of one collector takes on a lane; and the checks
+ * a lane does not make, which its cells' and batches' lines say so of.
  *
  * The default runs none. A deployment states its rig path, its lanes, as the
  * rig loaded them, and its workspace's `[collection]` with {@link layerOf}; a
  * lane it did not load wires no collector.
  */
-import { Collection, CollectorPlan, type CollectorRun, JudgePlan, type Lanes, PreCheck, type RigPath, type ScopeJudging } from "@sip/rig"
+import { Verification } from "@sip/contracts"
+import { Collection, type Collector, CollectorPlan, type CollectorRun, JudgePlan, type Lanes, PreCheck, type RigPath, type ScopeJudging } from "@sip/rig"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -59,7 +61,17 @@ export interface Interface {
   ) => Effect.Effect<Result.Result<CollectorRun.Instance, string>>
   /** The collectors an on-demand run on `lane` may ask for, by name. */
   readonly onDemandOn: (lane: string) => Effect.Effect<ReadonlyArray<string>>
+  /**
+   * The checks every lane of `lanes` does not make whose lines stand in
+   * `scope`, each with the first lane's reason (`CollectorPlan.notCheckedIn`);
+   * none where absent.
+   */
+  readonly notChecked?: (lanes: ReadonlyArray<string>, scope: Collector.Scope) => Verification.NotChecked
 }
+
+/** The checks every lane of `lanes` does not make whose lines stand in `scope`, as `seam` states them: none where it states none. */
+export const notCheckedOn = (seam: Interface, lanes: ReadonlyArray<string>, scope: Collector.Scope): Verification.NotChecked =>
+  seam.notChecked?.(lanes, scope) ?? Verification.CHECKS_ALL
 
 export class Service extends Context.Service<Service, Interface>()("@sip/corpus/Collectors") {}
 
@@ -147,7 +159,11 @@ export const of = (
       Effect.map(settings(collection), (set) => {
         const found = byId.get(lane)
         return found === undefined ? [] : CollectorPlan.onDemandOn(rig, found, set)
-      })
+      }),
+    notChecked: (named, scope) => {
+      const found = loaded(named)
+      return found.length < named.length ? Verification.CHECKS_ALL : CollectorPlan.notCheckedIn(rig, found, scope)
+    }
   }
 }
 

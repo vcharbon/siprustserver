@@ -83,6 +83,7 @@ mod cseq_applier;
 mod dialog;
 pub(crate) mod dialog_gate;
 mod dialog_views;
+pub mod echo;
 mod failure_dump;
 mod harness;
 mod identity;
@@ -111,7 +112,7 @@ mod wire_out;
 pub(crate) use client_invite::rack_for;
 pub use client_invite::{CancelHandle, ClientInvite};
 pub(crate) use cseq_applier::shared_cseq_applier;
-pub use dialog::{ClientReinvite, Dialog, InDialogRequest, InDialogTxn};
+pub use dialog::{ClientReinvite, Dialog, InDialogRequest, InDialogTxn, StrayAim, StrayMethod};
 pub use failure_dump::{expect_failure, DumpSection, FailedRun, FailureView};
 pub use harness::Harness;
 pub use invite::Invite;
@@ -130,6 +131,6 @@ pub use waiver::WaiverScope;
 // socket callee group construct `Agent`s directly; the reactive actor
 // dispatches on the INVITE fate and the top-Via branch.
 pub(crate) use addressing::top_via_branch;
-pub(crate) use client_invite::{InviteResponseFate, WonInvite};
+pub(crate) use client_invite::{InviteResponseFate, Reemission, WonInvite};
 pub(crate) use ids::Ids;
 pub(crate) use rr_fold::decide_rr_fold;

@@ -3,7 +3,7 @@
 //! are the readers every emission site shares.
 
 use sip_message::header::{HeaderName, HeaderValue, MediaType};
-use sip_message::{SipHeader, SipRequest, SipStr};
+use sip_message::{generators, DescriptionAt, SipHeader, SipRequest, SipResponse, SipStr};
 
 use b2bua_sdk::model::Body;
 
@@ -24,19 +24,19 @@ pub fn sdp() -> MediaType {
 }
 
 /// Where `body`, typed `content_type` and leaving beside `lines`, holds its
-/// session description: [`sip_message::sdp_range`] under the
+/// session description: [`sip_message::description_at`] under the
 /// `Content-Disposition` among `lines`, the one reading `sdp()` makes of the
 /// message the body leaves on.
 pub fn description_in(
     body: &[u8],
     content_type: Option<&MediaType>,
     lines: &[SipHeader],
-) -> Option<std::ops::Range<usize>> {
+) -> Option<DescriptionAt> {
     let disposition = lines
         .iter()
         .find(|line| HeaderName::ContentDisposition.matches(&line.name))
         .map(|line| line.value.as_str());
-    sip_message::sdp_range(content_type?, disposition, body)
+    sip_message::description_at(content_type?, disposition, body)
 }
 
 /// The session description `body` holds, typed `content_type` and leaving
@@ -46,7 +46,7 @@ pub fn description_of<'b>(
     content_type: Option<&MediaType>,
     lines: &[SipHeader],
 ) -> Option<&'b [u8]> {
-    body.get(description_in(body, content_type, lines)?)
+    body.get(description_in(body, content_type, lines)?.range())
 }
 
 /// True iff `req` carries a session description: a body typed
@@ -88,6 +88,52 @@ pub fn describe_body(headers: &mut Vec<SipHeader>, sent: &[u8], descriptors: &[S
     headers.extend(
         descriptors.iter().filter(|d| !stated.iter().any(|name| name.matches(&d.name))).cloned(),
     );
+}
+
+/// `resp`'s body with its session description left out
+/// ([`sip_message::detach_description`]): the bytes, their media type, and the
+/// lines the relayed message states to describe them. A part line that is no
+/// entity header of the message is left out.
+pub fn without_description(resp: &SipResponse) -> (Vec<u8>, Option<MediaType>, Vec<SipHeader>) {
+    let content_type = resp.raw(HeaderName::ContentType).next();
+    detached(content_type, &generators::body_descriptors(resp.headers()), resp.body())
+}
+
+/// `body`, typed `content_type` and leaving beside `lines`, with its session
+/// description left out ([`sip_message::detach_description`]): the bytes,
+/// their media type, and `lines` with the ones describing the body replaced by
+/// those describing what is left. A body that is all description leaves none.
+pub fn without_description_in(
+    body: &[u8],
+    content_type: Option<&MediaType>,
+    lines: Vec<SipHeader>,
+) -> (Vec<u8>, Option<MediaType>, Vec<SipHeader>) {
+    let content_type = content_type.map(ToString::to_string);
+    let (body, content_type, described) =
+        detached(content_type.as_deref(), &generators::body_descriptors(&lines), body);
+    let mut lines: Vec<SipHeader> =
+        lines.into_iter().filter(|h| !generators::describes_body(h.name.as_str())).collect();
+    lines.extend(described);
+    (body, content_type, lines)
+}
+
+/// [`sip_message::detach_description`] on `body`, typed `content_type` and
+/// described by `descriptors`, as the bytes, their media type and the lines
+/// describing them.
+fn detached(
+    content_type: Option<&str>,
+    descriptors: &[SipHeader],
+    body: &[u8],
+) -> (Vec<u8>, Option<MediaType>, Vec<SipHeader>) {
+    let described: Vec<(String, String)> =
+        descriptors.iter().map(|h| (h.name.to_string(), h.value.to_string())).collect();
+    let rest = sip_message::detach_description(content_type, &described, body);
+    let lines = rest
+        .headers
+        .into_iter()
+        .map(|(name, value)| SipHeader { name: name.into(), value: value.into() })
+        .collect();
+    (rest.body, rest.content_type.as_deref().and_then(media_type), lines)
 }
 
 /// Whether the INVITE minted from `a_invite` under `body_override` makes an

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Read each target's evidence while the workers still run (once: a heal run
+# again keeps the first reading), stop the workers and prove them gone, then
+# judge the starvation: proven when a target's CPU pressure stall over the
+# window reached proof_stall_ms. The verdict is kept in `proof` for the
+# probe. Facts: per pod the change in its evidence, the verdict. Idempotent.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+# shellcheck source=node-loop.sh
+source "$HAKIT_LIB/node-loop.sh"
+# shellcheck source=cpu-evidence.sh
+source "$HAKIT_LIB/cpu-evidence.sh"
+if [ ! -f "$HAKIT_EVENT_DIR/after" ]; then
+  : > "$HAKIT_EVENT_DIR/after.part"
+  while read -r pod node dir pid _; do
+    [ -n "$pod" ] || continue
+    after="$(ce_read "$node" "$dir" "$pid")" || after="- - - - - -"
+    echo "$pod $after" >> "$HAKIT_EVENT_DIR/after.part"
+  done < <(hk_state pods)
+  mv "$HAKIT_EVENT_DIR/after.part" "$HAKIT_EVENT_DIR/after"
+fi
+hk_loops_stop 10 || hk_die "the workers could not be stopped"
+left="$(hk_loops_running)" || hk_die "a node cannot be read to prove the workers gone"
+[ "$left" = 0 ] || hk_die "$left node loop(s) still run after their stop"
+facts="{}"
+while read -r pod _ _ _ b1 b2 b3 b4 b5 b6; do
+  [ -n "$pod" ] || continue
+  after="$(awk -v p="$pod" '$1 == p { $1 = ""; sub(/^ /, ""); print; exit }' "$HAKIT_EVENT_DIR/after")"
+  d="$(ce_delta "$b1 $b2 $b3 $b4 $b5 $b6" "$after")"
+  facts="$(jq -c --arg p "$pod" --argjson d "$d" '. + {($p): $d}' <<<"$facts")"
+done < <(hk_state pods)
+stall="$(jq '[.[] | .cpu_stall_ms // empty] | max // null' <<<"$facts")"
+if [ "$stall" = null ]; then
+  verdict=not_proven reason="no target's CPU pressure could be read (no PSI on the node?)"
+elif [ "$stall" -ge "$HAKIT_PARAM_PROOF_STALL_MS" ]; then
+  verdict=proven reason="a target stalled $stall ms for a CPU"
+else
+  verdict=not_proven reason="the most a target stalled for a CPU is $stall ms, under proof_stall_ms $HAKIT_PARAM_PROOF_STALL_MS"
+fi
+echo "$verdict $reason" > "$HAKIT_EVENT_DIR/proof"
+jq -cn --argjson f "$facts" --arg v "$verdict" --arg r "$reason" --argjson at "$(hk_now_ms)" \
+  '{pods: $f, starvation: $v, why: $r, healed_at_ms: $at}'

@@ -69,9 +69,9 @@ export type BodyCompare = "exact" | "xml" | "sdp"
 /**
  * How the registry handles a stored body or part: `frozen` replays and
  * compares byte-exact whatever the payload holds, except that an MSCML
- * `<response>` a send emits takes the client-defined id of the request it
- * answers (RFC 5022 §10.2, §8.3). Whether the payload is text or bytes is a
- * fact of the bytes, never a declared mode (ADR-0035).
+ * `<response>` a send emits takes the client-defined id and the command name
+ * of the request it answers (RFC 5022 §10.2, §8.3). Whether the payload is
+ * text or bytes is a fact of the bytes, never a declared mode (ADR-0035).
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
  * via the `definition` "BodyMode".
@@ -150,14 +150,6 @@ export type CheckOp = "eq" | "regex" | "exists" | "absent"
  */
 export type ClaimBy = "ruri-pos" | "arrival-order"
 /**
- * The failures this format can declare. Closed: each member names a failure
- * the generator can predict from a detector's hit plus this lane's behaviour.
- *
- * This interface was referenced by `PivotV3`'s JSON-Schema
- * via the `definition` "DeclaredFailure".
- */
-export type DeclaredFailure = "unexpected-ack" | "unexpected-prack" | "unexpected-cancel"
-/**
  * Which side of the dialog the actor is on.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
@@ -219,6 +211,7 @@ export type RfcRule =
   | "cancel-request-uri"
   | "cancel-route-echoes-invite"
   | "cancel-via-branch"
+  | "challenge-carries-authenticate"
   | "concurrent-re-invite-500-or-491"
   | "contact-presence"
   | "content-length"
@@ -234,6 +227,7 @@ export type RfcRule =
   | "in-dialog-from-tag"
   | "in-dialog-to-tag"
   | "max-forwards"
+  | "mid-dialog-remote-target"
   | "mid-dialog-route"
   | "mid-dialog-tags"
   | "mid-dialog-uri"
@@ -242,6 +236,7 @@ export type RfcRule =
   | "no-1xx-after-final"
   | "no-200-after-cancel"
   | "no-ack-to-dialog-creating-2xx"
+  | "no-ack-to-reinvite-2xx"
   | "no-bye-outside-or-early-dialog"
   | "no-cancel-after-final"
   | "no-contact-on-bye"
@@ -269,6 +264,7 @@ export type RfcRule =
   | "record-route-placement"
   | "register-no-route-set"
   | "rejected-stream-minimal-answer"
+  | "relayed-session-plan-agrees"
   | "reliable-1xx-headers"
   | "reliable-needs-client-opt-in"
   | "require-reliable-1xx-on-require"
@@ -365,13 +361,6 @@ export interface PivotV3 {
   media?: {
     [k: string]: unknown
   } | null
-  /**
-   * The failures this run MUST produce. A document that declares any is a
-   * NEGATIVE case: it replays a source whose non-compliance this platform
-   * does not share, so the run cannot pass by behaving well, and the
-   * document says in advance exactly how it fails.
-   */
-  must_fail?: MustFail[]
   /**
    * Always `3`. Exported as a `const`, so a mirror validating
    * against the schema refuses an earlier version rather than accepting a
@@ -1646,123 +1635,6 @@ export interface Media {
   rtp: string
 }
 /**
- * One failure this run must produce, at or immediately after one step.
- *
- * This interface was referenced by `PivotV3`'s JSON-Schema
- * via the `definition` "MustFail".
- */
-export interface MustFail {
-  /**
-   * The rule the SOURCE broke, whose violation predicts this failure. A
-   * declaration is DERIVED from a detector's hit, never hand-guessed.
-   */
-  derived_from:
-    | "ack-body-after-complete-offer-answer"
-    | "ack-cseq-matches-invite"
-    | "ack-preserves-invite-route"
-    | "ack-require-subset-of-invite"
-    | "allow-supported-on-invite"
-    | "answer-m-line-count-matches-offer"
-    | "answer-media-type-matches-offer"
-    | "answer-stream-matches-offer"
-    | "answer-t-line-equals-offer"
-    | "branch-prefix"
-    | "c0-port-non-zero"
-    | "cancel-after-1xx"
-    | "cancel-cseq-method"
-    | "cancel-request-uri"
-    | "cancel-route-echoes-invite"
-    | "cancel-via-branch"
-    | "concurrent-re-invite-500-or-491"
-    | "contact-presence"
-    | "content-length"
-    | "content-type"
-    | "cseq-in-dialog-order"
-    | "delay-2xx-on-unacked-reliable-1xx-with-sdp"
-    | "delayed-offer-answered-in-ack"
-    | "dialog-call-id-stable"
-    | "direction-pair-valid"
-    | "failed-reinvite-tears-down-dialog"
-    | "final-2xx-answers-the-offer"
-    | "from-tag-presence"
-    | "in-dialog-from-tag"
-    | "in-dialog-to-tag"
-    | "max-forwards"
-    | "mid-dialog-route"
-    | "mid-dialog-tags"
-    | "mid-dialog-uri"
-    | "mid-dialog-wire-destination"
-    | "no-100rel-require-on-non-invite"
-    | "no-1xx-after-final"
-    | "no-200-after-cancel"
-    | "no-ack-to-dialog-creating-2xx"
-    | "no-bye-outside-or-early-dialog"
-    | "no-cancel-after-final"
-    | "no-contact-on-bye"
-    | "no-new-offer-while-offer-pending"
-    | "no-new-reliable-1xx-after-final"
-    | "no-overlapping-reliable-provisionals"
-    | "no-prack-of-100-trying"
-    | "no-prack-of-out-of-order-rseq"
-    | "no-re-invite-while-invite-in-progress"
-    | "no-record-route-from-ua"
-    | "no-reliable-1xx-on-in-dialog"
-    | "no-require-on-cancel-or-ack"
-    | "no-target-404"
-    | "no-to-tag-on-initial-request"
-    | "non-contiguous-rseq"
-    | "options-response-echoes"
-    | "payload-type-mapping-stable"
-    | "peer-uri-stable"
-    | "prack-2xx-or-481"
-    | "prack-answers-1xx-offer"
-    | "proxy-100-trying-not-forwarded"
-    | "proxy-100-within-grace"
-    | "rack-without-known-invite"
-    | "re-offer-m-line-count-monotonic"
-    | "record-route-placement"
-    | "register-no-route-set"
-    | "rejected-stream-minimal-answer"
-    | "reliable-1xx-headers"
-    | "reliable-needs-client-opt-in"
-    | "require-reliable-1xx-on-require"
-    | "response-correlation"
-    | "response-cseq-matches-transaction"
-    | "response-destination"
-    | "response-echoes-request-via"
-    | "rport-echo"
-    | "rung-byte-identical"
-    | "sdp-body-parseable"
-    | "sdp-origin-continuity"
-    | "second-answer-repeats-the-first"
-    | "serial-register"
-    | "single-final-per-server-txn"
-    | "strict-route-rewrite-handled"
-    | "strict-route-shuffle-on-send"
-    | "tag-consistency"
-    | "taken-final-ends-invite-txn"
-    | "to-tag-presence"
-    | "unacked-2xx-not-cleared"
-    | "unacked-invite-non-2xx-final"
-    | "unacked-reliable-provisional"
-    | "unknown-dialog-481"
-    | "unmatched-prack-proxied"
-    | "unsupported-415-accepts"
-    | "unsupported-extension-420"
-    | "unsupported-extension-421"
-    | "unsupported-method-405-allow"
-    | "zero-port-propagation"
-  /**
-   * What the run must produce.
-   */
-  failure: "unexpected-ack" | "unexpected-prack" | "unexpected-cancel"
-  /**
-   * The flow step the failure happens at or immediately after — the anchor,
-   * so a reader lands on the datagram the divergence turns on.
-   */
-  step: string
-}
-/**
  * Assertions evaluated once, after settle, and claims answered after the call.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
@@ -1854,6 +1726,7 @@ export interface RfcViolation {
     | "cancel-request-uri"
     | "cancel-route-echoes-invite"
     | "cancel-via-branch"
+    | "challenge-carries-authenticate"
     | "concurrent-re-invite-500-or-491"
     | "contact-presence"
     | "content-length"
@@ -1869,6 +1742,7 @@ export interface RfcViolation {
     | "in-dialog-from-tag"
     | "in-dialog-to-tag"
     | "max-forwards"
+    | "mid-dialog-remote-target"
     | "mid-dialog-route"
     | "mid-dialog-tags"
     | "mid-dialog-uri"
@@ -1877,6 +1751,7 @@ export interface RfcViolation {
     | "no-1xx-after-final"
     | "no-200-after-cancel"
     | "no-ack-to-dialog-creating-2xx"
+    | "no-ack-to-reinvite-2xx"
     | "no-bye-outside-or-early-dialog"
     | "no-cancel-after-final"
     | "no-contact-on-bye"
@@ -1904,6 +1779,7 @@ export interface RfcViolation {
     | "record-route-placement"
     | "register-no-route-set"
     | "rejected-stream-minimal-answer"
+    | "relayed-session-plan-agrees"
     | "reliable-1xx-headers"
     | "reliable-needs-client-opt-in"
     | "require-reliable-1xx-on-require"

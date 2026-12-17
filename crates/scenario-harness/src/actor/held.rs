@@ -14,8 +14,10 @@ use super::endpoint::ForkWinner;
 use super::framing::CarriesBody;
 use super::goals::GoalStep;
 use super::ledger::{ObligationKey, ObligationKind};
+use super::offer_rounds::Round;
 use super::provisional::{final_ready, provisional_ready, reliable_allowed};
 use super::runner::ActorState;
+use super::session::DialogKey;
 use super::state::Observation;
 use crate::{ServerTxn, StepError};
 
@@ -52,7 +54,6 @@ pub(super) async fn ring(
     forks: &'static [&'static str],
     reliable: bool,
 ) -> Result<(), StepError> {
-    let sdp = st.answer_body();
     let framing = st.media.framing();
     let Some(txn) = st.held.as_mut() else {
         return Err(no_held_invite(st.role, "Ring"));
@@ -62,7 +63,9 @@ pub(super) async fn ring(
     let tags: Vec<Option<&'static str>> =
         if forks.is_empty() { vec![None] } else { forks.iter().copied().map(Some).collect() };
     for fork in tags {
-        let mut r = if reliable {
+        let sdp = if reliable { st.held_answer(fork) } else { None };
+        let Some(txn) = st.held.as_mut() else { break };
+        let mut r = if let Some(sdp) = &sdp {
             let key = fork.unwrap_or_default();
             st.offers.provisional_carries(offered, key, true, true);
             txn.respond(183, "Session Progress").reliable(1).framed(framing, sdp)
@@ -74,7 +77,7 @@ pub(super) async fn ring(
         }
         r.try_send().await?;
         let tag = early_tag(txn, fork);
-        st.early_provisionals.insert(fork.map(str::to_string).unwrap_or_default());
+        st.early_provisionals.sent(fork.map(str::to_string).unwrap_or_default());
         if reliable {
             st.trains.note_sent(&tag, 1, true);
             st.unpracked.entry(tag).or_insert_with(Instant::now);
@@ -82,7 +85,7 @@ pub(super) async fn ring(
     }
     // A non-2xx final of a forked transaction is one rung fork's, as the
     // forking proxy forwards one branch's final (RFC 3261 §16.7): the first's.
-    if let Some(first) = forks.first() {
+    if let (Some(first), Some(txn)) = (forks.first(), st.held.as_mut()) {
         txn.adopt_to_tag(first);
     }
     st.obs.record(Observation::LegEarly { leg: st.role }, Instant::now());
@@ -96,11 +99,13 @@ pub(super) async fn ring(
 pub(super) fn held_step_ready(st: &ActorState<'_>, step: &GoalStep) -> bool {
     match step {
         GoalStep::Ring { .. } => ring_ready(st),
-        GoalStep::Answer { winner } => answer_ready(st, *winner),
+        GoalStep::Answer { winner, loser_late_200 } => answer_ready(st, *winner, *loser_late_200),
         GoalStep::Reject { .. } => reject_ready(st),
         GoalStep::Provisional(p) => provisional_ready(st, p),
         GoalStep::Final(f) => final_ready(st, f),
-        GoalStep::Reinvite | GoalStep::Update => super::answers::may_renegotiate(st),
+        GoalStep::Reinvite | GoalStep::Update | GoalStep::Reoffer { .. } => {
+            super::answers::may_renegotiate(st)
+        }
         _ => true,
     }
 }
@@ -110,11 +115,15 @@ fn ring_ready(st: &ActorState<'_>) -> bool {
     st.held.is_some()
 }
 
-/// Whether `GoalStep::Answer { winner }` may fire: the INVITE is held and the
-/// answering early dialog's reliable provisional is PRACKed, every fork's for
-/// an unrung winner.
-fn answer_ready(st: &ActorState<'_>, winner: Option<ForkWinner>) -> bool {
-    if st.held.is_none() {
+/// Whether `GoalStep::Answer { winner, loser_late_200 }` may fire: the INVITE
+/// is held and the answering early dialog's reliable provisional is PRACKed,
+/// every fork's for an unrung winner, and the late loser's too.
+fn answer_ready(
+    st: &ActorState<'_>,
+    winner: Option<ForkWinner>,
+    loser_late_200: Option<&'static str>,
+) -> bool {
+    if st.held.is_none() || loser_late_200.is_some_and(|l| st.unpracked.contains_key(l)) {
         return false;
     }
     match winner {
@@ -123,19 +132,28 @@ fn answer_ready(st: &ActorState<'_>, winner: Option<ForkWinner>) -> bool {
     }
 }
 
-/// `GoalStep::Answer`: `200` + SDP on the held INVITE under `winner`.
+/// `GoalStep::Answer`: `200` + SDP on the held INVITE under `winner`, then
+/// the late loser's `200`. A loser that is the winner, or that never rang, is
+/// refused.
 pub(super) async fn answer_held(
     st: &mut ActorState<'_>,
     winner: Option<ForkWinner>,
+    loser_late_200: Option<&'static str>,
 ) -> Result<(), StepError> {
+    if let Some(loser) = loser_late_200 {
+        let rang = st.early_provisionals.rang(loser);
+        if !rang || winner == Some(ForkWinner::Tag(loser)) {
+            return Err(StepError::UnexpectedKind {
+                who: st.role.to_string(),
+                detail: format!("Answer goal's late 200 under {loser}, not a rung, losing fork"),
+            });
+        }
+    }
     let Some(txn) = st.held.take().map(|t| *t) else {
         return Err(no_held_invite(st.role, "Answer"));
     };
-    let fork = winner.map(|winner| ForkAnswer {
-        winner,
-        loser_late_200: None,
-        unpracked: Default::default(),
-    });
+    let fork =
+        winner.map(|winner| ForkAnswer { winner, loser_late_200, unpracked: Default::default() });
     answer_initial_invite(st, txn, fork).await
 }
 
@@ -147,7 +165,11 @@ fn reject_ready(st: &ActorState<'_>) -> bool {
 
 /// `GoalStep::Reject`: the non-2xx final `status` on the held INVITE, which
 /// ends the leg and awaits its hop-ACK.
-pub(super) async fn reject_held(st: &mut ActorState<'_>, status: u16) -> Result<(), StepError> {
+pub(super) async fn reject_held(
+    st: &mut ActorState<'_>,
+    status: u16,
+    retry_after: Option<u32>,
+) -> Result<(), StepError> {
     if status < 300 {
         return Err(StepError::UnexpectedKind {
             who: st.role.to_string(),
@@ -157,14 +179,18 @@ pub(super) async fn reject_held(st: &mut ActorState<'_>, status: u16) -> Result<
     let Some(txn) = st.held.take().map(|t| *t) else {
         return Err(no_held_invite(st.role, "Reject"));
     };
-    reject_initial(st, txn, status).await
+    reject_initial(st, txn, status, retry_after).await
 }
 
 /// Whether a callee's `GoalStep::EarlyRequest` on `fork` may fire: the
-/// INVITE is held and that early dialog's reliable provisional is PRACKed,
-/// so the caller holds the dialog (RFC 3262 §3, RFC 3311 §5.1).
+/// INVITE is held and a PRACK reached that early dialog, so the caller holds
+/// it (RFC 3262 §3, RFC 3311 §5.1); a later reliable provisional's PRACK may
+/// still be in flight.
 pub(super) fn early_request_ready(st: &ActorState<'_>, fork: Option<&str>) -> bool {
-    st.held.as_ref().is_some_and(|txn| !st.unpracked.contains_key(&early_tag(txn, fork)))
+    st.held.as_ref().is_some_and(|txn| {
+        let tag = early_tag(txn, fork);
+        st.trains.pracked.contains(&tag) || !st.unpracked.contains_key(&tag)
+    })
 }
 
 /// A callee's request on the early dialog of `fork` of its held INVITE. The
@@ -176,12 +202,22 @@ pub(super) async fn callee_early_request(
     fork: Option<&'static str>,
 ) -> Result<(), StepError> {
     let now = Instant::now();
-    let offer = st.media.reoffer_sdp().unwrap_or(crate::ANSWER_SDP);
     let framing = st.media.framing();
     let Some(txn) = st.held.as_mut() else {
         return Err(no_held_invite(st.role, "EarlyRequest"));
     };
     let tag = early_tag(txn, fork);
+    if method == InDialogMethod::Update {
+        st.early_update_fork = fork;
+    }
+    let Some(txn) = st.held.as_ref() else {
+        return Err(no_held_invite(st.role, "EarlyRequest"));
+    };
+    let session = DialogKey::of(txn.request().from().tag().unwrap_or_default(), &tag);
+    let offer = (method == InDialogMethod::Update).then(|| st.reoffer(session, crate::ANSWER_SDP));
+    let Some(txn) = st.held.as_mut() else {
+        return Err(no_held_invite(st.role, "EarlyRequest"));
+    };
     let dialog = st.early_dialogs.entry(tag.clone()).or_insert_with(|| {
         if fork.is_some() {
             txn.adopt_to_tag(&tag);
@@ -189,7 +225,7 @@ pub(super) async fn callee_early_request(
         txn.dialog()
     });
     let mut req = dialog.send_request(method);
-    if method == InDialogMethod::Update {
+    if let Some(offer) = &offer {
         req = req.framed(framing, offer);
     }
     let (_txn, request) = req.try_send_with_request().await?;
@@ -197,11 +233,17 @@ pub(super) async fn callee_early_request(
     let kind =
         ObligationKind::from_cseq_method(method.as_str()).unwrap_or(ObligationKind::InDialog);
     if method == InDialogMethod::Update {
-        st.sent_updates.insert(cseq);
+        let rode = DialogKey::of_message(request.from().tag(), request.to().tag());
+        st.rounds.open(rode, Round::Update, cseq);
     }
     st.obs.record(
         Observation::RequestSent {
-            key: ObligationKey::new(st.role, kind, cseq),
+            key: ObligationKey::on_dialog(
+                st.role,
+                kind,
+                cseq,
+                request.to().tag().unwrap_or_default(),
+            ),
             detail: format!("early {} awaiting 2xx", method.as_str()),
         },
         now,

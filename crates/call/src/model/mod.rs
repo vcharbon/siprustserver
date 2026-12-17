@@ -38,6 +38,8 @@
 //!     and the key that discharges it (ADR-0032)
 //!   - [`provisional`] — one reliable provisional the call received (RFC 3262)
 //!   - [`owed_answer`] — the offer a dialog's responder awaits an answer to
+//!   - [`pending_target`] — a peer's target refresh not answered yet, and
+//!     how its answer moves the remote target
 //!   - [`subscription`] — a subscription this stack notifies on a dialog, its
 //!     state and its NOTIFY awaiting a final (RFC 6665)
 //!   - [`queued_request`] — a request of this stack waiting on a dialog
@@ -70,6 +72,7 @@ pub mod obligation;
 pub mod off_turn;
 pub mod outbound_invite;
 pub mod owed_answer;
+pub mod pending_target;
 pub mod provisional;
 pub mod queued_request;
 pub mod record;
@@ -87,10 +90,15 @@ pub use attempt::{Attempt, AttemptCause, AttemptId, AttemptOutcome};
 pub use cdr::{CdrEvent, CdrEventType};
 pub use deadline::{millis_i64, millis_u64, Deadline};
 pub use decision_log::{DecisionKind, DecisionMark};
-pub use dialog::{Dialog, DialogEnd, DialogId, DialogState, Direction, EndingBy, PeerDialog};
+pub use dialog::{
+    Dialog, DialogEnd, DialogId, DialogState, Direction, EndingBy, PeerDialog, RefusedInvite,
+};
 pub use dialogs::Dialogs;
 pub use emission::{Repeat, Repeated, RetainedEmission};
-pub use invite_exchange::{AckAhead, InviteExchange, ReAckedCopy, Unacked2xx};
+pub use invite_exchange::{
+    EarlierAck, InviteExchange, ReAckedCopy, Unacked2xx, EARLIER_ACKS_PER_CALL,
+    EARLIER_ACKS_PER_DIALOG,
+};
 pub use leg::{Leg, LegKind, RemoteInfo, Ring};
 pub use leg_space::LegSpace;
 pub use leg_state::{ByeDisposition, LegDisposition, LegState};
@@ -103,6 +111,7 @@ pub use obligation::{Obligation, ObligationKind};
 pub use off_turn::OffTurnRequest;
 pub use outbound_invite::OutboundInvite;
 pub use owed_answer::OwedAnswer;
+pub use pending_target::{PendingTarget, PENDING_TARGETS_PER_DIALOG};
 pub use provisional::{
     CSeq, Ceased, Ladder, Provisional, ProvisionalId, RSeq, ResponderAck, Shown,
 };
@@ -114,7 +123,7 @@ pub use relay_owner::RelayOwner;
 pub use request_record::{
     DialogUsage, HostPort, RequestOrigin, RequestRecord, SentRequest, KEEPALIVE_AUTHOR,
 };
-pub use sdp_session::LegSdpSession;
+pub use sdp_session::{DialogSdpSession, LegSdpFacts, PeerDescribed, SentDescription};
 pub use services::{
     ExtMap, PendingResync, PromotePemState, RelayFirst18xState, ReleaseEventKind, ReroutePhase,
     RerouteState, TransferPhase, TransferState,

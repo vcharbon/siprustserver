@@ -1,0 +1,53 @@
+schema: incident.v1
+name: proc_kill
+description: >-
+  Kill one process of the target pod's container (SIGKILL by default, from
+  its node), not the container: one worker of a multi-process server lost.
+  What follows is the server's own: a respawned worker, the whole container
+  exiting and restarted by the kubelet, or a server left serving without it.
+  The probe waits settle_s after the kill, then until the pod is Ready, and
+  states the container restarts it saw. For a multi-process server: a
+  container whose one process is its init has none to pick, and inject fails.
+  The default target, the broker, runs helper processes beside its init; a
+  profile names its own server and the process that matters there (match).
+kind: fault
+target:
+  selector: app=rabbitmq
+  pick: one
+params:
+  container:
+    type: string
+    default: ""
+    description: The container whose process is picked; empty is the pod's first container.
+  match:
+    type: string
+    default: ""
+    description: An extended regular expression the picked process's command line matches; empty matches every process.
+  pid:
+    type: integer
+    default: 0
+    description: The pid, in the container's namespace, of the process to pick; 0 picks by match.
+  skip_init:
+    type: boolean
+    default: true
+    description: Never pick the container's init (its pid 1), whose loss is the container's.
+  choose:
+    type: string
+    default: random
+    description: Which of the matching processes, first, last or random (by pid order).
+  signal:
+    type: string
+    default: KILL
+    description: The signal sent, by name (KILL, TERM, SEGV, ABRT).
+  settle_s:
+    type: integer
+    default: 10
+    description: How long after the kill the probe waits before it reads the pod.
+duration_s: 0
+expected_s: 90
+timeouts:
+  inject_s: 60
+  heal_s: 10
+  probe_s: 240
+  probe_interval_s: 2
+requires: [kind, docker]

@@ -74,9 +74,22 @@ impl From<UnknownDiscriminant> for ReplCodecError {
 /// Deterministic: same frame → identical bytes. A string, a body or an index
 /// list longer than msgpack's 32-bit length is [`ReplCodecError::TooLong`].
 pub fn encode_frame(frame: &Frame) -> Result<Vec<u8>, ReplCodecError> {
-    let mut enc = Encoder(ByteBuf::new());
-    enc.frame(frame)?;
-    Ok(enc.0.into_vec())
+    let mut out = Vec::new();
+    encode_frame_onto(frame, &mut out)?;
+    Ok(out)
+}
+
+/// Append the bytes [`encode_frame`] makes of `frame` to `out`, with no
+/// buffer of their own. On an error `out` is left as it was.
+pub fn encode_frame_onto(frame: &Frame, out: &mut Vec<u8>) -> Result<(), ReplCodecError> {
+    let start = out.len();
+    let mut enc = Encoder(ByteBuf::from_vec(std::mem::take(out)));
+    let encoded = enc.frame(frame);
+    *out = enc.0.into_vec();
+    if encoded.is_err() {
+        out.truncate(start);
+    }
+    encoded
 }
 
 /// The msgpack writes of one frame, over a buffer whose writes cannot fail;
@@ -136,8 +149,8 @@ impl Encoder {
 
     fn frame(&mut self, frame: &Frame) -> Result<(), ReplCodecError> {
         match frame {
-            Frame::PullRequest { proto_ver, caller, identity, partition, since } => {
-                self.array(7, "PullRequest")?;
+            Frame::PullRequest { proto_ver, caller, server, identity, partition, since } => {
+                self.array(8, "PullRequest")?;
                 self.uint(tag::PULL_REQUEST);
                 self.uint(u64::from(*proto_ver));
                 self.str(caller, "caller")?;
@@ -145,6 +158,7 @@ impl Encoder {
                 self.uint(u64::from(partition.as_u8()));
                 self.uint(since.gen);
                 self.uint(since.counter);
+                self.str(server, "server")?;
             }
             Frame::Data {
                 at,
@@ -159,8 +173,9 @@ impl Encoder {
                 body,
                 answered,
                 incarnation,
+                discharged,
             } => {
-                self.array(14, "Data")?;
+                self.array(15, "Data")?;
                 self.uint(tag::DATA);
                 self.uint(at.gen);
                 self.uint(at.counter);
@@ -181,12 +196,14 @@ impl Encoder {
                 }
                 self.bool(*answered);
                 self.opt_str(incarnation.as_deref(), "incarnation")?;
+                self.bool(*discharged);
             }
-            Frame::Noop { at } => {
-                self.array(3, "Noop")?;
+            Frame::Noop { at, router_age_ms } => {
+                self.array(4, "Noop")?;
                 self.uint(tag::NOOP);
                 self.uint(at.gen);
                 self.uint(at.counter);
+                self.uint(*router_age_ms);
             }
             Frame::ResetToBootstrap { reason } => {
                 self.array(2, "ResetToBootstrap")?;
@@ -254,21 +271,24 @@ fn expect_len(got: u32, want: u32, frame: &'static str) -> Result<(), ReplCodecE
     Ok(())
 }
 
-/// A `PullRequest` of 7 elements, or the 6 of a v4 one with no `identity`:
-/// a server reads an older peer's version to refuse it.
+/// A `PullRequest` of 8 elements, the 7 of a v9 one with no `server`, or the
+/// 6 of a v4 one with no `identity` either: a server reads an older peer's
+/// version to refuse it.
 fn decode_pull_request(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {
-    if len != 6 {
-        expect_len(len, 7, "PullRequest")?;
+    if len != 6 && len != 7 {
+        expect_len(len, 8, "PullRequest")?;
     }
     let proto_ver = read_u16(rd, "proto_ver")?;
     let caller = read_str(rd, "caller")?;
-    let identity = if len == 7 { read_opt_str(rd, "identity")? } else { None };
+    let identity = if len >= 7 { read_opt_str(rd, "identity")? } else { None };
     let partition = Partition::from_u8(read_u8(rd, "partition")?)?;
     let since_gen = read_u64(rd, "since_gen")?;
     let since_counter = read_u64(rd, "since_counter")?;
+    let server = if len == 8 { read_str(rd, "server")? } else { String::new() };
     Ok(Frame::PullRequest {
         proto_ver,
         caller,
+        server,
         identity,
         partition,
         since: Watermark::new(since_gen, since_counter),
@@ -276,7 +296,7 @@ fn decode_pull_request(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError
 }
 
 fn decode_data(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {
-    expect_len(len, 14, "Data")?;
+    expect_len(len, 15, "Data")?;
     let gen = read_u64(rd, "gen")?;
     let counter = read_u64(rd, "counter")?;
     let op = Op::from_u8(read_u8(rd, "op")?)?;
@@ -298,6 +318,7 @@ fn decode_data(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {
     let body = read_opt_bin(rd, "body")?;
     let answered = read_bool(rd, "answered")?;
     let incarnation = read_opt_str(rd, "incarnation")?;
+    let discharged = read_bool(rd, "discharged")?;
     Ok(Frame::Data {
         at: Watermark::new(gen, counter),
         op,
@@ -311,14 +332,16 @@ fn decode_data(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {
         body,
         answered,
         incarnation,
+        discharged,
     })
 }
 
 fn decode_noop(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {
-    expect_len(len, 3, "Noop")?;
+    expect_len(len, 4, "Noop")?;
     let gen = read_u64(rd, "gen")?;
     let counter = read_u64(rd, "counter")?;
-    Ok(Frame::Noop { at: Watermark::new(gen, counter) })
+    let router_age_ms = read_u64(rd, "router_age_ms")?;
+    Ok(Frame::Noop { at: Watermark::new(gen, counter), router_age_ms })
 }
 
 fn decode_position(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {

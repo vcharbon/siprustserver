@@ -16,8 +16,12 @@ import * as Schema from "effect/Schema"
 import { format, formatLine } from "./canonical.js"
 import { STRICT } from "./strict.js"
 
-/** How a confronted difference classifies against a lane's rule lists. */
-export const RecordClass = Schema.Literals(["accepted", "known-bug", "unlisted", "unknown"])
+/**
+ * How a confronted difference classifies against a lane's rule lists, and for
+ * a header row the lane's system declares in its header-delta file,
+ * `declared`: visible, and passing.
+ */
+export const RecordClass = Schema.Literals(["accepted", "known-bug", "declared", "unlisted", "unknown"])
 export type RecordClass = typeof RecordClass.Type
 
 /** Whether classification decides the run's exit or only lands on the record. */
@@ -55,7 +59,7 @@ export const ConfrontationRecord = Schema.Struct({
   class: RecordClass,
   /** The rule that named the difference; empty when none matched. */
   rule: Schema.String,
-  /** The ticket a `known-bug` waits on; empty otherwise. */
+  /** The ticket a `known-bug`, or a `declared` row's declaration, waits on; empty otherwise. */
   ticket: Schema.String
 })
 export interface ConfrontationRecord extends Schema.Schema.Type<typeof ConfrontationRecord> {}
@@ -63,7 +67,7 @@ export interface ConfrontationRecord extends Schema.Schema.Type<typeof Confronta
 /**
  * The per-run classification summary, as `classification.json` beside the
  * bundle. `passed` is the classification verdict alone — whether every record
- * is `accepted` or `known-bug` — which only an enforce-mode driver folds into
+ * passes ({@link recordPasses}) — which only an enforce-mode driver folds into
  * the cell outcome.
  */
 export const ClassificationSummary = Schema.Struct({
@@ -73,6 +77,8 @@ export const ClassificationSummary = Schema.Struct({
   records: Schema.Int,
   accepted: Schema.Int,
   known_bug: Schema.Int,
+  /** The `declared` records; absent on a summary written before the class existed. */
+  declared: Schema.optionalKey(Schema.Int),
   unlisted: Schema.Int,
   unknown: Schema.Int,
   /** Receptions whose captured reference was found and compared. */
@@ -104,9 +110,15 @@ export const parseConfrontationLines = (text: string): ReadonlyArray<Confrontati
     .filter((line) => line.trim().length > 0)
     .map((line) => decodeConfrontationRecordSync(JSON.parse(line) as unknown))
 
-/** Whether a record is `accepted` or `known-bug`: a difference a lane rule answers for. */
-export const recordPasses = (record: ConfrontationRecord): boolean =>
-  record.class === "accepted" || record.class === "known-bug"
+/** Whether a class is `accepted`, `known-bug` or `declared`: a difference a lane rule or declaration answers for. */
+export const classPasses = (cls: RecordClass): boolean => cls === "accepted" || cls === "known-bug" || cls === "declared"
+
+/** Whether a record's class passes ({@link classPasses}). */
+export const recordPasses = (record: ConfrontationRecord): boolean => classPasses(record.class)
+
+/** The header rows no lane rule or declaration answers for, in record order. */
+export const failingHeaders = (records: ReadonlyArray<ConfrontationRecord>): ReadonlyArray<ConfrontationRecord> =>
+  records.filter((r) => r.kind === "header" && !recordPasses(r))
 
 /** The classification verdict: no record is `unlisted` or `unknown`. */
 export const recordsPass = (records: ReadonlyArray<ConfrontationRecord>): boolean => records.every(recordPasses)

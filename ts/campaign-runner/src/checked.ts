@@ -31,7 +31,8 @@ export const CLEANUP_GATE: Checked = {
   anchor: "post-run cleanup",
   field: "sut.reaped",
   op: "reaped",
-  expected: "every call removed"
+  expected: "every call removed",
+  line: "cleanup"
 }
 
 /** The RFC audit: no finding of the cell's wire gates it. */

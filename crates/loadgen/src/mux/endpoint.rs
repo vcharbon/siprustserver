@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use rfc_rules::loss::Fate;
 use scenario_harness::claim::ClaimRule;
 use scenario_harness::legpick::LegPicker;
 use sip_message::preparse::is_invite_request_buffer;
@@ -23,12 +24,14 @@ use tokio::time::Instant;
 use super::datagram::Datagram;
 use super::late_answer::SentAnswers;
 use super::late_final::SentInvites;
+use super::late_request::SentRequests;
 use super::loss::{DropDir, DropModel, TargetedDrop};
+use super::registry::Released;
 use super::retransmit::CallTxns;
 use super::routing::BindDecl;
 use super::rtt::RttSink;
 use super::tally::CallTally;
-use super::taps::{DepartureTap, Dir, LossTap, Taps, WireTap};
+use super::taps::{CopyTap, Lane, Taps, WireTap};
 use super::{
     CallGate, CallSlot, Delivery, Key, MuxCore, MuxSocket, ReceiverEntry, Role, RELEASE_HOLD,
 };
@@ -65,10 +68,8 @@ pub struct MuxNetwork {
     pub(super) tally: Option<Arc<CallTally>>,
     /// The call's wire tap; `None` = not watched.
     pub(super) wire_tap: Option<WireTap>,
-    /// The call's loss tap; `None` = drops are only counted.
-    pub(super) loss_tap: Option<LossTap>,
-    /// The call's departure tap; `None` = departures are not watched.
-    pub(super) departure_tap: Option<DepartureTap>,
+    /// The call's copy tap; `None` = drops are only counted.
+    pub(super) copy_tap: Option<Arc<dyn CopyTap>>,
     /// The retransmit engine of every endpoint bound on this network.
     pub(super) engines: Mutex<Vec<Arc<CallTxns>>>,
 }
@@ -136,13 +137,13 @@ impl SignalingNetwork for MuxNetwork {
             DropModel::new(self.drop_rate, seed, drop_nth).with_faults(self.faults, !seed),
         );
         let leg = uas.as_ref().map(|(label, _)| label.as_str());
+        let lane = Lane::new(opts.addr, opts.lane_label.as_deref(), leg);
         let taps = Taps::new(
             self.rtt_sink.clone(),
             self.tally.clone(),
             self.wire_tap.clone(),
-            self.loss_tap.clone(),
-            self.departure_tap.clone(),
-            leg,
+            self.copy_tap.clone(),
+            lane,
         );
         let txns = self.retransmit.then(|| {
             Arc::new(CallTxns::new(
@@ -157,6 +158,7 @@ impl SignalingNetwork for MuxNetwork {
             self.engines.lock().unwrap().push(txns.clone());
         }
         let answers = Arc::new(SentAnswers::default());
+        let invites = Arc::new(SentInvites::default());
 
         if let Some((label, claim)) = uas {
             let claim_mode = claim.is_some();
@@ -241,6 +243,7 @@ impl SignalingNetwork for MuxNetwork {
                 txns: txns.clone(),
                 taps: taps.clone(),
                 answers: answers.clone(),
+                invites: invites.clone(),
                 claim,
                 claimed: false,
             });
@@ -263,9 +266,11 @@ impl SignalingNetwork for MuxNetwork {
             drop,
             txns,
             taps,
-            invites: (role == Role::Caller).then(Default::default),
+            invites: Some(invites),
             answers,
+            requests: SentRequests::default(),
             sendtap: OnceLock::new(),
+            options_after_release: OnceLock::new(),
         }))
     }
 
@@ -319,8 +324,14 @@ struct MuxEndpoint {
     /// The finals this endpoint's agent sent; handed to the registry on
     /// `Drop` so a retransmitted request still draws its answer.
     answers: Arc<SentAnswers>,
+    /// The non-INVITE requests this endpoint's agent sent; handed to the
+    /// registry on `Drop` so a late final to one is still absorbed.
+    requests: SentRequests,
     /// The recording's send tap, told of each send the loss model drops.
     sendtap: OnceLock<SendTap>,
+    /// How long, once released, an in-dialog `OPTIONS` on this endpoint's
+    /// dialogs still draws a `200` ([`UdpEndpoint::answer_options_after_release`]).
+    options_after_release: OnceLock<Duration>,
 }
 
 impl MuxEndpoint {
@@ -349,25 +360,7 @@ impl MuxEndpoint {
             }
         }
         if let Some(cid) = d.id().call_id {
-            // Lock order: registry, then keyset (as the demux and `Drop`).
-            let mut g = self.mux.reg.lock().unwrap();
-            let mut keys = self.keyset.lock().unwrap();
-            if !keys.iter().any(|k| matches!(k, Key::CallId(c) if **c == *cid)) {
-                let cid: Arc<str> = cid.into();
-                g.by_call_id.insert(
-                    cid.clone(),
-                    Delivery {
-                        caller: true,
-                        queue: self.queue.clone(),
-                        drop: self.drop.clone(),
-                        txns: self.txns.clone(),
-                        taps: self.taps.clone(),
-                        invites: self.invites.clone(),
-                        answers: self.answers.clone(),
-                    },
-                );
-                keys.push(Key::CallId(cid));
-            }
+            self.own_call_id(cid);
         }
         if invite {
             self.invite_sent.store(true, Ordering::Relaxed);
@@ -377,22 +370,44 @@ impl MuxEndpoint {
         }
         Ok(())
     }
+
+    /// Demux what arrives on `cid` to this endpoint, which minted it. Locks
+    /// the registry, then the keyset, in the order the demux and `Drop` take.
+    fn own_call_id(&self, cid: &str) {
+        let mut g = self.mux.reg.lock().unwrap();
+        let mut keys = self.keyset.lock().unwrap();
+        if !keys.iter().any(|k| matches!(k, Key::CallId(c) if **c == *cid)) {
+            let cid: Arc<str> = cid.into();
+            g.by_call_id.insert(
+                cid.clone(),
+                Delivery {
+                    caller: true,
+                    queue: self.queue.clone(),
+                    drop: self.drop.clone(),
+                    txns: self.txns.clone(),
+                    taps: self.taps.clone(),
+                    invites: self.invites.clone(),
+                    answers: self.answers.clone(),
+                },
+            );
+            keys.push(Key::CallId(cid));
+        }
+    }
 }
 
 #[async_trait]
 impl UdpEndpoint for MuxEndpoint {
     /// One datagram out, through the call's loss model and network faults. A
     /// duplicated or held-back copy leaves from a detached task, the fabric
-    /// recording it when sent. Only responses and ACKs are held back: a request
-    /// would meet the 500 a request behind a later CSeq draws (RFC 3261
-    /// §12.2.2), and a reliable provisional owes a PRACK by its arrival before
-    /// the final (RFC 3262 §4), which its lane, recording the send, cannot
-    /// tell. A held-back unreliable provisional is told lost: its taker may
-    /// discard it after the final.
+    /// recording it when sent. A load UA's datagram is held back only where
+    /// [`sip_net_testkit::holdable`] allows; the mux holds no datagram the SUT
+    /// sends. The copy tap is told each send's fate as it is handed over, and
+    /// a held copy's departure, and a duplicate's, when it leaves.
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
         let d = Datagram::sniff(buf);
         let dropped = {
             self.register_dialog(&d)?;
+            self.register_stray(&d);
             // Record the outbound message in the retransmit engine BEFORE the
             // loss check: a dropped request is exactly what the resender must
             // recover, and the resender re-applies the same loss model on every
@@ -404,21 +419,22 @@ impl UdpEndpoint for MuxEndpoint {
                 invites.on_outbound(&d, dst);
             }
             self.answers.on_outbound(&d, self.taps.as_deref());
+            self.requests.on_outbound(&d);
             // A round trip runs from the first transmission attempt, lost or not.
             if let Some(taps) = &self.taps {
-                taps.on_outbound(&d, Instant::now());
+                taps.on_outbound(&d, dst, Instant::now());
             }
             // Simulated loss: report success (the txn believes it sent) but never
             // put the datagram on the wire — the SUT never sees it, so only
             // auto-retransmit recovers the call. The targeted OUTBOUND drop fires
             // here too (a deterministic single-shot the engine's Timer-E resend
             // then heals).
-            self.drop.drops() || self.drop.targeted_hit(d.id(), DropDir::Outbound)
+            self.drop.drops(d.id()) || self.drop.targeted_hit(d.id(), DropDir::Outbound)
         };
         if dropped {
             self.mux.stats.dropped_out.fetch_add(1, Ordering::Relaxed);
             self.sendtap.get().inspect(|tap| tap(buf, dst, SendNote::LossModel));
-            self.taps.iter().for_each(|t| t.on_lost(Dir::Out, &d));
+            self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Lost));
             return Ok(());
         }
         let later = |after: std::time::Duration| {
@@ -427,7 +443,7 @@ impl UdpEndpoint for MuxEndpoint {
             let bytes = buf.to_vec();
             tokio::spawn(async move {
                 tokio::time::sleep(after).await;
-                taps.iter().for_each(|t| t.on_departed(&bytes));
+                taps.iter().for_each(|t| t.on_departed(&bytes, dst));
                 let _ = endpoint.as_ref().send_to(&bytes, dst).await;
             });
         };
@@ -435,18 +451,14 @@ impl UdpEndpoint for MuxEndpoint {
             self.mux.stats.note_copy(d.id());
             later(after);
         }
-        let reliable_ring = d.id().reliable && d.id().status.is_some_and(|s| s < 200);
-        let holdable = (d.id().status.is_some() && !reliable_ring) || d.id().method == Some("ACK");
-        if let Some(after) = self.drop.held_for().filter(|_| holdable) {
+        let holdable = sip_net_testkit::holdable(d.id(), false);
+        if let Some(after) = self.drop.held_for(d.id(), holdable) {
             self.mux.stats.note_copy(d.id());
-            let ring = d.id().status.is_some_and(|s| (101..200).contains(&s)) && !d.id().reliable;
-            if ring {
-                self.taps.iter().for_each(|t| t.on_lost(Dir::Out, &d));
-            }
+            self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Held));
             later(after);
             return Ok(());
         }
-        self.taps.iter().for_each(|t| t.on_departed(buf));
+        self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Delivered));
         self.mux.endpoint.as_ref().send_to(buf, dst).await
     }
 
@@ -480,6 +492,12 @@ impl UdpEndpoint for MuxEndpoint {
         let _ = self.sendtap.set(tap);
         true
     }
+
+    /// The first hold asked for is kept.
+    fn answer_options_after_release(&self, hold: Duration) -> bool {
+        let _ = self.options_after_release.set(hold);
+        true
+    }
 }
 
 impl Drop for MuxEndpoint {
@@ -488,8 +506,15 @@ impl Drop for MuxEndpoint {
         // leg's Call-ID into its keyset under the registry lock).
         let mut g = self.mux.reg.lock().unwrap();
         let keys: Vec<Key> = self.keyset.lock().unwrap().drain(..).collect();
-        let held = |c: &str| (self.invites.as_ref().and_then(|i| i.take(c)), self.answers.take(c));
-        g.release_keys(keys, held, Instant::now() + RELEASE_HOLD, &self.mux.stats);
+        let now = Instant::now();
+        let options_until = self.options_after_release.get().map(|hold| now + *hold);
+        let held = |c: &str| Released {
+            invite: self.invites.as_ref().and_then(|i| i.take(c)),
+            answers: self.answers.take(c),
+            requests: self.requests.take(c),
+            options_until,
+        };
+        g.release_keys(keys, held, now + RELEASE_HOLD, &self.mux.stats);
         drop(g);
         self.queue.close();
         // Stop this call's resender tasks now (call ended) rather than letting them
@@ -501,5 +526,6 @@ impl Drop for MuxEndpoint {
 }
 
 mod network;
+mod stray;
 #[cfg(test)]
 mod tests;

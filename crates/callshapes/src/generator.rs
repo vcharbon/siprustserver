@@ -1,13 +1,14 @@
-//! The **call-shape generator**: the cross product of seven dimensions of a
+//! The **call-shape generator**: the cross product of eight dimensions of a
 //! forked-or-not call through a B2BUA ([`Cell`]), the RFC-legality filter over
-//! it ([`compatible`]), each cell's [`ShapePlan`] ([`plan`]), and the fixed
-//! sample a default test lane runs ([`sample`]).
+//! it ([`compatible`], [`compatible_cells`]), each cell's [`ShapePlan`]
+//! ([`plan`]), and the fixed sample a default test lane runs ([`sample`]).
 //!
 //! Every cell is a full, properly terminated call on a [`Establishment::Held`]
 //! callee: the nets that judge it (the RFC audit, the simulated UAs' dialog
 //! tables, the SUT's own checks) turn a wrong state it reaches into a failure
 //! without a rule written for that cell.
 
+use scenario_harness::actor::{CodecChange, Reoffer, Stance};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +18,7 @@ use crate::plan::{
     ByeFeed, CancelAt, DwellKnob, EarlyMethod, Establishment, ForkWinner, Forks, Hangup, Party,
     Script, ShapePlan, Stage, Teardown, Transfer,
 };
+use crate::timers::{PAST_KEEPALIVE, PAST_TIMER_F};
 
 mod sample;
 pub use sample::sample;
@@ -31,9 +33,6 @@ const FORK_TAGS: &[&str] = &["fk1", "fk2"];
 const EARLY_COUNT: u32 = 2;
 /// A short talk: well inside every SUT timer.
 const SHORT_TALK: Duration = Duration::from_secs(1);
-/// A talk past the keepalive interval a harness B2BUA runs with (30 s), so
-/// the SUT's keepalive requests reach both parties mid-call.
-const PAST_KEEPALIVE: Duration = Duration::from_secs(35);
 
 /// Who sends the in-dialog requests of the cell (the early ones and the one
 /// after the answer).
@@ -52,6 +51,11 @@ pub enum Early {
     Update,
     /// Two bodiless INFOs.
     Info,
+    /// The callee's two UPDATE offers, the first crossing the caller's PRACK
+    /// of a second reliable provisional.
+    UpdateCrossingPrack,
+    /// One UPDATE offer from each party at once.
+    UpdateGlare,
 }
 
 /// The request sent once the call is answered; a BYE there means the
@@ -68,6 +72,25 @@ pub enum AfterAnswer {
     GlareUpdate,
     /// The caller re-INVITEs while the callee UPDATEs.
     GlareMixed,
+    /// Both parties send an INFO at once (RFC 6086).
+    GlareInfo,
+    /// The sender holds the call by a send-only re-INVITE, then resumes it.
+    Hold,
+    /// The sender holds the call by an inactive UPDATE, then resumes it.
+    HoldUpdate,
+    /// The sender adds a video stream by re-INVITE, then takes it down.
+    Video,
+    /// The sender adds a video stream by UPDATE, then takes it down.
+    VideoUpdate,
+    /// The sender narrows its audio codecs to PCMU by re-INVITE, then
+    /// restores them.
+    Narrow,
+    /// The sender moves telephone-event to another payload type by UPDATE,
+    /// then restores its codecs.
+    Renumber,
+    /// The sender drops telephone-event by UPDATE and keeps PCMU and PCMA for
+    /// the rest of the call, the transfer included.
+    TrimKept,
 }
 
 /// The blind transfer (RFC 3515) the callee makes once the call is answered
@@ -103,6 +126,26 @@ pub enum Ending {
     CallerBye,
     CalleeBye,
     Cancel(CancelAt),
+    /// The caller never ACKs the answer; the system under test gives up and
+    /// BYEs both parties (RFC 3261 §13.3.1.4).
+    AckWithheld,
+    /// The caller never ACKs the answer and BYEs after the talk.
+    ByeBeforeAck,
+    /// The callee never answers the system's keepalive OPTIONS; the system
+    /// gives up on it and BYEs both parties (RFC 3261 §12.2.1.2).
+    KeepaliveUnanswered,
+    /// The caller never PRACKs the callee's reliable provisional; the callee
+    /// rejects the INVITE at 64·T1 (RFC 3262 §3).
+    PrackWithheld,
+    /// The callee never answers the caller's PRACK; the caller BYEs once every
+    /// PRACK transaction timed out (RFC 3261 §17.1.2.2).
+    PrackUnanswered,
+    /// The transferor never answers its REFER's NOTIFYs; the caller BYEs once
+    /// every NOTIFY transaction timed out (RFC 6665 §4.1.2.2).
+    NotifyUnanswered,
+    /// The party that answered the re-INVITE BYEs right after its 2xx: the
+    /// BYE and the ACK to that 2xx cross (RFC 3261 §13.3.1.4, §15).
+    ByeCrossingAck,
 }
 
 /// How long the parties talk before the teardown.
@@ -127,8 +170,9 @@ pub struct Cell {
 }
 
 const SENDERS: [Sender; 2] = [Sender::Caller, Sender::Callee];
-const EARLIES: [Early; 3] = [Early::None, Early::Update, Early::Info];
-const AFTERS: [AfterAnswer; 7] = [
+const EARLIES: [Early; 5] =
+    [Early::None, Early::Update, Early::Info, Early::UpdateCrossingPrack, Early::UpdateGlare];
+const AFTERS: [AfterAnswer; 15] = [
     AfterAnswer::Reinvite,
     AfterAnswer::Update,
     AfterAnswer::Options,
@@ -136,10 +180,18 @@ const AFTERS: [AfterAnswer; 7] = [
     AfterAnswer::GlareReinvite,
     AfterAnswer::GlareUpdate,
     AfterAnswer::GlareMixed,
+    AfterAnswer::GlareInfo,
+    AfterAnswer::Hold,
+    AfterAnswer::HoldUpdate,
+    AfterAnswer::Video,
+    AfterAnswer::VideoUpdate,
+    AfterAnswer::Narrow,
+    AfterAnswer::Renumber,
+    AfterAnswer::TrimKept,
 ];
 const WINNERS: [Winner; 4] = [Winner::Sole, Winner::First, Winner::Later, Winner::Unrung];
 const RELIABLES: [bool; 2] = [false, true];
-const ENDINGS: [Ending; 8] = [
+const ENDINGS: [Ending; 15] = [
     Ending::CallerBye,
     Ending::CalleeBye,
     Ending::Cancel(CancelAt::BeforeProvisional),
@@ -148,6 +200,13 @@ const ENDINGS: [Ending; 8] = [
     Ending::Cancel(CancelAt::AfterProvisionalThenEarlyBye),
     Ending::Cancel(CancelAt::CrossingFinal),
     Ending::Cancel(CancelAt::AfterFinal),
+    Ending::AckWithheld,
+    Ending::ByeBeforeAck,
+    Ending::KeepaliveUnanswered,
+    Ending::PrackWithheld,
+    Ending::PrackUnanswered,
+    Ending::NotifyUnanswered,
+    Ending::ByeCrossingAck,
 ];
 const TALKS: [Talk; 2] = [Talk::Short, Talk::PastKeepalive];
 const TRANSFERS: [Transferred; 7] = [
@@ -165,7 +224,10 @@ impl AfterAnswer {
     pub fn both_send(self) -> bool {
         matches!(
             self,
-            AfterAnswer::GlareReinvite | AfterAnswer::GlareUpdate | AfterAnswer::GlareMixed
+            AfterAnswer::GlareReinvite
+                | AfterAnswer::GlareUpdate
+                | AfterAnswer::GlareMixed
+                | AfterAnswer::GlareInfo
         )
     }
 }
@@ -217,14 +279,48 @@ pub fn cells() -> Vec<Cell> {
     all
 }
 
-/// Whether `cell` is a legal call, or why not.
-pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
+/// The [`compatible`] cells, in [`cells`] order, listed once per process.
+pub fn compatible_cells() -> &'static [Cell] {
+    static CELLS: std::sync::OnceLock<Vec<Cell>> = std::sync::OnceLock::new();
+    CELLS.get_or_init(|| cells().into_iter().filter(|c| compatible(c).is_ok()).collect())
+}
+
+/// Whether `cell` is a legal call, or why not: the rules a cell breaks before
+/// its plan is drawn, then those its plan breaks ([`ShapePlan::validate`]).
+pub fn compatible(cell: &Cell) -> Result<(), String> {
+    cell_rules(cell)?;
+    plan(cell, crate::shapes::default_binder()).validate().map_err(|e| e.to_string())
+}
+
+fn cell_rules(cell: &Cell) -> Result<(), &'static str> {
     let cancelled = matches!(cell.ending, Ending::Cancel(_));
     if cancelled && cell.after != AfterAnswer::Bye {
         return Err("a cancelled call has no talk phase: its only act after an answer is the BYE");
     }
     if cancelled && cell.talk != Talk::Short {
         return Err("a cancelled call has no talk phase to hold");
+    }
+    let silent = SILENT.contains(&cell.ending);
+    if silent && (cell.after != AfterAnswer::Bye || cell.talk != Talk::Short) {
+        return Err("a silent party's call plays nothing but its ending after the answer");
+    }
+    if silent && cell.transfer != Transferred::None {
+        return Err("a silent party's call ends by its silence: nothing is transferred");
+    }
+    let notify = cell.ending == Ending::NotifyUnanswered;
+    let plain = matches!(cell.transfer, Transferred::Blind | Transferred::Declined);
+    if notify && (!plain || cell.after != AfterAnswer::Bye) {
+        return Err("an unanswered NOTIFY needs a transfer with no hang-up, and nothing else");
+    }
+    if notify && cell.talk != Talk::Short {
+        return Err("an unanswered NOTIFY's call talks past its timeout on its own");
+    }
+    if cell.ending == Ending::ByeCrossingAck
+        && (cell.after != AfterAnswer::Reinvite
+            || cell.talk != Talk::Short
+            || cell.transfer != Transferred::None)
+    {
+        return Err("a BYE crossing the re-INVITE's ACK ends the call on that re-INVITE alone");
     }
     if cancelled && cell.transfer != Transferred::None {
         return Err("a cancelled call is never answered, so nothing is transferred");
@@ -234,20 +330,9 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
     {
         return Err("the transferor's early BYE ends the call: no callee is left to hang up");
     }
-    if matches!(
-        cell.ending,
-        Ending::Cancel(CancelAt::BeforeProvisional | CancelAt::CrossingProvisional)
-    ) && cell.early != Early::None
-    {
-        return Err("a CANCEL before the provisional leaves no early dialog to send on");
-    }
-    if cell.early == Early::Update && !cell.reliable {
-        return Err("RFC 3311 §5.1: an early UPDATE offer needs the INVITE's answer, \
-                    which only a reliable provisional carries");
-    }
-    if cell.early != Early::None && cell.sender == Sender::Callee && !cell.reliable {
-        return Err("RFC 3262: the callee learns the caller holds its early dialog \
-                    only from the PRACK");
+    if cell.early == Early::UpdateGlare && cell.sender == Sender::Callee {
+        return Err("both parties send the early UPDATE, so the sender is moot \
+                    (the caller's cell stands for it)");
     }
     if cell.early == Early::None && cell.after.both_send() && cell.sender == Sender::Callee {
         return Err("both parties send the request after the answer, so the sender is moot \
@@ -260,6 +345,16 @@ pub fn compatible(cell: &Cell) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+/// The endings that leave a party silent: its call plays only that ending after
+/// the answer, and no probe follows.
+const SILENT: [Ending; 5] = [
+    Ending::AckWithheld,
+    Ending::ByeBeforeAck,
+    Ending::KeepaliveUnanswered,
+    Ending::PrackWithheld,
+    Ending::PrackUnanswered,
+];
 
 /// The [`ShapePlan`] of a [`compatible`] cell, routed through `binder`.
 pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
@@ -282,6 +377,14 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         Early::Info => {
             stages.push(Stage::Early { by, method: EarlyMethod::Info, count: EARLY_COUNT })
         }
+        Early::UpdateGlare => {
+            stages.push(Stage::Early { by, method: EarlyMethod::UpdateGlare, count: 1 })
+        }
+        Early::UpdateCrossingPrack => stages.push(Stage::Early {
+            by,
+            method: EarlyMethod::UpdateCrossingPrack,
+            count: EARLY_COUNT,
+        }),
     }
     let glare = |caller, callee| Stage::Glare { caller, callee };
     let (reinvite, update) = (Script::Reinvite { n: 1 }, Script::UpdatePostConnect);
@@ -289,6 +392,21 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         AfterAnswer::Reinvite => Some(reinvite),
         AfterAnswer::Update => Some(update),
         AfterAnswer::Options => Some(Script::Ping),
+        AfterAnswer::Hold => Some(Script::Hold { stance: Stance::SendOnly, by: Reoffer::Reinvite }),
+        AfterAnswer::HoldUpdate => {
+            Some(Script::Hold { stance: Stance::Inactive, by: Reoffer::Update })
+        }
+        AfterAnswer::Video => Some(Script::Video { by: Reoffer::Reinvite }),
+        AfterAnswer::VideoUpdate => Some(Script::Video { by: Reoffer::Update }),
+        AfterAnswer::Narrow => {
+            Some(Script::Codecs { change: CodecChange::Narrow, by: Reoffer::Reinvite })
+        }
+        AfterAnswer::Renumber => {
+            Some(Script::Codecs { change: CodecChange::Renumber, by: Reoffer::Update })
+        }
+        AfterAnswer::TrimKept => {
+            Some(Script::CodecsKept { change: CodecChange::Trim, by: Reoffer::Update })
+        }
         AfterAnswer::Bye => None,
         AfterAnswer::GlareReinvite => {
             stages.push(glare(reinvite, reinvite));
@@ -300,6 +418,10 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         }
         AfterAnswer::GlareMixed => {
             stages.push(glare(reinvite, update));
+            None
+        }
+        AfterAnswer::GlareInfo => {
+            stages.push(glare(Script::Info, Script::Info));
             None
         }
     };
@@ -330,6 +452,17 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         Ending::CallerBye => Teardown::CallerBye { after: talk, feed: ByeFeed::NoFeed },
         Ending::CalleeBye => Teardown::CalleeBye { after: talk },
         Ending::Cancel(at) => Teardown::Cancel(at),
+        Ending::AckWithheld => Teardown::AckWithheld { bye: None },
+        Ending::ByeBeforeAck => Teardown::AckWithheld { bye: Some(talk) },
+        Ending::KeepaliveUnanswered => Teardown::KeepaliveUnanswered,
+        Ending::PrackWithheld => Teardown::PrackWithheld,
+        Ending::PrackUnanswered => {
+            Teardown::PrackUnanswered { after: DwellKnob::Fixed(PAST_TIMER_F) }
+        }
+        Ending::NotifyUnanswered => {
+            Teardown::NotifyUnanswered { after: DwellKnob::Fixed(PAST_TIMER_F) }
+        }
+        Ending::ByeCrossingAck => Teardown::ReinviteAnswererBye,
     };
     ShapePlan {
         id: "generated_cell",
@@ -340,6 +473,51 @@ pub fn plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
         ringing_gate: false,
         stamp_connected: false,
     }
+}
+
+/// Whether a call ending with `ending` sends no probe: a silent party's, an
+/// unanswered NOTIFY's, and one whose BYE must follow its re-INVITE's ACK at
+/// once.
+fn unprobed(ending: Ending) -> bool {
+    SILENT.contains(&ending) || matches!(ending, Ending::NotifyUnanswered | Ending::ByeCrossingAck)
+}
+
+/// [`plan`] with a probe ([`Script::Ping`]) from each party after the answer
+/// and after each episode the call plays on its dialog (a script other than a
+/// probe, or a glare),
+/// up to a transfer, which moves the dialog. A cancelled call is unanswered,
+/// and a silent party's call plays only its ending after the answer: neither
+/// probes.
+pub fn probed_plan(cell: &Cell, binder: Arc<dyn RouteBinder>) -> ShapePlan {
+    let mut plan = plan(cell, binder);
+    let unprobed = unprobed(cell.ending);
+    if matches!(cell.ending, Ending::Cancel(_)) || unprobed {
+        return plan;
+    }
+    let probes = || [Stage::Script(Script::Ping), Stage::Callee(Script::Ping)];
+    let mut stages = Vec::new();
+    let (mut answered, mut moved) = (false, false);
+    for stage in plan.stages {
+        let early = matches!(stage, Stage::Early { .. });
+        if !early && !answered {
+            answered = true;
+            stages.extend(probes());
+        }
+        moved |= matches!(stage, Stage::Transfer(_));
+        let probe = matches!(stage, Stage::Script(Script::Ping) | Stage::Callee(Script::Ping));
+        let episode = !moved
+            && !probe
+            && matches!(stage, Stage::Script(_) | Stage::Callee(_) | Stage::Glare { .. });
+        stages.push(stage);
+        if episode {
+            stages.extend(probes());
+        }
+    }
+    if !answered {
+        stages.extend(probes());
+    }
+    plan.stages = stages;
+    plan
 }
 
 impl fmt::Display for Cell {
@@ -354,6 +532,8 @@ impl fmt::Display for Cell {
             Early::None => "none",
             Early::Update => "update",
             Early::Info => "info",
+            Early::UpdateCrossingPrack => "update-x-prack",
+            Early::UpdateGlare => "update-glare",
         };
         let after = match self.after {
             AfterAnswer::Reinvite => "reinvite",
@@ -362,7 +542,15 @@ impl fmt::Display for Cell {
             AfterAnswer::Bye => "bye",
             AfterAnswer::GlareReinvite => "glare-reinvite",
             AfterAnswer::GlareUpdate => "glare-update",
+            AfterAnswer::GlareInfo => "glare-info",
             AfterAnswer::GlareMixed => "glare-mixed",
+            AfterAnswer::Hold => "hold",
+            AfterAnswer::HoldUpdate => "hold-update",
+            AfterAnswer::Video => "video",
+            AfterAnswer::VideoUpdate => "video-update",
+            AfterAnswer::Narrow => "narrow",
+            AfterAnswer::Renumber => "renumber",
+            AfterAnswer::TrimKept => "trim-kept",
         };
         let winner = match self.winner {
             Winner::Sole => "sole",
@@ -380,6 +568,13 @@ impl fmt::Display for Cell {
             Ending::Cancel(CancelAt::AfterProvisionalThenEarlyBye) => "cancel-then-early-bye",
             Ending::Cancel(CancelAt::CrossingFinal) => "cancel-crossing-final",
             Ending::Cancel(CancelAt::AfterFinal) => "cancel-after-final",
+            Ending::AckWithheld => "ack-withheld",
+            Ending::ByeBeforeAck => "bye-before-ack",
+            Ending::KeepaliveUnanswered => "keepalive-unanswered",
+            Ending::PrackWithheld => "prack-withheld",
+            Ending::PrackUnanswered => "prack-unanswered",
+            Ending::NotifyUnanswered => "notify-unanswered",
+            Ending::ByeCrossingAck => "bye-crossing-ack",
         };
         let talk = match self.talk {
             Talk::Short => "short",
@@ -410,14 +605,64 @@ mod tests {
     use super::*;
     use crate::shapes::default_binder;
 
-    /// The cross product, and every compatible cell compiles to a valid plan.
+    /// The cross product, the count of its legal cells, and a plan the
+    /// parties may refuse a renegotiation on exactly where nothing is
+    /// transferred.
     #[test]
-    fn every_compatible_cell_is_a_valid_plan() {
+    fn the_cross_product_holds_its_legal_cells() {
         let all = cells();
-        assert_eq!(all.len(), 2 * 3 * AFTERS.len() * 4 * 2 * 8 * 2 * TRANSFERS.len());
-        for cell in all.iter().filter(|c| compatible(c).is_ok()) {
-            plan(cell, default_binder()).validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
+        let n = 2 * EARLIES.len() * AFTERS.len() * 4 * 2 * ENDINGS.len() * 2 * TRANSFERS.len();
+        assert_eq!(all.len(), n);
+        assert_eq!(compatible_cells().len(), COMPATIBLE_CELLS);
+        for cell in compatible_cells() {
+            let refusable = plan(cell, default_binder()).refusable();
+            assert_eq!(refusable, cell.transfer == Transferred::None, "{cell}");
         }
+    }
+
+    const COMPATIBLE_CELLS: usize = 16506;
+
+    /// Each party probes once answered and after each episode on its dialog,
+    /// never after a transfer moved it, and a cancelled call or one whose ACK
+    /// is withheld probes nothing.
+    #[test]
+    fn a_probed_plan_probes_after_the_answer_and_each_episode() {
+        let kind = |s: &Stage| match s {
+            Stage::Script(Script::Ping) | Stage::Callee(Script::Ping) => 'p',
+            Stage::Early { .. } => 'e',
+            Stage::Transfer(_) => 't',
+            Stage::Script(_) | Stage::Callee(_) | Stage::Glare { .. } => 's',
+        };
+        let mut seen = HashSet::new();
+        for cell in cells().iter().filter(|c| compatible(c).is_ok()) {
+            let probed = probed_plan(cell, default_binder());
+            probed.validate().unwrap_or_else(|e| panic!("{cell}: {e:?}"));
+            let bare: String = plan(cell, default_binder()).stages.iter().map(kind).collect();
+            let got: String = probed.stages.iter().map(kind).collect();
+            let unprobed = unprobed(cell.ending);
+            let want = if matches!(cell.ending, Ending::Cancel(_)) || unprobed {
+                bare.clone()
+            } else {
+                let early = bare.chars().take_while(|c| *c == 'e').count();
+                let (head, tail) = bare.split_at(early);
+                let mut moved = false;
+                let tail: String = tail
+                    .chars()
+                    .map(|c| {
+                        moved |= c == 't';
+                        if c == 's' && !moved {
+                            "spp".to_string()
+                        } else {
+                            c.to_string()
+                        }
+                    })
+                    .collect();
+                format!("{head}pp{tail}")
+            };
+            assert_eq!(got, want, "{cell}");
+            seen.insert(got);
+        }
+        assert!(seen.iter().any(|s| s.contains("sppt")), "a probe precedes a transfer");
     }
 
     /// The sample starts with the reality-check cell, holds every value of
@@ -427,7 +672,7 @@ mod tests {
         let sample = sample();
         assert_eq!(sample[0], CALLEE_EARLY_UPDATES_THEN_REINVITE);
         assert!(sample.iter().all(|c| compatible(c).is_ok()));
-        for dim in 0..7 {
+        for dim in 0..coordinates(&sample[0]).len() {
             let legal: HashSet<usize> = cells()
                 .iter()
                 .filter(|c| compatible(c).is_ok())
@@ -442,6 +687,6 @@ mod tests {
     #[test]
     fn an_unreliable_early_update_is_refused() {
         let cell = Cell { reliable: false, ..CALLEE_EARLY_UPDATES_THEN_REINVITE };
-        assert!(compatible(&cell).unwrap_err().starts_with("RFC 3311 §5.1"));
+        assert!(compatible(&cell).unwrap_err().contains("RFC 3311 §5.1"));
     }
 }

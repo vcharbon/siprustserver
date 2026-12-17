@@ -47,6 +47,11 @@ class Executor(Protocol):
         timeout_s: float = 60,
     ) -> ProcResult: ...
 
+    def run_to_file(self, argv: list[str], dest: Path, *, timeout_s: float = 60) -> ProcResult:
+        """`run` with the process's stdout written to `dest` as it comes, never
+        held in memory: the result's `stdout` is empty."""
+        ...
+
     def http(
         self, method: str, url: str, body: bytes | None = None, timeout_s: float = 10, content_type: str = OCTETS
     ) -> HttpResult: ...
@@ -93,9 +98,23 @@ class RealExecutor:
             )
         except OSError as e:
             return ProcResult(rc=127, stdout="", stderr=str(e))
+        return self._wait(proc, timeout_s)
+
+    def run_to_file(self, argv: list[str], dest: Path, *, timeout_s: float = 60) -> ProcResult:
+        with dest.open("wb") as out:
+            try:
+                proc = subprocess.Popen(
+                    argv, stdout=out, stderr=subprocess.PIPE, text=True, start_new_session=True
+                )
+            except OSError as e:
+                return ProcResult(rc=127, stdout="", stderr=str(e))
+            res = self._wait(proc, timeout_s)
+        return ProcResult(rc=res.rc, stdout="", stderr=res.stderr, timed_out=res.timed_out)
+
+    def _wait(self, proc: subprocess.Popen[str], timeout_s: float) -> ProcResult:
         try:
             out, err = proc.communicate(timeout=timeout_s)
-            return ProcResult(rc=proc.returncode, stdout=out, stderr=err)
+            return ProcResult(rc=proc.returncode, stdout=out or "", stderr=err)
         except subprocess.TimeoutExpired:
             _kill_group(proc.pid, signal.SIGTERM)
             try:
@@ -103,7 +122,7 @@ class RealExecutor:
             except subprocess.TimeoutExpired:
                 _kill_group(proc.pid)
                 out, err = proc.communicate()
-            return ProcResult(rc=proc.returncode, stdout=out, stderr=err, timed_out=True)
+            return ProcResult(rc=proc.returncode, stdout=out or "", stderr=err, timed_out=True)
         except BaseException:
             _kill_group(proc.pid)
             proc.wait()
@@ -180,6 +199,12 @@ class FakeExecutor:
     ) -> ProcResult:
         got = self._answer(Call(kind="run", argv=list(argv), env=dict(env or {})))
         return got if isinstance(got, ProcResult) else ProcResult(rc=0, stdout="", stderr="")
+
+    def run_to_file(self, argv: list[str], dest: Path, *, timeout_s: float = 60) -> ProcResult:
+        """The answer's `stdout` lands in `dest`, as a real process's would."""
+        res = self.run(argv, timeout_s=timeout_s)
+        dest.write_text(res.stdout)
+        return ProcResult(rc=res.rc, stdout="", stderr=res.stderr, timed_out=res.timed_out)
 
     def http(
         self, method: str, url: str, body: bytes | None = None, timeout_s: float = 10, content_type: str = OCTETS

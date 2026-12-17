@@ -10,8 +10,9 @@
 //! not resolve included) *or* the breaker open *or* a non-200 status maps to
 //! `Unavailable`. An admit runs on a call's turn under the fail-open budget;
 //! a refresh runs off every call, in the worker's refresh batch, and a
-//! release off every call, in the worker's release queue, each under its own
-//! longer budget, since no call waits on either. The client's health
+//! release off every call, in the worker's release queue, over a client of
+//! its own when given one, each under its own longer budget, since no call
+//! waits on either. The client's health
 //! ([`CallLimiter::health`]) is its breaker; each probe is counted as a
 //! health request, and a probe's valid answer states the limiter's lease.
 //! Every admit, refresh and health answer states the limiter's lease, which
@@ -64,6 +65,10 @@ pub const HEALTH_PATH: &str = "/v1/health";
 /// HTTP-backed limiter client over a pluggable transport.
 pub struct HttpCallLimiter {
     endpoint: Arc<Endpoint>,
+    /// The client releases go through when they have one of their own
+    /// ([`with_release_client`](Self::with_release_client)), the endpoint's
+    /// otherwise.
+    releases: Option<BackendClient>,
     /// The admit and health budget.
     timeout: Duration,
     refresh_timeout: Duration,
@@ -125,12 +130,13 @@ impl Endpoint {
     /// for its whole budget — is no request: it is counted as a failure only.
     async fn call(
         &self,
+        client: &BackendClient,
         op: LimiterOp,
         req: HttpRequest,
         keys: usize,
         budget: Duration,
     ) -> Option<HttpResponse> {
-        let answer = self.client.attempt(req, budget).await;
+        let answer = client.attempt(req, budget).await;
         if !matches!(answer, Err(AttemptError::BreakerOpen | AttemptError::Saturated)) {
             self.sent(op, keys);
         }
@@ -213,10 +219,22 @@ impl HttpCallLimiter {
         }));
         Self {
             endpoint,
+            releases: None,
             timeout,
             refresh_timeout: DEFAULT_REFRESH_TIMEOUT,
             release_timeout: DEFAULT_RELEASE_TIMEOUT,
         }
+    }
+
+    /// The same client with its releases sent through `releases`, a client
+    /// of the same limiter with a target, connections and breaker of its
+    /// own: a release sent from another runtime than the admits' never rides
+    /// a connection, nor waits on a lookup, that runtime drives. Its
+    /// requests and failures are reported as the endpoint's; its breaker's
+    /// probes are not reported.
+    pub fn with_release_client(mut self, releases: BackendClient) -> Self {
+        self.releases = Some(releases);
+        self
     }
 
     /// The same client with `refresh_timeout` as its refresh budget.
@@ -251,7 +269,12 @@ impl HttpCallLimiter {
         budget: Duration,
     ) -> Option<HttpResponse> {
         let bytes = serde_json::to_vec(body).ok()?;
-        let resp = self.endpoint.call(op, HttpRequest::post(path, bytes), keys, budget).await?;
+        let client = match (op, &self.releases) {
+            (LimiterOp::Release, Some(releases)) => releases,
+            _ => &self.endpoint.client,
+        };
+        let resp =
+            self.endpoint.call(client, op, HttpRequest::post(path, bytes), keys, budget).await?;
         // The episode ends once the limiter stops failing, so a limiter
         // answering every other request stays one episode.
         self.endpoint.answered();

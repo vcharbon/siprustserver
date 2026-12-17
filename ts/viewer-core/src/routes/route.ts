@@ -199,6 +199,8 @@ export interface QueueParams {
   readonly feature?: string | undefined
   /** The rule of the source fault a call carries, passed or failed: the source chip, information. */
   readonly source?: string | undefined
+  /** One header the call's main error lists a failure of: the header chip. */
+  readonly header?: string | undefined
   /** The values a group hides, one key per value. */
   readonly "not-rule"?: ReadonlyArray<string> | undefined
   readonly "not-expected"?: ReadonlyArray<string> | undefined
@@ -206,6 +208,7 @@ export interface QueueParams {
   readonly "not-outcome"?: ReadonlyArray<string> | undefined
   readonly "not-feature"?: ReadonlyArray<string> | undefined
   readonly "not-source"?: ReadonlyArray<string> | undefined
+  readonly "not-header"?: ReadonlyArray<string> | undefined
   /** Rows to serve; a number as text, because a URL carries text. */
   readonly limit?: string | undefined
 }
@@ -279,6 +282,9 @@ const integer = (text: string | null): number | undefined => {
   const value = Number(text)
   return text === null || text === "" || !Number.isInteger(value) ? undefined : value
 }
+
+/** The case ref of a campaign case id `<ref> [<sub-case>]`; the id itself where it names no sub-case. */
+export const campaignCaseRef = (caseId: string): string => /^(.*) \[[^\]]*\]$/.exec(caseId)?.[1] ?? caseId
 
 /**
  * The campaign delta a query asks for: `delta=<run>:<lane>`, or the `run` and

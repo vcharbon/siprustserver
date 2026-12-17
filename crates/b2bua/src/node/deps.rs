@@ -43,8 +43,14 @@ pub struct ReplicationSetup {
     /// `CallState` store AND served to pulling peers.
     pub store: Arc<ReplicatingCallStore>,
     /// The listener this node serves its changelog on, bound by the host before
-    /// the core spawns so that a bind failure refuses the boot.
+    /// the core spawns so that a bind failure refuses the boot, on the
+    /// runtime of `serve_on`.
     pub listener: Box<dyn ReplicationListener>,
+    /// The runtime the changelog server runs on (accept, serve, the peer's
+    /// back-channel): a thread of its own in a worker, so a stream keeps
+    /// talking while a call turn holds a main runtime thread. `None` runs it
+    /// on the runtime that spawns the core.
+    pub serve_on: Option<tokio::runtime::Handle>,
     /// Resolves a peer to its replication address (the host's addressing seam).
     pub addr_resolver: crate::repl::AddrResolver,
     /// Per-boot incarnation seed for the changelog (host-derived).
@@ -59,6 +65,11 @@ pub struct ReplicationSetup {
     pub write_path: crate::repl::WritePath,
     /// How a proxy's dead verdicts are read (ADR-0050 §3).
     pub verdict: crate::repl::VerdictBounds,
+    /// The thaw fence's freeze and catch-up bounds (ADR-0045 item 12).
+    pub thaw: crate::repl::ThawBounds,
+    /// Where each peer takes SIP: a routed datagram of a call a peer holds is
+    /// relayed there ([`crate::relay`]).
+    pub peer_sip: crate::repl::PeerSip,
 }
 
 impl ReplicationSetup {
@@ -147,4 +158,9 @@ pub struct B2buaDeps {
     /// installs the gate on its ingress brake passes the same gate; a test
     /// passes one over a simulated [`SystemProbe`](crate::capacity::SystemProbe).
     pub capacity: Option<CapacityGate>,
+    /// The runtime the limiter's release sender runs on, so the releases
+    /// queued at exit leave while a call turn holds a main runtime thread: a
+    /// runner's control thread. `None` runs it on the runtime that spawns the
+    /// core.
+    pub release_on: Option<tokio::runtime::Handle>,
 }

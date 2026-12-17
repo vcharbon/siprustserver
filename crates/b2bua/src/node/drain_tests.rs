@@ -11,9 +11,11 @@ use crate::router::test_support::node;
 
 const BOUNDS: DrainBounds = DrainBounds {
     grace: Duration::from_secs(5),
+    accept: Duration::ZERO,
     floor: Duration::from_secs(1),
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
+    head_read: Duration::ZERO,
 };
 
 #[tokio::test(start_paused = true)]

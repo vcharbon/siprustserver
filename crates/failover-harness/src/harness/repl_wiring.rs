@@ -1,13 +1,17 @@
 //! [`ReplWiring`] — what a worker needs to (re)build its replication setup
 //! on the shared fabric, kept so a crashed node can be rebuilt in place.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use b2bua::repl::{Changelog, PullerConfig, ReplicatingCallStore, ServeConfig};
+use async_trait::async_trait;
+use b2bua::repl::{
+    Changelog, PeerResolver, PeerSip, PullerConfig, ReplicatingCallStore, ServeConfig,
+};
 use b2bua::ReplicationSetup;
 use repl_net::transport::{ListenError, ReplicationListener, ReplicationNetwork};
+use repl_net_testkit::SimulatedReplicationNetwork;
 use sip_clock::Clock;
 use topology::{Peer, SimulatedMembership};
 
@@ -16,10 +20,13 @@ use topology::{Peer, SimulatedMembership};
 pub(super) struct ReplWiring {
     /// Shared (recording) replication fabric every node listens/connects on.
     pub(super) network: Arc<dyn ReplicationNetwork>,
-    /// The cluster's LIVE `ordinal → repl addr` map, shared by every node: the
-    /// resolver reads it per connect attempt (ADR-0012 D3), so re-pointing an
-    /// ordinal at a replacement's listen address reaches the running peers.
-    pub(super) addr_map: Arc<Mutex<HashMap<String, SocketAddr>>>,
+    /// The simulated fabric under `network`, where the node's process death
+    /// kills the wires it sends on ([`Fault::Crash`](repl_net_testkit::Fault::Crash)).
+    pub(super) fabric: Arc<SimulatedReplicationNetwork>,
+    /// The cluster's LIVE replication addresses, shared by every node: the
+    /// resolver reads them per connect attempt (ADR-0012 D3), so re-pointing
+    /// an ordinal at a replacement's listen address reaches the running peers.
+    pub(super) addresses: Arc<ClusterAddresses>,
     /// The peers this node pulls from (its membership snapshot).
     pub(super) peers: Vec<Peer>,
     /// This node's repl listen address (stable across reboots).
@@ -38,6 +45,16 @@ impl super::FailoverHarness {
     pub fn with_worker_replica(mut self, replica: b2bua::ReplicaConfig) -> Self {
         self.worker_replica = replica;
         self
+    }
+
+    /// The recorded replication network of the node listening at `listen_addr`:
+    /// its own handle on the fabric. A stream it opens is attributed to its
+    /// listen address at `connect`, so a partition refuses the connect rather
+    /// than holding a stream the puller counts as reached, and an elder
+    /// incarnation beside its replacement keeps its own streams. A reboot keeps
+    /// the handle: it listens where the incarnation it replaces did.
+    pub(super) fn node_network(&self, listen_addr: SocketAddr) -> Arc<dyn ReplicationNetwork> {
+        Arc::new(self.repl_recording.over(Arc::new(self.repl_sim.as_node(listen_addr))))
     }
 }
 
@@ -58,24 +75,14 @@ impl ReplWiring {
         let sim_membership =
             Arc::new(SimulatedMembership::with_clock(self.peers.clone(), clock.clone()));
         let membership: Arc<dyn topology::Membership> = sim_membership.clone();
-        let addr_map = self.addr_map.clone();
-        // The resolver is now async (ADR-0012 D3); wrap the cluster's live
-        // ordinal→addr map in the sync-closure adapter. It is READ per connect
-        // attempt, so a peer that moved (a replacement on a fresh listen addr)
-        // is reached on the next reconnect without respawning anything.
         let addr_resolver: b2bua::repl::AddrResolver =
-            Arc::new(b2bua::repl::FnPeerResolver(move |peer: &Peer| {
-                *addr_map
-                    .lock()
-                    .unwrap()
-                    .get(&peer.ordinal)
-                    .unwrap_or_else(|| panic!("no repl addr for peer {}", peer.ordinal))
-            }));
+            Arc::new(ClusterResolver(self.addresses.clone()));
         let setup = ReplicationSetup {
             network: self.network.clone(),
             membership,
             store: store.clone(),
             listener: self.bind().await,
+            serve_on: None,
             addr_resolver,
             incarnation_gen: gen,
             puller: PullerConfig::default(),
@@ -83,6 +90,8 @@ impl ReplWiring {
             replica: self.replica,
             write_path: b2bua::repl::WritePath { sync: self.sync, ..Default::default() },
             verdict: Default::default(),
+            thaw: Default::default(),
+            peer_sip: self.addresses.peer_sip(),
         };
         (setup, store, sim_membership)
     }
@@ -99,6 +108,74 @@ impl ReplWiring {
             }
         }
         panic!("the repl listen address {} stays bound by a live incarnation", self.listen_addr)
+    }
+}
+
+/// The cluster's live `ordinal → repl addr` map, the ordinals whose
+/// lookups fail, and where each ordinal's live incarnation takes SIP.
+pub(super) struct ClusterAddresses {
+    addrs: Mutex<HashMap<String, SocketAddr>>,
+    failing: Mutex<HashSet<String>>,
+    sip: Arc<Mutex<HashMap<String, SocketAddr>>>,
+}
+
+impl ClusterAddresses {
+    pub(super) fn new(addrs: HashMap<String, SocketAddr>) -> Self {
+        Self { addrs: Mutex::new(addrs), failing: Mutex::default(), sip: Arc::default() }
+    }
+
+    /// `ordinal`'s live incarnation takes SIP at `addr` from now on.
+    pub(super) fn point_sip(&self, ordinal: &str, addr: SocketAddr) {
+        self.sip.lock().unwrap().insert(ordinal.to_string(), addr);
+    }
+
+    /// Where a node reads each peer's SIP address: this live map.
+    fn peer_sip(&self) -> PeerSip {
+        let sip = self.sip.clone();
+        PeerSip::Lookup(Arc::new(move |ordinal| sip.lock().unwrap().get(ordinal).copied()))
+    }
+
+    /// Where `ordinal`'s current incarnation listens, failing lookups or not.
+    pub(super) fn listen_of(&self, ordinal: &str) -> Option<SocketAddr> {
+        self.addrs.lock().unwrap().get(ordinal).copied()
+    }
+
+    /// Point `ordinal` at `addr`, its new incarnation's listen address.
+    pub(super) fn point(&self, ordinal: &str, addr: SocketAddr) {
+        self.addrs.lock().unwrap().insert(ordinal.to_string(), addr);
+    }
+
+    /// Whether lookups of `ordinal` fail from now on.
+    pub(super) fn set_failing(&self, ordinal: &str, failing: bool) {
+        let mut set = self.failing.lock().unwrap();
+        if failing {
+            set.insert(ordinal.to_string());
+        } else {
+            set.remove(ordinal);
+        }
+    }
+
+    /// What a lookup of `ordinal` finds: its listen address, none while its
+    /// lookups fail. Panics for an ordinal the cluster never declared.
+    fn look_up(&self, ordinal: &str) -> Option<SocketAddr> {
+        if self.failing.lock().unwrap().contains(ordinal) {
+            return None;
+        }
+        let addr = self.listen_of(ordinal);
+        Some(addr.unwrap_or_else(|| panic!("no repl addr for peer {ordinal}")))
+    }
+}
+
+/// Each node's peer resolver over the [`ClusterAddresses`], read per connect
+/// attempt (ADR-0012 D3), so a peer that moved is reached on the next
+/// reconnect. An ordinal whose lookups fail resolves to no address, as a name
+/// lookup does during a DNS outage, whatever its listener answers.
+struct ClusterResolver(Arc<ClusterAddresses>);
+
+#[async_trait]
+impl PeerResolver for ClusterResolver {
+    async fn resolve(&self, peer: &Peer) -> Option<SocketAddr> {
+        self.0.look_up(&peer.ordinal)
     }
 }
 

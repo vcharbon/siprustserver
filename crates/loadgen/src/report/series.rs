@@ -20,6 +20,7 @@ pub(crate) const SERIES_CAP: usize = 720;
 pub(crate) struct Totals {
     pub(crate) placed: u64,
     pub(crate) ok: u64,
+    pub(crate) degraded: u64,
     pub(crate) failed: u64,
     pub(crate) rejected: u64,
     pub(crate) received: u64,
@@ -32,6 +33,7 @@ impl Totals {
         Totals {
             placed: self.placed.saturating_sub(earlier.placed),
             ok: self.ok.saturating_sub(earlier.ok),
+            degraded: self.degraded.saturating_sub(earlier.degraded),
             failed: self.failed.saturating_sub(earlier.failed),
             rejected: self.rejected.saturating_sub(earlier.rejected),
             received: self.received.saturating_sub(earlier.received),
@@ -43,6 +45,7 @@ impl Totals {
     fn add(&mut self, other: Totals) {
         self.placed += other.placed;
         self.ok += other.ok;
+        self.degraded += other.degraded;
         self.failed += other.failed;
         self.rejected += other.rejected;
         self.received += other.received;
@@ -76,6 +79,7 @@ impl Window {
             span_ms: self.end_ms - self.start_ms,
             placed: self.totals.placed,
             ok: self.totals.ok,
+            degraded: self.totals.degraded,
             failed: self.totals.failed,
             rejected: self.totals.rejected,
             retransmissions_received: self.totals.received,

@@ -1,5 +1,6 @@
-//! RFC 3261 §17.2 absorption — THE one classification in this tree — and the
-//! two views of the datagram stream it separates.
+//! RFC 3261 §17.2 absorption — the live classification of inbound datagrams
+//! (a capture marks its own, ADR-0072 §4) — and the two views of the datagram
+//! stream it separates.
 //!
 //! A receiving stack sees one stream of datagrams and owes two answers about
 //! each: "did it arrive?" and "did the logic see it?". They differ, and the
@@ -24,12 +25,13 @@
 //! and the harness's own waits can never disagree.
 //!
 //! **The absorption rule: absorb only a PROVABLE duplicate.** A datagram is a
-//! repeat iff it is byte-identical to one already sighted under the same key,
+//! repeat iff it is byte-identical to any fresh bytes noted under its key,
 //! or a request of the server transaction its top-Via branch, sent-by and
 //! method name (§17.2.3), whatever a proxy stamped on the copy, once that
 //! transaction answered: an INVITE after any response, a non-INVITE after its
-//! final.
-//! There is no absorb-set, no window and no method-name tolerance list: those
+//! final and until Timer J.
+//! There is no absorb-set, no time window on the byte test and no method-name
+//! tolerance list: those
 //! over-approximate "a repeat of what I already saw" into "any message of this
 //! method", which can swallow a genuine signal.
 
@@ -37,6 +39,7 @@ mod abandoned;
 mod answered;
 mod hop_ack;
 mod invited;
+mod kept;
 mod read_responses;
 mod received_acks;
 mod received_provisionals;
@@ -56,6 +59,7 @@ use std::net::SocketAddr;
 
 use sip_message::{CustomParser, SipMessage, SipParseError, SipParser, SipRequest, SipResponse};
 
+pub use kept::{Answer, Image, KeptView};
 pub use two_xx_ack::{ack_key_of_ack, ack_key_of_final, AckKey};
 pub(crate) use two_xx_ack::{Owed, TwoXxAcks};
 pub use wire_log::WireEntry;
@@ -90,8 +94,9 @@ pub enum Owner {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sighting {
     pub owner: Owner,
-    /// Byte-identical to a datagram already sighted under the same key — the
-    /// retransmission count's unit, whichever view consumes it.
+    /// A repeat: byte-identical to any fresh bytes under its key, or a
+    /// §17.2.3 copy of a request whose transaction answered (a merged INVITE
+    /// excluded) — the retransmission count's unit, whichever view consumes it.
     pub repeat: bool,
 }
 
@@ -162,6 +167,8 @@ pub struct Absorption {
     /// transaction's expect reads is a repeat (§13.3.1.4).
     read_responses: read_responses::ReadResponses,
     log: wire_log::WireLog,
+    /// The messages a late copy repeats, and the answers it draws.
+    kept: kept::Kept,
 }
 
 impl Absorption {
@@ -198,6 +205,7 @@ impl Absorption {
             received_provisionals: Default::default(),
             read_responses: Default::default(),
             log: wire_log::WireLog::default(),
+            kept: kept::Kept::default(),
         }
     }
 
@@ -223,6 +231,7 @@ impl Absorption {
             received_provisionals: Default::default(),
             read_responses: Default::default(),
             log: wire_log::WireLog::default(),
+            kept: kept::Kept::default(),
         }
     }
 
@@ -238,6 +247,7 @@ impl Absorption {
     /// whichever mode owns the socket; a server transaction's timers judge it
     /// at its arrival, however late it is read.
     pub fn sight(&self, raw: &[u8], msg: &SipMessage, arrived: tokio::time::Instant) -> Sighting {
+        self.kept.sight(msg, arrived);
         let dedup = self.dedup.load(Ordering::Relaxed);
         let ordinal = self.sighted.fetch_add(1, Ordering::Relaxed);
         match msg {
@@ -295,6 +305,7 @@ impl Absorption {
     /// its ACK, a request other than ACK its answer. Nothing is noted while
     /// dedup is off.
     pub fn note_sent(&self, msg: &SipMessage, wire: &[u8], dst: SocketAddr, queued: usize) {
+        self.kept.note_sent(msg, wire, dst);
         if !self.dedup.load(Ordering::Relaxed) {
             return;
         }
@@ -437,6 +448,16 @@ impl Absorption {
     /// `resp` to this endpoint's INVITE draws again (§17.1.1.2).
     pub(crate) fn rejected_ack_for(&self, resp: &SipResponse) -> Option<(Vec<u8>, SocketAddr)> {
         self.rejected_acks.ack_for(resp)
+    }
+
+    /// Keep, from now on, the messages a late copy repeats.
+    pub(crate) fn keep_for_copy(&self) {
+        self.kept.keep();
+    }
+
+    /// What is kept for a late copy, and the answers counted since.
+    pub(crate) fn kept(&self) -> KeptView {
+        self.kept.view()
     }
 
     fn hop_ack_claims_msg(&self, msg: &SipMessage) -> bool {

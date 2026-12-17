@@ -5,9 +5,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 fn bounds(grace: Duration) -> DrainBounds {
     DrainBounds {
         grace,
+        accept: Duration::ZERO,
         floor: Duration::ZERO,
         release_flush: Duration::ZERO,
         cdr_flush: Duration::ZERO,
+        head_read: Duration::ZERO,
     }
 }
 
@@ -73,9 +75,11 @@ async fn a_withdrawn_node_whose_peers_are_current_waits_out_the_floor() {
         DrainInputs::new(|| 1, || true, || true),
         DrainBounds {
             grace: Duration::from_secs(5),
+            accept: Duration::ZERO,
             floor,
             release_flush: Duration::ZERO,
             cdr_flush: Duration::ZERO,
+            head_read: Duration::ZERO,
         },
     )
     .await;
@@ -92,9 +96,11 @@ async fn a_withdrawn_node_whose_peers_stay_behind_runs_to_the_grace() {
         DrainInputs::new(|| 1, || false, || true),
         DrainBounds {
             grace,
+            accept: Duration::ZERO,
             floor: Duration::from_secs(1),
             release_flush: Duration::ZERO,
             cdr_flush: Duration::ZERO,
+            head_read: Duration::ZERO,
         },
     )
     .await;
@@ -113,9 +119,11 @@ async fn a_node_that_is_not_withdrawn_keeps_quiescence_or_grace() {
         DrainInputs::new(|| 1, || true, || false),
         DrainBounds {
             grace,
+            accept: Duration::ZERO,
             floor: Duration::from_secs(1),
             release_flush: Duration::ZERO,
             cdr_flush: Duration::ZERO,
+            head_read: Duration::ZERO,
         },
     )
     .await;
@@ -133,9 +141,11 @@ async fn the_grace_wins_over_a_floor_set_past_it() {
         DrainInputs::new(|| 1, || true, || true),
         DrainBounds {
             grace,
+            accept: Duration::ZERO,
             floor: Duration::from_secs(5),
             release_flush: Duration::ZERO,
             cdr_flush: Duration::ZERO,
+            head_read: Duration::ZERO,
         },
     )
     .await;
@@ -178,9 +188,11 @@ async fn a_quiescent_exit_returns_once_the_release_flush_is_done() {
         inputs,
         DrainBounds {
             grace: Duration::from_secs(5),
+            accept: Duration::ZERO,
             floor: Duration::ZERO,
             release_flush: Duration::from_secs(3),
             cdr_flush: Duration::ZERO,
+            head_read: Duration::ZERO,
         },
     )
     .await;
@@ -203,9 +215,11 @@ async fn a_grace_exit_flushes_within_its_bound_and_no_longer() {
         inputs,
         DrainBounds {
             grace: Duration::from_secs(5),
+            accept: Duration::ZERO,
             floor: Duration::ZERO,
             release_flush: Duration::from_secs(3),
             cdr_flush: Duration::ZERO,
+            head_read: Duration::ZERO,
         },
     )
     .await;
@@ -239,9 +253,11 @@ async fn a_caught_up_exit_is_taken_at_a_moment_verified_after_the_flush() {
         inputs,
         DrainBounds {
             grace: Duration::from_secs(5),
+            accept: Duration::ZERO,
             floor: Duration::from_secs(1),
             release_flush: Duration::from_secs(3),
             cdr_flush: Duration::ZERO,
+            head_read: Duration::ZERO,
         },
     )
     .await;
@@ -269,9 +285,11 @@ async fn a_caught_up_exit_lost_during_a_long_flush_is_bounded_by_the_grace_and_t
         }));
     let bounds = DrainBounds {
         grace: Duration::from_secs(2),
+        accept: Duration::ZERO,
         floor: Duration::from_secs(1),
         release_flush: Duration::from_secs(3),
         cdr_flush: Duration::ZERO,
+        head_read: Duration::ZERO,
     };
     let out = drain_until_quiescent(inputs, bounds).await;
     assert_eq!(out.exit, DrainExit::GracePeersBehind, "the caught-up moment was not verified");
@@ -305,9 +323,11 @@ async fn a_release_pushed_after_the_flush_emptied_the_queue_is_flushed_before_th
         inputs,
         DrainBounds {
             grace: Duration::from_secs(5),
+            accept: Duration::ZERO,
             floor: Duration::ZERO,
             release_flush: Duration::from_secs(3),
             cdr_flush: Duration::ZERO,
+            head_read: Duration::ZERO,
         },
     )
     .await;
@@ -333,9 +353,11 @@ async fn a_queue_that_never_settles_ends_the_drain_at_its_ceiling() {
         .with_releases_waiting(|| 1);
     let bounds = DrainBounds {
         grace: Duration::from_secs(2),
+        accept: Duration::ZERO,
         floor: Duration::ZERO,
         release_flush: Duration::from_secs(1),
         cdr_flush: Duration::ZERO,
+        head_read: Duration::ZERO,
     };
     let out = drain_until_quiescent(inputs, bounds).await;
     assert_eq!(out.exit, DrainExit::Grace);
@@ -360,9 +382,11 @@ async fn a_caught_up_exit_waits_for_the_outboxes_to_empty() {
         inputs,
         DrainBounds {
             grace: Duration::from_secs(5),
+            accept: Duration::ZERO,
             floor: Duration::ZERO,
             release_flush: Duration::from_secs(1),
             cdr_flush: Duration::ZERO,
+            head_read: Duration::ZERO,
         },
     )
     .await;
@@ -370,4 +394,47 @@ async fn a_caught_up_exit_waits_for_the_outboxes_to_empty() {
     assert_eq!(queued.load(Ordering::SeqCst), 0, "no outbox entry was left behind");
     assert!(out.elapsed >= Duration::from_millis(250), "it waited for the outboxes");
     assert!(out.elapsed <= Duration::from_millis(400), "and no longer: {:?}", out.elapsed);
+}
+
+/// An accept window that closes at `at` after the drain starts.
+fn window_closing_at(at: Duration) -> impl Fn() -> AcceptWindow + Send + Sync + 'static {
+    let start = tokio::time::Instant::now();
+    move || match start.elapsed() >= at {
+        true => AcceptWindow::Closed,
+        false => AcceptWindow::Open,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_node_exits_quiescent_only_once_its_accept_window_closes() {
+    let window = Duration::from_millis(2_600);
+    let start = tokio::time::Instant::now();
+    let inputs =
+        DrainInputs::new(|| 0, || false, || false).with_accept_window(window_closing_at(window));
+    let out = drain_until_quiescent(inputs, bounds(Duration::from_secs(8))).await;
+    assert_eq!(out.exit, DrainExit::Quiescent);
+    assert_eq!(start.elapsed(), window, "the exit waits for the window, no longer");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_not_withdrawn_exits_caught_up_once_its_accept_window_has_closed() {
+    let window = Duration::from_millis(2_600);
+    let inputs =
+        DrainInputs::new(|| 1, || true, || false).with_accept_window(window_closing_at(window));
+    let out = drain_until_quiescent(inputs, bounds(Duration::from_secs(8))).await;
+    assert_eq!(out.exit, DrainExit::CaughtUp, "nothing new arrives past the window");
+    assert_eq!(out.elapsed, window);
+
+    let unopened = DrainInputs::new(|| 1, || true, || false);
+    let out = drain_until_quiescent(unopened, bounds(Duration::from_secs(8))).await;
+    assert_eq!(out.exit, DrainExit::Grace, "with no window a node not withdrawn waits the grace");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_window_still_open_at_the_grace_holds_no_exit_past_it() {
+    let inputs =
+        DrainInputs::new(|| 1, || true, || false).with_accept_window(|| AcceptWindow::Open);
+    let out = drain_until_quiescent(inputs, bounds(Duration::from_secs(5))).await;
+    assert_eq!(out.exit, DrainExit::Grace);
+    assert_eq!(out.elapsed, Duration::from_secs(5), "the grace bounds the drain");
 }

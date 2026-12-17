@@ -10,8 +10,12 @@
 //! Reclaim readiness is reached — spawns the **Backup** pullers; it then
 //! subscribes to `changes()` and reconciles:
 //! - `Added` → spawn/Connecting (or un-Park: reconnect from the retained W).
-//! - `Removed` → `Parked`: interrupt both flows, **retain W forever** keyed by
-//!   `(ordinal, flow)`, and tell the router the peer departed (ADR-0047).
+//! - `Removed` → `Leaving`, then `Parked` once this node's Backup flow from the
+//!   peer confirms the departure, its stream ending with nothing heard: a
+//!   process that outlives its endpoint's removal still holds its calls. Parked
+//!   interrupts both flows, **retains W forever** keyed by `(ordinal, flow)`,
+//!   and tells the router the peer departed (ADR-0047). A snapshot with no
+//!   member left, this node included, parks nothing (ADR-0031 D6).
 //! - `AddressChanged` → reconnect both flows to the new binding (host or worker
 //!   identity, ADR-0055 §6) from the retained W.
 //! - `ConditionsChanged` → nothing moves: a member is **pulled while it is in the
@@ -20,8 +24,9 @@
 //!   and counted on the `b2bua_repl_peers_pulled_not_ready` gauge.
 //!
 //! Every snapshot is also read for this node's **own** endpoint before self is
-//! filtered out of the desired set: once seen routable, its disappearance is the
-//! node's withdrawal from routing (ADR-0031 D6), and its ordinal bound to
+//! filtered out of the desired set: once seen routable, its disappearance while
+//! a member stays listed is the node's withdrawal from routing (ADR-0031 D6),
+//! and its ordinal bound to
 //! another worker identity is its supersession (ADR-0055 §6) — the
 //! [`SelfEndpoint`](super::SelfEndpoint) state, exposed as
 //! [`is_withdrawn`](ReplicationSupervisor::is_withdrawn) and on a watch the core
@@ -52,7 +57,7 @@
 //! `all_bootstrapped`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -69,6 +74,7 @@ use crate::poison::{locked, SUPERVISOR_PEERS, SUPERVISOR_WIRING};
 
 mod backup_deferral;
 mod bindings;
+mod departure;
 mod follow;
 mod peer_entry;
 mod peer_link;
@@ -78,6 +84,7 @@ mod wiring;
 
 use peer_entry::{FlowState, PeerEntry};
 pub use peer_link::PeerLink;
+pub use streams::{Hearing, HEARD_WITHIN};
 
 /// One of the supervisor's wiring slots ([`SUPERVISOR_WIRING`]).
 fn wiring<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -144,6 +151,10 @@ struct SupervisorInner {
     /// How many of `peers` are parked, set wherever an entry parks or
     /// resumes.
     departed: super::DepartedCount,
+    /// The last run handed to a spawned puller ([`FlowState::run`]).
+    runs: AtomicU64,
+    /// The last departure begun ([`PeerEntry::leaving`]).
+    departures: AtomicU64,
     /// Set by [`shutdown`](ReplicationSupervisor::shutdown) before it parks the
     /// pullers: a reconcile already running when the loop is aborted reads it
     /// under the `peers` lock and spawns nothing.
@@ -163,6 +174,15 @@ struct SupervisorInner {
     /// When [`start`](ReplicationSupervisor::start) wired the membership: the
     /// bootstrap hard timer that bounds an unsynced view runs from here.
     started_at: Mutex<Option<tokio::time::Instant>>,
+    /// Where each peer takes SIP. [`PeerSip::Unknown`] until
+    /// [`set_peer_sip`](ReplicationSupervisor::set_peer_sip).
+    peer_sip: Mutex<super::PeerSip>,
+    /// This node's running time, its heartbeat started by
+    /// [`start`](ReplicationSupervisor::start).
+    awake: super::Awake,
+    /// The thaw fence each Reclaim puller answers (ADR-0045 item 12); `None`
+    /// until [`set_thaw_fence`](ReplicationSupervisor::set_thaw_fence).
+    thaw: Mutex<Option<super::ThawFence>>,
 }
 
 impl SupervisorInner {
@@ -224,7 +244,7 @@ impl ReplicationSupervisor {
         Self {
             inner: Arc::new(SupervisorInner {
                 self_endpoint: SelfObserver::new(self_ordinal.clone(), self_identity),
-                self_ordinal: self_ordinal.into(),
+                self_ordinal,
                 network,
                 store,
                 resolve,
@@ -238,10 +258,15 @@ impl ReplicationSupervisor {
                 membership: Mutex::new(None),
                 peers: Mutex::new(HashMap::new()),
                 departed: super::DepartedCount::default(),
+                runs: AtomicU64::new(0),
+                departures: AtomicU64::new(0),
                 stopped: AtomicBool::new(false),
                 reconcile: Mutex::new(None),
                 gate: Mutex::new(None),
                 started_at: Mutex::new(None),
+                peer_sip: Mutex::new(super::PeerSip::Unknown),
+                awake: super::Awake::default(),
+                thaw: Mutex::new(None),
             }),
         }
     }
@@ -259,6 +284,7 @@ impl ReplicationSupervisor {
     /// and counted when a run panics ([`crate::supervise`]); a restarted loop
     /// subscribes and reconciles before it follows.
     pub fn start(&self, membership: Arc<dyn Membership>) {
+        self.inner.awake.start();
         *wiring(&self.inner.membership) = Some(membership.clone());
         *wiring(&self.inner.started_at) = Some(tokio::time::Instant::now());
         if membership.observes_self() {
@@ -280,18 +306,26 @@ impl ReplicationSupervisor {
     /// Reconcile the running pullers to a fresh membership `snapshot` (ADR-0012
     /// D1/D2). Acts only on drift: a desired peer whose Reclaim flow is **not
     /// running** or whose **host moved** is (re)spawned; once `backup_enabled` is
-    /// latched the Backup flow is spawned/maintained the same way. A running
-    /// puller whose ordinal is no longer desired is parked (both flows). An
+    /// latched the Backup flow is spawned/maintained the same way. A peer whose
+    /// ordinal is no longer desired is parked (both flows) once its departure
+    /// is confirmed, at once when no flow runs toward it. An
     /// unchanged set produces no work. Every member of the snapshot is desired,
     /// whatever its `ready` / `terminating` conditions (ADR-0031 D1): a condition
-    /// flip is not drift, and only leaving the snapshot parks a peer.
+    /// flip is not drift, and only leaving the snapshot parks a peer. A
+    /// snapshot that reads the whole member set gone at once
+    /// ([`SelfObserver::whole_set_gone`]) parks nothing and tells no
+    /// departure: no peer left this node's view alone (ADR-0031 D6).
     ///
     /// The whole reconcile holds the `peers` lock — including the `tokio::spawn`
     /// of each puller (no await points) — so a concurrent caller (the periodic
     /// loop vs. the backup gate) cannot interleave check-then-spawn and
     /// double-spawn a flow.
     fn reconcile_from_snapshot(&self, snapshot: Vec<Peer>) {
+        let set_gone = self.inner.self_endpoint.whole_set_gone(&snapshot, self.membership_synced());
         self.observe_bindings(&snapshot);
+        if set_gone {
+            return;
+        }
         let desired: Vec<Peer> =
             snapshot.into_iter().filter(|p| p.ordinal != self.inner.self_ordinal).collect();
         let backup_enabled = self.inner.backup_enabled.load(Ordering::SeqCst);
@@ -303,6 +337,14 @@ impl ReplicationSupervisor {
 
         for peer in &desired {
             let entry = peers.entry(peer.ordinal.clone()).or_insert_with(PeerEntry::cold);
+            if entry.leaving.take().is_some() {
+                tracing::info!(
+                    node = observe::node(),
+                    peer = %peer.ordinal,
+                    host = %peer.host,
+                    "replication peer back in the membership set: its departure is called off"
+                );
+            }
             let binding = (peer.host.clone(), peer.identity.clone());
             let drift = entry.binding.as_ref() != Some(&binding);
             entry.binding = Some(binding);
@@ -360,24 +402,15 @@ impl ReplicationSupervisor {
             }
         }
 
-        // Park: any peer whose ordinal departed the desired set (both flows).
-        // A peer still running is a real stop: the router is told once, so it
-        // takes over the peer's calls with an INVITE in flight (ADR-0047); a
-        // quiescent call stays reactive (ADR-0014 §1).
         let desired_ords: std::collections::HashSet<&str> =
             desired.iter().map(|p| p.ordinal.as_str()).collect();
         for (ord, entry) in peers.iter_mut() {
-            if !desired_ords.contains(ord.as_str()) {
-                if entry.reclaim.cancel_tx.is_some() || entry.backup.cancel_tx.is_some() {
-                    tracing::info!(
-                        node = observe::node(),
-                        peer = %ord,
-                        "replication peer parked (left the membership set)"
-                    );
-                    if let Some(sink) = wiring(&self.inner.repl_tx).as_ref() {
-                        sink.send(crate::router::ReplCommand::PeerDeparted(ord.clone()));
-                    }
-                }
+            if desired_ords.contains(ord.as_str()) {
+                continue;
+            }
+            if entry.pulled() {
+                self.confirm_departure(ord, entry);
+            } else {
                 entry.park();
             }
         }
@@ -413,11 +446,13 @@ impl ReplicationSupervisor {
             start_w,
             self.inner.metrics.clone(),
         );
-        let mut puller = self.wire(puller);
+        let mut puller =
+            self.wire(puller).with_carried(flow.carried.clone()).with_kept_addr(flow.kept.clone());
         let (cancel_tx, cancel_rx) = watch::channel(false);
         flow.status_rx = Some(status_rx);
         flow.cancel_tx = Some(cancel_tx);
         flow.connect_now = Some(puller.connect_now());
+        flow.run = self.inner.runs.fetch_add(1, Ordering::SeqCst) + 1;
 
         observe::spawn_keeping_node(async move {
             puller.run(cancel_rx).await;

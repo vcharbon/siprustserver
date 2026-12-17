@@ -16,8 +16,10 @@ use sip_template::{EmitOpts, MessageTemplate};
 use super::answer::discharge_on_teardown;
 use super::framing::CarriesBody;
 use super::ledger::{ObligationKey, ObligationKind};
+use super::offer_rounds::Round;
 use super::pacing::Dwell;
 use super::runner::ActorState;
+use super::session::DialogKey;
 use super::state::Observation;
 use crate::StepError;
 
@@ -56,11 +58,13 @@ pub(super) async fn originate_in_dialog(
         // The 2xx arrives through the reactor (recv_any); the returned
         // transaction handle is not awaited on here.
         let (_txn, request) = req.try_send_with_request().await?;
+        st.side.probe_sent(&request);
         // INFO/MESSAGE map to InDialog; any other method routed through this
         // goal opens under its own kind so its final still matches.
         let kind =
             ObligationKind::from_cseq_method(method.as_str()).unwrap_or(ObligationKind::InDialog);
-        (ObligationKey::new(st.role, kind, request.cseq().seq()), dialog.clone())
+        let tag = request.to().tag().unwrap_or_default();
+        (ObligationKey::on_dialog(st.role, kind, request.cseq().seq(), tag), dialog.clone())
     };
     st.scope.set_confirmed(dialog_clone); // refresh so a teardown BYE stays valid
     st.obs.record(
@@ -85,7 +89,8 @@ pub(super) async fn originate_initial_invite(
         })?;
     let mut builder = st.agent.invite(&target);
     if let Some(offer) = st.media.offer_sdp() {
-        builder = builder.framed(st.media.framing(), offer);
+        let offer = st.sessions.invite(offer);
+        builder = builder.framed(st.media.framing(), &offer);
     } else if let Some(body) = st.media.no_offer() {
         let (content_type, bytes, disposition) = body.body();
         builder = builder.with_body(&content_type, bytes);
@@ -200,9 +205,10 @@ pub(super) async fn send_request_template(
     let cseq = req.cseq().seq();
     let kind =
         ObligationKind::from_cseq_method(method.as_str()).unwrap_or(ObligationKind::InDialog);
+    let rode = DialogKey::of_message(req.from().tag(), req.to().tag());
     match method {
         InDialogMethod::Invite => {
-            st.sent_reinvites.insert(cseq);
+            st.rounds.open(rode, Round::Reinvite, cseq);
             st.sent_reinvite_txns.insert(cseq, txn);
             // Consumes an ordinal in the actor's originated-INVITE space — a
             // scoped delayed automatic resolves against it at the 2xx.
@@ -210,7 +216,7 @@ pub(super) async fn send_request_template(
             st.originated_invites += 1;
         }
         InDialogMethod::Update => {
-            st.sent_updates.insert(cseq);
+            st.rounds.open(rode, Round::Update, cseq);
         }
         _ => {}
     }
@@ -219,7 +225,7 @@ pub(super) async fn send_request_template(
     }
     st.obs.record(
         Observation::RequestSent {
-            key: ObligationKey::new(st.role, kind, cseq),
+            key: ObligationKey::on_dialog(st.role, kind, cseq, req.to().tag().unwrap_or_default()),
             detail: format!("templated {} awaiting final", method.as_str()),
         },
         now,
@@ -230,22 +236,33 @@ pub(super) async fn send_request_template(
 /// Originate `method` on the caller's EARLY dialog — the still-pending
 /// INVITE's, addressed by the To-tag its provisional taught, so the request
 /// rides that early dialog's own CSeq sequence (RFC 3261 §12.2.1.1). An
-/// UPDATE carries this leg's offer and marks it outstanding (RFC 3311 §5.1).
-/// Opens the method's obligation, closed by its 2xx.
+/// UPDATE carries this leg's offer and marks it outstanding (RFC 3311 §5.1);
+/// another method carries `typed`, a media type and its body.
+/// Opens the method's obligation, closed by its final.
 pub(super) async fn originate_early(
     st: &mut ActorState<'_>,
     method: InDialogMethod,
+    typed: Option<(&str, &[u8])>,
 ) -> Result<(), StepError> {
     let now = Instant::now();
-    let offer = st.media.reoffer_sdp().unwrap_or(crate::OFFER_SDP);
-    let inv = st.dialogs.pending_invite.as_mut().ok_or_else(|| StepError::UnexpectedKind {
+    let framing = st.media.framing();
+    let no_early = || StepError::UnexpectedKind {
         who: st.role.to_string(),
         detail: format!("early {} with no pending early dialog", method.as_str()),
-    })?;
-    let tag = inv.early_remote_tag().to_string();
+    };
+    let inv = st.dialogs.pending_invite.as_ref().ok_or_else(no_early)?;
+    let (tag, dialog) = (
+        inv.early_remote_tag().to_string(),
+        DialogKey::of(inv.local_tag(), inv.early_remote_tag()),
+    );
+    let offer = (method == InDialogMethod::Update).then(|| st.reoffer(dialog, crate::OFFER_SDP));
+    let inv = st.dialogs.pending_invite.as_mut().ok_or_else(no_early)?;
     let mut req = inv.send_request(method);
-    if method == InDialogMethod::Update {
-        req = req.framed(st.media.framing(), offer);
+    if let Some(offer) = &offer {
+        req = req.framed(framing, offer);
+    }
+    if let Some((content_type, body)) = typed {
+        req = req.with_body(content_type, body.to_vec());
     }
     if !tag.is_empty() {
         req = req.with_to_tag(&tag);
@@ -255,11 +272,15 @@ pub(super) async fn originate_early(
     let kind =
         ObligationKind::from_cseq_method(method.as_str()).unwrap_or(ObligationKind::InDialog);
     if method == InDialogMethod::Update {
-        st.sent_updates.insert(cseq);
+        st.rounds.open(
+            DialogKey::of_message(req.from().tag(), req.to().tag()),
+            Round::Update,
+            cseq,
+        );
     }
     st.obs.record(
         Observation::RequestSent {
-            key: ObligationKey::new(st.role, kind, cseq),
+            key: ObligationKey::on_dialog(st.role, kind, cseq, req.to().tag().unwrap_or_default()),
             detail: format!("early {} awaiting 2xx", method.as_str()),
         },
         now,
@@ -267,25 +288,40 @@ pub(super) async fn originate_early(
     Ok(())
 }
 
-/// Originate ONE delayed-offer (bodyless) re-INVITE on the confirmed dialog and
-/// register its bookkeeping: open the `ReInvite` obligation keyed on its CSeq,
-/// track the CSeq in `sent_reinvites` (the 2xx-ACK / completion path) and retain
+/// Originate ONE re-INVITE on the confirmed dialog, carrying this endpoint's
+/// offer where `offers`, else bodyless (a delayed offer), and register its
+/// bookkeeping: open the `ReInvite` obligation keyed on its CSeq,
+/// open its [`Round::Reinvite`] (the 2xx-ACK / completion path) and retain
 /// the client transaction in `sent_reinvite_txns` so a NON-2xx final (a 491
 /// glare reject, C4/S5) can be hop-ACKed. Shared by [`GoalStep::Reinvite`] and
 /// the §14.1 glare RETRY arm — so a retried re-INVITE is byte-identical to the
 /// first (fresh CSeq, same delayed-offer shape).
-pub(super) async fn originate_reinvite(st: &mut ActorState<'_>) -> Result<(), StepError> {
+pub(super) async fn originate_reinvite(
+    st: &mut ActorState<'_>,
+    offers: bool,
+) -> Result<(), StepError> {
     let now = Instant::now();
-    let (key, dialog_clone, txn) = {
-        let dialog = st.dialogs.confirmed.as_mut().ok_or_else(|| StepError::UnexpectedKind {
-            who: st.role.to_string(),
-            detail: "Reinvite with no confirmed dialog".to_string(),
-        })?;
-        let txn = dialog.try_request(InDialogMethod::Invite, None).await?;
-        let cseq = dialog.local_cseq();
-        (ObligationKey::new(st.role, ObligationKind::ReInvite, cseq), dialog.clone(), txn)
+    let framing = st.media.framing();
+    let no_dialog = || StepError::UnexpectedKind {
+        who: st.role.to_string(),
+        detail: "Reinvite with no confirmed dialog".to_string(),
     };
-    st.sent_reinvites.insert(key.cseq);
+    let confirmed = st.dialogs.confirmed.as_ref().ok_or_else(no_dialog)?;
+    let session = DialogKey::of(confirmed.local_tag(), confirmed.remote_tag());
+    let offer = offers.then(|| st.reoffer(session.clone(), crate::OFFER_SDP));
+    let (key, dialog_clone, txn) = {
+        let dialog = st.dialogs.confirmed.as_mut().ok_or_else(no_dialog)?;
+        let mut req = dialog.send_request(InDialogMethod::Invite);
+        if let Some(offer) = &offer {
+            req = req.framed(framing, offer);
+        }
+        let txn = req.try_send().await?;
+        let cseq = dialog.local_cseq();
+        let key =
+            ObligationKey::on_dialog(st.role, ObligationKind::ReInvite, cseq, dialog.remote_tag());
+        (key, dialog.clone(), txn)
+    };
+    st.rounds.open(session, Round::Reinvite, key.cseq);
     st.sent_reinvite_txns.insert(key.cseq, txn);
     // This origination consumes an ordinal in the actor's originated-INVITE
     // space — a scoped delayed automatic resolves against it at the 2xx.
@@ -308,26 +344,44 @@ pub(super) async fn wait_reinvite_retry(retry: &Option<Instant>) {
 }
 
 /// Originate ONE in-dialog UPDATE (RFC 3311) carrying this leg's offer, opening
-/// the `Update` obligation and marking the offer OUTSTANDING (`sent_updates`).
-/// Shared by [`GoalStep::Update`] and the S6 collision RETRY arm.
+/// the `Update` obligation and its [`Round::Update`]. Shared by
+/// [`GoalStep::Update`] and the S6 collision RETRY arm.
 pub(super) async fn originate_update(st: &mut ActorState<'_>) -> Result<(), StepError> {
     let now = Instant::now();
-    let offer = st.media.reoffer_sdp().unwrap_or(crate::OFFER_SDP);
+    let no_dialog = || StepError::UnexpectedKind {
+        who: st.role.to_string(),
+        detail: "Update with no confirmed dialog".to_string(),
+    };
+    let confirmed = st.dialogs.confirmed.as_ref().ok_or_else(no_dialog)?;
+    let session = DialogKey::of(confirmed.local_tag(), confirmed.remote_tag());
+    let offer = st.reoffer(session.clone(), crate::OFFER_SDP);
     let (key, dialog_clone) = {
-        let dialog = st.dialogs.confirmed.as_mut().ok_or_else(|| StepError::UnexpectedKind {
-            who: st.role.to_string(),
-            detail: "Update with no confirmed dialog".to_string(),
-        })?;
+        let dialog = st.dialogs.confirmed.as_mut().ok_or_else(no_dialog)?;
         let framing = st.media.framing();
         let _upd =
-            dialog.send_request(InDialogMethod::Update).framed(framing, offer).try_send().await?;
+            dialog.send_request(InDialogMethod::Update).framed(framing, &offer).try_send().await?;
         let cseq = dialog.local_cseq();
-        (ObligationKey::new(st.role, ObligationKind::Update, cseq), dialog.clone())
+        let key =
+            ObligationKey::on_dialog(st.role, ObligationKind::Update, cseq, dialog.remote_tag());
+        (key, dialog.clone())
     };
-    st.sent_updates.insert(key.cseq);
+    st.rounds.open(session, Round::Update, key.cseq);
     st.scope.set_confirmed(dialog_clone); // refresh so a teardown BYE stays valid
     st.obs.record(Observation::RequestSent { key, detail: "update awaiting 200".to_string() }, now);
     Ok(())
+}
+
+/// Re-send an UPDATE refused `491` on the dialog it rode: the confirmed one,
+/// else a held callee's early dialog, else the caller's (RFC 3311 §5.2).
+pub(super) async fn retry_update(st: &mut ActorState<'_>) -> Result<(), StepError> {
+    if st.dialogs.confirmed.is_some() {
+        originate_update(st).await
+    } else if st.held.is_some() {
+        let fork = st.early_update_fork;
+        super::held::callee_early_request(st, InDialogMethod::Update, fork).await
+    } else {
+        originate_early(st, InDialogMethod::Update, None).await
+    }
 }
 
 /// Park until the pending S6 UPDATE-collision retry is due (or forever if none).
@@ -391,6 +445,11 @@ pub(super) fn schedule_reinvite_retry(st: &mut ActorState<'_>, resp: &SipRespons
         }
     };
     st.reinvite_retries += 1;
+    st.reinvite_retry_offers = st
+        .sent_reinvite_txns
+        .get(&resp.cseq().seq())
+        .and_then(crate::InDialogTxn::sent_invite)
+        .is_some_and(|req| req.sdp().is_some());
     st.reinvite_retry = Some(st.dwell(Dwell::Retry, delay));
     true
 }

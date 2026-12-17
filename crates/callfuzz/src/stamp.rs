@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use scenario_harness::actor::{originating_role, ActorCall, GoalStep};
+use sip_message::generators::InDialogMethod;
 
 /// What one call was drawn as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,18 +17,32 @@ pub struct Drawn {
     pub call_id: String,
     /// The draw in one line: the shape's choices, then the perturbations.
     pub desc: String,
-    /// The non-2xx finals its in-dialog requests may meet, `(requester,
-    /// method, code)`: a refusal a party was drawn to give, met by its peer's
-    /// requests; `487` to a request a party holds when a BYE crosses it (RFC
-    /// 3261 §15.1.2); `491` to a renegotiation of either side still refused
-    /// once its retries ran out while a party held an ACK or an answer
-    /// (§14.1); and `420` to the sender of a request requiring an extension no
-    /// party implements, of its UAS (§8.2.2.3) or of a proxy (§16.3).
-    pub refusals: Vec<(Requester, &'static str, u16)>,
+    /// The non-2xx finals its in-dialog requests may meet: a refusal a party
+    /// was drawn to give, met by its peer's requests; `487` to a request a
+    /// party holds when a BYE crosses it (RFC 3261 §15.1.2); `491` to a
+    /// renegotiation of either side still refused once its retries ran out
+    /// while a party held an ACK or an answer (§14.1); and, to the INFO that
+    /// asks for it, `420` for an extension no party implements, of its UAS
+    /// (§8.2.2.3) or of a proxy (§16.3), and `415` for a body its UAS cannot
+    /// process (§21.4.13); to an INFO the caller sends before the answer
+    /// ([`GoalStep::EarlyInfo`]), `500`: its peer may have nobody to relay it
+    /// to yet (§21.5.1).
+    pub refusals: Vec<Refusal>,
+    /// The bound the caller's final to its INVITE arrives within, counted
+    /// from the INVITE, when the draw states one ([`seal_bounded`]).
+    pub final_within: Option<std::time::Duration>,
 }
 
+/// One final a draw asks for, `(requester, method, code, body)`: `body`, the
+/// digest of the one request's body it answers ([`sip_message::body_digest`]),
+/// as the call record names it; `None` answers any of them.
+pub type Refusal = (Requester, &'static str, u16, Option<u64>);
+
 /// Whose in-dialog request a drawn final answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Requester {
     /// The originating party's: its record failures name no leg.
     Caller,
@@ -37,7 +52,7 @@ pub enum Requester {
 }
 
 /// The in-dialog finals `call`'s draw asks for ([`Drawn::refusals`]).
-pub(crate) fn refusals(call: &ActorCall) -> Vec<(Requester, &'static str, u16)> {
+pub(crate) fn refusals(call: &ActorCall) -> Vec<Refusal> {
     let caller = originating_role(&call.actors);
     let mut out = Vec::new();
     for a in &call.actors {
@@ -46,31 +61,44 @@ pub(crate) fn refusals(call: &ActorCall) -> Vec<(Requester, &'static str, u16)> 
         } else {
             (Requester::Callee, Requester::Caller)
         };
-        let requires_unknown = a.goals.iter().any(|g| match &g.step {
-            GoalStep::InDialog { headers, .. } => {
-                headers.iter().any(|(_, v)| v == crate::payload::UNKNOWN_EXTENSION)
+        for step in a.goals.iter().map(|g| &g.step) {
+            if let GoalStep::EarlyInfo { body, .. } = step {
+                out.push((own, "INFO", 500, sip_message::body_digest(body)));
             }
-            _ => false,
-        });
-        if requires_unknown {
-            out.push((own, "INFO", 420));
+            let GoalStep::InDialog { method: InDialogMethod::Info, body, headers, .. } = step
+            else {
+                continue;
+            };
+            let body = body.as_deref().and_then(sip_message::body_digest);
+            if headers.iter().any(|(_, v)| v == crate::payload::UNKNOWN_EXTENSION) {
+                out.push((own, "INFO", 420, body));
+            }
+            if unprocessable(step) {
+                out.push((own, "INFO", 415, body));
+            }
         }
         let mut holds = !a.delayed.is_empty();
         for (method, answer) in [("INVITE", a.answers.reinvite), ("UPDATE", a.answers.update)] {
-            out.extend(answer.refuse.map(|code| (peer, method, code)));
+            out.extend(answer.refuse.map(|code| (peer, method, code, None)));
             if !answer.hold.is_zero() {
-                out.push((peer, method, 487));
+                out.push((peer, method, 487, None));
                 holds = true;
             }
         }
         if holds {
-            out.extend([(Requester::Either, "INVITE", 491), (Requester::Either, "UPDATE", 491)]);
+            out.extend([
+                (Requester::Either, "INVITE", 491, None),
+                (Requester::Either, "UPDATE", 491, None),
+            ]);
         }
     }
     out.sort_unstable();
     out.dedup();
     out
 }
+
+/// The draw's token stating the bound on the caller's final, before its ms.
+pub const FINAL_BOUND: &str = "final<=";
 
 /// The prefix of a stamped Call-ID; the seed's 16 hex digits follow it.
 pub const STAMP_PREFIX: &str = "fz-";
@@ -118,6 +146,24 @@ pub fn seed_of_call_id(call_id: &str) -> Option<u64> {
 /// `FUZZ-DRAW <call-id user> seed=… <desc>` line on stderr. An INVITE that
 /// states its own Call-ID keeps it, and the log names it.
 pub fn seal(call: &mut ActorCall, seed: u64, token: &str, desc: String, log: bool) {
+    seal_bounded(call, seed, token, desc, log, None);
+}
+
+/// [`seal`], the caller's final to the call's INVITE bound to `final_within`
+/// of it when stated: the draw ends in `final<=<ms>ms`, which a judge reading
+/// only the `FUZZ-DRAW` line finds there too.
+pub fn seal_bounded(
+    call: &mut ActorCall,
+    seed: u64,
+    token: &str,
+    desc: String,
+    log: bool,
+    final_within: Option<std::time::Duration>,
+) {
+    let desc = match final_within {
+        Some(b) => format!("{desc} {FINAL_BOUND}{}ms", b.as_millis()),
+        None => desc,
+    };
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let mut used = format!("{STAMP_PREFIX}{seed:016x}-{n}-{}@fuzz.invalid", run_nonce());
     for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
@@ -132,8 +178,22 @@ pub fn seal(call: &mut ActorCall, seed: u64, token: &str, desc: String, log: boo
         let id = used.split('@').next().unwrap_or(&used);
         eprintln!("FUZZ-DRAW {id} seed={seed:#018x} {desc}");
     }
-    let draw = Drawn { seed, call_id: used, desc, refusals: refusals(call) };
+    let draw = Drawn { seed, call_id: used, desc, refusals: refusals(call), final_within };
     drawn().lock().unwrap_or_else(PoisonError::into_inner).insert(token.to_string(), draw);
+}
+
+/// Whether `step` is an in-dialog request whose body the peer's UA refuses
+/// 415 ([`scenario_harness::actor::media_types::refusal`]).
+fn unprocessable(step: &GoalStep) -> bool {
+    let GoalStep::InDialog { content_type: Some(ct), body, headers, .. } = step else {
+        return false;
+    };
+    let named =
+        |name: &'static str| headers.iter().filter(move |(n, _)| n.eq_ignore_ascii_case(name));
+    let disposition = named("Content-Disposition").next().map(|(_, v)| v.as_str());
+    let codings = named("Content-Encoding").flat_map(|(_, v)| v.split(','));
+    let body = body.as_deref().unwrap_or_default();
+    scenario_harness::actor::media_types::refusal(ct, disposition, codings, body).is_some()
 }
 
 #[cfg(test)]
@@ -146,5 +206,28 @@ mod tests {
         assert_eq!(seed_of_call_id("term1-fz-0123456789abcdef-0-1@x"), Some(0x0123_4567_89ab_cdef));
         assert_eq!(seed_of_call_id("fz-00ff-3-77@fuzz.invalid"), None);
         assert_eq!(seed_of_call_id("plain@host"), None);
+    }
+
+    fn info(content_type: &str, body: &[u8], headers: &[(&str, &str)]) -> GoalStep {
+        GoalStep::InDialog {
+            method: sip_message::generators::InDialogMethod::Info,
+            content_type: Some(content_type.into()),
+            body: Some(body.to_vec()),
+            headers: headers.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
+        }
+    }
+
+    #[test]
+    fn a_body_the_peer_cannot_process_is_owed_its_415() {
+        use scenario_harness::actor::media_types::{UNSUPPORTED_ENCODING, UNSUPPORTED_TYPE};
+        assert!(unprocessable(&info(
+            "text/plain",
+            b"x",
+            &[("Content-Encoding", UNSUPPORTED_ENCODING)]
+        )));
+        assert!(unprocessable(&info(UNSUPPORTED_TYPE, b"\x00", &[])));
+        let optional = [("Content-Disposition", "render;handling=optional")];
+        assert!(!unprocessable(&info(UNSUPPORTED_TYPE, b"\x00", &optional)));
+        assert!(!unprocessable(&info("text/plain", b"x", &[("Content-Language", "fr")])));
     }
 }

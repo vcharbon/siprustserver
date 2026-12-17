@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use call::{Call, TxnKind};
 use sip_message::header::Via;
-use sip_message::{Method, SipRequest};
+use sip_message::{Method, SipRequest, SipResponse};
 use sip_txn::ServerTxnKey;
 
 use super::held::HeldCancel;
@@ -76,7 +76,14 @@ impl TurnEntry {
     }
 
     /// Send everything, then mark the turn left, `released` as it was.
+    /// [`Released::Superseded`]: the call's backup served the call since, so
+    /// none of the turn's SIP, limiter releases or outside requests leaves;
+    /// the transactions its turn took go as a turn landing nothing leaves
+    /// them ([`super::thaw_landing`]).
     pub async fn run(self, released: Released) {
+        if released == Released::Superseded {
+            return self.run_superseded().await;
+        }
         let ctx = &self.ctx;
         let call_ref = self.call_ref.as_str();
         if let Some(reinvite) = &self.trying {
@@ -88,13 +95,7 @@ impl TurnEntry {
         if let Some(held) = &self.cancel {
             held.release(ctx, &self.call).await;
         }
-        for via in &self.relinquish {
-            if let Some(branch) = via.branch() {
-                let key =
-                    ServerTxnKey::invite(branch.to_string(), sip_message::header::SentBy::of(via));
-                let _ = ctx.txn.relinquish_server(key).await;
-            }
-        }
+        self.relinquish_answered().await;
         for eff in &self.outbound {
             emit(ctx, call_ref, &self.call, eff, self.now_ms).await;
         }
@@ -109,6 +110,40 @@ impl TurnEntry {
         }
         let (version, wrote, kind) = self.mark;
         reach(ctx, call_ref, TurnPoint::Left, version, wrote, kind, Some(released)).await;
+    }
+
+    /// The entry of a turn its call's backup superseded: the re-INVITE whose
+    /// 100 the layer holds is relinquished unanswered, the ACK of the non-2xx
+    /// final and the CANCEL's answers are released as for a turn that took
+    /// nothing ([`super::release_untaken`]), the answered INVITEs' server
+    /// transactions go; no SIP of the turn, limiter release or outside
+    /// request leaves.
+    async fn run_superseded(self) {
+        let ctx = &self.ctx;
+        if let Some(key) = self.trying.as_ref().and_then(ServerTxnKey::of) {
+            let _ = ctx.txn.relinquish_unanswered_server(key).await;
+        }
+        if let Some(branch) = &self.ack {
+            let _ = ctx.txn.release_ack(branch).await;
+        }
+        if let Some(held) = &self.cancel {
+            held.release(ctx, &self.call).await;
+        }
+        self.relinquish_answered().await;
+        let (version, wrote, kind) = self.mark;
+        let released = Some(Released::Superseded);
+        reach(ctx, &self.call_ref, TurnPoint::Left, version, wrote, kind, released).await;
+    }
+
+    /// Let the server transactions of the answered INVITEs the turn names go.
+    async fn relinquish_answered(&self) {
+        for via in &self.relinquish {
+            if let Some(branch) = via.branch() {
+                let key =
+                    ServerTxnKey::invite(branch.to_string(), sip_message::header::SentBy::of(via));
+                let _ = self.ctx.txn.relinquish_server(key).await;
+            }
+        }
     }
 }
 
@@ -232,7 +267,12 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
             // The layer holds the To-tag to the bound one; a rule that
             // retained this image for a repeat must have composed it
             // right, or the repeat and the wire disagree.
-            if let Ok(sent) = ctx.txn.send_response(resp.clone(), dest).await {
+            let sent = if refusal_awaiting_ack(call, eff, resp) {
+                ctx.txn.send_refusal_awaiting_ack(resp.clone(), dest).await
+            } else {
+                ctx.txn.send_response(resp.clone(), dest).await
+            };
+            if let Ok(sent) = sent {
                 debug_assert!(
                     sent == *resp.image(),
                     "{}: the response left re-rendered under the bound To-tag",
@@ -262,6 +302,21 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
             let _ = ctx.txn.send_raw(req.call_id().as_str(), req.image().to_vec(), dest).await;
         }
     }
+}
+
+/// Whether `resp`, sent on `eff`'s leg, refuses the peer's INVITE whose
+/// refusal the landed `call` awaits the ACK of (ADR-0064 §5): its server
+/// transaction then hands that ACK up.
+fn refusal_awaiting_ack(call: &Call, eff: &OutboundSipEffect, resp: &SipResponse) -> bool {
+    let refuses_invite = resp.status() >= 300 && *resp.cseq().method() == Method::Invite;
+    let (Some(leg_id), Some(our_tag), Some(peer_tag)) =
+        (eff.leg_id.as_deref(), resp.to().tag(), resp.from().tag())
+    else {
+        return false;
+    };
+    let id = call::DialogId { our_tag: our_tag.to_string(), peer_tag: peer_tag.to_string() };
+    let awaited = call::helpers::refusal_unacknowledged(call, leg_id, &id);
+    refuses_invite && awaited == Some(i64::from(resp.cseq().seq()))
 }
 
 /// The Call-ID the repeat `eff` of a retained emission counts under: its

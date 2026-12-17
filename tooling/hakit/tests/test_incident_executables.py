@@ -13,7 +13,8 @@ from pathlib import Path
 
 from hakit.jsonval import Json, as_obj, number, objs
 
-from exe_kit import Rule, Sandbox, crash_rules, facts, failed, live, plane_rules, pod_rules, route_rule
+from exe_kit import (Rule, Sandbox, crash_rules, facts, failed, keep_ip_rule, kubelet_ip_rule, live, plane_rules,
+                     pod_rules, route_rule)
 
 WORKERS = live("app=b2bua-worker", "w-0 u0 n1 True\n")
 PARK = (
@@ -25,6 +26,8 @@ PROXY_LOG = (
     'node="e1" worker=w-0 host=10.0.0.1\n'
     "2026-10-15T22:29:14.250000Z  INFO sip_proxy::registry::projection: worker joined the registry "
     'node="e1" worker=w-0 host=10.0.0.9\n'
+    "2026-10-15T22:29:14.900000Z  INFO sip_proxy::registry::projection::annotations: worker health flip "
+    'node="e1" worker="w-0" from=Unknown to=Alive\n'
 )
 T_RELEASE = 1_792_000_000_000
 
@@ -147,10 +150,12 @@ def held_probe(tmp_path: Path, uid: str, scheduled_ms: int, old_present: bool = 
 
 
 def test_the_held_probe_proves_one_incarnation_after_the_release(tmp_path: Path) -> None:
+    """The replacement joins the registry, then is routed once the proxy's
+    probe reads it alive: its joined instant is the health flip's."""
     f = facts(held_probe(tmp_path, "u9", T_RELEASE + 2000).run("probe"))
     assert f["incarnations"] == 1 and f["released_at_ms"] == T_RELEASE
-    assert f["survivors"] == [{"pod": "w-1", "parked_at_ms": 1792103350500}]
-    assert f["proxies"] == [{"pod": "p-0", "left_at_ms": 1792103350100, "joined_at_ms": 1792103354250}]
+    assert f["survivors"] == [{"pod": "w-1", "not_ready_at_ms": None, "parked_at_ms": 1792103350500}]
+    assert f["proxies"] == [{"pod": "p-0", "left_at_ms": 1792103350100, "joined_at_ms": 1792103354900}]
 
 
 def test_the_held_probe_fails_on_a_replacement_other_than_the_one_that_waited(tmp_path: Path) -> None:
@@ -463,6 +468,54 @@ def test_proxy_rollout_probe_waits_for_the_rollout_and_the_routes(tmp_path: Path
     facts(sb.run("probe"))
 
 
+# ── worker_rollout ────────────────────────────────────────────────────────
+
+THREE_WORKERS = live("app=b2bua-worker", "w-0 u0 n1 True\nw-1 u1 n2 True\nw-2 u2 n3 True\n")
+
+
+def test_worker_rollout_restarts_the_statefulset_and_watches_it_to_its_end(tmp_path: Path) -> None:
+    sb = Sandbox(tmp_path, "worker_rollout")
+    sb.rules(THREE_WORKERS,
+             Rule(r"rollout restart statefulset/b2bua-worker$"),
+             Rule(r"rollout status statefulset/b2bua-worker --timeout=1s$", rc=1, once=True),
+             Rule(r"rollout status statefulset/b2bua-worker --timeout=1s$"))
+    f = facts(sb.run("inject"))
+    assert sb.index("rollout restart") < sb.index("rollout status")
+    assert len(sb.lines("rollout status")) == 2
+    assert (f["pods"], f["live_before"]) == (["w-0", "w-1", "w-2"], 3)
+    assert number(f, "rolled_at_ms") >= number(f, "restarted_at_ms")
+
+
+def test_worker_rollout_fails_when_the_rollout_outlasts_its_timeout(tmp_path: Path) -> None:
+    sb = Sandbox(tmp_path, "worker_rollout", rollout_timeout_s="0")
+    sb.rules(THREE_WORKERS,
+             Rule(r"rollout restart statefulset/b2bua-worker$"),
+             Rule(r"rollout status statefulset/b2bua-worker --timeout=1s$", rc=1))
+    failed(sb.run("inject"), "the rollout of b2bua-worker did not end within 0s")
+
+
+def test_worker_rollout_probe_waits_for_the_rollout_and_every_replacement(tmp_path: Path) -> None:
+    sb = Sandbox(tmp_path, "worker_rollout")
+    sb.state("targets", "w-0 u0 n1\nw-1 u1 n2\n")
+    sb.state("live_before", "2\n")
+    t = iso(T_RELEASE)
+
+    def pod(name: str, puid: str) -> dict[str, object]:
+        return {"metadata": {"name": name, "uid": puid}, "status": {
+            "conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": t}],
+            "containerStatuses": [{"state": {"running": {"startedAt": t}}}]}}
+
+    replaced = Rule(r"get pods -l app=b2bua-worker -o json$", json.dumps({"items": [pod("w-0", "u8"), pod("w-1", "u9")]}))
+    sb.rules(Rule(r"rollout status statefulset/b2bua-worker --timeout=1s$", rc=1), replaced)
+    assert sb.run("probe").returncode == 75
+    rollout_done = Rule(r"rollout status statefulset/b2bua-worker --timeout=1s$")
+    sb.rules(rollout_done, Rule(r"get pods -l app=b2bua-worker -o json$", json.dumps({"items": [pod("w-0", "u8"), pod("w-1", "u1")]})))
+    assert sb.run("probe").returncode == 75
+    sb.rules(rollout_done, replaced)
+    f = facts(sb.run("probe"))
+    assert [(r["pod"], r["uid"]) for r in objs(f, "replacements")] == [("w-0", "u8"), ("w-1", "u9")]
+
+
 SPEAKERS = Rule(r"-n metallb-system get pods -l app.kubernetes.io/component in \(speaker,frr-k8s\) "
                 r"--field-selector spec.nodeName=e2 -o jsonpath=.*\.metadata\.uid", "speaker-x s1\nfrr-k8s-y f1\n")
 
@@ -520,6 +573,7 @@ def test_node_stop_of_a_proxy_node_times_its_withdrawal(tmp_path: Path) -> None:
     sb.rules(ONE_PROXY, *PLANES,
              Rule(r"get node e2 -o jsonpath=\{\.metadata\.labels\}$", '{"tier": "edge"}'),
              Rule(r"get pods --field-selector spec.nodeName=e2 -o json$", '{"items": [{"metadata": {"name": "p-1"}}]}'),
+             kubelet_ip_rule("e2", "172.20.0.4"), keep_ip_rule("e2"),
              Rule(r"^docker stop -t 0 e2$"), *E1_ONLY)
     f = facts(sb.run("inject"))
     assert sb.index("docker stop") < sb.index("ip -j route show")
@@ -531,6 +585,7 @@ def test_node_stop_without_a_vip_reads_no_route(tmp_path: Path) -> None:
     sb.rules(live("app=rabbitmq", "r-0 u0 i1 True\n"),
              Rule(r"get node i1 -o jsonpath=\{\.metadata\.labels\}$", '{"tier": "infra"}'),
              Rule(r"get pods --field-selector spec.nodeName=i1 -o json$", '{"items": []}'),
+             kubelet_ip_rule("i1", "172.20.0.5"), keep_ip_rule("i1"),
              Rule(r"^docker stop -t 0 i1$"))
     assert facts(sb.run("inject"))["withdrawn_ms"] is None
     assert sb.index("ip -j route") == -1
@@ -593,3 +648,17 @@ def test_cut_proxy_workers_drops_the_workers_on_one_proxy_node_and_times_its_wit
     assert len(sb.lines("iptables -I INPUT")) == 2
     assert (f["node"], f["workers"]) == ("e2", ["10.244.1.5", "10.244.2.7"])
     assert withdrawn(f) == {f"{IVIP} 172.20.0.4", f"{EVIP} 192.168.60.12"}
+
+
+def test_cut_proxy_workers_from_one_worker_leaves_the_routes_unwatched(tmp_path: Path) -> None:
+    sb = Sandbox(tmp_path, "cut_proxy_workers",
+                 worker_selector="statefulset.kubernetes.io/pod-name=w-1", withdraw="false")
+    dropped = "-A INPUT -s 10.244.2.7/32 -m comment --comment hakit-reject -j DROP\n"
+    sb.rules(ONE_PROXY, *PLANES,
+             Rule(r"get pods -l statefulset\.kubernetes\.io/pod-name=w-1 -o jsonpath=\{range \.items\[\*\]\}\{\.status\.podIP\}", "10.244.2.7\n"),
+             Rule(r"nsenter -t 111 -n -- iptables -I INPUT -s 10\.244\.2\.7/32 -m comment --comment hakit-reject -j DROP$"),
+             *pod_rules("p-1", "e2", "u1", iptables=dropped, host_network="true"))
+    f = facts(sb.run("inject"))
+    assert len(sb.lines("iptables -I INPUT")) == 1
+    assert (f["node"], f["workers"], f["withdrawn_ms"]) == ("e2", ["10.244.2.7"], None)
+    assert sb.index("route show") == -1

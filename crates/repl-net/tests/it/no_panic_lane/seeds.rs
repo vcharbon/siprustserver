@@ -36,6 +36,7 @@ fn data(op: Op, body: Option<&[u8]>, incarnation: Option<&str>) -> Frame {
         body: body.map(Arc::from),
         answered: true,
         incarnation: incarnation.map(String::from),
+        discharged: op == Op::Delete,
     }
 }
 
@@ -47,6 +48,7 @@ pub fn all() -> Vec<Seed> {
             vec![Frame::PullRequest {
                 proto_ver: 3,
                 caller: "w-1".into(),
+                server: "w-0".into(),
                 identity: None,
                 partition: Partition::Pri,
                 since: Watermark::new(2, 9),
@@ -54,7 +56,7 @@ pub fn all() -> Vec<Seed> {
         ),
         seed("data/put", vec![data(Op::Put, Some(b"\x93\x01\xa1x\xc0"), Some("w-0#7"))]),
         seed("data/delete", vec![data(Op::Delete, None, None)]),
-        seed("noop", vec![Frame::Noop { at: Watermark::new(3, 18) }]),
+        seed("noop", vec![Frame::noop(Watermark::new(3, 18))]),
         seed("position", vec![Frame::Position { at: Watermark::new(3, 19) }]),
         seed(
             "reset-to-bootstrap",
@@ -74,7 +76,7 @@ pub fn all() -> Vec<Seed> {
         ),
         seed(
             "stream/noop-then-put",
-            vec![Frame::Noop { at: Watermark::new(1, 1) }, data(Op::Put, Some(b""), None)],
+            vec![Frame::noop(Watermark::new(1, 1)), data(Op::Put, Some(b""), None)],
         ),
     ]
 }

@@ -15,6 +15,7 @@ pub mod docgen;
 pub mod ended_dialog_2xx;
 pub mod evidence;
 pub mod executor;
+mod held_ack;
 pub mod invariants;
 pub mod lifecycle_delivery;
 pub mod method_table;

@@ -71,6 +71,7 @@ mod demux;
 mod endpoint;
 mod late_answer;
 mod late_final;
+mod late_request;
 mod loss;
 mod registry;
 mod retransmit;
@@ -79,6 +80,7 @@ mod rtt;
 mod stats;
 mod tally;
 mod taps;
+mod tee;
 
 pub use correlation::Correlation;
 pub use datagram::Datagram;
@@ -88,12 +90,14 @@ pub use routing::CallRouting;
 // (like the LegPicker below); the mux consumes them as its claim demux tier.
 pub use loss::{DropDir, NetFaults, TargetedDrop};
 pub use retransmit::RELEASE_HOLD;
+pub use rfc_rules::loss::Fate;
 pub use rtt::{Exchange, RttSink};
 pub use scenario_harness::claim::ClaimRule;
 pub use stats::MuxStats;
 pub(crate) use stats::OrphanReason;
 pub use tally::{ArrowKey, ArrowStat, CallMessages, CallTally, LateSink, SUT_LANE};
-pub use taps::{notes_tap, DepartureTap, Dir, LossTap, Side, WireTap};
+pub use taps::{CopyTap, Dir, Lane, Side, WireTap};
+pub use tee::TeeTap;
 
 use late_answer::SentAnswers;
 use late_final::SentInvites;
@@ -164,7 +168,8 @@ pub(in crate::mux) struct Delivery {
     pub(in crate::mux) drop: Arc<DropModel>,
     pub(in crate::mux) txns: Option<Arc<CallTxns>>,
     pub(in crate::mux) taps: Option<Arc<Taps>>,
-    /// A caller dialog's INVITEs still open to a non-2xx final.
+    /// The dialog's INVITEs still open to a final: a caller's, and a callee's
+    /// re-INVITEs.
     pub(in crate::mux) invites: Option<Arc<SentInvites>>,
     /// The finals the endpoint's agent sent, told of each ACK delivered.
     pub(in crate::mux) answers: Arc<SentAnswers>,
@@ -181,6 +186,8 @@ pub(in crate::mux) struct ReceiverEntry {
     pub(in crate::mux) txns: Option<Arc<CallTxns>>,
     pub(in crate::mux) taps: Option<Arc<Taps>>,
     pub(in crate::mux) answers: Arc<SentAnswers>,
+    /// The INVITEs its endpoint sent on the dialogs it took.
+    pub(in crate::mux) invites: Arc<SentInvites>,
     /// The scenario-declared claim this receiver holds over its inbound
     /// initial INVITE (claim-mode slots only — all receivers of a slot either
     /// carry a claim or none do, enforced at bind).

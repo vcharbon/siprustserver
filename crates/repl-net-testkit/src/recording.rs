@@ -242,6 +242,7 @@ mod tests {
         let req = Frame::PullRequest {
             proto_ver: 1,
             caller: "node-A".into(),
+            server: "node-B".into(),
             identity: None,
             partition: crate::Partition::Bak,
             since: crate::Watermark::new(1, 0),
@@ -259,6 +260,7 @@ mod tests {
             body: Some(StdArc::from(&b"body"[..])),
             answered: false,
             incarnation: None,
+            discharged: false,
         };
 
         client.send(req.clone()).await.unwrap();

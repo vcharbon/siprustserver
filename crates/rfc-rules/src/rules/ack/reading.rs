@@ -30,6 +30,15 @@ pub(super) struct Reading<'a> {
     /// (endpoint, Call-ID, INVITE CSeq number) → when that endpoint SENT the
     /// dialog-creating INVITE.
     pub(super) invite: BTreeMap<(&'a str, &'a str, u32), u64>,
+    /// (endpoint, Call-ID, INVITE CSeq number) → when that endpoint SENT an
+    /// INVITE inside a dialog (a re-INVITE, RFC 3261 §14.1).
+    pub(super) reinvite: BTreeMap<(&'a str, &'a str, u32), u64>,
+    /// The re-INVITEs of [`Self::reinvite`] not seen to carry an offer: their
+    /// 2xx offers, and the ACK carries the answer (RFC 3261 §13.2.1).
+    pub(super) reinvite_offerless: BTreeSet<(&'a str, &'a str, u32)>,
+    /// (UAC, Call-ID, INVITE CSeq number) → the first response of any status
+    /// that UAC took to that INVITE.
+    pub(super) invite_first_response_us: BTreeMap<(&'a str, &'a str, u32), u64>,
     /// (endpoint, Call-ID) → when that endpoint first TOOK a dialog-creating
     /// INVITE on that call: the dial a B2BUA relays onto another call.
     pub(super) invite_taken: BTreeMap<(&'a str, &'a str), u64>,
@@ -144,6 +153,29 @@ impl<'a> Reading<'a> {
             .map(|(k, _)| *k)
     }
 
+    /// Whether the user agent holding `sockets` on `call` sent, from
+    /// `taken_us` on, an INVITE on another call that drew no 2xx before
+    /// `ended_us` (or none at all): a B2BUA asking that party for the answer
+    /// its ACK on `call` carries (RFC 3725 §4.1).
+    pub(super) fn asked_elsewhere_unanswered(
+        &self,
+        sockets: [&'a str; 2],
+        call: &'a str,
+        taken_us: u64,
+        ended_us: Option<u64>,
+    ) -> bool {
+        let held: BTreeSet<&str> =
+            sockets.into_iter().flat_map(|ep| self.parties.held_on(call, ep)).collect();
+        self.reinvite.iter().any(|((src, c, cseq), at)| {
+            *c != call
+                && *at >= taken_us
+                && held.iter().any(|ep| self.parties.same(c, src, ep))
+                && !self.owed.iter().any(|(k, f)| {
+                    k.call == *c && k.cseq == *cseq && ended_us.is_none_or(|end| f.ts_us < end)
+                })
+        })
+    }
+
     pub(super) fn of(msgs: &'a [Msg]) -> Self {
         let sides = Sides::of(msgs);
         let parties = Parties::of(msgs);
@@ -200,7 +232,19 @@ impl<'a> Reading<'a> {
             *first = (*first).min(msg.at_us);
             self.invite.entry((msg.src.as_str(), call, msg.cseq)).or_insert(msg.at_us);
             self.invite_taken.entry((msg.dst.as_str(), call)).or_insert(msg.at_us);
+        } else if fresh && msg.is_request("INVITE") {
+            self.reinvite.entry((msg.src.as_str(), call, msg.cseq)).or_insert(msg.at_us);
+            if msg.body.as_ref().is_none_or(|b| b.is_empty()) {
+                self.reinvite_offerless.insert((msg.src.as_str(), call, msg.cseq));
+            }
         } else if let Some(status) = msg.status() {
+            if fresh && msg.cseq_method.eq_ignore_ascii_case("INVITE") {
+                let first = self
+                    .invite_first_response_us
+                    .entry((sides.uac(msg), call, msg.cseq))
+                    .or_insert(msg.at_us);
+                *first = (*first).min(msg.at_us);
+            }
             if !(200..300).contains(&status) || !msg.cseq_method.eq_ignore_ascii_case("INVITE") {
                 return;
             }

@@ -247,6 +247,12 @@ Local-only like a self-release, and its transactions are **relinquished** (delet
 with nothing sent), never orphaned. _Avoid_: "self-release" for it (that waits for the
 copy's transactions to clear).
 
+**Thaw fence** (ADR-0045 item 12, `repl::ThawFence`): after a gap in its running past
+`B2BUA_FREEZE_GAP_MS`, or a Reclaim stream that opens, a primary acts on no call until
+the call's backup answered a request sent after it, or `B2BUA_THAW_CATCHUP_MS` passed;
+once caught up it writes each call with an INVITE to serve that its backup wrote
+nothing of, so a copy taken over on the verdict stands down. _Avoid_: "freeze guard".
+
 **Version vector `(p, b)`** (per-context reconciliation, ADR-0014):
 Each call's **store envelope** carries `(p, b)` = `(primary_counter, backup_counter)` =
 `CallTopology.{gen, bak_gen}`. **Each node bumps only its own** counter, once per
@@ -376,10 +382,13 @@ the caller, CANCEL to the callee). Counted on `b2bua_operator_released_total{kin
 **Ready** = every stream to a *reachable ready* peer, **Reclaim** first then
 **Backup**, has hit its first `Noop` (ADR-0014 §11; best-effort, hard-timer bounded so a
 dead/slow peer cannot hang readiness). **Draining** = latched on SIGTERM, or on the worker's own observation that its
-endpoint is withdrawn; terminal. The drain exits on the first of: live calls
+endpoint is withdrawn; terminal. A synced view that lists no member, after one that listed
+the worker, is no withdrawal: the whole set is gone at once (ADR-0031 D6). A draining
+worker accepts a new call for its accept window `B2BUA_DRAIN_ACCEPT_MS`, then refuses
+each the bare 503; once the window has ended the drain exits on the first of: live calls
 cleared (`quiescent`), every live call's backup holding its changelog head once
-the floor `B2BUA_DRAIN_MIN_MS` has passed, for a worker that has observed its own
-withdrawal (`caught_up`), or the grace `B2BUA_DRAIN_GRACE_MS`, as `grace` for a
+the floor `B2BUA_DRAIN_MIN_MS` has passed, no call awaiting its routing decision, for a
+worker that has observed its own withdrawal or whose window has ended (`caught_up`), or the grace `B2BUA_DRAIN_GRACE_MS`, as `grace` for a
 worker that is not withdrawn (quiescence-or-grace) and as `grace_peers_behind`
 for one that is, which means a flush window was lost (ADR-0031 D2, D6). The four
 reasons are the `reason` label of `b2bua_drain_exits_total`. Before exiting the

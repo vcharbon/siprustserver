@@ -45,9 +45,47 @@ impl Since {
     }
 }
 
+/// A violation's head line read back: `model invariant <name> violated after
+/// <turn>: <detail>`, or `model defect <name>: <detail>`; a head of any other
+/// form is the detail of the name `violation`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Head {
+    pub name: String,
+    /// The turn an invariant broke after; none for a defect.
+    pub turn: Option<String>,
+    pub detail: String,
+}
+
+impl Head {
+    /// The parts of `head`.
+    pub fn read(head: &str) -> Head {
+        let named = |rest: &str| rest.split_once(": ").map(|(n, d)| (n.to_string(), d.to_string()));
+        if let Some((name, detail)) = head.strip_prefix("model invariant ").and_then(named) {
+            let (name, turn) = match name.split_once(" violated after ") {
+                Some((name, turn)) => (name.to_string(), Some(turn.to_string())),
+                None => (name, None),
+            };
+            return Head { name, turn: turn.filter(|t| !t.is_empty()), detail };
+        }
+        if let Some((name, detail)) = head.strip_prefix("model defect ").and_then(named) {
+            return Head { name, turn: None, detail };
+        }
+        Head { name: "violation".into(), turn: None, detail: head.to_string() }
+    }
+}
+
 /// The first model-invariant violation recorded since `since`, if any.
 pub fn first_violation(since: Mark) -> Option<String> {
     b2bua::model_invariants::violations().into_iter().nth(since.0)
+}
+
+/// Each model-invariant violation recorded since `since`, as the a-leg
+/// Call-ID of the call it was met on and its head line: a run serving many
+/// calls names each failing call.
+pub fn violations_by_call(since: Mark) -> Vec<(String, String)> {
+    let calls = b2bua::model_invariants::violation_calls().into_iter().skip(since.0);
+    let heads = b2bua::model_invariants::violations().into_iter().skip(since.0);
+    calls.zip(heads.map(|m| m.lines().next().unwrap_or_default().to_string())).collect()
 }
 
 /// Panic with the first model-invariant violation recorded since `since`, if

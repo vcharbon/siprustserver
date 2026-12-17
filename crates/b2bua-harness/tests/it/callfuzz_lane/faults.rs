@@ -1,14 +1,13 @@
-//! The network a fuzzed call crosses: an unreliable transport that loses and
-//! holds back datagrams (RFC 3261 §18), each party's transaction layer riding
-//! it out (§17). The faults stay inside what SIP recovers from: a hold of 2 s
-//! at most (under 64·T1), only on a response or an ACK, never on a reliable
-//! provisional, whose PRACK is owed only if it arrives before the final
-//! (RFC 3262 §4), nor on a 2xx to an INVITE, which a hold could carry past
-//! the final to the caller's CANCEL with no loss to explain the order
-//! (RFC 3261 §9.2). A loss is recoverable: only a message's first copy may be
-//! lost, never a retransmission, so one retransmission recovers each loss,
-//! and never a provisional response sent unreliably, which nothing
-//! retransmits.
+//! The network a fuzzed call crosses: an unreliable transport (RFC 3261 §18)
+//! that loses datagrams and delays copies of them in the network (holds),
+//! each party's transaction layer riding it out (§17). The faults stay inside
+//! what SIP recovers from and the judges read right: a hold of 2 s at most
+//! (under 64·T1), only on a datagram [`holdable`] allows, the B2BUA's being
+//! the system under test's. A loss is recoverable: only a message's first
+//! copy may be lost, never a retransmission, so one retransmission recovers
+//! each loss, and never a provisional response its sender does not
+//! retransmit; an exchange meets [`EXCHANGE_FAULTS_MAX`] faults at most at
+//! its sender.
 //! Each datagram's fate is drawn from the call's seed and the datagram's place
 //! in its sender's flow, never from the order of sends across parties, so a
 //! call replays with its faults.
@@ -19,11 +18,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use callfuzz::Rng;
-use sip_net_testkit::{Fate, SendFate};
-
-/// The salt of the fault draws: apart from the call's other draws.
-const FAULT_SALT: u64 = 0xFA17_5A17_FA17_5A17;
+use b2bua_harness::B2BUA_PORT;
+use callfuzz::{stable_hash, Rng};
+use sip_message::exchange::{ExchangeId, EXCHANGE_FAULTS_MAX};
+use sip_message::sniff::{identity, Identity};
+use sip_net_testkit::{holdable, Fate, SendFate};
 
 /// The longest a held datagram waits past the transit, in ms.
 const LATE_MAX_MS: u64 = 2_000;
@@ -59,26 +58,14 @@ impl Tally {
     }
 }
 
-/// Whether a hold keeps `raw` within what SIP recovers from: a response that
-/// is neither a reliable provisional nor a 2xx to an INVITE, or an ACK.
-fn holdable(raw: &[u8]) -> bool {
-    match sip_message::sniff::resp_status(raw) {
-        Some(200..=299) => sip_message::sniff::cseq_method_token(raw).as_deref() != Some("INVITE"),
-        Some(status) => status >= 200 || sip_message::sniff::header_value(raw, "RSeq").is_none(),
-        None => sip_message::sniff::req_method(raw).as_deref() == Some("ACK"),
-    }
-}
-
-/// Whether a retransmission recovers the loss of `raw`: any message but a
-/// provisional response sent unreliably (a 1xx without RSeq, the 100
-/// included): its sender sends it again only on a retransmission of its
-/// request (RFC 3261 §17.2.1), and an INVITE's client sends none past its
-/// first provisional (§17.1.1.2).
-fn losable(raw: &[u8]) -> bool {
-    match sip_message::sniff::resp_status(raw) {
-        Some(status) => status >= 200 || sip_message::sniff::header_value(raw, "RSeq").is_some(),
-        None => true,
-    }
+/// Whether a retransmission recovers the loss of the datagram of identity
+/// `id`: any message but a provisional response its sender does not
+/// retransmit, which is every 1xx but one requiring `100rel` and numbered by
+/// an RSeq (RFC 3262 §3), the 100 included: its sender sends it again only on
+/// a retransmission of its request (RFC 3261 §17.2.1), and an INVITE's client
+/// sends none past its first provisional (§17.1.1.2).
+fn losable(id: &Identity<'_>) -> bool {
+    id.status.is_none_or(|status| status >= 200 || (id.reliable && id.rseq.is_some()))
 }
 
 /// What makes a datagram a copy of one sent before: a request other than an
@@ -121,27 +108,48 @@ fn place_of(
     format!("{place} #{nth}")
 }
 
-/// FNV-1a: a hash stable across runs and builds, unlike the std hasher.
-fn stable_hash(text: &str) -> u64 {
-    text.bytes()
-        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+/// The copies of each exchange on each hop that a fault met, both ways
+/// together, held under [`EXCHANGE_FAULTS_MAX`].
+#[derive(Default)]
+struct ExchangeFaults(Mutex<HashMap<String, u8>>);
+
+impl ExchangeFaults {
+    /// Whether one more copy of `id`'s exchange on the hop between `src` and
+    /// `dst` may meet a fault, a request and its responses counted together
+    /// whichever way each goes; counts it if so. A datagram naming no exchange
+    /// (no Call-ID or CSeq) is not counted.
+    fn admits(&self, src: SocketAddr, dst: SocketAddr, id: &Identity<'_>) -> bool {
+        let Some(exchange) = ExchangeId::of(id) else { return true };
+        let key = format!("{}-{} {exchange:?}", src.min(dst), src.max(dst));
+        let mut faulted = self.0.lock().expect("faulted exchanges");
+        let n = faulted.entry(key).or_default();
+        let admitted = *n < EXCHANGE_FAULTS_MAX;
+        *n += u8::from(admitted);
+        admitted
+    }
 }
 
 /// The fate of each datagram of the call of `seed`, counted in `tally`: the
 /// first copy of a [`losable`] message draws its loss, a later copy is never
-/// lost.
+/// lost, and no exchange has more than [`EXCHANGE_FAULTS_MAX`] copies lost
+/// or held on its hop, either way. A datagram sent from port [`B2BUA_PORT`] is the
+/// system under test's.
 pub(super) fn fate_of(faults: Faults, seed: u64, tally: Arc<Tally>) -> SendFate {
     let sent = Mutex::new(HashSet::new());
     let places = Mutex::new(HashMap::new());
+    let capped = ExchangeFaults::default();
     Arc::new(move |src, dst, raw| {
         let place = place_of(src, dst, raw, &mut places.lock().expect("places"));
-        let mut rng = Rng::new(seed ^ FAULT_SALT ^ stable_hash(&place));
+        let mut rng = Rng::new(seed ^ stable_hash(&place)).fork("net");
         let first_copy = sent.lock().expect("sent copies").insert(copy_key(raw));
-        if first_copy && rng.chance(faults.drop) && losable(raw) {
+        let id = identity(raw);
+        let lose = first_copy && rng.chance(faults.drop) && losable(&id);
+        if lose && capped.admits(src, dst, &id) {
             tally.lost.fetch_add(1, Ordering::Relaxed);
             return Fate::Lose;
         }
-        if holdable(raw) && rng.chance(faults.late) {
+        let hold = holdable(&id, src.port() == B2BUA_PORT) && rng.chance(faults.late);
+        if hold && capped.admits(src, dst, &id) {
             tally.held.fetch_add(1, Ordering::Relaxed);
             return Fate::Late(Duration::from_millis(1 + rng.below(LATE_MAX_MS)));
         }
@@ -158,7 +166,7 @@ mod tests {
     const CANCEL: &[u8] = b"CANCEL sip:bob@192.0.2.2 SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 CANCEL\r\n\r\n";
     const TRYING: &[u8] = b"SIP/2.0 100 Trying\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\n\r\n";
     const RINGING: &[u8] = b"SIP/2.0 180 Ringing\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\n\r\n";
-    const PROGRESS: &[u8] = b"SIP/2.0 183 Session Progress\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\nRSeq: 1\r\n\r\n";
+    const PROGRESS: &[u8] = b"SIP/2.0 183 Session Progress\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\nRequire: 100rel\r\nRSeq: 1\r\n\r\n";
     const OK: &[u8] =
         b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\n\r\n";
 
@@ -183,29 +191,73 @@ mod tests {
         assert_eq!(fates_losing_all(&sent), (lost_once.into(), " net(lost 4, held 0)".into()));
     }
 
-    /// A provisional response sent unreliably, the 100 or another 1xx with
-    /// no RSeq, is never lost, its first copy included.
+    /// A provisional response its sender does not retransmit, the 100 or
+    /// another 1xx lacking `Require: 100rel` or an RSeq, is never lost, its
+    /// first copy included.
     #[test]
-    fn an_unreliable_provisional_is_never_lost() {
-        let delivered = vec![Fate::Deliver; 4];
-        let sent = [TRYING, RINGING, TRYING, RINGING];
+    fn a_provisional_its_sender_does_not_retransmit_is_never_lost() {
+        const RSEQ_ALONE: &[u8] = b"SIP/2.0 183 Session Progress\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\nRSeq: 1\r\n\r\n";
+        const REQUIRE_ALONE: &[u8] = b"SIP/2.0 183 Session Progress\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\nRequire: 100rel\r\n\r\n";
+        let delivered = vec![Fate::Deliver; 6];
+        let sent = [TRYING, RINGING, RSEQ_ALONE, REQUIRE_ALONE, TRYING, RINGING];
         assert_eq!(fates_losing_all(&sent), (delivered, String::new()));
     }
 
-    /// On a fabric that holds every datagram it may, a 2xx to an INVITE and
-    /// a reliable provisional arrive in turn; a 2xx to a CANCEL, a non-2xx
-    /// final, an unreliable provisional and an ACK are held.
+    /// On a fabric that holds every datagram it may, the B2BUA's 2xx to an
+    /// INVITE arrives in turn and a UA's is held; from either, a reliable
+    /// provisional arrives in turn, and a 2xx to a CANCEL, a non-2xx final,
+    /// an unreliable provisional and an ACK are held.
     #[test]
-    fn a_2xx_to_an_invite_is_never_held() {
+    fn a_2xx_to_an_invite_is_held_from_a_ua_never_from_the_b2bua() {
         const CANCEL_OK: &[u8] = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 CANCEL\r\n\r\n";
         const BUSY: &[u8] = b"SIP/2.0 486 Busy Here\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\n\r\n";
         const ACK: &[u8] = b"ACK sip:bob@192.0.2.2 SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 ACK\r\n\r\n";
         let fate = fate_of(Faults { drop: 0, late: 100 }, 1, Arc::new(Tally::default()));
-        let (a, b) = ("192.0.2.1:5060".parse().unwrap(), "192.0.2.2:5060".parse().unwrap());
-        let held = |raw: &[u8]| matches!(fate(b, a, raw), Fate::Late(_));
+        let ua: SocketAddr = "192.0.2.1:5060".parse().unwrap();
+        let b2bua = SocketAddr::from(([192, 0, 2, 2], B2BUA_PORT));
         let sent = [OK, PROGRESS, CANCEL_OK, BUSY, RINGING, ACK];
-        let got: Vec<bool> = sent.iter().map(|raw| held(raw)).collect();
-        assert_eq!(got, [false, false, true, true, true, true]);
+        let held_from = |src, dst| -> Vec<bool> {
+            sent.iter().map(|raw| matches!(fate(src, dst, raw), Fate::Late(_))).collect()
+        };
+        assert_eq!(held_from(b2bua, ua), [false, false, true, true, true, true]);
+        assert_eq!(held_from(ua, b2bua), [true, false, true, true, true, true]);
+    }
+
+    /// On a fabric that faults every datagram it may, a UA's 2xx to an INVITE
+    /// is lost, then its re-send held, then each later re-send delivered: no
+    /// exchange meets more than [`EXCHANGE_FAULTS_MAX`] faults at its sender.
+    #[test]
+    fn an_exchange_meets_two_faults_at_most() {
+        const DIALOG_OK: &[u8] = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCall-ID: c1@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\nTo: <sip:bob@192.0.2.2>;tag=b1\r\nCSeq: 1 INVITE\r\n\r\n";
+        let fate = fate_of(Faults { drop: 100, late: 100 }, 1, Arc::new(Tally::default()));
+        let ua: SocketAddr = "192.0.2.1:5060".parse().unwrap();
+        let b2bua = SocketAddr::from(([192, 0, 2, 2], B2BUA_PORT));
+        let fates: Vec<Fate> = (0..4).map(|_| fate(ua, b2bua, DIALOG_OK)).collect();
+        assert!(matches!(
+            fates.as_slice(),
+            [Fate::Lose, Fate::Late(_), Fate::Deliver, Fate::Deliver]
+        ));
+    }
+
+    /// A UA's BYE and the SUT's 200 to it are one exchange on one hop: on a
+    /// fabric that faults every datagram it may, two of their copies at most
+    /// meet a fault.
+    #[test]
+    fn a_request_and_its_response_share_the_cap() {
+        const BYE: &[u8] = b"BYE sip:bob@192.0.2.2 SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-9\r\nCall-ID: c9@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\nTo: <sip:bob@192.0.2.2>;tag=b1\r\nCSeq: 2 BYE\r\n\r\n";
+        const BYE_OK: &[u8] = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-9\r\nCall-ID: c9@192.0.2.1\r\nFrom: <sip:alice@192.0.2.1>;tag=a1\r\nTo: <sip:bob@192.0.2.2>;tag=b1\r\nCSeq: 2 BYE\r\n\r\n";
+        let fate = fate_of(Faults { drop: 100, late: 100 }, 1, Arc::new(Tally::default()));
+        let ua: SocketAddr = "192.0.2.1:5060".parse().unwrap();
+        let b2bua = SocketAddr::from(([192, 0, 2, 2], B2BUA_PORT));
+        let fates = [
+            fate(ua, b2bua, BYE),
+            fate(ua, b2bua, BYE),
+            fate(b2bua, ua, BYE_OK),
+            fate(ua, b2bua, BYE),
+            fate(b2bua, ua, BYE_OK),
+        ];
+        let faulted = fates.iter().filter(|f| !matches!(f, Fate::Deliver)).count();
+        assert!(faulted <= usize::from(EXCHANGE_FAULTS_MAX), "{fates:?}");
     }
 
     /// The `n`th request of a flow from 192.0.2.1, on a transaction of its own.

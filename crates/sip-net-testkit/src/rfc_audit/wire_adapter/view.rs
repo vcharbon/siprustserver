@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use layer_harness::{LaneKey, Stamped};
 use sip_message::{sniff, SipMessage, SipParser};
 
+use rfc_rules::loss::Ident;
 use rfc_rules::{Kind, Msg, Observation};
 
 use crate::contracts::SignalingNetworkEvent;
@@ -22,6 +23,19 @@ pub(super) struct BindView {
     /// Per msg: the originating event's stamp `seq` (the waiver anchor) and
     /// the Call-ID (finding text; the wire model itself never keys on it).
     pub(super) meta: Vec<(u64, String)>,
+}
+
+impl BindView {
+    /// The identity of the view's message `at`, as the loss facts name it.
+    pub(super) fn ident(&self, at: usize) -> Option<Ident> {
+        self.msgs.get(at).map(Ident::of)
+    }
+
+    /// The place of the view's message `at` in the record's order: its
+    /// event's `seq`, the order the loss facts place their copies in.
+    pub(super) fn order(&self, at: usize) -> Option<u64> {
+        self.meta.get(at).map(|(seq, _)| *seq)
+    }
 }
 
 /// The wire-model facts of one recorded datagram.
@@ -77,8 +91,13 @@ impl Facts {
     }
 }
 
-/// Project the (audit-visible) events into per-bind views, in event order.
-pub(super) fn bind_views(events: &[Stamped<SignalingNetworkEvent>]) -> Vec<BindView> {
+/// Project the (audit-visible) events into per-bind views, in event order. A
+/// request re-sent below the recording (`ReEmit`) among them stands as a send
+/// of its sender, marked a repeat as any send is; a response re-sent there
+/// stays out.
+pub(super) fn bind_views<'e>(
+    events: impl IntoIterator<Item = &'e Stamped<SignalingNetworkEvent>>,
+) -> Vec<BindView> {
     let mut order: Vec<LaneKey> = Vec::new();
     let mut views: HashMap<LaneKey, BindView> = HashMap::new();
     let mut send_tables: HashMap<LaneKey, crate::repeat::RepeatTables> = HashMap::new();
@@ -126,7 +145,12 @@ pub(super) fn bind_views(events: &[Stamped<SignalingNetworkEvent>]) -> Vec<BindV
                     packet.raw.to_vec(),
                 )
             }
-            SignalingNetworkEvent::SendCalled { bind_key, to, msg } => {
+            SignalingNetworkEvent::SendCalled { bind_key, to, msg }
+            | SignalingNetworkEvent::ReEmit { bind_key, to, msg, .. } => {
+                let resent = matches!(s.event, SignalingNetworkEvent::ReEmit { .. });
+                if resent && sniff::identity(msg).method.is_none() {
+                    continue;
+                }
                 let (facts, repeat) = match parser.parse(msg) {
                     Ok(parsed) => {
                         let repeat = send_tables

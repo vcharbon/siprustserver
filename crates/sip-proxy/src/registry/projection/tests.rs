@@ -148,49 +148,65 @@ fn a_member_no_longer_ready_departs_and_its_address_reads_dead() {
     assert!(sim.resolve("w1").is_some(), "membership still holds it — it is only unroutable");
 }
 
+/// Whether the projection places new calls on `id`.
+fn placed(set: &WorkerSet, id: &str) -> bool {
+    set.snapshot().iter().any(|w| w.id == id)
+}
+
+/// A member whose endpoint flips not ready, not terminating, while another
+/// reads ready: no new call is placed on it, and its dialogs, its address and
+/// its health stay as its probe reads them, through the flip and back.
 #[test]
-fn a_member_ready_again_clears_its_tombstone_and_awaits_its_probe_since_the_flip() {
+fn a_readiness_flip_places_no_call_and_keeps_the_health_and_the_address() {
     let (set, sim) = ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2")], 5060);
     set.set_health("w0", WorkerHealth::Alive);
     sim.set_conditions("w0", false, false);
     set.recompose();
     let addr = ProxyAddr::new("10.0.0.1", 5060);
-    assert_eq!(set.lookup_by_address(&addr).unwrap().health, WorkerHealth::Dead);
+    assert!(!placed(&set, "w0"), "no new call on a not-ready member");
+    assert_eq!(set.resolve("w0").unwrap().health, WorkerHealth::Alive, "its dialogs stay");
+    let read = set.lookup_by_address(&addr).unwrap();
+    assert_eq!((read.id.as_str(), read.health), ("w0", WorkerHealth::Alive), "no tombstone");
 
     sim.set_conditions("w0", true, false);
     set.recompose();
-    let back = set.resolve("w0").expect("routable again");
-    assert_eq!(back.health, WorkerHealth::Unknown, "no answer since its flip");
-    let live = set.lookup_by_address(&addr).unwrap();
-    assert_eq!((live.id.as_str(), live.health), ("w0", WorkerHealth::Unknown));
+    assert!(placed(&set, "w0"), "placed again");
+    assert_eq!(set.resolve("w0").unwrap().health, WorkerHealth::Alive, "answered all along");
 }
 
+/// A not-ready member never answered reads as its probe reads it for as long as
+/// it is a member, past any departed window; once it leaves, its address
+/// reads `Dead` for Timer H.
 #[tokio::test(start_paused = true)]
-async fn a_member_out_of_the_routing_reads_dead_for_as_long_as_it_is_a_member() {
+async fn a_member_out_of_the_routing_reads_its_probe_health_for_as_long_as_it_is_a_member() {
     let (set, sim) = ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2")], 5060);
     let addr = ProxyAddr::new("10.0.0.2", 5060);
     sim.set_conditions("w1", false, false);
     set.recompose();
     tokio::time::advance(Duration::from_millis(DEPARTED_ADDRESS_TTL_MS + 1)).await;
     let read = set.lookup_by_address(&addr).expect("still a member past the window");
-    assert_eq!((read.id.as_str(), read.health), ("w1", WorkerHealth::Dead));
+    assert_eq!((read.id.as_str(), read.health), ("w1", WorkerHealth::Unknown));
 
     sim.remove("w1");
     set.recompose();
-    assert!(set.lookup_by_address(&addr).is_none(), "gone with its membership");
+    let gone = set.lookup_by_address(&addr).expect("tombstoned once it left");
+    assert_eq!((gone.id.as_str(), gone.health), ("w1", WorkerHealth::Dead));
 }
 
+/// An answer while not ready reads the worker `Alive` for its dialogs and
+/// places no new call on it while another reads ready.
 #[test]
-fn a_member_that_answered_while_not_ready_returns_alive() {
+fn a_member_that_answered_while_not_ready_serves_its_dialogs_and_takes_no_new_call() {
     let (set, sim) = ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2")], 5060);
-    set.set_health("w0", WorkerHealth::Alive);
     sim.set_conditions("w0", false, false);
     set.recompose();
     set.set_health("w0", WorkerHealth::Alive);
-    assert!(set.resolve("w0").is_none(), "an answer routes no worker while another reads ready");
+    assert!(!placed(&set, "w0"), "an answer places no call while another reads ready");
+    assert_eq!(set.resolve("w0").unwrap().health, WorkerHealth::Alive);
 
     sim.set_conditions("w0", true, false);
     set.recompose();
+    assert!(placed(&set, "w0"));
     assert_eq!(set.resolve("w0").unwrap().health, WorkerHealth::Alive);
 }
 
@@ -238,10 +254,11 @@ fn no_member_ready_routes_every_member_present_on_its_health() {
     assert!(set.away_ordinals().is_empty(), "every ordinal is routed");
 }
 
-/// The fleet flips one at a time: the workers left before the last flip come
-/// back at it, on the health their probe kept, and only those flips are told.
+/// The fleet flips one at a time: no flip is a verdict, each worker keeps
+/// the health its probe reads, and the flip that empties the view places on
+/// the answers again.
 #[test]
-fn the_flip_that_empties_the_view_tells_nothing_and_returns_the_workers_left_before_it() {
+fn the_fleet_flipping_one_at_a_time_tells_nothing_and_keeps_every_health() {
     let (set, sim) = ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2"), ("w2", "10.0.0.3")], 5060);
     for w in ["w0", "w1", "w2"] {
         set.set_health(w, WorkerHealth::Alive);
@@ -249,24 +266,18 @@ fn the_flip_that_empties_the_view_tells_nothing_and_returns_the_workers_left_bef
     let mut verdicts = set.read_dead();
     sim.set_conditions("w0", false, false);
     set.recompose();
-    assert_eq!(told(&mut verdicts), ["w0"]);
-    set.set_health("w0", WorkerHealth::Alive);
     sim.set_conditions("w1", false, false);
     set.recompose();
-    assert_eq!(told(&mut verdicts), ["w1"]);
-    assert!(set.resolve("w0").is_none() && set.resolve("w1").is_none());
+    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new(), "a flip is no verdict");
+    let placed_now: Vec<WorkerId> = set.snapshot().into_iter().map(|w| w.id).collect();
+    assert_eq!(placed_now, ["w2"]);
+    assert_eq!(set.resolve("w0").unwrap().health, WorkerHealth::Alive, "its dialogs stay");
 
     sim.set_conditions("w2", false, false);
     set.recompose();
     assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new(), "the last flip is no verdict");
-    assert_eq!(set.resolve("w0").unwrap().health, WorkerHealth::Alive, "answered all along");
-    assert_eq!(set.resolve("w1").unwrap().health, WorkerHealth::Unknown, "not yet answered");
-    assert_eq!(set.resolve("w2").unwrap().health, WorkerHealth::Alive, "never left");
-    assert_eq!(
-        set.lookup_by_address(&ProxyAddr::new("10.0.0.1", 5060)).unwrap().health,
-        WorkerHealth::Alive,
-        "its tombstone is cleared"
-    );
+    assert!(set.routes_on_answers());
+    assert!(set.snapshot().iter().all(WorkerEntry::is_alive), "every worker placed on its answers");
 }
 
 #[test]
@@ -285,16 +296,18 @@ fn a_silent_worker_inside_the_view_is_a_verdict_only_if_it_answered() {
     assert!(set.snapshot().iter().all(|w| !w.is_alive()), "no worker to route to");
 }
 
+/// A flipped worker that its probe then reads dead is one verdict, the
+/// probe's; read `Alive` and dead again, another.
 #[test]
-fn a_flipped_worker_that_stays_silent_tells_no_second_verdict() {
+fn a_flipped_worker_its_probe_reads_dead_is_one_verdict() {
     let (set, sim) = ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2")], 5060);
     set.set_health("w0", WorkerHealth::Alive);
     let mut verdicts = set.read_dead();
     sim.set_conditions("w0", false, false);
     set.recompose();
-    assert_eq!(told(&mut verdicts), ["w0"]);
+    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new());
     set.set_health("w0", WorkerHealth::Dead);
-    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new(), "one death tells once");
+    assert_eq!(told(&mut verdicts), ["w0"], "the probe's verdict");
     set.set_health("w0", WorkerHealth::Alive);
     set.set_health("w0", WorkerHealth::Dead);
     assert_eq!(told(&mut verdicts), ["w0"], "it answered since: a death of its own");
@@ -309,7 +322,7 @@ fn a_ready_member_never_read_alive_is_still_a_verdict_when_it_turns_dead() {
 }
 
 #[test]
-fn one_member_ready_again_routes_on_readiness_with_no_verdict_on_the_others() {
+fn one_member_ready_again_places_on_readiness_with_no_verdict_on_the_others() {
     let (set, sim) = ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2")], 5060);
     set.set_health("w0", WorkerHealth::Alive);
     set.set_health("w1", WorkerHealth::Alive);
@@ -321,14 +334,14 @@ fn one_member_ready_again_routes_on_readiness_with_no_verdict_on_the_others() {
     sim.set_conditions("w0", true, false);
     set.recompose();
     assert!(!set.routes_on_answers());
-    assert_eq!(set.resolve("w0").unwrap().health, WorkerHealth::Alive, "it never left");
-    assert!(set.resolve("w1").is_none(), "out of the routing");
+    assert!(placed(&set, "w0") && !placed(&set, "w1"), "placed on readiness");
+    assert_eq!(set.resolve("w1").unwrap().health, WorkerHealth::Alive, "its dialogs stay");
     assert_eq!(
         set.lookup_by_address(&ProxyAddr::new("10.0.0.2", 5060)).unwrap().health,
-        WorkerHealth::Dead,
-        "its address reads as any not-ready member's"
+        WorkerHealth::Alive,
+        "its address reads its probe's health"
     );
-    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new(), "its flip came and went untold");
+    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new());
 
     sim.set_conditions("w0", false, false);
     set.recompose();
@@ -391,19 +404,19 @@ fn told(rx: &mut broadcast::Receiver<WorkerId>) -> Vec<WorkerId> {
 }
 
 #[test]
-fn a_worker_read_alive_flipping_not_ready_is_one_dead_verdict() {
+fn a_worker_read_alive_flipping_not_ready_is_no_dead_verdict() {
     let (set, sim) = ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2")], 5060);
     set.set_health("w1", WorkerHealth::Alive);
     let mut verdicts = set.read_dead();
     sim.set_conditions("w1", false, false);
     set.recompose();
-    assert!(set.resolve("w1").is_none(), "told once the projection holds the flip");
-    assert_eq!(told(&mut verdicts), ["w1"]);
+    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new(), "a flip is no verdict");
+    assert_eq!(set.resolve("w1").unwrap().health, WorkerHealth::Alive);
 
-    set.recompose();
     sim.set_conditions("w1", false, true);
     set.recompose();
-    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new(), "one verdict per flip");
+    assert!(set.resolve("w1").is_none(), "terminating: out of the judged set");
+    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new(), "nor is a terminating one");
 }
 
 #[test]
@@ -431,75 +444,23 @@ fn a_terminating_flip_and_a_departure_are_no_verdict() {
     assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new());
 }
 
+/// A host move tombstones the old address and is no verdict, whatever the
+/// endpoint reads at the new host.
 #[test]
-fn a_worker_read_alive_again_after_its_return_flips_into_a_second_verdict() {
+fn a_host_move_is_no_verdict_and_tombstones_the_old_address() {
     let (set, sim) = ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2")], 5060);
     set.set_health("w0", WorkerHealth::Alive);
     let mut verdicts = set.read_dead();
+    sim.change_address(Peer::new("w0", "10.0.0.3"));
     sim.set_conditions("w0", false, false);
     set.recompose();
-    assert_eq!(told(&mut verdicts), ["w0"]);
-
-    sim.set_conditions("w0", true, false);
-    set.recompose();
-    sim.set_conditions("w0", false, false);
-    set.recompose();
-    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new(), "unprobed since its return");
-
-    sim.set_conditions("w0", true, false);
-    set.recompose();
-    set.set_health("w0", WorkerHealth::Alive);
-    sim.set_conditions("w0", false, false);
-    set.recompose();
-    assert_eq!(told(&mut verdicts), ["w0"]);
-}
-
-#[test]
-fn a_flip_read_at_a_new_host_is_the_verdict_of_the_worker_read_alive() {
-    let (set, sim) = ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2")], 5060);
-    set.set_health("w0", WorkerHealth::Alive);
-    let mut verdicts = set.read_dead();
-    sim.change_address(Peer::new("w0", "10.0.0.2"));
-    sim.set_conditions("w0", false, false);
-    set.recompose();
-    assert_eq!(told(&mut verdicts), ["w0"]);
+    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new());
     let old = set.lookup_by_address(&ProxyAddr::new("10.0.0.1", 5060)).expect("tombstoned");
     assert_eq!(old.health, WorkerHealth::Dead);
 }
 
 #[test]
-fn a_host_move_of_a_ready_worker_is_no_verdict() {
-    let (set, sim) = ws(&[("w0", "10.0.0.1")], 5060);
-    set.set_health("w0", WorkerHealth::Alive);
-    let mut verdicts = set.read_dead();
-    sim.change_address(Peer::new("w0", "10.0.0.2"));
-    set.recompose();
-    assert_eq!(told(&mut verdicts), Vec::<WorkerId>::new());
-}
-
-/// Two recomposes racing over one flip: only the one whose write took the
-/// worker out of the routing tells it.
-#[test]
-fn a_flip_is_told_once_whichever_recompose_reads_it() {
-    let (set, sim) = ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2")], 5060);
-    set.set_health("w0", WorkerHealth::Alive);
-    let set = Arc::new(set);
-    let mut verdicts = set.read_dead();
-    sim.set_conditions("w0", false, false);
-    let runs: Vec<_> = (0..8)
-        .map(|_| {
-            let set = set.clone();
-            std::thread::spawn(move || set.recompose())
-        })
-        .collect();
-    for run in runs {
-        run.join().expect("a recompose");
-    }
-    assert_eq!(told(&mut verdicts), ["w0"]);
-}
-
-#[test]
-fn read_dead_now_names_the_workers_read_dead_and_the_flipped_members() {
+fn read_dead_now_names_the_workers_read_dead_only() {
     let (set, sim) =
         ws(&[("w0", "10.0.0.1"), ("w1", "10.0.0.2"), ("w2", "10.0.0.3"), ("w3", "10.0.0.4")], 5060);
     set.set_health("w0", WorkerHealth::Alive);
@@ -507,7 +468,7 @@ fn read_dead_now_names_the_workers_read_dead_and_the_flipped_members() {
     sim.set_conditions("w2", false, false);
     sim.set_conditions("w3", false, true);
     set.recompose();
-    assert_eq!(set.read_dead_now(), ["w1", "w2"], "a terminating member stands on no verdict");
+    assert_eq!(set.read_dead_now(), ["w1"], "a flip stands on no verdict");
 }
 
 #[test]

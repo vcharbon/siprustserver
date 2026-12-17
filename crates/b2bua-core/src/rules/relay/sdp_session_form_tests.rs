@@ -2,6 +2,7 @@
 //! the bytes a kept version leaves in (RFC 3264 §8).
 
 use super::*;
+use sip_message::DescriptionAt;
 
 /// A description as a peer writes it: the `fmtp` before the `rtpmap` lines,
 /// no direction attribute.
@@ -125,8 +126,8 @@ fn a_stack_description_at_the_next_version_is_no_restatement() {
 #[test]
 fn the_calls_restatement_is_recorded_on_the_leg_it_crossed() {
     let (c, _) = restated_once(SdpForm::AsWritten);
-    assert!(c.a_leg.sdp_session.has_restated, "the caller's leg carried a restatement");
-    assert!(c.b_legs.iter().all(|l| !l.sdp_session.has_restated));
+    assert!(c.a_leg.sdp_facts.has_restated, "the caller's leg carried a restatement");
+    assert!(c.b_legs.iter().all(|l| !l.sdp_facts.has_restated));
 }
 
 /// A restatement inside an early dialog whose fork then loses stays the
@@ -146,7 +147,7 @@ fn a_restatement_in_a_losing_fork_stays_the_calls() {
         };
     }
     call::testkit::stage_leg(&mut c.b_legs[0], LegState::Confirmed);
-    assert!(c.b_legs[0].sdp_session.has_restated, "the confirmed leg keeps the call's fact");
+    assert!(c.b_legs[0].sdp_facts.has_restated, "the confirmed leg keeps the call's fact");
     send(
         &mut c,
         "a",
@@ -165,27 +166,27 @@ fn a_restatement_in_a_losing_fork_stays_the_calls() {
     assert_eq!(out, in_form("dave 4 2 IN IP4 192.0.2.4", 40002));
 }
 
-/// The leg's own state, set aside while a description crosses one of its early
-/// dialogs, still states the call's restatement.
+/// The leg's restatement fact states the call's restatement to a description
+/// crossing one of its early dialogs, that dialog holding its own state.
 #[test]
 fn the_calls_restatement_is_read_through_an_early_dialog() {
     let mut c = forked();
     let relay_in_f1 = |c: &mut Call, version: u32, form: SdpForm| {
         let body = peer_sdp(&format!("alice 1 {version} IN IP4 192.0.2.1"), 10002).into_bytes();
-        let out = continue_on_leg(
-            c,
-            "b-1",
-            Some(&call::DialogId { our_tag: String::new(), peer_tag: "f1".into() }),
-            Author::Leg("a"),
-            Carried::answering(&Method::Update, 200),
-            body.clone(),
-            Some(0..body.len()),
-            policy(form),
-        );
+        let f1 = call::DialogId { our_tag: String::new(), peer_tag: "f1".into() };
+        let crossing = Crossing {
+            dialog: Some(&f1),
+            author: Author::Leg("a"),
+            authored_on: None,
+            carried: Carried::answering(&Method::Update, 200),
+            answers: Answers::Nothing,
+        };
+        let at = Some(DescriptionAt::whole(body.len()));
+        let out = continue_crossing(c, "b-1", crossing, body.clone(), at, policy(form));
         String::from_utf8(out).unwrap()
     };
     relay_in_f1(&mut c, 2, SdpForm::AsWritten);
-    c.b_legs[0].sdp_session.has_restated = true;
+    c.b_legs[0].sdp_facts.has_restated = true;
     assert_eq!(
         relay_in_f1(&mut c, 3, SdpForm::Canonical),
         in_form("alice 1 3 IN IP4 192.0.2.1", 10002)
@@ -260,17 +261,16 @@ fn to_caller_in(
     body: &str,
 ) -> String {
     let id = super::caller::face(c, tag);
-    let whole = Some(0..body.len());
-    let out = continue_on_leg(
-        c,
-        "a",
-        Some(&id),
+    let whole = Some(DescriptionAt::whole(body.len()));
+    let crossing = Crossing {
+        dialog: Some(&id),
         author,
+        authored_on: None,
         carried,
-        body.as_bytes().to_vec(),
-        whole,
-        policy(SdpForm::Canonical),
-    );
+        answers: Answers::Nothing,
+    };
+    let bytes = body.as_bytes().to_vec();
+    let out = continue_crossing(c, "a", crossing, bytes, whole, policy(SdpForm::Canonical));
     String::from_utf8(out).unwrap()
 }
 
@@ -365,8 +365,15 @@ fn the_policy_sees_each_in_dialog_crossing_as_it_stands() {
     let rec = Recording::default();
     let mut c = call();
     let cross = |c: &mut Call, author: Author<'_>, carried: Carried, body: String| {
-        let whole = Some(0..body.len());
-        continue_on_leg(c, "a", None, author, carried, body.into_bytes(), whole, &rec);
+        let whole = Some(DescriptionAt::whole(body.len()));
+        let crossing = Crossing {
+            dialog: None,
+            author,
+            authored_on: None,
+            carried,
+            answers: Answers::Nothing,
+        };
+        continue_crossing(c, "a", crossing, body.into_bytes(), whole, &rec);
     };
     cross(&mut c, Author::Leg("b-1"), Carried::Opening, peer_sdp("bob 202 1 IN IP4 192.0.2.2", 1));
     cross(&mut c, Author::Leg("b-1"), Carried::InDialog, peer_sdp("bob 202 2 IN IP4 192.0.2.2", 2));

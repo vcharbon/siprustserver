@@ -163,6 +163,12 @@ class ShellScripts(unittest.TestCase):
         self.assertEqual(env(container(ds, "masq-exempt"))["EXTERNAL_SUBNET"], "192.168.60.0/25")
 
 
+class WorkerService(unittest.TestCase):
+    def test_the_worker_service_is_kept_when_a_helm_operation_would_delete_it(self) -> None:
+        service = find(render(SIPRUST, *KIND), "Service", "b2bua-worker")
+        self.assertEqual(service["metadata"]["annotations"]["helm.sh/resource-policy"], "keep")
+
+
 class Network(unittest.TestCase):
     def test_the_proxy_requires_its_network(self) -> None:
         self.assertIn("network.proxyVip is required", render_error(SIPRUST))
@@ -364,15 +370,47 @@ class RenderRelations(unittest.TestCase):
 
     def test_a_drain_the_termination_grace_cannot_hold_fails_the_render(self) -> None:
         # Each value alone is valid; together the drain's longest run
-        # (8 + 2 x 9 + 3 + 2 s margin = 31 s) passes the 30 s grace.
+        # (8 + 2 x 7 + 3 + 3 + 2 s margin = 30 s) reaches the 30 s grace, the
+        # head read's 3 s included.
         args = ["--set-string", "worker.env.B2BUA_DRAIN_GRACE_MS=8000",
-                "--set-string", "worker.env.B2BUA_DRAIN_RELEASE_FLUSH_MS=9000"]
+                "--set-string", "worker.env.B2BUA_DRAIN_RELEASE_FLUSH_MS=7000"]
         err = render_error(SIPRUST, *KIND, *args)
         for named in ("worker.terminationGracePeriodSeconds=30", "B2BUA_DRAIN_GRACE_MS=8000",
-                      "B2BUA_DRAIN_RELEASE_FLUSH_MS=9000", "B2BUA_DRAIN_CDR_FLUSH_MS=3000"):
+                      "B2BUA_DRAIN_RELEASE_FLUSH_MS=7000", "B2BUA_DRAIN_CDR_FLUSH_MS=3000",
+                      "B2BUA_DRAIN_HEAD_READ_MS=3000"):
             self.assertIn(named, err)
-        render(SIPRUST, *KIND, *args, "--set", "worker.terminationGracePeriodSeconds=32")
+        render(SIPRUST, *KIND, *args, "--set", "worker.terminationGracePeriodSeconds=31")
 
+    def test_a_drain_window_its_floor_grace_or_the_proxy_probe_do_not_hold_fails_the_render(
+            self) -> None:
+        err = render_error(SIPRUST, *KIND, "--set-string", "worker.env.B2BUA_DRAIN_MIN_MS=2599")
+        for named in ("B2BUA_DRAIN_MIN_MS=2599", "B2BUA_DRAIN_ACCEPT_MS=2600"):
+            self.assertIn(named, err)
+        err = render_error(SIPRUST, *KIND, "--set-string", "worker.env.B2BUA_DRAIN_GRACE_MS=7599")
+        for named in ("B2BUA_DRAIN_GRACE_MS=7599", "B2BUA_CALL_CONTROL_TIMEOUT_MS=5000"):
+            self.assertIn(named, err)
+        err = render_error(SIPRUST, *KIND, "--set-string", "proxy.env.HEALTH_TIMEOUT_MS=1700")
+        for named in ("B2BUA_DRAIN_ACCEPT_MS=2600", "HEALTH_INTERVAL_MS=1000",
+                      "HEALTH_TIMEOUT_MS=1700"):
+            self.assertIn(named, err)
+        render(SIPRUST, *KIND, "--set-string", "proxy.env.HEALTH_TIMEOUT_MS=1700",
+               "--set-string", "worker.env.B2BUA_DRAIN_ACCEPT_MS=2700",
+               "--set-string", "worker.env.B2BUA_DRAIN_MIN_MS=2700",
+               "--set-string", "worker.env.B2BUA_DRAIN_GRACE_MS=7700")
+
+
+    def test_an_idle_bound_or_freeze_gap_past_the_shortest_verdict_fails_the_render(
+            self) -> None:
+        # The shortest verdict at the probe defaults: (2 - 1) x 1000 + 1600 ms.
+        for key in ("B2BUA_REPL_IDLE_TIMEOUT_MS", "B2BUA_FREEZE_GAP_MS"):
+            err = render_error(SIPRUST, *KIND, "--set-string", f"worker.env.{key}=2600")
+            for named in (f"{key}=2600", "HEALTH_THRESHOLD=2", "HEALTH_TIMEOUT_MS=1600"):
+                self.assertIn(named, err)
+            render(SIPRUST, *KIND, "--set-string", f"worker.env.{key}=2600",
+                   "--set-string", "proxy.env.HEALTH_TIMEOUT_MS=1700",
+                   "--set-string", "worker.env.B2BUA_DRAIN_ACCEPT_MS=2700",
+                   "--set-string", "worker.env.B2BUA_DRAIN_MIN_MS=2700",
+                   "--set-string", "worker.env.B2BUA_DRAIN_GRACE_MS=7700")
 
     def test_a_replication_cap_below_the_peers_flows_fails_the_render(self) -> None:
         # 20 workers: 19 peers x 2 flows x a reconnect each = 76 above the default 64.
@@ -384,8 +422,9 @@ class RenderRelations(unittest.TestCase):
 
 
 class WorkerNetworkPolicy(unittest.TestCase):
-    """templates/worker-network-policy.yaml: SIP from the proxies, replication
-    from the workers, the probe port from the monitoring namespace."""
+    """templates/worker-network-policy.yaml: SIP from the proxies and, with
+    replication, from the workers (a backup's relay), replication from the
+    workers, the probe port from the monitoring namespace."""
 
     @staticmethod
     def rules(*args: str) -> dict[str, Doc]:
@@ -399,7 +438,8 @@ class WorkerNetworkPolicy(unittest.TestCase):
         rules = self.rules(*KIND)
         self.assertEqual(set(rules), {"UDP/5060", "TCP/9092", "TCP/9091"})
         self.assertEqual(rules["UDP/5060"]["from"], [{"ipBlock": {"cidr": "172.20.255.250/32"}},
-                                                     {"ipBlock": {"cidr": "172.20.0.0/17"}}])
+                                                     {"ipBlock": {"cidr": "172.20.0.0/17"}},
+                                                     {"podSelector": {"matchLabels": {"app": "b2bua-worker"}}}])
         self.assertEqual(rules["TCP/9092"]["from"],
                          [{"podSelector": {"matchLabels": {"app": "b2bua-worker"}}}])
         self.assertEqual(rules["TCP/9091"]["from"], [{"namespaceSelector": {"matchLabels": {
@@ -409,6 +449,11 @@ class WorkerNetworkPolicy(unittest.TestCase):
         rules = self.rules("--set", "proxy.enabled=false")
         self.assertEqual(set(rules), {"UDP/5060", "TCP/9091"})
         self.assertNotIn("from", rules["UDP/5060"])
+
+    def test_without_replication_no_worker_sends_sip_to_another(self) -> None:
+        rules = self.rules(*KIND, "--set", "worker.replication.enabled=false")
+        self.assertEqual(rules["UDP/5060"]["from"], [{"ipBlock": {"cidr": "172.20.255.250/32"}},
+                                                     {"ipBlock": {"cidr": "172.20.0.0/17"}}])
 
     def test_the_proxy_nodes_are_required_with_the_proxy(self) -> None:
         err = render_error(SIPRUST, *KIND, "--set", "worker.networkPolicy.proxyNodeCidrs=null")
@@ -672,7 +717,10 @@ class GenericDefaults(unittest.TestCase):
                 self.assertEqual(spec["nodeSelector"], {"sip-role": "edge"})
             else:
                 self.assertNotIn("nodeSelector", spec, name)
-            self.assertNotIn("tolerations", spec, name)
+            if name == "b2bua-worker":
+                self.assertEqual(spec["tolerations"], WorkerTaintTolerations.FOREVER)
+            else:
+                self.assertNotIn("tolerations", spec, name)
             if name in self.DERIVED:
                 self.assertEqual(set(env(container(w, name))), self.DERIVED[name], name)
 
@@ -696,6 +744,47 @@ class DisruptionBudgets(unittest.TestCase):
         self.assertNotIn(("PodDisruptionBudget", "sip-front-proxy"), names(docs))
         self.assertIn("maxUnavailable': minimum: got 0, want 1",
                       render_error(SIPRUST, *KIND, "--set", "worker.podDisruptionBudget.maxUnavailable=0"))
+
+
+class WorkerTaintTolerations(unittest.TestCase):
+    """A node whose kubelet stops reporting never evicts its worker, and a worker
+    never binds to a node lost for good."""
+
+    FOREVER = [{"key": k, "operator": "Exists", "effect": "NoExecute"}
+               for k in ("node.kubernetes.io/unreachable", "node.kubernetes.io/not-ready")]
+
+    @staticmethod
+    def tolerations(*args: str) -> list[Doc]:
+        w = find(render(SIPRUST, *KIND, *args), "StatefulSet", "b2bua-worker")
+        return list(pod_spec(w)["tolerations"])
+
+    @staticmethod
+    def with_toleration(t: Doc) -> list[str]:
+        return ["--set-json", f"worker.tolerations={json.dumps([t])}"]
+
+    def test_the_worker_tolerates_lost_heartbeats_forever_beside_its_own_tolerations(
+            self) -> None:
+        self.assertEqual(self.tolerations(), self.FOREVER)
+        own = {"key": "dedicated", "operator": "Equal", "value": "sip", "effect": "NoSchedule"}
+        self.assertEqual(self.tolerations(*self.with_toleration(own)), [*self.FOREVER, own])
+        self.assertEqual(self.tolerations(*self.with_toleration(self.FOREVER[0])),
+                         [*self.FOREVER, self.FOREVER[0]])
+
+    def test_a_toleration_that_binds_evicts_or_keeps_a_lost_pod_fails_the_render(self) -> None:
+        refused = [
+            {"key": "node.kubernetes.io/not-ready", "operator": "Exists", "effect": "NoSchedule"},
+            {"key": "node.kubernetes.io/unreachable", "operator": "Exists"},
+            {"key": "node.kubernetes.io/unreachable", "operator": "Exists",
+             "effect": "NoExecute", "tolerationSeconds": 600},
+            {"operator": "Exists"},
+            {"operator": "Exists", "effect": "NoExecute"},
+            {"key": "node.kubernetes.io/out-of-service", "operator": "Exists",
+             "effect": "NoExecute"},
+        ]
+        for t in refused:
+            named = json.dumps(t, separators=(",", ":"), sort_keys=True)
+            self.assertIn(f"worker.tolerations[0]={named}",
+                          render_error(SIPRUST, *KIND, *self.with_toleration(t)))
 
 
 class Workloads(unittest.TestCase):

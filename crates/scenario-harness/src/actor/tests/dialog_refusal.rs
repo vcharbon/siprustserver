@@ -35,6 +35,7 @@ fn bob_until(
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         }],
         plan: vec![phase("bob's leg reached", move |s| s.leg_at_least("bob", until))],

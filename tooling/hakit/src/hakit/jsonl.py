@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -22,6 +23,25 @@ def read_jsonl(p: Path) -> list[Json]:
 
     with p.open() as fh:
         return [as_obj(json.loads(line, object_pairs_hook=shared), p.name) for line in fh if line.strip()]
+
+
+def stream_counts(p: Path) -> tuple[Counter[str], int]:
+    """The objects of the file by their `stream`, and how many there are, read
+    a line at a time and never kept: a long run's records do not fit in memory."""
+    per: Counter[str] = Counter()
+    n = 0
+    if not p.is_file():
+        return per, n
+    with p.open("rb") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            n += 1
+            try:
+                per[str(as_obj(json.loads(line)).get("stream", "?"))] += 1
+            except ValueError:
+                per["?"] += 1
+    return per, n
 
 
 def write_jsonl(p: Path, items: Iterable[Json]) -> None:

@@ -91,7 +91,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::admission::Refusals;
-use b2bua::cdr::{BufferedCdrWriter, CdrWriter};
+use b2bua::cdr::CdrWriter;
 use b2bua::config::{B2buaConfig, Front};
 use b2bua::decision::CallDecisionEngine;
 use b2bua::ingress_brake::{build_ingress_brake_hook, IngressBrakeConfig, IngressBrakeCounters};
@@ -129,6 +129,7 @@ pub mod runtime;
 mod shutdown;
 mod socket_buffers;
 mod spawn;
+pub mod threads;
 mod validate;
 mod worker_metrics;
 pub use base::RunnerBase;
@@ -138,6 +139,7 @@ pub use cdr_rabbitmq::{
     CdrDeliveryBounds, CdrQueueDeclare, RabbitMqCdrSettings, RabbitMqCdrWriter,
     MAX_DRAINER_WAIT_MS, MAX_WAIT_MS, MAX_WINDOW,
 };
+pub use cdr_sink::buffered_cdr_writer;
 pub use check::ConfigCheck;
 pub use env_read::{env_stated, split_host_port, stated, stated_list};
 pub use front_env::{addresses_from_lookup, WorkerAddresses};
@@ -226,6 +228,7 @@ impl RunnerEnv {
             brake_counters.clone(),
             refusals.clone(),
             self.addresses.front.parser(&self.parser_limits),
+            self.cluster_key.clone(),
         );
 
         let net = RealSignalingNetwork::new();
@@ -268,6 +271,12 @@ impl RunnerEnv {
             ingress_brake_pct = self.udp_ingress_brake_pct,
             "ingress brake armed: stateless-503 for new non-emergency INVITEs at ingress depth >= threshold, or while the event-queue gate refuses"
         );
+        if self.cluster_key.is_none() {
+            tracing::warn!(
+                service = name,
+                "no B2BUA_CLUSTER_KEY: every out-of-dialog OPTIONS rides the keepalive lane as a liveness probe, a stranger's included"
+            );
+        }
 
         // The worker's own address on every Via; behind the proxy, every
         // Contact names the proxy instead ([`front_env`]).
@@ -408,13 +417,15 @@ impl RunnerBase {
         let Some(settings) = self.env.replication.clone() else { return Ok(None) };
         let setup = settings.into_setup(self.clock.clone(), replication::boot_incarnation());
         let setup = setup.await.map_err(|e| format!("invalid B2BUA config: {e}"))?;
-        Ok(Some(ReplicationSetup { replica: self.env.replica, ..setup }))
+        let peer_sip = b2bua::repl::PeerSip::StreamHostAt(self.local.port());
+        Ok(Some(ReplicationSetup { replica: self.env.replica, peer_sip, ..setup }))
     }
 
     /// Production-shaped [`B2buaDeps`] defaults around the injected decision
     /// engine: in-memory store, limiter-from-env, `cdr_sink` (default
     /// [`NullCdrWriter`]) behind the bounded `BufferedCdrWriter`
-    /// (drop-on-overload at `cdr_queue` depth), the shared metrics registry,
+    /// (drop-on-overload at `cdr_queue` depth, drained on the CDR thread,
+    /// [`buffered_cdr_writer`]), the shared metrics registry,
     /// entropy id-gen, no replication. Every field on the returned struct is
     /// pub — swap any single piece before [`spawn`](Self::spawn).
     pub async fn deps(
@@ -428,7 +439,7 @@ impl RunnerBase {
             identity: self.identity.clone(),
             decision,
             limiter: self.limiter_from_env().await,
-            cdr: Arc::new(BufferedCdrWriter::spawn(sink, self.env.cdr_queue, self.metrics.clone())),
+            cdr: Arc::new(buffered_cdr_writer(sink, self.env.cdr_queue, self.metrics.clone())),
             store: Arc::new(InMemoryCallStore::new()),
             // No injected fault and no turn probe in production (ADR-0023).
             store_faults: Default::default(),
@@ -452,6 +463,7 @@ impl RunnerBase {
             // The core builds the memory admission gate over the real process
             // from `config.capacity` (ADR-0037).
             capacity: None,
+            release_on: Some(crate::threads::control()),
         }
     }
 

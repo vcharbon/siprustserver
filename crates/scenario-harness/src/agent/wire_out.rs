@@ -104,4 +104,27 @@ impl Agent {
     pub fn silence_retransmissions(&self) {
         self.txn.silence_retransmissions();
     }
+
+    /// Keep, from now on, the messages a late copy repeats
+    /// ([`crate::absorption::KeptView`]).
+    pub(crate) fn keep_for_copy(&self) {
+        self.txn.keep_for_copy();
+    }
+
+    /// What this UA kept for a late copy, and the answers counted since.
+    pub(crate) fn kept(&self) -> crate::absorption::KeptView {
+        self.txn.kept()
+    }
+
+    /// Send `image` again as it left, its transaction layer told nothing: a
+    /// late copy starts no retransmission of its own.
+    pub(crate) async fn send_copy(
+        &self,
+        image: &crate::absorption::Image,
+    ) -> Result<(), StepError> {
+        self.ep
+            .send_to(&image.wire, image.dst)
+            .await
+            .map_err(|e| StepError::Transport { who: self.name.clone(), detail: e.to_string() })
+    }
 }

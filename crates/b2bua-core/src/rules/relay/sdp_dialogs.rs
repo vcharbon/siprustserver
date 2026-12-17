@@ -1,11 +1,16 @@
 //! Each dialog's session state (RFC 3264 §8 per dialog, RFC 3261 §12.1.2):
-//! an early dialog keeps its own until one confirms and hands it to its leg,
-//! and a description the stack composes inside a dialog continues the session
-//! the stack stated there.
+//! an early dialog keeps its own until one confirms and hands it to its leg
+//! (the leg's facts, [`call::LegSdpFacts`], are the leg's whatever dialog a
+//! description crosses), and a description the stack composes inside a dialog
+//! continues the session the stack stated there, or opens the dialog's session
+//! where it stated none.
 
-use call::{Call, Dialog, DialogId, Leg, LegSdpSession, LegState};
+use call::{Call, Dialog, DialogId, DialogSdpSession, Leg, LegState};
+use sip_message::Method;
 
-use super::sdp_session::{leg_mut, origin_of};
+use super::sdp_role::Rides;
+use super::sdp_session::{continue_on_leg, leg_mut, leg_ref, Author, Leaving};
+use crate::config::SdpFormPolicy;
 
 /// The early dialog `id` of `leg`: on the caller's leg (`caller`) by this
 /// stack's tag, its early dialogs sharing the caller's; on a leg this stack
@@ -22,34 +27,75 @@ pub(super) fn early_dialog_mut<'a>(
     }
 }
 
-/// Puts the state early dialog `id` of the unconfirmed leg `leg_id` carries in
-/// the leg's place and returns the leg's own (the opening state), or `None`
-/// where `leg_id` is not an unconfirmed leg with such a dialog.
-pub(super) fn enter_early_dialog(
-    call: &mut Call,
+/// [`early_dialog_mut`], read only.
+fn early_dialog<'a>(leg: &'a Leg, caller: bool, id: &DialogId) -> Option<&'a Dialog> {
+    if caller {
+        leg.dialogs.by_tags(&id.our_tag, &id.peer_tag)
+    } else {
+        call::helpers::callee_dialog(leg, &id.peer_tag)
+    }
+}
+
+/// The early dialog `id` names (`None`: the leg's one dialog) where it holds
+/// a session state of its own that applies: `leg` is unconfirmed and that
+/// dialog holds one. `None` where the leg's own state applies.
+fn holding_own<'a>(leg: &Leg, caller: bool, id: Option<&'a DialogId>) -> Option<&'a DialogId> {
+    let id = id.filter(|_| leg.dialogs.confirmed().is_none())?;
+    early_dialog(leg, caller, id)?.sdp_session.is_some().then_some(id)
+}
+
+/// The session state `leg_id`'s dialog `id` carries (`None`: the leg's one
+/// dialog): that early dialog's own while the leg is unconfirmed and the
+/// dialog holds one, the leg's own otherwise.
+pub(super) fn dialog_session<'a>(
+    call: &'a Call,
     leg_id: &str,
-    caller: bool,
-    id: &DialogId,
-) -> Option<LegSdpSession> {
+    id: Option<&DialogId>,
+) -> Option<&'a DialogSdpSession> {
+    let caller = call.a_leg.leg_id == leg_id;
+    let leg = leg_ref(call, leg_id)?;
+    match holding_own(leg, caller, id) {
+        Some(id) => early_dialog(leg, caller, id)?.sdp_session.as_ref(),
+        None => Some(&leg.sdp_session),
+    }
+}
+
+/// [`dialog_session`], to change.
+pub(super) fn dialog_session_mut<'a>(
+    call: &'a mut Call,
+    leg_id: &str,
+    id: Option<&DialogId>,
+) -> Option<&'a mut DialogSdpSession> {
+    let caller = call.a_leg.leg_id == leg_id;
     let leg = leg_mut(call, leg_id)?;
-    if leg.dialogs.confirmed().is_some() {
-        return None;
+    match holding_own(leg, caller, id) {
+        Some(id) => early_dialog_mut(leg, caller, id)?.sdp_session.as_mut(),
+        None => Some(&mut leg.sdp_session),
     }
-    let mut own = early_dialog_mut(leg, caller, id)?.sdp_session.take();
-    if let Some(own) = own.as_mut() {
-        own.exchanges_opened = leg.sdp_session.exchanges_opened;
+}
+
+/// Gives early dialog `id` of the unconfirmed leg `leg_id` a session state of
+/// its own as a description first crosses it: a copy of the leg's own, the
+/// opening state. Nothing where the leg is confirmed, has no such dialog, or
+/// the dialog holds one already.
+pub(super) fn start_early_session(call: &mut Call, leg_id: &str, id: &DialogId) {
+    let caller = call.a_leg.leg_id == leg_id;
+    let Some(leg) = leg_mut(call, leg_id) else { return };
+    let unstarted = leg.dialogs.confirmed().is_none()
+        && early_dialog(leg, caller, id).is_some_and(|d| d.sdp_session.is_none());
+    if !unstarted {
+        return;
     }
-    Some(match own {
-        Some(own) => std::mem::replace(&mut leg.sdp_session, own),
-        None => leg.sdp_session.clone(),
-    })
+    let opening = leg.sdp_session.clone();
+    if let Some(dialog) = early_dialog_mut(leg, caller, id) {
+        dialog.sdp_session = Some(opening);
+    }
 }
 
 /// The session state the early dialog with peer tag `peer_tag` carries, handed
 /// to `leg` as that dialog confirms it; nothing where the dialog carries the
-/// opening state. Whatever that dialog carries, the leg keeps the restatements
-/// its other forks and its own state carried: the call's fact outlives the
-/// retired forks.
+/// opening state. The leg's facts ([`call::LegSdpFacts`]) stay as they are:
+/// the restatements the retired forks carried remain the call's.
 pub fn adopt_confirmed_dialog(leg: &mut Leg, peer_tag: &str) {
     let id = DialogId { our_tag: String::new(), peer_tag: peer_tag.to_string() };
     adopt_dialog(leg, false, &id);
@@ -63,14 +109,9 @@ pub fn adopt_answered_caller_dialog(leg: &mut Leg, our_tag: &str, caller_tag: &s
 }
 
 fn adopt_dialog(leg: &mut Leg, caller: bool, id: &DialogId) {
-    let restated = leg.sdp_session.has_restated
-        || leg.dialogs.iter().any(|d| d.sdp_session.as_ref().is_some_and(|s| s.has_restated));
-    if let Some(mut own) = early_dialog_mut(leg, caller, id).and_then(|d| d.sdp_session.take()) {
-        own.exchanges_opened = leg.sdp_session.exchanges_opened;
-        own.absorbed_origin = leg.sdp_session.absorbed_origin.take();
+    if let Some(own) = early_dialog_mut(leg, caller, id).and_then(|d| d.sdp_session.take()) {
         leg.sdp_session = own;
     }
-    leg.sdp_session.has_restated |= restated;
 }
 
 /// The `o=` value of the next version of the session `leg`'s dialog whose
@@ -107,8 +148,9 @@ pub fn sent_reinvite_origins(call: &Call) -> Vec<(String, String)> {
         .collect()
 }
 
-fn next_version(state: &LegSdpSession) -> Option<String> {
-    let line = origin_of(state.sent_origin.as_deref()?)?.next_version_line()?;
+fn next_version(state: &DialogSdpSession) -> Option<String> {
+    let line =
+        sip_message::parse_origin_value(state.sent_origin.as_deref()?)?.next_version_line()?;
     Some(line.strip_prefix("o=")?.to_string())
 }
 
@@ -120,4 +162,40 @@ pub fn in_dialog_session(sdp: Vec<u8>, origin: Option<&str>) -> Option<Vec<u8>> 
         Some(origin) => sip_message::under_origin(&sdp, origin).or(Some(sdp)),
         None => Some(sdp),
     }
+}
+
+/// `sdp`, a description the stack composed, as it leaves in its own `method`
+/// request on `leg_id`'s dialog `dialog`, answering `answers`, the peer's
+/// offer as the peer sent it, where it answers one: the next version of the
+/// session the stack stated there where it stated one ([`next_origin_on`]),
+/// and the dialog's session state records it ([`continue_on_leg`]), so what
+/// another author describes there later continues it (RFC 3264 §8). On a
+/// dialog beside the leg's confirmed one (a fork the answer retires) it leaves
+/// as composed and no state records it: the leg's state is the confirmed
+/// dialog's, and a response to the INVITE makes no second offer there (RFC
+/// 3261 §13.2.1).
+pub fn composed_on_dialog(
+    call: &mut Call,
+    leg_id: &str,
+    dialog: &DialogId,
+    sdp: Vec<u8>,
+    method: &Method,
+    answers: Option<&[u8]>,
+    policy: &dyn SdpFormPolicy,
+) -> Vec<u8> {
+    let Some(leg) = leg_ref(call, leg_id) else { return sdp };
+    if leg.dialogs.confirmed().is_some_and(|confirmed| confirmed.id() != *dialog) {
+        return sdp;
+    }
+    let origin = leg
+        .dialogs
+        .by_tags(&dialog.our_tag, &dialog.peer_tag)
+        .and_then(|held| next_origin_on(leg, held));
+    let sdp = match origin {
+        Some(origin) => sip_message::under_origin(&sdp, &origin).unwrap_or(sdp),
+        None => sdp,
+    };
+    let leaving = Leaving::description(sdp);
+    let rides = Rides::Request { method, answers, from: None };
+    continue_on_leg(call, leg_id, Some(dialog), Author::Stack, rides, leaving, policy).body
 }

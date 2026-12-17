@@ -108,6 +108,24 @@ describe("a run's JUnit report under its pack", () => {
     expect(xml).toContain(`<failure type="left-side"`)
   })
 
+  it("passes a case whose one line other than its passing call is a check its lane does not make", () => {
+    const unchecked = result("family/two [b]", {
+      passed: true,
+      verdict: "pass",
+      verifications: [
+        { name: "call", source: "interpreter", answer: "pass" },
+        { name: "records", source: "lane", answer: "not-checked", message: "no record source here" }
+      ]
+    })
+    const lane = { ...RUN.lanes[0]!, status: "done", detail: null, results: [unchecked] }
+    const passing = junitXml(PACK, { ...RUN, lanes: [lane] }, { verb: "rig run", site: "http://site" })
+    const at = passing.indexOf(`<testcase classname="suite.family" name="family/two [b]">`)
+    expect(at).toBeGreaterThanOrEqual(0)
+    const testcase = passing.slice(at, passing.indexOf("</testcase>", at))
+    expect(testcase).toContain("<system-out>")
+    expect(testcase).not.toMatch(/<failure|<error|<skipped/)
+  })
+
   it("names the run by the pack's verb, and adds the pack's run properties after the seed, leaving a null one out", () => {
     expect(xml).toContain(`<property name="rig-run" value="${RUN.id}"/>`)
     expect(xml).toContain(`<property name="target" value="backend:v2"/>`)

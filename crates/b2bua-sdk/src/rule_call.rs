@@ -9,6 +9,8 @@ use call::{
     Obligation, PromotePemState, StateLabel, TransferState,
 };
 
+use sip_message::header::HeaderName;
+
 use crate::lifecycle::RouteAnswer;
 
 /// The **refined view** of a [`Call`] a rule reads (ADR-0020 X8) — the entire
@@ -174,6 +176,23 @@ impl<'a> RuleCall<'a> {
         let leg = call::helpers::find_leg(self.0, leg_id)?;
         let dialog = call::helpers::carrying_dialog(leg)?;
         call::helpers::invite_in_progress(self.0, leg_id, &dialog.id())
+    }
+    /// The CSeq of the peer's INVITE refused on that same dialog whose ACK
+    /// has not arrived ([`call::helpers::refusal_unacknowledged`]): a
+    /// re-INVITE of this stack there waits for it (RFC 3261 §14.1 rule 2).
+    pub fn refusal_unacknowledged(&self, leg_id: &str) -> Option<i64> {
+        let leg = call::helpers::find_leg(self.0, leg_id)?;
+        let dialog = call::helpers::carrying_dialog(leg)?;
+        call::helpers::refusal_unacknowledged(self.0, leg_id, &dialog.id())
+    }
+    /// The `Reason` lines (RFC 3326) the CANCEL this stack sent `leg_id`'s
+    /// INVITE carried, as it sent them; empty where it sent none or stated
+    /// none.
+    pub fn cancel_reason_sent(&self, leg_id: &str) -> Vec<(String, String)> {
+        let leg = call::helpers::find_leg(self.0, leg_id);
+        let stated = leg.and_then(Leg::outbound_invite).map(|i| i.cancel_headers.as_slice());
+        let reason = |(name, _): &&(String, String)| HeaderName::Reason.matches(name);
+        stated.unwrap_or_default().iter().filter(reason).cloned().collect()
     }
 
     // ── admission ──────────────────────────────────────────────────────────

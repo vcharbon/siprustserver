@@ -120,9 +120,11 @@ async fn an_admitted_invite_not_born_yet_holds_a_clean_exit() {
 
     let bounds = crate::drain::DrainBounds {
         grace: Duration::from_secs(1),
+        accept: Duration::ZERO,
         floor: Duration::ZERO,
         release_flush: Duration::from_millis(100),
         cdr_flush: Duration::from_millis(100),
+        head_read: Duration::from_millis(100),
     };
     let outcome = node.core.drain(bounds).await;
     assert_eq!(outcome.exit, crate::drain::DrainExit::Grace, "no quiescent exit: {outcome:?}");
@@ -151,9 +153,11 @@ async fn a_withdrawn_worker_with_an_admitted_invite_not_born_yet_is_not_caught_u
 
     let bounds = crate::drain::DrainBounds {
         grace: Duration::from_secs(2),
+        accept: Duration::ZERO,
         floor: Duration::from_secs(1),
         release_flush: Duration::from_millis(100),
         cdr_flush: Duration::from_millis(100),
+        head_read: Duration::from_millis(100),
     };
     let outcome = node.core.drain(bounds).await;
     let behind = crate::drain::DrainExit::GracePeersBehind;

@@ -1,0 +1,31 @@
+schema: incident.v1
+name: broker_alarm
+description: >-
+  Raise a resource alarm on the target RabbitMQ brokers for duration_s: the
+  memory high watermark set to one byte (alarm memory) or the disk free limit
+  set past the disk (alarm disk). The broker then blocks every publishing
+  connection (flow control) while it keeps its connections and consumers: a
+  publisher that waits on a blocked socket with no timeout stalls. heal puts
+  the prior limit back and proves the alarm cleared.
+kind: fault
+target:
+  selector: app=rabbitmq
+  pick: all
+params:
+  alarm:
+    type: string
+    default: memory
+    description: The resource alarmed, memory or disk.
+  container:
+    type: string
+    default: ""
+    description: The broker's container; empty is the pod's first container.
+  wait_s:
+    type: integer
+    default: 20
+    description: How long inject and heal wait for the broker to report the alarm raised or cleared.
+duration_s: 60
+timeouts:
+  inject_s: 120
+  heal_s: 120
+requires: [kind]

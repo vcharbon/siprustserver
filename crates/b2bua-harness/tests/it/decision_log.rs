@@ -419,6 +419,7 @@ async fn a_release_decision_merges_its_service_ext() {
                 ReleaseOutcome::Respond(CallReleaseResponse::Release {
                     label: Some("hangup".into()),
                     service_ext: ext,
+                    headers: Vec::new(),
                 })
             })
             .build(),
@@ -535,6 +536,7 @@ impl CallDecisionEngine for SlowRelease {
         Ok(CallReleaseResponse::Release {
             label: Some("late".into()),
             service_ext: svc_slice("t-late"),
+            headers: Vec::new(),
         })
     }
 }

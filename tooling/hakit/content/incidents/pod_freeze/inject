@@ -1,10 +1,53 @@
 #!/usr/bin/env bash
 # Freeze the target pods (cgroup v2 freeze of the pod-level cgroup: every
 # container stops, its sockets stay open, nothing answers). Facts: the pods,
-# the applied instant, their restart counts before.
+# the applied instant, their restart counts before. With freeze_ms, each freeze
+# is timed on the node in one command (freeze, sleep, thaw): once, its measured
+# length in the facts and the pod proven thawed; or every every_ms, a node
+# loop (node-loop.sh) that heal stops.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=timed.sh
 source "$HAKIT_LIB/timed.sh"
+# shellcheck source=node-loop.sh
+source "$HAKIT_LIB/node-loop.sh"
+freeze_ms="$HAKIT_PARAM_FREEZE_MS" every_ms="$HAKIT_PARAM_EVERY_MS"
+[ "$freeze_ms" -gt 0 ] || [ "$every_ms" -eq 0 ] || hk_die "every_ms needs a freeze_ms"
 hk_pick_targets
-hk_timed_inject frozen pf_freeze
+if [ "$freeze_ms" -eq 0 ]; then
+  hk_timed_inject frozen pf_freeze
+  exit 0
+fi
+[ "$every_ms" -eq 0 ] || [ "$every_ms" -gt "$freeze_ms" ] || hk_die "every_ms $every_ms is not above freeze_ms $freeze_ms"
+freeze_s="$(hk_ms_to_s "$freeze_ms")"
+rest_s="$(hk_ms_to_s $((every_ms - freeze_ms)))"
+max_s="$(awk -v d="$HAKIT_DURATION_S" 'BEGIN { printf "%d", d + 120 }')"
+restarts="{}" held="{}"
+applied="$(hk_now_ms)"
+targets="$(hk_targets)"
+while read -r pod _ _; do
+  [ -n "$pod" ] || continue
+  n="$(hk_restarts "$pod")" || hk_die "$pod cannot be read"
+  restarts="$(jq -c --arg p "$pod" --argjson n "${n:-null}" '. + {($p): $n}' <<<"$restarts")"
+  cg="$(pf_pod_cgroup "$pod")" || hk_die "the cgroup of $pod cannot be read"
+  node="${cg% *}" f="${cg#* }/cgroup.freeze"
+  if [ "$every_ms" -eq 0 ]; then
+    # shellcheck disable=SC2016  # expanded by the node's shell
+    ms="$(docker exec "$node" sh -c 'echo 1 > "$1"; a=$(date +%s%N); sleep "$2"; echo 0 > "$1"; b=$(date +%s%N); echo $(( (b - a) / 1000000 ))' _ "$f" "$freeze_s")" \
+      || hk_die "the timed freeze of $pod failed"
+    held="$(jq -c --arg p "$pod" --argjson ms "$ms" '. + {($p): $ms}' <<<"$held")"
+    residue="$(pf_pod_residue "$pod")" || hk_die "the state of $pod cannot be read after its freeze"
+    if grep -qx frozen <<<"$residue"; then hk_die "$pod is still frozen after its ${freeze_ms} ms freeze"; fi
+  else
+    # shellcheck disable=SC2016
+    hk_loop_start "$node" "$pod" "$max_s" 'trap '\''echo 0 > "$1"; exit 0'\'' TERM INT
+      while :; do echo 1 > "$1"; sleep "$2"; echo 0 > "$1"; sleep "$3"; done' "$f" "$freeze_s" "$rest_s" \
+      || hk_die "the freeze loop of $pod did not start"
+  fi
+done <<<"$targets"
+echo "$restarts" > "$HAKIT_EVENT_DIR/restarts_before"
+echo "$applied" > "$HAKIT_EVENT_DIR/applied_at_ms"
+jq -cn --argjson pods "$(hk_target_pods_json)" --argjson at "$applied" --argjson r "$restarts" \
+  --argjson fm "$freeze_ms" --argjson em "$every_ms" --argjson held "$held" \
+  '{pods: $pods, applied_at_ms: $at, restarts_before: $r, freeze_ms: $fm, every_ms: $em}
+   + (if $em == 0 then {held_ms: $held} else {} end)'

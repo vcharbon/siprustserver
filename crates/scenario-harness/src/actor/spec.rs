@@ -15,7 +15,7 @@ use super::state::{Observation, ObservedState, ReplayEntry};
 use super::verdict::{verdict, ScenarioVerdict};
 use super::{run_call_accepting, ActorSpec, BarrierPhase, CallPlan, CallVerdict, SettleBarrier};
 use crate::realcall::{CallCtx, CallEnv, ScenarioId};
-use crate::{StepError, WaiverScope};
+use crate::StepError;
 
 /// A declarative multi-party call with its accepted endings — what an
 /// [`ActorScenario`] builds per call.
@@ -25,11 +25,6 @@ pub struct ActorCall {
     pub settle: SettleBarrier,
     /// The endings this call accepts as success ([`Expect`]).
     pub expect: Expect,
-    /// Structural RFC-audit waivers that ride this plan (ADR-0024 §6). The load
-    /// lane merges them with the case-level waivers and filters findings through
-    /// the `WaiverScope` path; the functional lane's `Harness::waive` consumes
-    /// the same shape. Empty (the default) = no waiver.
-    pub waivers: Vec<WaiverScope>,
     /// The lane-chosen stack automatics for this plan (ADR-0024 §5): plumbed
     /// onto the [`CallPlan`] by [`run_actor_scenario`]. Default = none.
     pub automatics: Automatics,
@@ -41,8 +36,7 @@ pub struct ActorCall {
     /// larger ceiling; a plan sets one only where it waits longer than that on
     /// a message no dwell of its own paces.
     pub ceiling: Option<std::time::Duration>,
-    /// The plan's accepted-delta policy (ADR-0024 §6), riding the plan like
-    /// `waivers`. `None` (the default) = hook absent, behavior unchanged.
+    /// The plan's accepted-delta policy (ADR-0024 §6), riding the plan. `None` (the default) = hook absent, behavior unchanged.
     pub delta_policy: Option<AcceptedDeltaPolicy>,
     /// The plan's reception observer, riding the plan like `delta_policy`:
     /// invoked with the typed message each time a reception goal consumes
@@ -52,7 +46,13 @@ pub struct ActorCall {
 }
 
 impl ActorCall {
-    /// A plan with no waivers, default automatics, and the standard ceiling — the
+    /// Whether a party withholds its ACK or its PRACK ([`ActorSpec::silent`]):
+    /// the call ends by the far end's give-up.
+    pub fn silent(&self) -> bool {
+        self.actors.iter().any(ActorSpec::silent)
+    }
+
+    /// A plan with default automatics and the standard ceiling — the
     /// additive base every existing scenario keeps, so only a plan that NEEDS them
     /// names them.
     pub fn new(
@@ -66,7 +66,6 @@ impl ActorCall {
             plan,
             settle,
             expect,
-            waivers: Vec::new(),
             automatics: Automatics::default(),
             ceiling: None,
             delta_policy: None,
@@ -77,12 +76,6 @@ impl ActorCall {
     /// Set the controller wait ceiling (see [`ActorCall::ceiling`]).
     pub fn with_ceiling(mut self, ceiling: std::time::Duration) -> Self {
         self.ceiling = Some(ceiling);
-        self
-    }
-
-    /// Attach the plan's structural RFC-audit waivers (ADR-0024 §6).
-    pub fn with_waivers(mut self, waivers: Vec<WaiverScope>) -> Self {
-        self.waivers = waivers;
         self
     }
 
@@ -188,7 +181,6 @@ async fn run_built_actor_call_observed(
         plan,
         settle,
         expect,
-        waivers: _,
         automatics,
         ceiling,
         delta_policy,
@@ -265,4 +257,4 @@ fn watch_losses(
 /// linear steps plus their realistic dwells, so the linear per-receive timeout
 /// is not the right unit; under a paused clock the bound auto-advances and a
 /// stuck call fails fast either way.
-pub const STEP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(32);
+pub const STEP_TIMEOUT: std::time::Duration = crate::rfc_timers::SIXTY_FOUR_T1;

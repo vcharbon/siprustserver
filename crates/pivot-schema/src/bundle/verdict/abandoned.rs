@@ -32,9 +32,7 @@ pub struct CloseAct {
 }
 
 /// A script a run that COULD NOT GO ON ended, and the generic close that
-/// terminated its call instead (§11.2). Polarity-free: a positive run that
-/// cannot go on is abandoned and closed exactly like a negative one, and its
-/// verdict still fails.
+/// terminated its call instead (§11.2). Its verdict still fails.
 ///
 /// The abandonment is stated rather than hidden: `completed_steps` stays the
 /// truth about what ran, this is the truth about what did not, and the acts are

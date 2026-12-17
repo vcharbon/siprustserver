@@ -8,12 +8,16 @@
 //! observability windows collapse. Consumer policy: a finding is
 //! surfaced only when it is `Violated` and not relay-attributed, at the
 //! vantage its rule's row names — an undecidable occasion stays silent.
+//! Whether a lost copy explains a finding is not policy: an `…UnlessLost` row
+//! asks [`rfc_rules::loss`] over the recording's loss facts (ADR-0071).
 //!
 //! Projection reads each arrival's production-time [`WireStamp`](crate::WireStamp)
 //! (parse-once + the §17.2 repeat mark) and dedups SENDS by transaction key
 //! here, at projection — the send-side twin of that stamp. A copy is a repeat
 //! only when the audit view holds an earlier copy: the first copy the view
 //! holds of a chain whose first sighting it does not (modeled loss) is new.
+//! A row that reads when each copy of a request arrived also reads the
+//! requests a bind re-sent below the recording, as that bind's sends.
 //!
 //! Each rule is surfaced by its `Live` row: vantage, skipped lanes, roles,
 //! severity and detail line, the detail a fn named after the rule's token. A
@@ -26,11 +30,11 @@ use std::collections::HashSet;
 
 use layer_harness::{LaneKey, Stamped};
 
+use rfc_rules::loss::{Explanation, LossFacts};
 use rfc_rules::rules::Obligation;
 use rfc_rules::{Decision, Msg, Observation, RuleId, WireView};
 
 use crate::contracts::{CrossMessageAuditRule, PositionedFinding, SignalingNetworkEvent};
-use crate::rfc_audit::dropped::Dropped;
 use crate::types::UaRole;
 
 mod ack;
@@ -72,7 +76,7 @@ enum Vantage {
     /// the emitter never sent: the taker's audit view holds none the loss model
     /// dropped, and the emitter never took what the taker's loss model dropped
     /// on send, so an emitter that is no recorded bind is not judged at a taker
-    /// where the row's [`Explained`] reads a drop that explains the verdict.
+    /// where the row's [`Explained`] excuses the verdict.
     EmitterUnlessLost(Explained),
     /// The emitter's own lane and no other: a verdict that orders what the
     /// emitter sent after what it took. A taker's lane times its own sends at
@@ -86,7 +90,7 @@ enum Vantage {
     Taker,
     /// As [`Taker`](Self::Taker), for a verdict a message the loss model
     /// dropped on its way to the taker may explain (a CSeq gap over it): not
-    /// reported where the row's [`Explained`] reads such a drop.
+    /// reported where the row's [`Explained`] excuses it.
     TakerUnlessLost(Explained),
     /// Both ends of the offending message: a two-party negotiation, where an
     /// offence whose sender is no recorded bind is still named on the lane that
@@ -135,6 +139,13 @@ struct Live {
     /// Judged on each bind's party view ([`AuditPass::party_views`]) rather
     /// than its own.
     per_party: bool,
+    /// Judged on the whole call's view ([`AuditPass::whole_call`]) and
+    /// reported at the finding's taker.
+    whole_call: bool,
+    /// Judged on each bind's view with the requests it re-sent below the
+    /// recording ([`AuditPass::resent_views`]): a rule that reads when each
+    /// copy of a request arrived.
+    resent: bool,
     /// An advisory row that gates a finding charged to a system under test.
     gates_sut: bool,
     /// A gating row whose finding is informative when both ends of its hop
@@ -146,30 +157,15 @@ struct Live {
 
 type Detail = fn(&rfc_rules::Finding, &str) -> String;
 
-/// Whether the datagrams the loss model dropped explain a finding reported at
-/// the lane `lane` on the call `cid`, over that lane's view `msgs`: the
-/// message the verdict misses was sent, or reached its taker late.
-type Explained = fn(&Dropped, &LaneKey, &rfc_rules::Finding, &str, &[Msg]) -> bool;
-
-/// Any datagram dropped between the lane and the finding's emitter on the
-/// call, either way.
-fn any_drop(
-    dropped: &Dropped,
-    lane: &LaneKey,
-    f: &rfc_rules::Finding,
-    cid: &str,
-    _: &[Msg],
-) -> bool {
-    dropped.holds(lane, &f.emitter, cid)
-}
+/// What the recording's loss facts say of a finding reported at the lane whose
+/// view is the second argument: the [`rfc_rules::loss`] explanation of the
+/// question the finding's rule asks, read off that view. A finding is not
+/// reported where it [excuses](Explanation::excuses) it.
+type Explained = fn(&LossFacts, &view::BindView, &rfc_rules::Finding) -> Explanation;
 
 impl Live {
     const fn emitter(id: RuleId, detail: Detail) -> Live {
         Live::at(Vantage::Emitter, id, detail)
-    }
-
-    const fn emitter_unless_lost(id: RuleId, detail: Detail) -> Live {
-        Live::emitter_unless(id, any_drop, detail)
     }
 
     const fn emitter_unless(id: RuleId, explained: Explained, detail: Detail) -> Live {
@@ -204,6 +200,8 @@ impl Live {
             subject: &[],
             advisory: false,
             per_party: false,
+            whole_call: false,
+            resent: false,
             gates_sut: false,
             informative_inside_sut: false,
             admits: |_| true,
@@ -220,6 +218,20 @@ impl Live {
     /// Judged on each bind's party view: a rule keyed by user agent, not socket.
     const fn per_party(mut self) -> Live {
         self.per_party = true;
+        self
+    }
+
+    /// Judged on the whole call's view: a rule that ties a party's dialogs on
+    /// different calls, which no one bind's view holds.
+    const fn whole_call(mut self) -> Live {
+        self.whole_call = true;
+        self
+    }
+
+    /// Judged on each bind's view with the requests it re-sent below the
+    /// recording: a rule a request copy's arrival time decides.
+    const fn with_resent_requests(mut self) -> Live {
+        self.resent = true;
         self
     }
 

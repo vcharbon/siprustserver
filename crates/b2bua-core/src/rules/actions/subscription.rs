@@ -192,6 +192,29 @@ impl ActionExecutor<'_> {
         });
     }
 
+    /// This stack's NOTIFY numbered `cseq` on `leg_id`'s dialog `id` left
+    /// again numbered `resent` ([`super::resend_overtaken`]): the requests
+    /// queued behind it wait for the resend's final.
+    pub(super) fn notify_resent(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        leg_id: &str,
+        id: &DialogId,
+        cseq: i64,
+        resent: i64,
+    ) {
+        let left = NotifyInFlight { cseq: resent, sent_at_ms: self.now_ms };
+        call::helpers::update_dialog(call, leg_id, id, |d| {
+            for s in &mut d.subscriptions {
+                if s.notify.is_some_and(|n| n.cseq == cseq) {
+                    s.notify = Some(left);
+                }
+            }
+        });
+        self.arm_answer_cap(call, fx);
+    }
+
     /// This stack's NOTIFY `record`, held on `leg_id` by `holder`, drew the
     /// final `status`, or timed out (`None`): it no longer holds the queue
     /// behind it, and a final that removes the subscription or the timeout
@@ -255,7 +278,7 @@ impl ActionExecutor<'_> {
     fn arm_answer_cap(&mut self, call: &mut Call, fx: &mut HandlerEffects) {
         let ends = waits(call).into_iter().map(|(_, _, end)| end.unwrap_or(self.now_ms));
         match ends.min() {
-            Some(end) => self.schedule(call, fx, cap_key(), (end - self.now_ms).max(0)),
+            Some(end) => self.schedule(call, fx, cap_key(), end.saturating_sub(self.now_ms).max(0)),
             None => self.disarm(call, fx, &cap_key()),
         }
     }

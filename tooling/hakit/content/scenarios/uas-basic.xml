@@ -19,8 +19,9 @@
   RFC 3261: a byte-identical INVITE retransmission during the ring gets the
   100 again (SIPp re-sends the first message it sent after a receive), a
   differing copy the 180 (section 17.2.1); an INVITE copy without a To tag
-  after the 200 is absorbed (RFC 6026: the 200 is retransmitted until its ACK
-  anyway); a CANCEL during the ring is answered 200 and the
+  after the 200, before or after its ACK, is absorbed by the accepted server
+  transaction (RFC 6026: the 200 is retransmitted until its ACK anyway), never
+  answered as a re-INVITE; a CANCEL during the ring is answered 200 and the
   INVITE 487, whose ACK is awaited (section 9.2); a 200 is retransmitted until
   its ACK, and a dialog whose 2xx never gets its ACK is ended with a BYE
   (section 13.3.1.4), the call counted failed; a BYE before the dialog's ACK is
@@ -158,9 +159,21 @@
 
   <!-- Serve the dialog until the BYE. -->
   <label id="serve"/>
-  <recv request="INVITE" optional="true" crlf="true" next="answer_reinvite"/>
+  <recv request="INVITE" optional="true" crlf="true" next="serve_invite">
+    <action>
+      <assign assign_to="to_tagged" value="0"/>
+      <ereg regexp=";[[:blank:]]*tag=" search_in="hdr" header="To:" assign_to="to_tagged"/>
+    </action>
+  </recv>
   <recv request="^(OPTIONS|INFO|UPDATE|NOTIFY|MESSAGE)$" regexp_match="true" optional="true" crlf="true" next="answer_200"/>
   <recv request="BYE" crlf="true" next="answer_bye"/>
+
+  <!-- An INVITE with a To tag is a re-INVITE; one without is a late copy of
+       the initial INVITE, absorbed (RFC 6026). -->
+  <nop/>
+  <label id="serve_invite"/>
+  <nop test="to_tagged" next="answer_reinvite"/>
+  <nop next="serve"/>
 
   <nop/>
   <label id="answer_200"/>
@@ -463,7 +476,8 @@
   <label id="_unexp.main"/>
   <recv request="INVITE" optional="true" crlf="true" next="ux_invite">
     <action>
-      <ereg regexp=";[[:blank:]]*tag=" search_in="hdr" header="To:" assign_to="ux_to_tag"/>
+      <assign assign_to="to_tagged" value="0"/>
+      <ereg regexp=";[[:blank:]]*tag=" search_in="hdr" header="To:" assign_to="to_tagged"/>
     </action>
   </recv>
   <recv request="CANCEL" optional="true" crlf="true" next="ux_cancel"/>
@@ -474,7 +488,7 @@
 
   <nop/>
   <label id="ux_invite"/>
-  <nop test="ux_to_tag" next="ux_in_dialog"/>
+  <nop test="to_tagged" next="ux_in_dialog"/>
   <nop test="answered" next="ux_resume"/>
   <send>
     <![CDATA[

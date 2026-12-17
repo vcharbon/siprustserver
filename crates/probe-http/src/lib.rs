@@ -72,6 +72,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
 mod accept;
@@ -89,8 +90,8 @@ pub use debug::HeapDumpFn;
 
 /// The readiness a runner reports for `GET /readyz` (and the `/ready` alias).
 /// Three-valued so the HTTP probe can distinguish a node still coming up from
-/// one shutting down — matching the OPTIONS self-report, which carries the same
-/// distinction (`text="not-ready"` vs `text="draining"`).
+/// one shutting down. The OPTIONS self-report draws the same line: NotReady
+/// answers `503`, Draining `200` with `X-Readiness: new=refuse; cause=draining`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeState {
     /// Fit to take traffic. `200 ready`.
@@ -143,6 +144,12 @@ pub struct ProbeRoutes {
 /// so it is long enough that a healthy probe/scrape never nears it.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The longest a `/metrics` answer of a server rendering it on another
+/// runtime ([`ProbeServer::serve_std_on`]) waits for that runtime: under a
+/// scraper's default timeout (10 s), so a held runtime costs a scrape, never
+/// a pile of waiting connections.
+pub const METRICS_RENDER_BOUND: Duration = Duration::from_secs(2);
+
 /// A running probe server. Aborts its accept loop on drop, so the binding is
 /// released when the handle is dropped at process exit.
 pub struct ProbeServer {
@@ -165,7 +172,7 @@ impl ProbeServer {
         live: LiveFn,
     ) -> std::io::Result<Self> {
         let listener = TcpListener::bind(addr).await?;
-        Self::serve(listener, Served { routes, live: Some(live) }, IDLE_TIMEOUT)
+        Self::serve(listener, Served { routes, live: Some(live), metrics_on: None }, IDLE_TIMEOUT)
     }
 
     /// Like [`start`](Self::start) but with an explicit fully-idle cut window —
@@ -193,7 +200,7 @@ impl ProbeServer {
         routes: ProbeRoutes,
         live: LiveFn,
     ) -> std::io::Result<Self> {
-        Self::serve(listener, Served { routes, live: Some(live) }, IDLE_TIMEOUT)
+        Self::serve(listener, Served { routes, live: Some(live), metrics_on: None }, IDLE_TIMEOUT)
     }
 
     /// [`serve_on`](Self::serve_on) with an explicit fully-idle cut window.
@@ -202,7 +209,41 @@ impl ProbeServer {
         routes: ProbeRoutes,
         idle_timeout: Duration,
     ) -> std::io::Result<Self> {
-        Self::serve(listener, Served { routes, live: None }, idle_timeout)
+        Self::serve(listener, Served { routes, live: None, metrics_on: None }, idle_timeout)
+    }
+
+    /// Serve on `listener`, bound already, from `runtime`: the accept loop and
+    /// every route but `/metrics` run there, so they answer while the
+    /// runtime that renders `/metrics`, `metrics_on`, holds every thread it
+    /// has. A render not done within [`METRICS_RENDER_BOUND`] answers `503`.
+    /// `/healthz` answers `503` while `live` reports `false`, when given.
+    pub fn serve_std_on(
+        runtime: &Handle,
+        metrics_on: Handle,
+        listener: std::net::TcpListener,
+        routes: ProbeRoutes,
+        live: Option<LiveFn>,
+    ) -> std::io::Result<Self> {
+        let render = RenderOn { runtime: metrics_on, bound: METRICS_RENDER_BOUND };
+        Self::serve_std_rendering_on(runtime, render, listener, routes, live)
+    }
+
+    /// [`serve_std_on`](Self::serve_std_on) with `/metrics` rendered as
+    /// `render` states.
+    fn serve_std_rendering_on(
+        runtime: &Handle,
+        render: RenderOn,
+        listener: std::net::TcpListener,
+        routes: ProbeRoutes,
+        live: Option<LiveFn>,
+    ) -> std::io::Result<Self> {
+        listener.set_nonblocking(true)?;
+        let listener = {
+            let _entered = runtime.enter();
+            TcpListener::from_std(listener)?
+        };
+        let served = Served { routes, live, metrics_on: Some(render) };
+        Self::serve_on_runtime(runtime, listener, served, IDLE_TIMEOUT)
     }
 
     fn serve(
@@ -210,8 +251,17 @@ impl ProbeServer {
         routes: Served,
         idle_timeout: Duration,
     ) -> std::io::Result<Self> {
+        Self::serve_on_runtime(&Handle::current(), listener, routes, idle_timeout)
+    }
+
+    fn serve_on_runtime(
+        runtime: &Handle,
+        listener: impl Incoming,
+        routes: Served,
+        idle_timeout: Duration,
+    ) -> std::io::Result<Self> {
         let local = listener.local_addr()?;
-        let task = tokio::spawn(accept::run(listener, move |stream| {
+        let task = runtime.spawn(accept::run(listener, move |stream| {
             let served = routes.clone();
             async move {
                 let _ = handle_conn(stream, served, idle_timeout).await;
@@ -225,11 +275,39 @@ impl ProbeServer {
     }
 }
 
-/// The routes one server answers: the runner's, and its liveness if any.
+/// The routes one server answers: the runner's, its liveness if any, and
+/// the runtime `/metrics` is rendered on when not the server's own.
 #[derive(Clone)]
 pub(crate) struct Served {
     routes: ProbeRoutes,
     live: Option<LiveFn>,
+    metrics_on: Option<RenderOn>,
+}
+
+/// The runtime `/metrics` is rendered on, and how long an answer waits for
+/// it.
+#[derive(Clone)]
+struct RenderOn {
+    runtime: Handle,
+    bound: Duration,
+}
+
+impl Served {
+    /// The `/metrics` body, rendered on `metrics_on` when set; empty when
+    /// that runtime is shutting down, `None` when its render is not done
+    /// within its bound (the render is then aborted).
+    async fn metrics(&self) -> Option<String> {
+        let render = self.routes.metrics.clone();
+        let Some(on) = &self.metrics_on else { return Some(render()) };
+        let mut rendering = on.runtime.spawn(async move { render() });
+        match tokio::time::timeout(on.bound, &mut rendering).await {
+            Ok(rendered) => Some(rendered.unwrap_or_default()),
+            Err(_) => {
+                rendering.abort();
+                None
+            }
+        }
+    }
 }
 
 impl Drop for ProbeServer {
@@ -243,12 +321,19 @@ pub(crate) async fn handle_conn(
     served: Served,
     idle_timeout: Duration,
 ) -> std::io::Result<()> {
-    let Served { routes, live } = served;
     let Some(request) = request::read(&mut stream, idle_timeout).await? else {
         return Ok(()); // silent client — drop
     };
+    let metrics = match request.path.as_str() {
+        "/metrics" => served.metrics().await,
+        _ => None,
+    };
+    let Served { routes, live, .. } = served;
     let (status, content_type, body) = match request.path.as_str() {
-        "/metrics" => ("200 OK", "text/plain; version=0.0.4", (routes.metrics)()),
+        "/metrics" => match metrics {
+            Some(body) => ("200 OK", "text/plain; version=0.0.4", body),
+            None => ("503 Service Unavailable", "text/plain", "render timed out\n".to_string()),
+        },
         "/healthz" => match live.as_ref().is_none_or(|live| live()) {
             true => ("200 OK", "text/plain", "ok\n".to_string()),
             false => ("503 Service Unavailable", "text/plain", "stalled\n".to_string()),

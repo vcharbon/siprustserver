@@ -1,6 +1,6 @@
-//! A worker read `Slow` that answers as another process (ADR-0069): the
-//! process that served its dialogs died, so its death is a dead verdict, held
-//! in the routing or not, whatever the new process answers.
+//! A worker read `Slow` or `Alive` that answers as another process at its
+//! address (ADR-0050 §3, ADR-0069): the process that served its dialogs died,
+//! so its death is a dead verdict, whatever the new process answers.
 //!
 //! Timing axes: two workers behind one production probe; one probe per worker
 //! leaves per 1 s interval (reply window 1.6 s, slow window 2 s, threshold 2),
@@ -77,49 +77,61 @@ impl Rig {
     }
 }
 
-/// `w-a` answers in time as process 1, then late twice (read `Slow`, its late
-/// stamp fresh); with `held`, its endpoint flips not ready while `w-b` reads
-/// ready (held `Slow`, the flip's verdict withheld). Process 1 answers nothing
-/// more, and process 2 answers the probe sent at 6 s in time with `status`,
+/// How the probe reads `w-a` when its next process first answers.
+#[derive(Clone, Copy)]
+enum Before {
+    /// Two late answers read it `Slow`, then process 1 answers nothing more.
+    Slow,
+    /// Every answer of process 1 came in time.
+    Alive,
+}
+
+/// `w-a` answers in time as process 1, then as `before` says, and process 2,
+/// at the same address, answers the probe sent at 6 s in time with `status`,
 /// before any miss reads `w-a` dead. Returns the dead verdicts told by 8 s.
-async fn slow_then_back_as_another_process(held: bool, status: u16) -> Vec<String> {
-    let a: Script = Arc::new(move |i| match i {
-        0 | 1 => Answer::ok(PROMPT, Some(1)),
-        2 | 3 => Answer::ok(LATE, Some(1)),
-        4 | 5 => None,
+async fn back_as_another_process(before: Before, status: u16) -> Vec<String> {
+    let a: Script = Arc::new(move |i| match (before, i) {
+        (_, 0 | 1) | (Before::Alive, 2..=5) => Answer::ok(PROMPT, Some(1)),
+        (Before::Slow, 2 | 3) => Answer::ok(LATE, Some(1)),
+        (Before::Slow, 4 | 5) => None,
         _ => Some(Answer { delay: PROMPT, status, incarnation: Some(2), allow: None }),
     });
     let b: Script = Arc::new(|_| Answer::ok(PROMPT, Some(7)));
     let rig = Rig::new(a, b).await;
     let mut verdicts = rig.registry.read_dead();
     run_for(Duration::from_millis(5_000)).await;
-    assert_eq!(rig.health(A.0), Some(WorkerHealth::Slow), "two late answers read it slow");
-    if held {
-        rig.registry.set_ready(A.0, false);
-        assert_eq!(rig.health(A.0), Some(WorkerHealth::Slow), "held: its late answer is fresh");
-    }
-    assert!(verdicts.try_recv().is_err(), "no verdict while process 1 answers late");
+    let read = match before {
+        Before::Slow => WorkerHealth::Slow,
+        Before::Alive => WorkerHealth::Alive,
+    };
+    assert_eq!(rig.health(A.0), Some(read), "process 1 as scripted");
+    assert!(verdicts.try_recv().is_err(), "no verdict while process 1 answers");
     run_for(Duration::from_millis(3_000)).await;
     let told: Vec<String> = std::iter::from_fn(|| verdicts.try_recv().ok()).collect();
-    if held {
-        assert_eq!(rig.health(A.0), None, "process 2 is not routed on an endpoint not ready");
-    }
     rig.stop();
     told
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_held_worker_back_as_another_process_answering_200_is_a_dead_verdict() {
-    assert_eq!(slow_then_back_as_another_process(true, 200).await, [A.0]);
+async fn a_slow_worker_back_as_another_process_answering_200_is_a_dead_verdict() {
+    assert_eq!(back_as_another_process(Before::Slow, 200).await, [A.0]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_held_worker_back_as_another_process_answering_503_is_a_dead_verdict() {
-    assert_eq!(slow_then_back_as_another_process(true, 503).await, [A.0]);
+async fn a_slow_worker_back_as_another_process_answering_503_is_a_dead_verdict() {
+    assert_eq!(back_as_another_process(Before::Slow, 503).await, [A.0]);
 }
 
-/// Not held, its endpoint ready: the same death, the same verdict.
+/// A container restarted in its pod answers before any miss: the answer
+/// naming another incarnation is the verdict on the process that died.
 #[tokio::test(start_paused = true)]
-async fn a_slow_worker_back_as_another_process_is_a_dead_verdict() {
-    assert_eq!(slow_then_back_as_another_process(false, 200).await, [A.0]);
+async fn an_alive_worker_back_as_another_process_answering_200_is_a_dead_verdict() {
+    assert_eq!(back_as_another_process(Before::Alive, 200).await, [A.0]);
+}
+
+/// The new process still booting answers `503`: the same death, the same
+/// verdict.
+#[tokio::test(start_paused = true)]
+async fn an_alive_worker_back_as_another_process_answering_503_is_a_dead_verdict() {
+    assert_eq!(back_as_another_process(Before::Alive, 503).await, [A.0]);
 }

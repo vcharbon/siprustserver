@@ -5,11 +5,22 @@ description: >-
   pod-level cgroup so every container stops, for
   duration_s: a hung component whose sockets stay open and answer nothing. A
   freeze longer than the pod's liveness budget also restarts its container;
-  heal reports such restarts.
+  heal reports such restarts. With freeze_ms the freeze is sub-second, timed
+  on the node: once (every_ms 0), or every every_ms for the whole window, the
+  periodic stall of a store forking for a snapshot or a stop-the-world pause.
 kind: fault
 target:
   selector: app=call-limiter
   pick: one
+params:
+  freeze_ms:
+    type: integer
+    default: 0
+    description: The length of each freeze in milliseconds, timed on the node; 0 freezes for the whole window.
+  every_ms:
+    type: integer
+    default: 0
+    description: With freeze_ms, the period of the freezes in milliseconds (above freeze_ms) until heal; 0 freezes once, inside inject.
 duration_s: 15
 timeouts:
   inject_s: 60

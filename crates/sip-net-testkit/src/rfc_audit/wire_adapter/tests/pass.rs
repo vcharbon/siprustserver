@@ -40,15 +40,26 @@ fn recorded_call() -> Vec<Stamped<SignalingNetworkEvent>> {
 
 /// Every projection a pass offers, built once.
 fn each_once() -> builds::Built {
-    ["dropped", "party_views", "positions", "proxy_only_lanes", "recorded", "relay_lanes", "views"]
-        .into_iter()
-        .map(|projection| (projection, 1))
-        .collect()
+    [
+        "loss_facts",
+        "party_views",
+        "positions",
+        "proxy_only_lanes",
+        "recorded",
+        "relay_lanes",
+        "resent_views",
+        "views",
+        "whole_call",
+    ]
+    .into_iter()
+    .map(|projection| (projection, 1))
+    .collect()
 }
 
 /// The whole suite reads one set of projections: the bind views, their
-/// observations, the wire positions, the recorded parties, the modeled drops
-/// and the skipped lanes are each built once per pass, not once per row.
+/// observations, the whole call's view, the wire positions, the recorded
+/// parties, the modeled drops and the skipped lanes are each built once per
+/// pass, not once per row.
 #[test]
 fn an_audit_pass_builds_each_projection_once_whatever_the_row_count() {
     let evs = recorded_call();

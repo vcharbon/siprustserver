@@ -2,7 +2,6 @@
 
 use sip_message::sdp_doc::{self, SdpDirection};
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::WireView;
 
 use crate::rules::Obligation;
@@ -10,6 +9,11 @@ use crate::rules::Obligation;
 use super::doc::stream_row;
 use super::reading::Reading;
 use super::records::Answered;
+use crate::verdict::{
+    AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
+    Decision, DirectionPairInvalid, Evidence, Finding, RejectedStreamWithoutFormat, RuleId,
+    StreamsRevived,
+};
 
 /// The finding shape every rule that judges an ANSWER produces: the answerer is
 /// charged, on the offer's transaction, anchored at the answer it sent.
@@ -58,7 +62,7 @@ impl Obligation for AnswerStreamMatchesOffer {
             let decision = if stream_indexes.is_empty() {
                 Decision::Compliant
             } else {
-                Decision::Violated(Evidence::AnswerStreamRetyped {
+                Decision::Violated(Evidence::AnswerStreamRetyped(AnswerStreamRetyped {
                     answer_stream_msg: a.msg,
                     answer_stream_hop: wire.msgs[a.msg].hop,
                     answer_stream_ts_us: wire.msgs[a.msg].at_us,
@@ -66,7 +70,7 @@ impl Obligation for AnswerStreamMatchesOffer {
                     stream_indexes,
                     offered,
                     answered,
-                })
+                }))
             };
             out.push(answer_finding(RuleId::AnswerStreamMatchesOffer, a, decision));
         }
@@ -94,7 +98,7 @@ impl Obligation for AnswerMLineCountMatchesOffer {
             let decision = if offer_m_lines == answer_m_lines {
                 Decision::Compliant
             } else {
-                Decision::Violated(Evidence::AnswerMLineCountDiffers {
+                Decision::Violated(Evidence::AnswerMLineCountDiffers(AnswerMLineCountDiffers {
                     m_count_msg: a.msg,
                     m_count_hop: wire.msgs[a.msg].hop,
                     m_count_ts_us: wire.msgs[a.msg].at_us,
@@ -103,7 +107,7 @@ impl Obligation for AnswerMLineCountMatchesOffer {
                     answer_m_lines,
                     offered_streams: offer.stream_table(),
                     answered_streams: answer.stream_table(),
-                })
+                }))
             };
             out.push(answer_finding(RuleId::AnswerMLineCountMatchesOffer, a, decision));
         }
@@ -130,14 +134,14 @@ impl Obligation for AnswerTLineEqualsOffer {
             let decision = if offer.doc.t_line == answer.doc.t_line {
                 Decision::Compliant
             } else {
-                Decision::Violated(Evidence::AnswerTLineDiffers {
+                Decision::Violated(Evidence::AnswerTLineDiffers(AnswerTLineDiffers {
                     t_line_msg: a.msg,
                     t_line_hop: wire.msgs[a.msg].hop,
                     t_line_ts_us: wire.msgs[a.msg].at_us,
                     offer_msg: a.offer,
                     offer_t_line: offer.doc.t_line.clone().unwrap_or_default(),
                     answer_t_line: answer.doc.t_line.clone().unwrap_or_default(),
-                })
+                }))
             };
             out.push(answer_finding(RuleId::AnswerTLineEqualsOffer, a, decision));
         }
@@ -177,7 +181,7 @@ impl Obligation for AnswerMediaTypeMatchesOffer {
             let decision = if stream_indexes.is_empty() {
                 Decision::Compliant
             } else {
-                Decision::Violated(Evidence::AnswerMediaTypeMismatched {
+                Decision::Violated(Evidence::AnswerMediaTypeMismatched(AnswerMediaTypeMismatched {
                     media_type_msg: a.msg,
                     media_type_hop: wire.msgs[a.msg].hop,
                     media_type_ts_us: wire.msgs[a.msg].at_us,
@@ -185,7 +189,7 @@ impl Obligation for AnswerMediaTypeMatchesOffer {
                     stream_indexes,
                     offered_types,
                     answered_types,
-                })
+                }))
             };
             out.push(answer_finding(RuleId::AnswerMediaTypeMatchesOffer, a, decision));
         }
@@ -215,8 +219,10 @@ fn answer_valid_for_offer(offer: SdpDirection, answer: SdpDirection) -> bool {
 /// (RFC 4566 §5), else `sendrecv`, the default §6.1 defines — an absence,
 /// never an unknown.
 ///
-/// Charges the ANSWERER, over the positions both descriptions hold. One finding
-/// per answer, naming every mis-paired position.
+/// Charges the ANSWERER, over the positions both descriptions hold and both
+/// leave enabled: a stream at port 0 on either side runs no media, its
+/// attributes ignored (§6). One finding per answer, naming every mis-paired
+/// position.
 pub struct DirectionPairValid;
 
 impl Obligation for DirectionPairValid {
@@ -229,6 +235,9 @@ impl Obligation for DirectionPairValid {
             let mut offered_directions = Vec::new();
             let mut answered_directions = Vec::new();
             for (i, (o, n)) in offer.doc.media.iter().zip(answer.doc.media.iter()).enumerate() {
+                if o.port == Some(0) || n.port == Some(0) {
+                    continue;
+                }
                 let od = sdp_doc::extract_direction(&offer.doc, o);
                 let nd = sdp_doc::extract_direction(&answer.doc, n);
                 if answer_valid_for_offer(od, nd) {
@@ -241,7 +250,7 @@ impl Obligation for DirectionPairValid {
             let decision = if stream_indexes.is_empty() {
                 Decision::Compliant
             } else {
-                Decision::Violated(Evidence::DirectionPairInvalid {
+                Decision::Violated(Evidence::DirectionPairInvalid(DirectionPairInvalid {
                     direction_msg: a.msg,
                     direction_hop: wire.msgs[a.msg].hop,
                     direction_ts_us: wire.msgs[a.msg].at_us,
@@ -249,7 +258,7 @@ impl Obligation for DirectionPairValid {
                     stream_indexes,
                     offered_directions,
                     answered_directions,
-                })
+                }))
             };
             out.push(answer_finding(RuleId::DirectionPairValid, a, decision));
         }
@@ -286,13 +295,15 @@ impl Obligation for RejectedStreamMinimalAnswer {
             let decision = if stream_indexes.is_empty() {
                 Decision::Compliant
             } else {
-                Decision::Violated(Evidence::RejectedStreamWithoutFormat {
-                    rejected_stream_msg: a.msg,
-                    rejected_stream_hop: wire.msgs[a.msg].hop,
-                    rejected_stream_ts_us: wire.msgs[a.msg].at_us,
-                    stream_indexes,
-                    rejected_rows,
-                })
+                Decision::Violated(Evidence::RejectedStreamWithoutFormat(
+                    RejectedStreamWithoutFormat {
+                        rejected_stream_msg: a.msg,
+                        rejected_stream_hop: wire.msgs[a.msg].hop,
+                        rejected_stream_ts_us: wire.msgs[a.msg].at_us,
+                        stream_indexes,
+                        rejected_rows,
+                    },
+                ))
             };
             out.push(answer_finding(RuleId::RejectedStreamMinimalAnswer, a, decision));
         }
@@ -336,14 +347,14 @@ impl Obligation for ZeroPortPropagation {
                 }
             }
             let decision = if !stream_indexes.is_empty() {
-                Decision::Violated(Evidence::ZeroPortResurrected {
+                Decision::Violated(Evidence::ZeroPortResurrected(StreamsRevived {
                     zero_port_msg: a.msg,
                     zero_port_hop: wire.msgs[a.msg].hop,
                     zero_port_ts_us: wire.msgs[a.msg].at_us,
                     offer_msg: a.offer,
                     stream_indexes,
                     answered_ports,
-                })
+                }))
             } else if disabled > 0 && unreadable == disabled {
                 Decision::Undecidable(
                     "the answer states no readable port for any stream the offer disabled",

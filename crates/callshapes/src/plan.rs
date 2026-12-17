@@ -20,23 +20,31 @@ use std::time::Duration;
 
 pub use scenario_harness::actor::ForkWinner;
 use scenario_harness::actor::{
-    phase, provisional_lost, ActorCall, ActorScenario, ActorSpec, Barrier, BarrierPhase, Branch,
-    CtxFeed, Disposition, Ending, Expect, Feed, Goal, GoalStep, LegPhase, MediaState,
-    SettleBarrier, StateInner, SUBFLOW_EARLY,
+    phase, provisional_lost, ActorCall, ActorScenario, ActorSpec, Barrier, Branch, CtxFeed,
+    Disposition, Ending, Expect, Feed, Goal, GoalStep, LegPhase, MediaState, SettleBarrier,
+    StateInner,
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
-use sip_message::generators::InDialogMethod;
 
 use crate::binder::{RouteBinder, RouteIntent};
 
 mod barriers;
+mod build;
 mod glare;
+mod probe;
+mod script;
+mod silent;
+mod teardown;
+pub use teardown::Teardown;
 mod transfer;
+mod validate;
+pub(crate) use build::Build;
+pub use script::Script;
 pub use transfer::Hangup;
 
+use barriers::declined;
 pub(crate) use barriers::{answered, established_pred};
-use barriers::{declined, finalled, renegs_reached};
 use barriers::{ringing, ringing_cancel};
 
 /// How the call is established — the first pipeline stage, which mints the
@@ -150,6 +158,15 @@ pub enum EarlyMethod {
     Update,
     /// A bodiless INFO.
     Info,
+    /// The callee's UPDATE offer, the first one sent a hop and a half behind a
+    /// second, bodiless reliable provisional, so the caller's PRACK of that one
+    /// crosses it toward the SUT (RFC 3262 §3, RFC 3311 §5.1). The callee's
+    /// alone.
+    UpdateCrossingPrack,
+    /// The caller's and the callee's UPDATE offers on the one gate, crossing
+    /// on the early dialog: each refused `491` is re-sent after its dwell
+    /// (RFC 3311 §5.2). The stage's `by` is moot.
+    UpdateGlare,
 }
 
 /// An in-dialog script or a dialog-changing transfer — the chainable stages
@@ -177,37 +194,6 @@ pub enum Stage {
         caller: Script,
         callee: Script,
     },
-}
-
-/// A deliberate in-dialog sequence a party drives on the CURRENT dialog (the
-/// caller's through [`Stage::Script`], the callee's through [`Stage::Callee`]).
-#[derive(Debug, Clone, Copy)]
-pub enum Script {
-    /// `n` sequential delayed-offer re-INVITE renegotiations (each guarded on
-    /// the previous one completing; each dwells `reinvite_gap`). Replaces the
-    /// gate with `reinvited`.
-    Reinvite { n: u32 },
-    /// One in-dialog UPDATE (RFC 3311) renegotiation (its 200 completes it —
-    /// no ACK). Replaces the gate with `updated`.
-    UpdatePostConnect,
-    /// EARLY UPDATE (C5, RFC 3311 §5.1): the caller renegotiates media on the
-    /// reliable establishment's EARLY dialog — after the PRACK, before the final
-    /// 200. REQUIRES a reliable early dialog (`Establishment::Reliable`); the
-    /// callee is upgraded to hold its INVITE 200 until the UPDATE is answered.
-    /// `validate()` rejects it on any other establishment. Gate unchanged (the
-    /// call still confirms via the establishment's `established` gate).
-    UpdateEarly,
-    /// ONE in-dialog OPTIONS keepalive ping, whose final the reactor observes.
-    /// Replaces the gate with `pinged`, so what follows never overtakes a ping
-    /// still being resent (RFC 3261 §17.1.2.2).
-    KeepaliveOnce,
-    /// OPTIONS keepalive pings every `options_cadence` until `options_hold`
-    /// elapses (both env knobs). Gate unchanged; the goal cursor advances only
-    /// after the hold, so a following teardown is naturally held back.
-    KeepaliveLoop,
-    /// ONE in-dialog OPTIONS whose final the reactor observes. Replaces the
-    /// gate with `pinged`.
-    Ping,
 }
 
 /// A blind transfer (REFER) — moves the current dialog to the transfer target.
@@ -255,28 +241,6 @@ pub enum ByeFeed {
     CheckpointAndPhase,
     CheckpointOnly,
     NoFeed,
-}
-
-/// How the call ends. Terminal establishments take [`Teardown::None`]; every
-/// other chain MUST hang up (the repo-wide "properly terminated" rule).
-#[derive(Debug, Clone, Copy)]
-pub enum Teardown {
-    /// The caller BYEs once the final gate holds, after the dwell.
-    CallerBye { after: DwellKnob, feed: ByeFeed },
-    /// CROSSING BYE (C3/S3, RFC 3261 §15.1.2): the caller AND the winning callee
-    /// both BYE on the final gate at the same instant, so each BYE is in flight
-    /// when the peer's arrives. Each reactor 200s the inbound BYE while its own
-    /// is outstanding; both legs terminate. The caller stamps the same
-    /// checkpoint/phase feed as a plain `CallerBye`.
-    CrossingBye { after: DwellKnob },
-    /// The answering callee BYEs once the final gate holds, after the dwell.
-    CalleeBye { after: DwellKnob },
-    /// The caller CANCELs the [`Establishment::Held`] call at `at` (RFC 3261
-    /// §9.1); an answer that crossed the CANCEL is ACKed and BYEd. Only early
-    /// stages precede it.
-    Cancel(CancelAt),
-    /// No teardown goal — only legal for terminal establishments.
-    None,
 }
 
 /// Where the caller's CANCEL meets the callee's responses. The callee rings
@@ -327,214 +291,15 @@ pub struct ShapePlan {
     pub stamp_connected: bool,
 }
 
-/// The compile fold's accumulator.
-pub(crate) struct Build {
-    pub(crate) caller_goals: Vec<Goal>,
-    pub(crate) caller_feed: CtxFeed,
-    pub(crate) callees: Vec<ActorSpec>,
-    pub(crate) phases: Vec<BarrierPhase>,
-    pub(crate) expect: Expect,
-    /// The barrier gating the next deliberate action on the current dialog.
-    pub(crate) gate: Barrier,
-    /// The winning callee role (`"bob"`, or `"bob2"` after a reroute) — the leg
-    /// a crossing-BYE teardown gives its own BYE goal to.
-    pub(crate) winner: &'static str,
-    /// A [`Establishment::Held`] answer not yet placed: the winner it answers
-    /// under. Placed by [`crate::held::place_answer`].
-    pub(crate) held_answer: Option<Option<ForkWinner>>,
-    /// The renegotiations each role completed so far (its early UPDATEs
-    /// included), which its next renegotiation gate counts on from.
-    renegs: Vec<(&'static str, u32)>,
-    /// The in-dialog OPTIONS each role had answered so far.
-    pings: Vec<(&'static str, u32)>,
-}
-
-impl Build {
-    pub(crate) fn callee_mut(&mut self, role: &'static str) -> &mut ActorSpec {
-        self.callees
-            .iter_mut()
-            .find(|a| a.role == role)
-            .expect("stage references an undeclared callee role")
-    }
-
-    /// The role a party names on the current dialog.
-    pub(crate) fn role(&self, party: Party) -> &'static str {
-        match party {
-            Party::Caller => "alice",
-            Party::Callee => self.winner,
-        }
-    }
-
-    pub(crate) fn goals_mut(&mut self, role: &'static str) -> &mut Vec<Goal> {
-        if role == "alice" {
-            &mut self.caller_goals
-        } else {
-            &mut self.callee_mut(role).goals
-        }
-    }
-
-    /// Count `n` more completed renegotiations for `role`; the new total.
-    pub(crate) fn add_renegs(&mut self, role: &'static str, n: u32) -> u32 {
-        bump(&mut self.renegs, role, n)
-    }
-
-    /// Count one more answered OPTIONS for `role`; the new total.
-    fn add_ping(&mut self, role: &'static str) -> u32 {
-        bump(&mut self.pings, role, 1)
-    }
-}
-
-/// Add `n` to `role`'s counter in `counts`; the new value.
-fn bump(counts: &mut Vec<(&'static str, u32)>, role: &'static str, n: u32) -> u32 {
-    match counts.iter_mut().find(|(r, _)| *r == role) {
-        Some((_, c)) => {
-            *c += n;
-            *c
-        }
-        None => {
-            counts.push((role, n));
-            n
-        }
-    }
-}
-
 /// The declined transfer's accepted ending: the target refused, and the
 /// original call tore down.
 const TRANSFER_DECLINED: Branch = Branch::new("transfer_declined", Ending::Observed(declined));
 
-/// The fork wiring every forked establishment shares: at least two tags, a
-/// tagged winner among them.
-fn validate_forks(tags: &[&str], winner: ForkWinner) -> Result<(), &'static str> {
-    if tags.len() < 2 {
-        return Err("Forked needs >= 2 distinct fork tags");
-    }
-    if let ForkWinner::Tag(w) = winner {
-        if !tags.contains(&w) {
-            return Err("Forked winner must be one of the declared tags");
-        }
-    }
-    Ok(())
-}
-
-/// An early stage of a Held establishment (`held_reliable`: whether its
-/// provisionals are reliable; `None`: not Held), before any answered stage.
-fn validate_early(
-    held_reliable: Option<bool>,
-    answered: bool,
-    by: Party,
-    method: EarlyMethod,
-    count: u32,
-) -> Result<(), &'static str> {
-    let Some(reliable) = held_reliable else {
-        return Err("an Early stage needs a Held establishment");
-    };
-    if answered {
-        return Err("an Early stage must precede every answered stage");
-    }
-    if count == 0 {
-        return Err("Early count must be >= 1");
-    }
-    // RFC 3311 §5.1: an UPDATE offer needs the INVITE's answer first, which
-    // only a reliable provisional carries.
-    if method == EarlyMethod::Update && !reliable {
-        return Err("an early UPDATE needs reliable provisionals");
-    }
-    // The callee learns that the caller holds its early dialog only from the
-    // PRACK (RFC 3262).
-    if by == Party::Callee && !reliable {
-        return Err("a callee's early request needs reliable provisionals");
-    }
-    Ok(())
-}
-
 impl ShapePlan {
-    /// Whether the establishment terminates the call by itself (no dialog to
-    /// script or tear down).
-    fn is_terminal(&self) -> bool {
-        matches!(
-            self.establish,
-            Establishment::RejectTerminal { .. }
-                | Establishment::AbandonAfterRinging
-                | Establishment::CancelAnswerCrossing
-        )
-    }
-
-    /// Structural validity, independent of any call env: a terminal
-    /// establishment admits no stages and no teardown; every other chain MUST
-    /// tear down (the repo-wide "properly terminated" rule).
-    pub fn validate(&self) -> Result<(), StepError> {
-        let err = |detail: &str| StepError::UnexpectedKind {
-            who: self.id.to_string(),
-            detail: detail.to_string(),
-        };
-        if self.is_terminal() {
-            if !self.stages.is_empty() {
-                return Err(err("stage chained after a terminal establishment"));
-            }
-            if !matches!(self.teardown, Teardown::None) {
-                return Err(err("teardown declared on a terminal establishment"));
-            }
-        } else if matches!(self.teardown, Teardown::None) {
-            return Err(err("non-terminal shape with no teardown (calls must terminate)"));
-        }
-        if let Establishment::Forked { tags, winner, loser_late_200, .. } = self.establish {
-            validate_forks(tags, winner).map_err(&err)?;
-            if let Some(loser) = loser_late_200 {
-                if winner == ForkWinner::Tag(loser) || !tags.contains(&loser) {
-                    return Err(err("Forked loser_late_200 must be a declared tag != winner"));
-                }
-            }
-        }
-        if let Establishment::Held { forks: Forks::Forked { tags, winner }, .. } = self.establish {
-            validate_forks(tags, winner).map_err(&err)?;
-        }
-        let held_reliable = match self.establish {
-            Establishment::Held { reliable, .. } => Some(reliable),
-            _ => None,
-        };
-        let mut answered = false;
-        for stage in &self.stages {
-            if let Stage::Script(Script::Reinvite { n }) | Stage::Callee(Script::Reinvite { n }) =
-                stage
-            {
-                if *n == 0 {
-                    return Err(err("Reinvite n must be >= 1"));
-                }
-            }
-            // C5: an early UPDATE needs a reliable early dialog to attach to
-            // (RFC 3311 §5.1 requires a PRACKed reliable provisional first).
-            if matches!(stage, Stage::Script(Script::UpdateEarly))
-                && !matches!(self.establish, Establishment::Reliable)
-            {
-                return Err(err("UpdateEarly requires a reliable establishment (early dialog)"));
-            }
-            if matches!(stage, Stage::Callee(Script::UpdateEarly)) {
-                return Err(err("UpdateEarly is the caller's; a callee's is Stage::Early"));
-            }
-            if let Stage::Glare { caller, callee } = stage {
-                if !glare::crossable(*caller) || !glare::crossable(*callee) {
-                    return Err(err("a Glare stage crosses one re-INVITE or UPDATE per party"));
-                }
-            }
-            if let Stage::Early { by, method, count } = stage {
-                validate_early(held_reliable, answered, *by, *method, *count).map_err(&err)?;
-            } else {
-                answered = true;
-            }
-        }
-        if let Teardown::Cancel(at) = self.teardown {
-            if held_reliable.is_none() {
-                return Err(err("a Cancel teardown needs a Held establishment"));
-            }
-            if answered {
-                return Err(err("a Cancel teardown follows early stages only"));
-            }
-            let early = !self.stages.is_empty();
-            if early && matches!(at, CancelAt::BeforeProvisional | CancelAt::CrossingProvisional) {
-                return Err(err("a CANCEL before the provisional leaves no early dialog to use"));
-            }
-        }
-        Ok(())
+    /// Whether the plan's parties may refuse a renegotiation they take: not
+    /// on a transferred call, whose realigns settle the transfer as planned.
+    pub fn refusable(&self) -> bool {
+        !self.stages.iter().any(|s| matches!(s, Stage::Transfer(_)))
     }
 
     fn compile(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
@@ -571,45 +336,7 @@ impl ShapePlan {
             }
         }
 
-        if let Teardown::Cancel(at) = self.teardown {
-            crate::held::compile_cancel(env, &mut b, at);
-        } else {
-            crate::held::place_answer(env, &mut b);
-        }
-        match self.teardown {
-            Teardown::CallerBye { after, feed } => {
-                b.caller_goals
-                    .push(Goal::new(b.gate.clone(), GoalStep::Bye).after(after.resolve(env)));
-                b.caller_feed.on_bye_ok = match feed {
-                    ByeFeed::CheckpointAndPhase => {
-                        Feed::new(Some("time_to_bye_200"), Some("bye_200"))
-                    }
-                    ByeFeed::CheckpointOnly => Feed::new(Some("time_to_bye_200"), None),
-                    ByeFeed::NoFeed => Feed::default(),
-                };
-            }
-            Teardown::CrossingBye { after } => {
-                let dwell = after.resolve(env);
-                // The caller AND the winning callee both BYE on the SAME final
-                // gate, dwelling identically, so the two BYEs cross (RFC 3261
-                // §15.1.2). Each reactor 200s the peer's inbound BYE while its
-                // own is in flight — verified order-independent in the actor
-                // machinery test `two_actor_crossing_bye_both_terminate`.
-                b.caller_goals.push(Goal::new(b.gate.clone(), GoalStep::Bye).after(dwell));
-                b.caller_feed.on_bye_ok = Feed::new(Some("time_to_bye_200"), Some("bye_200"));
-                let gate = b.gate.clone();
-                b.callee_mut(b.winner).goals.push(Goal::new(gate, GoalStep::Bye).after(dwell));
-            }
-            Teardown::CalleeBye { after } => {
-                let gate = b.gate.clone();
-                b.callee_mut(b.winner)
-                    .goals
-                    .push(Goal::new(gate, GoalStep::Bye).after(after.resolve(env)));
-            }
-            // Compiled with the answer above.
-            Teardown::Cancel(_) => {}
-            Teardown::None => {} // legal only for terminals — validate() gates
-        }
+        self.compile_teardown(env, &mut b);
 
         // The caller answers every renegotiation with its own session (RFC
         // 3264 §8): the description its INVITE offered.
@@ -626,19 +353,19 @@ impl ShapePlan {
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         }];
         actors.extend(b.callees);
+        let ceiling = self.silence(&mut actors, b.winner);
 
         Ok(ActorCall {
             actors,
             plan: b.phases,
             settle: SettleBarrier::default_ceiling(),
             expect: b.expect,
-
-            waivers: Vec::new(),
             automatics: Default::default(),
-            ceiling: None,
+            ceiling,
             delta_policy: None,
             reception_observer: None,
         })
@@ -682,6 +409,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 let est = established_pred("bob");
@@ -752,6 +480,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 b.callees.push(ActorSpec {
@@ -779,6 +508,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 b.winner = "bob2";
@@ -824,6 +554,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 let est = established_pred("bob");
@@ -880,6 +611,7 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 b.phases.push(phase("rejected", |s| s.leg_at_least("bob", LegPhase::Terminated)));
@@ -915,15 +647,11 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 b.phases.push(phase("ringing", ringing));
-                const ABANDON_ENDINGS: &[Branch] = &[
-                    Branch::ABANDONED,
-                    Branch::ANSWERED_DESPITE_CANCEL,
-                    Branch::ANSWERED_BEFORE_CANCEL,
-                ];
-                b.expect = Expect::of(ABANDON_ENDINGS);
+                b.expect = Expect::of(Branch::CANCEL_RACES);
             }
             Establishment::CancelAnswerCrossing => {
                 // C2/E5: alice INVITEs then CANCELs (gated on ringing, after a
@@ -933,11 +661,6 @@ impl ShapePlan {
                 // branch-conditional teardown rides bob (ByeIfConfirmed), so a
                 // 487 never trips alice's incidental-failure path — she keeps
                 // only [Invite, Cancel].
-                const E5_BRANCHES: &[Branch] = &[
-                    Branch::ANSWERED_DESPITE_CANCEL,
-                    Branch::ANSWERED_BEFORE_CANCEL,
-                    Branch::ABANDONED,
-                ];
                 let plan = self.binder.invite_plan(env, RouteIntent::Direct { target: "bob" });
                 b.caller_goals.push(Goal::new(
                     Barrier::None,
@@ -966,97 +689,14 @@ impl ShapePlan {
                     cseq: None,
                     delayed: vec![],
                     answers: Default::default(),
+                    side_acts: Default::default(),
                     claim: None,
                 });
                 b.phases.push(phase("ringing", ringing));
-                b.expect = Expect::of(E5_BRANCHES);
+                b.expect = Expect::of(Branch::CANCEL_RACES);
             }
         }
         Ok(())
-    }
-
-    fn compile_script(&self, env: &CallEnv<'_>, b: &mut Build, script: &Script, by: Party) {
-        let role = b.role(by);
-        let caller = by == Party::Caller;
-        match *script {
-            Script::Reinvite { n } => {
-                // C6: serialize N delayed-offer re-INVITE cycles. Cycle 0 fires
-                // on the incoming gate; cycle `i` (i>=1) waits until the leg has
-                // COMPLETED i prior renegotiations, counted on from the ones it
-                // completed before this script (its early UPDATEs included), so
-                // no two re-INVITEs are ever in flight (that would glare into a
-                // 491). `reneg_count` is the cardinality of the leg's grow-only
-                // completed-reneg set (state.rs `RenegCompleted`).
-                let base = b.add_renegs(role, 0);
-                for i in 0..n {
-                    let guard = if i == 0 {
-                        b.gate.clone()
-                    } else {
-                        renegs_reached("reinvited", role, base + i)
-                    };
-                    let goal = Goal::new(guard, GoalStep::Reinvite).after(env.reinvite_gap);
-                    b.goals_mut(role).push(goal);
-                }
-                if caller {
-                    b.caller_feed.on_reinvite_ok =
-                        Feed::new(Some("time_to_reinvite_200"), Some("reinvited"));
-                }
-                b.gate = renegs_reached("reinvited", role, b.add_renegs(role, n));
-            }
-            Script::UpdatePostConnect => {
-                let goal = Goal::new(b.gate.clone(), GoalStep::Update).after(env.reinvite_gap);
-                b.goals_mut(role).push(goal);
-                if caller {
-                    b.caller_feed.on_update_ok =
-                        Feed::new(Some("time_to_update_200"), Some("updated"));
-                }
-                b.gate = renegs_reached("updated", role, b.add_renegs(role, 1));
-            }
-            // C5 (RFC 3311 §5.1): the caller UPDATEs the reliable EARLY dialog
-            // BEFORE the final 200 (validate() guarantees a caller script on
-            // Establishment::Reliable — bob is a ReliableAnswer callee we upgrade
-            // to hold its INVITE 200 until the UPDATE completes). The UPDATE
-            // fires once the caller is Early (the 183 is in + PRACKed); the gate
-            // stays `established`.
-            Script::UpdateEarly => {
-                let early = |s: &StateInner| s.leg("alice").subflow(SUBFLOW_EARLY).is_some();
-                b.caller_goals
-                    .push(Goal::new(Barrier::pred("early", early), GoalStep::UpdateEarly));
-                b.caller_feed.on_update_ok = Feed::new(Some("time_to_update_200"), Some("updated"));
-                b.callee_mut("bob").disposition = Disposition::ReliableAnswerEarlyUpdate;
-                b.add_renegs("alice", 1);
-            }
-            Script::KeepaliveOnce => {
-                let goal = Goal::new(b.gate.clone(), GoalStep::Options);
-                b.goals_mut(role).push(goal);
-                if caller {
-                    b.caller_feed.on_options_ok =
-                        Feed::new(Some("time_to_options_200"), Some("keepalive_ack"));
-                }
-                b.gate = finalled("pinged", role, "OPTIONS", b.add_ping(role));
-            }
-            Script::KeepaliveLoop => {
-                let step =
-                    GoalStep::EveryOptions { cadence: env.options_cadence, hold: env.options_hold };
-                let goal = Goal::new(b.gate.clone(), step);
-                b.goals_mut(role).push(goal);
-                if caller {
-                    b.caller_feed.on_options_ok =
-                        Feed::new(Some("time_to_options_200"), Some("keepalive_ack"));
-                }
-            }
-            Script::Ping => {
-                let step = GoalStep::InDialog {
-                    method: InDialogMethod::Options,
-                    content_type: None,
-                    body: None,
-                    headers: Vec::new(),
-                };
-                let goal = Goal::new(b.gate.clone(), step).after(env.reinvite_gap);
-                b.goals_mut(role).push(goal);
-                b.gate = finalled("pinged", role, "OPTIONS", b.add_ping(role));
-            }
-        }
     }
 }
 

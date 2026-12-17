@@ -128,3 +128,30 @@ async fn a_failure_stays_on_the_message_before_the_teardown() {
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
 }
+
+/// A forked reliable call through the SUT, lossless: the caller PRACKs each
+/// fork's reliable 18x on its own early dialog, the PRACKs sharing a CSeq
+/// number (RFC 3261 §12.2.1.1). Each is an occurrence of its own on the
+/// ladder; no copy is re-sent, so the run's headline counts no re-send.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn forked_pracks_are_occurrences_not_resends() {
+    let (_h, b2bua, core, transport) = setup_fake(7650).await;
+    let reporter =
+        Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 0 }));
+    let c = cfg(b2bua.addr, 12.0, 2, 8, 0xF0C5);
+    Driver::new(c, vec![mix("forked_reliable", 1.0)], reporter.clone(), transport).run().await;
+
+    let idx = reporter.build_index(LoadRunMeta::default(), Canaries::default());
+    let ladder = &idx.ladders[0];
+    assert_eq!(reporter.count("forked_reliable", &ResultClass::Ok), ladder.calls);
+    let pracks: Vec<_> =
+        ladder.arrows.iter().filter(|a| a.from == "alice" && a.label == "PRACK").collect();
+    assert!(pracks.iter().any(|a| a.nth >= 2), "each fork's PRACK on a row: {ladder:#?}");
+    assert!(pracks.iter().all(|a| a.resent == 0), "a fork's PRACK is no re-send: {ladder:#?}");
+    assert_eq!(idx.progress.retransmissions_resent, 0, "{ladder:#?}");
+
+    settle_until(|| core.registry_size() == 0).await;
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+}

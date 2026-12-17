@@ -69,16 +69,35 @@ impl Obligation for NoToTagOnInitialRequest {
     }
 }
 
+/// A dialog's two tags, unordered: the caller's and the callee's request name
+/// the same dialog with From and To swapped.
+type TagPair = (String, String);
+
+/// The tag pair `msg` names, or `None` where it carries no To-tag.
+fn tag_pair(msg: &Msg) -> Option<TagPair> {
+    let to = msg.to_tag.as_deref().filter(|t| !t.is_empty())?;
+    let from = msg.from_tag.as_deref().unwrap_or_default();
+    Some(if from <= to {
+        (from.to_string(), to.to_string())
+    } else {
+        (to.to_string(), from.to_string())
+    })
+}
+
 /// What ONE endpoint watched happen to ONE Call-ID, as [`InDialogToTag`] needs
-/// it: enough to say the dialog is confirmed, and which branches are exempt.
+/// it: which dialogs are live, and which branches are exempt.
 #[derive(Default)]
 struct DialogWitness {
-    /// A To-tagged 2xx to INVITE crossed in either direction — the INVITE is
-    /// answered, so a dialog exists.
-    answered: bool,
-    /// A To-tagged provisional to INVITE crossed and no non-2xx final ended
-    /// the INVITE since: an early dialog exists (§12.1).
-    early: bool,
+    /// Dialogs a To-tagged 2xx to INVITE confirmed, crossing in either
+    /// direction, and no 2xx to BYE has ended since (§12.1, §15).
+    confirmed: BTreeSet<TagPair>,
+    /// Dialogs a To-tagged provisional to INVITE opened early, which neither a
+    /// 2xx confirmed nor a non-2xx final to INVITE ended since (§12.1).
+    early: BTreeSet<TagPair>,
+    /// Dialogs a 2xx to BYE ended (§15.1). An ended dialog stays ended: a late
+    /// copy of its INVITE's response re-opens nothing, and a fresh tag-less
+    /// INVITE on the Call-ID is a new dialog-creating request.
+    ended: BTreeSet<TagPair>,
     /// The peer's dialog tag as this endpoint RECEIVED it: the From-tag of a
     /// request sent to it, the To-tag of a response to a request it sent. Empty
     /// until the peer names itself — a 2xx this endpoint sends carries its own
@@ -105,18 +124,18 @@ impl DialogWitness {
         self.sent_establishing && self.took_establishing
     }
 
-    /// The dialog is confirmed AND its remote tag exists: the answered INVITE
-    /// gives the dialog, the tag the peer named gives the value every later
-    /// request must reproduce. A peer that minted no tag leaves the remote tag
-    /// null, and §12.2.1.1 then requires the To tag parameter to be OMITTED —
-    /// nothing to demand.
+    /// A confirmed dialog is live AND its remote tag exists: the answered
+    /// INVITE gives the dialog, the tag the peer named gives the value every
+    /// later request must reproduce. A peer that minted no tag leaves the
+    /// remote tag null, and §12.2.1.1 then requires the To tag parameter to be
+    /// OMITTED — nothing to demand.
     fn confirmed(&self) -> bool {
-        self.answered && !self.remote_tag.is_empty()
+        !self.confirmed.is_empty() && !self.remote_tag.is_empty()
     }
 
-    /// An early dialog exists and its remote tag is known.
+    /// An early dialog is live and its remote tag is known.
     fn early_named(&self) -> bool {
-        self.early && !self.remote_tag.is_empty()
+        !self.early.is_empty() && !self.remote_tag.is_empty()
     }
 
     /// The verdict on a request this endpoint sends, or `None` where no
@@ -180,15 +199,25 @@ impl DialogWitness {
             }
             Kind::Response { status } => {
                 let invite = msg.cseq_method.eq_ignore_ascii_case("INVITE");
-                let tagged = msg.to_tag.as_deref().is_some_and(|t| !t.is_empty());
-                if invite && (200..300).contains(status) && tagged {
-                    self.answered = true;
-                }
-                if invite && (101..200).contains(status) && tagged {
-                    self.early = true;
+                let pair = tag_pair(msg).filter(|p| !self.ended.contains(p));
+                if let Some(pair) = pair {
+                    if invite && (200..300).contains(status) {
+                        self.early.remove(&pair);
+                        self.confirmed.insert(pair);
+                    } else if invite && (101..200).contains(status) {
+                        if !self.confirmed.contains(&pair) {
+                            self.early.insert(pair);
+                        }
+                    } else if msg.cseq_method.eq_ignore_ascii_case("BYE")
+                        && (200..300).contains(status)
+                    {
+                        self.early.remove(&pair);
+                        self.confirmed.remove(&pair);
+                        self.ended.insert(pair);
+                    }
                 }
                 if invite && (300..700).contains(status) {
-                    self.early = false;
+                    self.early.clear();
                 }
                 if (300..700).contains(status) {
                     if let Some(b) = &msg.via_branch {
@@ -206,11 +235,13 @@ impl DialogWitness {
 /// mints the header out of its own dialog state, so its SENT requests are what
 /// this judges.
 ///
-/// **The occasion needs a dialog from the sender's own seat**: a To-tagged
-/// 2xx to INVITE answered it, or a To-tagged provisional opened it early and
-/// no non-2xx final has ended it (§12.1), and the peer named the remote tag on
-/// a message the sender received. Beside an early dialog alone, a tag-less
-/// INVITE is a new dialog-creating request, not an occasion. The received tag
+/// **The occasion needs a live dialog from the sender's own seat**: a
+/// To-tagged 2xx to INVITE answered it, or a To-tagged provisional opened it
+/// early and no non-2xx final has ended it (§12.1), no 2xx to BYE has ended it
+/// since (§15.1), and the peer named the remote tag on a message the sender
+/// received. Beside an early dialog alone, or once every dialog on the Call-ID
+/// has ended, a tag-less INVITE is a new dialog-creating request, not an
+/// occasion. The received tag
 /// is what makes the demand well-founded on either side — a UAS reads its own
 /// local tag off the 2xx it sends, and a caller that minted no tag leaves the
 /// remote tag null, which §12.2.1.1 has the sender express by OMITTING the To

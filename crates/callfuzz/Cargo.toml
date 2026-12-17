@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "A seeded call-flow fuzzer over the actor engine: per-call seeds, the perturbation of any compiled ActorCall (jittered dwells, legal hostile headers and bodies under a size budget), held callees with forks, 100rel and injected CANCELs, RFC 3262 provisional trains, the wrapper that fuzzes any ActorScenario, and the join of call-outcome records to what each call was drawn as."
+description = "A seeded call-flow fuzzer over the actor engine: per-call seeds, the perturbation of any compiled ActorCall (jittered dwells, legal hostile headers and bodies under a size budget), held callees with forks, 100rel and injected CANCELs, RFC 3262 provisional trains, the wrapper that fuzzes any ActorScenario, the join of call-outcome records to what each call was drawn as, and a run's output (verdict.json, findings.jsonl, messages.jsonl, TRIAGE.md) with the callfuzz-out reader."
 
 [package.metadata.ha]
 side = "aware"
@@ -14,7 +14,11 @@ workspace = true
 
 [dependencies]
 scenario-harness = { path = "../scenario-harness" }
-sip-message = { path = "../sip-message" }
+# `sniff` and `payload`: a run's messages read off their bytes, kept lossless.
+sip-message = { path = "../sip-message", features = ["sniff"] }
+# The pcapng writer a call's capture is rebuilt through.
+sip-pcap = { path = "../sip-pcap" }
+serde = { workspace = true }
 # `TRANSIT`, the one-hop dwell the jitter spans are counted in.
 callshapes = { path = "../callshapes" }
 # The shape registry a catalog is wrapped from.

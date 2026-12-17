@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use sip_message::SipResponse;
 use tokio::time::Instant;
 
-use super::unacked_finals::T1;
+use crate::rfc_timers::SIXTY_FOUR_T1;
 
 /// The responses read, each as its bytes and when it is let go.
 #[derive(Default)]
@@ -24,7 +24,7 @@ impl ReadResponses {
         let now = Instant::now();
         let mut read = self.read.lock().unwrap();
         read.retain(|(_, until)| *until > now);
-        read.push((r.image().as_ref().into(), now + 64 * T1));
+        read.push((r.image().as_ref().into(), now + SIXTY_FOUR_T1));
     }
 
     /// Whether `r` is byte-identical to a response read within 64·T1.

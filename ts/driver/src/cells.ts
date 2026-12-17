@@ -401,6 +401,7 @@ const confrontCell = Effect.fn("Driver.confrontCell")(function* (
     records: records.length,
     accepted: of("accepted"),
     known_bug: of("known-bug"),
+    declared: of("declared"),
     unlisted: of("unlisted"),
     unknown: of("unknown"),
     compared: confronted.compared,

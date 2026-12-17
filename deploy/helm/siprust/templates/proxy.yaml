@@ -168,7 +168,8 @@ spec:
             - name: PROXY_HMAC_KEY
               valueFrom: { secretKeyRef: { name: {{ $hmacSecret }}, key: key } }
             {{- with $clusterKeySecret }}
-            # The workers' shared key the dead notice is signed with (ADR-0050 §3).
+            # The workers' shared key the proxy signs its health probes and its
+            # dead notices with (ADR-0050 §3, §12).
             - name: PROXY_CLUSTER_KEY
               valueFrom: { secretKeyRef: { name: {{ . }}, key: key } }
             {{- end }}
@@ -244,6 +245,11 @@ spec:
         # The external next hops in the table of the external VIP's traffic
         # (ADR-0056 §11). Ready while the table holds one: a pod whose table is
         # empty stays out of Ready, across a restart of this container too.
+        # The probe takes the pod's readiness period and threshold, so an empty
+        # table reads not Ready within periodSeconds × failureThreshold; the 2 s
+        # timeout holds an exec on a CPU-starved node, and a hung exec reads not
+        # Ready within periodSeconds + failureThreshold × 2 s (the kubelet runs one
+        # probe of a container at a time).
         - name: egress-routes
           {{- include "siprust.netToolsImage" . | nindent 10 }}
           command: ["/bin/sh", "-c"]
@@ -258,9 +264,9 @@ spec:
             exec:
               command: ["/bin/sh", "-c", "ip -o route show table 5060 default | grep -q ' via '"]
             periodSeconds: {{ int $p.readinessProbe.periodSeconds }}
-            failureThreshold: 1
+            failureThreshold: {{ int $p.readinessProbe.failureThreshold }}
             successThreshold: 1
-            timeoutSeconds: 1
+            timeoutSeconds: 2
           securityContext:
             runAsUser: 0
             runAsNonRoot: false

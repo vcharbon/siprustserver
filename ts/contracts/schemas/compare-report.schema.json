@@ -737,6 +737,12 @@
                           "detail"
                         ],
                         "additionalProperties": false
+                      },
+                      "headers": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
                       }
                     },
                     "required": [
@@ -1045,6 +1051,12 @@
                           "detail"
                         ],
                         "additionalProperties": false
+                      },
+                      "headers": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
                       }
                     },
                     "required": [

@@ -32,6 +32,7 @@ pub mod generator;
 mod held;
 pub mod plan;
 pub mod shapes;
+pub mod timers;
 
 pub use binder::{EgressBinder, RouteBinder, RouteIntent};
 pub use plan::{

@@ -134,6 +134,35 @@ fn a_cseq_gap_over_a_request_the_loss_model_dropped_is_not_reported() {
     assert_eq!(call(None).len(), 1, "{:?}", call(None));
 }
 
+/// Both ends recorded, the loss model dropping the emitter's sends: a gap at
+/// the taker is not reported where every number in it is a request the
+/// emitter's lane shows lost on send, and is where one number is not.
+#[test]
+fn a_cseq_gap_over_requests_the_emitter_s_lane_lost_on_send_is_not_reported() {
+    let sent_and_taken = |raw: Vec<u8>, seq: u64| {
+        [sent(ALICE, raw.clone(), SUT, seq), recv(SUT, raw, ALICE, seq + 1)]
+    };
+    let lost = |raw: Vec<u8>, seq: u64| {
+        [sent(ALICE, raw.clone(), SUT, seq), lost_send(ALICE, raw, SUT, seq + 1)]
+    };
+    let call = |lost_infos: &[u32], bye: u32| {
+        let mut evs = sent_and_taken(req("OPTIONS", "z9hG4bK-o", 1, Some("bt")), 0).to_vec();
+        for &cseq in lost_infos {
+            evs.extend(lost(
+                req("INFO", &format!("z9hG4bK-{cseq}"), cseq, Some("bt")),
+                10 * u64::from(cseq),
+            ));
+        }
+        evs.extend(sent_and_taken(req("BYE", "z9hG4bK-b", bye, Some("bt")), 100));
+        live(RuleId::CseqInDialogOrder).check(&evs)
+    };
+    assert!(call(&[2], 3).is_empty(), "{:?}", call(&[2], 3));
+    assert!(call(&[2, 3], 4).is_empty(), "{:?}", call(&[2, 3], 4));
+    let one_of_two = call(&[2], 4);
+    assert_eq!(one_of_two.len(), 1, "{one_of_two:?}");
+    assert_eq!(one_of_two[0].0, SUT);
+}
+
 /// The CSeq gap between the emitter's OPTIONS 1 and BYE 3 at the taker's
 /// lane, `lost` dropped between them: the rule's reports.
 fn gap_over(lost: Stamped<SignalingNetworkEvent>) -> Vec<(LaneKey, String)> {

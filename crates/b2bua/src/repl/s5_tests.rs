@@ -240,7 +240,8 @@ async fn backoff_then_reconnect_converges() {
 }
 
 // ---------------------------------------------------------------------------
-// topology reconcile: add A, converge; remove → park (W retained); re-add.
+// topology reconcile: add A, converge; remove while A streams → still pulled;
+// re-add → the same puller, nothing respawned.
 // ---------------------------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
@@ -271,31 +272,32 @@ async fn topology_add_remove_readd() {
     let w_before_remove = sup.flow_watermark("A", Partition::Bak);
     assert_eq!(w_before_remove, Watermark::new(1, 1));
 
-    // Remove A → puller parks; W retained.
     membership.remove("A");
     tick(50).await;
-    assert!(!sup.is_running("A"), "puller parked on Removed");
-    assert_eq!(sup.flow_watermark("A", Partition::Bak), w_before_remove, "W retained across Park");
+    assert_eq!(sup.peer_link("A"), PeerLink::Leaving, "a peer still streaming stays pulled");
 
-    // While parked, A adds another call.
     let c2 = cref("A", "2");
     a.store.put_call(PRI, "A", &c2, b"x2".to_vec(), &[], 0, 1, 0, &fwd("B")).await.unwrap();
-
-    // Re-add A → reconnect from retained W=(1,1), pull only the new delta.
-    membership.add(Peer::new("A", "A"));
-    tick(100).await;
-    assert!(sup.is_running("A"));
+    tick(50).await;
     assert_eq!(
         b.store.get_call(BAK, "A", &c2).await.unwrap().as_deref(),
         Some(&b"x2"[..]),
-        "B re-acquires the new delta after re-add"
+        "B pulls what A authors after it left"
+    );
+
+    membership.add(Peer::new("A", "A"));
+    tick(100).await;
+    assert_eq!(sup.peer_link("A"), PeerLink::Active);
+    assert!(
+        sup.flow_watermark("A", Partition::Bak) > w_before_remove,
+        "the watermark advanced across the removal, with no respawn"
     );
 }
 
 // ---------------------------------------------------------------------------
 // topology conditions (ADR-0031 D1): a member flipped to not-ready stays pulled
 // on presence alone — no park, no respawn, the watermark keeps advancing; only
-// leaving the snapshot parks it.
+// leaving the snapshot, confirmed by the stream's end, parks it.
 // ---------------------------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
@@ -340,9 +342,11 @@ async fn not_ready_member_stays_pulled_until_it_leaves() {
     assert_eq!(sup.metrics().repl_peers_pulled_not_ready(), 0);
     assert_eq!(sup.flow_watermark("A", Partition::Bak), w_kept);
 
-    // Leaving the snapshot is what parks it.
     membership.remove("A");
     tick(50).await;
+    assert_eq!(sup.peer_link("A"), PeerLink::Leaving);
+    a.crash();
+    tick(2_000).await;
     assert_eq!(sup.peer_link("A"), PeerLink::Parked);
     assert!(!sup.is_running("A"));
     assert_eq!(sup.metrics().repl_peers_pulled_not_ready(), 0);
@@ -538,6 +542,7 @@ async fn catchup_noop_carries_flow_cursor_not_global_head() {
     conn.send(Frame::PullRequest {
         proto_ver: repl_net::PROTO_VER,
         caller: "B".into(),
+        server: "A".into(),
         identity: None,
         partition: Partition::Bak,
         since: Watermark::new(1, 0),
@@ -550,7 +555,7 @@ async fn catchup_noop_carries_flow_cursor_not_global_head() {
     for _ in 0..10 {
         match tokio::time::timeout(Duration::from_millis(1_000), conn.recv()).await {
             Ok(Some(Frame::Data { at, .. })) => last_data_at = Some(at),
-            Ok(Some(Frame::Noop { at })) => {
+            Ok(Some(Frame::Noop { at, .. })) => {
                 noop_at = Some(at);
                 break;
             }
@@ -595,7 +600,7 @@ async fn reset_to_bootstrap_rearms_the_hard_deadline() {
             let round = rounds.entry(format!("{caller}:{partition:?}")).or_insert(0);
             *round += 1;
             if *round == 1 {
-                let _ = conn.send(Frame::Noop { at: Watermark::new(1, 5) }).await;
+                let _ = conn.send(Frame::noop(Watermark::new(1, 5))).await;
             } else {
                 let _ = conn.send(Frame::ResetToBootstrap { reason: "compacted".into() }).await;
             }

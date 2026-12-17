@@ -90,6 +90,14 @@ pub enum ObligationKind {
     /// A renegotiation we took whose final we hold, until we send it; keyed
     /// by the hold's ordinal.
     HeldAnswer,
+    /// A side act we owe ([`super::SideActs`]): a stray until the final its
+    /// receiver owes, a late copy until it is judged, a re-attempt until its
+    /// final or its BYE's 200; keyed by the act's ordinal. Not on the dialog:
+    /// its answer never matches a dialog request's.
+    SideAct,
+    /// A new call a re-attempt opened that we took, until its end
+    /// ([`super::NewCall`]).
+    NewCall,
 }
 
 impl ObligationKind {
@@ -108,6 +116,8 @@ impl ObligationKind {
             ObligationKind::Cancel => "CANCEL",
             ObligationKind::HeldPrack200 => "held PRACK 200",
             ObligationKind::HeldAnswer => "held final",
+            ObligationKind::SideAct => "side act",
+            ObligationKind::NewCall => "new call",
         }
     }
 
@@ -134,21 +144,62 @@ impl ObligationKind {
             _ => None,
         }
     }
+
+    /// Whether an obligation of this kind rides a dialog's CSeq space: a
+    /// request sent on a dialog awaiting its final, or an INVITE answered on
+    /// one awaiting its ACK.
+    pub fn rides_dialog(&self) -> bool {
+        matches!(
+            self,
+            ObligationKind::ReInvite
+                | ObligationKind::Notify
+                | ObligationKind::Bye
+                | ObligationKind::Refer
+                | ObligationKind::Prack
+                | ObligationKind::Update
+                | ObligationKind::InDialog
+        )
+    }
 }
 
 /// Identifies one outstanding acknowledgement: the leg that owns it, its kind,
-/// and the CSeq number of the request. Bounded-cardinality (`leg` is a
-/// `&'static str` role, `kind` an enum, `cseq` a number).
+/// the CSeq number of the request and, for a kind that
+/// [rides a dialog](ObligationKind::rides_dialog), that dialog: each dialog
+/// numbers its requests on its own (RFC 3261 §12.1.2), so two forks' early
+/// dialogs, or an early dialog and the one the answer confirmed, may each
+/// carry one CSeq. Bounded-cardinality (`leg` is a `&'static str` role, `kind`
+/// an enum, `cseq` a number, `dialog` a digest of a To tag).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ObligationKey {
     pub leg: &'static str,
     pub kind: ObligationKind,
     pub cseq: u32,
+    pub dialog: u64,
 }
 
 impl ObligationKey {
+    /// The key of an obligation on no dialog; a kind that
+    /// [rides a dialog](ObligationKind::rides_dialog) takes [`Self::on_dialog`].
     pub fn new(leg: &'static str, kind: ObligationKind, cseq: u32) -> Self {
-        Self { leg, kind, cseq }
+        debug_assert!(!kind.rides_dialog(), "a {} obligation is keyed on its dialog", kind.label());
+        Self { leg, kind, cseq, dialog: 0 }
+    }
+
+    /// The key of an obligation of `leg` on the dialog `to_tag` names: the To
+    /// tag of the message that closes it, which the message opening it
+    /// carries too (a request's final echoes its To, §8.2.6.2; an ACK carries
+    /// the 2xx's). Only a kind that [rides a dialog](ObligationKind::rides_dialog)
+    /// keeps the dialog in its key.
+    pub fn on_dialog(leg: &'static str, kind: ObligationKind, cseq: u32, to_tag: &str) -> Self {
+        use std::hash::{Hash, Hasher};
+        let dialog = if kind.rides_dialog() {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            to_tag.hash(&mut h);
+            h.finish()
+        } else {
+            0
+        };
+        Self { leg, kind, cseq, dialog }
     }
 }
 
@@ -211,7 +262,9 @@ impl ObligationLedger {
     /// settle must keep holding for it — and [`Cancel`](ObligationKind::Cancel):
     /// a CANCEL is hop-by-hop, answered by the server whatever becomes of the
     /// dialog (§9.2) — and [`HeldPrack200`](ObligationKind::HeldPrack200): our
-    /// own answer, owed whatever becomes of the dialog. The CSeq gap
+    /// own answer, owed whatever becomes of the dialog — and
+    /// [`SideAct`](ObligationKind::SideAct) and
+    /// [`NewCall`](ObligationKind::NewCall): on no dialog at all. The CSeq gap
     /// detector is deliberately untouched: a genuinely-lost fire-and-forget
     /// in-dialog request (a dropped NOTIFY the SUT never retransmits) is a REAL
     /// hole the terminal state does not fill.
@@ -224,6 +277,8 @@ impl ObligationLedger {
                     | ObligationKind::Cancel
                     | ObligationKind::HeldPrack200
                     | ObligationKind::HeldAnswer
+                    | ObligationKind::SideAct
+                    | ObligationKind::NewCall
             )
         };
         let stranded: Vec<ObligationKey> = self
@@ -235,6 +290,16 @@ impl ObligationLedger {
         for key in stranded {
             self.closed.insert(key);
         }
+    }
+
+    /// Whether `leg` awaits the final of a request it sent on its dialog, in
+    /// that dialog's CSeq space: a request it sends now would go out beside
+    /// it, and a network holding the earlier one lets the later overtake it
+    /// (RFC 3261 §12.2.2).
+    pub fn awaits_own_final(&self, leg: &'static str) -> bool {
+        self.opened
+            .keys()
+            .any(|k| k.leg == leg && k.kind.rides_dialog() && !self.closed.contains(k))
     }
 
     /// Record a received request's CSeq on the stream `key` names: the
@@ -362,7 +427,7 @@ mod tests {
     #[test]
     fn open_then_close_is_closed() {
         let mut led = ObligationLedger::default();
-        let k = ObligationKey::new("bob", ObligationKind::Notify, 3);
+        let k = ObligationKey::on_dialog("bob", ObligationKind::Notify, 3, "t");
         assert!(led.is_closed(), "empty ledger is vacuously closed");
         led.open(k, t0(), "Trying");
         assert!(!led.is_closed(), "an unacked obligation keeps it open");
@@ -384,10 +449,39 @@ mod tests {
     }
 
     #[test]
+    fn a_leg_awaits_its_own_final_until_it_lands() {
+        let mut led = ObligationLedger::default();
+        let ping = ObligationKey::on_dialog("alice", ObligationKind::InDialog, 2, "t");
+        led.open(ping, t0(), "OPTIONS awaiting 2xx");
+        led.open(ObligationKey::new("bob", ObligationKind::RejectFinal, 1), t0(), "486");
+        led.open(ObligationKey::new("bob", ObligationKind::Cancel, 1), t0(), "CANCEL");
+        assert!(led.awaits_own_final("alice"));
+        assert!(!led.awaits_own_final("bob"), "a hop-ACK or a CANCEL rides no dialog CSeq");
+        led.close(ping);
+        assert!(!led.awaits_own_final("alice"));
+    }
+
+    /// An early dialog's request and one on the dialog the answer confirmed
+    /// may carry one CSeq (RFC 3261 §12.1.2): closing the first leaves the
+    /// second awaited.
+    #[test]
+    fn one_cseq_on_two_dialogs_is_two_obligations() {
+        let mut led = ObligationLedger::default();
+        let early = ObligationKey::on_dialog("alice", ObligationKind::InDialog, 1002, "fork-a");
+        let confirmed = ObligationKey::on_dialog("alice", ObligationKind::InDialog, 1002, "won");
+        led.open(early, t0(), "INFO awaiting 2xx");
+        led.close(early);
+        led.open(confirmed, t0(), "OPTIONS awaiting 2xx");
+        assert!(led.awaits_own_final("alice"), "the confirmed dialog's request is still open");
+        led.close(confirmed);
+        assert!(!led.awaits_own_final("alice"));
+    }
+
+    #[test]
     fn close_before_open_still_reconciles() {
         // The commutativity guarantee: a close folded before its open must land.
         let mut led = ObligationLedger::default();
-        let k = ObligationKey::new("bob", ObligationKind::Notify, 3);
+        let k = ObligationKey::on_dialog("bob", ObligationKind::Notify, 3, "t");
         led.close(k);
         led.open(k, t0(), "Trying");
         assert!(led.is_closed(), "grow-only sets reconcile regardless of order");
@@ -465,7 +559,7 @@ mod tests {
         // A sent INFO opens an InDialog obligation; only its 2xx closes it — the
         // loss-soak contract (a dropped INFO/2xx keeps the ledger open).
         let mut led = ObligationLedger::default();
-        let k = ObligationKey::new("bob", ObligationKind::InDialog, 2);
+        let k = ObligationKey::on_dialog("bob", ObligationKind::InDialog, 2, "t");
         led.open(k, t0(), "INFO awaiting 2xx");
         assert!(!led.is_closed(), "the unacked INFO keeps the ledger open");
         assert!(led.describe_open().iter().any(|s| s.contains("bob:in-dialog cseq=2")));
@@ -476,7 +570,7 @@ mod tests {
     #[test]
     fn describe_open_lists_both_obligations_and_gaps() {
         let mut led = ObligationLedger::default();
-        led.open(ObligationKey::new("alice", ObligationKind::Bye, 2), t0(), "hangup");
+        led.open(ObligationKey::on_dialog("alice", ObligationKind::Bye, 2, "t"), t0(), "hangup");
         led.record_in_dialog(stream("call-1", "bob", "t"), 1);
         led.record_in_dialog(stream("call-1", "bob", "t"), 4); // holes 2,3
         let open = led.describe_open();

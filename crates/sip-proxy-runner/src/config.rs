@@ -67,8 +67,8 @@ pub struct ProxyConfig {
     pub bind_retry_deadline: Duration,
     pub hmac_kid: String,
     pub hmac_key: String,
-    /// The workers' shared key the dead notice is signed with (ADR-0050 §3);
-    /// `None` sends no notice.
+    /// The workers' shared key the dead notice and every probe are signed
+    /// with (ADR-0050 §3, §12); `None` sends no notice and unsigned probes.
     pub cluster_key: Option<sip_ids::SigningKey>,
     pub probe: HealthProbeConfig,
     /// No worker answer for this long reads the proxy isolated

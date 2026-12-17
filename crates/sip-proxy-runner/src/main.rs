@@ -20,7 +20,10 @@
 //!     `tokio::time::interval` task drives its load sampler. `PROXY_SELF_GATE=0`
 //!     reverts to the always-admit gate.
 //!   - Prometheus `/metrics` + `/healthz` + `/readyz` + `/fitz` (`probe-http`),
-//!     and `/debug/flamegraph` on a loopback listener of its own (`501`
+//!     served from a watched current-thread runtime of their own, so the
+//!     probes answer while the shards hold every runtime thread (`/metrics`
+//!     is rendered on the shards' runtime), and `/debug/flamegraph` on a
+//!     loopback listener of its own (`501`
 //!     without the `flamegraph` feature).
 //!
 //! Config via env, read once before the first bind
@@ -92,7 +95,7 @@
 //!                    default; every proxy of a cluster shares it); a key
 //!                    derived from it keys the To-tags of the proxy's own finals
 //!   PROXY_CLUSTER_KEY  the workers' shared key, 32..64 bytes, signing dead
-//!                    notices (none)
+//!                    notices and probes (none)
 //!   HEALTH_INTERVAL_MS / HEALTH_TIMEOUT_MS  OPTIONS probe tick and reply
 //!                    window, ms ≥ 1                  (default 1000 / 1600)
 //!   HEALTH_THRESHOLD  consecutive misses that mark a worker Dead, ≥ 1
@@ -177,8 +180,8 @@ use sip_proxy::self_gate::{AlwaysAdmitGate, EluCpsGate, IntakeAgeRecorder, Proxy
 use sip_proxy::strategies::LoadBalancerStrategy;
 use sip_proxy::{ExternalFaceParts, RoutingStrategy};
 use sip_proxy_runner::binds::{bind_sockets, ShardSockets, Sockets};
-use sip_proxy_runner::config::{refusal, ProxyConfig, WorkerSource};
-use sip_proxy_runner::discovery::{discovered_pool, static_pool};
+use sip_proxy_runner::config::{refusal, ProxyConfig};
+use sip_proxy_runner::discovery::worker_pool;
 use sip_proxy_runner::external_face::FaceMonitor;
 use sip_proxy_runner::health_sampler::HealthSampler;
 use sip_proxy_runner::listening::log_listening;
@@ -236,8 +239,10 @@ async fn run() -> Result<i32, String> {
 
     let clock = Clock::checked_system().map_err(|e| e.to_string())?;
     let metrics = Arc::new(ProxyMetrics::new());
+    let pool = worker_pool(&cfg.workers, clock.clone()).map_err(|e| refusal(&[e]))?;
+    let registry = pool.registry.clone();
     let Sockets { metrics: metrics_listener, shards, probe: probe_ep, notice: notice_ep } =
-        bind_sockets(&cfg, &clock, &metrics).await?;
+        bind_sockets(&cfg, &clock, &metrics, &registry).await?;
 
     let hmac = Arc::new(
         StaticHmacKeyProvider::new(
@@ -258,15 +263,6 @@ async fn run() -> Result<i32, String> {
         None => Arc::new(AlwaysAdmitGate),
     };
 
-    let pool = match &cfg.workers {
-        WorkerSource::Static(list) => {
-            static_pool(list, clock.clone()).map_err(|e| refusal(&[e]))?
-        }
-        WorkerSource::Discovered { service, namespace, port } => {
-            discovered_pool(namespace.clone(), service.clone(), *port, clock.clone())
-        }
-    };
-    let registry = pool.registry.clone();
     let health_control = pool.control.clone();
 
     let strategy: Arc<dyn RoutingStrategy> = Arc::new(LoadBalancerStrategy::new(
@@ -373,9 +369,22 @@ async fn run() -> Result<i32, String> {
         ready: proxy_probes.ready,
         fit: Some(proxy_probes.fit),
     };
-    let _metrics_server =
-        probe_http::ProbeServer::serve_on_live(metrics_listener, routes, proxy_probes.live)
-            .map_err(|e| format!("metrics server on {metrics_sa} failed to start: {e}"))?;
+    let control = watchdog
+        .runtime_thread("control", sip_proxy_runner::runtime::THREAD_STACK_BYTES)
+        .map_err(|e| format!("the control thread did not start: {e}"))?;
+    let _metrics_server = metrics_listener
+        .into_std()
+        .and_then(|listener| {
+            let main = tokio::runtime::Handle::current();
+            probe_http::ProbeServer::serve_std_on(
+                &control,
+                main,
+                listener,
+                routes,
+                Some(proxy_probes.live),
+            )
+        })
+        .map_err(|e| format!("metrics server on {metrics_sa} failed to start: {e}"))?;
     tracing::info!(addr = %_metrics_server.addr(), "metrics server listening (/metrics, readiness /readyz, liveness /healthz, fitness /fitz)");
     let _debug_server = sip_proxy_runner::debug_server::start(cfg.debug).await;
 

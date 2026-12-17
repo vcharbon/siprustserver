@@ -20,7 +20,7 @@ use crate::parser::{Framing, SipParser, SipParserLimits};
 use crate::sip_str::{SharedText, SipStr};
 use crate::types::{MessageCore, SipMessage, SipRequest, SipResponse};
 
-mod body_type;
+pub(crate) mod body_type;
 pub(crate) mod compact_forms;
 pub mod contact_entries;
 mod dialog_contact;
@@ -41,6 +41,7 @@ mod vouched;
 
 use crate::method::Method;
 use body_type::body_type_refusal;
+pub(crate) use body_type::BodyReading;
 use extract_fields::{extract_request_fields, extract_response_fields, ExtractMode, RequestEager};
 use header_index::HeaderIndex;
 use scanner::Scanner;
@@ -215,6 +216,20 @@ impl SipParser for CustomParser {
     }
 
     fn parse_shared(&self, raw: Bytes) -> Result<SipMessage, SipParseError> {
+        self.read(raw, BodyReading::AsTyped).map(|(message, _)| message)
+    }
+}
+
+impl CustomParser {
+    /// `raw` read as [`SipParser::parse_shared`] reads it and, under
+    /// [`BodyReading::Aside`], the refusal of a body that does not read as its
+    /// type says ([`body_type_refusal`]), the message then holding that body
+    /// as bytes. Under [`BodyReading::AsTyped`] that refusal is the parse's.
+    pub(crate) fn read(
+        &self,
+        raw: Bytes,
+        reading: BodyReading,
+    ) -> Result<(SipMessage, Option<SipParseError>), SipParseError> {
         let limits = &self.limits;
 
         // Split first, decode second: the body stays raw bytes (binary-safe,
@@ -247,13 +262,12 @@ impl SipParser for CustomParser {
         )?;
 
         let mode = if limits.wire_grammar { ExtractMode::Wire } else { ExtractMode::Hydrate };
+        let reads_body = mode == ExtractMode::Wire;
 
         // One dispatch pass over the header list feeds both the mandatory field
         // extraction and the optional-header parse.
         let idx = HeaderIndex::build(&headers_vec);
 
-        // Every refusal from here on carries the partial a 400 answers it
-        // with, when the request has one.
         let refuse = |error: SipParseError| match &start {
             StartLine::Request(rl) if !echoed_line_refused => SipParseError {
                 partial: scanner::span_text(image, &rl.method)
@@ -304,11 +318,9 @@ impl SipParser for CustomParser {
                 let eager: RequestEager =
                     extract_request_fields(&idx, &uri, limits, Some(method), mode)
                         .map_err(refuse)?;
-                if let Some(refusal) = body_type_refusal(&headers_vec, &body, false, limits)
-                    .filter(|_| mode == ExtractMode::Wire)
-                {
-                    return Err(refuse(refusal));
-                }
+                let refusal =
+                    body_type_refusal(&headers_vec, &body, false, limits).filter(|_| reads_body);
+                let body_aside = reading.hold(refusal).map_err(refuse)?;
                 if limits.at_first_ingress && eager.common.to().tag().is_none() {
                     let lines = headers_vec.lines().iter();
                     if let Some(past) = limits.first_ingress.refusal(block.lines, uri.len(), lines)
@@ -317,32 +329,32 @@ impl SipParser for CustomParser {
                     }
                 }
                 let optional = optional_headers::extract_optional_indexed(&idx);
-                Ok(SipMessage::Request(SipRequest::new(
+                let request = SipMessage::Request(SipRequest::new(
                     RequestLine {
                         method: crate::method::Method::from_wire(method),
                         uri: eager.request_uri,
                         version: SipStr::from_static(SIP_VERSION),
                     },
                     MessageCore::new(headers_vec, eager.common, optional, body, raw),
-                )))
+                ));
+                Ok((request, body_aside))
             }
             StartLine::Status(sl) => {
                 let core = extract_response_fields(&idx, sl.status, limits, mode)?;
                 let options_200 = sl.status == 200 && *core.cseq().method() == Method::Options;
-                if let Some(refusal) = body_type_refusal(&headers_vec, &body, options_200, limits)
-                    .filter(|_| mode == ExtractMode::Wire)
-                {
-                    return Err(refusal);
-                }
+                let refusal = body_type_refusal(&headers_vec, &body, options_200, limits)
+                    .filter(|_| reads_body);
+                let body_aside = reading.hold(refusal)?;
                 let optional = optional_headers::extract_optional_indexed(&idx);
-                Ok(SipMessage::Response(SipResponse::new(
+                let response = SipMessage::Response(SipResponse::new(
                     StatusLine {
                         version: SipStr::from_static(SIP_VERSION),
                         status: sl.status,
                         reason: text.span(sl.reason.start, sl.reason.len()),
                     },
                     MessageCore::new(headers_vec, core, optional, body, raw),
-                )))
+                ));
+                Ok((response, body_aside))
             }
         }
     }

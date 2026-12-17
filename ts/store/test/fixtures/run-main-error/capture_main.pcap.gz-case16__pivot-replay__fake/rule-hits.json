@@ -1,0 +1,4 @@
+[
+  { "family": "declared", "rule": "subject|BYE|lost", "bucket": "matched", "hits": 1 },
+  { "family": "bless", "rule": "bad-header", "bucket": "fired", "hits": 1 }
+]

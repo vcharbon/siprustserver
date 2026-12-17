@@ -15,7 +15,7 @@
  * lists decide the CLASS — `accepted` / `known-bug` when listed, `unlisted`
  * when named but not listed, `unknown` when no rule names it.
  */
-import type { Confrontation } from "@sip/contracts"
+import { Confrontation } from "@sip/contracts"
 import type { Classifier, Probe } from "@sip/pipeline"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -183,6 +183,5 @@ export const classify = <F, S extends string>(
   return { class: "unlisted", rule: rule.id, ticket: "" }
 }
 
-/** The classes an enforcing run passes on. */
-export const passesEnforcing = (cls: Confrontation.RecordClass): boolean =>
-  cls === "accepted" || cls === "known-bug"
+/** The classes an enforcing run passes on: `accepted`, `known-bug` and `declared`. */
+export const passesEnforcing = (cls: Confrontation.RecordClass): boolean => Confrontation.classPasses(cls)

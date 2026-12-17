@@ -13,7 +13,7 @@ impl FailoverHarness {
     /// one the cluster's resolver hands out, so a fault names the node that is
     /// serving now, a replacement included.
     fn repl_listen(&self, ordinal: &str) -> SocketAddr {
-        self.repl_resolver.lock().unwrap().get(ordinal).copied().unwrap_or_else(|| {
+        self.repl_resolver.listen_of(ordinal).unwrap_or_else(|| {
             panic!("{ordinal} has no replication listen address in the cluster's resolver")
         })
     }
@@ -60,6 +60,20 @@ impl FailoverHarness {
         self.mark(from, Some(to), "stall", &format!("{src} → {dst} held"));
     }
 
+    /// Hold the writes `from` serves to `to`: the frames `from`'s listener
+    /// serves down the streams `to`'s pullers opened, present and future.
+    /// `to`'s pull requests still reach `from`, and `from`'s pullers stream
+    /// from `to` both ways, so `to`'s writes reach `from` while none of
+    /// `from`'s reach `to`. What is held flushes in order on
+    /// [`resume`](Self::resume) or [`heal`](Self::heal). Names each ordinal's
+    /// current incarnation. Marker.
+    pub fn hold_writes(&mut self, from: &str, to: &str) {
+        self.tamper();
+        let (src, dst) = (self.repl_listen(from), self.repl_listen(to));
+        self.repl_sim.apply_fault(Fault::StallServed { src, dst });
+        self.mark(from, Some(to), "hold-writes", &format!("{src} → {dst} served frames held"));
+    }
+
     /// Close every replication stream between two workers, both directions,
     /// as a reset does: each end reads its stream ended. A stream either
     /// opens while the cut lasts dies as soon as it is attributed, until
@@ -81,6 +95,35 @@ impl FailoverHarness {
         let dst = self.repl_listen(ordinal);
         self.repl_sim.apply_fault(Fault::BlackHole { dst });
         self.mark(ordinal, None, "black-hole", &format!("{dst} answers no connect"));
+    }
+
+    /// Fail every lookup of `ordinal`'s replication address, as a DNS outage
+    /// does: each node's resolver finds no address for it, so a puller
+    /// connects only to the address an earlier lookup found, while its
+    /// listener answers at its address and streams already open are
+    /// untouched. Lifted by
+    /// [`restore_lookups`](Self::restore_lookups), never by a heal. Marker.
+    pub fn fail_lookups(&mut self, ordinal: &str) {
+        self.tamper();
+        self.repl_resolver.set_failing(ordinal, true);
+        self.mark(ordinal, None, "lookups-fail", "its replication address resolves to none");
+    }
+
+    /// Lift a [`fail_lookups`](Self::fail_lookups) on `ordinal`. Marker.
+    pub fn restore_lookups(&mut self, ordinal: &str) {
+        self.repl_resolver.set_failing(ordinal, false);
+        self.mark(ordinal, None, "lookups-restored", "its replication address resolves");
+    }
+
+    /// Resolve `ordinal`'s replication address to `onto`'s listener from now
+    /// on, as a name record left stale once another worker took the address
+    /// does: a puller pulling `ordinal` connects to `onto`. A later fault
+    /// naming `ordinal` reaches `onto`'s listener. Marker.
+    pub fn readdress(&mut self, ordinal: &str, onto: &str) {
+        self.tamper();
+        let addr = self.repl_listen(onto);
+        self.repl_resolver.point(ordinal, addr);
+        self.mark(ordinal, Some(onto), "readdress", &format!("{ordinal} resolves to {addr}"));
     }
 
     /// Lift a [`stall`](Self::stall) from `from` to `to`: every held stream

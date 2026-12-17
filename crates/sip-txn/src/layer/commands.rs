@@ -14,7 +14,10 @@ impl Owner {
                 let handle = self.do_send_request(endpoint, *msg, dest, txn_type).await;
                 let _ = reply.send(handle);
             }
-            Command::SendResponse { msg, dest, reply } => {
+            Command::SendResponse { msg, dest, awaits_ack, reply } => {
+                if awaits_ack {
+                    self.await_refusal_ack(&msg);
+                }
                 let sent = self.do_send_response(endpoint, *msg, dest).await;
                 let _ = reply.send(sent);
             }

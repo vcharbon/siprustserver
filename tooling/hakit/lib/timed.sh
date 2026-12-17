@@ -121,3 +121,27 @@ hk_timed_heal() { # word fn
   done <<<"$states"
   jq -cn --argjson f "$facts" --argjson at "$(hk_now_ms)" '{pods: $f, healed_at_ms: $at}'
 }
+
+# The netem delay spec of a delay, its jitter and correlation, and the
+# distribution of the jitter (empty: uniform), one word a line. A
+# distribution needs a jitter.
+hk_delay_spec() { # delay_ms jitter_ms correlation_pct distribution
+  [ -z "$4" ] || [ "$2" -gt 0 ] || hk_die "distribution $4 needs a jitter_ms above 0"
+  printf '%s\n' delay "${1}ms"
+  if [ "$2" -gt 0 ]; then
+    printf '%s\n' "${2}ms"
+    if [ "$3" != 0 ]; then printf '%s\n' "${3}%"; fi
+  fi
+  if [ -n "$4" ]; then printf '%s\n' distribution "$4"; fi
+}
+
+# Apply a netem spec to a pod: on every packet (port 0) or on one port's.
+hk_netem_apply() { # pod port proto netem-args…
+  local pod="$1" port="$2" proto="$3"
+  shift 3
+  if [ "$port" -gt 0 ]; then
+    pf_netem_port "$pod" "$port" "$proto" "$@"
+  else
+    pf_netem "$pod" "$@"
+  fi
+}

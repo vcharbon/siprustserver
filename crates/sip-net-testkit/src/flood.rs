@@ -44,6 +44,7 @@ impl Shared {
                 src: self.src,
                 arrival_ms: 0,
                 parsed: None,
+                place: None,
             };
             self.queue.offer(copy);
         }
@@ -149,5 +150,8 @@ impl UdpEndpoint for FloodedEndpoint {
 
     fn counters(&self) -> UdpEndpointCounters {
         self.inner.counters()
+    }
+    fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
+        self.inner.answer_options_after_release(hold)
     }
 }

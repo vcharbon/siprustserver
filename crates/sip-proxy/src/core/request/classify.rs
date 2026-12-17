@@ -12,7 +12,10 @@
 //!   source is a registry worker, or when its top Via sent-by is one, unless two
 //!   or more whole pairs lead its Route and the last one's cookie verifies for
 //!   the call: that request re-enters through a later pass. A loose Route past
-//!   the proxy's own is its next hop.
+//!   the proxy's own is its next hop; one naming no host is answered 416. The
+//!   three signs are read by
+//!   [`WorkerSigns`](crate::worker_signs::WorkerSigns), as the intake shed
+//!   reads them.
 //! - **External face**: none of these claims holds. Each one is ignored and
 //!   counted, every Route entry past the proxy's own is removed and counted,
 //!   and the request is routed as an inbound one, by its cookie or by a fresh
@@ -44,8 +47,10 @@ pub(super) struct Classified {
     /// The registry worker the top Via names, internal face only: the
     /// originator a worker-outbound dialog's cookie is minted for.
     pub(super) via_worker: Option<ProxyAddr>,
-    /// The loose Route past the proxy's own, internal face only.
-    pub(super) loose_route_next_hop: Option<ProxyAddr>,
+    /// The loose Route past the proxy's own, internal face only: the
+    /// destination it names, `None` when its scheme names none (`tel` …),
+    /// which the request is answered 416 for (RFC 3261 §16.3 item 2).
+    pub(super) loose_route_next_hop: Option<Option<ProxyAddr>>,
     /// The Request-URI as forwarded, when its `maddr` named this proxy.
     pub(super) request_uri_past_own_maddr: Option<Uri>,
     /// The request re-enters through a later pass, internal face only: its
@@ -54,28 +59,10 @@ pub(super) struct Classified {
 }
 
 impl ProxyCore {
-    /// The top-Via sent-by when it is a registry worker. It identifies a
-    /// worker whose source address is translated on its way to the proxy.
-    fn worker_via_sent_by(&self, req: &SipRequest) -> Option<ProxyAddr> {
-        let (host, port) = req.top_via().sent_by().pair();
-        let addr = ProxyAddr::new(host, port);
-        self.registry.lookup_by_address(&addr).is_some().then_some(addr)
-    }
-
     /// Whether `req`, received from `src`, comes from a registry worker: by its
     /// source, or by its top Via where that source is translated.
     pub(super) fn sent_by_a_worker(&self, req: &SipRequest, src: SocketAddr) -> bool {
-        self.registry.lookup_by_address(&ProxyAddr::from(src)).is_some()
-            || self.worker_via_sent_by(req).is_some()
-    }
-
-    /// Whether a Route / Record-Route URI names this proxy, on either face, by
-    /// its authority or by its next hop: forwarding an entry whose `maddr`
-    /// names this proxy would loop on Max-Forwards.
-    fn is_self_route(&self, uri: &Uri) -> bool {
-        let (host, port) = uri.host_port();
-        let (target, target_port) = uri.next_hop();
-        self.is_self_addr(host, port) || self.is_self_addr(target, target_port)
+        self.signs.sent_by_a_worker(req, src)
     }
 
     /// `uri`, a Request-URI, without its `maddr` when that names this proxy at
@@ -102,18 +89,14 @@ impl ProxyCore {
         mut draft: RequestDraft,
     ) -> Option<(RequestDraft, Classified)> {
         let mut routes: Vec<RouteEntry> = req.list::<RouteEntry>().unwrap_or_default();
-        let self_routes = routes.iter().take_while(|r| self.is_self_route(r.uri())).count();
-        let direction_route = match self_routes {
-            0 => None,
-            n if n % 2 == 0 => routes.get(n - 2),
-            _ => routes.first(),
-        };
+        let own = self.signs.own_routes(&routes);
+        let self_routes = own.count;
         let external = face == Face::External;
         let mut cookie = None;
         let mut worker_outbound = false;
-        if let Some(direction_route) = direction_route {
+        if let Some(direction_route) = own.direction {
             let params = cookie_params(direction_route.uri());
-            if !params.contains_key("outbound") {
+            if !own.outbound_marker {
                 cookie = Some(params);
             } else if external {
                 self.metrics.record_external_untrusted(UntrustedClaim::OutboundMarker);
@@ -133,10 +116,10 @@ impl ProxyCore {
                 self.metrics.record_external_untrusted(UntrustedClaim::ForeignRoute);
                 draft = draft.remove(&HeaderName::Route);
             }
-            if self.registry.lookup_by_address(&ProxyAddr::from(src)).is_some() {
+            if self.signs.worker_source(src) {
                 self.metrics.record_external_untrusted(UntrustedClaim::WorkerSource);
             }
-            if self.worker_via_sent_by(req).is_some() {
+            if self.signs.worker_via(req).is_some() {
                 self.metrics.record_external_untrusted(UntrustedClaim::WorkerVia);
             }
             routes.truncate(self_routes);
@@ -153,18 +136,17 @@ impl ProxyCore {
         }
 
         let via_worker = if !worker_outbound || is_dialog_creating(req.method().as_str()) {
-            self.worker_via_sent_by(req)
+            self.signs.worker_via(req)
         } else {
             None
         };
         // ADR-0048 §10
         let spiral_reentry = self_routes > 2
-            && self_routes % 2 == 0
+            && self_routes.is_multiple_of(2)
             && cookie.as_ref().is_some_and(|c| self.strategy.verified_cookie(c, msg).is_some());
         if !worker_outbound
             && !spiral_reentry
-            && (self.registry.lookup_by_address(&ProxyAddr::from(src)).is_some()
-                || via_worker.is_some())
+            && (self.signs.worker_source(src) || via_worker.is_some())
         {
             worker_outbound = true;
             cookie = None;

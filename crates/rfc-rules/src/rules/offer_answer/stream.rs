@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use sip_message::exchange::DialogId;
+
 use crate::wire::Msg;
 
 /// Whether the description a message carries is a step of a session: it rides
@@ -13,19 +15,23 @@ use crate::wire::Msg;
 /// (RFC 3261 §11.2) — and neither does a redirect or failure final's (a `488`
 /// lists media capabilities, §21.4.26): neither is a step of any stream.
 pub(super) fn steps_the_session(msg: &Msg) -> bool {
-    let method = msg.cseq_method.as_str();
-    ["INVITE", "ACK", "PRACK", "UPDATE"].iter().any(|m| method.eq_ignore_ascii_case(m))
-        && msg.status().is_none_or(|status| status < 300)
+    rides_a_session_step(&msg.cseq_method, msg.status())
 }
 
-/// The dialog a message rides: its tag pair taken unordered, since a request
+/// [`steps_the_session`] of a message of CSeq method `cseq_method` and
+/// status `status` (`None` on a request).
+pub(crate) fn rides_a_session_step(cseq_method: &str, status: Option<u16>) -> bool {
+    ["INVITE", "ACK", "PRACK", "UPDATE"].iter().any(|m| cseq_method.eq_ignore_ascii_case(m))
+        && status.is_none_or(|status| status < 300)
+}
+
+/// The dialog a message rides, its tag pair taken unordered, since a request
 /// the callee sends inside the dialog swaps the From and To tags (RFC 3261
 /// §12.2.1.1). `None` on a message with no To tag — an initial INVITE — which
 /// rides no dialog yet.
-fn dialog_of(msg: &Msg) -> Option<(&str, &str)> {
+pub(super) fn dialog_of(msg: &Msg) -> Option<DialogId<'_>> {
     let to = msg.to_tag.as_deref()?;
-    let from = msg.from_tag.as_deref().unwrap_or_default();
-    Some(if from <= to { (from, to) } else { (to, from) })
+    Some(DialogId::new(&msg.call_id, msg.from_tag.as_deref().unwrap_or_default(), to))
 }
 
 /// The tag the sender of `msg` holds in the dialog: the From tag of a request,
@@ -65,7 +71,7 @@ pub(super) struct SessionStreams<'a> {
     tagless: Vec<usize>,
     /// The From tag of the agent's tagless requests.
     tagless_tag: Option<&'a str>,
-    dialogs: BTreeMap<(&'a str, &'a str), SessionStream>,
+    dialogs: BTreeMap<DialogId<'a>, SessionStream>,
 }
 
 impl<'a> SessionStreams<'a> {

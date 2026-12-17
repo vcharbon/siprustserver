@@ -1,6 +1,7 @@
 //! Which INVITE a final a send step scripts answers, whether that INVITE
-//! already has its final (RFC 3261 §17.2.1: one per server transaction), and
-//! whether the flow scripts the ACK a non-2xx final is owed (§17.1.1.3).
+//! already has its final (RFC 3261 §17.2.1: one per server transaction),
+//! whether the flow scripts the ACK a non-2xx final is owed (§17.1.1.3), and
+//! whether it scripts the final a CANCEL it took is owed (§9.2).
 //!
 //! A scripted final answers the INVITE its leg took at the last `expect` of an
 //! INVITE ahead of it on that leg; the ladder names that INVITE through the
@@ -151,6 +152,43 @@ pub fn scripts_final_ack(
         .filter(|s| s.leg == leg)
         .take_while(|s| !(s.is_send() && is_method(s, Method::Invite)))
         .any(|s| s.is_send() && !complete(&s.id) && is_method(s, Method::Ack))
+}
+
+/// Whether `leg`'s flow scripts the final to the CANCEL its step `took` took
+/// (RFC 3261 §9.2): a pending (`!complete`) `send` of a final to a CANCEL on
+/// the leg behind that step, before the next step taking a CANCEL; a 2xx
+/// naming no CSeq method answers the newest request taken, the CANCEL, and
+/// counts too. An answer in an `alt` branch that never runs stays pending,
+/// so it counts as scripted.
+pub fn scripts_cancel_final(
+    steps: &[&CompiledStep],
+    leg: &str,
+    took: &str,
+    complete: impl Fn(&str) -> bool,
+) -> bool {
+    let Some(at) = steps.iter().position(|s| s.id == took) else { return false };
+    let takes_cancel = |s: &CompiledStep| {
+        s.is_expect()
+            && matches!(&s.discriminator, Discriminator::Request { method }
+                if Method::from_wire(method) == Method::Cancel)
+    };
+    let answers_cancel = |s: &CompiledStep| {
+        s.is_send()
+            && match &s.discriminator {
+                Discriminator::Response { status, cseq_method: Some(method) } => {
+                    *status >= 200 && Method::from_wire(method) == Method::Cancel
+                }
+                Discriminator::Response { status, cseq_method: None } => {
+                    (200..300).contains(status)
+                }
+                _ => false,
+            }
+    };
+    steps[at + 1..]
+        .iter()
+        .filter(|s| s.leg == leg)
+        .take_while(|s| !takes_cancel(s))
+        .any(|s| answers_cancel(s) && !complete(&s.id))
 }
 
 #[cfg(test)]
@@ -405,5 +443,59 @@ mod tests {
         let rec = ladder(&[(Dir::In, invite(1, None), Some("t1"))]);
         assert!(pending_reject(&sip_message::CustomParser::new(), &steps, "B", 1, &rec, |_| false)
             .is_none());
+    }
+
+    fn take_cancel(id: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","leg":"B","op":"expect","check":"record","msg":{{"method":"CANCEL"}},"delay":{D}}}"#
+        )
+    }
+
+    fn answer_cancel(id: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","leg":"B","op":"send","msg":{{"status":200,"cseq-method":"CANCEL"}},"delay":{D}}}"#
+        )
+    }
+
+    /// The final a taken CANCEL is owed is scripted by a pending answer to a
+    /// CANCEL behind it, and only up to the next CANCEL the leg takes: an
+    /// answer behind that one is the next CANCEL's.
+    #[test]
+    fn a_cancel_final_is_scripted_up_to_the_next_cancel_taken() {
+        let answered = format!("[{},{},{}]", take("t1"), take_cancel("c1"), answer_cancel("a1"));
+        let plan_answered = plan(&answered);
+        let steps = plan_answered.steps();
+        assert!(scripts_cancel_final(&steps, "B", "c1", |_| false));
+        assert!(!scripts_cancel_final(&steps, "B", "c1", |id| id == "a1"), "a1 already sent");
+        let unanswered = format!(
+            "[{},{},{},{},{}]",
+            take("t1"),
+            take_cancel("c1"),
+            answer("r1", 487),
+            take_cancel("c2"),
+            answer_cancel("a2")
+        );
+        let plan_unanswered = plan(&unanswered);
+        let steps = plan_unanswered.steps();
+        assert!(!scripts_cancel_final(&steps, "B", "c1", |_| false), "a2 answers c2");
+        assert!(scripts_cancel_final(&steps, "B", "c2", |_| false));
+    }
+
+    /// A 2xx naming no CSeq method behind the taken CANCEL answers the newest
+    /// request the leg took, the CANCEL: scripted. A reject naming none is
+    /// the INVITE's, never the CANCEL's.
+    #[test]
+    fn a_2xx_naming_no_method_behind_the_cancel_answers_it() {
+        let bare = |id: &str, status: u16| {
+            format!(
+                r#"{{"id":"{id}","leg":"B","op":"send","msg":{{"status":{status}}},"delay":{D}}}"#
+            )
+        };
+        let flow = format!("[{},{},{}]", take("t1"), take_cancel("c1"), bare("a1", 200));
+        let plan_answered = plan(&flow);
+        assert!(scripts_cancel_final(&plan_answered.steps(), "B", "c1", |_| false));
+        let flow = format!("[{},{},{}]", take("t1"), take_cancel("c1"), bare("r1", 487));
+        let plan_rejected = plan(&flow);
+        assert!(!scripts_cancel_final(&plan_rejected.steps(), "B", "c1", |_| false));
     }
 }

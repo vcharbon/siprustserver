@@ -9,8 +9,9 @@
 use std::time::Duration;
 
 use b2bua::TurnProbes;
-use b2bua_harness::{send_backlog, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace};
-use sip_message::generators::OutOfDialogMethod;
+use b2bua_harness::{
+    send_backlog, signed_probe, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace,
+};
 use tokio::time::Instant;
 
 /// The single SUT's ordinal.
@@ -37,8 +38,7 @@ async fn an_options_behind_a_backlog_is_answered_within_the_probe_reply_window()
     pace.set(NODE, Pace::PerTurn(PER_TURN));
     send_backlog(&carol, s.b2bua.addr, BACKLOG, "backlog").await;
     let sent = Instant::now();
-    let mut options =
-        s.alice.request(OutOfDialogMethod::Options, &s.bob).through(s.b2bua.addr).send().await;
+    let mut options = signed_probe(&s.alice, &s.bob).through(s.b2bua.addr).send().await;
     options.expect(200).await;
     let waited = sent.elapsed();
     let queued = s.b2bua.txn_metrics().event_queue_depth();

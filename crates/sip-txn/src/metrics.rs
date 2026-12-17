@@ -135,10 +135,10 @@ pub(crate) struct MetricsInner {
     /// (a response, an ACK, a request no response can echo, a limit): a
     /// malformed-traffic flood or a parser regression.
     pub parse_errors: AtomicU64,
-    /// Refused requests answered with a stateless 400.
+    /// Refused requests answered with a stateless 400 or 415.
     pub parse_refusals_answered: AtomicU64,
-    /// Refused requests a 400 could answer, dropped because the cap on those
-    /// 400s was spent.
+    /// Refused requests a 400 or 415 could answer, dropped because the cap on
+    /// those answers was spent.
     pub parse_refusals_capped: AtomicU64,
     /// Inbound datagrams the parser panicked on and the layer dropped: each
     /// one is a parser defect.

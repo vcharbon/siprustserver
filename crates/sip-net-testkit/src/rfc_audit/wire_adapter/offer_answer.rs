@@ -1,6 +1,12 @@
 //! The live surfacing of the offer/answer family rules.
 
 use super::*;
+use rfc_rules::verdict::{
+    AckBodyOnClosedRound, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
+    AnswerTLineDiffers, DirectionPairInvalid, HeldAndRejectedStreams, OfferLeftUnanswered,
+    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
+    SdpOriginDiverged, SecondAnswerDiverged,
+};
 
 pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::AckBodyAfterCompleteOfferAnswer, ack_body_after_complete_offer_answer)
@@ -14,7 +20,7 @@ pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::AnswerStreamMatchesOffer, answer_stream_matches_offer)
         .skip(Skip::RelayLanes),
     // Origin continuity is per originator: a proxy's stream interleaves both agents' origins.
-    Live::emitter(RuleId::SdpOriginContinuity, sdp_origin_continuity)
+    Live::emitter_unless(RuleId::SdpOriginContinuity, sent_again, sdp_origin_continuity)
         .roles(&[UaRole::Uac, UaRole::Uas])
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::NoNewOfferWhileOfferPending, no_new_offer_while_offer_pending)
@@ -28,6 +34,8 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::DirectionPairValid, direction_pair_valid)
         .advisory()
+        .gating_the_sut()
+        .informative_inside_sut()
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::RejectedStreamMinimalAnswer, rejected_stream_minimal_answer)
         .skip(Skip::RelayLanes),
@@ -35,15 +43,120 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::ZeroPortPropagation, zero_port_propagation)
         .advisory()
+        .gating_the_sut()
+        .informative_inside_sut()
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::PayloadTypeMappingStable, payload_type_mapping_stable)
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::SdpBodyParseable, sdp_body_parseable),
     Live::emitter(RuleId::C0PortNonZero, c0_port_non_zero).roles(&[UaRole::Uac]),
+    Live::emitter_unless(
+        RuleId::RelayedSessionPlanAgrees,
+        other_leg_released,
+        relayed_session_plan_agrees,
+    )
+    .whole_call(),
 ];
 
+/// An origin step the loss facts explain: the description was sent again over
+/// a loss, its first copy lost toward the taker before the one it seems to
+/// follow; or the one it is compared with was, so the view holds neither
+/// where its sender sent it; or, on one session, the versions it skips are
+/// those of descriptions of that session its sender sent between the two that
+/// loss kept from the taker
+/// ([`rfc_rules::loss::stepped_over_lost_descriptions`]).
+fn sent_again(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::SdpOriginDiverged(SdpOriginDiverged {
+        origin_msg,
+        prior_origin_msg,
+        origin_line,
+        same_session,
+        session_version,
+        prior_session_version,
+        ..
+    })) = &f.decision
+    else {
+        return Explanation::NotExplained;
+    };
+    let (Some(now), Some(prior), Some(prior_at), Some(now_at)) = (
+        view.ident(*origin_msg),
+        view.ident(*prior_origin_msg),
+        view.order(*prior_origin_msg),
+        view.order(*origin_msg),
+    ) else {
+        return Explanation::NotExplained;
+    };
+    let resent = rfc_rules::loss::sent_before_over_a_loss(facts, &now, prior_at);
+    if resent.excuses() || session_version <= prior_session_version {
+        return resent;
+    }
+    let prior_resent = rfc_rules::loss::sent_before_over_a_loss(facts, &prior, prior_at);
+    if prior_resent.excuses() || !same_session {
+        return prior_resent;
+    }
+    let origin = origin_line.strip_prefix("o=").and_then(sip_message::sdp_doc::parse_origin_value);
+    let Some(origin) = origin.as_ref().map(rfc_rules::loss::Origin::of) else {
+        return Explanation::NotExplained;
+    };
+    let places = (prior_at, now_at);
+    rfc_rules::loss::stepped_over_lost_descriptions(
+        facts,
+        &now,
+        &origin,
+        places,
+        *prior_session_version,
+    )
+}
+
+/// A divergence the loss facts explain: the relay's BYE on the other leg was
+/// lost before the plans were compared, so the view shows that leg live past
+/// its release ([`rfc_rules::loss::other_leg_released_over_a_loss`]); or that
+/// leg's agreed answer was lost and reached the relay only after the rest, so
+/// the view shows a round the relay had not closed
+/// ([`rfc_rules::loss::other_leg_answer_unseen_over_a_loss`]).
+fn other_leg_released(
+    facts: &LossFacts,
+    view: &view::BindView,
+    f: &rfc_rules::Finding,
+) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::RelayedPlanDiverged(plan)) = &f.decision else {
+        return Explanation::NotExplained;
+    };
+    let (Some(other), Some(judged_at)) =
+        (view.ident(plan.other_leg_msg), view.order(plan.judged_msg))
+    else {
+        return Explanation::NotExplained;
+    };
+    let released = rfc_rules::loss::other_leg_released_over_a_loss(facts, &other, judged_at);
+    if released.excuses() {
+        return released;
+    }
+    let rest_end = view.order(plan.rest_end_msg).unwrap_or(u64::MAX);
+    rfc_rules::loss::other_leg_answer_unseen_over_a_loss(facts, &other, rest_end)
+}
+
+fn relayed_session_plan_agrees(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::RelayedPlanDiverged(rfc_rules::RelayedPlan {
+        plan_differences,
+        ..
+    })) = &f.decision
+    else {
+        return String::new();
+    };
+    format!(
+        "Stated a session plan on this leg (callId {cid}, CSeq {cseq}) that the leg it placed \
+         agreed differently, both legs at rest: {diffs} — a back-to-back user agent's two \
+         legs agree one session plan, RFC 3264 §5-6 / RFC 7092 §3",
+        cseq = f.cseq,
+        diffs = plan_differences.join("; "),
+    )
+}
+
 fn ack_body_after_complete_offer_answer(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::AckBodyOnClosedRound { streams, .. }) = &f.decision
+    let Decision::Violated(rfc_rules::Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound {
+        streams,
+        ..
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -58,11 +171,11 @@ fn ack_body_after_complete_offer_answer(f: &rfc_rules::Finding, cid: &str) -> St
 }
 
 fn final_2xx_answers_the_offer(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::OfferLeftUnanswered {
+    let Decision::Violated(rfc_rules::Evidence::OfferLeftUnanswered(OfferLeftUnanswered {
         status,
         offered_streams,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -93,19 +206,20 @@ fn delayed_offer_answered_in_ack(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn second_answer_repeats_the_first(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::SecondAnswerDiverged {
+    let Decision::Violated(rfc_rules::Evidence::SecondAnswerDiverged(SecondAnswerDiverged {
         first_plan,
         second_plan,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
     format!(
         "Sent a second session description on one dialog (callId {cid}, CSeq \
-         {cseq}) stating a transport plan its first answer did not — first \
-         [{first}], second [{second}]; the peer takes the first answer and ignores \
-         every later description on that dialog (RFC 3261 §13.2.1)",
+         {cseq}) stating a transport plan its first did not — first \
+         [{first}], second [{second}]; the peer acts on the first answer, or on \
+         the reliable provisional's answered offer, and ignores every later \
+         description on that dialog (RFC 3261 §13.2.1)",
         cseq = f.cseq,
         first = first_plan.join(", "),
         second = second_plan.join(", "),
@@ -113,12 +227,12 @@ fn second_answer_repeats_the_first(f: &rfc_rules::Finding, cid: &str) -> String 
 }
 
 fn answer_stream_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::AnswerStreamRetyped {
+    let Decision::Violated(rfc_rules::Evidence::AnswerStreamRetyped(AnswerStreamRetyped {
         stream_indexes,
         offered,
         answered,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -139,7 +253,7 @@ fn answer_stream_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn sdp_origin_continuity(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::SdpOriginDiverged {
+    let Decision::Violated(rfc_rules::Evidence::SdpOriginDiverged(SdpOriginDiverged {
         origin_line,
         prior_origin_line,
         same_session,
@@ -147,7 +261,7 @@ fn sdp_origin_continuity(f: &rfc_rules::Finding, cid: &str) -> String {
         session_version,
         prior_session_version,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -191,8 +305,10 @@ fn stream_rows(
 }
 
 fn no_new_offer_while_offer_pending(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::OfferWhilePending { pending_offer_cseq, .. }) =
-        &f.decision
+    let Decision::Violated(rfc_rules::Evidence::OfferWhilePending(OfferWhilePending {
+        pending_offer_cseq,
+        ..
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -205,13 +321,13 @@ fn no_new_offer_while_offer_pending(f: &rfc_rules::Finding, cid: &str) -> String
 }
 
 fn answer_m_line_count_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::AnswerMLineCountDiffers {
+    let Decision::Violated(rfc_rules::Evidence::AnswerMLineCountDiffers(AnswerMLineCountDiffers {
         offer_m_lines,
         answer_m_lines,
         offered_streams,
         answered_streams,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -227,11 +343,11 @@ fn answer_m_line_count_matches_offer(f: &rfc_rules::Finding, cid: &str) -> Strin
 }
 
 fn answer_t_line_equals_offer(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::AnswerTLineDiffers {
+    let Decision::Violated(rfc_rules::Evidence::AnswerTLineDiffers(AnswerTLineDiffers {
         offer_t_line,
         answer_t_line,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -244,12 +360,9 @@ fn answer_t_line_equals_offer(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn answer_media_type_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::AnswerMediaTypeMismatched {
-        stream_indexes,
-        offered_types,
-        answered_types,
-        ..
-    }) = &f.decision
+    let Decision::Violated(rfc_rules::Evidence::AnswerMediaTypeMismatched(
+        AnswerMediaTypeMismatched { stream_indexes, offered_types, answered_types, .. },
+    )) = &f.decision
     else {
         return String::new();
     };
@@ -266,12 +379,12 @@ fn answer_media_type_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String 
 }
 
 fn direction_pair_valid(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::DirectionPairInvalid {
+    let Decision::Violated(rfc_rules::Evidence::DirectionPairInvalid(DirectionPairInvalid {
         stream_indexes,
         offered_directions,
         answered_directions,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -287,11 +400,9 @@ fn direction_pair_valid(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn rejected_stream_minimal_answer(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::RejectedStreamWithoutFormat {
-        stream_indexes,
-        rejected_rows,
-        ..
-    }) = &f.decision
+    let Decision::Violated(rfc_rules::Evidence::RejectedStreamWithoutFormat(
+        RejectedStreamWithoutFormat { stream_indexes, rejected_rows, .. },
+    )) = &f.decision
     else {
         return String::new();
     };
@@ -309,11 +420,11 @@ fn rejected_stream_minimal_answer(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn re_offer_m_line_count_monotonic(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::ReOfferStreamsDropped {
+    let Decision::Violated(rfc_rules::Evidence::ReOfferStreamsDropped(ReOfferStreamsDropped {
         m_lines,
         prior_m_lines,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -326,11 +437,11 @@ fn re_offer_m_line_count_monotonic(f: &rfc_rules::Finding, cid: &str) -> String 
 }
 
 fn zero_port_propagation(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::ZeroPortResurrected {
+    let Decision::Violated(rfc_rules::Evidence::ZeroPortResurrected(rfc_rules::StreamsRevived {
         stream_indexes,
         answered_ports,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -349,12 +460,12 @@ fn zero_port_propagation(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn payload_type_mapping_stable(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::PayloadTypeRemapped {
+    let Decision::Violated(rfc_rules::Evidence::PayloadTypeRemapped(PayloadTypeRemapped {
         payload_types,
         prior_encodings,
         encodings,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -385,12 +496,12 @@ fn sdp_body_parseable(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn c0_port_non_zero(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::HeldAndRejectedStreams {
+    let Decision::Violated(rfc_rules::Evidence::HeldAndRejectedStreams(HeldAndRejectedStreams {
         held_stream_indexes,
         held_streams,
         held_c_lines,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };

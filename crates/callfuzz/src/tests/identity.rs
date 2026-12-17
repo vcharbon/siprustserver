@@ -134,7 +134,12 @@ async fn a_configured_list_never_adds_a_header_the_stack_writes() {
 async fn no_target_draws_nothing_into_the_identity_fields() {
     let (h, alice, bob) = agents("callfuzz-identity-none").await;
     let env = env(&alice, &bob, "t");
-    let config = FuzzConfig { targets: Targets::NONE, addr_headers: &[], ..every_target(true) };
+    let config = FuzzConfig {
+        targets: Targets::NONE,
+        addr_headers: &[],
+        odd_heads: false,
+        ..every_target(true)
+    };
     for seed in 0..100 {
         let mut call = basic(&env);
         let mut notes = Vec::new();

@@ -203,6 +203,25 @@ pub fn inbound_request(method: &str, branch: &str, call_id: &str, to_tag: Option
     .into_bytes()
 }
 
+/// The key a test layer's keepalive lane verifies probes with.
+pub fn probe_key() -> sip_ids::SigningKey {
+    sip_ids::SigningKey::new(&[0x7e; 32]).expect("a 32-byte key")
+}
+
+/// An out-of-dialog OPTIONS signed under [`probe_key`] over `call_id`: a
+/// liveness probe.
+pub fn signed_probe(branch: &str, call_id: &str) -> Vec<u8> {
+    let raw = String::from_utf8(inbound_request("OPTIONS", branch, call_id, None))
+        .expect("utf-8 request");
+    let signature = sip_txn::probe_signature_value(&probe_key(), call_id);
+    let (head, tail) = raw.split_once("Content-Length").expect("a Content-Length line");
+    format!(
+        "{head}{}: {signature}\r\nContent-Length{tail}",
+        sip_message::probe_signature::X_PROBE_SIGNATURE
+    )
+    .into_bytes()
+}
+
 /// INVITE / BYE outbound request with the given Via branch (handles test).
 pub fn outbound_request(method: &str, branch: &str) -> SipRequest {
     let to = if method == "BYE" {

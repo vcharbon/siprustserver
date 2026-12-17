@@ -136,6 +136,7 @@ pub async fn node_probed(
         membership,
         store: store.clone(),
         listener,
+        serve_on: None,
         addr_resolver,
         incarnation_gen: 1,
         puller: PullerConfig::default(),
@@ -143,6 +144,8 @@ pub async fn node_probed(
         replica: crate::node::replica::ReplicaConfig::default(),
         write_path: Default::default(),
         verdict: Default::default(),
+        thaw: Default::default(),
+        peer_sip: Default::default(),
     };
     let config = B2buaConfig {
         self_ordinal: ordinal.into(),
@@ -174,6 +177,7 @@ pub async fn node_probed(
         adaptation_http: None,
         compose: crate::rules::ComposeOptions::default(),
         capacity: None,
+        release_on: None,
     };
     Node {
         core: B2buaCore::spawn_with_services(endpoint, deps, services),

@@ -7,11 +7,12 @@ use std::sync::{Arc, OnceLock};
 
 use sip_net::{ReEmitKind, SendNote, SendTap, UdpEndpoint};
 
-use super::{T1, T2, TXN_TIMEOUT};
 use crate::mux::datagram::Datagram;
 use crate::mux::loss::DropModel;
 use crate::mux::stats::MuxStats;
-use crate::mux::taps::{Dir, ResendCount, Taps};
+use crate::mux::taps::{ResendCount, Taps};
+use crate::timers::{T1, T1_64, T2};
+use rfc_rules::loss::Fate;
 
 /// Where the engine reports a re-send: the recording's send tap and the
 /// call's taps.
@@ -28,17 +29,19 @@ impl Reports {
             tap(bytes, dst, SendNote::LossModel);
         }
         if let Some(taps) = &self.taps {
-            taps.on_lost(Dir::Out, &Datagram::sniff(bytes));
+            taps.on_sent(&Datagram::sniff(bytes), dst, Fate::Lost);
         }
     }
 
-    /// The re-send `bytes` reached the wire toward `dst`.
+    /// The re-send `bytes` goes to the wire toward `dst`. Called just before
+    /// its send, as the recording places a first send's `SendCalled`, so the
+    /// record orders first sends and re-sends alike by when each was called.
     pub(super) fn reemitted(&self, bytes: &[u8], dst: SocketAddr, kind: ReEmitKind) {
         if let Some(tap) = self.sendtap.get() {
             tap(bytes, dst, SendNote::ReEmit(kind));
         }
         if let Some(taps) = &self.taps {
-            taps.on_departed(bytes);
+            taps.on_sent(&Datagram::sniff(bytes), dst, Fate::Delivered);
         }
     }
 }
@@ -69,7 +72,7 @@ impl ResendCtl {
         Arc::new(Self {
             stop: AtomicBool::new(false),
             notify: tokio::sync::Notify::new(),
-            deadline: tokio::time::Instant::now() + TXN_TIMEOUT,
+            deadline: tokio::time::Instant::now() + T1_64,
         })
     }
     pub(super) fn stop(&self) {
@@ -133,14 +136,12 @@ pub(super) fn spawn_resender(
             if let Some(count) = &count {
                 count.record();
             }
-            if drop.drops() {
+            if drop.drops(&sip_message::sniff::identity(&bytes)) {
                 stats.dropped_out.fetch_add(1, Ordering::Relaxed);
                 reports.lost(&bytes, dst);
             } else {
-                let _ = endpoint.as_ref().send_to(&bytes, dst).await;
-                // Record the re-emission (a frame that reached the wire) on the
-                // ladder — a proactive Timer A/E/G retransmit of our own frame.
                 reports.reemitted(&bytes, dst, ReEmitKind::Retransmit);
+                let _ = endpoint.as_ref().send_to(&bytes, dst).await;
             }
             interval = if invite {
                 interval.saturating_mul(2)

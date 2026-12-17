@@ -59,7 +59,7 @@ export interface CampaignFacts extends Sides {
   readonly refusal: (env: NodeJS.ProcessEnv) => Effect.Effect<Runnable.Refusal<LaneView.View>, never, FileSystem>
 }
 
-/** One rule of the roster as it declares itself, nothing read off a corpus (`refusal`, `delta`, `bless`, `declaration`). */
+/** One rule of the roster as it declares itself, nothing read off a corpus (`refusal`, `delta`, `bless`). */
 export interface RosterEntry {
   readonly family: string
   readonly id: string

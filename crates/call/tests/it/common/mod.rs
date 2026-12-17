@@ -66,6 +66,12 @@ fn dialog(
         source_call_id: source_call_id.to_string(),
         source_from: "<sip:alice@example.com>;tag=alice-001".into(),
         source_to: "<sip:bob@example.com>;tag=b2bua-aleg".into(),
+        offered: true,
+        offer_crossed: Some(Box::new(PeerDescribed {
+            origin: "alice 101 5 IN IP4 198.51.100.7".into(),
+            media: vec!["audio 10000 RTP/AVP 8".into()],
+            order: vec![Some(0)],
+        })),
         ..RequestRecord::relayed("INVITE", cseq + 9, cseq + 9)
     });
     d.cached_sdp = cached_sdp.then(|| SDP_BODY.to_vec());
@@ -122,8 +128,9 @@ Content-Length: 0\r\n\r\n";
 pub const EMITTED_ACK: &[u8] = b"ACK sip:bob@192.0.2.20:5060 SIP/2.0\r\nMax-Forwards: 70\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-ack-1f45\r\n\
 CSeq: 8005 ACK\r\nContent-Length: 0\r\n\r\n";
 
-/// A realistic confirmed 2-leg call.
-pub fn representative_call() -> Call {
+/// The representative call's caller leg `a`: its dialog confirmed toward
+/// `b-1`, the 2xx it answered her with held for her ACK.
+fn representative_a_leg() -> Leg {
     let mut a_leg = Leg {
         leg_id: "a".into(),
         call_id: "call-id-deadbeef@example.com".into(),
@@ -151,19 +158,36 @@ pub fn representative_call() -> Call {
         ring: Ring::Silent,
         in_session_timer: None,
         messages: Default::default(),
-        sdp_session: LegSdpSession {
+        sdp_session: DialogSdpSession {
             sent_origin: Some("bob 202 3 IN IP4 203.0.113.42".into()),
             sent_media: vec!["audio 20000 RTP/AVP 8".into(), "video 0 RTP/AVP 96".into()],
             sent_digest: Some(0x5eed_d16e_5700_0001),
             sent_canonical: true,
-            absorbed_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
+            sent_description: Some(Box::new(SentDescription {
+                bytes: b"v=0\r\no=bob 202 3 IN IP4 203.0.113.42\r\n".to_vec(),
+                author: Some("b-3".into()),
+            })),
+            held_description: Some(Box::new(SentDescription {
+                bytes: b"v=0\r\no=bob 202 2 IN IP4 203.0.113.42\r\n".to_vec(),
+                author: None,
+            })),
             sent_slots: vec![Some(0), None],
             sent_slots_author: Some("b-3".into()),
             restated_from: Some("1 carol 303 1 IN IP4 192.0.2.3".into()),
-            exchanges_opened: 1,
             session_author: Some("b-2".into()),
             session_id: Some("202".into()),
             restated: true,
+            restated_in_place: true,
+            author_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
+        },
+        sdp_facts: LegSdpFacts {
+            exchanges_opened: 1,
+            peer_described: Some(Box::new(PeerDescribed {
+                origin: "alice 101 4 IN IP4 198.51.100.7".into(),
+                media: vec!["audio 10000 RTP/AVP 8".into(), "video 10002 RTP/AVP 96".into()],
+                order: vec![Some(0), None],
+            })),
+            absorbed_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
             has_restated: true,
         },
     };
@@ -179,6 +203,12 @@ pub fn representative_call() -> Call {
             emission: paced_emission(ANSWERED_2XX, ("192.0.2.10", 5060), Class::Final2xx, 3),
         },
     );
+    a_leg
+}
+
+/// The representative call's callee leg `b-1`: its dialog confirmed, the
+/// ACK it sent the callee retained.
+fn representative_b_leg() -> Leg {
     let mut b_leg = Leg {
         leg_id: "b-1".into(),
         call_id: "b-leg-call-id-fedcba@b2bua".into(),
@@ -210,7 +240,8 @@ pub fn representative_call() -> Call {
         ring: Ring::Silent,
         in_session_timer: None,
         messages: Default::default(),
-        sdp_session: LegSdpSession::default(),
+        sdp_session: DialogSdpSession::default(),
+        sdp_facts: LegSdpFacts::default(),
     };
     let b_dialog = b_leg.dialogs.confirmed_mut().expect("the confirmed dialog");
     let mut b_invite =
@@ -224,7 +255,11 @@ pub fn representative_call() -> Call {
         ));
     }
     b_dialog.sent_invite = Some(b_invite);
+    b_leg
+}
 
+/// A realistic confirmed 2-leg call.
+pub fn representative_call() -> Call {
     let mut ext: ExtMap = BTreeMap::new();
     ext.insert(
         "promote-pem".into(),
@@ -233,8 +268,8 @@ pub fn representative_call() -> Call {
 
     Call {
         call_ref: "worker-0|call-id-deadbeef@example.com|alice-from-tag-001".into(),
-        a_leg,
-        b_legs: vec![b_leg],
+        a_leg: representative_a_leg(),
+        b_legs: vec![representative_b_leg()],
         attempts: Vec::new(),
         active_peer: Some(ActivePeer { leg_a: "a".into(), leg_b: "b-1".into() }),
         callback_context: Some("ctx-abc-123".into()),
@@ -424,6 +459,7 @@ fn arb_timer_type() -> impl Strategy<Value = TimerType> {
         Just(TimerType::ReferOverallSafety),
         Just(TimerType::NotifyAnswerCap),
         Just(TimerType::HeldAnswer),
+        Just(TimerType::ReinviteRetry),
         // Service-owned timer: arbitrary (service_id, key) — both deserialise
         // into owned strings on the decoding side (Cow::Owned), so the codec
         // P1 round-trip property covers the HA replication path for it.

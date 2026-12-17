@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use scenario_harness::actor::{
     phase, ActorSpec, Barrier, BodyExpect, Branch, CtxFeed, Disposition, Expect, Goal, GoalStep,
-    LegPhase, MediaState,
+    LegPhase, MediaState, Provisional,
 };
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::{Agent, ANSWER_SDP};
@@ -45,6 +45,7 @@ pub(crate) fn held_callee(
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }
@@ -67,10 +68,13 @@ fn heard_and(gate: Barrier) -> Barrier {
     Barrier::pred(gate.name(), move |s| gate.holds(s) && s.leg("alice").heard_provisional())
 }
 
-/// `gate`, once the caller also rang: her early request names the early
-/// dialog her ringing opened (RFC 3261 §12.1.2).
+/// `gate`, once the caller also rang, her ringing not lost first: her early
+/// request names the early dialog her ringing opened (RFC 3261 §12.1.2), and
+/// a lost first ringing skips it for both parties ([`ring_unheard`]), even
+/// when a later fork's ringing reaches her.
 fn rang_and(gate: Barrier) -> Barrier {
-    Barrier::pred(gate.name(), move |s| gate.holds(s) && s.leg_rang("alice"))
+    let unheard = ring_unheard();
+    Barrier::pred(gate.name(), move |s| gate.holds(s) && s.leg_rang("alice") && !unheard.holds(s))
 }
 
 /// The caller's ringing was lost before she rang: she knows no early dialog
@@ -79,8 +83,17 @@ fn ring_unheard() -> Barrier {
     Barrier::pred("ring_unheard", |s| s.leg("alice").ring_lost_unheard())
 }
 
+/// `guard`, once `role` awaits no final of a request of its own on the dialog:
+/// sent beside an earlier one (a PRACK), a network holding that one lets the
+/// later overtake it, and the earlier is refused for its lower CSeq (RFC 3261
+/// §12.2.2).
+fn own_finals_in(guard: Barrier, role: &'static str) -> Barrier {
+    Barrier::pred(guard.name(), move |s| guard.holds(s) && !s.leg_awaits_own_final(role))
+}
+
 /// `count` early requests `by` sends one after another, each on the previous
-/// one's 2xx; the gate becomes "all answered". Under unreliable provisionals
+/// one's 2xx and once its sender awaits no other final; the gate becomes "all
+/// answered". Under unreliable provisionals
 /// the caller's wait for her own ringing, and are skipped when it was lost
 /// before she rang ([`ring_unheard`]); the gate then holds too.
 pub(crate) fn compile_early(
@@ -90,13 +103,22 @@ pub(crate) fn compile_early(
     method: EarlyMethod,
     count: u32,
 ) {
+    if method == EarlyMethod::UpdateGlare {
+        b.both("early_glare_done", |b, party| {
+            compile_early(establish, b, party, EarlyMethod::Update, count);
+        });
+        return;
+    }
     let role = b.role(by);
     let fork = match (by, establish) {
         (Party::Callee, Establishment::Held { forks, .. }) => forks.early_fork(),
         _ => None,
     };
+    let crossing = method == EarlyMethod::UpdateCrossingPrack;
     let (method, name) = match method {
-        EarlyMethod::Update => (InDialogMethod::Update, "UPDATE"),
+        EarlyMethod::Update | EarlyMethod::UpdateCrossingPrack | EarlyMethod::UpdateGlare => {
+            (InDialogMethod::Update, "UPDATE")
+        }
         EarlyMethod::Info => (InDialogMethod::Info, "INFO"),
     };
     let sent = |g: &Goal| matches!(g.step, GoalStep::EarlyRequest { method: m, .. } if m == method);
@@ -107,12 +129,24 @@ pub(crate) fn compile_early(
     for i in 0..count {
         let guard =
             if i == 0 { b.gate.clone() } else { answered("early_exchanged", role, name, base + i) };
+        let guard = own_finals_in(guard, role);
+        if crossing && i == 0 {
+            let provisional = Provisional {
+                fork,
+                status: 180,
+                sdp: false,
+                reliable: true,
+                prack_answer_after: Duration::ZERO,
+            };
+            b.goals_mut(role).push(Goal::new(guard.clone(), GoalStep::Provisional(provisional)));
+        }
         let step = GoalStep::EarlyRequest { method, fork };
         let goal = if unheard {
             Goal::new(rang_and(guard), step).unless(ring_unheard())
         } else {
             Goal::new(guard, step)
         };
+        let goal = if crossing && i == 0 { goal.after(TRANSIT * 3 / 2) } else { goal };
         b.goals_mut(role).push(goal);
     }
     if method == InDialogMethod::Update {
@@ -133,9 +167,9 @@ pub(crate) fn compile_early(
 pub(crate) fn place_answer(env: &CallEnv<'_>, b: &mut Build) {
     let Some(winner) = b.held_answer.take() else { return };
     let gate = b.gate.clone();
-    b.callee_mut(b.winner)
-        .goals
-        .push(Goal::new(gate, GoalStep::Answer { winner }).after(env.ring_delay));
+    b.callee_mut(b.winner).goals.push(
+        Goal::new(gate, GoalStep::Answer { winner, loser_late_200: None }).after(env.ring_delay),
+    );
     let est = established_pred(b.winner);
     b.phases.push(phase("established", est.clone()));
     b.gate = Barrier::pred("established", est);
@@ -206,7 +240,9 @@ pub(crate) fn compile_cancel(env: &CallEnv<'_>, b: &mut Build, at: CancelAt) {
         .push(Goal::new(Barrier::pred("answered", answered_or_ended), GoalStep::ByeIfConfirmed));
     if let Some(winner) = b.held_answer.take() {
         let gate = b.gate.clone();
-        b.callee_mut(b.winner).goals.push(Goal::new(gate, GoalStep::Answer { winner }).after(ring));
+        b.callee_mut(b.winner)
+            .goals
+            .push(Goal::new(gate, GoalStep::Answer { winner, loser_late_200: None }).after(ring));
     }
     b.expect = expect;
 }

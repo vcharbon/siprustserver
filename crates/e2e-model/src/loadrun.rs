@@ -295,6 +295,7 @@ mod tests {
                 span_ms: 5_000,
                 placed: 100,
                 ok: 98,
+                degraded: 0,
                 failed: 2,
                 rejected: 0,
                 retransmissions_received: 4,

@@ -1,12 +1,14 @@
 /**
  * A `sip.run-report/1` document, drawn: the headline, where it was read from,
- * each run, then each call with its outcome, its main error and the links to
+ * each run, the calls' header failures grouped by header and message, then
+ * each call with its outcome, its main error and the links to
  * its evidence — failed calls first. A report read off a summary a citation
  * kept says so before anything else: the run's bundle and row are gone, and
  * what stands is what the citation kept.
  */
 import type { CompareReport, RunReport } from "@sip/contracts"
 import { commitLabel } from "@sip/contracts/commit-label"
+import { groupLine, groups } from "@sip/contracts/header-failure"
 import type { JSX } from "react"
 import { errorOf, localPath, outcomeOf, repeatsOf, toneOf } from "./CompareReportView.tsx"
 import { Link } from "./Link.tsx"
@@ -51,6 +53,36 @@ const Runs = ({ doc }: { doc: RunReport.RunReport }): JSX.Element => (
   </table>
 )
 
+/** The calls' header failures grouped by header and message, each group's calls linked to their study; nothing where none. */
+const Headers = ({ calls }: { calls: ReadonlyArray<RunReport.Call> }): JSX.Element | null => {
+  const grouped = groups(calls, (call) => call.cell.mainError)
+  if (grouped.length === 0) return null
+  return (
+    <>
+      <h3>header failures <span className="count">{grouped.length}</span></h3>
+      <table className="listing report-headers">
+        <tbody>
+          {grouped.map((group) => (
+            <tr key={groupLine(group)}>
+              <td>
+                <code>{groupLine(group)}</code>
+              </td>
+              <td>
+                {group.cells.map((call, at) => (
+                  <span key={`${call.capture}/${call.caseId}`}>
+                    {at > 0 && " · "}
+                    <Link to={localPath(call.cell.links.study)}>{call.caseId}</Link>
+                  </span>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  )
+}
+
 export const RunReportView = ({ doc }: { doc: RunReport.RunReport }): JSX.Element => {
   const calls = [...doc.calls].sort((a, b) => rank(a.cell) - rank(b.cell))
   return (
@@ -68,6 +100,7 @@ export const RunReportView = ({ doc }: { doc: RunReport.RunReport }): JSX.Elemen
         {doc.total > doc.runs.length && <span className="muted"> · {doc.runs.length} / {doc.total} runs</span>}
       </p>
       <Runs doc={doc} />
+      <Headers calls={doc.calls} />
       <table className="listing report-calls">
         <thead>
           <tr>

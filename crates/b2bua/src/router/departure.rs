@@ -69,6 +69,20 @@ pub(super) fn primary_departed(ctx: &RouterCtx, call_ref: &str) -> bool {
     }
 }
 
+/// Whether `call_ref`'s primary is another node this node's membership view
+/// keeps a member whose endpoint reads not ready, terminating or not
+/// ([`PeerLink::Kept`](crate::repl::PeerLink::Kept)), from the snapshot
+/// [`primary_departed`] reads.
+pub(super) fn primary_not_ready(ctx: &RouterCtx, call_ref: &str) -> bool {
+    match (&ctx.peer_streams, call::call_ref_primary(call_ref)) {
+        (Some(streams), Some(primary)) => {
+            primary != ctx.config.self_ordinal
+                && streams.peer_link(primary) == crate::repl::PeerLink::Kept
+        }
+        _ => false,
+    }
+}
+
 /// How many calls the sweep reads between two yields to the runtime.
 const YIELD_EVERY: usize = 32;
 

@@ -35,9 +35,11 @@ import * as Lines from "./collector-lines.js"
 import * as Context from "./context.js"
 import * as Executable from "./executable.js"
 import type * as Judge from "./judge.js"
+import * as JudgeRun from "./judge-run.js"
 import type * as Lanes from "./lanes.js"
 import type * as RigPath from "./rig-path.js"
 import * as ScopeJudging from "./scope-judging.js"
+import * as StepRelay from "./step-relay.js"
 
 /**
  * What an event says of a step; `refused` is a pre-check's `fail`, which
@@ -108,6 +110,38 @@ export interface Instance {
    * not run where none failed.
    */
   readonly onFailure?: boolean
+  /**
+   * The checks every lane whose cells it collects does not make
+   * (`[not_checked]`), each with the first lane's reason: its scope's lines
+   * of them read `not-checked` ({@link scopeNotChecked}); none where absent.
+   */
+  readonly notChecked?: Verification.NotChecked
+}
+
+/**
+ * `collected` with each entry's scope lines of a check its instances' lanes
+ * do not make `not-checked` (`Verification.notCheckedOf`): an instance's
+ * entry matched by its label, a judge's run by `JudgeRun.labelOf`, over the
+ * checks every instance of the name it judged does not make; any other entry
+ * (exports judged alone) as it is.
+ */
+export const scopeNotChecked = (
+  collected: ReadonlyArray<Collected>,
+  instances: ReadonlyArray<Instance>
+): ReadonlyArray<Collected> => {
+  const byLabel = new Map<string, Verification.NotChecked | undefined>(instances.map((instance) => [instance.label, instance.notChecked]))
+  for (const instance of instances) {
+    if (instance.judge === undefined) continue
+    const label = JudgeRun.labelOf(instance.judge.name, instance.collector.name)
+    const held = byLabel.has(label) ? byLabel.get(label) : instance.notChecked
+    byLabel.set(label, new Map([...(held ?? [])].filter(([name]) => instance.notChecked?.has(name) === true)))
+  }
+  return collected.map((one) => {
+    const notChecked = byLabel.get(one.label)
+    return notChecked === undefined
+      ? one
+      : { ...one, scope: { ...one.scope, verifications: Verification.notCheckedOf(one.scope.verifications, notChecked) } }
+  })
 }
 
 /** What one holder was answered: its verification lines, the last per name, and its attachments, already listed in its directory. */
@@ -250,11 +284,15 @@ const lastLineOf = (file: string): string | undefined => {
   }
 }
 
-/** Runs `step`'s executable `file` of `instance` within `timeoutMs`; how it ended and what that says, its log's last line included. */
+/**
+ * Runs `step`'s executable `file` of `instance` within `timeoutMs`, its log
+ * relayed to the run's output as it grows (`step-relay.ts`); how it ended and
+ * what that says, its log's last line included.
+ */
 const runStep = (instance: Instance, file: string, step: "open" | "collect" | "close", timeoutMs: number, stdout?: string) => {
   const log = path.join(instance.dir, `${step}.log`)
   return Effect.map(
-    Executable.run({
+    StepRelay.relayed(instance.label, step, log, Executable.run({
       dir: instance.collector.dir,
       file,
       ...layoutOf(instance),
@@ -262,7 +300,7 @@ const runStep = (instance: Instance, file: string, step: "open" | "collect" | "c
       timeoutMs,
       log,
       ...(stdout === undefined ? {} : { stdout })
-    }),
+    })),
     (ended) => {
       const last = Executable.succeeded(ended) ? undefined : lastLineOf(log)
       return { ended, said: `${step} ${Executable.describe(ended)}${last === undefined ? "" : `: ${last}`}, its log ${log}` }

@@ -7,8 +7,9 @@
 use std::time::Duration;
 
 use b2bua::ingress_brake::IngressBrakeConfig;
-use b2bua_harness::B2buaSut;
+use b2bua_harness::{probe_signature, B2buaSut};
 use scenario_harness::{Agent, Harness};
+use sip_message::probe_signature::X_PROBE_SIGNATURE;
 use sip_message::{SipMessage, SipParserLimits};
 
 const QUEUE_MAX: usize = 64;
@@ -18,16 +19,19 @@ const ABOVE: usize = 60;
 const READS: usize = 12;
 const BOB: &str = "127.0.0.1:5070";
 
-/// An OPTIONS of `lines` lines in all, from `from`.
+/// A liveness probe of `lines` lines in all, from `from`, which the brake
+/// passes whether engaged or not.
 fn options(from: &Agent, lines: usize, id: &str) -> Vec<u8> {
+    let call_id = format!("{id}@127.0.0.1");
     let own = [
         "OPTIONS sip:worker@127.0.0.1 SIP/2.0".to_string(),
         format!("Via: SIP/2.0/UDP {};branch=z9hG4bK-{id}", from.addr()),
         "Max-Forwards: 70".to_string(),
         "From: <sip:alice@127.0.0.1>;tag=a1".to_string(),
         "To: <sip:worker@127.0.0.1>".to_string(),
-        format!("Call-ID: {id}@127.0.0.1"),
+        format!("Call-ID: {call_id}"),
         "CSeq: 1 OPTIONS".to_string(),
+        format!("{X_PROBE_SIGNATURE}: {}", probe_signature(&call_id)),
         "Content-Length: 0".to_string(),
     ];
     let pad = std::iter::repeat_n("X-Pad: p".to_string(), lines - own.len());

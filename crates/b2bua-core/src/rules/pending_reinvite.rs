@@ -10,10 +10,13 @@ use sip_message::{SipHeader, SipStr};
 
 /// Whether an ACK still to come holds an INVITE transaction in progress on
 /// A's dialog, so no re-INVITE of this stack's may leave there until it
-/// arrives (RFC 3261 §14.1): her ACK of a 2xx this stack sent her, or her
-/// peer's ACK of the 2xx she gave the re-INVITE relayed to her, which this
-/// stack relays on.
+/// arrives (RFC 3261 §14.1): her ACK of a 2xx this stack sent her, or of a
+/// refusal of her re-INVITE (rule 2), or her peer's ACK of the 2xx she gave
+/// the re-INVITE relayed to her, which this stack relays on.
 pub(crate) fn ack_awaited_on_her_dialog(ctx: &RuleContext) -> bool {
+    if ctx.call.refusal_unacknowledged("a").is_some() {
+        return true;
+    }
     match ctx.call.invite_in_progress("a") {
         Some(InviteInProgress::AnsweredUnacknowledged { .. }) => true,
         Some(InviteInProgress::TakenUnacknowledged { .. }) => {
@@ -27,13 +30,14 @@ pub(crate) fn ack_awaited_on_her_dialog(ctx: &RuleContext) -> bool {
 
 /// Whether `ctx`'s ACK frees A's dialog of the ACK it awaits
 /// ([`ack_awaited_on_her_dialog`]) once relayed to its peer: her own, which
-/// discharged the 2xx this stack sent her before any rule ran, or her
+/// discharged the 2xx this stack sent her, or confirmed its refusal of her
+/// re-INVITE, before any rule ran, or her
 /// peer's, owed on her dialog ([`call::helpers::relayed_ack_owed`]) and
 /// discharged by its relay to her this turn.
 pub(crate) fn ack_frees_her_dialog(ctx: &RuleContext) -> bool {
     let in_progress = ctx.call.invite_in_progress("a");
     if ctx.source_leg_id == "a" {
-        return in_progress.is_none();
+        return in_progress.is_none() && ctx.call.refusal_unacknowledged("a").is_none();
     }
     let from_her_peer = ctx.call.active_peer().is_some_and(|p| p.leg_b == ctx.source_leg_id);
     let owed = ctx.request().is_some_and(|r| {
@@ -42,6 +46,7 @@ pub(crate) fn ack_frees_her_dialog(ctx: &RuleContext) -> bool {
     from_her_peer
         && matches!(in_progress, Some(InviteInProgress::TakenUnacknowledged { .. }))
         && owed
+        && ctx.call.refusal_unacknowledged("a").is_none()
 }
 
 /// The re-INVITE offering `body`, written by the peer of `leg_id`, with the

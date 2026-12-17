@@ -1,7 +1,9 @@
 //! Quiesce-aware drain: wait for a node's live work to clear or for its peers to
 //! hold it, bounded by a grace deadline, then flush the node's limiter release
-//! queue. A node with no live calls exits at once; a withdrawn node whose
-//! backups hold every live call exits as soon as a floor has passed; anything
+//! queue. No clean exit comes before the node's accept window has closed;
+//! then a node with no live calls exits at once, and a withdrawn node, or one
+//! past its window, whose backups hold every live call exits as soon as a
+//! floor has passed; anything
 //! else is capped at `grace` and its residual is reported, never silently cut
 //! without a number. At the grace the calls no peer holds are ended
 //! ([`DrainInputs::end_unheld`]), and the drain waits for them to leave
@@ -65,9 +67,10 @@ pub type ReleaseFlusher =
 pub enum DrainExit {
     /// Every live call cleared — the node holds nothing.
     Quiescent,
-    /// The node is withdrawn from routing and, for every live call, the peer that
-    /// holds the other copy has applied this node's changelog head (ADR-0031 D2):
-    /// a *replicated* crash, deliberately, with calls still live.
+    /// The node is withdrawn from routing, or past its accept window, and, for
+    /// every live call, the peer that holds the other copy has applied this
+    /// node's changelog head (ADR-0031 D2): a *replicated* crash,
+    /// deliberately, with calls still live.
     CaughtUp,
     /// The grace elapsed with calls still live on a node that is **not**
     /// withdrawn: quiescence-or-grace, as for any non-orchestrated shutdown.
@@ -122,8 +125,14 @@ pub struct DrainInputs {
     /// this node's changelog head (ADR-0031 D2).
     pub backups_caught_up: Probe<bool>,
     /// Whether this node has observed its own withdrawal from routing
-    /// (ADR-0031 D6) — the precondition that nothing new can arrive.
+    /// (ADR-0031 D6): nothing new can arrive, as past a closed accept window.
     pub withdrawn: Probe<bool>,
+    /// Where the node stands against its accept window
+    /// ([`DrainBounds::accept`]): no clean exit is taken while it is open, so
+    /// a call placed on the node in that window is served; once closed the
+    /// node refuses every new call, so nothing new can arrive, as on its
+    /// withdrawal.
+    pub accept_window: Probe<AcceptWindow>,
     /// Flush the worker's limiter release queue before an exit.
     pub flush_releases: ReleaseFlusher,
     /// Releases the worker's queue still has to send (none once it is
@@ -152,11 +161,22 @@ impl DrainInputs {
             active: Arc::new(active),
             backups_caught_up: Arc::new(backups_caught_up),
             withdrawn: Arc::new(withdrawn),
+            accept_window: Arc::new(|| AcceptWindow::Unopened),
             flush_releases: Arc::new(|_| Box::pin(async { ReleaseFlush::default() })),
             releases_waiting: Arc::new(|| 0),
             outboxes_waiting: Arc::new(|| 0),
             end_unheld: Arc::new(GraceEnd::none),
         }
+    }
+
+    /// These inputs with `window` as the accept window's reading (the
+    /// default reads it unopened).
+    pub fn with_accept_window(
+        mut self,
+        window: impl Fn() -> AcceptWindow + Send + Sync + 'static,
+    ) -> Self {
+        self.accept_window = Arc::new(window);
+        self
     }
 
     /// These inputs with `end` as the grace's end of the calls no peer
@@ -200,12 +220,30 @@ impl DrainInputs {
     }
 }
 
+/// A draining node's accept window, as the drain reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptWindow {
+    /// No window was opened: the node refuses no new call for its drain.
+    Unopened,
+    /// The node still accepts a new call that reaches it.
+    Open,
+    /// The window has ended: every new call is refused.
+    Closed,
+}
+
 /// The bounds of a planned exit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DrainBounds {
     /// The ceiling of the wait for the live calls: it never returns later
     /// than this.
     pub grace: Duration,
+    /// The accept window W: from the instant the node latched `Draining`, it
+    /// accepts a new INVITE that reaches it for this long, then answers each
+    /// with a bare 503, and it takes no clean exit before the window ends. The
+    /// node's drain opens it ([`B2buaCore::drain`](crate::B2buaCore::drain));
+    /// [`drain_until_quiescent`] reads the window through
+    /// [`DrainInputs::accept_window`].
+    pub accept: Duration,
     /// The floor a [`DrainExit::CaughtUp`] exit waits out, so a request routed
     /// before the withdrawal reached the proxy is still served (ADR-0031 D2).
     pub floor: Duration,
@@ -216,12 +254,16 @@ pub struct DrainBounds {
     /// The most the CDR sink's close waits, after the drain, for the records
     /// it holds (`CdrWriter::close`); the drain itself does not read it.
     pub cdr_flush: Duration,
+    /// The most the drained close waits, after the CDR close, for its peers
+    /// to read the changelog head (`B2buaCore::close_drained`); the drain
+    /// itself does not read it.
+    pub head_read: Duration,
 }
 
 /// Latch nothing here — the caller has already moved the node to `Draining` (so
-/// the proxy is steering new calls away). This waits for the first of: the
-/// live calls clearing, a withdrawn node's backups holding them past the floor,
-/// or the grace; then flushes the release queue within `release_flush`. An exit
+/// the proxy is steering new calls away). Once the node's accept window has
+/// closed, this waits for the first of: the live calls clearing, a withdrawn
+/// node's backups holding them past the floor, or the grace; then flushes the release queue within `release_flush`. An exit
 /// is taken only if it still holds once the flush is done (a clean exit's
 /// condition, and an empty release queue); otherwise the wait goes on, and the
 /// drain never returns later than the grace plus the flush bound, where what
@@ -327,13 +369,16 @@ fn exit_at(
     deadline: tokio::time::Instant,
 ) -> (Option<DrainExit>, usize) {
     let live = (inputs.active)();
+    let window = (inputs.accept_window)();
+    if window == AcceptWindow::Open && now < deadline {
+        return (None, live);
+    }
     if live == 0 {
         return (Some(DrainExit::Quiescent), 0);
     }
     let withdrawn = (inputs.withdrawn)();
-    // The caught-up exit needs all three preconditions: withdrawn, the floor
-    // passed, and every live call's peer flow at this node's head.
-    if withdrawn && now >= floor_at && (inputs.backups_caught_up)() {
+    let nothing_new = withdrawn || window == AcceptWindow::Closed;
+    if nothing_new && now >= floor_at && (inputs.backups_caught_up)() {
         return (Some(DrainExit::CaughtUp), live);
     }
     // A withdrawn node reaching the grace lost a flush window; a node that is

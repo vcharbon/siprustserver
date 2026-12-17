@@ -231,7 +231,12 @@ impl ProxyCore {
         } else if let Some(found) = placed_ack {
             found.map(|t| (t, RoutingDecisionKind::AckHop, None))
         } else if let Some(next) = c.loose_route_next_hop.clone() {
-            Ok((repeat_hop(next, rtx_hit.as_ref()), RoutingDecisionKind::LooseRoute, None))
+            match next {
+                Some(next) => {
+                    Ok((repeat_hop(next, rtx_hit.as_ref()), RoutingDecisionKind::LooseRoute, None))
+                }
+                None => Err(self.reply_unsupported_scheme(req, arrival).await),
+            }
         } else if c.worker_outbound {
             let target = self.request_uri_target(req, arrival, &c).await;
             let target = target.map(|t| repeat_hop(t, rtx_hit.as_ref()));
@@ -289,7 +294,7 @@ impl ProxyCore {
         let originator = c.via_worker.clone().unwrap_or_else(|| ProxyAddr::from(src));
         let via_cookie = match rtx_hit.as_ref() {
             Some(found) => found.via_cookie.clone(),
-            None => self.via_cookie(msg, req, &c, &originator, minted_cookie.as_ref()),
+            None => self.via_cookie(msg, req, &c, (src, &originator), minted_cookie.as_ref()),
         };
 
         let our_branch = stateless_branch(req, received_branch);

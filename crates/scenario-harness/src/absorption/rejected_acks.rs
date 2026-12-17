@@ -3,16 +3,13 @@
 //! repeat of that final draws again until Timer D (32 s over UDP) ends the
 //! transaction.
 
+use sip_message::{Method, SipRequest, SipResponse};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
-use std::time::Duration;
-
-use sip_message::{Method, SipRequest, SipResponse};
 use tokio::time::Instant;
 
-/// Timer D over UDP: 32 s (RFC 3261 §17.1.1.2).
-const TIMER_D: Duration = Duration::from_secs(32);
+use crate::rfc_timers::SIXTY_FOUR_T1 as TIMER_D;
 
 /// An INVITE client transaction's identity as its ACK and final carry it:
 /// Call-ID, CSeq number and top-Via branch.

@@ -257,13 +257,8 @@ impl<'p> Instance<'p> {
         self.verdict.waived.push(Waived { bug, finding });
     }
 
-    /// Fold the cursor's own record into the verdict — the branches it
-    /// committed, the steps it completed, the tolerated absences it released —
-    /// and then decide a NEGATIVE document's outcome against what it observed.
-    ///
-    /// The inversion runs LAST and once, with the whole recording in: a
-    /// declaration is matched against the datagrams that crossed the wire, and
-    /// nothing can still be arriving by the time it is read (§11.2).
+    /// Fold the cursor's own record into the verdict: the branches it
+    /// committed, the steps it completed, the tolerated absences it released.
     pub fn seal_verdict(&mut self) {
         for item in &self.plan.program().items {
             if let Some(branch) = self.cursor.committed_branch(&item.id) {
@@ -273,7 +268,6 @@ impl<'p> Instance<'p> {
         self.verdict.completed_steps = self.cursor.completed().to_vec();
         self.verdict.released_optional = self.cursor.released().to_vec();
         self.verdict.retired = self.cursor.retired().to_vec();
-        crate::must_fail::invert(&mut self.verdict, self.plan, &self.recording);
     }
 }
 

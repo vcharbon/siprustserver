@@ -21,11 +21,11 @@ use sip_message::{
     answer_from_own, answer_from_own_agreeing, answer_reoffer_both_ways,
     build_held_sdp_from_profile, canonical_form, canonical_header_items, decompose_multipart,
     entity_parts, extract_codec_profile, header_forms_equivalent, in_author_order, mscml,
-    parse_origin, parse_sdp_body, reject_offer, remote_target, restate_session,
-    restate_session_again, rewrite_connection_and_ports, sdp_media_equivalent, sdp_range, sipfrag,
-    sniff, stamp_session, validate_sdp_body, BuildHeldSdpOptions, Bytes, FormatPreference,
-    HeaderProjection, InDialogRequest, InviteRequest, Method, SipMessage, SipParser,
-    SipParserLimits, SipRequest, SipResponse, SipResponseTagged,
+    parse_origin, parse_sdp_body, reject_offer, remote_target, restate,
+    rewrite_connection_and_ports, sdp_media_equivalent, sdp_range, sipfrag, sniff, stamp_session,
+    validate_sdp_body, BuildHeldSdpOptions, Bytes, FormatPreference, HeaderProjection,
+    InDialogRequest, InviteRequest, Method, OriginLine, Placement, SipMessage, SipParser,
+    SipParserLimits, SipRequest, SipResponse, SipResponseTagged, Undescribed,
 };
 
 /// FNV-1a over every outcome's label and `Debug` form: stable across runs and
@@ -122,11 +122,18 @@ pub fn message(raw: &[u8], d: &mut Digest) {
     }
 }
 
-/// The 400 answering a refused request, built from its partial.
+/// The answer to a refused request, built from its partial.
 fn invalid_request(error: &sip_message::SipParseError, d: &mut Digest) {
     let Some(partial) = error.partial() else { return };
     let source = ("198.51.100.7".to_string(), 40000);
-    let built = generate_invalid_request(partial, &error.reason, "192.0.2.1:5060", "t400", &source);
+    let built = generate_invalid_request(
+        partial,
+        error.answer,
+        &error.reason,
+        "192.0.2.1:5060",
+        "t400",
+        &source,
+    );
     d.note("invalid-request", &built.map(|r| r.image().to_vec()));
 }
 
@@ -455,7 +462,6 @@ fn sniffs(raw: &[u8], d: &mut Digest) {
             sniff::rack_cseq(raw),
         ),
     );
-    d.note("sheddable", &sniff::is_sheddable_new_invite(raw));
     d.note("trace-rate", &sniff::trace_sample_rate(raw));
     d.note("branches", &(sniff::via_branch(raw), sniff::via_branches(raw)));
     for at in
@@ -541,13 +547,19 @@ pub fn description(a: &[u8], b: &[u8], d: &mut Digest) {
     d.note("reject", &reject_offer(a, &options));
     if let Some(stated) = StatedSession::of(a) {
         d.note("stated", &stated);
-        let restated = restate_session(b, &stated);
+        let (next, held) = (OriginLine::Next(&stated), OriginLine::Held(&stated));
+        let restated = restate(b, next, Placement::ByKind);
         d.note("restated", &restated);
-        d.note("restated-again", &restate_session_again(b, &stated));
+        d.note("restated-again", &restate(b, held, Placement::ByKind));
+        d.note("restated-own", &restate(b, next, Placement::OwnSlots));
+        d.note("restated-own-again", &restate(b, held, Placement::OwnSlots));
         if let Some(r) = restated {
-            d.note("author-order", &in_author_order(&r.sdp, &r.slots));
+            let ordered = in_author_order(&r.sdp, &r.slots, Undescribed::Follows);
+            d.note("author-order", &ordered.and_then(|o| o.sdp));
         }
     }
-    d.note("author-order-gaps", &in_author_order(a, &[None, Some(u32::MAX), Some(0)]));
+    let gaps = [None, Some(u32::MAX), Some(0)];
+    let ordered = in_author_order(a, &gaps, Undescribed::Dropped);
+    d.note("author-order-gaps", &ordered.and_then(|o| o.sdp));
     d.note("stamp", &(stamp_session(a, 0), stamp_session(a, u64::MAX)));
 }

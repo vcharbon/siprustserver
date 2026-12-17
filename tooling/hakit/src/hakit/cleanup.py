@@ -96,6 +96,11 @@ def remove_generators(executor: Executor, lab: Lab, run: str) -> None:
         + ["--grace-period=0", "--force", "--ignore-not-found"],
         timeout_s=120,
     )
+    executor.run(
+        ["kubectl", "--context", lab.kube_context, "-n", lab.namespace, "delete", "configmaps", "-l", f"{RUN_LABEL}={run}"]
+        + ["--ignore-not-found"],
+        timeout_s=60,
+    )
 
 
 def cleanup(

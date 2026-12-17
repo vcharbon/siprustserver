@@ -2,6 +2,7 @@
 //! dialog, offer/answer bodies only.
 
 use super::*;
+use crate::verdict::SdpOriginDiverged;
 
 /// `msg` on the dialog whose remote tag is `to_tag`.
 fn on_dialog(msg: Msg, to_tag: &str) -> Msg {
@@ -109,13 +110,13 @@ fn a_forked_dialog_does_not_inherit_its_siblings_revisions() {
         .collect();
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].anchor, 8, "the re-INVITE on y");
-    let Decision::Violated(Evidence::SdpOriginDiverged {
+    let Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged {
         prior_origin_msg,
         same_session,
         session_version,
         prior_session_version,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -151,8 +152,11 @@ fn the_callees_in_dialog_re_offer_continues_its_dialogs_session() {
     let f = violations(&SdpOriginContinuity, &callee_reoffer_on_y(&stale));
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!((f[0].anchor, f[0].emitter.as_str()), (4, BOB), "the callee's re-INVITE");
-    let Decision::Violated(Evidence::SdpOriginDiverged { prior_origin_msg, same_session, .. }) =
-        &f[0].decision
+    let Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged {
+        prior_origin_msg,
+        same_session,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -196,13 +200,13 @@ fn a_switch_to_another_session_on_one_dialog_stays_flagged() {
     let f = violations(&SdpOriginContinuity, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!((f[0].anchor, f[0].emitter.as_str()), (5, BOB));
-    let Decision::Violated(Evidence::SdpOriginDiverged {
+    let Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged {
         prior_origin_msg,
         same_session,
         origin_line,
         prior_origin_line,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -261,12 +265,12 @@ fn a_re_offer_after_an_options_is_judged_against_the_last_session_description() 
     let f = violations(&SdpOriginContinuity, &options_mid_call(&stale));
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!((f[0].anchor, f[0].emitter.as_str()), (5, ALICE));
-    let Decision::Violated(Evidence::SdpOriginDiverged {
+    let Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged {
         prior_origin_msg,
         same_session,
         body_changed,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };

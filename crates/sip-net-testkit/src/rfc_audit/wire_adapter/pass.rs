@@ -6,11 +6,11 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use layer_harness::{LaneKey, Stamped};
+use rfc_rules::loss::LossFacts;
 use rfc_rules::Observation;
 
 use crate::contracts::{audit_visible_event, SignalingNetworkEvent};
 use crate::report::wire_positions_by_stamp;
-use crate::rfc_audit::dropped::Dropped;
 use crate::rfc_audit::recorded::Recorded;
 use crate::rfc_audit::relay_lanes::relay_lanes;
 use crate::types::UaRole;
@@ -29,16 +29,20 @@ pub struct AuditPass<'e> {
     visible: Cow<'e, [Stamped<SignalingNetworkEvent>]>,
     positions: OnceCell<HashMap<u64, usize>>,
     views: OnceCell<Vec<(BindView, Observation)>>,
+    resent_views: OnceCell<Vec<(BindView, Observation)>>,
     party_views: OnceCell<Vec<Option<(BindView, Observation)>>>,
+    whole_call: OnceCell<(BindView, Observation)>,
     recorded: OnceCell<Recorded>,
-    dropped: OnceCell<Dropped>,
+    loss_facts: OnceCell<LossFacts>,
     relay_lanes: OnceCell<HashSet<LaneKey>>,
     proxy_only_lanes: OnceCell<HashSet<LaneKey>>,
 }
 
 impl<'e> AuditPass<'e> {
     /// The pass over `events`. The rules judge the audit-visible events; the
-    /// arrivals the loss model dropped stay readable as evidence only.
+    /// arrivals the loss model dropped and the re-sends below the recording
+    /// stay readable as loss facts, and the re-sent requests in the views
+    /// the one-final rule reads.
     pub fn new(events: &'e [Stamped<SignalingNetworkEvent>]) -> AuditPass<'e> {
         let visible = if events.iter().all(|s| audit_visible_event(&s.event)) {
             Cow::Borrowed(events)
@@ -50,9 +54,11 @@ impl<'e> AuditPass<'e> {
             visible,
             positions: OnceCell::new(),
             views: OnceCell::new(),
+            resent_views: OnceCell::new(),
             party_views: OnceCell::new(),
+            whole_call: OnceCell::new(),
             recorded: OnceCell::new(),
-            dropped: OnceCell::new(),
+            loss_facts: OnceCell::new(),
             relay_lanes: OnceCell::new(),
             proxy_only_lanes: OnceCell::new(),
         }
@@ -76,7 +82,7 @@ impl<'e> AuditPass<'e> {
     pub(super) fn views(&self) -> &[(BindView, Observation)] {
         self.views.get_or_init(|| {
             built("views");
-            bind_views(&self.visible)
+            bind_views(self.visible.iter())
                 .into_iter()
                 .map(|view| {
                     let obs = observation(&view.msgs);
@@ -84,6 +90,27 @@ impl<'e> AuditPass<'e> {
                 })
                 .collect()
         })
+    }
+
+    /// Every bind's view as [`views`](Self::views), with the requests each
+    /// bind re-sent below the recording: when every copy of a request
+    /// reached its taker, which no audit-visible event states.
+    pub(super) fn resent_views(&self) -> Vec<(&BindView, &Observation)> {
+        let views = self.resent_views.get_or_init(|| {
+            built("resent_views");
+            let resent =
+                |e: &SignalingNetworkEvent| matches!(e, SignalingNetworkEvent::ReEmit { .. });
+            bind_views(
+                self.all.iter().filter(|s| audit_visible_event(&s.event) || resent(&s.event)),
+            )
+            .into_iter()
+            .map(|view| {
+                let obs = observation(&view.msgs);
+                (view, obs)
+            })
+            .collect()
+        });
+        views.iter().map(|(v, o)| (v, o)).collect()
     }
 
     /// Every bind's view, merged with the views of the binds one party holds
@@ -115,6 +142,20 @@ impl<'e> AuditPass<'e> {
             .collect()
     }
 
+    /// The whole call in one view ([`party_view::whole`]): what a rule that
+    /// ties a party's dialogs on different calls reads, where no bind's own
+    /// view holds both.
+    pub(super) fn whole_call(&self) -> (&BindView, &Observation) {
+        let (view, obs) = self.whole_call.get_or_init(|| {
+            built("whole_call");
+            let own: Vec<&BindView> = self.views().iter().map(|(v, _)| v).collect();
+            let view = party_view::whole(LaneKey::default(), &own);
+            let obs = observation(&view.msgs);
+            (view, obs)
+        });
+        (view, obs)
+    }
+
     /// The parties the audit-visible events hold a lane for.
     pub(super) fn recorded(&self) -> &Recorded {
         self.recorded.get_or_init(|| {
@@ -123,12 +164,12 @@ impl<'e> AuditPass<'e> {
         })
     }
 
-    /// The datagrams the loss model dropped, on arrival or on send, over
-    /// every event.
-    pub(super) fn dropped(&self) -> &Dropped {
-        self.dropped.get_or_init(|| {
-            built("dropped");
-            Dropped::of(self.all)
+    /// The loss facts of every event: what the explanations read of the
+    /// copies the loss model dropped, on arrival or on send.
+    pub(super) fn loss_facts(&self) -> &LossFacts {
+        self.loss_facts.get_or_init(|| {
+            built("loss_facts");
+            crate::rfc_audit::loss_facts::of(self.all)
         })
     }
 

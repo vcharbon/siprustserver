@@ -292,6 +292,10 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     );
     println!("{}", reporter.render_prometheus());
     println!("{}", core.render_prometheus());
+    if args.linger_s > 0 {
+        eprintln!("[{name}] lingering {} s, the sockets open", args.linger_s);
+        tokio::time::sleep(Duration::from_secs(args.linger_s)).await;
+    }
     Ok(())
 }
 

@@ -73,7 +73,7 @@ export interface CutRequest {
   readonly concurrency: number
   /** The memory box of the generator. */
   readonly memoryMax: string
-  /** The census run the cut declares must-fail steps from (`census.ts`). */
+  /** The census run the cut states source violations from (`census.ts`). */
   readonly census: string
 }
 

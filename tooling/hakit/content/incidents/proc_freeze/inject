@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Stop the picked process of each target (lib/proc.sh): for the window (heal
+# continues it), once for freeze_ms timed on its node, or every every_ms in a
+# node loop (node-loop.sh) that heal stops. Facts: the processes, the applied
+# instant, the restart counts before, the measured stop of a single one.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+# shellcheck source=node-loop.sh
+source "$HAKIT_LIB/node-loop.sh"
+# shellcheck source=proc.sh
+source "$HAKIT_LIB/proc.sh"
+freeze_ms="$HAKIT_PARAM_FREEZE_MS" every_ms="$HAKIT_PARAM_EVERY_MS"
+[ "$freeze_ms" -gt 0 ] || [ "$every_ms" -eq 0 ] || hk_die "every_ms needs a freeze_ms"
+[ "$every_ms" -eq 0 ] || [ "$every_ms" -gt "$freeze_ms" ] || hk_die "every_ms $every_ms is not above freeze_ms $freeze_ms"
+hk_pick_targets
+pr_record "$HAKIT_PARAM_CONTAINER" "$HAKIT_PARAM_MATCH" "$HAKIT_PARAM_PID" "$HAKIT_PARAM_SKIP_INIT" "$HAKIT_PARAM_CHOOSE"
+freeze_s="$(hk_ms_to_s "$freeze_ms")"
+rest_s="$(hk_ms_to_s $((every_ms - freeze_ms)))"
+max_s="$(awk -v d="$HAKIT_DURATION_S" 'BEGIN { printf "%d", d + 120 }')"
+restarts="{}" held="{}"
+applied="$(hk_now_ms)"
+while read -r pod node hp _ st; do
+  [ -n "$pod" ] || continue
+  n="$(hk_restarts "$pod")" || hk_die "$pod cannot be read"
+  restarts="$(jq -c --arg p "$pod" --argjson n "${n:-null}" '. + {($p): $n}' <<<"$restarts")"
+  if [ "$freeze_ms" -eq 0 ]; then
+    pr_signal "$node" "$hp" "$st" STOP || hk_die "process $hp of $pod cannot be stopped"
+    [ "$(pr_state "$node" "$hp" "$st")" = stopped ] || hk_die "process $hp of $pod is not stopped after SIGSTOP"
+  elif [ "$every_ms" -eq 0 ]; then
+    ms="$(pr_stop_for "$node" "$hp" "$st" "$freeze_s")" || hk_die "the timed stop of process $hp of $pod failed"
+    held="$(jq -c --arg p "$pod" --argjson ms "$ms" '. + {($p): $ms}' <<<"$held")"
+    [ "$(pr_state "$node" "$hp" "$st")" = running ] || hk_die "process $hp of $pod is not running after its ${freeze_ms} ms stop"
+  else
+    hk_loop_start "$node" "$pod" "$max_s" "$PR_STOP_LOOP" "$hp" "$freeze_s" "$rest_s" "$st" \
+      || hk_die "the stop loop of process $hp of $pod did not start"
+  fi
+done < <(hk_state procs)
+echo "$restarts" > "$HAKIT_EVENT_DIR/restarts_before"
+echo "$applied" > "$HAKIT_EVENT_DIR/applied_at_ms"
+jq -cn --argjson procs "$(pr_procs_json)" --argjson at "$applied" --argjson r "$restarts" \
+  --argjson fm "$freeze_ms" --argjson em "$every_ms" --argjson held "$held" \
+  '{procs: $procs, applied_at_ms: $at, restarts_before: $r, freeze_ms: $fm, every_ms: $em}
+   + (if $fm > 0 and $em == 0 then {held_ms: $held} else {} end)'

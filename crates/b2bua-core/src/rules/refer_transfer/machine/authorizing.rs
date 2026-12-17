@@ -198,8 +198,6 @@ pub(super) fn http_allow() -> RuleDefinition {
                     },
                 )
             });
-            // `Some(bytes)` set / `Some(empty)` drop. The C INVITE never
-            // carries A's real SDP until the c-realign re-INVITE.
             let body_override = Some(Body::own(held.unwrap_or_default(), None));
 
             let effective = match new_refer_to

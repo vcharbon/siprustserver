@@ -652,6 +652,13 @@ async fn a_body_without_a_description_gets_the_give_up_ack_rejecting_every_strea
 #[tokio::test(start_paused = true)]
 async fn a_silent_callee_reinvite_gives_up_with_the_callers_2xx_acked_first() {
     let h = Harness::new("b2bua-unacked-reinvite-2xx-caller-acked");
+    h.waive(
+        WaiverScope::rule(
+            "no-ack-to-reinvite-2xx",
+            "the callee deliberately never ACKs his re-INVITE's 2xx; that silence is the give-up under test",
+        )
+        .on_party("bob"),
+    );
     let alice = h.agent("alice", "127.0.0.1:5063").await;
     let bob = h.agent("bob", "127.0.0.1:5073").await;
     let b2bua = b2bua_with_ack_timeout(&h, "b2bua", "127.0.0.1:5083", 5073, ACK_TIMEOUT_SEC).await;

@@ -21,7 +21,7 @@ use sip_message::{SipRequest, SipResponse};
 use tokio::time::Instant;
 
 /// How long a sent ACK stays owed to a repeat of its 2xx: 64·T1.
-const OWED_FOR: Duration = Duration::from_millis(64 * 500);
+const OWED_FOR: Duration = crate::rfc_timers::SIXTY_FOUR_T1;
 
 /// The dialog one ACK-to-2xx belongs to: Call-ID, the INVITE CSeq NUMBER and
 /// the To-tag. One key, two readings — the 2xx that draws the ACK and the ACK

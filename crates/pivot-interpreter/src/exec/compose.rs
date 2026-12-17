@@ -93,6 +93,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 media: &self.lane.media,
                 leg: &step.leg,
                 mscml,
+                mscml_counterparts: self.mscml_counterparts.of_step(&step.id),
                 call_headers: &call_headers,
             };
             let rendered =

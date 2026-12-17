@@ -17,6 +17,7 @@ use super::originate::{
 use super::pacing::Dwell;
 use super::runner::ActorState;
 use super::script::{consume_final_fact, drive_respond, expect_request, expect_response};
+use super::session::Reoffer;
 use super::state::{LegPhase, Observation};
 use crate::StepError;
 
@@ -93,7 +94,7 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
                 });
             }
         }
-        GoalStep::Refer { refer_to, authorization } => {
+        GoalStep::Refer { refer_to, authorization, referred_by } => {
             let now = Instant::now();
             let (key, dialog_clone, request) = {
                 let dialog =
@@ -106,10 +107,18 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
                 if let Some(api) = &authorization {
                     refer = refer.with_header("X-Api-Call", api);
                 }
+                if let Some(referrer) = &referred_by {
+                    refer = refer.with_header("Referred-By", referrer);
+                }
                 // The 202 arrives through the reactor (recv_any) — the returned
                 // transaction handle is not awaited on.
                 let (_txn, request) = refer.try_send_with_request().await?;
-                let key = ObligationKey::new(st.role, ObligationKind::Refer, request.cseq().seq());
+                let key = ObligationKey::on_dialog(
+                    st.role,
+                    ObligationKind::Refer,
+                    request.cseq().seq(),
+                    request.to().tag().unwrap_or_default(),
+                );
                 (key, dialog.clone(), request)
             };
             // The REFER's only receiver is the SUT itself (it builds the C leg),
@@ -125,7 +134,11 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         // obligation keyed on its CSeq; the reactor ACKs the 2xx with the answer
         // SDP and stamps `on_reinvite_ok` (see `react_response`).
         GoalStep::Reinvite => {
-            originate_reinvite(st).await?;
+            originate_reinvite(st, false).await?;
+        }
+        GoalStep::Reoffer { change, by } => {
+            st.sessions.change(change);
+            reoffer(st, by).await?;
         }
         // An in-dialog UPDATE (RFC 3311) carrying this leg's offer: send it, open
         // the Update obligation; its 200 closes it (no ACK) and stamps
@@ -137,20 +150,25 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         // EARLY dialog (its reliable provisional already PRACKed); its 200
         // releases the callee's held INVITE 200.
         GoalStep::UpdateEarly => {
-            originate_early(st, InDialogMethod::Update).await?;
+            originate_early(st, InDialogMethod::Update, None).await?;
+        }
+        GoalStep::EarlyInfo { content_type, body } => {
+            originate_early(st, InDialogMethod::Info, Some((content_type, body))).await?;
         }
         // A request on an early dialog: the caller's pending INVITE's, or a
         // held callee's own.
         GoalStep::EarlyRequest { method, fork } => {
             if st.dialogs.pending_invite.is_some() {
-                originate_early(st, method).await?;
+                originate_early(st, method, None).await?;
             } else {
                 callee_early_request(st, method, fork).await?;
             }
         }
         GoalStep::Ring { forks, reliable } => ring(st, forks, reliable).await?,
-        GoalStep::Answer { winner } => answer_held(st, winner).await?,
-        GoalStep::Reject { status } => reject_held(st, status).await?,
+        GoalStep::Answer { winner, loser_late_200 } => {
+            answer_held(st, winner, loser_late_200).await?
+        }
+        GoalStep::Reject { status, retry_after } => reject_held(st, status, retry_after).await?,
         GoalStep::Provisional(p) => super::provisional::send_provisional(st, p).await?,
         GoalStep::Final(f) => super::provisional::send_final(st, f).await?,
         // One in-dialog OPTIONS keepalive ping; its 200 arrives through the
@@ -198,84 +216,71 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         GoalStep::InDialog { method, content_type, body, headers } => {
             originate_in_dialog(st, method, content_type, body, headers).await?;
         }
+        GoalStep::InDialogFrom { method, content_type, body, headers } => {
+            let body = st.obs.with_snapshot(|s| (body.0)(s));
+            originate_in_dialog(st, method, content_type, Some(body), headers).await?;
+        }
+        GoalStep::Stray(stray) => super::side_acts::send_stray(st, stray).await?,
         GoalStep::Bye => {
-            let now = Instant::now();
-            if peer_ended_dialog(st) {
-                return Ok(());
+            if !peer_ended_dialog(st) {
+                hang_up(st, &[], "Bye").await?;
             }
-            // This leg is hanging up: any HELD ACK goes out first (§15 — the
-            // renegotiation completes before the dialog ends), then discharge
-            // any in-dialog ack it still awaits (a re-INVITE/realign it
-            // answered, a PRACK/UPDATE 200) BEFORE opening the BYE's own
-            // obligation — the terminating dialog subsumes them, and the fresh
-            // BYE obligation below is still held to the 200.
-            super::held_acks::flush_held_acks(st).await?;
-            super::answers::fire(st, None).await?;
-            super::held_pracks::fire(st, None).await?;
-            discharge_on_teardown(st, now);
-            let (key, dialog_clone) = {
-                let dialog =
-                    st.dialogs.confirmed.as_mut().ok_or_else(|| StepError::UnexpectedKind {
-                        who: st.role.to_string(),
-                        detail: "Bye goal with no confirmed dialog".to_string(),
-                    })?;
-                // Send the BYE; the reactor observes its 200 and closes the
-                // obligation (we do not block on the final here).
-                let _bye = dialog.try_bye().await?;
-                let cseq = dialog.local_cseq();
-                (ObligationKey::new(st.role, ObligationKind::Bye, cseq), dialog.clone())
-            };
-            st.scope.set_confirmed(dialog_clone); // refresh so a teardown BYE stays valid
-            st.obs.record(Observation::RequestSent { key, detail: "hangup".to_string() }, now);
         }
-        // Branch-conditional teardown (C2/E5): BYE the confirmed dialog if one
-        // exists (the 200-wins branch), else a NO-OP (the CANCEL-wins branch —
-        // the leg was 487'd, there is nothing to tear down). Same obligation
-        // bookkeeping as `Bye` when a dialog exists.
         GoalStep::ByeIfConfirmed => {
-            if st.dialogs.confirmed.is_none() {
-                return Ok(());
+            if st.dialogs.confirmed.is_some() {
+                hang_up(st, &[], "ByeIfConfirmed").await?;
             }
-            let now = Instant::now();
-            super::held_acks::flush_held_acks(st).await?;
-            super::answers::fire(st, None).await?; // see GoalStep::Bye
-            super::held_pracks::fire(st, None).await?;
-            discharge_on_teardown(st, now);
-            let (key, dialog_clone) = {
-                let dialog = st.dialogs.confirmed.as_mut().expect("checked Some above");
-                let _bye = dialog.try_bye().await?;
-                let cseq = dialog.local_cseq();
-                (ObligationKey::new(st.role, ObligationKind::Bye, cseq), dialog.clone())
-            };
-            st.scope.set_confirmed(dialog_clone);
-            st.obs.record(Observation::RequestSent { key, detail: "hangup".to_string() }, now);
         }
-        GoalStep::ByeWith { headers } => {
-            let now = Instant::now();
-            super::held_acks::flush_held_acks(st).await?;
-            super::answers::fire(st, None).await?; // see GoalStep::Bye
-            super::held_pracks::fire(st, None).await?;
-            discharge_on_teardown(st, now); // see GoalStep::Bye — subsume pending in-dialog acks
-            let (key, dialog_clone) = {
-                let dialog =
-                    st.dialogs.confirmed.as_mut().ok_or_else(|| StepError::UnexpectedKind {
-                        who: st.role.to_string(),
-                        detail: "ByeWith goal with no confirmed dialog".to_string(),
-                    })?;
-                // Send the BYE carrying the extra headers (the deliberate
-                // deviation); the reactor observes its 200 and closes the
-                // obligation (we do not block on the final here).
-                let mut req = dialog.send_request(InDialogMethod::Bye);
-                for (name, value) in &headers {
-                    req = req.with_header(name, value);
-                }
-                let _bye = req.try_send().await?;
-                let cseq = dialog.local_cseq();
-                (ObligationKey::new(st.role, ObligationKind::Bye, cseq), dialog.clone())
-            };
-            st.scope.set_confirmed(dialog_clone); // refresh so a teardown BYE stays valid
-            st.obs.record(Observation::RequestSent { key, detail: "hangup".to_string() }, now);
-        }
+        GoalStep::ByeWith { headers } => hang_up(st, &headers, "ByeWith").await?,
     }
     Ok(())
+}
+
+/// Hang up the confirmed dialog with a BYE carrying `headers`, the goal
+/// `goal` failing when there is none. Every probe must have its answer; a
+/// held ACK, a held final and a held PRACK go first, and the in-dialog
+/// acknowledgements still awaited are discharged before the BYE's own
+/// obligation opens: the terminating dialog subsumes them (RFC 3261 §15).
+///
+/// `Bye` alone yields to a peer whose BYE ended the dialog first
+/// ([`peer_ended_dialog`]), `ByeIfConfirmed` to a leg that never confirmed
+/// one; `ByeWith` states a deviation its test needs sent, so it never yields.
+async fn hang_up(
+    st: &mut ActorState<'_>,
+    headers: &[(String, String)],
+    goal: &str,
+) -> Result<(), StepError> {
+    let now = Instant::now();
+    st.side.no_probe_unanswered(st.role)?;
+    super::held_acks::flush_held_acks(st).await?;
+    super::answers::fire(st, None).await?;
+    super::held_pracks::fire(st, None).await?;
+    discharge_on_teardown(st, now);
+    let dialog = st.dialogs.confirmed.as_mut().ok_or_else(|| StepError::UnexpectedKind {
+        who: st.role.to_string(),
+        detail: format!("{goal} goal with no confirmed dialog"),
+    })?;
+    let mut req = dialog.send_request(InDialogMethod::Bye);
+    for (name, value) in headers {
+        req = req.with_header(name, value);
+    }
+    req.try_send().await?;
+    let key = ObligationKey::on_dialog(
+        st.role,
+        ObligationKind::Bye,
+        dialog.local_cseq(),
+        dialog.remote_tag(),
+    );
+    let dialog = dialog.clone();
+    st.scope.set_confirmed(dialog);
+    st.obs.record(Observation::RequestSent { key, detail: "hangup".to_string() }, now);
+    Ok(())
+}
+
+/// Re-offer the session on the confirmed dialog by `by`.
+async fn reoffer(st: &mut ActorState<'_>, by: Reoffer) -> Result<(), StepError> {
+    match by {
+        Reoffer::Reinvite => originate_reinvite(st, true).await,
+        Reoffer::Update => originate_update(st).await,
+    }
 }

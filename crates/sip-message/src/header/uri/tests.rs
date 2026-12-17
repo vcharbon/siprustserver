@@ -132,6 +132,16 @@ fn text_borrows_the_source_and_renders_an_edited_uri() {
     assert_eq!(uri(text).with_port(5070).text(), "sip:Bob@biloxi.com:5070;Transport=TCP");
 }
 
+/// A tel URI's subscriber is its number as written, parameters dropped (RFC
+/// 3966 §3); a sip URI has none.
+#[test]
+fn a_tel_uri_names_its_subscriber_as_written() {
+    let tel = uri("tel:+1-555-0100;isub=12;phone-context=+1");
+    assert_eq!(tel.tel_subscriber(), Some("+1-555-0100"));
+    assert_eq!(uri("TEL:5550100").tel_subscriber(), Some("5550100"));
+    assert_eq!(uri("sip:5550100@example.com").tel_subscriber(), None);
+}
+
 // Same subscriber, every URI byte different: scheme, host, port, params and
 // RFC 3966 visual separators all drop out of the identity.
 #[test]
@@ -342,4 +352,19 @@ fn a_whole_hostport_reads_by_the_uri_host_grammar() {
     ] {
         assert!(HostPort::parse(refused).is_err(), "{refused:?} reads");
     }
+}
+
+#[test]
+fn a_uri_at_another_host_keeps_its_user_and_a_tel_subscriber_rides_the_user_part() {
+    let at = |s: &str| uri(s).sip_at("192.0.2.5", 5070).to_string();
+    assert_eq!(
+        at("tel:+1-555-0100;isub=12;phone-context=+1"),
+        "sip:+1-555-0100;isub=12;phone-context=+1@192.0.2.5:5070;user=phone"
+    );
+    assert_eq!(
+        at("tel:5550100;phone-context=example.com"),
+        "sip:5550100;phone-context=example.com@192.0.2.5:5070;user=phone"
+    );
+    assert_eq!(at("sip:bob;x=1@example.com;transport=udp"), "sip:bob;x=1@192.0.2.5:5070");
+    assert_eq!(at("sip:example.com"), "sip:192.0.2.5:5070");
 }

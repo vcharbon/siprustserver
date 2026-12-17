@@ -1,5 +1,5 @@
 //! A call's [`MuxNetwork`]: its construction over the shared [`MuxCore`],
-//! what watches its endpoints (round trips, the tally, the wire and loss
+//! what watches its endpoints (round trips, the tally, the wire and copy
 //! taps) and its endpoints' open transactions.
 
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use super::super::retransmit::CallTxns;
 use super::super::rtt::RttSink;
 use super::super::tally::CallTally;
-use super::super::taps::{DepartureTap, LossTap, WireTap};
+use super::super::taps::{CopyTap, WireTap};
 use super::super::{routing, CallGate, CallRouting, MuxCore, TargetedDrop};
 use super::MuxNetwork;
 
@@ -42,35 +42,30 @@ impl MuxNetwork {
         self
     }
 
-    /// Hand every datagram the loss model drops on this network's endpoints
-    /// to `tap`.
-    pub fn with_loss_tap(mut self, tap: LossTap) -> Self {
-        self.loss_tap = Some(tap);
+    /// Hand every copy this network's endpoints send or take to `tap`, with
+    /// its fate ([`CopyTap`]).
+    pub fn with_copy_tap(mut self, tap: Arc<dyn CopyTap>) -> Self {
+        self.copy_tap = Some(tap);
         self
     }
 
-    /// Hand every datagram this network's endpoints put on the wire to `tap`,
-    /// as it leaves.
-    pub fn with_departure_tap(mut self, tap: DepartureTap) -> Self {
-        self.departure_tap = Some(tap);
-        self
+    /// Whether an exchange of this call's endpoints still awaits the SUT: a
+    /// client transaction its final, or a 2xx of theirs its ACK. Never
+    /// without the engine.
+    pub fn awaits_peer(&self) -> bool {
+        self.engines.lock().unwrap().iter().any(|txns| txns.awaits_peer())
     }
 
-    /// Whether a client transaction is still open on this call's endpoints
-    /// (final not arrived, Timer B/F not expired). Never without the engine.
-    pub fn client_txn_open(&self) -> bool {
-        self.engines.lock().unwrap().iter().any(|txns| txns.client_open())
-    }
-
-    /// Park until every client transaction this call's endpoints have open
-    /// has ended (final received, or Timer B/F), retransmitting meanwhile:
+    /// Park until every exchange of this call's endpoints awaiting the SUT
+    /// has ended (a client transaction's final or Timer B/F, a 2xx's ACK or
+    /// its give-up), retransmitting meanwhile:
     /// what a failed call waits for before its endpoints drop, so its
     /// teardown CANCEL or BYE survives a loss, and what a call whose in-dialog
     /// request awaits its final waits for. Immediate without the engine.
-    pub async fn client_txns_ended(&self) {
+    pub async fn peer_settled(&self) {
         let engines: Vec<Arc<CallTxns>> = self.engines.lock().unwrap().clone();
         for txns in engines {
-            txns.clients_ended().await;
+            txns.peer_settled().await;
         }
     }
 
@@ -129,8 +124,7 @@ impl MuxCore {
             rtt_sink: None,
             tally: None,
             wire_tap: None,
-            loss_tap: None,
-            departure_tap: None,
+            copy_tap: None,
             engines: Mutex::new(Vec::new()),
         }
     }

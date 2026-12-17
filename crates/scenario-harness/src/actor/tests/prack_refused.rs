@@ -50,6 +50,7 @@ async fn a_prack_refused_481_leaves_no_hole_in_the_sequence() {
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         }],
         plan: vec![],

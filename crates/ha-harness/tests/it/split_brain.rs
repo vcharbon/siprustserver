@@ -14,13 +14,13 @@
 //! - a missed-delete replica self-evicts via the body-TTL backstop;
 //! - a crashed node spawns no pullers on later membership deltas.
 //!
-//! We drive the cutover via topology **remove → re-add** rather than a network
-//! `partition`: the simulated partition fault keys on exact addr pairs, but the
-//! supervisor's pullers connect from synthesised ephemeral local addresses, so a
-//! partition does not actually sever an established puller (see s6_tests notes).
-//! A topology remove parks the puller with its watermark retained — exactly the
-//! "severed, store intact, no reboot" precondition — and a re-add reconnects it
-//! warm. Fake-clock discipline per CLAUDE.md: advance to the deadline, assert.
+//! We drive the cutover via a **cut** of A's stream to B with a topology
+//! **remove**, then a **reconnect → re-add**. A peer removed from the
+//! membership departs, its puller parked with its watermark retained, only once
+//! its stream confirms it (the cut ends the stream and closes every reconnect)
+//! — exactly the "severed, store intact, no reboot" precondition — and a re-add
+//! reconnects it warm. Fake-clock discipline per CLAUDE.md: advance to the
+//! deadline, assert.
 
 use std::time::Duration;
 
@@ -68,6 +68,7 @@ async fn long_split_brain_delete_restored_without_reboot() {
     assert_eq!(w_before, Watermark::new(1, 1), "B tailed the call");
 
     // --- sever B's view of A (park puller, retain store + W); delete on A ---
+    cl.cut("A", "B");
     cl.node("B").remove_peer("A");
     cl.advance(ms(100)).await;
     cl.delete("A", &gone, &backup_is("B")).await;
@@ -83,6 +84,7 @@ async fn long_split_brain_delete_restored_without_reboot() {
     );
 
     // --- restore: re-add A → B reconnects WARM → ResetToBootstrap → re-bootstrap ---
+    cl.reconnect("A", "B");
     cl.node("B").add_peer(Peer::new("A", "A"));
     cl.advance(secs(5)).await;
 

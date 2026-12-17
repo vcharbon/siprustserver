@@ -6,7 +6,8 @@
 //! One concern per submodule: `inbox` what the loop takes next (the keepalive
 //! lane first), `resolve` keys events to calls, `ingress` is
 //! the pre-dispatch pipeline, `admit` a new INVITE's router rungs of the
-//! admission ladder, `process` the per-call handler body,
+//! admission ladder, `discharged` the refusal of the identity of a call a
+//! peer discharged, `process` the per-call handler body,
 //! `commit` the tail of a turn, `record_cap` the record-size cap its write is
 //! held to, `turn_mark` a turn's marks at the turn-point
 //! seam, `callouts` the fire-and-forget
@@ -42,6 +43,7 @@ mod deferred_copy;
 mod deferred_parks;
 mod departure;
 mod dialog_gate;
+mod discharged;
 mod dropped_on_delete;
 mod ended_body;
 #[cfg(test)]
@@ -56,6 +58,7 @@ pub(crate) mod late_prack;
 mod materialise;
 mod notes;
 mod off_wire;
+mod one_owner;
 mod outbox;
 mod owed;
 mod owed_final;
@@ -97,10 +100,12 @@ mod stuck;
 pub(crate) mod takeover_window;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod thaw_hold;
 pub(crate) mod topology_cookie;
 #[cfg(test)]
 mod topology_cookie_tests;
 mod tripped;
+mod tripped_event;
 mod turn;
 mod turn_label;
 mod turn_mark;
@@ -120,6 +125,7 @@ pub(crate) use outbox::Outboxes;
 use readmission::ReadmissionGate;
 pub(crate) use reclaim::reap_expired_replicas;
 pub(crate) use stuck::discharge_stuck;
+pub(crate) use undecided::is_undecided;
 // Consumed by the S7 readiness tests (`repl::s7_tests`) only.
 #[cfg(test)]
 pub(crate) use responses::build_options_health_response;
@@ -211,6 +217,10 @@ pub struct RouterCtx {
     /// verdict (ADR-0047 D1). `None` on an unwired node: a verdict there
     /// stands alone.
     pub(crate) peer_streams: Option<crate::repl::ReplicationSupervisor>,
+    /// After a gap in this node's running, what holds the work of a call
+    /// until its backup caught up (ADR-0045 item 12). `None` on an unwired
+    /// node: no backup can have taken a call over.
+    pub(crate) thaw: Option<crate::repl::ThawFence>,
     /// Worker-side overload signal stamped on every OPTIONS-200 reply as
     /// `X-Overload: v=1; elu=…; gc=…; adm=…`. The front proxy's ELU-band AIMD
     /// (`sip_proxy::load_observer`) consumes it; the EWMAs advance only while a
@@ -254,7 +264,7 @@ pub struct RouterCtx {
     pub(crate) unheld_answers: unheld_book::UnheldBook,
     /// The proxies' dead verdicts this node took (ADR-0050 §3).
     pub(crate) dead_verdicts: dead_verdict::VerdictBook,
-    /// How those verdicts are read: their freshness window and hold.
+    /// How long what each proxy incarnation told is held.
     pub(crate) verdict_bounds: crate::repl::VerdictBounds,
     /// Every call's ordered outbox, released by the sync level (ADR-0055 §3).
     pub(crate) outboxes: Arc<Outboxes>,
@@ -352,6 +362,10 @@ pub enum ReplCommand {
     /// real stop. Its calls this node backs up with an INVITE transaction to
     /// serve are taken over at once (`departure`, ADR-0047). Sent once per stop.
     PeerDeparted(String),
+    /// The first `Noop` of a Reclaim stream from `peer`, behind every command
+    /// that stream sent before it: the stream answered the catch-up `asked`
+    /// of the thaw fence ([`crate::repl::ThawFence`]).
+    CaughtUp { peer: String, asked: u64 },
 }
 
 /// A write of a call's primary, as a backup applied it to its Element.
@@ -375,6 +389,9 @@ enum Work {
     /// What `readmission` held: the arming of parked calls, then the reclaim
     /// commands in arrival order.
     Released(readmission::Released),
+    /// The thaw fence changed or a catch-up bound passed: the events it held
+    /// may be free (`thaw_hold`).
+    Thawed,
 }
 
 /// Run the router loop over the txn-event + timer-fire channels until both close.
@@ -384,7 +401,10 @@ enum Work {
 /// stamped on `ctx.router_pulse` from the instant it takes work until it waits
 /// again. What it takes next, the keepalive lane's OPTIONS first, is
 /// `inbox`'s; an OPTIONS is answered on this loop as any event, in the
-/// lane's arrival order (ADR-0050 §12).
+/// lane's arrival order (ADR-0050 §12). Each turn tells the thaw fence how
+/// long the loop stood since its last stamp, takes in first the events the
+/// fence no longer holds, and holds its own event while the fence holds its
+/// call (`thaw_hold`).
 pub async fn run(
     ctx: Arc<RouterCtx>,
     txn_rx: sip_txn::TransactionEvents,
@@ -395,15 +415,23 @@ pub async fn run(
     let mut readmission = ReadmissionGate::new(ctx.readiness.own_endpoint_ready());
     let mut parks = DeferredParks::default();
     let pulse = ctx.router_pulse.clone();
+    let mut thaw = thaw_hold::ThawHold::default();
     let mut inbox = inbox::Inbox::new(txn_rx, timer_rx, reentry_rx, repl_rx);
     loop {
-        let work = match inbox.next(&ctx, &mut readmission).await {
+        let work = match inbox.next(&ctx, &mut readmission, &thaw).await {
             inbox::Taken::Keepalive(ev) => txn_event::work(ev, ctx.clock.now_ms()),
             inbox::Taken::Work(work) => work,
             inbox::Taken::Closed => break,
         };
+        let idle = pulse.age();
         pulse.turning();
         ctx.turn_probe.router_turn(&ctx.config.self_ordinal).await;
+        if let Some(fence) = &ctx.thaw {
+            fence.router_woke(idle + pulse.age());
+        }
+        for (ev, arrival) in thaw.released(&ctx) {
+            ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
+        }
         match work {
             Work::Event(ev, arrival) => {
                 if let Some((call_ref, ended)) = reclaim::deferred::arming_ended_of(&ev) {
@@ -414,10 +442,11 @@ pub async fn run(
                             readmission.held_back(call_ref);
                         }
                     }
-                } else {
+                } else if let Some((ev, arrival)) = thaw.take(&ctx, ev, arrival) {
                     ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
                 }
             }
+            Work::Thawed => {}
             Work::BudgetTripped(trip) => message_budget::end_calls_holding(&ctx, &trip),
             Work::Repl(cmd) => {
                 if let Some(cmd) = readmission.admit(cmd) {
@@ -490,5 +519,11 @@ async fn on_repl_command(
             dropped_on_delete::offer(ctx, call_ref, incarnation).await
         }
         ReplCommand::PeerDeparted(ordinal) => departure::take_over_departed(ctx, &ordinal),
+        ReplCommand::CaughtUp { peer, asked } => {
+            if let Some(fence) = &ctx.thaw {
+                flush_turn::offer_caught_up(ctx, &peer).await;
+                fence.caught_up(&peer, asked);
+            }
+        }
     }
 }

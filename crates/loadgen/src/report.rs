@@ -3,8 +3,9 @@
 //! named-checkpoint latency histograms, per-`(scenario, exchange)` SIP
 //! round-trip histograms, a bounded sample store (the first N
 //! callflows per `(scenario, class)` — **including OK**, so OK vs failing flows
-//! are comparable), the run's time series and last failures, a live
-//! Prometheus `/metrics` surface, and the load run index the report pages are
+//! are comparable), the run's time series and last failures, the heap bytes
+//! each scenario's calls held in judge state, a live Prometheus `/metrics`
+//! surface, and the load run index the report pages are
 //! rendered from (served live, written to disk).
 //!
 //! The memory ceiling is structural: counters and histograms are fixed-size;
@@ -83,8 +84,11 @@ struct Inner {
     checkpoints: BTreeMap<(ScenarioId, &'static str), Hist>,
     /// SIP round trips per scenario and exchange (`Hist::round_trip` bounds).
     rtt: BTreeMap<(ScenarioId, Exchange), Hist>,
-    /// Samples stored per bucket.
+    /// Samples of recorded calls stored per bucket.
     sample_taken: BTreeMap<Bucket, u32>,
+    /// Message samples of unrecorded calls stored per bucket, apart from the
+    /// recorded ones.
+    message_taken: BTreeMap<Bucket, u32>,
     /// Calls placed per scenario, counted by the sampling gate.
     placed: BTreeMap<ScenarioId, u64>,
     /// Calls that ran recorded, per scenario.
@@ -109,6 +113,8 @@ struct Inner {
     live: live::Live,
     /// Per scenario, the message ladder of its calls.
     ladders: BTreeMap<ScenarioId, ladder::LadderAgg>,
+    /// Per scenario, the judge state its finished calls held.
+    judge: judge::JudgeTallies,
 }
 
 /// The bounded-memory load-test reporter. Cloneable handle via `Arc`.
@@ -167,9 +173,9 @@ impl Reporter {
     }
 
     /// Fold one sampled call's per-waiver used mask into its scenario's CAMPAIGN
-    /// tally (ADR-0024 §6). `waivers` is the call's stable merged waiver list
-    /// (case + plan); `used` is aligned to it. Idempotent to call on an
-    /// unsampled call (its mask is all-false → a no-op).
+    /// tally (ADR-0024 §6). `waivers` is the call's merged waiver list (case +
+    /// plan, the plan's drawn ones included); `used` is aligned to it. An
+    /// unsampled call's all-false mask marks nothing used.
     pub fn record_waiver_use(
         &self,
         scenario: ScenarioId,
@@ -180,10 +186,7 @@ impl Reporter {
             return;
         }
         let mut g = self.inner.lock().unwrap();
-        g.waivers
-            .entry(scenario)
-            .or_insert_with(|| crate::waiver::CampaignWaivers::new(waivers.to_vec()))
-            .record(used);
+        g.waivers.entry(scenario).or_default().record(waivers, used);
     }
 
     /// The stale non-conditional waivers per scenario at campaign end (unused all
@@ -248,7 +251,8 @@ impl Reporter {
     /// still has room, and fold its `evidence` into the recorded and audited
     /// tallies. `case` is the outcome's bounded
     /// discriminator ([`CallOutcome::case`] — the driver computes it once, with
-    /// the call's phase trail).
+    /// the call's phase trail). A failed call joins the last failures; an
+    /// accepted ending, `degraded` included, does not.
     pub fn record(
         &self,
         scenario: ScenarioId,
@@ -277,7 +281,9 @@ impl Reporter {
             }
         }
         match outcome {
-            CallOutcome::Ok { branch } => *g.branches.entry((scenario, branch)).or_default() += 1,
+            CallOutcome::Ok { branch } | CallOutcome::Degraded { branch, .. } => {
+                *g.branches.entry((scenario, branch)).or_default() += 1
+            }
             CallOutcome::Step { at, .. } => {
                 *g.failed_steps.entry((scenario, *at)).or_default() += 1
             }
@@ -307,10 +313,46 @@ impl Reporter {
             }
         }
         // A refused key is no SUT failure: it never pushes one out of the list.
-        if !class.is_ok() && class != ResultClass::Rejected {
+        if !class.is_accepted() && class != ResultClass::Rejected {
             let at_ms = self.ms_since_start(Instant::now());
             g.live.note_failure(at_ms, &key, page);
         }
+    }
+
+    /// Whether a message sample is still wanted for `(scenario, class,
+    /// case)`: its bucket holds fewer than `sample_cap` of them, whatever the
+    /// samples of recorded calls it holds.
+    pub fn wants_message_sample(
+        &self,
+        scenario: ScenarioId,
+        class: &ResultClass,
+        case: &str,
+    ) -> bool {
+        let g = self.inner.lock().unwrap();
+        let key = (scenario, class.label(), case.to_string());
+        g.message_taken.get(&key).copied().unwrap_or(0) < self.cfg.sample_cap
+    }
+
+    /// Store `sample`, the message sample of a call that ran unrecorded, in
+    /// its `(scenario, class, case)` bucket when the bucket holds fewer than
+    /// `sample_cap` message samples: in addition to the samples of recorded
+    /// calls, which it never displaces. Whether it was stored.
+    pub fn store_message_sample(
+        &self,
+        scenario: ScenarioId,
+        class: &ResultClass,
+        case: &str,
+        sample: RenderedSample,
+    ) -> bool {
+        let key = (scenario, class.label(), case.to_string());
+        let mut g = self.inner.lock().unwrap();
+        let taken = g.message_taken.entry(key.clone()).or_default();
+        if *taken >= self.cfg.sample_cap {
+            return false;
+        }
+        *taken += 1;
+        g.samples.entry(key).or_default().push(sample);
+        true
     }
 
     /// Fold the measured SIP round trips of one finished `scenario` call into
@@ -384,12 +426,15 @@ mod disk;
 mod evidence;
 mod index;
 mod inspect;
+mod judge;
 mod ladder;
 mod live;
+pub mod message_page;
 mod pages;
 mod prometheus;
 mod series;
 pub use evidence::{CallEvidence, RenderedSample};
+pub use judge::{JudgeBytes, JudgeTally};
 pub use series::SERIES_TICK;
 
 #[cfg(test)]

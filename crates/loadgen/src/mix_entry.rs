@@ -32,7 +32,7 @@ pub struct MixEntry {
     pub id: crate::scenarios::ScenarioId,
     /// The load body — a declarative actor [`Scenario`] the runner drives.
     /// `run_one` invokes it at the single body-invocation site; everything after
-    /// (teardown, classification, sampling) is shared.
+    /// (teardown, classification, sampling) is the settlement's.
     pub(crate) body: LoadBody,
     pub weight: f64,
     pub case: Option<Arc<LoadCase>>,

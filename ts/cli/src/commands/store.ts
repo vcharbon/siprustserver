@@ -14,7 +14,7 @@
  *   case-doc <capture> <case> | <case id> [--prep N] [--print path|flow|ledger]
  *   delta --lane L [--against L]  # green there, red here
  *   rulehits [--limit N]         # count the rule hits of runs never measured
- *   calls-backfill [--lane L]    # measure what the per-call queue lacks
+ *   calls-backfill [--lane L] [--run N]  # measure what the per-call queue lacks; one run again
  *   pin <selector> [--ticket T] | unpin <selector> | pins  # runs kept by hand
  *   close-sweep <N>              # close a sweep whose process is gone
  *   close-prep <N>               # finish a prep whose cut is gone
@@ -190,12 +190,21 @@ const backfillRuleHits = Effect.fn("Store.backfillRuleHits")(function*(limit: nu
 })
 
 /** The per-call measures the queue lacks, backfilled, and what was found said. */
-const backfillCalls = Effect.fn("Store.backfillCalls")(function*(paths: Paths, lane: string | undefined) {
-  const done = yield* Backfill.calls(paths, lane)
+const backfillCalls = Effect.fn("Store.backfillCalls")(function*(
+  paths: Paths,
+  lane: string | undefined,
+  runId: number | undefined
+) {
+  const done = yield* Backfill.calls(paths, lane, runId)
+  if (runId !== undefined && done.errors.pending === 0) {
+    yield* Console.log(`[store] main errors: the store holds no run ${runId} with a bundle path`)
+  }
   yield* Console.log(
     `[store] main errors: ${done.errors.measured} run(s) re-measured over ${done.errors.rows} case row(s); ` +
-      `${done.errors.gone} of ${done.errors.pending} unmeasured run(s) have no readable bundle left`
+      `${done.errors.gone} of ${done.errors.pending} ${runId === undefined ? "unmeasured" : "named"} run(s) ` +
+      "have no readable bundle left"
   )
+  if (runId !== undefined) return
   const { firstTime, recorded, refused, standing } = done.refusals
   yield* Console.log(
     `[store] refusals: ${recorded} capture(s) recorded (${firstTime} for the first time), ` +
@@ -418,11 +427,15 @@ export const verbs = <E, R>(facts: CliFacts, rootPaths: Effect.Effect<Paths, E, 
       lane: Flag.string("lane").pipe(
         Flag.withDescription("The lane whose standing runs to measure; every lane where absent"),
         Flag.optional
+      ),
+      run: Flag.integer("run").pipe(
+        Flag.withDescription("Measure this run's main errors again, whatever its rows hold, and nothing else"),
+        Flag.optional
       )
     },
     (input) =>
       Effect.gen(function*() {
-        yield* backfillCalls(yield* rootPaths, Option.getOrUndefined(input.lane))
+        yield* backfillCalls(yield* rootPaths, Option.getOrUndefined(input.lane), Option.getOrUndefined(input.run))
       })
   ).pipe(Command.withDescription("Measure what the per-call queue lacks: main errors and refusals"))
 

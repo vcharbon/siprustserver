@@ -9,11 +9,10 @@ use std::net::SocketAddr;
 use layer_harness::Stamped;
 use sip_message::sniff;
 use sip_net::RecvDisposition;
-use sip_net_testkit::report::lane_addr;
+use sip_net_testkit::report::{lane_addr, lost_in_their_call};
 use sip_net_testkit::SignalingNetworkEvent;
 
 use super::Harness;
-use crate::dialogs::send_lost;
 use crate::realcall::{LossNotes, LostMessage};
 use crate::Agent;
 
@@ -84,8 +83,9 @@ fn arrived_before(
     inbound: bool,
 ) -> Vec<(u16, String)> {
     let lost_at = events.iter().rposition(|s| s.event == *lost).unwrap_or(events.len());
+    let (lost_sends, _) = lost_in_their_call(events);
     let mut arrived: Vec<(u16, String)> = Vec::new();
-    for (i, s) in events[..lost_at].iter().enumerate() {
+    for s in &events[..lost_at] {
         let response = match &s.event {
             SignalingNetworkEvent::RecvItem { bind_key, packet, disposition, .. }
                 if *disposition == RecvDisposition::Delivered
@@ -94,7 +94,7 @@ fn arrived_before(
                 &packet.raw[..]
             }
             SignalingNetworkEvent::SendCalled { to, msg, .. }
-                if inbound && *to == party && !send_lost(events, i) =>
+                if inbound && *to == party && !lost_sends.contains(&s.seq) =>
             {
                 &msg[..]
             }

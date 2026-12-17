@@ -9,6 +9,8 @@
 //! which sees the [`CallEnv`]. One context-dependent branch comes from the run,
 //! not the scenario: [`Branch::refused_overload`], present only when the run
 //! declares the final its system under test refuses overload with.
+//!
+//! An ending reads the actor's own loss notes and explains no finding (ADR-0071 §1).
 
 use super::state::StateInner;
 use crate::realcall::CallEnv;
@@ -70,6 +72,12 @@ impl Branch {
     /// CANCEL and hung up with a BYE (§15).
     pub const ANSWERED_BEFORE_CANCEL: Branch =
         Branch::new("answered_before_cancel", Ending::AnsweredBeforeCancel);
+    /// Every ending a call whose caller CANCELs its answering callee may
+    /// legally reach (RFC 3261 §9): the 487, the 2xx crossing the CANCEL, or
+    /// the 2xx before it left.
+    pub const CANCEL_RACES: &'static [Branch] =
+        &[Branch::ABANDONED, Branch::ANSWERED_DESPITE_CANCEL, Branch::ANSWERED_BEFORE_CANCEL];
+
     pub const fn new(name: &'static str, ending: Ending) -> Self {
         Branch { name, ending }
     }

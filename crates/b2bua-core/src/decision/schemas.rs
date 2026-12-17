@@ -385,9 +385,21 @@ pub enum CallReleaseResponse {
         /// Service slices merged into the call before the teardown, exactly
         /// as a route's `service_ext` (a core-reserved key is skipped).
         service_ext: BTreeMap<String, serde_json::Value>,
+        /// Header lines, `(name, value)`, the decision states on the BYE of
+        /// each confirmed leg it releases (a `Reason`, RFC 3326, among them);
+        /// a stated `Reason` replaces the deployment's own release cause. No
+        /// line reaches a media leg.
+        headers: Vec<(String, String)>,
     },
     /// Reroute the established call to `RouteDecision::destination`.
     Route(RouteDecision),
+}
+
+impl CallReleaseResponse {
+    /// The plain release: no label, no service slice, no stated line.
+    pub fn plain() -> Self {
+        Self::Release { label: None, service_ext: BTreeMap::new(), headers: Vec::new() }
+    }
 }
 
 /// The REFER authorization request POSTed to `/call/refer`. Built by

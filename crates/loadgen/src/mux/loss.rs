@@ -5,12 +5,16 @@
 //!   drop for reproducing a specific lost-message scenario. Pure test
 //!   machinery, so it lives here in the loadgen, NOT in the network layer.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use sip_message::exchange::ExchangeId;
 use sip_message::sniff::Identity;
 use sip_net_testkit::RandomLoss;
+
+use super::datagram::key_of;
 
 /// Which direction a [`TargetedDrop`] fires on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +92,40 @@ impl TargetedDrop {
     pub const fn on_leg(self, leg: &'static str) -> Self {
         Self { leg: Some(leg), ..self }
     }
+
+    /// The drop `spec` states, `<request|final|provisional>:<METHOD>:<nth>:<in|out>`
+    /// then optional `:leg=<role>` and `:permanent` (`final:INFO:1:out:leg=mrf`: the
+    /// first copy of the final the `mrf` leg sends to its first INFO). The strings
+    /// a command line states live as long as the run.
+    pub fn parse(spec: &str) -> Result<Self, String> {
+        let bad = || {
+            format!("{spec:?} is not <request|final|provisional>:<METHOD>:<nth>:<in|out>[:leg=<role>][:permanent]")
+        };
+        let fields: Vec<&str> = spec.split(':').collect();
+        let [kind, method, nth, dir, rest @ ..] = fields.as_slice() else { return Err(bad()) };
+        let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
+        let nth = nth.parse().ok().filter(|n| *n > 0).ok_or_else(bad)?;
+        let dir = match *dir {
+            "in" => DropDir::Inbound,
+            "out" => DropDir::Outbound,
+            _ => return Err(bad()),
+        };
+        let method = leak(&method.to_ascii_uppercase());
+        let mut drop = match *kind {
+            "request" => Self::request(method, nth, dir),
+            "final" => Self::final_response(method, nth, dir),
+            "provisional" => Self::provisional(method, nth, dir),
+            _ => return Err(bad()),
+        };
+        for field in rest {
+            drop = match (*field, field.strip_prefix("leg=")) {
+                ("permanent", _) => drop.permanent(),
+                (_, Some(leg)) if !leg.is_empty() => drop.on_leg(leak(leg)),
+                _ => return Err(bad()),
+            };
+        }
+        Ok(drop)
+    }
 }
 
 /// The targeted drop's arrival bookkeeping (per endpoint, like the loss RNG).
@@ -106,13 +144,44 @@ struct TargetState {
 /// `dup_rate`, sent again within `late_max`, and each sent response or ACK,
 /// with `late_rate`, held back up to `late_max` so later datagrams overtake
 /// it. With `echo_rate`, an endpoint is an echo peer, which sends its message
-/// again on every reaction to it. Off by default.
+/// again on every reaction to it. With `exchange_faults_max` above 0, the
+/// random loss and the hold together fault at most that many copies of one
+/// exchange (a request and its responses, an INVITE's final and its ACK
+/// apart), so an exchange completes within
+/// its first re-sends (T1, then 3·T1 at a cap of 2), never lost.
+/// Off by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NetFaults {
     pub dup_rate: f64,
     pub late_rate: f64,
     pub late_max: Duration,
     pub echo_rate: f64,
+    pub exchange_faults_max: u8,
+}
+
+/// The copies of each exchange ([`ExchangeId`]) the random loss dropped or the
+/// hold delayed at one endpoint, held under `max`, retransmissions included:
+/// a transaction's request with its responses, or an INVITE's final with the
+/// ACK it draws, since the final is re-sent until its ACK arrives (RFC 3261
+/// §13.3.1.4, §17.2.1). The copies naming no Call-ID or CSeq all count in
+/// one exchange.
+struct ExchangeFaults {
+    max: u8,
+    faulted: Mutex<HashMap<u64, u8>>,
+}
+
+impl ExchangeFaults {
+    /// Whether one more copy of the exchange `id` belongs to may be faulted;
+    /// counts it if so.
+    fn admits(&self, id: &Identity<'_>) -> bool {
+        let mut faulted = self.faulted.lock().unwrap();
+        let n = faulted.entry(key_of(ExchangeId::of(id))).or_default();
+        let admitted = *n < self.max;
+        if admitted {
+            *n += 1;
+        }
+        admitted
+    }
 }
 
 /// The per-endpoint draws of [`NetFaults`], from their own generator.
@@ -156,6 +225,7 @@ pub(super) struct DropModel {
     random: RandomLoss,
     targeted: Option<(TargetedDrop, Mutex<TargetState>)>,
     faults: Option<FaultDraws>,
+    capped: Option<ExchangeFaults>,
 }
 
 impl DropModel {
@@ -164,14 +234,20 @@ impl DropModel {
             random: RandomLoss::new(rate, seed),
             targeted: targeted.map(|t| (t, Mutex::new(TargetState::default()))),
             faults: None,
+            capped: None,
         }
     }
 
     /// The same model, sent datagrams also duplicated and held back as
-    /// `faults` states, drawn from `seed`.
+    /// `faults` states, drawn from `seed`, its loss and hold capped per
+    /// exchange when `faults` caps them.
     pub(super) fn with_faults(mut self, faults: NetFaults, seed: u64) -> Self {
         if faults != NetFaults::default() {
             self.faults = Some(FaultDraws::new(faults, seed));
+        }
+        if faults.exchange_faults_max > 0 {
+            let faulted = Mutex::new(HashMap::new());
+            self.capped = Some(ExchangeFaults { max: faults.exchange_faults_max, faulted });
         }
         self
     }
@@ -190,22 +266,27 @@ impl DropModel {
         f.echo.drops().then(|| paces[usize::from(f.delay().as_millis() % 2 == 1)])
     }
 
-    /// How long the datagram being sent is held back, if it is.
-    pub(super) fn held_for(&self) -> Option<Duration> {
+    /// How long the `holdable` datagram of identity `id` being sent is held
+    /// back, if it is: its draw, unless the cap already holds its exchange's
+    /// faulted copies.
+    pub(super) fn held_for(&self, id: &Identity<'_>, holdable: bool) -> Option<Duration> {
         let f = self.faults.as_ref()?;
-        f.late.drops().then(|| f.delay())
+        let drawn = f.late.drops();
+        let admitted = || self.capped.as_ref().is_none_or(|c| c.admits(id));
+        (drawn && holdable && admitted()).then(|| f.delay())
     }
 
-    /// Whether THIS datagram is dropped by the random model. `false` (no RNG
-    /// advance) when disabled.
-    pub(super) fn drops(&self) -> bool {
-        self.random.drops()
+    /// Whether the random model drops this copy of the message `id` names:
+    /// its draw, unless the cap already holds its exchange's faulted copies.
+    /// `false` (no RNG advance) when disabled.
+    pub(super) fn drops(&self, id: &Identity<'_>) -> bool {
+        self.random.drops() && self.capped.as_ref().is_none_or(|c| c.admits(id))
     }
 
     /// Inbound-path drop verdict: the probabilistic model, plus the targeted
     /// matcher when it fires on the inbound direction.
     pub(super) fn drops_inbound(&self, id: &Identity<'_>) -> bool {
-        self.drops() || self.targeted_hit(id, DropDir::Inbound)
+        self.drops(id) || self.targeted_hit(id, DropDir::Inbound)
     }
 
     /// Whether the targeted matcher fires on the datagram of identity `id` in
@@ -241,3 +322,7 @@ impl DropModel {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "loss_tests.rs"]
+mod tests;

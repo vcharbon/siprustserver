@@ -7,10 +7,12 @@ pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::MidDialogRoute, mid_dialog_route).skip(Skip::RelayLanes),
     Live::emitter(RuleId::MidDialogWireDestination, mid_dialog_wire_destination)
         .skip(Skip::RelayLanes),
+    Live::emitter(RuleId::MidDialogRemoteTarget, mid_dialog_remote_target).skip(Skip::RelayLanes),
     Live::taker(RuleId::RecordRoutePlacement, record_route_placement).skip(Skip::RelayLanes),
-    // No relay skip: a relay face knows both its peers, so the rule's peer-tag key never charges
-    // it.
-    Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481),
+    Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481).admits(owed_its_481),
+    Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481)
+        .advisory()
+        .admits(accepted_on_its_cancelled_early_dialog),
     // No relay skip: the peer-tag dialog key spares a face that saw the dialog created.
     Live::emitter(RuleId::NoByeOutsideOrEarlyDialog, no_bye_outside_or_early_dialog),
 ];
@@ -121,6 +123,19 @@ fn mid_dialog_wire_destination(f: &rfc_rules::Finding, _cid: &str) -> String {
     )
 }
 
+fn mid_dialog_remote_target(f: &rfc_rules::Finding, _cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::MidDialogRemoteTargetDiverged(
+        rfc_rules::RemoteTargetDiverged { method, request_uri, remote_target, .. },
+    )) = &f.decision
+    else {
+        return String::new();
+    };
+    format!(
+        "in-dialog {method} Request-URI \"{request_uri}\" is not the dialog remote target \
+         \"{remote_target}\" — RFC 3261 §12.2.1.1"
+    )
+}
+
 fn record_route_placement(f: &rfc_rules::Finding, _cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::RecordRouteMisplaced {
         status,
@@ -143,14 +158,42 @@ fn record_route_placement(f: &rfc_rules::Finding, _cid: &str) -> String {
     )
 }
 
+/// A 2xx to a BYE the finding names its sender's own CANCEL on (`own_cancel_msg`;
+/// the RFC basis at [`UnknownDialog481`](rfc_rules::rules::dialog::UnknownDialog481)):
+/// it advises. Any other answer gates.
+fn accepted_on_its_cancelled_early_dialog(f: &rfc_rules::Finding) -> bool {
+    matches!(
+        &f.decision,
+        Decision::Violated(rfc_rules::Evidence::UnknownDialogRequest(
+            rfc_rules::UnknownDialogRequest {
+                answered_status: 200..=299,
+                own_cancel_msg: Some(_),
+                ..
+            }
+        ))
+    )
+}
+
+/// A BYE with no To tag, which matches no dialog (RFC 3261 §15.1.2).
+fn a_bye_without_a_to_tag(f: &rfc_rules::Finding) -> bool {
+    matches!(
+        &f.decision,
+        Decision::Violated(rfc_rules::Evidence::UnknownDialogRequest(
+            rfc_rules::UnknownDialogRequest { method, to_tag, .. }
+        )) if method.eq_ignore_ascii_case("BYE") && to_tag.is_empty()
+    )
+}
+
+/// Every other request served on a dialog its taker never confirmed: it gates,
+/// a BYE with no To tag included, this audit being stricter than §15.1.2's SHOULD.
+fn owed_its_481(f: &rfc_rules::Finding) -> bool {
+    !accepted_on_its_cancelled_early_dialog(f)
+}
+
 fn unknown_dialog_481(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::UnknownDialogRequest {
-        method,
-        from_tag,
-        to_tag,
-        answered_status,
-        ..
-    }) = &f.decision
+    let Decision::Violated(rfc_rules::Evidence::UnknownDialogRequest(
+        rfc_rules::UnknownDialogRequest { method, from_tag, to_tag, answered_status, .. },
+    )) = &f.decision
     else {
         return String::new();
     };
@@ -158,10 +201,22 @@ fn unknown_dialog_481(f: &rfc_rules::Finding, cid: &str) -> String {
         0 => "nothing at all".to_string(),
         st => st.to_string(),
     };
+    if a_bye_without_a_to_tag(f) {
+        return format!(
+            "Received BYE with no To tag (callId {cid}, From tag {from_tag}), which matches no \
+             dialog — {{Uas}} did not answer it with the 481 RFC 3261 §15.1.2 asks for; \
+             answered {answered}",
+        );
+    }
+    let cancelled = match accepted_on_its_cancelled_early_dialog(f) {
+        true => " on the early dialog the sender's own CANCEL ended, a To tag {Uas} issued",
+        false => "",
+    };
     format!(
         "Received in-dialog request {method} for unknown dialog \
-         {cid}/{from_tag}/{to_tag} — {{Uas}} must respond 481 (RFC 3261 §12.2.2 / \
-         RFC3261-MUST-071); answered {answered}",
+         {cid}/{from_tag}/{to_tag}{cancelled} — {{Uas}} did not refuse it with the 481 a UAS \
+         owes when it does not recreate the dialog (RFC 3261 §12.2.2 / RFC3261-MUST-071); \
+         answered {answered}",
     )
 }
 

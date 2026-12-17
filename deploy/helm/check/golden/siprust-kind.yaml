@@ -554,7 +554,7 @@ spec:
         - name: ROUTE_GUARD_POLL_MS
           value: '100'
         - name: ROUTE_GUARD_DEAD_MS
-          value: '1000'
+          value: '2000'
         - name: ROUTE_GUARD_HOLD_MS
           value: '3000'
         - name: ROUTE_GUARD_METRICS
@@ -644,10 +644,10 @@ spec:
             - /bin/sh
             - -c
             - ip -o route show table 5060 default | grep -q ' via '
-          failureThreshold: 1
+          failureThreshold: 2
           periodSeconds: 1
           successThreshold: 1
-          timeoutSeconds: 1
+          timeoutSeconds: 2
         resources:
           limits:
             memory: 32Mi
@@ -682,7 +682,7 @@ spec:
         - name: ROUTE_GUARD_POLL_MS
           value: '100'
         - name: ROUTE_GUARD_DEAD_MS
-          value: '1000'
+          value: '2000'
         - name: ROUTE_GUARD_HOLD_MS
           value: '3000'
         - name: ROUTE_GUARD_METRICS
@@ -888,6 +888,9 @@ spec:
         cidr: 172.20.255.250/32
     - ipBlock:
         cidr: 172.20.0.0/17
+    - podSelector:
+        matchLabels:
+          app: b2bua-worker
     ports:
     - port: 5060
       protocol: UDP
@@ -1033,6 +1036,8 @@ type: Opaque
 apiVersion: v1
 kind: Service
 metadata:
+  annotations:
+    helm.sh/resource-policy: keep
   labels:
     app: b2bua-worker
     app.kubernetes.io/instance: rel
@@ -1304,12 +1309,14 @@ spec:
           value: 192.168.60.250:5060
         - name: B2BUA_DEST
           value: 192.168.60.21:5060
+        - name: B2BUA_DRAIN_ACCEPT_MS
+          value: '2600'
         - name: B2BUA_DRAIN_CDR_FLUSH_MS
           value: '3000'
         - name: B2BUA_DRAIN_GRACE_MS
-          value: '5000'
+          value: '8000'
         - name: B2BUA_DRAIN_MIN_MS
-          value: '1000'
+          value: '2600'
         - name: B2BUA_DRAIN_RELEASE_FLUSH_MS
           value: '3000'
         - name: B2BUA_KEEPALIVE_SEC
@@ -1397,6 +1404,13 @@ spec:
         tier: app
       serviceAccountName: b2bua-worker
       terminationGracePeriodSeconds: 30
+      tolerations:
+      - effect: NoExecute
+        key: node.kubernetes.io/unreachable
+        operator: Exists
+      - effect: NoExecute
+        key: node.kubernetes.io/not-ready
+        operator: Exists
       topologySpreadConstraints:
       - labelSelector:
           matchLabels:

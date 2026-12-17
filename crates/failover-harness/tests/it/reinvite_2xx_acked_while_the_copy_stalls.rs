@@ -1,7 +1,9 @@
 //! **A re-INVITE 2xx a copy relayed, ACKed at a primary that does not hold the
-//! copy's write.** The copy's replication toward the live primary stalls, the
-//! proxy misroutes the caller's re-INVITE to the copy, then reads the primary
-//! alive: the callee's 2xx follows the copy's Via, the caller's ACK reaches the
+//! copy's write.** Behind a two-plane partition (ADR-0014) each node's
+//! replication toward the other stalls and the proxy misroutes the caller's
+//! re-INVITE to the backup, whose silent stream confirms the live primary
+//! dead, so a copy takes the round; the primary's writes then reach the copy
+//! again while the copy's stay held, and the proxy reads the primary alive: the callee's 2xx follows the copy's Via, the caller's ACK reaches the
 //! primary, whose record lacks the round and reads as a call no other owner
 //! served. The primary drops the ACK and counts it (ADR-0055 §4, trigger 3): the
 //! copy that answered is live and its write is on its way.
@@ -30,6 +32,7 @@ use tokio::time::Instant;
 
 use crate::call_terminate_on_backup::{establish, Established, ANSWER, OFFER};
 use crate::reinvite_2xx_acked_through_the_primary::{ack_the_answer, re_ack_copies};
+use crate::two_plane::{copy_serves, misread_behind_held_writes};
 
 /// The bound by which the copy has ended its part, from the 2xx: the 64·T1 of
 /// RFC 3261 §13.3.1.4, then the outbox's cap and the transit.
@@ -47,20 +50,20 @@ fn copy_of_the_answer(r: &SipResponse) -> bool {
     r.status() == 200 && *r.cseq().method() == Method::Invite
 }
 
-/// Stall the copy's writes, misroute the round to it, read the primary alive
-/// again, and let the callee's 2xx reach the caller. Returns the round's CSeq.
+/// Hold each node's writes from the other, misroute the round to the backup,
+/// whose silent stream confirms the primary dead, and let the primary's
+/// writes reach the copy again; read the primary alive again and let the
+/// callee's 2xx reach the caller. Returns the round's CSeq.
 async fn the_copy_relays_a_2xx(est: &mut Established) -> u32 {
-    est.proxy.tell_no_dead_verdict();
-    est.fh.stall(&est.bak_ord, &est.primary_ord);
-    est.proxy.set_health(&est.primary_ord, WorkerHealth::Dead);
+    misread_behind_held_writes(est);
     est.fh.advance(Duration::from_millis(200)).await;
     let mut round = est.dialog.request(InDialogMethod::Invite, Some(OFFER)).await;
     let mut at_bob = est.bob.receive("INVITE").await;
     let round_cseq = at_bob.request().cseq().seq();
     round.expect(100).await;
     est.fh.advance(Duration::from_millis(300)).await;
-    let backup = if est.primary_ord == "b1" { &est.w_b2 } else { &est.w_b1 };
-    assert!(backup.serves(&est.call_ref), "the copy serves the round");
+    assert!(copy_serves(est), "the copy serves the round");
+    est.fh.resume(&est.primary_ord, &est.bak_ord);
     est.proxy.set_health(&est.primary_ord, WorkerHealth::Alive);
     est.fh.advance(Duration::from_millis(200)).await;
     at_bob.respond(200, "OK").with_sdp(ANSWER).await;

@@ -12,6 +12,7 @@
 //! The shape table of every case: `cargo nextest run --workspace -E
 //! 'package(=sip-message) & binary(scaling)' --run-ignored only --no-capture`.
 
+mod multipart_read;
 mod ops;
 mod wire;
 
@@ -201,6 +202,28 @@ const CASES: &[Case] = &[
     case("answer_from_own", "SDP KiB, sections", ops::sdp_answer_sections_kib, KIB, LINEAR_KIB),
     case("answer_from_own", "SDP KiB, attributes", ops::sdp_answer_attributes_kib, KIB, LINEAR_KIB),
     case("multipart decompose", "body KiB", ops::multipart_decompose_kib, KIB, LINEAR_KIB),
+    case(
+        "Multipart::read",
+        "KiB of delimiter lines",
+        multipart_read::read_delimiter_lines_kib,
+        KIB,
+        LINEAR_KIB,
+    ),
+    case(
+        "Multipart::read",
+        "KiB of near-delimiter lines",
+        multipart_read::read_near_delimiters_kib,
+        KIB,
+        LINEAR_KIB,
+    ),
+    case(
+        "Multipart::read",
+        "part head KiB, folded fields",
+        multipart_read::read_dense_head_kib,
+        KIB,
+        LINEAR_KIB,
+    ),
+    case("multipart compose", "KiB of parts", multipart_read::compose_kib, KIB, LINEAR_KIB),
     case(
         "multipart attach",
         "part head KiB, derived boundary and dashes",

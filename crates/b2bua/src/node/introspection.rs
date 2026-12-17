@@ -22,6 +22,12 @@ impl B2buaCore {
         self.ctx.config.parser()
     }
 
+    /// The cluster key this worker holds: what a hook on its bind verifies a
+    /// liveness probe's signature with.
+    pub fn cluster_key(&self) -> Option<sip_ids::SigningKey> {
+        self.ctx.config.cluster_key.clone()
+    }
+
     /// The router context, for the in-crate unit tests that drive one router
     /// seam directly (`router::materialise`) over a fully wired core.
     #[cfg(test)]
@@ -157,6 +163,12 @@ impl B2buaCore {
     /// reap oracle's 5th invariant).
     pub fn setup_cancelled_count(&self) -> usize {
         self.ctx.state.setup_cancelled_count()
+    }
+
+    /// Every per-call index of this worker's state still holding an entry,
+    /// with its size: empty once every call is reaped.
+    pub fn state_residue(&self) -> Vec<(&'static str, usize)> {
+        self.ctx.state.residue()
     }
 
     /// Live watches turns hold on their INVITE's setup-CANCEL mark while

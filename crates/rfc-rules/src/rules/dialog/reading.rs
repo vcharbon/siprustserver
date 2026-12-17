@@ -1,7 +1,7 @@
 //! The dialog walk the §12 rules share: per user agent, the requests it sent,
 //! each paired with the dialog state that held when it went.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sip_message::sniff::UriFacts;
 
@@ -9,18 +9,47 @@ use crate::rules::correlation::Parties;
 use crate::verdict::{Decision, Finding, RuleId};
 use crate::wire::{Kind, Msg};
 
-use super::message_facts::{record_route_set, remote_tag_of, set_if_empty};
+use super::message_facts::{local_tag_of, record_route_set, remote_tag_of, set_if_empty};
+use super::target::PendingTarget;
 
-/// One user agent's view of ONE dialog. Spelled out as a struct so the three
-/// parts can never swap places.
+/// One user agent's view of ONE dialog, its Call-ID and both tags (RFC 3261
+/// §12): a UAS that answers one INVITE under several tags holds a dialog per
+/// tag. Spelled out as a struct so the parts can never swap places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct DialogKey<'a> {
     /// The user agent whose dialog this is ([`Parties`]): a party sending from
     /// one socket and listening on another holds one dialog, not two.
     agent: &'a str,
     call_id: &'a str,
+    /// The agent's own dialog tag, `""` before it has minted one (a UAS
+    /// before its first tagged response).
+    local_tag: &'a str,
     /// The PEER's dialog tag, `""` before the peer has minted one.
     remote_tag: &'a str,
+}
+
+impl DialogKey<'_> {
+    /// The keys whose state a dialog first seen under this one inherits, in
+    /// order: the UAC's view before its peer's tag, the UAS's before its own.
+    fn untagged(self) -> [Self; 2] {
+        [Self { remote_tag: "", ..self }, Self { local_tag: "", ..self }]
+    }
+}
+
+/// The view of `dialogs` that `key` names. A dialog first seen under both its
+/// tags inherits what the pending state fixed ([`DialogKey::untagged`]): the
+/// establishing INVITE the UAC sent before its peer had a tag, or the one the
+/// UAS took before it minted its own.
+fn view_of<'m, 'a>(
+    dialogs: &'m mut BTreeMap<DialogKey<'a>, Dialog>,
+    key: DialogKey<'a>,
+) -> &'m mut Dialog {
+    let tagged = !(key.remote_tag.is_empty() || key.local_tag.is_empty());
+    if tagged && !dialogs.contains_key(&key) {
+        let pending = key.untagged().iter().find_map(|k| dialogs.get(k)).cloned();
+        dialogs.insert(key, pending.unwrap_or_default());
+    }
+    dialogs.entry(key).or_default()
 }
 
 /// What the establishing exchange fixed for one dialog, as one agent saw it.
@@ -60,6 +89,23 @@ pub(super) struct Dialog {
     /// cleared by any INVITE 2xx it takes and by a provisional on a later
     /// INVITE (a challenge retried).
     pub(super) rejected_at_us: Option<u64>,
+    /// The URI this agent addresses its in-dialog requests to (§12.1.1 /
+    /// §12.1.2): `None` until a message fixes it, and wherever the message
+    /// that would fix or replace it carried no Contact this vantage can read.
+    pub(super) remote_target: Option<String>,
+    /// Contacts of later copies of the 2xx that fixed the target, which named
+    /// another URI: the responder's own inconsistency, so either is owed.
+    pub(super) alternate_targets: Vec<String>,
+    /// Dialog-creating INVITEs and target refreshes the agent took and has
+    /// not yet answered with a response that settles their Contact.
+    pub(super) pending_targets: Vec<PendingTarget>,
+    /// CSeqs of the INVITEs on this dialog the agent took a 2xx for: the ACKs
+    /// that go to the remote target (§13.2.2.4).
+    pub(super) invite_2xx_taken: BTreeSet<u32>,
+    /// CSeqs of the INVITEs on this dialog the agent took a final for.
+    pub(super) invite_finals_taken: BTreeSet<u32>,
+    /// The agent sent a 2xx to an INVITE on this dialog.
+    pub(super) sent_invite_2xx: bool,
 }
 
 /// One request an agent SENT, with the dialog state that held when it went.
@@ -138,20 +184,20 @@ impl<'a> Reading<'a> {
     /// judged against what the dialog was BEFORE it.
     fn absorb(&mut self, mi: usize, msg: &'a Msg, agent: &'a str, sent: bool) {
         let remote_tag = remote_tag_of(msg, sent);
-        let key = DialogKey { agent, call_id: msg.call_id.as_str(), remote_tag };
-        // A tag first seen now inherits what the pending state fixed: the
-        // establishing INVITE the UAC sent before its peer had a tag.
-        if !remote_tag.is_empty() && !self.dialogs.contains_key(&key) {
-            let pending =
-                self.dialogs.get(&DialogKey { remote_tag: "", ..key }).cloned().unwrap_or_default();
-            self.dialogs.insert(key, pending);
-        }
-        let dialog = self.dialogs.entry(key).or_default();
+        let local_tag = local_tag_of(msg, sent);
+        let key = DialogKey { agent, call_id: msg.call_id.as_str(), local_tag, remote_tag };
+        let dialog = view_of(&mut self.dialogs, key);
+        let establishing = match &msg.kind {
+            Kind::Request { method } => {
+                method.eq_ignore_ascii_case("INVITE")
+                    && msg.to_tag.as_deref().is_none_or(str::is_empty)
+            }
+            Kind::Response { .. } => false,
+        };
+        dialog.advance_target(msg, sent, establishing);
 
         if let Kind::Request { method } = &msg.kind {
             let branch = msg.via_branch.as_deref().unwrap_or_default();
-            let establishing = method.eq_ignore_ascii_case("INVITE")
-                && msg.to_tag.as_deref().is_none_or(str::is_empty);
             if sent {
                 let initial_invite = method.eq_ignore_ascii_case("INVITE")
                     && dialog.initial_invite_sent_branch.is_empty()

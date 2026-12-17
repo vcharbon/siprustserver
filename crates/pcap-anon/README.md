@@ -68,10 +68,28 @@ sipflow --to-pcap capture.anon.flows.json --out capture.anon.pcap
 - **Dialog and transaction identifiers.** Call-ID, tags, branches,
   `Replaces` and the related ones. Each word is mapped one to one, so no
   two dialogs merge.
+- **Message and content ids.** The left side of a `Content-ID`, of a
+  `cid:` or `mid:` URI (RFC 2392, wherever it stands) and of a media type's
+  `start` (RFC 2387) maps whole, as its percent-decoded form, to one fake
+  wherever an id stands and nowhere else, so a reference still names the
+  part it named. An id that is a number takes the number's fake; any other
+  takes a fake of its shape, every letter and digit drawn. A URI writes the
+  fake as it wrote the id, an escape as an escape. The right side is a
+  domain, mapped as one.
 - **Bodies.** It reads SDP, sipfrag, media-server control (MSCML), DTMF
-  relay and eCall control, plus the types that the profile states. It
-  redacts any other part whole to `x` and keeps its framing and line
-  lengths.
+  relay and eCall control, plus the types that the profile states, and a
+  nested multipart body part by part. It redacts any other part whole:
+  letters become `x` and digits `0`, and spaces, line breaks and
+  punctuation stay, so the message still parses with its framing and line
+  lengths. Such a part keeps what a reader of it decides on: its media
+  type, length and codings whole, the `digits.digits` of its MIME version,
+  its plain language tags (language, script, region), its disposition's
+  registered type and parameter names and a `handling` of `required` or
+  `optional`, and its `Content-ID`, mapped as an id. Its other head values
+  are redacted. A part head speaks MIME, which has no compact forms: a
+  one-letter field there is redacted in every part. In the message head and
+  an understood part, a MIME version comment, a private-use language tag and
+  the unregistered words of a disposition are redacted too.
 - **Base64 text.** A base64 run (one alphabet, eight characters or more, a
   letter in it, not hex digits alone) whose decoding is UTF-8 text with no
   control character is that text standing in clear at the same place. Every
@@ -92,7 +110,11 @@ sipflow --to-pcap capture.anon.flows.json --out capture.anon.pcap
 The protocol counters (CSeq, RSeq/RAck, Content-Length, Expires and the
 other counter fields, the SDP `o=` session id and version, ports), the
 protocol text (a reason phrase, a Reason or Warning text, media-server
-control values), the protocol vocabulary, a one-character name, the special-use host names
+control values), the media types of the message and of every part with
+their `charset`, `type`, `version` and `base` values, the
+protocol vocabulary (an emergency call data type of RFC 7852 included,
+wherever it names a purpose, a media type or an info package), a
+one-character name, the special-use host names
 (`invalid`, `test`, `example`, `localhost`) and the documentation addresses.
 It also keeps the addresses and texts that the profile keeps (see below).
 The seed is never written in the output.
@@ -196,6 +218,15 @@ counts is not zero:
   bytes held it.
 - **dialog identifiers merge**: the output has fewer distinct Call-IDs,
   branches or tags than the raw document.
+- **body parts are reframed**: the message head or a part lost what a
+  reader decides on (its media type with `charset`, `type`, `version` and
+  `base`, the length, codings, MIME version, language tags, the
+  disposition's registered words), or a datagram lost or gained a part.
+- **part references break**: a `cid:`/`mid:` URI or a `start` that named a
+  `Content-ID` of its datagram names another, or none, or distinct
+  Content-IDs merged.
+- **message ids stay in place**: an id keeps the left side it had, a
+  letter or digit in it.
 - **domains, addresses, words, non-ASCII words and digit runs no fake
   explains**: the output is checked alone, against the set of fakes that
   the run wrote. A token that is not a fake, not protocol vocabulary, not a
@@ -209,13 +240,18 @@ These are documented and not handled:
   reason phrase.
 - A value that is hex-encoded outside a User-to-User payload, and the
   letters of a text User-to-User payload.
-- The length of each line of a redacted part.
+- The shape of each line of a redacted part: its length, and where its
+  spaces, digits and punctuation stand.
 - The path of a URL.
 - The free words of a vendor header value outside a quoted string.
 - In a header the tool does not know, a number written with separators
   between its digit groups, or a private number shorter than six digits: it
   is neither mapped nor reported, in clear or in base64.
 - The words of an identifier that are shorter than four characters.
+- A media type's parameters other than `boundary`, `start` and the
+  vocabulary ones go through the identity passes like any header value: a
+  free-text word there that no pass knows stays.
+- A digit run inside a media type stays, as vocabulary (RFC 6838).
 - A datagram that the parser refuses: only its addresses and digit runs are
   rewritten. The leak check still reads all of it.
 

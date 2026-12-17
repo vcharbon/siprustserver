@@ -1,6 +1,7 @@
 //! The §13.2 round: answered once, in the right message, never overtaken.
 
 use super::*;
+use crate::verdict::{AckBodyOnClosedRound, OfferLeftUnanswered, OfferWhilePending};
 
 // ---- ack-body-after-complete-offer-answer --------------------------
 
@@ -20,9 +21,12 @@ fn ack_carrying_a_body_on_an_answered_round_is_flagged() {
     assert_eq!(f[0].emitter, ALICE);
     assert_eq!(f[0].taker, BOB);
     assert_eq!(f[0].cseq, 3);
-    let Decision::Violated(Evidence::AckBodyOnClosedRound {
-        offer_msg, answer_msg, streams, ..
-    }) = &f[0].decision
+    let Decision::Violated(Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound {
+        offer_msg,
+        answer_msg,
+        streams,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -36,7 +40,9 @@ fn ack_body_on_the_establishing_round_answered_by_a_180_is_flagged() {
     let msgs = t38_call(Some(STRAY_ANSWER), None);
     let f = violations(&AckBodyAfterCompleteOfferAnswer, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::AckBodyOnClosedRound { answer_msg, .. }) = &f[0].decision
+    let Decision::Violated(Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound {
+        answer_msg, ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -144,13 +150,13 @@ fn a_bodiless_2xx_leaves_the_offer_unanswered() {
     assert_eq!(f[0].emitter, BOB, "the answerer is charged");
     assert_eq!(f[0].taker, ALICE);
     assert_eq!(f[0].cseq, 1);
-    let Decision::Violated(Evidence::OfferLeftUnanswered {
+    let Decision::Violated(Evidence::OfferLeftUnanswered(OfferLeftUnanswered {
         unanswered_final_msg,
         status,
         offer_msg,
         offered_streams,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -406,152 +412,6 @@ fn two_forks_each_owe_their_own_dialog_an_answer() {
     assert_eq!(f[0].anchor, 2);
 }
 
-// ---- second-answer-repeats-the-first --------------------------------
-
-/// The same media set as [`AUDIO_ANSWER`] at another address and port.
-const MOVED_ANSWER: &str = "v=0\r\n\
-o=bob 117241 0 IN IP4 10.0.0.2\r\n\
-s=-\r\n\
-c=IN IP4 10.0.0.3\r\n\
-t=0 0\r\n\
-m=audio 41000 RTP/AVP 8\r\n";
-
-/// A media set [`AUDIO_ANSWER`]'s is not.
-const WIDER_ANSWER: &str = "v=0\r\n\
-o=bob 117241 0 IN IP4 10.0.0.2\r\n\
-s=-\r\n\
-c=IN IP4 10.0.0.2\r\n\
-t=0 0\r\n\
-m=audio 60788 RTP/AVP 8\r\n\
-m=video 60790 RTP/AVP 96\r\n";
-
-/// A reliable provisional carrying `Require: 100rel` and an `RSeq` — its
-/// description binds (RFC 3262 §5).
-fn reliable(at_us: u64, status: u16, body: Option<&str>) -> Msg {
-    Msg {
-        head: Some(head(&status_line(status), "Require: 100rel\r\nRSeq: 1\r\n", body)),
-        ..resp(at_us, BOB, ALICE, status, 1, "INVITE", body)
-    }
-}
-
-/// §13.2.1's everyday form: the reliable provisional states the answer and
-/// the 2xx repeats it, which is what the RFC admits.
-#[test]
-fn a_second_answer_repeating_the_plan_is_clean() {
-    let msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
-        reliable(2, 183, Some(AUDIO_ANSWER)),
-        resp(3, BOB, ALICE, 200, 1, "INVITE", Some(AUDIO_ANSWER)),
-        req(4, ALICE, BOB, "ACK", 1, Some("bt"), None),
-    ];
-    let out = run(&SecondAnswerRepeatsTheFirst, &msgs);
-    assert_eq!(out.len(), 1, "the 2xx is the one occasion: {out:?}");
-    assert_eq!((out[0].emitter.as_str(), out[0].cseq), (BOB, 1), "the answerer");
-    assert!(matches!(out[0].decision, Decision::Compliant));
-}
-
-/// Early media in an UNRELIABLE provisional states no answer: an
-/// announcement the peer may re-latch on before the callee answers is
-/// RFC 3960's shape, and the 2xx is the dialog's first binding answer.
-#[test]
-fn early_media_in_an_unreliable_provisional_binds_nothing() {
-    let msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
-        resp(2, BOB, ALICE, 183, 1, "INVITE", Some(AUDIO_ANSWER)),
-        resp(3, BOB, ALICE, 200, 1, "INVITE", Some(MOVED_ANSWER)),
-        req(4, ALICE, BOB, "ACK", 1, Some("bt"), None),
-    ];
-    let out = run(&SecondAnswerRepeatsTheFirst, &msgs);
-    assert!(out.is_empty(), "the 2xx is the answer, not a second one: {out:?}");
-}
-
-#[test]
-fn a_second_answer_moving_the_media_is_flagged() {
-    let msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
-        reliable(2, 183, Some(AUDIO_ANSWER)),
-        resp(3, BOB, ALICE, 200, 1, "INVITE", Some(MOVED_ANSWER)),
-        req(4, ALICE, BOB, "ACK", 1, Some("bt"), None),
-    ];
-    let f = violations(&SecondAnswerRepeatsTheFirst, &msgs);
-    assert_eq!(f.len(), 1, "{f:?}");
-    assert_eq!((f[0].anchor, f[0].emitter.as_str()), (2, BOB), "the 2xx, on its sender");
-    let Decision::Violated(Evidence::SecondAnswerDiverged {
-        offer_msg,
-        first_answer_msg,
-        first_plan,
-        second_plan,
-        ..
-    }) = &f[0].decision
-    else {
-        panic!("{:?}", f[0].decision);
-    };
-    assert_eq!((*offer_msg, *first_answer_msg), (0, 1));
-    assert_eq!(
-        first_plan,
-        &vec!["c=IN IP4 10.0.0.2".to_string(), "audio 60788 RTP/AVP 8".to_string()]
-    );
-    assert_eq!(
-        second_plan,
-        &vec!["c=IN IP4 10.0.0.3".to_string(), "audio 41000 RTP/AVP 8".to_string()]
-    );
-}
-
-/// The control the corpus supplies: two forks answering one INVITE carry
-/// two genuinely different answers under two To tags, and neither is a
-/// second answer to the other.
-#[test]
-fn two_forks_answer_one_offer_and_neither_is_a_second_answer() {
-    let msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
-        resp_fork(2, 200, 1, "b1", Some(AUDIO_ANSWER)),
-        resp_fork(3, 200, 1, "b2", Some(WIDER_ANSWER)),
-    ];
-    let out = run(&SecondAnswerRepeatsTheFirst, &msgs);
-    assert!(out.is_empty(), "each fork closes its own dialog: {out:?}");
-}
-
-/// The same two answers folded onto ONE To tag — the collapsed fork the
-/// obligation exists for.
-#[test]
-fn a_collapsed_fork_answering_twice_on_one_dialog_is_flagged() {
-    let msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
-        resp_fork(2, 200, 1, "b1", Some(AUDIO_ANSWER)),
-        resp_fork(3, 200, 1, "b1", Some(WIDER_ANSWER)),
-    ];
-    let f = violations(&SecondAnswerRepeatsTheFirst, &msgs);
-    assert_eq!(f.len(), 1, "{f:?}");
-    assert_eq!(f[0].anchor, 2, "the second 2xx on the one dialog");
-    let Decision::Violated(Evidence::SecondAnswerDiverged { second_plan, .. }) = &f[0].decision
-    else {
-        panic!("{:?}", f[0].decision);
-    };
-    assert_eq!(second_plan.len(), 3, "c= plus two streams: {second_plan:?}");
-}
-
-#[test]
-fn a_retransmitted_answer_is_not_a_second_answer() {
-    let mut msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
-        resp(2, BOB, ALICE, 200, 1, "INVITE", Some(AUDIO_ANSWER)),
-    ];
-    let mut again = msgs[1].clone();
-    again.at_us = 3;
-    again.repeat = true;
-    msgs.push(again);
-    let out = run(&SecondAnswerRepeatsTheFirst, &msgs);
-    assert!(out.is_empty(), "a retransmission states no second answer: {out:?}");
-}
-
-/// A re-INVITE opens a round of its own, so its answer answers THAT offer
-/// and is no second answer to the first round's.
-#[test]
-fn a_re_invite_answer_is_no_second_answer() {
-    let out = run(&SecondAnswerRepeatsTheFirst, &t38_call(None, None));
-    assert!(out.is_empty(), "{out:?}");
-}
-
 // ---- no-new-offer-while-offer-pending ------------------------------
 
 #[test]
@@ -571,11 +431,11 @@ fn a_second_offer_over_an_unanswered_one_is_flagged() {
     let f = violations(&NoNewOfferWhileOfferPending, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!((f[0].anchor, f[0].emitter.as_str()), (1, ALICE));
-    let Decision::Violated(Evidence::OfferWhilePending {
+    let Decision::Violated(Evidence::OfferWhilePending(OfferWhilePending {
         pending_offer_msg,
         pending_offer_cseq,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision);
     };
@@ -593,6 +453,18 @@ fn an_offer_the_agent_only_took_never_blocks_its_own() {
     assert!(violations(&NoNewOfferWhileOfferPending, &msgs).is_empty());
 }
 
+/// A refused offer awaits no answer (RFC 3264 §4): its sender's retry after
+/// the `491` overtakes nothing (RFC 3311 §5.2).
+#[test]
+fn an_offer_retried_after_its_refusal_overtakes_nothing() {
+    let msgs = vec![
+        req(1, ALICE, BOB, "UPDATE", 2, Some("bt"), Some(OFFER_1AUDIO)),
+        resp(2, BOB, ALICE, 491, 2, "UPDATE", None),
+        req(3, ALICE, BOB, "UPDATE", 3, Some("bt"), Some(OFFER_1AUDIO)),
+    ];
+    assert!(violations(&NoNewOfferWhileOfferPending, &msgs).is_empty());
+}
+
 #[test]
 fn a_delayed_offer_in_the_2xx_is_its_senders_own_offer() {
     let msgs = vec![
@@ -604,6 +476,89 @@ fn a_delayed_offer_in_the_2xx_is_its_senders_own_offer() {
     assert_eq!(out.len(), 1, "the 2xx offer is the one occasion: {out:?}");
     assert_eq!(out[0].emitter, BOB);
     assert!(matches!(out[0].decision, Decision::Compliant));
+}
+
+/// alice's PRACK of CSeq 2 acknowledging bob's `RSeq: 1` to her INVITE of
+/// CSeq 1 on the early dialog `to_tag`, carrying `body`.
+fn prack_on(at_us: u64, to_tag: &str, body: Option<&str>) -> Msg {
+    Msg {
+        head: Some(head("PRACK sip:bob@host SIP/2.0", "RAck: 1 1 INVITE\r\n", body)),
+        ..req(at_us, ALICE, BOB, "PRACK", 2, Some(to_tag), body)
+    }
+}
+
+/// alice's PRACK leaves bob's reliable 183 offer unanswered: bob's later
+/// offers, the 2xx's description and a re-INVITE, overtake no offer of his.
+#[test]
+fn an_unanswered_reliable_offer_never_blocks_its_senders_later_offers() {
+    let reinvite = Msg {
+        from_tag: Some("bt".to_string()),
+        to_tag: Some("at".to_string()),
+        ..req(7, BOB, ALICE, "INVITE", 9, Some("at"), Some(AUDIO_OFFER))
+    };
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, None),
+        reliable_1xx(2, 183, 1, Some(AUDIO_OFFER)),
+        prack_on(3, "bt", None),
+        resp(4, BOB, ALICE, 200, 2, "PRACK", None),
+        resp(5, BOB, ALICE, 200, 1, "INVITE", Some(AUDIO_OFFER)),
+        req(6, ALICE, BOB, "ACK", 1, Some("bt"), Some(AUDIO_ANSWER)),
+        reinvite,
+        Msg {
+            from_tag: Some("bt".to_string()),
+            to_tag: Some("at".to_string()),
+            ..resp(8, ALICE, BOB, 200, 9, "INVITE", Some(AUDIO_ANSWER))
+        },
+    ];
+    let out = run(&NoNewOfferWhileOfferPending, &msgs);
+    let bobs: Vec<&Finding> = out.iter().filter(|f| f.emitter == BOB).collect();
+    assert_eq!(bobs.iter().map(|f| f.anchor).collect::<Vec<_>>(), [4, 6], "{out:?}");
+    assert!(bobs.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{out:?}");
+}
+
+/// A copy of alice's answering PRACK the view left unmarked is no offer of
+/// hers: her later re-INVITE offer overtakes nothing, and the PRACK answers
+/// once.
+#[test]
+fn an_unmarked_copy_of_an_answering_prack_is_no_offer() {
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, None),
+        reliable_1xx(2, 183, 1, Some(AUDIO_OFFER)),
+        prack_on(3, "bt", Some(AUDIO_ANSWER)),
+        prack_on(4, "bt", Some(AUDIO_ANSWER)),
+        resp(5, BOB, ALICE, 200, 2, "PRACK", None),
+        resp(6, BOB, ALICE, 200, 1, "INVITE", None),
+        req(7, ALICE, BOB, "ACK", 1, Some("bt"), None),
+        req(8, ALICE, BOB, "INVITE", 3, Some("bt"), Some(T38_OFFER)),
+        resp(9, BOB, ALICE, 200, 3, "INVITE", Some(T38_ANSWER)),
+    ];
+    let out = run(&NoNewOfferWhileOfferPending, &msgs);
+    let alices: Vec<&Finding> = out.iter().filter(|f| f.emitter == ALICE).collect();
+    assert_eq!(alices.iter().map(|f| f.anchor).collect::<Vec<_>>(), [7], "{out:?}");
+    assert!(matches!(alices[0].decision, Decision::Compliant), "{out:?}");
+    let answers: Vec<usize> =
+        run(&AnswerMLineCountMatchesOffer, &msgs).iter().map(|f| f.anchor).collect();
+    assert_eq!(answers, [2, 8], "the PRACK and the re-INVITE's 2xx answer once each");
+}
+
+/// bob offers in a reliable 183 on each of two forks before alice PRACKs
+/// either: each early dialog carries its own session, and neither offer
+/// overtakes the other.
+#[test]
+fn a_reliable_offer_on_each_of_two_forks_overtakes_nothing() {
+    let fork = |at_us, tag: &str| Msg {
+        to_tag: Some(tag.to_string()),
+        ..reliable_1xx(at_us, 183, 1, Some(AUDIO_OFFER))
+    };
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, None),
+        fork(2, "f1"),
+        fork(3, "f2"),
+        prack_on(4, "f1", Some(AUDIO_ANSWER)),
+        prack_on(5, "f2", Some(AUDIO_ANSWER)),
+    ];
+    let out = run(&NoNewOfferWhileOfferPending, &msgs);
+    assert!(out.iter().all(|f| !f.violated()), "{out:?}");
 }
 
 // ---- a description present, unreadable ------------------------------

@@ -1,8 +1,8 @@
 //! Keepalive where one peer refuses the probe.
 //!
 //! The probe belongs to no usage of the dialog (RFC 5057 §5.3). A refusal that
-//! keeps the dialog (503) fails the probe alone: the call stays up and the
-//! next interval probes again. A refusal that destroys the dialog (404, RFC
+//! keeps the dialog (403, 405, 501, 503) fails the probe alone: the call stays
+//! up and the next interval probes again. A refusal that destroys the dialog (404, RFC
 //! 5057 §5.1 Table 1) ends the call at once under the keepalive deadline, by
 //! the refusing leg, both legs BYEd (RFC 3261 §12.2.1.2).
 
@@ -14,14 +14,16 @@ use call::CdrEventType;
 /// The harness keepalive interval.
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
-#[tokio::test(start_paused = true)]
-async fn a_probe_refused_with_503_leaves_the_call_up() {
-    let s = B2buaScene::new("b2bua-keepalive-refused-503").await;
+/// The callee refuses the first probe with `status`, a refusal that keeps the
+/// dialog (RFC 5057 §5.1 Table 1); the next probe is answered and the call
+/// ends on the caller's BYE.
+async fn a_probe_refused_leaves_the_call_up(status: u16, reason: &str) {
+    let s = B2buaScene::new(&format!("b2bua-keepalive-refused-{status}")).await;
     let mut dialog = s.establish().await;
 
     s.h.advance(KEEPALIVE_INTERVAL).await;
     s.alice.receive("OPTIONS").await.respond(200, "OK").await;
-    s.bob.receive("OPTIONS").await.respond(503, "Service Unavailable").await;
+    s.bob.receive("OPTIONS").await.respond(status, reason).await;
 
     // The next interval probes again; both answer.
     s.h.advance(KEEPALIVE_INTERVAL).await;
@@ -32,6 +34,27 @@ async fn a_probe_refused_with_503_leaves_the_call_up() {
     s.hangup(&mut dialog).await;
     settle_until(|| s.b2bua.is_reaped()).await;
     let _report = s.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_probe_refused_with_503_leaves_the_call_up() {
+    a_probe_refused_leaves_the_call_up(503, "Service Unavailable").await;
+}
+
+/// A peer that does not implement OPTIONS in a dialog.
+#[tokio::test(start_paused = true)]
+async fn a_probe_refused_with_405_leaves_the_call_up() {
+    a_probe_refused_leaves_the_call_up(405, "Method Not Allowed").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_probe_refused_with_501_leaves_the_call_up() {
+    a_probe_refused_leaves_the_call_up(501, "Not Implemented").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_probe_refused_with_403_leaves_the_call_up() {
+    a_probe_refused_leaves_the_call_up(403, "Forbidden").await;
 }
 
 #[tokio::test(start_paused = true)]

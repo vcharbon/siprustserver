@@ -84,9 +84,38 @@ impl ActionExecutor<'_> {
                 clear_owed_offer(call, &id);
                 continue;
             }
-            let answer = owed_offer(call, &id).and_then(|offer| self.rejecting_answer(&offer));
+            let answer =
+                owed_offer(call, &id).and_then(|offer| self.rejecting_on_dialog(call, &id, &offer));
             self.send_prack_to_leg(call, fx, &id, answer);
         }
+    }
+
+    /// The answer to `offer`, the offer the provisional `id` carried,
+    /// rejecting every stream (RFC 3264 §6), as it leaves in this stack's own
+    /// PRACK on the responder's dialog: in the session that dialog carries,
+    /// which records it ([`relay::composed_on_dialog`], RFC 3264 §8).
+    fn rejecting_on_dialog(
+        &mut self,
+        call: &mut Call,
+        id: &ProvisionalId,
+        offer: &[u8],
+    ) -> Option<Vec<u8>> {
+        let answer = self.rejecting_answer(offer)?;
+        let dialog = call::helpers::find_leg(call, &id.leg)
+            .and_then(|leg| call::helpers::dialog_with_peer(leg, &id.responder_tag))
+            .map(call::Dialog::id);
+        Some(match dialog {
+            Some(dialog) => relay::composed_on_dialog(
+                call,
+                &id.leg,
+                &dialog,
+                answer,
+                &Method::Prack,
+                Some(offer),
+                self.config.sdp_form.as_ref(),
+            ),
+            None => answer,
+        })
     }
 
     /// PRACK the provisional whose offer the 2xx on `leg_id`'s confirmed
@@ -108,7 +137,7 @@ impl ActionExecutor<'_> {
                 && p.responder == ResponderAck::DeferredToAck
         });
         let Some(id) = id.map(|p| p.id.clone()) else { return };
-        let body = answer.or_else(|| self.rejecting_answer(&offer));
+        let body = answer.or_else(|| self.rejecting_on_dialog(call, &id, &offer));
         self.send_prack_to_leg(call, fx, &id, body);
     }
 
@@ -294,11 +323,11 @@ fn deferred_offer(call: &Call, leg_id: &str) -> Option<(String, call::RSeq, Vec<
     }
 }
 
-/// Whether the provisional `id` carried an offer its dialog still owes the
-/// answer to: a PRACK naming it carries that answer, never an offer of its
-/// own (RFC 3262 §5).
-pub(super) fn owes_prack_answer(call: &Call, id: &ProvisionalId) -> bool {
-    owed_offer(call, id).is_some()
+/// The offer the provisional `id` carried whose answer its dialog still owes:
+/// a PRACK naming it carries that answer, never an offer of its own (RFC 3262
+/// §5). `None` where it owes none.
+pub(super) fn owed_prack_offer(call: &Call, id: &ProvisionalId) -> Option<Vec<u8>> {
+    owed_offer(call, id)
 }
 
 /// The offer the provisional `id` carried is no longer owed by its dialog: a

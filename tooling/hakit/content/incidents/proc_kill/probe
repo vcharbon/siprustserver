@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Not yet until settle_s after the kill, then until every target pod (by name)
+# is Ready. Facts: per pod the container restarts since inject (a restart is
+# the container's own reaction to the loss) and its uid, a new one when the
+# pod was replaced.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+# shellcheck source=timed.sh
+source "$HAKIT_LIB/timed.sh"
+killed="$(hk_state killed_at_ms)"
+[ -n "$killed" ] || hk_die "no kill recorded"
+[ "$(hk_now_ms)" -ge $((killed + HAKIT_PARAM_SETTLE_S * 1000)) ] || exit "$HK_NOT_YET"
+uids="{}"
+while read -r pod _ _; do
+  [ -n "$pod" ] || continue
+  ready="$(kubectl -n "$NS" get pod "$pod" --ignore-not-found -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" || exit "$HK_NOT_YET"
+  [ "$ready" = True ] || exit "$HK_NOT_YET"
+  uid="$(hk_uid "$pod")" || exit "$HK_NOT_YET"
+  uids="$(jq -c --arg p "$pod" --arg u "$uid" '. + {($p): $u}' <<<"$uids")"
+done < <(hk_targets)
+r="$(hk_restarts_since_inject)" || exit "$HK_NOT_YET"
+jq -cn --argjson r "$r" --argjson u "$uids" --argjson at "$(hk_now_ms)" '{restarts: $r, uids: $u, ready_at_ms: $at}'

@@ -1,7 +1,9 @@
 /**
  * Which collectors run for a job and for a batch (ADR-0060 appendix §5, §10),
  * and as which instances. A collector is wired on a lane that has every part
- * it needs and does not exclude it (`[collectors]`); the job's collection
+ * it needs and does not exclude it (`[collectors]`); it is planned on a lane
+ * that wires it and makes one of the checks it answers ({@link isNotCheckedOn},
+ * the lane's `[not_checked]`, a required one included); the job's collection
  * level (`Collection.Settings`) sets each one, a required one `always`. The
  * ones planned here are those set `always`, run over their scope's cells
  * where `at = "after"` and before any call of it where a pre-check
@@ -26,6 +28,7 @@
  * An `on-demand` collector is planned when the site or the CLI asks for it,
  * one instance over the cells it names on one lane ({@link onDemandOf}).
  */
+import { Verification } from "@sip/contracts"
 import * as Result from "effect/Result"
 import * as path from "node:path"
 import * as Collection from "./collection.js"
@@ -33,7 +36,7 @@ import * as Collector from "./collector.js"
 import * as CollectorOrder from "./collector-order.js"
 import type * as CollectorRun from "./collector-run.js"
 import type * as Context from "./context.js"
-import type * as Lanes from "./lanes.js"
+import * as Lanes from "./lanes.js"
 import type * as RigPath from "./rig-path.js"
 
 type Defined = RigPath.Defined<Collector.Collector>
@@ -64,6 +67,66 @@ export const excludes = (lane: Lanes.Loaded, defined: Defined): boolean => laneW
 /** Whether `defined` is wired on `lane`: the lane has every part it needs and does not exclude it. */
 export const isWiredOn = (defined: Defined, lane: Lanes.Loaded): boolean => hasPartsFor(defined, lane) && !excludes(lane, defined)
 
+/** Whether `lane` makes none of `answers`: it states each among the checks it does not make. */
+const makesNoneOf = (answers: ReadonlyArray<string>, lane: Lanes.Loaded): boolean => {
+  const notChecked = Lanes.notCheckedOf(lane)
+  return notChecked.size > 0 && answers.every((name) => notChecked.has(name))
+}
+
+/**
+ * Whether `lane` makes none of the checks `defined`, or its judge, answers
+ * (`Collector.answeredBy`): it is never planned there, a required one
+ * included, its lines `not-checked`.
+ */
+export const isNotCheckedOn = (defined: Defined, lane: Lanes.Loaded): boolean =>
+  makesNoneOf(Collector.answeredBy(defined.manifest), lane)
+
+/** The lines the collector of the path named `name` answers (`Collector.answeredBy`), else the name, which its judge answers. */
+const answersOfName = (rig: RigPath.RigPath, name: string): ReadonlyArray<string> => {
+  const defined = rig.collectors.get(name)
+  return defined === undefined ? [name] : Collector.answeredBy(defined.manifest)
+}
+
+/** The names among `names`, of collectors or judges of `rig`, whose every check `lane` does not make. */
+export const notCheckedNamesOn = (rig: RigPath.RigPath, lane: Lanes.Loaded, names: Iterable<string>): ReadonlyArray<string> =>
+  [...names].filter((name) => makesNoneOf(answersOfName(rig, name), lane))
+
+/** Whether `defined` answers its scope's own lines alone, never a cell's: a pre-check, or a scope-only collector. */
+const answersScopeAlone = (defined: Defined): boolean => defined.manifest.at === "before" || Collector.isScopeOnly(defined.manifest)
+
+/**
+ * Whether the line `name` stands in `scope` as the base answers the lines of
+ * a collector that could not collect (`CollectorRun.notCheckable`): on the
+ * scope of each collector answering it, and on a cell unless each of them
+ * answers its scope alone; a name no collector answers (a judge's, an
+ * in-process gate's) stands on a cell alone.
+ */
+const standsIn = (rig: RigPath.RigPath, name: string, scope: Collector.Scope): boolean => {
+  const sources = [...rig.collectors.values()].filter((defined) => Collector.answeredBy(defined.manifest).includes(name))
+  return scope === "cell"
+    ? sources.length === 0 || !sources.every(answersScopeAlone)
+    : sources.some((defined) => defined.manifest.scope === scope)
+}
+
+/**
+ * The checks every lane of `lanes` does not make whose lines stand in
+ * `scope`, each with the first lane's reason: the names a line of `scope`
+ * reads `not-checked` for, one listed where no line holds it
+ * (`Verification.withNotChecked`). None where `lanes` is empty.
+ */
+export const notCheckedIn = (
+  rig: RigPath.RigPath,
+  lanes: ReadonlyArray<Lanes.Loaded>,
+  scope: Collector.Scope
+): Verification.NotChecked => new Map([...commonOf(lanes)].filter(([name]) => standsIn(rig, name, scope)))
+
+/** The checks every lane of `lanes` does not make, each with the first lane's reason; none where `lanes` is empty. */
+const commonOf = (lanes: ReadonlyArray<Lanes.Loaded>): Verification.NotChecked => {
+  const [first, ...rest] = lanes
+  if (first === undefined) return Verification.CHECKS_ALL
+  return new Map([...Lanes.notCheckedOf(first)].filter(([name]) => rest.every((lane) => Lanes.notCheckedOf(lane).has(name))))
+}
+
 /** Whether `defined` runs because its scope asked for it: named in `asked`, whatever the level sets it. */
 const isAsked = (defined: Defined, asked: ReadonlyArray<string>): boolean => asked.includes(defined.name)
 
@@ -84,7 +147,8 @@ export const plannedOn = (
       .filter((defined) =>
         defined.manifest.scope === scope &&
         (runsOnItsOwn(defined.manifest, settings) || isAsked(defined, asked)) &&
-        isWiredOn(defined, lane)
+        isWiredOn(defined, lane) &&
+        !isNotCheckedOn(defined, lane)
       )
   )
 
@@ -94,31 +158,39 @@ export const paramsOf = (collector: Collector.Collector, lane: Lanes.Loaded | un
   ...(lane === undefined ? {} : laneWiringOf(lane).overrides.get(collector.name))
 })
 
-/** The instance of `defined` named `id`, under `root`, for `lane` over the cells of `lanes`; `onFailure` where it collects only failed cells. */
+/**
+ * The instance of `defined` named `id`, under `root`, for `lane` over the
+ * cells of `over`, every cell of its scope where `lanes` is undefined;
+ * `onFailure` where it collects only failed cells.
+ */
 const instanceOf = (
   defined: Defined,
   id: string,
   label: string,
   scope: CollectorRun.Instance["scope"],
   lane: Lanes.Loaded | undefined,
-  lanes: ReadonlyArray<string> | undefined,
+  over: { readonly loaded: ReadonlyArray<Lanes.Loaded>; readonly lanes: ReadonlyArray<string> | undefined },
   root: string,
   holder: string,
   rig: RigPath.RigPath,
   onFailure: boolean
-): CollectorRun.Instance => ({
-  collector: defined,
-  id,
-  label,
-  scope,
-  lane,
-  lanes,
-  params: paramsOf(defined.manifest, lane),
-  dir: path.join(root, id),
-  holder,
-  judge: defined.manifest.judge === undefined ? undefined : rig.judges.get(defined.manifest.judge),
-  ...(onFailure ? { onFailure } : {})
-})
+): CollectorRun.Instance => {
+  const notChecked = commonOf(over.loaded)
+  return {
+    collector: defined,
+    id,
+    label,
+    scope,
+    lane,
+    lanes: over.lanes,
+    params: paramsOf(defined.manifest, lane),
+    dir: path.join(root, id),
+    holder,
+    judge: defined.manifest.judge === undefined ? undefined : rig.judges.get(defined.manifest.judge),
+    ...(onFailure ? { onFailure } : {}),
+    ...(notChecked.size === 0 ? {} : { notChecked })
+  }
+}
 
 /**
  * `instances` without each `claimed` one (`Collector.isClaimed`) whose
@@ -145,7 +217,7 @@ export const batchPlanOf = (
   settings: Collection.Settings = Collection.STANDARD_SETTINGS
 ): ReadonlyArray<CollectorRun.Instance> =>
   plannedOn(rig, "batch", lane, [], settings).map((defined) =>
-    instanceOf(defined, defined.name, defined.name, "batch", lane, undefined, root, holder, rig, settings(defined.manifest) === "on-failure")
+    instanceOf(defined, defined.name, defined.name, "batch", lane, { loaded: [lane], lanes: undefined }, root, holder, rig, settings(defined.manifest) === "on-failure")
   )
 
 /** What a batch on one lane runs at cell scope (`cell-collectors.ts`). */
@@ -183,7 +255,7 @@ export const cellPlanOf = (
     runs: running.map((defined) => defined.name),
     instancesFor: (cell, dir) =>
       running.map((defined) =>
-        instanceOf(defined, defined.name, `${defined.name} of ${cell}`, "cell", lane, undefined, dir, dir, rig, settings(defined.manifest) === "on-failure")
+        instanceOf(defined, defined.name, `${defined.name} of ${cell}`, "cell", lane, { loaded: [lane], lanes: undefined }, dir, dir, rig, settings(defined.manifest) === "on-failure")
       ),
     unrun: real ? [] : planned.map((defined) => defined.name)
   }
@@ -212,7 +284,7 @@ export const jobPlanOf = (
     const isAskedFor = isAsked(defined, asked)
     const onFailure = !isAskedFor && settings(defined.manifest) === "on-failure"
     const groups = new Map<string, Array<Lanes.Loaded>>()
-    for (const lane of lanes.filter((lane) => isWiredOn(defined, lane))) {
+    for (const lane of lanes.filter((lane) => isWiredOn(defined, lane) && !isNotCheckedOn(defined, lane))) {
       const key = needs.map((kind) => lane.parts.get(kind)!.file).join("\n")
       groups.set(key, [...(groups.get(key) ?? []), lane])
     }
@@ -220,7 +292,7 @@ export const jobPlanOf = (
       const first = needs.length === 0 ? undefined : group[0]
       const id = first === undefined ? name : `${name}-${first.id}`
       const label = first === undefined ? name : `${name} for ${first.id}`
-      const instance = instanceOf(defined, id, label, "job", first, group.map((lane) => lane.id), root, holder, rig, onFailure)
+      const instance = instanceOf(defined, id, label, "job", first, { loaded: group, lanes: group.map((lane) => lane.id) }, root, holder, rig, onFailure)
       planned.push(isAskedFor ? { ...instance, asked: true } : instance)
     }
   }
@@ -269,5 +341,5 @@ export const onDemandOf = (
   const refused = onDemandRefusal(defined, lane, settings)
   if (refused !== undefined) return Result.fail(refused)
   const scope = defined.manifest.scope === "job" ? "job" : "batch"
-  return Result.succeed(instanceOf(defined, name, `${name} on demand`, scope, lane, [lane.id], root, holder, rig, false))
+  return Result.succeed(instanceOf(defined, name, `${name} on demand`, scope, lane, { loaded: [lane], lanes: [lane.id] }, root, holder, rig, false))
 }

@@ -46,17 +46,27 @@ impl Live {
     }
 }
 
-/// The calls ended ok, ended in failure and rejected, from the counts.
-fn ended(g: &Inner) -> (u64, u64, u64) {
+/// The calls that ended, from the counts, by how.
+#[derive(Default)]
+struct Ended {
+    ok: u64,
+    degraded: u64,
+    failed: u64,
+    rejected: u64,
+}
+
+/// The calls ended ok, degraded, in failure and rejected, from the counts.
+fn ended(g: &Inner) -> Ended {
     let (ok, rejected) = (ResultClass::Ok.label(), ResultClass::Rejected.label());
-    g.counts.iter().fold((0, 0, 0), |(o, f, r), ((_, class, _), n)| {
-        if *class == ok {
-            (o + n, f, r)
-        } else if *class == rejected {
-            (o, f, r + n)
-        } else {
-            (o, f + n, r)
+    let degraded = ResultClass::Degraded.label();
+    g.counts.iter().fold(Ended::default(), |mut e, ((_, class, _), n)| {
+        match class {
+            c if *c == ok => e.ok += n,
+            c if *c == degraded => e.degraded += n,
+            c if *c == rejected => e.rejected += n,
+            _ => e.failed += n,
         }
+        e
     })
 }
 
@@ -77,7 +87,7 @@ impl Reporter {
     }
 
     /// The headline figures the reporter holds: elapsed time, calls placed,
-    /// in flight, ended ok, failed and rejected. The rate and the call-outcome
+    /// in flight, ended ok, degraded, failed and rejected. The rate and the call-outcome
     /// counts are the caller's.
     pub fn progress(&self) -> Progress {
         let g = self.inner.lock().unwrap();
@@ -85,7 +95,7 @@ impl Reporter {
     }
 
     pub(super) fn progress_of(&self, g: &Inner) -> Progress {
-        let (ok, failed, rejected) = ended(g);
+        let Ended { ok, degraded, failed, rejected } = ended(g);
         let (received, resent) = retransmissions(g);
         let elapsed_ms = self.ms_since_start(Instant::now());
         Progress {
@@ -94,6 +104,7 @@ impl Reporter {
             placed: self.started.load(std::sync::atomic::Ordering::Relaxed),
             in_flight: self.inflight.load(std::sync::atomic::Ordering::Relaxed),
             ok,
+            degraded,
             failed,
             rejected,
             retransmissions_received: received,
@@ -104,17 +115,18 @@ impl Reporter {
     }
 
     /// Close the time series' current window at now and return it: the calls
-    /// placed, ended ok, failed, and rejected or shed since the last tick, the
+    /// placed, ended ok, degraded, failed, and rejected or shed since the last tick, the
     /// end-to-end latency of the calls ended since, and the late re-answers
     /// since, from `late_answered`: the mux's count so far, the headline's
     /// figure, so the windows sum to it.
     pub fn tick(&self, late_answered: u64) -> SeriesPoint {
         let now_ms = self.ms_since_start(Instant::now());
         let mut g = self.inner.lock().unwrap();
-        let (ok, failed, rejected) = ended(&g);
+        let Ended { ok, degraded, failed, rejected } = ended(&g);
         let totals = Totals {
             placed: self.started.load(std::sync::atomic::Ordering::Relaxed),
             ok,
+            degraded,
             failed,
             rejected: rejected + g.shed.values().sum::<u64>(),
             received: retransmissions(&g).0,

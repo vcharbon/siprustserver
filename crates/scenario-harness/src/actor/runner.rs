@@ -1,8 +1,10 @@
 //! The live per-endpoint state ([`ActorState`]) and the reactor loop
 //! ([`run_actor`]) — the `select!` that races inbound reactions, the goal
-//! cursor, the timed answer, the PRACK give-up, the reject-hop-ACK watch and
-//! the glare retries on ONE task. What each arm DOES lives in its own module:
-//! reactions in [`super::react`]/[`super::response`], goal steps in [`super::drive`].
+//! cursor, the timed answer, the PRACK give-up, the reject-hop-ACK watch, the
+//! glare retries, the held ACKs, finals and PRACKs, the re-ring and the side
+//! acts on ONE task. What each arm DOES lives in its own module: reactions in
+//! [`super::react`]/[`super::response`], goal steps in [`super::drive`], side
+//! acts in [`super::side_acts`].
 //!
 //! The actor drives its endpoint's retransmission ladders on one arm
 //! ([`super::client_retransmit`]): a request until its answer, a final to an
@@ -24,6 +26,7 @@ use super::answers::may_renegotiate;
 use super::delta::AcceptedDeltaPolicy;
 use super::dialog_table::DialogTable;
 use super::drive::drive_goal;
+use super::early_provisionals::EarlyProvisionals;
 use super::ending::Expect;
 use super::endpoint::{ActorSpec, Automatics, CtxFeed, Disposition, MediaState};
 use super::give_up;
@@ -31,11 +34,10 @@ use super::goals::{GoalCursor, GoalStep, RequestKind};
 use super::held_acks::HeldAck;
 use super::ledger::ObligationKey;
 use super::observe::ReceptionObserver;
-use super::originate::{
-    originate_reinvite, originate_update, wait_reinvite_retry, wait_update_retry,
-};
+use super::originate::{originate_reinvite, retry_update, wait_reinvite_retry, wait_update_retry};
 use super::react::{default_react, react_queued};
 use super::script::{goal_arm_enabled, requeue_parked};
+use super::session::DialogKey;
 use super::shared_endpoint::{EndpointHandle, Inbox};
 use super::state::{Observation, ObservedState};
 use crate::realcall::{CallCtx, CallScope, ChallengeResponder};
@@ -88,9 +90,10 @@ pub struct ActorState<'c> {
     pub(super) feed: CtxFeed,
     /// Whether this caller has already seen (and anchored) a >100 provisional.
     pub(super) saw_provisional: bool,
-    /// CSeq numbers of in-dialog re-INVITEs this leg has ANSWERED (200 sent,
-    /// ACK outstanding) — the matching ACK advances the realign sub-flow.
-    pub(super) answered_reinvites: HashSet<u32>,
+    /// The offer/answer rounds open on each dialog: our re-INVITEs and
+    /// UPDATEs awaiting their finals, our offers in a 2xx awaiting the ACK,
+    /// and the peer's re-INVITEs we answered awaiting theirs.
+    pub(super) rounds: super::offer_rounds::OfferRounds,
     /// A reliable-`183` answer (RFC 3262) awaiting the caller's PRACK: the held UAS INVITE
     /// transaction, answered `200` only once the PRACK arrives (MUST-014). `Some` for a
     /// [`Disposition::ReliableAnswer`] leg between its 183 and the PRACK.
@@ -102,11 +105,19 @@ pub struct ActorState<'c> {
     /// A [`Disposition::Held`] callee's initial INVITE server transaction,
     /// rung, used for early-dialog requests and answered by its goals.
     pub(super) held: Option<Box<ServerTxn>>,
-    /// The lost rings this callee sent again ([`super::re_ring`]).
+    /// The lost rings of its held INVITE this callee sent again
+    /// ([`super::re_ring`]).
     pub(super) rerung: usize,
     /// The To-tags of reliable provisionals no PRACK has acknowledged yet,
     /// each with when it was first sent (RFC 3262 §3, [`super::give_up`]).
     pub(super) unpracked: HashMap<String, Instant>,
+    /// The answered INVITE a losing fork's late 200 still owes, and that
+    /// fork's tag: sent once the winner's ACK confirms the leg, so the peer
+    /// meets it as the later dialog whatever the network loses.
+    pub(super) late_loser: Option<Box<(ServerTxn, &'static str)>>,
+    /// The session descriptions this endpoint sent, per dialog. Boxed: the
+    /// endpoint holds its state for the call.
+    pub(super) sessions: Box<super::session::Sessions>,
     /// The early dialogs this callee sent requests on, by local tag: the dialog its 2xx confirms
     /// continues that dialog's CSeq (RFC 3261 §12.2.1.1).
     pub(super) early_dialogs: HashMap<String, Dialog>,
@@ -114,7 +125,7 @@ pub struct ActorState<'c> {
     /// once per fork (C1/E3); a callee answers a second PRACK of one 481 (RFC 3262 §3).
     pub(super) pracked_rseqs: HashSet<(String, u32)>,
     /// A held callee's `RSeq` per early dialog and its held PRACK answers.
-    pub(super) trains: super::provisional::Trains,
+    pub(super) trains: Box<super::provisional::Trains>,
     /// Where the offer of the INVITE transaction rides.
     pub(super) offers: super::offers::Offers,
     /// What this endpoint holds back or refuses, boxed: most calls hold
@@ -127,26 +138,24 @@ pub struct ActorState<'c> {
     /// PRACK arm answers the INVITE only on the WINNER fork's PRACK (a losing
     /// fork's PRACK is 200'd but does not release the 200-to-INVITE).
     pub(super) fork_answer: Option<ForkAnswer>,
-    /// CSeq numbers of the re-INVITEs this caller ORIGINATED whose `reneg`
-    /// sub-flow is not yet advanced: keyed by CSeq, so the 2xx ACK is
-    /// re-derivable and no lost datagram strands it. Empty on non-`reinvite` legs.
-    pub(super) sent_reinvites: HashSet<u32>,
     /// The client transaction of each outstanding originated re-INVITE, by
     /// CSeq, so a non-2xx final (a 491 glare reject) is hop-ACKed (§17.1.1.3).
-    /// Cleared in lockstep with `sent_reinvites` on the 2xx or the 491.
+    /// Cleared with its [`Round::Reinvite`](super::offer_rounds::Round) on the
+    /// 2xx or the 491.
     pub(super) sent_reinvite_txns: HashMap<u32, crate::InDialogTxn>,
     /// A pending §14.1 re-INVITE glare RETRY (C4/S5): set when our re-INVITE
     /// drew a 491, fires after the owner/non-owner dwell to re-originate it.
     pub(super) reinvite_retry: Option<Instant>,
-    /// CSeq numbers of in-dialog UPDATEs we originated awaiting their 200 — an
-    /// OUTSTANDING OFFER (RFC 3311 §5.1). Both this and `sent_reinvites`
-    /// represent an outstanding offer, so an incoming offer-bearing UPDATE or
-    /// re-INVITE while EITHER is non-empty is 491'd (C4/S6 collision).
-    pub(super) sent_updates: HashSet<u32>,
+    /// Whether the re-INVITE that retry re-originates carries an offer, as
+    /// the refused one did.
+    pub(super) reinvite_retry_offers: bool,
     /// A pending UPDATE-collision RETRY (C4/S6): set when our UPDATE drew a 491,
     /// fires after the §14.1-style back-off to re-originate it (UPDATE has no
     /// ACK, so the 491 alone completes its transaction).
     pub(super) update_retry: Option<Instant>,
+    /// The early dialog a held callee's last early UPDATE rode (`None`: the
+    /// INVITE's own tag): where a refused one is re-sent.
+    pub(super) early_update_fork: Option<&'static str>,
     /// C5: a [`Disposition::ReliableAnswerEarlyUpdate`] callee HOLDS the INVITE
     /// 200 across the PRACK, answering it only after an early UPDATE is 200'd
     /// (RFC 3311 §5.1). `true` only for that disposition.
@@ -159,15 +168,18 @@ pub struct ActorState<'c> {
     /// Whether this caller has already stamped the first-OPTIONS-ping feed —
     /// so the looped `options_hold` pings stamp `keepalive_ack` exactly once.
     pub(super) saw_options_200: bool,
+    /// What this endpoint sends beside its call, and what it expects of the
+    /// answers ([`super::side_acts`]).
+    pub(super) side: Box<super::side_acts::Acts>,
     /// The provisional this caller's establishing INVITE awaits (`180`, `183`
     /// once it advertised `Supported: 100rel`): the `expected` of the
     /// incidental `WrongStatus` a shed or reject of that INVITE surfaces.
     pub(super) expected_provisional: u16,
-    /// A sent non-2xx initial-INVITE final whose hop-ACK is outstanding — its
-    /// own `select!` arm closes the `reject-final` obligation on fulfilment.
-    /// At most one per leg (a leg rejects its initial INVITE once, or 487s its
-    /// one CANCELled ring).
-    pub(super) pending_reject_ack: Option<PendingRejectAck>,
+    /// The non-2xx INVITE finals sent whose hop-ACK is outstanding, the
+    /// initial INVITE's and each refused re-INVITE's: their `select!` arm
+    /// closes each one's `reject-final` obligation on its own fulfilment, so a
+    /// refusal sent while an earlier one's ACK is lost leaves both watched.
+    pub(super) pending_reject_acks: Vec<PendingRejectAck>,
     /// The deferred-auth adapter (RFC 3261 §22.2) on this caller's establishing INVITE
     /// ([`CallEnv::challenge_responder`]): a `401`/`407` to it is ACKed, the responder asked for a
     /// credential and the INVITE resent once ([`crate::ClientInvite::ack_and_resend_with_auth`]).
@@ -239,11 +251,11 @@ pub struct ActorState<'c> {
     /// observational — it cannot change the run's outcome. `None` = the hook
     /// is absent and behavior (including message retention) is unchanged.
     pub(super) reception_observer: Option<ReceptionObserver>,
-    /// The distinct To-tags this UAS has emitted >100 provisionals under on
-    /// its pending initial INVITE (`""` = the transaction's default sticky
-    /// tag) — the [`DialogSnapshot::early_dialog_count`] source. Read only
-    /// while an initial-INVITE target is still pending.
-    pub(super) early_provisionals: HashSet<String>,
+    /// The early dialogs this UAS rang on its pending initial INVITE: the
+    /// [`DialogSnapshot::early_dialog_count`] source, read only while an
+    /// initial-INVITE target is still pending, and the instant a re-ring is
+    /// paced from ([`super::re_ring`]).
+    pub(super) early_provisionals: EarlyProvisionals,
     /// The endings the call accepts, for the caller's actor only
     /// ([`Expect::NONE`] for every other): an accepted non-2xx final on the
     /// establishing INVITE ends this actor's call cleanly.
@@ -281,6 +293,8 @@ impl<'c> ActorState<'c> {
         let originates = spec.goals.first().is_some_and(|g| {
             matches!(g.step, GoalStep::Invite { .. } | GoalStep::InviteTemplate { .. })
         }) || matches!(spec.disposition, Disposition::Caller);
+        let side =
+            Box::new(super::side_acts::Acts::new(spec.side_acts, spec.role, &obs, &spec.agent));
         Self {
             role: spec.role,
             agent: spec.agent,
@@ -297,24 +311,29 @@ impl<'c> ActorState<'c> {
             via: spec.via,
             feed: spec.feed,
             saw_provisional: false,
-            answered_reinvites: HashSet::new(),
+            rounds: Default::default(),
             pending_prack_answer: None,
             held_silent: None,
             held: None,
             rerung: 0,
             unpracked: HashMap::new(),
+            late_loser: None,
+            sessions: Box::new(
+                super::session::Sessions::new(spec.media.video(), spec.media.codecs())
+                    .breaking(spec.media.origin_break()),
+            ),
             early_dialogs: HashMap::new(),
             pracked_rseqs: HashSet::new(),
             trains: Default::default(),
-            offers: Default::default(),
+            offers: super::offers::Offers::new(spec.media.bare_final()),
             holds: Box::new(super::answers::Holds::new(spec.answers)),
             reinvite_retries: 0,
             fork_answer: None,
-            sent_reinvites: HashSet::new(),
             sent_reinvite_txns: HashMap::new(),
             reinvite_retry: None,
-            sent_updates: HashSet::new(),
+            reinvite_retry_offers: false,
             update_retry: None,
+            early_update_fork: None,
             hold_for_early_update: matches!(
                 spec.disposition,
                 Disposition::ReliableAnswerEarlyUpdate
@@ -322,8 +341,9 @@ impl<'c> ActorState<'c> {
             early_pracked: false,
             early_updated: false,
             saw_options_200: false,
+            side,
             expected_provisional: 180,
-            pending_reject_ack: None,
+            pending_reject_acks: Vec::new(),
             auth_retries_left: if challenge_responder.is_some() { 1 } else { 0 },
             challenge_responder,
             parked: Vec::new(),
@@ -342,7 +362,7 @@ impl<'c> ActorState<'c> {
             originates,
             delta_policy,
             reception_observer,
-            early_provisionals: HashSet::new(),
+            early_provisionals: EarlyProvisionals::default(),
             accepts: Expect::NONE,
             invite_goal: None,
             failed_goal: None,
@@ -368,26 +388,78 @@ impl<'c> ActorState<'c> {
 
     /// The declared hold for the `ordinal`-th INVITE transaction this actor
     /// originates: a deviation scoped to that ordinal wins over an unscoped one
-    /// (which holds every ACK-to-2xx). `None` = the ACK fires promptly.
+    /// (which holds every ACK-to-2xx). `None` = no timed hold: the ACK fires
+    /// promptly, or never where [`Self::ack_withheld_for`] says so.
     pub(super) fn ack_hold_for(&self, ordinal: usize) -> Option<Duration> {
         let acks = || self.delayed.iter().filter(|d| d.which == sip_message::Automatic::AckTo2xx);
         acks()
             .find(|d| d.invite_ordinal == Some(ordinal))
             .or_else(|| acks().find(|d| d.invite_ordinal.is_none()))
-            .map(|d| Duration::from_millis(d.delay_ms))
+            .and_then(|d| d.delay_ms())
+            .map(Duration::from_millis)
     }
 
-    /// The SDP an INVITE/UPDATE is answered with: this endpoint's media, else the crate default,
-    /// so an answer to an INVITE is never bodyless (RFC 3264 §5), [`MediaState::none`] included.
-    pub(super) fn answer_body(&self) -> &'static str {
-        self.media.answer_sdp().unwrap_or(crate::ANSWER_SDP)
+    /// Whether a declared automatic withholds the ACK to the 2xx of this
+    /// actor's `ordinal`-th originated INVITE (RFC 3261 §13.3.1.4).
+    pub(super) fn ack_withheld_for(&self, ordinal: usize) -> bool {
+        self.delayed.iter().any(|d| {
+            d.which == sip_message::Automatic::AckTo2xx
+                && d.invite_ordinal == Some(ordinal)
+                && d.hold == sip_message::AutomaticHold::Withheld
+        })
+    }
+
+    /// The description this endpoint sends on `dialog` in a response or an
+    /// ACK or PRACK: its answer to `offer`, or, where the request it answers
+    /// made none, its own description as the offer. Out of its media, else the
+    /// crate default, so an answer to an INVITE is never bodyless (RFC 3264
+    /// §5), [`MediaState::none`] included.
+    pub(super) fn answer_to(&mut self, dialog: DialogKey, offer: Option<&[u8]>) -> String {
+        let own = self.media.answer_sdp().unwrap_or(crate::ANSWER_SDP);
+        match offer {
+            Some(offer) => self.sessions.answer(dialog, own, offer),
+            None => self.sessions.offer(dialog, own),
+        }
+    }
+
+    /// The description `uas`'s response under `tag` carries, under its own tag
+    /// where `tag` is `None`.
+    pub(super) fn uas_answer(&mut self, uas: &mut ServerTxn, tag: Option<&str>) -> String {
+        let dialog = DialogKey::of_uas(uas, tag);
+        let offer = uas.request().sdp().map(<[u8]>::to_vec);
+        self.answer_to(dialog, offer.as_deref())
+    }
+
+    /// Whether `uas`'s offer was answered on its dialog and a later exchange
+    /// there changed the session since, so its 2xx carries no description.
+    pub(super) fn answer_superseded(&mut self, uas: &mut ServerTxn) -> bool {
+        let dialog = DialogKey::of_uas(uas, None);
+        uas.request().sdp().is_some_and(|offer| self.sessions.superseded(&dialog, offer))
+    }
+
+    /// The description the held INVITE's response under `fork` carries, under
+    /// the transaction's own tag where `fork` is `None`; `None` with no held
+    /// INVITE.
+    pub(super) fn held_answer(&mut self, fork: Option<&str>) -> Option<String> {
+        let txn = self.held.as_deref_mut()?;
+        let dialog = DialogKey::of_uas(txn, fork);
+        let offer = txn.request().sdp().map(<[u8]>::to_vec);
+        Some(self.answer_to(dialog, offer.as_deref()))
+    }
+
+    /// The offer this endpoint makes on `dialog` in a request of its own: its
+    /// session description, else `fallback`.
+    pub(super) fn reoffer(&mut self, dialog: DialogKey, fallback: &'static str) -> String {
+        let own = self.media.reoffer_sdp().unwrap_or(fallback);
+        self.sessions.reoffer(dialog, own)
     }
 }
 
 /// Drive one endpoint, reacting and progressing its goals in one `select!`, so a goal parked on
-/// a barrier never blocks the reactor. `Ok(())` once the call is torn down and the goals are
-/// exhausted, `Err` on a fatal step naming the pending goal. The state rides boxed: the call-long
-/// future holds a pointer.
+/// a barrier never blocks the reactor. The UA outlives the call: it reacts until the controller's
+/// verdict drops it, so a re-emitted final is consumed and a request re-sent on an ended dialog
+/// answered (RFC 3261 §12.2.2, §15, §17.1.1.3). `Ok(())` once its inbox closes, `Err` on a fatal
+/// step naming the pending goal. The state rides boxed: the call-long future holds a pointer.
 pub async fn run_actor(mut st: Box<ActorState<'_>>) -> Result<(), ActorFailure> {
     match react_until_done(&mut st).await {
         Ok(()) => Ok(()),
@@ -412,11 +484,14 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
     // endpoint — the seat its pump delivers to. Same vocabulary either way.
     let mut inbox = st.inbox.take().unwrap_or_else(|| Inbox::Own(agent.clone()));
     loop {
+        super::side_acts::note_passed_strays(st);
         let give_up_at = give_up::due(st);
         let retransmit_at = st.retransmit_due(); // a request awaiting its answer, or a final its ACK
         let prack_200_at = super::prack_hold::due(st);
         let deferred_at =
             [super::answers::due(st), super::held_pracks::due(st)].into_iter().flatten().min();
+        let re_ring = super::re_ring::next(st);
+        let side_wake = super::side_acts::due(st);
         tokio::select! {
             inbound = inbox.recv_boxed() => {
                 match inbound {
@@ -467,10 +542,9 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // it below `recv_any`, so it never surfaces as an inbound) — close
             // the reject-final obligation. This arm is also the wake that lets
             // the exit check below run once the ledger closes.
-            _ = wait_reject_ack(&agent, &st.pending_reject_ack), if st.pending_reject_ack.is_some() => {
-                if let Some(p) = st.pending_reject_ack.take() {
-                    st.obs.record(Observation::ResponseObserved { key: p.key }, Instant::now());
-                }
+            i = wait_reject_ack(&agent, &st.pending_reject_acks), if !st.pending_reject_acks.is_empty() => {
+                let p = st.pending_reject_acks.remove(i);
+                st.obs.record(Observation::ResponseObserved { key: p.key }, Instant::now());
             }
             // The §14.1 re-INVITE glare retry deadline (C4/S5): re-originate the
             // re-INVITE now the owner/non-owner back-off has elapsed — the peer's
@@ -478,13 +552,14 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // 200'd and the round completes.
             _ = wait_reinvite_retry(&st.reinvite_retry), if st.reinvite_retry.is_some() && may_renegotiate(st) => {
                 st.reinvite_retry = None;
-                Box::pin(originate_reinvite(st)).await?;
+                let offers = st.reinvite_retry_offers;
+                Box::pin(originate_reinvite(st, offers)).await?;
             }
             // The S6 UPDATE-collision retry deadline (C4/S6): re-originate the
             // UPDATE now the peer's colliding offer has cleared.
             _ = wait_update_retry(&st.update_retry), if st.update_retry.is_some() && may_renegotiate(st) => {
                 st.update_retry = None;
-                Box::pin(originate_update(st)).await?;
+                Box::pin(retry_update(st)).await?;
             }
             // A held ACK-to-2xx (a declared delayed automatic) coming due: send
             // it and complete the bookkeeping the hold deferred — the eventual
@@ -502,23 +577,12 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
                 Box::pin(super::answers::fire(st, deferred_at)).await?;
                 Box::pin(super::held_pracks::fire(st, deferred_at)).await?;
             }
-            _ = super::re_ring::wait(&obs, role, st.rerung), if super::re_ring::armed(st) => {
+            _ = super::re_ring::wait(&obs, role, re_ring.as_ref()), if re_ring.is_some() => {
                 Box::pin(super::re_ring::fire(st)).await?;
             }
-        }
-        // An open obligation or a re-INVITE of this leg still unanswered keeps
-        // it REACTIVE through the settle window: the UA outlives the call, so a
-        // re-emitted final is consumed and one crossing the BYE ACKed (RFC 3261
-        // §15, §17.1.1.3). Bounded: the controller's settle ceiling (64·T1)
-        // wins the outer `select!` and drops still-parked actors either way.
-        let settled = obs.all_terminated() && st.goals.is_exhausted() && obs.ledger_closed();
-        if settled
-            && st.sent_reinvites.is_empty()
-            && st.trains.held_200s.is_empty()
-            && st.holds.answered.is_empty()
-            && st.holds.pracks.is_empty()
-        {
-            return Ok(());
+            _ = super::side_acts::wait(&obs, role, side_wake), if side_wake.is_some() => {
+                Box::pin(super::side_acts::fire(st)).await?;
+            }
         }
     }
 }
@@ -532,11 +596,13 @@ async fn wait_timed_answer(pending: Option<&TimedAnswer>) {
     }
 }
 
-/// Park until the pending reject-final's hop-ACK is sighted (or forever if
-/// none) — the fulfilment arm for the obligation [`arm_reject_final`] opened.
-async fn wait_reject_ack(agent: &Agent, pending: &Option<PendingRejectAck>) {
-    match pending {
-        Some(p) => agent.hop_ack_fulfilled(&p.call_id, &p.branch).await,
-        None => std::future::pending().await,
+/// Park until one of the pending reject-finals' hop-ACKs is sighted (forever
+/// if none), and name it by its index — the fulfilment arm for the
+/// obligations [`arm_reject_final`] opened.
+async fn wait_reject_ack(agent: &Agent, pending: &[PendingRejectAck]) -> usize {
+    if pending.is_empty() {
+        return std::future::pending().await;
     }
+    let waits = pending.iter().map(|p| Box::pin(agent.hop_ack_fulfilled(&p.call_id, &p.branch)));
+    futures::future::select_all(waits).await.1
 }

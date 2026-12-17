@@ -200,25 +200,34 @@ fn lost_on_send(request: Vec<u8>, seq: u64) -> Stamped<SignalingNetworkEvent> {
     }
 }
 
-/// §12.2.2 on a lossy wire, at the requester's lane: an in-dialog `method`
-/// stating `extra`, owed a rejection, answered 481. The 481 is excused when
-/// the request's copy was lost on send and the dialog's BYE 2xx came before
-/// the 481: the UAS took a later copy on an ended dialog. With no lost copy,
-/// or no BYE 2xx ahead of the 481, the 481 stays the miss.
-fn a_481_after_the_bye_is_excused_only_behind_a_lost_copy(rule: RuleId, method: &str, extra: &str) {
+/// §12.2.2 at the requester's lane: an in-dialog `method` stating `extra`,
+/// owed a rejection, answered 481. A 481 the UAS sent after its own BYE on
+/// the dialog is no finding at this lane: the request may have crossed that
+/// BYE, or a later copy of it, lost on send, reached the UAS after it. With
+/// no BYE, or the BYE after the 481, the 481 stays the miss, lost copy or
+/// not.
+fn a_481_after_the_uas_s_bye_is_its_answer(rule: RuleId, method: &str, extra: &str) {
     let request = || in_dialog(method, B, "z9hG4bK-n", 2, A, B, extra);
     let bye = || recv(ALICE, in_dialog("BYE", A, "z9hG4bK-b", 1, B, A, ""), SUT, 100);
     let bye_ok = || sent(ALICE, resp_with(200, 1, "BYE", "z9hG4bK-b", ""), SUT, 101);
     let refused = |seq| recv(ALICE, resp_with(481, 2, method, "z9hG4bK-n", ""), SUT, seq);
 
-    let behind_a_lost_copy = vec![lost_on_send(request(), 1), bye(), bye_ok(), refused(600)];
-    let excused = owed_rejection(rule, request(), behind_a_lost_copy);
-    assert!(excused.is_empty(), "the 481 answered a later copy: {excused:?}");
+    let answered = [
+        ("a crossing", vec![bye(), bye_ok(), refused(600)]),
+        ("behind a lost copy", vec![lost_on_send(request(), 1), bye(), bye_ok(), refused(600)]),
+    ];
+    for (case, then) in answered {
+        let found = owed_rejection(rule, request(), then);
+        assert!(found.is_empty(), "{case}: the 481 answered an ended dialog: {found:?}");
+    }
 
     let unexplained = [
-        ("no lost copy", vec![bye(), bye_ok(), refused(600)]),
-        ("no BYE", vec![lost_on_send(request(), 1), refused(600)]),
-        ("the BYE after the 481", vec![lost_on_send(request(), 1), refused(50), bye(), bye_ok()]),
+        ("no BYE", vec![refused(600)]),
+        ("no BYE behind a lost copy", vec![lost_on_send(request(), 1), refused(600)]),
+        ("the BYE after the 481", vec![refused(50), bye(), bye_ok()]),
+        ("the BYE after the 481 behind a lost copy", {
+            vec![lost_on_send(request(), 1), refused(50), bye(), bye_ok()]
+        }),
     ];
     for (case, then) in unexplained {
         let found = owed_rejection(rule, request(), then);
@@ -229,8 +238,8 @@ fn a_481_after_the_bye_is_excused_only_behind_a_lost_copy(rule: RuleId, method: 
 }
 
 #[test]
-fn a_481_to_an_unsupported_require_after_the_bye_is_excused_only_behind_a_lost_copy() {
-    a_481_after_the_bye_is_excused_only_behind_a_lost_copy(
+fn a_481_to_an_unsupported_require_after_the_uas_s_bye_is_its_answer() {
+    a_481_after_the_uas_s_bye_is_its_answer(
         RuleId::UnsupportedExtension420,
         "INFO",
         "Require: frobnicate\r\n",
@@ -238,12 +247,107 @@ fn a_481_to_an_unsupported_require_after_the_bye_is_excused_only_behind_a_lost_c
 }
 
 #[test]
-fn a_481_to_an_unrecognised_method_after_the_bye_is_excused_only_behind_a_lost_copy() {
-    a_481_after_the_bye_is_excused_only_behind_a_lost_copy(
+fn a_481_to_an_unrecognised_method_after_the_uas_s_bye_is_its_answer() {
+    a_481_after_the_uas_s_bye_is_its_answer(RuleId::UnsupportedMethod405Allow, "FROBNICATE", "");
+}
+
+/// §12.2.2 at the requester's lane, the requester's own BYE behind its
+/// in-dialog `method` stating `extra`, answered 481 after the BYE's 2xx. The
+/// UAS took the request before the BYE and owed the rejection, unless the
+/// request's copy was lost on send: a later copy then reached a UAS that held
+/// the dialog ended.
+fn a_481_after_the_requester_s_bye_is_excused_only_behind_a_lost_copy(
+    rule: RuleId,
+    method: &str,
+    extra: &str,
+) {
+    let request = || in_dialog(method, B, "z9hG4bK-n", 2, A, B, extra);
+    let bye = || sent(ALICE, in_dialog("BYE", B, "z9hG4bK-b", 3, A, B, ""), SUT, 100);
+    let bye_ok = || recv(ALICE, resp_with(200, 3, "BYE", "z9hG4bK-b", ""), SUT, 101);
+    let refused = || recv(ALICE, resp_with(481, 2, method, "z9hG4bK-n", ""), SUT, 600);
+
+    let behind_a_lost_copy = vec![lost_on_send(request(), 1), bye(), bye_ok(), refused()];
+    let excused = owed_rejection(rule, request(), behind_a_lost_copy);
+    assert!(excused.is_empty(), "a later copy met the ended dialog: {excused:?}");
+
+    let found = owed_rejection(rule, request(), vec![bye(), bye_ok(), refused()]);
+    assert_eq!(found.len(), 1, "no lost copy: {found:?}");
+    assert_eq!((found[0].lane.as_str(), found[0].charged.as_deref()), (ALICE, Some(SUT)));
+    assert!(found[0].detail.contains("got 481"), "{}", found[0].detail);
+}
+
+#[test]
+fn a_481_to_an_unsupported_require_after_the_requester_s_bye_is_excused_only_behind_a_lost_copy() {
+    a_481_after_the_requester_s_bye_is_excused_only_behind_a_lost_copy(
+        RuleId::UnsupportedExtension420,
+        "INFO",
+        "Require: frobnicate\r\n",
+    );
+}
+
+#[test]
+fn a_481_to_an_unrecognised_method_after_the_requester_s_bye_is_excused_only_behind_a_lost_copy() {
+    a_481_after_the_requester_s_bye_is_excused_only_behind_a_lost_copy(
         RuleId::UnsupportedMethod405Allow,
         "FROBNICATE",
         "",
     );
+}
+
+/// §12.2.2 where the requester's lane records its re-sends: the request's
+/// copy lost on send, its re-send delivered after her own BYE left, so the
+/// UAS took it on an ended dialog and owed it the 481. A re-send delivered
+/// before the BYE reached a UAS that still held the dialog, and the 481 is
+/// charged.
+#[test]
+fn a_481_behind_a_lost_copy_is_excused_only_where_its_re_send_left_after_the_bye() {
+    for (rule, method, extra) in [
+        (RuleId::UnsupportedExtension420, "INFO", "Require: frobnicate\r\n"),
+        (RuleId::UnsupportedMethod405Allow, "FROBNICATE", ""),
+    ] {
+        let request = || in_dialog(method, B, "z9hG4bK-n", 2, A, B, extra);
+        let re_sent = |seq| re_emit(ALICE, request(), SUT, seq);
+        let call = |re_sent: Stamped<SignalingNetworkEvent>| {
+            let mut then = vec![lost_on_send(request(), 1), re_sent];
+            then.extend([
+                sent(ALICE, in_dialog("BYE", B, "z9hG4bK-b", 3, A, B, ""), SUT, 100),
+                recv(ALICE, resp_with(200, 3, "BYE", "z9hG4bK-b", ""), SUT, 101),
+                recv(ALICE, resp_with(481, 2, method, "z9hG4bK-n", ""), SUT, 600),
+            ]);
+            then.sort_by_key(|s| s.seq);
+            owed_rejection(rule, request(), then)
+        };
+        let excused = call(re_sent(150));
+        assert!(excused.is_empty(), "{rule}: the re-send met the ended dialog: {excused:?}");
+        let found = call(re_sent(50));
+        assert_eq!(found.len(), 1, "{rule}: the re-send met a live dialog: {found:?}");
+        assert_eq!((found[0].lane.as_str(), found[0].charged.as_deref()), (ALICE, Some(SUT)));
+        assert!(found[0].detail.contains("got 481"), "{rule}: {}", found[0].detail);
+    }
+}
+
+/// §12.2.2: a dialog ends where the UAS takes the BYE, not where its first
+/// copy left. The request's re-send reached the UAS ahead of every delivered
+/// copy of a BYE whose first copy was lost on send, so the UAS held the dialog
+/// and the 481 is charged.
+#[test]
+fn a_481_is_charged_where_the_re_send_beat_a_bye_whose_first_copy_was_lost() {
+    let rule = RuleId::UnsupportedMethod405Allow;
+    let request = || in_dialog("FROBNICATE", B, "z9hG4bK-n", 2, A, B, "");
+    let bye = || in_dialog("BYE", B, "z9hG4bK-b", 3, A, B, "");
+    let then = vec![
+        lost_on_send(request(), 1),
+        sent(ALICE, bye(), SUT, 100),
+        lost_send(ALICE, bye(), SUT, 101),
+        re_emit(ALICE, request(), SUT, 150),
+        re_emit(ALICE, bye(), SUT, 200),
+        recv(ALICE, resp_with(200, 3, "BYE", "z9hG4bK-b", ""), SUT, 201),
+        recv(ALICE, resp_with(481, 2, "FROBNICATE", "z9hG4bK-n", ""), SUT, 600),
+    ];
+    let found = owed_rejection(rule, request(), then);
+    assert_eq!(found.len(), 1, "the re-send reached the UAS before any BYE copy: {found:?}");
+    assert_eq!((found[0].lane.as_str(), found[0].charged.as_deref()), (ALICE, Some(SUT)));
+    assert!(found[0].detail.contains("got 481"), "{}", found[0].detail);
 }
 
 /// A request whose copy is lost on send still owes its rejection: the
@@ -290,6 +394,31 @@ fn a_bare_415_and_a_bare_421_are_flagged_on_their_sender() {
     let listed =
         vec![sent(SUT, resp_with(421, 1, "INVITE", "z9hG4bK-i", "Require: 100rel\r\n"), ALICE, 0)];
     assert!(live(RuleId::UnsupportedExtension421).check_positioned(&listed).is_empty());
+}
+
+/// §21.4.2 at the sender: the lane that SENT a bare 401 to an in-dialog request
+/// is charged; one carrying its challenge, or answering an initial INVITE, is
+/// not.
+#[test]
+fn a_bare_in_dialog_401_is_flagged_on_its_sender() {
+    let update = recv(SUT, req("UPDATE", "z9hG4bK-u", 2, Some("bt")), ALICE, 0);
+    let bare =
+        vec![update.clone(), sent(SUT, resp_with(401, 2, "UPDATE", "z9hG4bK-u", ""), ALICE, 1)];
+    let out = live(RuleId::ChallengeCarriesAuthenticate).check_positioned(&bare);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, SUT);
+    assert!(out[0].1.contains("WWW-Authenticate"), "{}", out[0].1);
+
+    let challenge = "WWW-Authenticate: Digest realm=\"b\", nonce=\"n\"\r\n";
+    let carried =
+        vec![update, sent(SUT, resp_with(401, 2, "UPDATE", "z9hG4bK-u", challenge), ALICE, 1)];
+    assert!(live(RuleId::ChallengeCarriesAuthenticate).check_positioned(&carried).is_empty());
+
+    let initial = vec![
+        recv(SUT, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0),
+        sent(SUT, resp_with(401, 1, "INVITE", "z9hG4bK-i", ""), ALICE, 1),
+    ];
+    assert!(live(RuleId::ChallengeCarriesAuthenticate).check_positioned(&initial).is_empty());
 }
 
 /// §11.2 gates at the sender of the 2xx.

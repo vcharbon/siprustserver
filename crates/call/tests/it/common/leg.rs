@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use super::dialog::arb_dialog;
 use super::records::{arb_message_ring, arb_ring};
 use super::request_record::arb_invite_record;
-use super::sdp_session::arb_sdp_session;
+use super::sdp_session::{arb_sdp_facts, arb_sdp_session};
 use super::{arb_ext, arb_tag, arb_uri};
 
 fn arb_remote_info() -> impl Strategy<Value = RemoteInfo> {
@@ -45,7 +45,7 @@ pub(super) fn arb_leg() -> BoxedStrategy<Leg> {
             proptest::option::of(any::<bool>()),
         ),
         arb_message_ring(),
-        arb_sdp_session(),
+        (arb_sdp_session(), arb_sdp_facts()),
         (proptest::option::of((0usize..4).prop_map(AttemptId)), arb_ring()),
     )
         .prop_map(
@@ -58,7 +58,7 @@ pub(super) fn arb_leg() -> BoxedStrategy<Leg> {
                 (local_uri, remote_uri, invite_request_uri, contact),
                 (ext, kind, adopted, in_session_timer),
                 messages,
-                sdp_session,
+                (sdp_session, sdp_facts),
                 (attempt, ring),
             )| Leg {
                 leg_id,
@@ -79,6 +79,7 @@ pub(super) fn arb_leg() -> BoxedStrategy<Leg> {
                 ring,
                 messages,
                 sdp_session,
+                sdp_facts,
             },
         )
         .boxed()

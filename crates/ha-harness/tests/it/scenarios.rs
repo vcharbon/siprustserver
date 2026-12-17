@@ -239,6 +239,7 @@ async fn watermark_survives_remove_readd() {
     assert_eq!(w_after_3, ha_harness::Watermark::new(1, 3), "B tailed 3");
 
     // Remove A from B's membership → puller parks, W retained.
+    cl.cut("A", "B");
     cl.node("B").remove_peer("A");
     cl.advance(ms(100)).await;
     assert_eq!(
@@ -254,6 +255,13 @@ async fn watermark_survives_remove_readd() {
     }
 
     // Re-add A → reconnect from retained W=(1,3), pull only the 2 deltas.
+    cl.advance(ms(100)).await;
+    assert_eq!(
+        cl.node("B").flow_watermark("A", ha_harness::Partition::Bak),
+        w_after_3,
+        "nothing tailed while parked"
+    );
+    cl.reconnect("A", "B");
     cl.node("B").add_peer(ha_harness::Peer::new("A", "A"));
     cl.advance(secs(1)).await;
     for i in 0..5 {

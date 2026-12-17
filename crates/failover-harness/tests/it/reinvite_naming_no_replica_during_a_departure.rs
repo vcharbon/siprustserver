@@ -1,6 +1,7 @@
 //! **A re-INVITE that names no call here while its primary's departure is in
 //! progress.** The call's replica never reached the backup when its primary
-//! died and left the membership set; the caller's re-INVITE fails over to the
+//! died and left the membership set, and the survivor's stream confirmed the
+//! departure; the caller's re-INVITE fails over to the
 //! survivor, which finds no call and answers 481 (RFC 3261 §12.2.2). The
 //! replica then lands, as a pull that lagged behind the death lands it, and a
 //! copy of the re-INVITE that crossed the 481 arrives. Answered as a stateless
@@ -13,7 +14,7 @@
 
 use std::time::Duration;
 
-use failover_harness::{FailoverHarness, PartitionRole};
+use failover_harness::{FailoverHarness, PartitionRole, PeerLink};
 use sip_message::Method;
 
 use crate::away_backup_support::answered_with;
@@ -48,6 +49,12 @@ async fn a_reinvite_naming_no_replica_during_a_departure_absorbs_its_copy() {
         w_b1.call_bgen(primary, "b1", &call_ref).expect("its backup version"),
     );
     let hydrated_before = kill_announced(&mut fh, &mut w_b1, &w_b2, "b1", &proxy).await;
+    let departed = fh
+        .pump_until(Duration::from_millis(100), Duration::from_secs(10), async || {
+            w_b2.peer_link("b1") == PeerLink::Parked
+        })
+        .await;
+    assert!(departed, "the survivor's stream from the dead primary confirms its departure");
 
     let mut reinvite = call.dialog.reinvite(Some(REOFFER)).await;
     reinvite.expect(481).await;
