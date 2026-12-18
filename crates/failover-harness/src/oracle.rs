@@ -54,6 +54,10 @@ pub struct Observation {
     /// Per UA, the CSeqs of the B2BUA's keepalive OPTIONS it answered, by the
     /// From tag of their dialog.
     keepalives: [BTreeMap<String, BTreeSet<u32>>; 2],
+    /// Per UA, the From and To tags of each keepalive it answered.
+    keepalive_dialogs: [BTreeSet<(String, String)>; 2],
+    /// Per UA, the From and To tags of each other datagram it observed.
+    dialogs: [BTreeSet<(String, String)>; 2],
 }
 
 impl Observation {
@@ -65,6 +69,8 @@ impl Observation {
     /// it into the previous token when it is that datagram again (a rung).
     /// Returns whether a token was appended.
     pub fn resp(&mut self, who: Who, r: &SipResponse) -> bool {
+        let tags = (r.from().tag().unwrap_or_default(), r.to().tag().unwrap_or_default());
+        self.dialogs[who as usize].insert((tags.0.to_string(), tags.1.to_string()));
         let tok = response_token(r.status(), r.cseq().seq());
         self.observe(who, r.image(), tok)
     }
@@ -76,6 +82,8 @@ impl Observation {
     /// was appended.
     pub fn req(&mut self, who: Who, r: &SipRequest) -> bool {
         let from = r.from().tag().unwrap_or_default();
+        let to = r.to().tag().unwrap_or_default();
+        self.dialogs[who as usize].insert((from.to_string(), to.to_string()));
         let none = BTreeSet::new();
         let keepalives = self.keepalives[who as usize].get(from).unwrap_or(&none);
         let tok = request_token(
@@ -91,7 +99,19 @@ impl Observation {
     /// CSeq kept apart, a repeat of it counted once.
     pub fn keepalive(&mut self, who: Who, r: &SipRequest) {
         let from = r.from().tag().unwrap_or_default().to_string();
-        self.keepalives[who as usize].entry(from).or_default().insert(r.cseq().seq());
+        let to = r.to().tag().unwrap_or_default().to_string();
+        self.keepalives[who as usize].entry(from.clone()).or_default().insert(r.cseq().seq());
+        self.keepalive_dialogs[who as usize].insert((from, to));
+    }
+
+    /// A keepalive `who` answered whose tags name no dialog its other
+    /// datagrams carried, either way round: a re-minted tag.
+    fn stray_keepalive(&self, who: Who) -> Option<&(String, String)> {
+        let dialogs = &self.dialogs[who as usize];
+        self.keepalive_dialogs[who as usize].iter().find(|(from, to)| {
+            let reversed = (to.clone(), from.clone());
+            !dialogs.contains(&(from.clone(), to.clone())) && !dialogs.contains(&reversed)
+        })
     }
 
     /// How many keepalives `who` answered.
@@ -143,6 +163,12 @@ pub fn assert_transparent(cell: &str, baseline: &Observation, variant: &Observat
         let (uncut, cut) = (baseline.keepalive_count(who), variant.keepalive_count(who));
         if let Some(why) = count_difference(uncut, cut, shift) {
             panic!("[{cell}] TRANSPARENCY VIOLATION in {who:?}'s keepalives: {why}");
+        }
+        if let Some((from, to)) = variant.stray_keepalive(who) {
+            panic!(
+                "[{cell}] TRANSPARENCY VIOLATION in {who:?}'s keepalives: from={from} to={to} \
+                 names no dialog of its other datagrams"
+            );
         }
     }
     assert_eq!(
@@ -386,6 +412,17 @@ mod tests {
     fn a_keepalive_brought_earlier_by_the_reclaim_folds() {
         let (base, variant) = bye_behind_a_keepalive();
         assert_eq!(base.bob, variant.bob, "the BYE's CSeq is net of the keepalive");
+        assert_transparent("self", &base, &variant, Shift::Reclaimed);
+    }
+
+    /// A keepalive whose To tag the failover re-minted fails.
+    #[test]
+    #[should_panic(expected = "names no dialog of its other datagrams")]
+    fn a_keepalive_with_a_reminted_tag_fails_the_oracle() {
+        let (base, mut variant) = bye_behind_a_keepalive();
+        let reminted = toward_bob("OPTIONS", 2).image().to_vec();
+        let reminted = String::from_utf8(reminted).unwrap().replace("tag=btag", "tag=other");
+        variant.keepalive(Who::Bob, &request(&reminted));
         assert_transparent("self", &base, &variant, Shift::Reclaimed);
     }
 
