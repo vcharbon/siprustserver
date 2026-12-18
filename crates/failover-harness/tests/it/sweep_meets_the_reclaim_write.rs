@@ -45,7 +45,7 @@ const CAROL: &str = "127.0.0.1:5061";
 const BOB: &str = "127.0.0.1:5070";
 
 /// The rate of each stream from the restarted worker to the backup: the
-/// reclaim write (3.7 KB framed) takes 2.7 ms to leave, so it lands 4 ms after
+/// reclaim write (3.9 KB framed) takes 2.9 ms to leave, so it lands 4 ms after
 /// the generation's first `Noop` on the millisecond clock.
 const WRITE_BEHIND_THE_NOOP_BYTES_PER_SEC: u64 = 1_375_000;
 
