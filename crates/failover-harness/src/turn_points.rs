@@ -129,6 +129,9 @@ pub struct TurnPoints {
     /// How long each worker holds a rider the outbox released before it sends
     /// it, by ordinal.
     rider_pace: Mutex<BTreeMap<String, std::time::Duration>>,
+    /// How long each worker's takeover holds between its read of the replica
+    /// and its copy's mark, by ordinal.
+    takeover_read_pace: Mutex<BTreeMap<String, std::time::Duration>>,
 }
 
 /// A source of places in the order of the run's recorded messages.
@@ -186,6 +189,13 @@ impl TurnPoints {
     /// duration of a sweep over a large partition.
     pub fn pace_sweep(&self, holds: &[std::time::Duration]) {
         *locked(&self.sweep_pace) = holds.to_vec();
+    }
+
+    /// From now on each takeover on `node` holds `hold` between its read of the
+    /// replica and its copy's mark, as a busy node's awaits stretch it. A zero
+    /// `hold` lets takeovers run on.
+    pub fn pace_takeover_read(&self, node: &str, hold: std::time::Duration) {
+        locked(&self.takeover_read_pace).insert(node.to_string(), hold);
     }
 
     /// From now on `node` holds each rider its outbox released `hold` before
@@ -405,6 +415,11 @@ impl TurnProbe for TurnPoints {
 
     fn rider_step(&self, node: &str, _call_ref: &str) -> Option<Hold> {
         let hold = locked(&self.rider_pace).get(node).copied()?;
+        (!hold.is_zero()).then(|| Box::pin(tokio::time::sleep(hold)) as Hold)
+    }
+
+    fn takeover_read(&self, node: &str, _call_ref: &str) -> Option<Hold> {
+        let hold = locked(&self.takeover_read_pace).get(node).copied()?;
         (!hold.is_zero()).then(|| Box::pin(tokio::time::sleep(hold)) as Hold)
     }
 

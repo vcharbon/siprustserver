@@ -159,6 +159,12 @@ pub trait TurnProbe: Send + Sync {
         None
     }
 
+    /// Called by a takeover of `call_ref` on `node` once it read the replica
+    /// and before the copy is served and marked; `Some` holds it there.
+    fn takeover_read(&self, _node: &str, _call_ref: &str) -> Option<Hold> {
+        None
+    }
+
     /// Called on `node` once the outbox released a rider of `call_ref` (what
     /// the router sends behind a call's write outside a handler turn), before
     /// it is sent; `Some` holds it there, and the call's later entries wait
@@ -220,6 +226,17 @@ impl TurnProbes {
             return;
         };
         if let Some(hold) = probe.release_step(node, call_ref) {
+            hold.await;
+        }
+    }
+
+    /// Report that a takeover of `call_ref` on `node` read the replica and wait
+    /// out the hold, if any.
+    pub(crate) async fn takeover_read(&self, node: &str, call_ref: &str) {
+        let Some(probe) = &self.0 else {
+            return;
+        };
+        if let Some(hold) = probe.takeover_read(node, call_ref) {
             hold.await;
         }
     }

@@ -181,7 +181,11 @@ pub(super) async fn materialise_after(
         };
     }
     let read = match origin {
-        Origin::Takeover => ctx.state.peek_replica(call_ref).await,
+        Origin::Takeover => {
+            let read = ctx.state.peek_replica(call_ref).await;
+            ctx.turn_probe.takeover_read(&ctx.config.self_ordinal, call_ref).await;
+            read
+        }
         Origin::Reclaim | Origin::Park => ctx.state.peek_reclaimable(call_ref).await,
     };
     let (Enveloped { mut call, topology }, skew_offset_ms) = match read {

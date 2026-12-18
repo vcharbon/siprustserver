@@ -74,9 +74,13 @@ const RESTARTED_GEN: u64 = 2;
 const AT_ONCE: Duration = Duration::ZERO;
 /// The write lands between the sweep's first call and its second.
 const ACROSS_THE_WRITE: Duration = Duration::from_millis(3);
-/// The write lands at the instant the sweep takes its first call: the copy is
-/// read before the write and marked after it, so the write finds no mark.
+/// The write lands at the instant the sweep takes its first call.
 const AT_THE_WRITE: Duration = Duration::from_millis(4);
+/// The sweep takes its first call before the write lands.
+const BEFORE_THE_WRITE: Duration = Duration::from_millis(2);
+/// How long the take holds between its read of the copy and the copy's mark:
+/// the write lands inside, so it finds no mark.
+const READ_ACROSS_THE_WRITE: Duration = Duration::from_millis(5);
 const PAST_THE_WRITE: Duration = Duration::from_millis(30);
 const FAR_PAST_THE_WRITE: Duration = Duration::from_millis(500);
 
@@ -85,6 +89,12 @@ const FAR_PAST_THE_WRITE: Duration = Duration::from_millis(500);
 /// after, every copy stands down, and the worker alone ends each call, one final
 /// and one CDR each.
 async fn ringing_calls(name: &str, per_call: Duration, copies: u64) {
+    ringing_calls_read_over(name, per_call, Duration::ZERO, copies).await;
+}
+
+/// [`ringing_calls`], each take holding `read_hold` between its read of the
+/// copy and the copy's mark.
+async fn ringing_calls_read_over(name: &str, per_call: Duration, read_hold: Duration, copies: u64) {
     let mut p = place(name, Callee::Ringing).await;
     let deadline = replicated_deadline(&p).await;
 
@@ -101,6 +111,7 @@ async fn ringing_calls(name: &str, per_call: Duration, copies: u64) {
 
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     p.fh.turn_points().pace_sweep(&[Duration::ZERO, per_call]);
+    p.fh.turn_points().pace_takeover_read("b2", read_hold);
     p.fh.black_hole("b1");
     p.fh.mark("b1", None, "crash", "the process dies, its address answers no connect");
     p.w_b1.crash();
@@ -143,7 +154,13 @@ async fn a_sweep_across_the_reclaim_write_stops_after_its_first_copy() {
 
 #[tokio::test(start_paused = true)]
 async fn a_sweep_at_the_reclaim_write_stands_its_one_copy_down() {
-    ringing_calls("sweep-ringing-at-the-write", AT_THE_WRITE, 1).await;
+    ringing_calls_read_over(
+        "sweep-ringing-at-the-write",
+        BEFORE_THE_WRITE,
+        READ_ACROSS_THE_WRITE,
+        1,
+    )
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
