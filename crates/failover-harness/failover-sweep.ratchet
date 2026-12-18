@@ -10,7 +10,8 @@
 # copy ended, and the non-2xx a copy owes a caller the dead primary answered
 # §4; a deviation no row of the window table covers, a Guaranteed cell that
 # fires a row, and a Guaranteed cell that departs from the uncut run for a
-# race no exception of losing one worker covers, §11; a PRACK, an owed ACK
+# race no exception of losing one worker covers, and a call never accepted at
+# the strike that does not fail fast, §11; a PRACK, an owed ACK
 # or an in-dialog request left unanswered §2; a 2xx repeat routed through the
 # other owner §8; and any other finding of a split cell §7. The cause of a
 # Guaranteed cell's departure from the uncut run opens with `uncut`.
@@ -20,6 +21,10 @@ guaranteed basic/applied/backup-killed 18
 guaranteed basic/applied/primary-killed 18
 guaranteed basic/applied/primary-killed-unannounced 18
 guaranteed basic/applied/primary-rebooted 18
+guaranteed basic-45ms/applied/backup-killed 18
+guaranteed basic-45ms/applied/primary-killed 18
+guaranteed basic-45ms/applied/primary-killed-unannounced 18
+guaranteed basic-45ms/applied/primary-rebooted 18
 guaranteed cancel/applied/backup-killed 15
 guaranteed cancel/applied/primary-killed 15
 guaranteed cancel/applied/primary-killed-unannounced 15
@@ -99,3 +104,10 @@ reinvite/applied/primary-killed-unannounced/t7-applied ADR-0055 §2  # uncut: th
 
 # The cells that fail outright, at either level, with no row to take the
 # finding.
+
+# applied, a replication link delayed each way: a call never accepted at the
+# strike that does not fail fast.
+basic-45ms/applied/primary-killed-unannounced/t1-logged ADR-0055 §11  # new call: the INVITE's write, in flight when the primary dies, never reaches the backup; the caller's retransmissions reach the backup, which holds no copy and answers none of them, no 100 and no 5xx, until the caller's Timer B
+basic-45ms/applied/primary-killed/t1-logged ADR-0055 §11  # new call: the INVITE's write, in flight when the primary dies, never reaches the backup; the caller's retransmissions reach the backup, which holds no copy and answers none of them, no 100 and no 5xx, until the caller's Timer B
+basic-60ms/applied/primary-killed-unannounced/t1-logged ADR-0055 §11  # new call: the INVITE's write, in flight when the primary dies, never reaches the backup; the caller's retransmissions reach the backup, which holds no copy and answers none of them, no 100 and no 5xx, until the caller's Timer B
+basic-60ms/applied/primary-killed/t1-logged ADR-0055 §11  # new call: the INVITE's write, in flight when the primary dies, never reaches the backup; the caller's retransmissions reach the backup, which holds no copy and answers none of them, no 100 and no 5xx, until the caller's Timer B

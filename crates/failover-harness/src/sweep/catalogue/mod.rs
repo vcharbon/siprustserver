@@ -62,6 +62,29 @@ impl SweepShape for Basic {
     }
 }
 
+/// A plain call whose replication streams between its two owners are delayed
+/// `one_way_ms` each way. Under the 100 ms sync cap, 45 ms keeps the round
+/// trip within 90 % of the cap, where a kill leaves an accepted call
+/// Guaranteed; 60 ms takes it past, where every cell is Degraded.
+pub struct DelayedBasic {
+    pub id: &'static str,
+    pub one_way_ms: u64,
+}
+
+impl SweepShape for DelayedBasic {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+
+    fn scenario(&self) -> Box<dyn ActorScenario> {
+        Basic.scenario()
+    }
+
+    fn replication_delay_ms(&self) -> u64 {
+        self.one_way_ms
+    }
+}
+
 /// The caller's CANCEL once the callee rings (RFC 3261 §9.1): the callee's
 /// 487 ends the call unanswered.
 pub struct Cancel;

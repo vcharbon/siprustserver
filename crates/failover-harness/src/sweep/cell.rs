@@ -5,7 +5,9 @@
 //! model invariants and the tier gate when the harness drops; here, the
 //! parties' verdict, no node holding anything of the call, no limiter set
 //! left, its CDR count and the shape's check of every CDR. A Guaranteed cell
-//! fires no row, and the evidence rule ends none of its calls.
+//! fires no row, and the evidence rule ends none of its calls. A call whose
+//! caller had heard nothing at the strike may fail, with no CDR, only as a
+//! new call fails fast ([`new_call`]).
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -19,7 +21,8 @@ use scenario_harness::realcall::CallCtx;
 use sip_net_testkit::CaptureIndex;
 
 use super::aftermath::Aftermath;
-use super::parties::{self, Parties};
+use super::new_call;
+use super::parties::{self, Parties, ALICE};
 use super::uncut::Observed;
 use super::window::{self, Windows};
 use super::SweepShape;
@@ -63,6 +66,12 @@ pub struct CellReport {
     pub bound_passed_on: Vec<String>,
     /// What the parties observed and the CDRs the call left.
     pub observed: Observed,
+    /// The caller had heard no response when the incident struck: its call
+    /// was never accepted, and a new call fails fast ([`new_call`]).
+    pub unaccepted: bool,
+    /// How an unaccepted call broke the new-call rule; `None` when it held,
+    /// or the call was accepted.
+    pub new_call_departure: Option<String>,
 }
 
 impl CellReport {
@@ -96,6 +105,12 @@ pub async fn run_cell(
     }
     let parties = Parties::bind(&cluster.fh, &shape.shared_callees()).await;
     let placement = cluster.place_next_call(&parties.alice, PRIMARY);
+    let primary_addr = cluster.node(&placement.primary).sip_addr();
+    let delay = shape.replication_delay_ms();
+    if delay > 0 {
+        cluster.fh.delay(&placement.primary, &placement.backup, delay);
+        cluster.fh.delay(&placement.backup, &placement.primary, delay);
+    }
     let turn_points = cluster.fh.turn_points().clone();
     let mut reached = cut.map(|c| turn_points.arm(c.at));
 
@@ -108,6 +123,7 @@ pub async fn run_cell(
 
     let mut verdict = None;
     let mut struck = None;
+    let mut unaccepted = false;
     let mut aftermath = Aftermath::default();
     let mut call_ref: Option<String> = None;
     let mut settled = Duration::ZERO;
@@ -119,6 +135,8 @@ pub async fn run_cell(
                 reached = None;
                 let held = held.expect("the turn points keep the arm");
                 let cut = cut.expect("armed");
+                let alice = ALICE.parse().expect("alice's address");
+                unaccepted = !new_call::accepted(cluster.fh.sip_entries(), alice);
                 let strike = strike(&mut cluster, &placement, cut, held);
                 if goal_drop_row(strike, level).is_some() {
                     ctx.accept_clean_ends();
@@ -181,7 +199,15 @@ pub async fn run_cell(
         &shape.shared_callees(),
         &cdrs,
     );
-    let mut cell = CellReport { tier: cluster.fh.tier(), observed, ..CellReport::default() };
+    let mut cell =
+        CellReport { tier: cluster.fh.tier(), observed, unaccepted, ..CellReport::default() };
+    if unaccepted {
+        let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
+        let silence =
+            !new_call::reached_another_worker(cluster.fh.sip_entries(), &workers, primary_addr);
+        cell.new_call_departure = new_call::difference(&cell.observed, "alice", silence);
+    }
+    let fails_fast = unaccepted && cell.new_call_departure.is_none();
     for pass in turn_points.all_bound_passes() {
         if !cell.bound_passed_on.contains(&pass.node) {
             cell.bound_passed_on.push(pass.node);
@@ -204,6 +230,11 @@ pub async fn run_cell(
             if !verdict.is_success() {
                 match outcome_row(strike, level, &facts, &verdict, &obs) {
                     Some(row) => cell.fire(row),
+                    None if fails_fast => {}
+                    None if unaccepted => failures.push(format!(
+                        "the parties failed: {}",
+                        cell.new_call_departure.as_deref().unwrap_or_default()
+                    )),
                     None => {
                         failures.push(format!("the parties failed: {verdict:?} {:?}", ctx.notes()))
                     }
@@ -217,6 +248,7 @@ pub async fn run_cell(
             match cdr_row(strike, level, cdrs.len()) {
                 Ok(Some(row)) => cell.fire(row),
                 Ok(None) => {}
+                Err(()) if fails_fast && cdrs.is_empty() => {}
                 Err(()) => failures.push(format!("the call left {} CDRs", cdrs.len())),
             }
         }

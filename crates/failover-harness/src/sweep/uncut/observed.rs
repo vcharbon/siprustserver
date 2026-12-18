@@ -108,6 +108,42 @@ impl Observed {
         }
         observed
     }
+
+    /// The statuses `party` was sent for its first INVITE, in delivery
+    /// order, each distinct datagram once: the transaction of the first
+    /// INVITE response it was delivered.
+    pub(crate) fn initial_invite_answers(&self, party: &str) -> Vec<u16> {
+        let seen = self.parties.get(party).map_or(&[][..], Vec::as_slice);
+        let status = |s: &Seen| match s.kind {
+            Kind::Response(status) if s.method == "INVITE" => Some(status),
+            _ => None,
+        };
+        let Some(first) = seen.iter().find(|s| status(s).is_some()) else {
+            return Vec::new();
+        };
+        seen.iter()
+            .filter(|s| s.call_id == first.call_id && s.cseq == first.cseq)
+            .filter_map(status)
+            .collect()
+    }
+
+    /// A run whose `party` was sent `statuses` for its INVITE, and nothing
+    /// else.
+    #[cfg(test)]
+    pub(crate) fn with_invite_answers(party: &str, statuses: &[u16]) -> Observed {
+        let seen = statuses.iter().map(|&status| Seen {
+            kind: Kind::Response(status),
+            call_id: "c1".into(),
+            cseq: 1,
+            method: "INVITE".into(),
+            from_tag: "a".into(),
+            to_tag: String::new(),
+            reliable: false,
+        });
+        let mut observed = Observed::default();
+        observed.parties.insert(party.to_string(), seen.collect());
+        observed
+    }
 }
 
 /// The callee role each datagram delivered to bob's shared address belongs

@@ -32,6 +32,7 @@ mod aftermath;
 mod answered;
 pub mod catalogue;
 mod cell;
+mod new_call;
 mod parties;
 mod ratchet;
 pub mod report;
@@ -82,6 +83,12 @@ pub trait SweepShape: Send + Sync {
 
     /// Adjust the call's environment (its dwells) before the parties play.
     fn call_env(&self, _env: &mut CallEnv<'_>) {}
+
+    /// The delay in ms of each replication stream between the call's two
+    /// owners, each way, from the call's placement on: none by default.
+    fn replication_delay_ms(&self) -> u64 {
+        0
+    }
 
     /// Whether the shape is cut by a split that never heals
     /// ([`Incident::Split`]): a representative few are, to check that the
@@ -138,7 +145,9 @@ pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
 
 /// The finding of a cell that passed every other check and stands in the
 /// Guaranteed tier, struck by `incident`, whose parties or CDRs depart from
-/// the uncut run's beyond what losing one worker may add ([`uncut`]).
+/// the uncut run's beyond what losing one worker may add ([`uncut`]). A call
+/// never accepted at the strike that departs is held to failing fast
+/// instead ([`new_call`]).
 fn uncut_finding(
     name: &str,
     incident: Incident,
@@ -148,7 +157,10 @@ fn uncut_finding(
     if measured.tier != Some(Tier::Guaranteed) {
         return None;
     }
-    let found = uncut::differences(uncut, &measured.observed, incident);
+    let mut found = uncut::differences(uncut, &measured.observed, incident);
+    if measured.unaccepted && !found.is_empty() {
+        found = measured.new_call_departure.iter().cloned().collect();
+    }
     let heads: Vec<&str> = found.iter().filter_map(|f| f.lines().next()).collect();
     (!found.is_empty()).then(|| {
         format!(
