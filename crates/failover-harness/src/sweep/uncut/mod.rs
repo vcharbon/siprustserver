@@ -20,6 +20,9 @@
 //! - two CDRs of one incarnation, or none when the dead worker had not
 //!   published it.
 //!
+//! A cell where a service deadline expired between an unannounced kill and
+//! the takeover is not compared at all (the sweep's `service_deadline`).
+//!
 //! A party's transcript is every datagram delivered to it
 //! ([`observed`]), read as [`transcript`] does.
 

@@ -21,11 +21,11 @@ use scenario_harness::realcall::CallCtx;
 use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 
 use super::aftermath::Aftermath;
-use super::new_call;
 use super::parties::{self, Parties, ALICE};
 use super::uncut::Observed;
 use super::window::{self, Windows};
 use super::SweepShape;
+use super::{new_call, service_deadline};
 use crate::cluster::Cluster;
 use crate::incident::Incident;
 use crate::roles::Placement;
@@ -75,6 +75,10 @@ pub struct CellReport {
     /// Every SIP datagram of the run, kept only for a cell run with its
     /// report.
     pub entries: Vec<RecordedSipEntry>,
+    /// A service deadline of the shape expired between an unannounced kill
+    /// and the takeover ([`service_deadline`]): the cell is not compared
+    /// with the uncut run.
+    pub deadline_in_the_takeover: bool,
 }
 
 impl CellReport {
@@ -128,6 +132,9 @@ pub async fn run_cell(
     let mut verdict = None;
     let mut struck = None;
     let mut unaccepted = false;
+    // The last datagram sent before the strike, the strike's instant on the
+    // capture's clock.
+    let mut struck_ms = 0;
     let mut aftermath = Aftermath::default();
     let mut call_ref: Option<String> = None;
     let mut settled = Duration::ZERO;
@@ -140,7 +147,9 @@ pub async fn run_cell(
                 let held = held.expect("the turn points keep the arm");
                 let cut = cut.expect("armed");
                 let alice = ALICE.parse().expect("alice's address");
-                unaccepted = !new_call::accepted(cluster.fh.sip_entries(), alice);
+                let entries = cluster.fh.sip_entries();
+                struck_ms = entries.iter().map(|e| e.sent_ms).max().unwrap_or(0);
+                unaccepted = !new_call::accepted(entries, alice);
                 let strike = strike(&mut cluster, &placement, cut, held);
                 if goal_drop_row(strike, level).is_some() {
                     ctx.accept_clean_ends();
@@ -210,6 +219,18 @@ pub async fn run_cell(
         let silence =
             !new_call::reached_another_worker(cluster.fh.sip_entries(), &workers, primary_addr);
         cell.new_call_departure = new_call::difference(&cell.observed, "alice", silence);
+    }
+    let unannounced = cut.is_some_and(|c| c.incident == Incident::PrimaryKilledUnannounced);
+    if let Some(after) = shape.service_deadline().filter(|_| unannounced && struck.is_some()) {
+        let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
+        cell.deadline_in_the_takeover = service_deadline::expired_in_the_takeover(
+            cluster.fh.sip_entries(),
+            &workers,
+            primary_addr,
+            cluster.proxy.addr(),
+            struck_ms,
+            after,
+        );
     }
     let fails_fast = unaccepted && cell.new_call_departure.is_none();
     if report {
