@@ -62,8 +62,9 @@ pub(super) async fn end_diverged(
     end_from(ctx, call_ref, &live.call, union, now_ms).await;
 }
 
-/// The other owner's ending copy `ending`, ranked higher than the `live`
-/// copy it diverged from, ends the call over the union of both: when a
+/// The other owner's ending copy `ending`, which diverged from the `live`
+/// copy and ranks higher, or is the primary's and contains the takeover copy
+/// `live`, ends the call over the union of both: when a
 /// callee dialog only this node holds is still up — one `ending` lacks, or
 /// holds less far along — or a request only this node relays or holds is
 /// still open, this node's teardown ends it and the call discharges once it
