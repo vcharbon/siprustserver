@@ -607,6 +607,15 @@ struct Wire {
 
 /// Spawn the per-direction delivery actor for `src → dst` and return its
 /// staging sender + inbound receiver + shared fault state.
+///
+/// Each staged item is assigned an **absolute** delivery deadline
+/// ([`arrival`]: its departure plus the delay, never before the item ahead of
+/// it) so FIFO is preserved AND a single coarse `tokio::time::advance` past
+/// several deadlines lets the actor drain every now-ready item in one wake —
+/// cooperative with the 100 ms-chunk paused-clock harness, unlike a
+/// one-sleep-per-wake loop. (A test that never `recv`s must still yield once
+/// after the advance so the woken actor is scheduled; `recv` itself provides
+/// that yield.)
 fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire {
     let dir = shared.dir(src, dst);
     let view = Arc::new(WireView::new(shared.clone(), src, dst));
@@ -617,15 +626,6 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
     let view_actor = view.clone();
     let shared_actor = shared.clone();
     tokio::spawn(async move {
-        // One delivery actor per direction. Each staged item is assigned an
-        // **absolute** delivery deadline ([`arrival`]: its departure plus the
-        // delay, never before the item ahead of it) so FIFO is preserved AND a
-        // single coarse `tokio::time::advance` past several deadlines lets the
-        // actor drain every now-ready item in one wake — cooperative with the
-        // 100 ms-chunk paused-clock harness, unlike a one-sleep-per-wake loop.
-        // (A test that never `recv`s must still yield once after the advance
-        // so the woken actor is scheduled; `recv` itself provides that yield.)
-        //
         // Items carry their deadline, stamped at the poll that takes them off
         // the staging queue; a `Delay` fault governs the items stamped after
         // it. The delay, the hold and the death are each read at their site —

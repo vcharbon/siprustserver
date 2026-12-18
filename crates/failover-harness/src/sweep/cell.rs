@@ -94,7 +94,10 @@ impl CellReport {
 /// `report` keeps the cell's unified report under `target/seq-reports/`, and
 /// its capture in what it measured.
 /// What it measured lands in `measured` before any check. Returns the turns
-/// the call took at its primary. Panics on any finding.
+/// the call took at its primary. Panics on any finding. The run ends once
+/// the cluster stays clear for a whole step: what a party sent as the
+/// cluster forgot the call (a hop ACK, a stray's answer) has landed, no
+/// party's final awaits its ACK and no party's request its answer.
 pub async fn run_cell(
     shape: &dyn SweepShape,
     name: &str,
@@ -173,10 +176,6 @@ pub async fn run_cell(
                 let call = call_ref.get_or_insert_with(|| first_call(&cluster, name));
                 let clear = cluster.is_clear_of(call).await;
                 let pending = aftermath.pending();
-                // A cluster clear for a whole step: what a party sent as the
-                // cluster forgot the call (a hop ACK, a stray's answer) has
-                // landed, no party's final awaits its ACK and no party's
-                // request its answer.
                 let quiet = clear
                     && reached.is_none()
                     && !pending
