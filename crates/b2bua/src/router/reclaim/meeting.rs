@@ -94,6 +94,7 @@ pub(in crate::router) async fn meet_live(
             let diverged =
                 matches!(met, Met::Diverged) && live.call.state == CallModelState::Active;
             if diverged && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
+                ctx.metrics.bump_repl_copies_diverged();
                 return;
             }
             if incoming.call.state == CallModelState::Terminated {
