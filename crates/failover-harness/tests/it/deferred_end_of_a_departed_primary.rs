@@ -21,8 +21,8 @@
 use std::time::Duration;
 
 use failover_harness::{
-    assert_call_fully_over, assert_call_fully_released, cdrs_for, cookie_field, total_cdrs_for,
-    FailoverHarness, ReplicatedB2buaSut, WorkerHealth,
+    assert_call_fully_over, assert_call_fully_released, cdrs_for, cookie_field,
+    terminated_calls_for, total_cdrs_for, FailoverHarness, ReplicatedB2buaSut, WorkerHealth,
 };
 
 use crate::discharged_call_dropped_by_its_primary::{establish, Established};
@@ -121,6 +121,9 @@ async fn an_end_reconciled_by_a_primary_that_departs_before_its_delete_lands_is_
     for cdr in &cdrs {
         assert_eq!(cdr.incarnation, incarnation, "both CDRs name the call's one incarnation");
     }
+    let calls = terminated_calls_for(&[primary, backup], &call_ref);
+    let behind: Vec<&str> = calls.iter().map(|c| c.incarnation()).collect();
+    assert_eq!(behind, [incarnation.as_str(); 2], "each CDR's terminated call is the call");
     drop(proxy);
 }
 

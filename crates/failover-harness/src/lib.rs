@@ -112,6 +112,14 @@ pub fn cdrs_for(nodes: &[&ReplicatedB2buaSut], call_ref: &str) -> Vec<b2bua::cdr
         .collect()
 }
 
+/// The terminated calls behind [`cdrs_for`], in the same order.
+pub fn terminated_calls_for(nodes: &[&ReplicatedB2buaSut], call_ref: &str) -> Vec<call::Call> {
+    nodes
+        .iter()
+        .flat_map(|n| n.terminated_calls().into_iter().filter(|c| c.call_ref == call_ref))
+        .collect()
+}
+
 /// A limiter lease outliving the replica TTL (`reboot_budget_sec`, 600 s): a
 /// set a crashed primary never releases is freed by the backup's reap or the
 /// reborn primary's reclaim, never by the lease, so a cell proves the release

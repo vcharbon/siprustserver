@@ -9,23 +9,34 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::time::Instant;
 
-use b2bua::cdr::{CdrRecord, CdrWriter, InMemoryCdrWriter};
+use b2bua::cdr::{CdrRecord, CdrWriter};
+use b2bua_harness::terminated::{TerminatedCalls, TerminatedCallsWriter};
 use call::Call;
 
 use super::super::ReplicatedB2buaSut;
 
-/// A worker's CDR records, and the records its incarnations wrote once their
-/// sink's close began, dropped.
-#[derive(Clone, Default)]
+/// A worker's CDR records, each beside the terminated `Call` it was built
+/// from, and the records its incarnations wrote once their sink's close
+/// began, dropped.
+#[derive(Clone)]
 pub(crate) struct NodeCdr {
-    records: InMemoryCdrWriter,
+    records: TerminatedCallsWriter,
     dropped: Arc<AtomicU64>,
+}
+
+impl Default for NodeCdr {
+    fn default() -> Self {
+        Self {
+            records: TerminatedCallsWriter::new(TerminatedCalls::default()),
+            dropped: Arc::default(),
+        }
+    }
 }
 
 impl NodeCdr {
     /// The records written.
     pub(crate) fn snapshot(&self) -> Vec<CdrRecord> {
-        self.records.snapshot()
+        self.records.records()
     }
 
     /// The sink a new incarnation writes through, open.
@@ -68,5 +79,11 @@ impl ReplicatedB2buaSut {
     /// dropped as a worker's sink drops them.
     pub fn cdrs_dropped_at_close(&self) -> u64 {
         self.cdr.dropped.load(Ordering::SeqCst)
+    }
+
+    /// The terminated calls behind [`cdr_records`](Self::cdr_records), one per
+    /// record in the same order, whole: what another CDR format is encoded from.
+    pub fn terminated_calls(&self) -> Vec<Call> {
+        self.cdr.records.terminated_calls().unwrap_or_default()
     }
 }
