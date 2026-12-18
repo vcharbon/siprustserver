@@ -532,25 +532,22 @@ async fn a_copys_answer_before_the_primary_is_routable_is_relayed_to_the_primary
     settle(r, name).await;
 }
 
-/// How late the restarted primary's writes reach the backup: past the
-/// instant the primary is routable and the callee answers.
-const RECLAIM_LAG: Duration = Duration::from_millis(1_000);
-
 /// The callee answers once the primary is routable but before its reclaim
 /// write is applied at the backup: the 2xx reaches the primary, whose parked
 /// call it arms; the copy stands down when the write lands. The caller gets
-/// its 200 from the primary alone.
+/// its 200 from the primary alone. The primary's writes to the backup are
+/// held from before its restart until after the answer, then released.
 #[tokio::test(start_paused = true)]
 async fn a_copys_dialled_invite_answered_inside_the_reclaim_lag_is_answered_by_the_primary() {
     let name = "copys-dialled-invite-answered-inside-the-reclaim-lag";
     let mut r = ringing_at_the_copy(name).await;
     let (pri, bak) = (r.pri_ord.clone(), if r.pri_ord == "b1" { "b2" } else { "b1" });
-    r.fh.delay(&pri, bak, RECLAIM_LAG.as_millis() as u64);
+    r.fh.hold_writes(&pri, bak);
     primary_returns(&mut r).await;
     assert!(r.copy().serves(&r.call_ref), "the reclaim write has not reached the copy yet");
 
     // The paused runtime drains the 2xx's turn at the primary, and the parked
-    // call's arming before it, before `answer` returns; the delayed reclaim
+    // call's arming before it, before `answer` returns; the held reclaim
     // write is still on the link to the copy.
     let (_dialog, mut bob_dialog) = answer(&mut r).await;
     answered_by_the_primary_alone(&r);
