@@ -4,7 +4,7 @@
 
 use std::net::SocketAddr;
 
-use repl_net_testkit::Fault;
+use repl_net_testkit::{Fault, LinkRate};
 
 use super::FailoverHarness;
 
@@ -49,6 +49,21 @@ impl FailoverHarness {
         let (src, dst) = (self.repl_listen(from), self.repl_listen(to));
         self.repl_sim.apply_fault(Fault::Delay { src, dst, ms });
         self.mark(from, Some(to), "delay", &format!("{ms}ms on {src} → {dst}"));
+    }
+
+    /// Carry every replication stream from `from` to `to`, present and future,
+    /// in that direction, over one link of `bytes_per_sec`, as a slow link
+    /// does: a frame lands its transit delay after its last byte left, behind
+    /// every byte queued before it, so frames a node sends together land
+    /// spread by their sizes. The sender's buffer is unbounded: no send
+    /// waits, only arrivals spread. Names each ordinal's current incarnation;
+    /// lifted by [`heal`](Self::heal). Tampers the run. Marker.
+    pub fn rate(&mut self, from: &str, to: &str, bytes_per_sec: u64) {
+        self.tamper();
+        let (src, dst) = (self.repl_listen(from), self.repl_listen(to));
+        let rate = LinkRate { bytes_per_sec, buffer_bytes: u64::MAX };
+        self.repl_sim.apply_fault(Fault::Rate { src, dst, rate });
+        self.mark(from, Some(to), "rate", &format!("{bytes_per_sec} B/s on {src} → {dst}"));
     }
 
     /// Hold delivery on every replication stream from `from` to `to`, present
