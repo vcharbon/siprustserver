@@ -22,33 +22,34 @@ pub struct LinkRate {
 
 /// One wire direction's link: the instant its last queued byte leaves.
 pub(super) struct Link {
-    rate: LinkRate,
     drained_at: Mutex<Instant>,
 }
 
-impl Link {
-    pub(super) fn new(rate: LinkRate) -> Self {
-        Self { rate, drained_at: Mutex::new(Instant::now()) }
-    }
-
+impl LinkRate {
     /// How long `bytes` take to leave.
-    fn time_of(&self, bytes: u64) -> Duration {
-        let nanos = u128::from(bytes) * 1_000_000_000 / u128::from(self.rate.bytes_per_sec.max(1));
+    fn time_of(self, bytes: u64) -> Duration {
+        let nanos = u128::from(bytes) * 1_000_000_000 / u128::from(self.bytes_per_sec.max(1));
         Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
     }
+}
 
-    /// Queue a frame of `bytes`: wait while more than the buffer is queued
-    /// ahead of it, then queue it and return the instant its last byte
-    /// leaves. Cancelled while waiting, it queues nothing.
-    pub(super) async fn queue(&self, bytes: usize) -> Instant {
+impl Link {
+    pub(super) fn new() -> Self {
+        Self { drained_at: Mutex::new(Instant::now()) }
+    }
+
+    /// Queue a frame of `bytes` at `rate`: wait while more than the buffer
+    /// is queued ahead of it, then queue it and return the instant its last
+    /// byte leaves. Cancelled while waiting, it queues nothing.
+    pub(super) async fn queue(&self, rate: LinkRate, bytes: usize) -> Instant {
         let ahead = *self.drained_at.lock().unwrap();
-        let buffer = self.time_of(self.rate.buffer_bytes);
+        let buffer = rate.time_of(rate.buffer_bytes);
         if let Some(room_at) = ahead.checked_sub(buffer).filter(|at| *at > Instant::now()) {
             tokio::time::sleep_until(room_at).await;
         }
         let mut drained_at = self.drained_at.lock().unwrap();
         let start = (*drained_at).max(Instant::now());
-        *drained_at = start + self.time_of(u64::try_from(bytes).unwrap_or(u64::MAX));
+        *drained_at = start + rate.time_of(u64::try_from(bytes).unwrap_or(u64::MAX));
         *drained_at
     }
 }

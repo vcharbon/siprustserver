@@ -148,15 +148,18 @@ struct DirState {
     /// Woken when any of the above flip (or a window slot frees), so a
     /// stalled/parked actor — or a `block`ed writer — re-checks.
     wake: Notify,
-    /// The direction's link, when the fabric or a [`Fault::Rate`] on this
-    /// wire gives it a byte rate.
-    link: Mutex<Option<Arc<Link>>>,
+    /// The direction's link: when its bytes leave, at the rate it has.
+    link: Link,
+    /// The direction's byte rate, from the fabric or a [`Fault::Rate`] on
+    /// this wire.
+    rate: Mutex<Option<LinkRate>>,
 }
 
 impl DirState {
     fn new(delay_ms: u64, drop_on_overflow: bool, cap: usize, rate: Option<LinkRate>) -> Self {
         Self {
-            link: Mutex::new(rate.map(|rate| Arc::new(Link::new(rate)))),
+            link: Link::new(),
+            rate: Mutex::new(rate),
             delay_ms: AtomicU64::new(delay_ms.max(1)),
             stalled: AtomicBool::new(false),
             cut: AtomicBool::new(false),
@@ -189,6 +192,8 @@ struct NodeFault {
     served_stalled: bool,
     /// Every wire in the direction dies; a reopened one dies once attributed.
     cut: bool,
+    /// Each wire in the direction carries its bytes at this rate.
+    rate: Option<LinkRate>,
 }
 
 struct ListenerHandle {
@@ -224,9 +229,6 @@ struct SimShared {
     /// read by every wire through its [`WireView`], so they reach streams that
     /// run between an ephemeral local and a listener.
     node_faults: Mutex<BTreeMap<Pair, NodeFault>>,
-    /// The link a [`Fault::Rate`] put between two declared endpoints, keyed
-    /// by the owner pair: every stream in that direction shares its bytes.
-    node_links: Mutex<BTreeMap<Pair, Arc<Link>>>,
     /// Live in-flight frame count (across all delivery actors) — harness
     /// introspection, mirrors sip-net's `in_flight`.
     in_flight: AtomicI64,
@@ -375,7 +377,6 @@ impl SimulatedReplicationNetwork {
                 endpoints: Mutex::new(BTreeMap::new()),
                 stream_owner: Mutex::new(BTreeMap::new()),
                 node_faults: Mutex::new(BTreeMap::new()),
-                node_links: Mutex::new(BTreeMap::new()),
                 in_flight: AtomicI64::new(0),
                 black_holes: Mutex::new(BTreeSet::new()),
                 black_hole_lifted: Notify::new(),
@@ -577,11 +578,10 @@ impl WireView {
         self.shared.node_fault_on(self.owners())
     }
 
-    /// The link a frame on this wire leaves through: the owner pair's
+    /// The byte rate a frame on this wire leaves at: the owner pair's
     /// ([`Fault::Rate`] between declared endpoints) over the wire's own.
-    fn link(&self, dir: &DirState) -> Option<Arc<Link>> {
-        let node = self.shared.node_links.lock().unwrap().get(&self.owners()).cloned();
-        node.or_else(|| dir.link.lock().unwrap().clone())
+    fn rate(&self, dir: &DirState) -> Option<LinkRate> {
+        self.node_fault().rate.or_else(|| *dir.rate.lock().unwrap())
     }
 
     fn partitioned(&self) -> bool {

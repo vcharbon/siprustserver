@@ -52,8 +52,8 @@ impl FailoverHarness {
     }
 
     /// Carry every replication stream from `from` to `to`, present and future,
-    /// in that direction, over one link of `bytes_per_sec`, as a slow link
-    /// does: a frame lands its transit delay after its last byte left, behind
+    /// in that direction, at `bytes_per_sec` each, as a slow link does: a
+    /// frame lands its transit delay after its last byte left, behind
     /// every byte queued before it, so frames a node sends together land
     /// spread by their sizes. The sender's buffer is unbounded: no send
     /// waits, only arrivals spread. Names each ordinal's current incarnation;
