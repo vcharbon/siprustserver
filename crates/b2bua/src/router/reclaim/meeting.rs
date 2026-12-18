@@ -119,8 +119,7 @@ pub(in crate::router) async fn meet_live(
                 release_call(ctx, call_ref, ReleaseKind::StandDown).await;
             }
             FlushDirection::Forward => {
-                let ends_here = ending && live.call.state == CallModelState::Active;
-                if ends_here && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
+                if ending && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
                     return;
                 }
                 play_on(ctx, call_ref, live, taken, now_ms).await;
