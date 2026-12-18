@@ -3,8 +3,11 @@
 //! between the kill and the takeover, and the answer it waited for may reach
 //! the survivor only on its sender's next retransmission. A cell whose call
 //! had such a deadline fall inside that span is not compared with the uncut
-//! run; the call ends or continues cleanly, as every cell's rules judge.
+//! run, and its parties may drop their goals: the call ends or continues
+//! cleanly, as every other rule of the cell judges. A deadline armed at the
+//! INVITE's first provisional is read from the INVITE, a few ms early.
 
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -17,9 +20,10 @@ use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 const T2: Duration = Duration::from_secs(4);
 
 /// Whether a deadline `after` an INVITE starting a dialog, sent by a worker
-/// through `proxy` (its first send), fell inside [`struck_ms`, takeover + T2]:
-/// the takeover is the first message a worker other than `struck` sent
-/// through `proxy` from `struck_ms` on. `false` when no worker took over.
+/// through `proxy` (its first send), fell inside [`struck_ms`, takeover + T2]
+/// with no final answer to that INVITE taken by a worker before it: the
+/// takeover is the first message a worker other than `struck` sent through
+/// `proxy` from `struck_ms` on. `false` when no worker took over.
 pub(super) fn expired_in_the_takeover(
     entries: Vec<RecordedSipEntry>,
     workers: &[SocketAddr],
@@ -38,14 +42,36 @@ pub(super) fn expired_in_the_takeover(
         return false;
     };
     let span = struck_ms..=takeover_ms.saturating_add(millis(T2));
-    let mut armed = std::collections::HashSet::new();
+    // When each INVITE's final answer ended its deadline: the first send of
+    // the worker it was delivered to from then on, the turn that took it
+    // having left; an answer whose worker died first ended nothing.
+    let mut answered: HashMap<&str, u64> = HashMap::new();
+    for (_, e, m) in capture.iter() {
+        let final_answer = m.status().is_some_and(|s| s >= 200) && m.cseq_method == Method::Invite;
+        if !(final_answer && e.delivered && workers.contains(&e.to)) {
+            continue;
+        }
+        let left = capture
+            .iter()
+            .find(|(_, s, _)| from_a_worker(s) && s.from == e.to && s.sent_ms >= e.sent_ms)
+            .map(|(_, s, _)| s.sent_ms);
+        if let Some(left) = left {
+            let ended = answered.entry(m.call_id.as_str()).or_insert(left);
+            *ended = (*ended).min(left);
+        }
+    }
+    let mut armed = HashSet::new();
     let expired = capture
         .iter()
         .filter(|(_, e, m)| {
             from_a_worker(e) && m.method() == Some(&Method::Invite) && m.to_tag.is_none()
         })
-        .filter(|(_, _, m)| armed.insert(m.call_id.clone()))
-        .any(|(_, e, _)| span.contains(&e.sent_ms.saturating_add(millis(after))));
+        .filter(|(_, _, m)| armed.insert(m.call_id.as_str()))
+        .any(|(_, e, m)| {
+            let at = e.sent_ms.saturating_add(millis(after));
+            let live = answered.get(m.call_id.as_str()).is_none_or(|&answer| answer > at);
+            live && span.contains(&at)
+        });
     expired
 }
 
@@ -92,6 +118,23 @@ mod tests {
         }
     }
 
+    /// The proxy's 200 to the INVITE of `call_id`, sent to B1 at `sent_ms`,
+    /// `delivered` or lost with it.
+    fn answer(sent_ms: u64, call_id: &str, delivered: bool) -> RecordedSipEntry {
+        let raw = format!(
+            "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP {B1};branch=z9hG4bK-a\r\n\
+             From: <sip:alice@x>;tag=a\r\nTo: <sip:bob@x>;tag=b\r\nCall-ID: {call_id}\r\n\
+             CSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n"
+        );
+        RecordedSipEntry {
+            from: PROXY.parse().unwrap(),
+            to: B1.parse().unwrap(),
+            raw: raw.into_bytes(),
+            delivered,
+            ..request(sent_ms, B1, "INFO", call_id, "")
+        }
+    }
+
     const STRUCK_MS: u64 = 6_000;
     const TAKEOVER_MS: u64 = 9_000;
 
@@ -130,6 +173,25 @@ mod tests {
         let mut entries = dialled_at(999);
         entries.insert(1, request(1_499, B1, "INVITE", "leg-2", ""));
         assert!(!judged(entries), "a retransmission arms nothing");
+    }
+
+    #[test]
+    fn a_deadline_its_answer_was_taken_before_never_expired() {
+        let mut entries = dialled_at(3_000);
+        entries.insert(1, answer(5_000, "leg-2", true));
+        entries.insert(2, request(5_001, B1, "ACK", "leg-2", ";tag=b"));
+        assert!(!judged(entries), "answered and acknowledged before the kill");
+    }
+
+    #[test]
+    fn an_answer_the_worker_died_with_ended_nothing() {
+        let mut entries = dialled_at(3_000);
+        entries.insert(1, answer(5_000, "leg-2", true));
+        assert!(judged(entries), "delivered, its turn never left");
+        let mut entries = dialled_at(3_000);
+        entries.insert(1, answer(5_000, "leg-2", false));
+        entries.insert(2, request(5_001, B1, "INFO", "leg-1", ";tag=b"));
+        assert!(judged(entries), "lost in transit");
     }
 
     #[test]

@@ -221,16 +221,18 @@ pub async fn run_cell(
         cell.new_call_departure = new_call::difference(&cell.observed, "alice", silence);
     }
     let unannounced = cut.is_some_and(|c| c.incident == Incident::PrimaryKilledUnannounced);
-    if let Some(after) = shape.service_deadline().filter(|_| unannounced && struck.is_some()) {
+    if unannounced && struck.is_some() {
         let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
-        cell.deadline_in_the_takeover = service_deadline::expired_in_the_takeover(
-            cluster.fh.sip_entries(),
-            &workers,
-            primary_addr,
-            cluster.proxy.addr(),
-            struck_ms,
-            after,
-        );
+        cell.deadline_in_the_takeover = shape.service_deadlines().into_iter().any(|after| {
+            service_deadline::expired_in_the_takeover(
+                cluster.fh.sip_entries(),
+                &workers,
+                primary_addr,
+                cluster.proxy.addr(),
+                struck_ms,
+                after,
+            )
+        });
     }
     let fails_fast = unaccepted && cell.new_call_departure.is_none();
     if report {
@@ -305,9 +307,16 @@ pub async fn run_cell(
             panic!("[{name}] a CDR is wrong: {why}");
         }
     }
-    if cell.tier == Some(Tier::Guaranteed) && (!cell.fired.is_empty() || cell.evidence) {
+    // A service deadline that expired in the takeover may end the call: its
+    // parties drop their goals cleanly ([`service_deadline`]).
+    let owed_end = struck
+        .filter(|_| cell.deadline_in_the_takeover)
+        .and_then(|strike| goal_drop_row(strike, level))
+        .map(|row| row.id);
+    let fired: Vec<_> = cell.fired.iter().copied().filter(|id| Some(*id) != owed_end).collect();
+    if cell.tier == Some(Tier::Guaranteed) && (!fired.is_empty() || cell.evidence) {
         let evidence = if cell.evidence { "; the evidence rule ended a call" } else { "" };
-        panic!("[{name}] guaranteed tier: rows fired: {}{evidence}", cell.fired.join(", "));
+        panic!("[{name}] guaranteed tier: rows fired: {}{evidence}", fired.join(", "));
     }
     turns
 }

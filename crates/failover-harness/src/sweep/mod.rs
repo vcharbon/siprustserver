@@ -92,12 +92,12 @@ pub trait SweepShape: Send + Sync {
         0
     }
 
-    /// The deadline a service of the call arms at each INVITE the B2BUA
-    /// sends to start a dialog, when it has one: none by default. One that
-    /// expired between an unannounced kill and the takeover lifts the uncut
-    /// comparison of its cell ([`service_deadline`]).
-    fn service_deadline(&self) -> Option<std::time::Duration> {
-        None
+    /// The deadlines the call's services arm at each INVITE the B2BUA sends
+    /// to start a dialog: none by default. One that expired between an
+    /// unannounced kill and the takeover lifts the uncut comparison of its
+    /// cell, and lets the call end cleanly ([`service_deadline`]).
+    fn service_deadlines(&self) -> Vec<std::time::Duration> {
+        Vec::new()
     }
 
     /// Whether the shape is cut by a split that never heals
