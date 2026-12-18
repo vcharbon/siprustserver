@@ -24,14 +24,14 @@ guaranteed cancel/applied/backup-killed 15
 guaranteed cancel/applied/primary-killed 15
 guaranteed cancel/applied/primary-killed-unannounced 15
 guaranteed cancel/applied/primary-rebooted 15
-guaranteed forked/applied/backup-killed 24
-guaranteed forked/applied/primary-killed 24
-guaranteed forked/applied/primary-killed-unannounced 24
-guaranteed forked/applied/primary-rebooted 24
-guaranteed info-x-bye/applied/backup-killed 18
-guaranteed info-x-bye/applied/primary-killed 18
-guaranteed info-x-bye/applied/primary-killed-unannounced 18
-guaranteed info-x-bye/applied/primary-rebooted 18
+guaranteed forked/applied/backup-killed 22  # narrow window not cut (owner caveat)
+guaranteed forked/applied/primary-killed 22  # narrow window not cut (owner caveat)
+guaranteed forked/applied/primary-killed-unannounced 22  # narrow window not cut (owner caveat)
+guaranteed forked/applied/primary-rebooted 22  # narrow window not cut (owner caveat)
+guaranteed info-x-bye/applied/backup-killed 17  # narrow window not cut (owner caveat)
+guaranteed info-x-bye/applied/primary-killed 17  # narrow window not cut (owner caveat)
+guaranteed info-x-bye/applied/primary-killed-unannounced 17  # narrow window not cut (owner caveat)
+guaranteed info-x-bye/applied/primary-rebooted 17  # narrow window not cut (owner caveat)
 guaranteed info/applied/backup-killed 24
 guaranteed info/applied/primary-killed 24
 guaranteed info/applied/primary-killed-unannounced 24
@@ -44,22 +44,22 @@ guaranteed media-leg/applied/backup-killed 27
 guaranteed media-leg/applied/primary-killed 27
 guaranteed media-leg/applied/primary-killed-unannounced 27
 guaranteed media-leg/applied/primary-rebooted 27
-guaranteed prack/applied/backup-killed 24
-guaranteed prack/applied/primary-killed 24
-guaranteed prack/applied/primary-killed-unannounced 24
-guaranteed prack/applied/primary-rebooted 24
-guaranteed refer-x-bye/applied/backup-killed 27
-guaranteed refer-x-bye/applied/primary-killed 27
-guaranteed refer-x-bye/applied/primary-killed-unannounced 27
-guaranteed refer-x-bye/applied/primary-rebooted 27
+guaranteed prack/applied/backup-killed 23  # narrow window not cut (owner caveat)
+guaranteed prack/applied/primary-killed 23  # narrow window not cut (owner caveat)
+guaranteed prack/applied/primary-killed-unannounced 23  # narrow window not cut (owner caveat)
+guaranteed prack/applied/primary-rebooted 23  # narrow window not cut (owner caveat)
+guaranteed refer-x-bye/applied/backup-killed 26  # narrow window not cut (owner caveat)
+guaranteed refer-x-bye/applied/primary-killed 26  # narrow window not cut (owner caveat)
+guaranteed refer-x-bye/applied/primary-killed-unannounced 26  # narrow window not cut (owner caveat)
+guaranteed refer-x-bye/applied/primary-rebooted 26  # narrow window not cut (owner caveat)
 guaranteed refer/applied/backup-killed 45
 guaranteed refer/applied/primary-killed 45
 guaranteed refer/applied/primary-killed-unannounced 45
 guaranteed refer/applied/primary-rebooted 45
-guaranteed reinvite-x-bye/applied/backup-killed 18
-guaranteed reinvite-x-bye/applied/primary-killed 18
-guaranteed reinvite-x-bye/applied/primary-killed-unannounced 18
-guaranteed reinvite-x-bye/applied/primary-rebooted 18
+guaranteed reinvite-x-bye/applied/backup-killed 17  # narrow window not cut (owner caveat)
+guaranteed reinvite-x-bye/applied/primary-killed 17  # narrow window not cut (owner caveat)
+guaranteed reinvite-x-bye/applied/primary-killed-unannounced 17  # narrow window not cut (owner caveat)
+guaranteed reinvite-x-bye/applied/primary-rebooted 17  # narrow window not cut (owner caveat)
 guaranteed reinvite/applied/backup-killed 27
 guaranteed reinvite/applied/primary-killed 27
 guaranteed reinvite/applied/primary-killed-unannounced 27
@@ -68,10 +68,10 @@ guaranteed reject/applied/backup-killed 6
 guaranteed reject/applied/primary-killed 6
 guaranteed reject/applied/primary-killed-unannounced 6
 guaranteed reject/applied/primary-rebooted 6
-guaranteed update-x-bye/applied/backup-killed 18
-guaranteed update-x-bye/applied/primary-killed 18
-guaranteed update-x-bye/applied/primary-killed-unannounced 18
-guaranteed update-x-bye/applied/primary-rebooted 18
+guaranteed update-x-bye/applied/backup-killed 17  # narrow window not cut (owner caveat)
+guaranteed update-x-bye/applied/primary-killed 17  # narrow window not cut (owner caveat)
+guaranteed update-x-bye/applied/primary-killed-unannounced 17  # narrow window not cut (owner caveat)
+guaranteed update-x-bye/applied/primary-rebooted 17  # narrow window not cut (owner caveat)
 guaranteed update/applied/backup-killed 24
 guaranteed update/applied/primary-killed 24
 guaranteed update/applied/primary-killed-unannounced 24
@@ -80,8 +80,6 @@ guaranteed update/applied/primary-rebooted 24
 # applied: the Guaranteed cells that fire a row.
 
 # applied: the Guaranteed cells that depart from the uncut run.
-cancel/applied/primary-killed-unannounced/t2-applied ADR-0055 §11  # uncut, a race no exception covers: the callee's 2xx, lost with the worker, crosses the CANCEL; the caller keeps its 487, the callee is sent the ACK and a BYE, the CDR's b-leg says bridged
-cancel/applied/primary-killed-unannounced/t3-applied ADR-0055 §4  # uncut: the copy holding the caller's CANCEL, whose effects had not left, sends the callee the INVITE again and no CANCEL; the callee answers and is sent the ACK and a BYE
 forked/applied/primary-killed-unannounced/t7-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 forked/applied/primary-killed-unannounced/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 forked/applied/primary-killed-unannounced/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
@@ -96,29 +94,8 @@ forked/applied/primary-rebooted/t6-logged ADR-0055 §4  # uncut: a takeover copy
 forked/applied/primary-rebooted/t7-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 forked/applied/primary-rebooted/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 forked/applied/primary-rebooted/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-info-x-bye/applied/primary-killed-unannounced/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-info-x-bye/applied/primary-killed-unannounced/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-info-x-bye/applied/primary-killed/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-info-x-bye/applied/primary-killed/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-info-x-bye/applied/primary-rebooted/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-info-x-bye/applied/primary-rebooted/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
 media-leg/applied/primary-killed-unannounced/t2-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
-refer-x-bye/applied/primary-killed-unannounced/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the REFER crossing the caller's BYE is carried out at the takeover, the BYE lost with the worker; the target is dialled, the caller re-INVITEd, both released at the BYE's retransmission
-refer-x-bye/applied/primary-killed/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the REFER crossing the caller's BYE is carried out at the takeover, the BYE lost with the worker; the target is dialled, the caller re-INVITEd, both released at the BYE's retransmission
-refer-x-bye/applied/primary-rebooted/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the REFER crossing the caller's BYE is carried out at the takeover, the BYE lost with the worker; the target is dialled, the caller re-INVITEd, both released at the BYE's retransmission
-reinvite-x-bye/applied/primary-killed-unannounced/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-reinvite-x-bye/applied/primary-killed-unannounced/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-reinvite-x-bye/applied/primary-killed/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-reinvite-x-bye/applied/primary-killed/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-reinvite-x-bye/applied/primary-rebooted/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-reinvite-x-bye/applied/primary-rebooted/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
 reinvite/applied/primary-killed-unannounced/t7-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
-update-x-bye/applied/primary-killed-unannounced/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-update-x-bye/applied/primary-killed-unannounced/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-update-x-bye/applied/primary-killed/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-update-x-bye/applied/primary-killed/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-update-x-bye/applied/primary-rebooted/t5-applied ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
-update-x-bye/applied/primary-rebooted/t5-left ADR-0055 §11  # uncut, a race no exception covers: the request crossing the BYE, lost with the worker, is answered 481 on its retransmission where the uncut run answered it
 
 # The cells that fail outright, at either level, with no row to take the
 # finding.

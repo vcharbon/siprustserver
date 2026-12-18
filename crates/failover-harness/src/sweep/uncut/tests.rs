@@ -203,10 +203,39 @@ fn keepalives_shift_with_the_serving_node() {
     assert_eq!(differences(&uncut, &options(&[2, 3, 3, 3]), KILLED).len(), 1, "three copies");
 }
 
-/// The caller's CANCEL crossing the callee's answer on an unannounced kill:
-/// answered, then hung up at once, one CDR saying so. Not on another
-/// incident, and not when the caller keeps its 487 while the callee is
-/// answered.
+/// A request crossing its call's BYE may draw 481 on its retransmission in
+/// place of the uncut final, once, when the call changed serving node and
+/// the party was sent that BYE; never a BYE's own final, never without the
+/// BYE, never with no change of serving node.
+#[test]
+fn a_request_crossing_the_bye_may_draw_481() {
+    let crossing = |info_final: u16, bye_to_alice: bool| {
+        let mut alice = vec![resp(200, 7, "INVITE"), resp(info_final, 8, "INFO")];
+        if bye_to_alice {
+            alice.push(req("BYE", 1, "b", "a"));
+        }
+        observed(alice, callee("x", 1), &[("i1", bye_ended())])
+    };
+    let uncut = crossing(200, true);
+    assert!(differences(&uncut, &crossing(481, true), KILLED).is_empty());
+    assert!(differences(&uncut, &crossing(481, true), REBOOTED).is_empty());
+    assert_eq!(differences(&uncut, &crossing(481, true), Incident::BackupKilled).len(), 1);
+    assert_eq!(differences(&crossing(200, false), &crossing(481, false), KILLED).len(), 1);
+    assert_eq!(differences(&crossing(487, true), &crossing(403, true), KILLED).len(), 1);
+    let mut twice = crossing(481, true);
+    twice.parties.get_mut("alice").unwrap().insert(2, resp(481, 8, "INFO"));
+    assert_eq!(differences(&uncut, &twice, KILLED).len(), 1, "two 481 for one request");
+    let bye_481 = |status: u16| {
+        let alice = vec![resp(200, 7, "INVITE"), resp(status, 8, "BYE"), req("BYE", 1, "b", "a")];
+        observed(alice, callee("x", 1), &[("i1", bye_ended())])
+    };
+    assert_eq!(differences(&bye_481(200), &bye_481(481), KILLED).len(), 1, "a BYE's final");
+}
+
+/// The caller's CANCEL crossing the callee's answer on an unannounced kill,
+/// seen from either side: the callee answered and released, the caller
+/// answered and hanging up at once or keeping its 487, one CDR saying so.
+/// Not on another incident, and not with a CDR that disagrees.
 #[test]
 fn a_cancel_crossing_the_answer_on_an_unannounced_kill() {
     let cancelled = observed(
@@ -236,7 +265,12 @@ fn a_cancel_crossing_the_answer_on_an_unannounced_kill() {
     assert!(!differences(&cancelled, &cdr_unchanged, UNANNOUNCED).is_empty(), "the CDR");
     let mut caller_keeps_487 = answered;
     caller_keeps_487.parties.insert("alice".into(), cancelled.parties["alice"].clone());
-    assert!(!differences(&cancelled, &caller_keeps_487, UNANNOUNCED).is_empty(), "the 487");
+    assert!(!differences(&cancelled, &caller_keeps_487, UNANNOUNCED).is_empty(), "the CDR's end");
+    caller_keeps_487.cdrs.clear();
+    let callee_answered = ended(TerminationCause::RemoteCancel, LegDisposition::Bridged);
+    caller_keeps_487.cdrs.insert("i1".into(), vec![callee_answered]);
+    assert!(differences(&cancelled, &caller_keeps_487, UNANNOUNCED).is_empty(), "the 487 kept");
+    assert!(!differences(&cancelled, &caller_keeps_487, KILLED).is_empty(), "announced, 487 kept");
 }
 
 #[test]

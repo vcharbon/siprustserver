@@ -9,11 +9,14 @@
 //!   send: a response or an ACK delivered later;
 //! - a request whose answer died with the worker sent again, once, before
 //!   its call's BYE unless it is that BYE; a third copy differs;
+//! - a request crossing its call's BYE answered 481 on its retransmission,
+//!   the record of its answer lost with the worker, once per request;
 //! - the B2BUA's keepalive OPTIONS of a dialog shifted by a change of serving
 //!   node ([`keepalive_shift`](crate::keepalive_shift));
 //! - a CANCEL crossing the answer (RFC 3261 §9.1), widened by the detection
-//!   time of an unannounced kill: the caller is answered and hangs up at
-//!   once, the call's one CDR says so ([`cancel_race`]);
+//!   time of an unannounced kill, seen from either side: the callee is
+//!   answered and released, the caller answered and hanging up at once or
+//!   keeping its 487, the call's one CDR saying so ([`cancel_race`]);
 //! - two CDRs of one incarnation, or none when the dead worker had not
 //!   published it.
 //!
@@ -64,10 +67,11 @@ pub fn differences(uncut: &Observed, cut: &Observed, incident: Incident) -> Vec<
     if found.is_empty() || incident != Incident::PrimaryKilledUnannounced {
         return found;
     }
-    match cancel_race::crossed(&expected, &uncut.cdrs) {
-        Some((crossed, cdrs)) if compare(&crossed, &cdrs, cut, allowed).is_empty() => Vec::new(),
-        _ => found,
+    let crossed = cancel_race::crossed(&expected, &uncut.cdrs);
+    if crossed.iter().any(|(parties, cdrs)| compare(parties, cdrs, cut, allowed).is_empty()) {
+        return Vec::new();
     }
+    found
 }
 
 /// What the incident lets a party see beyond the uncut run: `trying` more

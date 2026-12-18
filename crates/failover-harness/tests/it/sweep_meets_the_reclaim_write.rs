@@ -78,8 +78,6 @@ const RESTARTED_GEN: u64 = 2;
 const AT_ONCE: Duration = Duration::ZERO;
 /// The write lands between the sweep's first call and its second.
 const ACROSS_THE_WRITE: Duration = Duration::from_millis(3);
-/// The write lands at the instant the sweep takes its first call.
-const AT_THE_WRITE: Duration = Duration::from_millis(4);
 /// The sweep takes its first call before the write lands.
 const BEFORE_THE_WRITE: Duration = Duration::from_millis(2);
 /// How long the take holds between its read of the copy and the copy's mark:

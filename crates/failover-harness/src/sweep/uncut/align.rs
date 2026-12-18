@@ -7,16 +7,24 @@ use super::transcript::{Token, Transcript};
 use crate::keepalive_shift::{count_difference, Shift};
 
 /// How `cut` departs from `uncut`, `trying` extra 100 Trying granted and the
-/// keepalives read under `shift`; `None` when it does not.
+/// keepalives read under `shift`; `None` when it does not. A call that
+/// changes serving node (`trying` above zero) may answer a request crossing
+/// its BYE with 481.
 pub(super) fn party_difference(
     uncut: &Transcript,
     cut: &Transcript,
     trying: usize,
     shift: Shift,
 ) -> Option<String> {
+    let crossed = if trying > 0 { ended_calls(&cut.requests) } else { HashSet::new() };
     requests_difference(&uncut.requests, &cut.requests)
-        .or_else(|| responses_difference(&uncut.responses, &cut.responses, trying))
+        .or_else(|| responses_difference(&uncut.responses, &cut.responses, trying, &crossed))
         .or_else(|| keepalive_difference(&uncut.keepalives, &cut.keepalives, shift))
+}
+
+/// The calls whose dialog a BYE sent to the party ended.
+fn ended_calls(requests: &[Token]) -> HashSet<&str> {
+    requests.iter().filter(|r| r.is_request("BYE")).map(|r| r.call.as_str()).collect()
 }
 
 /// The requests compare in order, but for:
@@ -64,13 +72,20 @@ fn sent_again(c: &Token, earlier: &[Token], again: &HashSet<String>) -> bool {
 }
 
 /// The responses compare transaction by transaction, but for an extra 100
-/// Trying, up to `trying`; an unreliable provisional missing; and an
-/// expectation's optional response missing.
-fn responses_difference(uncut: &[Token], cut: &[Token], mut trying: usize) -> Option<String> {
+/// Trying, up to `trying`; a final 481 in place of the uncut final of a
+/// request, BYE aside, of a call in `crossed`, once per transaction; an
+/// unreliable provisional missing; and an expectation's optional response
+/// missing.
+fn responses_difference(
+    uncut: &[Token],
+    cut: &[Token],
+    mut trying: usize,
+    crossed: &HashSet<&str>,
+) -> Option<String> {
     let (mut i, mut j) = (0, 0);
     while i < uncut.len() || j < cut.len() {
         let (u, c) = (uncut.get(i), cut.get(j));
-        if u.zip(c).is_some_and(|(u, c)| u.text() == c.text()) {
+        if u.zip(c).is_some_and(|(u, c)| u.text() == c.text() || crossing_481(u, c, crossed)) {
             i += 1;
             j += 1;
         } else if trying > 0 && c.is_some_and(|c| c.status() == Some(100)) {
@@ -83,6 +98,18 @@ fn responses_difference(uncut: &[Token], cut: &[Token], mut trying: usize) -> Op
         }
     }
     None
+}
+
+/// Whether `c` is the 481 a request crossing its call's BYE drew on its
+/// retransmission where the uncut run sent the final `u` of the same
+/// transaction: the BYE ended the dialog and the record of the answer died
+/// with the worker.
+fn crossing_481(u: &Token, c: &Token, crossed: &HashSet<&str>) -> bool {
+    c.status() == Some(481)
+        && u.status().is_some_and(|s| s >= 200 && s != 481)
+        && u.transaction() == c.transaction()
+        && u.method != "BYE"
+        && crossed.contains(c.call.as_str())
 }
 
 /// The keepalive OPTIONS of each dialog: as many as [`count_difference`]

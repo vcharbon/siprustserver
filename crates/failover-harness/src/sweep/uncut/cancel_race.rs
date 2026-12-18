@@ -1,9 +1,14 @@
 //! A CANCEL crossing the answer (RFC 3261 §9.1), widened by the detection
 //! time of an unannounced kill: what the uncut run of a cancelled call
-//! becomes when the callee's 2xx wins. The caller's INVITE draws the 2xx
-//! where it drew the 487, the caller ends the call at once with a BYE, and
-//! the callee is sent the ACK and that BYE where it was sent the CANCEL; the
-//! call's one CDR says the callee answered and the caller hung up.
+//! becomes when the callee's 2xx wins, seen from either side.
+//!
+//! - Both sides: the caller's INVITE draws the 2xx where it drew the 487,
+//!   the caller ends the call at once with a BYE, and the callee is sent the
+//!   ACK and that BYE where it was sent the CANCEL; the call's one CDR says
+//!   the callee answered and the caller hung up.
+//! - The callee's side alone: the caller keeps its 487, the callee is sent
+//!   the ACK of its 2xx and a BYE, its CANCEL never sent; the CDR keeps the
+//!   caller's cancel and says the callee answered.
 
 use std::collections::BTreeMap;
 
@@ -13,20 +18,40 @@ use sip_net_testkit::Kind;
 use super::observed::Disposition;
 use super::transcript::{Token, Transcript};
 
+/// The uncut run's transcripts and CDRs.
+pub(super) type Expected = (BTreeMap<String, Transcript>, BTreeMap<String, Vec<Disposition>>);
+
 /// The uncut run's transcripts and CDRs once the cancelled INVITE is
-/// answered; `None` when no party's INVITE was cancelled.
+/// answered, on both sides then on the callee's alone; empty when no
+/// party's INVITE was cancelled.
 pub(super) fn crossed(
     parties: &BTreeMap<String, Transcript>,
     cdrs: &BTreeMap<String, Vec<Disposition>>,
-) -> Option<(BTreeMap<String, Transcript>, BTreeMap<String, Vec<Disposition>>)> {
+) -> Vec<Expected> {
+    let both = crossed_on(parties, cdrs, true);
+    let callee = crossed_on(parties, cdrs, false);
+    both.into_iter().chain(callee).collect()
+}
+
+/// The uncut run once the callee's 2xx wins at the callee, and at the
+/// caller too when `caller_answered`.
+fn crossed_on(
+    parties: &BTreeMap<String, Transcript>,
+    cdrs: &BTreeMap<String, Vec<Disposition>>,
+    caller_answered: bool,
+) -> Option<Expected> {
     let mut parties = parties.clone();
     let caller = parties.values_mut().find_map(|t| cancelled_invite(t).map(|at| (t, at)))?;
-    answer_the_caller(caller.0, caller.1);
+    if caller_answered {
+        answer_the_caller(caller.0, caller.1);
+    }
     let callee = parties.values_mut().find_map(|t| cancel_sent(t).map(|at| (t, at)))?;
     release_the_callee(callee.0, callee.1);
     let cdrs = cdrs
         .iter()
-        .map(|(incarnation, records)| (incarnation.clone(), records.iter().map(answered).collect()))
+        .map(|(incarnation, records)| {
+            (incarnation.clone(), records.iter().map(|d| answered(d, caller_answered)).collect())
+        })
         .collect();
     Some((parties, cdrs))
 }
@@ -80,10 +105,13 @@ fn release_the_callee(t: &mut Transcript, at: usize) {
     }
 }
 
-/// A cancelled call's CDR once the callee answered and the caller hung up.
-fn answered(d: &Disposition) -> Disposition {
+/// A cancelled call's CDR once the callee answered, and the caller hung up
+/// when `caller_answered`.
+fn answered(d: &Disposition, caller_answered: bool) -> Disposition {
     let ended = match d.ended {
-        Some(TerminationCause::RemoteCancel) => Some(TerminationCause::RemoteBye),
+        Some(TerminationCause::RemoteCancel) if caller_answered => {
+            Some(TerminationCause::RemoteBye)
+        }
         other => other,
     };
     let b_legs = d
