@@ -14,10 +14,18 @@ use std::time::Duration;
 use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 
+use crate::incident::Incident;
+
 /// The longest interval between two retransmissions of a 2xx to an INVITE
 /// (RFC 3261 §13.3.1.4, T2): the survivor hears the answer a dead worker
 /// lost at most this long after it takes the call over.
 const T2: Duration = Duration::from_secs(4);
+
+/// Whether `incident` may let a service deadline expire unserved: only an
+/// unannounced kill leaves the call on no node until its detection.
+pub(super) fn may_expire_in(incident: Incident) -> bool {
+    incident == Incident::PrimaryKilledUnannounced
+}
 
 /// Whether a deadline `after` an INVITE starting a dialog, sent by a worker
 /// through `proxy` (its first send), fell inside [`struck_ms`, takeover + T2]
@@ -192,6 +200,16 @@ mod tests {
         entries.insert(1, answer(5_000, "leg-2", false));
         entries.insert(2, request(5_001, B1, "INFO", "leg-1", ";tag=b"));
         assert!(judged(entries), "lost in transit");
+    }
+
+    #[test]
+    fn only_an_unannounced_kill_lets_a_deadline_expire() {
+        assert!(may_expire_in(Incident::PrimaryKilledUnannounced));
+        for announced in
+            [Incident::PrimaryKilled, Incident::PrimaryRebooted, Incident::BackupKilled]
+        {
+            assert!(!may_expire_in(announced), "{announced:?}");
+        }
     }
 
     #[test]

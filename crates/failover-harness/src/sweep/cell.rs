@@ -220,8 +220,8 @@ pub async fn run_cell(
             !new_call::reached_another_worker(cluster.fh.sip_entries(), &workers, primary_addr);
         cell.new_call_departure = new_call::difference(&cell.observed, "alice", silence);
     }
-    let unannounced = cut.is_some_and(|c| c.incident == Incident::PrimaryKilledUnannounced);
-    if unannounced && struck.is_some() {
+    let unserved = cut.is_some_and(|c| service_deadline::may_expire_in(c.incident));
+    if unserved && struck.is_some() {
         let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
         cell.deadline_in_the_takeover = shape.service_deadlines().into_iter().any(|after| {
             service_deadline::expired_in_the_takeover(
