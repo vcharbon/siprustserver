@@ -79,8 +79,8 @@ const AT_THE_WRITE: Duration = Duration::from_millis(4);
 /// The sweep takes its first call before the write lands.
 const BEFORE_THE_WRITE: Duration = Duration::from_millis(2);
 /// How long the take holds between its read of the copy and the copy's mark:
-/// the write lands inside, so it finds no mark.
-const READ_ACROSS_THE_WRITE: Duration = Duration::from_millis(5);
+/// the write lands inside, on each stream it rides, so it finds no mark.
+const READ_ACROSS_THE_WRITE: Duration = Duration::from_millis(20);
 const PAST_THE_WRITE: Duration = Duration::from_millis(30);
 const FAR_PAST_THE_WRITE: Duration = Duration::from_millis(500);
 
