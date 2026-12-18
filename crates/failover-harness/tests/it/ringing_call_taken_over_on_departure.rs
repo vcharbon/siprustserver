@@ -22,6 +22,7 @@ use b2bua::decision::{CallDecisionEngine, NewCallResponse, ScriptedDecisionEngin
 use call::{MsgpackCodec, TimerType};
 use failover_harness::{FailoverHarness, PartitionRole, ProxySut, ReplicatedB2buaSut};
 use scenario_harness::agent::{Agent, ClientInvite, ServerTxn};
+use scenario_harness::Inbound;
 
 use crate::departure_support::{
     bring_up_deciding, call_id_placed_on, kill_announced, CountedDecision,
@@ -228,6 +229,36 @@ pub(crate) async fn ring_until(p: &Placed, deadline: i64) {
         let provisional = matches!(&msg, sip_message::SipMessage::Response(r) if r.status() < 200);
         assert!(provisional, "nothing but a provisional reaches the caller before the deadline");
     }
+}
+
+/// [`ring_until`] on a node that reclaimed the established call: each party
+/// answers that call's keepalive OPTIONS as it comes, as a UA answers an
+/// in-dialog OPTIONS (RFC 3261 §11.2), since the reclaim may probe before the
+/// next interval (ADR-0014 smoothing). Nothing else reaches either party
+/// before the deadline, and the caller no final.
+pub(crate) async fn ring_until_answering_keepalives(p: &Placed, deadline: i64) {
+    while p.fh.now_ms() < deadline - 500 {
+        let step = (deadline - 500 - p.fh.now_ms()).min(500);
+        p.fh.advance(Duration::from_millis(step as u64)).await;
+        for party in [&p.alice, &p.bob] {
+            while let Some(inbound) = party.take_queued_inbound().await {
+                match inbound {
+                    Inbound::Request(txn) => answer_keepalive(*txn).await,
+                    Inbound::Response(r) => assert!(
+                        r.status() < 200,
+                        "nothing but a provisional reaches the caller before the deadline"
+                    ),
+                }
+            }
+        }
+    }
+}
+
+/// Answer `txn`, a keepalive OPTIONS inside an established dialog, with 200.
+async fn answer_keepalive(mut txn: ServerTxn) {
+    let method = txn.request().method().as_str().to_string();
+    assert_eq!(method, "OPTIONS", "nothing but a keepalive reaches a party before the deadline");
+    txn.respond(200, "OK").await;
 }
 
 /// The caller's 480, at the deadline.

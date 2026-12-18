@@ -4,6 +4,7 @@
 //!   10 KB/s, 1 ms transit   a 1000-byte body takes ~110 ms to leave, framed
 //!   two bodies sent at 0    the first lands at ~110 ms, the second at ~220 ms
 //!   heal                    the rate is lifted: the next frame lands at 1 ms
+//!   two streams, one body   each stream has its own link: both land at ~110 ms
 //! ```
 
 use super::*;
@@ -59,4 +60,25 @@ async fn a_rate_between_nodes_reaches_a_pullers_stream_until_healed() {
     send_now(&*server, body_frame(2)).await.unwrap();
     advance_settled(Duration::from_millis(5)).await;
     assert_eq!(has_frame(&*client).await, Some(body_frame(2)), "the heal left the rate on");
+}
+
+/// Each stream between two rated nodes runs on a link of its own: bodies
+/// sent together on two streams land together, neither queued behind the
+/// other's bytes.
+#[tokio::test(start_paused = true)]
+async fn streams_between_rated_nodes_do_not_queue_behind_each_other() {
+    let net = SimulatedReplicationNetwork::with_delay(1);
+    let (a, b) = (addr(3110), addr(3210));
+    net.declare_endpoint("A", a);
+    net.declare_endpoint("B", b);
+    let listener = net.listen(b).await.unwrap();
+    let (first_client, first_server) = attributed_pair(&net, &*listener, b, "A").await;
+    let (second_client, second_server) = attributed_pair(&net, &*listener, b, "A").await;
+
+    net.apply_fault(Fault::Rate { src: b, dst: a, rate: SLOW });
+    send_now(&*first_server, body_frame(1)).await.unwrap();
+    send_now(&*second_server, body_frame(2)).await.unwrap();
+    advance_settled(Duration::from_millis(150)).await;
+    assert_eq!(has_frame(&*first_client).await, Some(body_frame(1)));
+    assert_eq!(has_frame(&*second_client).await, Some(body_frame(2)), "one link for both streams");
 }

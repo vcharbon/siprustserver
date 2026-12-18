@@ -22,7 +22,7 @@ use failover_harness::WorkerHealth;
 use crate::departure_support::{B1, B2};
 use crate::inflight_resend::settle_to_one_cdr;
 use crate::ringing_call_taken_over_on_departure::{
-    final_at, place, replicated_deadline, ring_until, Callee, Placed,
+    final_at, place, replicated_deadline, ring_until_answering_keepalives, Callee, Placed,
 };
 use crate::stalled_worker_exits::place_probed;
 use crate::swept_call_primary_returns::{
@@ -140,7 +140,7 @@ async fn an_in_place_restart_answering_inside_the_probe_threshold_is_a_dead_verd
         .await;
     assert!(back, "the restarted worker answers 200 once ready");
 
-    ring_until(&p, deadline).await;
+    ring_until_answering_keepalives(&p, deadline).await;
     p.fh.advance(Duration::from_millis(600)).await;
     p.bob.receive("CANCEL").await.respond(200, "OK").await;
     p.at_bob.respond(487, "Request Terminated").await;

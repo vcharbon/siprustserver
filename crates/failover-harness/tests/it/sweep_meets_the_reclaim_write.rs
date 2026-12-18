@@ -23,6 +23,8 @@ use std::time::Duration;
 
 use b2bua::decision::ScriptedDecisionEngine;
 use failover_harness::{FailoverHarness, WorkerHealth};
+use repl_net::frame::Frame;
+use repl_net_testkit::Direction;
 
 use crate::death_on_a_live_node::{
     a_start_bound_past_the_return, ends_at_the_deadline_on_the_copy,
@@ -41,6 +43,30 @@ use crate::undecided_call_settled_on_departure::{dialled, rejections_to};
 const ALICE: &str = "127.0.0.1:5060";
 const CAROL: &str = "127.0.0.1:5061";
 const BOB: &str = "127.0.0.1:5070";
+
+/// The rate of each stream from the restarted worker to the backup: the
+/// reclaim write (3.7 KB framed) takes 2.7 ms to leave, so it lands 4 ms after
+/// the generation's first `Noop` on the millisecond clock.
+const WRITE_BEHIND_THE_NOOP_BYTES_PER_SEC: u64 = 1_375_000;
+
+/// How long after the restarted worker's first `Noop` its first write lands,
+/// both read where they land.
+fn write_behind_the_noop_ms(fh: &FailoverHarness) -> i64 {
+    let landed = |pick: fn(&Frame) -> bool| {
+        fh.repl_report()
+            .frames
+            .iter()
+            .find(|f| f.dir == Direction::Received && pick(&f.frame))
+            .map(|f| f.at_ms)
+            .expect("the restarted generation's frame landed")
+    };
+    let noop = landed(|f| matches!(f, Frame::Noop { at, .. } if at.gen == RESTARTED_GEN));
+    let write = landed(|f| matches!(f, Frame::Data { at, .. } if at.gen == RESTARTED_GEN));
+    write - noop
+}
+
+/// The generation the restarted worker writes at.
+const RESTARTED_GEN: u64 = 2;
 
 /// How long the backup's sweep spends on each call with work in flight. The sweep
 /// starts at the new generation's first `Noop`, and the reclaim write lands 4 ms
@@ -86,9 +112,11 @@ async fn ringing_calls(name: &str, per_call: Duration, copies: u64) {
     let addr = restarts_in_place(&mut p).await;
     p.fh.flap_not_ready("b1");
     p.fh.heal("b1", "b2");
+    p.fh.rate("b1", "b2", WRITE_BEHIND_THE_NOOP_BYTES_PER_SEC);
     routable_once_ready(&mut p, addr).await;
     p.fh.advance(STANDS_DOWN_WITHIN).await;
 
+    assert_eq!(write_behind_the_noop_ms(&p.fh), 4, "the reclaim write lands 4 ms after the Noop");
     let metrics = p.w_b2.metrics();
     assert_eq!(metrics.dead_verdicts_unconfirmed_total(), 0, "a Noop of the generation confirms");
     assert_eq!(metrics.repl_takeover_hydrated_total() - hydrated, copies, "the copies made");

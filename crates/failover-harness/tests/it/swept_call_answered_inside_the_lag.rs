@@ -56,17 +56,17 @@ async fn answer_the_end(party: &Agent) -> usize {
 const RETURN_BEFORE_DEADLINE_MS: i64 = 1_000;
 
 /// The rate of each replication stream from the returned node to the backup:
-/// a call's write (3.9 to 5.6 KB framed) takes 1.4 to 2.1 s to leave, so the
-/// node's first write lands past the deadline.
-const LAGGING_LINK_BYTES_PER_SEC: u64 = 2_700;
+/// a call's write (3.9 to 5.6 KB framed) takes 1.2 to 1.7 s to leave, so the
+/// node's first write lands past the deadline and each later one inside the
+/// pullers' 2 s idle bound.
+const LAGGING_LINK_BYTES_PER_SEC: u64 = 3_300;
 
 /// The departed node returns 1 s before the copy's ring deadline, its streams
-/// to the backup at 2.7 KB/s. Its pulls are small and its peer's answers
+/// to the backup at 3.3 KB/s. Its pulls are small and its peer's answers
 /// unhindered, so it reads ready within about 0.5 s and the callee answers at
 /// it about 0.3 s before the deadline, while its reclaim write is still
-/// leaving: that write lands about 0.5 s past the deadline, each later one
-/// about 1.5 s after the one before, under the pullers' 2 s idle bound, so
-/// the lagging stream is kept. Past the deadline: the copy CANCELled the
+/// leaving: that write lands past the deadline, and the lagging stream is
+/// kept, never re-pulled. Past the deadline: the copy CANCELled the
 /// callee and refused the caller. Then the returned node ends the answered
 /// call, each party taking a BYE, and the call settles to one CDR.
 async fn answered_inside_the_lag_then_ended(mut p: Placed, stall_after_deadline: bool) {

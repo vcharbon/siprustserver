@@ -9,7 +9,7 @@
 //!
 //! ```text
 //!   inside   x1..x3 on b2 backed by b3 · b3 restarts, returns behind a
-//!            slow link from b2 (2 s to bootstrap) · b2 drains ⇒ caught_up
+//!            slow link from b2 (400 ms a frame) · b2 drains ⇒ caught_up
 //!            once b3 holds the three, inside the grace · b2 exits ·
 //!            BYEs ─▶ b3 ─▶ 200
 //!   past     as inside, nothing from b2 reaches b3 · b2 drains to its grace
