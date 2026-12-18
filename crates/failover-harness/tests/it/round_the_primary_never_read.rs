@@ -70,6 +70,28 @@ async fn a_round_opened_across_a_cut_ends_with_the_call_once_healed() {
     the_round_ends_with_the_call(&mut est, round, at_bob).await;
 }
 
+/// The cut heals as in the cell above, but the callee answers the primary's
+/// BYE, with no provisional sent to the round: the primary's ending
+/// completes, its terminated write and delete reaching the copy while the
+/// copy's client transaction of the round is still open. The callee then
+/// refuses the pending re-INVITE 487 (RFC 3261 §15.1.2); the caller's
+/// re-INVITE is answered 487 and the call settles.
+#[tokio::test(start_paused = true)]
+async fn a_round_opened_across_a_cut_ends_when_the_callee_answers_the_bye_first() {
+    let mut est = establish("round-opened-across-a-cut-bye-first").await;
+    est.fh.partition(&est.primary_ord, &est.bak_ord);
+    let (mut round, mut at_bob) = open_the_round_at_the_copy(&mut est).await;
+    est.proxy.set_health(&est.primary_ord, WorkerHealth::Alive);
+    info_through_the_primary(&est.alice, &mut est.bob_dialog).await;
+    accept_the_clean_end(&mut est);
+    est.fh.heal(&est.primary_ord, &est.bak_ord);
+    est.bob.receive("BYE").await.respond(200, "OK").await;
+    est.fh.advance(Duration::from_millis(300)).await;
+    at_bob.respond(487, "Request Terminated").await;
+    round.expect_tolerating(487, &["BYE"]).await;
+    answer_the_clean_end(&mut est).await;
+}
+
 /// Each node's writes are held from the other while the copy takes the round
 /// over; then only the copy's writes toward the primary stay held. The primary,
 /// read alive again, relays the callee's INFO, whose write reaches the copy
