@@ -104,7 +104,8 @@ impl Transcript {
                 first.entry(key).and_modify(|c| *c = (*c).min(s.cseq)).or_insert(s.cseq);
             }
         }
-        let (mut sent, mut answered): (Vec<(&str, &str)>, Vec<(&str, &str)>) = Default::default();
+        let mut sent: Vec<(&str, &str)> = Vec::new();
+        let mut answered: Vec<(&str, &str)> = Vec::new();
         let mut tags: HashMap<&str, String> = HashMap::new();
         let mut transcript = Transcript::default();
         for s in seen.iter().filter(|s| !is_keepalive(s)) {

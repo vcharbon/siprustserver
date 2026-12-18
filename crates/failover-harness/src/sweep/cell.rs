@@ -77,7 +77,8 @@ pub struct CellReport {
     pub entries: Vec<RecordedSipEntry>,
     /// A service deadline of the shape expired between an unannounced kill
     /// and the takeover ([`service_deadline`]): the cell is not compared
-    /// with the uncut run.
+    /// with the uncut run, and its parties' clean goal drop is owed. The
+    /// strike's instant is the last datagram sent before it.
     pub deadline_in_the_takeover: bool,
 }
 
@@ -132,8 +133,6 @@ pub async fn run_cell(
     let mut verdict = None;
     let mut struck = None;
     let mut unaccepted = false;
-    // The last datagram sent before the strike, the strike's instant on the
-    // capture's clock.
     let mut struck_ms = 0;
     let mut aftermath = Aftermath::default();
     let mut call_ref: Option<String> = None;
@@ -221,19 +220,9 @@ pub async fn run_cell(
         cell.new_call_departure = new_call::difference(&cell.observed, "alice", silence);
     }
     let unserved = cut.is_some_and(|c| service_deadline::may_expire_in(c.incident));
-    if unserved && struck.is_some() {
-        let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
-        cell.deadline_in_the_takeover = shape.service_deadlines().into_iter().any(|after| {
-            service_deadline::expired_in_the_takeover(
-                cluster.fh.sip_entries(),
-                &workers,
-                primary_addr,
-                cluster.proxy.addr(),
-                struck_ms,
-                after,
-            )
-        });
-    }
+    cell.deadline_in_the_takeover = unserved
+        && struck.is_some()
+        && service_deadline::any_expired(shape, &cluster, primary_addr, struck_ms);
     let fails_fast = unaccepted && cell.new_call_departure.is_none();
     if report {
         cell.entries = cluster.fh.sip_entries();
@@ -307,8 +296,6 @@ pub async fn run_cell(
             panic!("[{name}] a CDR is wrong: {why}");
         }
     }
-    // A service deadline that expired in the takeover may end the call: its
-    // parties drop their goals cleanly ([`service_deadline`]).
     let owed_end = struck
         .filter(|_| cell.deadline_in_the_takeover)
         .and_then(|strike| goal_drop_row(strike, level))

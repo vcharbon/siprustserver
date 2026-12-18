@@ -14,6 +14,8 @@ use std::time::Duration;
 use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 
+use super::SweepShape;
+use crate::cluster::Cluster;
 use crate::incident::Incident;
 
 /// The longest interval between two retransmissions of a 2xx to an INVITE
@@ -27,11 +29,37 @@ pub(super) fn may_expire_in(incident: Incident) -> bool {
     incident == Incident::PrimaryKilledUnannounced
 }
 
+/// Whether one of `shape`'s deadlines expired in the takeover of the
+/// primary at `primary`, struck at `struck_ms`, in `cluster`'s capture
+/// ([`expired_in_the_takeover`]).
+pub(super) fn any_expired(
+    shape: &dyn SweepShape,
+    cluster: &Cluster,
+    primary: SocketAddr,
+    struck_ms: u64,
+) -> bool {
+    let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
+    let proxy = cluster.proxy.addr();
+    shape.service_deadlines().into_iter().any(|after| {
+        expired_in_the_takeover(
+            cluster.fh.sip_entries(),
+            &workers,
+            primary,
+            proxy,
+            struck_ms,
+            after,
+        )
+    })
+}
+
 /// Whether a deadline `after` an INVITE starting a dialog, sent by a worker
 /// through `proxy` (its first send), fell inside [`struck_ms`, takeover + T2]
 /// with no final answer to that INVITE taken by a worker before it: the
 /// takeover is the first message a worker other than `struck` sent through
-/// `proxy` from `struck_ms` on. `false` when no worker took over.
+/// `proxy` from `struck_ms` on. An answer is taken at the first send of the
+/// worker it was delivered to from then on, the turn that took it having
+/// left; one whose worker died first ended nothing. `false` when no worker
+/// took over.
 pub(super) fn expired_in_the_takeover(
     entries: Vec<RecordedSipEntry>,
     workers: &[SocketAddr],
@@ -50,9 +78,6 @@ pub(super) fn expired_in_the_takeover(
         return false;
     };
     let span = struck_ms..=takeover_ms.saturating_add(millis(T2));
-    // When each INVITE's final answer ended its deadline: the first send of
-    // the worker it was delivered to from then on, the turn that took it
-    // having left; an answer whose worker died first ended nothing.
     let mut answered: HashMap<&str, u64> = HashMap::new();
     for (_, e, m) in capture.iter() {
         let final_answer = m.status().is_some_and(|s| s >= 200) && m.cseq_method == Method::Invite;
