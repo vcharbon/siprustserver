@@ -82,6 +82,8 @@ fn differs(cut: &Observed, incident: Incident) -> Vec<String> {
 
 const KILLED: Incident = Incident::PrimaryKilled;
 const UNANNOUNCED: Incident = Incident::PrimaryKilledUnannounced;
+const REBOOTED: Incident = Incident::PrimaryRebooted;
+const SPLIT: Incident = Incident::Split;
 
 #[test]
 fn the_uncut_run_is_its_own_match() {
@@ -177,10 +179,12 @@ fn an_ack_may_come_late_but_must_come() {
     assert_eq!(differences(&uncut, &with_bob(moved), KILLED).len(), 1, "the BYE before the INFO");
 }
 
-/// A dialog's keepalive OPTIONS may be one fewer, or come later; two fewer,
-/// one more or three copies of one differ.
+/// A dialog's keepalive OPTIONS after a takeover go out only with the call's
+/// messages: any fewer, never one more; after a reclaim one fewer or one
+/// more; an unmoved call one fewer. Each is sent at most twice, and its CSeq
+/// is not counted in the BYE after it.
 #[test]
-fn keepalives_shift_by_one_period() {
+fn keepalives_shift_with_the_serving_node() {
     let options = |cseqs: &[u32]| {
         let mut bob = vec![req("INVITE", 1, "x", ""), req("ACK", 1, "x", "b")];
         let last = cseqs.iter().max().copied().unwrap_or(1);
@@ -190,8 +194,11 @@ fn keepalives_shift_by_one_period() {
     };
     let uncut = options(&[2, 3]);
     assert!(differences(&uncut, &options(&[2]), KILLED).is_empty(), "one fewer");
-    assert_eq!(differences(&uncut, &options(&[]), KILLED).len(), 1, "two fewer");
+    assert!(differences(&uncut, &options(&[]), KILLED).is_empty(), "none after a takeover");
     assert_eq!(differences(&uncut, &options(&[2, 3, 4]), KILLED).len(), 1, "one more");
+    assert!(differences(&uncut, &options(&[2, 3, 4]), REBOOTED).is_empty(), "a reclaim's earlier");
+    assert_eq!(differences(&uncut, &options(&[]), REBOOTED).len(), 1, "two fewer, reclaimed");
+    assert_eq!(differences(&uncut, &options(&[]), SPLIT).len(), 1, "two fewer, unmoved");
     assert!(differences(&uncut, &options(&[2, 3, 3]), KILLED).is_empty(), "one sent again");
     assert_eq!(differences(&uncut, &options(&[2, 3, 3, 3]), KILLED).len(), 1, "three copies");
 }

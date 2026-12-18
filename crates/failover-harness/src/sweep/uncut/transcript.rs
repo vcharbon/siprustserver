@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use sip_net_testkit::Kind;
 
 use super::observed::Seen;
+use crate::keepalive_shift::net_cseq;
 use crate::oracle::{request_token, response_token};
 
 /// One datagram of a transcript.
@@ -109,10 +110,8 @@ impl Transcript {
         for s in seen.iter().filter(|s| !is_keepalive(s)) {
             let key = (s.call_id.as_str(), s.from_tag.as_str());
             let start = first[&key];
-            let between = match skipped.get(&key) {
-                Some(cseqs) if s.cseq > start => cseqs.range(start + 1..s.cseq).count(),
-                _ => 0,
-            };
+            let none = BTreeSet::new();
+            let cseq = net_cseq(s.cseq, start, skipped.get(&key).unwrap_or(&none));
             let streams = if let Kind::Request(_) = s.kind { &mut sent } else { &mut answered };
             let stream = streams.iter().position(|k| *k == key).unwrap_or_else(|| {
                 streams.push(key);
@@ -121,7 +120,7 @@ impl Transcript {
             let mut token = Token {
                 kind: s.kind.clone(),
                 method: s.method.clone(),
-                cseq: s.cseq.wrapping_sub(start).wrapping_sub(between as u32),
+                cseq,
                 from: String::new(),
                 to: String::new(),
                 reliable: s.reliable,

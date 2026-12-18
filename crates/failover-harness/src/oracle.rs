@@ -24,9 +24,17 @@
 //! byte — a takeover node re-composing a 2xx instead of re-sending it — is a
 //! token of its own and fails the cell. The fold is the oracle asserting X3, not
 //! tolerating retransmission.
+//!
+//! **The keepalive fold.** The B2BUA's own keepalive OPTIONS a UA answers are
+//! recorded apart ([`Observation::keepalive`]) and read as the sweep's uncut
+//! comparison reads them ([`crate::keepalive_shift`]): their number bounded,
+//! their timing free, their CSeqs not counted in the requests after them.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use sip_message::{SipRequest, SipResponse};
 
+use crate::keepalive_shift::{count_difference, net_cseq, Shift};
 use crate::ReplicatedB2buaSut;
 
 /// What one UA logically observed during a scenario, in order. Tokens embed the
@@ -43,6 +51,9 @@ pub struct Observation {
     /// Per UA, the datagram its last token was read from — what a rung is
     /// byte-identical to.
     last_datagram: [Option<Vec<u8>>; 2],
+    /// Per UA, the CSeqs of the B2BUA's keepalive OPTIONS it answered, by the
+    /// From tag of their dialog.
+    keepalives: [BTreeMap<String, BTreeSet<u32>>; 2],
 }
 
 impl Observation {
@@ -59,17 +70,33 @@ impl Observation {
     }
 
     /// Record a request a UA observed with its dialog identifiers, as
-    /// `REQ <method> cseq=<n> from=<tag> to=<tag>` — or fold it into the
-    /// previous token when it is that datagram again (a rung). Returns whether
-    /// a token was appended.
+    /// `REQ <method> cseq=<n> from=<tag> to=<tag>`, the CSeq net of the
+    /// keepalives its dialog carried before it — or fold it into the previous
+    /// token when it is that datagram again (a rung). Returns whether a token
+    /// was appended.
     pub fn req(&mut self, who: Who, r: &SipRequest) -> bool {
+        let from = r.from().tag().unwrap_or_default();
+        let none = BTreeSet::new();
+        let keepalives = self.keepalives[who as usize].get(from).unwrap_or(&none);
         let tok = request_token(
             r.method().as_str(),
-            r.cseq().seq(),
-            r.from().tag().unwrap_or_default(),
+            net_cseq(r.cseq().seq(), 0, keepalives),
+            from,
             r.to().tag().unwrap_or_default(),
         );
         self.observe(who, r.image(), tok)
+    }
+
+    /// Record the B2BUA's keepalive OPTIONS `r` a UA answered: no token, its
+    /// CSeq kept apart, a repeat of it counted once.
+    pub fn keepalive(&mut self, who: Who, r: &SipRequest) {
+        let from = r.from().tag().unwrap_or_default().to_string();
+        self.keepalives[who as usize].entry(from).or_default().insert(r.cseq().seq());
+    }
+
+    /// How many keepalives `who` answered.
+    fn keepalive_count(&self, who: Who) -> usize {
+        self.keepalives[who as usize].values().map(BTreeSet::len).sum()
     }
 
     /// The fold: a datagram byte-identical to the one `who` observed last is a
@@ -109,9 +136,15 @@ pub enum Who {
 
 /// Strict differential assertion: the variant (failover) observation must equal
 /// the baseline (clean) observation, token-for-token, including the embedded
-/// From/To tags and CSeq, and the final CDR disposition. Panics with a precise
-/// diff on mismatch.
-pub fn assert_transparent(cell: &str, baseline: &Observation, variant: &Observation) {
+/// From/To tags and CSeq, and the final CDR disposition; each UA's keepalives
+/// as many as `shift` allows. Panics with a precise diff on mismatch.
+pub fn assert_transparent(cell: &str, baseline: &Observation, variant: &Observation, shift: Shift) {
+    for who in [Who::Alice, Who::Bob] {
+        let (uncut, cut) = (baseline.keepalive_count(who), variant.keepalive_count(who));
+        if let Some(why) = count_difference(uncut, cut, shift) {
+            panic!("[{cell}] TRANSPARENCY VIOLATION in {who:?}'s keepalives: {why}");
+        }
+    }
     assert_eq!(
         baseline.alice, variant.alice,
         "[{cell}] TRANSPARENCY VIOLATION on the caller (alice) leg: the failover \
@@ -285,7 +318,7 @@ mod tests {
             assert!(!variant.resp(Who::Alice, &response(OK_200)), "a rung appends no token");
         }
         assert_eq!(variant.alice, sample().alice);
-        assert_transparent("self", &sample(), &variant); // does not panic
+        assert_transparent("self", &sample(), &variant, Shift::Unmoved); // does not panic
     }
 
     /// A repeat that is not the datagram — a re-composed 2xx — is a token of
@@ -300,7 +333,7 @@ mod tests {
             "a differing datagram is a token"
         );
         assert_eq!(variant.alice, vec!["RESP 200 cseq=1", "RESP 200 cseq=1"]);
-        assert_transparent("self", &sample(), &variant);
+        assert_transparent("self", &sample(), &variant, Shift::Unmoved);
     }
 
     /// The fold reads one emitter's stream: the same datagram again after
@@ -316,7 +349,7 @@ mod tests {
 
     #[test]
     fn identical_observations_are_transparent() {
-        assert_transparent("self", &sample(), &sample()); // does not panic
+        assert_transparent("self", &sample(), &sample(), Shift::Unmoved); // does not panic
     }
 
     #[test]
@@ -326,7 +359,42 @@ mod tests {
         let mut variant = sample();
         // Simulate a takeover that re-minted the b-leg To-tag on the ACK.
         variant.bob[1] = "REQ ACK cseq=1 from=ftag to=DIFFERENT".into();
-        assert_transparent("self", &base, &variant);
+        assert_transparent("self", &base, &variant, Shift::Unmoved);
+    }
+
+    /// An in-dialog request of the B2BUA toward bob, `method` at `cseq`.
+    fn toward_bob(method: &str, cseq: u32) -> SipRequest {
+        request(&format!(
+            "{method} sip:bob@127.0.0.1:5070 SIP/2.0\r\nMax-Forwards: 70\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK{cseq}\r\nFrom: <sip:alice@127.0.0.1>;tag=ftag\r\nTo: <sip:bob@127.0.0.1>;tag=btag\r\nCall-ID: c1\r\nCSeq: {cseq} {method}\r\nContent-Length: 0\r\n\r\n"
+        ))
+    }
+
+    /// The clean run's BYE at CSeq 2, and the failover run's at CSeq 3 behind
+    /// a keepalive at 2.
+    fn bye_behind_a_keepalive() -> (Observation, Observation) {
+        let mut base = sample();
+        base.req(Who::Bob, &toward_bob("BYE", 2));
+        let mut variant = sample();
+        variant.keepalive(Who::Bob, &toward_bob("OPTIONS", 2));
+        variant.req(Who::Bob, &toward_bob("BYE", 3));
+        (base, variant)
+    }
+
+    /// A keepalive the reclaim brought earlier is no token, and the BYE after
+    /// it compares net of its CSeq.
+    #[test]
+    fn a_keepalive_brought_earlier_by_the_reclaim_folds() {
+        let (base, variant) = bye_behind_a_keepalive();
+        assert_eq!(base.bob, variant.bob, "the BYE's CSeq is net of the keepalive");
+        assert_transparent("self", &base, &variant, Shift::Reclaimed);
+    }
+
+    /// With no reclaim, a keepalive more than the clean run's fails.
+    #[test]
+    #[should_panic(expected = "TRANSPARENCY VIOLATION in Bob's keepalives")]
+    fn a_keepalive_more_with_no_reclaim_fails_the_oracle() {
+        let (base, variant) = bye_behind_a_keepalive();
+        assert_transparent("self", &base, &variant, Shift::TakenOver);
     }
 
     #[test]
@@ -335,7 +403,7 @@ mod tests {
         let base = sample();
         let mut variant = sample();
         variant.disposition = "no-cdr".into();
-        assert_transparent("self", &base, &variant);
+        assert_transparent("self", &base, &variant, Shift::Unmoved);
     }
 
     #[test]

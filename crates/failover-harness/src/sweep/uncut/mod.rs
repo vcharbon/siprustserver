@@ -9,8 +9,8 @@
 //!   send: a response or an ACK delivered later;
 //! - a request whose answer died with the worker sent again, once, before
 //!   its call's BYE unless it is that BYE; a third copy differs;
-//! - the B2BUA's keepalive OPTIONS of a dialog shifted by one period at the
-//!   takeover: one fewer, or one later;
+//! - the B2BUA's keepalive OPTIONS of a dialog shifted by a change of serving
+//!   node ([`keepalive_shift`](crate::keepalive_shift));
 //! - a CANCEL crossing the answer (RFC 3261 §9.1), widened by the detection
 //!   time of an unannounced kill: the caller is answered and hangs up at
 //!   once, the call's one CDR says so ([`cancel_race`]);
@@ -32,6 +32,7 @@ pub use observed::Observed;
 use transcript::Transcript;
 
 use crate::incident::Incident;
+use crate::keepalive_shift::Shift;
 
 /// The changes of serving node `incident` makes in a call it leaves
 /// Guaranteed: the backup serves after a killed primary, and a rebooted one
@@ -44,19 +45,37 @@ pub fn serving_changes(incident: Incident) -> usize {
     }
 }
 
+/// How `incident` moves a call it leaves Guaranteed between serving nodes,
+/// as the keepalive reads it.
+pub fn keepalive_shift(incident: Incident) -> Shift {
+    match incident {
+        Incident::PrimaryKilled | Incident::PrimaryKilledUnannounced => Shift::TakenOver,
+        Incident::PrimaryRebooted => Shift::Reclaimed,
+        _ => Shift::Unmoved,
+    }
+}
+
 /// How `cut`, struck by `incident`, departs from `uncut` beyond what losing
 /// one worker may add; one line per difference, empty when none.
 pub fn differences(uncut: &Observed, cut: &Observed, incident: Incident) -> Vec<String> {
     let expected = transcripts(uncut);
-    let trying = serving_changes(incident);
-    let found = compare(&expected, &uncut.cdrs, cut, trying);
+    let allowed = Allowed { trying: serving_changes(incident), shift: keepalive_shift(incident) };
+    let found = compare(&expected, &uncut.cdrs, cut, allowed);
     if found.is_empty() || incident != Incident::PrimaryKilledUnannounced {
         return found;
     }
     match cancel_race::crossed(&expected, &uncut.cdrs) {
-        Some((crossed, cdrs)) if compare(&crossed, &cdrs, cut, trying).is_empty() => Vec::new(),
+        Some((crossed, cdrs)) if compare(&crossed, &cdrs, cut, allowed).is_empty() => Vec::new(),
         _ => found,
     }
+}
+
+/// What the incident lets a party see beyond the uncut run: `trying` more
+/// 100 Trying, the keepalives read under `shift`.
+#[derive(Clone, Copy)]
+struct Allowed {
+    trying: usize,
+    shift: Shift,
 }
 
 fn transcripts(observed: &Observed) -> BTreeMap<String, Transcript> {
@@ -68,7 +87,7 @@ fn compare(
     expected: &BTreeMap<String, Transcript>,
     cdrs: &BTreeMap<String, Vec<Disposition>>,
     cut: &Observed,
-    trying: usize,
+    allowed: Allowed,
 ) -> Vec<String> {
     let cut_parties = transcripts(cut);
     let none = Transcript::default();
@@ -78,7 +97,7 @@ fn compare(
     for party in names {
         let u = expected.get(party).unwrap_or(&none);
         let c = cut_parties.get(party).unwrap_or(&none);
-        if let Some(why) = align::party_difference(u, c, trying) {
+        if let Some(why) = align::party_difference(u, c, allowed.trying, allowed.shift) {
             found.push(format!("{party}: {why}"));
         }
     }

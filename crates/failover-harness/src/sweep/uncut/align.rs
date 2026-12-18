@@ -4,17 +4,19 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::transcript::{Token, Transcript};
+use crate::keepalive_shift::{count_difference, Shift};
 
-/// How `cut` departs from `uncut`, `trying` extra 100 Trying granted; `None`
-/// when it does not.
+/// How `cut` departs from `uncut`, `trying` extra 100 Trying granted and the
+/// keepalives read under `shift`; `None` when it does not.
 pub(super) fn party_difference(
     uncut: &Transcript,
     cut: &Transcript,
     trying: usize,
+    shift: Shift,
 ) -> Option<String> {
     requests_difference(&uncut.requests, &cut.requests)
         .or_else(|| responses_difference(&uncut.responses, &cut.responses, trying))
-        .or_else(|| keepalive_difference(&uncut.keepalives, &cut.keepalives))
+        .or_else(|| keepalive_difference(&uncut.keepalives, &cut.keepalives, shift))
 }
 
 /// The requests compare in order, but for:
@@ -83,22 +85,19 @@ fn responses_difference(uncut: &[Token], cut: &[Token], mut trying: usize) -> Op
     None
 }
 
-/// The keepalive OPTIONS of each dialog: as many as in the uncut run or one
-/// fewer, their timing shifted by a period at the takeover, each sent at
-/// most twice.
+/// The keepalive OPTIONS of each dialog: as many as [`count_difference`]
+/// allows under `shift`, their timing free, each sent at most twice.
 fn keepalive_difference(
     uncut: &BTreeMap<(String, String), BTreeMap<u32, usize>>,
     cut: &BTreeMap<(String, String), BTreeMap<u32, usize>>,
+    shift: Shift,
 ) -> Option<String> {
     let dialogs: BTreeSet<_> = uncut.keys().chain(cut.keys()).collect();
     for dialog in dialogs {
         let (u, c) = (uncut.get(dialog), cut.get(dialog));
         let (sent, expected) = (c.map_or(0, BTreeMap::len), u.map_or(0, BTreeMap::len));
-        if sent != expected && sent + 1 != expected {
-            return Some(format!(
-                "keepalives of dialog from={} to={}: {sent} sent, {expected} in the uncut run",
-                dialog.0, dialog.1
-            ));
+        if let Some(why) = count_difference(expected, sent, shift) {
+            return Some(format!("keepalives of dialog from={} to={}: {why}", dialog.0, dialog.1));
         }
         if let Some((cseq, copies)) = c.into_iter().flatten().find(|(_, n)| **n > 2) {
             return Some(format!("keepalive cseq {cseq} sent {copies} times"));

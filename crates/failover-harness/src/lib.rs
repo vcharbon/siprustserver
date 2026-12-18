@@ -40,6 +40,7 @@ pub mod combine;
 pub mod cookie;
 mod harness;
 pub mod incident;
+pub mod keepalive_shift;
 pub mod oracle;
 pub mod rfc_acceptance;
 pub mod roles;
@@ -77,7 +78,7 @@ pub async fn assert_cell_transparent(cell: Cell) {
     base_sweep.assert_clean(&format!("{name}/baseline"));
     let (variant, var_sweep) = run_cell(cell, true).await;
     var_sweep.assert_clean(&format!("{name}/variant"));
-    oracle::assert_transparent(&name, &baseline, &variant);
+    oracle::assert_transparent(&name, &baseline, &variant, cell.recovery.keepalive_shift());
 }
 
 /// **High-level cluster invariant**: across `nodes`, **exactly one** serves

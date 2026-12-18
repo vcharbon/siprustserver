@@ -41,7 +41,11 @@ Read a failure in this order:
    narrow points left uncut. A caller's extra 100 Trying a change of
    serving node explains is no row but a promise of §11, kept in every tier:
    the report lists it as `EXPLAINED by ADR-0055 §11 (a change of serving
-   node)`, never gating.
+   node)`, never gating. Likewise the B2BUA's own keepalive may shift when
+   the call changes serving node: after a takeover it goes out only with the
+   call's messages until the reclaim, and the reclaim restores the schedule,
+   its first probe possibly brought earlier. The uncut comparison and the
+   transparency oracle read it alike (`failover_harness::keepalive_shift`).
 3. **Anything else is a SUT defect.** A call that ends cleanly once the incident
    struck is a pass (ADR-0055 §1, §4); a request left without its final, a
    dialog left open outside a lost call, a leak, or a CDR count outside §5 is
