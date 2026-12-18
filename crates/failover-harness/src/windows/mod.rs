@@ -13,7 +13,6 @@
 
 pub(crate) mod copies;
 pub mod outcome;
-pub(crate) mod party_repeat;
 pub(crate) mod stall_cseq;
 pub(crate) mod stall_repeat;
 mod table;
@@ -200,8 +199,7 @@ pub struct Row {
 
 impl Row {
     /// Whether the row accepts only what follows a request a node sent again
-    /// (`W-stale-resend…`), or in the Off tier a party's repeat another
-    /// worker relayed: it stays closed in a run where neither was.
+    /// (`W-stale-resend…`): it stays closed in a run where none was.
     pub fn needs_resend(&self) -> bool {
         table::RESEND_ROWS.contains(&self.id)
     }

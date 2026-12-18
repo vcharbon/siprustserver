@@ -23,12 +23,8 @@ use b2bua::repl::SyncLevel;
 mod sets;
 use sets::{NO_SPLIT, PRIMARY_KILLS, SPLITS, STALE_COPY, STALE_OR_TWO_COPIES, TWO_COPIES};
 /// The rows that accept only what follows a request a node sent again.
-pub(super) const RESEND_ROWS: &[&str] = &[
-    "W-stale-resend",
-    "W-stale-resend-cseq",
-    "W-stale-resend-cseq-reuse",
-    "W-stale-resend-reinvite",
-];
+pub(super) const RESEND_ROWS: &[&str] =
+    &["W-stale-resend-cseq", "W-stale-resend-cseq-reuse", "W-stale-resend-reinvite"];
 /// The rows that accept only what follows a routing decision a node asked
 /// again.
 pub(super) const REASK_ROWS: &[&str] = &["W-off-stale-reask"];
@@ -326,18 +322,6 @@ pub static TABLE: &[Row] = &[
         },
         closes_when_over: false,
         witness: witness("prack", SyncLevel::Applied, UnbackedKilled, 3, TurnPoint::Left),
-    },
-    Row {
-        id: "W-stale-resend",
-        tier: Tier::Degraded,
-        opens: Opens::any(STALE_COPY),
-        covers: "a copy whose record is behind the wire sends again an awaited request the dead \
-                 primary had acted on, or at off relays a party's repeat of one, and acts on its \
-                 answer: its requests into a dialog the dead primary ended, each closed by the \
-                 481 it draws",
-        kind: Kind::Dialog { rule: DIALOG_ENDED, methods: &[], once_per_dialog: false },
-        closes_when_over: false,
-        witness: witness("refer-x-bye", SyncLevel::Off, PrimaryKilled, 5, TurnPoint::Applied),
     },
     Row {
         id: "W-off-stale-reask",

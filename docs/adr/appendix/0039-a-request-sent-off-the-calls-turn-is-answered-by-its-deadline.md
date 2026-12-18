@@ -75,7 +75,7 @@ its turn took it.
   (ADR-0047 D1), and no request is sent twice and no transfer is repeated. A copy that still sends a request again while
   its primary lives — an LB misroute's message, a record behind the wire under
   `off` or past the cap — acts on its own answer while the primary acts on its
-  (ADR-0055 §11, `W-stale-resend`); the deadline still fires wherever the call
+  (ADR-0055 §11); the deadline still fires wherever the call
   is served, bounding the request as last sent.
 - A release event's consult (`ReleaseAsyncHttp`, the subscribed maximum
   duration) has a deadline of its own (`ReleaseAnswer`), named by the change

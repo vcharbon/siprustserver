@@ -113,20 +113,13 @@ impl FailoverHarness {
 
     /// The rows that fired this run although its measured tier keeps them
     /// closed, that follow a re-sent request in a run where no node sent one
-    /// again (nor, in the Off tier, relayed a party's repeat the first copy of
-    /// which another worker took), or that need two serving workers in a run
-    /// where no dialog took a BYE from two, rendered one per line, or `None`.
+    /// again, or that need two serving workers in a run where no dialog took
+    /// a BYE from two, rendered one per line, or `None`.
     pub(super) fn tier_gate_failure(&self) -> Option<String> {
         let tier = self.tier()?;
+        let resent = self.turn_points.resent();
         let reasked = self.turn_points.reasked();
         let fired = self.fired_rows();
-        let resent = self.turn_points.resent()
-            || (tier == Tier::Off
-                && fired.iter().any(|f| f.row.needs_resend())
-                && windows::party_repeat::relayed_by_another_worker(
-                    &self.sip_entries(),
-                    &self.all_worker_sip_addrs,
-                ));
         let two_servers = fired.iter().any(|f| f.row.needs_two_servers())
             && windows::two_servers::byes_from_two_workers(
                 &self.sip_entries(),
@@ -138,7 +131,7 @@ impl FailoverHarness {
                 let why = if !tier.opens(f.row) {
                     format!("closed in the {} tier", tier.label())
                 } else if f.row.needs_resend() && !resent {
-                    "closed: no node sent a request again or relayed a party's repeat".to_string()
+                    "closed: no node sent a request again".to_string()
                 } else if f.row.needs_reask() && !reasked {
                     "closed: no node asked a routing decision again".to_string()
                 } else if f.row.needs_two_servers() && !two_servers {
