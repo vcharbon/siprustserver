@@ -122,6 +122,3 @@ update-x-bye/applied/primary-rebooted/t5-left ADR-0055 §11  # uncut, a race no 
 
 # The cells that fail outright, at either level, with no row to take the
 # finding.
-info-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # off: the stale copy relays the caller's retransmitted INFO, lost with the worker, into the dialog the dead primary ended; the callee's 481 goes back to the caller
-reinvite-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # off: the stale copy relays the caller's retransmitted re-INVITE, lost with the worker, into the dialog the dead primary ended; the callee's 481 goes back to the caller
-update-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # off: the stale copy relays the caller's retransmitted UPDATE, lost with the worker, into the dialog the dead primary ended; the callee's 481 goes back to the caller

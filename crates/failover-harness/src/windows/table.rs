@@ -332,8 +332,9 @@ pub static TABLE: &[Row] = &[
         tier: Tier::Degraded,
         opens: Opens::any(STALE_COPY),
         covers: "a copy whose record is behind the wire sends again an awaited request the dead \
-                 primary had acted on, and acts on its answer: its requests into a dialog the \
-                 dead primary ended, each closed by the 481 it draws",
+                 primary had acted on, or at off relays a party's repeat of one, and acts on its \
+                 answer: its requests into a dialog the dead primary ended, each closed by the \
+                 481 it draws",
         kind: Kind::Dialog { rule: DIALOG_ENDED, methods: &[], once_per_dialog: false },
         closes_when_over: false,
         witness: witness("refer-x-bye", SyncLevel::Off, PrimaryKilled, 5, TurnPoint::Applied),
