@@ -75,7 +75,8 @@ async fn a_round_opened_across_a_cut_ends_with_the_call_once_healed() {
 /// completes, its terminated write and delete reaching the copy while the
 /// copy's client transaction of the round is still open. The callee then
 /// refuses the pending re-INVITE 487 (RFC 3261 §15.1.2); the caller's
-/// re-INVITE is answered 487 and the call settles.
+/// re-INVITE is answered 487 and the call settles. The primary's ending
+/// contains the copy, so the copy's meeting is no divergence.
 #[tokio::test(start_paused = true)]
 async fn a_round_opened_across_a_cut_ends_when_the_callee_answers_the_bye_first() {
     let mut est = establish("round-opened-across-a-cut-bye-first").await;
@@ -90,6 +91,12 @@ async fn a_round_opened_across_a_cut_ends_when_the_callee_answers_the_bye_first(
     at_bob.respond(487, "Request Terminated").await;
     round.expect_tolerating(487, &["BYE"]).await;
     answer_the_clean_end(&mut est).await;
+    let copy = if est.primary_ord == "b1" { &est.w_b2 } else { &est.w_b1 };
+    assert_eq!(
+        copy.metrics().repl_copies_diverged_total(),
+        0,
+        "the copy's meeting is no divergence"
+    );
 }
 
 /// Each node's writes are held from the other while the copy takes the round
