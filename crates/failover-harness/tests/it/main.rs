@@ -76,6 +76,7 @@ mod held_cancel_takeover;
 mod held_request_takeover;
 mod inflight_resend;
 mod instants_across_takeovers;
+mod keepalive_after_a_takeover;
 mod limiter_ha;
 mod limiter_refresh_batch;
 mod limiter_release_at_the_verdict;

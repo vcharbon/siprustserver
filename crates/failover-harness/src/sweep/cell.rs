@@ -18,7 +18,7 @@ use scenario_harness::actor::{
     run_actor_scenario_observed, ObservedState, ScenarioVerdict, StateInner,
 };
 use scenario_harness::realcall::CallCtx;
-use sip_net_testkit::CaptureIndex;
+use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 
 use super::aftermath::Aftermath;
 use super::new_call;
@@ -72,6 +72,9 @@ pub struct CellReport {
     /// How an unaccepted call broke the new-call rule; `None` when it held,
     /// or the call was accepted.
     pub new_call_departure: Option<String>,
+    /// Every SIP datagram of the run, kept only for a cell run with its
+    /// report.
+    pub entries: Vec<RecordedSipEntry>,
 }
 
 impl CellReport {
@@ -83,7 +86,8 @@ impl CellReport {
 }
 
 /// Run one cell named `name` at the sync `level`; `None` runs the shape uncut.
-/// `report` keeps the cell's unified report under `target/seq-reports/`.
+/// `report` keeps the cell's unified report under `target/seq-reports/`, and
+/// its capture in what it measured.
 /// What it measured lands in `measured` before any check. Returns the turns
 /// the call took at its primary. Panics on any finding.
 pub async fn run_cell(
@@ -208,6 +212,9 @@ pub async fn run_cell(
         cell.new_call_departure = new_call::difference(&cell.observed, "alice", silence);
     }
     let fails_fast = unaccepted && cell.new_call_departure.is_none();
+    if report {
+        cell.entries = cluster.fh.sip_entries();
+    }
     for pass in turn_points.all_bound_passes() {
         if !cell.bound_passed_on.contains(&pass.node) {
             cell.bound_passed_on.push(pass.node);
