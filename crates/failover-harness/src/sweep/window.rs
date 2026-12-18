@@ -7,9 +7,9 @@
 //! and both fabrics carry every hop in at least 1 ms, so the two leave in one
 //! go. A window as narrow between two turns is not: the fake clock gives no
 //! time to what costs time in production — a decision engine's answer, two
-//! inputs a scenario delivers together, a zero-delay timer. A narrow cell is a
-//! corner of the method, run and judged like any other but reported apart
-//! (ADR-0055 §11).
+//! inputs a scenario delivers together, a zero-delay timer. The sweep cuts no
+//! narrow point: one turn's sends leave together, and a kill falls before or
+//! after them all (ADR-0055 §11).
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

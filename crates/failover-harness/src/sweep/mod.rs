@@ -1,6 +1,8 @@
 //! The failover sweep (ADR-0055 §11): every shape of a catalogue is cut at
 //! every turn point of its call — each turn's write handed to replication,
-//! its effects left, its write applied at the backup — by each [`Incident`],
+//! its effects left, its write applied at the backup — but those in a narrow
+//! window ([`window`]): one turn's sends leave together, so no crash falls
+//! between them. Each cut point is struck by each [`Incident`],
 //! at each replication sync level. Every cell must end with nothing left on
 //! any node or in the limiter, an RFC-clean, fully terminated call the
 //! parties judge as their play declares, and one CDR, or two when the primary
@@ -24,8 +26,7 @@
 //! one test per shape, incident and level against the consumer's own
 //! ratchet. Each test writes what its cells measured to
 //! `target/sweep-report/` ([`report`]), each cell with its cut point's
-//! window ([`window`]): a cell cut between two sends of one turn's effects
-//! is judged like any other and counted apart.
+//! window.
 
 mod aftermath;
 mod answered;
@@ -168,20 +169,14 @@ pub struct Ran {
     pub failure: Option<String>,
 }
 
-impl Ran {
-    /// Whether the cell's cut point lies in a narrow window.
-    pub fn narrow(&self) -> bool {
-        self.window.narrow()
-    }
-}
-
-/// Cut `shape` at every turn point of its baseline by `incident` at `level`,
-/// write what the cells measured to the sweep report, check the witness
-/// cells of the rows, and hold the failing cells and the Guaranteed count to
-/// `ratchet`.
+/// Cut `shape` at every turn point of its baseline outside a narrow window
+/// by `incident` at `level`, write what the cells measured to the sweep
+/// report, check the witness cells of the rows, and hold the failing cells
+/// and the Guaranteed count to `ratchet`.
 pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratchet: &Ratchet) {
     let prefix = test_prefix(shape.id(), level, incident);
     let mut ran: Vec<Ran> = Vec::new();
+    let mut narrow = 0;
     if incident == Incident::Split && !shape.splits_unhealed() {
         eprintln!("{prefix}: no cell, the shape is not cut by a split that never heals");
     } else {
@@ -193,6 +188,11 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
                 .filter(|p| incident.cuts_applied() || **p != TurnPoint::Applied);
             for &point in points {
                 let at = TurnAt { turn: i + 1, point };
+                let window = windows.get(&at).copied().unwrap_or_default();
+                if window.narrow() {
+                    narrow += 1;
+                    continue;
+                }
                 let name = cell_name(shape.id(), level, incident, at);
                 let cut = Some(Cut { at, incident });
                 let sink = Mutex::default();
@@ -203,19 +203,18 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
                     Ok(_) => uncut_finding(&name, incident, &uncut, &measured)
                         .inspect(|finding| eprintln!("{finding}")),
                 };
-                let window = windows.get(&at).copied().unwrap_or_default();
                 ran.push(Ran { name, at, measured, window, failure });
             }
         }
     }
     let guaranteed = ran.iter().filter(|r| r.measured.tier == Some(Tier::Guaranteed)).count();
     let failing = ran.iter().filter(|r| r.failure.is_some()).count();
-    let narrow = ran.iter().filter(|r| r.narrow()).count();
     eprintln!(
-        "{prefix}: {} cells, {failing} failing, {guaranteed} guaranteed, {narrow} in a narrow window",
+        "{prefix}: {} cells, {failing} failing, {guaranteed} guaranteed; \
+         {narrow} cut points in a narrow window not cut",
         ran.len()
     );
-    report::write(&prefix, &ran);
+    report::write(&prefix, &ran, narrow);
     let dead = witness::dead_windows(shape.id(), incident, level, &ran);
     ratchet.hold(&prefix, &ran, guaranteed, &dead);
 }

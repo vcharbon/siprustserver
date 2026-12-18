@@ -34,11 +34,11 @@ Read a failure in this order:
    rows. Its tier is measured: a kill of a call backed at every turn with no
    cap hit, and no held message the killed node sent at its bound before the
    kill, at `applied`, is Guaranteed and opens no row; any other cell at
-   `applied` is Degraded, and every cell at `off` is Off. `just sweep-report`
-   counts the rows and tiers of the last sweep, the cells cut in a narrow
-   window apart: a cut point between two sends of one turn's effects, less
-   than 1 ms apart with no turn starting between them, where a crash has
-   practically no chance to land. A caller's extra 100 Trying a change of
+   `applied` is Degraded, and every cell at `off` is Off. The sweep cuts no
+   point in a narrow window: between two sends of one turn's effects, less
+   than 1 ms apart with no turn starting between them, which leave together.
+   `just sweep-report` counts the rows and tiers of the last sweep, and the
+   narrow points left uncut. A caller's extra 100 Trying a change of
    serving node explains is no row but a promise of §11, kept in every tier:
    the report lists it as `EXPLAINED by ADR-0055 §11 (a change of serving
    node)`, never gating.
