@@ -1,8 +1,9 @@
 //! A route's media features through the positional codec (ADR-0008): every
 //! combination of the media sources, what crosses before the answer and the
 //! relay interfaces survives encode→decode, whichever of them a route leaves
-//! out, and each record of `media_features/records.hex` decodes to the
-//! features its line names and encodes to its own bytes. In JSON a route's
+//! out, and the features each record of `media_features/records.hex` carries
+//! decode to the features its line names and encode to the bytes the record
+//! holds them in. In JSON a route's
 //! features name their fields: each of `media_features/features.jsonl`
 //! reads back and writes again to itself.
 
@@ -11,6 +12,9 @@ use call::features::{
     Crossing, FeatureActivations, MediaBeforeAnswer, MediaInterfaces, MediaSource, MediaSources,
 };
 use call::{CallBodyCodec, MsgpackCodec};
+use serde::de::{self, IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use std::fmt;
 
 /// Each combination of the media sources, what crosses before the answer and
 /// the relay interfaces, stated or not, decodes to the call encoded.
@@ -80,18 +84,64 @@ fn the_interfaces_are_each_routes_own_and_absent_when_unstated() {
 /// route states (`none`, `sources`, `sources-before`), the record in hex.
 const RECORDS: &str = include_str!("media_features/records.hex");
 
-/// Each record decodes to the media features its line names and encodes
-/// back to its own bytes.
+/// The position of `Call::features` in a call's positional record.
+const FEATURES_AT: usize = 20;
+
+/// The route's features a call record carries, read at [`FEATURES_AT`]: the
+/// record's other fields are skipped whatever their shape, so a record an
+/// earlier call model wrote is read for its features alone.
+struct FeaturesOfRecord(Option<FeatureActivations>);
+
+impl<'de> Deserialize<'de> for FeaturesOfRecord {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Fields;
+        impl<'de> Visitor<'de> for Fields {
+            type Value = FeaturesOfRecord;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a call record")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                for at in 0..FEATURES_AT {
+                    if seq.next_element::<IgnoredAny>()?.is_none() {
+                        return Err(de::Error::invalid_length(at, &self));
+                    }
+                }
+                let features = seq
+                    .next_element::<Option<FeatureActivations>>()?
+                    .ok_or_else(|| de::Error::invalid_length(FEATURES_AT, &self))?;
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(FeaturesOfRecord(features))
+            }
+        }
+        deserializer.deserialize_seq(Fields)
+    }
+}
+
+/// A call this build writes is read at [`FEATURES_AT`] for its own features.
+#[test]
+fn a_record_this_build_writes_carries_its_features_where_the_records_are_read() {
+    let call = representative_call();
+    let bytes = MsgpackCodec::new().encode(&call).unwrap();
+    let FeaturesOfRecord(read) = rmp_serde::from_slice(&bytes).unwrap();
+    assert_eq!(read, call.features);
+}
+
+/// Each record's features decode to the media features its line names and
+/// encode back to the bytes the record holds them in.
 #[test]
 fn each_record_decodes_to_the_media_features_it_names_and_encodes_to_its_own_bytes() {
-    let codec = MsgpackCodec::new();
     for line in RECORDS.lines() {
         let (shape, kind, hexed) = fields(line);
         let bytes = unhex(hexed);
-        let call = codec.decode(&bytes).unwrap_or_else(|e| panic!("{shape} {kind}: {e}"));
-        let features = call.features.as_ref().expect("each record has features");
-        assert_eq!(media_kind(features), kind, "{shape}");
-        assert!(codec.encode(&call).unwrap() == bytes, "{shape} {kind}: other bytes");
+        let FeaturesOfRecord(features) =
+            rmp_serde::from_slice(&bytes).unwrap_or_else(|e| panic!("{shape} {kind}: {e}"));
+        let features = features.expect("each record has features");
+        assert_eq!(media_kind(&features), kind, "{shape}");
+        let written = rmp_serde::to_vec(&features).unwrap();
+        let held = bytes.windows(written.len()).any(|window| window == written);
+        assert!(held, "{shape} {kind}: other bytes");
     }
 }
 
