@@ -321,7 +321,7 @@ async fn serve(
         .collect();
     ctx.timers.restore(timers, call_ref.to_string(), call.incarnation()).await;
     for ack in owed_acks::owed_acks(call, origin, now_ms, trigger) {
-        super::commit::emit(ctx, call_ref, call, &ack, now_ms).await;
+        Box::pin(super::commit::emit(ctx, call_ref, call, &ack, now_ms)).await;
     }
     let mut seeds = seeds::seeds_for(call, now_ms);
     seeds.extend(seeds::answered_seeds(call, now_ms));
