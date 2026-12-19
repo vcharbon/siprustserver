@@ -1,0 +1,251 @@
+use super::*;
+
+const PROXY: &str = "127.0.0.1:5080";
+const CALLER: &str = "127.0.0.1:5060";
+const B1: &str = "127.0.0.1:5091";
+const B2: &str = "127.0.0.1:5092";
+const BOB: &str = "127.0.0.1:5070";
+
+/// A no-answer deadline: 5 s at the INVITE, which releases the caller.
+const NO_ANSWER: ServiceDeadline = ServiceDeadline {
+    armed_at: Method::Invite,
+    after: Duration::from_secs(5),
+    gives: &[Gives::CallerFinal],
+};
+
+const STRUCK_MS: u64 = 6_000;
+const TAKEOVER_MS: u64 = 9_000;
+
+/// A message `from` the node at `from`, sent to `to` at `sent_ms`.
+fn entry(sent_ms: u64, from: &str, to: &str, raw: String) -> RecordedSipEntry {
+    RecordedSipEntry {
+        seq: sent_ms,
+        from: from.parse().unwrap(),
+        to: to.parse().unwrap(),
+        raw: raw.into_bytes(),
+        sent_ms,
+        received_ms: None,
+        delivered: true,
+        recv_note: None,
+        reemit: None,
+        from_lane: None,
+        to_lane: None,
+    }
+}
+
+/// A `method` request `from` sent through the proxy at `sent_ms`, CSeq 1.
+fn request(
+    sent_ms: u64,
+    from: &str,
+    method: &str,
+    call_id: &str,
+    to_tag: &str,
+) -> RecordedSipEntry {
+    let raw = format!(
+        "{method} sip:bob@x SIP/2.0\r\nMax-Forwards: 70\r\nVia: SIP/2.0/UDP {from};branch=z9hG4bK-{sent_ms}\r\n\
+         From: <sip:alice@x>;tag=a\r\nTo: <sip:bob@x>{to_tag}\r\nCall-ID: {call_id}\r\n\
+         CSeq: 1 {method}\r\nContent-Length: 0\r\n\r\n"
+    );
+    entry(sent_ms, from, PROXY, raw)
+}
+
+/// A `status` response to the INVITE of `call_id`, sent `from` to `to`.
+fn response(sent_ms: u64, from: &str, to: &str, status: u16, call_id: &str) -> RecordedSipEntry {
+    let raw = format!(
+        "SIP/2.0 {status} Answer\r\nVia: SIP/2.0/UDP {to};branch=z9hG4bK-a\r\n\
+         From: <sip:alice@x>;tag=a\r\nTo: <sip:bob@x>;tag=b\r\nCall-ID: {call_id}\r\n\
+         CSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n"
+    );
+    entry(sent_ms, from, to, raw)
+}
+
+/// The proxy's 200 to the INVITE of `call_id`, sent to B1 at `sent_ms`,
+/// `delivered` or lost with it.
+fn answer(sent_ms: u64, call_id: &str, delivered: bool) -> RecordedSipEntry {
+    RecordedSipEntry { delivered, ..response(sent_ms, PROXY, B1, 200, call_id) }
+}
+
+/// The survivor's final to the caller, at `sent_ms`.
+fn caller_final(sent_ms: u64) -> RecordedSipEntry {
+    response(sent_ms, B2, PROXY, 480, "leg-1")
+}
+
+fn judged_by(deadline: &ServiceDeadline, entries: Vec<RecordedSipEntry>) -> bool {
+    let workers = [B1.parse().unwrap(), B2.parse().unwrap()];
+    let at = Takeover {
+        workers: &workers,
+        struck: B1.parse().unwrap(),
+        proxy: PROXY.parse().unwrap(),
+        caller: CALLER.parse().unwrap(),
+        struck_ms: STRUCK_MS,
+    };
+    fired_in_the_takeover(&CaptureIndex::new(entries), &at, deadline)
+}
+
+fn judged(entries: Vec<RecordedSipEntry>) -> bool {
+    judged_by(&NO_ANSWER, entries)
+}
+
+/// The caller's INVITE `leg-1`; the primary B1 dials `leg-2` at
+/// `dialled_ms`, is killed at [`STRUCK_MS`], and the survivor B2 takes the
+/// call over at [`TAKEOVER_MS`], sending the INVITE again.
+fn dialled_at(dialled_ms: u64) -> Vec<RecordedSipEntry> {
+    vec![
+        request(0, CALLER, "INVITE", "leg-1", ""),
+        request(dialled_ms, B1, "INVITE", "leg-2", ""),
+        request(TAKEOVER_MS, B2, "INFO", "leg-1", ";tag=b"),
+        request(TAKEOVER_MS + 1, B2, "INVITE", "leg-2", ""),
+    ]
+}
+
+/// [`dialled_at`], the survivor releasing the caller when the deadline of
+/// `after_ms` fires: when due, or at the takeover when due before it.
+fn released_at(dialled_ms: u64, after_ms: u64) -> Vec<RecordedSipEntry> {
+    let mut entries = dialled_at(dialled_ms);
+    entries.push(caller_final((dialled_ms + after_ms).max(TAKEOVER_MS)));
+    entries
+}
+
+/// [`released_at`] for [`NO_ANSWER`].
+fn released_at_the_deadline(dialled_ms: u64) -> Vec<RecordedSipEntry> {
+    released_at(dialled_ms, 5_000)
+}
+
+/// Whether a deadline of `after_ms` at an INVITE dialled at `dialled_ms`
+/// fired, the survivor releasing the caller at its instant.
+fn fired_after(dialled_ms: u64, after_ms: u64) -> bool {
+    let deadline = ServiceDeadline { after: Duration::from_millis(after_ms), ..NO_ANSWER };
+    judged_by(&deadline, released_at(dialled_ms, after_ms))
+}
+
+#[test]
+fn a_deadline_from_the_kill_to_the_takeover_plus_t2_fired_in_it() {
+    assert!(fired_after(1_000, 5_000), "at the kill");
+    assert!(fired_after(3_000, 5_000), "between the kill and the takeover");
+    assert!(fired_after(STRUCK_MS, 7_000), "at the takeover plus T2");
+}
+
+#[test]
+fn a_deadline_outside_that_span_did_not() {
+    assert!(!fired_after(999, 5_000), "before the kill: the primary ran it");
+    assert!(!fired_after(STRUCK_MS, 7_001), "past the takeover plus T2");
+}
+
+#[test]
+fn a_deadline_whose_own_message_never_left_fired_nothing() {
+    assert!(!judged(dialled_at(3_000)), "no final to the caller");
+    let mut entries = dialled_at(3_000);
+    entries.push(caller_final(TAKEOVER_MS + 100));
+    assert!(!judged(entries), "a final off the deadline's instant");
+    let mut entries = dialled_at(3_000);
+    entries.push(response(TAKEOVER_MS, B2, PROXY, 180, "leg-1"));
+    assert!(!judged(entries), "a message the deadline does not send");
+}
+
+#[test]
+fn a_message_the_dead_primary_had_sent_is_not_the_deadlines_own() {
+    let ringing = ServiceDeadline { gives: &[Gives::CallerRinging], ..NO_ANSWER };
+    let mut entries = dialled_at(3_000);
+    entries.push(response(TAKEOVER_MS, B2, PROXY, 180, "leg-1"));
+    assert!(judged_by(&ringing, entries), "the survivor's first 180");
+    let mut entries = dialled_at(3_000);
+    entries.insert(2, response(4_000, B1, PROXY, 180, "leg-1"));
+    entries.push(response(TAKEOVER_MS, B2, PROXY, 180, "leg-1"));
+    assert!(!judged_by(&ringing, entries), "a 180 sent again");
+}
+
+#[test]
+fn a_report_request_is_the_deadlines_own_when_new() {
+    let reported = ServiceDeadline { gives: &[Gives::Request(Method::Notify)], ..NO_ANSWER };
+    let mut entries = dialled_at(3_000);
+    entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
+    assert!(judged_by(&reported, entries), "the survivor's NOTIFY");
+    let mut entries = dialled_at(3_000);
+    entries.insert(2, request(4_000, B1, "NOTIFY", "leg-1", ";tag=b"));
+    entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
+    assert!(!judged_by(&reported, entries), "the dead primary's NOTIFY sent again");
+}
+
+#[test]
+fn only_the_first_send_of_a_request_arms_a_deadline() {
+    let mut entries = released_at_the_deadline(999);
+    entries.insert(2, request(1_499, B1, "INVITE", "leg-2", ""));
+    assert!(!judged(entries), "a retransmission arms nothing");
+}
+
+#[test]
+fn a_request_the_survivor_sends_first_at_the_takeover_was_armed_before_the_strike() {
+    let connect = ServiceDeadline { after: Duration::from_secs(2), ..NO_ANSWER };
+    let owed = || {
+        vec![
+            request(0, CALLER, "INVITE", "leg-1", ""),
+            request(TAKEOVER_MS, B2, "INVITE", "leg-2", ""),
+            caller_final(TAKEOVER_MS),
+        ]
+    };
+    assert!(judged_by(&connect, owed()), "due by the takeover: fires at it");
+    let mut unknown = owed();
+    unknown[2] = caller_final(STRUCK_MS + 5_000);
+    assert!(!judged(unknown), "the strike plus 5 s is past the takeover: when armed is unknown");
+    let mut later = owed();
+    later[1] = request(TAKEOVER_MS + 500, B2, "INVITE", "leg-2", "");
+    assert!(!judged_by(&connect, later), "a request sent after the takeover is the survivor's");
+}
+
+#[test]
+fn an_in_dialog_deadline_is_armed_at_its_request() {
+    let info = ServiceDeadline { armed_at: Method::Info, ..NO_ANSWER };
+    let entries = vec![
+        request(0, CALLER, "INVITE", "leg-1", ""),
+        request(3_000, B1, "INFO", "leg-2", ";tag=m"),
+        request(TAKEOVER_MS, B2, "BYE", "leg-1", ";tag=b"),
+        caller_final(TAKEOVER_MS),
+    ];
+    assert!(judged_by(&info, entries.clone()), "the INFO's deadline");
+    assert!(!judged(entries), "no INVITE starting a dialog");
+}
+
+#[test]
+fn a_deadline_its_answer_was_taken_before_never_expired() {
+    let mut entries = released_at_the_deadline(3_000);
+    entries.insert(2, answer(5_000, "leg-2", true));
+    entries.insert(3, request(5_001, B1, "ACK", "leg-2", ";tag=b"));
+    assert!(!judged(entries), "answered and acknowledged before the kill");
+}
+
+#[test]
+fn an_answer_the_worker_died_with_ended_nothing() {
+    let mut entries = released_at_the_deadline(3_000);
+    entries.insert(2, answer(5_000, "leg-2", true));
+    assert!(judged(entries), "delivered, its turn never left");
+    let mut entries = released_at_the_deadline(3_000);
+    entries.insert(2, answer(5_000, "leg-2", false));
+    entries.insert(3, request(5_001, B1, "INFO", "leg-1", ";tag=b"));
+    assert!(judged(entries), "lost in transit");
+}
+
+#[test]
+fn only_an_unannounced_kill_lets_a_deadline_expire() {
+    assert!(may_expire_in(Incident::PrimaryKilledUnannounced));
+    for announced in [Incident::PrimaryKilled, Incident::PrimaryRebooted, Incident::BackupKilled] {
+        assert!(!may_expire_in(announced), "{announced:?}");
+    }
+}
+
+#[test]
+fn no_takeover_no_expiry() {
+    let entries =
+        vec![request(0, CALLER, "INVITE", "leg-1", ""), request(3_000, B1, "INVITE", "leg-2", "")];
+    assert!(!judged(entries));
+}
+
+#[test]
+fn a_callee_s_invite_arms_nothing() {
+    let entries = vec![
+        request(0, CALLER, "INVITE", "leg-1", ""),
+        request(3_000, BOB, "INVITE", "leg-3", ""),
+        request(TAKEOVER_MS, B2, "INFO", "leg-1", ";tag=b"),
+        caller_final(TAKEOVER_MS),
+    ];
+    assert!(!judged(entries));
+}

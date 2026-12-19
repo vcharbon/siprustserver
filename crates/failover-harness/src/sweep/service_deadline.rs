@@ -1,19 +1,29 @@
 //! A service deadline shorter than the takeover time may expire during an
 //! unannounced kill (ADR-0055 §11): the service's timer runs on no node
 //! between the kill and the takeover, and the answer it waited for may reach
-//! the survivor only on its sender's next retransmission. A cell whose call
-//! had such a deadline fall inside that span is not compared with the uncut
-//! run, and its parties may drop their goals: the call ends or continues
-//! cleanly, as every other rule of the cell judges. A deadline armed at the
-//! INVITE's first provisional is read from the INVITE, a few ms early.
+//! the survivor only on its sender's next retransmission. A cell is not
+//! compared with the uncut run, and its parties may drop their goals, only
+//! when the capture shows such a deadline fire: due inside that span with its
+//! request unanswered, and the survivor sending the deadline's own message
+//! ([`Gives`]) at the instant it fires. The call then ends or continues
+//! cleanly, as every other rule of the cell judges.
+//!
+//! A deadline is read from the first send of its request. One the dead
+//! primary armed at a turn whose request never left it was armed before the
+//! strike: the survivor sends that request first, at the takeover, and the
+//! deadline is due by then when the strike plus its length is. A deadline
+//! armed at a turn's start is read from its request a few ms late, which
+//! [`AT_ITS_INSTANT`] absorbs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use sip_message::Method;
-use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
+use sip_net_testkit::{CaptureIndex, Captured, RecordedSipEntry};
 
+use super::parties::ALICE;
 use super::SweepShape;
 use crate::cluster::Cluster;
 use crate::incident::Incident;
@@ -23,15 +33,44 @@ use crate::incident::Incident;
 /// lost at most this long after it takes the call over.
 const T2: Duration = Duration::from_secs(4);
 
+/// How far from the instant a deadline fires its own message may leave: the
+/// turn that armed it ran a few ms before its request left, and the turn
+/// that fires it may consult a service first.
+const AT_ITS_INSTANT: Duration = Duration::from_millis(20);
+
+/// The message a deadline sends when it expires, which the cell's departure
+/// from the uncut run comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gives {
+    /// A final non-2xx response to the caller's INVITE.
+    CallerFinal,
+    /// A 180 to the caller's INVITE.
+    CallerRinging,
+    /// A request of this method, as a transfer reports its outcome to the
+    /// transferor (a NOTIFY, an INFO).
+    Request(Method),
+}
+
+/// A deadline a call's service arms at a request the B2BUA sends.
+#[derive(Clone, Debug)]
+pub struct ServiceDeadline {
+    /// The method of the request it is armed at: an INVITE starting a
+    /// dialog, or an in-dialog request.
+    pub armed_at: Method,
+    pub after: Duration,
+    /// What it sends when it expires, any one of.
+    pub gives: &'static [Gives],
+}
+
 /// Whether `incident` may let a service deadline expire unserved: only an
 /// unannounced kill leaves the call on no node until its detection.
 pub(super) fn may_expire_in(incident: Incident) -> bool {
     incident == Incident::PrimaryKilledUnannounced
 }
 
-/// Whether one of `shape`'s deadlines expired in the takeover of the
-/// primary at `primary`, struck at `struck_ms`, in `cluster`'s capture
-/// ([`expired_in_the_takeover`]).
+/// Whether one of `shape`'s deadlines fired in the takeover of the primary
+/// at `primary`, struck at `struck_ms`, in `cluster`'s capture
+/// ([`fired_in_the_takeover`]).
 pub(super) fn any_expired(
     shape: &dyn SweepShape,
     cluster: &Cluster,
@@ -39,73 +78,160 @@ pub(super) fn any_expired(
     struck_ms: u64,
 ) -> bool {
     let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
-    let proxy = cluster.proxy.addr();
-    shape.service_deadlines().into_iter().any(|after| {
-        expired_in_the_takeover(
-            cluster.fh.sip_entries(),
-            &workers,
-            primary,
-            proxy,
-            struck_ms,
-            after,
-        )
-    })
+    let at = Takeover {
+        workers: &workers,
+        struck: primary,
+        proxy: cluster.proxy.addr(),
+        caller: ALICE.parse().expect("the caller's address"),
+        struck_ms,
+    };
+    let capture = CaptureIndex::new(cluster.fh.sip_entries());
+    shape.service_deadlines().iter().any(|d| fired_in_the_takeover(&capture, &at, d))
 }
 
-/// Whether a deadline `after` an INVITE starting a dialog, sent by a worker
-/// through `proxy` (its first send), fell inside [`struck_ms`, takeover + T2]
-/// with no final answer to that INVITE taken by a worker before it: the
-/// takeover is the first message a worker other than `struck` sent through
-/// `proxy` from `struck_ms` on. An answer is taken at the first send of the
-/// worker it was delivered to from then on, the turn that took it having
+/// The nodes and instants of one takeover, as a deadline's judge reads them.
+pub(super) struct Takeover<'a> {
+    pub workers: &'a [SocketAddr],
+    /// The killed primary.
+    pub struck: SocketAddr,
+    pub proxy: SocketAddr,
+    pub caller: SocketAddr,
+    pub struck_ms: u64,
+}
+
+impl Takeover<'_> {
+    /// Whether `e` is a worker's send through the proxy.
+    fn from_a_worker(&self, e: &RecordedSipEntry) -> bool {
+        e.to == self.proxy && self.workers.contains(&e.from)
+    }
+
+    /// Whether `e` is a send of a worker that survived the strike, after it.
+    fn from_a_survivor(&self, e: &RecordedSipEntry) -> bool {
+        self.from_a_worker(e) && e.from != self.struck && e.sent_ms >= self.struck_ms
+    }
+}
+
+/// Whether `deadline` fired in the takeover `at` read from `capture`: armed
+/// at a request whose first send was the dead primary's before the strike,
+/// or the survivor's at the takeover (armed before the strike, then); due in
+/// [strike, takeover + T2] with no final to that request taken by a worker
+/// before; and the survivor sending one of its [`Gives`], the first of its
+/// kind, within [`AT_ITS_INSTANT`] of the instant it fires: when due, or at
+/// the takeover when due before it. An answer is taken at the first send of
+/// the worker it was delivered to from then on, the turn that took it having
 /// left; one whose worker died first ended nothing. `false` when no worker
 /// took over.
-pub(super) fn expired_in_the_takeover(
-    entries: Vec<RecordedSipEntry>,
-    workers: &[SocketAddr],
-    struck: SocketAddr,
-    proxy: SocketAddr,
-    struck_ms: u64,
-    after: Duration,
+pub(super) fn fired_in_the_takeover(
+    capture: &CaptureIndex,
+    at: &Takeover<'_>,
+    deadline: &ServiceDeadline,
 ) -> bool {
-    let capture = CaptureIndex::new(entries);
-    let from_a_worker = |e: &RecordedSipEntry| e.to == proxy && workers.contains(&e.from);
-    let Some(takeover_ms) = capture
-        .iter()
-        .find(|(_, e, _)| from_a_worker(e) && e.from != struck && e.sent_ms >= struck_ms)
-        .map(|(_, e, _)| e.sent_ms)
+    let Some(takeover_ms) =
+        capture.iter().find(|(_, e, _)| at.from_a_survivor(e)).map(|(_, e, _)| e.sent_ms)
     else {
         return false;
     };
-    let span = struck_ms..=takeover_ms.saturating_add(millis(T2));
-    let mut answered: HashMap<&str, u64> = HashMap::new();
+    let span = at.struck_ms..=takeover_ms.saturating_add(millis(T2));
+    let answered = answers_taken(capture, at, &deadline.armed_at);
+    let caller_call_id = capture
+        .iter()
+        .find(|(_, e, m)| e.from == at.caller && m.method() == Some(&Method::Invite))
+        .map(|(_, _, m)| m.call_id.as_str());
+    let mut first_sends = HashMap::new();
     for (_, e, m) in capture.iter() {
-        let final_answer = m.status().is_some_and(|s| s >= 200) && m.cseq_method == Method::Invite;
-        if !(final_answer && e.delivered && workers.contains(&e.to)) {
+        let armed_here = at.from_a_worker(e)
+            && m.method() == Some(&deadline.armed_at)
+            && (deadline.armed_at != Method::Invite || m.to_tag.is_none());
+        if armed_here {
+            first_sends.entry((m.call_id.as_str(), m.cseq)).or_insert((e, m));
+        }
+    }
+    first_sends.values().any(|&(e, m)| {
+        let Some(due) = due(e, at, takeover_ms, deadline.after) else { return false };
+        let unanswered = answered.get(&(m.call_id.as_str(), m.cseq)).is_none_or(|&a| a > due);
+        let fires = due.max(takeover_ms);
+        unanswered
+            && span.contains(&due)
+            && gave(capture, at, caller_call_id, deadline.gives, around(fires))
+    })
+}
+
+/// When the deadline armed at the request `e` is due: its send plus `after`
+/// for the dead primary's send before the strike; for the survivor's send at
+/// the takeover, the latest it can be, the strike plus `after`, and only
+/// when that is before the takeover. `None` for any other send.
+fn due(e: &RecordedSipEntry, at: &Takeover<'_>, takeover_ms: u64, after: Duration) -> Option<u64> {
+    if e.from == at.struck && e.sent_ms <= at.struck_ms {
+        return Some(e.sent_ms.saturating_add(millis(after)));
+    }
+    let at_the_takeover = e.sent_ms <= takeover_ms.saturating_add(millis(AT_ITS_INSTANT));
+    let latest = at.struck_ms.saturating_add(millis(after));
+    (e.from != at.struck && at_the_takeover && latest < takeover_ms).then_some(latest)
+}
+
+/// The instants within [`AT_ITS_INSTANT`] of `fires`.
+fn around(fires: u64) -> RangeInclusive<u64> {
+    let slack = millis(AT_ITS_INSTANT);
+    fires.saturating_sub(slack)..=fires.saturating_add(slack)
+}
+
+/// When a worker took the first final to each `method` request it sent, by
+/// Call-ID and CSeq ([`fired_in_the_takeover`]).
+fn answers_taken<'c>(
+    capture: &'c CaptureIndex,
+    at: &Takeover<'_>,
+    method: &Method,
+) -> HashMap<(&'c str, u32), u64> {
+    let mut taken: HashMap<(&str, u32), u64> = HashMap::new();
+    for (_, e, m) in capture.iter() {
+        let final_answer = m.status().is_some_and(|s| s >= 200) && m.cseq_method == *method;
+        if !(final_answer && e.delivered && at.workers.contains(&e.to)) {
             continue;
         }
         let left = capture
             .iter()
-            .find(|(_, s, _)| from_a_worker(s) && s.from == e.to && s.sent_ms >= e.sent_ms)
+            .find(|(_, s, _)| at.from_a_worker(s) && s.from == e.to && s.sent_ms >= e.sent_ms)
             .map(|(_, s, _)| s.sent_ms);
         if let Some(left) = left {
-            let ended = answered.entry(m.call_id.as_str()).or_insert(left);
-            *ended = (*ended).min(left);
+            let first = taken.entry((m.call_id.as_str(), m.cseq)).or_insert(left);
+            *first = (*first).min(left);
         }
     }
-    let mut armed = HashSet::new();
-    let expired = capture
-        .iter()
-        .filter(|(_, e, m)| {
-            from_a_worker(e) && m.method() == Some(&Method::Invite) && m.to_tag.is_none()
-        })
-        .filter(|(_, _, m)| armed.insert(m.call_id.as_str()))
-        .any(|(_, e, m)| {
-            let at = e.sent_ms.saturating_add(millis(after));
-            let live = answered.get(m.call_id.as_str()).is_none_or(|&answer| answer > at);
-            live && span.contains(&at)
-        });
-    expired
+    taken
+}
+
+/// Whether a survivor sent one of `gives` within `instants`, the first
+/// message of its kind any worker sent: a deadline's own message is no
+/// copy of one the dead primary had sent.
+fn gave(
+    capture: &CaptureIndex,
+    at: &Takeover<'_>,
+    caller_call_id: Option<&str>,
+    gives: &[Gives],
+    instants: RangeInclusive<u64>,
+) -> bool {
+    let sent_by_workers: Vec<_> =
+        capture.iter().filter(|(_, e, _)| at.from_a_worker(e)).map(|(_, e, m)| (e, m)).collect();
+    sent_by_workers.iter().enumerate().any(|(k, (e, m))| {
+        let same_kind = |(_, o): &(&RecordedSipEntry, &Captured)| {
+            o.call_id == m.call_id && o.cseq == m.cseq && o.kind == m.kind
+        };
+        at.from_a_survivor(e)
+            && instants.contains(&e.sent_ms)
+            && gives.iter().any(|g| is(g, m, caller_call_id))
+            && !sent_by_workers[..k].iter().any(same_kind)
+    })
+}
+
+/// Whether `m` is the message `gives` names.
+fn is(gives: &Gives, m: &Captured, caller_call_id: Option<&str>) -> bool {
+    let to_the_caller =
+        caller_call_id == Some(m.call_id.as_str()) && m.cseq_method == Method::Invite;
+    match gives {
+        Gives::CallerFinal => to_the_caller && m.status().is_some_and(|s| s >= 300),
+        Gives::CallerRinging => to_the_caller && m.status() == Some(180),
+        Gives::Request(method) => m.method() == Some(method),
+    }
 }
 
 /// `d` in whole milliseconds, saturating.
@@ -114,140 +240,5 @@ fn millis(d: Duration) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const PROXY: &str = "127.0.0.1:5080";
-    const B1: &str = "127.0.0.1:5091";
-    const B2: &str = "127.0.0.1:5092";
-    const BOB: &str = "127.0.0.1:5070";
-    const AFTER: Duration = Duration::from_secs(5);
-
-    /// A `method` request `from` sent through the proxy at `sent_ms`.
-    fn request(
-        sent_ms: u64,
-        from: &str,
-        method: &str,
-        call_id: &str,
-        to_tag: &str,
-    ) -> RecordedSipEntry {
-        let raw = format!(
-            "{method} sip:bob@x SIP/2.0\r\nMax-Forwards: 70\r\nVia: SIP/2.0/UDP {from};branch=z9hG4bK-{sent_ms}\r\n\
-             From: <sip:alice@x>;tag=a\r\nTo: <sip:bob@x>{to_tag}\r\nCall-ID: {call_id}\r\n\
-             CSeq: 1 {method}\r\nContent-Length: 0\r\n\r\n"
-        );
-        RecordedSipEntry {
-            seq: sent_ms,
-            from: from.parse().unwrap(),
-            to: PROXY.parse().unwrap(),
-            raw: raw.into_bytes(),
-            sent_ms,
-            received_ms: None,
-            delivered: true,
-            recv_note: None,
-            reemit: None,
-            from_lane: None,
-            to_lane: None,
-        }
-    }
-
-    /// The proxy's 200 to the INVITE of `call_id`, sent to B1 at `sent_ms`,
-    /// `delivered` or lost with it.
-    fn answer(sent_ms: u64, call_id: &str, delivered: bool) -> RecordedSipEntry {
-        let raw = format!(
-            "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP {B1};branch=z9hG4bK-a\r\n\
-             From: <sip:alice@x>;tag=a\r\nTo: <sip:bob@x>;tag=b\r\nCall-ID: {call_id}\r\n\
-             CSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n"
-        );
-        RecordedSipEntry {
-            from: PROXY.parse().unwrap(),
-            to: B1.parse().unwrap(),
-            raw: raw.into_bytes(),
-            delivered,
-            ..request(sent_ms, B1, "INFO", call_id, "")
-        }
-    }
-
-    const STRUCK_MS: u64 = 6_000;
-    const TAKEOVER_MS: u64 = 9_000;
-
-    fn judged(entries: Vec<RecordedSipEntry>) -> bool {
-        let workers = [B1.parse().unwrap(), B2.parse().unwrap()];
-        let (struck, proxy) = (B1.parse().unwrap(), PROXY.parse().unwrap());
-        expired_in_the_takeover(entries, &workers, struck, proxy, STRUCK_MS, AFTER)
-    }
-
-    /// The primary B1 dials at `dialled_ms`, is killed at [`STRUCK_MS`], and
-    /// the survivor B2 takes the call over at [`TAKEOVER_MS`], sending the
-    /// INVITE again.
-    fn dialled_at(dialled_ms: u64) -> Vec<RecordedSipEntry> {
-        vec![
-            request(dialled_ms, B1, "INVITE", "leg-2", ""),
-            request(TAKEOVER_MS, B2, "INFO", "leg-1", ";tag=b"),
-            request(TAKEOVER_MS + 1, B2, "INVITE", "leg-2", ""),
-        ]
-    }
-
-    #[test]
-    fn a_deadline_from_the_kill_to_the_takeover_plus_t2_expired_in_it() {
-        assert!(judged(dialled_at(1_000)), "at the kill");
-        assert!(judged(dialled_at(3_000)), "between the kill and the takeover");
-        assert!(judged(dialled_at(8_000)), "at the takeover plus T2");
-    }
-
-    #[test]
-    fn a_deadline_outside_that_span_did_not() {
-        assert!(!judged(dialled_at(999)), "before the kill: the primary ran it");
-        assert!(!judged(dialled_at(8_001)), "past the takeover plus T2");
-    }
-
-    #[test]
-    fn only_the_first_send_of_an_invite_arms_a_deadline() {
-        let mut entries = dialled_at(999);
-        entries.insert(1, request(1_499, B1, "INVITE", "leg-2", ""));
-        assert!(!judged(entries), "a retransmission arms nothing");
-    }
-
-    #[test]
-    fn a_deadline_its_answer_was_taken_before_never_expired() {
-        let mut entries = dialled_at(3_000);
-        entries.insert(1, answer(5_000, "leg-2", true));
-        entries.insert(2, request(5_001, B1, "ACK", "leg-2", ";tag=b"));
-        assert!(!judged(entries), "answered and acknowledged before the kill");
-    }
-
-    #[test]
-    fn an_answer_the_worker_died_with_ended_nothing() {
-        let mut entries = dialled_at(3_000);
-        entries.insert(1, answer(5_000, "leg-2", true));
-        assert!(judged(entries), "delivered, its turn never left");
-        let mut entries = dialled_at(3_000);
-        entries.insert(1, answer(5_000, "leg-2", false));
-        entries.insert(2, request(5_001, B1, "INFO", "leg-1", ";tag=b"));
-        assert!(judged(entries), "lost in transit");
-    }
-
-    #[test]
-    fn only_an_unannounced_kill_lets_a_deadline_expire() {
-        assert!(may_expire_in(Incident::PrimaryKilledUnannounced));
-        for announced in
-            [Incident::PrimaryKilled, Incident::PrimaryRebooted, Incident::BackupKilled]
-        {
-            assert!(!may_expire_in(announced), "{announced:?}");
-        }
-    }
-
-    #[test]
-    fn no_takeover_no_expiry() {
-        assert!(!judged(vec![request(3_000, B1, "INVITE", "leg-2", "")]));
-    }
-
-    #[test]
-    fn a_callee_s_invite_arms_nothing() {
-        let entries = vec![
-            request(3_000, BOB, "INVITE", "leg-3", ""),
-            request(TAKEOVER_MS, B2, "INFO", "leg-1", ";tag=b"),
-        ];
-        assert!(!judged(entries));
-    }
-}
+#[path = "service_deadline_tests.rs"]
+mod tests;

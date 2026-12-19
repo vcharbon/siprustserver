@@ -52,6 +52,7 @@ use sip_net_testkit::RecordedSipEntry;
 pub use cell::{run_cell, CellReport, Cut, PRIMARY};
 pub use parties::{Parties, ALICE, BOB, BOB2, CHARLIE, MEDIA, MEDIA_ROLE};
 pub use ratchet::Ratchet;
+pub use service_deadline::{Gives, ServiceDeadline};
 pub use uncut::Observed;
 
 use crate::cluster::ClusterRecipe;
@@ -92,11 +93,11 @@ pub trait SweepShape: Send + Sync {
         0
     }
 
-    /// The deadlines the call's services arm at each INVITE the B2BUA sends
-    /// to start a dialog: none by default. One that expired between an
-    /// unannounced kill and the takeover lifts the uncut comparison of its
-    /// cell, and lets the call end cleanly ([`service_deadline`]).
-    fn service_deadlines(&self) -> Vec<std::time::Duration> {
+    /// The deadlines the call's services arm at the requests the B2BUA sends:
+    /// none by default. One that fired between an unannounced kill and the
+    /// takeover lifts the uncut comparison of its cell, and lets the call end
+    /// cleanly ([`service_deadline`]).
+    fn service_deadlines(&self) -> Vec<ServiceDeadline> {
         Vec::new()
     }
 
