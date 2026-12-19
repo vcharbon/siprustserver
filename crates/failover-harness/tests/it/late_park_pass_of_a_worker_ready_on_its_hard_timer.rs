@@ -160,4 +160,5 @@ async fn a_worker_ready_on_its_hard_timer_reclaims_on_demand_a_call_its_late_par
     assert_eq!(byes_from(&fh, backup_addr), 0, "the backup's copy sends no BYE");
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "the call's one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }
