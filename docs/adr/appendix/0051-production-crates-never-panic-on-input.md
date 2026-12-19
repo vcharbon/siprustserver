@@ -28,10 +28,12 @@ reaches output it uses a `BTreeMap` / `BTreeSet` or an `IndexMap` / `IndexSet` (
 order).
 
 No crate of either tier reads the system clock (`Instant::now`, `SystemTime::now`, their
-`elapsed`), a `system clock` entry of the root `clippy.toml`: a paused runtime moves tokio's
-clock and the clock crate's, never the system's, so a read there leaks real time into a
-paused-clock run. The one read a process needs (its start, handed down as a parameter) stands
-under its `#[expect]`. An untiered crate that runs in process on a paused clock declares
+`elapsed`, the clock crate's `Clock::system`, `Clock::checked_system` and
+`raw_system_wall_ms`) or sleeps a thread (`std::thread::sleep`), each a `system clock` entry of
+the root `clippy.toml`: a paused runtime moves tokio's clock and a clock handed down, never the
+system's, so a read there leaks real time into a paused-clock run. The one read a process needs
+(its start, handed down as a parameter) stands under its `#[expect]`; `just panic-sites-report`
+lists each with its reason. An untiered crate that runs in process on a paused clock declares
 `[package.metadata.purity] clock = "paused"` and is held to the same, with no allowlist.
 
 A feature is test support only where `purity.toml` lists it. `media` is production code an
