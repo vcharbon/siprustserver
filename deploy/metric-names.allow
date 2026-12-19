@@ -22,7 +22,6 @@ k8s/sipp/: trace_*
 
 # Identifiers of the HA tooling runner (tooling/hakit/src: fields, functions,
 # row keys, SIPp options), read as a reader for its own queries.
-../tooling/hakit/src/: cdr_all
 ../tooling/hakit/src/: cdr_check
 ../tooling/hakit/src/: cdr_consumed_series
 ../tooling/hakit/src/: cdr_count
@@ -37,6 +36,7 @@ k8s/sipp/: trace_*
 ../tooling/hakit/src/: cdr_required
 ../tooling/hakit/src/: cdr_mismatch
 ../tooling/hakit/src/: cdr_ms
+../tooling/hakit/src/: cdr_pairs
 ../tooling/hakit/src/: cdr_queued_series
 ../tooling/hakit/src/: cdr_unaccounted
 ../tooling/hakit/src/: cdr_unread_series
