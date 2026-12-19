@@ -41,7 +41,7 @@ async fn a_released_takeover_copy_is_settled_once_by_the_departure_sweep() {
     let mut fh = FailoverHarness::new("release-all-takeover-copy", &["b1", "b2"]);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) = spawn_workers(&mut fh, &rig, limited_decision(&["x"])).await;
 
     // ── established on the primary, replicated ──────────────────────────────

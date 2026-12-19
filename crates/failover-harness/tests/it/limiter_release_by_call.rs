@@ -39,7 +39,6 @@ use failover_harness::{
     ReplicatedB2buaSut, WorkerHealth, LEASE_OUTLIVING_THE_REPLICA_TTL,
 };
 use http_net::{HttpServerHandle, HttpTransport};
-use sip_clock::Clock;
 use sip_message::generators::InDialogMethod;
 
 pub(crate) const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -94,13 +93,14 @@ pub(crate) struct LimiterRig {
 impl LimiterRig {
     /// The rig under a lease outliving the replica TTL: the release a cell
     /// names is what frees the call.
-    pub(crate) async fn serve() -> Self {
-        Self::serve_with(LEASE_OUTLIVING_THE_REPLICA_TTL).await
+    pub(crate) async fn serve(fh: &FailoverHarness) -> Self {
+        Self::serve_with(fh, LEASE_OUTLIVING_THE_REPLICA_TTL).await
     }
 
-    pub(crate) async fn serve_with(cfg: LimiterConfig) -> Self {
+    /// The rig under `cfg`, its store watched by `fh`'s teardown.
+    pub(crate) async fn serve_with(fh: &FailoverHarness, cfg: LimiterConfig) -> Self {
         let http = http_net_testkit::SimulatedHttpNetwork::new();
-        let store = Arc::new(CallStore::new(cfg, Clock::test_at(0)));
+        let store = fh.limiter_store(cfg);
         for id in IDS {
             let witness = store.admit(
                 &format!("witness-{id}"),
@@ -259,7 +259,7 @@ async fn a_crash_between_a_retarget_fold_and_its_flush_releases_the_call_once() 
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let media = fh.agent("media", MEDIA).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, release_retarget_decision(&["x", "y"], &["y", "z"])).await;
 
@@ -329,7 +329,7 @@ async fn a_late_landed_initial_admit_is_released_by_the_takeover_s_end() {
     let mut fh = ha_harness("limiter-release-by-call-late-initial-admit");
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "y"])).await;
 
@@ -397,7 +397,7 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     let mut fh = ha_harness("limiter-release-by-call-lapsed-then-takeover");
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve_with(LimiterConfig::default()).await;
+    let rig = LimiterRig::serve_with(&fh, LimiterConfig::default()).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "y"])).await;
 
@@ -486,6 +486,7 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     );
     rig.release_witnesses();
     assert_call_lost_no_cdr(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.lease_frees_a_set_no_copy_owes();
     fh.tear_down().await;
 }
 
@@ -502,7 +503,7 @@ async fn a_terminal_deferred_after_the_backup_served_a_request_is_released_at_it
     let mut fh = ha_harness("limiter-release-by-call-served-then-reaped");
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "x", "y"])).await;
 
@@ -583,7 +584,7 @@ async fn a_primary_back_inside_the_ttl_discharges_the_served_terminal_and_the_re
     let mut fh = ha_harness("limiter-release-by-call-served-then-reclaimed");
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "x", "y"])).await;
 
@@ -682,7 +683,7 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     let mut fh = ha_harness("limiter-release-by-call-lapsed-then-reclaim");
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve_with(LimiterConfig::default()).await;
+    let rig = LimiterRig::serve_with(&fh, LimiterConfig::default()).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "x", "y"])).await;
 
@@ -760,5 +761,6 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     assert_eq!(rig.store.stats().releases_total, 1, "the BYE's release freed the set");
     rig.release_witnesses();
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.lease_frees_a_set_no_copy_owes();
     fh.tear_down().await;
 }

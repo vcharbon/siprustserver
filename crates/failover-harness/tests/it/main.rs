@@ -89,6 +89,7 @@ mod limiter_refresh_batch;
 mod limiter_release_at_the_verdict;
 mod limiter_release_by_call;
 mod limiter_retargeted_takeover;
+mod limiter_stores_are_watched;
 mod limiter_uncounted_calls;
 mod live_primary_read_dead;
 mod live_primary_read_dead_while_its_invite_rings;

@@ -42,7 +42,6 @@ use failover_harness::{
 };
 use http_net::{HttpServerHandle, HttpTransport};
 use scenario_harness::{Agent, Dialog};
-use sip_clock::Clock;
 use sip_message::generators::InDialogMethod;
 
 pub(crate) const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -126,7 +125,7 @@ async fn establish_with(name: &str, decision: Arc<dyn CallDecisionEngine>) -> Es
 
     // Shared limiter server on its own simulated HTTP fabric (survives crashes).
     let http = http_net_testkit::SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LEASE_OUTLIVING_THE_REPLICA_TTL, Clock::test_at(0)));
+    let store = fh.limiter_store(LEASE_OUTLIVING_THE_REPLICA_TTL);
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let lh: Box<dyn HttpServerHandle> = http.serve(laddr(), server).await.unwrap();
 

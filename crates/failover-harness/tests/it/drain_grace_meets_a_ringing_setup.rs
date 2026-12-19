@@ -35,7 +35,7 @@ async fn a_setup_ringing_at_the_drains_grace_gets_a_final_and_its_callee_a_cance
     let bob = fh.agent("bob", BOB).await;
     let proxy =
         fh.spawn_proxy(PROXY, &[("b1", B1.parse().unwrap()), ("b2", B2.parse().unwrap())]).await;
-    let limiter = Limiter::serve().await;
+    let limiter = Limiter::serve(&fh).await;
     let mut w_b1 = limiter.worker(&mut fh, "b1", B1, &["b2"]).await;
     let mut w_b2 = limiter.worker(&mut fh, "b2", B2, &["b1"]).await;
     fh.advance(Duration::from_millis(500)).await;

@@ -142,7 +142,7 @@ async fn a_deferred_terminal_of_a_departing_primary_is_released_once() {
     let mut fh = FailoverHarness::new("limiter-release-by-call-reclaim-and-reap", &["b1", "b2"]);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "x", "y"])).await;
     let reboot_budget_ms = b2bua::ReplicaConfig::default().reboot_budget_sec * 1000;

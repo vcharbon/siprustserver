@@ -35,7 +35,6 @@ use failover_harness::{
 use http_net::{HttpRequest, HttpResponse, HttpServerHandle, HttpService, HttpTransport};
 use http_net_testkit::{Fault, SimulatedHttpNetwork};
 use scenario_harness::Agent;
-use sip_clock::Clock;
 use sip_message::generators::InDialogMethod;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -460,8 +459,8 @@ async fn http_cell(name: &str, recovery: Recovery) {
     let http = SimulatedHttpNetwork::new();
     let _service: Box<dyn HttpServerHandle> =
         http.serve(service_addr(), Arc::new(AnswersOk)).await.unwrap();
-    let store = CallStore::new(LEASE_OUTLIVING_THE_REPLICA_TTL, Clock::test_at(0));
     let mut c = cluster(name, &http, Arc::new(NoopLimiter), recovery).await;
+    let store = c.fh.limiter_store(LEASE_OUTLIVING_THE_REPLICA_TTL);
     let read = ("ok", HTTP_BUDGET);
     lost_answer_cell(&mut c, &http, service_addr(), b"http", recovery, read, &store).await;
     c.fh.tear_down().await;
@@ -469,12 +468,12 @@ async fn http_cell(name: &str, recovery: Recovery) {
 
 async fn admit_cell(name: &str, recovery: Recovery) {
     let http = SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LEASE_OUTLIVING_THE_REPLICA_TTL, Clock::test_at(0)));
-    let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
-    let _limiter: Box<dyn HttpServerHandle> = http.serve(limiter_addr(), server).await.unwrap();
     let limiter: Arc<dyn CallLimiter> =
         Arc::new(HttpCallLimiter::new(Arc::new(http.clone()), limiter_addr(), ADMIT_BUDGET));
     let mut c = cluster(name, &http, limiter, recovery).await;
+    let store = c.fh.limiter_store(LEASE_OUTLIVING_THE_REPLICA_TTL);
+    let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
+    let _limiter: Box<dyn HttpServerHandle> = http.serve(limiter_addr(), server).await.unwrap();
     let read = ("admitted", ADMIT_BUDGET);
     lost_answer_cell(&mut c, &http, limiter_addr(), b"admit", recovery, read, &store).await;
     assert_eq!(store.stats().current_total, 0, "the call's release drained the limiter");

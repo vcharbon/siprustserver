@@ -63,7 +63,7 @@ async fn retargeted_call_holds_drain_on_the_takeover_node_without_re_releasing_t
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let charlie = fh.agent("charlie", CHARLIE).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) = spawn_workers(&mut fh, &rig, failover_decision()).await;
 
     // ── bob busies out; the failover route to charlie is applied ─────────────
@@ -115,5 +115,6 @@ async fn retargeted_call_holds_drain_on_the_takeover_node_without_re_releasing_t
         1,
         "exactly one lost-CDR cleanup counted across the cluster",
     );
+    rig.release_witnesses();
     fh.tear_down().await;
 }

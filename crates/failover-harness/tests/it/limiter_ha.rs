@@ -16,13 +16,12 @@ use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallDecisionEngine, NewCallResponse, ScriptedDecisionEngine};
 use b2bua::limiter::http::HttpCallLimiter;
 use b2bua::limiter::CallLimiter;
-use call_limiter::{CallStore, LimiterConfig, LimiterMetrics, LimiterServer};
+use call_limiter::{LimiterConfig, LimiterMetrics, LimiterServer};
 use failover_harness::{
     assert_call_fully_over, assert_call_lost_no_cdr, cookie_field, FailoverHarness,
     ReplicatedB2buaSut, WorkerHealth, LEASE_OUTLIVING_THE_REPLICA_TTL,
 };
 use http_net::{HttpServerHandle, HttpTransport};
-use sip_clock::Clock;
 use sip_message::generators::InDialogMethod;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -80,7 +79,7 @@ async fn hold_is_released_on_the_takeover_node_after_primary_crash() {
 
     // Shared limiter server on its own simulated HTTP fabric (survives crashes).
     let http = http_net_testkit::SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LEASE_OUTLIVING_THE_REPLICA_TTL, Clock::test_at(0)));
+    let store = fh.limiter_store(LEASE_OUTLIVING_THE_REPLICA_TTL);
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let _lh: Box<dyn HttpServerHandle> = http.serve(laddr(), server).await.unwrap();
 
@@ -192,7 +191,7 @@ async fn setup_stalled_call_is_released_at_the_deadline_after_crash_reboot_recla
 
     // Shared limiter server on its own simulated HTTP fabric (survives crashes).
     let http = http_net_testkit::SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LimiterConfig::default(), Clock::test_at(0)));
+    let store = fh.limiter_store(LimiterConfig::default());
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let _lh: Box<dyn HttpServerHandle> = http.serve(laddr(), server).await.unwrap();
 
@@ -306,7 +305,7 @@ async fn a_quiet_call_of_a_dead_primary_stays_counted_past_the_lease() {
 
     // Shared limiter server on its own simulated HTTP fabric (survives crashes).
     let http = http_net_testkit::SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LimiterConfig::default(), Clock::test_at(0)));
+    let store = fh.limiter_store(LimiterConfig::default());
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let _lh: Box<dyn HttpServerHandle> = http.serve(laddr(), server).await.unwrap();
 
@@ -426,7 +425,7 @@ async fn switchback_bye_on_returned_primary_releases_the_shared_limiter() {
 
     // Shared limiter server on its own simulated HTTP fabric (survives crashes).
     let http = http_net_testkit::SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LimiterConfig::default(), Clock::test_at(0)));
+    let store = fh.limiter_store(LimiterConfig::default());
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let _lh: Box<dyn HttpServerHandle> = http.serve(laddr(), server).await.unwrap();
 

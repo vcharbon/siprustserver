@@ -84,7 +84,7 @@ async fn admitted_then_killed(name: &str) -> Killed {
     let mut fh = FailoverHarness::new(name, &[PRIMARY, BACKUP]);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (decision, consults) =
         CountedDecision::counting(limited_decision(&["x", "y"]), DECISION_DELAY);
     let (proxy, w_b1, w_b2) = spawn_workers(&mut fh, &rig, decision).await;

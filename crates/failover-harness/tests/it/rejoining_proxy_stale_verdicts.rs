@@ -37,7 +37,6 @@ use failover_harness::{
 };
 use http_net::{HttpServerHandle, HttpTransport};
 use scenario_harness::{Agent, ClientInvite, ServerTxn};
-use sip_clock::Clock;
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
@@ -135,7 +134,7 @@ async fn ringing(name: &str) -> Ringing {
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let http = http_net_testkit::SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LEASE_OUTLIVING_THE_REPLICA_TTL, Clock::test_at(0)));
+    let store = fh.limiter_store(LEASE_OUTLIVING_THE_REPLICA_TTL);
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let lh: Box<dyn HttpServerHandle> = http.serve(addr(LIMITER), server).await.unwrap();
     let limiter = || -> Arc<dyn CallLimiter> {

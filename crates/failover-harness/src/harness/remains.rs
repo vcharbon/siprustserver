@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use b2bua::node::holdings::{Holdings, HoldingsProbe};
-use call_limiter::CallStore;
+use call_limiter::{CallStore, LimiterConfig};
+use sip_clock::Clock;
 
 use super::lapses::Lapses;
 use super::FailoverHarness;
@@ -119,6 +120,15 @@ impl FailoverHarness {
     pub fn watch_limiter(&self, limiter: Arc<CallStore>) {
         let remains = &self.harness.remains;
         remains.limiters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(limiter);
+    }
+
+    /// A limiter store under `config` on the test clock, watched by the
+    /// run's teardown: the one way a run builds the store its limiter
+    /// server serves, so no run skips R3's limiter clause.
+    pub fn limiter_store(&self, config: LimiterConfig) -> Arc<CallStore> {
+        let store = Arc::new(CallStore::new(config, Clock::test_at(0)));
+        self.watch_limiter(store.clone());
+        store
     }
 
     /// **R3 at the end of a run**, called once its calls are over. Within

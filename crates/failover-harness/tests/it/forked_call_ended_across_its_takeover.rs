@@ -99,6 +99,7 @@ async fn a_forked_call_ended_as_its_primary_dies_rings_no_callee_again() {
     assert_eq!(invites_to(&cluster, bob.addr()), 1, "the callee is sent the dialling INVITE alone");
     assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 /// A fork rings and another answers with no provisional; the primary dies
@@ -162,6 +163,7 @@ async fn losing_fork_answers_late(name: &str, kill: bool) -> Vec<(String, String
     assert_eq!(invites_to(&cluster, bob.addr()), 1, "[{name}] the callee is sent one INVITE");
     assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
     requests_to(&cluster, bob.addr())
 }
 
@@ -232,4 +234,5 @@ async fn a_rejection_behind_a_ringing_fork_is_acked_by_the_takeover_with_no_new_
     assert_eq!(invites_to(&cluster, bob.addr()), 1, "the callee is sent the dialling INVITE alone");
     assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }

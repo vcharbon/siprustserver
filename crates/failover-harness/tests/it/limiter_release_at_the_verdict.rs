@@ -65,7 +65,7 @@ async fn place(name: &str) -> Placed {
     let mut fh = failover_harness::FailoverHarness::new(name, &["b1", "b2"]);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, w_b1, w_b2) = spawn_workers(&mut fh, &rig, limited_decision(&["x", "y"])).await;
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
     let mut uas = bob.receive("INVITE").await;

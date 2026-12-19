@@ -110,7 +110,7 @@ async fn the_backup_sends_the_lost_release(gone: Gone) {
     );
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve_with(LimiterConfig { lease_sec: LEASE_SEC }).await;
+    let rig = LimiterRig::serve_with(&fh, LimiterConfig { lease_sec: LEASE_SEC }).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "y"])).await;
 

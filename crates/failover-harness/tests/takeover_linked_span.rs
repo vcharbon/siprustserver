@@ -29,7 +29,7 @@ use b2bua::decision::{CallDecisionEngine, NewCallResponse, ScriptedDecisionEngin
 use b2bua::limiter::http::HttpCallLimiter;
 use b2bua::limiter::CallLimiter;
 use b2bua::trace::{install_process_traces, CallTraces};
-use call_limiter::{CallStore, LimiterConfig, LimiterMetrics, LimiterServer};
+use call_limiter::{LimiterConfig, LimiterMetrics, LimiterServer};
 use failover_harness::{
     assert_call_lost_no_cdr, worker_ordinals, FailoverHarness, ReplicatedB2buaSut, WorkerHealth,
 };
@@ -37,7 +37,6 @@ use http_net::{HttpServerHandle, HttpTransport};
 use http_net_testkit::SimulatedHttpNetwork;
 use observe::{activation_bucket, RateDraw, SampleAdmission};
 use observe_testkit::CapturedSpan;
-use sip_clock::Clock;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
@@ -102,7 +101,7 @@ async fn a_takeover_opens_this_nodes_own_root_span_linked_to_the_nominals() {
 
     // The shared limiter lives outside the workers, so it survives the crash.
     let http = SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LimiterConfig::default(), Clock::test_at(0)));
+    let store = fh.limiter_store(LimiterConfig::default());
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let _lh: Box<dyn HttpServerHandle> = http
         .serve(LIMITER_ADDR.parse().expect("limiter addr"), server)

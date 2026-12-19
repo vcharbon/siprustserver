@@ -17,7 +17,7 @@ async fn a_fold_set_of_an_uncounted_call_lost_with_the_primary_lapses_with_its_l
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let media = fh.agent("media", MEDIA).await;
-    let rig = LimiterRig::serve_with(LimiterConfig::default()).await;
+    let rig = LimiterRig::serve_with(&fh, LimiterConfig::default()).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, release_retarget_decision(&[], &["y", "z"])).await;
 
@@ -65,5 +65,6 @@ async fn a_fold_set_of_an_uncounted_call_lost_with_the_primary_lapses_with_its_l
     assert_eq!(rig.store.stats().releases_total, 0, "no copy of the call owed a release");
     rig.release_witnesses();
     assert_call_lost_no_cdr(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.lease_frees_a_set_no_copy_owes();
     fh.tear_down().await;
 }

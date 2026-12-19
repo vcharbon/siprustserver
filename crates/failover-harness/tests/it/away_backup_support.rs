@@ -18,7 +18,6 @@ use failover_harness::{
 use http_net::{HttpServerHandle, HttpTransport};
 use http_net_testkit::SimulatedHttpNetwork;
 use scenario_harness::{Agent, Dialog};
-use sip_clock::Clock;
 
 pub(crate) const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 pub(crate) const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
@@ -51,9 +50,10 @@ pub(crate) struct Limiter {
 }
 
 impl Limiter {
-    pub(crate) async fn serve() -> Self {
+    /// The limiter, its store watched by `fh`'s teardown.
+    pub(crate) async fn serve(fh: &FailoverHarness) -> Self {
         let http = SimulatedHttpNetwork::new();
-        let store = Arc::new(CallStore::new(LEASE_OUTLIVING_THE_REPLICA_TTL, Clock::test_at(0)));
+        let store = fh.limiter_store(LEASE_OUTLIVING_THE_REPLICA_TTL);
         let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
         let addr: SocketAddr = "10.0.0.1:8080".parse().unwrap();
         let _server = http.serve(addr, server).await.unwrap();
@@ -92,7 +92,7 @@ pub(crate) async fn bring_up_limited(
 ) -> (ProxySut, ReplicatedB2buaSut, ReplicatedB2buaSut, Limiter) {
     let proxy =
         fh.spawn_proxy(PROXY, &[("b1", B1.parse().unwrap()), ("b2", B2.parse().unwrap())]).await;
-    let limiter = Limiter::serve().await;
+    let limiter = Limiter::serve(fh).await;
     let b1 = limiter.worker(fh, "b1", B1, &["b2"]).await;
     let b2 = limiter.worker(fh, "b2", B2, &["b1"]).await;
     fh.advance(Duration::from_millis(500)).await;

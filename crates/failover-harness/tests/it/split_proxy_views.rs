@@ -39,14 +39,13 @@ use b2bua::limiter::http::HttpCallLimiter;
 use b2bua::limiter::CallLimiter;
 use b2bua::repl::SyncLevel;
 use call::LimiterEntry;
-use call_limiter::{CallStore, LimiterMetrics, LimiterServer};
+use call_limiter::{LimiterMetrics, LimiterServer};
 use failover_harness::{
     assert_call_fully_over, worker_ordinals, FailoverHarness, Incident, Instance, Tier,
     WorkerHealth, LEASE_OUTLIVING_THE_REPLICA_TTL,
 };
 use http_net::{HttpServerHandle, HttpTransport};
 use scenario_harness::{Agent, Inbound};
-use sip_clock::Clock;
 use sip_message::generators::InDialogMethod;
 use sip_net_testkit::RecordedSipEntry;
 
@@ -125,7 +124,7 @@ async fn a_bye_through_the_instance_reading_the_primary_alive_crosses_a_reinvite
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let http = http_net_testkit::SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LEASE_OUTLIVING_THE_REPLICA_TTL, Clock::test_at(0)));
+    let store = fh.limiter_store(LEASE_OUTLIVING_THE_REPLICA_TTL);
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let _lh: Box<dyn HttpServerHandle> = http.serve(addr(LIMITER), server).await.unwrap();
     let limiter = || -> Arc<dyn CallLimiter> {
