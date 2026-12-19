@@ -47,8 +47,10 @@ export const replayBinaryOf = (env: NodeJS.ProcessEnv, checkout: string): string
 /**
  * How the base reads the lanes of the pack at `pack`: every lane as its view
  * states it, no timer of an in-process system. It names no in-process line:
- * the plain binary runs its `cleanup` gate on every lane, so no lane may
- * state it does not make it.
+ * the plain binary runs its `cleanup` gate where the lane's batch states the
+ * runner's metrics (a lane naming the `b2bua-runner` part), and nothing
+ * answers `cleanup` on any other lane, so no lane may state it does not make
+ * it.
  */
 export const readingOf = (pack: string): LaneCatalog.Reading<LaneView.Simulated, LaneView.Hosted, never> => ({
   pack,

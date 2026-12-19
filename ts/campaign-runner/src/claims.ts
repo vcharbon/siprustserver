@@ -2,9 +2,11 @@
  * The claims of a cell that nothing on its lane answers (upstream ADR-0060
  * appendix §4), every cell's, whether its document states them or its case
  * source or its compiled case adds them beside it ({@link unansweredOf}):
- * `call-records` is answered on every lane that runs (its judge over a
- * simulated cell's exports, and over the records the `call-records`
- * collector gathers on a hosted lane); any other claim is answered on a
+ * `call-records` is left out of them: it is answered where the pack defines
+ * its judge or its collector, on a simulated lane by the judge over the
+ * cell's exports, on a hosted lane over the records the collector gathers
+ * where the lane wires it; where the pack defines neither, no line answers it
+ * and the claim is not judged, never refused nor skipped. Any other claim is answered on a
  * lane by the collector of its name the lane wires ({@link requestedOn}), a
  * pack's own on a lane with the part it needs. A claim whose every check the
  * lane does not make (`[not_checked]`) is answered by its `not-checked`
@@ -14,8 +16,8 @@
  * claim is not requested, and a cell whose every check passed is skipped
  * naming it ({@link notRequestedOf}), never a pass.
  *
- * Every cell's call records are judged, whatever its document claims, so a
- * hosted lane on which the required `call-records` collector is not wired
+ * Where the pack defines it `required`, every cell's call records are judged,
+ * whatever its document claims, so a hosted lane on which the collector is not wired
  * refuses its batch before any call ({@link callRecordsUnwiredOf}), but a
  * lane stating `call-records` among the checks it does not make: there each
  * cell's `call-records` line reads `not-checked` for the lane's reason.
@@ -28,7 +30,8 @@ import * as Results from "@sip/store/campaign-results"
 /**
  * The collectors of every claim a cell states, nothing on a lane answering
  * them, sorted: the claims `document` states (`Postcondition.statedClaims`)
- * and those `beside` it, but `call-records`, which every lane answers.
+ * and those `beside` it, but `call-records`, answered where the pack defines
+ * its judge or collector and judged nowhere else (above).
  */
 export const unansweredOf = (
   document: Pivot.PivotV3,
