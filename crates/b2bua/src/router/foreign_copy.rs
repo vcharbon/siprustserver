@@ -6,17 +6,18 @@
 //!
 //! - On the identity of a call a peer discharged: the bare 503
 //!   ([`super::discharged`]).
-//! - With a record of its identity here (an undecided call, or one it copies
-//!   no transaction of): dropped. The record's takeover serves the call.
-//! - Its primary read dead here, or no Backup flow from it running
-//!   ([`Owner::Here`]): the bare 503, no call born. No living worker holds its
-//!   transaction, and the previous hop reroutes the call on it.
 //! - Its primary heard, no confirmation of its death pending
 //!   ([`Owner::Primary`]): dropped. The primary holds its transaction, and a
 //!   final from here would end the caller's.
+//! - Its primary read dead here, or no Backup flow from it running
+//!   ([`Owner::Here`]): the bare 503, no call born. No living worker holds its
+//!   transaction, and the previous hop reroutes the call on it. With a record
+//!   of its identity here (an undecided call, or one it copies no transaction
+//!   of), dropped instead: the record's takeover serves the caller.
 //! - Otherwise held while the Backup flow is asked to confirm its primary
-//!   dead ([`Owner::Held`]): taken in again once confirmed, then answered the
-//!   bare 503; dropped once refuted.
+//!   dead ([`Owner::Held`]), as any message routed here for that primary's
+//!   calls: taken in again once confirmed, the calls this node backs for it
+//!   taken over; dropped once refuted.
 //!
 //! A dropped copy's transaction is relinquished with nothing sent, so the
 //! caller's next copy reaches the router again; it is counted
@@ -41,12 +42,14 @@ pub(super) async fn take(ctx: &Arc<RouterCtx>, event: &CallEvent, primary: &str)
         super::discharged::refuse(ctx, req, *src).await;
         return;
     }
-    if holds_record_of(ctx, req).await {
-        drop_copy(ctx, event).await;
-        return;
-    }
     match owner_by_hearing(ctx, primary, event) {
-        Owner::Here => super::admit::refuse_unborn(ctx, req, *src, Refusal::PrimaryDead).await,
+        Owner::Here => {
+            if holds_record_of(ctx, req).await {
+                drop_copy(ctx, event).await;
+            } else {
+                super::admit::refuse_unborn(ctx, req, *src, Refusal::PrimaryDead).await;
+            }
+        }
         Owner::Primary(_) => drop_copy(ctx, event).await,
         Owner::Held => {}
     }

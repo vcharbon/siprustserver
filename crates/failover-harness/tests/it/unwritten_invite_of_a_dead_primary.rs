@@ -11,14 +11,21 @@
 //! born, and nothing is left behind.
 //!
 //! The live primary's side: a copy whose primary the backup hears is still
-//! dropped unanswered, and the primary answers the call.
+//! dropped unanswered, and the primary answers the call. The written side: a
+//! copy of a call whose creation reached the backup, its decision still in
+//! flight when the primary died, is dropped too, and the backup's takeover of
+//! the call serves the caller.
 //!
 //! Beyond the failover sweep: the sweep's cells cut a call at a replication
 //! round trip of 0 ms.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
+use b2bua::admission::Class;
+use b2bua::decision::ScriptedDecisionEngine;
+use b2bua::new_calls::Refusal;
 use b2bua::repl::SyncLevel;
 use b2bua_harness::Pace;
 use failover_harness::cluster::{Cluster, ClusterRecipe};
@@ -31,6 +38,7 @@ use sip_message::{Method, SipMessage, SipParser};
 use sip_proxy::health::HealthProbeConfig;
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
+use crate::departure_support::CountedDecision;
 
 /// The delay of each replication stream between the call's two owners, each
 /// way.
@@ -44,6 +52,8 @@ const TIMER_B: Duration = Duration::from_millis(32_000);
 /// arrive: the backup's confirmation of the primary's death on its own
 /// replication stream, and the next Timer A copy, at most.
 const FAST: Duration = Duration::from_millis(4_000);
+/// How long the routing decision takes: the primary dies before it answers.
+const DECISION_DELAY: Duration = Duration::from_secs(1);
 
 #[tokio::test(start_paused = true)]
 async fn a_dead_primarys_unwritten_invite_draws_the_bare_503_from_the_backup() {
@@ -168,6 +178,68 @@ async fn a_live_primarys_unwritten_invite_is_left_to_it_and_it_answers() {
     let cdrs: Vec<_> = cluster.nodes().iter().flat_map(|n| n.cdr_records()).collect();
     assert_eq!(cdrs.len(), 1, "one CDR");
     assert_eq!(cluster.node(&placement.primary).cdr_records().len(), 1, "the primary's");
+    cluster.fh.assert_sip_rfc_clean(name);
+}
+
+/// The primary's routing decision takes [`DECISION_DELAY`]; the caller's 100
+/// is lost, and the primary dies unannounced once the backup holds the call
+/// as born, undecided. The proxy reads it dead and tells the backup nothing;
+/// the caller's copy reaches the backup, the only news of the death. It
+/// copies no transaction of the undecided record: the backup holds it while
+/// its replication stream confirms the death, takes the call over, asks the
+/// decision again and dials the callee once. The copy is never refused: the
+/// caller hears the takeover's 2xx and no other final.
+#[tokio::test(start_paused = true)]
+async fn a_dead_primarys_undecided_invite_is_left_to_the_takeover() {
+    let name = "undecided-invite-primary-killed-unannounced";
+    let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
+    let (decision, _) = CountedDecision::counting(route, DECISION_DELAY);
+    let recipe = ClusterRecipe::deciding(move |_| decision.clone());
+    let mut cluster = Cluster::start_at(name, &recipe, SyncLevel::Applied).await;
+    cluster.proxy.tell_no_dead_verdict();
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    let placement = cluster.place_next_call(&alice, "b1");
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
+    cluster.fh.cut_signalling("alice", alice.addr());
+    let backup = cluster.node(&placement.backup);
+    let mut born = None;
+    for _ in 0..100 {
+        born = backup.scan_one_backed_up(&placement.primary).await;
+        if born.is_some() {
+            break;
+        }
+        cluster.fh.advance(Duration::from_millis(5)).await;
+    }
+    assert!(born.is_some(), "the backup holds the call as born");
+    cluster.fh.strike(Incident::PrimaryKilledUnannounced);
+    cluster.kill_unannounced(&placement.primary);
+    cluster.proxy.set_health(&placement.primary, WorkerHealth::Dead);
+    cluster.fh.advance(T1).await;
+    cluster.fh.restore_signalling("alice", alice.addr());
+    call.retransmit().await;
+    let backup = cluster.node(&placement.backup);
+
+    let mut uas = bob.receive("INVITE").await;
+    assert!(first_invite_reaching(&cluster, backup.sip_addr()).is_some(), "the copy reached it");
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let finals = finals_to(&cluster, &alice);
+    assert!(finals.iter().all(|(s, _)| *s == 200), "the 2xx alone: {finals:?}");
+    let refused = backup.metrics().new_calls().rejected(Refusal::PrimaryDead, Class::Normal);
+    assert_eq!(refused, 0, "never refused as a dead primary's copy");
+    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
+
+    let call_ref = born.expect("the born call");
+    cluster.node(&placement.backup).simulate_peer_removed(&placement.primary);
+    let drained = cluster.fh.settle_terminal(async || cluster.is_clear_of(&call_ref).await).await;
+    assert!(drained, "the cluster forgets the call");
+    cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
+    let invites = cluster.fh.sip_entries().into_iter().filter(|e| e.to == bob.addr());
+    assert_eq!(invites.filter(|e| e.raw.starts_with(b"INVITE ")).count(), 1, "dialled once");
     cluster.fh.assert_sip_rfc_clean(name);
 }
 
