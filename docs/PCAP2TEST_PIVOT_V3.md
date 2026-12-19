@@ -710,7 +710,8 @@ for it plays one PCMU stream each way.
   (RFC 3261 §14.1). RTCP follows the first played stream that had it: its captured report
   count at most, none where it shows none, its span over that count apart, never closer than
   5 s (RFC 3550 §6.2); a report counts once sent, none falls due unsent before the endpoint
-  has an address.
+  has an address, and none leaves once its leg's dialog ended, nor any RTP: the endpoint
+  sends nothing more and still listens.
 - **A stream's outcome**: each stream an endpoint was to play ends in exactly one. It is
   judged where it played, or where it fell due and was still waiting for an address (or for a
   refusal of its leg's initial INVITE to be lifted) when its leg's media ended, or the run did;
