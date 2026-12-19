@@ -1,13 +1,23 @@
 //! The bulk reclaim of a large partition, measured on the real clock: the
 //! longest CPU time one task poll spends, the peak resident set over the
 //! stored partition, the longest wait of an out-of-dialog OPTIONS probed
-//! every 2 ms through the pass, and the pass's two lifecycle lines. Each call
-//! is answered, its caller's leg alone, its INVITE padded to a stored body of
-//! about 5.6 kB. A crate-private test, since it drives the router's own
-//! seams; run by hand on a release build:
+//! every 2 ms through the pass, the whole reclaim's wall time from the ask to
+//! the last call armed, and the pass's two lifecycle lines. Each call is
+//! answered, its INVITE padded to a stored body of about 5.6 kB, in one of
+//! two shapes `RECLAIM_BENCH_SHAPE` names:
+//!
+//! - `quiet` (the default): the caller's leg alone, its keepalive due a minute
+//!   out; the reclaim writes none of them.
+//! - `backup-written`: the callee's leg confirmed too, the body at a backup
+//!   counter past zero, its keepalive due as it is armed; the reclaim writes
+//!   each call once and fires each keepalive.
+//!
+//! A crate-private test, since it drives the router's own seams; run by hand
+//! on a release build:
 //!
 //! ```text
-//! RECLAIM_BENCH_CALLS=90000 cargo test --release -p b2bua --lib -- --ignored \
+//! RECLAIM_BENCH_CALLS=90000 RECLAIM_BENCH_SHAPE=backup-written \
+//!     cargo test --release -p b2bua --lib -- --ignored \
 //!     --exact router::reclaim::bulk::bench::reclaim_bench --nocapture
 //! ```
 //!
@@ -26,7 +36,7 @@ use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
 use crate::config::B2buaConfig;
-use crate::router::test_support::{node_on, put_body, src, Node, NODE_SIP_ADDR};
+use crate::router::test_support::{node_on, src, Node, NODE_SIP_ADDR};
 use crate::router::ReplCommand;
 use crate::store::PartitionRole;
 
@@ -152,9 +162,17 @@ fn trunk_invite(n: usize) -> SipRequest {
     }
 }
 
-/// Answered call `n` of `w0`'s, backed by `w1`, its keepalive due a minute
-/// out.
-fn answered_trunk_call(n: usize) -> call::Call {
+/// The calls the bench reclaims.
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    /// The caller's leg alone, the keepalive a minute out, never written.
+    Quiet,
+    /// Both legs, the backup's counter past zero, the keepalive due.
+    BackupWritten,
+}
+
+/// Answered call `n` of `w0`'s, backed by `w1`, shaped as `shape` says.
+fn answered_trunk_call(n: usize, shape: Shape) -> call::Call {
     let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
     let mut ids = sip_ids::TurnIds::fixed(1);
     let invite = trunk_invite(n);
@@ -166,13 +184,48 @@ fn answered_trunk_call(n: usize) -> call::Call {
     dialog.peer_tag = format!("alicetag{n}");
     dialog.peer_cseq = Some(1);
     dialog.remote_target = "sip:alice@10.0.0.9:5060".into();
-    let fire_at = 60_000 + i64::try_from(n % 30_000).unwrap_or(0);
+    let fire_at = match shape {
+        Shape::Quiet => 60_000 + i64::try_from(n % 30_000).unwrap_or(0),
+        Shape::BackupWritten => 0,
+    };
+    if shape == Shape::BackupWritten {
+        let mut callee = call::testkit::dialled_leg(&format!("b-{n}"), &format!("bobtag{n}"));
+        call::testkit::stage_leg(&mut callee, call::LegState::Confirmed);
+        call.b_legs.push(callee);
+    }
     call.timers.push(TimerEntry {
         key: TimerKey::call(TimerType::Keepalive),
         generation: 1,
         fire_at,
     });
     call
+}
+
+/// Store `call` in `w0`'s primary partition, its body at the backup counter
+/// `shape` gives it.
+async fn store_call(n: &Node, call: &call::Call, shape: Shape) -> usize {
+    use crate::store::CallStore;
+    let bak_gen = i64::from(shape == Shape::BackupWritten);
+    let topology = crate::router::topology_cookie::placement(call)
+        .map(|t| crate::store::CallTopology::new(t.pri, t.bak, 1, bak_gen));
+    let codec = call::MsgpackCodec::new();
+    let body = crate::store::envelope::encode(&codec, topology.as_ref(), call).expect("a body");
+    let len = body.len();
+    let keys = call::call_index_keys(call);
+    let opts = crate::store::PutOpts::default();
+    let put = n.store.put_call(
+        PartitionRole::Primary,
+        "w0",
+        &call.call_ref,
+        body,
+        &keys,
+        600_000,
+        1,
+        bak_gen,
+        &opts,
+    );
+    put.await.expect("the body is stored");
+    len
 }
 
 /// The proxy's `seq`th out-of-dialog OPTIONS.
@@ -200,6 +253,11 @@ fn all_armed(n: &Node, calls: usize) -> bool {
 fn reclaim_bench() {
     let calls: usize =
         std::env::var("RECLAIM_BENCH_CALLS").ok().and_then(|n| n.parse().ok()).unwrap_or(10_000);
+    let shape = match std::env::var("RECLAIM_BENCH_SHAPE").as_deref() {
+        Ok("backup-written") => Shape::BackupWritten,
+        _ => Shape::Quiet,
+    };
+    let shape_name = if shape == Shape::BackupWritten { "backup-written" } else { "quiet" };
     let cpu = Arc::new(PollCpu::default());
     cpu.runtime().block_on(async {
         let net = SimulatedSignalingNetwork::new(1);
@@ -208,11 +266,11 @@ fn reclaim_bench() {
         let rss_before_kb = status_kb("VmRSS:");
         let mut body_bytes = 0;
         for i in 0..calls {
-            let call = answered_trunk_call(i);
+            let call = answered_trunk_call(i, shape);
+            let len = store_call(&n, &call, shape).await;
             if i == 0 {
-                body_bytes = crate::store::envelope::placed_body(&call).expect("a body").len();
+                body_bytes = len;
             }
-            put_body(&n.store, PartitionRole::Primary, "w0", &call).await;
         }
         let rss_seeded_kb = status_kb("VmRSS:");
         reset_peak_rss();
@@ -236,7 +294,7 @@ fn reclaim_bench() {
         let rss_peak_kb = status_kb("VmHWM:");
         let rss_after_kb = status_kb("VmRSS:");
 
-        println!("reclaim_bench calls={calls} body_bytes={body_bytes}");
+        println!("reclaim_bench calls={calls} shape={shape_name} body_bytes={body_bytes}");
         println!(
             "  longest_poll_cpu_ms={:.1} polls={} pass_wall_ms={} options_probes={probes} \
              longest_options_wait_ms={}",
