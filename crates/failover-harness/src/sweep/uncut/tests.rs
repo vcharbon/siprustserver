@@ -109,6 +109,9 @@ fn one_more_trying_per_change_of_serving_node() {
     let cut = observed(alice.clone(), callee("x", 1), &[("i1", bye_ended())]);
     assert!(differs(&cut, KILLED).is_empty());
     assert_eq!(differs(&cut, Incident::BackupKilled).len(), 1, "no change of serving node");
+    for spared in [Incident::ReplicationCut, Incident::ReplicationCutHealed] {
+        assert_eq!(differs(&cut, spared).len(), 1, "{spared:?} moves no serving node");
+    }
     alice.insert(2, resp(100, 7, "INVITE"));
     let twice = observed(alice, callee("x", 1), &[("i1", bye_ended())]);
     assert_eq!(differs(&twice, KILLED).len(), 1, "two extra 100 for one change");

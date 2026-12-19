@@ -221,6 +221,7 @@ mod tests {
         assert_eq!(tier(at, Incident::PrimaryKilled, &unbacked, false), Tier::Degraded);
         assert_eq!(tier(at, Incident::PrimaryKilled, &capped, false), Tier::Degraded);
         assert_eq!(tier(at, Incident::PrimaryKilled, &fine, true), Tier::Degraded);
+        assert_eq!(tier(at, Incident::ReplicationCut, &fine, false), Tier::Degraded, "no kill");
     }
 
     const CAP: Duration = Duration::from_millis(100);

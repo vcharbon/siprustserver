@@ -487,6 +487,10 @@ fn strike(cluster: &mut Cluster, placement: &Placement, cut: Cut, held: HeldTurn
             cluster.split(placement);
             None
         }
+        Incident::ReplicationCut | Incident::ReplicationCutHealed => {
+            cluster.fh.partition(&placement.primary, &placement.backup);
+            None
+        }
     };
     if victim != Some(held.node.as_str()) {
         held.release();

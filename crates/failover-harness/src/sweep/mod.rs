@@ -156,28 +156,37 @@ pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
     Baseline { turns, windows: report.windows, observed: report.observed }
 }
 
-/// The finding of a cell that passed every other check and stands in the
-/// Guaranteed tier, struck by `incident`, whose parties or CDRs depart from
+/// Whether a cell in `tier`, struck by `incident`, is held to the uncut run:
+/// one in the Guaranteed tier, or one of an incident that spares the call
+/// ([`Incident::spares_the_call`]) in every tier.
+fn held_to_the_uncut_run(tier: Option<Tier>, incident: Incident) -> bool {
+    tier == Some(Tier::Guaranteed) || incident.spares_the_call()
+}
+
+/// The finding of a cell that passed every other check and is held to the
+/// uncut run ([`held_to_the_uncut_run`]), whose parties or CDRs depart from
 /// the uncut run's beyond what losing one worker may add ([`uncut`]). A call
-/// never accepted at the strike that departs is held to failing fast
-/// instead ([`new_call`]).
+/// never accepted at a kill that departs is held to failing fast instead
+/// ([`new_call`]).
 fn uncut_finding(
     name: &str,
     incident: Incident,
     uncut: &Observed,
     measured: &CellReport,
 ) -> Option<String> {
-    if measured.tier != Some(Tier::Guaranteed) || measured.deadline_in_the_takeover {
+    let guaranteed = measured.tier == Some(Tier::Guaranteed);
+    if !held_to_the_uncut_run(measured.tier, incident) || measured.deadline_in_the_takeover {
         return None;
     }
     let mut found = uncut::differences(uncut, &measured.observed, incident);
-    if measured.unaccepted && !found.is_empty() {
+    if measured.unaccepted && !incident.spares_the_call() && !found.is_empty() {
         found = measured.new_call_departure.iter().cloned().collect();
     }
     let heads: Vec<&str> = found.iter().filter_map(|f| f.lines().next()).collect();
+    let held = if guaranteed { "guaranteed tier" } else { "a call spared" };
     (!found.is_empty()).then(|| {
         format!(
-            "[{name}] guaranteed tier: differs from the uncut run: {}\n{}",
+            "[{name}] {held}: differs from the uncut run: {}\n{}",
             heads.join("; "),
             found.join("\n")
         )
@@ -404,6 +413,35 @@ macro_rules! failover_sweep {
             fn unbacked_killed() {
                 run(Incident::UnbackedKilled);
             }
+
+            #[test]
+            fn replication_cut() {
+                run(Incident::ReplicationCut);
+            }
+
+            #[test]
+            fn replication_cut_healed() {
+                run(Incident::ReplicationCutHealed);
+            }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kill_holds_only_the_guaranteed_tier_to_the_uncut_run_and_a_spared_call_every_tier() {
+        let degraded = [Some(Tier::Degraded), Some(Tier::Off), None];
+        assert!(held_to_the_uncut_run(Some(Tier::Guaranteed), Incident::PrimaryKilled));
+        for tier in degraded {
+            assert!(!held_to_the_uncut_run(tier, Incident::PrimaryKilled), "{tier:?}");
+            for spared in [Incident::ReplicationCut, Incident::ReplicationCutHealed] {
+                assert!(held_to_the_uncut_run(tier, spared), "{spared:?} in {tier:?}");
+            }
+        }
+        let spared: Vec<_> = Incident::ALL.into_iter().filter(|i| i.spares_the_call()).collect();
+        assert!(spared.iter().all(|i| !i.kills() && !i.loses_the_call() && i.cdrs() == (1..=1)));
+    }
 }

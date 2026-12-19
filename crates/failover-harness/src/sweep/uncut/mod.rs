@@ -1,6 +1,8 @@
 //! What the parties of a cell observed, and its comparison with the uncut run
 //! of the same shape: a Guaranteed cell's parties see what they would have
-//! seen with no loss (ADR-0055 §11), but for the closed list of what losing
+//! seen with no loss (ADR-0055 §11), and so do those of an incident that
+//! loses no worker in every tier, no serving node changed
+//! ([`Incident::spares_the_call`]), but for the closed list of what losing
 //! one worker may add:
 //!
 //! - one more 100 Trying per change of serving node;

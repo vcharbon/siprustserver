@@ -33,11 +33,18 @@ pub enum Incident {
     /// The call's backup refused its replica at its memory ceiling, so the
     /// call has no backup; the primary dies (ADR-0055 §3).
     UnbackedKilled,
+    /// The replication between the call's two owners is cut, silently, both
+    /// directions, while the proxy reads both alive: no worker is lost and
+    /// nothing heals. The backup's copy, stale, lives out its lifetime.
+    ReplicationCut,
+    /// A [`ReplicationCut`](Self::ReplicationCut) healed one second later:
+    /// what the cut held flows in order.
+    ReplicationCutHealed,
 }
 
 impl Incident {
     /// Every incident, in lane order.
-    pub const ALL: [Incident; 8] = [
+    pub const ALL: [Incident; 10] = [
         Incident::PrimaryKilled,
         Incident::PrimaryKilledUnannounced,
         Incident::PrimaryRebooted,
@@ -46,6 +53,8 @@ impl Incident {
         Incident::SplitHealed,
         Incident::StalledKilled,
         Incident::UnbackedKilled,
+        Incident::ReplicationCut,
+        Incident::ReplicationCutHealed,
     ];
 
     /// The incident's name in a cell's name.
@@ -59,6 +68,8 @@ impl Incident {
             Incident::SplitHealed => "split-healed",
             Incident::StalledKilled => "stalled-killed",
             Incident::UnbackedKilled => "unbacked-killed",
+            Incident::ReplicationCut => "replication-cut",
+            Incident::ReplicationCutHealed => "replication-cut-healed",
         }
     }
 
@@ -99,6 +110,14 @@ impl Incident {
         } else {
             1..=1
         }
+    }
+
+    /// Whether the incident loses no worker and leaves the proxy reading the
+    /// primary alive: the parties of every cell it strikes see what they see
+    /// uncut, and the call leaves one CDR (R2 on an incident with no loss,
+    /// where no-HA behaviour is the uncut run).
+    pub fn spares_the_call(self) -> bool {
+        matches!(self, Incident::ReplicationCut | Incident::ReplicationCutHealed)
     }
 
     /// Whether the incident splits the call's two owners, healed or not: its
