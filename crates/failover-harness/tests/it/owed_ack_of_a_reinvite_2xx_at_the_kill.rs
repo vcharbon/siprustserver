@@ -39,7 +39,7 @@ use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
 /// When the proxy's probe reads the killed primary dead, from the kill: the
 /// latest verdict of its default probe (3.6 s).
-const PROBE_READS_DEAD: Duration = Duration::from_millis(3_600);
+pub(crate) const PROBE_READS_DEAD: Duration = Duration::from_millis(3_600);
 
 /// When the caller sends her INFO, from the kill: past the probe's verdict,
 /// seconds before the callee's next copy of its 2xx.
@@ -49,12 +49,12 @@ const INFO_AFTER: Duration = Duration::from_millis(3_800);
 const NOBODY_HANGS_UP: Duration = Duration::from_secs(40);
 
 /// The clock step the parties read their sockets at.
-const STEP: Duration = Duration::from_millis(100);
+pub(crate) const STEP: Duration = Duration::from_millis(100);
 
 /// Read the requests that reached `party`, answering each but an ACK 200,
 /// and return them, each with its CSeq number. A copy of a final is left to
 /// its absorption.
-async fn requests_reaching(party: &Agent) -> Vec<(Method, u32)> {
+pub(crate) async fn requests_reaching(party: &Agent) -> Vec<(Method, u32)> {
     let mut seen = Vec::new();
     while let Some(inbound) = party.take_queued_inbound().await {
         let Inbound::Request(mut request) = inbound else { continue };
@@ -70,7 +70,12 @@ async fn requests_reaching(party: &Agent) -> Vec<(Method, u32)> {
 /// Advance the clock by `span` a [`STEP`] at a time, `bob` repeating its
 /// unacknowledged finals on their ladder, and return the requests reaching
 /// bob, answered as [`requests_reaching`] does; alice answers hers.
-async fn idle(cluster: &Cluster, alice: &Agent, bob: &Agent, span: Duration) -> Vec<(Method, u32)> {
+pub(crate) async fn idle(
+    cluster: &Cluster,
+    alice: &Agent,
+    bob: &Agent,
+    span: Duration,
+) -> Vec<(Method, u32)> {
     let mut seen = Vec::new();
     let from = Instant::now();
     while from.elapsed() < span {
