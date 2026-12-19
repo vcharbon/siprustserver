@@ -333,7 +333,11 @@ relation and the effect of a higher or lower value.
 - **A failover sweep.** 15 call flows are cut at each point of each turn, by 8 incidents, at
   the 2 sync levels. A cut point is one of three instants: the write is in the change log, the
   backup applied it, the effects left. Each cell must end with a fully terminated call that
-  passes the RFC audit, the correct CDR count and no leaked resource.
+  passes the RFC audit, the correct CDR count and no leaked resource. No party gives up a
+  request or an INVITE final at 64·T1, except the INVITE of a new call that fails fast.
+- **A teardown that ends every failover run**, each sweep cell and each hand-written test
+  alike. Once the calls are over the limiter holds no set, and past the copy lifetime (reboot
+  budget plus one replica reap) no worker holds a call, copy, transaction or timer.
 - **A count that cannot fall.** 1 488 cells are in the Guaranteed tier today, in 60 tests.
   The list of failing cells is empty. A change that lowers a count fails the build.
 - **A closed list of deviations.** Each permitted deviation of the Degraded tier is one named
