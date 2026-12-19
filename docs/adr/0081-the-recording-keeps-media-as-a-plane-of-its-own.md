@@ -67,8 +67,7 @@ same rules screen a capture, so what they read cannot be a harness type.
    heap data.
 5. **The hash.** 64-bit FNV-1a (draft-eastlake-fnv) of the RTP payload without its padding, or of
    the whole datagram for any other. It is fixed so that a packet an element forwards unchanged
-   has the same hash on both hops, in any run and in a capture. It is not a defence against a
-   forged collision; nothing here needs one.
+   has the same hash on both hops, in any run and in a capture. 
 6. **The stream view.** Per flow (source, destination, SSRC) of RTP: first and last stamp and
    instant, the packets sent and how many were delivered, lost, refused, toward a released bind
    and of no fate seen,
@@ -78,9 +77,7 @@ same rules screen a capture, so what they read cannot be a harness type.
    event, by a telephone-event payload type the reader names (the event's code is in the payload,
    which is not kept); a gap, a silence of the sender past a threshold (100 ms by default),
    measured between send instants, so a packet lost on the way makes none; stop. The view is
-   read when asked, never at `finish`; a run's report reads its trace once and keeps it. The
-   media rules read the trace of a run that recorded media once at `finish`, and the report
-   keeps that trace (ADR-0082).
+   read when asked, never at `finish`; a run's report reads its trace once and keeps it. 
 7. **The ladder and the dump.** A stream's events are media rows between the SIP rows they
    happened between, each labelled by its packet's fate, and the HTML joins one stream's rows
    with one bar beside the sender's lane. A row of no fate seen is no loss: a capture's trace

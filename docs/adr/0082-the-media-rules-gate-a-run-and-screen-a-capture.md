@@ -33,87 +33,44 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    ended for it, past a grace.
 4. **The signalling is an input: exchanges, each judged from its sender's view** (RFC 3264). The
    crate reads no SIP or SDP: a caller states each session's exchanges (an offer and its outcome:
-   answered, refused, pending) and its end (who ended it, sent and delivered). A description names
-   its author (its dialog end), sent and delivered instants, RTP and RTCP addresses, direction and
-   payload types. An exchange is atomic (§4): an answer puts both descriptions in force, for the
+   answered, refused, pending) and its end. An answer puts both descriptions in force, for the
    answerer at its send and for the offerer at its delivery (§6.1, §8.3.2); the addresses it
-   replaces stay heard for the grace. A dialog's answer the offerer does not follow holds the
-   answerer alone, until that dialog ends: where it is the last exchange that held for its
-   answerer, the answerer leaves the session then (`Exchange::dialog_ended`). Until the offerer
-   knows its offer's final answer (`Exchange::offer_answered`), such an answer, its dialog live,
-   lets her send where it lets her: she cannot tell which answer is followed, and a closed
-   direction is charged to her only where none lets her. A refused or pending offer changes
-   nothing; while it waits, its offerer may already receive at its new address and the answerer
-   send there. The session ends for the BYE's sender at its send (RFC 3261 §15.1.1) and for the
-   other end at its delivery.
-5. **The harness pairs offers with answers.** One session per Call-ID; the first audio stream of
-   each SDP body, on whatever port (an answer's streams are its offer's by position, RFC 3264
-   §6), and the `P-Early-Media` direction of its media line (RFC 5009 §8: by the
-   message's own description, else by the initial offer's); every copy of one message (a proxy's
-   forward, a retransmission of its author's latest message in the dialog) folded into one, sent
-   at its author's send and delivered at its taker's first receipt, so a proxy states nothing.
-   An offer is answered by a 2xx, a reliable 1xx (RFC 3262) or the ACK or PRACK of an
-   offerless INVITE; refused by a failure final, for its dialog only (§13.2.1: another fork's
-   answer still answers it). Before the 2xx the early dialog in force answers it, the others each
-   for itself alone; a later answer changing it, or the dialog that gives it, opens an exchange
-   at its send. A dialog loses its place one way, whichever takes it: another dialog attached in
-   its place; its end, by its 199 (RFC 6228) or by a failure final to the INVITE, the INVITE's
-   one final on the leg, which ends every live early dialog (RFC 3261 §12.3, §13.2.2.3); another
-   dialog's 2xx. From then it answers
-   for itself alone: what an element owes or withholds on its port no longer follows it, and the
-   caller sends under it only while it is displaced and live; once no dialog is left nothing is
-   in force, its address out of force past the grace, toward either end: a packet sent to
-   it or from it then is `media-address`, the address rule judging it before the direction. The dialog in
-   force is a claiming one first, then the one ranked last: a dialog's rank rises on an answer
-   that differs from its last in address, direction or RTCP multiplexing (not in payload types;
-   an answer at the unspecified address states no new address and receives nothing; the
-   B2BUA's anchor compares the same, written apart) and on a new claim. A provisional whose
-   audio line is refused (port 0) states nothing to the order of the early dialogs, as one
-   with no description, and stays its dialog's own answer, which that dialog's 2xx repeating
-   no description puts in force; a final answer refusing it answers its offer. A failure final
-   before any 2xx also ends the session until an initial INVITE retries the Call-ID (§8.1.3.5,
-   §22.2); an answered call ends at its BYE. Once an offerless INVITE's exchange completed, a
-   response's description in that dialog offers nothing (§13.3.1.4).
+   replaces stay heard for the grace. An answer the offerer does not follow holds the answerer
+   alone until its dialog ends; until the offerer knows the final answer, a closed direction is
+   charged to her only where no live answer lets her send. A refused or pending offer changes
+   nothing. The session ends for the BYE's sender at its send and for the other end at its
+   delivery.
+5. **The harness pairs offers with answers** (RFC 3261, 3262, 3264, 5009, 6228), so a scene
+   states no exchange by hand: one session per Call-ID, the first audio stream of each body,
+   every copy of one message folded into one, sent at its author's send and delivered at its
+   taker's first receipt. Among early dialogs, the one in force is a claiming one first, then the
+   one whose answer last changed address, direction or RTCP multiplexing; a dialog that loses its
+   place answers for itself alone. The forking and early-dialog rules are
+   `media_signalling.rs`'s.
 6. **The gate is the RFC audit's.** At `finish`, and in the Drop backstop of a run that never
    reaches it, a run that recorded media is checked, exact on the paused clock
    (`Harness::media_tolerance` for another); each gating finding becomes an `RfcFinding` charged
    to the address it holds responsible (`Finding::charged`: the packet's source, or the element's
    port it reached for what the element kept or holds twice) and goes through the same waivers. A
    run with no media plane reads no SIP for it. The report keeps every media finding and the trace.
-7. **An element that does not touch RTP passes packets through, between stated pairs.** The
-   caller names each element's ports and, timed, which two forward to each other: a scene states
-   them as it allocates (`Harness::media_element(name)`, `MediaElement::pair`); pairing a port
-   again ends its former partner's pair. A copy out of a port must equal, in every field a record
-   keeps, a packet that reached the port paired with it, both ways, at that packet's arrival, no
-   later and within the delay bound. A copy toward its packet's source is echoed, whatever port it
-   leaves by; one out of a port not its packet's pair, or toward a party of another port, crossed;
-   both gate. One out of a port no pair ever named is unpaired: a note when screening. One equal to
-   none in is invented, one numbered as a packet still waiting but unlike it altered; both gate,
-   as does a late one. A copy does not raise again a fact its packet raised on the hop in: a
+7. **An element that does not touch RTP passes packets through, between stated pairs.** A scene
+   names each element's ports and, timed, which two forward to each other
+   (`Harness::media_element(name)`, `MediaElement::pair`). A copy out of a port must equal, in
+   every field a record keeps, a packet that reached its paired port, no later and within the
+   delay bound. A copy back to its source is echoed, one out of the wrong port crossed, one equal
+   to none in invented, one numbered as a waiting packet but unlike it altered: all gate. A
    party's breach is charged once, to the party; a fact the copy alone shows is charged to the
-   element by name, which `WaiverScope::on_party(name)` covers. An element's copies are judged by
-   their addresses and payload type, not by the direction and lifetime rules. With the signalling
-   known, a packet reaching a port two live sessions state at once is shared (appendix).
-8. **What an element owes, judged on both legs.** A packet in is owed when the trace saw it reach
-   the element, it passed rules 8 to 10 (a stated source, an open direction, inside the session),
-   and, at its arrival, its sender is the peer in force for the port it reached, that port and the
-   port paired with it are each the element's own end of a session that its offerer follows then
-   (never an answer given aside or displaced: what is withheld follows the same end), that has
-   not ended for it past the grace and has no exchange under way (from its offer's send, or the
-   later answer's that opens it, until both ends know its outcome, plus the grace), the paired
-   port's exchange in force sending to a peer that receives. Kept, an owed packet is
-   not-forwarded, the element's, which gates a test. Any other kept packet is dropped, a note: an
-   element may drop by its own rules (a strict source, a fork not in force), apply a hold at its
-   offer, or stop at a BYE before it ends the far leg. Early media before the first answer is
-   known is never owed.
-9. **Events as far as a record reads them.** A record keeps no payload, so an event's duration
-   and end bit are not read: its packets are those of one timestamp, its first must carry the
-   marker (a long event's next segment, at the previous timestamp plus 65535, must not), and its
-   final packet is the run of equal payload hashes that ends it, with the packet before it, which
-   may be that packet's first send without the end bit (RFC 4733 §2.5.1.4). An event seen first
-   from an unmarked packet whose first may be unseen (the flow starts there, numbers missing just
-   before) is a note. Comfort noise (RFC 3389) is silence: the next audio packet starts a
-   talkspurt.
+   element by name (`WaiverScope::on_party(name)`). Copies are judged by address and payload
+   type, not by the direction and lifetime rules.
+8. **What an element owes, judged on both legs.** A packet in is owed when it passed the source,
+   direction and lifetime rules, its sender is the peer in force for the port it reached, and
+   both paired ports are ends of sessions their offerers follow, not ended past the grace and with no exchange under way. Kept,
+   an owed packet is not-forwarded, which gates a test; any other kept packet is dropped, a note:
+   an element may drop by its own rules, hold at the offer, or stop at a BYE. Early media before
+   the first answer is never owed.
+9. **Events as far as a record reads them.** A record keeps no payload: an event is the packets
+   of one timestamp, its first marked, its end the run of equal payload hashes (RFC 4733
+   §2.5.1.4). Comfort noise (RFC 3389) is silence.
 10. **Instants are whole milliseconds.** The timestamp step is compared with the send interval
     within the tolerance plus the millisecond a trace's instants are rounded to.
 11. **What breaks a rule gates; what loses time is measured.** The harness checks with

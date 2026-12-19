@@ -21,11 +21,10 @@ product would write its own server, runner, lane files and image.
 ## Decision
 
 The tool is **siprig**, "the rig": a base that a product extends with a pack and a lab extends
-with a workspace, through one contract. Every seam is cut for a product the base does not know.
+with a workspace, through one contract. 
 
 1. **Three levels.** The *base* is this repository's. A *pack* is one product's content, in its
-   image. A *test bed* is one workspace, owned by whoever runs the lab. It builds nothing. What
-   a test bed can define, a pack can define the same way.
+   image. A *test bed* is one workspace, owned by whoever runs the lab. What a test bed can define, a pack can define the same way.
 2. **One rig path.** The pack, then the workspace. Each holds `collectors/`, `judges/`,
    `operations/` and `parts/`. A name defined twice is refused, naming both files. A manifest
    is TOML with a schema version, validated before anything runs. Data is the contract and an

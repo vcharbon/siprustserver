@@ -28,9 +28,7 @@ edits need the message as it leaves, every message of the call, the same on ever
 ### 1. The point
 
 `B2buaConfig::outbound_rewrite: Option<OutboundRewrite>`, `None` by default, where
-`OutboundRewrite = fn(&Outbound<'_>) -> Rewrite`. A function pointer, not a trait object: it
-reads nothing but its input, holds no state and costs a branch when `None`. It is a node value:
-every generation (ADR-0076) carries the node's. Where the node has a point, the landing pass runs
+`OutboundRewrite = fn(&Outbound<'_>) -> Rewrite`. It is a node value: every generation (ADR-0076) carries the node's. Where the node has a point, the landing pass runs
 under the configuration the call pinned, so `Outbound::config` is the pinned one; where it has
 none, under the node's, since the pass reads no other generation value.
 
