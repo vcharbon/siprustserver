@@ -32,3 +32,19 @@ async fn an_ended_player_sends_no_packet_and_no_report_and_hears_on() {
     assert!(bob_rtcp.try_recv().is_none(), "no BYE at the stop");
     bob.stop().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_play_waiting_for_its_next_packet_ends_with_the_player_not_at_its_deadline() {
+    let net = fabric();
+    let alice = paired(&net, ALICE, "alice@192.0.2.10").await;
+    let script = Script::new().then(Verb::Silence(ms(10_000))).then(Verb::Say(vec![0; 160]));
+    let waiting = alice.play(script, addr(BOB));
+    advance(ms(100)).await;
+
+    alice.end();
+    advance(HOP).await;
+    assert!(waiting.is_finished(), "the play ended at once, not at 10 s");
+    assert_eq!(waiting.await.unwrap().packets, 0);
+
+    alice.stop().await;
+}
