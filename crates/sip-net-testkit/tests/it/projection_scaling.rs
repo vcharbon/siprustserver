@@ -32,7 +32,7 @@ const STEP: usize = 8;
 const SLACK: f64 = 1.5;
 
 /// One exchange in every `LOST_EVERY` also carries a send its loss model
-/// drops after the send returned.
+/// drops inside the send's own call.
 const LOST_EVERY: usize = 8;
 
 /// A recording of messages from the caller to the callee, with what its
@@ -44,11 +44,22 @@ struct Recording {
     reemitted: usize,
     lost: usize,
     outside: usize,
+    /// Losses no send's own call recorded: each a lost re-send, an entry of
+    /// its own.
+    unclaimed: usize,
 }
 
 impl Recording {
     fn new() -> Recording {
-        Recording { events: Vec::new(), seq: 0, read: 0, reemitted: 0, lost: 0, outside: 0 }
+        Recording {
+            events: Vec::new(),
+            seq: 0,
+            read: 0,
+            reemitted: 0,
+            lost: 0,
+            outside: 0,
+            unclaimed: 0,
+        }
     }
 
     fn push(&mut self, event: SignalingNetworkEvent) {
@@ -107,6 +118,22 @@ impl Recording {
         });
     }
 
+    /// `msg` sent to the callee and dropped by its loss model inside the
+    /// send's own call.
+    fn dropped(&mut self, msg: &[u8]) {
+        self.push(SignalingNetworkEvent::SendCalled {
+            bind_key: CALLER.to_string(),
+            to: CALLEE.parse().unwrap(),
+            msg: msg.to_vec(),
+        });
+        self.lost(msg);
+        self.push(SignalingNetworkEvent::SendResult {
+            bind_key: CALLER.to_string(),
+            outcome: SendOutcome::Ok,
+        });
+        self.lost += 1;
+    }
+
     /// `exchanges` distinct requests, each read, re-emitted, sent outside the
     /// recording and followed by a loss of bytes no send carried; one in
     /// every `LOST_EVERY` with a send its loss model drops.
@@ -120,12 +147,11 @@ impl Recording {
             r.outside += 1;
             let unsent = format!("INFO sip:{i}@example.com SIP/2.0\r\nCSeq: {i} INFO\r\n\r\n");
             r.lost(unsent.as_bytes());
+            r.unclaimed += 1;
             if i % LOST_EVERY == 0 {
                 let dropped =
                     format!("MESSAGE sip:{i}@example.com SIP/2.0\r\nCSeq: {i} MESSAGE\r\n\r\n");
-                r.sent_to(CALLEE, dropped.as_bytes());
-                r.lost(dropped.as_bytes());
-                r.lost += 1;
+                r.dropped(dropped.as_bytes());
             }
         }
         r
@@ -147,8 +173,8 @@ impl Recording {
         let entries = to_sip_entries(&self.events);
         assert_eq!(
             entries.len(),
-            self.read + self.reemitted + self.lost + self.outside,
-            "one entry per send and re-emission"
+            self.read + self.reemitted + self.lost + self.outside + self.unclaimed,
+            "one entry per send, re-emission and lost re-send"
         );
         let read = entries
             .iter()
@@ -162,8 +188,8 @@ impl Recording {
         );
         assert_eq!(
             entries.iter().filter(|e| !e.delivered).count(),
-            self.lost,
-            "each send its loss model dropped is undelivered"
+            self.lost + self.unclaimed,
+            "each send its loss model dropped, and each lost re-send, is undelivered"
         );
         assert_eq!(
             entries.iter().filter(|e| e.delivered && e.received_ms.is_none()).count(),
