@@ -11,9 +11,9 @@
 //!   send: a response or an ACK delivered later;
 //! - a request whose answer died with the worker sent again, once, before
 //!   its call's BYE unless it is that BYE; a third copy differs;
-//! - a request crossing a BYE that was lost with the primary answered 481 by
-//!   either side, or carried out, before the call ends, the BYE's
-//!   retransmission then drawing 481 ([`lost_bye`] bounds it);
+//! - a request crossing a BYE answered 481 by either side; when the BYE was
+//!   lost with the primary, the request carried out before the call ends,
+//!   the BYE's retransmission then drawing 481 ([`lost_bye`] bounds it);
 //! - the B2BUA's keepalive OPTIONS of a dialog shifted by a change of serving
 //!   node ([`keepalive_shift`](crate::keepalive_shift));
 //! - a CANCEL crossing the answer (RFC 3261 §9.1), widened by the detection
@@ -24,7 +24,8 @@
 //!   published it.
 //!
 //! A cell where a service deadline expired between an unannounced kill and
-//! the takeover is not compared at all (the sweep's `service_deadline`).
+//! the takeover is compared up to the deadline's instant only
+//! ([`differences_before`], the sweep's `service_deadline`).
 //!
 //! A party's transcript is every datagram delivered to it
 //! ([`observed`]), read as [`transcript`] does.
@@ -35,7 +36,7 @@ mod lost_bye;
 mod observed;
 mod transcript;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lost_bye::Used;
 use observed::Disposition;
@@ -78,12 +79,7 @@ pub fn differences(
     end_lost: bool,
 ) -> Vec<String> {
     let expected = transcripts(uncut);
-    let allowed = Allowed {
-        trying: serving_changes(incident),
-        lost: incident.kills_the_primary(),
-        end_lost,
-        shift: keepalive_shift(incident),
-    };
+    let allowed = Allowed::by(incident, end_lost);
     let found = compare(&expected, &uncut.cdrs, cut, allowed);
     if found.is_empty() || incident != Incident::PrimaryKilledUnannounced {
         return found;
@@ -91,6 +87,43 @@ pub fn differences(
     let crossed = cancel_race::crossed(&expected, &uncut.cdrs);
     if crossed.iter().any(|(parties, cdrs)| compare(parties, cdrs, cut, allowed).is_empty()) {
         return Vec::new();
+    }
+    found
+}
+
+/// How `cut`, struck by `incident` and whose service deadline fired from
+/// `before` on (R1's exception 9), departs from `uncut` before then: the
+/// datagrams each party was delivered before `before` are a start of its
+/// uncut transcript, but for what losing one worker may add. What follows,
+/// the CDRs included, is the deadline's.
+pub fn differences_before(
+    uncut: &Observed,
+    cut: &Observed,
+    incident: Incident,
+    end_lost: bool,
+    before: u64,
+) -> Vec<String> {
+    let allowed = Allowed::by(incident, end_lost);
+    let losses = (allowed.trying, allowed.lost, allowed.end_lost);
+    let none = Vec::new();
+    let parties: BTreeSet<&String> = uncut.parties.keys().chain(cut.parties.keys()).collect();
+    let mut found = Vec::new();
+    for party in parties {
+        let u = uncut.parties.get(party).unwrap_or(&none);
+        let seen = cut.parties.get(party).unwrap_or(&none);
+        let early: Vec<_> = seen.iter().filter(|s| s.ms < before).cloned().collect();
+        let c = Transcript::of(&early);
+        let mut longest = None;
+        let held = (0..=u.len()).rev().any(|k| {
+            let (why, _) =
+                align::party_difference(&Transcript::of(&u[..k]), &c, losses, allowed.shift);
+            longest = longest.take().or(why.clone());
+            why.is_none()
+        });
+        if !held {
+            let why = longest.unwrap_or_default();
+            found.push(format!("{party}: before the service deadline fired: {why}"));
+        }
     }
     found
 }
@@ -113,6 +146,19 @@ struct Allowed {
     lost: bool,
     end_lost: bool,
     shift: Shift,
+}
+
+impl Allowed {
+    /// What `incident` lets a party see, `end_lost` as [`differences`]
+    /// reads it.
+    fn by(incident: Incident, end_lost: bool) -> Allowed {
+        Allowed {
+            trying: serving_changes(incident),
+            lost: incident.kills_the_primary(),
+            end_lost,
+            shift: keepalive_shift(incident),
+        }
+    }
 }
 
 fn transcripts(observed: &Observed) -> BTreeMap<String, Transcript> {

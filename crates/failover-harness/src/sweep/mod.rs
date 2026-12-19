@@ -157,17 +157,21 @@ pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
 }
 
 /// Whether a cell in `tier`, struck by `incident`, is held to the uncut run:
-/// one in the Guaranteed tier, or one of an incident that loses no worker
-/// ([`Incident::loses_no_worker`]) in every tier.
+/// one in the Guaranteed tier, or, in every tier, one of an incident that
+/// loses no worker ([`Incident::loses_no_worker`]) or only the backup (R5).
 fn held_to_the_uncut_run(tier: Option<Tier>, incident: Incident) -> bool {
-    tier == Some(Tier::Guaranteed) || incident.loses_no_worker()
+    tier == Some(Tier::Guaranteed)
+        || incident.loses_no_worker()
+        || incident == Incident::BackupKilled
 }
 
 /// The finding of a cell that passed every other check and is held to the
 /// uncut run ([`held_to_the_uncut_run`]), whose parties or CDRs depart from
 /// the uncut run's beyond what losing one worker may add ([`uncut`]). A call
-/// never accepted at a kill that departs is held to failing fast instead
-/// ([`new_call`]).
+/// never accepted at a kill and never served that departs is held to failing
+/// fast instead ([`new_call`]); one served is held to the uncut run. A cell
+/// whose service deadline fired in the takeover ([`service_deadline`]) is
+/// held to it up to that instant, what follows the deadline's own.
 fn uncut_finding(
     name: &str,
     incident: Incident,
@@ -175,15 +179,27 @@ fn uncut_finding(
     measured: &CellReport,
 ) -> Option<String> {
     let guaranteed = measured.tier == Some(Tier::Guaranteed);
-    if !held_to_the_uncut_run(measured.tier, incident) || measured.deadline_in_the_takeover {
+    if !held_to_the_uncut_run(measured.tier, incident) {
         return None;
     }
-    let mut found = uncut::differences(uncut, &measured.observed, incident, measured.end_lost);
-    if measured.unaccepted && !incident.loses_no_worker() && !found.is_empty() {
+    let (observed, end_lost) = (&measured.observed, measured.end_lost);
+    let mut found = match measured.deadline_in_the_takeover {
+        Some(fired) => {
+            let before = service_deadline::before_it_fired(fired);
+            uncut::differences_before(uncut, observed, incident, end_lost, before)
+        }
+        None => uncut::differences(uncut, observed, incident, end_lost),
+    };
+    let refused = measured.unaccepted && !new_call::served(&measured.observed, "alice");
+    if refused && !incident.loses_no_worker() && !found.is_empty() {
         found = measured.new_call_departure.iter().cloned().collect();
     }
     let heads: Vec<&str> = found.iter().filter_map(|f| f.lines().next()).collect();
-    let held = if guaranteed { "guaranteed tier" } else { "no worker lost" };
+    let held = match (guaranteed, incident) {
+        (true, _) => "guaranteed tier",
+        (false, Incident::BackupKilled) => "backup lost",
+        (false, _) => "no worker lost",
+    };
     (!found.is_empty()).then(|| {
         format!(
             "[{name}] {held}: differs from the uncut run: {}\n{}",
@@ -437,11 +453,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_kill_holds_only_the_guaranteed_tier_to_the_uncut_run_and_no_loss_every_tier() {
+    fn a_kill_holds_only_the_guaranteed_tier_to_the_uncut_run_no_loss_or_backup_loss_every_tier() {
         let degraded = [Some(Tier::Degraded), Some(Tier::Off), None];
         assert!(held_to_the_uncut_run(Some(Tier::Guaranteed), Incident::PrimaryKilled));
-        let no_loss =
-            [Incident::ReplicationCut, Incident::ReplicationCutHealed, Incident::ProxiesDisagree];
+        let no_loss = [
+            Incident::ReplicationCut,
+            Incident::ReplicationCutHealed,
+            Incident::ProxiesDisagree,
+            Incident::BackupKilled,
+        ];
         for tier in degraded {
             assert!(!held_to_the_uncut_run(tier, Incident::PrimaryKilled), "{tier:?}");
             for spared in no_loss {

@@ -32,6 +32,9 @@ pub(super) const REASK_ROWS: &[&str] = &["W-off-stale-reask"];
 pub(super) const TWO_SERVER_ROWS: &[&str] = &["W-off-reboot-two-servers"];
 /// The re-INVITE rule of RFC 3261 §14.1: no re-INVITE while one is in progress.
 const RULE_REINVITE_IN_PROGRESS: &str = "no-re-invite-while-invite-in-progress";
+/// The in-dialog requests a party sends that may cross a BYE: never a BYE,
+/// nor a NOTIFY, whose terminating one the clean end's rows cover.
+const CROSSING_REQUESTS: &[&str] = &["INFO", "INVITE", "UPDATE", "REFER"];
 
 /// The cell `shape`/`level`/`incident`/t`turn`-`point`.
 const fn witness(
@@ -55,7 +58,7 @@ pub static TABLE: &[Row] = &[
                  481 it draws",
         kind: Kind::Dialog { rule: DIALOG_ENDED, methods: &[], once_per_dialog: false },
         closes_when_over: false,
-        witness: witness("basic", SyncLevel::Applied, SplitHealed, 5, TurnPoint::Logged),
+        witness: witness("reinvite", SyncLevel::Applied, Split, 4, TurnPoint::Logged),
     },
     Row {
         id: "W-split-cancel-answered",
@@ -99,7 +102,7 @@ pub static TABLE: &[Row] = &[
             }),
         },
         closes_when_over: false,
-        witness: witness("prack", SyncLevel::Applied, SplitHealed, 2, TurnPoint::Logged),
+        witness: witness("basic", SyncLevel::Applied, StalledKilled, 3, TurnPoint::Logged),
     },
     Row {
         id: "W-split-early-bye",
@@ -143,7 +146,7 @@ pub static TABLE: &[Row] = &[
         covers: "any party verdict: a split is judged on leaks, cleanup and the CDR count alone",
         kind: Kind::Outcome(outcome::any),
         closes_when_over: false,
-        witness: witness("media-leg", SyncLevel::Applied, SplitHealed, 1, TurnPoint::Logged),
+        witness: witness("reinvite", SyncLevel::Applied, Split, 5, TurnPoint::Logged),
     },
     Row {
         id: "W-cdr-split",
@@ -272,7 +275,11 @@ pub static TABLE: &[Row] = &[
         covers: "a copy that never learnt the end the dead primary sent relays a request crossing \
                  the BYE into the dialog that BYE ended, closed by the 481 it draws, once per \
                  dialog",
-        kind: Kind::Dialog { rule: DIALOG_ENDED, methods: &[], once_per_dialog: true },
+        kind: Kind::Dialog {
+            rule: DIALOG_ENDED,
+            methods: CROSSING_REQUESTS,
+            once_per_dialog: true,
+        },
         closes_when_over: false,
         witness: witness("info-x-bye", SyncLevel::Off, PrimaryKilled, 5, TurnPoint::Left),
     },
@@ -398,7 +405,7 @@ pub static TABLE: &[Row] = &[
             admits: Some(|i, capture, _| from_another_node(i, capture)),
         },
         closes_when_over: false,
-        witness: witness("prack", SyncLevel::Applied, SplitHealed, 2, TurnPoint::Logged),
+        witness: witness("prack", SyncLevel::Off, PrimaryKilled, 2, TurnPoint::Left),
     },
     Row {
         id: "W-kill-non-2xx-after-2xx",

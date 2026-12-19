@@ -24,6 +24,8 @@ pub(super) struct Seen {
     pub(super) to_tag: String,
     /// A provisional carrying an RSeq (RFC 3262 §7.1).
     pub(super) reliable: bool,
+    /// When it was delivered, in ms of the run's clock.
+    pub(super) ms: u64,
 }
 
 /// What a CDR says of the call's outcome: why it ended, and where each leg
@@ -101,6 +103,7 @@ impl Observed {
                 from_tag: m.from_tag.clone().unwrap_or_default(),
                 to_tag: m.to_tag.clone().unwrap_or_default(),
                 reliable: m.rseq.is_some(),
+                ms: entry.received_ms.unwrap_or(entry.sent_ms),
             });
         }
         for cdr in cdrs {
@@ -139,6 +142,7 @@ impl Observed {
             from_tag: "a".into(),
             to_tag: String::new(),
             reliable: false,
+            ms: 0,
         });
         let mut observed = Observed::default();
         observed.parties.insert(party.to_string(), seen.collect());

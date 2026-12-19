@@ -1,17 +1,18 @@
-//! R1's exception 8: a request crossing a BYE that was lost with the primary
-//! may be answered 481 by either side, or carried out, before the call ends;
-//! the BYE's retransmission may then draw 481.
+//! R1's exception 8: a request crossing a BYE may be answered 481 by either
+//! side; when the BYE was lost with the primary, the request may also be
+//! carried out before the call ends, and the BYE's retransmission may then
+//! draw 481.
 //!
-//! A call that changed serving node may answer a request crossing its BYE 481
-//! on its retransmission, the record of its answer lost with the worker. The
-//! rest is folded only where the survivor may lack the call's end
-//! (`end_lost`: the primary's last write, the BYE's turn or a later one,
-//! never applied at the backup, or a BYE reaching it dead), so it holds the
-//! call live:
+//! On a call that changed serving node, the request's own sender may be
+//! answered 481 in place of the uncut final, once per call whose dialog a
+//! BYE sent to it ended within 64·T1 of that answer. The rest is folded only
+//! where the survivor may also lack the call's end (`end_lost`: the
+//! primary's last write, the BYE's turn or a later one, never applied at the
+//! backup, or a BYE reaching it dead):
 //! - one crossing request per BYE, relayed to the BYE's sender, who answers
 //!   it 481 (RFC 5407 §3.2.2), with the hop ACK of an INVITE's;
-//! - its own sender answered 2xx in place of the uncut final, once: the
-//!   request carried out;
+//! - its own sender answered 2xx in place of the uncut failure, the request
+//!   carried out, under the same bound as the 481;
 //! - a REFER carried out: its NOTIFYs to the REFER's sender before that
 //!   dialog's BYE, the later requests of that stream numbered past them, and
 //!   the transfer target's leg, ended by a BYE;
@@ -30,9 +31,10 @@ use super::transcript::{Token, Transcript};
 
 /// What exception 8 lets one party see.
 pub(super) struct PartyFold<'a> {
-    /// The calls whose dialog a BYE sent to the party ended: their crossing
-    /// requests may draw 481.
-    crossed: HashSet<&'a str>,
+    /// The calls whose dialog a BYE sent to the party ended, and when that
+    /// BYE was first delivered: a request answered within [`CROSSING`] of it
+    /// crossed it.
+    crossed: HashMap<&'a str, u64>,
     /// The calls on which the party sent a BYE lost with the primary.
     byes_sent: HashSet<&'a str>,
     /// The calls whose REFER from the party was carried out.
@@ -48,9 +50,9 @@ pub(super) struct PartyFold<'a> {
     /// The survivor may lack the call's end and the call changed serving
     /// node.
     lost: bool,
-    /// The calls whose crossing request was carried out, answered 2xx in
-    /// place of the uncut failure.
-    carried: HashSet<&'a str>,
+    /// The calls whose crossing request was answered 481, or 2xx where it
+    /// was carried out, in place of the uncut final.
+    answered: HashSet<&'a str>,
     /// What the fold admitted, for the cell's judgement.
     pub(super) used: Used,
 }
@@ -75,14 +77,14 @@ impl<'a> PartyFold<'a> {
     ) -> Self {
         let lost = moved && end_lost;
         PartyFold {
-            crossed: if moved { ended_calls(&cut.requests) } else { HashSet::new() },
+            crossed: if moved { byes_delivered(&cut.requests) } else { HashMap::new() },
             byes_sent: if lost { byes_sent(&cut.responses) } else { HashSet::new() },
             refers: if lost { refers_carried_out(uncut, cut) } else { HashSet::new() },
             relayed: HashMap::new(),
             ended: HashMap::new(),
             notified: HashMap::new(),
             lost,
-            carried: HashSet::new(),
+            answered: HashSet::new(),
             used: Used::default(),
         }
     }
@@ -138,9 +140,10 @@ impl<'a> PartyFold<'a> {
         false
     }
 
-    /// Whether `c` stands for the uncut final `u` of the same transaction: a
-    /// request crossing its call's BYE answered 481 on its retransmission,
-    /// or 2xx where it was carried out, once per call; the 481 on the BYE's
+    /// Whether `c` stands for the uncut final `u` of the same transaction:
+    /// the request crossing a BYE, on a call whose dialog that BYE ended,
+    /// answered 481 or, where the BYE was lost with the primary and the
+    /// request carried out, 2xx, once per call; the 481 on the BYE's
     /// sender's BYE once the survivor's BYE ended its dialog.
     pub(super) fn answers(&mut self, u: &Token, c: &'a Token) -> bool {
         let (Some(was), Some(is)) = (u.status(), c.status()) else {
@@ -155,12 +158,11 @@ impl<'a> PartyFold<'a> {
                 && is == 481
                 && self.ended.get(call).is_some_and(|at| *at < c.at);
         }
-        if is == 481 && was != 481 {
-            return self.crossed.contains(call);
-        }
+        let refused = is == 481 && was != 481;
         let carried = self.lost && (200..300).contains(&is) && was >= 300;
-        if carried && self.crossed.contains(call) && self.carried.insert(call) {
-            self.used.transfer |= u.method == "REFER";
+        let crossing = self.crossed.get(call).is_some_and(|bye| c.ms.abs_diff(*bye) <= CROSSING);
+        if (refused || carried) && crossing && self.answered.insert(call) {
+            self.used.transfer |= carried && u.method == "REFER";
             return true;
         }
         false
@@ -178,9 +180,23 @@ fn after_a_crossing_request(bye: &Token, earlier: &[Token]) -> bool {
         .is_some_and(|e| !e.to.is_empty() && !e.is_request("BYE"))
 }
 
+/// The longest a non-INVITE transaction lives (64·T1, RFC 3261 §17.1.2.2):
+/// a request that crossed a BYE was answered within it of that BYE's
+/// delivery, both transactions in flight at once.
+const CROSSING: u64 = 32_000;
+
 /// The calls whose dialog a BYE sent to the party ended.
 fn ended_calls(requests: &[Token]) -> HashSet<&str> {
-    requests.iter().filter(|r| r.is_request("BYE")).map(|r| r.call.as_str()).collect()
+    byes_delivered(requests).into_keys().collect()
+}
+
+/// When the first BYE sent to the party on each call was delivered.
+fn byes_delivered(requests: &[Token]) -> HashMap<&str, u64> {
+    let mut delivered = HashMap::new();
+    for r in requests.iter().filter(|r| r.is_request("BYE")) {
+        delivered.entry(r.call.as_str()).or_insert(r.ms);
+    }
+    delivered
 }
 
 /// The calls on which the party sent a BYE: it was sent the BYE's final.

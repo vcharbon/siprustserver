@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 /// reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shift {
-    /// No change of serving node the run leaves standing: a keepalive may be
-    /// one fewer, the incident holding its turn.
+    /// No change of serving node: the keepalives are the uncut run's, to
+    /// the count.
     Unmoved,
     /// A takeover with no reclaim after it: the survivor's keepalive goes out
     /// only with the call's messages, so any number up to the uncut run's.
@@ -28,7 +28,7 @@ pub enum Shift {
 /// what `shift` allows; `None` when they do not.
 pub fn count_difference(uncut: usize, cut: usize, shift: Shift) -> Option<String> {
     let (least, most) = match shift {
-        Shift::Unmoved => (uncut.saturating_sub(1), uncut),
+        Shift::Unmoved => (uncut, uncut),
         Shift::TakenOver => (0, uncut),
         Shift::Reclaimed => (uncut.saturating_sub(1), uncut + 1),
     };
@@ -64,8 +64,9 @@ mod tests {
     }
 
     #[test]
-    fn an_unmoved_call_keeps_its_count_or_one_fewer() {
-        assert_eq!(count_difference(2, 1, Shift::Unmoved), None);
+    fn an_unmoved_call_keeps_its_count() {
+        assert_eq!(count_difference(2, 2, Shift::Unmoved), None);
+        assert!(count_difference(2, 1, Shift::Unmoved).is_some());
         assert!(count_difference(2, 3, Shift::Unmoved).is_some());
         assert!(count_difference(2, 0, Shift::Unmoved).is_some());
     }

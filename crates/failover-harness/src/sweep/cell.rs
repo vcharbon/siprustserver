@@ -86,11 +86,12 @@ pub struct CellReport {
     /// Every SIP datagram of the run, kept only for a cell run with its
     /// report.
     pub entries: Vec<RecordedSipEntry>,
-    /// A service deadline of the shape expired between an unannounced kill
-    /// and the takeover ([`service_deadline`]): the cell is not compared
-    /// with the uncut run, and its parties' clean goal drop is owed. The
-    /// strike's instant is the last datagram sent before it.
-    pub deadline_in_the_takeover: bool,
+    /// When a service deadline of the shape expired between an unannounced
+    /// kill and the takeover ([`service_deadline`]): the cell is compared
+    /// with the uncut run only before that instant, and its parties' clean
+    /// goal drop is owed. The strike's instant is the last datagram sent
+    /// before it.
+    pub deadline_in_the_takeover: Option<u64>,
     /// The calls whose set the limiter's lease freed in the run, and those
     /// of them it freed before the parties ended: an ended call's set
     /// unreleased, or a live call's uncounted.
@@ -243,9 +244,9 @@ pub async fn run_cell(
         cell.new_call_departure = new_call::difference(&cell.observed, "alice", silence);
     }
     let unserved = cut.is_some_and(|c| service_deadline::may_expire_in(c.incident));
-    cell.deadline_in_the_takeover = unserved
-        && struck.is_some()
-        && service_deadline::any_expired(shape, &cluster, primary_addr, struck_ms);
+    cell.deadline_in_the_takeover = (unserved && struck.is_some())
+        .then(|| service_deadline::first_expired(shape, &cluster, primary_addr, struck_ms))
+        .flatten();
     let fails_fast = unaccepted && cell.new_call_departure.is_none();
     if report {
         cell.entries = cluster.fh.sip_entries();
@@ -376,7 +377,7 @@ fn hold_the_guaranteed_tier(
         return;
     }
     let owed_end = struck
-        .filter(|_| cell.deadline_in_the_takeover)
+        .filter(|_| cell.deadline_in_the_takeover.is_some())
         .and_then(|strike| goal_drop_row(strike, level))
         .map(|row| row.id);
     let fired: Vec<_> = cell.fired.iter().copied().filter(|id| Some(*id) != owed_end).collect();

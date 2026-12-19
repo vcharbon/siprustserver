@@ -101,20 +101,6 @@ guaranteed update/applied/proxies-disagree 24
 # applied: the Guaranteed cells that fire a row.
 
 # applied: the Guaranteed cells that depart from the uncut run.
-forked/applied/primary-killed-unannounced/t7-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-killed-unannounced/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-killed-unannounced/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-killed/t7-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-killed/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-killed/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-rebooted/t5-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-rebooted/t5-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-rebooted/t6-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-rebooted/t6-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-rebooted/t6-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-rebooted/t7-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-rebooted/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-forked/applied/primary-rebooted/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 media-leg/applied/primary-killed-unannounced/t2-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
 reinvite/applied/primary-killed-unannounced/t7-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
 

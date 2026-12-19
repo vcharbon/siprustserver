@@ -16,6 +16,7 @@ fn seen(kind: Kind, cseq: u32, method: &str, from: &str, to: &str) -> Seen {
         from_tag: from.into(),
         to_tag: to.into(),
         reliable: false,
+        ms: 0,
     }
 }
 
@@ -223,7 +224,7 @@ fn an_ack_may_come_late_but_must_come() {
 
 /// A dialog's keepalive OPTIONS after a takeover go out only with the call's
 /// messages: any fewer, never one more; after a reclaim one fewer or one
-/// more; an unmoved call one fewer. Each is sent at most twice, and its CSeq
+/// more; an unmoved call exactly as many. Each is sent at most twice, and its CSeq
 /// is not counted in the BYE after it.
 #[test]
 fn keepalives_shift_with_the_serving_node() {
@@ -248,6 +249,10 @@ fn keepalives_shift_with_the_serving_node() {
         "two fewer, reclaimed"
     );
     assert_eq!(differences(&uncut, &options(&[]), SPLIT, false).len(), 1, "two fewer, unmoved");
+    for unmoved in [Incident::BackupKilled, Incident::ReplicationCut, Incident::ProxiesDisagree] {
+        let one_fewer = differences(&uncut, &options(&[2]), unmoved, false);
+        assert_eq!(one_fewer.len(), 1, "one fewer, {unmoved:?}");
+    }
     assert!(differences(&uncut, &options(&[2, 3, 3]), KILLED, false).is_empty(), "one sent again");
     assert_eq!(
         differences(&uncut, &options(&[2, 3, 3, 3]), KILLED, false).len(),
@@ -256,10 +261,12 @@ fn keepalives_shift_with_the_serving_node() {
     );
 }
 
-/// A request crossing its call's BYE may draw 481 on its retransmission in
-/// place of the uncut final, once, when the call changed serving node and
-/// the party was sent that BYE; never a BYE's own final, never without the
-/// BYE, never with no change of serving node.
+/// A request crossing a BYE may draw 481 in place of the uncut final, once
+/// per call, when the call changed serving node and the party was sent that
+/// BYE, lost with the primary or not; never a BYE's own final, never
+/// without the BYE, never with no change of serving node, never for a
+/// second request of the call, never answered more than 64·T1 from the
+/// BYE.
 #[test]
 fn a_request_crossing_the_bye_may_draw_481() {
     let crossing = |info_final: u16, bye_to_alice: bool| {
@@ -270,23 +277,30 @@ fn a_request_crossing_the_bye_may_draw_481() {
         observed(alice, callee("x", 1), &[("i1", bye_ended())])
     };
     let uncut = crossing(200, true);
-    assert!(differences(&uncut, &crossing(481, true), KILLED, false).is_empty());
-    assert!(differences(&uncut, &crossing(481, true), REBOOTED, false).is_empty());
-    assert_eq!(differences(&uncut, &crossing(481, true), Incident::BackupKilled, false).len(), 1);
-    assert_eq!(
-        differences(&uncut, &crossing(481, true), Incident::ProxiesDisagree, false).len(),
-        1
-    );
-    assert_eq!(differences(&crossing(200, false), &crossing(481, false), KILLED, false).len(), 1);
-    assert_eq!(differences(&crossing(487, true), &crossing(403, true), KILLED, false).len(), 1);
+    assert!(differences(&uncut, &crossing(481, true), KILLED, true).is_empty());
+    assert!(differences(&uncut, &crossing(481, true), REBOOTED, true).is_empty());
+    assert!(differences(&uncut, &crossing(481, true), KILLED, false).is_empty(), "end known");
+    assert_eq!(differences(&uncut, &crossing(481, true), Incident::BackupKilled, true).len(), 1);
+    assert_eq!(differences(&uncut, &crossing(481, true), Incident::ProxiesDisagree, true).len(), 1);
+    assert_eq!(differences(&crossing(200, false), &crossing(481, false), KILLED, true).len(), 1);
+    assert_eq!(differences(&crossing(487, true), &crossing(403, true), KILLED, true).len(), 1);
     let mut twice = crossing(481, true);
     twice.parties.get_mut("alice").unwrap().insert(2, resp(481, 8, "INFO"));
-    assert_eq!(differences(&uncut, &twice, KILLED, false).len(), 1, "two 481 for one request");
+    assert_eq!(differences(&uncut, &twice, KILLED, true).len(), 1, "two 481 for one request");
+    let mut two_requests = crossing(481, true);
+    two_requests.parties.get_mut("alice").unwrap().insert(2, resp(481, 9, "INFO"));
+    let mut uncut_two = uncut.clone();
+    uncut_two.parties.get_mut("alice").unwrap().insert(2, resp(200, 9, "INFO"));
+    let found = differences(&uncut_two, &two_requests, KILLED, true);
+    assert_eq!(found.len(), 1, "two requests of one call refused: {found:?}");
+    let mut long_before = crossing(481, true);
+    long_before.parties.get_mut("alice").unwrap()[2].ms = 32_001;
+    assert_eq!(differences(&uncut, &long_before, KILLED, true).len(), 1, "past 64·T1");
     let bye_481 = |status: u16| {
         let alice = vec![resp(200, 7, "INVITE"), resp(status, 8, "BYE"), req("BYE", 1, "b", "a")];
         observed(alice, callee("x", 1), &[("i1", bye_ended())])
     };
-    assert_eq!(differences(&bye_481(200), &bye_481(481), KILLED, false).len(), 1, "a BYE's final");
+    assert_eq!(differences(&bye_481(200), &bye_481(481), KILLED, true).len(), 1, "a BYE's final");
 }
 
 /// Where the BYE's turn died unapplied with the primary, the survivor may
@@ -489,4 +503,31 @@ fn cdrs_dedupe_on_incarnation_then_compare_their_disposition() {
     assert!(disagree[0].contains("disagree"));
     let reborn = cdrs(&[("i1", bye_ended()), ("i2", bye_ended())]);
     assert_eq!(differs(&reborn, KILLED).len(), 1, "a second incarnation is a second call");
+}
+
+/// A cell whose service deadline fired is held to the uncut run before its
+/// instant only: what each party was delivered by then starts its uncut
+/// transcript; the deadline's release, and the CDR, are its own.
+#[test]
+fn a_fired_deadline_holds_what_came_before_it() {
+    let at = |mut s: Seen, ms: u64| {
+        s.ms = ms;
+        s
+    };
+    let released = |ringing: u16| {
+        let alice = vec![
+            at(resp(100, 7, "INVITE"), 10),
+            at(resp(ringing, 7, "INVITE"), 20),
+            at(resp(480, 7, "INVITE"), 6_000),
+        ];
+        let bob = vec![at(req("INVITE", 1, "x", ""), 15), at(req("CANCEL", 1, "x", ""), 6_000)];
+        let released = ended(TerminationCause::RemoteCancel, LegDisposition::Rejected);
+        observed(alice, bob, &[("i1", released)])
+    };
+    let before = 5_980;
+    let held = differences_before(&uncut(), &released(180), UNANNOUNCED, false, before);
+    assert!(held.is_empty(), "{held:?}");
+    let departed = differences_before(&uncut(), &released(183), UNANNOUNCED, false, before);
+    assert_eq!(departed.len(), 1, "a 183 before the deadline: {departed:?}");
+    assert!(departed[0].starts_with("alice: before the service deadline fired"));
 }

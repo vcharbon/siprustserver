@@ -1,12 +1,12 @@
 //! A service deadline shorter than the takeover time may expire during an
 //! unannounced kill (ADR-0055 §11): the service's timer runs on no node
 //! between the kill and the takeover, and the answer it waited for may reach
-//! the survivor only on its sender's next retransmission. A cell is not
-//! compared with the uncut run, and its parties may drop their goals, only
-//! when the capture shows such a deadline fire: due inside that span with its
-//! request unanswered, and the survivor sending the deadline's own message
-//! ([`Gives`]) at the instant it fires. The call then ends or continues
-//! cleanly, as every other rule of the cell judges.
+//! the survivor only on its sender's next retransmission. A cell is compared
+//! with the uncut run only up to the deadline's instant, and its parties may
+//! drop their goals, only when the capture shows such a deadline fire: due
+//! inside that span with its request unanswered, and the survivor sending
+//! the deadline's own message ([`Gives`]) at the instant it fires. The call
+//! then ends or continues cleanly, as every other rule of the cell judges.
 //!
 //! A deadline is read from the first send of its request. One the dead
 //! primary armed at a turn whose request never left it was armed before the
@@ -47,7 +47,8 @@ pub enum Gives {
     /// A 180 to the caller's INVITE.
     CallerRinging,
     /// A request of this method, as a transfer reports its outcome to the
-    /// transferor (a NOTIFY, an INFO).
+    /// transferor (a NOTIFY, an INFO), sent as the leg the deadline's own
+    /// INVITE armed fails: the survivor CANCELs it, or it never rang.
     Request(Method),
 }
 
@@ -68,15 +69,15 @@ pub(super) fn may_expire_in(incident: Incident) -> bool {
     incident == Incident::PrimaryKilledUnannounced
 }
 
-/// Whether one of `shape`'s deadlines fired in the takeover of the primary
-/// at `primary`, struck at `struck_ms`, in `cluster`'s capture
-/// ([`fired_in_the_takeover`]).
-pub(super) fn any_expired(
+/// When the first of `shape`'s deadlines to fire in the takeover of the
+/// primary at `primary`, struck at `struck_ms`, fired in `cluster`'s capture
+/// ([`fired_in_the_takeover`]); `None` when none did.
+pub(super) fn first_expired(
     shape: &dyn SweepShape,
     cluster: &Cluster,
     primary: SocketAddr,
     struck_ms: u64,
-) -> bool {
+) -> Option<u64> {
     let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
     let at = Takeover {
         workers: &workers,
@@ -86,7 +87,7 @@ pub(super) fn any_expired(
         struck_ms,
     };
     let capture = CaptureIndex::new(cluster.fh.sip_entries());
-    shape.service_deadlines().iter().any(|d| fired_in_the_takeover(&capture, &at, d))
+    shape.service_deadlines().iter().filter_map(|d| fired_in_the_takeover(&capture, &at, d)).min()
 }
 
 /// The nodes and instants of one takeover, as a deadline's judge reads them.
@@ -119,18 +120,15 @@ impl Takeover<'_> {
 /// kind, within [`AT_ITS_INSTANT`] of the instant it fires: when due, or at
 /// the takeover when due before it. An answer is taken at the first send of
 /// the worker it was delivered to from then on, the turn that took it having
-/// left; one whose worker died first ended nothing. `false` when no worker
-/// took over.
+/// left; one whose worker died first ended nothing. The instant the first
+/// such deadline fired; `None` when none did, or no worker took over.
 pub(super) fn fired_in_the_takeover(
     capture: &CaptureIndex,
     at: &Takeover<'_>,
     deadline: &ServiceDeadline,
-) -> bool {
-    let Some(takeover_ms) =
-        capture.iter().find(|(_, e, _)| at.sent_by_a_survivor(e)).map(|(_, e, _)| e.sent_ms)
-    else {
-        return false;
-    };
+) -> Option<u64> {
+    let takeover_ms =
+        capture.iter().find(|(_, e, _)| at.sent_by_a_survivor(e)).map(|(_, e, _)| e.sent_ms)?;
     let span = at.struck_ms..=takeover_ms.saturating_add(millis(T2));
     let answered = answers_taken(capture, at, &deadline.armed_at);
     let caller_call_id = capture
@@ -146,13 +144,59 @@ pub(super) fn fired_in_the_takeover(
             first_sends.entry((m.call_id.as_str(), m.cseq)).or_insert((e, m));
         }
     }
-    first_sends.values().any(|&(e, m)| {
-        let Some(due) = due(e, at, takeover_ms, deadline.after) else { return false };
-        let unanswered = answered.get(&(m.call_id.as_str(), m.cseq)).is_none_or(|&a| a > due);
-        let fires = due.max(takeover_ms);
-        unanswered
-            && span.contains(&due)
-            && gave(capture, at, caller_call_id, deadline.gives, around(fires))
+    first_sends
+        .values()
+        .filter_map(|&(e, m)| {
+            let due = due(e, at, takeover_ms, deadline.after)?;
+            let unanswered = answered.get(&(m.call_id.as_str(), m.cseq)).is_none_or(|&a| a > due);
+            let fires = due.max(takeover_ms);
+            let leg_failed =
+                cancelled(capture, at, m, around(fires)) || !rang_before(capture, at, m, fires);
+            let gives = Gave { caller_call_id, leg_failed };
+            (unanswered
+                && span.contains(&due)
+                && gave(capture, at, &gives, deadline.gives, around(fires)))
+            .then_some(fires)
+        })
+        .min()
+}
+
+/// What a deadline's own message is read against: the caller's dialog, and
+/// whether the leg it armed failed at its instant.
+struct Gave<'c> {
+    caller_call_id: Option<&'c str>,
+    leg_failed: bool,
+}
+
+/// Whether a survivor CANCELed the INVITE `armed` within `instants`: the
+/// leg the deadline armed failed.
+fn cancelled(
+    capture: &CaptureIndex,
+    at: &Takeover<'_>,
+    armed: &Captured,
+    instants: RangeInclusive<u64>,
+) -> bool {
+    capture.iter().any(|(_, e, m)| {
+        at.sent_by_a_survivor(e)
+            && instants.contains(&e.sent_ms)
+            && m.method() == Some(&Method::Cancel)
+            && m.call_id == armed.call_id
+            && m.cseq == armed.cseq
+    })
+}
+
+/// Whether a worker was delivered a provisional to the INVITE `armed` before
+/// `fires`: only then may the leg be CANCELed (RFC 3261 §9.1); one with no
+/// provisional fails with no CANCEL.
+fn rang_before(capture: &CaptureIndex, at: &Takeover<'_>, armed: &Captured, fires: u64) -> bool {
+    capture.iter().any(|(_, e, m)| {
+        e.delivered
+            && at.workers.contains(&e.to)
+            && e.sent_ms < fires
+            && m.status().is_some_and(|s| s < 200)
+            && m.cseq_method == Method::Invite
+            && m.call_id == armed.call_id
+            && m.cseq == armed.cseq
     })
 }
 
@@ -167,6 +211,12 @@ fn due(e: &RecordedSipEntry, at: &Takeover<'_>, takeover_ms: u64, after: Duratio
     let at_the_takeover = e.sent_ms <= takeover_ms.saturating_add(millis(AT_ITS_INSTANT));
     let latest = at.struck_ms.saturating_add(millis(after));
     (e.from != at.struck && at_the_takeover && latest < takeover_ms).then_some(latest)
+}
+
+/// The last instant before a deadline that `fired` could have sent its own
+/// message: what precedes it is the call as the uncut run had it.
+pub(super) fn before_it_fired(fired: u64) -> u64 {
+    fired.saturating_sub(millis(AT_ITS_INSTANT))
 }
 
 /// The instants within [`AT_ITS_INSTANT`] of `fires`.
@@ -206,7 +256,7 @@ fn answers_taken<'c>(
 fn gave(
     capture: &CaptureIndex,
     at: &Takeover<'_>,
-    caller_call_id: Option<&str>,
+    against: &Gave<'_>,
     gives: &[Gives],
     instants: RangeInclusive<u64>,
 ) -> bool {
@@ -218,19 +268,20 @@ fn gave(
         };
         at.sent_by_a_survivor(e)
             && instants.contains(&e.sent_ms)
-            && gives.iter().any(|g| is(g, m, caller_call_id))
+            && gives.iter().any(|g| is(g, m, against))
             && !sent_by_workers[..k].iter().any(same_kind)
     })
 }
 
-/// Whether `m` is the message `gives` names.
-fn is(gives: &Gives, m: &Captured, caller_call_id: Option<&str>) -> bool {
+/// Whether `m` is the message `gives` names: a final failure or a 180 on
+/// the caller's dialog, or a report request sent as the armed leg failed.
+fn is(gives: &Gives, m: &Captured, against: &Gave<'_>) -> bool {
     let to_the_caller =
-        caller_call_id == Some(m.call_id.as_str()) && m.cseq_method == Method::Invite;
+        against.caller_call_id == Some(m.call_id.as_str()) && m.cseq_method == Method::Invite;
     match gives {
         Gives::CallerFinal => to_the_caller && m.status().is_some_and(|s| s >= 300),
         Gives::CallerRinging => to_the_caller && m.status() == Some(180),
-        Gives::Request(method) => m.method() == Some(method),
+        Gives::Request(method) => against.leg_failed && m.method() == Some(method),
     }
 }
 

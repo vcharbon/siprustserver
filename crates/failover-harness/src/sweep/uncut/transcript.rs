@@ -39,6 +39,8 @@ pub(super) struct Token {
     pub(super) optional: bool,
     /// Its rank in the party's delivery order, keepalives counted.
     pub(super) at: usize,
+    /// When it was delivered, in ms of the run's clock.
+    pub(super) ms: u64,
 }
 
 impl Token {
@@ -131,6 +133,7 @@ impl Transcript {
                 stream,
                 optional: false,
                 at,
+                ms: s.ms,
             };
             if let Kind::Request(_) = s.kind {
                 token.from = name_of(&s.from_tag, &mut tags);
@@ -178,6 +181,7 @@ mod tests {
             from_tag: from.into(),
             to_tag: to.into(),
             reliable: false,
+            ms: 0,
         }
     }
 

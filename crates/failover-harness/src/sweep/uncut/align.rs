@@ -9,11 +9,11 @@ use crate::keepalive_shift::{count_difference, Shift};
 
 /// How `cut` departs from `uncut`, `trying` extra 100 Trying granted and the
 /// keepalives read under `shift`, `None` when it does not; and what
-/// exception 8 ([`super::lost_bye`]) admitted. A call that changes serving
-/// node (`trying` above zero) may answer a request crossing its BYE with
-/// 481. Only a call that `lost` a worker may see a request sent again, an
-/// ACK delivered late or an unreliable provisional missing; and only one
-/// whose survivor may lack the call's end (`end_lost`) the rest of
+/// exception 8 ([`super::lost_bye`]) admitted. Only a call that `lost` a
+/// worker may see a request sent again, an ACK delivered late or an
+/// unreliable provisional missing; only one that changed serving node
+/// (`trying` above zero) a request crossing a BYE answered 481; and only
+/// one whose survivor may also lack its end (`end_lost`) the rest of
 /// exception 8.
 pub(super) fn party_difference(
     uncut: &Transcript,

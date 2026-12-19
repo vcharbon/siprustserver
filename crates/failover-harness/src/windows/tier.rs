@@ -43,7 +43,8 @@ impl Tampering {
         self.delays().insert((from.to_string(), to.to_string()), ms);
     }
 
-    /// Both directions between `a` and `b` are delayed no more.
+    /// Both directions between `a` and `b` are delayed no more: the delays
+    /// leave the record, so a tier read after the heal does not see them.
     pub fn heal(&self, a: &str, b: &str) {
         let mut delays = self.delays();
         delays.remove(&(a.to_string(), b.to_string()));
@@ -83,10 +84,11 @@ pub struct Measured<'a> {
     pub at_strike: &'a [(String, Vec<Turn>)],
     /// Every call's turns at its primary at the end of the run.
     pub at_end: &'a [(String, Vec<Turn>)],
-    /// The test stalled or cut a replication stream, delayed one past 90 %
-    /// of the sync cap's round trip, or rewrote a replica, before or during
-    /// the run: what a backup holds is not what its turns report, or the
-    /// link is outside the promise.
+    /// The test stalled or cut a replication stream, or rewrote a replica,
+    /// at any point of the run, or a delay past 90 % of the sync cap's round
+    /// trip is in force when the tier is read (a healed delay is no longer
+    /// in the record): what a backup holds is not what its turns report, or
+    /// the link is outside the promise.
     pub tampered: bool,
     /// Every node whose transaction layer sent messages held for a turn of a
     /// call at their bound, before that turn's write, up to the strike, with

@@ -79,7 +79,7 @@ fn judged_by(deadline: &ServiceDeadline, entries: Vec<RecordedSipEntry>) -> bool
         caller: CALLER.parse().unwrap(),
         struck_ms: STRUCK_MS,
     };
-    fired_in_the_takeover(&CaptureIndex::new(entries), &at, deadline)
+    fired_in_the_takeover(&CaptureIndex::new(entries), &at, deadline).is_some()
 }
 
 fn judged(entries: Vec<RecordedSipEntry>) -> bool {
@@ -157,13 +157,45 @@ fn a_message_the_dead_primary_had_sent_is_not_the_deadlines_own() {
 #[test]
 fn a_report_request_is_the_deadlines_own_when_new() {
     let reported = ServiceDeadline { gives: &[Gives::Request(Method::Notify)], ..NO_ANSWER };
+    let cancel = || request(TAKEOVER_MS, B2, "CANCEL", "leg-2", "");
+    let mut entries = dialled_at(3_000);
+    entries.push(cancel());
+    entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
+    assert!(judged_by(&reported, entries), "the survivor's NOTIFY as it cancels the leg");
     let mut entries = dialled_at(3_000);
     entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
-    assert!(judged_by(&reported, entries), "the survivor's NOTIFY");
+    assert!(judged_by(&reported, entries), "a NOTIFY on a leg that never rang: no CANCEL owed");
+    let ringing = || response(3_100, PROXY, B1, 180, "leg-2");
     let mut entries = dialled_at(3_000);
+    entries.insert(2, ringing());
+    entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
+    assert!(!judged_by(&reported, entries), "a NOTIFY while the armed leg still rings");
+    let mut entries = dialled_at(3_000);
+    entries.insert(2, ringing());
+    entries.push(cancel());
+    entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
+    assert!(judged_by(&reported, entries), "the NOTIFY as it cancels the ringing leg");
+    let mut entries = dialled_at(3_000);
+    entries.push(cancel());
     entries.insert(2, request(4_000, B1, "NOTIFY", "leg-1", ";tag=b"));
     entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
     assert!(!judged_by(&reported, entries), "the dead primary's NOTIFY sent again");
+}
+
+#[test]
+fn a_deadline_fires_at_its_instant() {
+    let workers = [B1.parse().unwrap(), B2.parse().unwrap()];
+    let at = Takeover {
+        workers: &workers,
+        struck: B1.parse().unwrap(),
+        proxy: PROXY.parse().unwrap(),
+        caller: CALLER.parse().unwrap(),
+        struck_ms: STRUCK_MS,
+    };
+    let capture = CaptureIndex::new(released_at_the_deadline(5_000));
+    assert_eq!(fired_in_the_takeover(&capture, &at, &NO_ANSWER), Some(10_000), "when due");
+    let capture = CaptureIndex::new(released_at_the_deadline(3_000));
+    assert_eq!(fired_in_the_takeover(&capture, &at, &NO_ANSWER), Some(TAKEOVER_MS), "at takeover");
 }
 
 #[test]

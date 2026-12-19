@@ -35,6 +35,13 @@ pub(super) fn reached_another_worker(
     })
 }
 
+/// Whether the first final `observed` delivered to `caller`'s initial INVITE
+/// is a 2xx: the call was served, and the uncut comparison holds it.
+pub(super) fn served(observed: &Observed, caller: &str) -> bool {
+    let answers = observed.initial_invite_answers(caller);
+    answers.into_iter().find(|s| *s >= 200).is_some_and(|s| (200..300).contains(&s))
+}
+
 /// How the answers `observed` delivered to `caller`'s initial INVITE break
 /// the rule; `None` when the call was served (a 2xx), refused with a 5xx
 /// after no provisional but a 100, or drew nothing at all while `silence`
@@ -70,6 +77,13 @@ mod tests {
         assert_eq!(difference(&caller(&[503]), "alice", false), None);
         assert_eq!(difference(&caller(&[100, 503]), "alice", false), None);
         assert_eq!(difference(&caller(&[]), "alice", true), None);
+    }
+
+    #[test]
+    fn only_a_first_final_2xx_is_served() {
+        assert!(served(&caller(&[100, 180, 200]), "alice"));
+        assert!(!served(&caller(&[100, 503]), "alice"));
+        assert!(!served(&caller(&[100]), "alice"));
     }
 
     #[test]
