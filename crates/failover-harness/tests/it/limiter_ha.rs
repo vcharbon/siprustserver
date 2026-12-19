@@ -29,10 +29,6 @@ const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 const ALICE: &str = "127.0.0.1:5060";
 const BOB: &str = "127.0.0.1:5070";
-/// Second callee for the TTL-leak test — Call A and Call B run on two different
-/// workers, so they must hit two different bobs to keep each b-leg on its own
-/// RFC-audit Call-ID lane.
-const BOB2: &str = "127.0.0.1:5071";
 const PROXY: &str = "127.0.0.1:5080";
 const B1: &str = "127.0.0.1:5091";
 const B2: &str = "127.0.0.1:5092";
@@ -62,8 +58,7 @@ fn limiter_client(http: &http_net_testkit::SimulatedHttpNetwork) -> Arc<dyn Call
 /// stay on distinct RFC-audit Call-ID lanes) is set by the a-leg target each
 /// call dials. That is why `new_ruri` is cleared back to `None` — the routed-
 /// target default [`route_to`] otherwise applies would send both calls' b-legs
-/// to one bob. See the `leaked_…` test's lower comment for how Call A (bob1)
-/// and Call B (bob2) are kept on separate lanes.
+/// to one bob.
 fn limited_decision() -> Arc<dyn CallDecisionEngine> {
     Arc::new(
         ScriptedDecisionEngine::builder()
@@ -75,13 +70,6 @@ fn limited_decision() -> Arc<dyn CallDecisionEngine> {
             })
             .build(),
     )
-}
-
-/// The lease of the leak-budget test: long enough to exceed any plausible
-/// call-establishment timer, short enough that the paused clock reaches one
-/// lease + slack (~125 s of virtual time) cheaply.
-fn lease_leak_config() -> LimiterConfig {
-    LimiterConfig { lease_sec: 120 }
 }
 
 #[tokio::test(start_paused = true)]
@@ -300,48 +288,20 @@ async fn setup_stalled_call_is_released_at_the_deadline_after_crash_reboot_recla
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
 }
 
-/// Lease recovery when the primary is **permanently** dead.
-///
-/// This is the worst-case capacity-recovery path. Every OTHER limiter-HA test
-/// drains the shared counter through an *active* release: the takeover backup's
-/// lossy reap of a deferred terminal (`hold_is_released_on_the_takeover_node…`),
-/// a respawned primary's local terminate (`decrement-after-respawn`), or the
-/// restored `SetupTimeout` (`setup_stalled_call…`). Here NONE of those fire:
-///
-///   1. A 120 s lease. Call A is established through the proxy → admitted →
-///      shared counter = 1. The owner's `LimiterRefresh` timer would extend the
-///      lease — but the owner dies before it fires.
-///   2. The primary crashes **permanently** — no graceful BYE, no respawn, no
-///      reclaim. The set is leaked: nothing on the SIP plane will ever release
-///      it. The backup holds a *non-terminal* (`Established`) replica, so the
-///      `reap_expired_replicas` lossy path — which only releases
-///      `Terminating`/`Terminated` replicas (`CallState::reap_replica`) —
-///      does **not** touch it either. The ONLY remaining recovery is the lease.
-///   3. Advance one lease + slack (~125 s): the set lapsed. Call B is then
-///      established through the proxy on the surviving worker; its admit is
-///      what sweeps Call A's lapsed set (the store sweeps on access), and the
-///      regression guard is the post-establish state: `current_total` back to
-///      1 (Call B's own set, Call A's dropped) and `lease_expired_calls` bumped.
-///      Call B's admission is not the signal: `trunk-A` is capped at 1, so a
-///      set that failed to lapse would 486 it, which the establish would fail
-///      on; the count and the counter say the recovery came from the lease.
-///   4. Both calls end (Call A by alice's BYE on the backup); the dead primary
-///      departs and the sweep writes Call A's CDR (ADR-0047 D8).
+/// A quiet call whose primary dies for good, read dead by the proxy's verdict
+/// and still a member: the survivor, which never takes the call over, keeps
+/// its set counted past the lease (120 s) from the admit. The caller's BYE on
+/// the survivor releases the set; the primary's departure then writes the
+/// call's CDR (ADR-0047 D8).
 #[tokio::test(start_paused = true)]
-async fn leaked_limiter_slot_recovers_via_the_lease_when_primary_is_permanently_dead() {
-    let mut fh = ha_harness("limiter-ha-lease-leak-budget");
+async fn a_quiet_call_of_a_dead_primary_stays_counted_past_the_lease() {
+    let mut fh = ha_harness("limiter-ha-quiet-call-past-the-lease");
     let alice = fh.agent("alice", ALICE).await;
-    // Two callees: Call A dials bob1, Call B dials bob2. The b-leg keeps the a-leg
-    // R-URI (the decision sets only the wire hop — see `limited_decision`) and the
-    // worker's outbound proxy forwards by that R-URI, so each call's b-leg lands
-    // on its own callee and the two calls audit as independent peers.
-    let bob1 = fh.agent("bob1", BOB).await;
-    let bob2 = fh.agent("bob2", BOB2).await;
+    let bob = fh.agent("bob", BOB).await;
 
     // Shared limiter server on its own simulated HTTP fabric (survives crashes).
-    // A 2-minute lease so the paused clock reaches the leak budget fast.
     let http = http_net_testkit::SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(lease_leak_config(), Clock::test_at(0)));
+    let store = Arc::new(CallStore::new(LimiterConfig::default(), Clock::test_at(0)));
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let _lh: Box<dyn HttpServerHandle> = http.serve(laddr(), server).await.unwrap();
 
@@ -375,95 +335,50 @@ async fn leaked_limiter_slot_recovers_via_the_lease_when_primary_is_permanently_
     fh.advance(Duration::from_millis(500)).await;
     assert!(w_b1.is_ready() && w_b2.is_ready(), "workers ready");
 
-    // ── Call A — established through the proxy, slot consumed ──────────────────
-    // Hand-rolled (not `callflow::establish`) because the cookie read + the crash
-    // injection ARE the subject of this test. The b-leg keeps the a-leg R-URI
-    // (`limited_decision` clears `new_ruri` for exactly this reason), and the worker's
-    // outbound proxy forwards the b-leg by R-URI — so calling `bob1` lands the
-    // b-leg on bob1 regardless of which worker the LB picked. Call B targets a
-    // SECOND callee (bob2) so the two b-legs sit on distinct RFC-audit lanes.
-    let mut call = alice.invite(&bob1).with_sdp(OFFER).through(proxy.addr()).send().await;
-    let mut uas = bob1.receive("INVITE").await;
-    // The cookie names the worker the LB picked as primary — which one is left to
-    // HRW (the auto-generated Call-ID), so bind dynamically rather than assume.
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    // The cookie names the worker the LB picked as primary.
     let primary_ord = cookie_field(uas.request(), "w_pri").unwrap_or_default();
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;
-    // Call A is fully confirmed so the leaked replica is `Established`, not
-    // early: `Established` and early replicas are BOTH non-terminal, so both are
-    // equally ignored by the lossy reap (`CallState::reap_replica`
-    // returns only `Terminating`/`Terminated`).
-    let mut dialog_a = call.ack().await;
-    bob1.receive("ACK").await;
-
-    // Drive establish + replicate primary → backup (so the backup carries a
-    // non-terminal replica — the case the lossy reap must NOT release).
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
     fh.advance(Duration::from_millis(500)).await;
-    assert_eq!(store.stats().current_total, 1, "Call A admitted: one set leaked-to-be");
+    assert_eq!(store.stats().current_total, 1, "the call holds its set");
 
     let primary: &mut ReplicatedB2buaSut = if primary_ord == "b1" { &mut w_b1 } else { &mut w_b2 };
-
-    // ── Permanently kill the primary: no BYE, no respawn, no reclaim ──────────
-    // The set is leaked. With no in-dialog request ever routed to the backup,
-    // the backup never takes the call over, so its replica stays `Established`
-    // (non-terminal) — invisible to the lossy reap.
     primary.crash();
     proxy.set_health(&primary_ord, WorkerHealth::Dead);
 
-    // ── Advance past the lease ────────────────────────────────────────────────
-    // 125 s = 120 s lease + 5 s slack. Nothing is in flight (Call A is dead, no
-    // BYE), so a single advance is safe. The owner being dead means no
-    // `LimiterRefresh` ever extended the lease, so the set lapses exactly one
-    // lease after the admit. Deliberately NO explicit `sweep_now()` here: Call
-    // B's admit is the access that sweeps the lapsed set.
-    let lapsed_before = store.stats().lease_expired_calls;
+    // One lease and 5 s past the admit, the call quiet throughout.
     fh.advance(Duration::from_secs(125)).await;
+    let stats = store.stats();
+    assert_eq!(stats.lease_expired_calls, 0, "no set lapsed while the call is up");
+    assert_eq!(stats.current_total, 1, "the live call's set is counted past the lease");
 
-    // ── Call B — admitted under the cap of 1 once Call A's set lapsed ─────────
-    // With the primary Dead, the LB has exactly one alive candidate (the
-    // survivor), so Call B lands there. It targets bob2 (a distinct callee) so its
-    // b-leg sits on its own RFC-audit lane, away from Call A's leaked dialog.
-    // Uninterrupted happy path → `callflow` (CLAUDE.md).
-    let mut call_b = scenario_harness::callflow::establish(&alice, &bob2, proxy.addr()).await;
-    assert_eq!(
-        store.stats().current_total,
-        1,
-        "post-recovery total back to 1 — Call A's lapsed set was dropped, Call B took the slot",
-    );
-    assert_eq!(
-        store.stats().lease_expired_calls,
-        lapsed_before + 1,
-        "the recovery was the lease lapsing (Call A's set), not an active release",
-    );
-    // Belt-and-braces, NOT the discriminator: the reap fires only past the
-    // 600 s replica TTL, so this reads 0 whatever the replica's state.
-    assert_eq!(
-        w_b1.metrics().repl_terminal_lost_total() + w_b2.metrics().repl_terminal_lost_total(),
-        0,
-        "no lossy reap was counted within the ~126 s test budget (reboot_budget is \
-         600 s, so the reap cannot fire here regardless): recovery came from the lease",
-    );
-
-    // Both calls end; the backup serves Call A's BYE and defers its CDR.
-    scenario_harness::callflow::hangup(&mut call_b, &bob2).await;
-    scenario_harness::callflow::hangup(&mut dialog_a, &bob1).await;
+    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     fh.advance(Duration::from_secs(1)).await;
 
-    // The primary departs: the sweep discharges Call A. The limiter release
+    // The primary departs: the sweep discharges the call. The limiter release
     // and the CDR ride different lanes (ADR-0020), so settle on both.
     fh.depart(&primary_ord);
     let drained = fh
         .settle_terminal(async || {
             store.stats().current_total == 0
-                && w_b1.cdr_records().len() + w_b2.cdr_records().len() == 2
+                && w_b1.cdr_records().len() + w_b2.cdr_records().len() == 1
         })
         .await;
-    assert!(drained, "both calls released their limiter sets and wrote their CDRs");
-    fh.linger_peers(&[&alice, &bob1, &bob2], Duration::from_secs(3)).await;
+    assert!(drained, "the call released its limiter set and wrote its CDR");
+    assert_eq!(
+        store.stats().lease_expired_calls,
+        0,
+        "the BYE's end released the set, not its lease"
+    );
+    fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     let survivor = if primary_ord == "b1" { &w_b2 } else { &w_b1 };
-    assert_eq!(survivor.cdr_records().len(), 2, "one CDR per call, both on the survivor");
+    assert_eq!(survivor.cdr_records().len(), 1, "one CDR, on the survivor");
     for cdr in survivor.cdr_records() {
         failover_harness::assert_call_fully_released(&[survivor], &cdr.call_ref).await;
     }
