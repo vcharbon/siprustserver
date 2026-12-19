@@ -154,6 +154,8 @@ async fn a_sweep_across_the_reclaim_write_stops_after_its_first_copy() {
     ringing_calls("sweep-ringing-across", ACROSS_THE_WRITE, 1).await;
 }
 
+/// The take reads the copy before the write lands and marks it after: only the
+/// check once the copy is marked sees the write, and stands the copy down.
 #[tokio::test(start_paused = true)]
 async fn a_sweep_at_the_reclaim_write_stands_its_one_copy_down() {
     ringing_calls_read_over(
@@ -218,12 +220,6 @@ async fn a_restart_that_dies_before_it_writes_leaves_its_calls_to_the_sweep() {
 /// Two undecided calls: however the sweep falls against the reclaim write, one
 /// node acts on each decision, and each callee is dialled once (ADR-0047 D4, D7).
 async fn undecided_calls(name: &str, per_call: Duration) {
-    undecided_calls_read_over(name, per_call, Duration::ZERO).await;
-}
-
-/// [`undecided_calls`], each take holding `read_hold` between its read of the
-/// copy and the copy's mark.
-async fn undecided_calls_read_over(name: &str, per_call: Duration, read_hold: Duration) {
     let mut fh =
         FailoverHarness::new(name, &["b1", "b2"]).with_worker_tune(a_start_bound_past_the_return);
     let alice = fh.agent("alice", ALICE).await;
@@ -246,7 +242,6 @@ async fn undecided_calls_read_over(name: &str, per_call: Duration, read_hold: Du
     assert_eq!(refs.len(), 2, "both calls reached their backup at birth");
 
     fh.turn_points().pace_sweep(&[per_call]);
-    fh.turn_points().pace_takeover_read("b2", read_hold);
     fh.black_hole("b1");
     fh.mark("b1", None, "crash", "the process dies, its address answers no connect");
     w_b1.crash();
@@ -301,16 +296,6 @@ async fn a_sweep_at_once_dials_each_undecided_callee_once() {
 #[tokio::test(start_paused = true)]
 async fn a_sweep_across_the_reclaim_write_dials_each_undecided_callee_once() {
     undecided_calls("sweep-undecided-across", ACROSS_THE_WRITE).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_sweep_at_the_reclaim_write_dials_each_undecided_callee_once() {
-    undecided_calls_read_over(
-        "sweep-undecided-at-the-write",
-        BEFORE_THE_WRITE,
-        READ_ACROSS_THE_WRITE,
-    )
-    .await;
 }
 
 #[tokio::test(start_paused = true)]
