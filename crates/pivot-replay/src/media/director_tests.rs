@@ -38,11 +38,30 @@ async fn director_at(
     local: SocketAddr,
     taping: bool,
 ) -> Director {
+    director_of(net, local, crate::media::fold::tests::fold(0).plan().clone(), taping).await
+}
+
+/// A director of one leg, A, following `plan`, whose endpoint is bound at
+/// `local` on `net`, and at the port above for RTCP where `plan` reports,
+/// taping what it hears where `taping`.
+async fn director_of(
+    net: &sip_net_testkit::SimulatedSignalingNetwork,
+    local: SocketAddr,
+    plan: LegPlan,
+    taping: bool,
+) -> Director {
     use sip_net::{BindUdpOpts, SignalingNetwork};
 
-    let plan = crate::media::fold::tests::fold(0).plan().clone();
+    let config = config(&plan, local, taping);
     let rtp = net.bind_udp(BindUdpOpts::new(local, 1024)).await.unwrap();
-    let player = Player::new(rtp, config(&plan, local, taping)).unwrap();
+    let player = if config.stream.reports.is_some() {
+        let above = SocketAddr::new(local.ip(), local.port() + 1);
+        let rtcp = net.bind_udp(BindUdpOpts::new(above, 1024)).await.unwrap();
+        Player::with_rtcp(rtp, rtcp, config)
+    } else {
+        Player::new(rtp, config)
+    }
+    .unwrap();
     let (said, voice) = voice::of_leg(0);
     let leg = Leg {
         local,
@@ -159,6 +178,43 @@ async fn finish_hands_back_what_an_endpoint_heard_where_it_tapes_and_nothing_whe
 fn an_endpoint_whose_stream_s_capture_shows_no_report_sends_none() {
     let silent = reporting(20_000, 0, 0);
     assert_eq!((interval_of(&silent), limit_of(&silent)), (None, None));
+}
+
+/// Leg A's endpoint, its stream showing one RTCP report and so sending it
+/// 5 s after the endpoint is bound, in a call the system answers at once
+/// and ends by a BYE at `bye_ms`: the datagrams that reached the system's
+/// RTCP port by 6 s.
+async fn reports_reaching_the_system(bye_ms: u64) -> usize {
+    use crate::media::fold::tests::{answer, bye, invite, sdp};
+    use sip_net::{BindUdpOpts, SignalingNetwork};
+
+    let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
+    let local: SocketAddr = "192.0.2.10:40000".parse().unwrap();
+    let mut plan = crate::media::fold::tests::fold(0).plan().clone();
+    plan.plays[0].stream.rtcp = Some(StreamRtcp { packets: 1, interval_us_p50: None });
+    let director = director_of(&net, local, plan, false).await;
+    let system_rtcp = net.bind_udp(BindUdpOpts::new("192.0.2.1:30001".parse().unwrap(), 1024));
+    let system_rtcp = system_rtcp.await.unwrap();
+    let tap = director.tap();
+
+    tap.datagram("A", Dir::Out, &invite(1, false, &sdp("192.0.2.10:40000", "0", "")));
+    tap.datagram("A", Dir::In, &answer(200, "1 INVITE", &sdp("192.0.2.1:30000", "0", "")));
+    tap.step("A", "s5");
+    tokio::time::sleep(Duration::from_millis(bye_ms)).await;
+    tap.datagram("A", Dir::In, &bye());
+    tokio::time::sleep(Duration::from_millis(6000 - bye_ms)).await;
+
+    let reached = system_rtcp.peek_queued().len();
+    director.finish().await;
+    reached
+}
+
+/// RFC 3550 §6: an endpoint reports on a session while it is in it, and the
+/// session of a leg ends with its dialog (RFC 3261 §15).
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_sends_its_reports_while_its_dialog_lasts_and_none_once_it_ended() {
+    assert_eq!(reports_reaching_the_system(5500).await, 1, "the report due in the call");
+    assert_eq!(reports_reaching_the_system(1000).await, 0, "the report due after the BYE");
 }
 
 /// A first stream stating two port pairs (`m=audio P/2`, RFC 4566 §5.14)
