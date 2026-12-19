@@ -1016,16 +1016,16 @@ class RealPass(Case):
     # A crate-root `allow` (line 1), an item's `allow` (line 2) and a
     # `cfg_attr` expect (line 6) of the lint that lists the clock reads, and
     # an `allow` of a lint an untiered member is not held to (line 10).
-    HIDDEN = ("#![allow(clippy::disallowed_methods)]\n"
-              "#[allow(clippy::disallowed_methods)]\n"
-              "pub fn a() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
-              "#[cfg_attr(all(), expect(clippy::disallowed_methods, reason = \"the start\"))]\n"
-              "pub fn b() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
-              "#[allow(clippy::unwrap_used)]\n"
-              "pub fn c(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\n")
+    CLOCK_HIDDEN = ("#![allow(clippy::disallowed_methods)]\n"
+                    "#[allow(clippy::disallowed_methods)]\n"
+                    "pub fn a() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
+                    "#[cfg_attr(all(), expect(clippy::disallowed_methods, reason = \"the start\"))]\n"
+                    "pub fn b() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
+                    "#[allow(clippy::unwrap_used)]\n"
+                    "pub fn c(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\n")
 
     def test_no_attribute_hides_a_clock_read_of_a_member_on_a_paused_clock(self):
-        ws = self.clocks(ZERO + "pub fn f() {}\n", self.HIDDEN)
+        ws = self.clocks(ZERO + "pub fn f() {}\n", self.CLOCK_HIDDEN)
         rc, out = ws.run(SCRIPT)
         self.assertEqual(rc, 1, out)
         for line in (1, 2, 6):

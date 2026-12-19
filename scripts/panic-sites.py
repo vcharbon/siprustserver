@@ -30,7 +30,8 @@ where no site is allowed. An entry whose reason starts with `system clock`
 names a read of the system clock, which a paused runtime does not move
 (ADR-0051 §1); it also counts in an untiered member that declares
 `[package.metadata.purity] clock = "paused"`, where no site is allowed but
-under its reasoned `#[expect]`. A disallowed `assert!` expanded from
+under its reasoned `#[expect]`, and no attribute silences that lint
+otherwise (`clock_refusals`). A disallowed `assert!` expanded from
 `debug_assert!` does not count: release compiles it out. A disallowed
 `unwrap`/`expect` call an `unwrap_used`/`expect_used` site holds is that
 one site. A site is exempt when one `#[expect(lint, reason = "…")]` on an
@@ -107,7 +108,8 @@ import sys
 
 sys.dont_write_bytecode = True  # the helper modules beside it leave no __pycache__
 
-from panic_sites_attrs import expects, reasons, refusals, zero_lints, zero_of, zero_text
+from panic_sites_attrs import (clock_refusals, expects, reasons, refusals, zero_lints, zero_of,
+                               zero_text)
 from panic_sites_base import Base as BaseRules, revealed
 from panic_sites_diff import lines as diff_lines, renames
 from panic_sites_lints import COUNTED, PURE_COUNTED, SITES
@@ -591,11 +593,14 @@ def sources(root, crates):
                 yield rel
 
 
-def lint_attrs(root, crates):
-    """The refused attributes of the tiered crates' sources the pass reads."""
+def lint_attrs(root, crates, paused=()):
+    """The refused attributes of the sources the pass reads: of the tiered
+    `crates`, those that hide a counted lint; of the untiered `paused`, those
+    that hide a read of the system clock."""
     bad = []
-    for rel in sources(root, crates):
-        bad += [f"{rel}:{line}: {why}" for line, why in refusals(read(root, rel))]
+    for refused, held in ((refusals, crates), (clock_refusals, paused)):
+        for rel in sources(root, held):
+            bad += [f"{rel}:{line}: {why}" for line, why in refused(read(root, rel))]
     return bad
 
 
@@ -730,7 +735,7 @@ def cmd_check(root, allow, base, crates, every, members, json_file, record, unti
     rc = report(in_hunks(hunk_sites), hint_for(hunk_sites)) or rc
     rc = report(against_base(allow, base_list, renamed, moved_sites, shown), BASE_HINT) or rc
     rc = report(lists_against_base(root, base, False), LIST_HINT) or rc
-    rc = report(lint_attrs(root, crates)) or rc
+    rc = report(lint_attrs(root, crates, [c for c in untiered if c.clock == PAUSED])) or rc
     if not ok:
         return rc
     rc = report(zero_attrs(root, crates, found)) or rc

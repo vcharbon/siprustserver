@@ -225,10 +225,23 @@ def reasons(text, lint):
     return found
 
 
-def refusals(text):
-    """`(line, why)` of each attribute that silences a counted lint other
-    than by a per-site `#[expect(…, reason = "…")]`, or keeps code out of the
+CLOCK_LINT = ("clippy::disallowed_methods",)
+# The groups that hold the clock reads' lint, and rustc's `warnings`.
+CLOCK_GROUPS = ("warnings", "clippy::all", "clippy::style")
+
+
+def clock_refusals(text):
+    """`refusals` of a member held only to read no system clock: of the clock
+    reads' lint and the groups that hold it."""
+    return refusals(text, (CLOCK_LINT, CLOCK_GROUPS, "the clock reads' lint"))
+
+
+def refusals(text, held=(COUNTED, HIDING_GROUPS, "panic-set lints")):
+    """`(line, why)` of each attribute that silences a lint of `held`'s
+    first other than by a per-site `#[expect(…, reason = "…")]`, or a group
+    of its second, which a refusal names its third, or keeps code out of the
     clippy pass by its `cfg`."""
+    refused, hiding, named = held
     code, bad = blank(text), []
     for _, bracket, end, inner, line in attributes(code):
         body = code[bracket + 1:end]
@@ -236,10 +249,10 @@ def refusals(text):
             if unlinted(predicate):
                 bad.append((line, f"`cfg({predicate})` keeps code out of the clippy pass"))
         for kind, lints, has_reason, in_cfg in metas(body):
-            groups = [x for x in lints if x in HIDING_GROUPS]
-            counted = [x for x in lints if x in COUNTED]
+            groups = [x for x in lints if x in hiding]
+            counted = [x for x in lints if x in refused]
             if groups:
-                bad.append((line, f"`{kind}` of `{groups[0]}` silences panic-set lints"))
+                bad.append((line, f"`{kind}` of `{groups[0]}` silences {named}"))
             if not counted:
                 continue
             if kind == "allow":
