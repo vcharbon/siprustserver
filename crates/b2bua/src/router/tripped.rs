@@ -45,7 +45,8 @@ pub(super) async fn fail_turn(
     ctx.metrics.record_cap_trip(cap);
     let trip = crate::lifecycle::CapTrip { call_ref: call_ref.to_string(), kind: cap.kind() };
     ctx.cap_trip_waves.record_with(cap.label(), "trips", 1, trip);
-    let answer = in_hand.and_then(|event| refusal_500(ctx, safepoint.as_ref(), event));
+    let answer =
+        in_hand.and_then(|event| refusal_500(ctx, safepoint.as_ref(), event)).map(Box::new);
     if let Some(mut call) = safepoint {
         if crate::trace::sampled(&call) {
             let fact = crate::turn_notes::TraceFact {
@@ -63,7 +64,7 @@ pub(super) async fn fail_turn(
         commit_safepoint(ctx, call_ref, HandlerResult::new(call), now_ms, label).await;
     }
     if let Some(event) = in_hand {
-        super::process::answer_after_the_write(ctx, call_ref, event, answer.map(Box::new)).await;
+        super::process::answer_after_the_write(ctx, call_ref, event, answer).await;
     }
     ctx.reaper.report(call_ref, HandlerFailure::Tripped(tripped));
 }
