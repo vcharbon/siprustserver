@@ -4,19 +4,20 @@
 //! the primary lives, and the backup's stream from the primary carries
 //! nothing, so the stream confirms the primary dead and the copy relays the
 //! round; its write does not reach the primary before the primary serves the
-//! callee's INFO on its own. Each copy made a compared write the
-//! other never read, so they diverged (ADR-0055 §7), and the call ends
-//! cleanly from the union of both once a node meets the other's copy: the
-//! copy, holding the round's client transaction, answers the round as its
-//! own teardown does (RFC 3261 §15.1.2), and every dialog is BYEd.
+//! callee's INFO on its own. Once a node meets the other's copy (ADR-0055
+//! §7), the call ends cleanly: from the union of both where each made a write
+//! the other never read, or as the primary's own ending where that ending
+//! contains the copy, which is then no divergence. The copy, holding the
+//! round's client transaction, answers the round as its teardown does (RFC
+//! 3261 §15.1.2), and every dialog is BYEd.
 //!
 //! The axis is how the copy's write is held from the primary: a cut of both
 //! directions, healed after the primary's INFO; or a stall of the copy's
 //! writes alone, the primary's INFO reaching the copy first. Each cell
 //! settles to one CDR.
 //!
-//! Beyond the failover sweep: rounds on diverged copies, with traffic on both sides of a cut or a
-//! stall.
+//! Beyond the failover sweep: rounds a copy opens while its primary serves the call, with traffic
+//! on both sides of a cut or a stall.
 
 use std::time::Duration;
 

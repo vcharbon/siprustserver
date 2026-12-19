@@ -730,7 +730,13 @@ the re-anchor deadband of each other.
     contradicts what the stalled primary released at the cap as a split's
     other copy would;
   - a backlog over the high-water mark, or a backup at its memory ceiling, then
-    a kill: a call with no backup is lost as on a non-HA B2BUA.
+    a kill: a call with no backup is lost as on a non-HA B2BUA;
+  - a replication cut between the two owners, healed one second later or
+    never, while the proxy reads both alive, and proxies that disagree on a
+    live primary (one reads it dead, the other alive, the backup's stream
+    still hearing it): no worker is lost, so the no-HA outcome is the uncut
+    run, and R2 holds every cell to it, in every tier. An unhealed cut's
+    teardown runs past the stale copy's lifetime.
 
   The parties' verdict is checked in every cell (user ruling). The parties
   are RFC 3261 transactions over UDP: every request but ACK goes again on
@@ -752,17 +758,24 @@ the re-anchor deadband of each other.
     its bound, before the strike, no ACK or CANCEL's answers it held for a
     turn of a call it still held (the probe reports it, by node and call; a
     surviving node's loses nothing); the test
-    tampered with no replication stream or replica; the incident is a kill. The cell is perfect: no row of any kind opens,
-    every party goal is met, the evidence rule (§4) ends no call, and the CDR
-    count is §5's. A re-INVITE a proxy refuses after the kill can still end
+    tampered with no replication stream or replica, and delayed none past
+    90 % of the cap's round trip (R1's precondition); the incident is a kill,
+    or proxies that disagree on a live primary. The cell is perfect: no row
+    of any kind opens, every party goal is met, the evidence rule (§4) ends no
+    call, the CDR count is §5's, and each party's transcript and the CDR
+    disposition equal the uncut run's (`sweep::uncut`) but for R1's closed
+    exceptions below. A call whose caller heard no 100 Trying at the kill is
+    no accepted call: it is held to R6, a bare 5xx or a timeout no longer
+    than the detection window (`sweep::new_call`). A re-INVITE a proxy refuses after the kill can still end
     the call through the copy, §4's trigger 3 and no shape of the sweep
     (`on_the_copy_a_refused_reinvites_ack_ends_the_call_cleanly`).
   - **Degraded**: level `applied`, any other case: every row below opens.
   - **Off**: level `off`: Degraded's rows, and the off-only rows a user
     ruling adds.
 
-  **What the guarantee promises, and what it does not** (user ruling). In
-  every tier:
+  **The guarantee** is the rules R1-R6 of `docs/guide/ha.md` (user ruling).
+  R1's closed list of exceptions, each folded by the uncut comparison within
+  its bound, and those that need a lost primary only after one:
   - a caller may take one 100 Trying more per change of the node serving her
     INVITE: a node that took her undecided call over, or back, sends one as
     it asks the routing decision again (ADR-0070), unable to tell whether
@@ -786,7 +799,21 @@ the re-anchor deadband of each other.
   - an outside service sees a request once or twice across a failover: the
     node serving the call next sends again a request whose answer died with
     the other (ADR-0039 decision 5), and nothing on the request tells the
-    repeat apart. Seen once is not promised.
+    repeat apart. Seen once is not promised. The same holds for a SIP peer:
+    a request whose answer died with the worker is sent again, once; a
+    third copy differs;
+  - one CDR, or two of one `incarnation` (§5); a CDR the dead worker had not
+    published is lost;
+  - the B2BUA's own keepalive may shift when the call changes serving node:
+    after a takeover it goes out only with the call's messages until the
+    reclaim, and the reclaim restores the schedule, its first probe possibly
+    brought earlier (`failover_harness::keepalive_shift`);
+  - a CANCEL crossing the answer (RFC 3261 §9.1), seen from either side,
+    widened by the detection time of an unannounced kill;
+  - a request crossing its call's BYE, answered 481 on its retransmission,
+    once per request;
+  - during an unannounced kill, a service deadline shorter than the takeover
+    time may expire; the call ends or continues cleanly.
 
   **The window table** (`failover-harness`, `windows`). Every deviation an
   incident may cause is one row: an RFC-rule window, a dialog-verdict waiver,

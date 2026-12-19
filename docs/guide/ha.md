@@ -1,8 +1,9 @@
 # High availability: guarantees and constraints
 
 This page tells you what the worker pool keeps when a worker is lost, and on which conditions.
-It also tells you what the pool does when a condition does not hold. Each statement names the
-decision record (ADR) that holds it. The proxy side is in [proxy-integration.md](proxy-integration.md).
+The guarantee is six rules, R1 to R6, below. The rest of the page explains the mechanism behind
+them and what the pool does when a condition does not hold. Each statement names the decision
+record (ADR) that holds it. The proxy side is in [proxy-integration.md](proxy-integration.md).
 
 ## Terms
 
@@ -18,6 +19,104 @@ decision record (ADR) that holds it. The proxy side is in [proxy-integration.md]
 | Effect | What a turn sends off the worker: a SIP message, a request to a backend. |
 | Sync cap | The longest time an effect waits for the backup. The default is 100 ms. |
 | Clean end | The worker ends the call as RFC 3261 permits: a final response, a BYE on each dialog, one CDR. |
+| Accepted call | A call whose caller heard a 100 Trying. |
+| Copy lifetime | How long a copy lives after its last write: `B2BUA_REBOOT_BUDGET_SEC`, 600 s by default. |
+
+## The guarantee
+
+Six rules state what HA promises. Each has its preconditions and a closed list of exceptions.
+Nothing outside a list is accepted: a departure is a defect.
+
+### R1. Losing one worker is transparent to an accepted call
+
+Preconditions:
+
+- the sync level is `applied`;
+- the call has had a backup since its start;
+- every replication round trip, the backup's apply included, completes within 90 % of the sync
+  cap (90 ms at the 100 ms default). Past it, the pod or the link is sick: that is outside the
+  promise, and nothing between 90 % and the cap is managed or tested;
+- each worker has guaranteed CPU (the Kubernetes Guaranteed QoS class);
+- one worker is lost at a time, by a kill, a crash or a restart. A freeze then a thaw is not a
+  loss;
+- the endpoints retransmit as RFC 3261 requires;
+- a lost worker that restarts does so within the copy lifetime minus one keepalive period of its
+  loss: 300 s at the defaults (600 s minus 300 s). A copy lives the copy lifetime from its last
+  write, and each keepalive round writes the call, so a quiet call's copy is at most one period
+  old at the loss. A call that holds a limiter set also writes at each refresh, so its bound is
+  longer. A restart past the bound may lose a quiet call and its CDR.
+
+The promise: the parties see what they would have seen with no loss, except for this closed
+list.
+
+1. One more 100 Trying per change of the worker that serves the call.
+2. A lost unreliable provisional: a 180 or 183 sent without RFC 3262 that the dead worker held.
+3. An answer on the sender's retransmission, when the answer died with the worker.
+4. A request whose answer died with the worker, sent again, once. This holds for SIP peers and
+   for outside services (the decision backend, the limiter): they must accept a repeat
+   (ADR-0039).
+5. One CDR, or two with the same `incarnation`. A CDR that the dead worker had not published is
+   lost.
+6. The B2BUA's own keepalive OPTIONS may shift when the call changes serving worker. After a
+   takeover they go out only with the call's messages, until the lost worker takes the call
+   back. The reclaim restores the schedule, its first probe possibly brought earlier.
+7. A CANCEL that crosses the answer (RFC 3261 §9.1), seen from either side, in a window that an
+   unannounced kill widens by its detection time.
+8. A request that crosses the BYE, answered 481 on its retransmission.
+9. During an unannounced kill, a service deadline shorter than the takeover time may expire. The
+   call then ends or continues cleanly.
+
+The price: every effect of a turn waits for the backup's apply, the 100 Trying included. The
+100 Trying of a new call waits up to one sync cap after the call's first write, 100 ms by
+default, when the backup is slow (ADR-0055 §3, ADR-0070).
+
+### R2. When protection fails, a call is never worse off than without HA
+
+This holds on a worker that the proxies still reach.
+
+- Each party's outcome ranks at least as high as with the same fault on a call that has no
+  backup: goal met, then clean end, then a dialog left to its own timers.
+- A worker that the proxies still reach never loses or ends a call because of HA.
+- Extra signalling comes only from a row of the window table, and each extra message is closed
+  by its answer (ADR-0055 §11).
+
+Named exceptions:
+
+- at sync level `off` only, the callee may be dialled twice, when the routing decision died
+  with the primary;
+- a survivor above its admission ceilings after a takeover refuses new calls until its count
+  falls ([overload.md](overload.md)).
+
+### R3. Nothing is left behind
+
+In every incident and every tier:
+
+- no call is left without an owner;
+- every request that reaches a live worker draws its final response;
+- once a call has ended, its limiter count is released at the end, and every other trace of it
+  on every worker (call, copy, client or server transaction, timer) is gone within the copy
+  lifetime.
+
+The limiter count is released at the call's end. Only where no surviving copy knows that the
+call ended (the call had no copy, or the primary died with the end in a degraded tier) does the
+limiter's lease free it, 120 s later, as it would without HA. A limiter that was faulted itself
+fails open and repairs its count.
+
+### R4. Blast radius
+
+A call that neither of its two owners lost sees nothing. Two workers lost together lose only
+the calls they shared.
+
+### R5. A planned exit and the loss of a backup
+
+A planned exit (drain, rollout, scale-down) and the loss of a call's backup change nothing for a
+call that a backup holds.
+
+### R6. A new call fails fast
+
+A new call that the pool cannot serve gets a bare 5xx, or a timeout no longer than the
+detection window, so that the SBC reroutes it. It never gets a provisional followed by
+nothing.
 
 ## The model
 
@@ -81,35 +180,22 @@ answers to a CANCEL. If the turn did not release one of them at 200 ms, the tran
 sends it. For a new call, the 200 ms of the 100 Trying start when the worker sends the request
 to the decision backend, and not before (ADR-0070).
 
-If each round trip completes before these bounds, the backup knows what the parties saw. That
-is the condition of the Guaranteed tier.
+If each round trip completes before these bounds, the backup knows what the parties saw. R1
+asks for a margin: each round trip within 90 % of the sync cap.
 
 ## The three tiers
 
-The tier of a call follows from measured facts. It does not follow from a setting alone.
+The tier of a call follows from measured facts. It does not follow from a setting alone. The
+tier says which rule holds the call when one worker is lost.
 
-| Tier | Conditions | When one worker is lost |
+| Tier | Conditions | Rule |
 |---|---|---|
-| Guaranteed | Sync level `applied`. The call has a live backup. Each round trip of the call completed before the sync cap, and no message left at its 200 ms bound. One worker of the call is lost. | The other owner continues the call. The parties see no deviation from the RFCs, with the three limits below. The call ends later in the usual way, with its CDR. |
-| Degraded | Sync level `applied`, and one of the other conditions does not hold. | The call continues, or the worker gives it a clean end, or its dialogs are left to the timers of the endpoints. A closed list of deviations is permitted. See [Degraded operation](#degraded-operation). |
-| Off | Sync level `off`. Effects do not wait for the backup. | As Degraded, each time a worker is lost. |
+| Guaranteed | R1's preconditions hold: sync level `applied`, a live backup since the start, each round trip within 90 % of the sync cap, and no message left at its 200 ms bound. | R1: the other owner continues the call, and the parties see what they would have seen with no loss, but for R1's exceptions. |
+| Degraded | Sync level `applied`, and one of the other conditions does not hold. | R2: the call continues, or the worker gives it a clean end, or its dialogs are left to the timers of the endpoints. Each deviation is a row of the window table. See [Degraded operation](#degraded-operation). |
+| Off | Sync level `off`. Effects do not wait for the backup. | R2, each time a worker is lost. |
 
-"Lost" means killed, crashed, lost with its node, or restarted. A planned exit is not a loss.
-See [Incidents and timings](#incidents-and-timings).
-
-### What no tier promises
-
-These three limits apply in the Guaranteed tier too (ADR-0055 §11).
-
-- **An unreliable provisional response can be lost.** A 180 or 183 sent without RFC 3262 that a
-  dead worker held is gone. The caller can then get the final response with no ringing before
-  it. A provisional sent with 100rel is not lost.
-- **A lost answer comes on the retransmission.** If a worker dies with the answer to a request,
-  the sender repeats the request, as RFC 3261 section 17 requires. The other owner answers the
-  repeat. Your endpoints must retransmit as the RFC requires.
-- **A backend can get one request two times.** The owner that continues a call sends again the
-  request whose answer died with the other owner. Your decision service and your limiter must
-  accept a repeated request (ADR-0039).
+R3 to R6 hold in every tier. "Lost" means killed, crashed, lost with its node, or restarted. A
+planned exit is not a loss. See [Incidents and timings](#incidents-and-timings).
 
 ### The CDR count
 
@@ -126,8 +212,7 @@ The worker that ends a call writes its CDR (ADR-0055 §5).
 | A split that does not heal | 0, 1 or 2 |
 
 These are the CDRs that the workers write. A worker keeps a written CDR in memory until it
-publishes it, and a worker that dies loses the CDRs it did not publish. See
-[What HA does not cover](#what-ha-does-not-cover).
+publishes it, and a worker that dies loses the CDRs it did not publish (R1, exception 5).
 
 Two CDRs of one call carry the same `incarnation`. Your billing chain must remove the duplicate
 with this field. Do not use `call_ref`: a caller that sends its INVITE again with the same
@@ -156,8 +241,8 @@ ends the call (ADR-0055 §4):
 - it sends a BYE on each dialog that the record or the message names;
 - it writes one CDR and releases each limiter hold.
 
-In the Degraded tier, the permitted deviations are a closed list. Each one has a name and a test
-that triggers it. The most visible ones are:
+In the Degraded and Off tiers, R2 permits a closed list of deviations. Each one has a name and a
+test that triggers it. The most visible ones are:
 
 - a request into a dialog that the dead owner already ended. The peer answers 481, one time for
   each dialog;
@@ -170,11 +255,8 @@ that triggers it. The most visible ones are:
   (`B2BUA_CALL_START_BOUND_MS`, counted from the receipt of the INVITE). The backup does not
   ask the decision backend again (ADR-0070).
 
-Three results are never permitted, and each is a defect:
-
-- a call that stays open with no owner;
-- a request with no final response from a live worker;
-- a resource that is not released.
+What R3 forbids is never permitted, in any tier: a call with no owner, a request with no final
+response from a live worker, a trace of an ended call past the copy lifetime.
 
 ### Split
 
@@ -194,16 +276,16 @@ stops immediately (ADR-0055 §6).
 
 | Case | Result |
 |---|---|
-| The two owners of a call are lost together | The call is lost. The endpoints end their dialogs with their own timers. |
+| The two owners of a call are lost together | The call is lost. The endpoints end their dialogs with their own timers (R4). |
 | The two proxies are lost together | The service address is unreachable until one proxy returns. |
-| A primary stays down longer than the lifetime of a copy (`B2BUA_REBOOT_BUDGET_SEC`, 600 s) and no request arrives for a call | The backup ends its copy of that call and writes the CDR if the primary left the slice, or if the backup reads it dead and its endpoint reads not ready (ADR-0055 §5). The CDR ends at that instant, not at the real end of the call. A later request for the call gets 481. |
+| A primary stays down past R1's restart bound, and the copy of a quiet call reaches its lifetime before a request arrives for the call | The backup ends its copy of that call and writes the CDR if the primary left the slice, or if the backup reads it dead and its endpoint reads not ready (ADR-0055 §5). The CDR ends at that instant, not at the real end of the call. A later request for the call gets 481. |
 | The backup reads a primary dead, and the endpoint of the primary reads ready when the lifetime of a copy ends | The backup drops its copy with no CDR: the primary can still serve the call. If the backup ended the call for the primary in that time, that CDR is lost (ADR-0047 D8). |
 | A primary is alive, its link to its backup is cut from the dead verdict until the lifetime of a copy ends, and its endpoint reads not ready at that instant | The backup takes the primary for lost and writes a CDR for the call, which can be the second. When the link returns, the delete of the backup reaches the primary, which drops a copy of the call that it still serves (ADR-0047 D8). |
 | A primary read dead restarts in its pod (same pod, same address), and the lifetime of a copy of a call it took back ends in the seconds before the backup hears it again | The backup writes a CDR and deletes its copy. The primary drops the call, and the next request for it gets 481 (ADR-0047 D8). A pod created again under a new UID does not have this risk. |
-| A worker is lost before it published a CDR | That CDR is lost. The worker keeps CDRs in memory until it publishes them, and drops new ones when its queue is full. The queue of the broker has a maximum length and drops its oldest record. Counters show the loss at each stage. |
-| The decision backend is fully down | New calls are refused with 503. Calls in progress continue. |
-| The limiter is down | Calls are admitted without a count. The limiter fails open. |
-| A survivor is above its admission ceilings after a takeover | It keeps the calls it took over. It refuses new calls until its count falls. See [overload.md](overload.md). |
+| A worker is lost before it published a CDR | That CDR is lost (R1, exception 5). The worker keeps CDRs in memory until it publishes them, and drops new ones when its queue is full. The queue of the broker has a maximum length and drops its oldest record. Counters show the loss at each stage. |
+| The decision backend is fully down | New calls are refused with 503 (R6). Calls in progress continue. |
+| The limiter is down | Calls are admitted without a count. The limiter fails open (R3). |
+| A survivor is above its admission ceilings after a takeover | It keeps the calls it took over. It refuses new calls until its count falls (R2). See [overload.md](overload.md). |
 
 The backup of a call is any peer. The selection does not know zones or racks. Do not put the
 workers of one pool on links that cannot complete the round trip in the sync cap.
@@ -225,7 +307,7 @@ All values are the defaults.
 
 | Incident | How the pool sees it | What it does | The parties see |
 |---|---|---|---|
-| Planned exit: rolling update, drain, scale-down | The worker gets SIGTERM, or sees its own endpoint withdrawn. | It serves its calls until its backups hold them or the calls end, for 8 s at most. Then it stops its turns, sends its last limiter releases and CDRs, waits up to 3 s for its backups to read its last writes, and exits (ADR-0031). A worker with no call exits immediately. | Nothing, for a call that a backup holds. |
+| Planned exit: rolling update, drain, scale-down | The worker gets SIGTERM, or sees its own endpoint withdrawn. | It serves its calls until its backups hold them or the calls end, for 8 s at most. Then it stops its turns, sends its last limiter releases and CDRs, waits up to 3 s for its backups to read its last writes, and exits (ADR-0031). A worker with no call exits immediately. | Nothing, for a call that a backup holds (R5). |
 | Worker Service deleted and created again | All endpoints leave the slice at the same time, the endpoint of each worker included. | No worker drains and no backup takes over. Each worker keeps its calls. Until the endpoints return, the proxy has no worker to route a new call to and answers it 503, and it drops an in-dialog request (BYE, re-INVITE) unanswered (ADR-0031). A peer that fails during the gap is taken over only when the endpoints return. | New calls get a 503 for the time of the gap. An in-dialog request goes through on a retransmission after the endpoints return, before the client's transaction timeout (Timer F or B, 32 s); a longer gap fails it, and a selector that matches no pod keeps the gap open. |
 | Worker killed or node lost | The probe of the proxy reads it dead in 2.6 to 3.6 s. Each backup confirms on its own replication stream. | The backup takes over the calls with work in flight once its stream confirms the death: one connect bound (2 s) after the verdict, 5.6 s after the last answer at the defaults, since the idle bound is below the shortest verdict (checked at render) and the stream went idle before it, counted in the time the backup ran (ADR-0045). A call still in setup past the 4 s re-ask start bound gets a bare 503 and the caller's SBC reroutes (ADR-0070). A quiet call moves on its next request (ADR-0047). | Retransmissions, then the call continues. |
 | Worker slow: its probe answers arrive between 1.6 s and 2 s after the probe | The proxy reads it slow in 2.6 to 3.6 s, and alive after three answers in time. | Nothing is taken over. The worker keeps its calls and gets no new call (ADR-0069). | Slower answers from that worker. |
@@ -236,8 +318,9 @@ All values are the defaults.
 | Worker alive, its answers later than 2 s | The proxy reads it dead, as a killed worker. Its backup still hears its stream. | Its requests inside a dialog go to the backup while it runs, until it exits or answers in time again. | Requests of its calls answered by the backup. |
 | Every worker turns slow in the same probe round | From the last answer in time to the first late one, more than 2 s can pass: each proxy reads isolated meanwhile. | The route guards withdraw the POP. It returns after the first late answer and the guard's hold. | The SBC sends the POP's traffic to the other POPs for about 10 s. |
 | Worker restarted | It returns empty, with a new identity. | It takes its calls back from the backups. It reads ready when it holds them, or after 10 s if it cannot reach a peer (ADR-0014). | Nothing more than for the kill. |
-| Backup lost | The stream of the primary to it ends. | The primary continues. Its calls have no backup until the backup returns and completes its bootstrap. | Nothing. |
-| Replication link cut, then restored | A stream with no data for 2 s reads down. | The puller connects again and continues from its position (ADR-0045). | Nothing, if the cut is short. |
+| Backup lost | The stream of the primary to it ends. | The primary continues. Its calls have no backup until the backup returns and completes its bootstrap. | Nothing (R5). |
+| Replication link cut, then restored or not | A stream with no data for 2 s reads down. | The puller connects again and continues from its position (ADR-0045). The backup's stale copy lives out its lifetime. | Nothing (R2: with no worker lost, the parties see what they see with no cut). |
+| The proxies disagree: one reads the primary dead, the other alive | The backup's own stream still hears the primary. | The backup relays what it is routed to the primary (ADR-0047 D1). | Nothing but at most one more 100 Trying per relayed INVITE (R2, with R1's exception 1). |
 | One proxy lost | The routers remove its routes. | The other proxy routes with the cookie. | Retransmissions. |
 | The POP returns after a total outage | Its proxies read fit again. | It takes its full share at once. The workers' admission refuses the excess with fast 503s. | The SBC retries the refused calls elsewhere. |
 | A backend answers slowly, inside its budget | The request has a deadline (ADR-0039). | The call waits for the answer. | A longer setup. |
@@ -275,8 +358,8 @@ backups serve too.
 ## What you must provide
 
 1. **Two workers or more.** Each call has one backup. A pool of one worker runs with no HA.
-2. **A fast link between all the workers.** The round trip must complete well below the sync
-   cap. Put the pool in one site. The link must also carry one record at the record cap in
+2. **A fast link between all the workers.** The round trip must complete within 90 % of the
+   sync cap (R1). Put the pool in one site. The link must also carry one record at the record cap in
    2 s: 8 MiB/s at the default cap of 16 MiB. On a slower link, a backup gives up on its
    replication stream each time the stream carries a record at the cap, then pulls it again.
 3. **One shared key, on the workers and on the proxies.** Each worker gets the same
@@ -288,9 +371,13 @@ backups serve too.
    timers of a copy fire early.
 5. **Memory for a takeover.** A survivor holds its own calls and the copies it turns live.
    Size its limit for the two. See [overload.md](overload.md#sizing).
-6. **Backends that accept a repeat.** See [What no tier promises](#what-no-tier-promises).
-7. **A CDR consumer that removes duplicates.** See [The CDR count](#the-cdr-count).
-8. **Endpoints that follow RFC 3261.** The guarantee uses their retransmissions.
+6. **Guaranteed CPU for each worker.** Give the worker pods the Kubernetes Guaranteed QoS class
+   (R1).
+7. **Backends that accept a repeat.** See R1, exception 4.
+8. **A CDR consumer that removes duplicates.** See [The CDR count](#the-cdr-count).
+9. **Endpoints that follow RFC 3261.** The guarantee uses their retransmissions.
+10. **A lost worker back within R1's restart bound**, or its node removed from the cluster so
+    that its pod leaves (see [A lost node](#a-lost-node)).
 
 ## Settings
 
@@ -315,7 +402,7 @@ relation and the effect of a higher or lower value.
 
 | Metric | Read it as |
 |---|---|
-| `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
+| `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap: each one is a call outside R1's preconditions. No metric reads the round trip itself. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
 | `b2bua_repl_calls_unbacked` | Live calls with no backup. Zero in normal operation. |
 | `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. Alert on `stale`. |
 | `b2bua_repl_backup_shed_total{bound}` | Copies that a backup refused at its ceiling: `calls` or `rss`. |
@@ -330,23 +417,28 @@ relation and the effect of a higher or lower value.
 
 ## How the guarantee is proven
 
-- **A failover sweep.** 15 call flows are cut at each point of each turn, by 8 incidents, at
-  the 2 sync levels. A cut point is one of three instants: the write is in the change log, the
-  backup applied it, the effects left. Each cell must end with a fully terminated call that
-  passes the RFC audit, the correct CDR count and no leaked resource. No party gives up a
-  request or an INVITE final at 64·T1, except the INVITE of a new call that fails fast.
-- **A teardown that ends every failover run**, each sweep cell and each hand-written test
-  alike. Once the calls are over the limiter holds no set, none freed by its lease unless no
-  copy of the call survived the lost worker, and past the copy lifetime (reboot
-  budget plus one replica reap) no worker holds a call, copy, transaction or timer.
-- **A count that cannot fall.** 1 488 cells are in the Guaranteed tier today, in 60 tests.
-  The list of failing cells is empty. A change that lowers a count fails the build.
-- **A closed list of deviations.** Each permitted deviation of the Degraded tier is one named
-  row with a test that triggers it. A deviation with no row is a defect, in the tests and on a
-  real cluster.
-- **Runs on a real cluster.** A runner injects incidents under load: worker kill, node stop,
-  partition, packet loss, clock skew. It charges each failed call to the incident that
-  caused it and compares the total to a budget.
+The base is a failover sweep. 15 call flows are cut at each point of each turn, by 11
+incidents, at the 2 sync levels. A cut point is one of three instants: the write is in the
+change log, the backup applied it, the effects left. The incidents are the primary killed
+(announced, unannounced, or restarted), the backup killed, a split (healed or not), a stall then
+a kill, a kill of a call with no backup, a replication cut (healed or not), and proxies that
+disagree on a live primary. A list that only shrinks, `failover-sweep.ratchet`, names each
+failing cell with the decision that owns its correction, and each test's count of Guaranteed
+cells, which must not fall.
+
+| Rule | What proves it |
+|---|---|
+| R1 | Each Guaranteed cell is compared with the same call run with no incident, R1's exceptions folded and CDRs taken once per `incarnation`. 1 872 cells are Guaranteed, in 79 tests: the four kills and proxies that disagree, on each flow, plus the plain call with its replication delayed 45 ms each way, which stays Guaranteed (at 60 ms no cell is). `restart_bound_of_a_quiet_call.rs` restarts a lost worker seconds inside and seconds past the bound; `keepalive_after_a_takeover.rs` holds exception 6. |
+| R2 | In the Degraded and Off tiers, every deviation must be a row of the window table, and each row names a cell that must trigger it. An incident that loses no worker (a replication cut, proxies that disagree) is compared with the uncut run in every tier. |
+| R3 | A teardown ends every failover run, each sweep cell and each hand-written test: once the calls are over, the limiter holds no set and none was freed by its lease where a surviving copy knew the call ended; past the copy lifetime no worker holds a call, copy, transaction or timer. |
+| R4 | `bystander_of_a_lost_worker.rs`: among three workers, a call whose owners both survive sees what it sees with no loss, an INFO in flight across the loss included. |
+| R5 | The drain cells of `transparent_v1` compare a drained or restarted worker's calls with the uncut run. Backup-killed cells are R1 cells. |
+| R6 | A cell whose caller heard no 100 Trying at a kill must get a bare 5xx, or a timeout no longer than the detection window. |
+
+A cell that departs from its rule is listed in the ratchet with its cause until its correction
+lands. Runs on a real cluster add incidents under load: worker kill, node stop, partition,
+packet loss, clock skew. The runner charges each failed call to the incident that caused it and
+compares the total to a budget.
 
 The sweep and its tiers are in
 [ADR-0055](../adr/0055-services-are-ha-blind.md) and
