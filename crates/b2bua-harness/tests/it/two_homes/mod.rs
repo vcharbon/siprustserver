@@ -14,6 +14,7 @@ mod own_home;
 mod owned_origin;
 mod party_text;
 mod prack;
+mod refusal_awaiting_ack;
 mod refusal_memo;
 mod reinvite_cancel;
 mod released;
@@ -80,7 +81,15 @@ impl TwoHomes {
         routes: impl FnOnce(&Parties) -> HomeRoutes,
         build: impl FnOnce(B2buaSutBuilder) -> B2buaSutBuilder,
     ) -> Self {
-        let h = Harness::new(name);
+        Self::start_on(Harness::new(name), routes, build).await
+    }
+
+    /// [`start_with`](Self::start_with) on the harness `h`.
+    pub async fn start_on(
+        h: Harness,
+        routes: impl FnOnce(&Parties) -> HomeRoutes,
+        build: impl FnOnce(B2buaSutBuilder) -> B2buaSutBuilder,
+    ) -> Self {
         let alice = h.agent("alice", ALICE).await;
         let bob = h.agent("bob", BOB).await;
         let carol = h.agent("carol", CAROL).await;
