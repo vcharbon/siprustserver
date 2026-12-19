@@ -535,9 +535,10 @@ async fn bootstrap_synchronises_above_5k_contexts_per_second_over_real_tcp() {
 // This gate runs a FULL rebooting `B2buaCore` (router + reclaim pipeline) over
 // real repl TCP, reclaiming VALID `Call` bodies, and finishes only when the node
 // `serves()` every one — measuring the stage the stream gates skip. It runs on
-// `multi_thread` with a live-write storm contending the reclaimer's store Mutex
+// `multi_thread` with a live-write storm contending the reclaimer's store locks
 // so the materialise pipeline is timed under the load a real reboot reclaims
-// under.
+// under; the storm writes `bak:w9`, which the reclaim of `pri:w1` never lists,
+// so the reclaimed count stays the reclaim's own.
 // ---------------------------------------------------------------------------
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "slow lane: real clock >= 1 s"]
@@ -577,10 +578,6 @@ async fn reclaim_materialises_into_live_map_under_serving_load() {
     let started = tokio::time::Instant::now();
     let (w1, w1_store) = spawn_reclaimer_core("w1", "w0", w0_addr, &net, &clock).await;
 
-    // Concurrent serving load: hammer w1's store with backup forward-flushes
-    // while it reclaims. These hit the SAME store locks as the reclaim's reads and
-    // the bootstrap applies but land in `bak:w9` — NOT listed by reclaim (which
-    // lists `pri:w1`), so they pressure the locks without polluting the count.
     let stop = Arc::new(AtomicBool::new(false));
     let mut writers = Vec::new();
     for w in 0..3usize {

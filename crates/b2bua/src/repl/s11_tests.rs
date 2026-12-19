@@ -277,8 +277,6 @@ async fn skew_offset_is_computed_persisted_and_reaches_hydration() {
         "skew_offset = receiver_now(100_000) − origin(70_000)",
     );
 
-    // Reaches hydration: the bulk park lists the partition and reads each body
-    // with its offset.
     assert_eq!(state.partition_refs(PRI, "w0"), vec![r.clone()]);
     let (parked, skew) = state.peek_reclaimable_raw(&r).await.expect("parkable");
     assert_eq!(parked.call.call_ref, r);
@@ -633,7 +631,6 @@ async fn churn_during_reclaim_keeps_state_consistent() {
     let repl = Arc::new(ReplicatingCallStore::new(1, Clock::test_at(0)));
     let state = call_state("w0", repl.clone());
 
-    // Seed N reclaim targets into pri:w0 (the partition `partition_refs` lists).
     let mut targets = Vec::with_capacity(TARGETS);
     for i in 0..TARGETS {
         let call = build_initial_call(
