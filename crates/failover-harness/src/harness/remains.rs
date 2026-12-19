@@ -20,6 +20,16 @@ pub(crate) struct Remains {
     incarnations: Mutex<Vec<Watched>>,
     limiters: Mutex<Vec<Arc<CallStore>>>,
     torn_down: AtomicBool,
+    /// The RFC audit of the run's trace as its calls ended, which the drop
+    /// gates on.
+    audit: Mutex<Option<Vec<(String, String)>>>,
+}
+
+impl Remains {
+    /// The RFC audit the teardown took, once.
+    pub(super) fn take_audit(&self) -> Option<Vec<(String, String)>> {
+        self.audit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    }
 }
 
 /// One worker incarnation: read while its process lives.
@@ -107,7 +117,8 @@ impl FailoverHarness {
     /// watched limiter is back at zero; then, past the longest copy lifetime
     /// (reboot budget and one replica reap), no living worker holds anything
     /// of any call: no call, copy, SIP transaction or call timer. Panics on
-    /// the first clause broken, naming the worker and what it holds.
+    /// the first clause broken, naming the worker and what it holds. The
+    /// run's report, when still owed, is written once its calls are over.
     pub async fn tear_down(&self) {
         let remains = &self.harness.remains;
         remains.torn_down.store(true, Ordering::SeqCst);
@@ -128,6 +139,14 @@ impl FailoverHarness {
         );
         let limited = remains.limited();
         assert_eq!(limited, 0, "[{}] R3: the limiter holds {limited} set(s) at the end", self.name);
+        // The run's report and RFC audit cover its calls, not the quiet copy
+        // lifetime after.
+        if self.report_on_drop.get() {
+            self.write_report_on_drop();
+            self.disarm_report_on_drop();
+        }
+        let audit = self.rfc_audit_findings();
+        *remains.audit.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(audit);
         let lifetime = remains.copy_lifetime();
         sip_clock::testkit::advance_settled(lifetime).await;
         let left: Vec<_> = remains

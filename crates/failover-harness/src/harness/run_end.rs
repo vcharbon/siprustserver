@@ -61,7 +61,8 @@ impl Drop for FailoverHarness {
         if let Some(why) = dialog {
             panic!("{why}");
         }
-        let findings = self.rfc_audit_findings();
+        let findings =
+            self.harness.remains.take_audit().unwrap_or_else(|| self.rfc_audit_findings());
         if !findings.is_empty() {
             panic!(
                 "[{}] SIP RFC 3261 audit violation(s) on the recorded trace — a real \
