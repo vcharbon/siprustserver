@@ -389,10 +389,11 @@ struct MuxEndpoint {
 
 impl MuxEndpoint {
     /// Every out-of-dialog request an endpoint sends (a request with no To
-    /// tag) registers its Call-ID once, so the responses and in-dialog
-    /// requests of each dialog it opens demux back to it: a caller's INVITE,
-    /// each later call or request it places, a request a callee endpoint
-    /// originates. A caller's first INVITE opens the call's gate; under
+    /// tag) registers its Call-ID once where no endpoint of the socket holds
+    /// it (`own_call_id`), so the responses and in-dialog requests of each
+    /// dialog it opens demux back to it: a caller's INVITE, each later call
+    /// or request it places, a request a callee endpoint originates. A
+    /// caller's first INVITE opens the call's gate; under
     /// from-user correlation it must carry the call's key as its From user:
     /// a mismatch would return legs to another call (or none), so it is
     /// refused and counted, never sent. This is local bookkeeping, done even
@@ -428,12 +429,16 @@ impl MuxEndpoint {
         Ok(())
     }
 
-    /// Demux what arrives on `cid` to this endpoint, which minted it. Locks
-    /// the registry, then the keyset, in the order the demux and `Drop` take.
+    /// Demux what arrives on `cid` to this endpoint, which minted it, where no
+    /// endpoint of the socket holds `cid`: a Call-ID an endpoint holds, this
+    /// one or another, is left as it is. Every registration of a Call-ID an
+    /// endpoint sends on goes through here. Locks the registry, then the
+    /// keyset, in the order the demux and `Drop` take.
     fn own_call_id(&self, cid: &str) {
         let mut g = self.mux.reg.lock().unwrap();
         let mut keys = self.keyset.lock().unwrap();
-        if !keys.iter().any(|k| matches!(k, Key::CallId(c) if **c == *cid)) {
+        let mine = keys.iter().any(|k| matches!(k, Key::CallId(c) if **c == *cid));
+        if !mine && !g.by_call_id.contains_key(cid) {
             let cid: Arc<str> = cid.into();
             g.by_call_id.insert(
                 cid.clone(),
