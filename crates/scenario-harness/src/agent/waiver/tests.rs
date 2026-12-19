@@ -37,7 +37,7 @@ fn covered(
     attr: &Attribution,
 ) -> bool {
     let party = finding_party(f, entries, attr);
-    covers(w, f, party.as_deref(), offending_entry(f, entries), attr)
+    covers(w, f, party.as_deref(), offending_entry(f, entries), attr, None)
 }
 
 /// `entry` carrying `raw` as its message.
@@ -226,10 +226,95 @@ fn waived_sut_findings_are_counted_per_rule() {
         WaiverState::new(WaiverScope::rule(RULE, "alice")),
     ];
     let findings = [finding(RULE, 1), finding(RULE, 1), finding(RULE, 2)];
-    let out = waive(&findings, &entries, &waivers, &attr);
+    let out = waive(&findings, &[], &entries, &waivers, &attr);
     assert!(out.gating.is_empty(), "every finding is waived");
     assert_eq!(out.simulated, BTreeMap::from([(RULE.to_string(), 1)]));
     assert_eq!(out.sut, BTreeMap::from([(RULE.to_string(), 2)]));
+}
+
+/// A media finding of `rule` charged to the element at `charged`, no
+/// message.
+fn media_finding(rule: &str, charged: &str) -> RfcFinding {
+    RfcFinding { offending: None, charged: Some(charged.into()), ..finding(rule, 1) }
+}
+
+/// A waiver narrowed to a kind and a stream covers the media findings of
+/// that kind on that stream alone: the same rule and party on another
+/// stream, of another kind, and a finding of no media shape stay gated.
+#[test]
+fn a_waiver_of_a_media_kind_and_stream_covers_that_flow_alone() {
+    let mut map = HashMap::new();
+    map.insert("203.0.113.1:30002".parse().unwrap(), "relay".to_string());
+    let sut = HashSet::from(["relay".to_string()]);
+    let rule = "media-pass-through";
+    let narrowed = WaiverScope::rule(rule, "one stream").on_party("relay");
+    let waivers =
+        [WaiverState::new(narrowed.of_kind("not-forwarded").on_stream(0x1234).conditional())];
+    let found = vec![media_finding(rule, "203.0.113.1:30002"); 4];
+    let shape = |kind, ssrc| MediaShape { kind, ssrc: Some(ssrc), arrived_until_ms: None };
+    let shapes =
+        [shape("not-forwarded", 0x1234), shape("not-forwarded", 0x5678), shape("released", 0x1234)];
+    let out = apply_media_waivers(&found, &shapes, &waivers, &map, &sut);
+    assert_eq!(out.gating.len(), 3, "another stream, another kind, no shape: gated");
+    assert_eq!(out.sut, BTreeMap::from([(rule.to_string(), 1)]), "the named flow waived");
+    let sip = apply_waivers(&found[..1], &[], &waivers, &map, &sut);
+    assert_eq!(sip.gating.len(), 1, "a narrowed waiver covers no finding of no media shape");
+}
+
+/// A cut waiver covers a cut whose last packet reached the element by its
+/// bound, inclusive, and not one that reached it a millisecond after; a
+/// waiver naming no kind covers neither of the measure's shapes.
+#[test]
+fn a_cut_waiver_covers_the_cut_arrived_by_its_bound_and_nothing_after() {
+    let mut map = HashMap::new();
+    map.insert("203.0.113.1:30002".parse().unwrap(), "relay".to_string());
+    let sut = HashSet::from(["relay".to_string()]);
+    let rule = "media-pass-through";
+    let cut =
+        |at| MediaShape { kind: CUT_AT_START, ssrc: Some(0x1234), arrived_until_ms: Some(at) };
+    let found = vec![media_finding(rule, "203.0.113.1:30002"); 2];
+    let bounded = WaiverScope::rule(rule, "withheld until the answer").on_party("relay");
+    let waivers = [WaiverState::new(bounded.cut_until(1000).on_stream(0x1234))];
+    let out = apply_media_waivers(&found, &[cut(1000), cut(1001)], &waivers, &map, &sut);
+    assert_eq!(out.gating.len(), 1, "the cut arrived after the bound stays");
+    let middle = MediaShape { kind: LOST_IN_MIDDLE, ssrc: Some(0x1234), arrived_until_ms: None };
+    let any = [WaiverState::new(WaiverScope::rule(rule, "any").on_party("relay").conditional())];
+    let out = apply_media_waivers(&found, &[cut(0), middle], &any, &map, &sut);
+    assert_eq!(out.gating.len(), 2, "a waiver naming no kind covers no figure of the measure");
+}
+
+/// A cut at the start is never waived without its bound.
+#[test]
+#[should_panic(expected = "WaiverScope::cut_until_answered")]
+fn a_cut_waiver_without_its_bound_cannot_be_written() {
+    let _ = WaiverScope::rule("media-pass-through", "unbounded").of_kind(CUT_AT_START);
+}
+
+/// A cut waiver naming a transaction whose bound the harness has not
+/// derived covers no cut, whenever its packets reached the element.
+#[test]
+fn a_cut_waiver_whose_bound_is_not_derived_covers_no_cut() {
+    let mut map = HashMap::new();
+    map.insert("203.0.113.1:30002".parse().unwrap(), "relay".to_string());
+    let sut = HashSet::from(["relay".to_string()]);
+    let rule = "media-pass-through";
+    let cut = MediaShape { kind: CUT_AT_START, ssrc: Some(0x1234), arrived_until_ms: Some(0) };
+    let opening = Transaction::new("b-leg", 1, "INVITE");
+    let named = WaiverScope::rule(rule, "withheld until the answer").on_party("relay");
+    let waivers = [WaiverState::new(named.cut_until_answered(opening).on_stream(0x1234))];
+    let found = [media_finding(rule, "203.0.113.1:30002")];
+    let out = apply_media_waivers(&found, &[cut], &waivers, &map, &sut);
+    assert_eq!(out.gating.len(), 1, "no bound, no cut covered");
+}
+
+/// The harness derives a cut waiver's bound as it registers it, and
+/// refuses one whose transaction no final response answers yet.
+#[test]
+#[should_panic(expected = "no final response reaching the system under test answers yet")]
+fn a_cut_waiver_given_before_its_answer_is_refused() {
+    let opening = Transaction::new("b-leg", 1, "INVITE");
+    let named = WaiverScope::rule("media-pass-through", "withheld until the answer");
+    let _ = named.cut_until_answered(opening).bounded(&[], &HashSet::new());
 }
 
 /// The load lane records only its simulated legs: a finding charged to the
@@ -259,7 +344,7 @@ fn on_the_load_lane_the_unrecorded_peer_is_the_sut() {
     let by_alice = advisory(2, "10.0.0.1:5060");
     let uncharged = RfcFinding { advisory: true, ..finding(rule, 1) };
 
-    let out = waive(&[by_sut.clone(), by_alice, uncharged], &entries, &[], &attr);
+    let out = waive(&[by_sut.clone(), by_alice, uncharged], &[], &entries, &[], &attr);
     assert_eq!(out.gating.len(), 2, "the SUT's findings gate, alice's stays advisory");
     assert!(!covered(&WaiverScope::rule(rule, "any"), &by_sut, &entries, &attr));
     let named = WaiverScope::rule(rule, "the SUT").on_party(UNRECORDED);

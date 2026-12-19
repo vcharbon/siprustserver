@@ -412,3 +412,44 @@ fn a_forked_siblings_bindings_do_not_bind_the_dialog() {
     let f = violations(&PayloadTypeMappingStable, &caller_tables_on_two_dialogs());
     assert!(f.is_empty(), "{f:?}");
 }
+
+/// Another session: a new sess-id at version 1.
+const OTHER_SESSION_OFFER: &str = "v=0\r\n\
+o=alice 777 1 IN IP4 10.0.0.1\r\n\
+s=-\r\n\
+t=0 0\r\n\
+m=audio 27500 RTP/AVP 8\r\n";
+
+/// The caller's INVITE challenged (407), then a second INVITE on the same
+/// Call-ID with no To tag, under the From tag `retry_tag` and carrying
+/// `retry_offer`.
+fn challenged_then(retry_tag: &str, retry_offer: &str) -> Vec<Msg> {
+    let retry = req(4, ALICE, BOB, "INVITE", 2, None, Some(retry_offer));
+    vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, Some(AUDIO_OFFER)),
+        resp(2, BOB, ALICE, 407, 1, "INVITE", None),
+        req(3, ALICE, BOB, "ACK", 1, Some("bt"), None),
+        Msg { from_tag: Some(retry_tag.to_string()), ..retry },
+    ]
+}
+
+/// RFC 3261 §8.1.3.5: a retry after a challenge keeps the From tag of the
+/// request it retries, so its description continues that request's stream:
+/// another session there is flagged, the same session one up is clean.
+#[test]
+fn a_retry_under_the_same_from_tag_continues_the_tagless_stream() {
+    let f = violations(&SdpOriginContinuity, &challenged_then("at", OTHER_SESSION_OFFER));
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].anchor, 3, "the retry carrying another session");
+    assert!(violations(&SdpOriginContinuity, &challenged_then("at", T38_OFFER)).is_empty());
+}
+
+/// RFC 3261 §12: a dialog is named by its tags, so two INVITEs on one
+/// Call-ID under two From tags are two dialog-creating requests, and each
+/// opens a tagless stream of its own: a new session under a new From tag
+/// continues nothing.
+#[test]
+fn an_invite_under_another_from_tag_opens_a_tagless_stream_of_its_own() {
+    let f = violations(&SdpOriginContinuity, &challenged_then("at-2", OTHER_SESSION_OFFER));
+    assert!(f.is_empty(), "{f:?}");
+}

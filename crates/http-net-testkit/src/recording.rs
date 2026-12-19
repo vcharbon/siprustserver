@@ -30,7 +30,7 @@ use layer_harness::{lane_key, Channel, EventSequencer, LaneKey, NetworkTag, Reco
 
 use super::{
     peer, BindError, HttpAnswer, HttpError, HttpRequest, HttpResponse, HttpServerHandle,
-    HttpService, HttpTransport,
+    HttpService, HttpTransport, Refusal, ServerLimits,
 };
 
 /// The `layer-harness` channel key HTTP exchanges are recorded under.
@@ -213,7 +213,8 @@ impl HttpTransport for RecordingHttpNetwork {
     }
 }
 
-/// A served service, recording the served side of every request it answers.
+/// A served service, recording the served side of every request it answers,
+/// held to its limits and its admission, and told of its refusals.
 struct RecordedService {
     inner: Arc<dyn HttpService>,
     channel: Channel<HttpNetworkEvent>,
@@ -262,5 +263,17 @@ impl HttpService for RecordedService {
             HttpAnswer::Abort => HttpOutcome::Abort,
         });
         answer
+    }
+
+    fn limits(&self) -> ServerLimits {
+        self.inner.limits()
+    }
+
+    fn admits(&self, peer: SocketAddr) -> bool {
+        self.inner.admits(peer)
+    }
+
+    fn refused(&self, refusal: Refusal) {
+        self.inner.refused(refusal);
     }
 }

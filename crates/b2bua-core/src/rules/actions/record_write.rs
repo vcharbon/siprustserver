@@ -5,6 +5,7 @@
 use call::helpers::{add_cdr_event, deactivate_rule, mark_decision, merge_leg, split_leg, Scope};
 use call::{Call, CdrEvent};
 
+use crate::core_slot::is_core_slot;
 use crate::effects::{CriticalStateEffect, HandlerEffects};
 use b2bua_sdk::model::RuleAction;
 
@@ -12,7 +13,8 @@ use super::ActionExecutor;
 
 impl ActionExecutor<'_> {
     /// Apply `action`, one of the record writes [`Self::apply`] hands here;
-    /// any other action is `apply`'s own.
+    /// any other action is `apply`'s own. A `MergeCallExt` leaves every core
+    /// slot of the call's ext ([`crate::core_slot`]), which no rule writes.
     pub(super) fn write_record(
         &mut self,
         action: &RuleAction,
@@ -180,15 +182,20 @@ impl ActionExecutor<'_> {
                 let mut features = features.clone();
                 crate::decision::route_fold::hold_max_duration(&mut features.platform);
                 features.latch_call_lifetime(call.features.as_ref());
+                fx.buffered.extend(crate::rules::kinds_held::hold(&mut features));
                 call.features = Some(features);
             }
             RuleAction::SetStatedHeaders { headers } => {
                 if let Some(features) = call.features.as_mut() {
-                    features.stated_headers = headers.clone();
+                    let mut headers = headers.clone();
+                    if let Some(stated) = headers.as_mut() {
+                        fx.buffered.extend(crate::rules::kinds_held::hold_stated(stated));
+                    }
+                    features.stated_headers = headers;
                 }
             }
             RuleAction::MergeCallExt { ext } => {
-                for (service_id, value) in ext {
+                for (service_id, value) in ext.iter().filter(|(key, _)| !is_core_slot(key)) {
                     let v = (!value.is_null()).then(|| value.clone());
                     call::helpers::set_call_ext(call, service_id, v);
                 }

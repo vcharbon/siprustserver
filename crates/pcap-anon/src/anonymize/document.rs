@@ -5,7 +5,10 @@
 //! the document derived from the raw bytes goes: its enrichment
 //! (`sip_pcap::enrich::strip`, re-derived on the way out) and the reasons of
 //! its failed header readings, which quote the raw identities (their counts
-//! stay).
+//! stay). A call's media keeps its figures, SSRCs and instants, its
+//! addresses rewritten as the messages' are, so each still names the
+//! address its description states; the document carries no payload hash,
+//! which would name the payload (ADR-0077 §8).
 
 use crate::identities::BodyTypes;
 use crate::model::{self, Evidence, Flows, Invite, Summary};
@@ -62,6 +65,10 @@ pub(super) fn rewrite(flows: &mut Flows, r: &Rewrite<'_>, types: &BodyTypes) -> 
         }
     }
     for group in &mut flows.groups {
+        for stream in group.media.iter_mut().flat_map(|media| &mut media.streams) {
+            stream.src = (r.text)(&stream.src);
+            stream.dst = (r.text)(&stream.dst);
+        }
         for ev in &mut group.evidence {
             match ev {
                 Evidence::SharedToken { token, .. } => *token = (r.text)(token),

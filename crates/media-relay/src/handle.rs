@@ -1,0 +1,200 @@
+//! The relay's command side: a cloneable handle whose every call is one
+//! command to the relay task, answered on its own channel.
+
+use std::sync::Arc;
+
+use media_relay_core::{
+    ExpectFarError, FarAddress, FarChange, PortPair, RelayCounters, Release, SessionId,
+    SessionReport, Side,
+};
+use sip_net::BindError;
+use tokio::sync::{mpsc, oneshot};
+
+use crate::ledger::Names;
+
+/// One command to the relay task, with the channel its answer goes back on.
+pub(crate) enum Command {
+    Allocate {
+        session: SessionId,
+        name: Option<Arc<str>>,
+        side: Side,
+        reply: oneshot::Sender<Result<PortPair, AllocateFailure>>,
+    },
+    ExpectFar {
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+        notices: Option<Arc<str>>,
+        reply: oneshot::Sender<Result<FarChange, ExpectFarError>>,
+    },
+    Release {
+        session: SessionId,
+        reply: oneshot::Sender<Release>,
+    },
+    Expire {
+        session: SessionId,
+        reply: oneshot::Sender<bool>,
+    },
+    Query {
+        session: SessionId,
+        reply: oneshot::Sender<Option<SessionReport>>,
+    },
+    Status {
+        reply: oneshot::Sender<RelayStatus>,
+    },
+    Names {
+        reply: oneshot::Sender<Names>,
+    },
+    Close {
+        reply: oneshot::Sender<()>,
+    },
+}
+
+/// The relay task has ended: a handle closed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the relay task is closed")]
+pub struct RelayClosed;
+
+/// Why a side was not allocated.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum AllocateFailure {
+    #[error("every pair of the range is held")]
+    Exhausted,
+    /// The network refused a port of every free pair, this error the last
+    /// pair's; the relay holds nothing for the side.
+    #[error("bind: {0}")]
+    Bind(BindError),
+    #[error(transparent)]
+    Closed(#[from] RelayClosed),
+}
+
+/// Why a statement of a side's far address was not applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ExpectFarFailure {
+    /// The core refused it; the side keeps the address it had.
+    #[error(transparent)]
+    Refused(#[from] ExpectFarError),
+    #[error(transparent)]
+    Closed(#[from] RelayClosed),
+}
+
+/// The relay's counters and what its task counts of the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelayStatus {
+    pub counters: RelayCounters,
+    /// Sends the network refused.
+    pub send_errors: u64,
+    /// Datagrams read by a bind that was not their port's current one when
+    /// the task took them: the port released, or bound again. The core never
+    /// sees one.
+    pub stale_arrivals: u64,
+}
+
+/// A handle on a running relay. Clones command the same relay; the relay
+/// task ends at [`close`](Self::close), or when every handle is dropped, and
+/// unbinds every port it holds first.
+#[derive(Debug, Clone)]
+pub struct RelayHandle {
+    pub(crate) commands: mpsc::Sender<Command>,
+}
+
+impl RelayHandle {
+    async fn ask<T>(
+        &self,
+        command: impl FnOnce(oneshot::Sender<T>) -> Command,
+    ) -> Result<T, RelayClosed> {
+        let (reply, answer) = oneshot::channel();
+        self.commands.send(command(reply)).await.map_err(|_| RelayClosed)?;
+        answer.await.map_err(|_| RelayClosed)
+    }
+
+    /// Allocate `side` of `session` and bind its pair; a side already
+    /// allocated answers its pair again.
+    pub async fn allocate(
+        &self,
+        session: SessionId,
+        side: Side,
+    ) -> Result<PortPair, AllocateFailure> {
+        self.ask(|reply| Command::Allocate { session, name: None, side, reply }).await?
+    }
+
+    /// [`allocate`](Self::allocate) `side` of `session`, the session named
+    /// `name` in [`names`](Self::names) until it is released.
+    pub async fn open(
+        &self,
+        session: SessionId,
+        name: &str,
+        side: Side,
+    ) -> Result<PortPair, AllocateFailure> {
+        let name = Some(Arc::from(name));
+        self.ask(|reply| Command::Allocate { session, name, side, reply }).await?
+    }
+
+    /// State the far address of `side` of `session` at the relay's clock's
+    /// instant: the source it hears, or on a learned side the sources its
+    /// window admits from then on ([`media_relay_core::Relay::expect_far`]),
+    /// and where it sends. One on the relay's own IPs or on port 0 is
+    /// refused.
+    pub async fn expect_far(
+        &self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+    ) -> Result<FarChange, ExpectFarFailure> {
+        Ok(self
+            .ask(|reply| Command::ExpectFar { session, side, far, notices: None, reply })
+            .await??)
+    }
+
+    /// [`expect_far`](Self::expect_far), the session's notices going to
+    /// `notices` from then on, the address of the node that states it; with
+    /// `None`, the address the session had stays. A refused statement
+    /// changes neither.
+    pub async fn expect_far_notifying(
+        &self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+        notices: Option<&str>,
+    ) -> Result<FarChange, ExpectFarFailure> {
+        let notices = notices.map(Arc::from);
+        Ok(self.ask(|reply| Command::ExpectFar { session, side, far, notices, reply }).await??)
+    }
+
+    /// Release `session`: its ports are unbound when this answers.
+    pub async fn release(&self, session: SessionId) -> Result<Release, RelayClosed> {
+        self.ask(|reply| Command::Release { session, reply }).await
+    }
+
+    /// A test control: let `session` go as a relay lets go a session on its
+    /// own, with no release from its controller. Its ports are unbound and
+    /// its pairs freed as at a release, a named session is counted released
+    /// in [`names`](Self::names), and a [`Notice::Gone`](media_relay_core::Notice::Gone)
+    /// goes out on the notice channel with the session's name and its last
+    /// notice address. `false`, nothing changed, when the relay holds no
+    /// such session.
+    pub async fn expire(&self, session: SessionId) -> Result<bool, RelayClosed> {
+        self.ask(|reply| Command::Expire { session, reply }).await
+    }
+
+    /// What `session` is now, when the relay holds it.
+    pub async fn query(&self, session: SessionId) -> Result<Option<SessionReport>, RelayClosed> {
+        self.ask(|reply| Command::Query { session, reply }).await
+    }
+
+    /// The relay's counters.
+    pub async fn status(&self) -> Result<RelayStatus, RelayClosed> {
+        self.ask(|reply| Command::Status { reply }).await
+    }
+
+    /// The names the relay holds its sessions under, and the named sessions
+    /// it granted and released ([`Names`]).
+    pub async fn names(&self) -> Result<Names, RelayClosed> {
+        self.ask(|reply| Command::Names { reply }).await
+    }
+
+    /// End the relay task. Every port it held is unbound when this answers.
+    pub async fn close(&self) -> Result<(), RelayClosed> {
+        self.ask(|reply| Command::Close { reply }).await
+    }
+}

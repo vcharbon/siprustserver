@@ -8,7 +8,9 @@ use std::sync::Arc;
 use observe::{spawn_keeping_node, NodeScope};
 use sip_message::SipParser;
 use sip_net::UdpEndpoint;
-use sip_txn::TransactionLayer;
+use sip_txn::{Home, TransactionConfig, TransactionEvents, TransactionLayer};
+
+use crate::config::B2buaConfig;
 
 use crate::admission::Refusals;
 use crate::capacity::CapacityGate;
@@ -24,12 +26,14 @@ use crate::timers::TimerService;
 
 mod deps;
 pub mod replica;
-pub use deps::{B2buaDeps, ReplicationSetup};
+pub use deps::{B2buaDeps, ReplicationSetup, RewriteNotes};
 
 mod drain;
 #[cfg(test)]
 mod drain_tests;
 mod fence;
+mod homes_refused;
+pub use homes_refused::HomesRefused;
 mod introspection;
 #[cfg(test)]
 mod loops_tests;
@@ -37,6 +41,8 @@ mod readiness;
 mod release_all;
 mod samplers;
 pub mod stuck;
+#[cfg(test)]
+pub(crate) mod test_deps;
 pub(crate) mod txn_config;
 use txn_config::txn_config;
 #[cfg(test)]
@@ -84,11 +90,20 @@ pub struct B2buaCore {
     node: NodeScope,
 }
 
+/// The message reader a worker's transaction layer parses its datagrams with.
+type SharedParser = Arc<dyn SipParser + Send + Sync>;
+
+/// A worker's transaction layer and its events, or why it was refused.
+type LayerSpawned<E> = Result<(TransactionLayer, TransactionEvents), E>;
+
 impl B2buaCore {
     /// Build over an already-bound endpoint and spawn the router loop with no
     /// callflow services registered (the composed rule list is exactly
-    /// `default_rules()`).
-    pub fn spawn(endpoint: Box<dyn UdpEndpoint>, deps: B2buaDeps) -> Self {
+    /// `default_rules()`). Refused, nothing spawned, when the configuration
+    /// states homes it refuses ([`HomesRefused::Config`]) or several homes
+    /// ([`HomesRefused::OneEndpoint`]): one endpoint serves the first home
+    /// alone.
+    pub fn spawn(endpoint: Box<dyn UdpEndpoint>, deps: B2buaDeps) -> Result<Self, HomesRefused> {
         Self::spawn_with_services(endpoint, deps, Vec::new())
     }
 
@@ -101,7 +116,7 @@ impl B2buaCore {
         endpoint: Box<dyn UdpEndpoint>,
         deps: B2buaDeps,
         services: Vec<ServiceDef>,
-    ) -> Self {
+    ) -> Result<Self, HomesRefused> {
         Self::spawn_with_overload(endpoint, deps, services, None)
     }
 
@@ -127,7 +142,154 @@ impl B2buaCore {
         deps: B2buaDeps,
         services: Vec<ServiceDef>,
         overload: Option<OverloadSignal>,
-    ) -> Self {
+    ) -> Result<Self, HomesRefused> {
+        Self::spawn_given(
+            endpoint,
+            deps,
+            services,
+            overload,
+            #[cfg(feature = "media")]
+            None,
+        )
+    }
+
+    /// Like [`spawn_with_overload`](Self::spawn_with_overload), the worker
+    /// given the media relay `anchor`: every call it routes holds a session
+    /// of it and its descriptions name the relay ([`crate::anchor`]). `None`
+    /// anchors nothing.
+    #[cfg(feature = "media")]
+    pub fn spawn_anchored(
+        endpoint: Box<dyn UdpEndpoint>,
+        deps: B2buaDeps,
+        services: Vec<ServiceDef>,
+        overload: Option<OverloadSignal>,
+        anchor: Option<crate::anchor::MediaRelay>,
+    ) -> Result<Self, HomesRefused> {
+        Self::spawn_given(endpoint, deps, services, overload, anchor)
+    }
+
+    /// Like [`spawn_with_overload`](Self::spawn_with_overload), the worker
+    /// serving each of `config.homes` on the endpoint `endpoints` holds at its
+    /// place (ADR-0080). Refused, nothing spawned, when the homes fail
+    /// [`B2buaConfig::validate_homes`](crate::config::B2buaConfig::validate_homes),
+    /// when `deps` wires replication to a worker of several homes, when
+    /// `endpoints` does not hold one endpoint per home, or, with several
+    /// homes, when an endpoint is bound to another port than its home's or
+    /// to another IP address than its home's but a wildcard, which names no
+    /// address to compare. The spawns of one endpoint refuse several homes,
+    /// so every home a spawned worker's configuration states is served.
+    pub fn spawn_homed(
+        endpoints: Vec<Box<dyn UdpEndpoint>>,
+        deps: B2buaDeps,
+        services: Vec<ServiceDef>,
+        overload: Option<OverloadSignal>,
+    ) -> Result<Self, HomesRefused> {
+        Self::spawn_homes(
+            endpoints,
+            deps,
+            services,
+            overload,
+            #[cfg(feature = "media")]
+            None,
+        )
+    }
+
+    /// Like [`spawn_homed`](Self::spawn_homed), the worker given the media
+    /// relay `anchor`, as [`spawn_anchored`](Self::spawn_anchored) gives it.
+    #[cfg(feature = "media")]
+    pub fn spawn_homed_anchored(
+        endpoints: Vec<Box<dyn UdpEndpoint>>,
+        deps: B2buaDeps,
+        services: Vec<ServiceDef>,
+        overload: Option<OverloadSignal>,
+        anchor: Option<crate::anchor::MediaRelay>,
+    ) -> Result<Self, HomesRefused> {
+        Self::spawn_homes(endpoints, deps, services, overload, anchor)
+    }
+
+    fn spawn_homes(
+        endpoints: Vec<Box<dyn UdpEndpoint>>,
+        deps: B2buaDeps,
+        services: Vec<ServiceDef>,
+        overload: Option<OverloadSignal>,
+        #[cfg(feature = "media")] anchor: Option<crate::anchor::MediaRelay>,
+    ) -> Result<Self, HomesRefused> {
+        deps.config.validate_homes().map_err(HomesRefused::Config)?;
+        let stated = deps.config.home_count();
+        if stated > 1 && deps.replication.is_some() {
+            return Err(HomesRefused::Replicated { stated });
+        }
+        let mut endpoints = endpoints.into_iter();
+        let (Some(first), others) = (endpoints.next(), endpoints.collect::<Vec<_>>()) else {
+            return Err(HomesRefused::Endpoints { stated, given: 0 });
+        };
+        if others.len() + 1 != stated {
+            return Err(HomesRefused::Endpoints { stated, given: others.len() + 1 });
+        }
+        if stated > 1 {
+            let bound = std::iter::once(&first).chain(&others).map(|e| e.local_addr());
+            homes_refused::check_bound(&deps.config, bound)?;
+        }
+        let layer = move |config: &B2buaConfig, first: Home, parser, txn_config| {
+            let others = others.into_iter().enumerate().map(|(place, endpoint)| Home {
+                endpoint,
+                advertised: u8::try_from(place + 1)
+                    .ok()
+                    .map(|index| txn_config::advertised_on(config, index)),
+            });
+            let homes = std::iter::once(first).chain(others).collect();
+            TransactionLayer::spawn_homed(homes, parser, txn_config).map_err(HomesRefused::Layer)
+        };
+        Self::spawn_over(
+            (first, layer),
+            deps,
+            services,
+            overload,
+            #[cfg(feature = "media")]
+            anchor,
+        )
+    }
+
+    /// The worker [`spawn_with_overload`](Self::spawn_with_overload) spawns,
+    /// given, with the `media` feature, the media relay `anchor`: refused,
+    /// nothing spawned, when `deps`' configuration states homes
+    /// [`validate_homes`](crate::config::B2buaConfig::validate_homes) refuses,
+    /// or several homes.
+    pub(crate) fn spawn_given(
+        endpoint: Box<dyn UdpEndpoint>,
+        deps: B2buaDeps,
+        services: Vec<ServiceDef>,
+        overload: Option<OverloadSignal>,
+        #[cfg(feature = "media")] anchor: Option<crate::anchor::MediaRelay>,
+    ) -> Result<Self, HomesRefused> {
+        deps.config.validate_homes().map_err(HomesRefused::Config)?;
+        homes_refused::check_one_endpoint(&deps.config)?;
+        let layer = |_: &B2buaConfig, home, parser, txn_config| {
+            Ok(TransactionLayer::spawn_on(home, parser, txn_config))
+        };
+        Self::spawn_over(
+            (endpoint, layer),
+            deps,
+            services,
+            overload,
+            #[cfg(feature = "media")]
+            anchor,
+        )
+    }
+
+    /// [`spawn_given`](Self::spawn_given) over its first home's endpoint, its
+    /// transaction layer spawned by `layer` on that home: refused, nothing
+    /// spawned, as `layer` refuses.
+    fn spawn_over<E>(
+        (endpoint, layer): (
+            Box<dyn UdpEndpoint>,
+            impl FnOnce(&B2buaConfig, Home, SharedParser, TransactionConfig) -> LayerSpawned<E>,
+        ),
+        deps: B2buaDeps,
+        services: Vec<ServiceDef>,
+        overload: Option<OverloadSignal>,
+        #[cfg(feature = "media")] anchor: Option<crate::anchor::MediaRelay>,
+    ) -> Result<Self, E> {
         let B2buaDeps {
             config,
             identity,
@@ -147,6 +309,8 @@ impl B2buaCore {
             adaptation_http,
             compose,
             capacity,
+            generations,
+            rewrite_notes,
             release_on,
         } = deps;
         let node = NodeScope::current();
@@ -173,7 +337,8 @@ impl B2buaCore {
             )),
             _ => endpoint,
         };
-        let (txn, txn_rx) = TransactionLayer::spawn(endpoint, parser, txn_config);
+        let home = Home { endpoint, advertised: Some(txn_config::advertised(&config)) };
+        let (txn, txn_rx) = layer(&config, home, parser, txn_config)?;
         let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
 
         let mut state = CallState::new(store, config.self_ordinal.clone(), metrics.clone())
@@ -370,6 +535,17 @@ impl B2buaCore {
             &state,
             supervisor.as_ref().map(crate::repl::ReplicationSupervisor::departed_count),
         );
+        #[cfg(feature = "media")]
+        let obligations = crate::anchor::obligations(anchor.is_some());
+        #[cfg(feature = "media")]
+        let anchor = anchor.map(|given| {
+            let (relay, sender) =
+                crate::anchor::WorkerRelay::start(given, reentry_tx.clone(), clock.clone());
+            tasks.push(sender);
+            relay
+        });
+        #[cfg(not(feature = "media"))]
+        let obligations = crate::obligations::ObligationSet::core();
         let ctx = Arc::new(RouterCtx {
             outbound_proxy: crate::router::outbound_proxy_target(&config),
             relay_owner: call::RelayOwner::new(config.self_ordinal.clone(), identity),
@@ -393,8 +569,7 @@ impl B2buaCore {
             rules: Arc::new(rules),
             services: Arc::new(services),
             metrics: metrics.clone(),
-            // The core obligation kinds, limiter and CDR (ADR-0020 X7).
-            obligations: Arc::new(crate::obligations::ObligationSet::core()),
+            obligations: Arc::new(obligations),
             readiness: readiness.clone(),
             unsent_waves: crate::lifecycle::unsent_waves(),
             departed: supervisor.as_ref().map(crate::repl::departed_probe),
@@ -418,6 +593,10 @@ impl B2buaCore {
             // Arc-shared into every per-call `ctx.clone()`, like `decision`;
             // its default no longer than the service HTTP cap (ADR-0057 §2).
             adaptation_http: adaptation_http.map(|p| Arc::new(p.capped(http_cap))),
+            generations: generations.map(crate::generation_source::KeptGenerations::new),
+            rewrite_notes,
+            #[cfg(feature = "media")]
+            anchor,
         });
 
         let run = router::run(ctx.clone(), txn_rx, timer_rx, reentry_rx, repl_rx);
@@ -497,7 +676,7 @@ impl B2buaCore {
         });
         tasks.push(spawn_keeping_node(fence.clone().on_superseded()));
 
-        Self {
+        Ok(Self {
             ctx,
             metrics,
             cdr,
@@ -511,7 +690,7 @@ impl B2buaCore {
             loops,
             _repl_tx: repl_tx,
             node,
-        }
+        })
     }
 
     /// The replicating call store, when replication is wired (`None` on an

@@ -36,7 +36,9 @@ fn engine(bob_port: u16, reliable: bool) -> Arc<ScriptedDecisionEngine> {
                         toward_originated: Some(AdvertisedCapabilities {
                             allow: None,
                             supported: Some(vec!["100rel".to_string()]),
+                            accept: None,
                         }),
+                        by_kind: Vec::new(),
                     });
                 }
                 NewCallResponse::Route(route)

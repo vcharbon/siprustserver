@@ -10,6 +10,8 @@ use call::{
 };
 
 use sip_message::header::HeaderName;
+use sip_message::parser::read_stored;
+use sip_message::{SipHeader, SipMessage};
 
 use crate::lifecycle::RouteAnswer;
 
@@ -186,13 +188,18 @@ impl<'a> RuleCall<'a> {
         call::helpers::refusal_unacknowledged(self.0, leg_id, &dialog.id())
     }
     /// The `Reason` lines (RFC 3326) the CANCEL this stack sent `leg_id`'s
-    /// INVITE carried, as it sent them; empty where it sent none or stated
-    /// none.
+    /// INVITE carried, as it sent them, read from the CANCEL's image the leg
+    /// keeps; empty where it sent none, stated none, or keeps no image that
+    /// reads.
     pub fn cancel_reason_sent(&self, leg_id: &str) -> Vec<(String, String)> {
         let leg = call::helpers::find_leg(self.0, leg_id);
-        let stated = leg.and_then(Leg::outbound_invite).map(|i| i.cancel_headers.as_slice());
-        let reason = |(name, _): &&(String, String)| HeaderName::Reason.matches(name);
-        stated.unwrap_or_default().iter().filter(reason).cloned().collect()
+        let image = leg.and_then(Leg::outbound_invite).and_then(|i| i.cancel_image.as_deref());
+        let Some(Ok(SipMessage::Request(sent))) = image.map(read_stored) else {
+            return Vec::new();
+        };
+        let reason = |line: &&SipHeader| HeaderName::Reason.matches(line.name.as_str());
+        let line = |line: &SipHeader| (line.name.to_string(), line.value.to_string());
+        sent.headers().iter().filter(reason).map(line).collect()
     }
 
     // ── admission ──────────────────────────────────────────────────────────

@@ -76,6 +76,11 @@ export interface Knobs {
   readonly cleanup: boolean
   /** How many passes a job of the request replays its cells in; one where absent. */
   readonly repeat?: number
+  /**
+   * The parameters each job of the request hands its lane's preparer, over
+   * the preparer manifest's own (`@sip/rig` `PreparerRun`); none where absent.
+   */
+  readonly params?: Readonly<Record<string, string>>
 }
 
 export interface CreateRequest {

@@ -13,6 +13,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::header_update::SipHeaderUpdates;
+use crate::message_kind::{Face, MessageKind, SentMessage};
+
+mod written;
 
 /// Platform-mandatory keepalive activation, as the decision states it. The call
 /// carries it and the runtime acts on neither field: the worker's
@@ -108,24 +111,61 @@ pub struct RelayFirst18xTo180Feature {
 }
 
 /// One face's advertised capability set: the accepted methods (`Allow`, RFC
-/// 3261 §20.5) and the understood option tags (`Supported`, §20.37), each as
-/// its token list. This is the **replicated encoding** of the typed capability
-/// value the SIP layer advertises — the data model holds tokens, not headers,
-/// because it takes no `sip-message` dependency (ADR-0008).
+/// 3261 §20.5), the understood option tags (`Supported`, §20.37) and the
+/// acceptable body types (`Accept`, §20.1), each as its list of entries. This
+/// is the **replicated encoding** of the typed capability value the SIP layer
+/// advertises — the data model holds text, not headers, because it takes no
+/// `sip-message` dependency (ADR-0008).
 ///
-/// The two halves are stated INDEPENDENTLY, so narrowing the methods never
+/// The three halves are stated INDEPENDENTLY, so narrowing the methods never
 /// forces a caller to restate (and freeze a copy of) the stack's option tags.
 /// Per half: absent = advertise the stack's value for it; present and empty =
 /// advertise the empty set, a value-less header line (§20.5 reads that as
-/// "accepts no methods" — deliberately different from omitting the header); a
-/// token that is not an RFC 3261 §25.1 `token` is dropped at the SIP boundary
-/// and never reaches the wire.
+/// "accepts no methods" — deliberately different from omitting the header); an
+/// entry that is not an RFC 3261 §25.1 `token` (a media range for `Accept`) is
+/// dropped at the SIP boundary and never reaches the wire.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdvertisedCapabilities {
     /// Accepted methods, e.g. `["INVITE", "ACK", "CANCEL", "BYE"]`.
     pub allow: Option<Vec<String>>,
     /// Understood option tags, e.g. `["timer"]`.
     pub supported: Option<Vec<String>>,
+    /// Acceptable body types (`Accept`, §20.1), each a media range, e.g.
+    /// `["application/sdp"]`; an entry that is not a media range is dropped at
+    /// the SIP boundary. Stated where the declaration's scope reaches
+    /// ([`AdvertiseCapabilitiesFeature`]); every other message carries the
+    /// peer's `Accept` as it came. The last field, left off the record when
+    /// absent: a set that states no `Accept` encodes as its other halves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept: Option<Vec<String>>,
+}
+
+impl AdvertisedCapabilities {
+    /// This set with every half `over` states put in place of its own.
+    fn overlaid(mut self, over: &AdvertisedCapabilities) -> Self {
+        let halves = [
+            (&mut self.allow, &over.allow),
+            (&mut self.supported, &over.supported),
+            (&mut self.accept, &over.accept),
+        ];
+        for (mine, theirs) in halves {
+            if theirs.is_some() {
+                mine.clone_from(theirs);
+            }
+        }
+        self
+    }
+}
+
+/// A face's advertisement on the messages of one kind sent on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KindAdvertisement {
+    /// The messages the advertisement is stated on.
+    pub kind: MessageKind,
+    /// The face those messages are sent on.
+    pub toward: Face,
+    /// The halves stated for that kind; a half it leaves out is the face's.
+    pub set: AdvertisedCapabilities,
 }
 
 /// Optional per-face capability-advertisement arm. The two faces of a
@@ -145,6 +185,36 @@ pub struct AdvertiseCapabilitiesFeature {
     pub toward_originator: Option<AdvertisedCapabilities>,
     /// Advertised on messages the stack sends toward an originated leg (b-leg).
     pub toward_originated: Option<AdvertisedCapabilities>,
+    /// Advertised on the messages of a kind sent on a face, in place of the
+    /// face's halves for the halves it states; a later entry naming the same
+    /// message outranks an earlier one. Read only where the face's
+    /// declaration is stated: an INVITE the stack originates or relays and the
+    /// 2xx to an INVITE. The call holds at most
+    /// [`crate::message_kind::KINDS_MAX`] entries, each naming such a message:
+    /// where a decision's features are folded into the call, the others are
+    /// left out and reported. The last field, left off the record when empty:
+    /// an arm that names no kind encodes as its faces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by_kind: Vec<KindAdvertisement>,
+}
+
+impl AdvertiseCapabilitiesFeature {
+    /// The set declared for `sent` on `face`: the face's own, each half a
+    /// kind naming `sent` states put in its place; `None` where neither
+    /// declares anything.
+    pub fn declared(&self, face: Face, sent: SentMessage<'_>) -> Option<AdvertisedCapabilities> {
+        let own = match face {
+            Face::Originator => self.toward_originator.as_ref(),
+            Face::Originated => self.toward_originated.as_ref(),
+        };
+        let mut kinds =
+            self.by_kind.iter().filter(|k| k.toward == face && k.kind.names(&sent)).peekable();
+        if own.is_none() && kinds.peek().is_none() {
+            return None;
+        }
+        let base = own.cloned().unwrap_or_default();
+        Some(kinds.fold(base, |set, kind| set.overlaid(&kind.set)))
+    }
 }
 
 /// Optional RFC 7315 §5.6 charging-correlation arm: the stack stamps a
@@ -167,14 +237,19 @@ pub struct ChargingVectorFeature {
 }
 
 /// Closed feature-activation union: mandatory `platform` + optional arms.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The media features at its end are left off what it writes while they and
+/// every one after them are absent, and written as nil before a stated one:
+/// the record reads it by position (ADR-0008). A human-readable format leaves
+/// every absent one out.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct FeatureActivations {
     pub platform: PlatformActivations,
     pub refer: Option<ReferFeature>,
     pub relay_first_18x_to_180: Option<RelayFirst18xTo180Feature>,
     pub no_answer_ms: Option<i64>,
-    /// Per-face `Allow`/`Supported` advertisement. Absent — and absent for one
-    /// face — means "advertise the stack default there".
+    /// Per-face `Allow`/`Supported`/`Accept` advertisement, and by message
+    /// kind. Absent — and absent for one face — means "advertise the stack
+    /// default there".
     pub advertise_capabilities: Option<AdvertiseCapabilitiesFeature>,
     /// RFC 7315 §5.6 charging correlation on originated legs. Absent means the
     /// stack stamps none.
@@ -210,6 +285,75 @@ pub struct FeatureActivations {
     /// features replace it. `None` — nothing is left behind.
     #[serde(default)]
     pub withhold_on_relayed_provisionals: Option<Vec<String>>,
+    /// How a media relay that anchors the call knows each side's media
+    /// source ([`MediaSources`]). Each decision's own: a later route's
+    /// features replace it. `None`: both sides [`MediaSource::Stated`].
+    #[serde(default)]
+    pub media_sources: Option<MediaSources>,
+    /// Which way media may cross before the answer through a media relay
+    /// that anchors the call ([`MediaBeforeAnswer`]). Each decision's own: a
+    /// later route's features replace it. `None`: both ways
+    /// [`Crossing::Allowed`].
+    #[serde(default)]
+    pub media_before_answer: Option<MediaBeforeAnswer>,
+    /// The relay interface each side of the call's relay session opens on
+    /// ([`MediaInterfaces`]), read where the session opens. Each decision's
+    /// own: a later route's features replace it, and the session keeps the
+    /// interfaces it opened on. `None`: each side on the relay's choice.
+    #[serde(default)]
+    pub media_interfaces: Option<MediaInterfaces>,
+}
+
+/// The relay interface each side of a call a relay anchors opens on: the
+/// side facing the caller, and the side facing every leg the call dials.
+/// `None` for a side: the relay's choice there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaInterfaces {
+    pub caller: Option<String>,
+    pub callee: Option<String>,
+}
+
+/// Whether media crosses one way through a media relay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Crossing {
+    /// The relay forwards it, as the other operands that bound it let it.
+    #[default]
+    Allowed,
+    /// The relay forwards none of it.
+    Withheld,
+}
+
+/// Which way media crosses before the answer: the caller's toward the
+/// callee, the callee's toward the caller. Each is narrowed further by the
+/// early dialog's `P-Early-Media` (RFC 5009) and by the parties' own
+/// directions (RFC 3264 §6.1); from the answer on it bounds nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaBeforeAnswer {
+    pub from_caller: Crossing,
+    pub from_callee: Crossing,
+}
+
+/// How a media relay knows where a party's media comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaSource {
+    /// The relay hears the party only from the address its description
+    /// states.
+    #[default]
+    Stated,
+    /// The relay takes the source the party's media comes from, and holds
+    /// to it: a party behind an address translator, whose description
+    /// states an address it does not send from.
+    Learned,
+}
+
+/// The media source of each side of a call a relay anchors: the side
+/// facing the caller, and the side facing every leg the call dials.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaSources {
+    pub caller: MediaSource,
+    pub callee: MediaSource,
 }
 
 /// A decision's header statements, one set per scope, each applied to every
@@ -230,6 +374,13 @@ pub struct StatedHeaders {
     /// originates, requests and responses, in both directions. A scope above
     /// stating the same name is resolved against what this one left.
     pub every_message: SipHeaderUpdates,
+    /// Statements on the messages of a kind, each resolved against what the
+    /// scopes above left, in order. The call holds at most
+    /// [`crate::message_kind::KINDS_MAX`], each able to change a message the
+    /// stack sends: where a decision's features are folded into the call, the
+    /// others are left out and reported. The record reads its fields by
+    /// position, so an empty list keeps its place: one byte in each set.
+    pub by_kind: Vec<KindStatement>,
     /// Legs with a set of their own, by leg id: every message of such a leg
     /// takes that set in place of the call's, for the call's whole life.
     pub legs: std::collections::BTreeMap<String, StatedHeaders>,
@@ -240,12 +391,25 @@ pub struct StatedHeaders {
     pub reverts_to: Option<Box<StatedHeaders>>,
 }
 
+/// A decision's statements on the messages of one kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KindStatement {
+    /// The messages the statements reach.
+    pub kind: MessageKind,
+    /// The face the messages are sent on; `None` — either face.
+    #[serde(default)]
+    pub toward: Option<Face>,
+    /// What is stated on each of those messages, by header name.
+    pub headers: SipHeaderUpdates,
+}
+
 impl StatedHeaders {
     /// True iff no scope states anything.
     pub fn is_empty(&self) -> bool {
         self.launched_invite.is_empty()
             && self.originator_finals.is_empty()
             && self.every_message.is_empty()
+            && self.by_kind.is_empty()
             && self.legs.is_empty()
             && self.reverts_to.is_none()
     }
@@ -255,10 +419,24 @@ impl StatedHeaders {
         self.legs.get(leg_id).unwrap_or(self)
     }
 
+    /// The statements of the kinds that name `sent` on `face`, in order.
+    pub fn of_kind<'s>(
+        &'s self,
+        face: Face,
+        sent: SentMessage<'s>,
+    ) -> impl Iterator<Item = &'s SipHeaderUpdates> + 's {
+        self.by_kind
+            .iter()
+            .filter(move |k| k.toward.is_none_or(|t| t == face) && k.kind.names(&sent))
+            .map(|k| &k.headers)
+    }
+
     /// True iff an originated leg's INVITE takes a statement of `name`.
     pub fn states(&self, name: &str) -> bool {
+        let launched = SentMessage::request("INVITE", true);
         [&self.launched_invite, &self.every_message]
-            .iter()
+            .into_iter()
+            .chain(self.of_kind(Face::Originated, launched))
             .any(|set| set.keys().any(|stated| stated.eq_ignore_ascii_case(name)))
     }
 }
@@ -306,6 +484,9 @@ mod tests {
             stated_headers: None,
             uncharged_media_legs: false,
             withhold_on_relayed_provisionals: None,
+            media_sources: None,
+            media_before_answer: None,
+            media_interfaces: None,
         }
     }
 
@@ -349,6 +530,27 @@ mod tests {
         assert_eq!(later.stated_headers, None);
     }
 
+    /// What may cross before the answer is each route's own, and a route
+    /// stating none writes nothing of it, so its record is the one it was
+    /// before the field existed.
+    #[test]
+    fn media_before_answer_is_each_routes_own_and_absent_when_unstated() {
+        let unstated = serde_json::to_string(&features(None)).unwrap();
+        assert!(!unstated.contains("media_before_answer"), "{unstated}");
+        let mut standing = features(None);
+        let policy =
+            MediaBeforeAnswer { from_caller: Crossing::Withheld, from_callee: Crossing::Allowed };
+        standing.media_before_answer = Some(policy);
+        let stated = serde_json::to_string(&standing).unwrap();
+        let wire = r#""media_before_answer":{"from_caller":"withheld","from_callee":"allowed"}"#;
+        assert!(stated.contains(wire), "{stated}");
+        let read: FeatureActivations = serde_json::from_str(&stated).unwrap();
+        assert_eq!(read.media_before_answer, Some(policy));
+        let mut later = features(None);
+        later.latch_call_lifetime(Some(&standing));
+        assert_eq!(later.media_before_answer, None);
+    }
+
     #[test]
     fn states_reads_the_launched_invite_and_every_message_scopes() {
         use crate::header_update::HeaderUpdate;
@@ -360,5 +562,128 @@ mod tests {
         set.launched_invite.insert("X-Launch".into(), HeaderUpdate::Add(vec!["1".into()]));
         assert!(set.states("p-charging-vector") && set.states("X-LAUNCH"));
         assert!(!set.is_empty());
+    }
+
+    fn kind_statement(kind: MessageKind, toward: Option<Face>, name: &str) -> KindStatement {
+        use crate::header_update::HeaderUpdate;
+        KindStatement { kind, toward, headers: [(name.into(), HeaderUpdate::line("1"))].into() }
+    }
+
+    #[test]
+    fn states_reads_a_kind_naming_the_originated_dialog_creating_invite() {
+        use crate::message_kind::RequestKind;
+        let mut set = StatedHeaders::default();
+        set.by_kind.push(kind_statement(
+            MessageKind::Request(RequestKind::ReInvite),
+            None,
+            "X-Reinvite",
+        ));
+        set.by_kind.push(kind_statement(
+            MessageKind::Request(RequestKind::DialogCreatingInvite),
+            Some(Face::Originator),
+            "X-Toward-Caller",
+        ));
+        assert!(!set.is_empty());
+        assert!(!set.states("x-reinvite") && !set.states("x-toward-caller"));
+        set.by_kind.push(kind_statement(
+            MessageKind::Request(RequestKind::DialogCreatingInvite),
+            Some(Face::Originated),
+            "X-Launch",
+        ));
+        assert!(set.states("x-launch"));
+    }
+
+    #[test]
+    fn a_kinds_halves_outrank_the_faces_and_the_rest_stay_the_faces() {
+        use crate::message_kind::{RequestKind, Statuses};
+        let tokens = |v: &[&str]| Some(v.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let answers = MessageKind::Response {
+            to: RequestKind::DialogCreatingInvite,
+            statuses: Statuses::Class(2),
+        };
+        let arm = AdvertiseCapabilitiesFeature {
+            toward_originator: Some(AdvertisedCapabilities {
+                allow: tokens(&["INVITE", "BYE"]),
+                supported: tokens(&["timer"]),
+                accept: None,
+            }),
+            toward_originated: None,
+            by_kind: vec![KindAdvertisement {
+                kind: answers,
+                toward: Face::Originator,
+                set: AdvertisedCapabilities {
+                    allow: None,
+                    supported: tokens(&["replaces"]),
+                    accept: tokens(&["application/sdp"]),
+                },
+            }],
+        };
+        let ok = SentMessage::response(200, "INVITE", true);
+        let declared = arm.declared(Face::Originator, ok);
+        assert_eq!(
+            declared,
+            Some(AdvertisedCapabilities {
+                allow: tokens(&["INVITE", "BYE"]),
+                supported: tokens(&["replaces"]),
+                accept: tokens(&["application/sdp"]),
+            })
+        );
+        let reinvite_ok = SentMessage::response(200, "INVITE", false);
+        assert_eq!(arm.declared(Face::Originator, reinvite_ok), arm.toward_originator.clone());
+        assert_eq!(arm.declared(Face::Originated, ok), None, "the kind is the originator face's");
+    }
+
+    /// A face's set as it encodes without `accept`.
+    #[derive(Serialize)]
+    struct TwoHalves {
+        allow: Option<Vec<String>>,
+        supported: Option<Vec<String>>,
+    }
+
+    /// The arm as it encodes without `by_kind`.
+    #[derive(Serialize)]
+    struct FacesOnly {
+        toward_originator: Option<TwoHalves>,
+        toward_originated: Option<TwoHalves>,
+    }
+
+    /// An arm that states no `accept` and no kind encodes to the bytes of the
+    /// same faces without those fields, and those bytes decode back to it; an
+    /// empty `accept` is a value and keeps its place.
+    #[test]
+    fn an_arm_stating_no_accept_and_no_kind_encodes_as_its_faces_alone() {
+        let tokens = |v: &[&str]| Some(v.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let arm = AdvertiseCapabilitiesFeature {
+            toward_originator: Some(AdvertisedCapabilities {
+                allow: tokens(&["INVITE", "BYE"]),
+                supported: None,
+                accept: None,
+            }),
+            toward_originated: Some(AdvertisedCapabilities {
+                allow: None,
+                supported: tokens(&["timer"]),
+                accept: None,
+            }),
+            by_kind: Vec::new(),
+        };
+        let faces_only = FacesOnly {
+            toward_originator: Some(TwoHalves {
+                allow: tokens(&["INVITE", "BYE"]),
+                supported: None,
+            }),
+            toward_originated: Some(TwoHalves { allow: None, supported: tokens(&["timer"]) }),
+        };
+        let bytes = rmp_serde::to_vec(&faces_only).expect("encodes");
+        assert_eq!(rmp_serde::to_vec(&arm).expect("encodes"), bytes);
+        let decoded: AdvertiseCapabilitiesFeature = rmp_serde::from_slice(&bytes).expect("decodes");
+        assert_eq!(decoded, arm);
+
+        let mut accepting_nothing = arm;
+        if let Some(set) = accepting_nothing.toward_originated.as_mut() {
+            set.accept = Some(Vec::new());
+        }
+        let bytes = rmp_serde::to_vec(&accepting_nothing).expect("encodes");
+        let decoded: AdvertiseCapabilitiesFeature = rmp_serde::from_slice(&bytes).expect("decodes");
+        assert_eq!(decoded, accepting_nothing);
     }
 }

@@ -140,7 +140,7 @@ export const CasePage = ({ id }: { id: string }): JSX.Element => {
           )}
           <div>
             <h3>capture</h3>
-            <SourcePane id={id} variant={variant} pivot={document} />
+            <SourcePane id={id} variant={variant} pivot={document} caseKey={excluded ? undefined : value.caseKey} />
           </div>
         </div>
       )}

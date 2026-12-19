@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema"
 import { Call } from "./call.js"
 import { format } from "./canonical.js"
 import { Case } from "./case.js"
+import { CaseMedia } from "./case-media.js"
 import { Deviation } from "./deviation.js"
 import { FlowNode, flowNodeSteps, type Step } from "./flow.js"
 import { Identity } from "./identity.js"
@@ -50,8 +51,8 @@ export const PivotV3 = Schema.Struct({
   deviations: Schema.optionalKey(Schema.Array(Deviation)),
   rfc_violations: Schema.optionalKey(Schema.Array(RfcViolation)),
   postconditions: Schema.optionalKey(Postconditions),
-  /** RESERVED (§12): the deployment-extensible media vocabulary. Nothing reads it yet. */
-  media: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  /** The shape of each RTP stream the capture showed on a leg (§12). Nothing reads it yet. */
+  media: Schema.optionalKey(CaseMedia),
   timing: Timing
 })
 export interface PivotV3 extends Schema.Schema.Type<typeof PivotV3> {}

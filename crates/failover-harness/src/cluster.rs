@@ -19,6 +19,7 @@ use http_net::{HttpServerHandle, HttpService, HttpTransport};
 use http_net_testkit::SimulatedHttpNetwork;
 use sip_clock::Clock;
 
+use crate::harness::WorkerGenerations;
 use crate::{FailoverHarness, ProxySut, ReplicatedB2buaSut};
 
 /// The proxy every party dials and every worker's legs egress through.
@@ -59,6 +60,12 @@ pub struct ClusterRecipe {
     pub compose: ComposeOptions,
     pub adaptation_http: Option<AdaptationFn>,
     pub tune: TuneFn,
+    /// Each worker's source of config generations, by ordinal; every
+    /// incarnation of a worker is given the same one.
+    pub generations: WorkerGenerations,
+    /// Where every worker's rewrite point's notes go, on each incarnation;
+    /// `None` drops them.
+    pub rewrite_notes: Option<b2bua::RewriteNotes>,
     /// The workers' replication tunables (a backup ceiling, the reboot budget).
     pub replica: b2bua::ReplicaConfig,
     /// HTTP servers the cluster serves on its fabric, beside the limiter.
@@ -82,6 +89,8 @@ impl ClusterRecipe {
             compose: ComposeOptions::default(),
             adaptation_http: None,
             tune: Arc::new(|_| {}),
+            generations: Arc::new(|_| None),
+            rewrite_notes: None,
             replica: b2bua::ReplicaConfig::default(),
             http: Vec::new(),
         }
@@ -141,10 +150,14 @@ impl Cluster {
             .with_worker_services(recipe.services)
             .with_worker_compose(recipe.compose.clone())
             .with_worker_tune(move |c| tune(c))
+            .with_worker_generations(recipe.generations.clone())
             .with_worker_replica(recipe.replica)
             .with_sync_level(level);
         if let Some(port) = &recipe.adaptation_http {
             fh = fh.with_worker_adaptation_http(port(&http));
+        }
+        if let Some(sink) = &recipe.rewrite_notes {
+            fh = fh.with_worker_rewrite_notes(sink.clone());
         }
         let pool: Vec<(&str, SocketAddr)> = WORKERS.iter().map(|(o, a)| (*o, addr(a))).collect();
         let proxy = fh.spawn_proxy(PROXY, &pool).await;

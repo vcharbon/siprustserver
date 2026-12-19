@@ -43,6 +43,8 @@
   {"winner":"minted-final-timestamp-echoed","shadowed":"relay-input-not-driven","sections":["captured-only","captured-only"],"sources":["fixture-mutants"]},
   {"winner":"body-descriptor-dropped-with-its-body","shadowed":"body-metadata-not-generated","sections":["captured-only","captured-only"],"sources":["fixture-mutants"]},
   {"winner":"trying-on-non-invite-not-reproduced","shadowed":"request-past-release-answered-481","sections":["shape","shape"],"sources":["fixture-mutants"]},
+  {"winner":"bye-not-relayed-onto-cancelled-early-dialog","shadowed":"bye-teardown-cross-answered-locally","sections":["shape","shape"],"sources":["fixture-mutants"]},
   {"winner":"bye-after-own-cancel-answered-200-or-481","shadowed":"request-past-release-answered-481","sections":["shape","shape"],"sources":["fixture-mutants"]},
+  {"winner":"bye-after-own-cancel-answered-200-or-481","shadowed":"bye-teardown-cross-answered-locally","sections":["shape","shape"],"sources":["fixture-mutants"]},
   {"winner":"early-dialog-bye-relayed-as-bye","shadowed":"cancel-past-answer-not-relayed","sections":["shape","shape"],"sources":["fixture-mutants"]}
 ]}

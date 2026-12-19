@@ -27,12 +27,13 @@ export interface Source {
 /**
  * The capture name a pcap takes: a basename with a trailing `.pcap` off — and
  * only `.pcap`, so `x.pcap.gz` keeps its whole name — and every character
- * outside `[A-Za-z0-9._-]` replaced.
+ * outside `[A-Za-z0-9._-]` replaced, a leading `-` too, so a command a
+ * capture's name is handed to never reads it as a flag.
  */
 export const captureOf = (pcap: string): string => {
   const name = path.basename(pcap)
   const stem = name.endsWith(".pcap") ? name.slice(0, -".pcap".length) : name
-  return stem.replace(/[^A-Za-z0-9._-]/g, "_")
+  return stem.replace(/[^A-Za-z0-9._-]|^-/g, "_")
 }
 
 /**

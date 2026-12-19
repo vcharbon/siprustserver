@@ -97,7 +97,9 @@ fn it_carries_the_capability_set_declared_toward_the_leg() {
         toward_originated: Some(call::features::AdvertisedCapabilities {
             allow: Some(["INVITE", "ACK", "BYE"].iter().map(|s| s.to_string()).collect()),
             supported: None,
+            accept: None,
         }),
+        by_kind: Vec::new(),
     });
     call.features = Some(features);
     let event = CallEvent::sip(SipMessage::Request(invite()), "127.0.0.1:5060".parse().unwrap());

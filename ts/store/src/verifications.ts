@@ -40,17 +40,21 @@ export interface Row {
   readonly detail: Verification.Detail | null
   readonly informative: boolean
   readonly waived: boolean
+  readonly stated: boolean
 }
 
 /** The line a row states. */
-export const lineOf = (row: Pick<Row, "name" | "source" | "answer" | "message" | "detail" | "informative" | "waived">): Line => ({
+export const lineOf = (
+  row: Pick<Row, "name" | "source" | "answer" | "message" | "detail" | "informative" | "waived" | "stated">
+): Line => ({
   name: row.name,
   source: row.source,
   answer: row.answer,
   ...(row.message === null ? {} : { message: row.message }),
   ...(row.detail === null ? {} : { detail: row.detail }),
   ...(row.informative ? { informative: true } : {}),
-  ...(row.waived ? { waived: true } : {})
+  ...(row.waived ? { waived: true } : {}),
+  ...(row.stated ? { stated: true } : {})
 })
 
 const keyOf = (holder: Holder) =>
@@ -82,7 +86,8 @@ export const replace = Effect.fn("Verifications.replace")(function*(holder: Hold
     message: line.message ?? null,
     detail: line.detail === undefined ? null : JSON.stringify(line.detail),
     informative: line.informative === true,
-    waived: line.waived === true
+    waived: line.waived === true,
+    stated: line.stated === true
   }))
   for (let at = 0; at < rows.length; at += PAGE) {
     yield* sql`INSERT INTO verifications ${sql.insert(rows.slice(at, at + PAGE))}`
@@ -121,7 +126,7 @@ export const layer = Layer.effect(
       const out = new Map<string, Array<Line>>()
       if (runIds.length === 0) return out
       const rows = yield* sql<Row>`
-        SELECT run_id, case_id, batch_id, job_id, name, source, answer, message, detail, informative, waived
+        SELECT run_id, case_id, batch_id, job_id, name, source, answer, message, detail, informative, waived, stated
         FROM verifications
         WHERE scope = 'cell' AND run_id = ANY(${runIds.map(String)}::bigint[])
         ORDER BY run_id, case_id, ordinal

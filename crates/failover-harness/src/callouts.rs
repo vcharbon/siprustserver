@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
-    CallReferRequest, CallReferResponse, CallReleaseRequest, CallReleaseResponse, NewCallRequest,
-    NewCallResponse,
+    CallReferRequest, CallReferResponse, CallReleaseRequest, CallReleaseResponse, NewCallOrigin,
+    NewCallRequest, NewCallResponse,
 };
 use seq_report::{Lane, LaneKind, RowKind, SeqDoc, SeqRow};
 use sip_clock::Clock;
@@ -151,12 +151,33 @@ impl CallDecisionEngine for Recorded {
         self.log.around(&self.node, "new call", detail, self.inner.new_call(req)).await
     }
 
+    async fn new_call_under(
+        &self,
+        origin: NewCallOrigin,
+        req: NewCallRequest,
+    ) -> Result<NewCallResponse, CallDecisionError> {
+        let detail = format!("{origin:?}\n{req:#?}");
+        let ask = self.inner.new_call_under(origin, req);
+        self.log.around(&self.node, "new call", detail, ask).await
+    }
+
     async fn call_failure(
         &self,
         req: CallFailureRequest,
     ) -> Result<CallFailureResponse, CallDecisionError> {
         let detail = format!("{req:#?}");
         self.log.around(&self.node, "failure", detail, self.inner.call_failure(req)).await
+    }
+
+    async fn call_failure_under(
+        &self,
+        origin: NewCallOrigin,
+        invite: NewCallRequest,
+        req: CallFailureRequest,
+    ) -> Result<CallFailureResponse, CallDecisionError> {
+        let detail = format!("{req:#?}");
+        let ask = self.inner.call_failure_under(origin, invite, req);
+        self.log.around(&self.node, "failure", detail, ask).await
     }
 
     async fn call_refer(

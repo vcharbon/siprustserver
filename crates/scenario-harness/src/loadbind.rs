@@ -50,6 +50,8 @@ use sip_net_testkit::{with_all_contracts, ScopedAuditOptions, SimulatedSignaling
 
 use rfc_rules::loss::Explanation;
 
+mod media;
+
 use crate::agent::{decide_rr_fold, Agent, Ids};
 use crate::dialogs::{
     AheadOfFinal, DialogJudge, DialogJudging, DialogOptIns, LaneLosses, LossVantage,
@@ -338,10 +340,11 @@ impl AgentBinder {
             txn: Arc::new(crate::absorption::Absorption::raw_wire()),
             two_xx_acks: Arc::default(),
             holdback: Arc::default(),
-            steps: Arc::default(),
+            steps: crate::agent::StepCounter::default(),
             answers_as: crate::Party::Callee,
             advertised: Arc::default(),
             arrivals: None,
+            voice: crate::agent::AgentVoice::NONE,
             decoration: Default::default(),
             contact_form: Default::default(),
         })

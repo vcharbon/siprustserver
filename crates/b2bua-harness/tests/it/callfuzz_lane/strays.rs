@@ -52,7 +52,7 @@ async fn charged_by(stray: Stray) -> HashSet<String> {
         }
     }
     for w in call.waivers() {
-        assert_eq!(w.party.as_deref(), Some("alice"), "{name}: {w:?}");
+        assert_eq!(w.party(), Some("alice"), "{name}: {w:?}");
         scene.h.waive(w);
     }
     run_built_actor_call(call, &env, &CallCtx::new()).await;

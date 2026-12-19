@@ -14,8 +14,22 @@ order = 2
 
 [sip]
 lifecycle = "managed"
-ingress = "127.0.0.1:5160"
-endpoint_host = "127.0.0.1"
+
+# Its target, a chain of one element: the runner, on one socket for both
+# sides, which carries no media and gives each b-leg a Call-ID of its own.
+# Every endpoint binds on loopback at a port the OS places.
+[[target.chain]]
+name = "b2bua"
+caller_side = "127.0.0.1:5160"
+called_side = "127.0.0.1:5160"
+media = false
+call_id = "replaced"
+
+[target.caller]
+host = "127.0.0.1"
+
+[target.called]
+host = "127.0.0.1"
 
 [backend]
 mode = "none"

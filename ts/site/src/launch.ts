@@ -133,6 +133,13 @@ export class Service extends Context.Service<Service, Interface>()("@sip/site/Jo
 
 const blank = (value: string | undefined): string | undefined => (value === undefined || value === "" ? undefined : value)
 
+/**
+ * The first of a campaign start's free-text `fields` whose value starts with `-`, none where none
+ * does: the job hands each to the campaign verb as a flag's value, which must not read as a flag.
+ */
+export const flagLikeField = (fields: Readonly<Record<string, string | undefined | null>>): string | undefined =>
+  Object.entries(fields).find(([, value]) => typeof value === "string" && value.startsWith("-"))?.[0]
+
 /** How many active jobs a campaign launch reads for one of its environment. */
 const ACTIVE_LOOKBACK = 200
 
@@ -283,8 +290,9 @@ export const layer = Layer.effect(
     /**
      * A run of a campaign the deployment defines, refused naming those it does
      * where it is another: its lanes by their short or campaign name, the
-     * campaign's where it names none, one case and sub-case or every case, the
-     * data rebuilt or not. Refused for a lane this environment does not run (the
+     * campaign's where it names none (every lane a campaign may name where the campaign states
+     * none), one case and sub-case or every case, the data rebuilt or not. Refused for a case,
+     * sub-case or collection value starting with `-`, naming the field (`flagLikeField`), for a lane this environment does not run (the
      * pack's campaign refusal: in a workspace, one naming another lab's container) or a pick of two lane
      * groups, naming the groups that run (`@sip/campaign-runner` `runnable.ts`), as the run itself refuses
      * them, and for a collection level the deployment's wiring refuses. Refused while a campaign job of this checkout's environment is queued
@@ -302,7 +310,7 @@ export const layer = Layer.effect(
       )
       const named = defined.find((one) => one.name === request.capture)
       if (named === undefined) return yield* new Refused({ detail: Campaigns.unknownReason(request.capture, defined) })
-      const asked = request.lanes.length > 0 ? request.lanes : named.lanes ?? []
+      const asked = request.lanes.length > 0 ? request.lanes : named.lanes ?? campaignLanes
       const lanes = [...new Set(asked.map((lane) => CampaignLanes.laneNamed(prefix, laneCatalog, lane)))]
       const unknown = lanes.filter((lane) => !campaignLanes.includes(lane))
       if (lanes.length === 0) return yield* new Refused({ detail: "a campaign run names its lanes" })
@@ -318,6 +326,8 @@ export const layer = Layer.effect(
       if (unrunnable !== null) {
         return yield* new Refused({ detail: `${unrunnable}; instead: ${Runnable.remedyOf(refusal, laneCatalog)}` })
       }
+      const flagLike = flagLikeField({ case: request.case, subcase: request.subcase, collection: request.collection })
+      if (flagLike !== undefined) return yield* new Refused({ detail: `${flagLike}: a value starting with "-" is no ${flagLike}` })
       const one = blank(request.case)
       const sub = blank(request.subcase)
       if (sub !== undefined && one === undefined) return yield* new Refused({ detail: "a sub-case is run with its case" })

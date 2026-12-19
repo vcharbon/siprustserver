@@ -18,6 +18,7 @@ use std::borrow::Cow;
 pub mod custom;
 mod exemptions;
 mod first_ingress;
+mod line_length;
 mod stored;
 mod tool_reading;
 
@@ -26,6 +27,7 @@ pub mod rvoip;
 
 pub use exemptions::{Exemption, Exemptions};
 pub use first_ingress::FirstIngressBound;
+pub use line_length::header_line_length;
 pub(crate) use stored::lenient_header_fields;
 pub use stored::read_stored;
 pub use tool_reading::ToolReading;

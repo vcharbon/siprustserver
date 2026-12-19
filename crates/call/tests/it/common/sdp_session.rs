@@ -1,7 +1,7 @@
 //! The proptest strategies of a dialog's session state ([`DialogSdpSession`])
 //! and of a leg's facts ([`LegSdpFacts`]).
 
-use call::model::{DialogSdpSession, LegSdpFacts, PeerDescribed, SentDescription};
+use call::model::{DialogSdpSession, LegSdpFacts, OwnedSent, PeerDescribed, SentDescription};
 use proptest::prelude::*;
 
 pub(super) fn arb_sdp_session() -> impl Strategy<Value = DialogSdpSession> {
@@ -23,6 +23,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = DialogSdpSession> {
             proptest::option::of("[a-z0-9 .]{1,40}"),
             proptest::option::of(arb_sent_description()),
         ),
+        proptest::option::of(("[a-z0-9 .]{1,40}", any::<u64>())),
     )
         .prop_map(
             |(
@@ -35,6 +36,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = DialogSdpSession> {
                 restated,
                 (sent_digest, sent_canonical, sent_description),
                 (restated_in_place, author_origin, held_description),
+                owned,
             )| {
                 DialogSdpSession {
                     sent_origin,
@@ -51,6 +53,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = DialogSdpSession> {
                     restated,
                     restated_in_place,
                     author_origin,
+                    owned: owned.map(|(origin, digest)| OwnedSent { origin, digest }),
                 }
             },
         )

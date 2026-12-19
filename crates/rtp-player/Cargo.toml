@@ -1,0 +1,30 @@
+[package]
+name = "rtp-player"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The RTP player on a SignalingNetwork: an rtp-player-core stream and listener driven on tokio::time over a UdpEndpoint, the RTCP endpoint on the port above when bound as a pair. A play paces its script's packets at their deadlines and ends with what it sent; the far address can change while it runs; what arrived is read back at any time. The same code runs on the simulated fabric under a paused clock and on real UDP."
+
+[package.metadata.purity]
+tier = "shell"
+
+[package.metadata.ha]
+side = "blind"
+
+[lints]
+workspace = true
+
+[dependencies]
+lock-poison = { path = "../lock-poison" }
+rtp-player-core = { path = "../rtp-player-core" }
+rtp-wire = { path = "../rtp-wire" }
+sip-net = { path = "../sip-net" }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+media-harness = { path = "../media-harness" }
+sip-clock = { path = "../sip-clock", features = ["testkit"] }
+sip-net-testkit = { path = "../sip-net-testkit" }
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,5 +1,7 @@
 b2bua-runner b2bua_unexplained_acks_total counter fixed {}
 b2bua-runner b2bua_late_2xx_dropped_total counter fixed {}
+b2bua-runner b2bua_wrong_home_requests_total counter fixed {}
+b2bua-runner b2bua_wrong_home_responses_total counter fixed {}
 b2bua-runner b2bua_message_cap_lifetime_crossed_total counter fixed {}
 b2bua-runner b2bua_dispatch_capped_refusals_total counter fixed {}
 b2bua-runner b2bua_dispatch_capped_request_answered_total counter fixed {}
@@ -17,8 +19,12 @@ b2bua-runner b2bua_termination_unrecorded_total counter fixed {}
 b2bua-runner b2bua_second_final_refused_total counter fixed {}
 b2bua-runner b2bua_provisional_after_final_refused_total counter fixed {}
 b2bua-runner b2bua_going_away_absorbed_total counter fixed {}
+b2bua-runner b2bua_early_dialogs_untracked_total counter fixed {}
+b2bua-runner b2bua_early_answers_closed_total counter fixed {}
+b2bua-runner b2bua_anchor_sides_closed_total counter fixed {}
 b2bua-runner b2bua_late_prack_answered_total counter fixed {}
 b2bua-runner b2bua_foreign_invite_copies_dropped_total counter fixed {}
+b2bua-runner b2bua_held_cancels_rebuilt_total counter fixed {}
 b2bua-runner b2bua_other_incarnation_dropped_total counter fixed {}
 b2bua-runner b2bua_store_fault_rejected_total counter fixed {}
 b2bua-runner b2bua_store_fault_audit_skipped_total counter fixed {}
@@ -60,6 +66,7 @@ b2bua-runner b2bua_repl_stand_down_total counter fixed {}
 b2bua-runner b2bua_repl_terminal_lost_total counter fixed {}
 b2bua-runner b2bua_repl_bootstrap_seeded_total counter fixed {}
 b2bua-runner b2bua_repl_bootstrap_stalled_total counter fixed {}
+b2bua-runner b2bua_config_generation_missing_total counter fixed {}
 b2bua-runner b2bua_cdr_written_total counter fixed {}
 b2bua-runner b2bua_cdr_dropped_total counter fixed {reason}
 b2bua-runner b2bua_cdr_queue_oldest_age_ms gauge fixed {}
@@ -78,7 +85,8 @@ b2bua-runner b2bua_responses_overflow_total counter fixed {}
 b2bua-runner b2bua_requests_out_total counter capped:256 {method}
 b2bua-runner b2bua_requests_out_overflow_total counter fixed {}
 b2bua-runner b2bua_retransmits_total counter semi_open {ladder,method|ladder,method,code|ladder,method,code}
-b2bua-runner b2bua_outbound_unsent_total counter fixed {reason,kind|reason,kind}
+b2bua-runner b2bua_outbound_unsent_total counter fixed {reason,kind|reason,kind|reason,kind}
+b2bua-runner b2bua_legs_not_dialled_total counter fixed {reason}
 b2bua-runner b2bua_unroutable_dropped_total counter fixed {kind}
 b2bua-runner b2bua_unroutable_refused_total counter capped:256 {method,code}
 b2bua-runner b2bua_unroutable_refused_overflow_total counter fixed {}
@@ -175,6 +183,8 @@ b2bua-runner b2bua_txn_timer_queue_len gauge fixed {}
 b2bua-runner b2bua_txn_retransmit_buf_bytes gauge fixed {}
 b2bua-runner b2bua_txn_server_final_unseen_branch_total counter fixed {}
 b2bua-runner b2bua_txn_late_2xx_dropped_total counter fixed {}
+b2bua-runner b2bua_txn_responses_off_home_total counter fixed {}
+b2bua-runner b2bua_txn_copies_off_home_total counter fixed {}
 b2bua-runner b2bua_txn_via_stamps_unwritten_total counter fixed {}
 b2bua-runner b2bua_txn_parse_errors_total counter fixed {}
 b2bua-runner b2bua_txn_parse_refusals_answered_total counter fixed {}

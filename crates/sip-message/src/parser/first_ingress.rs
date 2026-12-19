@@ -44,11 +44,12 @@ impl FirstIngressBound {
                 self.uri_length
             )));
         }
-        let long = headers.find(|h| h.name.len() + 2 + h.value.len() > self.header_length)?;
+        let measure = |h: &SipHeader| super::header_line_length(&h.name, &h.value);
+        let long = headers.find(|h| measure(h) > self.header_length)?;
         Some(SipParseError::new(format!(
             "Header {} length {} exceeds the first-ingress bound {}",
             crate::error::reason_text::header(&HeaderName::of(&long.name)),
-            long.name.len() + 2 + long.value.len(),
+            measure(long),
             self.header_length
         )))
     }

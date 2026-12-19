@@ -144,6 +144,54 @@ fn a_non_2xx_whose_via_names_this_node_draws_no_ack() {
     assert_eq!(acks_sent(("127.0.0.1", 5091), false), Vec::<String>::new());
 }
 
+/// The second home of a node of two homes, its first `127.0.0.1:5091`.
+const OUTER: (&str, u16) = ("198.51.100.10", 5080);
+
+/// The turn of a node of two homes on the callee's 487 sent from `sender`,
+/// arriving on its second home, unmatched by the layer.
+fn turn_on_the_outer_home(sender: (&str, u16)) -> HandlerResult {
+    let home = |name: &str, ip: &str, port| b2bua_sdk::config::Home {
+        name: name.into(),
+        ip: ip.parse().expect("an address"),
+        port,
+    };
+    let (outer, inner) = (home("outer", OUTER.0, OUTER.1), home("inner", "127.0.0.1", 5091));
+    let config = B2buaConfig { homes: vec![inner, outer], ..config() };
+    let rules = default_rules();
+    let obligations = ObligationSet::core();
+    let fw = Framework { config: &config, rules: &rules, obligations: &obligations };
+    let call = call_with_an_ended_dial();
+    let mut event = refused(&call, sender);
+    if let CallEvent::Sip { home, .. } = &mut event {
+        *home = 1;
+    }
+    let call_ref = call.call_ref.clone();
+    let input = TurnInput {
+        event: &event,
+        call_ref: &call_ref,
+        source_leg_id: "c-1",
+        direction: Direction::FromB,
+        resolved: Default::default(),
+        matched_client_txn: false,
+        now_ms: 1_000,
+        owners: Default::default(),
+    };
+    rule_chain_turn(&fw, call, input, &mut turn(1)).expect("the turn crosses no cap")
+}
+
+/// On a node of two homes, a non-2xx whose Via names the second home is this
+/// node's own transaction's: the turn sends it no ACK (ADR-0080).
+#[test]
+fn a_non_2xx_whose_via_names_another_home_of_this_node_draws_no_ack() {
+    let result = turn_on_the_outer_home(OUTER);
+    assert!(result.effects.unheld.is_empty(), "no unheld ACK: {:?}", result.effects.unheld);
+    let acks =
+        result.effects.outbound.iter().filter(
+            |e| matches!(&e.body, OutboundBody::Request(r) if r.method().as_str() == "ACK"),
+        );
+    assert_eq!(acks.count(), 0, "no ACK of the turn's");
+}
+
 /// A copy of the 487 on the call that took its first arrival leaves the body
 /// as it read it: the turn persists quietly when the shell's book absorbed
 /// its answer whole (ADR-0063 §2), and is a write while the answer is pending

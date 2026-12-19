@@ -18,6 +18,7 @@
 //! Refer to the value types qualified (`header::From`) — a glob import of this
 //! module would shadow the prelude's `From` trait.
 
+mod address_header;
 mod aliases;
 mod authority;
 mod cardinality;
@@ -37,6 +38,7 @@ mod name_addr;
 mod name_addr_header;
 mod numeric;
 mod params;
+mod reader;
 mod reading;
 mod reason;
 mod restatement;
@@ -53,6 +55,7 @@ mod via;
 mod warning;
 mod wire;
 
+pub use address_header::AddressHeader;
 pub use aliases::{
     AcceptRange, Allow, AllowEvents, Authorization, Contact, ContentDisposition, ContentLength,
     Diversion, Event, Expires, From, HistoryInfo, MaxForwards, MinExpires, MinSe,
@@ -84,6 +87,7 @@ pub use name_addr_header::NameAddrHeader;
 pub use numeric::NumericHeader;
 pub(crate) use params::read_params;
 pub use params::{ParamReading, ParamValue, Params};
+pub use reader::HeaderReader;
 pub(crate) use reading::Reading;
 pub use reason::{cause_key, q850_cause_alone, readable_reasons, reason_for, Q850};
 pub use restatement::{Minted, Restatement};

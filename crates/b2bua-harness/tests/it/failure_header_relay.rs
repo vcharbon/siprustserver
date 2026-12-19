@@ -120,6 +120,56 @@ async fn a_failing_finals_headers_ride_the_decision_authored_final() {
     let _report = s.finish().await;
 }
 
+/// A reject that withholds the failing peer's headers states its final
+/// alone: the callee refuses with the full diagnostic set and its own
+/// `Reason`, and the decision's 480 carries the decision's `Reason` and no
+/// line of the callee's.
+#[tokio::test(start_paused = true)]
+async fn a_reject_that_withholds_the_failing_finals_headers_carries_none_of_them() {
+    let s = plan_scene("failure-hdr-withheld").await;
+    let plan = plan(serde_json::json!({
+        "action": "reject", "code": 480, "reason": "Temporarily Unavailable",
+        "update_headers": {"Reason": "Q.850;cause=34"},
+        "failed_peer_headers": "withheld"
+    }));
+
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("X-Api-Call", &plan)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    s.bob
+        .receive("INVITE")
+        .await
+        .respond(486, "Busy Here")
+        .with_header("Warning", "399 gw.example \"Refused by ISUP\"")
+        .with_header("P-Charging-Vector", "icid-value=\"cv-bleg-1\"")
+        .with_header("P-Vendor-Thing", "annotation")
+        .with_header("Reason", "SIP;cause=486;text=\"Busy Here\"")
+        .with_header("Allow", "INVITE, ACK, CANCEL, BYE, INFO")
+        .await;
+    s.bob.receive("ACK").await;
+
+    let resp = call.expect(480).await;
+    let raw = |name: &str| -> Vec<String> {
+        resp.raw(HeaderName::from(name)).map(str::to_string).collect()
+    };
+    for name in ["Warning", "P-Charging-Vector", "P-Vendor-Thing"] {
+        assert_eq!(raw(name), Vec::<String>::new(), "the callee's {name} stays behind");
+    }
+    assert_eq!(raw("Reason"), ["Q.850;cause=34"], "the decision's Reason alone");
+    assert!(
+        !raw("Allow").iter().any(|line| line.contains("INFO")),
+        "the callee's advertisement stays behind: {:?}",
+        raw("Allow")
+    );
+
+    let _report = s.finish().await;
+}
+
 /// The callee's `Date` and `Timestamp` echo state when the callee sent its
 /// refusal (RFC 3261 §20.17 / §8.2.6.1). A final the decision authors is the
 /// stack's own message, sent after the consult: those readings stay behind.
@@ -561,6 +611,53 @@ async fn a_capacity_refusal_carries_none_of_the_failed_peers_headers() {
         "a capacity refusal correlates no peer's charging"
     );
 
+    let _report = s.finish().await;
+}
+
+/// The message cap's 503 is the stack's own refusal: a call that passes
+/// `max_messages_per_call` in the turn that folds bob's failure into a
+/// reroute answers alice a 503 that carries nothing bob stated, and carol,
+/// dialled in that turn, is CANCELled once she rings (RFC 3261 §9.1).
+#[tokio::test(start_paused = true)]
+async fn the_message_caps_final_carries_none_of_the_failed_peers_headers() {
+    let s = B2buaScene::with_b2bua("failure-hdr-message-cap", |_bob_port| {
+        B2buaSut::builder(Arc::new(ScriptedDecisionEngine::numbering_plan()))
+            .tune(|c| c.max_messages_per_call = 2)
+    })
+    .await;
+    let carol = s.h.agent("carol", &format!("127.0.0.1:{CAROL_PORT}")).await;
+    let plan = reroute_plan(60, serde_json::json!({"action": "relay"}));
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("X-Api-Call", &plan)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    s.bob
+        .receive("INVITE")
+        .await
+        .respond(503, "Service Unavailable")
+        .with_header("Warning", "399 gw.example \"Refused by ISUP\"")
+        .with_header("Reason", "SIP;cause=503;text=\"gateway overload\"")
+        .with_header("P-Charging-Vector", "icid-value=\"cv-bleg-cap\"")
+        .await;
+    s.bob.receive("ACK").await;
+
+    let resp = call.expect(503).await;
+    let raw = |name: &str| -> Vec<String> {
+        resp.raw(HeaderName::from(name)).map(str::to_string).collect()
+    };
+    assert_eq!(raw("Warning"), Vec::<String>::new(), "bob's Warning does not explain the cap");
+    assert_eq!(raw("Reason"), Vec::<String>::new(), "bob's Reason is not the cap's cause");
+    assert_eq!(raw("P-Charging-Vector"), Vec::<String>::new(), "the cap correlates no charging");
+
+    let mut carol_uas = carol.receive("INVITE").await;
+    carol_uas.respond(180, "Ringing").await;
+    carol.receive("CANCEL").await.respond(200, "OK").await;
+    carol_uas.respond(487, "Request Terminated").await;
+    carol.receive("ACK").await;
     let _report = s.finish().await;
 }
 

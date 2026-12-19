@@ -25,6 +25,11 @@ export type Origin = typeof Origin.Type
 /** Where the case was cut from. Present exactly on a captured document. */
 export const Source = Schema.Struct({
   capture: Schema.String,
+  /**
+   * The capture's content hash: each of its files' SHA-256, lowercase hex, in the order read, of
+   * the bytes as stored. The key of the per-flow payload cache a replay in exact mode reads.
+   */
+  capture_sha256: Schema.optionalKey(Schema.Array(Schema.String)),
   call_groups: Schema.Array(Schema.Int),
   anonymized: Schema.Boolean
 })

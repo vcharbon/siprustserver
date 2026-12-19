@@ -13,7 +13,6 @@ use bytes::Bytes;
 
 use sip_ids::SigningKey;
 use sip_message::SipParser;
-use sip_net::UdpEndpoint;
 use tokio::sync::mpsc;
 use tokio_util::time::{delay_queue::Key, DelayQueue};
 
@@ -22,18 +21,19 @@ use crate::metrics::MetricsInner;
 use crate::rng::IdGen;
 
 use super::backlog::DeferredBound;
-use super::call_id_budget::Budgets;
+use super::call_id_budget::HomeBudgets;
 use super::call_txns::CallTxns;
 use super::client_key::ClientMap;
 use super::event_age::EventAges;
 use super::handle::TransactionConfig;
+use super::home::{HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnIdentity, ServerTxnKey};
 use super::new_call_gate::NewCallGate;
 use super::parse_refusal::ParseRefusals;
 use super::refusals::InviteRefusals;
 use super::self_release::SelfReleaseWatch;
 use super::shrink::{shrink_idle, SHRINK_MIN_CAPACITY};
-use super::txn::{CancelWire, Timer, Transaction, TxnId, TxnRef, TxnRole};
+use super::txn::{CancelWire, HeldAs, Timer, Transaction, TxnId, TxnRef, TxnRole};
 use super::unattributed::Unattributed;
 
 /// What a transaction leaving the map leaves of its copy records (ADR-0063
@@ -138,17 +138,20 @@ pub(super) struct Owner {
     /// [`TransactionConfig::first_hop`].
     pub(super) first_hop: Option<SocketAddr>,
     /// The INVITE server transactions holding the answers to a CANCEL, by the
-    /// INVITE's Call-ID, From-tag and CSeq number (`layer::held_cancel`).
-    pub(super) held_cancels: HashMap<(String, String, u32), ServerTxnKey>,
+    /// INVITE's Call-ID, From-tag and CSeq number and the transaction's home
+    /// (`layer::held_cancel`).
+    pub(super) held_cancels: HashMap<HeldAs, ServerTxnKey>,
     /// Held answers to a CANCEL whose transaction left the map this turn,
-    /// sent at its end (`layer::held_cancel`), each with its Call-ID.
-    pub(super) owed_sends: Vec<(String, Bytes, SocketAddr)>,
+    /// sent at its end (`layer::held_cancel`), each with its Call-ID and the
+    /// home it leaves from.
+    pub(super) owed_sends: Vec<(String, Bytes, SocketAddr, HomeId)>,
     /// The To-tag this node bound to a dialog it answered as UAS, by
-    /// (Call-ID, From-tag), kept for Timer L past the transaction so a
-    /// CANCEL or a stray answered after the transaction is gone still carries
-    /// it (RFC 3261 §9.2, §12.1.1). Purged on the sweep tick
+    /// (Call-ID, From-tag) and the home of the transaction that bound it,
+    /// with when, kept for Timer L past the transaction so a CANCEL or a
+    /// stray answered on that home after the transaction is gone still
+    /// carries it (RFC 3261 §9.2, §12.1.1). Purged on the sweep tick
     /// (`forget_expired_uas_tags`).
-    pub(super) recent_uas_tags: HashMap<(String, String), (String, tokio::time::Instant)>,
+    pub(super) recent_uas_tags: HashMap<(String, String, HomeId), (String, tokio::time::Instant)>,
     /// [`TransactionConfig::strict_to_tag`](crate::TransactionConfig).
     pub(super) strict_to_tag: bool,
     /// [`TransactionConfig::stateless_options`](crate::TransactionConfig).
@@ -163,7 +166,7 @@ pub(super) struct Owner {
     /// their life (ADR-0063 §1), kept in step with `clients` and `servers`:
     /// every `set_txn` and `delete_txn` opens and closes a transaction of
     /// its Call-ID there.
-    pub(super) budgets: Budgets,
+    pub(super) budgets: HomeBudgets,
 }
 
 impl Owner {
@@ -199,7 +202,7 @@ impl Owner {
             keepalive_tx,
             unattributed_tx,
             metrics,
-            parse_refusals: ParseRefusals::new(&config.id_gen, config.advertised),
+            parse_refusals: ParseRefusals::new(&config.id_gen),
             id_gen: config.id_gen,
             self_release_watch: SelfReleaseWatch::default(),
             txn_index: HashMap::new(),
@@ -225,7 +228,7 @@ impl Owner {
             strict_to_tag: config.strict_to_tag,
             stateless_options: config.stateless_options,
             keepalive_key: config.keepalive_key.clone(),
-            budgets: Budgets::new(config.call_id_budget),
+            budgets: HomeBudgets::new(config.call_id_budget),
         }
     }
 
@@ -254,6 +257,12 @@ impl Owner {
         self.txn(TxnRef::Server(id))
     }
 
+    /// The server transaction a CANCEL or an ACK naming `id` that arrived on
+    /// `home` changes: one of that home alone (ADR-0079 §4).
+    pub(super) fn server_on(&self, id: ServerTxnId<'_>, home: HomeId) -> Option<&Transaction> {
+        self.server(id).filter(|t| t.home == home)
+    }
+
     /// [`server`](Self::server), mutable.
     pub(super) fn server_mut(&mut self, id: ServerTxnId<'_>) -> Option<&mut Transaction> {
         self.txn_mut(TxnRef::Server(id))
@@ -263,7 +272,8 @@ impl Owner {
         let new_call_ref = txn.call_ref.clone();
         let id = txn.id.clone();
         let now = tokio::time::Instant::now();
-        self.budgets.opened(&txn.call_id, txn.call_ref.as_deref(), txn.caller_tag(), now);
+        let budgets = self.budgets.of(txn.home);
+        budgets.opened(&txn.call_id, txn.call_ref.as_deref(), txn.caller_tag(), now);
         // A re-insert of the same identity (a client send reusing a live
         // branch) must not double-count: drop the displaced txn's contribution
         // before adding the new one.
@@ -275,7 +285,7 @@ impl Owner {
             // A request matching a server transaction is absorbed by it, and a
             // seed skips an occupied identity: only a client is displaced.
             debug_assert!(old.role() == TxnRole::Client, "a server transaction was displaced");
-            self.budgets.closed(&old.call_id);
+            self.budgets.of(old.home).closed(&old.call_id);
             // The displaced txn's queue entries are keyed by the SAME identity
             // the replacement now owns; left in the wheel they would fire
             // against the new txn (spurious retransmit/timeout/cleanup) and their
@@ -379,14 +389,14 @@ impl Owner {
                 if trace == Trace::Records {
                     self.retire_copies(&mut t);
                 }
-                self.budgets.closed(&t.call_id);
+                self.budgets.of(t.home).closed(&t.call_id);
                 if t.role() == TxnRole::Server {
                     if let Some(tag) = t.bound_to_tag() {
-                        self.remember_uas_tag(&t.call_id, &t.from_tag, tag);
+                        self.remember_uas_tag((&t.call_id, &t.from_tag), tag, t.home);
                     }
                 }
                 if let Some(held) = t.unsent_cancel.take() {
-                    self.owe_held_cancel(*held);
+                    self.owe_held_cancel(*held, t.home);
                 }
                 self.cancel_timer(t.retransmit_key);
                 self.cancel_timer(t.timeout_key);
@@ -458,7 +468,7 @@ impl Owner {
 
     // ── timer firing ─────────────────────────────────────────────────────────
 
-    pub(super) async fn fire_timer(&mut self, endpoint: &dyn UdpEndpoint, timer: Timer) {
+    pub(super) async fn fire_timer(&mut self, homes: &Homes, timer: Timer) {
         // A fired entry has already left the `DelayQueue` (`poll_expired` freed its
         // slab slot), so the `Key` we still hold for it is now STALE — the next
         // `insert` reuses that exact slot and yields the SAME `Key`. Null the field
@@ -471,13 +481,13 @@ impl Owner {
                 if let Some(t) = self.clients.get_mut(&branch) {
                     t.retransmit_key = None;
                 }
-                self.fire_retransmit(endpoint, &branch).await
+                self.fire_retransmit(homes, &branch).await
             }
             Timer::ServerRetransmit(key) => {
                 if let Some(t) = self.server_mut(key.id()) {
                     t.retransmit_key = None;
                 }
-                self.fire_server_retransmit(endpoint, key.id()).await
+                self.fire_server_retransmit(homes, key.id()).await
             }
             Timer::ClientTimeout(branch) => {
                 if let Some(t) = self.clients.get_mut(&branch) {
@@ -486,9 +496,9 @@ impl Owner {
                 self.fire_timeout(&branch)
             }
             Timer::FirstResponse(branch) => self.fire_first_response(&branch),
-            Timer::Trying(key, opened) => self.fire_trying(endpoint, &key, opened).await,
-            Timer::AckBound(branch, opened) => self.fire_ack_bound(endpoint, &branch, opened).await,
-            Timer::CancelBound(key, opened) => self.fire_cancel_bound(endpoint, &key, opened).await,
+            Timer::Trying(key, opened) => self.fire_trying(homes, &key, opened).await,
+            Timer::AckBound(branch, opened) => self.fire_ack_bound(homes, &branch, opened).await,
+            Timer::CancelBound(key, opened) => self.fire_cancel_bound(homes, &key, opened).await,
             Timer::Cleanup(id) => {
                 if let Some(t) = self.txn_mut(id.as_ref()) {
                     t.cleanup_key = None;
@@ -499,7 +509,7 @@ impl Owner {
                 if let Some(t) = self.clients.get_mut(&branch) {
                     t.cancel_retransmit_key = None;
                 }
-                self.fire_cancel_retransmit(endpoint, &branch).await;
+                self.fire_cancel_retransmit(homes, &branch).await;
             }
             Timer::EventRetry => {
                 self.event_retry_armed = false;

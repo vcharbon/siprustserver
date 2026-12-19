@@ -113,7 +113,8 @@ pub struct LegStack {
     pub leg: String,
     /// The socket this leg's actor rides.
     pub addr: SocketAddr,
-    /// Where an out-of-dialog request is addressed before a route set exists.
+    /// Where this leg's requests go: the address the system takes SIP from
+    /// this leg's side at.
     pub route_target: SocketAddr,
     dialog: StackDialog,
     /// Whether a 2xx to a dialog-creating request, sent or received, opened
@@ -333,7 +334,7 @@ impl LegStack {
         }
     }
 
-    /// Where this leg's next request goes: the lane's route target.
+    /// Where this leg's next request goes: its route target.
     pub fn next_hop(&self) -> SocketAddr {
         self.route_target
     }

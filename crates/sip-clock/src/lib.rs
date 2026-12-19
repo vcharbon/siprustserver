@@ -121,14 +121,18 @@ impl Clock {
     /// A wall clock before the epoch anchors there, negative: a runner refuses
     /// to start on one through [`checked_system`](Self::checked_system).
     pub fn system() -> Self {
-        Self { anchor_wall_ms: wall::epoch_ms(SystemTime::now()), anchor_instant: Instant::now() }
+        #[expect(clippy::disallowed_methods, reason = "the system clock's anchor, read once")]
+        let read = SystemTime::now();
+        Self { anchor_wall_ms: wall::epoch_ms(read), anchor_instant: Instant::now() }
     }
 
     /// [`system`](Self::system), refused on a wall clock before the UNIX
     /// epoch: a node anchored there would skew every replicated deadline it
     /// restores by decades, so a runner's boot stops on the error instead.
     pub fn checked_system() -> Result<Self, PreEpochClock> {
-        Self::anchored_at(SystemTime::now())
+        #[expect(clippy::disallowed_methods, reason = "the system clock's anchor, read once")]
+        let read = SystemTime::now();
+        Self::anchored_at(read)
     }
 
     /// A clock whose wall anchor is `wall`, refused before the epoch.
@@ -179,7 +183,9 @@ impl Clock {
 /// `clock_wall_divergence_ms` sampler — the one place that deliberately reads
 /// `SystemTime` to compare against a [`Clock`]. Negative on a pre-epoch clock.
 pub fn raw_system_wall_ms() -> i64 {
-    wall::epoch_ms(SystemTime::now())
+    #[expect(clippy::disallowed_methods, reason = "the raw wall reading this function is")]
+    let read = SystemTime::now();
+    wall::epoch_ms(read)
 }
 
 /// Test helpers driving the paused tokio clock. Behind the `testkit` feature so

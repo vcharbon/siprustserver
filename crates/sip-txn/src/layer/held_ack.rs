@@ -15,21 +15,22 @@ use bytes::Bytes;
 use sip_clock::{deadline, delay_queue};
 use sip_message::generators::generate_ack_for_non_2xx;
 use sip_message::{SipRequest, SipResponse};
-use sip_net::UdpEndpoint;
 use tokio::time::Instant;
 
+use super::home::{Arrival, HomeId, Homes};
 use super::owner::Owner;
 use super::txn::{Timer, TxnRef, TxnState};
 use crate::event::TransactionEvent;
 use crate::timers::ms;
 
 /// What a client INVITE transaction holds as its non-2xx final arrives: its
-/// state, whether it is orphaned, its INVITE and where that went.
-pub(super) type Rejected = (TxnState, bool, Option<Box<SipRequest>>, Option<SocketAddr>);
+/// state, whether it is orphaned, its INVITE, where that went and the home it
+/// left from.
+pub(super) type Rejected = (TxnState, bool, Option<Box<SipRequest>>, (Option<SocketAddr>, HomeId));
 
 impl Owner {
-    /// The non-2xx final `resp` from `src` on the client INVITE transaction at
-    /// `branch`, ACKed hop by hop (RFC 3261 §17.1.1.2). A copy of it on a
+    /// The non-2xx final `resp`, received where `arrival` says, on the client
+    /// INVITE transaction at `branch`, ACKed hop by hop (RFC 3261 §17.1.1.2). A copy of it on a
     /// `Completed` transaction is re-ACKed on the RFC schedule (ADR-0063 §1,
     /// [`final_copy_owed`](Self::final_copy_owed)) unless the first ACK is
     /// still held, which answers it, and goes nowhere; an orphan's ACK leaves
@@ -40,11 +41,11 @@ impl Owner {
     /// so this is the consumer's only delivery of it.
     pub(super) async fn take_non_2xx_final(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         branch: &str,
         resp: SipResponse,
-        src: SocketAddr,
-        (state, orphaned, original_request, destination): Rejected,
+        arrival: Arrival,
+        (state, orphaned, original_request, (destination, home)): Rejected,
     ) {
         let ack = match (original_request, destination) {
             (Some(orig), Some(dest)) => match generate_ack_for_non_2xx(&orig, &resp, &[]) {
@@ -60,37 +61,37 @@ impl Owner {
         let owed = self.final_copy_owed(branch, resp.to().tag(), resp.status());
         if state == TxnState::Completed {
             if let Some((ack, dest)) = ack.filter(|_| owed && !self.holds_ack(branch)) {
-                self.send_buffer(endpoint, call_id, &ack, dest).await;
+                self.send_buffer((homes, home), call_id, &ack, dest).await;
             }
             return;
         }
         if orphaned {
             if let Some((ack, dest)) = ack {
-                self.send_buffer(endpoint, call_id, &ack, dest).await;
+                self.send_buffer((homes, home), call_id, &ack, dest).await;
             }
             self.complete_non_2xx(branch);
             return;
         }
         if let Some(ack) = ack {
-            self.ack_first_non_2xx(endpoint, branch, call_id, ack).await;
+            self.ack_first_non_2xx((homes, home), branch, call_id, ack).await;
         }
         self.complete_non_2xx(branch);
-        self.emit_critical(TransactionEvent::response(resp, src, true));
+        self.emit_critical(TransactionEvent::response(resp, arrival, true));
     }
 
-    /// Send `ack`, of Call-ID `call_id`, toward `dest` now under a bound of
-    /// zero, else hold it on the client INVITE transaction at `branch` and
-    /// arm its bound.
+    /// Send `ack`, of Call-ID `call_id`, from `home` toward `dest` now under a
+    /// bound of zero, else hold it on the client INVITE transaction at
+    /// `branch` and arm its bound.
     pub(super) async fn ack_first_non_2xx(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        (homes, home): (&Homes, HomeId),
         branch: &str,
         call_id: &str,
         (ack, dest): (Bytes, SocketAddr),
     ) {
         let bound = self.ack_bound_ms;
         let Some(txn) = self.clients.get_mut(branch).filter(|_| bound > 0) else {
-            self.send_buffer(endpoint, call_id, &ack, dest).await;
+            self.send_buffer((homes, home), call_id, &ack, dest).await;
             return;
         };
         txn.unsent_ack = Some((ack, dest));
@@ -107,29 +108,22 @@ impl Owner {
     /// The bound of the transaction at `branch` opened at `opened` passed:
     /// its ACK leaves unless it already did. A transaction opened since on
     /// the same branch keeps its own bound.
-    pub(super) async fn fire_ack_bound(
-        &mut self,
-        endpoint: &dyn UdpEndpoint,
-        branch: &str,
-        opened: Instant,
-    ) {
+    pub(super) async fn fire_ack_bound(&mut self, homes: &Homes, branch: &str, opened: Instant) {
         if self.clients.get(branch).is_some_and(|t| t.created_at == opened)
-            && self.send_held_ack(endpoint, branch).await
+            && self.send_held_ack(homes, branch).await
         {
             self.told_bound(TxnRef::Client(branch));
         }
     }
 
     /// Send the ACK the transaction at `branch` holds; `true` when it left.
-    pub(super) async fn send_held_ack(&mut self, endpoint: &dyn UdpEndpoint, branch: &str) -> bool {
-        let Some((ack, dest, call_id)) = self
-            .clients
-            .get_mut(branch)
-            .and_then(|t| t.unsent_ack.take().map(|(ack, dest)| (ack, dest, t.call_id.clone())))
-        else {
+    pub(super) async fn send_held_ack(&mut self, homes: &Homes, branch: &str) -> bool {
+        let Some((ack, dest, call_id, home)) = self.clients.get_mut(branch).and_then(|t| {
+            t.unsent_ack.take().map(|(ack, dest)| (ack, dest, t.call_id.clone(), t.home))
+        }) else {
             return false;
         };
-        self.send_buffer(endpoint, &call_id, &ack, dest).await;
+        self.send_buffer((homes, home), &call_id, &ack, dest).await;
         true
     }
 }

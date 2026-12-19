@@ -68,6 +68,7 @@ assert_exposition_order!(
     StartBound,
     OnSight,
     Discharged,
+    GenerationMissing,
     Draining,
 );
 assert_exposition_order!(Class: Normal, Emergency, InDialog);
@@ -169,6 +170,7 @@ const WORKER_REST: &[Family] = &[
     worker::REQUESTS_OUT_OVERFLOW,
     worker::RETRANSMITS,
     wire_drops::OUTBOUND_UNSENT,
+    wire_drops::LEGS_NOT_DIALLED,
     wire_drops::UNROUTABLE_DROPPED,
     wire_drops::UNROUTABLE_REFUSED,
     wire_drops::UNROUTABLE_REFUSED_OVERFLOW,
@@ -288,6 +290,8 @@ pub const TXN: &[Family] = &[
     txn::RETRANSMIT_BUF_BYTES,
     txn::SERVER_FINAL_UNSEEN_BRANCH,
     txn::LATE_2XX_DROPPED,
+    txn::RESPONSES_OFF_HOME,
+    txn::COPIES_OFF_HOME,
     txn::VIA_STAMPS_UNWRITTEN,
     txn::PARSE_ERRORS,
     txn::PARSE_REFUSALS_ANSWERED,

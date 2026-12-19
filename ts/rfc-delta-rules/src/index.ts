@@ -11,13 +11,16 @@
  * | `header-lists.ts` | the header lists the rows name a family by |
  * | `facts.ts` | the case facts the rows read, and how each is read off a cell |
  * | `row.ts` | the row type |
+ * | `classifier.ts` | the ready classifier over these rows, for a deployment that ships lane lists only |
  *
  * The deployment places each row by name in its own sections, in this
  * package's order, adds its lane notes, and extends {@link Facts.RfcFacts}
- * with its own case facts.
+ * with its own case facts; one that places no row of its own takes the ready
+ * classifier whole.
  */
 export * as Capability from "./capability.js"
 export * as CapturedOnly from "./captured-only.js"
+export * as ReadyClassifier from "./classifier.js"
 export * as Facts from "./facts.js"
 export * as HeaderLists from "./header-lists.js"
 export * as HeaderMusts from "./header-musts.js"

@@ -89,6 +89,7 @@ pub fn enforce(
     unanswered: UnansweredCaller<'_>,
     notes: &mut TurnNotes,
 ) -> HandlerResult {
+    crate::anchor::state_far_addresses(&mut result.call, &mut result.effects);
     let became_terminated = before.state != CallModelState::Terminated
         && result.call.state == CallModelState::Terminated;
     if !became_terminated {

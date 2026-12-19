@@ -130,10 +130,16 @@ export const RunSummary = Schema.Struct({
 
 export const RunDetail = Schema.Struct({
   ...RunSummary.fields,
+  /** The bundle directory with its links resolved: the one a case's replays name as their `dir`. */
+  bundle: Schema.String,
   pivot: Schema.Unknown,
   timing: Schema.Unknown,
   runConfig: Schema.Unknown,
-  recording: Schema.Record(Schema.String, Schema.String)
+  recording: Schema.Record(Schema.String, Schema.String),
+  /** The bundle's `media.json`; absent where it holds none. Its streams index `pivot`'s `media.streams`. */
+  media: Schema.optionalKey(Schema.Unknown),
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  mediaProblem: Schema.optionalKey(Schema.String)
 })
 
 const TriageTicketView = Schema.Struct({
@@ -330,7 +336,8 @@ export const VerificationLineView = Schema.Struct({
   /** `step`, `expected`, `seen`, `side` where stated, and the pack's own keys beside them. */
   detail: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   informative: Schema.Boolean,
-  waived: Schema.Boolean
+  waived: Schema.Boolean,
+  stated: Schema.Boolean
 })
 
 export type VerificationLineView = typeof VerificationLineView.Type
@@ -343,7 +350,8 @@ export const lineViewOf = (line: Verification.Verification): VerificationLineVie
   message: line.message ?? null,
   detail: line.detail ?? null,
   informative: line.informative === true,
-  waived: line.waived === true
+  waived: line.waived === true,
+  stated: line.stated === true
 })
 
 const TriageHttpHeader = Schema.Struct({ name: Schema.String, value: Schema.String })
@@ -389,6 +397,10 @@ export const TriageStudyCellDetail = Schema.Struct({
   runConfig: Schema.Unknown,
   runSpec: Schema.Unknown,
   recording: Schema.Record(Schema.String, Schema.String),
+  /** The bundle's `media.json`; absent where it holds none. Its streams index `pivot`'s `media.streams`. */
+  media: Schema.optionalKey(Schema.Unknown),
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  mediaProblem: Schema.optionalKey(Schema.String),
   /** The exchanges this cell's SUT had with the routing service, read off `http.json`; null where the bundle holds none. */
   http: Schema.NullOr(TriageHttpExchanges),
   /** What the interpreter wrote on stderr, where the cell ran and did not pass (`stderr.txt`). */
@@ -1083,7 +1095,9 @@ export const RequestCreateRequest = Schema.Struct({
     batchSize: Schema.optional(Schema.Number),
     memoryMax: Schema.optional(Schema.String),
     startsPerSecond: Schema.optional(Schema.Number),
-    cleanup: Schema.optional(Schema.Boolean)
+    cleanup: Schema.optional(Schema.Boolean),
+    /** The parameters each job of the request hands its lane's preparer, kept on the request's row; a key the preparer does not declare fails the job's batches. */
+    params: Schema.optional(Schema.Record(Schema.String, Schema.String))
   }))
 })
 
@@ -1869,7 +1883,7 @@ export const CampaignStreaks = Schema.Struct({
 /**
  * A page of the run grid: full runs oldest first (the run asked among them)
  * and, per run and lane, one code per case of `cases` in its order (`p` pass,
- * `f` failure, `e` error, `-` not run); `earlier` the run the next older page
+ * `s` pass with stated differences, `f` failure, `e` error, `-` not run); `earlier` the run the next older page
  * reads before, null where no older full run exists.
  */
 export const CampaignGrid = Schema.Struct({
@@ -1891,6 +1905,33 @@ export const CampaignCaseView = Schema.Struct({
   runs: Schema.Array(CampaignRun),
   cases: Schema.Array(CampaignCase),
   total: Schema.Number
+})
+
+/** One replay of a case the campaign store holds: where it ran, what its lines said, and its bundle's media as written. */
+export const CaseReplay = Schema.Struct({
+  campaign: Schema.String,
+  /** The campaign run's id. */
+  run: Schema.Number,
+  lane: Schema.String,
+  /** The lane run's bundle directory under the campaign's session tree (`run<id>`). */
+  session: Schema.String,
+  /** The cell's bundle directory, absolute, its links resolved. */
+  dir: Schema.String,
+  startedAt: Schema.String,
+  status: Verification.CellStatus,
+  lines: Schema.Array(VerificationLineView),
+  /** The bundle's `media.json`; null where it holds none. */
+  media: Schema.NullOr(Schema.Unknown),
+  /** The bundle's `pivot.json` `media`, the document the replay indexes its streams by; null where it states none. */
+  pivotMedia: Schema.NullOr(Schema.Unknown),
+  /** Why a file of the two did not read; absent where both read or are absent. */
+  problem: Schema.optionalKey(Schema.String)
+})
+
+/** Every replay of one case the campaign store holds, newest first. */
+export const CaseReplays = Schema.Struct({
+  caseKey: Schema.String,
+  replays: Schema.Array(CaseReplay)
 })
 
 /** An on-demand collector to run on one cell, addressed as the study lists it, and the case result it lands under. */
@@ -2007,6 +2048,12 @@ export class CampaignGroup extends HttpApiGroup.make("campaign")
     success: CampaignCaseView
   })
     .annotate(OpenApi.Description, "One case ref's runs in an environment: each lane's results of it and its sub-cases in full."))
+  .add(HttpApiEndpoint.get("caseReplays", "/campaign-replays", {
+    /** The case's key: the name of the bundle directory each of its cells is written under. */
+    query: { case: Schema.String },
+    success: CaseReplays
+  })
+    .annotate(OpenApi.Description, "Every replay of one case (`case`: its key) the campaign store holds, newest first: its campaign, run, lane, lines, and its bundle's media report and document's media."))
   .add(HttpApiEndpoint.get("campaignCaseSource", "/campaign-cases/source", {
     /** The campaign case id, `<ref> [<sub-case>]`. */
     query: { case: Schema.String },

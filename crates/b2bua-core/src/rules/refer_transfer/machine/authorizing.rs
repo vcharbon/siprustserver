@@ -33,6 +33,7 @@ fn to_bare_uri(refer_to: &str) -> Result<String, relay::UnreadableAddress> {
             field: "refer_to",
             value: refer_to.to_string(),
             reason: err.reason,
+            past: None,
         })
 }
 
@@ -46,6 +47,7 @@ fn decided_uri(new_refer_to: &str) -> Result<String, relay::UnreadableAddress> {
             field: "new_refer_to",
             value: new_refer_to.to_string(),
             reason: err.reason,
+            past: None,
         })
 }
 
@@ -54,20 +56,26 @@ fn decided_uri(new_refer_to: &str) -> Result<String, relay::UnreadableAddress> {
 /// watchdogs and clear the slice — the same terminal shape a `/call/refer` denial
 /// takes. The call itself survives; only the transfer is abandoned.
 fn refuse_transfer(ctx: &RuleContext, field: &str, reason: &str) -> Option<RuleHandleResult> {
+    let phrase = format!("Unreadable Transfer Target ({field})");
+    refuse_transfer_with(ctx, (502, &phrase), RuleDiagnostic::unreadable(field, reason))
+}
+
+/// [`refuse_transfer`] whose NOTIFY tells the referrer `status` and `phrase`,
+/// the engine told `diagnostic`.
+fn refuse_transfer_with(
+    ctx: &RuleContext,
+    (status, phrase): (u16, &str),
+    diagnostic: RuleDiagnostic,
+) -> Option<RuleHandleResult> {
     let st = state(ctx)?;
     let mut actions = Vec::new();
-    actions.push(notify(
-        st,
-        SUB_STATE_TERMINATED_NORESOURCE,
-        502,
-        &format!("Unreadable Transfer Target ({field})"),
-    ));
+    actions.push(notify(st, SUB_STATE_TERMINATED_NORESOURCE, status, phrase));
     actions.extend([
         RuleAction::cancel(TimerKey::call(call::TimerType::ReferSubscriptionExpiry)),
         RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),
         RuleAction::SetTransfer { state: None },
     ]);
-    Some(RuleHandleResult::new(actions).with_diagnostic(RuleDiagnostic::unreadable(field, reason)))
+    Some(RuleHandleResult::new(actions).with_diagnostic(diagnostic))
 }
 
 /// Read the `reject`/`error` reject code+reason from the internal-event payload.
@@ -133,11 +141,13 @@ pub(super) fn http_reject() -> RuleDefinition {
     }
 }
 
-/// transfer-http-allow — `/call/refer` authorized → create C leg. An
+/// transfer-http-allow — `/call/refer` authorized → create C leg, on the home
+/// the destination names, else the REFER's leg's (ADR-0080 §1). An
 /// authorization naming a target no reader accepts (unreadable Refer-To,
-/// out-of-range port) takes the same terminal path as a denial rather than
-/// dialing a fabricated address — hence the second transition edge and the
-/// NOTIFY/guard-timer effects.
+/// out-of-range port) or a home no home of the node bears (NOTIFY 503) takes
+/// the same terminal path as a denial rather than dialing a fabricated
+/// address — hence the second transition edge and the NOTIFY/guard-timer
+/// effects.
 pub(super) fn http_allow() -> RuleDefinition {
     sm_rule! {
         id: "transfer-http-allow",
@@ -183,6 +193,18 @@ pub(super) fn http_allow() -> RuleDefinition {
             let new_refer_to = payload.get("new_refer_to").and_then(|v| v.as_str()).map(str::to_string);
             let header_updates = parse_header_updates(payload);
             let header_adds = b2bua_sdk::header_update::payload_adds(payload.get("update_headers"));
+            let stated_home = payload.get("destination").and_then(|d| d.get("home")).and_then(|v| v.as_str());
+            let referrer = std::iter::once(ctx.call.a_leg())
+                .chain(ctx.call.b_legs())
+                .find(|leg| leg.leg_id == st.referrer_leg_id)
+                .and_then(|leg| leg.home.as_deref());
+            let Ok(home) = relay::transfer_home(ctx.config, stated_home, referrer) else {
+                return refuse_transfer_with(
+                    ctx,
+                    (503, "Service Unavailable"),
+                    RuleDiagnostic::unknown("destination.home", "names no home this node serves"),
+                );
+            };
 
             // Held SDP from A's INVITE snapshot (preserves codecs, port 0,
             // a=inactive). No profile → drop the body.
@@ -193,7 +215,7 @@ pub(super) fn http_allow() -> RuleDefinition {
                 sip_message::build_held_sdp_from_profile(
                     &profile,
                     &sip_message::BuildHeldSdpOptions {
-                        local_ip: ctx.config.sip_local_ip.clone(),
+                        local_ip: ctx.config.home_address(home.as_deref()).0.to_string(),
                         now_ms: ctx.now_ms,
                     },
                 )
@@ -223,6 +245,7 @@ pub(super) fn http_allow() -> RuleDefinition {
 
             ok(vec![
                 RuleAction::CreateLeg {
+                    home,
                     destination: (host, port),
                     new_ruri: Some(effective),
                     new_from: None,

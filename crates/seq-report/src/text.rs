@@ -8,6 +8,7 @@
 //! under the line so the file is self-contained. The views table and the
 //! disagreements list close the file, mirroring the HTML report.
 
+use crate::plane;
 use crate::views::{disagreements, views_table, ViewChange};
 use crate::{format_relative, Item, RowKind, SeqDoc, SeqRow};
 
@@ -24,16 +25,18 @@ pub fn render_global_txt(doc: &SeqDoc) -> String {
     out.push_str(&format!("  Unified sequence: {}\n", doc.title));
     out.push_str(&format!("  Status: {}\n", if doc.passed { "PASS" } else { "FAIL" }));
     out.push_str(&format!("  Lanes: {}\n", lane_line(doc)));
-    // The HTTP count and legend entry appear only where the doc has the plane,
-    // so a SIP-only timeline renders as before.
+    // The HTTP and media counts and legend entries appear only where the doc
+    // has the plane, so a SIP-only timeline renders as before.
     let http = count(doc, |k| matches!(k, RowKind::Http { .. }));
+    let media = count(doc, |k| matches!(k, RowKind::Media { .. }));
     out.push_str(&format!(
-        "  Rows: {}  (sip={}, repl={}, lifecycle={}{})\n",
+        "  Rows: {}  (sip={}, repl={}, lifecycle={}{}{})\n",
         doc.rows.len(),
         count(doc, |k| matches!(k, RowKind::Sip { .. })),
         count(doc, |k| matches!(k, RowKind::Repl { .. })),
         count(doc, |k| matches!(k, RowKind::Lifecycle)),
         if http > 0 { format!(", http={http}") } else { String::new() },
+        if media > 0 { format!(", media={media}") } else { String::new() },
     ));
     if !doc.views.is_empty() {
         out.push_str(&format!("  View changes: {}\n", doc.views.len()));
@@ -56,6 +59,9 @@ pub fn render_global_txt(doc: &SeqDoc) -> String {
     );
     if http > 0 {
         out.push_str(" · [HTTP] exchange");
+    }
+    if media > 0 {
+        out.push_str(" · [RTP ] stream event");
     }
     out.push('\n');
     out.push_str(&"-".repeat(SEP_WIDTH));
@@ -175,20 +181,34 @@ fn render_row(out: &mut String, row: &SeqRow, base: i64, doc: &SeqDoc) {
             ));
             out.push('\n');
         }
-        RowKind::Sip { delivered } | RowKind::Repl { delivered } | RowKind::Http { delivered } => {
+        RowKind::Sip { .. }
+        | RowKind::Repl { .. }
+        | RowKind::Http { .. }
+        | RowKind::Media { .. } => {
             let plane = match row.kind {
                 RowKind::Sip { .. } => "SIP ",
                 RowKind::Http { .. } => "HTTP",
                 RowKind::Repl { .. } => "REPL",
+                RowKind::Media { .. } => "RTP ",
                 RowKind::Lifecycle => unreachable!(),
             };
             let from = lane_label(doc, &row.from);
             let to = row.to.as_deref().map(|t| lane_label(doc, t)).unwrap_or_else(|| "?".into());
             // The socket tag disambiguates which connection a repl frame rode —
             // so a frame "lost to b2" is legible as a different (defunct) socket
-            // than the live one collapsed on the same lane.
-            let conn = row.conn.as_deref().map(|c| format!(" {c}")).unwrap_or_default();
-            let undelivered = if delivered { "" } else { "  ✗ [LOST IN TRANSIT]" };
+            // than the live one collapsed on the same lane. A media row's label
+            // names its stream already.
+            let conn = row
+                .conn
+                .as_deref()
+                .filter(|_| !matches!(row.kind, RowKind::Media { .. }))
+                .map(|c| format!(" {c}"))
+                .unwrap_or_default();
+            let undelivered = match plane::media_fate_note(row.kind) {
+                Some((mark, words)) => format!("  {mark} [{words}]"),
+                None if plane::reached(row.kind) => String::new(),
+                None => "  ✗ [LOST IN TRANSIT]".to_string(),
+            };
             out.push_str(&format!(
                 "[{ts}] [{plane}] {from} -> {to}  {}{conn}{undelivered}\n",
                 row.label,

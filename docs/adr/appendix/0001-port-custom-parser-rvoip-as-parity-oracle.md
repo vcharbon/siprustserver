@@ -160,6 +160,24 @@ A request with a To-tag carries what hops added to its dialog's lines, so it
 meets no bound of its own: a body already reaches the datagram, so a bound on it
 would not lower what a party can spend on the proxy's memo.
 
+The INVITE a worker dials is a new request, and its next hop reads it at first
+ingress: the worker holds the lines it mints to the same bound. A line a decision
+states fits it, or is left out and handed back. The Call-ID derived from the
+caller's fits it, or gives way to one the worker mints. The From and To fit it as
+the worker writes them, in angle brackets, the From under the tag the worker draws
+(RFC 3261 §8.1.1.3). One that does not fit, stated or relayed, dials no leg, and the
+caller gets its final: the bare 503 of ADR-0022 X3 on the first route, as on a
+failover. A stated one is never replaced by the relayed one (`relay::identity_line`).
+The head of the INVITE as it leaves, its start line, the lines of the caller relayed,
+a decision's, the worker's own and the lines the call's stated headers stamp on it,
+fits the bound on lines as the reader counts them, or the INVITE dials no leg either
+(`relay::dialled_head`, `stated_headers::held_as_stamped`), the adds a decision states
+counted with the rest: they are never left out to fit. Behind the front proxy that bound does not apply: the proxy reads
+what a worker sends with room. A caller's own text can take an INVITE past the head's
+bound or a From or To past its line's, so such a refusal is counted under its reason in
+`b2bua_legs_not_dialled_total` (`head_lines`, `identity_line`) and logs nothing per
+call (`relay::past_bound`).
+
 **The room** (`max_*`) is what every read of the wire is held to. A line and a
 Request-URI are bounded by the datagram, 65,535 bytes: a hop adds `received` and
 `rport`, a To-tag, and lines a worker writes from a party's values, its Via and

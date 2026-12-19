@@ -8,6 +8,8 @@ use call::TxnTimeoutKind;
 use sip_message::{Method, SipHeader, SipMessage};
 use tokio::time::Instant;
 
+use crate::layer::HomeId;
+
 /// A deduplicated/processed event for the upstream router. The peer address is
 /// a `SocketAddr` (sip-net's everywhere-`SocketAddr` convention, ADR-0005).
 #[derive(Debug, Clone)]
@@ -16,6 +18,13 @@ pub enum TransactionEvent {
     Message {
         message: Box<SipMessage>,
         src: SocketAddr,
+        /// The home the message arrived on: the local address a request's
+        /// answers leave from, the one a response's request left from
+        /// (ADR-0079). A datagram handed back keeps the home its re-offer
+        /// names ([`TransactionLayer::reoffer_on`](crate::TransactionLayer::reoffer_on)),
+        /// [`HomeId::FIRST`] when re-offered with none
+        /// ([`TransactionLayer::reoffer`](crate::TransactionLayer::reoffer)).
+        home: HomeId,
         /// A response: whether it matched a client transaction at dispatch — one
         /// this node sent and this layer answers for, ACKing a non-2xx INVITE
         /// final itself (RFC 3261 §17.1.1.3). A CANCEL response never matches
@@ -58,6 +67,10 @@ pub enum TransactionEvent {
         /// the 487 to the INVITE alike: the tag the INVITE's UAS transaction
         /// had bound, or pinned for it here. `None` only when none could be.
         to_tag: Option<String>,
+        /// The home of the INVITE's transaction, the one its CANCEL arrived
+        /// on: the release of held answers names it
+        /// ([`TransactionLayer::release_cancel_on`](crate::TransactionLayer::release_cancel_on)).
+        home: HomeId,
     },
     /// A client transaction's Timer B/F (or the configured out-of-dialog
     /// INVITE bound, default 158 s) fired with no final response — the
@@ -108,12 +121,13 @@ pub enum TransactionEvent {
     /// B2BUA's acting-backup self-release (ADR-0014) keys on it to shed its live
     /// takeover copy without polling.
     CallQuiesced { call_ref: String },
-    /// A Call-ID passed its message budget (ADR-0063 §4,
-    /// [`TransactionConfig::call_id_budget`](crate::TransactionConfig)): the
-    /// layer sends nothing under it and drops what arrives under it, until
-    /// no transaction of it lives and 64·T1 passed since the last message
-    /// it dropped. Told once per trip; the consumer ends every call holding
-    /// the Call-ID.
+    /// A Call-ID passed its message budget on a home (ADR-0063 §4,
+    /// ADR-0079, [`TransactionConfig::call_id_budget`](crate::TransactionConfig)):
+    /// the layer sends nothing under it from that home and drops what arrives
+    /// under it there, until no transaction of it on that home lives and
+    /// 64·T1 passed since the last message it dropped. Told once per trip;
+    /// the consumer ends every call holding the Call-ID on the home the trip
+    /// names.
     CallIdBudgetTripped(CallIdBudgetTrip),
 }
 
@@ -122,6 +136,9 @@ pub enum TransactionEvent {
 pub struct CallIdBudgetTrip {
     /// The Call-ID muted.
     pub call_id: String,
+    /// The home whose budget of the Call-ID tripped (ADR-0079): the Call-ID
+    /// is muted there alone, its calls of another home untouched.
+    pub home: HomeId,
     /// The From-tags of the tagless INVITEs that opened a server transaction
     /// under it: each names an incoming leg by Call-ID and From-tag. At most
     /// a few.
@@ -131,16 +148,18 @@ pub struct CallIdBudgetTrip {
 }
 
 impl TransactionEvent {
-    /// The response `resp` received from `src`, its datagram its own image.
+    /// The response `resp` received from `src` on `home`, its datagram its
+    /// own image.
     pub(crate) fn response(
         resp: sip_message::SipResponse,
-        src: SocketAddr,
+        (src, home): (SocketAddr, HomeId),
         matched_client_txn: bool,
     ) -> Self {
         let datagram = resp.image().clone();
         TransactionEvent::Message {
             message: Box::new(SipMessage::Response(resp)),
             src,
+            home,
             matched_client_txn,
             datagram,
             opened_at: None,

@@ -307,6 +307,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                 let leg_body = fold.leg_body(ctx);
                 let attempt = fold.attempt(call::AttemptCause::Reroute, payload);
                 actions.push(RuleAction::CreateLeg {
+                    home: fold.home,
                     destination: fold.destination,
                     new_ruri: fold.new_ruri,
                     new_from: fold.new_from,

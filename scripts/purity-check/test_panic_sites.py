@@ -794,6 +794,31 @@ class Report(Case):
         self.assertIn("# a (shell): 2 sites in 1 files", out)
         self.assertIn("crates/a/src/lib.rs 2\n", out)
 
+    EXEMPT = ("pub fn f() {}\n"
+              "#[expect(\n    clippy::disallowed_methods,\n    reason = \"the WHO start\"\n)]\n"
+              "pub fn start() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
+              "#[expect(clippy::indexing_slicing, reason = \"bounded above\")]\n"
+              "pub fn first(v: &[u8; 2]) -> u8 {\n    v[0]\n}\n")
+
+    def test_report_lists_each_reasoned_expect_of_a_listed_method_in_a_tiered_or_paused_crate(self):
+        ws = Workspace()
+        self.addCleanup(ws.tmp.cleanup)
+        ws.crate("a", "shell", lib=self.EXEMPT.replace("WHO", "shell's"))
+        ws.crate("b", lib=self.EXEMPT.replace("WHO", "paused member's"), clock="paused")
+        ws.crate("c", lib=self.EXEMPT.replace("WHO", "free member's"))
+        ws.write("crates/a/tests/it.rs", self.EXEMPT.replace("WHO", "test's"))
+        ws.write("panic-sites.allow", HEADER)
+        ws.commit()
+        rc, out = self.check(ws, [], "--report")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("# expect crates/a/src/lib.rs:2 clippy::disallowed_methods: "
+                      "the shell's start\n", out)
+        self.assertIn("# expect crates/b/src/lib.rs:2 clippy::disallowed_methods: "
+                      "the paused member's start\n", out)
+        self.assertNotIn("free member's", out)
+        self.assertNotIn("test's", out)
+        self.assertNotIn("bounded above", out)
+
 
 @unittest.skipUnless(shutil.which("cargo"), "no cargo")
 class RealPass(Case):
@@ -827,8 +852,9 @@ class RealPass(Case):
         ws.commit()
         rc, out = ws.run(SCRIPT, "--report")
         self.assertEqual(rc, 0, out)
-        # The `HashMap` the signature names is a site of its own.
-        self.assertIn("crates/a/src/lib.rs 9\n", out)
+        # The `HashMap` the signature names is a site of its own, and so is
+        # `Instant`, the type the clock read names, beside the read.
+        self.assertIn("crates/a/src/lib.rs 10\n", out)
         self.assertNotIn("does not refer to", out)
 
     HIDDEN = (
@@ -932,6 +958,98 @@ class RealPass(Case):
                              "{\n    sip_message::parser::custom::CustomParser::built()\n}\n")
         rc, out = clean.run(SCRIPT)
         self.assertEqual(rc, 0, out)
+
+    # Four reads of the system clock (lines 2, 5, 8, 11), one more under its
+    # reasoned `#[expect]` (line 15), a time taken as a parameter, and a
+    # type of the crate's own named `Instant`.
+    READS = ("pub fn started() -> std::time::Instant {\n    std::time::Instant::now()\n}\n"
+             "pub fn waited(at: std::time::Instant) -> std::time::Duration {\n"
+             "    at.elapsed()\n}\n"
+             "pub fn stamped() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
+             "pub fn aged(at: std::time::SystemTime) -> Option<std::time::Duration> {\n"
+             "    at.elapsed().ok()\n}\n"
+             "#[expect(clippy::disallowed_methods, reason = \"the process's start\")]\n"
+             "pub fn start() -> std::time::SystemTime {\n"
+             "    std::time::SystemTime::now()\n}\n"
+             "pub fn given(at: std::time::SystemTime) -> std::time::SystemTime {\n    at\n}\n"
+             "pub struct Instant;\nimpl Instant {\n    pub fn now() -> Self {\n        Instant\n"
+             "    }\n}\npub fn own() -> Instant {\n    Instant::now()\n}\n")
+
+    def clocks(self, tiered_lib, untiered_lib, clock="paused"):
+        ws = Workspace()
+        self.addCleanup(ws.tmp.cleanup)
+        ws.crate("a", "shell", lib=tiered_lib)
+        ws.crate("b", lib=untiered_lib, clock=clock)
+        with open(REAL_CLIPPY_TOML) as f:
+            ws.write("clippy.toml", f.read())
+        ws.write("panic-sites.allow", HEADER)
+        ws.commit()
+        return ws
+
+    def test_a_read_of_the_system_clock_is_a_site_of_a_shell_crate(self):
+        ws = self.clocks(self.READS, "pub fn f() {}\n", clock=None)
+        rc, out = ws.run(SCRIPT, "--report")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("crates/a/src/lib.rs 4\n", out)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("crates/a/src/lib.rs has 4 sites (4 system-clock), budget 0", out)
+        self.assertIn("tokio's clock", out)
+
+    def test_an_untiered_member_on_a_paused_clock_reads_none_but_under_its_expect(self):
+        ws = self.clocks(ZERO + "pub fn f() {}\n", self.READS)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 1, out)
+        for line in (2, 5, 8, 11):
+            self.assertIn(f"crates/b/src/lib.rs:{line}:", out)
+        self.assertNotIn("crates/b/src/lib.rs:15:", out)
+        self.assertIn("runs on a paused clock", out)
+
+    def test_a_thread_sleep_of_a_member_on_a_paused_clock_is_a_read_of_the_system_clock(self):
+        nap = "pub fn nap() {\n    std::thread::sleep(std::time::Duration::from_millis(1));\n}\n"
+        ws = self.clocks(ZERO + "pub fn f() {}\n", nap)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("crates/b/src/lib.rs:2:", out)
+        self.assertIn("runs on a paused clock", out)
+
+    # A crate-root `allow` (line 1), an item's `allow` (line 2) and a
+    # `cfg_attr` expect (line 6) of the lint that lists the clock reads, and
+    # an `allow` of a lint an untiered member is not held to (line 10).
+    CLOCK_HIDDEN = ("#![allow(clippy::disallowed_methods)]\n"
+                    "#[allow(clippy::disallowed_methods)]\n"
+                    "pub fn a() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
+                    "#[cfg_attr(all(), expect(clippy::disallowed_methods, reason = \"the start\"))]\n"
+                    "pub fn b() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
+                    "#[allow(clippy::unwrap_used)]\n"
+                    "pub fn c(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\n")
+
+    def test_no_attribute_hides_a_clock_read_of_a_member_on_a_paused_clock(self):
+        ws = self.clocks(ZERO + "pub fn f() {}\n", self.CLOCK_HIDDEN)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 1, out)
+        for line in (1, 2, 6):
+            self.assertIn(f"crates/b/src/lib.rs:{line}: ", out)
+        self.assertNotIn("crates/b/src/lib.rs:10:", out)
+
+    def test_no_cfg_keeps_a_clock_read_of_a_member_on_a_paused_clock_out_of_the_pass(self):
+        release = ("#[cfg(not(debug_assertions))]\n"
+                   "pub fn a() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n")
+        ws = self.clocks(ZERO + "pub fn f() {}\n", release)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("crates/b/src/lib.rs:1: `cfg(not(debug_assertions))` keeps code out", out)
+
+    def test_an_untiered_member_that_states_no_clock_is_not_counted(self):
+        ws = self.clocks(ZERO + "pub fn f() {}\n", self.READS, clock=None)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_clock_other_than_paused_is_refused(self):
+        ws = self.clocks(ZERO + "pub fn f() {}\n", "pub fn f() {}\n", clock="real")
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("b declares clock `real`", out)
 
 if __name__ == "__main__":
     unittest.main()

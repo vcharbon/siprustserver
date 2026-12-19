@@ -45,7 +45,7 @@ pub enum Rides<'a> {
 
 /// Where a description stands in the offer/answer exchange of its dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Carried {
+pub enum Carried {
     /// In the initial INVITE or its provisionals and final: the first in a
     /// dialog opens the session; a later one continues it.
     Opening,
@@ -61,7 +61,7 @@ pub(super) enum Carried {
     /// in place repeats on what the peer holds instead, wherever it stands.
     Answering,
     /// Outside any exchange: a method that negotiates nothing
-    /// ([`Exchange::negotiates`]), or a response of 300 or more, which
+    /// (`Exchange::negotiates`), or a response of 300 or more, which
     /// describes capabilities (RFC 3261 §13.2.1 / §21.4.26): left as written,
     /// recorded nowhere.
     Outside,

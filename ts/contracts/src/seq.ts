@@ -7,9 +7,9 @@
  * never the canonical sorted formatter — so every type here carries an ordered
  * builder that lays its keys out the way Rust declares them.
  *
- * `RowKind` is an externally tagged Rust enum: the three arrow planes ride as
- * `{"sip":{"delivered":…}}` / `{"repl":{…}}` / `{"http":{…}}` and the lifecycle
- * band as the bare string `"lifecycle"`.
+ * `RowKind` is an externally tagged Rust enum: the arrow planes ride as
+ * `{"sip":{"delivered":…}}` / `{"repl":{…}}` / `{"http":{…}}` / `{"media":{…}}`
+ * and the lifecycle band as the bare string `"lifecycle"`.
  */
 import * as Schema from "effect/Schema"
 import { nullable } from "./serde.js"
@@ -41,18 +41,35 @@ export interface ReplRow extends Schema.Schema.Type<typeof ReplRow> {}
 export const HttpRow = Schema.Struct({ http: Schema.Struct({ delivered: Schema.Boolean }) })
 export interface HttpRow extends Schema.Schema.Type<typeof HttpRow> {}
 
+/**
+ * What became of the packet of a media row: delivered, lost by the network's loss model,
+ * refused by the sender's send or the taker's inbox, sent toward a taker released within the
+ * grace a recording gives a call's last packets, or of no fate seen (still in transit, or seen
+ * at one point only, as a capture sees every packet).
+ */
+export const MediaFate = Schema.Literals(["delivered", "lost", "refused", "released", "inFlight"])
+export type MediaFate = typeof MediaFate.Type
+
+/** One event of an RTP stream, with the fate of its packet. */
+export const MediaRow = Schema.Struct({ media: Schema.Struct({ fate: MediaFate }) })
+export interface MediaRow extends Schema.Schema.Type<typeof MediaRow> {}
+
 /** An operator/chaos event — rendered as a full-width band, not an arrow. */
 export const LifecycleRow = Schema.Literal("lifecycle")
 export type LifecycleRow = typeof LifecycleRow.Type
 
 /** Which plane a row belongs to. */
-export const RowKind = Schema.Union([SipRow, ReplRow, HttpRow, LifecycleRow])
+export const RowKind = Schema.Union([SipRow, ReplRow, HttpRow, MediaRow, LifecycleRow])
 export type RowKind = typeof RowKind.Type
 
-/** Whether a message-plane row was observed delivered; a lifecycle band has no delivery. */
+/**
+ * Whether a message-plane row was observed delivered; a lifecycle band, and a media row of
+ * no fate seen, have no delivery.
+ */
 export const rowDelivered = (kind: RowKind): boolean | undefined => {
   if (kind === "lifecycle") return undefined
   if ("sip" in kind) return kind.sip.delivered
+  if ("media" in kind) return kind.media.fate === "inFlight" ? undefined : kind.media.fate === "delivered"
   return "http" in kind ? kind.http.delivered : kind.repl.delivered
 }
 

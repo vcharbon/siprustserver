@@ -7,12 +7,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use layer_harness::{Channel, NetworkTag, Recorder};
 use sip_net_testkit::{audit_wire_entries, RfcFinding, SignalingNetworkEvent};
 
 use super::dialog_gate::{render_dialog_panic, surviving_verdicts};
 use super::failure_dump::Judges;
+use super::media_gate::{media_gate, MediaSetup};
+use super::run_shared::RunShared;
 use super::waiver::{apply_waivers, WaiverState};
 use crate::report::wire::facets;
 
@@ -28,8 +31,15 @@ pub(super) fn addr_names(recorder: &Recorder) -> HashMap<SocketAddr, String> {
         .collect()
 }
 
+/// The addresses of the lanes the harness bound as SUT
+/// (`NetworkTag::Core`).
+pub(super) fn sut_addrs(recorder: &Recorder) -> HashSet<SocketAddr> {
+    let lanes = recorder.snapshot().lanes.into_iter();
+    lanes.filter(|l| l.network == NetworkTag::Core).map(|l| l.addr).collect()
+}
+
 /// The names of the lanes the harness bound as SUT (`NetworkTag::Core`).
-fn sut_names(recorder: &Recorder) -> HashSet<String> {
+pub(super) fn sut_names(recorder: &Recorder) -> HashSet<String> {
     recorder
         .snapshot()
         .lanes
@@ -120,7 +130,7 @@ pub(super) fn rfc_hard_gate_findings(
         Some(n) if !n.is_empty() => n.clone(),
         _ => addr.to_string(),
     };
-    let waived = apply_waivers(findings, events, waivers, &names, &sut_names(recorder));
+    let waived = apply_waivers(findings, &entries, waivers, &names, &sut_names(recorder));
     let gating = waived
         .gating
         .into_iter()
@@ -158,10 +168,12 @@ pub(super) fn render_rfc_panic(name: &str, findings: &[GatedFinding]) -> String 
 /// [`Harness`](super::Harness) is dropped WITHOUT `finish`. `finish` runs the
 /// gate inline and disarms this; a harness left to drop (or whose scenario
 /// forgot to `finish`) still gets the same mandatory check. On Drop, if still
-/// armed and the test is not already unwinding, it computes the cross-message
-/// (cseq) findings over the recorded channel and `panic!`s on any — failing the
-/// test. Only the cseq rules run here (the structural layer-close anomalies are
-/// NOT consulted), so timeout / reap / stall fixtures are not gated. The
+/// armed and the test is not already unwinding, it computes the dialog
+/// verdicts, the cross-message (cseq) findings and the media findings over the
+/// recorded channel, then the listener judgement of the run's voices, and
+/// `panic!`s on any gating one — failing the test. The
+/// structural layer-close anomalies are NOT consulted, so timeout / reap /
+/// stall fixtures are not gated. The
 /// `!std::thread::panicking()` guard prevents a double-panic when the test is
 /// already failing.
 pub(super) struct CseqGate {
@@ -176,6 +188,11 @@ pub(super) struct CseqGate {
     recorder: Recorder,
     /// The dialog judges of the harness's UAs: their verdicts gate here too.
     judges: Judges,
+    /// What the media rules check the run with: they gate here too.
+    media: MediaSetup,
+    /// What the run shares with its agents: what each listener heard gates
+    /// here too.
+    shared: Arc<RunShared>,
 }
 
 impl CseqGate {
@@ -185,8 +202,10 @@ impl CseqGate {
         waivers: Rc<RefCell<Vec<WaiverState>>>,
         recorder: Recorder,
         judges: Judges,
+        media: MediaSetup,
+        shared: Arc<RunShared>,
     ) -> Self {
-        Self { name, channel, armed: Cell::new(true), waivers, recorder, judges }
+        Self { name, channel, armed: Cell::new(true), waivers, recorder, judges, media, shared }
     }
 
     pub(super) fn disarm(&self) {
@@ -218,6 +237,26 @@ impl Drop for CseqGate {
         };
         if !findings.is_empty() {
             panic!("{}", render_rfc_panic(&self.name, &findings));
+        }
+        let media = {
+            let waivers = self.waivers.borrow();
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let events = self.channel.snapshot();
+                let checked = (self.media.checked(), self.shared.voices().measure_quality());
+                media_gate(&self.recorder, &events, checked, &waivers)
+                    .and_then(|m| m.failure(&self.name))
+            }))
+            .unwrap_or_default()
+        };
+        if let Some(failure) = media {
+            panic!("{failure}");
+        }
+        let misheard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.shared.voices().misheard_failure(&self.name, &self.waivers.borrow())
+        }))
+        .unwrap_or_default();
+        if let Some(failure) = misheard {
+            panic!("{failure}");
         }
     }
 }

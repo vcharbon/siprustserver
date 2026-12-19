@@ -13,6 +13,7 @@ use call::{TxnKind, TxnTimeoutKind};
 use sip_retransmit::Ladder;
 
 use super::copies::{Copies, FinalCopies};
+use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Lifetime;
 
@@ -160,13 +161,17 @@ pub(super) enum CancelWire {
     Sent,
 }
 
+/// What held answers to a CANCEL are released by: the INVITE's Call-ID,
+/// From-tag and CSeq number, and the home of its transaction.
+pub(super) type HeldAs = (String, String, u32, HomeId);
+
 /// The answers to a CANCEL an INVITE server transaction holds: the CANCEL's
 /// 200 and the INVITE's 487, each as it leaves and where.
 pub(super) struct UnsentCancel {
     pub(super) cancel_ok: Option<(Bytes, SocketAddr)>,
     pub(super) terminated: Option<(Bytes, SocketAddr)>,
     /// The key the transaction is held under in `Owner::held_cancels`.
-    pub(super) held_as: (String, String, u32),
+    pub(super) held_as: HeldAs,
     /// The INVITE is still active, its 487 not yet its final: the release
     /// says whether it ends with it
     /// ([`TransactionConfig::consumer_ends_cancelled_reinvite`](crate::TransactionConfig)).
@@ -228,6 +233,7 @@ pub(super) struct NewTransaction {
     pub(super) incarnation_mark: Option<String>,
     pub(super) state: TxnState,
     pub(super) destination: Option<SocketAddr>,
+    pub(super) home: HomeId,
 }
 
 impl Transaction {
@@ -251,6 +257,7 @@ impl Transaction {
             incarnation_mark: head.incarnation_mark,
             state: head.state,
             destination: head.destination,
+            home: head.home,
             created_at: tokio::time::Instant::now(),
             uas_to_tag: None,
             final_to_tag: None,
@@ -386,6 +393,10 @@ pub(super) struct Transaction {
     /// server transaction, its request's response target (RFC 3261 §18.2.2)
     /// fixed when it opened.
     pub(super) destination: Option<SocketAddr>,
+    /// The home everything it sends leaves from: a server transaction's, the
+    /// one its request arrived on; a client transaction's, the one its request
+    /// was sent on (ADR-0079). It does not key the transaction.
+    pub(super) home: HomeId,
     /// The instant this transaction entered the map — its first send, its
     /// admission or its seed: the origin the client INVITE bound is measured
     /// from (`rearm_invite_bound`). When the transaction leaves is its

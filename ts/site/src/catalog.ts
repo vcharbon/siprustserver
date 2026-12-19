@@ -19,6 +19,7 @@ import { Effect, Layer, Schema } from "effect"
 import * as Context from "effect/Context"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
+import { bundleReport } from "./bundle-media.ts"
 import { ViewerConfig } from "./config.ts"
 import { type MockAnswers, mockAnswersOf } from "./ledger-view.ts"
 import * as FlowsWalk from "./flows-walk.ts"
@@ -119,11 +120,17 @@ export interface RunSummary {
 }
 
 export interface RunDetail extends RunSummary {
+  /** The bundle directory with its links resolved. */
+  readonly bundle: string
   readonly pivot: unknown
   readonly timing: unknown
   readonly runConfig: unknown
   /** Verbatim `recording/<leg>.jsonl` contents, keyed by leg. */
   readonly recording: Readonly<Record<string, string>>
+  /** The bundle's media report (`media.json`); absent where it holds none (`bundle-media.ts`). */
+  readonly media?: unknown
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  readonly mediaProblem?: string
 }
 
 /**
@@ -150,6 +157,8 @@ export interface Interface {
   ) => Effect.Effect<CaseSourceWindow, NotFound>
   readonly listRuns: Effect.Effect<readonly RunSummary[]>
   readonly readRun: (id: string) => Effect.Effect<RunDetail, NotFound>
+  /** The bundle directory of the run {@link Interface.readRun} reads by `id`; nothing of it read. */
+  readonly runDir: (id: string) => Effect.Effect<string, NotFound>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/site/Catalog") {}
@@ -615,12 +624,19 @@ export const layer = Layer.effect(
         }))
     })
 
-    const readRun = Effect.fn("Catalog.readRun")(function*(id: string) {
+    const locateRun = Effect.fn("Catalog.locateRun")(function*(id: string) {
       const locations = yield* locateRuns()
       const location = locations.find(
         (entry) => `${entry.rootId}${ID_SEPARATOR}${entry.runId}` === id
       )
       if (location === undefined) return yield* new NotFound({ id })
+      return location
+    })
+
+    const runDir = (id: string) => Effect.map(locateRun(id), (location) => location.dir)
+
+    const readRun = Effect.fn("Catalog.readRun")(function*(id: string) {
+      const location = yield* locateRun(id)
       const files = yield* legFiles(location.dir)
       const recording: Record<string, string> = {}
       for (const file of files) {
@@ -635,16 +651,18 @@ export const layer = Layer.effect(
         runId: location.runId,
         caseKey: asString(caseBlock(pivot)["id"], location.runId),
         path: location.dir,
+        bundle: yield* fs.realPath(location.dir).pipe(Effect.orElseSucceed(() => location.dir)),
         legs: Object.keys(recording),
         verdict: yield* readJson(path.join(location.dir, "verdict.json")),
         pivot,
         timing: yield* readJson(path.join(location.dir, "timing.json")),
         runConfig: yield* readJson(path.join(location.dir, "run-config.json")),
-        recording
+        recording,
+        ...(yield* bundleReport(location.dir).pipe(Effect.provideService(FileSystem, fs)))
       } satisfies RunDetail
     })
 
-    return Service.of({ listCases, readCase, readCaseSource, readCaseSourceLegs, listRuns, readRun })
+    return Service.of({ listCases, readCase, readCaseSource, readCaseSourceLegs, listRuns, readRun, runDir })
   })
 )
 

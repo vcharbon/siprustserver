@@ -1,0 +1,32 @@
+[package]
+name = "sip-mux"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The SIP datagram multiplexer of the test tools: a few fixed endpoints shared by many concurrent calls, each datagram handed to its call by its Call-ID, then by the correlation key a new leg carries, else counted as an orphan; the keys and Call-IDs of an ended call held back, the late finals and retransmissions it draws answered. A SignalingNetwork per call, over real UDP or the simulated network under a paused clock. Test support: no production binary links it."
+
+[package.metadata.ha]
+side = "aware"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+metric-catalogue = { path = "../metric-catalogue" }
+metric-values = { path = "../metric-values" }
+regex = { workspace = true }
+rfc-rules = { path = "../rfc-rules" }
+scenario-harness = { path = "../scenario-harness" }
+sip-clock = { path = "../sip-clock" }
+sip-message = { path = "../sip-message", features = ["sniff"] }
+sip-net = { path = "../sip-net" }
+sip-net-testkit = { path = "../sip-net-testkit" }
+tokio = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+layer-harness = { path = "../layer-harness" }
+sip-clock = { path = "../sip-clock", features = ["testkit"] }
+tokio = { workspace = true, features = ["test-util"] }

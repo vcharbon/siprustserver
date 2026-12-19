@@ -21,7 +21,8 @@ fn lane_at(scenario: &RecordedScenario, addr: SocketAddr) -> (Vec<String>, Netwo
 }
 
 /// Alice sends an OPTIONS for bob through a SUT bound at port 0, which answers
-/// 480 to its source; a fixture peer sits bound at port 0 too. Each address
+/// 480 to its source; a fixture peer and a media bind sit bound at port 0
+/// too. Each address
 /// handed back is the OS's port, each lane is recorded there under its own
 /// name, and the OPTIONS is on the trace to the SUT.
 #[tokio::test]
@@ -37,10 +38,13 @@ async fn a_sut_bound_at_port_zero_is_recorded_at_the_port_the_os_gave() {
     let alice = h.agent("alice", "127.0.0.1:0").await;
     let bob = h.agent("bob", "127.0.0.1:0").await;
     let (peer, peer_addr) = h.bind_peer("carol", "127.0.0.1:0").await;
+    let (media, media_addr) = h.bind_media_peer("carol-media", "127.0.0.1:0").await;
     let (sut, sut_addr) = h.bind_sut("sut", "127.0.0.1:0").await;
     assert_ne!(sut_addr.port(), 0, "the SUT's address is the port the OS gave");
     assert_eq!(sut_addr, sut.local_addr());
     assert_eq!(peer_addr, peer.local_addr(), "the peer's address is the port the OS gave");
+    assert_ne!(media_addr.port(), 0, "the media bind's address is the port the OS gave");
+    assert_eq!(media_addr, media.local_addr());
 
     let mut options =
         alice.request(OutOfDialogMethod::Options, &bob).through(sut_addr).send().await;
@@ -62,6 +66,8 @@ async fn a_sut_bound_at_port_zero_is_recorded_at_the_port_the_os_gave() {
     assert_eq!(lane_at(&scenario, sut_addr), (vec!["sut".to_string()], NetworkTag::Core));
     assert_eq!(lane_at(&scenario, alice_addr), (vec!["alice".to_string()], NetworkTag::Ext));
     assert_eq!(lane_at(&scenario, peer_addr), (vec!["carol".to_string()], NetworkTag::Ext));
+    let media_lane = (vec!["carol-media".to_string()], NetworkTag::Ext);
+    assert_eq!(lane_at(&scenario, media_addr), media_lane);
     let conflicts: Vec<_> =
         scenario.anomalies.iter().filter(|a| a.kind == "nameConflict").collect();
     assert!(conflicts.is_empty(), "no two binds share a lane: {conflicts:?}");

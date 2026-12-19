@@ -226,13 +226,20 @@ fn far_side_shape(step: &crate::flow::Step) -> bool {
 }
 
 fn capture_evidence(index: &Index<'_>, report: &mut Report) {
-    if index.pivot.case.source.is_none() {
-        report.error(
+    match &index.pivot.case.source {
+        None => report.error(
             "capture/source-missing",
             "case.source",
             "a captured document does not say what it was cut from",
             "state `source.capture`, `source.call_groups` and `source.anonymized`",
-        );
+        ),
+        Some(source) if !source.capture_sha256.iter().all(|hash| is_sha256(hash)) => report.error(
+            "capture/hash-shape",
+            "case.source.capture_sha256",
+            "a capture's content hash is not a SHA-256 in lowercase hex",
+            "state each file's SHA-256 as 64 lowercase hex digits",
+        ),
+        Some(_) => {}
     }
     if index.pivot.timing.capture_span_ms.is_none() {
         report.error(
@@ -293,4 +300,10 @@ fn capture_evidence(index: &Index<'_>, report: &mut Report) {
             );
         }
     }
+}
+
+/// Whether `hash` is a SHA-256 as `case.source.capture_sha256` states one:
+/// 64 lowercase hex digits.
+fn is_sha256(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }

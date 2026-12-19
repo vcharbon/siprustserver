@@ -21,7 +21,7 @@
  * tag stating alone breaks its file (`operation-needs.ts`).
  */
 import type { Pivot } from "@sip/contracts"
-import { CompiledCell, OperationStep } from "@sip/rig"
+import { CompiledCell, OperationStep, Planes } from "@sip/rig"
 import type { Declared } from "@sip/workspace/campaign-tags"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -39,6 +39,7 @@ import { type CompiledCells, PhaseFailed } from "./run.js"
 import type { Only } from "./scope.js"
 import { type Answered, answeredOf, type Placing } from "./source-cells.js"
 import { caseRefusal, isAlone, tagsOfFile } from "./selection.js"
+import { shapesOf } from "./shapes.js"
 
 /** A source cell's heal time: none, the form stating no wait. */
 const NO_HEAL: Heal = { healMs: 0, healRealClockOnSimulatedMs: 0 }
@@ -56,6 +57,8 @@ export interface Compiled {
   readonly needs: ReadonlyArray<string>
   readonly document: Pivot.PivotV3
   readonly laneTimers?: Readonly<Partial<Record<string, number>>>
+  /** What the case injects around the lane's target; its signalling alone where it states none. */
+  readonly planes?: ReadonlyArray<Planes.Plane>
 }
 
 /** How a pack compiles its case files `S` into its sub-cases `K` and its cells `C`. */
@@ -95,6 +98,30 @@ export const egressOf = (document: Pivot.PivotV3): string | undefined => {
   return document.actors.find((a) => a.id === leg?.actor)?.endpoint
 }
 
+/** The endpoints `document`'s calls dial, once each in the order dialled, and those its calls place from. */
+const dialsOf = (document: Pivot.PivotV3) => {
+  const endpointOf = (legId: string) => document.actors.find((a) => a.id === document.legs.find((l) => l.id === legId)?.actor)?.endpoint
+  const callers = new Set(document.calls.map((call) => endpointOf(call.caller_leg)))
+  const dialled = [...new Set(document.calls.flatMap((call) => call.attempts.map((attempt) => endpointOf(attempt.leg))))]
+  return { dialled: dialled.filter((endpoint): endpoint is string => endpoint !== undefined), callers }
+}
+
+/**
+ * The endpoints at a lane's called end: those an attempt of a call lands on
+ * and no call places from, in the order the calls dial them; every other
+ * endpoint is at its caller end.
+ */
+export const calledOf = (document: Pivot.PivotV3): ReadonlyArray<string> => {
+  const { dialled, callers } = dialsOf(document)
+  return dialled.filter((endpoint) => !callers.has(endpoint))
+}
+
+/** The endpoints an attempt of a call lands on that a call also places from, in the order dialled: bound at the caller end, at no called address. */
+export const dialledCallersOf = (document: Pivot.PivotV3): ReadonlyArray<string> => {
+  const { dialled, callers } = dialsOf(document)
+  return dialled.filter((endpoint) => callers.has(endpoint))
+}
+
 /**
  * The text of the case file `file` as compiled; a case source that is a
  * cut's output directory (`@sip/rig` `CaseSource.ofCut`) reads as the ids of
@@ -122,6 +149,8 @@ const cellOf = <C extends Cell, K extends Compiled>(
   if (egress === undefined) return Effect.fail(failed(`${compiled.id}: no endpoint its b-legs land on`))
   const notRequested = unansweredOf(compiled.document, compiler.claimsOf(compiled))
   const operations = OperationStep.operationsOf(compiled.document)
+  const dialledCallers = dialledCallersOf(compiled.document)
+  const shapes = shapesOf(compiled.document)
   return Effect.succeed(compiler.cellOf(compiled, {
     id: compiled.id,
     ref: compiled.ref,
@@ -136,10 +165,14 @@ const cellOf = <C extends Cell, K extends Compiled>(
     needs: compiled.needs,
     dir,
     endpoints: compiled.document.endpoints.map((e) => e.id),
+    called: calledOf(compiled.document),
+    planes: Planes.askedOf(compiled.planes),
     egress,
+    ...(dialledCallers.length === 0 ? {} : { dialledCallers }),
     ...(compiled.laneTimers === undefined ? {} : { laneTimers: compiled.laneTimers }),
     ...(notRequested.length === 0 ? {} : { notRequested }),
-    ...(operations.length === 0 ? {} : { operations })
+    ...(operations.length === 0 ? {} : { operations }),
+    ...(shapes.length === 0 ? {} : { shapes })
   }))
 }
 
@@ -247,7 +280,9 @@ const sourceCells = <C extends Cell, R>(
       const egress = egressOf(cell.document)
       if (egress === undefined) return { _tag: "Failed", failed: failed(`${cell.id}: no endpoint its b-legs land on`) } satisfies SourceRefusal
       const dir = yield* compiler.writeSource(cellsDir, cell).pipe(Effect.mapError((e) => failed(`write ${cell.id}: ${e.message}`)))
-      into.push(compiler.cellOfSource(one, { dir, source, ...tagged[i]!, egress, gates: compiler.gates }))
+      const called = calledOf(cell.document)
+      const dialledCallers = dialledCallersOf(cell.document)
+      into.push(compiler.cellOfSource(one, { dir, source, ...tagged[i]!, called, dialledCallers, egress, gates: compiler.gates }))
     }
     return undefined
   })

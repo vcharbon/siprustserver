@@ -91,10 +91,16 @@ export interface RunSummary {
 }
 
 export interface RunDetail extends RunSummary {
+  /** The bundle directory with its links resolved: the one a case's replays name as their `dir`. */
+  readonly bundle: string
   readonly pivot: unknown
   readonly timing: unknown
   readonly runConfig: unknown
   readonly recording: Readonly<Record<string, string>>
+  /** The bundle's `media.json`; absent where it holds none. */
+  readonly media?: unknown
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  readonly mediaProblem?: string
 }
 
 export interface TriageTicket {
@@ -270,7 +276,7 @@ export interface TriageCallHistory {
 /** What the queue was asked for. Absent fields take the server's defaults. */
 export interface TriageQuery {
   readonly lane?: string | undefined
-  /** `red` (the default), `all`, `passed`, `failed`, `skipped` or `refused`. */
+  /** `red`, `all`, `passed`, `failed`, `skipped` or `refused`; absent, the site config's opening scope (`failed` where it states none). */
   readonly scope?: string | undefined
   /** Capture-name substring. */
   readonly q?: string | undefined
@@ -391,6 +397,10 @@ export interface TriageStudyCellDetail {
   readonly runConfig: unknown
   readonly runSpec: unknown
   readonly recording: Readonly<Record<string, string>>
+  /** The bundle's `media.json`; absent where it holds none. */
+  readonly media?: unknown
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  readonly mediaProblem?: string
   /** The exchanges this cell's SUT had with an HTTP service, as the server read the lane's record; null where it kept none. */
   readonly http: HttpExchanges | null
   /** The calls the SUT reported terminated, as the cell kept them; null where it kept none. */
@@ -1089,8 +1099,9 @@ export type VerificationAnswer = "pass" | "fail" | "not-checkable" | "pending" |
 /**
  * One verification line of a cell, a batch or a job: a named question, who
  * answered it and how; its detail's `step`, `expected`, `seen` and `side`
- * where stated. A `waived` failure is a known bug of the lane; an
- * `informative` line never decides the cell.
+ * where stated. A `waived` failure is a known bug of the lane; a `stated`
+ * one a difference the lane states its system has; an `informative` line
+ * never decides the cell.
  */
 export interface VerificationLine {
   readonly name: string
@@ -1100,15 +1111,19 @@ export interface VerificationLine {
   readonly detail: Readonly<Record<string, unknown>> | null
   readonly informative: boolean
   readonly waived: boolean
+  /** Absent where the server states none. */
+  readonly stated?: boolean
 }
 
 /**
  * A cell's status: the final status its lines give a cell that ran (`pass`,
- * `fail`, `fail, still verifying`, `ok so far`, `unverified`), or why it did
- * not run (`excluded`, `not runnable`, `not ported`, `error`).
+ * `pass, with stated differences`, `fail`, `fail, still verifying`,
+ * `ok so far`, `unverified`), or why it did not run (`excluded`,
+ * `not runnable`, `not ported`, `error`).
  */
 export type CellStatus =
   | "pass"
+  | "pass, with stated differences"
   | "fail"
   | "fail, still verifying"
   | "ok so far"
@@ -1117,6 +1132,31 @@ export type CellStatus =
   | "excluded"
   | "not runnable"
   | "not ported"
+
+/** One replay of a case the campaign store holds: where it ran, what its lines said, and its bundle's media as written. */
+export interface CaseReplay {
+  readonly campaign: string
+  /** The campaign run's id. */
+  readonly run: number
+  readonly lane: string
+  /** The lane run's bundle directory (`run<id>`). */
+  readonly session: string
+  readonly dir: string
+  readonly startedAt: string
+  readonly status: CellStatus
+  readonly lines: readonly VerificationLine[]
+  /** The bundle's `media.json`; null where it holds none. */
+  readonly media: unknown
+  /** The bundle's `pivot.json` `media`; null where it states none. */
+  readonly pivotMedia: unknown
+  readonly problem?: string | undefined
+}
+
+/** Every replay of one case, newest first. */
+export interface CaseReplays {
+  readonly caseKey: string
+  readonly replays: readonly CaseReplay[]
+}
 
 /** One replay of a cell replayed more than once on its lane: its bundle directory, outcome, failed checks, whether it is the result. */
 export interface CampaignAttempt {
@@ -1356,7 +1396,7 @@ export interface CampaignStreaks {
 }
 
 /**
- * A page of the run grid: full runs oldest first and per run and lane one outcome code per case (`p`, `f`, `e`, `-`);
+ * A page of the run grid: full runs oldest first and per run and lane one outcome code per case (`p`, `s`, `f`, `e`, `-`);
  * `earlier` the run the next older page reads before, null where none is older.
  */
 export interface CampaignGridPage {
@@ -1606,6 +1646,8 @@ export const api = {
     request<CampaignCaseView>(
       `/api/campaign/${encodeURIComponent(capture)}/case${search({ ref, env: query.env, run: query.run, limit: query.limit })}`
     ),
+  /** Every replay of the case `caseKey` the campaign store holds, newest first. */
+  caseReplays: (caseKey: string) => request<CaseReplays>(`/api/campaign-replays${search({ case: caseKey })}`),
   /** What `holder` holds attached, in its order. */
   attachments: (holder: AttachmentHolder) => request<readonly AttachmentListed[]>(`/api/attachments${search(holder)}`),
   /** The attachment `id` read for its kind. */

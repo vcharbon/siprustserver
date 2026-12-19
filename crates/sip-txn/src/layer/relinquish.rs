@@ -3,9 +3,9 @@
 //! the inverse of seeding (`seed`). A message for one of them reaching this
 //! layer afterwards is a new arrival, handed to the consumer to route afresh.
 
-use sip_net::UdpEndpoint;
 use tokio::sync::oneshot;
 
+use super::home::Homes;
 use super::key::ServerTxnKey;
 use super::owner::Owner;
 use super::txn::{TxnRef, TxnState};
@@ -22,7 +22,7 @@ impl Owner {
     /// Replies with how many went.
     pub(super) async fn relinquish_call(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         reply: oneshot::Sender<usize>,
     ) {
@@ -33,7 +33,7 @@ impl Owner {
         let servers: Vec<ServerTxnKey> =
             txns.into_iter().flat_map(|t| t.server.iter().cloned()).collect();
         for branch in &clients {
-            self.send_held_ack(endpoint, branch).await;
+            self.send_held_ack(homes, branch).await;
         }
         for key in &servers {
             self.waive_held_final(key);
@@ -86,11 +86,11 @@ impl Owner {
     /// Replies whether it was there.
     pub(super) async fn relinquish_client(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         branch: &str,
         reply: oneshot::Sender<bool>,
     ) {
-        self.send_held_ack(endpoint, branch).await;
+        self.send_held_ack(homes, branch).await;
         let _ = reply.send(self.delete_txn(TxnRef::Client(branch)));
     }
 }

@@ -1,7 +1,8 @@
 /**
  * The replay phase over the deployment's seams, against a real postgres and
  * a fake cell driver: each capture's run row closes on its last cell with its
- * bundle's index written beside the cells; every interpreter of a batch is
+ * bundle's index written beside the cells, in the order of their
+ * directories whatever order they landed in; every interpreter of a batch is
  * told its box and the batch's one side-row directory; a passing cell keeps
  * no terminated calls and a failing one keeps them compressed; the lane's
  * ceilings bound the load the rows record; and where the lane runs a batch
@@ -543,6 +544,29 @@ describe.skipIf(!served)("the replay phase", () => {
     expect(fs.existsSync(kept("-a"))).toBe(false)
     expect(fs.existsSync(`${kept("-a")}.gz`)).toBe(false)
     expect(JSON.parse(zlib.gunzipSync(fs.readFileSync(`${kept("-b")}.gz`)).toString())).toEqual([{ call: `${ONE}-b` }])
+  })
+
+  it("indexes a capture's cells in the order of their directories, whatever order they landed in", async () => {
+    const trimmedB = (runDir: string) =>
+      fs.existsSync(runDir) &&
+      fs.readdirSync(runDir).some((entry) => entry.includes(`${ONE}-b`) && fs.existsSync(path.join(runDir, entry, `${TERMINATED}.gz`)))
+    const lastLandsA: typeof runCell = ((cell: Campaign.CampaignCell, context: { runDir: string }) =>
+      Effect.andThen(
+        Campaign.cellCaseId(cell) === `${ONE}-a`
+          ? Effect.promise(async () => {
+            while (!trimmedB(context.runDir)) await new Promise((resolve) => setTimeout(resolve, 20))
+          })
+          : Effect.void,
+        fakeDrive(cell, context as never)
+      )) as unknown as typeof runCell
+    const { done } = await replay(PAUSED, { drive: lastLandsA })
+    const landed = driven.map((cell) => cell.id)
+    expect(landed.indexOf(`${ONE}-b`)).toBeLessThan(landed.indexOf(`${ONE}-a`))
+    const index = JSON.parse(fs.readFileSync(path.join(done.bundles[0]!, "campaign.json"), "utf8")) as { cells: ReadonlyArray<{ dir: string }> }
+    const dirs = index.cells.map((cell) => cell.dir)
+    expect(dirs).toHaveLength(2)
+    expect(dirs[0]).toContain(`${ONE}-a`)
+    expect(dirs).toEqual([...dirs].sort())
   })
 
   it("tells every interpreter its box and the batch's one side-row directory, and records the lane's ceiling", async () => {

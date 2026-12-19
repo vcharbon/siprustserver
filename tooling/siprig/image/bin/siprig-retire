@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# The base's `retire` command on the corpus route (`ts/siprig/src/retire-cli.ts`): the named
+# captures retired from the store's population.
+set -euo pipefail
+pkg=/opt/siprig/ts/siprig
+exec "$pkg/node_modules/.bin/tsx" "$pkg/src/retire-cli.ts" "$@"

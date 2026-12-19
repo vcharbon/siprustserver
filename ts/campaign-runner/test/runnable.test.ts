@@ -25,7 +25,8 @@ const RIG = { parts: new Map([["store", { reads: { shared: true } }]]) }
 const CATALOG = {
   dirs: { root: "/rig", lanes: "/rig/lanes", targets: "/rig/targets" },
   rig: RIG,
-  lanes: [A, B, C]
+  lanes: [A, B, C],
+  unloaded: []
 } as unknown as LaneCatalog.Catalog
 
 /** A pack refusing lane `a` here: another lab's. */

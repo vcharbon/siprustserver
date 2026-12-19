@@ -41,23 +41,7 @@ pub enum OutboundBody {
     Datagram(RetainedEmission),
 }
 
-/// Whose message an outbound emission carries, as the message ring records
-/// it. A retained datagram's repeat carries the value of the message it
-/// repeats and is never recorded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Provenance {
-    /// A peer leg's message forwarded (the RFC 3261 §16 half of a B2BUA), or
-    /// sent in reaction to one — a masked or promoted provisional, a failure
-    /// restated from the callee's final.
-    Relayed,
-    /// This stack's own: a UAS/UAC-authored final, an ACK or PRACK it owes, a
-    /// teardown, a decision's reject.
-    Authored,
-    /// A liveness probe this stack originates — the in-dialog OPTIONS
-    /// keepalive. Its own, and not dialog history: the ring records neither
-    /// it nor its answer.
-    Probe,
-}
+pub use b2bua_sdk::rewrite::{Noted, Provenance};
 
 /// One SIP message to emit.
 #[derive(Debug, Clone)]
@@ -68,6 +52,11 @@ pub struct OutboundSipEffect {
     pub label: String,
     pub leg_id: Option<String>,
     pub provenance: Provenance,
+    /// The leg whose message this one carries forward: the leg a relayed
+    /// request or response arrived on, the leg whose ACK, BYE or CANCEL this
+    /// stack's own carries the lines of. `None` for a message sent on this
+    /// stack's own account.
+    pub from_leg: Option<String>,
 }
 
 /// Critical state effects — run first, under an uninterruptible wrap; state is
@@ -133,13 +122,43 @@ pub enum BufferedObservabilityEffect {
     /// terminal states no cause. The router counts it as
     /// `termination_unrecorded`.
     TerminationUnrecorded,
+    /// A leg was not dialled because its INVITE would pass the bound `past`
+    /// of its next hop's first ingress, which a caller's own text can
+    /// reach. The router counts it under `past`'s label in
+    /// `b2bua_legs_not_dialled_total`; nothing is logged per call.
+    LegNotDialled {
+        past: crate::rules::relay::PastBound,
+    },
+    /// An anchored call's table of early dialogs left an early dialog of a
+    /// leg untracked past its cap (`anchor::EARLY_DIALOGS_TRACKED`): one that
+    /// was not attached, one that stated no description first, dropped for
+    /// a new one, or the new one itself where it states no description and
+    /// every other stated one. The router counts it as
+    /// `early_dialogs_untracked`; nothing is logged per call.
+    EarlyDialogUntracked,
+    /// An anchored call's 2xx came from an early dialog of which the table
+    /// holds no address: the callee side was closed. The router counts it
+    /// as `early_answers_closed`; nothing is logged per call.
+    EarlyAnswerClosed,
+    /// An anchored call told the relay a side closed (no media forwarded
+    /// either way): the early dialog attached ended with no other to take
+    /// its place, an answer gave the callee side no address of its winner's,
+    /// or a party receives at an address family the side lacks. The router
+    /// counts it as `anchor_sides_closed`; nothing is logged per call.
+    AnchorSideClosed,
     /// Text stated from outside the stack — a header line, a reason phrase,
     /// a part line — did not fit its place on the wire and was left out of
-    /// the message, `detail` naming it. The router reports it as the model
-    /// defect [`crate::turn_notes::STATED_TEXT_FITS`].
+    /// the message, or a decision's entries by message kind did not fit the
+    /// call and were left out of its record ([`crate::rules::kinds_held`]),
+    /// `detail` naming it. The router reports it as the model defect
+    /// [`crate::turn_notes::STATED_TEXT_FITS`].
     StatedTextSkipped {
         detail: String,
     },
+    /// The rewrite point noted this on a message the turn sends, or the
+    /// engine discarded that message's edits (ADR-0078). The router hands it
+    /// to the embedder's sink, which counts it; nothing is logged.
+    RewriteNoted(Noted),
 }
 
 impl BufferedObservabilityEffect {
@@ -218,6 +237,11 @@ pub enum FireAndForgetEffect {
         held: call::LimiterHeld,
         entries: Vec<call::LimiterEntry>,
     },
+    /// A command to the media relay an anchored call holds a session on
+    /// ([`crate::anchor`]): queued behind the turn's SIP, in emission order,
+    /// and never answered to the call.
+    #[cfg(feature = "media")]
+    Anchor(crate::anchor::AnchorCommand),
     /// Re-enter the handler chain with an internally-generated event.
     Reenter(Box<CallEvent>),
 }
@@ -301,6 +325,11 @@ pub struct HandlerEffects {
     /// The turn asked again the routing decision of a call another node
     /// asked it for (ADR-0047 D4). Turn-local, never replicated.
     pub reasked: bool,
+    /// The top-Via branches of the requests the turn sends again from their
+    /// record as they left (ADR-0073, ADR-0075): they passed the rewrite
+    /// point then, carry its edits, and are not handed it again. Turn-local,
+    /// never replicated.
+    pub sent_as_left: Vec<String>,
 }
 
 impl HandlerEffects {
@@ -323,6 +352,16 @@ impl HandlerEffects {
         self.buffered.extend(other.buffered);
         self.fire_and_forget.extend(other.fire_and_forget);
         self.opened_attempts.extend(other.opened_attempts);
+        self.sent_as_left.extend(other.sent_as_left);
+    }
+
+    /// Send `effect`, a request sent again from its record as it left: the
+    /// rewrite point is not handed it ([`Self::sent_as_left`]).
+    pub fn send_as_left(&mut self, effect: OutboundSipEffect) {
+        if let OutboundBody::Request(req) = &effect.body {
+            self.sent_as_left.extend(req.top_via().branch().map(str::to_string));
+        }
+        self.outbound.push(effect);
     }
 }
 

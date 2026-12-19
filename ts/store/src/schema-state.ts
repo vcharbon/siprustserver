@@ -12,6 +12,9 @@
  * newest id which the table does not record under its id and name is SKIPPED:
  * the migrator never applies it (two branches took one number, and the store
  * ran the other's). The guard and the unattended step refuse such a store.
+ * A migration a set names renumbered, recorded under its earlier key, is
+ * found and forgotten under that key by the unattended step alone, which then
+ * applies it under its key now.
  */
 import * as StoreBinding from "./binding.js"
 import * as Effect from "effect/Effect"
@@ -85,6 +88,46 @@ export const skippedOf = (
       )
     }
     return skipped
+  })
+
+/** A migration a store records under its earlier key (`MigrationSet.renumbered`), and its key now. */
+export interface Renumbering {
+  readonly table: string
+  readonly earlier: string
+  readonly now: string
+}
+
+/**
+ * The renumbered migrations of `sets` the store records under their earlier
+ * key and not under their key now.
+ */
+export const renumberingOf = (
+  sets: ReadonlyArray<StoreBinding.MigrationSet>
+): Effect.Effect<ReadonlyArray<Renumbering>, SqlError, SqlClient> =>
+  Effect.gen(function*() {
+    const found: Array<Renumbering> = []
+    for (const set of sets) {
+      if (set.renumbered === undefined) continue
+      const recorded = yield* recordedIn(set.table)
+      for (const [earlier, now] of Object.entries(set.renumbered)) {
+        if (recorded.has(earlier) && !recorded.has(now)) found.push({ table: set.table, earlier, now })
+      }
+    }
+    return found
+  })
+
+/**
+ * Each of `renumberings` forgotten under its earlier key, in one transaction:
+ * the migration is then pending under its key now, after every migration its
+ * earlier number ran ahead of, and is written to find what it already made.
+ */
+export const forgetEarlierKeys = (
+  renumberings: ReadonlyArray<Renumbering>
+): Effect.Effect<void, SqlError, SqlClient> =>
+  Effect.gen(function*() {
+    const sql = yield* SqlClient
+    yield* sql.withTransaction(Effect.forEach(renumberings, ({ table, earlier }) =>
+      sql`DELETE FROM ${sql(table)} WHERE migration_id || '_' || name = ${earlier}`, { discard: true }))
   })
 
 /** The migrations of `sets` the store has not applied, in the order they would run. */

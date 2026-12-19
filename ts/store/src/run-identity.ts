@@ -46,11 +46,18 @@ export interface LaneKnobs {
 
 /**
  * The lane as a behaviour: its name, the knobs that change what a cell meets
- * on it, and what the lane lacked where the run was forced onto it. Two runs
- * with one lane hash ran their cells under the same conditions, whatever their
- * concurrency or selection; a forced run never shares one with an unforced run.
+ * on it, what the lane lacked where the run was forced onto it, and the
+ * parameters its preparer was handed. Two runs with one lane hash ran their
+ * cells under the same conditions, whatever their concurrency or selection; a
+ * forced run never shares one with an unforced run, nor a run handed
+ * parameters with one handed others or none.
  */
-export const laneHash = (lane: string, knobs: LaneKnobs, forced: ReadonlyArray<string> = []): string =>
+export const laneHash = (
+  lane: string,
+  knobs: LaneKnobs,
+  forced: ReadonlyArray<string> = [],
+  params: Readonly<Record<string, string>> = {}
+): string =>
   crypto
     .createHash("sha256")
     .update(JSON.stringify([
@@ -58,7 +65,8 @@ export const laneHash = (lane: string, knobs: LaneKnobs, forced: ReadonlyArray<s
       knobs.startsPerSecond,
       knobs.batchSize,
       knobs.memoryMax,
-      ...(forced.length === 0 ? [] : [{ forced: [...forced].sort() }])
+      ...(forced.length === 0 ? [] : [{ forced: [...forced].sort() }]),
+      ...(Object.keys(params).length === 0 ? [] : [{ params: Object.entries(params).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) }])
     ]))
     .digest("hex")
     .slice(0, 16)

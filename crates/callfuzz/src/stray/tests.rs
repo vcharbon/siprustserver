@@ -36,8 +36,8 @@ async fn a_stray_waiver_names_the_senders_agent_not_its_role() {
         assert!(call.actors.iter().any(|a| a.role == "bob"), "the shape's callee role");
         let mut notes = Vec::new();
         draw(&mut Rng::new(seed), &mut call, &config, &mut notes);
-        for w in call.waivers().iter().filter(|w| w.method.as_deref() != Some("INVITE")) {
-            let party = w.party.as_deref().expect("a party-scoped waiver");
+        for w in call.waivers().iter().filter(|w| w.method() != Some("INVITE")) {
+            let party = w.party().expect("a party-scoped waiver");
             assert!(["alice", "callee"].contains(&party), "seed {seed}: {party} {notes:?}");
             callee_waived |= party == "callee";
         }

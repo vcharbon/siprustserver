@@ -24,9 +24,10 @@ pub use b2bua_sdk::failure_image::RELAYED_FAILURE_HEADERS_EXT;
 
 /// Is this `Call.ext` key the CORE's own slot rather than a service id? A
 /// reserved key rides the replicated call state but is never a service slice,
-/// so it never reaches a decision backend (ADR-0016).
+/// so it never reaches a decision backend (ADR-0016): this slot, and every key
+/// named with [`b2bua_sdk::service::CORE_SLOT_PREFIX`].
 pub fn is_core_reserved_ext(key: &str) -> bool {
-    key == RELAYED_FAILURE_HEADERS_EXT
+    key == RELAYED_FAILURE_HEADERS_EXT || crate::core_slot::is_core_slot(key)
 }
 
 /// The one-entry `Call.ext` merge every `/call/failure` consult states: the

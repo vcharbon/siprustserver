@@ -34,6 +34,7 @@ fn turn_sending(responses: Vec<SipResponse>) -> HandlerResult {
             label: "final".into(),
             leg_id: Some("a".into()),
             provenance: Provenance::Authored,
+            from_leg: None,
         });
     }
     HandlerResult { call, effects: fx }

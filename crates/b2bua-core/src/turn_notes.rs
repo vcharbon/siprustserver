@@ -48,7 +48,8 @@ pub const DELAY_WITHIN_MAXIMUM: &str = "timer-armed-within-the-maximum-delay";
 /// it was built; the request is not sent.
 pub const REQUEST_KEEPS_ITS_LEG: &str = "request-keeps-its-leg";
 /// Text stated from outside the stack did not fit its place on the wire and
-/// was left out of the message
+/// was left out of the message, or entries by message kind did not fit the
+/// call and were left out of its record
 /// ([`crate::effects::BufferedObservabilityEffect::StatedTextSkipped`]).
 pub const STATED_TEXT_FITS: &str = "stated-text-fits-its-position";
 /// A step read a stored image of the call back and it did not read: a stack

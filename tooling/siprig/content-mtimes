@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# content-mtimes <tree> <target>: gives each file and directory under <tree>, <target> left
+# out, the modification time at which <target> first held a build of its present content, so
+# that cargo's freshness check, which compares modification times, reads content. <target> is
+# a cargo target directory kept from one build to the next and shared by every tree built at
+# the same path (a BuildKit cache mount, `sharing=locked`); every build into it runs this
+# first, or a tree's crates can be taken for another's. Its `.content-mtimes` records each path
+# of the last tree run over: the time given and the content's digest (a file's sha256, a
+# directory's entry names). A path the record holds with the same content keeps its time;
+# every other path gets one time later than every file <target> holds. The record is then
+# rewritten with the tree's paths alone. No symbolic link is an input: <tree> is the build's own
+# copy, and each link in it is first replaced by a copy of the file it names, inside the tree;
+# a link that dangles, names a directory, or leads out of the tree or into <target> refuses the
+# run, naming it, before any path changes. Exit 2 on a usage error, 1 on such a link or when a
+# step fails.
+set -euo pipefail
+export LC_ALL=C
+
+[ $# -eq 2 ] || { echo "usage: content-mtimes <tree> <target>" >&2; exit 2; }
+[ -d "$1" ] || { echo "content-mtimes: $1 is no directory" >&2; exit 2; }
+tree="$(realpath -e "$1")"
+mkdir -p "$2"
+target="$(realpath -e "$2")"
+record="$target/.content-mtimes"
+work="$target/.content-mtimes.work"
+rm -rf "$work"
+mkdir "$work"
+trap 'rm -rf "$work"' EXIT
+
+# A time later than the clock's and than every file the target holds.
+fresh_time() {
+  local clock newest
+  clock="$(date +%s.%N)"
+  newest="$(find "$target" -path "$work" -prune -o -printf '%T@\n' | sort -g | tail -n 1)"
+  awk -v clock="$clock" -v newest="${newest:-0}" \
+    'BEGIN { if (newest + 0 >= clock + 0) printf "%.9f\n", newest + 1; else print clock }'
+}
+
+# The file the link <link> names, or the run refused where it names none inside the tree.
+file_named_by() {
+  local link=$1 named
+  named="$(realpath -e -- "$link" 2>/dev/null)" || { echo "content-mtimes: $link dangles" >&2; exit 1; }
+  case "$named" in
+    "$target" | "$target"/*) echo "content-mtimes: $link leads into the target, to $named" >&2; exit 1 ;;
+    "$tree"/*) ;;
+    *) echo "content-mtimes: $link leads out of the tree, to $named" >&2; exit 1 ;;
+  esac
+  [ -f "$named" ] || { echo "content-mtimes: $link names a directory, $named" >&2; exit 1; }
+  echo "$named"
+}
+
+links=()
+while IFS= read -r -d '' link; do links+=("$link"); done \
+  < <(find "$tree" -path "$target" -prune -o -type l -print0)
+for link in "${links[@]}"; do file_named_by "$link" > /dev/null; done
+for link in "${links[@]}"; do cp --remove-destination -- "$(file_named_by "$link")" "$link"; done
+
+find "$tree" -mindepth 1 -path "$target" -prune -o -print0 | sort -z > "$work/paths"
+find "$tree" -path "$target" -prune -o -type f -print0 | sort -z \
+  | xargs -0 -r sha256sum -z -- > "$work/digests"
+
+declare -A content listing kept_time kept_content list_of
+
+while IFS= read -r -d '' line; do
+  content[${line:66}]=${line:0:64}
+done < "$work/digests"
+
+listing[$tree]=""
+while IFS= read -r -d '' path; do
+  listing[${path%/*}]+="${path##*/}/"
+  if [ -d "$path" ] && [ ! -L "$path" ]; then listing[$path]+=""; fi
+done < "$work/paths"
+for dir in "${!listing[@]}"; do
+  content[$dir]="dir:${listing[$dir]}"
+done
+
+if [ -f "$record" ]; then
+  while IFS= read -r -d '' time && IFS= read -r -d '' digest && IFS= read -r -d '' path; do
+    kept_time[$path]=$time
+    kept_content[$path]=$digest
+  done < "$record"
+fi
+
+now="$(fresh_time)"
+for path in "${!content[@]}"; do
+  time=$now
+  if [ "${kept_content[$path]-}" = "${content[$path]}" ]; then time=${kept_time[$path]}; fi
+  printf '%s\0%s\0%s\0' "$time" "${content[$path]}" "$path"
+done > "$work/record"
+
+lists=0
+while IFS= read -r -d '' time && IFS= read -r -d '' _ && IFS= read -r -d '' path; do
+  if [ -z "${list_of[$time]-}" ]; then
+    lists=$((lists + 1))
+    list_of[$time]="$work/at-$lists"
+  fi
+  printf '%s\0' "$path" >> "${list_of[$time]}"
+done < "$work/record"
+for time in "${!list_of[@]}"; do
+  xargs -0 -r touch -m -d "@$time" -- < "${list_of[$time]}"
+done
+
+mv "$work/record" "$record"

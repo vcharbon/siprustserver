@@ -204,19 +204,35 @@ fn unacked_2xx_slot_mut<'a>(
 
 /// Rebind every retained copy of a message in `call` whose bytes are `was`
 /// to `now` — the retained emissions ([`RetainedEmission::restate`]), the
-/// caller's non-2xx final and latest provisional included, and the
-/// images of the INVITEs this side sent: the message they copy left restated.
+/// caller's non-2xx final and latest provisional included, the images of the
+/// INVITEs this side sent, of the CANCEL of a dialling one and of the CANCEL
+/// a relayed re-INVITE's originator had relayed, and the image
+/// of every other request a request record holds as sent, a retired dialog's
+/// included: the message they copy left restated.
 pub fn restate_retained(call: &mut Call, was: &[u8], now: &[u8]) {
     for leg in std::iter::once(&mut call.a_leg).chain(call.b_legs.iter_mut()) {
         restate_leg_invite(leg, was, now);
+        let cancel = leg.outbound_invite_mut().and_then(|i| i.cancel_image.as_mut());
+        if let Some(image) = cancel.filter(|image| image.as_slice() == was) {
+            *image = now.to_vec();
+        }
         if let Some(received) = leg.invite.as_mut().and_then(|r| r.invite.as_mut()) {
             for sent in received.rejection.iter_mut().chain(received.provisional.iter_mut()) {
                 sent.restate(was, now);
             }
         }
         for dialog in &mut leg.dialogs {
+            for sent in dialog.requests.iter_mut().filter_map(|r| r.sent.as_mut()) {
+                if sent.image == was {
+                    sent.image = now.to_vec();
+                }
+            }
             if let Some(unacked) = crate::helpers::answered_2xx_mut(dialog) {
                 unacked.emission.restate(was, now);
+            }
+            let relayed_cancel = dialog.sent_invite.as_mut().and_then(|r| r.cancel_image.as_mut());
+            if let Some(image) = relayed_cancel.filter(|image| image.as_slice() == was) {
+                *image = now.to_vec();
             }
             if let Some(sent) = dialog.sent_invite.as_mut().and_then(|r| r.invite.as_mut()) {
                 let earlier = sent.earlier_acks.iter_mut().map(|a| &mut a.ack);

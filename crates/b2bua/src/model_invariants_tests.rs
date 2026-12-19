@@ -396,6 +396,7 @@ fn response(req: &sip_message::SipRequest, status: u16) -> crate::effects::Outbo
         label: "test".into(),
         leg_id: Some("a".into()),
         provenance: crate::effects::Provenance::Authored,
+        from_leg: None,
     }
 }
 
@@ -430,6 +431,7 @@ fn an_in_dialog_request_neither_answered_nor_relayed_breaks_the_answer_invariant
             deadline_ms: None,
             cancelled: false,
             cancel_relayed: false,
+            cancel_image: None,
             offered: false,
             offer_crossed: None,
             offered_100rel: false,

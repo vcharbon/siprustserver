@@ -199,6 +199,44 @@ describe("an operation step", () => {
     expect(plain.document.flow.every((node) => node.op !== "inject" && node.after === undefined)).toBe(true)
     expect(plain.tags).toBeUndefined()
   })
+
+  it("carries the planes the case states beside its document, none where it states none", () => {
+    const both = defineBasicCase({ title: "alice calls bob", shape: "basic_call", ...PARTIES, final: [], planes: ["signalling", "media"] })
+    expect(both.planes).toEqual(["signalling", "media"])
+    expect(defineBasicCase({ title: "alice calls bob", shape: "basic_call", ...PARTIES, final: [] }).planes).toBeUndefined()
+  })
+})
+
+describe("a case asking for media", () => {
+  const MEDIA = { ...PARTIES, final: [], planes: ["signalling", "media"] } as const
+  const talking = defineBasicCase({ title: "alice talks to bob", shape: "basic_call", ...MEDIA })
+
+  it("has each party talk 600 ms in PCMU from its leg's answer, the system's stream on each leg its reference, its document decoding", () => {
+    const caller = stepOf(talking, "A expect 200 INVITE").id
+    const callee = stepOf(talking, "B expect ACK (auto)").id
+    const streams = talking.document.media?.streams ?? []
+    expect(streams.map((s) => [s.leg, s.sender, s.start.step, s.start.after_us, s.packets, s.span_us, s.payload_types.map((p) => p.pt)])).toEqual([
+      ["A", "peer", caller, 20_000, 30, 580_000, [0]],
+      ["B", "peer", callee, 20_000, 30, 580_000, [0]],
+      ["A", "sut", caller, 20_000, 30, 580_000, [0]],
+      ["B", "sut", callee, 20_000, 30, 580_000, [0]]
+    ])
+    expect(streams.map((s) => [s.talkspurts, s.interval_us_p50, s.timestamp_step])).toEqual(
+      Array(4).fill([[{ from_us: 0, until_us: 580_000 }], 20_000, 160])
+    )
+    expect(Pivot.decodePivotSync(JSON.parse(Pivot.emitPivot(talking.document)))).toEqual(talking.document)
+  })
+
+  it("holds the answered call 650 ms, past the streams, where a call asking for its signalling alone is held 200 ms", () => {
+    const quiet = defineBasicCase({ title: "alice calls bob", shape: "basic_call", ...PARTIES, final: [] })
+    expect([stepOf(talking, "A send BYE").delay.ms, stepOf(quiet, "A send BYE").delay.ms]).toEqual([650, 200])
+    expect(quiet.document.media).toBeUndefined()
+  })
+
+  it("plays none where its shape answers no call", () => {
+    const busy = defineBasicCase({ title: "bob is busy", shape: "invite_reject", ...MEDIA })
+    expect([busy.planes, busy.document.media]).toEqual([["signalling", "media"], undefined])
+  })
 })
 
 describe("a case that does not hold", () => {

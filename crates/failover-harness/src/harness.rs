@@ -39,14 +39,12 @@ use b2bua::repl::ReplicatingCallStore;
 use b2bua::rules::ServiceDef;
 use b2bua::store::{CallStore, PartitionRole, PutOpts};
 use b2bua::{config::Front, B2buaCore, ReplicationSetup};
-use b2bua_harness::B2buaSpawnParams;
 use call::{MsgpackCodec, TimerKey, TimerType};
 use ha_harness::{Marker, ReplReport};
 use repl_net::transport::ReplicationNetwork;
 use repl_net_testkit::{RecordingReplicationNetwork, SimulatedReplicationNetwork};
 use scenario_harness::{Agent, Harness};
 use sip_clock::Clock;
-use sip_txn::IdGen;
 use topology::{Peer, SimulatedMembership};
 
 use crate::rfc_acceptance::RfcAcceptance;
@@ -56,8 +54,10 @@ use crate::views::ViewLedger;
 mod acceptance;
 mod exits;
 mod flows;
+mod handle;
 mod lifecycle;
 mod live;
+mod media;
 mod membership;
 mod peer_streams;
 mod peer_view;
@@ -74,11 +74,14 @@ mod rfc_audit;
 mod settle;
 mod signalling;
 mod strike;
+mod worker_options;
 pub use exits::PendingDrain;
+pub use handle::HarnessHandle;
 pub use proxy_sut::ProxySut;
 pub(crate) use repl_wiring::sync_level_from_env;
 use repl_wiring::ReplWiring;
 pub use strike::Fired;
+pub use worker_options::WorkerGenerations;
 
 // ===========================================================================
 // ReplicatedB2buaSut — a replicating B2BUA worker on the failover fabric
@@ -132,11 +135,16 @@ pub struct ReplicatedB2buaSut {
     /// of this node (initial spawn AND each reboot), so a tuned knob survives
     /// crash/reboot cycles. Default no-op.
     tune: Arc<dyn Fn(&mut b2bua::B2buaConfig) + Send + Sync>,
+    /// What every incarnation is given beside its config, the same each time.
+    given: worker_options::Given,
     /// The callflow services each incarnation registers.
     services: fn() -> Vec<ServiceDef>,
     /// The adaptation HTTP port each incarnation's services send their
     /// `ServiceHttpRequest`s through; `None` answers every one `error`.
     adaptation_http: Option<b2bua::AdaptationHttpPort>,
+    /// The media relay each incarnation is given, bounds and all; `None`: none.
+    #[cfg(feature = "media")]
+    anchor: Option<b2bua_harness::RelayGiven>,
     /// The rule composition each incarnation runs.
     compose: b2bua::rules::ComposeOptions,
     /// The cluster's views ledger, shared with the harness: this node registers
@@ -153,54 +161,6 @@ pub struct ReplicatedB2buaSut {
     /// incarnation's gate reads the same control, so a set value survives a
     /// reboot.
     system: b2bua::capacity::SimulatedSystemControl,
-}
-
-/// A shared handle to the `scenario_harness::Harness` so a worker can re-bind its
-/// SIP endpoint on reboot (`Harness::bind_sut` takes `&self`). The `Harness` holds
-/// `Rc`s, so the handle is neither `Send` nor `Sync`: one current-thread test task
-/// runs the whole harness and shares the handle among its SUTs by `Arc`. The
-/// `Mutex` lets `bind_sut` take the harness out and put it back through `&self`;
-/// it is never contended.
-pub struct HarnessHandle {
-    inner: std::sync::Mutex<Option<Harness>>,
-    /// The test rewrote what replication carries, through the harness or a
-    /// worker: the run is never Guaranteed.
-    tampered: AtomicBool,
-}
-
-impl HarnessHandle {
-    fn new(harness: Harness) -> Self {
-        Self { inner: std::sync::Mutex::new(Some(harness)), tampered: AtomicBool::new(false) }
-    }
-
-    /// Bind a SUT endpoint on the shared fabric (under a brief lock). The future
-    /// is awaited *after* the lock is released so the guard never crosses the
-    /// `.await`.
-    async fn bind_sut(
-        &self,
-        name: &str,
-        addr: &str,
-    ) -> (Box<dyn sip_net::UdpEndpoint>, SocketAddr) {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let res = h.bind_sut(name, addr).await;
-        *self.inner.lock().unwrap() = Some(h);
-        res
-    }
-
-    /// [`bind_sut`](Self::bind_sut) with explicit RFC-audit roles (the
-    /// dual-face proxy lanes are `{Proxy}`-only so per-UA subject rules do not
-    /// judge a face that carries half a relay's stream).
-    async fn bind_sut_with_roles(
-        &self,
-        name: &str,
-        addr: &str,
-        roles: std::collections::HashSet<sip_net::UaRole>,
-    ) -> (Box<dyn sip_net::UdpEndpoint>, SocketAddr) {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let res = h.bind_sut_with_roles(name, addr, roles).await;
-        *self.inner.lock().unwrap() = Some(h);
-        res
-    }
 }
 
 impl ReplicatedB2buaSut {
@@ -471,47 +431,8 @@ impl ReplicatedB2buaSut {
     /// given replication setup.
     async fn spawn_core(&self, replication: Option<ReplicationSetup>) -> B2buaCore {
         let (endpoint, _sa) = self.harness.bind_sut(&self.sip_name, &self.sip_bind).await;
-        let params = B2buaSpawnParams {
-            ordinal: self.ordinal.clone(),
-            identity: self.incarnation_key(),
-            sip_addr: self.sip_addr,
-            decision: self.decision.clone(),
-            limiter: self.limiter.clone(),
-            services: (self.services)(),
-            front: self.front.clone(),
-            replication,
-            clock: self.clock.clone(),
-            id_gen: Arc::new(IdGen::seeded(self.id_seed())),
-            cdr: Arc::new(self.cdr.incarnation_sink()),
-            // DETERMINISTIC overload signal (ELU pinned to 0). The default `None`
-            // rides `OverloadSignal::live`, whose `LiveLoadSampler` reads the REAL
-            // tokio `worker_total_busy_duration` over REAL wall-clock — a signal
-            // that has no meaning under a `start_paused` deterministic harness and
-            // runs HOT during busy cold-start (spawning both workers + proxy +
-            // limiter + health-probe, replication bootstrap). It nondeterministically
-            // crossed the 0.75 panic-ELU threshold and shed the establish INVITE with
-            // a panic-ELU rung `panic_elu` 503 (the ~1/5 "cold-start-503" flake; worse under
-            // parallel/CI load). Inject a `simulated()` sampler left at ELU 0 so the
-            // panic-ELU backstop never trips on runtime busyness; a test that WANTS to
-            // exercise it drives a known ELU through the control instead.
-            overload: Some(b2bua::overload::OverloadSignal::new(Arc::new(
-                load_shed::simulated().0,
-            ))),
-            adaptation_http: self.adaptation_http.clone(),
-            compose: self.compose.clone(),
-            // Default store + no injected store faults (ADR-0023): the HA
-            // stack's behaviour is identical to the pre-seam wiring.
-            store: None,
-            store_faults: None,
-            wire_faults: None,
-            turn_probe: Some(self.turn_probe.clone()),
-            capacity: Some(b2bua::capacity::CapacityGate::new(Arc::new(self.system.probe()))),
-            deferred_ceilings: None,
-            // Each incarnation names itself by its ledger key in the failure
-            // dump's log lines and per-call trace facts.
-            node: Some(self.incarnation_key()),
-        };
-        b2bua_harness::spawn_b2bua_core(endpoint, params, |config| {
+        let params = self.spawn_params(replication);
+        self.spawn_given(endpoint, params, |config| {
             // EXACT production (kind) timers — `deploy/helm/siprust/values-kind.yaml`.
             // A long quiescent call is flushed (its backup TTL refreshed) only by its
             // in-dialog OPTIONS, so the dead-peer/limiter-refresh/backup-TTL cadence
@@ -608,6 +529,9 @@ pub struct FailoverHarness {
     /// (after the parity defaults) — set via
     /// [`with_worker_tune`](Self::with_worker_tune) BEFORE spawning workers.
     worker_tune: Arc<dyn Fn(&mut b2bua::B2buaConfig) + Send + Sync>,
+    /// What each later-spawned worker is given beside its config
+    /// ([`Self::with_worker_generations`], [`Self::with_worker_rewrite_notes`]).
+    worker_given: worker_options::WorkerGiven,
     /// What every proxy spawned after [`with_proxy_limits`](Self::with_proxy_limits)
     /// reads the wire under.
     proxy_limits: sip_message::SipParserLimits,
@@ -621,6 +545,11 @@ pub struct FailoverHarness {
     /// [`with_worker_adaptation_http`](Self::with_worker_adaptation_http)
     /// hands its services, on each of its incarnations. None by default.
     worker_adaptation_http: Option<b2bua::AdaptationHttpPort>,
+    /// The media relay every worker spawned after
+    /// [`with_worker_anchor`](Self::with_worker_anchor) is given, on each of
+    /// its incarnations, bounds and all. None by default: no call is anchored.
+    #[cfg(feature = "media")]
+    worker_anchor: worker_options::WorkerAnchor,
     /// The rule composition every worker spawned after
     /// [`with_worker_compose`](Self::with_worker_compose) runs; every built-in
     /// CORE machine by default.
@@ -750,10 +679,13 @@ impl FailoverHarness {
             struck: Vec::new(),
             dialog_rows: Vec::new(),
             worker_tune: Arc::new(|_| {}),
+            worker_given: worker_options::WorkerGiven::default(),
             proxy_limits: sip_message::SipParserLimits::DEFAULT,
             worker_replica: b2bua::ReplicaConfig::default(),
             worker_services: Vec::new,
             worker_adaptation_http: None,
+            #[cfg(feature = "media")]
+            worker_anchor: Default::default(),
             worker_compose: b2bua::rules::ComposeOptions::default(),
             views: ViewLedger::new(clock.clone(), event_seq_for_views),
             worker_specs: HashMap::new(),
@@ -761,44 +693,6 @@ impl FailoverHarness {
             turn_points: TurnPoints::stamped(capture_seq.clone()),
             callouts: crate::callouts::Callouts::new(capture_seq, clock.clone()),
         }
-    }
-
-    /// Set the worker config mutator (the failover twin of
-    /// `B2buaSutBuilder::tune`): applied to every worker's [`b2bua::B2buaConfig`]
-    /// after the harness parity defaults, on the initial spawn AND on every
-    /// reboot re-spawn — so a tuned knob (e.g. `invite_txn_timeout_sec`)
-    /// survives crash/reboot cycles. Call BEFORE spawning workers; workers
-    /// already spawned keep the tune they captured. Returns `self` for chaining.
-    pub fn with_worker_tune(
-        mut self,
-        tune: impl Fn(&mut b2bua::B2buaConfig) + Send + Sync + 'static,
-    ) -> Self {
-        self.worker_tune = Arc::new(tune);
-        self
-    }
-
-    /// Register the services `services` builds on every worker spawned from
-    /// now on, and on each of its incarnations (the failover twin of
-    /// `B2buaSutBuilder::services`).
-    pub fn with_worker_services(mut self, services: fn() -> Vec<ServiceDef>) -> Self {
-        self.worker_services = services;
-        self
-    }
-
-    /// Hand every worker spawned from now on, and each of its incarnations,
-    /// `port` for its services' `ServiceHttpRequest`s (the failover twin of
-    /// `B2buaSutBuilder::adaptation_http`).
-    pub fn with_worker_adaptation_http(mut self, port: b2bua::AdaptationHttpPort) -> Self {
-        self.worker_adaptation_http = Some(port);
-        self
-    }
-
-    /// Run `compose` on every worker spawned from now on, and each of its
-    /// incarnations (the failover twin of
-    /// `B2buaSutBuilder::without_core_refer_transfer`).
-    pub fn with_worker_compose(mut self, compose: b2bua::rules::ComposeOptions) -> Self {
-        self.worker_compose = compose;
-        self
     }
 
     /// Waive one RFC-audit rule (by its `name()`) on this harness's Drop-time hard
@@ -1068,8 +962,11 @@ impl FailoverHarness {
             decision: self.callouts.wrap(spec.decision.clone(), ordinal),
             limiter: spec.limiter.clone(),
             tune: self.worker_tune.clone(),
+            given: self.worker_given.given(ordinal),
             services: self.worker_services,
             adaptation_http: self.worker_adaptation_http.clone(),
+            #[cfg(feature = "media")]
+            anchor: self.worker_anchor.given(),
             compose: self.worker_compose.clone(),
             views: self.views.clone(),
             alive: Arc::new(AtomicBool::new(true)),
@@ -1423,79 +1320,9 @@ impl Drop for FailoverHarness {
                     .join("\n"),
             );
         }
-        // A row of the window table that fired where the run's measured tier
-        // keeps it closed fails the test as any finding does.
-        if let Some(why) = self.tier_gate_failure() {
+        // The media rules, then a window row fired where the measured tier keeps it closed.
+        if let Some(why) = self.media_gate_failure().or_else(|| self.tier_gate_failure()) {
             panic!("{why}");
         }
-    }
-}
-
-impl HarnessHandle {
-    /// Bind a named UA on the shared fabric (alice/bob), under a brief lock.
-    async fn agent(&self, name: &str, addr: &str) -> Agent {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let a = h.agent(name, addr).await;
-        *self.inner.lock().unwrap() = Some(h);
-        a
-    }
-
-    /// [`agent`](Self::agent) with explicit RFC-audit roles.
-    async fn agent_with_roles(
-        &self,
-        name: &str,
-        addr: &str,
-        roles: std::collections::HashSet<sip_net::UaRole>,
-    ) -> Agent {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let a = h.agent_with_roles(name, addr, roles).await;
-        *self.inner.lock().unwrap() = Some(h);
-        a
-    }
-
-    /// A scripted proxy bound on the shared fabric (under a brief lock).
-    async fn proxy(&self, name: &str, addr: &str) -> scenario_harness::Proxy {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let p = h.proxy(name, addr).await;
-        *self.inner.lock().unwrap() = Some(h);
-        p
-    }
-
-    /// A callee group bound on the shared fabric (under a brief lock).
-    async fn callee_group(
-        &self,
-        addr: &str,
-        callees: &[(&str, &str)],
-    ) -> scenario_harness::CalleeGroup {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let mut group = h.callee_group(addr);
-        for (name, prefix) in callees {
-            group = group.callee(*name, *prefix);
-        }
-        let built = group.build().await;
-        *self.inner.lock().unwrap() = Some(h);
-        built
-    }
-
-    /// [`agent`](Self::agent) with a pre-ingress hook on the UA's bind.
-    async fn agent_with_pre_ingress(
-        &self,
-        name: &str,
-        addr: &str,
-        hook: sip_net::PreIngressHook,
-    ) -> Agent {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let a = h.agent_with_pre_ingress(name, addr, hook).await;
-        *self.inner.lock().unwrap() = Some(h);
-        a
-    }
-
-    /// The recording decorator handle — clones it out under a brief lock so a
-    /// caller can read its append-only signaling channel + recorder snapshot
-    /// (for the RFC audit AND the unified report) without taking or consuming
-    /// the harness.
-    fn recording(&self) -> sip_net_testkit::RecordingSignalingNetwork {
-        let g = self.inner.lock().unwrap();
-        g.as_ref().expect("harness taken (already finished?)").recording()
     }
 }

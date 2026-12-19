@@ -86,6 +86,12 @@ export class LaneUnstated extends Schema.TaggedError<LaneUnstated>()("Corpus.Lan
   }
 }
 
+/** One cell of a batch a lane prepares for: its case id and the directory its case is materialised in. */
+export interface PreparedCell {
+  readonly id: string
+  readonly case: string
+}
+
 export interface Interface {
   /** Every lane id the deployment declares. */
   readonly lanes: ReadonlyArray<string>
@@ -108,6 +114,22 @@ export interface Interface {
     under: string,
     variables?: Readonly<Record<string, string>>
   ) => Effect.Effect<SutHandle | undefined, LaneUnready | LaneUnstated>
+  /**
+   * Prepares the lane's system for one batch of a capture replay from the
+   * cells it runs, each its case id and its case directory, working under
+   * `under`, with the parameters the replay states (`params`): the variables
+   * its SUT is stood with, `undefined` where it prepares nothing. A parameter
+   * the lane's preparation takes no such one of refuses the batch. Absent, no
+   * lane is prepared, and a replay stating a parameter is refused.
+   */
+  readonly prepare?: (
+    lane: string,
+    batch: {
+      readonly under: string
+      readonly cells: ReadonlyArray<PreparedCell>
+      readonly params?: Readonly<Record<string, string>>
+    }
+  ) => Effect.Effect<Readonly<Record<string, string>> | undefined, LaneUnready | LaneUnstated>
   /** Why the lane cannot be driven on this box now, naming what fixes it; `null` where it can. */
   readonly preflight: (lane: string) => Effect.Effect<string | null, LaneUnstated>
 }

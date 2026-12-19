@@ -28,9 +28,17 @@ pub(crate) struct Arrival {
 /// `now_ms`, the instant its event reached the run loop.
 pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
     let event = match event {
-        TransactionEvent::Message { message, src, matched_client_txn, datagram, opened_at } => {
+        TransactionEvent::Message {
+            message,
+            src,
+            home,
+            matched_client_txn,
+            datagram,
+            opened_at,
+        } => {
             let arrival = Arrival { matched_client_txn, opened_at };
-            return Work::Event(CallEvent::Sip { message, src, datagram }, arrival);
+            let home = home.index();
+            return Work::Event(CallEvent::Sip { message, src, datagram, home }, arrival);
         }
         TransactionEvent::CallIdBudgetTripped(trip) => return Work::BudgetTripped(trip),
         TransactionEvent::Cancelled {
@@ -40,6 +48,7 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             in_dialog,
             headers,
             to_tag,
+            home,
         } => CallEvent::Cancelled {
             call_id,
             from_tag,
@@ -48,6 +57,7 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             headers,
             to_tag,
             at_ms: now_ms,
+            home: home.index(),
         },
         TransactionEvent::Timeout {
             branch,

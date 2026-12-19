@@ -41,6 +41,7 @@ use sip_message::header::Uri;
 use sip_message::{Method, SipMessage, SipParser, ToolReading};
 
 use crate::align::{align_probes, rides_no_timer};
+use crate::media::{Capture, CaptureMedia};
 use crate::Datagram;
 
 mod ingest;
@@ -354,12 +355,16 @@ pub struct Flows {
     /// Call groups ordered by first activity; every leg is in exactly one.
     pub groups: Vec<CallGroup>,
     pub stats: FlowStats,
+    /// The RTP and RTCP the legs' descriptions stated, among the datagrams
+    /// counted in [`FlowStats::non_sip`].
+    pub media: CaptureMedia,
 }
 
 /// Build the flow model: probe alignment + dedup + SIP filter + parse + leg
-/// ingest + correlate. Datagrams are processed in capture-time order
-/// regardless of input order — the order of the ALIGNED timestamps, which
-/// is also what every [`FlowMsg::ts_us`] carries.
+/// ingest + correlate, then the media the legs' descriptions state.
+/// Datagrams are processed in capture-time order regardless of input order —
+/// the order of the ALIGNED timestamps, which is also what every
+/// [`FlowMsg::ts_us`] carries.
 pub fn build_flows(datagrams: &[Datagram], cfg: &FlowConfig) -> Flows {
     let reading = &cfg.reading;
     let keys: Vec<Option<u64>> =
@@ -421,7 +426,15 @@ pub fn build_flows(datagrams: &[Datagram], cfg: &FlowConfig) -> Flows {
 
     stats.mark_opening_requests_set_aside(&mut legs);
     let groups = correlate(&legs, cfg);
-    Flows { legs, groups, stats }
+    let capture = Capture {
+        datagrams,
+        order: &order,
+        ts: &ts,
+        sip: &keys,
+        dedup_window_us: cfg.dedup_window_us,
+    };
+    let media = CaptureMedia::read(&capture, &legs);
+    Flows { legs, groups, stats, media }
 }
 
 fn find(parent: &mut [usize], mut x: usize) -> usize {

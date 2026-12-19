@@ -46,8 +46,8 @@ impl ActionExecutor<'_> {
         let gen_dialog = relay::to_gen_dialog(leg, &dialog);
         let branch = self.turn.ids.new_branch();
         let opts = GenerateInDialogRequestOpts {
-            via: Some(relay::leg_via(
-                self.config,
+            via: Some(relay::leg_via_on(
+                (self.config, relay::leg_home(call, leg_id)),
                 self.marks(call),
                 leg_id,
                 Some(relay::RequestFacts {
@@ -99,6 +99,7 @@ impl ActionExecutor<'_> {
             label: format!("NOTIFY → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance: Provenance::Authored,
+            from_leg: None,
         };
         self.record_own_effect(call, leg_id, id, &notify);
         fx.outbound.push(notify);
@@ -230,8 +231,8 @@ impl ActionExecutor<'_> {
             self.config.sdp_form.as_ref(),
         );
         let opts = GenerateInDialogRequestOpts {
-            via: Some(relay::leg_via(
-                self.config,
+            via: Some(relay::leg_via_on(
+                (self.config, relay::leg_home(call, leg_id)),
                 self.marks(call),
                 leg_id,
                 Some(relay::RequestFacts {
@@ -296,6 +297,7 @@ impl ActionExecutor<'_> {
             label: format!("re-INVITE → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance: Provenance::Authored,
+            from_leg: None,
         });
     }
 
@@ -327,7 +329,7 @@ impl ActionExecutor<'_> {
                 .and_then(relay::media_type)
                 .or_else(|| (!body.is_empty()).then(relay::sdp));
             let lines = stated_lines(method, headers, body, descriptors, fx);
-            let relayed = Relayed { headers: lines, body: body.to_vec(), content_type };
+            let relayed = Relayed { headers: lines, body: body.to_vec(), content_type, from: None };
             return self.send_bye(call, fx, leg_id, None, relayed, None);
         }
         let Some(leg) = leg_at(call, leg_id) else { return };
@@ -410,8 +412,8 @@ impl ActionExecutor<'_> {
             self.config.sdp_form.as_ref(),
         );
         let opts = GenerateInDialogRequestOpts {
-            via: Some(relay::leg_via(
-                self.config,
+            via: Some(relay::leg_via_on(
+                (self.config, relay::leg_home(call, leg_id)),
                 self.marks(call),
                 leg_id,
                 Some(relay::RequestFacts {
@@ -451,6 +453,7 @@ impl ActionExecutor<'_> {
             label: format!("{method} → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance: own_provenance(method),
+            from_leg: None,
         };
         self.record_own_effect(call, leg_id, &t_id, &request);
         fx.outbound.push(request);
@@ -458,12 +461,12 @@ impl ActionExecutor<'_> {
 
     /// The answer to `offer` rejecting every stream (RFC 3264 §6, port 0) —
     /// the least a dialog about to end, or a party that gave no answer, can
-    /// commit to.
-    pub(super) fn rejecting_answer(&mut self, offer: &[u8]) -> Option<Vec<u8>> {
+    /// commit to, stating the address of the home `home` names.
+    pub(super) fn rejecting_answer(&mut self, home: Option<&str>, offer: &[u8]) -> Option<Vec<u8>> {
         sip_message::sdp_answer::reject_offer(
             offer,
             &sip_message::BuildHeldSdpOptions {
-                local_ip: self.config.sip_local_ip.clone(),
+                local_ip: self.config.home_address(home).0.to_string(),
                 now_ms: self.now_ms,
             },
         )

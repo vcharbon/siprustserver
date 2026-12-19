@@ -153,6 +153,7 @@ fn parsed_message(msg: &SipMessage, strict: bool, d: &mut Digest) {
     uri(msg.from().uri(), d);
     d.note("to", msg.to());
     uri(msg.to().uri(), d);
+    address_lines(msg, d);
     d.note("call-id", &(msg.call_id(), msg.call_id().host()));
     d.note("cseq", msg.cseq());
     for via in msg.via().iter() {
@@ -204,6 +205,73 @@ fn uri(u: &Uri, d: &mut Digest) {
     d.note("uri-text", &u.text());
     d.note("uri-normalized", &u.clone().normalized());
     d.note("uri-same", &u.same_user_identity(u));
+    user_part(u, d);
+}
+
+/// What the user part of a URI answers (RFC 3261 §25.1, RFC 3966 §3), each
+/// part normalized (RFC 3986 §6.2.2.2) and whether normalizing again keeps
+/// it, and the URI its writers give with each part written again from its
+/// own read.
+fn user_part(u: &Uri, d: &mut Digest) {
+    let params: Vec<_> = u.user_params().collect();
+    d.note("uri-user-part", &(u.user_alone(), &params, u.password()));
+    if let Some(user) = u.user_alone() {
+        let rewritten = u.clone().with_user_alone(user).map(|w| w.text().into_owned());
+        d.note("uri-user-rewritten", &rewritten);
+        let normal = Uri::normalized_user_alone(user);
+        let again = Uri::normalized_user_alone(&normal) == normal;
+        d.note("uri-user-normalized", &(&normal, again));
+        d.note("uri-user-unescaped", &Uri::unescaped(user));
+        let plain = u.clone().with_user_alone(&Uri::percent_escaped(user));
+        d.note("uri-user-plain-rewritten", &plain.map(|w| w.text().into_owned()));
+    }
+    for (name, value) in &params {
+        let normal = value.map(Uri::normalized_user_param);
+        d.note("uri-user-param-normalized", &normal);
+        d.note("uri-user-param-unescaped", &value.map(Uri::unescaped));
+        let rewritten = u.clone().with_user_param(name, value.unwrap_or("1"));
+        d.note("uri-user-param-rewritten", &rewritten.map(|w| w.text().into_owned()));
+        d.note("uri-user-param-removed", &u.clone().without_user_param(name).text());
+    }
+    uri_params(u, d);
+    d.note("uri-tel-number", &u.tel_number());
+}
+
+/// What each parameter of a URI answers normalized and unescaped, its name
+/// in the one spelling names compare in and the value the URI's lookup by
+/// that name finds, the URI without it, and the URI its value writer gives
+/// with the value written again from its read.
+fn uri_params(u: &Uri, d: &mut Digest) {
+    for (name, value) in u.params().iter() {
+        let value = value.as_str();
+        let normal = (Uri::normalized_uri_param(name), value.map(Uri::normalized_uri_param));
+        d.note("uri-param-normalized", &normal);
+        let named = (Uri::uri_param_name(name), value.map(Uri::normalized_uri_param_value));
+        d.note("uri-param-named", &(named, u.param(name).map(|found| found.as_str())));
+        d.note("uri-param-removed", &u.clone().without_param(name).text());
+        d.note("uri-param-unescaped", &value.map(Uri::unescaped));
+        let rewritten = u.clone().with_param_value(name, value.unwrap_or("1"));
+        d.note("uri-param-rewritten", &rewritten.map(|w| w.text().into_owned()));
+    }
+}
+
+/// Every address of each line of the address headers `msg` carries, read
+/// by the header's own reader of a received line.
+fn address_lines(msg: &SipMessage, d: &mut Digest) {
+    for h in msg.headers() {
+        let Some(address) = header::AddressHeader::of(&HeaderName::from(h.name.as_str())) else {
+            continue;
+        };
+        match address.read_line(h.value.as_str()) {
+            Ok(read) => {
+                d.note("address-line", &read.len());
+                for a in &read {
+                    uri(a.uri(), d);
+                }
+            }
+            Err(e) => d.note("address-line", &e),
+        }
+    }
 }
 
 fn read<H: HeaderValue>(msg: &SipMessage, d: &mut Digest)

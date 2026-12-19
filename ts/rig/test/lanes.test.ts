@@ -63,8 +63,13 @@ const workspace = (files: Readonly<Record<string, Entry>>) =>
     ...files
   })
 
-const REAL = (mode: string, extra = ""): string =>
-  `schema = "lane.v1"\nclock = "real"\n${extra}\n[sip]\nlifecycle = "standing"\ningress = "192.0.2.10:5060"\nendpoint_host = "192.0.2.1"\n` +
+/** A real lane's target: one element on one socket for both sides, its endpoints bound on one host at both ends, `called` its called end. */
+const TARGET = (called = `host = "192.0.2.1"`): string =>
+  `[[target.chain]]\nname = "b2bua"\ncaller_side = "192.0.2.10:5060"\ncalled_side = "192.0.2.10:5060"\nmedia = false\ncall_id = "replaced"\n` +
+  `[target.caller]\nhost = "192.0.2.1"\n[target.called]\n${called}\n`
+
+const REAL = (mode: string, extra = "", called?: string): string =>
+  `schema = "lane.v1"\nclock = "real"\n${extra}\n[sip]\nlifecycle = "standing"\n${TARGET(called)}` +
   `[backend]\nmode = "${mode}"\n${mode === "none" ? "" : `listen = "192.0.2.1:8080"\n`}` +
   `[backend.http_budget]\nnew_call_ms = 200\nfollow_up_ms = 200\ntransit_ms = 1\n`
 
@@ -72,8 +77,8 @@ const SIMULATED = (extra = ""): string => `schema = "lane.v1"\nclock = "simulate
 
 const STORE_A = `address = "192.0.2.20:6379"\nmode = "append"\n[reader]\nuser = "reader"\n`
 
-const loaded = (dir: string, inProcess: ReadonlyArray<string> = []) =>
-  run(Effect.flatMap(RigPath.load({ workspace: dir }), (rig) => Effect.map(Lanes.load(rig, dir, inProcess), (lanes) => ({ rig, lanes }))))
+const loaded = (dir: string, env: Readonly<Record<string, string>> = {}, inProcess: ReadonlyArray<string> = []) =>
+  run(Effect.flatMap(RigPath.load({ workspace: dir }), (rig) => Effect.map(Lanes.load(rig, dir, env, inProcess), (read) => ({ rig, ...read }))))
 
 /** A batch collector answering `records`, as a workspace holds it. */
 const RECORDS_COLLECTOR: Readonly<Record<string, Entry>> = {
@@ -82,13 +87,13 @@ const RECORDS_COLLECTOR: Readonly<Record<string, Entry>> = {
   "collectors/records/collect": SCRIPT
 }
 
-const refusalOf = async (dir: string): Promise<Refusal | undefined> => {
-  const result = await loaded(dir)
+const refusalOf = async (dir: string, env: Readonly<Record<string, string>> = {}): Promise<Refusal | undefined> => {
+  const result = await loaded(dir, env)
   return Result.isFailure(result) ? result.failure : undefined
 }
 
-const lanesOf = async (dir: string) => {
-  const result = await loaded(dir)
+const lanesOf = async (dir: string, env: Readonly<Record<string, string>> = {}) => {
+  const result = await loaded(dir, env)
   if (Result.isFailure(result)) throw new Error(result.failure.message)
   return result.success
 }
@@ -204,6 +209,53 @@ describe("the lanes of a root", () => {
     expect((await refusalOf(notToml))?.reason).toMatch(/^not TOML: /)
   })
 
+  it("reads a part's ${VAR} references from the environment the load states, before its schema judges it", async () => {
+    const lane = { "lanes/served.toml": REAL("served", `[parts]\nrecords-store = "a"`) }
+    const stating = (text: string) => workspace({ ...lane, "targets/records-store/a.toml": text })
+    const valueOf = async (dir: string, env: Readonly<Record<string, string>>) => (await lanesOf(dir, env)).lanes[0]?.parts.get("records-store")?.value
+    const referring = stating(`address = "\${STORE_HOST:-192.0.2.20}:\${STORE_PORT}"\n[reader]\nuser = "\${STORE_USER:-reader}"\n`)
+    expect(await valueOf(referring, { STORE_HOST: "192.0.2.21", STORE_PORT: "6379" })).toEqual({
+      address: "192.0.2.21:6379",
+      reader: { user: "reader" }
+    })
+    expect(await valueOf(referring, { STORE_PORT: "6380", STORE_USER: "auditor" })).toEqual({
+      address: "192.0.2.20:6380",
+      reader: { user: "auditor" }
+    })
+    expect(await valueOf(stating(`address = "192.0.2.20:6379"\n[reader]\nuser = "$USER"\n`), { USER: "x" })).toEqual({
+      address: "192.0.2.20:6379",
+      reader: { user: "$USER" }
+    })
+    expect((await refusalOf(referring, { STORE_PORT: "port" }))?.reason).toMatch(/^address: Expected a string matching/)
+    const malformed = stating(`address = "\${STORE_HOST:-\${HOST}}:6379"\n`)
+    expect((await refusalOf(malformed, { STORE_HOST: "192.0.2.21", HOST: "192.0.2.22" }))?.message).toBe(
+      `${path.join(malformed, "targets/records-store/a.toml")}: address: the \${ at offset 0 opens neither \${VAR} nor \${VAR:-default}; ` +
+        `$\${ writes a literal \${`
+    )
+  })
+
+  it("holds out a lane whose part refers to an unset or empty variable, naming the file, the key and the variable, and loads the others", async () => {
+    const dir = workspace({
+      "lanes/served.toml": REAL("served", `[parts]\nrecords-store = "a"`),
+      "lanes/off-path.toml": REAL("none"),
+      "targets/records-store/a.toml": `address = "192.0.2.20:\${STORE_PORT}"\n`
+    })
+    for (const env of [{}, { STORE_PORT: "" }] as ReadonlyArray<Readonly<Record<string, string>>>) {
+      const read = await lanesOf(dir, env)
+      expect(read.lanes.map((lane) => lane.id)).toEqual(["off-path"])
+      expect(read.unloaded.map((lane) => [lane.id, lane.file, lane.refusal.message])).toEqual([
+        ["served", path.join(dir, "lanes/served.toml"), `${path.join(dir, "targets/records-store/a.toml")}: address: \${STORE_PORT} is unset or empty`]
+      ])
+    }
+    expect((await lanesOf(dir, { STORE_PORT: "6379" })).lanes.map((lane) => lane.id)).toEqual(["off-path", "served"])
+    const alsoMissing = workspace({
+      "lanes/served.toml": REAL("served", `[parts]\nrecords-store = "a"\nworker-pool = "none"`),
+      "lanes/off-path.toml": REAL("none"),
+      "targets/records-store/a.toml": `address = "192.0.2.20:\${STORE_PORT}"\n`
+    })
+    expect((await refusalOf(alsoMissing))?.reason).toBe(`parts.worker-pool: no part file ${path.join(alsoMissing, "targets/worker-pool/none.toml")}`)
+  })
+
   it("refuses a part kind the path has no schema for, and a part file that is not there", async () => {
     const unknownKind = workspace({ "lanes/served.toml": REAL("served", `[parts]\nqueue = "a"`) })
     expect((await refusalOf(unknownKind))?.message).toBe(
@@ -226,7 +278,8 @@ describe("the lanes of a root", () => {
   it("refuses a lane file that breaks lane.v1, naming the dotted key", async () => {
     const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
     expect(await reasonOf(REAL("served", `colour = "blue"`))).toBe("colour: not a key of this file")
-    expect(await reasonOf(REAL("served").replace(`ingress = "192.0.2.10:5060"`, `ingress = "192.0.2.10"`))).toMatch(/^sip\.ingress: /)
+    expect(await reasonOf(REAL("served").replace(`caller_side = "192.0.2.10:5060"`, `caller_side = "192.0.2.10"`)))
+      .toMatch(/^target\.chain\[0\]\.caller_side: /)
     expect(await reasonOf(`schema = "lane.v1"\nclock = "real"\n`)).toBe("sip: a real lane states its SIP target")
     expect(await reasonOf(REAL("served").replace(`clock = "real"`, `clock = "simulated"`))).toBe(
       "sip: a simulated lane's system runs in process, on no SIP target"
@@ -243,6 +296,170 @@ describe("the lanes of a root", () => {
     expect(await reasonOf(`kind = "legacy"\n[parts]\nrecords-store = "a"\n`)).toBe(
       "schema: the file states none, so it is no lane.v1 file: rewrite it in lane.v1 (ADR-0060 appendix §11)"
     )
+  })
+
+  it("refuses a real lane's target that leaves an address unstated, and a simulated one stating where its endpoints bind", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const noTarget = REAL("none").replace(TARGET(), "")
+    expect(await reasonOf(noTarget)).toMatch(/^target: a real lane states its target/)
+    expect(await reasonOf(REAL("none").replace(`called_side = "192.0.2.10:5060"\n`, ""))).toBe(
+      "target.chain[0]: a real lane's element states its caller_side and its called_side"
+    )
+    expect(await reasonOf(REAL("none").replace(`[target.caller]\nhost = "192.0.2.1"\n`, ""))).toBe(
+      "target.caller: a real lane states where its caller endpoints bind"
+    )
+    expect(await reasonOf(REAL("none", "", `host = "192.0.2.1"\naddresses = ["192.0.2.2:5062"]`))).toBe(
+      "target.called: states one of host and addresses"
+    )
+    expect(await reasonOf(REAL("none", "", `addresses = ["192.0.2.2:5062", "192.0.2.2:5062"]`))).toBe(
+      "target.called.addresses: 192.0.2.2:5062 stands twice: each called endpoint binds an address of its own"
+    )
+    expect(await reasonOf(SIMULATED(`[target.caller]\nhost = "192.0.2.1"\n[[target.chain]]\nname = "b2bua"\nmedia = false\ncall_id = "kept"`)))
+      .toBe("target.caller: a simulated lane's endpoints bind at their document's addresses")
+    expect(await reasonOf(SIMULATED(`[[target.chain]]\nname = "b2bua"\ncaller_side = "192.0.2.10:5060"\nmedia = false\ncall_id = "kept"`)))
+      .toBe("target.chain[0]: a simulated lane's element runs in process, at no address")
+  })
+
+  it("holds fixed called addresses one cell at a time", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const fixed = `addresses = ["192.0.2.2:5062", "192.0.2.3:5062"]`
+    const paced = (concurrency: number) => `\n[pacing.campaign]\nconcurrency = ${concurrency}\nstarts_per_second = 1\ntiming_tolerance_ms = 250\n`
+    const ONE_AT_A_TIME =
+      "pacing: a lane binding its called endpoints at fixed addresses runs one cell at a time: state [pacing.campaign] concurrency = 1"
+    expect(await reasonOf(REAL("none", "", fixed))).toBe(ONE_AT_A_TIME)
+    expect(await reasonOf(REAL("none", "", fixed) + paced(2))).toBe(ONE_AT_A_TIME)
+    expect(await reasonOf(REAL("none", "", fixed) + paced(1) + "[pacing]\nconcurrency = 4\n")).toBe(ONE_AT_A_TIME)
+    expect(await reasonOf(REAL("none", "", fixed) + paced(1))).toBeUndefined()
+  })
+
+  it("runs fixed called addresses at the lane's pace where the lane states a correlation, the cells still held to one invocation", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const fixed = `addresses = ["192.0.2.2:5062", "192.0.2.3:5062"]`
+    const paced = `\n[pacing.campaign]\nconcurrency = 8\nstarts_per_second = 4\ntiming_tolerance_ms = 250\n`
+    const correlated = (table: string) => REAL("none", "", fixed) + paced + `\n[correlation]\n${table}\n`
+    expect(await reasonOf(correlated(`strategy = "ruri-user"`))).toBeUndefined()
+    expect(await reasonOf(correlated(`strategy = "ruri-user"`) + "[pacing]\nconcurrency = 8\n")).toBeUndefined()
+    expect(await reasonOf(REAL("none", "", fixed) + paced)).toMatch(/^pacing: a lane binding its called endpoints at fixed addresses runs one cell at a time/)
+    expect(await reasonOf(correlated(`strategy = "ruri-user"`).replace(`lifecycle = "standing"\n`, `lifecycle = "standing"\nexclusive = false\n`)))
+      .toMatch(/^sip\.exclusive: /)
+  })
+
+  it("loads the smallest lane stating a correlation, the one ADR-0060's appendix §11 quotes", async () => {
+    const smallest = [
+      `schema = "lane.v1"`,
+      `clock = "real"`,
+      `[sip]`,
+      `lifecycle = "standing"`,
+      `[[target.chain]]`,
+      `name = "b2bua"`,
+      `caller_side = "192.0.2.10:5060"`,
+      `called_side = "192.0.2.10:5060"`,
+      `media = false`,
+      `call_id = "replaced"`,
+      `[target.caller]`,
+      `host = "192.0.2.1"`,
+      `[target.called]`,
+      `addresses = ["192.0.2.2:5062"]`,
+      `[backend]`,
+      `mode = "none"`,
+      `[backend.http_budget]`,
+      `new_call_ms = 2000`,
+      `follow_up_ms = 2000`,
+      `transit_ms = 1`,
+      `[correlation]`,
+      `strategy = "ruri-user"`
+    ].join("\n") + "\n"
+    expect((await refusalOf(workspace({ "lanes/one.toml": smallest })))?.reason).toBeUndefined()
+  })
+
+  it("reads a lane's correlation as the multiplexer names its strategies, refusing a part its strategy does not read, naming the field", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const paced = `\n[pacing.campaign]\nconcurrency = 8\nstarts_per_second = 4\ntiming_tolerance_ms = 250\n`
+    const on = (table: string, called = `addresses = ["192.0.2.2:5062"]`) => REAL("none", "", called) + paced + `\n[correlation]\n${table}\n`
+    expect(await reasonOf(on(`strategy = "header"\nname = "X-Case"\ntemplate = "id=\${token}"\nwindow_ms = 2000`))).toBeUndefined()
+    expect(await reasonOf(on(`strategy = "call-id"\nextract = "^b2b-(.+)$"`))).toBeUndefined()
+    expect(await reasonOf(on(`strategy = "from-user"\nextract = "^([0-9]+)"`))).toBeUndefined()
+    expect(await reasonOf(on(`strategy = "to-user"`))).toBeUndefined()
+    expect(await reasonOf(on(`strategy = "ruri-user"`, `host = "192.0.2.2"`))).toBe(
+      "correlation: tells apart the cells sharing a lane's fixed called addresses: state target.called.addresses, or no correlation"
+    )
+    expect(await reasonOf(on(`strategy = "dialled"`))).toMatch(/^correlation\.strategy: /)
+    expect(await reasonOf(on(`strategy = "header"`))).toBe("correlation.name: the header's name, stated with strategy header alone")
+    expect(await reasonOf(on(`strategy = "ruri-user"\nname = "X-Case"`))).toBe("correlation.name: the header's name, stated with strategy header alone")
+    expect(await reasonOf(on(`strategy = "to-user"\ntemplate = "\${token}"`))).toBe(
+      "correlation.template: shapes a header's value, stated with strategy header alone"
+    )
+    expect(await reasonOf(on(`strategy = "header"\nname = "X-Case"\ntemplate = "id"`))).toBe("correlation.template: holds the key's place, ${token}")
+    expect(await reasonOf(on(`strategy = "call-id"`))).toMatch(/^correlation\.extract: strategy call-id reads the key/)
+    expect(await reasonOf(on(`strategy = "to-user"\nextract = "(.+)"`))).toBe("correlation.extract: strategy to-user reads the whole To user")
+    expect(await reasonOf(on(`strategy = "ruri-user"\nwindow_ms = 32001`))).toBe(
+      "correlation.window_ms: at most 32000, 64·T1, when a retransmitting peer gives up"
+    )
+    expect(await reasonOf(on(`strategy = "ruri-user"\nwindow_ms = 32000`))).toBeUndefined()
+    expect(await reasonOf(on(`strategy = "ruri-user"\nlength = 3`))).toBe("correlation.length: not a key of this file")
+  })
+
+  it("refuses a fixed called address no endpoint binds for the target to dial, and an invocation sharing it, naming the field", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const paced = `\n[pacing.campaign]\nconcurrency = 1\nstarts_per_second = 1\ntiming_tolerance_ms = 250\n`
+    const at = (address: string, extra = "") => REAL("none", extra, `addresses = ["${address}"]`) + paced
+    expect(await reasonOf(at("192.0.2.2:0"))).toBe(
+      "target.called.addresses: 192.0.2.2:0 names port 0: a fixed called address names the port its endpoint binds"
+    )
+    expect(await reasonOf(at("192.0.2.2:65536"))).toBe("target.called.addresses[0]: a port of at most 65535")
+    expect(await reasonOf(at("192.0.2.2:65535"))).toBeUndefined()
+    expect(await reasonOf(at("0.0.0.0:5062"))).toBe(
+      "target.called.addresses: 0.0.0.0:5062 is unspecified: a fixed called address names the one host its endpoint binds and the target dials"
+    )
+    expect(await reasonOf(at("[::]:5062"))).toMatch(/^target\.called\.addresses: \[::\]:5062 is unspecified: /)
+    expect(await reasonOf(at("192.0.2.10:5060"))).toBe(
+      "target.called.addresses: 192.0.2.10:5060 is target.chain[0].caller_side: a called endpoint binds an address apart from the target's"
+    )
+    expect(await reasonOf(at("192.0.2.2:5062").replace(`lifecycle = "standing"\n`, `lifecycle = "standing"\nexclusive = false\n`))).toBe(
+      "sip.exclusive: a lane binding its called endpoints at fixed addresses is driven by one invocation at a time: state none, or true"
+    )
+    expect(await reasonOf(at("192.0.2.2:5062").replace(`lifecycle = "standing"\n`, `lifecycle = "standing"\nexclusive = true\n`))).toBeUndefined()
+    expect(await reasonOf(REAL("none", "", `host = "192.0.2.1"`).replace(`lifecycle = "standing"\n`, `lifecycle = "standing"\nexclusive = false\n`)))
+      .toBeUndefined()
+  })
+
+  it("reads whether a standing lane's system is probed, and refuses the key on a managed lane", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const stating = (lifecycle: string, probe: string) =>
+      REAL("none").replace(`lifecycle = "standing"\n`, `lifecycle = "${lifecycle}"\nprobe = ${probe}\n`)
+    const { lanes } = await lanesOf(workspace({ "lanes/one.toml": stating("standing", "false") }))
+    expect(lanes.map((lane) => [lane.id, lane.lane.sip?.probe])).toEqual([["one", false]])
+    expect(await reasonOf(stating("standing", "true"))).toBeUndefined()
+    for (const probe of ["false", "true"]) {
+      expect(await reasonOf(stating("managed", probe))).toBe(
+        "sip.probe: the base stands a managed lane's system itself: only a standing lane states whether it is probed"
+      )
+    }
+    expect(await reasonOf(stating("standing", `"no"`))).toMatch(/^sip\.probe: /)
+  })
+
+  it("refuses a port over 65535 wherever a lane names a socket address", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    expect(await reasonOf(REAL("none").replace(`caller_side = "192.0.2.10:5060"`, `caller_side = "192.0.2.10:70000"`))).toBe(
+      "target.chain[0].caller_side: a port of at most 65535"
+    )
+  })
+
+  it("reads a chain of several elements, whose run the runner refuses", async () => {
+    const second = `[[target.chain]]\nname = "proxy"\ncaller_side = "192.0.2.11:5060"\ncalled_side = "192.0.2.11:5060"\nmedia = true\ncall_id = "kept"\n`
+    const dir = workspace({ "lanes/two.toml": REAL("none").replace("[target.caller]", `${second}[target.caller]`) })
+    const result = await loaded(dir)
+    expect(Result.isSuccess(result) ? result.success.lanes[0]!.lane.target!.chain.map((element) => element.name) : result.failure)
+      .toEqual(["b2bua", "proxy"])
+  })
+
+  it("refuses a lane file stating its addresses in [sip], naming where they go, and tells that form from the others", async () => {
+    const old = REAL("none").replace(TARGET(), "").replace(`lifecycle = "standing"\n`, `lifecycle = "standing"\ningress = "192.0.2.10:5060"\nendpoint_host = "192.0.2.1"\n`)
+    expect((await refusalOf(workspace({ "lanes/one.toml": old })))?.reason).toBe(Lane.OLD_SIP)
+    expect(Lane.statesOldSip(old)).toBe(true)
+    expect(Lane.statesOldSip(REAL("none"))).toBe(false)
+    expect(Lane.statesOldSip(SIMULATED())).toBe(false)
+    expect(Lane.statesOldSip(`kind = "legacy\n`)).toBe(false)
   })
 
   it("tells a TOML file stating no schema from one of another schema and from no TOML", () => {
@@ -263,7 +480,7 @@ describe("the checks a lane does not make", () => {
 
   it("are each line a collector or an in-process gate answers, with its reason", async () => {
     const dir = declaring(`records = "no record source on this lane"\ncleanup = "no contexts view"`)
-    const result = await loaded(dir, ["cleanup"])
+    const result = await loaded(dir, {}, ["cleanup"])
     if (Result.isFailure(result)) throw new Error(result.failure.message)
     expect([...Lanes.notCheckedOf(result.success.lanes[0]!)]).toEqual([
       ["records", "no record source on this lane"],
@@ -276,7 +493,7 @@ describe("the checks a lane does not make", () => {
   it("refuse the call, the audit, a name nothing of the rig answers and an empty reason, naming the file and the key", async () => {
     const reasonOf = async (table: string, inProcess: ReadonlyArray<string> = []) => {
       const dir = declaring(table)
-      const result = await loaded(dir, inProcess)
+      const result = await loaded(dir, {}, inProcess)
       if (Result.isSuccess(result)) return undefined
       expect(result.failure.files).toEqual([path.join(dir, "lanes/one.toml")])
       return result.failure.reason

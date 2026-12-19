@@ -113,6 +113,7 @@ impl Rig {
             refusals: &self.refusals,
             retry_after_base_sec: 5,
             retry_after_jitter_sec: 5,
+            on_call: None,
         }
     }
 

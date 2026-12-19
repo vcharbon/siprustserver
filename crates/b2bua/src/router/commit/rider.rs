@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sip_message::{SipRequest, SipResponse};
-use sip_txn::ServerTxnKey;
+use sip_txn::{HomeId, ServerTxnKey};
 
 use crate::router::outbox::Effects;
 use crate::router::RouterCtx;
@@ -17,8 +17,9 @@ use crate::router::RouterCtx;
 pub enum Rider {
     /// The caller's 100 to the INVITE whose call the write created.
     Trying(Box<SipRequest>),
-    /// The router's answer to a request it refused, to where it is sent.
-    Answer(Box<SipResponse>, SocketAddr),
+    /// The router's answer to a request it refused, to where it is sent and
+    /// from the home the request arrived on.
+    Answer(Box<SipResponse>, SocketAddr, HomeId),
     /// The server transactions of requests another copy answered.
     Relinquish(Vec<ServerTxnKey>),
 }
@@ -41,8 +42,8 @@ impl Rider {
             Rider::Trying(invite) => {
                 let _ = ctx.txn.release_trying(&invite).await;
             }
-            Rider::Answer(answer, dest) => {
-                let _ = ctx.txn.send_response(*answer, dest).await;
+            Rider::Answer(answer, dest, home) => {
+                let _ = ctx.txn.send_response_on(*answer, dest, home).await;
             }
             Rider::Relinquish(keys) => {
                 for key in keys {

@@ -113,6 +113,7 @@ async fn a_decision_final_after_a_peer_302_carries_none_of_its_targets() {
         })
         .on_failure(|_req| {
             CallTreatment::Reject(RejectDecision {
+                failed_peer_headers: Default::default(),
                 reject_code: 480,
                 reject_reason: Some("Temporarily Unavailable".into()),
                 update_headers: None,
@@ -175,6 +176,7 @@ async fn relayed_in_dialog_302_and_485_carry_the_peer_targets() {
 
 fn reject(code: u16, reason: &str) -> CallTreatment {
     CallTreatment::Reject(RejectDecision {
+        failed_peer_headers: Default::default(),
         reject_code: code,
         reject_reason: Some(reason.into()),
         update_headers: None,

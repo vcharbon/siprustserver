@@ -12,7 +12,7 @@ import {
   withNotChecked
 } from "../src/verification.js"
 
-const line = (answer: Answer, marks: { informative?: boolean; waived?: boolean } = {}) => ({ answer, ...marks })
+const line = (answer: Answer, marks: { informative?: boolean; waived?: boolean; stated?: boolean } = {}) => ({ answer, ...marks })
 
 describe("the final status of a cell that ran", () => {
   it("is pass where every line passes", () => {
@@ -43,6 +43,19 @@ describe("the final status of a cell that ran", () => {
   it("is unverified where no line decides it, a cell holding no line included", () => {
     expect(finalStatusOf([])).toBe("unverified")
     expect(finalStatusOf([line("pass", { informative: true }), line("fail", { waived: true })])).toBe("unverified")
+    expect(finalStatusOf([line("fail", { stated: true })])).toBe("unverified")
+  })
+
+  it("is pass, with stated differences where every deciding line passes beside a stated failure", () => {
+    expect(finalStatusOf([line("pass"), line("fail", { stated: true })])).toBe("pass, with stated differences")
+  })
+
+  it("is fail where a deciding line fails beside a stated failure", () => {
+    expect(finalStatusOf([line("fail"), line("fail", { stated: true })])).toBe("fail")
+  })
+
+  it("is a plain pass where the only marks are waived or informative ones", () => {
+    expect(finalStatusOf([line("pass"), line("fail", { waived: true }), line("pass", { stated: true })])).toBe("pass")
   })
 
   it("is decided by none of its not-checked lines: pass beside a passing line, unverified alone", () => {
@@ -101,6 +114,7 @@ describe("a cell status in a JUnit report", () => {
   it("fails a fail, errs an unverified cell and one that could not be driven, skips one that did not run", () => {
     expect(CELL_STATUSES.map((status) => [status, junitOf(status)])).toEqual([
       ["pass", "passed"],
+      ["pass, with stated differences", "passed"],
       ["fail", "failure"],
       ["fail, still verifying", "open"],
       ["ok so far", "open"],
@@ -114,12 +128,13 @@ describe("a cell status in a JUnit report", () => {
 })
 
 describe("the lines failing a cell", () => {
-  it("are its failures, a waived or informative one aside", () => {
+  it("are its failures, a waived, informative or stated one aside", () => {
     const lines = [
       { name: "call", answer: "pass" as const },
       { name: "cdr", answer: "fail" as const },
       { name: "rfc-audit", answer: "fail" as const, waived: true },
       { name: "sti", answer: "fail" as const, informative: true },
+      { name: "call", answer: "fail" as const, stated: true },
       { name: "cleanup", answer: "not-checkable" as const }
     ]
     expect(failing(lines).map((line) => line.name)).toEqual(["cdr"])

@@ -8,7 +8,10 @@
  * the pack's own.
  */
 import { Verification } from "@sip/contracts"
+import type { Planes } from "@sip/rig"
+import type * as LaneDifferences from "@sip/rig/lane-differences"
 import type { Check } from "@sip/store/campaign-results"
+import type { DeltaList } from "./deltas.js"
 
 /** A lane a campaign run drives, in its short form (its catalog id less the pack's lane prefix). */
 export type Lane = string
@@ -28,7 +31,7 @@ export interface Checked {
   readonly op: string
   /** Null for an operator that states no value (`absent`, `exists`). */
   readonly expected: string | null
-  /** The cell's verification line answering a gate, where a lane may state it does not check it. */
+  /** The cell's verification line answering a gate: the one a lane may state it does not check, or leave unrequested. */
   readonly line?: string
 }
 
@@ -63,10 +66,18 @@ export interface Cell {
   readonly dir: string
   /** The document's endpoint ids. */
   readonly endpoints: ReadonlyArray<string>
+  /** The endpoints its calls dial, at its lane's called end, in the order they are dialled (`cases.ts` `calledOf`). */
+  readonly called: ReadonlyArray<string>
+  /** The endpoints its calls dial that also place a call, at its lane's caller end (`cases.ts` `dialledCallersOf`); absent where there is none. */
+  readonly dialledCallers?: ReadonlyArray<string>
+  /** What its case injects around its lane's target (`@sip/rig` `Planes`), its signalling alone where it states none. */
+  readonly planes: ReadonlyArray<Planes.Plane>
   /** The endpoint the first call's routed b-legs land on (its caller's where it dials nobody). */
   readonly egress: string
   /** The lane timers the cell was compiled with, by name: a lane stating another value does not run it. */
   readonly laneTimers?: Readonly<Partial<Record<string, number>>>
+  /** The shapes its document has that a lane may leave out (`shapes.ts`); absent where it has none. */
+  readonly shapes?: ReadonlyArray<LaneDifferences.Shape>
   /**
    * The collectors its case claims of that no part of a lane answers
    * (upstream ADR-0060 appendix §4): a run that passes it skips it, naming
@@ -88,7 +99,7 @@ export interface CellResult<C extends Cell = Cell> {
   readonly lane: Lane
   readonly cell: C
   readonly status: Status
-  /** What failed, one line per failed check; empty on a pass. */
+  /** What failed, one line per failed check; on a pass, what its stated checks count, else empty. */
   readonly message: string
   /** The cell's bundle, where it wrote one. */
   readonly bundle?: string
@@ -98,12 +109,19 @@ export interface CellResult<C extends Cell = Cell> {
   readonly failedStep: string | null
   /** The gating findings of the RFC audit; null where the cell was not audited. */
   readonly rfcGating: number | null
-  /** Every failed check, typed; empty on a pass and on an error. */
+  /**
+   * Every failed check, typed, each one its lane states as a difference
+   * marked (`stated`); on a pass, the stated ones alone; empty on an error.
+   */
   readonly checks: ReadonlyArray<Check>
   /** The lines the lane answered in process (`verifications.json`), where the cell's bundle holds them. */
   readonly answered?: ReadonlyArray<Verification.Verification>
   /** The audit's line (`rfc.json`), where the cell's bundle holds one. */
   readonly audit?: Verification.Verification
+  /** The lane list that stated one or more of its failures as a delta rule (`deltas.ts`), where one did. */
+  readonly deltaList?: DeltaList
+  /** The informative line of the probes its lane's list does not accept (`deltas.ts`), where there are any. */
+  readonly deltas?: Verification.Verification
   /** The line of a verification the lane could not make, where the cell was skipped as not checkable for it. */
   readonly unchecked?: Verification.Verification
   /** What the rig's collectors answered of the cell, where they answered anything (`withCollected`). */
@@ -123,6 +141,10 @@ export interface Attempt {
   readonly failed: number
   readonly kept: boolean
 }
+
+/** The checks that fail `result`: its checks less the stated ones. */
+export const failedChecksOf = (result: Pick<CellResult, "checks">): ReadonlyArray<Check> =>
+  result.checks.filter((check) => check.stated === undefined)
 
 /** `result` skipped for `reason`: a cell that is neither a pass nor an error. */
 export const skippedOf = <C extends Cell>(

@@ -12,6 +12,11 @@ side = "aware"
 [lints]
 workspace = true
 
+[features]
+# The SUT given a media relay (`B2buaSutBuilder::anchor`): the engine's
+# `media` feature, forwarded.
+media = ["b2bua/media"]
+
 [dependencies]
 # The cluster key every harness worker signs its via-extension with.
 sip-ids = { path = "../sip-ids" }
@@ -67,11 +72,6 @@ load-shed = { path = "../load-shed" }
 # The one schedule the SUT walks, so a test counts the rungs an RFC class
 # owes rather than restating T1/T2 arithmetic (ADR-0032 X1).
 sip-retransmit = { path = "../sip-retransmit" }
-# Real RTP media through the signalling-only B2BUA. Media flows
-# peer-to-peer on a separate simulated fabric to the addresses the SDP (relayed
-# by the B2BUA) advertises; the classifier proves it reached the right peer.
-media = { path = "../media" }
-media-harness = { path = "../media-harness" }
 serde_json = { workspace = true }
 # The out-of-tree `announcement` callflow service, injected
 # into the SUT via `B2buaSut::builder(..).services(..)` for the early-media e2e.

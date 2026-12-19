@@ -5,6 +5,7 @@
 
 use std::net::SocketAddr;
 
+use sip_message::generators::generate_ack_for_non_2xx;
 use sip_message::header::{HeaderName, MaxForwards, RecordRouteEntry, RouteEntry, Uri, Via};
 use sip_message::hops::forwarded_max_forwards;
 use sip_message::{SipMessage, SipRequest, SipResponse};
@@ -66,6 +67,36 @@ impl Proxy {
         let forwarded = alter(forwarded_request(&req, self.agent.addr, &self.agent.branch()));
         unwrap_step(self.agent.try_send_wire(forwarded.image(), next).await);
         forwarded
+    }
+
+    /// Receive one request and forward it to each of `nexts`, each on a
+    /// branch of its own (RFC 3261 §16.6): the proxy forks it. Returns the
+    /// forwarded requests in the order of `nexts`.
+    pub async fn fork_request(&self, nexts: &[SocketAddr]) -> Vec<SipRequest> {
+        let SipMessage::Request(req) = self.agent.recv().await else {
+            panic!("{} expected a request to fork", self.agent.name);
+        };
+        let mut forwarded = Vec::new();
+        for next in nexts {
+            let copy = forwarded_request(&req, self.agent.addr, &self.agent.branch());
+            unwrap_step(self.agent.try_send_wire(copy.image(), *next).await);
+            forwarded.push(copy);
+        }
+        forwarded
+    }
+
+    /// Receive one non-2xx final to `invite`, an INVITE this hop forwarded
+    /// to `next`, and absorb it: the hop ACK goes back to `next` (RFC 3261
+    /// §17.1.1.3) and nothing goes upstream, as a forking proxy holds a
+    /// branch's failure while another may answer (§16.7 step 6).
+    pub async fn absorb_failure(&self, invite: &SipRequest, next: SocketAddr) -> SipResponse {
+        let SipMessage::Response(resp) = self.agent.recv().await else {
+            panic!("{} expected a response to absorb", self.agent.name);
+        };
+        let ack = generate_ack_for_non_2xx(invite, &resp, &[])
+            .unwrap_or_else(|e| panic!("{}: the hop ACK: {e:?}", self.agent.name));
+        unwrap_step(self.agent.try_send_wire(ack.image(), next).await);
+        resp
     }
 
     /// Receive one response, strip our Via, and forward it to `next`.

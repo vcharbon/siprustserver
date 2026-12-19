@@ -15,9 +15,9 @@
 //! - `at_ms` (wall/virtual timing) → the causal ordinal; `seq` is re-based onto
 //!   the same ordinal so two lanes' differing absolute sequence numbers agree;
 //! - `Lifecycle` bands (operator events, wall-clock placed) are dropped;
-//! - `Http` rows are dropped (whether a lane records the HTTP exchanges is a
-//!   transport fact), with the lanes only they reference and every `Service`
-//!   lane;
+//! - `Http` and `Media` rows are dropped (whether a lane records the HTTP
+//!   exchanges, and whether its target carries media, are lane facts), with
+//!   the lanes only they reference and every `Service` lane;
 //! - only normalization-stable anomalies survive: RFC-audit findings (those the
 //!   projector tagged [`Anomaly::rule_sourced`]) are kept with their lane mapped
 //!   to a role and their timing-bearing `detail` cleared; every other anomaly
@@ -80,14 +80,15 @@ pub fn normalize(doc: &SeqDoc, role_map: &HashMap<String, String>) -> SeqDoc {
     let resolve =
         |id: &str| -> String { role_map.get(id).cloned().unwrap_or_else(|| role_of_lane_id(id)) };
 
-    // Lanes an HTTP row references and no other row does leave with the rows.
-    let http_only = http_only_lanes(doc);
+    // Lanes an HTTP or media row references and no other row does leave with
+    // the rows.
+    let dropped_only = dropped_plane_lanes(doc);
 
     // Lanes → roles, order-preserving, deduplicated on the resolved role.
     let mut lanes: Vec<Lane> = Vec::new();
     let mut seen_lane = std::collections::HashSet::new();
     for l in &doc.lanes {
-        if l.kind == LaneKind::Service || http_only.contains(l.id.as_str()) {
+        if l.kind == LaneKind::Service || dropped_only.contains(l.id.as_str()) {
             continue;
         }
         let role = resolve(&l.id);
@@ -100,7 +101,7 @@ pub fn normalize(doc: &SeqDoc, role_map: &HashMap<String, String>) -> SeqDoc {
     let mut kept: Vec<&SeqRow> = doc
         .rows
         .iter()
-        .filter(|r| !matches!(r.kind, RowKind::Lifecycle | RowKind::Http { .. }))
+        .filter(|r| !matches!(r.kind, RowKind::Lifecycle) && !dropped_plane(r.kind))
         .filter(|r| !is_retransmit(&r.label))
         .collect();
     // Causal order: sort by the recording sequence (the cross-plane truth), then
@@ -161,15 +162,21 @@ pub fn normalize(doc: &SeqDoc, role_map: &HashMap<String, String>) -> SeqDoc {
     }
 }
 
-/// The lane ids HTTP rows reference that no other row references.
-fn http_only_lanes(doc: &SeqDoc) -> HashSet<&str> {
+/// Whether rows of `kind` are a plane the projection drops: HTTP or media.
+fn dropped_plane(kind: RowKind) -> bool {
+    matches!(kind, RowKind::Http { .. } | RowKind::Media { .. })
+}
+
+/// The lane ids the rows of a [`dropped_plane`] reference that no other row
+/// references.
+fn dropped_plane_lanes(doc: &SeqDoc) -> HashSet<&str> {
     fn ends(r: &SeqRow) -> impl Iterator<Item = &str> {
         std::iter::once(r.from.as_str()).chain(r.to.as_deref())
     }
-    let (http, other): (Vec<&SeqRow>, Vec<&SeqRow>) =
-        doc.rows.iter().partition(|r| matches!(r.kind, RowKind::Http { .. }));
+    let (dropped, other): (Vec<&SeqRow>, Vec<&SeqRow>) =
+        doc.rows.iter().partition(|r| dropped_plane(r.kind));
     let used: HashSet<&str> = other.into_iter().flat_map(ends).collect();
-    http.into_iter().flat_map(ends).filter(|id| !used.contains(id)).collect()
+    dropped.into_iter().flat_map(ends).filter(|id| !used.contains(id)).collect()
 }
 
 /// A lane id fallback role when no map entry exists: the sub-lane suffix
@@ -197,12 +204,13 @@ fn normalize_label(label: &str) -> String {
 }
 
 /// Force a message row's per-attempt delivery flag to `true` (delivery is a
-/// transport fact); lifecycle and HTTP rows never reach here.
+/// transport fact); lifecycle, HTTP and media rows never reach here.
 fn force_delivered(kind: RowKind) -> RowKind {
     match kind {
         RowKind::Sip { .. } => RowKind::Sip { delivered: true },
         RowKind::Repl { .. } => RowKind::Repl { delivered: true },
         RowKind::Http { .. } => RowKind::Http { delivered: true },
+        RowKind::Media { .. } => RowKind::Media { fate: crate::MediaFate::Delivered },
         RowKind::Lifecycle => RowKind::Lifecycle,
     }
 }

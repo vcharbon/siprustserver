@@ -14,7 +14,9 @@
  * under each status and line it holds on a lane read, passing calls
  * included. Selected statuses narrow by OR, selected lines by AND; with
  * either selected, the calls listed are every call they keep, not only the
- * failing ones.
+ * failing ones. The media bands are facets the same way: a call counts under
+ * each band its `media` lines sum up to on a lane read, selected bands narrow
+ * by OR as statuses do, and a call whose lines sum up none counts under none.
  *
  * A check is dated from the first run of its current streak: the oldest run,
  * going back without a gap, in which some call failed it on the lanes it fails
@@ -22,6 +24,7 @@
  * the streak. A check passes
  * again when the compared run failed it and no call of this run does.
  */
+import { type MediaBand, MEDIA_BANDS, mediaSummaryOf } from "@sip/contracts/media-summary"
 import type { Campaign, CampaignCheck, CampaignResult, CampaignRun, CellStatus } from "./api.ts"
 import { lineKey, STATUSES } from "./verification-lines.ts"
 
@@ -47,12 +50,14 @@ export interface Selection {
   readonly statuses: readonly string[]
   /** Lines by {@link lineKey}. */
   readonly lines: readonly string[]
+  /** Media bands, by their word. */
+  readonly media: readonly string[]
 }
 
-export const NO_SELECTION: Selection = { checks: [], groups: [], families: [], statuses: [], lines: [] }
+export const NO_SELECTION: Selection = { checks: [], groups: [], families: [], statuses: [], lines: [], media: [] }
 
 /** A kind of facet the page selects. */
-export type FacetKind = "check" | "group" | "family" | "status" | "line"
+export type FacetKind = "check" | "group" | "family" | "status" | "line" | "media"
 
 /** The selection field of each facet kind. */
 export const SELECTED: Readonly<Record<FacetKind, keyof Selection>> = {
@@ -60,7 +65,8 @@ export const SELECTED: Readonly<Record<FacetKind, keyof Selection>> = {
   group: "groups",
   family: "families",
   status: "statuses",
-  line: "lines"
+  line: "lines",
+  media: "media"
 }
 
 /** A result's status: the one the server states, else read off its outcome. */
@@ -111,6 +117,8 @@ export interface Facets {
   readonly statuses: ReadonlyArray<{ readonly status: CellStatus; readonly calls: number }>
   /** The lines the calls hold on the lanes read, by key; the most held first. */
   readonly lines: ReadonlyArray<{ readonly key: string; readonly calls: number }>
+  /** The media bands the calls' `media` lines sum up to on the lanes read, best first; none where no line sums one up. */
+  readonly media: ReadonlyArray<{ readonly band: MediaBand; readonly calls: number }>
   /** The selected check's shapes, where exactly one check is selected. */
   readonly shapes: readonly Shape[]
   readonly matching: readonly Match[]
@@ -250,8 +258,9 @@ export const facets = (
   const groups = new Map<string, number>()
   const statusCalls = new Map<CellStatus, number>()
   const lineCalls = new Map<string, number>()
+  const bandCalls = new Map<MediaBand, number>()
   const matches: Array<Match> = []
-  const narrowing = selection.statuses.length > 0 || selection.lines.length > 0
+  const narrowing = selection.statuses.length > 0 || selection.lines.length > 0 || selection.media.length > 0
   let failingCalls = 0
   for (const c of kept) {
     const failed = new Map<string, Array<string>>()
@@ -259,6 +268,7 @@ export const facets = (
     const statusOn: Record<string, CellStatus | "none"> = {}
     const statuses = new Set<CellStatus>()
     const lineKeys = new Set<string>()
+    const bands = new Set<MediaBand>()
     for (const lane of lanes) {
       const result = resultOf(run, lane, c.caseId)
       outcomes[lane] = result?.outcome ?? "none"
@@ -266,6 +276,8 @@ export const facets = (
       if (result === undefined) continue
       statuses.add(statusOf(result))
       for (const line of result.lines ?? []) lineKeys.add(lineKey(line))
+      const band = mediaSummaryOf(result.lines ?? [])?.band
+      if (band !== undefined) bands.add(band)
       for (const check of failedChecks(result)) {
         const key = checkKey(check)
         const on = failed.get(key) ?? []
@@ -292,6 +304,7 @@ export const facets = (
     }
     for (const status of statuses) statusCalls.set(status, (statusCalls.get(status) ?? 0) + 1)
     for (const key of lineKeys) lineCalls.set(key, (lineCalls.get(key) ?? 0) + 1)
+    for (const band of bands) bandCalls.set(band, (bandCalls.get(band) ?? 0) + 1)
     if (failed.size > 0) {
       failingCalls += 1
       families.set(c.family, (families.get(c.family) ?? 0) + 1)
@@ -299,6 +312,7 @@ export const facets = (
     }
     if (failed.size === 0 && !narrowing) continue
     if (selection.statuses.length > 0 && !selection.statuses.some((status) => statuses.has(status as CellStatus))) continue
+    if (selection.media.length > 0 && !selection.media.some((band) => bands.has(band as MediaBand))) continue
     if (!selection.lines.every((key) => lineKeys.has(key))) continue
     const keys = [...failed.keys()]
     if (!selection.checks.every((key) => keys.includes(key))) continue
@@ -358,6 +372,10 @@ export const facets = (
       return calls === undefined ? [] : [{ status, calls }]
     }),
     lines: [...lineCalls].map(([key, calls]) => ({ key, calls })).sort((a, b) => b.calls - a.calls || compare(a.key, b.key)),
+    media: MEDIA_BANDS.flatMap((band) => {
+      const calls = bandCalls.get(band)
+      return calls === undefined ? [] : [{ band, calls }]
+    }),
     shapes: single === undefined ? [] : [...single.shapes.values()].sort((a, b) => b.count - a.count),
     matching: matches,
     ran: kept.length,

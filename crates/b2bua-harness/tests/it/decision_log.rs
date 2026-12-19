@@ -206,6 +206,7 @@ async fn a_rejected_call_holds_the_reject_label_and_service_ext() {
         ScriptedDecisionEngine::builder()
             .fallback(|_| {
                 NewCallResponse::Reject(RejectDecision {
+                    failed_peer_headers: Default::default(),
                     reject_code: 403,
                     reject_reason: Some("Forbidden".into()),
                     update_headers: None,
@@ -699,6 +700,7 @@ mod claimer {
                 let host = dest.get("host")?.as_str()?.to_string();
                 let port = dest.get("port")?.as_u64()? as u16;
                 Some(RuleHandleResult::new(vec![RuleAction::CreateLeg {
+                    home: None,
                     destination: (host, port),
                     new_ruri: payload.get("new_ruri").and_then(|v| v.as_str()).map(str::to_string),
                     new_from: None,

@@ -54,7 +54,7 @@ fn ack_2xx(ctx: &RuleContext) -> Option<RuleHandleResult> {
     let dialog = ctx.dialog()?;
     let leg = ctx.source_leg()?;
     let options = sip_message::BuildHeldSdpOptions {
-        local_ip: ctx.config.sip_local_ip.clone(),
+        local_ip: ctx.config.home_address(leg.home.as_deref()).0.to_string(),
         now_ms: ctx.now_ms,
     };
     // The answer continues the session this stack stated on the dialog (RFC

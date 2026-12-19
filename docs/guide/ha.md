@@ -97,6 +97,9 @@ The tier of a call follows from measured facts. It does not follow from a settin
 "Lost" means killed, crashed, lost with its node, or restarted. A planned exit is not a loss.
 See [Incidents and timings](#incidents-and-timings).
 
+No tier continues a call whose config generation the other owner does not hold. That owner
+ends the call cleanly. See item 9 of [What you must provide](#what-you-must-provide).
+
 ### What no tier promises
 
 These three limits apply in the Guaranteed tier too (ADR-0055 §11).
@@ -291,6 +294,12 @@ backups serve too.
 6. **Backends that accept a repeat.** See [What no tier promises](#what-no-tier-promises).
 7. **A CDR consumer that removes duplicates.** See [The CDR count](#the-cdr-count).
 8. **Endpoints that follow RFC 3261.** The guarantee uses their retransmissions.
+9. **Each config generation on every worker first.** This applies when your embedder gives the
+   engine a source of config generations. Install a generation on each worker before you make
+   it current on any worker. Keep it on each worker while a call can pin it. A worker that
+   serves a call whose generation it does not hold ends the call cleanly, in every tier. It
+   does not continue the call. The counter `b2bua_config_generation_missing_total` counts these
+   calls (ADR-0076 §6).
 
 ## Settings
 

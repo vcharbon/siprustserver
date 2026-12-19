@@ -7,12 +7,12 @@ use std::net::SocketAddr;
 
 use sip_message::received::response_destination;
 use sip_message::{Method, SipRequest, SipResponse};
-use sip_net::UdpEndpoint;
 
 use call::TxnKind;
 
 use crate::timers::ms;
 
+use super::super::home::{HomeId, Homes};
 use super::super::key::{ServerTxnId, ServerTxnKey};
 use super::super::lifetime::Hold;
 use super::super::owner::Owner;
@@ -29,7 +29,7 @@ impl Owner {
     /// transaction holds it.
     pub(super) async fn seed_client_non_invite(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         request: SipRequest,
         dest: SocketAddr,
@@ -60,9 +60,10 @@ impl Owner {
             incarnation_mark,
             state: TxnState::Trying,
             destination: Some(dest),
+            home: HomeId::FIRST,
         });
         self.start_client_retransmit(&branch, buf.clone(), dest, max_ms, timeout_kind);
-        self.send_buffer(endpoint, request.call_id().as_str(), &buf, dest).await;
+        self.send_buffer((homes, HomeId::FIRST), request.call_id().as_str(), &buf, dest).await;
         true
     }
 
@@ -95,6 +96,7 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Trying,
             destination: response_destination(request.top_via()),
+            home: HomeId::FIRST,
         });
         true
     }
@@ -113,7 +115,7 @@ impl Owner {
     /// transaction that has sent its final.
     pub(super) async fn seed_answered_non_invite(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         (response, dest, bound_ms, leg_id): (SipResponse, SocketAddr, u64, Option<String>),
     ) -> bool {
@@ -123,10 +125,10 @@ impl Owner {
         let Some(key) = ServerTxnId::of_response(&response).map(ServerTxnId::to_key) else {
             return false;
         };
-        let to = match self.server(key.id()) {
+        let (to, home) = match self.server(key.id()) {
             Some(occupant) if !occupant.state.is_active() => return false,
             Some(occupant) => {
-                let to = occupant.destination.unwrap_or(dest);
+                let to = (occupant.destination.unwrap_or(dest), occupant.home);
                 self.attribute_server(key.id(), call_ref);
                 to
             }
@@ -145,9 +147,10 @@ impl Owner {
                     incarnation_mark: None,
                     state: TxnState::Completed,
                     destination: Some(destination),
+                    home: HomeId::FIRST,
                 });
                 self.hold_seeded_identity(TxnRef::Server(key.id()));
-                destination
+                (destination, HomeId::FIRST)
             }
         };
         if let Some(txn) = self.server_mut(key.id()) {
@@ -157,7 +160,7 @@ impl Owner {
             txn.original_request = None;
         }
         self.hold_for(TxnRef::Server(key.id()), Hold::TimerJ, ms(bound_ms));
-        self.send_buffer(endpoint, response.call_id().as_str(), response.image(), to).await;
+        self.send_buffer((homes, home), response.call_id().as_str(), response.image(), to).await;
         true
     }
 }

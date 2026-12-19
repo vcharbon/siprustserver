@@ -24,7 +24,7 @@ use async_trait::async_trait;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
     CallReferRequest, CallReferResponse, CallReleaseRequest, CallReleaseResponse, CallTreatment,
-    NewCallRequest, NewCallResponse, RouteDecision,
+    NewCallOrigin, NewCallRequest, NewCallResponse, RouteDecision,
 };
 use b2bua::limiter::http::HttpCallLimiter;
 use b2bua::limiter::{
@@ -452,11 +452,29 @@ impl CallDecisionEngine for DefaultLimiterDecision {
         self.inner.new_call(req).await.map(treatment_with_default_entry)
     }
 
+    async fn new_call_under(
+        &self,
+        origin: NewCallOrigin,
+        req: NewCallRequest,
+    ) -> Result<NewCallResponse, CallDecisionError> {
+        self.inner.new_call_under(origin, req).await.map(treatment_with_default_entry)
+    }
+
     async fn call_failure(
         &self,
         req: CallFailureRequest,
     ) -> Result<CallFailureResponse, CallDecisionError> {
         self.inner.call_failure(req).await.map(treatment_with_default_entry)
+    }
+
+    async fn call_failure_under(
+        &self,
+        origin: NewCallOrigin,
+        invite: NewCallRequest,
+        req: CallFailureRequest,
+    ) -> Result<CallFailureResponse, CallDecisionError> {
+        let ask = self.inner.call_failure_under(origin, invite, req);
+        ask.await.map(treatment_with_default_entry)
     }
 
     async fn call_refer(

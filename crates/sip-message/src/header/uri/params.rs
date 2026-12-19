@@ -3,22 +3,23 @@
 
 use std::ops::ControlFlow::{Break, Continue};
 
-use crate::char_class::{is_token_char, is_unreserved};
-use crate::cursor::{items, walk};
+use crate::char_class::is_token_char;
+use crate::cursor::walk;
 use crate::sip_str::SipStr;
 
 use super::super::params::{ParamValue, Params};
 use super::super::scan::{byte_at, clamped, scan_until, sub};
 use super::read::{maddr_refusal, paramchar_refusal, MADDR};
-use super::UriRole;
+use super::{Uri, UriRole};
 
 /// The `uri-parameters` from byte `j` of a sip or sips URI (RFC 3261 §25.1),
 /// each `;name[=value]`, the parts held to their classes when `role` is given:
 /// a name to `paramchar`, a value to `paramchar`, a `transport`, `user` or
 /// `method` value to `token` as well (§25.1 gives each a token form beside the
-/// `other-param` one), and a `maddr` of a [`UriRole::Target`] to `host`. A name
-/// appears once (§19.1.1): a second copy of a value equal as §19.1.4 compares
-/// is collapsed into the first, one of another value refused. Yields the list,
+/// `other-param` one), and a `maddr` of a [`UriRole::Target`] to `host`, each
+/// name told as [`Uri::same_uri_param`] tells it. A name appears once
+/// (§19.1.1), whatever its spelling: a second copy of a value equal as §19.1.4
+/// compares is collapsed into the first, one of another value refused. Yields the list,
 /// the collapsed copies and the position after the list, a `?` or the end.
 pub(super) fn read_uri_params(
     value: &SipStr,
@@ -69,17 +70,17 @@ impl List {
             j = scan_until(bytes, name_end + 1, b";?");
             let read = clamped(text, name_end + 1, j);
             if role.is_some() {
-                let token_valued = TOKEN_VALUED.iter().any(|t| name.eq_ignore_ascii_case(t));
+                let token_valued = TOKEN_VALUED.iter().any(|t| Uri::same_uri_param(&name, t));
                 if !(token_valued && is_token(read)) {
                     paramchar_refusal("uri-parameter value", read)?;
                 }
             }
-            if role == Some(UriRole::Target) && name.eq_ignore_ascii_case(MADDR) {
+            if role == Some(UriRole::Target) && Uri::same_uri_param(&name, MADDR) {
                 maddr_refusal(read).map_or(Ok(()), |r| Err(format!("maddr: {r}")))?;
             }
             ParamValue::Token(sub(value, name_end + 1, j))
         } else {
-            if role == Some(UriRole::Target) && name.eq_ignore_ascii_case(MADDR) {
+            if role == Some(UriRole::Target) && Uri::same_uri_param(&name, MADDR) {
                 return Err("maddr names no host".to_string());
             }
             j = name_end;
@@ -113,7 +114,9 @@ pub(super) struct Collapsed {
 }
 
 /// The names a parameter list holds, found by a scan of the list while it is
-/// short and by hashing past that, so a URI of thousands stays linear.
+/// short and by hashing past that, so a URI of thousands stays linear. Both
+/// ways find a name as [`Uri::same_uri_param`] tells it, the hash keyed on
+/// its [`Uri::uri_param_name`].
 #[derive(Default)]
 struct NameIndex(Option<lookup_map::LookupMap<String, usize>>);
 
@@ -121,22 +124,22 @@ struct NameIndex(Option<lookup_map::LookupMap<String, usize>>);
 const SHORT_LIST: usize = 16;
 
 impl NameIndex {
-    /// The position in `params` of the parameter named `name`, case aside.
+    /// The position in `params` of the parameter named `name`.
     fn find(&self, params: &Params, name: &str) -> Option<usize> {
         match &self.0 {
-            Some(index) => index.get(&name.to_ascii_lowercase()).copied(),
-            None => params.iter().position(|(n, _)| n.eq_ignore_ascii_case(name)),
+            Some(index) => index.get(&Uri::uri_param_name(name)).copied(),
+            None => params.iter().position(|(n, _)| Uri::same_uri_param(n, name)),
         }
     }
 
     /// Record that `name` is about to be pushed onto `params`.
     fn add(&mut self, params: &Params, name: &str) {
         if self.0.is_none() && params.len() >= SHORT_LIST {
-            let index = params.iter().enumerate().map(|(i, (n, _))| (n.to_ascii_lowercase(), i));
+            let index = params.iter().enumerate().map(|(i, (n, _))| (Uri::uri_param_name(n), i));
             self.0 = Some(index.collect());
         }
         if let Some(index) = &mut self.0 {
-            index.insert(name.to_ascii_lowercase(), params.len());
+            index.insert(Uri::uri_param_name(name), params.len());
         }
     }
 }
@@ -150,31 +153,14 @@ fn is_token(run: &str) -> bool {
 }
 
 /// Whether two values of one URI parameter are equal as RFC 3261 §19.1.4
-/// compares them: case aside, an escaped unreserved character equal to the
-/// character itself.
+/// compares them: their [`Uri::normalized_uri_param_value`]s, letter case
+/// aside and an escape of a byte outside `reserved` equal to the byte.
 fn same_value(a: &ParamValue, b: &ParamValue) -> bool {
     match (a.as_str(), b.as_str()) {
         (None, None) => true,
-        (Some(a), Some(b)) => unescaped(a).eq(unescaped(b)),
+        (Some(a), Some(b)) => {
+            Uri::normalized_uri_param_value(a) == Uri::normalized_uri_param_value(b)
+        }
         _ => false,
     }
-}
-
-/// The bytes of `run`, lower-cased, each `%HH` of an unreserved character
-/// read as that character (RFC 3261 §19.1.4, RFC 2396 §2.3).
-fn unescaped(run: &str) -> impl Iterator<Item = u8> + '_ {
-    let bytes = run.as_bytes();
-    items(bytes, move |i| {
-        let b = *bytes.get(i)?;
-        let decoded = (b == b'%')
-            .then(|| bytes.get(i + 1..i + 3))
-            .flatten()
-            .and_then(|hex| std::str::from_utf8(hex).ok())
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-            .filter(|&c| is_unreserved(c));
-        Some(match decoded {
-            Some(c) => (c.to_ascii_lowercase(), i + 3),
-            None => (b.to_ascii_lowercase(), i + 1),
-        })
-    })
 }

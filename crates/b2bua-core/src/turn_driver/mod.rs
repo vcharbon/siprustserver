@@ -168,6 +168,7 @@ impl Driver {
             call: routed.call,
             peers: peers::Peers::new(&b_invite),
             owners: Owners::default(),
+            home: 0,
             now: NOW,
             steps: 0,
             outcomes: Vec::new(),
@@ -185,6 +186,8 @@ pub struct Session<'d> {
     call: Call,
     peers: peers::Peers,
     owners: Owners,
+    /// The place of the node's home each SIP step arrives on.
+    home: u8,
     now: i64,
     steps: u64,
     outcomes: Vec<Outcome>,
@@ -259,6 +262,13 @@ impl<'d> Session<'d> {
     /// the gate and the evidence stage (ADR-0055 §4).
     pub fn copy_served(&mut self, served: bool) -> &mut Self {
         self.owners.copy_served = served;
+        self
+    }
+
+    /// Every later SIP step reaches the call as arrived on the node's home at
+    /// place `home` (ADR-0079 §2); the first home's, 0, until then.
+    pub fn arriving_on(&mut self, home: u8) -> &mut Self {
+        self.home = home;
         self
     }
 
@@ -346,7 +356,10 @@ impl<'d> Session<'d> {
         else {
             return Outcome::Nothing;
         };
-        let Some(event) = steps::edited(event, edit) else { return Outcome::Unparsed };
+        let Some(mut event) = steps::edited(event, edit) else { return Outcome::Unparsed };
+        if let CallEvent::Sip { home, .. } = &mut event {
+            *home = self.home;
+        }
         if self.txns.absorbs(&event) {
             return Outcome::Absorbed;
         }

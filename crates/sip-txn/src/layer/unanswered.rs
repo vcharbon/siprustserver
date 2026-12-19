@@ -3,15 +3,12 @@
 //! is admitted afresh, and the in-dialog INVITEs of a released call, answered
 //! through their transactions.
 
-use std::net::SocketAddr;
-
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::received::response_destination;
-use sip_message::SipRequest;
-use sip_net::UdpEndpoint;
 
 use call::TxnKind;
 
+use super::home::Homes;
 use super::key::ServerTxnKey;
 use super::owner::Owner;
 use super::txn::{TxnRef, TxnState};
@@ -65,12 +62,12 @@ impl Owner {
     /// response target (RFC 3261 §18.2.2). Counted; returns how many.
     pub(super) async fn answer_unanswered_invites_of_call(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         status: u16,
         reason: &str,
     ) -> usize {
-        let unanswered: Vec<(ServerTxnKey, Box<SipRequest>, Option<SocketAddr>)> = self
+        let unanswered: Vec<_> = self
             .txn_index
             .get(call_ref)
             .into_iter()
@@ -82,18 +79,18 @@ impl Owner {
                 // An out-of-dialog INVITE naming the call in its Request-URI
                 // (a Replaces INVITE, RFC 3891) starts another call.
                 let req = t.original_request.clone().filter(|r| open && r.to().tag().is_some())?;
-                Some((k.clone(), req, t.destination))
+                Some((k.clone(), req, (t.destination, t.home)))
             })
             .collect();
         let mut answered = 0;
-        for (key, req, source) in unanswered {
+        for (key, req, (source, home)) in unanswered {
             let Some(dest) = source.or_else(|| response_destination(req.top_via())) else {
                 continue;
             };
             let to_tag = self.uas_to_tag_of(key.id());
             let opts = GenerateResponseOpts { to_tag, ..Default::default() };
             let Ok(resp) = generate_response(&req, status, reason, &opts) else { continue };
-            self.do_send_response(endpoint, resp, dest).await;
+            self.do_send_response((homes, home), resp, dest).await;
             answered += 1;
         }
         self.metrics

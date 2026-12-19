@@ -30,12 +30,13 @@ pub(super) fn ack_unheld_final(
     ids: &mut TurnIds,
     now_ms: i64,
 ) {
-    let CallEvent::Sip { message, src, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, .. } = event else { return };
     let SipMessage::Response(resp) = message.as_ref() else { return };
     if answered_here || resp.status() < 300 || resp.cseq().method() != Method::Invite {
         return;
     }
-    if resp.top_via().host_port() == (config.sip_local_ip.as_str(), config.sip_local_port) {
+    let (host, port) = resp.top_via().host_port();
+    if config.is_home_address(host, port) {
         return;
     }
     let unheld_acks = effects.unheld.iter().map(|a| &a.ack);
@@ -43,9 +44,10 @@ pub(super) fn ack_unheld_final(
         return;
     }
     let from = (src.ip().to_string(), src.port());
-    effects
-        .unheld
-        .extend(crate::unheld_response::answer_unheld_response(config, resp, from, ids, now_ms));
+    let arrived_on = (config, config.home_name(*home));
+    effects.unheld.extend(crate::unheld_response::answer_unheld_response_on(
+        arrived_on, resp, from, ids, now_ms,
+    ));
 }
 
 /// Whether `body` is an ACK of `resp`'s transaction: its Call-ID and CSeq.

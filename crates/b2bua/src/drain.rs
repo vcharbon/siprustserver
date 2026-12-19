@@ -133,9 +133,11 @@ pub struct DrainInputs {
     /// node refuses every new call, so nothing new can arrive, as on its
     /// withdrawal.
     pub accept_window: Probe<AcceptWindow>,
-    /// Flush the worker's limiter release queue before an exit.
+    /// Flush the worker's limiter release queue, and the command queue of
+    /// the media relay a worker given one holds, before an exit; answers
+    /// what the limiter's flush did.
     pub flush_releases: ReleaseFlusher,
-    /// Releases the worker's queue still has to send (none once it is
+    /// Releases the worker's queues still have to send (none once they are
     /// stopped): an exit is taken only with none.
     pub releases_waiting: Probe<usize>,
     /// Entries the calls' outboxes still have to send, each within the sync
@@ -249,7 +251,9 @@ pub struct DrainBounds {
     pub floor: Duration,
     /// The most one release flush waits for the limiter release queue to
     /// empty; the drain never returns later than `grace + release_flush`,
-    /// or `grace + 2 × release_flush` when its grace ended calls.
+    /// or `grace + 2 × release_flush` when its grace ended calls, each flush
+    /// that gave a relay command up waiting `anchor::GIVEN_UP_RECORDS` more
+    /// at most for its media records.
     pub release_flush: Duration,
     /// The most the CDR sink's close waits, after the drain, for the records
     /// it holds (`CdrWriter::close`); the drain itself does not read it.

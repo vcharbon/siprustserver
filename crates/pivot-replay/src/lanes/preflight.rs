@@ -17,25 +17,24 @@ use crate::Failure;
 /// reassembling swallows the very message the lane exists to deliver.
 const PROBE_BYTES: usize = 4096;
 
-/// Every endpoint address the case binds (`endpoints`, id → socket), and the
-/// SUT's ingress when this host holds it, carries a full-size datagram.
+/// Every endpoint address the case binds (`endpoints`, id → socket), and each
+/// address the SUT takes SIP at (`sut_hosts`) that this host holds, carries a
+/// full-size datagram.
 pub fn carries_full_datagrams(
     endpoints: &BTreeMap<String, SocketAddr>,
-    sut_ingress: IpAddr,
+    sut_hosts: &[IpAddr],
 ) -> Result<(), Failure> {
-    for ip in probed(endpoints, sut_ingress) {
+    for ip in probed(endpoints, sut_hosts) {
         carries_full_datagram(ip)?;
     }
     Ok(())
 }
 
 /// Every endpoint address the case binds (`endpoints`, id → socket), which
-/// this host must hold, and the SUT's ingress when this host holds it.
-fn probed(endpoints: &BTreeMap<String, SocketAddr>, sut_ingress: IpAddr) -> BTreeSet<IpAddr> {
+/// this host must hold, and each of `sut_hosts` this host holds.
+fn probed(endpoints: &BTreeMap<String, SocketAddr>, sut_hosts: &[IpAddr]) -> BTreeSet<IpAddr> {
     let mut hosts: BTreeSet<IpAddr> = endpoints.values().map(SocketAddr::ip).collect();
-    if held_here(sut_ingress) {
-        hosts.insert(sut_ingress);
-    }
+    hosts.extend(sut_hosts.iter().copied().filter(|ip| held_here(*ip)));
     hosts
 }
 
@@ -111,19 +110,24 @@ mod tests {
 
     #[test]
     fn a_held_ingress_is_probed_beside_the_endpoints() {
-        assert_eq!(probed(&endpoints(&[LOCAL]), LOCAL_2), set(&[LOCAL, LOCAL_2]));
+        assert_eq!(probed(&endpoints(&[LOCAL]), &[LOCAL_2]), set(&[LOCAL, LOCAL_2]));
     }
 
     #[test]
     fn an_ingress_on_another_host_is_not_probed() {
-        assert_eq!(probed(&endpoints(&[LOCAL]), REMOTE), set(&[LOCAL]));
-        assert!(carries_full_datagrams(&endpoints(&[LOCAL]), REMOTE).is_ok());
+        assert_eq!(probed(&endpoints(&[LOCAL]), &[REMOTE]), set(&[LOCAL]));
+        assert!(carries_full_datagrams(&endpoints(&[LOCAL]), &[REMOTE]).is_ok());
+    }
+
+    #[test]
+    fn of_two_sut_addresses_only_the_held_one_is_probed() {
+        assert_eq!(probed(&endpoints(&[LOCAL]), &[REMOTE, LOCAL_2]), set(&[LOCAL, LOCAL_2]));
     }
 
     #[test]
     fn an_endpoint_this_host_does_not_hold_stays_probed_and_fails() {
-        assert_eq!(probed(&endpoints(&[LOCAL, REMOTE]), REMOTE), set(&[LOCAL, REMOTE]));
-        match carries_full_datagrams(&endpoints(&[REMOTE]), LOCAL) {
+        assert_eq!(probed(&endpoints(&[LOCAL, REMOTE]), &[REMOTE]), set(&[LOCAL, REMOTE]));
+        match carries_full_datagrams(&endpoints(&[REMOTE]), &[LOCAL]) {
             Err(Failure::Environment(text)) => {
                 assert!(text.starts_with(&format!("loopback preflight on {REMOTE}: ")), "{text}")
             }

@@ -261,8 +261,7 @@ fn parse_line(
     let header = known.clone().unwrap_or_else(|| HeaderName::Other(name.clone()));
     let shown = crate::error::reason_text::header(&header);
 
-    // Bound per-header memory: name + ": " + value, post-unfold/trim.
-    let header_len = name.len() + 2 + trimmed_value.len();
+    let header_len = crate::parser::header_line_length(&name, &trimmed_value);
     if header_len > limits.max_header_length {
         return Err(SipParseError::new(format!(
             "Header {shown} length {header_len} exceeds limit {}",
@@ -379,17 +378,22 @@ fn gate_refusal(
 
 /// Why the ingress of a next hop would refuse the line `name: value`, its
 /// name read as the header `known` (`None`: an extension header), if it
-/// would: longer than `max_length` (the line bound the message meets there),
-/// or held by a value gate or the vouched reading of `known` (ADR-0001). The
-/// check a writer runs on caller text (`write_check`); the control-byte rule
-/// is the writer's own.
+/// would: longer than `max_length` (the line bound the message meets there)
+/// by the parser's own measure ([`header_line_length`]), or held by a value
+/// gate or the vouched reading of `known` (ADR-0001), each judging the value
+/// as the parser reads it, its SP and HTAB edges trimmed. The check a writer
+/// runs on caller text (`write_check`); the control-byte rule is the writer's
+/// own.
+///
+/// [`header_line_length`]: crate::parser::header_line_length
 pub(crate) fn line_refusal(
     name: &str,
     known: Option<&HeaderName>,
     value: &str,
     max_length: usize,
 ) -> Option<SipParseError> {
-    let header_len = name.len().saturating_add(2).saturating_add(value.len());
+    let value = crate::whitespace::trim(value);
+    let header_len = crate::parser::header_line_length(name, value);
     if header_len > max_length {
         let header = known.cloned().unwrap_or_else(|| HeaderName::Other(SipStr::owned(name)));
         let shown = crate::error::reason_text::header(&header);

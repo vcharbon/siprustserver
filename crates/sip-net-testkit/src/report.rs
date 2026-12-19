@@ -23,6 +23,11 @@
 //! wants method/status/Call-ID labels parses `raw` itself with `sip-message`.
 //! Keeping the parser out is what lets this projection sit in the network layer.
 
+mod claims;
+mod pairings;
+
+pub use pairings::take_pairings;
+
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 
@@ -30,6 +35,7 @@ use layer_harness::Stamped;
 
 use crate::contracts::SignalingNetworkEvent;
 use crate::types::RecvDisposition;
+use claims::Claims;
 
 /// The socket address behind a lane/bind key. A key is either the bare
 /// `ip:port` or the labelled `ip:port#<logical-endpoint>` form.
@@ -156,6 +162,13 @@ impl RecvHalf<'_> {
     }
 }
 
+/// The arrivals by the packet a `RecvConsumed` names: bind key, source,
+/// arrival stamp and bytes.
+type ReadKey<'a> = (&'a str, SocketAddr, u64, &'a [u8]);
+
+/// The arrivals by the send that delivers them: receiver, source and bytes.
+type DeliveryKey<'a> = (SocketAddr, SocketAddr, &'a [u8]);
+
 /// One entry per `SendLost` no send's own call recorded (`claimed` holds the
 /// stamps of those it did): a re-send below the recording the loss model
 /// dropped, undelivered, stamped where it was dropped.
@@ -223,7 +236,9 @@ pub fn lost_in_their_call(
 /// send's destination, the packet's source is the sender, and the bytes are
 /// identical. Each `RecvItem` is consumed by at most one send (so a duplicate
 /// retransmission pairs with a distinct delivery), and the earliest matching
-/// delivery after the send wins.
+/// delivery after the send wins. Each half finds its other half through an
+/// index built once, so the projection's work grows with the events, plus the
+/// sort of its entries.
 ///
 /// **External peers** (a real SUT outside the recorded network — the kind
 /// cluster behind the LB VIP): the recording only sees this process's binds, so
@@ -267,6 +282,7 @@ pub fn wire_positions_by_stamp(
 fn paired_sip_entries(
     events: &[Stamped<SignalingNetworkEvent>],
 ) -> Vec<(RecordedSipEntry, Option<u64>)> {
+    pairings::note();
     // Every bind the recording observed (BindAcquire plus any event's bind key
     // as a backstop) — the boundary between in-trace and external peers.
     let mut recorded_binds: std::collections::HashSet<SocketAddr> =
@@ -302,22 +318,23 @@ fn paired_sip_entries(
     // the SAME packet on the same bind. (The packet clone carries the arrival
     // stamp, so equality is exact; byte-identical retransmits claim in FIFO
     // order, matching the queue's pop order.)
+    let mut unread: Claims<ReadKey<'_>> = Claims::new(
+        recvs.iter().enumerate().map(|(i, r)| ((r.bind_key, r.src, r.arrival_ms, r.raw), r.seq, i)),
+    );
     for s in events {
         let SignalingNetworkEvent::RecvConsumed { bind_key, packet } = &s.event else {
             continue;
         };
-        if let Some(r) = recvs.iter_mut().find(|r| {
-            !r.read
-                && r.bind_key == bind_key
-                && r.src == packet.src
-                && r.arrival_ms == packet.arrival_ms
-                && *r.raw == packet.raw[..]
-        }) {
+        let read = (bind_key.as_str(), packet.src, packet.arrival_ms, &packet.raw[..]);
+        if let Some(r) = unread.claim(&read, 0).and_then(|i| recvs.get_mut(i)) {
             r.read = true;
         }
     }
 
     let (lost_sends, claimed) = lost_in_their_call(events);
+    let mut deliveries: Claims<DeliveryKey<'_>> =
+        Claims::new(recvs.iter().enumerate().map(|(i, r)| ((r.receiver, r.src, r.raw), r.seq, i)));
+
     let mut out: Vec<_> = lost_resends(events, &claimed).map(|e| (e, None)).collect();
     for s in events {
         let SignalingNetworkEvent::SendCalled { bind_key, to, msg } = &s.event else {
@@ -330,14 +347,9 @@ fn paired_sip_entries(
         // Earliest unpaired delivery: receiver == `to`, packet.src == `from`,
         // same bytes, and observed at-or-after this send (seq order).
         let lost_in_call = lost_sends.contains(&s.seq);
-        let matched = recvs.iter_mut().find(|r| {
-            !lost_in_call
-                && !r.paired
-                && r.receiver == *to
-                && r.src == from
-                && r.raw == msg.as_slice()
-                && r.seq >= s.seq
-        });
+        let delivery =
+            if lost_in_call { None } else { deliveries.claim(&(*to, from, msg.as_slice()), s.seq) };
+        let matched = delivery.and_then(|i| recvs.get_mut(i));
 
         let (received_ms, recv_note, to_lane, recv_seq, lost_on_send) = match matched {
             Some(r) => {
@@ -380,13 +392,8 @@ fn paired_sip_entries(
         let Some(from) = lane_addr(bind_key) else {
             continue;
         };
-        let matched = recvs.iter_mut().find(|r| {
-            !r.paired
-                && r.receiver == *to
-                && r.src == from
-                && r.raw == msg.as_slice()
-                && r.seq >= s.seq
-        });
+        let matched =
+            deliveries.claim(&(*to, from, msg.as_slice()), s.seq).and_then(|i| recvs.get_mut(i));
         let (received_ms, to_lane, recv_seq) = match matched {
             Some(r) => {
                 r.paired = true;

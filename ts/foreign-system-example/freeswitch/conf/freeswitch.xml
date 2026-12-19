@@ -1,0 +1,83 @@
+<?xml version="1.0"?>
+<!--
+  The whole configuration of the example's FreeSWITCH: one SIP profile on
+  loopback, no authentication, PCMU only, media through FreeSWITCH, and a
+  dialplan sending each of the two numbers the cases dial to the called
+  endpoint's fixed address. The README states why each setting is there.
+-->
+<document type="freeswitch/xml">
+  <section name="configuration">
+    <configuration name="switch.conf" description="the core">
+      <settings>
+        <param name="max-sessions" value="20"/>
+        <param name="sessions-per-second" value="20"/>
+        <param name="loglevel" value="debug"/>
+        <param name="rtp-start-port" value="30000"/>
+        <param name="rtp-end-port" value="30039"/>
+      </settings>
+    </configuration>
+
+    <configuration name="modules.conf" description="the modules loaded">
+      <modules>
+        <load module="mod_logfile"/>
+        <load module="mod_sofia"/>
+        <load module="mod_dialplan_xml"/>
+        <load module="mod_dptools"/>
+      </modules>
+    </configuration>
+
+    <configuration name="logfile.conf" description="the log, on standard output">
+      <settings>
+        <param name="rotate-on-hup" value="false"/>
+      </settings>
+      <profiles>
+        <profile name="default">
+          <settings>
+            <param name="logfile" value="/dev/stdout"/>
+            <param name="rollover" value="0"/>
+          </settings>
+          <mappings>
+            <map name="all" value="console,debug,info,notice,warning,err,crit,alert"/>
+          </mappings>
+        </profile>
+      </profiles>
+    </configuration>
+
+    <configuration name="sofia.conf" description="the one SIP profile">
+      <global_settings>
+        <param name="log-level" value="0"/>
+      </global_settings>
+      <profiles>
+        <profile name="example">
+          <settings>
+            <param name="sip-ip" value="127.0.0.1"/>
+            <param name="sip-port" value="5380"/>
+            <param name="rtp-ip" value="127.0.0.1"/>
+            <param name="context" value="example"/>
+            <param name="dialplan" value="XML"/>
+            <param name="auth-calls" value="false"/>
+            <param name="disable-register" value="true"/>
+            <param name="manage-presence" value="false"/>
+            <param name="inbound-codec-prefs" value="PCMU"/>
+            <param name="outbound-codec-prefs" value="PCMU"/>
+            <param name="dtmf-type" value="none"/>
+            <param name="suppress-cng" value="true"/>
+            <param name="enable-timer" value="false"/>
+            <param name="enable-100rel" value="false"/>
+            <param name="sip-trace" value="yes"/>
+          </settings>
+        </profile>
+      </profiles>
+    </configuration>
+  </section>
+
+  <section name="dialplan">
+    <context name="example">
+      <extension name="the-called-endpoint">
+        <condition field="destination_number" expression="^(5550101|5550102)$">
+          <action application="bridge" data="sofia/example/$1@127.0.0.1:5382"/>
+        </condition>
+      </extension>
+    </context>
+  </section>
+</document>

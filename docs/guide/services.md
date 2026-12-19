@@ -83,6 +83,119 @@ call record, so a plan continues after a failover.
 it adds. The call engine owns the tags, Via, CSeq, Call-ID and Max-Forwards. An answer cannot
 change them (ADR-0017).
 
+**The home of a leg.** A worker can have more than one local SIP address. Each address is a
+home, and each home faces one network (ADR-0080). Each leg of a call lives on one home. All the
+messages of a leg go out from that home, and its Via and Contact show the address of that home.
+The leg of the caller lives on the home that her INVITE came in on: `new_call` gets that home.
+A route can name the home of the leg that it dials, in `destination.home`. If the route names
+no home, the call engine dials the leg on the home of the caller. An answer to `call_refer` can
+also name a home in `destination.home`. If it names no home, the call engine dials the target
+on the home of the leg that sent the REFER. A home name that the worker does not have stops the
+dial, and no INVITE goes out:
+
+- on `new_call` and on `call_failure`, the caller gets 503;
+- on `call_refer`, the referrer gets a NOTIFY with 503, and the call continues.
+
+The call engine never writes the address of one home on a message of the other network. It
+sends the text that a party wrote as the party wrote it: the headers that it relays, the
+Request-URI that a route keeps, and a Refer-To URI that becomes the Request-URI of the target
+when your answer gives none. This text can show the address of a home. To keep an address from
+the other network, change the text: give a new Request-URI, From or To in your answer, or
+change the header before it goes out, with the rewrite seam of the SDK (`b2bua_sdk::rewrite`).
+
+**The headers of a failed callee.** A reject that answers `call_failure` carries the headers of
+the final that the failed callee sent, below the headers that your answer states. To send only
+what your answer states, set `failed_peer_headers` to `FailedPeerHeaders::Withheld`. Then no line
+of the failed callee gets to the caller on that final. A relay always carries the final of the
+failed callee (ADR-0017). A final that the stack sends with a status of its own (the setup
+deadline, the message cap, a missing generation) carries no line of a failed callee. A refusal
+that your engine answers `Refused` at `call_failure`, and a final of the announcement service,
+carry the lines of the failed callee.
+
+**Headers on the messages of the call.** A route can state headers for the messages that the
+call engine sends during the call (`features.stated_headers`). Each statement sets, adds or
+removes the lines of one header name. A statement has a scope:
+
+| Scope | The messages it reaches |
+|---|---|
+| `every_message` | Every message on every leg, in both directions |
+| `launched_invite` | The initial INVITE of each leg that the call engine dials |
+| `originator_finals` | Every final response to the caller's initial INVITE |
+| `by_kind` | The messages of one message kind, on one face or on both |
+
+Two more fields hold other sets. `legs` gives a leg, by its id, a set of its own: every message
+of that leg takes that set in place of the set of the call, its `by_kind` included.
+`reverts_to` holds the set that a tentative set replaced: when the termination of the call
+starts, the call takes that set back and keeps the sets of the legs.
+
+A message kind is a request of a method, or the responses to a request of a method by status
+class, by one status code, or every final. The dialog-creating INVITE and a re-INVITE are two
+different kinds. The face is `originator` (toward the caller) or `originated` (toward a leg the
+call engine dialled). Example: one value of a header on the 183 to the caller, another value on
+the 200.
+
+A request kind can name these methods: INVITE, ACK, BYE, CANCEL, PRACK, UPDATE, INFO, OPTIONS,
+MESSAGE, NOTIFY and REFER, the methods that the call engine sends in a call. The names are
+case-sensitive (RFC 3261 §7.1): a request kind `bye` names no message. A response kind can name
+the responses to every method that the call engine receives in a call, also the responses that
+the call engine sends on its own: the 489 to a SUBSCRIBE and the 405 to a method that it does
+not relay. A response kind can name every status of a response to an INVITE. For the other
+methods it can name only finals, because the call engine sends no provisional response to them.
+It cannot name a response to an ACK or to a CANCEL: the transaction layer answers a CANCEL.
+
+The call engine applies the wider scope first. It applies each `by_kind` statement last, in the
+order of the list. The call engine never changes a header that it, the transaction or a
+negotiation owns. `100 Trying` and the messages that the transaction layer builds take no
+statement. A media leg takes none.
+
+**The limit on kinds.** A list by kind holds 16 entries at most, in each set. When the call
+engine takes the features of a decision into the call, it keeps the first 16 entries of each
+list that can apply to a message, in their order. It removes these entries:
+
+- an entry that names no message: a request of a method not in the list above or spelled in a
+  different case, a response to a method name that is not a token, a status class other than 1
+  to 6, a status code outside 100 to 699, a response to an ACK or to a CANCEL, a provisional
+  response to a method other than INVITE;
+- an entry that names no message sent on its face: the dialog-creating INVITE toward the
+  caller, a response to it toward a leg the call engine dialled;
+- a statement that names only `100`;
+- a statement that states no header that the call engine can change on a message it already
+  built: no header at all, or only `Allow`, `Supported`, `Accept` and the headers that the call
+  engine, the transaction or a negotiation owns;
+- an advertisement that states no list, or that names a message whose advertisement the call
+  engine does not read (see below);
+- each entry after the first 16.
+
+Each time the call engine takes the features of a decision into the call, it sends one report
+for each reason of removal, with the number of entries that it removed for that reason. The
+statements of all the sets give one report for each reason, and the advertisements give
+another. The call engine does not refuse the decision: the call continues with the entries that
+it kept.
+
+**Capabilities by message kind.** A route can declare the `Allow`, `Supported` and `Accept`
+lists of each face (`features.advertise_capabilities`). A declaration by kind (`by_kind`)
+replaces the lists of the face for the messages of that kind. A list that the kind does not
+state stays the list of the face. The call engine reads a declaration by kind, and a declared
+`Accept`, only on these messages:
+
+- the INVITE it dials, and each re-INVITE it sends or relays;
+- the 2xx to an INVITE that it relays or sends. The 2xx to the dialog-creating INVITE and the
+  2xx to a re-INVITE are two different kinds.
+
+The INVITE of a media leg takes the declaration by kind for the dialog-creating INVITE, but
+never a declared `Accept`: it carries no `Accept`.
+
+An advertisement kind that names another message (a request of another method, a response to
+it, a provisional response) is removed (see the limit on kinds). Every other message carries
+the `Accept` of the peer, as when no `Accept` is declared.
+
+A declared `Supported` without `timer`, of a face or of a kind, removes the session timer
+(RFC 4028) from the requests that it is read on: the INVITE that the call engine dials, a
+re-INVITE that it relays, and, for the declaration of a face, an UPDATE that it relays. These
+requests carry no `Session-Expires` and no `Min-SE`, and their `Require` does not name
+`timer`. When the caller requires `timer` on her initial INVITE, the call engine sends her 420
+and does not dial the destination.
+
 **Time.** The engine has 5 s for a call setup, all requests together. After that the caller
 gets 503. See [overload.md](overload.md#the-first-invite-always-gets-a-final-response).
 
@@ -197,6 +310,97 @@ writer and its format, the limiter client, the replication. `ConfigCheck` takes 
 between your own settings. The worker then refuses to start on a bad set, with the same message
 format as the platform checks.
 
+To give the worker homes, set `first_home` and `further_homes` on the `RunnerEnv` before
+`bind`. No environment variable sets them. `first_home` is the name of the home that
+`B2BUA_LISTEN` binds and `B2BUA_ADVERTISE` shows. When you set it, the worker has that home, and
+a route can name it, even with no further home. Each further home has a name and one address:
+the worker binds that address, and the legs on that home show it. Each home gets the same queue
+bound, the same socket buffers and an ingress brake of its own, so a refusal goes out from the
+home that the INVITE came in on. All the homes use one refusal memo. Then `spawn` and
+`spawn_anchored` start the worker on one socket for each home. A worker of several homes binds
+the address that each home shows: it cannot bind a private address and show a public one. The
+worker checks all the homes before it binds a socket, and refuses to start, with a line that
+gives the cause, when:
+
+- a home is set and the worker is behind the front proxy;
+- two homes have one name or one address, a name is empty, or a home has port 0;
+- a further home has a wildcard address or a group address;
+- there is a further home, and the first home has no name, `B2BUA_LISTEN` is not
+  `B2BUA_ADVERTISE` (a wildcard too, the default `0.0.0.0:5060` included: set it to the address
+  of the first home), or `B2BUA_CAPTURE` is set;
+- there is a further home and replication is on (at `spawn`).
+
+The queue bound and the brake are per socket: a worker of several homes shows the bound of one
+socket in `b2bua_udp_queue_max`, the depth of its deepest queue, the longest queue wait, and the
+sum of each counter over its homes. They add no label. The brake of each socket sheds new calls
+on the depth of its own queue. A backlog whose wait trips the event-queue gate sheds new calls on
+every home. The shared refusal memo answers only the copies of an INVITE that was already
+refused.
+
+To anchor the media of each call on a media relay, turn on the kit's `media` feature. Then call
+`spawn_anchored` with your relay (`b2bua::anchor::MediaRelay`) in place of `spawn`. With
+`None`, the worker anchors no call, as `spawn` does. When the relay answers that it no longer
+holds the session of a call, the worker ends that call: a BYE to each answered party, a CANCEL
+to a ringing callee and a 503 to a caller not answered yet. The CDR event reason is
+`relay-session-gone`. `relay_counts` counts each such session (`sessions_gone`).
+
+When the callee forks, the worker tells the relay one early dialog for the callee side: among
+the live dialogs that sent a description, a dialog that claims early media with
+`P-Early-Media: sendrecv` or `sendonly` (RFC 5009) first, else the dialog that changed its
+description last. A dialog that claims stays until a later dialog claims too. A repeated
+description, `recvonly`, `inactive` and a withdrawn claim do not move the relay. The worker
+reads the header on the callee's provisionals, with or without SDP, on its 2xx to a PRACK or an
+UPDATE, and on its early UPDATE when it relays that UPDATE to the caller. The caller hears that
+dialog only, and her media goes to it only. When that dialog ends and no other live dialog sent
+a description, the worker closes the callee side: the relay sends no media either way, and
+never to a dialog that ended. When the attempt itself fails (every leg that the call dialled
+ended, and the failure consult is pending), the worker tells the relay nothing, on either
+side. During the consult, the callee side still holds the address of the failed dialog, for no
+longer than the decision's deadline: the caller's media can go there until then. When the call
+then ends, the worker releases the session. When the call goes on to another attempt, the
+worker states both sides at the new dial: it closes the callee side, and gives the caller side
+her own direction. The first dialog of that attempt that sends a description opens the callee
+side again. The worker sends the caller no 199 (RFC 6228) for the early
+dialogs of the failed attempt: this is a limit. At the 2xx the relay gets the winner's
+address, also when the 2xx has no SDP. When the worker has no address of the winner and the 2xx has no SDP, the worker
+closes the callee side, and `b2bua_early_answers_closed_total` counts it. When an answer puts a
+party at an address family that its relay side does not have, the worker closes that side too.
+`b2bua_anchor_sides_closed_total` counts each side that the relay is told closed. The call goes
+on, and the next offer of the party opens the side again. The worker closes a side only in
+these cases. The media rules charge the relay for the media it drops on a side closed at the
+answer. Before the answer, the
+`P-Early-Media` direction of the attached dialog also limits which way media crosses. The
+worker uses the header as it receives it. The worker keeps 8 early dialogs for each dialled
+leg. For a ninth, the worker first drops the dialog that sent no description and that it kept
+first. When there is no such dialog, a ninth that sends a description drops the oldest one that
+the relay is not told, and a ninth that sends no description is not kept.
+`b2bua_early_dialogs_untracked_total` counts each dialog dropped or not kept. A dropped dialog
+that comes back is a new dialog, with no `P-Early-Media`. The media rules keep no such limit:
+for that dialog they keep the `P-Early-Media` that it sent before, so the two can differ on
+its direction. This is a limit. The worker tells the relay a side
+again only when its RTP address, its RTCP address or its direction changes, and tells it
+nothing for a call that is ending. The relay sends RTCP to the `a=rtcp` port of a party. An
+offer at an address family that the relay side toward its sender does not have gets a 488: the
+caller's INVITE ends, and a re-INVITE or an UPDATE leaves the dialog as it was. An offer in a
+PRACK gets no 488 (RFC 3262 §3 requires a 2xx to it), and the worker does not check its
+family.
+
+The relay can also tell you that it let a session go. To pass these notices to the worker, make
+an inbox with `b2bua::anchor::notice_channel` and give it with the relay
+(`MediaRelay::with_notices`). Give the sender (`NoticeSender`) to the code that listens to the
+relay. That code calls `NoticeSender::gone` with the session name of each notice. It sends only
+a notice that it confirmed came from your relay. The worker then ends that call in the same
+way. A full inbox drops the notice and `relay_counts` counts it (`notices_dropped`).
+
+To keep what each relay session carried, give a sink with the relay
+(`MediaRelay::with_records`). The kit has one: `media_record_sink_from_env` opens the file that
+`B2BUA_MEDIA_RECORD_FILE` names, and appends one JSON line for each release. The line gives the
+session name (the call's incarnation, as in the CDR), the relay pair, the time, how the release
+ended, and the packets and bytes that each side received and sent. The worker writes the records
+through a bounded buffer and does not wait for them. A full buffer, or a sink that refuses a
+record, drops the record, and `relay_counts` counts it (`records_dropped_full`,
+`records_dropped_refused`).
+
 ## What the engine does for a service
 
 A service author writes logic for one worker. The engine supplies the rest (ADR-0055).
@@ -237,14 +441,63 @@ bound, see [engineering-rules.md](engineering-rules.md).
 | Forked calls: several early dialogs on one leg | Yes |
 | Crossed requests | Yes: 491 on a re-INVITE that crosses a re-INVITE |
 | Multipart bodies (RFC 5621) | Yes: keep, replace, attach parts |
+| One session per dialog (RFC 3264 §8) | Yes. See [The origin of a session description](#the-origin-of-a-session-description). |
 | Privacy (RFC 3323), Reason (RFC 3326), P-Charging-Vector (RFC 7315) | Yes |
-| Session timers (RFC 4028) | Relayed end to end. The worker runs no session timer of its own. |
+| Session timers (RFC 4028) | Relayed end to end, except where a declared `Supported` does not name `timer`. The worker runs no session timer of its own. |
 | Redirection | The worker can send a 3xx. It does not follow a 3xx from a callee. |
 | Transport | UDP |
 
 Not supported: TCP and TLS, digest authentication, REGISTER, attended transfer (Replaces), DNS
 SRV for a destination, and media. The worker handles signalling only. RTP flows between the
 endpoints or through your media servers.
+
+### The origin of a session description
+
+Each dialog of a leg keeps one session: the `o=` identity (username, session ID, network type,
+address type and address, RFC 4566 §5.2) does not change in the dialog. By default, a
+description has the origin of its author. When a description comes from another author, or from
+the same author with a changed identity, the worker gives it the identity of the session of the
+dialog and the next version. A description from the author of the session, with the same
+identity, goes through without change.
+
+Set `B2buaConfig::leg_origin` to `LegOrigin::Owned` to make the worker state its own origin on
+each leg. Then each description that the worker sends has the origin of the worker:
+
+- The username is `OwnedOrigin::username` (`-` by default).
+- The session ID comes from the Call-ID of the leg and the tag of the worker on the leg.
+- The address is the address of the relay on the side of the leg when the relay anchors the
+  call. Else, it is the host of the Contact of the worker on the leg.
+  `OriginAddress::Signalling` always uses the Contact host.
+- The first version is 1. The version increases by one when the description changes. It does
+  not change when the worker sends the same description again.
+
+This applies to each session description that the worker sends on a dialog:
+
+- A description that the worker relays. When the `o=` line of the author is not valid (for
+  example, a version that is too large), the worker replaces the line.
+- A description that the worker makes: the answer in its own PRACK, and the ACK to a 2xx of a
+  fork that it releases.
+- A body that is not part of an offer/answer exchange (the capabilities in a 488 or in the
+  answer to an OPTIONS). It has the current origin of the dialog, and the version does not
+  change.
+
+A description that the worker sends has one `o=` line. When the description of the author has a
+second `o=` line before its first `m=` line, the worker removes the second line.
+
+The worker sets the identity of a dialog with its first description. A later change of the relay
+or of the Contact does not change it. A retry of the caller after a challenge dials the same
+Call-ID again on the callee leg, with a new tag of the worker. Thus the retry has a session of
+its own, at version 1, for all CSeq values of the retry. The call record holds the origin of each
+dialog, so a takeover continues the version. What the far party describes goes back to the
+author as without this setting.
+
+Limit: the early dialogs of the forks of one callee leg have the session of the INVITE of the
+leg. The ACK of a fork that the worker releases continues the version of its early dialog when
+the worker sent a description there. Else, it continues the version of the answered dialog.
+
+Limit: the worker does not find the `o=` line of a body when the first line of the body is not
+`v=0` (also when a byte-order mark comes before it), when its lines end in CR alone, or when its
+only `o=` line comes after its first `m=` line. The `o=` lines of such a body do not change.
 
 ## How to test a service
 

@@ -37,8 +37,8 @@ const UNATTRIBUTED_LANE: usize = 1024;
 /// `refusals`, the ceilings on the deferred backlog
 /// ([`crate::admission::deferred_bound`]) unless `ceilings` sets its own,
 /// no transaction for an out-of-dialog OPTIONS, which rides the keepalive
-/// lane, the unattributed lane for the requests that name no call, the
-/// worker's advertised SIP address, every Call-ID's message
+/// lane, the unattributed lane for the requests that name no call, every
+/// Call-ID's message
 /// budget (ADR-0063 §3, a trip ending the calls holding it), and the switch
 /// on new calls the
 /// event-queue gate sets (ADR-0037 item 11), which is `refusals`' own
@@ -97,9 +97,6 @@ pub(super) fn txn_config(
             .front
             .outbound_proxy()
             .and_then(|(host, port)| sip_net::ip_socket_addr(host, *port)),
-        // The worker's SIP identity names it in a Warning, never a wildcard
-        // bind address.
-        advertised: Some(hostport(&config.sip_local_ip, config.sip_local_port)),
         call_id_budget: Some(CallIdBudget {
             messages: config.max_messages_per_call_id,
             entries: CallIdBudget::ENTRIES,
@@ -127,6 +124,19 @@ fn bound_report(probe: &crate::turn_probe::TurnProbes, node: &str) -> OnBound {
         };
         probe.bound_passed(&node, held.call_ref.or(derived.as_deref()));
     })
+}
+
+/// The `hostport` the worker's first home is advertised as: its SIP identity,
+/// which names it in a Warning, never a wildcard bind address.
+pub(super) fn advertised(config: &B2buaConfig) -> String {
+    hostport(&config.sip_local_ip, config.sip_local_port)
+}
+
+/// The `hostport` the worker's home at `index` is advertised as: the address
+/// its legs state, the first home's [`advertised`].
+pub(super) fn advertised_on(config: &B2buaConfig, index: u8) -> String {
+    let (host, port) = config.home_address(config.home_name(index));
+    hostport(host, port)
 }
 
 /// `host:port`, an IPv6 literal host in brackets (RFC 3261 §25.1 `hostport`).

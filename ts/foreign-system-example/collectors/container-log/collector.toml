@@ -1,0 +1,16 @@
+# The log of the container the lane's `container` part names, attached to
+# each cell of the batch: at `collect`, what docker logged of the container
+# from the cell's start to a second past its end, as a `log` attachment
+# (`main.ts`). Informative: a log decides nothing. A lane naming no
+# `container` part does not wire it.
+schema = "collector.v1"
+name = "container-log"
+scope = "batch"
+needs = ["container"]
+informative = true
+
+[timeouts]
+collect_s = 30
+
+[run]
+collect = "./run"

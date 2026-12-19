@@ -24,5 +24,6 @@ mod adaptation_port;
 mod engine;
 
 pub use adaptation_port::AdaptationHttpPort;
+pub use b2bua_core::config_generation::ConfigGenerationId;
 pub use b2bua_core::decision::*;
 pub use engine::CallDecisionEngine;

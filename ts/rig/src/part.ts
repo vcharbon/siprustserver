@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema"
 import * as SchemaRepresentation from "effect/SchemaRepresentation"
 import * as path from "node:path"
 import * as Capability from "./capability.js"
+import * as Expand from "./expand.js"
 import * as JsonSchemaSubset from "./json-schema-subset.js"
 import { decoderOf, Name, type Refusal, refuse, tomlOf } from "./manifest-file.js"
 
@@ -107,6 +108,23 @@ export interface Part {
 /** The file of the part `name` of `kind` under `root`. */
 export const fileOf = (root: string, kind: string, name: string): string => path.join(root, TARGETS_DIR, kind, `${name}.toml`)
 
-/** The part `file` holds as `text`, decoded by `kind`; a refusal names the file and the dotted field. */
-export const parse = (kind: Kind, file: string, text: string): Result.Result<Readonly<Record<string, unknown>>, Refusal> =>
-  Result.mapError(Result.flatMap(tomlOf(text), kind.decode), (reason) => refuse([file], reason))
+/** Why a part file is not read: its refusal, and whether it is only that one of its strings refers to a variable `env` leaves unset or empty. */
+export interface Unread {
+  readonly refusal: Refusal
+  readonly unset: boolean
+}
+
+/**
+ * The part `file` holds as `text`, each of its strings' `${VAR}` references read from `env`
+ * (`expand.ts`), then decoded by `kind`; a refusal names the file and the dotted field, the
+ * dotted key and the variable it refers to unset or empty, or the dotted key and where its `${`
+ * opens no reference.
+ */
+export const parse = (kind: Kind, file: string, text: string, env: Expand.Env): Result.Result<Readonly<Record<string, unknown>>, Unread> => {
+  const refused = (reason: string, unset = false): Unread => ({ refusal: refuse([file], reason), unset })
+  const raw = tomlOf(text)
+  if (Result.isFailure(raw)) return Result.fail(refused(raw.failure))
+  const expanded = Expand.expandAll(raw.success, env)
+  if (Result.isFailure(expanded)) return Result.fail(refused(Expand.reasonOf(expanded.failure), expanded.failure.failure._tag === "Unset"))
+  return Result.mapError(kind.decode(expanded.success), (reason) => refused(reason))
+}

@@ -30,9 +30,10 @@ fn arb_queued_request() -> impl Strategy<Value = QueuedRequest> {
             arb_bytes(80),
             proptest::option::of(arb_tag()),
             proptest::option::of(any::<u32>()),
+            proptest::option::of(arb_tag()),
         )
-            .prop_map(|(reason, headers, body, content_type, max_forwards)| {
-                QueuedRequest::Bye { reason, headers, body, content_type, max_forwards }
+            .prop_map(|(reason, headers, body, content_type, max_forwards, from_leg)| {
+                QueuedRequest::Bye { reason, headers, body, content_type, max_forwards, from_leg }
             }),
     ]
 }

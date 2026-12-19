@@ -124,11 +124,14 @@ async fn run(
     let lane = Lane {
         agents: BTreeMap::from([("uac1".to_string(), alice.clone())]),
         route_target: sys,
+        leg_route_targets: Default::default(),
         media: Booking::new("127.0.0.1", 40000),
         base_dir,
         composer: &Composer,
         events,
         injector: None,
+        tap: None,
+        window: pivot_interpreter::Window::NONE,
         reader: std::sync::Arc::new(sip_message::CustomParser::built()),
     };
     let dir = std::env::temp_dir().join("pivot-runs").join(case);

@@ -4,6 +4,7 @@
  * Nothing here knows about React or the DOM. A renderer consumes this model
  * and draws it; a test asserts against it directly.
  */
+import type { FlowsMediaLayout } from "../flows/media-layout.ts"
 import type { Inject } from "../generated/pivot-v3.ts"
 import type { CallBand } from "./calls.ts"
 import type { DialogTag, DialogToken } from "./dialogs.ts"
@@ -198,6 +199,8 @@ export interface LadderLayout {
   readonly height: number
   readonly options: LayoutOptions
   readonly warnings: readonly string[]
+  /** A run's streams, their rows among the events; absent where the ladder was given none. */
+  readonly media?: FlowsMediaLayout | undefined
 }
 
 /** Narrowing helper: the model is consumed by renderers that switch on kind. */

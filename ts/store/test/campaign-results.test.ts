@@ -107,7 +107,32 @@ describe("a failed check in its line", () => {
   })
 
   it("fails a result only through the lines that decide it", () => {
-    const lines = [lineOf(STEPPED), lineOf(GATE, { waived: true }), lineOf(GATE, { informative: true })]
+    const lines = [lineOf(STEPPED), lineOf(GATE, { waived: true }), lineOf(GATE, { informative: true }), lineOf(GATE, { stated: true })]
     expect(Results.checksOf(lines)).toEqual([STEPPED])
+  })
+
+  it("reads a stated check back with its difference, on a stated line alone", () => {
+    const stated: Results.Check = { ...GATE, stated: { difference: "unjudged-header", reason: "a header the system does not process" } }
+    expect(Results.detailOf(stated)).toEqual({
+      anchor: "rfc",
+      field: "Via",
+      difference: "unjudged-header",
+      reason: "a header the system does not process"
+    })
+    expect(Results.checkOf(lineOf(stated, { stated: true }))).toEqual(stated)
+    expect(Results.checkOf(lineOf(stated))).toEqual(GATE)
+  })
+})
+
+describe("a stated difference in a case result's status", () => {
+  const stated = { name: "call", source: "interpreter", answer: "fail", stated: true } as const
+
+  it("passes with stated differences where every deciding line passes, a pass to JUnit", () => {
+    expect(Results.statusOf(ran(CALL_PASS, stated))).toBe("pass, with stated differences")
+    expect(Results.outcomeOf(ran(CALL_PASS, stated))).toBe("pass")
+  })
+
+  it("still fails where a deciding line fails beside it", () => {
+    expect([Results.statusOf(ran(stated, RECORDS_FAIL)), Results.outcomeOf(ran(stated, RECORDS_FAIL))]).toEqual(["fail", "failure"])
   })
 })

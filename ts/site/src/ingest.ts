@@ -249,8 +249,8 @@ export const layer = Layer.effect(
     /**
      * A workspace's drop: saved into its inbox, its level as the sidecar of
      * its first file, and taken from there at once by an inbox job, its files
-     * as one capture; it reaches the population only when the Pcaps page
-     * replays what landed in the pcap root.
+     * as one capture; it reaches the population when the deployment's inbox
+     * job ingests what landed in the pcap root, or the Pcaps page replays it.
      */
     const intoInbox = Effect.fn("Ingest.intoInbox")(function*(
       workspace: { readonly inbox: string; readonly config: string },

@@ -100,7 +100,9 @@ pub fn audited(
                 .as_deref()
                 .zip(offending)
                 .and_then(|(actor, entry)| statements.cancelled_by(&f.rule, actor, &entry.raw));
-            let standing = gating.contains(f) && cancelled.is_none();
+            let gated =
+                gating.iter().any(|g| g == f && scenario_harness::collected_finding_gates(g));
+            let standing = gated && cancelled.is_none();
             let scripted = actor.is_some();
             let finding = RfcFinding {
                 rule: f.rule.clone(),

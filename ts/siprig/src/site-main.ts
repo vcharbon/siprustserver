@@ -3,17 +3,17 @@
  * workspace `SIPRIG_WORKSPACE` names applied to the environment (its site
  * port, bind address and public URL), then the whole `@sip/site` over the
  * base's site pack (`base-site-pack.ts`), titled by the
- * pack manifest `SIPRIG_PACK` holds ("siprig" where it names none), its rig
+ * pack manifest `SIPRIG_PACK` holds ("siprig" where it names none), its lanes
+ * those a campaign run of the pack reads (`base-site-catalog.ts`), its rig
  * path the pack's then the workspace's, the store `DATABASE_URL` names under
- * the store's own binding, and the upstream deployment seams' defaults. A
- * refused manifest, an unreachable store or a pending migration fails the
- * server outright.
+ * the store's own binding, and the base's corpus seams (`base-deployment.ts`:
+ * a drop is taken, ingested and cut by the base's own entry points), their
+ * defaults where no pack is named. A refused lane catalog or preparer leaves
+ * the site no lane, said in a line; a refused manifest, an unreachable store
+ * or a pending migration fails the server outright.
  */
 import { NodeHttpServer, NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Roots, TicketStates } from "@sip/lab-host"
-import { Collectors, Extraction, Identity, Launcher, Tools, Tracker } from "@sip/corpus"
-import { LaneCatalog, RigPath } from "@sip/rig"
-import * as Pack from "@sip/rig/pack"
+import { TicketStates } from "@sip/lab-host"
 import {
   Attachments,
   Batches,
@@ -41,6 +41,7 @@ import {
 import { Api } from "@sip/site/api"
 import { AttachmentFile } from "@sip/site/attachment-file"
 import { AttachmentReads } from "@sip/site/attachments"
+import { BundleAudio } from "@sip/site/bundle-audio"
 import { Campaign } from "@sip/site/campaign"
 import { CampaignCases } from "@sip/site/campaign-cases"
 import { Catalog } from "@sip/site/catalog"
@@ -69,15 +70,15 @@ import { SitePack } from "@sip/site/site-pack"
 import { SourceList } from "@sip/site/sources"
 import { StaticRoutes } from "@sip/site/static-routes"
 import { TriageCatalog } from "@sip/site/triage"
-import { Effect, Layer, Result } from "effect"
-import * as FileSystem from "effect/FileSystem"
+import { Effect, Layer } from "effect"
 import { HttpRouter } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { createServer } from "node:http"
 import * as path from "node:path"
 import { BaseCampaignRuns } from "./base-campaign-runs.ts"
-import { LAB, packOf } from "./base-site-pack.ts"
-import { apply as applyWorkspace, of as workspaceOf, packDirOf } from "./base-workspace.ts"
+import { BaseDeployment } from "./base-deployment.ts"
+import { sitePackOf } from "./base-site-catalog.ts"
+import { apply as applyWorkspace } from "./base-workspace.ts"
 
 const ApiRoutes = HttpApiBuilder.layer(Api, { openapiPath: "/api/openapi.json" }).pipe(
   Layer.provide(Handlers),
@@ -88,9 +89,10 @@ const ServerLayer = Layer.unwrap(
   Effect.gen(function*() {
     const config = yield* ViewerConfig.Service
     yield* Effect.logInfo(`site on ${config.publicUrl} (bound to ${config.bind} port ${config.port}) · config ${config.configPath}`)
-    return HttpRouter.serve(Layer.mergeAll(ApiRoutes, AttachmentFile.layer, LlmsRoute, ShellRoutes, StaticRoutes, Compression), {
-      routerConfig
-    }).pipe(Layer.provide(NodeHttpServer.layer(createServer, { port: config.port, host: config.bind })))
+    return HttpRouter.serve(
+      Layer.mergeAll(ApiRoutes, AttachmentFile.layer, BundleAudio.layer, LlmsRoute, ShellRoutes, StaticRoutes, Compression),
+      { routerConfig }
+    ).pipe(Layer.provide(NodeHttpServer.layer(createServer, { port: config.port, host: config.bind })))
   })
 )
 
@@ -157,36 +159,13 @@ const ViewerLayer = Layer.provideMerge(Links.layer, Layer.mergeAll(
   Collect.layer
 )).pipe(Layer.provideMerge(Inbox.layer))
 
-/** The base's seams: it composes no extraction, so a study states no extraction failure. */
-const DeploymentLayer = Layer.mergeAll(
-  Collectors.layer,
-  Launcher.layer,
-  Identity.layer,
-  Tracker.layer,
-  Tools.layer,
-  Extraction.layer
-).pipe(Layer.provideMerge(Roots.layer(LAB)))
-
-/** The pack's title, the manifest at `dir` holds; "siprig" where no pack is named. */
-const titleOf = (dir: string | undefined) =>
-  Effect.gen(function*() {
-    if (dir === undefined) return "siprig"
-    const file = path.join(dir, Pack.FILE)
-    const text = yield* (yield* FileSystem.FileSystem).readFileString(file)
-    return yield* Result.match(Pack.parse(file, text), { onSuccess: (pack) => Effect.succeed(pack.title), onFailure: Effect.fail })
-  })
-
-/** The base's site pack over the pack's then the workspace's rig path, with no lane of its own. */
-const PackLayer = Layer.effect(
-  SitePack.Service,
-  Effect.gen(function*() {
-    const pack = packDirOf(process.env)
-    const workspace = workspaceOf(process.env)?.root
-    const rig = yield* RigPath.load({ pack, workspace })
-    const lanes: LaneCatalog.Catalog = { dirs: LaneCatalog.dirsUnder(workspace ?? LAB.checkout), rig, lanes: [] }
-    return packOf(yield* titleOf(pack), lanes)
-  })
+/** The base's site's corpus seams for the pack and workspace the environment names (`base-deployment.ts` `siteSeamsOf`). */
+const DeploymentLayer = Layer.unwrap(
+  Effect.map(BaseDeployment.servedOf(process.env), (served) => BaseDeployment.siteSeamsOf(served, process.env))
 )
+
+/** The base's site pack over the pack's lanes (`base-site-catalog.ts`). */
+const PackLayer = Layer.effect(SitePack.Service, sitePackOf(process.env))
 
 const MainLayer = ServerLayer.pipe(
   Layer.provide(ViewerLayer),

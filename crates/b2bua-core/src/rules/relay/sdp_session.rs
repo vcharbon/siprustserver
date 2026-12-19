@@ -105,6 +105,16 @@
 //! restatements it carried, in whichever of its dialogs
 //! ([`call::LegSdpFacts`]), so a fork that loses leaves its restatements to
 //! the call.
+//!
+//! Where the call states an origin this stack owns
+//! ([`crate::config::LegOrigin::Owned`]), all of the above decides what a
+//! description says, and the description then leaves under the origin the
+//! stack owns on its dialog ([`super::owned_origin`]); the session state above
+//! still records the author's origins, so what a peer describes travels back
+//! as without the policy. Under that origin every session description the
+//! stack sends on a dialog states the dialog's own origin: one whose `o=`
+//! line no reader accepts takes it as text, and one outside any exchange
+//! ([`Carried::Outside`]) the dialog's current origin, advancing nothing.
 
 use std::borrow::Cow;
 
@@ -112,81 +122,21 @@ use call::{
     Call, DialogId, DialogSdpSession, Leg, LegSdpFacts, LegState, PeerDescribed, SentDescription,
 };
 
-use super::body::{description_in, description_of, without_description_in};
+use super::body::description_in;
 use super::held_description::{note_sent, LaterResponse};
+use super::owned_origin::{self, Owner};
 use super::sdp_dialogs::{dialog_session, dialog_session_mut, start_early_session};
 use super::sdp_role::{authored_on, later, note_answered, role, Answers, Carried, Rides, Role};
 
 use crate::config::{SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::effects::{OutboundBody, OutboundSipEffect};
-use sip_message::header::MediaType;
 use sip_message::{
     answer_layout, canonical_form, held_layout, in_author_order, parse_origin, parse_origin_value,
-    restate, DescriptionAt, Layout, Method, OriginLine, Placement, SipHeader, SipRequest,
-    StatedSession, Undescribed,
+    restate, DescriptionAt, Layout, Method, OriginLine, Placement, SipRequest, StatedSession,
+    Undescribed,
 };
 
-/// Who wrote a description the stack sends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Author<'a> {
-    /// The peer of this leg.
-    Leg(&'a str),
-    /// This stack.
-    Stack,
-}
-
-impl<'a> Author<'a> {
-    /// The leg whose peer wrote the description; `None` for this stack.
-    pub(super) fn leg(self) -> Option<&'a str> {
-        match self {
-            Self::Leg(leg) => Some(leg),
-            Self::Stack => None,
-        }
-    }
-}
-
-impl<'a> From<&'a b2bua_sdk::model::BodyAuthor> for Author<'a> {
-    fn from(author: &'a b2bua_sdk::model::BodyAuthor) -> Self {
-        match author {
-            b2bua_sdk::model::BodyAuthor::Stack => Self::Stack,
-            b2bua_sdk::model::BodyAuthor::Leg(leg) => Self::Leg(leg),
-        }
-    }
-}
-
-/// What leaves on a leg in one message: its body, the body's media type, and
-/// the header lines the message states beside it, among them those
-/// describing the body (`Content-Disposition` and the other entity headers).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Leaving {
-    /// The body, byte for byte.
-    pub body: Vec<u8>,
-    /// Its media type; `None` where the message types none.
-    pub content_type: Option<MediaType>,
-    /// The lines the message states beside the body.
-    pub headers: Vec<SipHeader>,
-}
-
-impl Leaving {
-    /// `sdp`, a session description on its own: typed `application/sdp`, no
-    /// line beside it.
-    pub fn description(sdp: Vec<u8>) -> Self {
-        Self { body: sdp, content_type: Some(super::body::sdp()), headers: Vec::new() }
-    }
-
-    /// The session description the body holds ([`description_in`]).
-    fn stated(&self) -> Option<&[u8]> {
-        description_of(&self.body, self.content_type.as_ref(), &self.headers)
-    }
-
-    /// The body without its session description, the media type and the lines
-    /// describing what is left ([`without_description_in`]).
-    fn without_description(self) -> Self {
-        let (body, content_type, headers) =
-            without_description_in(&self.body, self.content_type.as_ref(), self.headers);
-        Self { body, content_type, headers }
-    }
-}
+pub use super::leaving::{Author, Leaving};
 
 /// `leaving`, written by `author`, as it leaves on `leg_id` inside its dialog
 /// `dialog` (`None`: the leg's one dialog, or none yet) in the message
@@ -228,7 +178,9 @@ impl Leaving {
 /// stack had stated no version of its own (RFC 3264 §8 — never a wrapped one).
 /// `policy` decides the form of an in-dialog description that moves the
 /// version the peer holds; one that keeps it leaves in the form it first left
-/// in.
+/// in. With the `media` feature, an anchored call's description is first
+/// moved onto the relay (`anchor::anchor_on_leg`), so the state records what
+/// left.
 pub fn continue_on_leg(
     call: &mut Call,
     leg_id: &str,
@@ -238,6 +190,8 @@ pub fn continue_on_leg(
     leaving: Leaving,
     policy: &dyn SdpFormPolicy,
 ) -> Leaving {
+    let carried = role(rides, None).carried;
+    let leaving = crate::anchor::anchor_on_leg(call, leg_id, dialog, author, carried, leaving);
     let later = later(call, leg_id, dialog, author, rides, leaving.stated());
     let leaving = match later {
         Some(LaterResponse::Withholds) => leaving.without_description(),
@@ -266,7 +220,8 @@ pub(super) fn continue_crossing(
     description: Option<DescriptionAt>,
     policy: &dyn SdpFormPolicy,
 ) -> Vec<u8> {
-    let formed = Formed { policy, call_restated: has_restated(call) };
+    let owner = leg_ref(call, leg_id).and_then(|leg| Owner::of(call, leg, crossing.dialog));
+    let formed = Formed { policy, call_restated: has_restated(call), owner: owner.as_ref() };
     if let Some(id) = crossing.dialog {
         start_early_session(call, leg_id, id);
     }
@@ -301,16 +256,26 @@ fn continue_session(
     formed: Formed<'_>,
 ) -> Vec<u8> {
     let Crossing { dialog, author, authored_on, carried, answers } = crossing;
-    if carried == Carried::Outside {
-        return body;
-    }
     let Some(at) = description else {
         return body;
     };
+    if carried == Carried::Outside {
+        return match (formed.owner, dialog_session(call, leg_id, dialog)) {
+            (Some(owner), Some(state)) => {
+                owned_origin::spliced(body, &at, |sdp| owned_origin::current(state, owner, sdp))
+            }
+            _ => body,
+        };
+    }
     let read = body.get(at.range()).and_then(|sdp| Some((sdp, parse_origin(sdp)?.session_id)));
     let Some((sdp, session_id)) = read else {
         left_unread(call, leg_id, dialog);
-        return body;
+        return match (formed.owner, dialog_session_mut(call, leg_id, dialog)) {
+            (Some(owner), Some(state)) => {
+                owned_origin::spliced(body, &at, |sdp| owned_origin::own(state, owner, sdp))
+            }
+            _ => body,
+        };
     };
     if matches!(answers, Answers::Given) {
         let held = dialog_session(call, leg_id, dialog)
@@ -445,6 +410,10 @@ fn continue_session(
         Some(canonical) => Cow::Owned(canonical),
         None => out,
     };
+    let out = match formed.owner.and_then(|owner| owned_origin::own(state, owner, &out)) {
+        Some(owned) => Cow::Owned(owned),
+        None => out,
+    };
     if let Some((now, composed_digest)) = composed {
         state.sent_origin = Some(now.origin);
         state.sent_media = now.media;
@@ -543,6 +512,8 @@ fn stream_count(sdp: &[u8]) -> usize {
 /// it meets an UPDATE of that peer awaiting its final or an open offer
 /// ([`b2bua_sdk::open_offer::open_offer`], RFC 3311 §5.2). Nothing else.
 /// `source` is the dialog the request names, as the dialog gate resolved it.
+/// With the `media` feature, an anchored call's held offer goes with the
+/// exchange it belonged to (`anchor::exchange_opened`).
 pub fn note_request(call: &mut Call, leg_id: &str, req: &SipRequest, source: Option<&DialogId>) {
     let opens = match req.method() {
         Method::Invite => !call::helpers::invite_glare(call, leg_id, source),
@@ -555,6 +526,7 @@ pub fn note_request(call: &mut Call, leg_id: &str, req: &SipRequest, source: Opt
     };
     if let (true, Some(leg)) = (opens, leg_mut(call, leg_id)) {
         leg.sdp_facts.exchanges_opened = leg.sdp_facts.exchanges_opened.saturating_add(1);
+        crate::anchor::exchange_opened(call);
     }
 }
 
@@ -681,7 +653,7 @@ fn repeats_what_was_held(
 
 /// The 64-bit FNV-1a digest of `text`: stable across processes and builds,
 /// so a replicated call compares alike on every node.
-fn digest(text: &str) -> u64 {
+pub(super) fn digest(text: &str) -> u64 {
     text.bytes()
         .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
 }
@@ -736,12 +708,14 @@ fn stated(state: &DialogSdpSession) -> Option<StatedSession> {
     Some(StatedSession { origin: state.sent_origin.clone()?, media: state.sent_media.clone() })
 }
 
-/// The policy deciding an in-dialog description's form, and whether the call
-/// had a restatement before this description.
+/// The policy deciding an in-dialog description's form, whether the call had
+/// a restatement before this description, and the origin this stack owns on
+/// the dialog, if it owns one.
 #[derive(Clone, Copy)]
 struct Formed<'a> {
     policy: &'a dyn SdpFormPolicy,
     call_restated: bool,
+    owner: Option<&'a Owner>,
 }
 
 impl Formed<'_> {

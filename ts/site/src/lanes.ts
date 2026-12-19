@@ -40,7 +40,11 @@ export const DEFAULT_KNOBS: Requests.Knobs = {
   cleanup: DEFAULT_CLEANUP
 }
 
-/** The knobs a request on `lane` of `catalog` is created with: each as `stated`, else the lane's default, else the generic one. */
+/**
+ * The knobs a request on `lane` of `catalog` is created with: each as
+ * `stated`, else the lane's default, else the generic one; the preparer
+ * parameters `stated` names, none where it names none.
+ */
 export const knobsOn = (catalog: LaneCatalog.Catalog, lane: string, stated: Partial<Requests.Knobs>): Requests.Knobs => {
   const found = LaneCatalog.find(catalog, lane)
   const knobs = KnobResolution.resolve(
@@ -53,7 +57,8 @@ export const knobsOn = (catalog: LaneCatalog.Catalog, lane: string, stated: Part
     batchSize: Math.max(1, knobs.batchSize),
     memoryMax: stated.memoryMax === undefined || stated.memoryMax === "" ? DEFAULT_KNOBS.memoryMax : stated.memoryMax,
     startsPerSecond: Math.max(0, knobs.startsPerSecond),
-    cleanup: stated.cleanup ?? DEFAULT_KNOBS.cleanup
+    cleanup: stated.cleanup ?? DEFAULT_KNOBS.cleanup,
+    ...(stated.params === undefined || Object.keys(stated.params).length === 0 ? {} : { params: stated.params })
   }
 }
 

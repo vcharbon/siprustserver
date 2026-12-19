@@ -48,12 +48,13 @@ class Workspace:
             return f.read()
 
     def crate(self, name, tier=None, deps=(), features=None, lib="", bin=None, lints=True,
-              side="aware"):
+              side="aware", clock=None):
         """A member `crates/<name>` on HA side `side` (`None`: it declares
-        none); `deps` names members, a `name/feature` entry enabling that
-        feature."""
+        none), declaring the clock `clock` it runs on where given; `deps`
+        names members, a `name/feature` entry enabling that feature."""
         self.crates[name] = True
-        meta = f'\n[package.metadata.purity]\ntier = "{tier}"\n' if tier else ""
+        purity = (f'tier = "{tier}"\n' if tier else "") + (f'clock = "{clock}"\n' if clock else "")
+        meta = f"\n[package.metadata.purity]\n{purity}" if purity else ""
         meta += f'\n[package.metadata.ha]\nside = "{side}"\n' if side else ""
         lint = "\n[lints]\nworkspace = true\n" if lints else ""
         feats = "" if features is None else "\n[features]\n" + "".join(

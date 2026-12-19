@@ -1,0 +1,277 @@
+//! Datagrams near the wire forms and raw bytes through every reader: each
+//! answers a value or an error, and what it reads accounts for the
+//! datagram exactly, with no byte read twice or past the end.
+//!
+//! The near forms are packets written from arbitrary fields or shaped as
+//! no writer shapes them ([`crate::rtcp_forms`]), then a few bytes
+//! replaced anywhere and the end cut, so a case reaches the CSRC list, the
+//! extension, the padding and every RTCP view as often as a refusal.
+
+use proptest::collection::vec;
+use proptest::prelude::*;
+use rtp_wire::rtcp::{self, RtcpView};
+use rtp_wire::{demux, RtpError, RtpPacket, TelephoneEvent};
+
+use crate::rtcp_forms::rtcp_packet;
+use crate::strategies::header;
+
+/// `d` with each `(at, value)` replacing the byte at `at` modulo its
+/// length, then `cut` bytes taken off its end.
+fn mutated(mut d: Vec<u8>, replaced: &[(usize, u8)], cut: usize) -> Vec<u8> {
+    if !d.is_empty() {
+        for (at, value) in replaced {
+            let i = at % d.len();
+            d[i] = *value;
+        }
+    }
+    d.truncate(d.len().saturating_sub(cut));
+    d
+}
+
+fn mutations() -> impl Strategy<Value = (Vec<(usize, u8)>, usize)> {
+    (vec((any::<usize>(), any::<u8>()), 0..3), prop_oneof![3 => Just(0usize), 1 => 1usize..6])
+}
+
+/// RTP packets written from arbitrary fields, padding included, mutated;
+/// and raw bytes.
+fn rtp_like() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        1 => vec(any::<u8>(), 0..160),
+        3 => (header(), vec(any::<u8>(), 0..32), mutations()).prop_map(
+            |(h, payload, (replaced, cut))| mutated(h.packet(&payload), &replaced, cut)
+        ),
+    ]
+}
+
+/// Compound packets of 1 to 4 packets, mutated; and raw bytes.
+fn rtcp_like() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        1 => vec(any::<u8>(), 0..160),
+        3 => (vec(rtcp_packet(), 1..=4), mutations())
+            .prop_map(|(packets, (replaced, cut))| mutated(packets.concat(), &replaced, cut)),
+    ]
+}
+
+/// Whether `inner` is the bytes of `outer` at `offset`.
+fn at_offset(outer: &[u8], inner: &[u8], offset: usize) -> bool {
+    outer.get(offset..).is_some_and(|tail| std::ptr::eq(tail.as_ptr(), inner.as_ptr()))
+        && within(outer, inner)
+}
+
+/// Whether the bytes of `inner` are bytes of `outer`.
+fn within(outer: &[u8], inner: &[u8]) -> bool {
+    let (o, i) = (outer.as_ptr_range(), inner.as_ptr_range());
+    o.start <= i.start && i.end <= o.end
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    /// RFC 3550 §5.1: a packet read holds every byte of the datagram, as
+    /// header, payload and padding, each where the first octet's flags put
+    /// it; a refusal names the first check failed.
+    #[test]
+    fn rtp_reads_account_for_every_byte(d in rtp_like()) {
+        match RtpPacket::parse(&d) {
+            Ok(p) => {
+                let header = 12
+                    + 4 * p.csrcs().len()
+                    + p.extension().map_or(0, |e| 4 + e.body.len());
+                prop_assert_eq!(header + p.payload().len() + usize::from(p.padding()), d.len());
+                prop_assert!(at_offset(&d, p.payload(), header));
+                prop_assert!(at_offset(&d, p.header(), 0));
+                prop_assert_eq!(p.header_len(), header);
+                if let Some(e) = p.extension() {
+                    prop_assert!(at_offset(&d, e.body, header - e.body.len()));
+                }
+                prop_assert_eq!(d[0] & 0xc0, 0x80);
+                prop_assert_eq!(p.padding() != 0, d[0] & 0x20 != 0);
+                prop_assert_eq!(p.padding(), if d[0] & 0x20 != 0 { d[d.len() - 1] } else { 0 });
+                prop_assert_eq!(p.extension().is_some(), d[0] & 0x10 != 0);
+                prop_assert_eq!(p.csrcs().len(), usize::from(d[0] & 0x0f));
+                prop_assert_eq!(p.seq().get(), u16::from_be_bytes([d[2], d[3]]));
+            }
+            Err(RtpError::ShortHeader { len }) => prop_assert!(len < 12 && len == d.len()),
+            Err(RtpError::Version(v)) => {
+                prop_assert!(d.len() >= 12);
+                prop_assert_eq!(v, d[0] >> 6);
+                prop_assert_ne!(v, 2);
+            }
+            Err(_) => prop_assert!(d.len() >= 12 && d[0] & 0xc0 == 0x80),
+        }
+    }
+
+    /// RFC 3550 §6.1: the packets walked lie end to end from the start of
+    /// the datagram; they cover it whole unless the walk ends with an error.
+    #[test]
+    fn rtcp_walk_accounts_for_every_byte(d in rtcp_like()) {
+        let mut offset = 0;
+        let mut ended = false;
+        for item in rtcp::packets(&d) {
+            prop_assert!(!ended, "no packet after the error");
+            match item {
+                Ok(p) => {
+                    prop_assert!(at_offset(&d, p.body(), offset + 4));
+                    prop_assert!(at_offset(&d, p.bytes(), offset));
+                    prop_assert_eq!(p.padding() % 4, 0);
+                    let len = 4 + p.body().len() + usize::from(p.padding());
+                    prop_assert_eq!(len, 4 + 4 * usize::from(u16::from_be_bytes([d[offset + 2], d[offset + 3]])));
+                    prop_assert_eq!(p.bytes().len(), len);
+                    prop_assert_eq!(d[offset + 1], p.packet_type());
+                    prop_assert_eq!(d[offset] & 0x1f, p.count());
+                    offset += len;
+                    view_counts_agree(p)?;
+                }
+                Err(_) => ended = true,
+            }
+        }
+        prop_assert!(ended || offset == d.len());
+        prop_assert!(offset <= d.len());
+    }
+
+    /// RFC 4733 §2.3, §2.5.1.5: whole 4-octet blocks, at least one, are
+    /// events, one each; anything else is not.
+    #[test]
+    fn events_read_whole_blocks(d in vec(any::<u8>(), 0..17)) {
+        let whole = !d.is_empty() && d.len() % 4 == 0;
+        prop_assert_eq!(TelephoneEvent::parse_all(&d).map(|e| e.len()).ok(), whole.then_some(d.len() / 4));
+    }
+
+    /// RFC 5761 §4: the classifier reads two octets at most.
+    #[test]
+    fn demux_reads_two_octets(d in prop_oneof![rtp_like(), rtcp_like()], tail in vec(any::<u8>(), 0..8)) {
+        let mut longer = d.clone();
+        if d.len() >= 2 {
+            longer.extend_from_slice(&tail);
+        }
+        prop_assert_eq!(demux(&d), demux(&longer));
+    }
+}
+
+/// What the near forms of [`the_near_forms_reach_every_view`] read to.
+#[derive(Debug, Default)]
+struct Reach {
+    full_rtp: usize,
+    views: [usize; 5],
+    padded_views: [usize; 5],
+    report_extensions: usize,
+    sdes_of_chunks: usize,
+}
+
+impl Reach {
+    fn rtcp(&mut self, p: rtcp::RtcpPacket<'_>) {
+        let Ok(view) = p.view() else { return };
+        let kind = match view {
+            RtcpView::SenderReport(sr) => {
+                self.report_extensions += usize::from(!sr.extension().is_empty());
+                0
+            }
+            RtcpView::ReceiverReport(rr) => {
+                self.report_extensions += usize::from(!rr.extension().is_empty());
+                1
+            }
+            RtcpView::SourceDescription(sdes) => {
+                self.sdes_of_chunks += usize::from(sdes.chunks().count() >= 2);
+                2
+            }
+            RtcpView::Goodbye(_) => 3,
+            RtcpView::Opaque => 4,
+        };
+        self.views[kind] += 1;
+        self.padded_views[kind] += usize::from(p.padding() > 0);
+    }
+}
+
+/// The draws the properties above run on reach each reader's paths to a
+/// value, a real share of them each: an RTP packet with CSRCs, an
+/// extension and padding; every view; an SR or RR with a profile
+/// extension, an SDES of several chunks, and a padded view; so their
+/// assertions are exercised and not only the refusals.
+#[test]
+fn the_near_forms_reach_every_view() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let (rtp, rtcp) = (rtp_like(), rtcp_like());
+    let mut reach = Reach::default();
+    let draws = 512;
+    for _ in 0..draws {
+        let d = rtp.new_tree(&mut runner).expect("a draw").current();
+        if RtpPacket::parse(&d)
+            .is_ok_and(|p| p.csrcs().len() > 0 && p.extension().is_some() && p.padding() > 0)
+        {
+            reach.full_rtp += 1;
+        }
+        let d = rtcp.new_tree(&mut runner).expect("a draw").current();
+        for p in rtcp::packets(&d).map_while(Result::ok) {
+            reach.rtcp(p);
+        }
+    }
+    let tenth = draws / 10;
+    assert!(reach.full_rtp >= tenth, "{reach:?}");
+    assert!(reach.views.iter().all(|n| *n > 20), "{reach:?}");
+    assert!(reach.padded_views[..4].iter().all(|n| *n > 20), "{reach:?}");
+    assert!(reach.report_extensions >= tenth, "{reach:?}");
+    assert!(reach.sdes_of_chunks >= tenth, "{reach:?}");
+}
+
+/// A view read gives as many reports, chunks or sources as the count
+/// states, and every value it borrows lies within the packet's body.
+fn view_counts_agree(p: rtcp::RtcpPacket<'_>) -> Result<(), TestCaseError> {
+    let count = usize::from(p.count());
+    match p.view() {
+        Ok(RtcpView::SenderReport(sr)) => {
+            prop_assert_eq!(sr.reports().len(), count);
+            prop_assert_eq!(p.body().len(), 24 + 24 * count + sr.extension().len());
+            prop_assert!(within(p.body(), sr.extension()));
+        }
+        Ok(RtcpView::ReceiverReport(rr)) => {
+            prop_assert_eq!(rr.reports().len(), count);
+            prop_assert_eq!(p.body().len(), 4 + 24 * count + rr.extension().len());
+            prop_assert!(within(p.body(), rr.extension()));
+        }
+        Ok(RtcpView::SourceDescription(sdes)) => {
+            prop_assert_eq!(sdes.chunks().count(), count);
+            let body = p.body();
+            let mut at = 0;
+            for chunk in sdes.chunks() {
+                prop_assert_eq!(&body[at..at + 4], &chunk.ssrc().get().to_be_bytes());
+                at += 4;
+                for item in chunk.items() {
+                    prop_assert_eq!(body[at], item.kind.code());
+                    prop_assert_eq!(
+                        body[at + 1],
+                        u8::try_from(item.value.len()).expect("a length octet")
+                    );
+                    prop_assert!(at_offset(body, item.value, at + 2));
+                    at += 2 + item.value.len();
+                }
+                let end = (at + 1).next_multiple_of(4);
+                prop_assert!(
+                    body[at..end].iter().all(|b| *b == 0),
+                    "a null octet ends the list, null octets pad it"
+                );
+                at = end;
+            }
+            prop_assert!(
+                body[at..].iter().all(|b| *b == 0),
+                "null octets only after the last chunk"
+            );
+        }
+        Ok(RtcpView::Goodbye(bye)) => {
+            prop_assert_eq!(bye.sources().len(), count);
+            let body = p.body();
+            let mut at = 4 * count;
+            if let Some(reason) = bye.reason() {
+                prop_assert_eq!(body[at], u8::try_from(reason.len()).expect("a length octet"));
+                prop_assert!(at_offset(body, reason, at + 1));
+                at += 1 + reason.len();
+            } else {
+                prop_assert_eq!(body.len(), at);
+            }
+            prop_assert!(body[at..].iter().all(|b| *b == 0), "null octets only after the reason");
+        }
+        Ok(RtcpView::Opaque) | Err(_) => {}
+    }
+    Ok(())
+}

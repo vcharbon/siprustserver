@@ -51,6 +51,8 @@ pub mod dead_notice;
 pub mod deviation;
 mod digest;
 pub use digest::body_digest;
+#[cfg(any(feature = "media", feature = "sniff"))]
+pub mod early_media;
 pub mod emergency;
 pub mod exchange;
 pub mod generators;
@@ -60,6 +62,7 @@ pub mod ip_literal;
 pub mod mscml;
 pub mod multipart;
 pub mod option_tags;
+pub mod origin_text;
 pub mod param_codec;
 #[cfg(feature = "sniff")]
 pub mod payload;
@@ -70,6 +73,10 @@ pub mod projection;
 pub mod received;
 pub mod remote_target;
 pub mod sdp;
+#[cfg(any(feature = "media", feature = "sniff"))]
+mod sdp_address;
+#[cfg(feature = "media")]
+pub mod sdp_anchor;
 pub mod sdp_answer;
 pub mod sdp_diff;
 pub mod sdp_doc;
@@ -77,6 +84,8 @@ pub mod sdp_form;
 pub mod sdp_layout;
 mod sdp_octets;
 pub mod sdp_session;
+#[cfg(feature = "sniff")]
+pub mod sdp_stream;
 pub mod sdp_text;
 pub mod serializer;
 pub mod sipfrag;
@@ -95,6 +104,9 @@ pub use deviation::{
     Automatic, AutomaticHold, CseqDeviation, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic,
     DeviationError,
 };
+/// The direction a provisional's `P-Early-Media` lets early media flow (RFC 5009).
+#[cfg(any(feature = "media", feature = "sniff"))]
+pub use early_media::early_media;
 pub use error::{RefusalAnswer, SipParseError};
 /// Header identity and the one ownership table (ADR-0025).
 pub use header::{canonical_header_items, header_forms_equivalent, HeaderClass, HeaderName};
@@ -110,14 +122,19 @@ pub use parser::custom::partial::RequestPartial;
 pub use parser::custom::start_line::is_status_code;
 pub use parser::custom::{hydrate_request, CustomParser};
 pub use parser::{
-    read_stored, Exemption, Exemptions, FirstIngressBound, Framing, SipParser, SipParserLimits,
-    ToolReading,
+    header_line_length, read_stored, Exemption, Exemptions, FirstIngressBound, Framing, SipParser,
+    SipParserLimits, ToolReading,
 };
 pub use projection::HeaderProjection;
 pub use sdp::{
     build_held_sdp_from_profile, extract_codec_profile, rewrite_connection_and_ports,
     sdp_origin_address, sdp_session_id, validate_sdp_body, BuildHeldSdpOptions, CodecProfile,
     SdpValidationError,
+};
+/// A description moved onto a media relay's address, and where its author receives.
+#[cfg(feature = "media")]
+pub use sdp_anchor::{
+    anchor_description, anchored_media_line, anchored_stream, AnchoredStream, StreamAddress,
 };
 /// Answers composed on a party's behalf out of its own earlier description (RFC 3264 §6).
 pub use sdp_answer::{
@@ -140,8 +157,8 @@ pub use sdp_form::canonical_form;
 /// through `sdp_doc`.
 pub use sdp_layout::{answer_layout, held_layout, Layout};
 pub use sdp_session::{
-    in_author_order, restate, stamp_session, under_origin, AuthorOrdered, OriginLine, Placement,
-    Restated, StatedSession, Undescribed,
+    in_author_order, owned_origin, restate, stamp_session, under_origin, AuthorOrdered, OriginLine,
+    Placement, Restated, StatedSession, Undescribed,
 };
 pub use serializer::{message_summary, serialize, sip_summary};
 pub use sip_str::{SharedText, SipStr};

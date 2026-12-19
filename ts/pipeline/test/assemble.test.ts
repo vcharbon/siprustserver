@@ -64,6 +64,22 @@ describe("a document assembled under the neutral policy", () => {
     expect(pivot.timing.capture_span_ms).toBeGreaterThan(0)
     // A capture says nothing about billing, so the gap is STATED, not guessed.
     expect(pivot.postconditions?.cdr).toEqual({ absent: "capture-carries-no-cdr" })
+    expect(pivot.case.source?.capture_sha256).toBeUndefined()
+  })
+
+  it("names its capture's content hash when the case set is handed it", () => {
+    const hashes = ["9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"]
+    const decided = decideCases({
+      ...raceCapture(),
+      capture: CAPTURE,
+      captureSha256: hashes,
+      specs: [SPEC],
+      sut: sutSet(),
+      policy: policyWith({ derives: derivesOnePrefix })
+    })
+    const pivot = decided.outcomes[0]!.built!.pivot
+    expect(pivot.case.source?.capture_sha256).toEqual(hashes)
+    expect(Pivot.decodePivotSync(JSON.parse(Pivot.emitPivot(pivot)) as unknown)).toEqual(pivot)
   })
 })
 

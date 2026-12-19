@@ -6,10 +6,12 @@ use std::sync::Arc;
 
 use call::{Call, TerminationCause};
 use sip_message::SipRequest;
+use sip_txn::HomeId;
 
 use super::admit::UnbornCall;
 use super::cancel_in_consult::consult_writing_its_cancel;
 use super::commit::{behind_the_write, Rider};
+use super::pinned::{Missing, TurnConfig};
 use super::reply_to::reply_to;
 use super::responses::{build_merged_482, build_retry_later_500, build_unborn_500};
 use super::topology_cookie::topology_from_cookie;
@@ -18,7 +20,7 @@ use crate::admission::{class_of, Class};
 use crate::caps::{Checked, Gauge, Tripped};
 use crate::effects::{HandlerEffects, HandlerResult};
 use crate::initial_consult::{cancelled_setup, handle_initial_invite, Consulted};
-use crate::initial_invite::build_initial_call;
+use crate::initial_invite::build_initial_call_on;
 use crate::new_calls::Refusal;
 use crate::repl::ReadinessState;
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
@@ -37,13 +39,17 @@ pub(super) enum Turn {
     /// Admitted (or created-then-rejected): the handler result to commit.
     Result(Box<HandlerResult>),
     /// The turn crossed a per-call cap: its result is discarded and the call
-    /// fails from the record its creation wrote (ADR-0057 §4).
+    /// fails from the record its creation wrote, or a CANCEL during its
+    /// consult (ADR-0057 §4).
     Tripped(Tripped),
 }
 
 /// The initial-INVITE turn: the admission ladder's router rungs admitted it
-/// at ingress (`super::admit`, ADR-0037); here the store-fault probe, the
-/// identity guard, then build + rule the new call. The probe runs before the
+/// at ingress (`super::admit`, ADR-0037); here the home judged, the
+/// store-fault probe, the identity guard, then build + rule the new call. An
+/// INVITE that queued before the call on its identity was resident and falls
+/// on it from another home is refused bare as the gate refuses it
+/// ([`super::wrong_home::is_initial_invite_off_home`], ADR-0080 §4). The probe runs before the
 /// guard's store read, which a faulted store cannot answer: it refuses the
 /// INVITE 500, its first response, and no call is born (ADR-0023). A setup its caller
 /// CANCELed before this turn ran is born and ruled by no one: no decision, no
@@ -60,7 +66,8 @@ pub(super) enum Turn {
 /// `admitted` is the hold and the setup budget of a new call, `None` for a
 /// copy, whose budget only ends its wait for its permits: it asks nothing and
 /// answers at once. Every identifier the turn mints is drawn from `turn`; `datagram` is
-/// the INVITE as it arrived, what a trace activation backfills its `sip.in`
+/// the INVITE as it arrived on the home at place `home`, where the caller's
+/// leg lives (ADR-0080), what a trace activation backfills its `sip.in`
 /// from. The turn closes at the clock's reading after its consult, so a
 /// lifecycle handler's deadline runs from the attempt the consult opened.
 #[allow(clippy::too_many_arguments)]
@@ -68,7 +75,7 @@ pub(super) async fn initial_invite_turn(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     req: &sip_message::SipRequest,
-    src: SocketAddr,
+    (src, home): (SocketAddr, u8),
     datagram: &sip_message::Bytes,
     now_ms: i64,
     admitted: Option<(UnbornCall, SetupBudget)>,
@@ -85,10 +92,15 @@ pub(super) async fn initial_invite_turn(
     if let Some(waited) = budget.elapsed() {
         ctx.metrics.observe_new_call_turn_wait(waited);
     }
+    if super::wrong_home::is_initial_invite_off_home(ctx, call_ref, req, home) {
+        refuse_identity_in_use(ctx, None, req, (src, home), &mut turn.ids).await;
+        return Turn::Consumed;
+    }
     if ctx.store_faults.check(StoreFaultPoint::LiveInitialInvite).is_err() {
         let resp = build_unborn_500(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
-        if let Ok(resp) = resp {
-            let _ = ctx.txn.send_response(resp, reply_to(req, src)).await;
+        if let Ok(mut resp) = resp {
+            ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
+            let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
         }
         ctx.metrics.bump_store_fault_rejected();
         if copy {
@@ -113,8 +125,9 @@ pub(super) async fn initial_invite_turn(
     let resident = ctx.state.contains(call_ref);
     if copy {
         let merged = build_merged_482(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
-        if let Ok(merged) = merged {
-            let _ = ctx.txn.send_response(merged, reply_to(req, src)).await;
+        if let Ok(mut merged) = merged {
+            ctx.rewrite_resident_answer(call_ref, req, src, &mut merged);
+            let _ = ctx.txn.send_response_on(merged, reply_to(req, src), HomeId::new(home)).await;
         }
         ctx.metrics.new_calls().refuse_copy();
         return if resident { Turn::Consumed } else { Turn::Shed };
@@ -122,26 +135,25 @@ pub(super) async fn initial_invite_turn(
     // A new request on the identity of a call still here: one call per
     // identity, so the caller is told to retry once it is gone (§14.2).
     if resident {
-        let retry_after = super::owed::OwedAnswer::of(ctx).jittered_retry_after_in(&mut turn.ids);
-        let resp = build_retry_later_500(req, Some(turn.ids.new_tag()), retry_after);
-        if let Ok(resp) = resp {
-            let _ = ctx.txn.send_response(resp, reply_to(req, src)).await;
-        }
-        ctx.metrics.new_calls().reject(Refusal::IdentityInUse, class);
-        // Its mark, unread, is its own: a copy's would be the live call's.
+        refuse_identity_in_use(ctx, Some(call_ref), req, (src, home), &mut turn.ids).await;
         ctx.state.clear_setup_cancelled(call_ref, cseq);
         return Turn::Consumed;
     }
 
-    let mut call = build_initial_call(req, src, &ctx.config, &mut turn.ids, now_ms);
+    let mut call = build_initial_call_on(req, src, (&ctx.config, home), &mut turn.ids, now_ms);
     call.received_at = budget.received_ms(&ctx.clock).map_or(now_ms, |at| at.min(now_ms));
+    crate::generation_source::pin_at_creation(ctx.generations.as_ref(), &mut call);
+    let (config, missing) = match ctx.config_of(&call) {
+        Ok(config) => (config, false),
+        Err(Missing) => (TurnConfig::Node(&ctx.config), true),
+    };
     // A call is born only with a record that rebuilds its caller's INVITE
     // (ADR-0052 §11): an INVITE whose record does not is refused from the
     // INVITE itself.
     let Ok(caller) = crate::rules::relay::rebuild_a_leg_invite(&call.a_leg_invite) else {
         let resp = build_unborn_500(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
         if let Ok(resp) = resp {
-            let _ = ctx.txn.send_response(resp, reply_to(req, src)).await;
+            let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
         }
         ctx.metrics.new_calls().reject(Refusal::Unrecoverable, class);
         ctx.state.clear_setup_cancelled(call_ref, cseq);
@@ -155,19 +167,24 @@ pub(super) async fn initial_invite_turn(
     // the call is born only to write its record (ADR-0050 §9). So does a turn
     // whose setup budget ran out before it ran (ADR-0022 X1).
     let cancelled = ctx.state.is_setup_cancelled(call_ref, cseq);
-    let cordoned = !cancelled && ctx.readiness.state() == ReadinessState::Cordoned;
-    let closed = !cancelled && !cordoned && ctx.readiness.refuses_new_calls();
+    let missing = !cancelled && missing;
+    let cordoned = !cancelled && !missing && ctx.readiness.state() == ReadinessState::Cordoned;
+    let closed = !cancelled && !missing && !cordoned && ctx.readiness.refuses_new_calls();
     let cordoned_or_closed = cordoned || closed;
-    let late = !cancelled && !cordoned_or_closed && budget.started_late();
-    let spent = !cancelled && !cordoned_or_closed && !late && budget.spent();
-    let on_sight = if cancelled || cordoned_or_closed || late || spent {
+    let late = !cancelled && !missing && !cordoned_or_closed && budget.started_late();
+    let spent = !cancelled && !missing && !cordoned_or_closed && !late && budget.spent();
+    let on_sight = if cancelled || missing || cordoned_or_closed || late || spent {
         None
     } else {
         crate::initial_invite::OnSight::of(&call, &caller)
     };
-    let consults = !(cancelled || cordoned_or_closed || late || spent) && on_sight.is_none();
+    let consults =
+        !(cancelled || missing || cordoned_or_closed || late || spent) && on_sight.is_none();
     if cancelled {
         ctx.metrics.new_calls().cancel(class);
+    } else if missing {
+        ctx.metrics.new_calls().reject(Refusal::GenerationMissing, class);
+        ctx.metrics.bump_config_generation_missing();
     } else if cordoned {
         ctx.metrics.new_calls().reject(Refusal::Cordoned, class);
     } else if closed {
@@ -199,6 +216,9 @@ pub(super) async fn initial_invite_turn(
     if super::commit::fenced(ctx, call_ref) {
         return Turn::Consumed;
     }
+    if consults {
+        crate::anchor::owe_from_birth(ctx, &mut call);
+    }
     let backed = ctx.state.admit_backup(call_ref, topology.as_ref());
     ctx.state.create(call.clone(), topology);
     if backed {
@@ -215,6 +235,8 @@ pub(super) async fn initial_invite_turn(
     let advertisement = &ctx.config.minted_final_advertisement;
     let mut handled = if cancelled {
         cancelled_setup(call.clone(), &caller, datagram, now_ms)
+    } else if missing {
+        super::generation_missing::refused(ctx, call.clone(), &caller, now_ms)
     } else if cordoned_or_closed || late || spent {
         refused_unavailable(ctx, call.clone(), &caller, now_ms)
     } else if let Some(why) = on_sight {
@@ -229,7 +251,9 @@ pub(super) async fn initial_invite_turn(
             &caller,
             ctx.decision.as_ref(),
             &ctx.limiter,
-            &ctx.config,
+            #[cfg(feature = "media")]
+            crate::anchor::Anchoring::at_birth(ctx),
+            &config,
             &owners,
             turn,
             &ctx.services,
@@ -290,7 +314,7 @@ pub(super) async fn initial_invite_turn(
         &mut turn.notes,
     );
     let closed_ms = ctx.clock.now_ms();
-    let mut exec = ActionExecutor { config: &ctx.config, owners: &owners, turn, now_ms: closed_ms };
+    let mut exec = ActionExecutor { config: &config, owners: &owners, turn, now_ms: closed_ms };
     let closed = close_turn(&ctx.rules, &TurnStart::unborn(), enforced, &mut exec);
     match crate::caps::hold(&ctx.config.caps, &Gauge::of(&call), Checked::All, turn, closed) {
         Ok(result) => Turn::Result(Box::new(result)),
@@ -318,6 +342,31 @@ async fn trying_behind_the_creation_write(
 /// first. The command is queued, never awaiting the layer's turn.
 async fn arm_the_fallback_100(ctx: &RouterCtx, invite: &SipRequest) {
     let _ = ctx.txn.arm_trying(invite).await;
+}
+
+/// Refuse `req`, a new INVITE on the identity of the live call `call_ref`,
+/// from `src` on the home at place `home`: one call per identity, so the
+/// caller is told to retry once it is gone (RFC 3261 §14.2), with a 500 and a
+/// jittered Retry-After drawn from `ids`, and counted. The answer passes the
+/// embedder's rewrite point on the live call where `rewritten_on` names it,
+/// and goes out bare where it names none. It answers and counts and touches
+/// nothing of the live call: an initial INVITE's own turn clears the
+/// setup-CANCEL mark under that INVITE's CSeq itself.
+pub(super) async fn refuse_identity_in_use(
+    ctx: &RouterCtx,
+    rewritten_on: Option<&str>,
+    req: &SipRequest,
+    (src, home): (SocketAddr, u8),
+    ids: &mut sip_ids::TurnIds,
+) {
+    let retry_after = super::owed::OwedAnswer::of(ctx).jittered_retry_after_in(ids);
+    if let Ok(mut resp) = build_retry_later_500(req, Some(ids.new_tag()), retry_after) {
+        if let Some(call_ref) = rewritten_on {
+            ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
+        }
+        let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
+    }
+    ctx.metrics.new_calls().reject(Refusal::IdentityInUse, class_of(req));
 }
 
 /// [`refused_unavailable`] from the pre-handler call ([`discarded_turn`]), so
@@ -380,12 +429,15 @@ pub(super) fn recorded_turn(pre: &Call, decided: Call) -> Call {
 
 /// The pre-handler call carrying ONLY what a discarded turn already committed
 /// *outside* the call. The limiter state `apply_route` admitted rides over so
-/// the termination's standard obligation discharge still releases the call
-/// (the admit↔release pairing survives the drop), and the trace stamp rides over
-/// so a sampled call's later turns (the CANCEL, the 487, the termination that
-/// closes its registry entry) still emit into its trace.
-fn discarded_turn(pre: &Call, turn: Call) -> Call {
+/// the termination's standard obligation discharge still releases it (the
+/// admit↔release pairing survives the drop), and so does the anchor slot the
+/// turn ended with, owing the relay session or not
+/// ([`crate::anchor::carry_anchor`]). The trace stamp rides over so a sampled
+/// call's later turns (the CANCEL, the 487, the termination that closes its
+/// registry entry) still emit into its trace.
+pub(super) fn discarded_turn(pre: &Call, turn: Call) -> Call {
     let mut call = pre.clone();
+    crate::anchor::carry_anchor(&turn, &mut call);
     call.limiter = turn.limiter;
     call.trace_id = turn.trace_id;
     call.root_span_id = turn.root_span_id;

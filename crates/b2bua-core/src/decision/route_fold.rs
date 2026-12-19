@@ -58,6 +58,9 @@ pub struct AdmittingRoute {
     /// The chained limiter-reject failovers behind this route (0 for the
     /// initial one).
     pub depth: u32,
+    /// The home the leg the route dials lives on, as its record states it
+    /// (ADR-0080).
+    pub home: Option<String>,
 }
 
 /// Apply `route` to `call` (which already carries the a-leg) up to its admit.
@@ -69,7 +72,8 @@ pub struct AdmittingRoute {
 /// host from call-control, a cluster name with no live pod) is refused with a
 /// `503`, To-tag, terminate effects and a Reject CDR before any b-leg state or
 /// limiter hold exists: the send path would otherwise block on name
-/// resolution, and a refused target never acquires a hold.
+/// resolution, and a refused target never acquires a hold. A route naming a
+/// home the node does not serve is refused alike (ADR-0080).
 pub fn up_to_admit(
     mut call: Call,
     mut route: RouteDecision,
@@ -119,6 +123,7 @@ pub fn up_to_admit(
     // replace the standing ones (SetFeatures parity).
     let mut features = route.features.clone();
     features.latch_call_lifetime(call.features.as_ref());
+    let kinds_left_out = crate::rules::kinds_held::hold(&mut features);
     call.features = Some(features);
     call.callback_context = route.callback_context.clone();
     // Release-event subscription registry: recorded like
@@ -137,11 +142,13 @@ pub fn up_to_admit(
     // Seed per-service ext slices (service-layer activation gate).
     call = super::apply_reject::seed_service_ext(call, std::mem::take(&mut route.service_ext));
 
+    let home = relay::dialled_home(config, &call, route.destination.home.as_deref());
     // ── Destination allow-list: reject non-IP non-allow-listed destinations early ──
-    if classify_admission(&route.destination.host, &config.worker_allowed_target_suffixes)
-        == AdmissionVerdict::Reject
-    {
-        return Admitting::Final(Box::new(crate::initial_invite::reject_call(
+    let admitted =
+        classify_admission(&route.destination.host, &config.worker_allowed_target_suffixes)
+            != AdmissionVerdict::Reject;
+    let Some(home) = home.ok().filter(|_| admitted) else {
+        let mut refused = crate::initial_invite::reject_call(
             call,
             a_invite,
             503,
@@ -151,10 +158,13 @@ pub fn up_to_admit(
             &config.minted_final_advertisement,
             now_ms,
             TerminationCause::Admission,
-        )));
-    }
-    let fx = HandlerEffects::new();
-    Admitting::Admit(Box::new(AdmittingRoute { call, fx, route, answer, cause, ring, depth }))
+        );
+        refused.effects.buffered.extend(kinds_left_out);
+        return Admitting::Final(Box::new(refused));
+    };
+    let mut fx = HandlerEffects::new();
+    fx.buffered.extend(kinds_left_out);
+    Admitting::Admit(Box::new(AdmittingRoute { call, fx, route, answer, cause, ring, depth, home }))
 }
 
 /// Apply the answer to the admit of the route's whole limiter set
@@ -226,7 +236,7 @@ pub fn admitted(
     now_ms: i64,
     sent_ms: i64,
 ) -> Routed {
-    let AdmittingRoute { mut call, mut fx, route, answer, cause, ring, depth } = route;
+    let AdmittingRoute { mut call, mut fx, route, answer, cause, ring, depth, home } = route;
     // The route is admitted: it is what the call is handled under from here
     // on, and the leg it dials, or the service that dials for it, is stamped
     // under this mark. A route the hop budget, the destination allow-list or the
@@ -240,7 +250,7 @@ pub fn admitted(
     if defers_routing(&answer) {
         if let Some(unsupported) = unserved_before_a_service_dials(&call, a_invite) {
             let refused = refuse_extension(call, a_invite, &unsupported, advertisement, now_ms);
-            return Routed::final_only(refused);
+            return answered_after_the_fold(fx, refused);
         }
         if route.features.platform.arms_cap_at_creation(config.setup_timeout_ms) {
             arm_global_duration(
@@ -295,7 +305,7 @@ pub fn admitted(
     // field; the malformed text itself stays off the wire. A stated line the
     // wire cannot carry whole is left off the INVITE and reported.
     let mut skipped = Vec::new();
-    let (mut leg, mut effect) = match relay::build_b_leg(
+    let (mut leg, mut effect) = match relay::build_b_leg_on(
         relay::CallMarks::of(&call, owners),
         leg_id,
         a_invite,
@@ -303,11 +313,16 @@ pub fn admitted(
         route.new_ruri.as_deref(),
         route.new_from.as_deref(),
         route.new_to.as_deref(),
-        config,
+        (config, home.as_deref()),
         ids,
         body_override.as_ref(),
         &header_updates,
-        &capabilities::relaying_for_leg(&call, leg_id, a_invite.headers()),
+        &capabilities::relaying_for_leg(
+            &call,
+            leg_id,
+            capabilities::DIALLED_INVITE,
+            a_invite.headers(),
+        ),
         crate::rules::charging::minting_arm(&call, leg_id, None),
         &withheld,
         &capabilities::offered_option_tags(&call, None),
@@ -317,37 +332,40 @@ pub fn admitted(
         &mut skipped,
     ) {
         Ok(built) => built,
-        Err(err) => {
-            tracing::warn!(
-                call_ref = %call.call_ref,
-                detail = %err.detail(),
-                "routing decision refused"
-            );
-            return Routed::final_only(crate::initial_invite::reject_call(
-                call,
-                a_invite,
-                500,
-                Some(err.to_string()),
-                None,
-                &[],
-                advertisement,
-                now_ms,
-                TerminationCause::Admission,
-            ));
-        }
+        Err(err) => return undialled(call, a_invite, &err, fx, advertisement, now_ms),
     };
+    effect.from_leg = Some(call.a_leg.leg_id.clone());
 
+    let dialled_by = match &route.update_body {
+        BodyUpdate::Keep | BodyUpdate::AttachParts(_) => None,
+        BodyUpdate::Drop | BodyUpdate::Replace(_) => Some(relay::Author::Stack),
+    };
+    crate::anchor::anchor_dialled_invite(&mut call, &mut leg, dialled_by, &mut effect);
     // The route's adds yield to the INVITE as minted.
     let adds = route.update_headers.as_ref().map(b2bua_sdk::header_update::header_adds);
-    skipped.extend(crate::rules::stated_headers::add_to_minted(
+    let added = crate::rules::stated_headers::add_to_minted(
         &mut leg,
         &mut effect,
         &adds.unwrap_or_default(),
-        &config.parser_limits.first_ingress,
-    ));
+        config,
+    );
+    match added {
+        Ok(refused) => skipped.extend(refused),
+        Err(err) => return undialled(call, a_invite, &err, fx, advertisement, now_ms),
+    }
+    let stamped = crate::rules::stated_headers::held_as_stamped(
+        &call,
+        leg_id,
+        call::LegKind::Destination,
+        &effect,
+        config,
+    );
+    if let Err(err) = stamped {
+        return undialled(call, a_invite, &err, fx, advertisement, now_ms);
+    }
     if let Some(unsupported) = unserved_by_dialling(&call, a_invite, &effect) {
         let refused = refuse_extension(call, a_invite, &unsupported, advertisement, now_ms);
-        return Routed::final_only(refused);
+        return answered_after_the_fold(fx, refused);
     }
     fx.buffered.extend(BufferedObservabilityEffect::skipped("routed INVITE", skipped));
 
@@ -362,6 +380,7 @@ pub fn admitted(
             BodyUpdate::Drop | BodyUpdate::Replace(_) => relay::Author::Stack,
         },
     );
+    relay::own_dialled_invite(&call, &mut leg, &mut effect);
     add_originated_b_leg(&mut call, leg, now_ms);
     fx.outbound.push(effect);
     // The leg rings for the attempt's deadline from its first 18x
@@ -400,6 +419,51 @@ pub fn admitted(
     arm_setup_timeout(&mut call, &mut fx, config.setup_timeout_ms, now_ms);
 
     Routed { result: HandlerResult { call, effects: fx }, route: Some(answer) }
+}
+
+/// The route refused for `err`, the leg it names not dialled (ADR-0022). A
+/// refusal for a first-ingress bound the INVITE would pass is the stack's
+/// inability to dial the route: the caller is answered the bare 503 of X3,
+/// as a failover that cannot dial answers it, and the refusal is counted
+/// ([`BufferedObservabilityEffect::LegNotDialled`]), as a caller's own text
+/// can reach it. Any other is a decision field that does not read: the
+/// caller is answered 500, the field named in the reason phrase and none of
+/// its text, and the refusal is logged.
+fn undialled(
+    call: Call,
+    a_invite: &SipRequest,
+    err: &relay::UnreadableAddress,
+    mut fx: HandlerEffects,
+    advertisement: &sip_message::generators::CapabilitySet,
+    now_ms: i64,
+) -> Routed {
+    use crate::initial_invite::reject_call;
+    let cause = TerminationCause::Admission;
+    let refused = match err.past {
+        Some(past) => {
+            fx.buffered.push(BufferedObservabilityEffect::LegNotDialled { past });
+            reject_call(call, a_invite, 503, None, None, &[], advertisement, now_ms, cause)
+        }
+        None => {
+            tracing::warn!(
+                call_ref = %call.call_ref,
+                detail = %err.detail(),
+                "routing decision refused"
+            );
+            let phrase = Some(err.to_string());
+            reject_call(call, a_invite, 500, phrase, None, &[], advertisement, now_ms, cause)
+        }
+    };
+    answered_after_the_fold(fx, refused)
+}
+
+/// `refused`, the final the call is answered once its route is folded, with
+/// `fold`, the effects the fold produced (the entries it left out of the
+/// call), in front of its own.
+fn answered_after_the_fold(mut fold: HandlerEffects, mut refused: HandlerResult) -> Routed {
+    fold.extend(std::mem::take(&mut refused.effects));
+    refused.effects = fold;
+    Routed::final_only(refused)
 }
 
 /// Hold the call's maximum duration in `platform` to [`MAX_DELAY_MS`], on
@@ -443,7 +507,7 @@ fn arm_setup_timeout(call: &mut Call, fx: &mut HandlerEffects, setup_timeout_ms:
 /// the owning service's `init` creates the legs instead (ADR-0016). A slice an
 /// earlier, refused route left on `call.ext` defers nothing; a core-reserved
 /// key is no slice. Generic — no service is named here.
-fn defers_routing(answer: &RouteAnswer) -> bool {
+pub(crate) fn defers_routing(answer: &RouteAnswer) -> bool {
     answer.service_ext.iter().any(|(key, slice)| {
         !crate::rules::relay::is_core_reserved_ext(key)
             && slice.get("defer_routing").and_then(|d| d.as_bool()) == Some(true)

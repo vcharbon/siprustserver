@@ -19,7 +19,7 @@ use crate::relayed_final::RelayedFinal;
 pub use crate::rule_call::RuleCall;
 pub use crate::rule_context::RuleContext;
 pub use crate::rule_definition::RuleDefinition;
-pub use crate::rule_diagnostic::RuleDiagnostic;
+pub use crate::rule_diagnostic::{DiagnosticKind, RuleDiagnostic};
 pub use crate::rule_handle_result::RuleHandleResult;
 pub use crate::timer_delay::TimerDelay;
 
@@ -147,6 +147,9 @@ pub enum RuleAction {
         leg_id: String,
     },
     CreateLeg {
+        /// The name of the node's home the leg lives on (ADR-0080); `None`
+        /// is the caller's leg's home.
+        home: Option<String>,
         destination: (String, u16),
         new_ruri: Option<String>,
         /// Identity rewrites (ADR-0017): override the new leg's From/To **URI**

@@ -1,6 +1,7 @@
 # The base image's build context: the repository root, sources only. Build
 # output, run output, captures, installed node modules, local env files and
-# the docs never enter it.
+# the docs never enter it, nor any other path the repository's .gitignore
+# files name, which a checkout's stamp does not cover.
 .git
 **/.git
 target
@@ -21,3 +22,14 @@ fuzz
 tooling/hakit
 tooling/site-scan
 ts/viewer-app/dist
+tmp/abnf-fuzz-out
+**/.worktrees
+**/_TODOS.md
+**/*_stat.csv
+**/sipp-*.csv
+**/*.swp
+**/.DS_Store
+**/__pycache__
+**/.vscode
+**/.venv
+**/.pytest_cache

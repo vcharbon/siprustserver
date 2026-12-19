@@ -28,6 +28,8 @@ export interface CaptureInput {
   readonly flows: Flows.FlowsDoc
   /** The source capture's file name — what every ledger records against. */
   readonly capture: string
+  /** Each file of the capture's SHA-256, as its ingest record holds them: every case's `source.capture_sha256`. */
+  readonly captureSha256?: ReadonlyArray<string>
   readonly specs: ReadonlyArray<CaseSpec>
   readonly sut: SutSet
   readonly plan: Plan

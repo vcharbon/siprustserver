@@ -79,6 +79,7 @@ pub fn default_rules_with(options: &ComposeOptions) -> Vec<RuleDefinition> {
     rules.extend(crate::rules::ended_dialog_2xx::ended_dialog_2xx_rules());
     rules.extend(core_rules());
     rules.extend(crate::rules::operator_release::operator_release_rules());
+    rules.extend(crate::anchor::session_gone_rules());
     rules.extend(crate::rules::relay_first_18x::relay_first_18x_rules());
     rules.extend(crate::rules::promote_pem::promote_pem_rules());
     if options.core_refer_transfer {
@@ -87,5 +88,6 @@ pub fn default_rules_with(options: &ComposeOptions) -> Vec<RuleDefinition> {
         // whole upstream machine gone — exclude them together with the seed.
         rules.extend(crate::rules::refer_transfer::transfer_rules());
     }
+    rules.extend(crate::anchor::foreign_family_rules());
     rules
 }

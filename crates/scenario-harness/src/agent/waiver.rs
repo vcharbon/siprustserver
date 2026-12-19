@@ -44,34 +44,53 @@ use sip_net_testkit::{audit_wire_entries, RecordedSipEntry, RfcFinding, Signalin
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaiverScope {
     /// The audit rule id waived (e.g. `"cseq-in-dialog-order"`).
-    pub rule: String,
+    pub(crate) rule: String,
     /// The EMITTING party (a bind/lane name) whose non-compliance is waived;
     /// `None` = any simulated party (never the SUT). A finding emitted by a
     /// different party is never filtered by this waiver.
-    pub party: Option<String>,
+    pub(crate) party: Option<String>,
     /// The 1-based wire-entry index of the OFFENDING message (into the audit
     /// view, `Harness::wire_entries()`); `None` = any message. Scopes a waiver to
     /// one occurrence so a second one elsewhere still gates. Matched against the
     /// finding's `offending` index, so it pins the exact offender — a compliant
     /// neighbour's position does NOT cover a violation.
-    pub position: Option<usize>,
+    pub(crate) position: Option<usize>,
     /// When `true`, a waiver that filters nothing is NOT an error at `finish()`
     /// (a legitimately conditional shape). Default `false` (unused ⇒ loud).
-    pub conditional: bool,
+    pub(crate) conditional: bool,
     /// The waiver's method: only the dialog verdicts on requests of it, and
     /// the audit findings whose offending message is a request of it or a
     /// response to one, are covered. `None` = any method.
-    pub method: Option<String>,
+    pub(crate) method: Option<String>,
     /// A dialog-verdict waiver's start: only verdicts recorded from this
     /// instant on are covered. Set by a live run, never by a scenario file.
-    pub since: Option<tokio::time::Instant>,
+    pub(crate) since: Option<tokio::time::Instant>,
     /// A dialog-verdict waiver that covers at most one verdict per dialog.
-    pub once_per_dialog: bool,
+    pub(crate) once_per_dialog: bool,
     /// A dialog-verdict waiver that covers only a request ending its
     /// subscription (a NOTIFY stating `terminated`).
-    pub terminating: bool,
+    pub(crate) terminating: bool,
+    /// A media waiver's finding kind, as the media report names it
+    /// (`unstated`), or a figure of the media measure (`cut-at-start`,
+    /// `lost-in-middle`); `None` = any kind. A waiver naming a kind or a
+    /// stream covers media findings alone.
+    pub(crate) kind: Option<String>,
+    /// A media waiver's stream: the SSRC the packets of the finding's flow
+    /// carry; `None` = any stream.
+    pub(crate) ssrc: Option<u32>,
+    /// A cut waiver's transaction, whose final response opens the way the
+    /// system under test was right to withhold until
+    /// ([`cut_until_answered`](Self::cut_until_answered)); `None` for any
+    /// other waiver.
+    pub(crate) opened_by: Option<Transaction>,
+    /// A cut waiver's bound: the trace's instant, in milliseconds, up to
+    /// which, inclusive, the packets of a cut at the start it covers reached
+    /// the element that kept them, derived by the harness from `opened_by`
+    /// as it registers the waiver; `None` until then, and a cut waiver
+    /// without it covers no cut.
+    pub(crate) cut_until_ms: Option<u64>,
     /// Human-readable reason (surfaced on registration / in the report).
-    pub justification: String,
+    pub(crate) justification: String,
 }
 
 impl WaiverScope {
@@ -87,8 +106,108 @@ impl WaiverScope {
             since: None,
             once_per_dialog: false,
             terminating: false,
+            kind: None,
+            ssrc: None,
+            opened_by: None,
+            cut_until_ms: None,
             justification: justification.into(),
         }
+    }
+
+    /// The audit rule id it waives.
+    pub fn rule_id(&self) -> &str {
+        &self.rule
+    }
+
+    /// Why it waives what it covers.
+    pub fn justification(&self) -> &str {
+        &self.justification
+    }
+
+    /// Whether filtering nothing is no error at the run's end
+    /// ([`conditional`](Self::conditional)).
+    pub fn is_conditional(&self) -> bool {
+        self.conditional
+    }
+
+    /// The party it is scoped to ([`on_party`](Self::on_party)); `None`
+    /// covers any simulated party.
+    pub fn party(&self) -> Option<&str> {
+        self.party.as_deref()
+    }
+
+    /// The method it is narrowed to ([`on_method`](Self::on_method)); `None`
+    /// covers any.
+    pub fn method(&self) -> Option<&str> {
+        self.method.as_deref()
+    }
+
+    /// Narrow a media waiver to the findings of `kind`, its name in the
+    /// media report (`unstated`, `invented`), or the media measure's loss in
+    /// the middle (`lost-in-middle`). A cut at the start is waived by
+    /// [`cut_until_answered`](Self::cut_until_answered) alone, so a cut
+    /// waiver always has its bound.
+    pub fn of_kind(mut self, kind: impl Into<String>) -> Self {
+        let kind = kind.into();
+        assert!(
+            kind != CUT_AT_START,
+            "a cut at the start is waived up to the answer that opens the way: \
+             WaiverScope::cut_until_answered"
+        );
+        self.kind = Some(kind);
+        self
+    }
+
+    /// Narrow a media waiver to the media measure's cut at the start, of the
+    /// packets that reached the element that kept them up to the instant,
+    /// inclusive, the first final response of `transaction` reached the
+    /// system under test: the answer that opens the way it was right to
+    /// withhold until. The harness derives that instant from the run's wire
+    /// as the waiver is registered, which is once that response has reached
+    /// it. A packet that reached the element after it is outside the waiver
+    /// and is judged as any packet owed.
+    pub fn cut_until_answered(mut self, transaction: Transaction) -> Self {
+        self.kind = Some(CUT_AT_START.to_string());
+        self.opened_by = Some(transaction);
+        self
+    }
+
+    /// [`cut_until_answered`](Self::cut_until_answered) with its bound given
+    /// as the trace's instant `until_ms`.
+    #[cfg(test)]
+    pub(crate) fn cut_until(mut self, until_ms: u64) -> Self {
+        self.kind = Some(CUT_AT_START.to_string());
+        self.cut_until_ms = Some(until_ms);
+        self
+    }
+
+    /// This waiver with its cut's bound derived from the run's wire
+    /// `entries`, the system under test receiving at the addresses `sut`:
+    /// unchanged for a waiver of no transaction.
+    pub(crate) fn bounded(
+        mut self,
+        entries: &[RecordedSipEntry],
+        sut: &HashSet<SocketAddr>,
+    ) -> Self {
+        if let Some(transaction) = &self.opened_by {
+            let Some(at_ms) = transaction.answered_ms(entries, sut) else {
+                panic!(
+                    "the cut waiver of {:?} names {transaction}, which no final response \
+                     reaching the system under test answers yet: give the waiver once one has",
+                    self.rule
+                );
+            };
+            self.cut_until_ms = Some(at_ms);
+        }
+        self
+    }
+
+    /// Narrow a media waiver to the flow whose packets carry `ssrc`: a test
+    /// that gives a shape of its own stream its own SSRC waives that shape
+    /// and nothing else of the same party.
+    pub fn on_stream(mut self, ssrc: u32) -> Self {
+        self.ssrc = Some(ssrc);
+        self
     }
 
     /// Narrow to `method`: the dialog verdicts on its requests, the audit
@@ -279,19 +398,61 @@ fn inside_sut(f: &RfcFinding, entries: &[RecordedSipEntry], attr: &Attribution) 
     f.inside_sut(|bind| attr.is_sut(bind_party(bind, entry, attr).as_deref()))
 }
 
+/// The media measure's shape of a cut at the start.
+pub(crate) const CUT_AT_START: &str = "cut-at-start";
+
+/// The media measure's shape of a loss in the middle.
+pub(crate) const LOST_IN_MIDDLE: &str = "lost-in-middle";
+
+/// What a media finding is beside its rule: its kind's name, the SSRC its
+/// flow's packets carry, and, for the measure's cut at the start, the
+/// instant its last packet reached the element that kept it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MediaShape<'a> {
+    pub kind: &'a str,
+    pub ssrc: Option<u32>,
+    pub arrived_until_ms: Option<u64>,
+}
+
+/// Whether `w`'s kind and stream narrowings admit a finding of `shape`: a
+/// waiver with neither admits any finding but the media measure's; one
+/// naming either admits a media finding of that kind and stream alone. A
+/// finding of the measure is admitted by a waiver naming its shape alone,
+/// and a cut at the start by one whose bound its last packet reached the
+/// element by.
+fn admits(w: &WaiverScope, shape: Option<MediaShape>) -> bool {
+    match shape {
+        Some(shape) => {
+            let measured = shape.kind == CUT_AT_START || shape.kind == LOST_IN_MIDDLE;
+            let kind = match w.kind.as_deref() {
+                Some(kind) => kind == shape.kind,
+                None => !measured,
+            };
+            let bounded = shape.kind != CUT_AT_START
+                || w.cut_until_ms
+                    .zip(shape.arrived_until_ms)
+                    .is_some_and(|(until, arrived)| arrived <= until);
+            kind && bounded && w.ssrc.is_none_or(|ssrc| shape.ssrc == Some(ssrc))
+        }
+        None => w.kind.is_none() && w.ssrc.is_none(),
+    }
+}
+
 /// Whether `w` covers `finding`, charged to `party`, whose offending message
-/// is `offending`: the rule matches, the position (when scoped) is the
-/// offending entry, the method (when scoped) is the one the offending
-/// message's CSeq names, and the party is the one the waiver names — or, for
-/// a party-less waiver, a simulated party.
+/// is `offending`, of `shape` when it is a media finding: the rule matches,
+/// the kind and stream (when scoped) are the finding's, the position (when
+/// scoped) is the offending entry, the method (when scoped) is the one the
+/// offending message's CSeq names, and the party is the one the waiver names
+/// — or, for a party-less waiver, a simulated party.
 fn covers(
     w: &WaiverScope,
     finding: &RfcFinding,
     party: Option<&str>,
     offending: Option<&RecordedSipEntry>,
     attr: &Attribution,
+    shape: Option<MediaShape>,
 ) -> bool {
-    if w.rule != finding.rule {
+    if w.rule != finding.rule || !admits(w, shape) {
         return false;
     }
     if let Some(pos) = w.position {
@@ -324,39 +485,43 @@ pub(crate) struct Waived<T> {
     pub simulated: BTreeMap<String, usize>,
 }
 
-/// The gating findings ([`Waived::gating`]) that SURVIVE the waivers (marking each covering
-/// waiver used) — the shared core of both apply variants. Attribution
-/// references each finding's `offending` wire-entry index directly. Takes the
-/// PRE-EVALUATED suite output so a caller that already ran
-/// `sip_net_testkit::evaluate_rfc_findings` (the finish gate) never runs it twice.
+/// [`waive`] over the audit's wire entries of `events`.
 fn survivors(
     findings: &[RfcFinding],
     events: &[Stamped<SignalingNetworkEvent>],
     waivers: &[WaiverState],
     attr: &Attribution,
 ) -> Waived<(RfcFinding, Option<String>)> {
-    waive(findings, &audit_wire_entries(events), waivers, attr)
+    waive(findings, &[], &audit_wire_entries(events), waivers, attr)
 }
 
-/// [`survivors`] over the audit's wire entries.
+/// The gating findings ([`Waived::gating`]) that SURVIVE the waivers (marking each covering
+/// waiver used) — the shared core of both apply variants. Attribution
+/// references each finding's `offending` index into `entries` directly. Takes
+/// the PRE-EVALUATED suite output and wire entries so a caller that already
+/// built them (the finish gate) never builds them twice. `shapes` holds the
+/// shape of each media finding, in the order of `findings`; a finding past
+/// its end is no media finding.
 fn waive(
     findings: &[RfcFinding],
+    shapes: &[MediaShape],
     entries: &[RecordedSipEntry],
     waivers: &[WaiverState],
     attr: &Attribution,
 ) -> Waived<(RfcFinding, Option<String>)> {
     let mut out = Waived { gating: Vec::new(), sut: BTreeMap::new(), simulated: BTreeMap::new() };
-    for f in findings {
+    for (i, f) in findings.iter().enumerate() {
         let party = finding_party(f, entries, attr);
         let gates = !f.advisory
             || (sip_net_testkit::rfc_rule_gates_sut(&f.rule) && attr.is_sut(party.as_deref()));
         if !gates || inside_sut(f, entries, attr) {
             continue;
         }
+        let shape = shapes.get(i).copied();
         let offending = offending_entry(f, entries);
         let mut waived = false;
         for w in waivers {
-            if covers(&w.scope, f, party.as_deref(), offending, attr) {
+            if covers(&w.scope, f, party.as_deref(), offending, attr, shape) {
                 w.used.set(true);
                 waived = true;
             }
@@ -375,15 +540,30 @@ fn waive(
 /// Apply the waivers to the PRE-EVALUATED audit findings: drop every
 /// gating finding a waiver covers (marking that waiver used), returning
 /// each remaining gating finding with the party it charges, and the waived SUT
-/// findings per rule — the functional-lane (addr→name) attribution.
+/// findings per rule — the functional-lane (addr→name) attribution. `entries`
+/// are the audit's wire entries of the events the findings judge
+/// ([`audit_wire_entries`]).
 pub(super) fn apply_waivers(
     findings: &[RfcFinding],
-    events: &[Stamped<SignalingNetworkEvent>],
+    entries: &[RecordedSipEntry],
     waivers: &[WaiverState],
     names: &HashMap<SocketAddr, String>,
     sut: &HashSet<String>,
 ) -> Waived<(RfcFinding, Option<String>)> {
-    survivors(findings, events, waivers, &Attribution::AddrNames { names, sut })
+    waive(findings, &[], entries, waivers, &Attribution::AddrNames { names, sut })
+}
+
+/// [`apply_waivers`] over media findings, `shapes` the shape of each in
+/// their order: a waiver narrowed to a kind or a stream covers those of
+/// that kind and stream alone.
+pub(super) fn apply_media_waivers(
+    findings: &[RfcFinding],
+    shapes: &[MediaShape],
+    waivers: &[WaiverState],
+    names: &HashMap<SocketAddr, String>,
+    sut: &HashSet<String>,
+) -> Waived<(RfcFinding, Option<String>)> {
+    waive(findings, shapes, &[], waivers, &Attribution::AddrNames { names, sut })
 }
 
 /// The finding-preserving apply variant (ADR-0024 §6): the surviving structured
@@ -415,3 +595,6 @@ pub(super) fn unused_waivers(waivers: &[WaiverState]) -> Vec<&WaiverScope> {
 
 #[cfg(test)]
 mod tests;
+mod transaction;
+
+pub use transaction::Transaction;

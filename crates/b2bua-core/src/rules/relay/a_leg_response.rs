@@ -148,6 +148,7 @@ pub fn response_to_a_leg(
         label: format!("{status} → a-leg"),
         leg_id: Some("a".to_string()),
         provenance,
+        from_leg: None,
     })
 }
 

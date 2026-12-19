@@ -111,4 +111,10 @@ pub struct Leg {
     /// What the stack keeps of the leg's session descriptions whichever of
     /// its dialogs they rode. Written only by the stack's description seam.
     pub sdp_facts: LegSdpFacts,
+    /// The name of the node's local signalling address the leg lives on, a
+    /// name rather than an address so it holds on every node serving the
+    /// call; `None` is the node's first. A body without this slot decodes it
+    /// as `None`.
+    #[serde(default)]
+    pub home: Option<String>,
 }

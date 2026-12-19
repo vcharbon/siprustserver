@@ -45,6 +45,7 @@ fn b_leg_invite(header_updates: Vec<(String, Option<String>)>) -> SipRequest {
     let mut id_gen = scope(1);
     let mut exec = executor(&config, &mut id_gen);
     let create = RuleAction::CreateLeg {
+        home: None,
         destination: ("10.0.1.5".into(), 5070), // IP literal → admission passes
         new_ruri: None,
         new_from: None,

@@ -13,11 +13,12 @@
  * is refused (`claims.ts`).
  */
 import { Postcondition } from "@sip/contracts"
-import { type CompiledCell, OperationStep } from "@sip/rig"
+import { type CompiledCell, OperationStep, Planes } from "@sip/rig"
 import * as Result from "effect/Result"
 import type { Cell, Checked } from "./cell.js"
 import { checkedOf } from "./checked.js"
 import { unansweredOf } from "./claims.js"
+import { shapesOf } from "./shapes.js"
 
 const { CALL_RECORDS } = Postcondition
 
@@ -56,23 +57,31 @@ export const answeredOf = (compiled: CompiledCell.CompiledCell): Result.Result<A
   return Result.succeed({ compiled: { ...compiled, document: { ...compiled.document, postconditions } }, notRequested })
 }
 
-/** Where a source cell runs and is filed: its directory, its file in the run, its tags, its egress endpoint, and the gates it runs after its steps' checks. */
+/**
+ * Where a source cell runs and is filed: its directory, its file in the run,
+ * its tags, its called endpoints, those its calls dial that also place one,
+ * its egress endpoint, and the gates it runs after its steps' checks.
+ */
 export interface Placing {
   readonly dir: string
   readonly source: Cell["source"]
   readonly tags: ReadonlyArray<string>
   readonly alone: boolean
+  readonly called: Cell["called"]
+  readonly dialledCallers: ReadonlyArray<string>
   readonly egress: string
   readonly gates: ReadonlyArray<Checked>
 }
 
 /**
  * The runner's cell for the source cell `answered`, placed as `placing` says,
- * asking for the operations its document's steps inject; a pack's cell adds
+ * asking for the operations its document's steps inject, with the shapes its
+ * document has (`shapes.ts`); a pack's cell adds
  * its own fields beside it.
  */
 export const cellOfSource = ({ compiled, notRequested }: Answered, placing: Placing): Cell => {
   const operations = OperationStep.operationsOf(compiled.document)
+  const shapes = shapesOf(compiled.document)
   return {
     id: compiled.id,
     ref: compiled.case,
@@ -87,8 +96,12 @@ export const cellOfSource = ({ compiled, notRequested }: Answered, placing: Plac
     needs: [],
     dir: placing.dir,
     endpoints: compiled.document.endpoints.map((e) => e.id),
+    called: placing.called,
+    ...(placing.dialledCallers.length === 0 ? {} : { dialledCallers: placing.dialledCallers }),
+    planes: Planes.askedOf(compiled.planes),
     egress: placing.egress,
     notRequested,
-    ...(operations.length === 0 ? {} : { operations })
+    ...(operations.length === 0 ? {} : { operations }),
+    ...(shapes.length === 0 ? {} : { shapes })
   }
 }

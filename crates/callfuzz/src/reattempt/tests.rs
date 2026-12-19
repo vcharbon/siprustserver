@@ -37,16 +37,11 @@ async fn a_reattempt_draw_sets_its_caller_callee_waivers_and_ending() {
         assert_eq!(new_call.unreached, after == "local420", "seed {seed}: {label}");
         assert_eq!(re.drops_require, after == "local420", "seed {seed}: {label}");
         let waivers = call.waivers();
-        let waived: Vec<_> =
-            waivers.iter().filter(|w| w.method.as_deref() == Some("INVITE")).collect();
+        let waived: Vec<_> = waivers.iter().filter(|w| w.method() == Some("INVITE")).collect();
         assert_eq!(waived.len(), 1, "seed {seed}: {label}");
         let w = waived[0];
-        assert_eq!(w.rule.as_str(), "cseq-in-dialog-order", "seed {seed}: {label}");
-        assert_eq!(
-            (w.party.as_deref(), w.conditional),
-            (Some("alice"), true),
-            "seed {seed}: {label}"
-        );
+        assert_eq!(w.rule_id(), "cseq-in-dialog-order", "seed {seed}: {label}");
+        assert_eq!((w.party(), w.is_conditional()), (Some("alice"), true), "seed {seed}: {label}");
         if after != "released" {
             let steps: Vec<&GoalStep> = caller.goals.iter().map(|g| &g.step).collect();
             let cancels = after == "cancel487";

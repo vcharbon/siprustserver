@@ -37,6 +37,13 @@ describe("Discover.captureOf", () => {
   it("replaces every character the store key cannot carry", () => {
     expect(Discover.captureOf("/pcaps/one two (3).pcap.gz")).toBe("one_two__3_.pcap.gz")
   })
+
+  it("never starts with a dash, so a command it is handed to never reads it as a flag", () => {
+    expect(Discover.captureOf("/pcaps/--all.pcap")).toBe("_-all")
+    expect(Discover.captureOf("-x.pcap.gz")).toBe("_x.pcap.gz")
+    expect(Discover.captureOf("/pcaps/a-b.pcap")).toBe("a-b")
+    expect(Discover.captureOfSet(["/pcaps/-ring.pcap1", "/pcaps/-ring.pcap2"])).toBe("_ring.pcap1_set2")
+  })
 })
 
 describe("Discover.captureOfSet", () => {

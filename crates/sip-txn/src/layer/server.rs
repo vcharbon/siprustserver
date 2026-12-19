@@ -16,7 +16,6 @@ use sip_message::header::ParamValue;
 use sip_message::param_codec::decode_param;
 use sip_message::received::{stamp_received, stamped_destination, Received, Stamp};
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
-use sip_net::UdpEndpoint;
 
 use crate::event::TransactionEvent;
 use call::TxnKind;
@@ -25,6 +24,7 @@ use sip_retransmit::{Class, Ladder, Schedule};
 use super::backlog::NewInvite;
 use super::call_id_budget::Retired;
 use super::copy_gate::opening_copies;
+use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
 use super::owner::Owner;
@@ -46,10 +46,12 @@ impl Owner {
     /// only retransmits the stored one (§17.2.1): any response the TU sends it
     /// after is dropped — a 200 racing the layer's own 487, a duplicate
     /// relayed final — so no second final leaves under another To-tag. The TU
-    /// repeats its own 2xx raw (§13.3.1.4).
+    /// repeats its own 2xx raw (§13.3.1.4). A response a transaction holds
+    /// leaves from that transaction's home, the one its request arrived on;
+    /// any other from `home`.
     pub(super) async fn do_send_response(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        (homes, home): (&Homes, HomeId),
         msg: SipResponse,
         dest: SocketAddr,
     ) -> Bytes {
@@ -63,22 +65,25 @@ impl Owner {
             }
         }
         let cancel_unheld = cseq_method == Method::Cancel && held.is_none();
+        let answering = held.map_or(home, |t| t.home);
 
-        let msg = self.bind_to_tag(msg);
+        let msg = self.bind_to_tag(msg, answering);
         let outbound_to_tag = if status > 100 { msg.to().tag().map(str::to_string) } else { None };
         let buf: Bytes = msg.image().clone();
 
         if cancel_unheld {
-            self.send_buffer(endpoint, msg.call_id().as_str(), &buf, dest).await;
+            self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
             return buf;
         }
 
         let mut dest = dest;
+        let mut home = home;
         let mut in_txn = false;
         if let Some(id) = ServerTxnId::of_response(&msg) {
-            if let Some(held) = self.server(id).map(|t| t.destination) {
+            if let Some((held, held_home)) = self.server(id).map(|t| (t.destination, t.home)) {
                 in_txn = true;
                 dest = held.unwrap_or(dest);
+                home = held_home;
                 self.record_uas_tag(id, &msg);
                 self.note_peer_bye(id, &msg);
                 if let Some(txn) = self.server_mut(id) {
@@ -115,9 +120,9 @@ impl Owner {
         }
 
         if !in_txn && self.answers_statelessly(&cseq_method, true) {
-            self.send_uncounted(endpoint, &buf, dest).await;
+            self.send_uncounted((homes, home), &buf, dest).await;
         } else {
-            self.send_buffer(endpoint, msg.call_id().as_str(), &buf, dest).await;
+            self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
         }
         buf
     }
@@ -134,13 +139,13 @@ impl Owner {
         }
     }
 
-    /// Hand up `req`, received from `src` as `datagram`: the ACK that moved a
+    /// Hand up `req`, received from `src` on `home` as `datagram`: the ACK that moved a
     /// server INVITE transaction from Completed to Confirmed, its final sent
     /// awaiting it ([`await_refusal_ack`](Self::await_refusal_ack)): the TU may
     /// initiate its own INVITE on the dialog from then on (RFC 3261 §14.1
     /// rule 2). The ACK of any other non-2xx final ends at its transaction.
-    fn hand_up_refusal_ack(&mut self, req: SipRequest, src: SocketAddr, datagram: Bytes) {
-        let event = self.upward(req, src, datagram);
+    fn hand_up_refusal_ack(&mut self, req: SipRequest, arrival: Arrival, datagram: Bytes) {
+        let event = self.upward(req, arrival, datagram);
         self.emit(event);
     }
 
@@ -217,20 +222,20 @@ impl Owner {
     /// sent awaiting no ACK, are absorbed.
     pub(super) async fn handle_inbound_request(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         req: SipRequest,
-        src: SocketAddr,
+        (src, home): Arrival,
     ) {
         let datagram = req.image().clone();
         let Some(id) = ServerTxnId::of_request(&req) else {
             // No branch — pass through (pre-RFC 3261 UA).
-            self.hand_up(req, src, datagram);
+            self.hand_up(req, (src, home), datagram);
             return;
         };
 
         // ── ACK ──────────────────────────────────────────────────────────────
         if req.method() == Method::Ack {
-            if let Some(existing) = self.server(id) {
+            if let Some(existing) = self.server_on(id, home) {
                 if existing.kind == TxnKind::Invite {
                     match (existing.state, existing.last_response_status) {
                         // A retransmitted ACK in Confirmed — absorbed (§17.2.1).
@@ -239,7 +244,7 @@ impl Owner {
                             let hands_up = existing.hands_up_refusal_ack;
                             self.hold_for_timer_i(id);
                             if hands_up {
-                                self.hand_up_refusal_ack(req, src, datagram);
+                                self.hand_up_refusal_ack(req, (src, home), datagram);
                             }
                             return;
                         }
@@ -247,7 +252,7 @@ impl Owner {
                         // copy; the transaction stays Accepted for Timer L.
                         (TxnState::Accepted, _) => {
                             self.detach_from_call(TxnRef::Server(id));
-                            let event = self.upward(req, src, datagram);
+                            let event = self.upward(req, (src, home), datagram);
                             self.emit(event);
                             return;
                         }
@@ -265,25 +270,25 @@ impl Owner {
             {
                 return;
             }
-            self.hand_up(req, src, datagram);
+            self.hand_up(req, (src, home), datagram);
             return;
         }
 
         // ── CANCEL ─────────────────────────────────────────────────────────────
         if req.method() == Method::Cancel {
             let cancel = self.stamp(req, src).request;
-            self.handle_cancel(endpoint, cancel, src, Some(datagram)).await;
+            self.handle_cancel(homes, cancel, (src, home), Some(datagram)).await;
             return;
         }
 
         // ── Duplicate detection for other requests ─────────────────────────────
-        if self.replay_cached(endpoint, &req, src).await {
+        if self.replay_cached(homes, &req, (src, home)).await {
             return;
         }
 
         // ── Out-of-dialog OPTIONS, stateless (RFC 3261 §8.2.7) ─────────────────
         if self.rides_keepalive_lane(&req) {
-            let event = self.upward(req, src, datagram);
+            let event = self.upward(req, (src, home), datagram);
             self.emit_keepalive(event);
             return;
         }
@@ -293,11 +298,11 @@ impl Owner {
             return;
         }
         if self.answers_statelessly(req.method(), req.to().tag().is_none()) {
-            let event = self.upward(req, src, datagram);
+            let event = self.upward(req, (src, home), datagram);
             self.emit_on(lane, event);
             return;
         }
-        let retired = self.retired_copy(&req);
+        let retired = self.retired_copy(&req, home);
         if matches!(retired, Retired::Absorbed) {
             return;
         }
@@ -318,7 +323,7 @@ impl Owner {
         let continued = matches!(retired, Retired::Reopens(_));
         let copies = opening_copies(req.method(), retired);
         let held = if is_invite {
-            match self.judge_new_invite(endpoint, &req, destination).await {
+            match self.judge_new_invite((homes, home), &req, destination).await {
                 NewInvite::Refused => return,
                 NewInvite::Admitted { held } => held,
             }
@@ -345,6 +350,7 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Trying,
             destination: Some(destination),
+            home,
         };
         self.open_txn_with(head, |txn| {
             txn.held = held;
@@ -365,6 +371,7 @@ impl Owner {
         let event = TransactionEvent::Message {
             message: Box::new(SipMessage::Request(req)),
             src,
+            home,
             matched_client_txn: false,
             datagram,
             opened_at,
@@ -408,22 +415,23 @@ impl Owner {
         received
     }
 
-    /// Hand `req`, received from `src` as `datagram`, to the TU with no
-    /// transaction, stamped on receipt, on its lane
+    /// Hand `req`, received as `datagram` where `arrival` says, to the TU with
+    /// no transaction, stamped on receipt, on its lane
     /// ([`lane_of`](Self::lane_of)). `false` when the lane dropped it.
-    fn hand_up(&mut self, req: SipRequest, src: SocketAddr, datagram: Bytes) -> bool {
+    fn hand_up(&mut self, req: SipRequest, arrival: Arrival, datagram: Bytes) -> bool {
         let lane = self.lane_of(&req);
-        let event = self.upward(req, src, datagram);
+        let event = self.upward(req, arrival, datagram);
         self.emit_on(lane, event)
     }
 
-    /// The event passing `req`, received from `src` as `datagram`, up to the
-    /// consumer, its top Via stamped (RFC 3261 §18.2.1).
-    fn upward(&self, req: SipRequest, src: SocketAddr, datagram: Bytes) -> TransactionEvent {
+    /// The event passing `req`, received from `src` on `home` as `datagram`,
+    /// up to the consumer, its top Via stamped (RFC 3261 §18.2.1).
+    fn upward(&self, req: SipRequest, (src, home): Arrival, datagram: Bytes) -> TransactionEvent {
         let req = self.stamp(req, src).request;
         TransactionEvent::Message {
             message: Box::new(SipMessage::Request(req)),
             src,
+            home,
             matched_client_txn: false,
             datagram,
             opened_at: None,
@@ -443,17 +451,24 @@ impl Owner {
     /// nothing: its request is the consumer's to answer.
     /// A copy the event queue drops, or the consumer discards before handling
     /// it ([`TransactionLayer::forget_unanswered`](crate::TransactionLayer::forget_unanswered)),
-    /// leaves no transaction behind. What it sends goes to the destination
-    /// the transaction holds, else to the copy's response target (§18.2.2).
-    /// `true` when a transaction absorbed the request, `false` when none
-    /// matches it or the branch is empty.
+    /// leaves no transaction behind. What it sends leaves from the
+    /// transaction's home to the destination the transaction holds, else to
+    /// the copy's response target (§18.2.2). A copy arriving on another home
+    /// than its transaction's is dropped and counted, answered never and
+    /// spending nothing of the copy schedule (ADR-0079).
+    /// `true` when a transaction absorbed or dropped the request, `false`
+    /// when none matches it or the branch is empty.
     pub(super) async fn replay_cached(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         req: &SipRequest,
-        src: SocketAddr,
+        (src, home): Arrival,
     ) -> bool {
         let Some(id) = ServerTxnId::of_request(req) else { return false };
+        if homes.count() > 1 && self.server(id).is_some_and(|t| t.home != home) {
+            self.metrics.copies_off_home.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return true;
+        }
         // A copy of an INVITE whose CANCEL's answers are still held: they
         // answer it.
         if self.holds_cancel(id) {
@@ -477,9 +492,10 @@ impl Owner {
         let owes_trying =
             existing.kind == TxnKind::Invite && existing.state == TxnState::Proceeding;
         let dest = existing.destination.unwrap_or_else(|| stamped_destination(req.top_via(), src));
+        let homed = (homes, existing.home);
         match replay {
             Some((cached, status, method)) => {
-                self.send_buffer(endpoint, req.call_id().as_str(), &cached, dest).await;
+                self.send_buffer(homed, req.call_id().as_str(), &cached, dest).await;
                 self.metrics.retransmits.record_trigger(&method, status);
             }
             None if owes_trying => {
@@ -491,7 +507,7 @@ impl Owner {
                     return true;
                 };
                 let trying_buf = trying.image().clone();
-                self.send_buffer(endpoint, req.call_id().as_str(), &trying_buf, dest).await;
+                self.send_buffer(homed, req.call_id().as_str(), &trying_buf, dest).await;
                 if let Some(txn) = self.server_mut(id) {
                     txn.last_response = Some(trying_buf);
                     txn.last_response_status = Some(100);

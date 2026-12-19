@@ -2,9 +2,10 @@
  * The site reads its deployment through the site pack and names nothing of
  * its own: the config's bind address, public URL, port and link base are read
  * by the pack's variables, an unstated triage lane and source command are the
- * pack's, a lane's SUT line is the pack's for the simulated lane and the SIP
- * target's description for a hosted one, and an HTTP exchange's answer reads
- * as the pack reads it.
+ * pack's, the queue's opening scope the triage block's (`failed` where it
+ * states none), a lane's SUT line is the pack's for the simulated lane and the
+ * SIP target's description for a hosted one, and an HTTP exchange's answer
+ * reads as the pack reads it.
  */
 import { NodeServices } from "@effect/platform-node"
 import { Effect, Layer } from "effect"
@@ -17,17 +18,18 @@ import { routingLine } from "../src/cell-digest.ts"
 import { ViewerConfig } from "../src/config.ts"
 import { laneRoles, sutOf } from "../src/lane-roles.ts"
 import { SitePack } from "../src/site-pack.ts"
+import { queryOf, scopeOf } from "../src/triage.ts"
 import { PACK } from "./fixture-pack.ts"
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "site-pack-"))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-/** The config a file stating a triage block loads to under `env`, over {@link PACK}. */
-const load = (env: Record<string, string>) => {
+/** The config a file stating a triage block, `stated` added to it, loads to under `env`, over {@link PACK}. */
+const load = (env: Record<string, string>, stated: Record<string, unknown> = {}) => {
   const file = path.join(dir, "site.config.json")
   fs.writeFileSync(
     file,
-    JSON.stringify({ caseRoots: [], triage: { registry: "registry.json", repoRoot: dir, corpus: "/corpus", sessions: "/sessions" } })
+    JSON.stringify({ caseRoots: [], triage: { registry: "registry.json", repoRoot: dir, corpus: "/corpus", sessions: "/sessions", ...stated } })
   )
   return Effect.runPromise(
     Effect.flatMap(ViewerConfig.Service, Effect.succeed).pipe(
@@ -59,6 +61,19 @@ describe("the config over a site pack", () => {
     const triage = (await load({})).triage
     expect(triage?.lane).toBe("sim")
     expect(triage?.ingest).toEqual({ command: "rig-ingest", cwd: dir })
+  })
+
+  it("opens the queue on the scope the triage block states, failed where it states none, and refuses a scope the queue does not know", async () => {
+    expect((await load({})).triage?.scope).toBe("failed")
+    expect((await load({}, { scope: "all" })).triage?.scope).toBe("all")
+    await expect(load({}, { scope: "green" })).rejects.toThrow(/scope/)
+  })
+})
+
+describe("the scope a queue request reads", () => {
+  it("is the one it names where the queue knows it, the deployment's opening scope otherwise, failed where none is given", () => {
+    expect([scopeOf("red", "all"), scopeOf(undefined, "all"), scopeOf("green", "all"), scopeOf(undefined)]).toEqual(["red", "all", "all", "failed"])
+    expect([queryOf({}, "all").scope, queryOf({ scope: "passed" }, "all").scope]).toEqual(["all", "passed"])
   })
 })
 

@@ -33,7 +33,8 @@ crates declare none, so none of them can enter a production binary.
   offer no iteration. Where order reaches output it uses a `BTreeMap` / `BTreeSet` or an
   `IndexMap` / `IndexSet`. Detail: [appendix §1](appendix/0051-production-crates-never-panic-on-input.md#1-two-tiers-declared-per-crate).
 - **shell**: effects allowed.
-- **both**: the panic set of §2.
+- **both**: the panic set of §2; no read of the system clock, which a paused runtime does not
+  move (appendix §1).
 
 Each production binary is built by its own cargo command, and the closure check runs on that
 command's resolved features: a `testkit` or `test-util` feature reaching a production binary
@@ -76,13 +77,15 @@ set explicitly. A `Drop` body never panics: a panic during unwinding aborts.
 
 ### 5. Panic strategy and backstops
 
-`panic = "unwind"`. Two backstops, sound because neither holds partial state:
+`panic = "unwind"`. Three backstops, sound because none holds partial state:
 
 - an explicit `catch_unwind` around the datagram parse in each shared loop (owned bytes, pure
   parser): a panic drops the datagram and is counted;
 - the per-call handler task: a panic is a `JoinError`; on an active call the reaper's first
   strike tears the call down on the wire through the existing teardown (BYE to confirmed legs,
-  CANCEL to early legs, the final owed to the caller), the second strike discharges silently.
+  CANCEL to early legs, the final owed to the caller), the second strike discharges silently;
+- a `catch_unwind` around the embedder's rewrite point, a function of borrowed input
+  (ADR-0078 §7): the message leaves as built, noted.
 
 Every handler panic and every discharge is counted and alerted on: each one is a defect.
 

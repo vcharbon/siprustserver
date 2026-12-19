@@ -10,10 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use media::{OpenOptions, PlayScript};
-use media_harness::{
-    classify, corrupt_connection_addr, negotiate_call, reference_clip, Classification,
-    ClassifyOptions, ClipName, NegotiateOptions,
-};
+use media_harness::{classify, reference_clip, Classification, ClassifyOptions, ClipName};
+
+use crate::negotiate::{corrupt_connection_addr, negotiate_call, NegotiateOptions};
 use sip_clock::testkit::advance_settled;
 use sip_net_testkit::SimulatedSignalingNetwork;
 

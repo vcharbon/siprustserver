@@ -29,6 +29,14 @@
     ],
     "step": "s7"
   },
+  "arrival_claims": [
+    {
+      "captured": "15550100",
+      "dialled": "15559999",
+      "identity": "called-0-0",
+      "leg": "B"
+    }
+  ],
   "case": "authored-cancel-race",
   "completed_steps": [
     "s1",
@@ -263,6 +271,27 @@
       "failure": "retransmit-ladder-refused",
       "leg": "A",
       "step": "s3"
+    },
+    {
+      "captured": "15550100",
+      "dialled": "15559999",
+      "failure": "dialled-user-differs",
+      "identity": "called-0-0",
+      "leg": "B"
+    },
+    {
+      "at_start": true,
+      "fails_past_ms": 500,
+      "failure": "media-lost",
+      "from_leg": "A",
+      "lost_ms": 600,
+      "stream": 0
+    },
+    {
+      "failure": "media-unaccounted",
+      "from_leg": "B",
+      "outcomes": 0,
+      "stream": 1
     }
   ],
   "lane": "upstream-fake",

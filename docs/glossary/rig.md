@@ -102,6 +102,57 @@ A named property of a lane beyond its SIP target, the clock, the backend mode, t
 tags: a file `targets/<kind>/<name>.toml` several lanes may name, validated against a schema a
 pack or a workspace declares. A lane's capabilities derive from its parts.
 
+**Target** (lane), **element**:
+What a lane's cells run through, as its file's `[target]` states it: an ordered chain of
+elements, the caller's side first, each with an address per side, whether media crosses it and
+how a call's legs are joined across it (its Call-ID kept or replaced), and the hosts or fixed
+addresses the rig's endpoints bind at its two ends. It carries media where one element does.
+The runner runs a chain of one.
+
+**Planes**:
+What a case injects around a lane's target: its signalling, its media, or both; its signalling
+alone where it states none, and its signalling beside its media where it states its media alone,
+the signalling setting up the call the media rides. A cut case asks for its media where its
+document holds a stream. A case asking for media on a lane whose target carries none runs its
+signalling alone, and its cell's informative `planes` line says media was not exercised there;
+on a lane whose target carries media, it is replayed in **shape mode** and the line says the
+mode, the streams judged and those of them never played, those not played and those due after
+their leg's media ended.
+
+**Shape mode**:
+How a lane carrying media injects a case's media: each leg's endpoint plays its actor's streams
+in their captured shape and timing (talkspurts, silences, events, packet time) in a synthetic
+voice, a G.729 stream as **opaque frames** of its size and timing, and listens for the system's.
+Each endpoint plays only a payload type its leg negotiated and withholds while its leg's
+direction is closed. The base asks it of a hosted lane whose target carries media for each cell
+asking for media, and rewrites every description there. What a stream's listener missed at its
+start is the wait for an address and the cut together, all the stream owed where it never
+played; the cell's `media` line fails where that, or the loss after it, passes 500 ms; 200 ms
+to 500 ms is shown as degraded, and a stream heard not at all is `unheard`, never normal. Every
+stream an endpoint was to play has one outcome: judged, not played for a stated reason, or due
+after its leg's media ended. Its figures sit in the bundle's `media.json`, its `planes` line
+says what was played
+([PCAP2TEST_PIVOT_V3 §12.1](../PCAP2TEST_PIVOT_V3.md#121-shape-mode-on-the-hosted-lane)).
+_Avoid_: "media replay" alone: **exact mode** sends the captured packets themselves.
+
+**Packet model**, **audio model**:
+The two ways a lane's shape-mode media is judged, its `[media] judged_by`. The packet model,
+the default, matches each packet a listener heard to one sent by its SSRC, sequence number and
+timestamp. The audio model plays each listener's tape out through a playout buffer
+(**playout**) and finds each frame sent in it (**frame comparison**), so it follows a system
+that re-originates or transcodes RTP; a stream whose audio is not whole is `unverified`, never
+judged. Both give the same figures, bands and failures
+([PCAP2TEST_PIVOT_V3 §12.1](../PCAP2TEST_PIVOT_V3.md#121-shape-mode-on-the-hosted-lane)).
+_Avoid_: "audio mode": the replay's mode is shape either way.
+
+**Opaque frames**:
+What shape mode sends for a payload type it does not encode but whose frame shape an RFC
+fixes, G.729 (RFC 3551 §4.5.6): frames of the right size at the right timing whose octets
+encode no speech. A system that does not transcode forwards them as it would speech, so the
+figures by SSRC, sequence and timestamp hold; the audio is not judged, and under the
+**audio model** such a stream is `unverified`.
+_Avoid_: "G.729 encoding": no speech is encoded.
+
 **Registration seam**:
 What a product registers into the replay library, in process: its backend double, its simulated
 system under test, its in-process verifications, its exports and keys. The product builds its own
@@ -142,9 +193,15 @@ legs, timeline, claims, records, verifications so far, directory, tags and needs
 **Verification**:
 One named line of a cell, a batch or a job, with a source (the interpreter, the RFC audit, the
 backend double, the in-process seam, a collector or a judge), an answer, a message and an optional
-detail. It may be marked `informative` (it never decides the cell) or `waived` (a known bug the
-lane file lists).
+detail. It may be marked `informative` (it never decides the cell), `waived` (a known bug the
+lane file lists) or `stated` (a **stated difference**).
 _Avoid_: **Check** (a declared assertion of the RFC audit), "finding".
+
+**Stated difference**:
+A failed header check that the lane file's `[differences]` states as a difference of its system
+from the reference: a header the lane does not judge, or a named design difference on one it
+judges. It is a `stated` line of the cell, and decides nothing.
+_Avoid_: "accepted delta" (a delta rule's class, ADR-0062), "waiver".
 
 **Answer**:
 `pass`, `fail`, `not checkable`, `pending` or `not checked`. A collector or a judge that fails or
@@ -158,10 +215,11 @@ A verification the job's collection level or the lane did not ask for. It is no 
 affect the final status; the job says why.
 
 **Final status**:
-What the verifications of a cell that ran come to, informative, waived and not checked ones
-aside: `pass` (all pass), `fail` (one fails, none pending), `fail, still verifying`, `ok so far`
-(none fails, some pending) or `unverified` (none fails or is pending, one is not checkable, or no
-line decides the cell).
+What the verifications of a cell that ran come to, informative, waived, stated and not checked
+ones aside: `pass` (all pass), `pass, with stated differences` (all pass, a stated difference beside them),
+`fail` (one fails, none pending), `fail, still verifying`, `ok so far` (none fails,
+some pending) or `unverified` (none fails or is pending, one is not checkable, or no line decides
+the cell).
 
 **Cell status**:
 A cell's final status, or why it did not run: `excluded`, `not runnable`, `not ported` or `error`

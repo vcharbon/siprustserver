@@ -59,7 +59,7 @@ impl HeaderId {
 }
 
 /// What a header lookup compares by: a known header's id, or an extension
-/// header's name, matched case-insensitively.
+/// header's long name, a compact form expanded, matched case-insensitively.
 #[derive(Debug, Clone, Copy)]
 pub enum HeaderKey<'a> {
     Known(HeaderId),
@@ -79,7 +79,7 @@ impl HeaderKey<'_> {
     pub fn is(&self, id: Option<HeaderId>, wire: &str) -> bool {
         match (self, id) {
             (HeaderKey::Known(want), Some(id)) => *want == id,
-            (HeaderKey::Extension(want), None) => want.eq_ignore_ascii_case(wire),
+            (HeaderKey::Extension(want), None) => same_extension(want, wire),
             _ => false,
         }
     }
@@ -94,13 +94,19 @@ impl PartialEq for HeaderKey<'_> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (HeaderKey::Known(a), HeaderKey::Known(b)) => a == b,
-            (HeaderKey::Extension(a), HeaderKey::Extension(b)) => a.eq_ignore_ascii_case(b),
+            (HeaderKey::Extension(a), HeaderKey::Extension(b)) => same_extension(a, b),
             _ => false,
         }
     }
 }
 
 impl Eq for HeaderKey<'_> {}
+
+/// Whether two extension names name one header: their long names, a compact
+/// form expanded, alike but for ASCII case.
+fn same_extension(a: &str, b: &str) -> bool {
+    expanded_name(a).eq_ignore_ascii_case(expanded_name(b))
+}
 
 #[cfg(test)]
 mod tests {

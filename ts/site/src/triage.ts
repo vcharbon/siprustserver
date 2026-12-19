@@ -53,13 +53,14 @@ import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import * as zlib from "node:zlib"
 import { lineViewOf, type VerificationLineView } from "./api.ts"
+import { bundleReport } from "./bundle-media.ts"
 import { NotFound } from "./catalog.ts"
 import { ViewerConfig } from "./config.ts"
 import * as FlowsWalk from "./flows-walk.ts"
 import { parseHttpExchanges } from "./http-exchanges.ts"
 import { type MockAnswers, mockAnswersOf } from "./ledger-view.ts"
 import { make as makeMemo } from "./memo.ts"
-import { areSegments } from "./segment.ts"
+import { areSegments, isSegment } from "./segment.ts"
 import { SitePack } from "./site-pack.ts"
 import { SutEvidence } from "./sut-evidence.ts"
 import * as RunDirs from "./run-dirs.ts"
@@ -77,7 +78,7 @@ export interface TicketView {
 export interface QueueRequest {
   /** Which SUT's runs to read; absent = the configured lane. */
   readonly lane?: string | undefined
-  /** One of `Facets.SCOPES`; anything else reads as the default, `failed`. */
+  /** One of `Facets.SCOPES`; anything else reads as the site config's `triage.scope`, `failed` where it states none. */
   readonly scope?: string | undefined
   /** Capture-name substring, matched case-insensitively. */
   readonly q?: string | undefined
@@ -227,6 +228,10 @@ export interface StudyCellDetail {
   readonly runSpec: unknown
   /** Verbatim `recording/<leg>.jsonl` contents, keyed by leg. */
   readonly recording: Readonly<Record<string, string>>
+  /** The bundle's media report (`media.json`); absent where it holds none (`bundle-media.ts`). */
+  readonly media?: unknown
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  readonly mediaProblem?: string
   /**
    * The exchanges this cell's SUT had with the routing service, read off
    * `http.json`: what it asked and what it was served, in wire order. `null`
@@ -393,6 +398,12 @@ export interface Interface {
     session: string,
     cell: string
   ) => Effect.Effect<StudyCellDetail, NotFound>
+  /** The bundle directory of the cell {@link Interface.cell} reads, addressed the same way; nothing of it read. */
+  readonly cellDir: (
+    capture: string,
+    session: string,
+    cell: string
+  ) => Effect.Effect<string, NotFound>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/site/Triage") {}
@@ -450,15 +461,15 @@ export const captureStem = (capture: string): string => {
   return capture
 }
 
-/** The scope a request names, where it is one the queue knows; the default otherwise. */
-export const scopeOf = (requested: string | undefined): Facets.Scope =>
+/** The scope a request names, where it is one the queue knows; `opening`, the deployment's, otherwise. */
+export const scopeOf = (requested: string | undefined, opening: Facets.Scope = Facets.DEFAULT_SCOPE): Facets.Scope =>
   (Facets.SCOPES as ReadonlyArray<string>).includes(requested ?? "")
     ? requested as Facets.Scope
-    : Facets.DEFAULT_SCOPE
+    : opening
 
-/** The store's query for a request's filter words: what every reader of the queue's slice asks. */
-export const queryOf = (request: QueueRequest): Facets.Query => ({
-  scope: scopeOf(request.scope),
+/** The store's query for a request's filter words, its scope `opening` where it names none: what every reader of the queue's slice asks. */
+export const queryOf = (request: QueueRequest, opening: Facets.Scope = Facets.DEFAULT_SCOPE): Facets.Query => ({
+  scope: scopeOf(request.scope, opening),
   capture: request.q?.trim(),
   rule: request.rule,
   expected: request.expected,
@@ -602,7 +613,7 @@ export const layer = Layer.effect(
 
     const queue = Effect.fn("Triage.queue")(function*(request: QueueRequest) {
       const triage = config.triage
-      const scope = scopeOf(request.scope)
+      const scope = scopeOf(request.scope, triage?.scope)
       const limit = request.limit ?? QUEUE_LIMIT
       const nothing = {
         rules: [],
@@ -634,7 +645,7 @@ export const layer = Layer.effect(
       // A lane nothing has ever run on is still a legitimate question — it
       // answers "nothing here", which is what the reader asked.
       const lane = request.lane ?? triage.lane
-      const query = queryOf(request)
+      const query = queryOf(request, triage.scope)
       const empty: Calls.Queue = { rows: [], matched: 0, captures: 0, groups: [] }
       const listed = yield* calls.queue(lane, query, limit).pipe(
         Effect.map((queue) => ({ queue, problem: undefined as string | undefined })),
@@ -740,6 +751,7 @@ export const layer = Layer.effect(
         runSpec: (yield* readJson(path.join(dir, "run-spec.json"))) ??
           (yield* readJson(path.join(path.dirname(dir), "specs", `${name}.run-spec.json`))),
         recording,
+        ...(yield* bundleReport(dir).pipe(Effect.provideService(FileSystem, fs))),
         http: yield* readHttp(path.join(dir, "http.json")),
         terminated: yield* readTerminated(dir),
         confrontation: confrontation.rows,
@@ -1015,7 +1027,7 @@ export const layer = Layer.effect(
       const { registry } = yield* readRegistry(triage.registry)
       const record = registry[capture]
       const hasCorpus = yield* isDir(corpusDir)
-      const hasSession = yield* isDir(sessionDir)
+      const hasSession = isSegment(captureStem(capture)) && (yield* isDir(sessionDir))
       const standing = (yield* runs.standing(capture, lane ?? triage.lane).pipe(
         Effect.orElseSucceed(() => null as Model.Standing | null)
       )) ?? undefined
@@ -1119,25 +1131,29 @@ export const layer = Layer.effect(
 
     /**
      * One cell's evidence. The capture, the run and the cell are NAMES the
-     * study listed, never paths (`./segment.ts`), so a bundle outside this
-     * capture's workdir cannot be addressed.
+     * study listed, never paths (`./segment.ts`), and the cell is found inside
+     * the session tree only (`RunDirs.cellDirIn`), so a bundle outside it
+     * cannot be addressed.
      */
-    const cell = Effect.fn("Triage.cell")(function*(capture: string, session: string, name: string) {
+    const cellDir = Effect.fn("Triage.cellDir")(function*(capture: string, session: string, name: string) {
       const triage = config.triage
-      if (triage === undefined || !areSegments(capture, session, name)) {
-        return yield* new NotFound({ id: `${capture}/${session}/${name}`, accepted: triageForms.cell })
-      }
-      const runDir = yield* RunDirs.runDirOf(path.join(triage.sessions, captureStem(capture)), session).pipe(
-        Effect.provideService(FileSystem, fs),
-        Effect.provideService(Path, path)
-      )
-      const dir = path.join(runDir, name)
-      if (!(yield* isDir(dir))) return yield* new NotFound({ id: `${capture}/${session}/${name}`, accepted: triageForms.cell })
+      const dir = triage === undefined || !areSegments(capture, session, name)
+        ? undefined
+        : yield* RunDirs.cellDirIn(triage.sessions, captureStem(capture), session, name).pipe(
+          Effect.provideService(FileSystem, fs),
+          Effect.provideService(Path, path)
+        )
+      if (dir === undefined) return yield* new NotFound({ id: `${capture}/${session}/${name}`, accepted: triageForms.cell })
+      return dir
+    })
+
+    const cell = Effect.fn("Triage.cell")(function*(capture: string, session: string, name: string) {
+      const dir = yield* cellDir(capture, session, name)
       const detail = yield* readCellDetail(dir, name)
       return { ...detail, verifications: yield* verificationsOf(session, detail.verdict) } satisfies StudyCellDetail
     })
 
-    return Service.of({ queue, study, flowsEnvelope, flowsLegs, cell })
+    return Service.of({ queue, study, flowsEnvelope, flowsLegs, cell, cellDir })
   })
 )
 

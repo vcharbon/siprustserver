@@ -42,6 +42,8 @@ regex = { workspace = true }
 serde_json = { workspace = true }
 # The mux is a SignalingNetwork; recording layers on top via AgentBinder.
 sip-net = { path = "../sip-net" }
+# The shared-endpoint multiplexer every call runs on, re-exported as `loadgen::mux`.
+sip-mux = { path = "../sip-mux" }
 # The random-loss model, the RFC audit findings and the wire-trace entries a
 # case records.
 sip-net-testkit = { path = "../sip-net-testkit" }

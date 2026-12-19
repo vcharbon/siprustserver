@@ -11,8 +11,8 @@ use async_trait::async_trait;
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
-    CallReferRequest, CallReferResponse, CallTreatment, HeaderUpdate, NewCallRequest,
-    NewCallResponse, RejectDecision, SipHeaderUpdates,
+    CallReferRequest, CallReferResponse, CallTreatment, FailedPeerHeaders, HeaderUpdate,
+    NewCallRequest, NewCallResponse, RejectDecision, SipHeaderUpdates,
 };
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::Harness;
@@ -62,6 +62,9 @@ enum Initial {
 enum Failure {
     /// A decision reject of this code.
     Reject(u16, Stated),
+    /// A decision reject of this code that withholds the failing callee's
+    /// headers.
+    Withheld(u16),
     /// Relay the failing callee's final.
     Relay,
 }
@@ -80,6 +83,7 @@ fn reject(code: u16, stated: Stated) -> RejectDecision {
     let update_headers: Option<SipHeaderUpdates> =
         update.map(|u| [("Accept".to_string(), u)].into_iter().collect());
     RejectDecision {
+        failed_peer_headers: Default::default(),
         reject_code: code,
         reject_reason: None,
         update_headers,
@@ -107,6 +111,10 @@ impl CallDecisionEngine for Engine {
     ) -> Result<CallFailureResponse, CallDecisionError> {
         Ok(match self.failure {
             Failure::Reject(code, stated) => CallTreatment::Reject(reject(code, stated)),
+            Failure::Withheld(code) => CallTreatment::Reject(RejectDecision {
+                failed_peer_headers: FailedPeerHeaders::Withheld,
+                ..reject(code, Stated::Nothing)
+            }),
             Failure::Relay => CallTreatment::Relay { label: None },
         })
     }
@@ -193,6 +201,27 @@ async fn a_reject_restating_the_callees_final_carries_its_lines_and_not_the_tabl
     let fin = call.expect(403).await;
     assert_eq!(lines(&fin, "Allow"), [CAROL_ALLOW]);
     assert!(lines(&fin, "Accept").is_empty(), "the callee stated none: {fin:?}");
+    reaped(&b2bua).await;
+    let _report = h.finish().await;
+}
+
+/// A reject answering the failure consult that withholds the failing
+/// callee's headers is the element's own: it carries the table's `Accept`
+/// and not Carol's `Allow`.
+#[tokio::test(start_paused = true)]
+async fn a_reject_withholding_the_callees_final_carries_the_tables_lines_and_not_its() {
+    let h = Harness::new("advert-reject-withheld");
+    let alice = h.agent("alice", ALICE).await;
+    let carol = h.agent("carol", CAROL).await;
+    let (addr, b2bua) =
+        sut(&h, Engine { initial: Initial::Route(None), failure: Failure::Withheld(403) }).await;
+    let mut call = alice.invite(&carol).with_sdp(OFFER).through(addr).send().await;
+    let mut uas = carol.receive("INVITE").await;
+    uas.respond(603, "Decline").with_header("Allow", CAROL_ALLOW).await;
+    carol.receive("ACK").await;
+    let fin = call.expect(403).await;
+    assert_eq!(lines(&fin, "Accept"), [OWN_ACCEPT]);
+    assert!(lines(&fin, "Allow").is_empty(), "the callee's Allow stays behind: {fin:?}");
     reaped(&b2bua).await;
     let _report = h.finish().await;
 }

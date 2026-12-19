@@ -1,0 +1,71 @@
+{
+  "mode": "shape",
+  "audio": "synthetic",
+  "thresholds": {
+    "normal_up_to_ms": 200,
+    "failing_past_ms": 500
+  },
+  "figures": {
+    "legs": [
+      {
+        "leg": "A",
+        "local": "127.0.0.2:40000",
+        "sent": 0,
+        "heard": 0,
+        "heard_streams": 0,
+        "heard_foreign": 0,
+        "rtcp_sent": 0,
+        "rtcp_heard": 0,
+        "stated": [
+          "127.0.0.1:30000"
+        ],
+        "reference_streams": 0,
+        "reference_packets": 0,
+        "unplayed": [],
+        "ended_before": [],
+        "replaced": []
+      },
+      {
+        "leg": "B",
+        "local": "127.0.0.3:40002",
+        "sent": 0,
+        "heard": 0,
+        "heard_streams": 0,
+        "heard_foreign": 0,
+        "rtcp_sent": 0,
+        "rtcp_heard": 0,
+        "stated": [
+          "127.0.0.1:30002"
+        ],
+        "reference_streams": 0,
+        "reference_packets": 0,
+        "unplayed": [],
+        "ended_before": [],
+        "replaced": []
+      }
+    ],
+    "streams": [
+      {
+        "stream": 0,
+        "from_leg": "A",
+        "to_leg": null,
+        "listened": true,
+        "ptime_ms": 20,
+        "opaque": false,
+        "played": false,
+        "sent": 0,
+        "counted": 0,
+        "heard": 0,
+        "withheld": 0,
+        "waited_ms": 600,
+        "cut_ms": 0,
+        "cut": "failing",
+        "unheard": true,
+        "lost_ms": 0,
+        "lost": "normal"
+      }
+    ]
+  },
+  "findings": [],
+  "hops": []
+}

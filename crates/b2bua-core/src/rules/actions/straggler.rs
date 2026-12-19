@@ -28,9 +28,11 @@ impl ActionExecutor<'_> {
     /// A delayed offer (§13.2.1: the leg's INVITE carried none) puts the offer
     /// in the 2xx, and the ACK MUST answer it (§13.2.2.4): the answer rejects
     /// every stream (RFC 3264 §6, port 0), the least a dialog about to be
-    /// BYEd can commit to. Where a reliable provisional of the straggler's
-    /// dialog carried the offer, its PRACK answered it and the ACK is bare
-    /// (RFC 3262 §5).
+    /// BYEd can commit to, in the session the fork's dialog carries: the
+    /// INVITE's (§8), under the origin this stack owns where it owns one
+    /// ([`relay::own_on_released_dialog`]). Where a reliable provisional of
+    /// the straggler's dialog carried the offer, its PRACK answered it and
+    /// the ACK is bare (RFC 3262 §5).
     pub(super) fn release_straggler(
         &mut self,
         call: &mut Call,
@@ -78,21 +80,27 @@ impl ActionExecutor<'_> {
             .then(|| resp.sdp())
             .flatten()
             .and_then(|offer| {
-                // In the session the fork's dialog carries: the INVITE's (§8).
                 let origin = relay::next_origin_in_dialog(leg, &tag);
                 sip_message::sdp_answer::reject_offer(
                     offer,
                     &sip_message::BuildHeldSdpOptions {
-                        local_ip: self.config.sip_local_ip.clone(),
+                        local_ip: self.config.home_address(leg.home.as_deref()).0.to_string(),
                         now_ms: self.now_ms,
                     },
                 )
                 .and_then(|bytes| relay::in_dialog_session(bytes, origin.as_deref()))
-            });
+            })
+            .map(|answer| relay::own_on_released_dialog(call, leg, &mut straggler, answer));
         let ack_branch = released.clone().unwrap_or_else(|| self.turn.ids.new_branch());
         let dialog = relay::to_gen_dialog(leg, &straggler);
         let opts = GenerateAckFor2xxOpts {
-            via: Some(relay::leg_via(self.config, marks, leg_id, None, ack_branch.clone())),
+            via: Some(relay::leg_via_on(
+                (self.config, leg.home.as_deref()),
+                marks,
+                leg_id,
+                None,
+                ack_branch.clone(),
+            )),
             cseq: Some(invite_cseq),
             content_type: answer.is_some().then(relay::sdp),
             body: answer.unwrap_or_default(),
@@ -117,6 +125,7 @@ impl ActionExecutor<'_> {
             label: format!("ACK (fork straggler {tag}) → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance: Provenance::Authored,
+            from_leg: None,
         });
         if released.is_some() {
             return;

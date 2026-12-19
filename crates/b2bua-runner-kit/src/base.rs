@@ -20,22 +20,28 @@ pub struct RunnerBase {
     pub name: String,
     /// The parsed env this base was built from (post any field overrides).
     pub env: RunnerEnv,
-    /// The shared bound UDP endpoint (core recv loop + live metrics getters).
+    /// The first home's shared bound UDP endpoint (core recv loop + live
+    /// metrics getters).
     pub endpoint: Arc<dyn UdpEndpoint>,
-    /// The actually-bound local address.
+    /// The first home's actually-bound local address.
     pub local: SocketAddr,
+    /// The node's homes beyond the first, bound in the order
+    /// [`RunnerEnv::further_homes`] states them; none on a node of one home.
+    pub further_homes: Vec<BoundHome>,
     /// The validated worker config (advertise coercion applied).
     pub config: B2buaConfig,
     /// This worker's identity, one boot of its ordinal (ADR-0055 §6);
     /// [`deps`](Self::deps) hands it to the core.
     pub identity: String,
-    /// The UDP transport metrics over [`Self::endpoint`].
+    /// The UDP transport metrics over [`Self::endpoint`] and each further
+    /// home's: the configured queue bound of one socket, the deepest home's
+    /// queue, the longest queue wait, the counters summed over the homes.
     pub udp_metrics: UdpTransportMetrics,
     /// The worker's identifier generator, keyed from the OS RNG at bind;
     /// [`deps`](Self::deps) hands it to the core.
     pub id_gen: Arc<sip_txn::IdGen>,
     /// The worker's refusals of new INVITEs, held by the ingress brake on
-    /// [`Self::endpoint`]; [`deps`](Self::deps) hands the core the same
+    /// every home's endpoint; [`deps`](Self::deps) hands the core the same
     /// instance, so a runner swapping one swaps both.
     pub refusals: Refusals,
     /// The process-wide metrics registry the core exports at `/metrics`.
@@ -44,4 +50,16 @@ pub struct RunnerBase {
     pub clock: Clock,
     /// Resolved probe/metrics HTTP listen address.
     pub metrics_sa: SocketAddr,
+}
+
+/// A home of the node beyond the first, bound: its socket bound as the first
+/// home's is, under a brake of its own over the node's one refusal memo.
+pub struct BoundHome {
+    /// The home's name, as [`RunnerEnv::further_homes`] states it.
+    pub name: String,
+    /// The address the endpoint is bound at: the one the home states.
+    pub address: SocketAddr,
+    /// The home's shared bound UDP endpoint, the core's receive loop and
+    /// sends on one clone of it.
+    pub endpoint: Arc<dyn UdpEndpoint>,
 }

@@ -16,12 +16,17 @@
  * the callee's ACK of its 200; the next message sent waits for it. A step
  * that forgets the call ends it on 481s: the hanging-up party's BYE answered
  * 481, then the other party's own BYE answered 481 (RFC 3261 §15.1.2).
+ *
+ * A `basic_call` asking for media is held {@link MEDIA_HOLD_MS}, and each
+ * party talks from its leg's answer (`streams.ts`); an `invite_reject`
+ * answers no call, so it plays none.
  */
-import type { Check, Msg } from "@sip/contracts"
+import type { CaseMedia, Check, Msg } from "@sip/contracts"
 import { OperationStep } from "@sip/rig"
 import { type BasicCall, type BasicCase, DEFAULT_REJECT, type InviteReject, type Point, REJECTS } from "./case.js"
 import { CallFlow } from "./flow.js"
 import { ANSWER, OFFER, REWRITE } from "./media.js"
+import { streamsOf, type Talks } from "./streams.js"
 
 /**
  * The methods each party accepts (RFC 3261 §20.5) and the extensions it
@@ -35,6 +40,12 @@ const CAPABILITIES: ReadonlyArray<Msg.Header> = [
 /** How long the callee rings before it answers, and how long the answered call is held, in ms. */
 const RING_MS = 40
 const HOLD_MS = 200
+
+/** How long an answered call asking for media is held, in ms: past the end of each party's stream (`streams.ts`). */
+export const MEDIA_HOLD_MS = 650
+
+/** Whether `c` asks for its media beside its signalling. */
+const asksMedia = (c: BasicCase): boolean => c.planes?.includes("media") === true
 
 /** How long the callee takes to answer an INVITE it received, in ms. */
 const ANSWER_DELAY_MS = 20
@@ -69,7 +80,7 @@ const dial = (flow: CallFlow, c: BasicCase): string => {
   return reached
 }
 
-const basicCall = (flow: CallFlow, c: BasicCall): void => {
+const basicCall = (flow: CallFlow, c: BasicCall): Talks => {
   const reached = dial(flow, c)
   const ringing = flow.send("B", { status: 180, reason: "Ringing", "cseq-method": "INVITE" }, { from: reached, ms: ANSWER_DELAY_MS })
   flow.expect("A", { status: 180, reason: "Ringing", "cseq-method": "INVITE" }, { from: ringing })
@@ -88,11 +99,16 @@ const basicCall = (flow: CallFlow, c: BasicCall): void => {
   const acked = flow.expect("B", { method: "ACK", cseq: 1 }, { from: ack, auto: true })
   stepAt(flow, c, "answered", acked)
   const [ender, other] = (c.params?.ends ?? "caller") === "caller" ? ["A", "B"] : ["B", "A"]
-  const bye = flow.send(ender, { method: "BYE" }, { from: acked, ms: HOLD_MS })
-  if ((c.steps ?? []).some((step) => step.at === "answered" && step.forgets === true)) return forgotten(flow, ender, other, bye)
+  const bye = flow.send(ender, { method: "BYE" }, { from: acked, ms: asksMedia(c) ? MEDIA_HOLD_MS : HOLD_MS })
+  const talks = { caller: answered, callee: acked }
+  if ((c.steps ?? []).some((step) => step.at === "answered" && step.forgets === true)) {
+    forgotten(flow, ender, other, bye)
+    return talks
+  }
   const byeIn = flow.expect(other, { method: "BYE" }, { from: bye })
   const byeOk = flow.send(other, { status: 200, reason: "OK", "cseq-method": "BYE" }, { from: byeIn })
   flow.expect(ender, { status: 200, reason: "OK", "cseq-method": "BYE" }, { from: byeOk })
+  return talks
 }
 
 /**
@@ -117,10 +133,19 @@ const inviteReject = (flow: CallFlow, c: InviteReject): void => {
   flow.send("A", { method: "ACK", cseq: 1 }, { from: final, auto: true })
 }
 
-/** The steps of `c`'s call. */
-export const flowOf = (c: BasicCase): CallFlow => {
+/** A case's call: its steps, and the media it plays where it asks for media and its call is answered. */
+export interface Shaped {
+  readonly flow: CallFlow
+  readonly media?: CaseMedia.CaseMedia
+}
+
+/** The steps of `c`'s call, and its media where it asks for media and its shape answers the call (`streams.ts`). */
+export const flowOf = (c: BasicCase): Shaped => {
   const flow = new CallFlow()
-  if (c.shape === "basic_call") basicCall(flow, c)
-  else inviteReject(flow, c)
-  return flow
+  if (c.shape === "invite_reject") {
+    inviteReject(flow, c)
+    return { flow }
+  }
+  const talks = basicCall(flow, c)
+  return asksMedia(c) ? { flow, media: streamsOf(talks) } : { flow }
 }

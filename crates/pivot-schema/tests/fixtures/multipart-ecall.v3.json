@@ -827,6 +827,182 @@
       }
     }
   ],
+  "media": {
+    "streams": [
+      {
+        "interval_us_p50": 20000,
+        "leg": "B",
+        "observed": {
+          "group": 0,
+          "stream": 0
+        },
+        "packets": 2929,
+        "payload_types": [
+          {
+            "from_us": 0,
+            "packets": 2929,
+            "pt": 8,
+            "until_us": 58560000
+          }
+        ],
+        "rtcp": {
+          "interval_us_p50": 5000000,
+          "packets": 12
+        },
+        "sender": "peer",
+        "span_us": 58560000,
+        "ssrc": 439041101,
+        "start": {
+          "after_us": 20000,
+          "step": "s5"
+        },
+        "talkspurts": [
+          {
+            "from_us": 0,
+            "until_us": 58560000
+          }
+        ],
+        "timestamp_step": 160
+      },
+      {
+        "interval_us_p50": 20000,
+        "leg": "A",
+        "observed": {
+          "group": 0,
+          "stream": 1
+        },
+        "packets": 2929,
+        "payload_types": [
+          {
+            "from_us": 0,
+            "packets": 2929,
+            "pt": 8,
+            "until_us": 58560000
+          }
+        ],
+        "rtcp": {
+          "interval_us_p50": 5000000,
+          "packets": 12
+        },
+        "sender": "sut",
+        "span_us": 58560000,
+        "ssrc": 439041101,
+        "start": {
+          "after_us": 10945,
+          "step": "s6"
+        },
+        "talkspurts": [
+          {
+            "from_us": 0,
+            "until_us": 58560000
+          }
+        ],
+        "timestamp_step": 160
+      },
+      {
+        "interval_us_p50": 20000,
+        "leg": "A",
+        "markers_us": [
+          6240000,
+          21500000
+        ],
+        "observed": {
+          "group": 0,
+          "stream": 2
+        },
+        "packets": 2823,
+        "payload_types": [
+          {
+            "from_us": 0,
+            "packets": 2811,
+            "pt": 8,
+            "until_us": 56440000
+          },
+          {
+            "from_us": 6000000,
+            "packets": 12,
+            "pt": 101,
+            "until_us": 6220000
+          }
+        ],
+        "sender": "peer",
+        "span_us": 56440000,
+        "ssrc": 2882400018,
+        "start": {
+          "after_us": 30000,
+          "step": "s8"
+        },
+        "talkspurts": [
+          {
+            "from_us": 0,
+            "until_us": 20000000
+          },
+          {
+            "from_us": 21500000,
+            "until_us": 56440000
+          }
+        ],
+        "telephone_events": [
+          {
+            "at_us": 6000000,
+            "packets": 12
+          }
+        ],
+        "timestamp_step": 160
+      },
+      {
+        "interval_us_p50": 20000,
+        "leg": "B",
+        "markers_us": [
+          6240000,
+          21500000
+        ],
+        "observed": {
+          "group": 0,
+          "stream": 3
+        },
+        "packets": 2823,
+        "payload_types": [
+          {
+            "from_us": 0,
+            "packets": 2811,
+            "pt": 8,
+            "until_us": 56440000
+          },
+          {
+            "from_us": 6000000,
+            "packets": 12,
+            "pt": 101,
+            "until_us": 6220000
+          }
+        ],
+        "sender": "sut",
+        "span_us": 56440000,
+        "ssrc": 2882400018,
+        "start": {
+          "after_us": 41322,
+          "step": "s7"
+        },
+        "talkspurts": [
+          {
+            "from_us": 0,
+            "until_us": 20000000
+          },
+          {
+            "from_us": 21500000,
+            "until_us": 56440000
+          }
+        ],
+        "telephone_events": [
+          {
+            "at_us": 6000000,
+            "packets": 12
+          }
+        ],
+        "timestamp_step": 160
+      }
+    ]
+  },
   "pivot_version": 3,
   "postconditions": {
     "cdr": {

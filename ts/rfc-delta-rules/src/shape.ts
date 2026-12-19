@@ -10,7 +10,7 @@ import { byeMayEndDialog, legRunFacts, type RunFacts } from "@sip/delta-rules/ru
 import { statusOf } from "@sip/delta-rules/scope"
 import { autoAnswered, message, statusSubstitution, stray, substituted, TRYING_DEADLINE_MS } from "@sip/delta-rules/shapes"
 import type { Classifier, Probe } from "@sip/pipeline"
-import { type RfcFacts, referTerminalNotifyAt } from "./facts.js"
+import { type RfcFacts, referTerminalNotifyAt, type TeardownRelay } from "./facts.js"
 import type { RfcRow } from "./row.js"
 
 export const prackAutomaticStray: RfcRow = {
@@ -280,6 +280,85 @@ export const tryingOmittedBeforeFinal: RfcRow = {
   shape: (s) =>
     s.shapeKind.shape === "trying-omitted" && s.shapeKind.afterMs <= TRYING_DEADLINE_MS &&
     statusOf(s.scope, "INVITE") !== undefined
+}
+
+/** A 200 to a BYE where the capture's side was answered a non-2xx final: the system answered the BYE itself. */
+const answeredItself = (s: Probe.ShapeProbe): boolean => {
+  const sub = statusSubstitution(s)
+  return sub !== undefined && sub.observed === 200 && (sub.captured ?? 0) >= 300 && statusOf(s.scope, "BYE") !== undefined
+}
+
+/** The finals to a BYE the leg `leg` received in the run. */
+const byeFinalsOn = (facts: RfcFacts, leg: string): ReadonlyArray<Classifier.Reception> =>
+  (facts.facts.run.receptions.get(leg) ?? []).filter((r) => r.cseqMethod === "BYE" && (r.status ?? 0) >= 200)
+
+/**
+ * Whether the leg `leg` received a 200 to a BYE no step claimed, under CSeq
+ * `cseq` where stated, and no step of the leg took a final to that BYE: the
+ * BYE's one answer (RFC 3261 §17.2.2).
+ */
+const soleUnclaimedByeAnswer = (facts: RfcFacts, leg: string | undefined, cseq?: number): boolean => {
+  if (leg === undefined) return false
+  const finals = byeFinalsOn(facts, leg)
+  return finals.some((r) =>
+    r.step === undefined && r.status === 200 && (cseq === undefined || r.cseq === cseq) &&
+    !finals.some((other) => other.step !== undefined && other.cseq === r.cseq)
+  )
+}
+
+/**
+ * Whether the run answered the BYE `bye` on the leg `leg` with 2xx finals
+ * alone, one or more: the answer that ends its dialog (RFC 3261 §15.1.1).
+ */
+const answered2xxAlone = (facts: RfcFacts, leg: string, bye: Classifier.Reception): boolean => {
+  const finals = byeFinalsOn(facts, leg).filter((r) => r.cseq === bye.cseq)
+  return bye.cseq !== undefined && finals.length > 0 && finals.every((r) => r.status! < 300)
+}
+
+/**
+ * Whether the run holds the release `relay` names: the leg's party sent its
+ * BYE before any other party of the call sent one, on the run's one clock, so
+ * the leg was released when the system handled the call's first BYE and no BYE
+ * onto it was owed (RFC 3261 §15.1.2); and, where the release rests on the
+ * run's answer, the run answered that BYE 2xx alone. A BYE of the call with no
+ * instant, or one at the same instant, holds no release.
+ */
+const releasedInRun = (facts: RfcFacts, relay: TeardownRelay): boolean => {
+  const { run, legOfStep } = facts.facts
+  const leg = legOfStep.get(relay.release)
+  const bye = leg === undefined ? undefined : (run.sent.get(leg) ?? []).find((r) => r.step === relay.release && r.method === "BYE")
+  if (leg === undefined || bye?.atUs === undefined) return false
+  const at = bye.atUs
+  const others = relay.callLegs.flatMap((l) => (run.sent.get(l) ?? []).filter((r) => r.method === "BYE" && r !== bye))
+  if (!others.every((r) => r.atUs !== undefined && r.atUs > at)) return false
+  return !relay.onRunAnswer || answered2xxAlone(facts, leg, bye)
+}
+
+/** The legs a {@link RfcFacts.teardownCrossAnswerSteps} step rides. */
+const crossAnswerLegs = (facts: RfcFacts): ReadonlySet<string> =>
+  new Set([...facts.teardownCrossAnswerSteps].flatMap((step) => facts.facts.legOfStep.get(step) ?? []))
+
+export const byeTeardownCrossAnsweredLocally: RfcRow = {
+  id: "bye-teardown-cross-answered-locally",
+  on: { kind: "shape", family: ["status-substitution", "missing-message", "extra-message"], scope: ["BYE"] },
+  gate: "teardownCrossAnswerSteps",
+  rfc: "RFC 3261 §15, §15.1.2",
+  why:
+    "Two BYEs crossed on a leg in one transaction: the replay answers each 200 itself (RFC 3261 §15.1.2), " +
+    "sends none onto a leg whose party sent the call's first BYE (§15.1.1), where the capture relayed the " +
+    "crossing BYE and both answers. A BYE answered twice or non-2xx, or lost elsewhere, stays visible.",
+  shape: (s, facts) => {
+    const kind = s.shapeKind
+    const relay = facts.teardownCrossRelaySteps.get(s.step)
+    if (relay !== undefined) return message(s, "missing-message", "BYE") && releasedInRun(facts, relay)
+    if (facts.teardownCrossAnswerSteps.has(s.step)) {
+      return answeredItself(s) ||
+        (kind.shape === "missing-message" && /^\d{3}-to-BYE$/.test(kind.method) &&
+          soleUnclaimedByeAnswer(facts, facts.facts.legOfStep.get(s.step)))
+    }
+    return s.step === "" && s.stray !== undefined && message(s, "extra-message", "200") &&
+      crossAnswerLegs(facts).has(s.stray.leg) && soleUnclaimedByeAnswer(facts, s.stray.leg, s.stray.cseq)
+  }
 }
 
 export const requestPastReleaseAnswered481: RfcRow = substitution<RfcFacts>({

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use sip_message::generators::GenerateError;
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
-use sip_txn::{IdGen, ServerTxnKey, TransactionLayer};
+use sip_txn::{HomeId, IdGen, ServerTxnKey, TransactionLayer};
 
 use super::admit;
 use super::reply_to::reply_to;
@@ -19,6 +19,7 @@ use crate::dispatch::{Discard, Owed};
 use crate::metrics::B2buaMetrics;
 use crate::new_calls::Refusal;
 use b2bua_sdk::event::CallEvent;
+use call::Call;
 
 /// Renders the owed answer of a discarded request through its server
 /// transaction, which then absorbs its retransmissions and, for an INVITE,
@@ -32,6 +33,9 @@ pub(super) struct OwedAnswer<'a> {
     pub(super) refusals: &'a Refusals,
     pub(super) retry_after_base_sec: u32,
     pub(super) retry_after_jitter_sec: u32,
+    /// The record of the call the request resolved to, resident on the node,
+    /// where its answer is handed to the rewrite point (ADR-0078).
+    pub(super) on_call: Option<(&'a RouterCtx, Arc<Call>)>,
 }
 
 impl<'a> OwedAnswer<'a> {
@@ -43,7 +47,15 @@ impl<'a> OwedAnswer<'a> {
             refusals: &ctx.refusals,
             retry_after_base_sec: ctx.config.retry_after_base_sec,
             retry_after_jitter_sec: ctx.config.retry_after_jitter_sec,
+            on_call: None,
         }
+    }
+
+    /// [`of`](Self::of) the request `call_ref` names, the call's resident
+    /// record in hand where the node has a rewrite point.
+    pub(super) fn on(ctx: &'a RouterCtx, call_ref: &str) -> Self {
+        let resident = ctx.config.outbound_rewrite.and_then(|_| ctx.state.resident(call_ref));
+        Self { on_call: resident.map(|call| (ctx, call)), ..Self::of(ctx) }
     }
 
     /// Pay what `event`, discarded for `why`, is owed, and count it. Only a
@@ -51,8 +63,9 @@ impl<'a> OwedAnswer<'a> {
     /// router's rungs admitted; a new INVITE that is not is a copy of a call
     /// already here, and its refusal is counted as a copy.
     pub(super) async fn render(&self, event: &CallEvent, why: Discard, owed: Owed, admitted: bool) {
-        let CallEvent::Sip { message, src, .. } = event else { return };
+        let CallEvent::Sip { message, src, home, .. } = event else { return };
         let SipMessage::Request(req) = message.as_ref() else { return };
+        let arrival = (*src, *home);
         match owed {
             Owed::Nothing => {}
             Owed::Forget => {
@@ -70,7 +83,7 @@ impl<'a> OwedAnswer<'a> {
                     "an admitted new INVITE passed the shed rung"
                 );
                 let refused = Refused { reason: Refusal::DispatchDiscard, not_before_sec: 0 };
-                admit::answer(self.txn, self.refusals, req, *src, refused).await;
+                admit::answer(self.txn, self.refusals, req, arrival, refused).await;
                 if admitted {
                     self.metrics.new_calls().reject(refused.reason, class_of(req));
                 } else {
@@ -79,25 +92,35 @@ impl<'a> OwedAnswer<'a> {
             }
             Owed::RetryLater => {
                 let resp = build_retry_later_500(req, None, self.jittered_retry_after());
-                self.send(resp, reply_to(req, *src)).await;
+                self.send(resp, req, arrival).await;
                 self.metrics.bump_invite_discard_answered(why);
             }
             Owed::DialogGone => {
-                self.send(build_481(req, None), reply_to(req, *src)).await;
+                self.send(build_481(req, None), req, arrival).await;
                 self.metrics.bump_invite_discard_answered(why);
             }
             Owed::CappedRefusal => {
-                self.send(self.capped_refusal(req), reply_to(req, *src)).await;
+                self.send(self.capped_refusal(req), req, arrival).await;
                 self.metrics.bump_capped_request_answered();
             }
         }
     }
 
-    /// Send `built`; a request whose lines no response echoes is owed none.
-    async fn send(&self, built: Result<SipResponse, GenerateError>, dst: SocketAddr) {
-        if let Ok(resp) = built {
-            let _ = self.txn.send_response(resp, dst).await;
+    /// Send `built`, the answer to `req` received from `src` on the home at
+    /// place `home`, from that home, handed to the rewrite point with the
+    /// call's record where one is in hand; a request whose lines no response
+    /// echoes is owed none.
+    async fn send(
+        &self,
+        built: Result<SipResponse, GenerateError>,
+        req: &SipRequest,
+        (src, home): (SocketAddr, u8),
+    ) {
+        let Ok(mut resp) = built else { return };
+        if let Some((ctx, call)) = &self.on_call {
+            ctx.rewrite_answer(call, req, src, &mut resp);
         }
+        let _ = self.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
     }
 
     /// A Retry-After, in seconds, jittered over the configured base.

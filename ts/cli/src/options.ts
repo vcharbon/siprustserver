@@ -20,6 +20,7 @@ import type { Requests } from "@sip/store"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import { type PathInput, patienceOf, type TriageInput } from "./flags.js"
+import { paramsOf, statedParams } from "./params.js"
 
 export const USAGE_TAIL = "<capture>.pcap.gz... | --known | --all | --standing " +
   "[--only-new] [--max-span SECONDS] [--green-on LANE] [--sample N] " +
@@ -87,9 +88,22 @@ export const optionsOf = Effect.fn("Options.of")(function*(
     prep: Option.getOrUndefined(input.prep),
     cleanup: input.cleanup,
     forceRecut: input.forceRecut,
-    strictCensus: input.strictCensus
+    strictCensus: input.strictCensus,
+    ...statedParams(lineParams(input))
   } satisfies Options
 })
+
+/** The preparer parameters the line states; none where one does not read, which the command refuses first ({@link paramsRefusal}). */
+const lineParams = (input: TriageInput): Readonly<Record<string, string>> => {
+  const read = paramsOf(input.param)
+  return "params" in read ? read.params : {}
+}
+
+/** Why the line's `--param`s do not read, or `null`. */
+export const paramsRefusal = (input: { readonly param: ReadonlyArray<string> }): string | null => {
+  const read = paramsOf(input.param)
+  return "refused" in read ? read.refused : null
+}
 
 /** A line that replays on its lane: the knobs it leaves unstated take the lane's defaults. */
 export const replayOptionsOf = (input: TriageInput) =>
@@ -101,7 +115,8 @@ export const cutAndReplayOptionsOf = (input: TriageInput) =>
 
 /**
  * A request's replay: on the request's lane, each knob as the line states
- * it, else as the request carries it, else the lane's default. The selection
+ * it, else as the request carries it, else the lane's default; each preparer
+ * parameter likewise, the line's over the request's. The selection
  * is the request's own: a universe request sweeps and tidies after itself,
  * any other is a named list and pays for no walk of the tree.
  */
@@ -119,6 +134,7 @@ export const requestOptionsOf = Effect.fn("Options.request")(function*(input: Tr
       cases: []
     },
     memoryMax: Option.getOrElse(input.memoryMax, () => requested.memoryMax ?? DEFAULT_MEMORY_MAX),
-    cleanup: input.cleanup && (requested.cleanup ?? DEFAULT_CLEANUP)
+    cleanup: input.cleanup && (requested.cleanup ?? DEFAULT_CLEANUP),
+    ...statedParams({ ...requested.params, ...lineParams(input) })
   } satisfies Options
 })

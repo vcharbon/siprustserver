@@ -3,7 +3,9 @@
  *
  * Three slots, in order, each its own element so a host can line them up
  * across panes: `.pane-controls` (copy, legends, warnings, the caller's own
- * controls), `.pane-detail` (the selected message) and `.ladder-scroll`.
+ * controls), `.pane-detail` (the selected message) and `.ladder-scroll`, where
+ * a host's layer (a player's controls and cursor) stands over the ladder; under
+ * them the line reading the run's streams, where the ladder draws any.
  * The call strip's chips focus the ladder, and its copy, on the calls picked.
  */
 import {
@@ -15,7 +17,8 @@ import {
   LadderLegend,
   type LadderEvent,
   type LadderLayout,
-  type LadderMark
+  type LadderMark,
+  RunMediaLegend
 } from "@sip/viewer-core"
 import { useMemo, type JSX, type ReactNode } from "react"
 import { type CallFocus, useCallFocus } from "./call-focus.ts"
@@ -46,10 +49,12 @@ export interface LadderPaneProps {
    * where nothing is selected and the host asks for no placeholder.
    */
   readonly detail?: ReactNode | undefined
+  /** A layer over the ladder, on its coordinates, scrolling with it; absent, the ladder stands alone. */
+  readonly overlay?: ReactNode | undefined
 }
 
 export const LadderPane = (
-  { layout: whole, heading, selectedId, onSelect, statusById, marksById, legend, copy, callFocus, compact, controls, detail }:
+  { layout: whole, heading, selectedId, onSelect, statusById, marksById, legend, copy, callFocus, compact, controls, detail, overlay }:
     LadderPaneProps
 ): JSX.Element => {
   const own = useCallFocus(whole, selectedId)
@@ -59,6 +64,18 @@ export const LadderPane = (
   const scroll = useScrollToRow(
     selected?.y,
     selected !== undefined && selected.kind === "message" ? [selected.x1, selected.x2] : undefined
+  )
+  const ladder = (
+    <Ladder
+      layout={layout}
+      selectedId={selectedId}
+      onSelect={(event) => {
+        scroll.anchorAt(event.y)
+        onSelect(event)
+      }}
+      statusById={statusById}
+      marksById={marksById}
+    />
   )
   return (
     <section className="ladder-pane">
@@ -94,17 +111,14 @@ export const LadderPane = (
       </div>
       {detail !== undefined && <div className="pane-detail">{detail}</div>}
       <div className="ladder-scroll" ref={scroll.ref}>
-        <Ladder
-          layout={layout}
-          selectedId={selectedId}
-          onSelect={(event) => {
-            scroll.anchorAt(event.y)
-            onSelect(event)
-          }}
-          statusById={statusById}
-          marksById={marksById}
-        />
+        {overlay === undefined ? ladder : (
+          <div className="ladder-stage">
+            {ladder}
+            {overlay}
+          </div>
+        )}
       </div>
+      <RunMediaLegend layout={whole} />
     </section>
   )
 }

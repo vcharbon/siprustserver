@@ -240,7 +240,7 @@ fn the_fixture_set_covers_every_feature_the_format_has() {
         defects += usize::from(pivot.case.defect.is_some());
         blocked += pivot.case.lanes.values().filter(|v| !v.is_ok()).count();
         requires += usize::from(!pivot.case.requires.is_empty());
-        media_block += usize::from(pivot.media.is_some());
+        media_block += usize::from(pivot.media.is_some() && pivot.case.origin == Origin::Capture);
         parallel_calls += usize::from(pivot.calls.len() > 1);
         match pivot.case.origin {
             Origin::Capture => captured += 1,
@@ -376,7 +376,7 @@ fn the_fixture_set_covers_every_feature_the_format_has() {
         ("stated CDR counts", cdr_counts),
         ("reasoned CDR absences", cdr_absent),
         ("capability requirements", requires),
-        ("the reserved media block", media_block),
+        ("a captured case's media streams", media_block),
         ("relative CSeq overrides", relative_cseq),
         ("authored documents", authored),
         ("captured documents", captured),

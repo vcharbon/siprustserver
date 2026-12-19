@@ -68,6 +68,14 @@ pub struct RunReport {
     /// Per rule, the findings charged to the SUT that a waiver naming it
     /// covered at `finish`.
     waived_sut_findings: std::collections::BTreeMap<String, usize>,
+    /// The media trace, read from the recorder at the first ask.
+    media: std::sync::OnceLock<rtp_trace::MediaTrace>,
+    /// How the report's artifacts read the run's RTP streams.
+    stream_options: rtp_trace::StreamOptions,
+    /// What the media rules found at `finish`, advisory findings included.
+    media_findings: Vec<rtp_rules::Finding>,
+    /// What the media rules counted of each hop in to an element.
+    media_forwarding: Vec<rtp_rules::Hop>,
 }
 
 impl RunReport {
@@ -95,12 +103,52 @@ impl RunReport {
             anchors,
             rfc_findings: std::sync::OnceLock::new(),
             waived_sut_findings: std::collections::BTreeMap::new(),
+            media: std::sync::OnceLock::new(),
+            stream_options: rtp_trace::StreamOptions::default(),
+            media_findings: Vec::new(),
+            media_forwarding: Vec::new(),
         }
     }
 
-    /// Seed the memoized RFC finding set with one already evaluated over the
+    /// Seed the media trace with the one the media rules read at `finish`
+    /// from the SAME recorder, and keep their findings.
+    pub(crate) fn seed_media(
+        &mut self,
+        trace: rtp_trace::MediaTrace,
+        findings: Vec<rtp_rules::Finding>,
+        forwarding: Vec<rtp_rules::Hop>,
+    ) {
+        let _ = self.media.set(trace);
+        self.media_findings = findings;
+        self.media_forwarding = forwarding;
+    }
+
+    /// What became of the packets sent to each element that does not touch
+    /// RTP (a relay's ports, bound through
+    /// [`Harness::media_element`](crate::Harness::media_element)), per hop
+    /// in: the sender's address and the element's, ordered by hop; empty for
+    /// a run with no element.
+    pub fn media_forwarding(&self) -> &[rtp_rules::Hop] {
+        &self.media_forwarding
+    }
+
+    /// What the media rules found over the run's media plane at `finish`,
+    /// advisory findings included; empty for a run with no media plane, and
+    /// for a report not made by `finish`.
+    pub fn media_findings(&self) -> &[rtp_rules::Finding] {
+        &self.media_findings
+    }
+
+    /// The report with its artifacts reading the run's RTP streams with
+    /// `options`.
+    pub(crate) fn reading_streams_with(self, options: rtp_trace::StreamOptions) -> Self {
+        Self { stream_options: options, ..self }
+    }
+
+    /// Seed the memoized finding set with one already evaluated over the
     /// SAME `events` this report carries (the `finish` paths run the suite for
-    /// the hard gate and hand the result here). No-op if already seeded.
+    /// the hard gate and hand the result here, the listener judgement's
+    /// findings after it). No-op if already seeded.
     pub(crate) fn seed_rfc_findings(&self, findings: Vec<sip_net_testkit::RfcFinding>) {
         let _ = self.rfc_findings.set(findings);
     }
@@ -122,7 +170,9 @@ impl RunReport {
 
     /// The full RFC-suite finding set (advisory tags included) over the
     /// recorded events — `sip_net_testkit::evaluate_rfc_findings`, evaluated at most
-    /// once per report and shared by every consumer.
+    /// once per report and shared by every consumer — then, for a report a
+    /// `finish` path made, the listener judgement's findings (rules
+    /// `listener-heard` and `listener-degraded`).
     pub fn rfc_findings(&self) -> &[sip_net_testkit::RfcFinding] {
         self.rfc_findings.get_or_init(|| sip_net_testkit::evaluate_rfc_findings(&self.events))
     }
@@ -142,6 +192,27 @@ impl RunReport {
     /// `http_net_testkit::RecordingHttpNetwork` built on it), in request order.
     pub fn http_entries(&self) -> Vec<RecordedHttpEntry> {
         to_http_entries(&self.recorder.for_tag::<HttpNetworkEvent>(HTTP_TAG).snapshot())
+    }
+
+    /// The media trace of the run: one record per datagram between two of
+    /// its media binds, in stamp order on the SIP events' sequence,
+    /// queryable by flow; empty for a run that recorded no media. Read at
+    /// the first ask, never at `finish`, and kept: a later ask returns the
+    /// same trace.
+    pub fn media(&self) -> &rtp_trace::MediaTrace {
+        self.media.get_or_init(|| sip_net_testkit::media_trace(&self.recorder))
+    }
+
+    /// The stream view of each RTP flow of the run, read with `options`.
+    pub fn streams(&self, options: &rtp_trace::StreamOptions) -> Vec<rtp_trace::StreamView> {
+        self.media().streams(options)
+    }
+
+    /// How the report's artifacts read the run's RTP streams: the options
+    /// the run named ([`Harness::read_streams_with`](crate::Harness::read_streams_with)),
+    /// the defaults otherwise.
+    pub fn stream_options(&self) -> rtp_trace::StreamOptions {
+        self.stream_options
     }
 
     /// The recorder's drained scenario state (lanes + anomalies).
@@ -248,18 +319,10 @@ pub async fn run(scenario: &Scenario) -> RunReport {
     drop(endpoints);
     let audit = wrapped.recording.close().await;
 
-    RunReport {
-        scenario_name: scenario.name.clone(),
-        description: scenario.description.clone(),
-        expects,
-        audit,
-        extra_anomalies: Vec::new(),
-        recorder,
-        events,
-        anchors: Vec::new(),
-        rfc_findings: std::sync::OnceLock::new(),
-        waived_sut_findings: std::collections::BTreeMap::new(),
-    }
+    let name = scenario.name.clone();
+    let description = scenario.description.clone();
+    let report = RunReport::from_recording(name, description, recorder, events, audit, Vec::new());
+    RunReport { expects, ..report }
 }
 
 async fn run_expect(

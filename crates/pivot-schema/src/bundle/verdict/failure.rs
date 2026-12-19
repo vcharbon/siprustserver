@@ -193,6 +193,29 @@ pub enum Failure {
     /// timer of its own. Emitting the repeats at an invented pacing would replay
     /// a ladder the document does not state, so the run refuses before the wire.
     RetransmitLadderRefused { step: String, leg: String, detail: String },
+    /// A leg claimed by arrival order in place of its position claim took an
+    /// INVITE whose Request-URI user is not the user the document holds for
+    /// its callee identity: the system dialled another party than the capture
+    /// shows.
+    DialledUserDiffers { leg: String, identity: String, captured: String, dialled: String },
+    /// A stream an endpoint played reached its listener short of more than
+    /// the listener quality's failing threshold: cut at its start
+    /// (`at_start`), or lost after it. `stream` indexes the document's
+    /// `media.streams`; `to_leg` is absent where no endpoint heard it.
+    MediaLost {
+        stream: usize,
+        from_leg: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_leg: Option<String>,
+        at_start: bool,
+        lost_ms: u64,
+        fails_past_ms: u64,
+    },
+    /// A stream an endpoint was to play came out of the run with `outcomes`
+    /// outcomes, where it has one: judged, not played for a stated reason,
+    /// or ended before it was due. `stream` indexes the document's
+    /// `media.streams`.
+    MediaUnaccounted { stream: usize, from_leg: String, outcomes: u64 },
 }
 
 impl Failure {
@@ -336,6 +359,30 @@ impl std::fmt::Display for Failure {
             Failure::RetransmitLadderRefused { step, leg, detail } => {
                 write!(f, "send {step:?} on leg {leg} cannot pace its retransmits: {detail}")
             }
+            Failure::DialledUserDiffers { leg, identity, captured, dialled } => write!(
+                f,
+                "leg {leg}, claimed by arrival order for identity {identity:?}: the system dialled \
+                 user {dialled:?}, the capture shows {captured:?}"
+            ),
+            Failure::MediaLost { stream, from_leg, to_leg, at_start, lost_ms, fails_past_ms } => {
+                let lost = if *at_start { "missed at its start" } else { "lost after its start" };
+                let to = to_leg.as_deref().map_or("no endpoint".to_string(), |l| format!("leg {l}"));
+                write!(
+                    f,
+                    "stream {stream} from leg {from_leg} to {to}: {lost_ms} ms {lost}, past the \
+                     {fails_past_ms} ms a listener's loss fails at"
+                )
+            }
+            Failure::MediaUnaccounted { stream, from_leg, outcomes } => write!(
+                f,
+                "stream {stream} of leg {from_leg} came out of the run with {} where a stream an \
+                 endpoint was to play has one: judged, not played for a stated reason, or ended \
+                 before it was due",
+                match outcomes {
+                    0 => "no outcome".to_string(),
+                    n => format!("{n} outcomes"),
+                }
+            ),
         }
     }
 }

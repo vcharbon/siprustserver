@@ -74,12 +74,12 @@ export const layer = Layer.effect(
         if (!areSegments(asked.capture, asked.session, asked.cell)) {
           return yield* refused(`${asked.capture}/${asked.session}/${asked.cell} is no cell this site addresses`)
         }
-        const runDir = yield* RunDirs.runDirOf(path.join(triage.sessions, captureStem(asked.capture)), asked.session).pipe(
+        const cellDir = yield* RunDirs.cellDirIn(triage.sessions, captureStem(asked.capture), asked.session, asked.cell).pipe(
           Effect.provideService(FileSystem, fs),
           Effect.provideService(Path, path)
         )
-        const held = yield* fs.exists(path.join(runDir, asked.cell)).pipe(Effect.orElseSucceed(() => false))
-        return held ? runDir : yield* refused(`no cell ${asked.cell} under the run ${asked.session} of ${asked.capture}`)
+        if (cellDir === undefined) return yield* refused(`no cell ${asked.cell} under the run ${asked.session} of ${asked.capture}`)
+        return path.dirname(cellDir)
       })
 
     /** `asked` refused where the run row behind `runDir` keeps its cell as another case result or on another lane than the page says. */

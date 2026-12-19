@@ -254,6 +254,44 @@ export const RetransmitLadderRefused = failure("retransmit-ladder-refused", {
   detail: Schema.String
 })
 
+/**
+ * A leg claimed by arrival order in place of its position claim took an INVITE
+ * whose Request-URI user is not the user the document holds for its callee
+ * identity: the system dialled another party than the capture shows.
+ */
+export const DialledUserDiffers = failure("dialled-user-differs", {
+  leg: Schema.String,
+  identity: Schema.String,
+  captured: Schema.String,
+  dialled: Schema.String
+})
+
+/**
+ * A stream an endpoint played reached its listener short of more than the
+ * listener quality's failing threshold: cut at its start (`at_start`), or lost
+ * after it. `stream` indexes the document's `media.streams`; `to_leg` is absent
+ * where no endpoint heard it.
+ */
+export const MediaLost = failure("media-lost", {
+  stream: Schema.Int,
+  from_leg: Schema.String,
+  to_leg: Schema.optionalKey(Schema.String),
+  at_start: Schema.Boolean,
+  lost_ms: Schema.Int,
+  fails_past_ms: Schema.Int
+})
+
+/**
+ * A stream an endpoint was to play came out of the run with `outcomes`
+ * outcomes, where it has one: judged, not played for a stated reason, or ended
+ * before it was due. `stream` indexes the document's `media.streams`.
+ */
+export const MediaUnaccounted = failure("media-unaccounted", {
+  stream: Schema.Int,
+  from_leg: Schema.String,
+  outcomes: Schema.Int
+})
+
 /** One thing that went wrong: the site and the evidence, under its own tag. */
 export const Failure = Schema.Union([
   PlanRefused,
@@ -288,7 +326,10 @@ export const Failure = Schema.Union([
   EmissionNotPreserved,
   TimingOutOfTolerance,
   CallDirectiveUnplaced,
-  RetransmitLadderRefused
+  RetransmitLadderRefused,
+  DialledUserDiffers,
+  MediaLost,
+  MediaUnaccounted
 ])
 export type Failure = typeof Failure.Type
 
@@ -411,6 +452,26 @@ export const TimingNote = Schema.Struct({
 })
 export interface TimingNote extends Schema.Schema.Type<typeof TimingNote> {}
 
+/**
+ * One leg claimed by arrival order in place of a `ruri-pos` claim no number
+ * could bind: the Request-URI user the system dialled it at, against the user
+ * the document holds for its callee identity (what the capture showed that leg
+ * receive). Two users that differ also fail the run (`dialled-user-differs`).
+ */
+export const ArrivalClaim = Schema.Struct({
+  leg: Schema.String,
+  /** The callee identity the leg's attempt dials. */
+  identity: Schema.String,
+  /** The identity's observed user, read as a Request-URI user part reads. */
+  captured: Schema.String,
+  /** The Request-URI user part of the INVITE the leg took. */
+  dialled: Schema.String
+})
+export interface ArrivalClaim extends Schema.Schema.Type<typeof ArrivalClaim> {}
+
+/** Whether the system dialled the user the capture shows. */
+export const arrivalAgrees = (claim: ArrivalClaim): boolean => claim.captured === claim.dialled
+
 /** The run's verdict, as `verdict.json` in the run bundle. */
 export const RunVerdict = Schema.Struct({
   case: Schema.String,
@@ -428,6 +489,8 @@ export const RunVerdict = Schema.Struct({
   waived: Schema.optionalKey(Schema.Array(Waived)),
   retransmits: Schema.optionalKey(Schema.Array(RetransmitNote)),
   timings: Schema.optionalKey(Schema.Array(TimingNote)),
+  /** Every leg claimed by arrival order in place of its position claim, in the order the claims happened. */
+  arrival_claims: Schema.optionalKey(Schema.Array(ArrivalClaim)),
   /** What the lane states about how it ran the case, by name; echoed, never interpreted. */
   lane_facts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
 })

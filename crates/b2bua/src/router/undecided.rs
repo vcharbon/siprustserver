@@ -10,7 +10,8 @@
 //! the record states, asks nothing and refuses her the bare 503 (ADR-0070):
 //! the node cannot tell whether her 100 left, and a caller that heard none
 //! may have been failed over already; one inside it sends her a 100 before it
-//! asks. The
+//! asks. A re-ask on a node that does not hold the generation the call pinned
+//! asks nothing either: the bare 503, counted (ADR-0076 §6). The
 //! route's admit is numbered above every change the call reserved before, the
 //! counter having moved to its next epoch on the restore, so the limiter
 //! checks it net of what the key holds and counts the call once. A call whose
@@ -35,6 +36,7 @@ use tokio::time::Instant;
 use super::cancel_in_consult::consult_writing_its_cancel;
 use super::commit::commit_turn;
 use super::off_wire;
+use super::pinned::{Missing, TurnConfig};
 use super::turn_mark::TurnKind;
 use super::RouterCtx;
 use crate::caps::{hold, Checked, Gauge};
@@ -184,12 +186,19 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
     let owners = crate::store::envelope::owners(&ctx.relay_owner, topology.as_ref());
     // The INVITE as it arrived is in no record: a trace backfills its image.
     let wire = caller.image().to_vec();
-    let refused = budget.started_late() || budget.spent();
+    let (config, missing) = match ctx.config_of(&call) {
+        Ok(config) => (config, false),
+        Err(Missing) => (TurnConfig::Node(&ctx.config), true),
+    };
+    let refused = missing || budget.started_late() || budget.spent();
     let advertisement = &ctx.config.minted_final_advertisement;
     let on_sight = || {
         crate::initial_invite::refused_on_sight(&call, &caller, advertisement, now_ms).map(Box::new)
     };
-    let (handled, recorded) = if refused {
+    let (handled, recorded) = if missing {
+        ctx.metrics.bump_config_generation_missing();
+        (super::generation_missing::refused(ctx, call.clone(), &caller, now_ms), false)
+    } else if refused {
         (super::initial_turn::refused_unavailable(ctx, call.clone(), &caller, now_ms), false)
     } else if let Some(refused) = on_sight() {
         (*refused, false)
@@ -200,7 +209,9 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
             &caller,
             ctx.decision.as_ref(),
             &ctx.limiter,
-            &ctx.config,
+            #[cfg(feature = "media")]
+            crate::anchor::Anchoring::resumed(ctx),
+            &config,
             &owners,
             &mut turn,
             &ctx.services,
@@ -244,12 +255,8 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
         enforce(&ctx.obligations, &call, finalize(handled), now_ms, advertisement, &mut turn.notes);
     let closed = {
         let closed_ms = ctx.clock.now_ms();
-        let mut exec = ActionExecutor {
-            config: &ctx.config,
-            owners: &owners,
-            turn: &mut turn,
-            now_ms: closed_ms,
-        };
+        let mut exec =
+            ActionExecutor { config: &config, owners: &owners, turn: &mut turn, now_ms: closed_ms };
         close_turn(&ctx.rules, &TurnStart::unborn(), enforced, &mut exec)
     };
     let mut result =
@@ -259,7 +266,9 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
                 // The record as it stands now, a cancel the consult wrote included.
                 let safepoint = ctx.state.peek(call_ref);
                 super::notes::drain_discarded(ctx, &mut turn);
-                super::tripped::fail_turn(ctx, call_ref, None, tripped, safepoint, now_ms).await;
+                let fail =
+                    super::tripped::fail_turn(ctx, call_ref, None, tripped, safepoint, now_ms);
+                fail.await;
                 return;
             }
         };
@@ -308,3 +317,9 @@ async fn primary_wrote_since(ctx: &RouterCtx, call_ref: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod origin_tests;
+
+#[cfg(all(test, feature = "media"))]
+mod anchored_tests;

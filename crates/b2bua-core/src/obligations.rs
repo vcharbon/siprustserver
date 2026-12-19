@@ -72,7 +72,7 @@ pub struct ObligationSet {
 }
 
 impl ObligationSet {
-    /// The two core kinds, in this order: `LimiterObligations`,
+    /// The core kinds, in this order: `LimiterObligations` and
     /// [`CdrObligation`].
     pub fn core() -> Self {
         Self { kinds: vec![Box::new(LimiterObligations), Box::new(CdrObligation)] }

@@ -27,6 +27,8 @@ const cell = (dir: string): Cell => ({
   needs: [],
   dir,
   endpoints: ["alice", "bob"],
+  called: ["bob"],
+  planes: ["signalling"],
   egress: "bob"
 })
 

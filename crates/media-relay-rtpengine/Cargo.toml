@@ -1,0 +1,40 @@
+[package]
+name = "media-relay-rtpengine"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "An rtpengine relay as the B2BUA's media port (`b2bua::anchor::AnchorPort`), over its NG control protocol on UDP through `sip-net`'s network seam: an opening is an `offer` and an `answer` of a placeholder, each side's party an `answer`, a release a `delete`; every request retransmitted on a schedule under one cookie, a retry of an equal command given its cookie again; the names a `list` gives, refused when they may be cut; a typed per-session query; the listener of the relay's callback when it lets a session go on its own timer, on `http-net`'s transport seam, answering every request at once, taking a callback only from a listed source, confirming each by a query through a bounded queue before it reaches the worker's notice inbox."
+
+[package.metadata.purity]
+tier = "shell"
+
+[package.metadata.ha]
+side = "aware"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+b2bua = { path = "../b2bua", features = ["media"] }
+# The relay's callbacks heard on the host's HTTP transport seam.
+http-net = { path = "../http-net" }
+lock-poison = { path = "../lock-poison" }
+rtpengine-ng = { path = "../rtpengine-ng" }
+sip-net = { path = "../sip-net" }
+task-restart = { path = "../task-restart" }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# The anchored call through a real B2BUA, this port its media port.
+b2bua-harness = { path = "../b2bua-harness", features = ["media"] }
+# The listener served on the real transport, its peer address stated, and on the simulated fabric.
+http-net = { path = "../http-net", features = ["real"] }
+http-net-testkit = { path = "../http-net-testkit" }
+observe-testkit = { path = "../observe-testkit" }
+scenario-harness = { path = "../scenario-harness" }
+sip-net-testkit = { path = "../sip-net-testkit" }
+tokio = { workspace = true, features = ["test-util"] }

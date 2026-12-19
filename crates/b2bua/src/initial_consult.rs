@@ -14,7 +14,7 @@ use sip_message::SipRequest;
 use crate::config::B2buaConfig;
 use crate::decision::apply_route::apply_route;
 use crate::decision::route_fold::Routed;
-use crate::decision::{DeadlineDecisionEngine, NewCallResponse};
+use crate::decision::{DeadlineDecisionEngine, NewCallOrigin, NewCallResponse};
 use crate::effects::{HandlerEffects, HandlerResult};
 use crate::initial_invite::{build_request, setup_event, treatment, Initial};
 use crate::limiter::LimiterWorker;
@@ -57,14 +57,20 @@ pub enum Consulted {
 /// decision round trip, and the services seed at its reading once the route is
 /// applied, so a deadline a seed arms runs from the legs it dials. `budget`
 /// bounds every await of the consult and the failover chain behind it.
-/// `cancelled` reads whether the caller CANCELed the setup; it is read once,
-/// after the consult's last await.
+/// With the `media` feature, `anchor`, when the worker is given a media
+/// relay, grants a routed call its session before the route is applied, so
+/// the INVITE it dials names the relay (`anchor::allocated`). `cancelled`
+/// reads whether the caller CANCELed the setup; it is read once, after the
+/// consult's last await. `config` is what the call's turn reads, under its
+/// pin when it pins a generation; the decision is handed the pin itself and
+/// the INVITE's source, both from `call`'s record ([`NewCallOrigin::of`]).
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_initial_invite(
     mut call: Call,
     a_invite: &SipRequest,
     decision: &DeadlineDecisionEngine,
     limiter: &LimiterWorker,
+    #[cfg(feature = "media")] anchor: Option<crate::anchor::Anchoring<'_>>,
     config: &B2buaConfig,
     owners: &Owners,
     turn: &mut TurnScope,
@@ -86,7 +92,8 @@ pub async fn handle_initial_invite(
     let mut request_json = trace::intake::request_body(&call, &req);
 
     let sent_at_ms = clock.now_ms();
-    let response = decision.new_call_within(req, budget).await;
+    let origin = NewCallOrigin::of(&call);
+    let response = decision.new_call_within(origin, req, budget).await;
     let received_at_ms = clock.now_ms();
     if let Ok(NewCallResponse::Route(route)) = &response {
         // The route that turned the trace on arrived after its own request was
@@ -98,7 +105,10 @@ pub async fn handle_initial_invite(
     }
     trace::intake::record_new_call(&call, request_json, &response, sent_at_ms, received_at_ms);
 
-    let (applied, routed) = match treatment(call, response, a_invite, config, now_ms) {
+    let treated = treatment(call, response, a_invite, config, now_ms);
+    #[cfg(feature = "media")]
+    let treated = crate::anchor::allocated(anchor, treated, a_invite, config, now_ms, budget).await;
+    let (applied, routed) = match treated {
         Initial::Route { call, route } => {
             let applied = apply_route(
                 *call,

@@ -25,7 +25,8 @@ const hosted = (backendListen: string | undefined): LaneView.Hosted => ({
     description: "the lab SUT",
     lifecycle: "standing",
     ingress: "127.0.0.1:1",
-    endpoint_host: "127.0.0.1",
+    caller_host: "127.0.0.1",
+    called: { kind: "host", host: "127.0.0.1" },
     http_budget: { new_call_ms: 1000, follow_up_ms: 1000, transit_ms: 100 }
   }
 })

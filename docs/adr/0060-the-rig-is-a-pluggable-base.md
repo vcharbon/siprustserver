@@ -56,7 +56,9 @@ with a workspace, through one contract. Every seam is cut for a product the base
    RFC audit, the backend double, the in-process seam and every collector or judge answer their
    own. A collector or judge that fails or times out answers `not checkable`. A check the lane
    file states it does not make is `not checked` and decides nothing. The final status is
-   derived from the lines.
+   derived from the lines. A `stated` line, a difference the lane states, decides nothing: a
+   cell passing beside one passes with stated differences. A failure a delta rule its lane's
+   list accepts names is stated too.
 9. **Attachments are typed.** A file attached to a job, a batch or a cell has a kind: `log`,
    `records`, `diff`, `table`, `json`, `file` or `link`. The site renders each kind with one
    component. A pack ships no frontend code.
@@ -65,8 +67,9 @@ with a workspace, through one contract. Every seam is cut for a product the base
     only what differs. The workspace file defines collection levels that override the defaults
     for one job. Nothing overrides a collector marked `required`.
 11. **A lane is a SIP target and parts.** The base reads the target, the clock, the backend
-    mode, the pacing and the tags. Every other property is a part: a named file several lanes
-    may share, with a schema a pack or a workspace declares.
+    mode, the pacing, the tags and its stated differences (`[differences]`). Every other
+    property is a part: a named file several lanes may share, with a schema a pack or a
+    workspace declares.
 12. **On a simulated lane no external collector runs at cell scope.** A cell there is one
     process on a paused clock. Its verifications are in process, behind the registration seam.
 13. **The replay is a library with a registration seam.** A product registers what must be in
@@ -96,6 +99,9 @@ with a workspace, through one contract. Every seam is cut for a product the base
 - **A lane scope.** A job-scope collector runs once per part instance of the job's lanes.
 - **Splitting a product's shape ladder to share it.** Two shapes written here cost less.
 - **Waiting for records inside the call.** One slow source then delays every cell.
+- **The delta rules (ADR-0062) as a lane's header differences.** They name a confrontation's
+  probes, and a campaign cell names no flows document, so no header probe arises. Its shape
+  failures are classified by them where the pack and the lane name a list (ADR-0062 item 9).
 
 ## Consequences
 

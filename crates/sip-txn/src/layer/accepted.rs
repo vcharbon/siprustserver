@@ -15,6 +15,7 @@ use sip_net::parse_datagram;
 use sip_retransmit::Class;
 use tokio::time::Instant;
 
+use super::home::HomeId;
 use super::lifetime::Hold;
 use super::owner::Owner;
 use super::txn::{CancelWire, TxnRef, TxnState, MAX_DIALOGS};
@@ -77,33 +78,38 @@ impl Owner {
         self.settle_accepted(branch);
     }
 
-    /// Record `ack`, which the TU just sent to `dest` as `image`, on the dialog
-    /// of the Accepted INVITE client txn it acknowledges: one of its call's
-    /// (Via `cr`), on the same Call-ID, From-tag and CSeq number (§13.2.2.4),
-    /// under the ACK's To-tag. An ACK matching none is the TU's alone.
-    pub(super) fn note_tu_ack(&mut self, ack: &SipRequest, image: &Bytes, dest: SocketAddr) {
+    /// The branch and home of the Accepted INVITE client txn the TU's `ack`
+    /// acknowledges: one of its call's (Via `cr`), on the same Call-ID,
+    /// From-tag and CSeq number (§13.2.2.4). `None` for an ACK matching none,
+    /// the TU's alone.
+    pub(super) fn acknowledged_by_tu(&self, ack: &SipRequest) -> Option<(String, HomeId)> {
         let ViaMarks { call_ref, .. } = extract_via_custom_params(ack);
-        let Some(txns) = call_ref.as_deref().and_then(|cr| self.txn_index.get(cr)) else {
-            return;
-        };
+        let txns = call_ref.as_deref().and_then(|cr| self.txn_index.get(cr))?;
         let (call_id, from_tag) = (ack.call_id().as_str(), ack.from().tag().unwrap_or_default());
         let seq = ack.cseq().seq();
-        let Some(branch) = txns
-            .accepted
-            .iter()
-            .find(|b| {
-                self.clients.get(b).is_some_and(|t| {
+        txns.accepted.iter().find_map(|b| {
+            self.clients
+                .get(b)
+                .filter(|t| {
                     t.state == TxnState::Accepted
                         && t.call_id == call_id
                         && t.from_tag == from_tag
                         && t.cseq == seq
                 })
-            })
-            .map(str::to_string)
-        else {
-            return;
-        };
-        if let Some(dialog) = self.clients.get_mut(&branch).and_then(|t| t.dialog(ack.to().tag())) {
+                .map(|t| (b.to_string(), t.home))
+        })
+    }
+
+    /// Record `ack`, which the TU just sent to `dest` as `image`, on the dialog
+    /// of the Accepted INVITE client txn at `branch` it acknowledges, under
+    /// the ACK's To-tag.
+    pub(super) fn note_tu_ack(
+        &mut self,
+        branch: &str,
+        ack: &SipRequest,
+        (image, dest): (&Bytes, SocketAddr),
+    ) {
+        if let Some(dialog) = self.clients.get_mut(branch).and_then(|t| t.dialog(ack.to().tag())) {
             dialog.ack = Some((image.clone(), dest));
         }
     }

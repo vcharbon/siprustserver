@@ -1,5 +1,6 @@
 //! `X-Readiness` and `X-Incarnation`: what a worker states about itself on its
-//! answer to a peer proxy's out-of-dialog OPTIONS (ADR-0050 §2).
+//! answer to a peer proxy's out-of-dialog OPTIONS (ADR-0050 §2), beside the
+//! name of the `X-Overload` load it states there.
 //!
 //! ```text
 //! X-Readiness: new=accept
@@ -19,6 +20,9 @@ use crate::types::SipResponse;
 pub const X_READINESS: &str = "X-Readiness";
 /// The wire name of the process boot generation header.
 pub const X_INCARNATION: &str = "X-Incarnation";
+/// The wire name of the load a worker states beside them, its `(elu, gc,
+/// adm)` triple, whose value a peer proxy's load observer reads.
+pub const X_OVERLOAD: &str = "X-Overload";
 
 /// Whether a worker takes a new call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

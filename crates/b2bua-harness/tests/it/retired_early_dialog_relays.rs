@@ -6,6 +6,7 @@
 //! never another dialog's transaction carrying the same CSeq, never the
 //! answered session's description state, and never nothing at call end.
 
+use b2bua::config::{LegOrigin, OwnedOrigin};
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::{Harness, Party, ServerTxn};
 use sip_message::generators::InDialogMethod;
@@ -306,17 +307,43 @@ fn o_version(body: &[u8]) -> u64 {
     o.split_whitespace().nth(2).and_then(|v| v.parse().ok()).expect("a session version")
 }
 
+/// The `o=` identity of `body`: its username, sess-id, nettype, addrtype and
+/// address (RFC 4566 §5.2).
+fn o_identity(body: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(body);
+    let o = text.lines().find_map(|l| l.strip_prefix("o=")).expect("an o= line");
+    o.split_whitespace().enumerate().filter(|(i, _)| *i != 2).map(|(_, f)| f.to_string()).collect()
+}
+
 /// RFC 3264 §8 in the answered dialog: a losing fork's description, relayed
 /// to the caller as its answer to her UPDATE in that fork's retired dialog,
 /// is no description of the answered session — the next one she gets there
 /// is one version above the answer's.
 #[tokio::test(start_paused = true)]
 async fn a_retired_relays_description_leaves_the_answered_session_alone() {
-    let h = Harness::with_transit_delay("b2bua-retired-relay-description", 1);
-    let alice = h.agent("alice", "127.0.0.1:7348").await;
-    let bob = h.agent("bob", "127.0.0.1:7349").await;
-    let b2bua =
-        B2buaSut::route_all_to("127.0.0.1", 7349).start(&h, "b2bua", "127.0.0.1:7350").await;
+    retired_relays_description("b2bua-retired-relay-description", [7348, 7349, 7350], false).await;
+}
+
+/// Under an owned origin the retired dialog keeps the origin this stack owns
+/// there: the losing fork's answer reaches the caller in the identity fork
+/// 2's 183 stated, one version up (RFC 3264 §8), and the answered session
+/// moves no more than by default.
+#[tokio::test(start_paused = true)]
+async fn under_an_owned_origin_a_retired_relays_description_continues_its_dialogs_origin() {
+    retired_relays_description("b2bua-retired-relay-description-owned", [7354, 7355, 7356], true)
+        .await;
+}
+
+async fn retired_relays_description(name: &str, ports: [u16; 3], owned: bool) {
+    let h = Harness::with_transit_delay(name, 1);
+    let alice = h.agent("alice", &format!("127.0.0.1:{}", ports[0])).await;
+    let bob = h.agent("bob", &format!("127.0.0.1:{}", ports[1])).await;
+    let sut = B2buaSut::route_all_to("127.0.0.1", ports[1]);
+    let sut = match owned {
+        true => sut.tune(|c| c.leg_origin = LegOrigin::Owned(OwnedOrigin::default())),
+        false => sut,
+    };
+    let b2bua = sut.start(&h, "b2bua", &format!("127.0.0.1:{}", ports[2])).await;
 
     let mut call = alice
         .invite(&bob)
@@ -362,7 +389,11 @@ async fn a_retired_relays_description_leaves_the_answered_session_alone() {
     bob.receive("ACK").await;
 
     at_fork2.respond(200, "OK").with_sdp(F2_REANSWER).await;
-    update.expect(200).await;
+    let reanswered = update.expect(200).await;
+    if owned {
+        assert_eq!(o_identity(reanswered.body()), o_identity(p183.body()), "fork 2's identity");
+        assert_eq!(o_version(reanswered.body()), o_version(p183.body()) + 1, "one version up");
+    }
 
     let mut fork1 = uas.dialog();
     let mut reinvite = fork1.request(InDialogMethod::Invite, Some(F1_REOFFER)).await;

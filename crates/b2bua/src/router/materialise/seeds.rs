@@ -46,7 +46,7 @@ use b2bua_sdk::event::CallEvent;
 use call::{Call, Dialog, Leg, RequestRecord, RetainedEmission, SentRequest, Unacked2xx};
 use sip_message::generators::{generate_cancel, InviteClientTransactionHandle};
 use sip_message::header::{same_branch, SentBy, Via};
-use sip_message::{SipHeader, SipMessage, SipRequest, SipResponse, SipStr};
+use sip_message::{SipMessage, SipRequest, SipResponse, SipStr};
 use sip_txn::{ServerTxnKey, TxnSeed};
 
 use super::received_request::rebuild_received_request;
@@ -203,7 +203,10 @@ fn dialog_creating_seed(
     // no provisional and sends the INVITE once, which the callee answers with
     // its latest provisional, releasing the CANCEL, or with its final, which
     // ends the transaction with the CANCEL unsent (§17.2.1).
-    let cancel = dialled.cancel_sent.then_some(dialled.cancel_headers.as_slice());
+    let cancel = dialled.cancel_sent.then(|| match &dialled.cancel_image {
+        Some(image) => HeldCancel::Sent(image),
+        None => HeldCancel::Rebuilt,
+    });
     let provisional = !leg.dialogs.is_empty() && cancel.is_none();
     client_seed(record.sent.as_ref()?, provisional, cancel, reads)
 }
@@ -237,8 +240,8 @@ fn rejected_seed_reading(leg: &Leg, reads: &ImageReads) -> Option<TxnSeed> {
 /// final yet. A re-INVITE records no provisional, and carries the newest
 /// earlier ACK its record keeps (the older ones are record state the rules
 /// read), and the CANCEL its originator's CANCEL relayed
-/// (`cancel_relayed`, ADR-0065), held until a provisional as the dialling
-/// INVITE's is (RFC 3261 §9.1).
+/// (`cancel_relayed`, ADR-0065), as it left, held until a provisional as the
+/// dialling INVITE's is (RFC 3261 §9.1).
 fn sent_invite_seed(
     leg: &Leg,
     dialog: &Dialog,
@@ -251,7 +254,10 @@ fn sent_invite_seed(
     if !(initial_in_flight || round_open) {
         return None;
     }
-    let cancel = (round_open && record.cancel_relayed).then_some(&[][..]);
+    let cancel = (round_open && record.cancel_relayed).then(|| match &record.cancel_image {
+        Some(image) => HeldCancel::Sent(image),
+        None => HeldCancel::Rebuilt,
+    });
     let provisional = initial_in_flight && !leg.dialogs.is_empty() && cancel.is_none();
     let mut seed = client_seed(sent, provisional, cancel, reads)?;
     if let TxnSeed::ClientInvite { ack_ahead, .. } = &mut seed {
@@ -416,38 +422,53 @@ pub(super) fn pending_via(p: &RequestRecord) -> Option<Via> {
     Via::first_of_line(&SipStr::owned(top_via)).ok()
 }
 
+/// The CANCEL of an INVITE the record says was sent, as a client seed holds
+/// it until a provisional (RFC 3261 §9.1).
+#[derive(Clone, Copy)]
+enum HeldCancel<'a> {
+    /// The CANCEL as it left (§17.1.2.2: a retransmission is the request it
+    /// repeats).
+    Sent(&'a [u8]),
+    /// The CANCEL rebuilt from the INVITE, stating nothing beyond what it
+    /// echoes: the record holds none as it left.
+    Rebuilt,
+}
+
 /// The client seed of the INVITE `sent`: the INVITE as it left, the wire
 /// destination it was sent to, whether the record holds a provisional for it,
-/// and the CANCEL of it the record says was sent, rebuilt stating `cancel`'s
-/// headers (RFC 3261 §9.1). `None` where the image or destination does not
-/// read, or the CANCEL does not rebuild — nothing can be rebuilt from it.
+/// and the CANCEL of it the record says was sent (RFC 3261 §9.1), rebuilt
+/// where its image does not read ([`ImageReads::held_cancel`]). `None` where
+/// the INVITE's image or destination does not read, or the CANCEL does not
+/// rebuild: nothing can be rebuilt from it.
 fn client_seed(
     sent: &SentRequest,
     provisional: bool,
-    cancel: Option<&[(String, String)]>,
+    cancel: Option<HeldCancel<'_>>,
     reads: &ImageReads,
 ) -> Option<TxnSeed> {
     let invite = parse_request(&sent.image, reads)?;
     let dest = sip_net::ip_socket_addr(&sent.destination.host, sent.destination.port)?;
-    let cancel = cancel.map(|stated| {
-        let stated: Vec<SipHeader> = stated
-            .iter()
-            .map(|(name, value)| SipHeader {
-                name: name.clone().into(),
-                value: value.clone().into(),
-            })
-            .collect();
-        generate_cancel(&InviteClientTransactionHandle { original_invite: invite.clone() }, &stated)
-            .map(Box::new)
-    });
-    let cancel = cancel
-        .transpose()
+    let cancel = match cancel {
+        None => None,
+        Some(HeldCancel::Sent(image)) => match reads.held_cancel(image) {
+            Some(cancel) => Some(Box::new(cancel)),
+            None => Some(Box::new(rebuilt_cancel(&invite)?)),
+        },
+        Some(HeldCancel::Rebuilt) => Some(Box::new(rebuilt_cancel(&invite)?)),
+    };
+    Some(TxnSeed::ClientInvite { invite, dest, provisional, cancel, ack_ahead: None })
+}
+
+/// The CANCEL of `invite` echoing what §9.1 has it echo and stating nothing
+/// more; `None`, warned, where it makes no message.
+fn rebuilt_cancel(invite: &SipRequest) -> Option<SipRequest> {
+    let handle = InviteClientTransactionHandle { original_invite: invite.clone() };
+    generate_cancel(&handle, &[])
         .inspect_err(|e| {
             tracing::warn!(call_id = %invite.call_id(), error = %e,
                 "client transaction not seeded: its CANCEL makes no message");
         })
-        .ok()?;
-    Some(TxnSeed::ClientInvite { invite, dest, provisional, cancel, ack_ahead: None })
+        .ok()
 }
 
 /// The server seed for a relayed INVITE pending on one of `leg`'s dialogs:

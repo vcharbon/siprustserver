@@ -45,6 +45,9 @@ pub enum CorrelationStamp {
     /// The token IS the INVITE's Call-ID. Requires a SUT whose originated legs
     /// carry a Call-ID derived from it by a fixed rule.
     CallId,
+    /// Dial the token as the Request-URI user (`sip:<token>@<callee>`): the
+    /// number the SUT routes on and keeps, whatever it does to the To.
+    RuriUser,
 }
 
 /// The per-call **core identity** overrides — the load-side twin of the e2e
@@ -309,6 +312,7 @@ impl<'a> CallEnv<'a> {
         // applies AFTER `apply_core` on the builder; eager form: override here).
         let mut headers = Vec::new();
         let mut to = self.core.to.clone();
+        let mut ruri = self.core.ruri.clone();
         let mut call_id = None;
         match &self.stamp {
             CorrelationStamp::Header { name, value } => {
@@ -319,6 +323,9 @@ impl<'a> CallEnv<'a> {
             }
             CorrelationStamp::FromUser => {}
             CorrelationStamp::CallId => call_id = Some(self.token.clone()),
+            CorrelationStamp::RuriUser => {
+                ruri = Some(format!("sip:{}@{}", self.token, self.bob.addr()));
+            }
         }
         if self.emergency {
             headers.push(("Resource-Priority".to_string(), "esnet.0".to_string()));
@@ -328,7 +335,7 @@ impl<'a> CallEnv<'a> {
             via: self.via,
             from: self.core.from.clone(),
             to,
-            ruri: self.core.ruri.clone(),
+            ruri,
             call_id,
             headers,
             rewrite: self.egress.rewrite_with_no_answer(&targets, no_answer_ms),

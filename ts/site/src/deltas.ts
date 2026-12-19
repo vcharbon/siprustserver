@@ -162,7 +162,7 @@ export const layer = Layer.effect(
 
     const sheet = Effect.fn("Deltas.sheet")(function*(request: QueueRequest) {
       const started = Date.now()
-      const scope = scopeOf(request.scope)
+      const scope = scopeOf(request.scope, config.triage?.scope)
       const lane = request.lane ?? config.triage?.lane ?? ""
       const empty = (detail: string): DeltaSheet => ({
         available: false,
@@ -177,7 +177,7 @@ export const layer = Layer.effect(
         lines: []
       })
       if (config.triage === undefined) return empty(`no "triage" block in ${config.configPath}`)
-      const listed = yield* calls.queue(lane, queryOf(request), 0).pipe(
+      const listed = yield* calls.queue(lane, queryOf(request, config.triage.scope), 0).pipe(
         Effect.map((queue) => ({ queue, problem: undefined as string | undefined })),
         Effect.catch((cause) => Effect.succeed({ queue: undefined, problem: String(cause) }))
       )

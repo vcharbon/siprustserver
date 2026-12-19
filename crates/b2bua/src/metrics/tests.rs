@@ -23,6 +23,21 @@ fn unroutable_series_are_published_at_zero_from_startup() {
     assert!(txt.contains("b2bua_unroutable_internal_total{event=\"timeout\",method=\"OPTIONS\"} 0"));
 }
 
+/// Every reason a leg is not dialled for is a series of its own, at 0 from
+/// the start and counted on it alone.
+#[test]
+fn each_reason_a_leg_is_not_dialled_for_is_its_own_series() {
+    use b2bua_core::rules::relay::PastBound;
+    let m = B2buaMetrics::new();
+    for past in PastBound::ALL {
+        let series = format!("b2bua_legs_not_dialled_total{{reason=\"{}\"}}", past.label());
+        assert!(m.prometheus_text().contains(&format!("{series} 0\n")), "{series}");
+        m.record_leg_not_dialled(past);
+        assert_eq!(m.legs_not_dialled_of(past), 1, "{series}");
+        assert!(m.prometheus_text().contains(&format!("{series} 1\n")), "{series}");
+    }
+}
+
 #[test]
 fn unroutable_classes_render_apart() {
     let m = B2buaMetrics::new();

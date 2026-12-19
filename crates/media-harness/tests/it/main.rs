@@ -6,4 +6,9 @@
 //! `cargo nextest run --workspace -E 'package(=media-harness) & binary(it)' <module>::`.
 
 mod audio_comparator;
+mod compare;
+mod frame_location;
 mod media_e2e;
+mod negotiate;
+mod reoriginated;
+mod send_ledger;

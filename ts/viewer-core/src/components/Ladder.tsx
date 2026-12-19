@@ -1,10 +1,16 @@
-/** The ladder renderer: a layout model drawn as SVG. Geometry comes in; this file only draws. */
+/**
+ * The ladder renderer: a layout model drawn as SVG. Geometry comes in; this
+ * file only draws. A run's streams, where the layout holds them, are drawn
+ * under the arrows (`MediaRows`).
+ */
 import type { JSX } from "react"
 import { callSlotClass } from "../layout/calls.ts"
 import type { DialogTag } from "../layout/dialogs.ts"
 import type { Block, BlockBranch, LadderLayout, LadderEvent, Lifeline, MessageEvent } from "../layout/model.ts"
 import { isMessageEvent } from "../layout/model.ts"
+import { besideX } from "../layout/beside.ts"
 import { decorationBadges } from "./decoration-text.ts"
+import { MediaRows } from "./MediaRows.tsx"
 
 export type EventStatus = "matched" | "missing" | "extra"
 
@@ -33,6 +39,9 @@ export interface LadderProps {
   readonly marksById?: Readonly<Record<string, LadderMark>> | undefined
 }
 
+/** Where a lifeline's line starts, under its head. */
+const LIFELINE_TOP = 64
+
 /** Calls are tinted only where there is more than one to tell apart. */
 const callTint = (layout: LadderLayout, slot: number | undefined): string =>
   layout.calls.length > 1 && slot !== undefined ? ` fv-tinted ${callSlotClass(slot)}` : ""
@@ -41,7 +50,7 @@ const LifelineHead = (
   { lifeline, height, tint }: { lifeline: Lifeline; height: number; tint: string }
 ): JSX.Element => (
   <g className={`fv-lifeline fv-lifeline-${lifeline.kind}${tint}`}>
-    <line x1={lifeline.x} x2={lifeline.x} y1={64} y2={height - 8} className="fv-lifeline-line" />
+    <line x1={lifeline.x} x2={lifeline.x} y1={LIFELINE_TOP} y2={height - 8} className="fv-lifeline-line" />
     <rect x={lifeline.x - 78} y={12} width={156} height={44} rx={6} className="fv-lifeline-box" />
     <text x={lifeline.x} y={30} className="fv-lifeline-label">{lifeline.label}</text>
     <text x={lifeline.x} y={44} className="fv-lifeline-sub">
@@ -285,7 +294,7 @@ const MarkBand = (
 ): JSX.Element => (
   <g className={`fv-mark fv-mark-${mark.tone}`}>
     <rect x={0} y={event.y - 19} width={layout.width} height={38} className="fv-mark-band" />
-    <text x={Math.max(event.x1, event.x2) + 12} y={event.y + 17} className="fv-mark-label">
+    <text x={besideX(layout, Math.max(event.x1, event.x2))} y={event.y + 17} className="fv-mark-label">
       {mark.text}
       <title>{mark.title}</title>
     </text>
@@ -341,7 +350,7 @@ const Arrow = (
         ].filter(Boolean).join(" · ")}
       </text>
       {badges.length > 0 && (
-        <text x={Math.max(event.x1, event.x2) + 12} y={event.y + 4} className="fv-arrow-badges">
+        <text x={besideX(layout, Math.max(event.x1, event.x2))} y={event.y + 4} className="fv-arrow-badges">
           {badges.map((badge) => badge.text).join("  ")}
           <title>{badges.map((badge) => `${badge.text}: ${badge.title}`).join("\n")}</title>
         </text>
@@ -408,6 +417,7 @@ export const Ladder = (
         padding={layout.options.sectionPadding}
       />
     ))}
+    {layout.media !== undefined && <MediaRows media={layout.media} top={LIFELINE_TOP} height={layout.height} />}
     {layout.events.map((event) =>
       isMessageEvent(event)
         ? (

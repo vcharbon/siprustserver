@@ -9,18 +9,20 @@
 //! Each instance mints a NONCE the stack folds into every dialog identity, so
 //! two instances of one plan never collide (§14, "compile once, run many").
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pivot_schema::bundle::{
-    Abandoned, CheckDisposition, Failure, Informative, RetransmitNote, RunConfig, RunVerdict,
-    TimingNote, Waived,
+    Abandoned, ArrivalClaim, CheckDisposition, Failure, Informative, RetransmitNote, RunConfig,
+    RunVerdict, TimingNote, Waived,
 };
 use pivot_schema::known_bug::KnownBug;
-use pivot_schema::placement::ClaimBy;
+use pivot_schema::placement::{Actor, ClaimBy, Direction, Leg};
+use sip_message::header::Uri;
+use sip_message::SipStr;
 
 use crate::background::{Background, Policy};
-use crate::claim::{Candidate, ClaimError, ClaimIndex};
+use crate::claim::{Candidate, Captured, ClaimError, ClaimIndex};
 use crate::cursor::Cursor;
 use crate::gate::Inbound;
 use crate::plan::Plan;
@@ -186,13 +188,42 @@ impl<'p> Instance<'p> {
     }
 
     /// Deliver an inbound INVITE to the claim table: which leg owns it.
+    ///
+    /// A leg claimed by arrival in place of its position claim is noted in the
+    /// verdict with the user `ruri_user` names against the capture's, and a
+    /// user that differs fails the run ([`Failure::DialledUserDiffers`]); the
+    /// leg takes the INVITE either way, so the run completes the call. The two
+    /// users compare exactly as [`Uri::user_identity`] reads them, which keeps
+    /// an escaped unreserved character as written: `%31` and `1` differ.
     pub fn claim(
         &mut self,
         endpoint: &str,
         ruri_user: &str,
         inbound: &Inbound,
     ) -> Result<String, ClaimError> {
-        self.claims.claim(endpoint, ruri_user, inbound)
+        let leg = self.claims.claim(endpoint, ruri_user, inbound)?;
+        if let Some(captured) = self.claims.captured(&leg).cloned() {
+            self.check_dialled_user(&leg, captured, ruri_user);
+        }
+        Ok(leg)
+    }
+
+    fn check_dialled_user(&mut self, leg: &str, captured: Captured, ruri_user: &str) {
+        let note = ArrivalClaim {
+            leg: leg.to_string(),
+            identity: captured.identity,
+            captured: captured.user,
+            dialled: ruri_user.to_string(),
+        };
+        if !note.agrees() {
+            self.fail(Failure::DialledUserDiffers {
+                leg: note.leg.clone(),
+                identity: note.identity.clone(),
+                captured: note.captured.clone(),
+                dialled: note.dialled.clone(),
+            });
+        }
+        self.verdict.arrival_claims.push(note);
     }
 
     /// Count one message the background policy at `index` answered.
@@ -272,27 +303,76 @@ impl<'p> Instance<'p> {
 }
 
 /// One claim candidate per leg an actor RECEIVES on, in document order.
+///
+/// A receiving actor the document leaves claim-less is claimed by arrival
+/// order. So is a `ruri-pos` claim on the only receiving leg of its endpoint
+/// that [`captured_in_place_of_position`] answers for: the one initial INVITE
+/// that reaches that endpoint is that leg's, and the user it was dialled at is
+/// checked against the capture's. Every other `ruri-pos` claim the lane left
+/// unbound refuses before the run dials.
 fn claim_candidates(plan: &Plan, config: &RunConfig) -> Vec<Candidate> {
+    let receiving: Vec<(usize, &Leg, &Actor)> = plan
+        .document()
+        .legs
+        .iter()
+        .enumerate()
+        .filter(|(_, leg)| leg.dir == Direction::In)
+        .filter_map(|(order, leg)| Some((order, leg, plan.actor(&leg.actor)?)))
+        .collect();
+    let mut per_endpoint: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, _, actor) in &receiving {
+        *per_endpoint.entry(actor.endpoint.as_str()).or_default() += 1;
+    }
     let mut out = Vec::new();
-    for (order, leg) in plan.document().legs.iter().enumerate() {
-        if leg.dir != pivot_schema::placement::Direction::In {
-            continue;
-        }
-        let Some(actor) = plan.actor(&leg.actor) else { continue };
-        // A receiving actor the document leaves claim-less falls back to arrival
-        // order — the last-resort rule, stated rather than guessed at.
-        let by = actor.claim.map(|c| c.by).unwrap_or(ClaimBy::ArrivalOrder);
-        let numbers = callee_numbers(plan, config, &leg.id);
+    for (order, leg, actor) in receiving {
+        let declared = actor.claim.map(|c| c.by).unwrap_or(ClaimBy::ArrivalOrder);
+        let sole = per_endpoint.get(actor.endpoint.as_str()) == Some(&1);
+        let captured = (declared == ClaimBy::RuriPos && sole)
+            .then(|| captured_in_place_of_position(plan, config, &leg.id))
+            .flatten();
+        let by = if captured.is_some() { ClaimBy::ArrivalOrder } else { declared };
         out.push(Candidate {
             leg: leg.id.clone(),
             actor: actor.id.clone(),
             endpoint: actor.endpoint.clone(),
             by,
-            numbers,
+            numbers: callee_numbers(plan, config, &leg.id),
             order,
+            captured,
         });
     }
     out
+}
+
+/// The party a `ruri-pos` claim on `leg`, the only receiving leg of its
+/// endpoint, is claimed by arrival in place of: where the lane binds no number at all
+/// (no identity, no claim number) and the leg's callee identity declares no
+/// dial form, is of kind `unknown` and holds the user the capture observed,
+/// as a neutral cut writes a party it classifies under no numbering plan.
+/// `None` leaves the claim by position.
+fn captured_in_place_of_position(plan: &Plan, config: &RunConfig, leg: &str) -> Option<Captured> {
+    if !config.identities.is_empty() || !config.claim_numbers.is_empty() {
+        return None;
+    }
+    let name = callee_identity(plan, leg)?;
+    let identity = plan.document().identities.iter().find(|identity| identity.name == name)?;
+    let observed = identity.observed.as_deref().filter(|user| !user.is_empty())?;
+    let unclassified = identity.kind == UNCLASSIFIED && identity.forms.is_empty();
+    unclassified.then(|| Captured { identity: name, user: as_request_uri_user(observed) })
+}
+
+/// The identity kind a cut writes for a party no numbering plan classifies:
+/// its `observed` is the Request-URI user part the capture carried.
+const UNCLASSIFIED: &str = "unknown";
+
+/// `user` as the Request-URI user part of an INVITE dialled at it reads
+/// ([`Uri::user_identity`]), so the capture's user and the dialled one compare
+/// under one reading; a user no URI carries stays as written.
+fn as_request_uri_user(user: &str) -> String {
+    Uri::parse(&SipStr::from(format!("sip:{user}@capture.invalid")))
+        .ok()
+        .and_then(|uri| uri.user_identity())
+        .unwrap_or_else(|| user.to_string())
 }
 
 /// A fresh dialog-identity nonce. Wall time plus a process counter: the counter

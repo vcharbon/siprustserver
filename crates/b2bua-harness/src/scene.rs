@@ -32,6 +32,10 @@ pub const B2BUA_PORT: u16 = 5080;
 /// s.finish().await;                              // reaped check + RFC gate + render
 /// ```
 ///
+/// A call whose parties talk is `s.call().with_media().establish()`: each
+/// says its own clip from the answer to the BYE, and `finish` judges what
+/// each heard and the media rules ([`callflow::Call::with_media`]).
+///
 /// [`finish`](Self::finish) settles the SUT and runs
 /// [`B2buaSut::assert_fully_reaped`]: a call the scenario left up, or a
 /// limiter hold never released, fails the test. A scenario that leaves
@@ -92,6 +96,13 @@ impl B2buaScene {
     /// `callflow::establish(&self.alice, &self.bob, self.b2bua.addr)`.
     pub async fn establish(&self) -> Dialog {
         callflow::establish(&self.alice, &self.bob, self.b2bua.addr).await
+    }
+
+    /// The canonical call (alice → b2bua → bob) as a builder, for its
+    /// variants: `s.call().with_media().establish()` is the call whose
+    /// parties talk, judged at [`finish`](Self::finish).
+    pub fn call(&self) -> callflow::Call<'_> {
+        callflow::Call::new(&self.alice, &self.bob, self.b2bua.addr)
     }
 
     /// Tear the call down (alice BYE / bob 200). Equivalent to

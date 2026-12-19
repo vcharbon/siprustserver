@@ -339,10 +339,12 @@ impl DialogJudge {
 /// same rule, naming that party, on the method it names if any, a request
 /// ending its subscription when it asks for one. A dialog
 /// verdict is a finding against the SUT, so a waiver naming no party covers
-/// none.
+/// none, and one narrowed to a media kind or stream covers none.
 pub fn covers(w: &WaiverScope, party: &str, v: &DialogVerdict) -> bool {
     w.rule == v.rule()
         && w.position.is_none()
+        && w.kind.is_none()
+        && w.ssrc.is_none()
         && w.party.as_deref() == Some(party)
         && w.method.as_deref().is_none_or(|m| m == v.method)
         && (!w.terminating || v.terminating)

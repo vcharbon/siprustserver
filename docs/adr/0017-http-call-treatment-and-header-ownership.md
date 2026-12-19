@@ -60,7 +60,8 @@ or the core engine. For a normal service:
 
 Structural rewrites (From/To URI) go through typed identity fields (`new_from`, `new_to`), never
 the flat map. The map only appends and removes headers neither structural nor bound. Tags are
-never HTTP-settable.
+never HTTP-settable. An embedder's rewrite point (ADR-0078) edits after both, only headers a
+built message takes (`Restatement::Free`).
 
 A non-structural header neither party states has a third source, at the bottom of the precedence
 ladder. A final that answers a `/call/failure` consult also carries that consult's failing b-leg
@@ -68,13 +69,15 @@ final's relayable headers (`generators::relayable_headers`, response scope: cred
 negotiation and a privacy-concealed identity stay withheld). Per name: explicit `update_headers`
 (set or removal) > decision-typed fields > relayed from the failing peer's final > core-authored
 structural. The decision layer never needs to echo the `sip_headers` it was shown on
-`/call/failure`, since silence lets the peer's statement travel.
+`/call/failure`, since silence lets the peer's statement travel; a reject may withhold it
+(`FailedPeerHeaders::Withheld`, appendix).
 
 The image is scoped to the consult in flight, and that scope is the invariant. Every consult
 restates it, empty when the failure drew no peer final (a ring deadline, a transaction timeout).
-A final that answers something else (a setup deadline, a capacity refusal, a media-service
-failure, a refused redirect) carries none of it, so a superseded attempt's `Warning` and
-`Retry-After` never diagnose a peer that was not contacted.
+A final the stack mints with a status of its own (a setup deadline, a capacity refusal, a
+media-service failure, a refused redirect, the message cap, a missing generation) carries none of
+it, so a superseded attempt's `Warning` never diagnoses a peer that was not contacted. An
+embedder that registers the announcement service, or answers the consult `Refused`, restates it.
 
 No allow-list filters the image, so a decision-authored final restates the failing peer's
 `Server` and its `Allow`, though the a-face responder is this stack, which states no `Server` of
@@ -108,13 +111,13 @@ deserialize the full body, context included.
   exists.
 - **Multiple `Reason` headers** (RFC 3326 allows SIP + Q.850 rows): the flat `update_headers` map
   (`BTreeMap<String, Option<String>>`) carries one value per name, so a single `Reason` is
-  expressible. The response generator's `extra_headers: Vec` permits duplicates, so a typed
-  `reason: Vec<...>` field can lift this without a wire change.
+  expressible.
 - **302 Contact ordering**: `contacts` is an ordered `Vec<{uri, q, params}>`, rendered in list
-  order as `<uri>;q=…;params…` (RFC 3261 §20.10: the URI inside the brackets, `expires` and every
-  other contact-param after them), with no platform reordering (the q-value is advisory for the
+  order as `<uri>;q=…;params…`, with no platform reordering (the q-value is advisory for the
   caller).
 - **Redirect mid-reroute**: a `call_failure` hop may return `Redirect`, abandoning the hunt.
+
+Detail: [appendix, Edge-case defaults](appendix/0017-http-call-treatment-and-header-ownership.md#edge-case-defaults).
 
 ## Considered alternatives
 

@@ -6,13 +6,15 @@
 //!
 //! Precedence at every mint point, most specific first: an explicit header
 //! update carried on the message (a decision's `header_updates`, a firing
-//! rule's own `Allow`/`Supported`) beats the call's declared set for that face,
-//! which beats the set RELAYED from the peer (RFC 3261 §16.6, [`relaying`]),
+//! rule's own `Allow`/`Supported`) beats the call's declared set for that
+//! message's kind on that face, which beats the face's declared set, which
+//! beats the set RELAYED from the peer (RFC 3261 §16.6, [`relaying`]),
 //! and where nothing was declared and nothing was received the face states
 //! NO line. A re-INVITE the stack originates has no peer message to relay
-//! from: on a leg it dialled, its `Accept` restates the one the dialling
-//! INVITE stated as it left, edits applied ([`for_reinvite`]), and toward the
-//! originator it states none. An advertisement is a claim about the party that makes it: a
+//! from: its `Accept` is the declared one; else, on a leg it dialled, it
+//! restates the one the dialling INVITE stated as it left, edits applied
+//! ([`for_reinvite`]), and toward the originator it states none. An
+//! advertisement is a claim about the party that makes it: a
 //! back-to-back UA relays the peer's verbatim and never widens, narrows or
 //! invents one, and what a peer left unsaid stays unsaid. The one claim the
 //! stack states on its own behalf is an extension it exercises itself: an
@@ -31,92 +33,120 @@
 //! the messages that carry one, the relayed requests, drop it (see
 //! [`declared_advert_headers`]).
 //!
-//! The halves resolve independently — an undeclared `Allow` is relayed while
-//! a declared `Supported` narrows the option tags — and an empty declared half
-//! advertises the empty set rather than nothing.
+//! A declared set is stated on the INVITEs the stack mints or relays (the
+//! dialled INVITE, a re-INVITE) and on the 2xx to an INVITE; a kind naming
+//! any other message is left out where the call's features are folded
+//! ([`can_advertise`], [`crate::rules::kinds_held`]).
 //!
-//! A DECLARED set is read through the token grammar, so nothing it states can
-//! reach the wire as anything but option tags. An explicit `header_updates`
+//! The halves resolve independently — an undeclared `Allow` is relayed while
+//! a declared `Supported` narrows the option tags, a kind's `Supported` stands
+//! beside the face's `Allow` — and an empty declared half advertises the empty
+//! set rather than nothing.
+//!
+//! A DECLARED set is read through the token and media-range grammars, so
+//! nothing it states can reach the wire as anything but option tags, methods
+//! and media ranges. An explicit `header_updates`
 //! line is not: it states its own bytes verbatim, and the decision layer owns
 //! their well-formedness.
 
-use call::features::{AdvertisedCapabilities, FeatureActivations, RelayFirst18xStrategy};
+use call::features::{
+    AdvertisedCapabilities, FeatureActivations, KindAdvertisement, RelayFirst18xStrategy,
+};
+use call::message_kind::MessageKind;
+pub use call::message_kind::{Face, SentMessage};
 use call::{Call, LegKind};
 use sip_message::generators::CapabilitySet;
-use sip_message::header::{Allow, HeaderName, Supported};
+use sip_message::header::{AcceptRange, Allow, HeaderName, HeaderValue, Supported};
 use sip_message::{SipHeader, SipRequest, SipStr};
 
-/// The face of the back-to-back UA an advertisement is emitted on. The two are
-/// declared independently, so a bridge between asymmetric domains can narrow
-/// one of them without touching the other. A call with several originated legs
-/// (a media leg plus a destination leg) has ONE originated face: the granularity
-/// is the face, not the leg.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Face {
-    /// Toward the originator — the a-leg / caller.
-    Originator,
-    /// Toward a leg the B2BUA originated — a b-leg / callee.
-    Originated,
+/// The INVITE that creates a leg's dialog, as a declaration by kind reads it.
+pub const DIALLED_INVITE: SentMessage<'static> = SentMessage::request("INVITE", true);
+
+/// A re-INVITE, as a declaration by kind reads it.
+pub const REINVITE: SentMessage<'static> = SentMessage::request("INVITE", false);
+
+/// The set `features` DECLARE for `sent` on `face` — the face's own, each half
+/// a kind naming `sent` states in its place — or `None` when they declare
+/// none. The face is the granularity: a call with several originated legs (a
+/// media leg plus a destination leg) has one originated face. A service that
+/// owns a different default reads this and keeps its own value when nothing is
+/// declared. An undeclared HALF carries no line of its own — on a relayed
+/// message it is the peer's, on a minted one it is absent — so a declaration
+/// narrows exactly what it names.
+pub fn declared_in(
+    features: Option<&FeatureActivations>,
+    face: Face,
+    sent: SentMessage<'_>,
+) -> Option<CapabilitySet> {
+    Some(typed(&declared_face(features, face, sent)?))
 }
 
-impl Face {
-    /// The face `leg_id` sits on: `"a"` is the originator's leg, every other
-    /// leg is one the B2BUA originated.
-    pub fn of_leg(leg_id: &str) -> Self {
-        if leg_id == "a" {
-            Face::Originator
-        } else {
-            Face::Originated
-        }
-    }
-}
-
-/// The set `features` DECLARE for `face`, or `None` when they declare none. A
-/// service that owns a different default reads this and keeps its own value
-/// when nothing is declared. An undeclared HALF of a declared face carries no
-/// line of its own — on a relayed message it is the peer's, on a minted one
-/// it is absent — so a declaration narrows exactly what it names.
-pub fn declared_in(features: Option<&FeatureActivations>, face: Face) -> Option<CapabilitySet> {
-    Some(typed(declared_face(features, face)?))
-}
-
-/// The advertisement headers `features` DECLARE for `face`, empty when they
-/// declare neither half.
+/// The advertisement headers `features` DECLARE for `sent`, a request relayed
+/// in dialog on `face`, empty when they declare no half.
 ///
 /// A relayed request carries the other peer's `Allow`/`Supported` through (RFC
 /// 3261 §16.6); that copy would defeat a declared narrowing, so the relay drops
 /// exactly these names — and leaves the transparent relay alone for a half
-/// nothing declares.
+/// nothing declares. `Accept` is named on an INVITE alone, the one request the
+/// generator states a declared `Accept` on: on any other method the peer's
+/// line rides.
 pub fn declared_advert_headers(
     features: Option<&FeatureActivations>,
     face: Face,
+    sent: SentMessage<'_>,
 ) -> Vec<HeaderName> {
-    b2bua_sdk::in_dialog_relay::declared_halves(features, face == Face::Originator)
+    let Some(declared) = declared_face(features, face, sent) else {
+        return Vec::new();
+    };
+    let accept = declared.accept.is_some() && sent.method == "INVITE";
+    [
+        (HeaderName::Allow, declared.allow.is_some()),
+        (HeaderName::Supported, declared.supported.is_some()),
+        (HeaderName::Accept, accept),
+    ]
+    .into_iter()
+    .filter_map(|(name, stated)| stated.then_some(name))
+    .collect()
 }
 
-/// The face's declaration inside `features`, if any.
+/// The declaration inside `features` for `sent` on `face`, if any.
 fn declared_face(
     features: Option<&FeatureActivations>,
     face: Face,
-) -> Option<&AdvertisedCapabilities> {
-    b2bua_sdk::in_dialog_relay::declared_face(features, face == Face::Originator)
+    sent: SentMessage<'_>,
+) -> Option<AdvertisedCapabilities> {
+    features?.advertise_capabilities.as_ref()?.declared(face, sent)
 }
 
-/// The set the call DECLARED for `face`, or `None` when it declared none.
-pub fn declared(call: &Call, face: Face) -> Option<CapabilitySet> {
-    declared_in(call.features.as_ref(), face)
+/// True iff a mint point reads `kind`: it states a half, and its kind names,
+/// on its face, an INVITE the stack mints or relays or a 2xx to one, the
+/// messages a declared set is stated on.
+pub fn can_advertise(kind: &KindAdvertisement) -> bool {
+    let set = &kind.set;
+    let states = set.allow.is_some() || set.supported.is_some() || set.accept.is_some();
+    let read = match &kind.kind {
+        MessageKind::Request(request) => request.names_invites(),
+        MessageKind::Response { to, statuses } => to.names_invites() && statuses.names_a_success(),
+    };
+    states && read && kind.kind.can_be_sent(Some(kind.toward))
 }
 
-/// The set the B2BUA states of its own on `face`, beside whatever peer
-/// advertisement a message carries through: the declared one, else no line
-/// at all.
-pub fn advertised(call: &Call, face: Face) -> CapabilitySet {
-    declared(call, face).unwrap_or_else(CapabilitySet::silent)
+/// The set the call DECLARED for `sent` on `face`, or `None` when it declared
+/// none.
+pub fn declared(call: &Call, face: Face, sent: SentMessage<'_>) -> Option<CapabilitySet> {
+    declared_in(call.features.as_ref(), face, sent)
+}
+
+/// The set the B2BUA states of its own on `sent` on `face`, beside whatever
+/// peer advertisement a message carries through: the declared one, else no
+/// line at all.
+pub fn advertised(call: &Call, face: Face, sent: SentMessage<'_>) -> CapabilitySet {
+    declared(call, face, sent).unwrap_or_else(CapabilitySet::silent)
 }
 
 /// [`advertised`] on whichever face `leg_id` sits on.
-pub fn for_leg(call: &Call, leg_id: &str) -> CapabilitySet {
-    advertised(call, Face::of_leg(leg_id))
+pub fn for_leg(call: &Call, leg_id: &str, sent: SentMessage<'_>) -> CapabilitySet {
+    advertised(call, Face::of_leg(leg_id), sent)
 }
 
 /// The set a re-INVITE the B2BUA originates on `leg_id` states, `creating`
@@ -124,65 +154,67 @@ pub fn for_leg(call: &Call, leg_id: &str) -> CapabilitySet {
 /// leg it dialled, the originator's own on hers). `Allow` is the declared half,
 /// else the one `creating` carried: a UA's method set holds for the dialog and
 /// §13.2.1 asks an INVITE to state it. `Supported` is the declared half alone.
-/// `Accept` (RFC 3261 §20.1) is the one the dialling INVITE stated on a leg the
-/// stack dialled, so that peer reads one statement of acceptable bodies over
-/// the dialog's life; toward the originator, none. A re-INVITE that makes no
-/// offer (`offers` false) states no `100rel`, so its peer offers in the 2xx,
-/// whose ACK carries the answer, never in a reliable provisional (RFC 3262 §3).
+/// `Accept` (RFC 3261 §20.1) is the declared half, else the one the dialling
+/// INVITE stated on a leg the stack dialled, so that peer reads one statement
+/// of acceptable bodies over the dialog's life; toward the originator, none.
+/// A re-INVITE that makes no offer (`offers` false) states no `100rel`, so
+/// its peer offers in the 2xx, whose ACK carries the answer, never in a
+/// reliable provisional (RFC 3262 §3).
 pub fn for_reinvite(
     call: &Call,
     leg_id: &str,
     creating: Option<&SipRequest>,
     offers: bool,
 ) -> CapabilitySet {
-    let own = for_leg(call, leg_id);
+    let own = for_leg(call, leg_id, REINVITE);
     let own = if offers { own } else { own.without_option_tag("100rel") };
     let carried = creating.map(|invite| CapabilitySet::relayed(invite.headers()));
     let allow = own.allow().cloned().or_else(|| carried.as_ref()?.allow().cloned());
-    let accept = match Face::of_leg(leg_id) {
+    let accept = own.accept().map(<[_]>::to_vec).or_else(|| match Face::of_leg(leg_id) {
         Face::Originator => None,
         Face::Originated => carried.as_ref().and_then(|c| c.accept().map(<[_]>::to_vec)),
-    };
+    });
     CapabilitySet::stating(allow, own.supported().cloned(), accept)
 }
 
-/// The set advertised on `face` for a message that carries the peer's own
-/// advertisement across the back-to-back UA, `received` being that peer's
+/// The set advertised on `face` for `sent`, a message that carries the peer's
+/// own advertisement across the back-to-back UA, `received` being that peer's
 /// header lines. Per half: a DECLARED half is the more specific statement and
 /// stands; an undeclared half states exactly what the peer advertised
 /// ([`CapabilitySet::relayed`]), and no line where the peer advertised none.
 pub fn relaying_in(
     features: Option<&FeatureActivations>,
     face: Face,
+    sent: SentMessage<'_>,
     received: &[SipHeader],
 ) -> CapabilitySet {
-    let declared_halves = declared_advert_headers(features, face);
-    let declared_set = declared_in(features, face).unwrap_or_else(CapabilitySet::silent);
+    let declared_set = declared_in(features, face, sent).unwrap_or_else(CapabilitySet::silent);
     let relayed = CapabilitySet::relayed(received);
-    let half = |name: HeaderName| declared_halves.contains(&name);
     CapabilitySet::stating(
-        if half(HeaderName::Allow) {
-            declared_set.allow().cloned()
-        } else {
-            relayed.allow().cloned()
-        },
-        if half(HeaderName::Supported) {
-            declared_set.supported().cloned()
-        } else {
-            relayed.supported().cloned()
-        },
-        relayed.accept().map(<[_]>::to_vec),
+        declared_set.allow().or(relayed.allow()).cloned(),
+        declared_set.supported().or(relayed.supported()).cloned(),
+        declared_set.accept().or(relayed.accept()).map(<[_]>::to_vec),
     )
 }
 
 /// [`relaying_in`] for the set `call` declares.
-pub fn relaying(call: &Call, face: Face, received: &[SipHeader]) -> CapabilitySet {
-    relaying_in(call.features.as_ref(), face, received)
+pub fn relaying(
+    call: &Call,
+    face: Face,
+    sent: SentMessage<'_>,
+    received: &[SipHeader],
+) -> CapabilitySet {
+    relaying_in(call.features.as_ref(), face, sent, received)
 }
 
 /// [`relaying`] on whichever face `leg_id` sits on.
-pub fn relaying_for_leg(call: &Call, leg_id: &str, received: &[SipHeader]) -> CapabilitySet {
-    relaying(call, Face::of_leg(leg_id), received)
+pub fn relaying_for_leg(
+    call: &Call,
+    leg_id: &str,
+    sent: SentMessage<'_>,
+    received: &[SipHeader],
+) -> CapabilitySet {
+    relaying(call, Face::of_leg(leg_id), sent, received)
 }
 
 /// The option tags the stack offers ON ITS OWN BEHALF on an INVITE it
@@ -323,14 +355,12 @@ pub fn unserved_for_originator_in(features: Option<&FeatureActivations>) -> Vec<
 
 /// [`unserved_for_originator_in`] for a route whose dial a service defers,
 /// so no INVITE is built to read the session timer off: `timer` too where the
-/// destination's face declares a `Supported` without it, which keeps the
-/// timer off that leg (RFC 4028 §7.1).
+/// destination's face declares, for the dialled INVITE, a `Supported` without
+/// it, which keeps the timer off that leg (RFC 4028 §7.1).
 pub fn unserved_before_a_service_dials_in(features: Option<&FeatureActivations>) -> Vec<String> {
     use crate::rules::relay::TIMER;
-    let face_lacks_timer = features
-        .and_then(|f| f.advertise_capabilities.as_ref())
-        .and_then(|a| a.toward_originated.as_ref())
-        .and_then(|declared| declared.supported.as_ref())
+    let face_lacks_timer = declared_face(features, Face::Originated, DIALLED_INVITE)
+        .and_then(|declared| declared.supported)
         .is_some_and(|supported| !supported.iter().any(|t| t.eq_ignore_ascii_case(TIMER)));
     let mut tags = unserved_for_originator_in(features);
     if face_lacks_timer && !tags.iter().any(|t| t.eq_ignore_ascii_case(TIMER)) {
@@ -368,14 +398,25 @@ pub(crate) fn stamp_own_advertisement(
 /// A half the declaration omits is unstated; a half it states EMPTY advertises
 /// the empty set. Tokens that are not RFC 3261 §25.1 `token`s are dropped by
 /// the typed set, so nothing a decision states can reach the wire as anything
-/// but option tags. A declaration states no `Accept`: that half is only ever
-/// relayed.
+/// but option tags; an `Accept` entry that is not a media range (§20.1) is
+/// dropped, and a repeat is stated once.
 fn typed(declared: &AdvertisedCapabilities) -> CapabilitySet {
     CapabilitySet::stating(
         declared.allow.as_ref().map(|tokens| Allow::of(tokens.iter().map(String::as_str))),
         declared.supported.as_ref().map(|tokens| Supported::of(tokens.iter().map(String::as_str))),
-        None,
+        declared.accept.as_ref().map(|ranges| media_ranges(ranges)),
     )
+}
+
+fn media_ranges(declared: &[String]) -> Vec<AcceptRange> {
+    let mut ranges: Vec<AcceptRange> = Vec::new();
+    for text in declared {
+        let Ok(range) = AcceptRange::parse(&SipStr::owned(text)) else { continue };
+        if !ranges.iter().any(|r| r.to_wire().eq_ignore_ascii_case(&range.to_wire())) {
+            ranges.push(range);
+        }
+    }
+    ranges
 }
 
 #[cfg(test)]

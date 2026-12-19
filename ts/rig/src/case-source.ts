@@ -59,12 +59,17 @@ export const cellsOf = (file: string, value: unknown): Result.Result<ReadonlyArr
 /** Why a module did not load, on one line. */
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message.split("\n")[0]! : String(error))
 
+/** The planes a cut case injects: its media beside its signalling where its document holds a stream, its signalling alone where it holds none. */
+export const cutPlanesOf = (document: CompiledCell.CompiledCell["document"]): CompiledCell.CompiledCell["planes"] =>
+  (document.media?.streams.length ?? 0) > 0 ? ["signalling", "media"] : undefined
+
 /**
  * The cells of the cases a cut wrote under `dir` (`cases/<id>/<id>.v3.json`
  * and the files of its `resources/`, read as text), one per case in id order,
- * each playing its case under its id and claiming what `claimsOf` reads of
- * its document (nothing by default); a case whose document does not decode
- * refuses, naming it.
+ * each playing its case under its id, stating the planes its document's
+ * streams call for ({@link cutPlanesOf}) and claiming what `claimsOf` reads
+ * of its document (nothing by default); a case whose document does not
+ * decode refuses, naming it.
  */
 export const ofCut = (
   dir: string,
@@ -93,7 +98,8 @@ export const ofCut = (
           Effect.mapError(unread(path.join(resourcesDir, name)))
         )
       }
-      cells.push({ id, case: id, title: id, document, resources, claims: claimsOf(document) })
+      const planes = cutPlanesOf(document)
+      cells.push({ id, case: id, title: id, document, resources, claims: claimsOf(document), ...(planes === undefined ? {} : { planes }) })
     }
     return yield* Effect.fromResult(cellsOf(dir, cells))
   })

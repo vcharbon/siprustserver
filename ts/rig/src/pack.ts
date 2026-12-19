@@ -1,8 +1,9 @@
 /**
  * The pack manifest, `pack.toml` at a pack's root (`pack.v1`, ADR-0060
  * appendix §16): one product's name and wrapper, what its image adds, its
- * provisioning, its case sources, its deployment module and default lanes,
- * the component name its code is recorded under, and the paths of its tree
+ * provisioning, its case sources, the campaigns it declares, its deployment module and default lanes,
+ * the lane lists of the ready delta classifier, the component name its code
+ * is recorded under, and the paths of its tree
  * that decide what an extraction and a cut produce.
  */
 import * as Schema from "effect/Schema"
@@ -33,11 +34,35 @@ const Cases = Schema.Struct({
   sources: Schema.Array(RelativePath)
 })
 
+/**
+ * A campaign the pack declares (`[campaign.<name>]`): its own page and run
+ * history, the case sources a run of it reads and the lanes it takes where
+ * the run names none. Its sources are read as a run's `--sources` reads
+ * them, so a pack's own campaign verb may stand a name it resolves itself;
+ * they are no path the manifest holds to exist.
+ */
+const Campaign = Schema.Struct({
+  /** Its name on the page; absent, the campaign's own name. */
+  title: Schema.optionalKey(Text),
+  sources: Schema.NonEmptyArray(RelativePath),
+  /** The lanes a run takes where it names none; absent, every lane. */
+  lanes: Schema.optionalKey(Schema.NonEmptyArray(Name))
+})
+
 const Modules = Schema.Struct({
   /** The module filling the pipeline and corpus seams. */
   deployment: Schema.optionalKey(RelativePath),
   /** The directory of the default lane and part files. */
   lanes: Schema.optionalKey(RelativePath)
+})
+
+const Deltas = Schema.Struct({
+  /**
+   * The directory of the lane lists (`<name>.json`, ADR-0062 item 4) of the
+   * base's ready classifier over the generic delta rows, which a lane's
+   * `[differences] delta_list` names.
+   */
+  lists: RelativePath
 })
 
 /** The paths of the pack's tree whose content decides a step's output: a change under one re-runs the step. */
@@ -58,7 +83,9 @@ export const Pack = Schema.Struct({
   image: Schema.optionalKey(Image),
   provision: Schema.optionalKey(Provision),
   cases: Schema.optionalKey(Cases),
+  campaign: Schema.optionalKey(Schema.Record(Schema.String, Campaign)),
   modules: Schema.optionalKey(Modules),
+  deltas: Schema.optionalKey(Deltas),
   decides: Schema.optionalKey(Decides)
 })
 export interface Pack extends Schema.Schema.Type<typeof Pack> {}
@@ -78,9 +105,19 @@ export const pathsOf = (pack: Pack): ReadonlyArray<NamedPath> => [
   ...(pack.cases?.sources ?? []).map((path): NamedPath => ({ key: "cases.sources", path, is: "file" })),
   ...(pack.modules?.deployment === undefined ? [] : [{ key: "modules.deployment", path: pack.modules.deployment, is: "file" } as const]),
   ...(pack.modules?.lanes === undefined ? [] : [{ key: "modules.lanes", path: pack.modules.lanes, is: "directory" } as const]),
+  ...(pack.deltas === undefined ? [] : [{ key: "deltas.lists", path: pack.deltas.lists, is: "directory" } as const]),
   ...(pack.decides?.extraction ?? []).map((path): NamedPath => ({ key: "decides.extraction", path, is: "either" })),
   ...(pack.decides?.cut ?? []).map((path): NamedPath => ({ key: "decides.cut", path, is: "either" }))
 ]
 
+/** A campaign's name stands in a run's `--campaign`, its session directories and its page's URL. */
+const CAMPAIGN_NAME = /^[a-z0-9][a-z0-9-]*$/
+
+/** Why a manifest that decodes does not hold: a campaign whose name is no slug. */
+const meaningOf = (pack: Pack): string | undefined => {
+  const misnamed = Object.keys(pack.campaign ?? {}).find((name) => !CAMPAIGN_NAME.test(name))
+  return misnamed === undefined ? undefined : `campaign.${misnamed}: a campaign name is lower-case letters, digits and dashes`
+}
+
 /** The pack manifest `file` holds as `text`, or why it is none. */
-export const parse = parseWith(Pack, () => undefined)
+export const parse = parseWith(Pack, meaningOf)

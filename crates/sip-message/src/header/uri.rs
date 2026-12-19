@@ -14,10 +14,15 @@ use super::params::{ParamValue, Params};
 use super::wire::Wire;
 
 mod equivalent;
+mod escape;
 mod host_port;
 mod next_hop;
+mod param_value;
 mod params;
 mod read;
+mod tel;
+mod user_normal;
+mod user_part;
 pub use host_port::HostPort;
 pub(crate) use read::read_sent_by;
 
@@ -192,8 +197,19 @@ impl Uri {
         self.opaque_part.as_ref().map(SipStr::as_str)
     }
 
+    /// The whole userinfo, a password included; `None` when the URI names no
+    /// user.
     pub fn user(&self) -> Option<&str> {
         self.user.as_ref().map(SipStr::as_str)
+    }
+
+    /// The userinfo without its password (RFC 3261 §19.1.1 `userinfo = ( user
+    /// / telephone-subscriber ) [ ":" password ]`): the user or
+    /// telephone-subscriber, its own `;`-parameters kept, up to the first
+    /// `:`, which neither holds raw. `None` when the URI names no user.
+    pub fn user_without_password(&self) -> Option<&str> {
+        let userinfo = self.user()?;
+        Some(userinfo.split_once(':').map_or(userinfo, |(user, _)| user))
     }
 
     /// The telephone-subscriber of a tel URI, its parameters dropped (RFC
@@ -226,13 +242,15 @@ impl Uri {
         &self.params
     }
 
+    /// The URI parameter named `name`, as [`same_uri_param`](Self::same_uri_param)
+    /// tells names.
     pub fn param(&self, name: &str) -> Option<&ParamValue> {
-        self.params.get(name)
+        self.params.get_by(name, Self::same_uri_param)
     }
 
     /// Whether this URI carries `;lr` — a loose router (RFC 3261 §19.1.1).
     pub fn is_loose_route(&self) -> bool {
-        self.params.has("lr")
+        self.param("lr").is_some()
     }
 
     /// The escaped-header pairs in wire order, undecoded. A pair the peer wrote
@@ -352,8 +370,11 @@ impl Uri {
         self.normalized()
     }
 
+    /// This URI with the URI parameter `name` holding `value`: in place of
+    /// the one [`same_uri_param`](Self::same_uri_param) tells is `name`'s,
+    /// its name kept as written, or after the others.
     pub fn with_param(mut self, name: impl Into<SipStr>, value: ParamValue) -> Self {
-        self.params.set(name, value);
+        self.params.set_by(name, value, Self::same_uri_param);
         self.normalized()
     }
 
@@ -361,8 +382,10 @@ impl Uri {
         self.with_param(name, ParamValue::Flag)
     }
 
+    /// This URI without the URI parameters
+    /// [`same_uri_param`](Self::same_uri_param) tells are `name`'s.
     pub fn without_param(mut self, name: &str) -> Self {
-        self.params.remove(name);
+        self.params.remove_by(name, Self::same_uri_param);
         self.normalized()
     }
 

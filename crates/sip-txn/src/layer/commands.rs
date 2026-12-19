@@ -1,39 +1,38 @@
 //! The command funnel's dispatch: each [`Command`] a handle sent, run on the
 //! owner and answered on its reply channel.
 
-use sip_net::UdpEndpoint;
-
 use super::call_txns::CallTxns;
 use super::handle::Command;
+use super::home::Homes;
 use super::owner::Owner;
 
 impl Owner {
-    pub(super) async fn handle_command(&mut self, endpoint: &dyn UdpEndpoint, cmd: Command) {
+    pub(super) async fn handle_command(&mut self, homes: &Homes, cmd: Command) {
         match cmd {
-            Command::SendRequest { msg, dest, txn_type, reply } => {
-                let handle = self.do_send_request(endpoint, *msg, dest, txn_type).await;
+            Command::SendRequest { msg, dest, home, txn_type, reply } => {
+                let handle = self.do_send_request((homes, home), *msg, dest, txn_type).await;
                 let _ = reply.send(handle);
             }
-            Command::SendResponse { msg, dest, awaits_ack, reply } => {
+            Command::SendResponse { msg, dest, home, awaits_ack, reply } => {
                 if awaits_ack {
                     self.await_refusal_ack(&msg);
                 }
-                let sent = self.do_send_response(endpoint, *msg, dest).await;
+                let sent = self.do_send_response((homes, home), *msg, dest).await;
                 let _ = reply.send(sent);
             }
-            Command::SendStatelessResponse { msg, dest, reply } => {
-                let sent = self.do_send_stateless_response(endpoint, *msg, dest).await;
+            Command::SendStatelessResponse { msg, dest, home, reply } => {
+                let sent = self.do_send_stateless_response((homes, home), *msg, dest).await;
                 let _ = reply.send(sent);
             }
-            Command::SendRaw { call_id, buf, dest, reply } => {
-                self.send_buffer(endpoint, &call_id, &buf, dest).await;
+            Command::SendRaw { call_id, buf, dest, home, reply } => {
+                self.send_buffer((homes, home), &call_id, &buf, dest).await;
                 let _ = reply.send(());
             }
             Command::Seed { call_ref, seeds, reply } => {
-                let _ = reply.send(self.do_seed(endpoint, &call_ref, seeds).await);
+                let _ = reply.send(self.do_seed(homes, &call_ref, seeds).await);
             }
-            Command::Reoffer { message, src, reply } => {
-                let disposition = self.do_reoffer(endpoint, *message, src).await;
+            Command::Reoffer { message, src, home, reply } => {
+                let disposition = self.do_reoffer(homes, *message, (src, home)).await;
                 let _ = reply.send(disposition);
             }
             Command::CancelTxnsForCall { call_ref, origins, reply } => {
@@ -41,7 +40,7 @@ impl Owner {
                 let _ = reply.send(());
             }
             Command::RelinquishCall { call_ref, reply } => {
-                self.relinquish_call(endpoint, &call_ref, reply).await
+                self.relinquish_call(homes, &call_ref, reply).await
             }
             Command::RelinquishServer { key, reply } => self.relinquish_server(&key, reply),
             Command::RelinquishUnansweredServer { key, reply } => {
@@ -51,7 +50,7 @@ impl Owner {
                 self.attach_server_to_call(&key, &call_ref)
             }
             Command::RelinquishClient { branch, reply } => {
-                self.relinquish_client(endpoint, &branch, reply).await
+                self.relinquish_client(homes, &branch, reply).await
             }
             Command::RelinquishAccepted { call_ref, reply } => {
                 let _ = reply.send(self.relinquish_accepted_of_call(&call_ref));
@@ -60,9 +59,8 @@ impl Owner {
                 let _ = reply.send(self.forget_unanswered_of_call(&call_ref));
             }
             Command::AnswerUnansweredInvitesOfCall { call_ref, status, reason, reply } => {
-                let answered = self
-                    .answer_unanswered_invites_of_call(endpoint, &call_ref, status, &reason)
-                    .await;
+                let answered =
+                    self.answer_unanswered_invites_of_call(homes, &call_ref, status, &reason).await;
                 let _ = reply.send(answered);
             }
             Command::ActiveTxnCount { call_ref, call_ids, reply } => {
@@ -72,15 +70,15 @@ impl Owner {
             Command::HoldsClient { branch, reply } => {
                 let _ = reply.send(self.clients.contains_key(&branch));
             }
-            Command::ReleaseCancel { call_id, from_tag, cseq, invite, reply } => {
-                let key = (call_id, from_tag, cseq);
-                let _ = reply.send(self.release_held_cancel(endpoint, &key, invite).await);
+            Command::ReleaseCancel { call_id, from_tag, cseq, invite, home, reply } => {
+                let key = (call_id, from_tag, cseq, home);
+                let _ = reply.send(self.release_held_cancel(homes, &key, invite).await);
             }
             Command::ReleaseAck { branch, reply } => {
-                let _ = reply.send(self.send_held_ack(endpoint, &branch).await);
+                let _ = reply.send(self.send_held_ack(homes, &branch).await);
             }
             Command::ReleaseTrying { key, reply } => {
-                let _ = reply.send(self.send_first_trying(endpoint, key.id()).await);
+                let _ = reply.send(self.send_first_trying(homes, key.id()).await);
             }
             Command::ArmTrying { key } => self.arm_trying_now(key),
             Command::WatchSelfRelease { call_ref, call_ids, reply } => {

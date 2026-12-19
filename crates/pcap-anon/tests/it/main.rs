@@ -4,6 +4,7 @@
 mod anonymize;
 mod cli;
 mod identities;
+mod media;
 mod samples;
 mod sequence_references;
 mod support;

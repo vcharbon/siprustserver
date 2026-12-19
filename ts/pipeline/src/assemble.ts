@@ -22,6 +22,7 @@ import {
 import type { ResourceFile } from "./bodies.js"
 import type { CaseSpec } from "./case-spec.js"
 import { buildCalls, CALLER_IDENTITY } from "./calls.js"
+import { caseMedia } from "./case-media.js"
 import { captureIndex, type CaptureIndex } from "./capture-index.js"
 import { caseCallIds } from "./cut.js"
 import { synthesize, type StepSource } from "./flowsteps.js"
@@ -81,6 +82,8 @@ const CAPTURED_LANE = "captured-platform"
 interface AssembleInput {
   readonly flows: Flows.FlowsDoc
   readonly capture: string
+  /** Each file of the capture's SHA-256, as its ingest record holds them: the case's `source.capture_sha256`. */
+  readonly captureSha256?: ReadonlyArray<string>
   readonly spec: CaseSpec
   readonly sut: SutSet
   readonly plan: Plan
@@ -164,6 +167,14 @@ export const assemble = (input: AssembleInput): Assembled => {
 
   const legs = [...new Set(spec.cutLegs ?? vantages.map((v) => v.leg))].sort((a, b) => a - b)
   const callGroups = Flows.groupsForLegs(flows, legs)
+  const media = caseMedia({
+    flows,
+    groups: callGroups,
+    vantages: layout.actorsObs,
+    steps: flow.steps,
+    t0_us: flow.t0_us
+  })
+  flags.push(...media.flags)
   if (spec.sutNote !== undefined) {
     flags.push({ kind: "cut-sut-addresses", detail: spec.sutNote })
   }
@@ -232,7 +243,14 @@ export const assemble = (input: AssembleInput): Assembled => {
       variant: "repro",
       origin: "capture",
       origin_lane: CAPTURED_LANE,
-      source: { capture, call_groups: callGroups, anonymized: true },
+      source: {
+        capture,
+        ...(input.captureSha256 === undefined || input.captureSha256.length === 0
+          ? {}
+          : { capture_sha256: [...input.captureSha256] }),
+        call_groups: callGroups,
+        anonymized: true
+      },
       ...(defect ? { defect } : {}),
       lanes: policy.lanes(view),
       ...(flags.length > 0 ? { annotations: { flags } } : {})
@@ -246,6 +264,7 @@ export const assemble = (input: AssembleInput): Assembled => {
     ...(deviations.length > 0 ? { deviations } : {}),
     ...(violations.length > 0 ? { rfc_violations: violations } : {}),
     postconditions: { cdr: { absent: NO_CDR_ORACLE } },
+    ...(media.media ? { media: media.media } : {}),
     timing: {
       expect_budget_ms: EXPECT_BUDGET_MS,
       settle_budget_ms: SETTLE_BUDGET_MS,

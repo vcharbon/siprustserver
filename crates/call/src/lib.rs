@@ -45,6 +45,7 @@ pub mod header_update;
 pub mod helpers;
 pub mod incarnation;
 pub mod index_key;
+pub mod message_kind;
 pub mod model;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
@@ -81,9 +82,9 @@ pub use model::{
 pub use model::{
     ByeDisposition, Dialog, DialogEnd, DialogId, DialogSdpSession, DialogState, Dialogs, Direction,
     EarlierAck, EndingBy, HostPort, InviteExchange, LegDisposition, LegKind, LegSdpFacts, LegSpace,
-    LegState, OutboundInvite, PeerDescribed, PeerDialog, PendingTarget, ReAckedCopy, RelayOwner,
-    RemoteInfo, Ring, SentDescription, Unacked2xx, EARLIER_ACKS_PER_CALL, EARLIER_ACKS_PER_DIALOG,
-    PENDING_TARGETS_PER_DIALOG,
+    LegState, OutboundInvite, OwnedSent, PeerDescribed, PeerDialog, PendingTarget, ReAckedCopy,
+    RelayOwner, RemoteInfo, Ring, SentDescription, Unacked2xx, EARLIER_ACKS_PER_CALL,
+    EARLIER_ACKS_PER_DIALOG, PENDING_TARGETS_PER_DIALOG,
 };
 // The request records a call's dialogs hold (ADR-0055 §2).
 pub use model::{DialogUsage, RequestOrigin, RequestRecord, SentRequest, KEEPALIVE_AUTHOR};

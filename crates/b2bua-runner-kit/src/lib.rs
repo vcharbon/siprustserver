@@ -12,7 +12,24 @@
 //! - [`RunnerEnv::from_env`] — the `B2BUA_*`/`LIMITER_*`/`WORKER_*` env
 //!   grammar parsed into a plain struct of pub fields (tweak any before bind);
 //! - [`RunnerEnv::bind`] — UDP bind with the ingress brake installed,
-//!   the worker's addresses and mode, [`B2buaConfig`] assembly;
+//!   the worker's addresses and mode, [`B2buaConfig`] assembly; a named first
+//!   home ([`RunnerEnv::first_home`]) is a home the configuration states;
+//!   with further homes stated ([`RunnerEnv::further_homes`]; both set by the
+//!   host, no variable), one socket per home, each bound at the one address
+//!   it states, so a node of several homes never binds a private address
+//!   behind a public one (ADR-0080). [`RunnerBase::endpoint`] and
+//!   [`RunnerBase::local`] are the first home's, [`RunnerBase::further_homes`]
+//!   the others'. The queue bound and the brake are each socket's; the UDP
+//!   metrics, no label added, read the configured bound of one socket, the
+//!   deepest home's queue, the longest queue wait, and each counter summed
+//!   over the homes. Each socket's brake sheds new calls on its own queue's
+//!   depth; a backlog whose wait trips the event-queue gate sheds them on
+//!   every home; the shared refusal memo answers only copies of an INVITE
+//!   already refused. `B2BUA_CAPTURE` captures a node of one socket;
+//! - [`RunnerEnv::worker_config`], [`RunnerEnv::refusal_at_bind`] and
+//!   [`RunnerEnv::refusal_unbound`] — the worker's configuration and what
+//!   the bind, then the spawn, refuse of it, nothing bound, for an embedder
+//!   that hosts the worker on a network of its own;
 //! - [`RunnerBase::deps`] — production-shaped defaults for every dependency
 //!   (store / buffered CDR / limiter-from-env / metrics / clock / id-gen),
 //!   each overridable field-by-field on the returned [`B2buaDeps`];
@@ -22,6 +39,10 @@
 //!   grammar selects ([`RunnerBase::rabbitmq_cdr_sink_from_env`];
 //!   `_with_encoder` publishes a runner-chosen [`CdrEncoder`](b2bua::cdr::CdrEncoder)
 //!   format, [`RunnerBase::wired_cdr_sink`] takes a writer the runner built);
+//! - `RunnerBase::media_record_sink_from_env` (the `media` feature) — the
+//!   media record sink the env selects, given to the worker's relay: the
+//!   JSON-lines file `B2BUA_MEDIA_RECORD_FILE` names
+//!   (`FileMediaRecordWriter`), else none;
 //! - [`RunnerBase::replication_setup_from_env`] — the peer-to-peer
 //!   replication the `B2BUA_REPL*` grammar selects ([`ReplicationSettings`]:
 //!   static or EndpointSlice membership, per-attempt peer addressing), assigned
@@ -32,9 +53,15 @@
 //!   violation, naming every variable involved;
 //! - [`RunnerBase::spawn`] / [`RunnerBase::spawn_probe_server`] /
 //!   [`RunnerBase::spawn_gauge_sampler`] / [`RunnerBase::run_until_shutdown`]
-//!   — core spawn, the `/metrics`+`/ready`+`/healthz` probe, the memory
+//!   — core spawn on one endpoint per home, the
+//!   `/metrics`+`/ready`+`/healthz` probe, the memory
 //!   sampler, and the stop handling (SIGTERM or the worker's own withdrawal
 //!   drains; its supersession or a loop task ending exits non-zero);
+//!   [`RunnerBase::run_until_shutdown_with_vital`] watches a runner's own
+//!   vital task beside the worker's, its end the exit of a loop task ending;
+//! - with the `media` feature, `RunnerBase::spawn_anchored` — the core
+//!   spawned as [`RunnerBase::spawn`] does, given the media relay the runner
+//!   has (`b2bua::anchor::MediaRelay`), or none;
 //! - the shared helpers ([`env_or`], [`env_switch`], [`resolve`],
 //!   [`split_host_port`], [`NullCdrWriter`]).
 //!
@@ -96,7 +123,7 @@ use b2bua::config::{B2buaConfig, Front};
 use b2bua::decision::CallDecisionEngine;
 use b2bua::ingress_brake::{build_ingress_brake_hook, IngressBrakeConfig, IngressBrakeCounters};
 use b2bua::limiter::CallLimiter;
-use b2bua::metrics::{B2buaMetrics, LiveGauge, UdpTransportMetrics};
+use b2bua::metrics::B2buaMetrics;
 use b2bua::store::InMemoryCallStore;
 use b2bua::{B2buaCore, B2buaDeps, ReplicationSetup};
 use http_net::{RealHttpNetwork, SystemResolver};
@@ -117,9 +144,12 @@ mod drain_env;
 mod entropy;
 mod env_read;
 mod front_env;
+mod homes_env;
 mod limiter_client;
 mod limiter_env;
 mod liveness_env;
+#[cfg(feature = "media")]
+mod media_record_file;
 mod null_cdr;
 pub mod poison;
 pub mod probe;
@@ -130,9 +160,11 @@ mod shutdown;
 mod socket_buffers;
 mod spawn;
 pub mod threads;
+mod udp_metrics;
+mod unbound;
 mod validate;
 mod worker_metrics;
-pub use base::RunnerBase;
+pub use base::{BoundHome, RunnerBase};
 pub use cdr_file::{file_cdr_writer_from_lookup, FileCdrWriter, CDR_FILE_VARIABLE};
 pub use cdr_rabbitmq::{
     rabbitmq_cdr_writer_from_lookup, rabbitmq_cdr_writer_from_lookup_with_encoder,
@@ -143,6 +175,11 @@ pub use cdr_sink::buffered_cdr_writer;
 pub use check::ConfigCheck;
 pub use env_read::{env_stated, split_host_port, stated, stated_list};
 pub use front_env::{addresses_from_lookup, WorkerAddresses};
+pub use homes_env::FurtherHome;
+#[cfg(feature = "media")]
+pub use media_record_file::{
+    file_media_record_writer_from_lookup, FileMediaRecordWriter, MEDIA_RECORD_FILE_VARIABLE,
+};
 pub use null_cdr::NullCdrWriter;
 pub use replication::{replication_setup_from_lookup, ReplicationSettings};
 pub use runner_env::{switch, RunnerEnv};
@@ -195,9 +232,21 @@ impl RunnerEnv {
     /// flooded ingress queue tail-drops new INVITEs silently instead of
     /// answering a routable 503 + Retry-After. The socket is a plain,
     /// non-recording tokio UDP endpoint shared through an `Arc`: the core
-    /// drives the receive loop on one clone, and [`UdpTransportMetrics`] reads
-    /// the brake counters and the live queue depth and tail drops of another
-    /// for the `/metrics` scrape.
+    /// drives the receive loop on one clone, and
+    /// [`UdpTransportMetrics`](b2bua::metrics::UdpTransportMetrics) reads the
+    /// brake counters and the live queue depth and tail drops of another for
+    /// the `/metrics` scrape.
+    ///
+    /// Each home of [`further_homes`](Self::further_homes) is bound at the
+    /// address it states as the first home is: the same queue bound and
+    /// socket buffers, a brake of its own over the one refusal memo, so a
+    /// refusal leaves from the socket its INVITE reached. With the first home
+    /// named, the configuration lists every home (ADR-0080). Before any
+    /// socket is bound the boot is refused for a home behind the front proxy,
+    /// homes the core's check of homes refuses, a further home stating a
+    /// wildcard or group address, and, with a further home, an unnamed first
+    /// home, a `B2BUA_LISTEN` other than `B2BUA_ADVERTISE`, a wildcard
+    /// included, or a `B2BUA_CAPTURE` file (`homes_env`).
     pub async fn bind(self, name: &str) -> Result<RunnerBase, String> {
         // The per-call trace gate, configured once from the environment before
         // any call arrives (ADR-0026): with no OTLP endpoint it is inert and no
@@ -205,10 +254,15 @@ impl RunnerEnv {
         b2bua::trace::install_process_traces(std::sync::Arc::new(
             b2bua::trace::CallTraces::from_env(0),
         ));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the worker process's one clock, anchored on the system's at its bind"
+        )]
         let clock = Clock::checked_system().map_err(|e| e.to_string())?;
 
-        let listen_sa = resolve(&self.listen)?;
-        let metrics_sa = resolve(&self.metrics_addr)?;
+        let (listen_sa, metrics_sa) = self.bound_addresses()?;
+        let config = self.worker_config()?;
+        let homes = &config.homes;
 
         let brake_counters = IngressBrakeCounters::new();
         let brake_config = IngressBrakeConfig::by_depth(self.queue_max, self.udp_ingress_brake_pct);
@@ -216,54 +270,46 @@ impl RunnerEnv {
         // core's, and the To-tag secret of its refusals.
         let id_gen = Arc::new(entropy::keyed_id_gen()?);
         // The worker's one answer and memo for refused new INVITEs, shared by
-        // the brake and, through `deps`, the core's transaction layer.
+        // the brake of each home's socket and, through `deps`, the core's
+        // transaction layer: sized for every socket's queue.
         let refusals = Refusals::new(
             self.retry_after_base_sec,
             self.retry_after_jitter_sec,
-            brake_config.memo_capacity(),
+            brake_config.memo_capacity().saturating_mul(homes.len().max(1)),
             &id_gen,
         );
-        let brake_hook = build_ingress_brake_hook(
-            brake_config,
-            brake_counters.clone(),
-            refusals.clone(),
-            self.addresses.front.parser(&self.parser_limits),
-            self.cluster_key.clone(),
-        );
+        let brake_hook = || {
+            build_ingress_brake_hook(
+                brake_config,
+                brake_counters.clone(),
+                refusals.clone(),
+                self.addresses.front.parser(&self.parser_limits),
+                self.cluster_key.clone(),
+            )
+        };
 
         let net = RealSignalingNetwork::new();
-        let mut bind_opts =
-            BindUdpOpts::new(listen_sa, self.queue_max).with_pre_ingress(brake_hook);
-        if let Some(bytes) = self.udp_sndbuf {
-            bind_opts = bind_opts.with_send_buffer(bytes);
-        }
-        if let Some(bytes) = self.udp_rcvbuf {
-            bind_opts = bind_opts.with_recv_buffer(bytes);
-        }
-        let bound = net.bind_udp(bind_opts).await;
-        let bound = bound.map_err(|e| format!("bind {listen_sa} failed: {e:?}"))?;
-        let endpoint = capture_env::captured(bound.into(), self.capture.as_deref(), name)?;
+        let first_at = if homes.len() > 1 { homes_env::canonical(listen_sa) } else { listen_sa };
+        let bound = self.bind_socket(&net, first_at, brake_hook()).await?;
+        let endpoint = capture_env::captured(bound, self.capture.as_deref(), name)?;
         let local = endpoint.local_addr();
         log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);
+        let mut further_homes = Vec::with_capacity(self.further_homes.len());
+        for home in homes.iter().skip(1) {
+            let endpoint = self.bind_socket(&net, homes_env::bound_at(home), brake_hook()).await?;
+            log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);
+            let address = endpoint.local_addr();
+            further_homes.push(BoundHome { name: home.name.clone(), address, endpoint });
+        }
 
-        let udp_metrics = {
-            let live = |read: fn(&dyn UdpEndpoint) -> u64| -> LiveGauge {
-                let endpoint = endpoint.clone();
-                Arc::new(move || read(endpoint.as_ref()))
-            };
-            UdpTransportMetrics::new(
-                self.queue_max,
-                brake_counters.clone(),
-                live(|ep| ep.queue_depth() as u64),
-                {
-                    let endpoint = endpoint.clone();
-                    Arc::new(move || endpoint.counters())
-                },
-            )
-            .with_queue_wait(live(|ep| {
-                u64::try_from(ep.queue_wait().as_millis()).unwrap_or(u64::MAX)
-            }))
-        };
+        let udp_metrics = udp_metrics::over_homes(
+            self.queue_max,
+            brake_counters.clone(),
+            std::iter::once(&endpoint)
+                .chain(further_homes.iter().map(|home| &home.endpoint))
+                .cloned()
+                .collect(),
+        );
         tracing::info!(
             service = name,
             threshold = brake_config.threshold(),
@@ -282,13 +328,24 @@ impl RunnerEnv {
         // Contact names the proxy instead ([`front_env`]).
         let (advertise_ip, advertise_port) =
             (self.addresses.advertise.ip().to_string(), self.addresses.advertise.port());
-        tracing::info!(
-            service = name,
-            %advertise_ip,
-            advertise_port,
-            bind = %local,
-            "advertised SIP identity"
-        );
+        if homes.is_empty() {
+            tracing::info!(
+                service = name,
+                %advertise_ip,
+                advertise_port,
+                bind = %local,
+                "advertised SIP identity"
+            );
+        } else {
+            tracing::info!(
+                service = name,
+                %advertise_ip,
+                advertise_port,
+                bind = %local,
+                homes = %homes_env::listed(homes),
+                "advertised SIP identity"
+            );
+        }
         match &self.addresses.front {
             // Every b-leg request goes to the front proxy with a preloaded plain `;lr`
             // Route; it classifies it worker-outbound (ADR-0048) and record-routes.
@@ -306,11 +363,40 @@ impl RunnerEnv {
             ),
         }
         let identity = entropy::worker_identity(name, self.identity.clone(), &id_gen);
-        let config = B2buaConfig {
+        tracing::info!(service = name, capacity = ?config.capacity, "capacity ceilings");
+
+        Ok(RunnerBase {
+            name: name.to_string(),
+            endpoint,
+            local,
+            further_homes,
+            config,
+            identity,
+            udp_metrics,
+            id_gen,
+            refusals,
+            // The shared registry, built BEFORE any deps so components a runner
+            // constructs pre-spawn (notably CDR writers) record into the SAME
+            // registry the core exports at `/metrics`.
+            metrics: B2buaMetrics::new(),
+            clock,
+            metrics_sa,
+            env: self,
+        })
+    }
+
+    /// The worker's configuration this environment states, its homes checked
+    /// (`homes_env`), nothing bound: the one [`bind`](Self::bind) configures
+    /// the worker with, so an embedder that hosts the worker on a network of
+    /// its own runs it on the same values. `Err` is the boot refusal of homes
+    /// the core's check refuses.
+    pub fn worker_config(&self) -> Result<B2buaConfig, String> {
+        Ok(B2buaConfig {
             self_ordinal: self.ordinal.clone(),
             cluster_key: self.cluster_key.clone(),
-            sip_local_ip: advertise_ip,
-            sip_local_port: advertise_port,
+            sip_local_ip: self.addresses.advertise.ip().to_string(),
+            sip_local_port: self.addresses.advertise.port(),
+            homes: homes_env::checked(self)?,
             front: self.addresses.front.clone(),
             event_dispatch_concurrency: self.concurrency,
             per_call_queue_cap: self.call_cap,
@@ -344,26 +430,28 @@ impl RunnerEnv {
             event_queue_gate: self.event_queue_gate,
             parser_limits: self.parser_limits.clone(),
             ..Default::default()
-        };
-        tracing::info!(service = name, capacity = ?config.capacity, "capacity ceilings");
-
-        Ok(RunnerBase {
-            name: name.to_string(),
-            endpoint,
-            local,
-            config,
-            identity,
-            udp_metrics,
-            id_gen,
-            refusals,
-            // The shared registry, built BEFORE any deps so components a runner
-            // constructs pre-spawn (notably CDR writers) record into the SAME
-            // registry the core exports at `/metrics`.
-            metrics: B2buaMetrics::new(),
-            clock,
-            metrics_sa,
-            env: self,
         })
+    }
+
+    /// A socket of `net` bound at `addr` under the pre-ingress hook `brake`,
+    /// as every home's is: an inbound queue of `queue_max`, the socket
+    /// buffers `udp_sndbuf` and `udp_rcvbuf` request. `Err` is the boot
+    /// refusal of a bind failure.
+    async fn bind_socket(
+        &self,
+        net: &RealSignalingNetwork,
+        addr: SocketAddr,
+        brake: sip_net::PreIngressHook,
+    ) -> Result<Arc<dyn UdpEndpoint>, String> {
+        let mut bind_opts = BindUdpOpts::new(addr, self.queue_max).with_pre_ingress(brake);
+        if let Some(bytes) = self.udp_sndbuf {
+            bind_opts = bind_opts.with_send_buffer(bytes);
+        }
+        if let Some(bytes) = self.udp_rcvbuf {
+            bind_opts = bind_opts.with_recv_buffer(bytes);
+        }
+        let bound = net.bind_udp(bind_opts).await;
+        Ok(bound.map_err(|e| format!("bind {addr} failed: {e:?}"))?.into())
     }
 }
 
@@ -463,6 +551,8 @@ impl RunnerBase {
             // The core builds the memory admission gate over the real process
             // from `config.capacity` (ADR-0037).
             capacity: None,
+            generations: None,
+            rewrite_notes: None,
             release_on: Some(crate::threads::control()),
         }
     }

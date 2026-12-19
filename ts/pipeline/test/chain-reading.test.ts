@@ -3,7 +3,7 @@
  * attempt's own captured final.
  */
 import { describe, expect, it } from "vitest"
-import { sequentialChain as chain } from "../src/chain-reading.js"
+import { observedChain, sequentialChain as chain } from "../src/chain-reading.js"
 import type * as Policy from "../src/policy.js"
 import { scenario, type Scenario, type ScenarioLeg } from "../src/scenario.js"
 import type * as Topology from "../src/topology.js"
@@ -20,14 +20,19 @@ const callerLeg = (s: Scenario, at: number): ScenarioLeg =>
 const attemptLeg = (s: Scenario, id: string, at: number): ScenarioLeg =>
   s.leg({ callId: `${id}@example.com`, party: CALLEE }).invite({ at, by: "system" })
 
-/** The chain reading of a caller leg (where the case holds one) and its attempts, in chain order on branch 0. */
-const read = (s: Scenario, caller: ScenarioLeg | undefined, attempts: ReadonlyArray<ScenarioLeg>): Policy.ChainReading => {
+/** The chain reading `reading` (the deployment's where unstated) of a caller leg (where the case holds one) and its attempts, in chain order on branch 0. */
+const read = (
+  s: Scenario,
+  caller: ScenarioLeg | undefined,
+  attempts: ReadonlyArray<ScenarioLeg>,
+  reading: Policy.CasePolicy["chain"] = chain
+): Policy.ChainReading => {
   const flows = s.flows()
   const actorsObs = [
     ...(caller === undefined ? [] : [actorOf(s, flows, caller, { kind: "uac" })]),
     ...attempts.map((leg, position) => actorOf(s, flows, leg, { kind: "uas", pos: `called[0][${position}]` }))
   ]
-  return chain(flows, { actorsObs, legs: [], branches: [] } as unknown as Topology.Layout)
+  return reading(flows, { actorsObs, legs: [], branches: [] } as unknown as Topology.Layout)
 }
 
 /** A two-attempt chain whose first attempt ended on the callee's own final. */
@@ -293,5 +298,100 @@ describe("the give-up timer of a failover leg, by where its CANCEL fell", () => 
 
   it("is its no-provisional timer from its INVITE when no 18x preceded the CANCEL", () => {
     expect(hunt(false)).toEqual([["called[0][0]", "busy", undefined], ["called[0][1]", "no-provisional", 20_000]])
+  })
+})
+
+describe("a handover from an attempt whose INVITE drew no response", () => {
+  /** The first callee answers nothing; the platform dials the second at 33 s, which answers, or a provisional only where `trying`. */
+  const silent = (trying: boolean) => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const first = attemptLeg(s, "b0", 1_000)
+    if (trying) first.response(100, { at: 1_010 })
+    return { s, caller, attempts: [first, attemptLeg(s, "b1", 33_000).response(200, { at: 34_000 })] }
+  }
+
+  it("is unreadable to the deployment's reading, the handover flagged", () => {
+    const { s, caller, attempts } = silent(false)
+    const reading = read(s, caller, attempts)
+    expect(reading.causes).toEqual([])
+    expect(reading.flags.map((f) => [f.kind, f.detail])).toEqual([
+      ["failover-cause-unreadable", expect.stringContaining("no callee final reached the vantage")]
+    ])
+  })
+
+  it("is the attempt's transaction timing out to the reading of a cut no deployment configures, nothing flagged", () => {
+    const { s, caller, attempts } = silent(false)
+    const reading = read(s, caller, attempts, observedChain)
+    expect(reading.causes.map((c) => [c.from, c.cause, c.after_ms])).toEqual([["called[0][0]", "transaction-timeout", undefined]])
+    expect(reading.causes[0]?.evidence, "the dwell from the attempt INVITE to the next").toEqual([
+      expect.stringContaining("the next attempt was dialled 32000 ms after it")
+    ])
+    expect(reading.flags).toEqual([])
+  })
+
+  it("stays unreadable to that reading where a provisional answered the INVITE", () => {
+    const { s, caller, attempts } = silent(true)
+    const reading = read(s, caller, attempts, observedChain)
+    expect(reading.causes).toEqual([])
+    expect(reading.flags.map((f) => f.kind)).toEqual(["failover-cause-unreadable"])
+  })
+
+  it("stays unreadable to that reading where the next attempt was dialled before the transaction's timeout ran out", () => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const reading = read(s, caller, [attemptLeg(s, "b0", 1_000), attemptLeg(s, "b1", 1_050).response(200, { at: 2_000 })], observedChain)
+    expect(reading.causes).toEqual([])
+    expect(reading.flags.map((f) => [f.kind, f.detail])).toEqual([
+      ["failover-cause-unreadable", expect.stringContaining("the next attempt was dialled 50 ms after the attempt INVITE")]
+    ])
+  })
+
+  it.each([
+    ["the next attempt dialled 2 s after it", 3_000, [1_500, 2_500, 4_500]],
+    ["the next attempt dialled past its timeout", 33_000, [1_500, 2_500, 4_500, 8_500, 16_500, 32_500, 34_000]]
+  ] as const)("stays unreadable to that reading where the attempt INVITE is sent again after the next attempt was dialled, %s", (_, nextAt, resent) => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const first = attemptLeg(s, "b0", 1_000)
+    for (const at of resent) first.invite({ at, by: "system", retx: true })
+    const reading = read(s, caller, [first, attemptLeg(s, "b1", nextAt).response(200, { at: nextAt + 1_000 })], observedChain)
+    expect(reading.causes).toEqual([])
+    expect(reading.flags.map((f) => f.kind)).toEqual(["failover-cause-unreadable"])
+  })
+
+  it("is the platform's own no-provisional timer to that reading where the system CANCELs it, as the deployment's reading reads it", () => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const attempts = [attemptLeg(s, "b0", 1_000).cancel({ at: 6_000, by: "system" }), attemptLeg(s, "b1", 6_100).response(200, { at: 7_000 })]
+    const causes = (reading: Policy.CasePolicy["chain"]) => read(s, caller, attempts, reading).causes.map((c) => [c.from, c.cause, c.after_ms])
+    expect(causes(observedChain)).toEqual([["called[0][0]", "no-provisional", 5_000]])
+    expect(causes(observedChain)).toEqual(causes(chain))
+  })
+
+  it("states nothing on a last attempt, no handover resting on it", () => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    expect(read(s, caller, [attemptLeg(s, "b0", 1_000)], observedChain)).toEqual({ causes: [], flags: [] })
+  })
+})
+
+describe("the reading of a cut no deployment configures, on an attempt that drew a response", () => {
+  it("reads a callee's final and the platform's own CANCEL of a ringing attempt as the deployment's reading does", () => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const busy = attemptLeg(s, "b0", 1_000).response(486, { at: 1_100 })
+    const rang = attemptLeg(s, "b1", 2_000).response(180, { at: 5_000 }).cancel({ at: 22_000, by: "system" })
+    const attempts = [busy, rang, attemptLeg(s, "b2", 23_000).response(200, { at: 24_000 })]
+    const causes = (reading: Policy.CasePolicy["chain"]) => read(s, caller, attempts, reading).causes.map((c) => [c.from, c.cause, c.after_ms])
+    expect(causes(observedChain)).toEqual([["called[0][0]", "busy", undefined], ["called[0][1]", "no-answer", 17_000]])
+    expect(causes(observedChain)).toEqual(causes(chain))
+  })
+
+  it("states the final of a last attempt that failed", () => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const reading = read(s, caller, [attemptLeg(s, "b0", 1_000).response(503, { at: 1_100 })], observedChain)
+    expect(reading.causes.map((c) => [c.from, c.cause])).toEqual([["called[0][0]", "external:503"]])
   })
 })

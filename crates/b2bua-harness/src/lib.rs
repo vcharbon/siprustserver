@@ -27,8 +27,12 @@ use sip_net::UdpEndpoint;
 use sip_txn::IdGen;
 
 pub mod backlog;
+mod builder_seams;
 mod catalogued_counts;
 pub mod failure_view;
+pub mod home_leaks;
+mod home_routes;
+mod homes;
 mod inbound_pace;
 pub mod limiter;
 mod live;
@@ -37,6 +41,8 @@ mod operator;
 mod probe;
 mod proxy_core;
 mod reaped;
+#[cfg(feature = "media")]
+mod relay_builder;
 pub mod router_pace;
 mod routes;
 mod scene;
@@ -48,6 +54,7 @@ mod wire_reads;
 pub mod witness;
 
 pub use backlog::{drop_backlog_answers, send_backlog, send_strays, BurstAnswers, BACKLOG_METHOD};
+pub use home_routes::HomeRoutes;
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
 pub use probe::{probe_signature, signed_probe};
@@ -56,6 +63,8 @@ pub use router_pace::{Pace, RouterPace};
 pub use scene::{B2buaScene, ALICE_PORT, B2BUA_PORT, BOB_PORT};
 pub use settle::settle_until;
 pub use spawn_core::spawn_b2bua_core;
+#[cfg(feature = "media")]
+pub use spawn_core::{spawn_anchored_b2bua_core, NoticeSource, RecordsGiven, RelayGiven};
 pub use spawn_params::{cluster_key, B2buaSpawnParams};
 use terminated::{TerminatedCalls, TerminatedCallsWriter};
 pub use wire_reads::{invite_final_statuses, stated, stated_by_response};
@@ -83,6 +92,9 @@ pub struct B2buaSut {
     since: model_gate::Since,
     /// The shell faults the run met ([`reaped::ShellFaults`]).
     shell: reaped::ShellFaults,
+    /// Each home's name and address, the first first; none for a SUT of one
+    /// unnamed home.
+    homes: homes::BoundHomes,
     _core: B2buaCore,
 }
 
@@ -119,6 +131,12 @@ pub struct B2buaSutBuilder {
     turn_probe: Option<b2bua::TurnProbes>,
     untraced: bool,
     clock: Option<Clock>,
+    anchor: spawn_core::RelayPort,
+    #[cfg(feature = "media")]
+    relay: spawn_core::RelayOptions,
+    generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
+    rewrite_notes: Option<b2bua::RewriteNotes>,
+    homes: homes::HomeBinds,
 }
 
 /// What the core writes its CDRs to, made from the SUT's own writer.
@@ -235,8 +253,8 @@ impl B2buaSutBuilder {
         self
     }
 
-    /// Install the ingress brake ([`b2bua::ingress_brake`]) on the SUT's
-    /// bind, as the production runner does; its counters feed
+    /// Install the ingress brake ([`b2bua::ingress_brake`]) on the bind of
+    /// each of the SUT's homes, as the production runner does; its counters feed
     /// [`B2buaSut::new_calls`]. It refuses with the core's own refusals, under
     /// the tuned `Retry-After`. The bind's queue holds 256 datagrams, so a
     /// threshold of 0 % sheds every new non-emergency INVITE;
@@ -337,7 +355,20 @@ impl B2buaSutBuilder {
             turn_probe,
             untraced,
             clock,
+            anchor,
+            #[cfg(feature = "media")]
+            relay,
+            generations,
+            rewrite_notes,
+            homes,
         } = self;
+        #[cfg(feature = "media")]
+        let anchor = anchor.map(|port| spawn_core::RelayGiven {
+            port,
+            bounds: relay.bounds,
+            notices: relay.notices,
+            records: relay.records,
+        });
         if !untraced {
             failure_view::trace_every_call();
         }
@@ -385,6 +416,10 @@ impl B2buaSutBuilder {
             Some(pace) => Box::new(PacedInbound::new(endpoint, pace)),
             None => endpoint,
         };
+        let further = homes.bind(h, name, brake.as_ref().map(|(_, hook)| hook)).await;
+        let (others, endpoints): (Vec<_>, Vec<_>) =
+            further.into_iter().map(|(home, at, ep)| ((home, at), ep)).unzip();
+        let homes = homes.bound(sa, &others);
         let cdr = if keep_terminated_calls {
             TerminatedCallsWriter::new(TerminatedCalls::default())
         } else {
@@ -420,8 +455,11 @@ impl B2buaSutBuilder {
             capacity,
             deferred_ceilings,
             node: None,
+            generations,
+            rewrite_notes,
         };
-        let core = spawn_b2bua_core(endpoint, params, |config| {
+        let core = spawn_core::spawn_core((endpoint, endpoints), params, anchor, |config| {
+            homes::configure(config, &homes);
             // Production default is 300 s; the paused-clock keepalive tests advance
             // in 30 s steps, so the baseline is 30 s. A scenario overrides via `tune`.
             config.keepalive_interval_sec = HARNESS_KEEPALIVE.as_secs().cast_signed();
@@ -463,6 +501,7 @@ impl B2buaSutBuilder {
             brake,
             since,
             shell,
+            homes,
             _core: core,
         }
     }
@@ -503,6 +542,12 @@ impl B2buaSut {
             turn_probe: None,
             untraced: false,
             clock: None,
+            anchor: None,
+            #[cfg(feature = "media")]
+            relay: spawn_core::RelayOptions::default(),
+            generations: None,
+            rewrite_notes: None,
+            homes: homes::HomeBinds::default(),
         }
     }
 
@@ -527,6 +572,27 @@ impl B2buaSut {
 
     pub fn metrics(&self) -> &B2buaMetrics {
         &self.metrics
+    }
+
+    /// The worker, for an embedder's own reading of it, as its production
+    /// node reads it (an exposition over the worker's relay counts), or a
+    /// host's call on it (a stuck poll's discharge).
+    pub fn core(&self) -> &B2buaCore {
+        &self._core
+    }
+
+    /// What the command queue of the media relay the worker was given
+    /// counted (`B2buaCore::relay_counts`); `None` for a worker given none.
+    #[cfg(feature = "media")]
+    pub fn relay_counts(&self) -> Option<b2bua::anchor::RelayCounts> {
+        self._core.relay_counts()
+    }
+
+    /// What the command queue of the media relay the worker was given holds
+    /// now (`B2buaCore::relay_backlog`); `None` for a worker given none.
+    #[cfg(feature = "media")]
+    pub fn relay_backlog(&self) -> Option<b2bua::anchor::RelayBacklog> {
+        self._core.relay_backlog()
     }
 
     /// The clock the core stamps its records with.

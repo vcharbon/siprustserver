@@ -40,6 +40,8 @@ Definitions: [retransmission.md](docs/glossary/retransmission.md).
 - **Decision log**: every decision the decision layer returned and this stack applied, one mark each; the ordinal stamps messages.
 - **Termination record**: who ended the call and why (cause, by leg, cut), written once by the first termination. Avoid: reason.
 - **Message budget**: a Call-ID's datagram cap, then a mute. ADR-0063.
+- **Home**: one local address a transaction layer serves; a transaction sends from its home and takes responses on it alone. ADR-0079.
+- **Leg's home**: the home a call's leg lives on, the caller's arrival home, the one its route or transfer decision names, else its caller's or its REFER's leg's; every Via, Contact and send of the leg states and leaves from it, for the whole life of the leg's record. ADR-0080.
 - **Snooze**: a timer fire a rule puts off by one short step (`RuleAction::SnoozeTimer`), counted per key. Avoid: defer, hold.
 - **Admission ladder**: the ordered rungs that may refuse a new INVITE, ending at the CPS bucket; a refusal draws one 503. ADR-0037.
 - **Copy** (of a new INVITE): an initial INVITE matching a live call's Call-ID, From-tag and CSeq on another branch; answered 482.
@@ -114,6 +116,9 @@ Definitions: [http-call-decision.md](docs/glossary/http-call-decision.md).
 - **Header ownership**: which party authors each header: the decision layer (From/To URIs, 302 Contact, added headers) or the core.
 - **Reroute plan**: the ordered failover destinations and on-exhausted treatment, carried in the opaque callback context. ADR-0008.
 - **Sequential attempt reading**: why each attempt of a captured sequential chain handed over to the next; no unstated cause is minted.
+- **Message kind**: the messages a decision's statement or advertisement names: a request of a method (dialog-creating INVITE apart from re-INVITE), or its responses by class, code or every final. Avoid: message class.
+- **Rewrite point**: the embedder's pure function each message a call sends passes as it leaves; its header edits apply all or none. ADR-0078. Avoid: hook.
+- **Carried line**: a line of the rewrite point's copy paired one to one with a line of the message as built of the same header, by its key, with the same value; only a carried line may pass the line bound. ADR-0078.
 
 ## Outbound backend vocabulary
 
@@ -174,6 +179,10 @@ Definitions: [call-model.md](docs/glossary/call-model.md).
 - **Media leg**: a leg dialled toward a media server to broker SDP and control bodies; unadopted. Avoid: MRF leg.
 - **Adopted leg** / **Unadopted leg**: owned by the generic relay rules, or reached only by the service that made it.
 - **Active peer**: the one pair of legs the call bridges, or none; merge and split re-point it, never a set.
+- **Config generation**: one whole, immutable configuration a node holds beside others, named by an opaque `ConfigGenerationId` its embedder gives (`ConfigGenerationSource`). ADR-0076. Avoid: version, gen (a boot's epoch).
+- **Pin** (of a config generation): the generation current when a call was created, held in the core slot `@generation` of its record to its end, on any node; none without a source. ADR-0076.
+- **Generation values** / **Node values**: the fields of `B2buaConfig` a call reads under its pin (`GenerationValues`), and every other one, the node's own and never pinned. ADR-0076 §5.
+- **Missing generation**: a call's pinned generation the node serving it cannot get from its source; the node ends the call cleanly and counts it. ADR-0076 §6. Avoid: unheld (an unheld response is another thing).
 
 ## Dialog model vocabulary
 
@@ -187,6 +196,7 @@ Definitions: [dialog-model.md](docs/glossary/dialog-model.md).
 - **Leg state**: read off the leg's dialogs and its INVITE's facts, never stored (`Leg::state`).
 - **Dialog gate**: the engine step resolving a message to its dialog before any rule, refusing what the dialog does not take.
 - **Not now**: a relayed request no dialog can carry yet while its own dialog lives: 500 with `Retry-After`.
+- **Owned origin**: the `o=` identity the stack states on a dialog under `LegOrigin::Owned`, fixed by its first description there, its version one up per changed description (RFC 3264 §8). Avoid: SBC origin, own SDP.
 
 ## Call reaper vocabulary
 
@@ -222,7 +232,7 @@ Definitions: [loadgen-fusion.md](docs/glossary/loadgen-fusion.md).
 - **Shape descriptor**: the one declaration of a Callflow shape in the open `ShapeRegistry`, one id for Test cases and the load fleet.
 - **Load body**: a shape's fallible `Send` body the load fleet drives. ADR-0021.
 - **Binding pool**: a Test case's wrap-allowed pool of per-call input overlays, so one case dials a subscriber population.
-- **Correlation strategy** (`loadgen::Correlation`): how the per-call token crosses the SUT: `header`, `header_templated` or `to_user`.
+- **Correlation strategy** (`sip_mux::Correlation`): how a call's key crosses the SUT: `header`, `header_templated`, `to_user`, `from_user`, `call_id` or `ruri_user`; a call may hold several keys (`CallRouting::key`).
 - **Load profile**: the authored JSON run spec of the load fleet: rate, duration, robustness, overload refusal, shape mix.
 - **Accepted ending**: one named way a scenario's call may end and still be a success; nothing else is accepted by default.
 - **Failed step**: where a call failed, keyed `<who>[:<kind>#<index>]@<barrier>` (`scenario_harness::actor::FailedAt`).
@@ -293,7 +303,8 @@ Definitions: [rig.md](docs/glossary/rig.md).
 - **Verification**: one named line of a cell, a batch or a job, with a source and an answer. Avoid: check (the RFC audit's), finding.
 - **Answer**: `pass`, `fail`, `not checkable`, `pending`, `not checked` (the lane does not make it).
 - **Not requested**: a verification the collection level or the lane did not ask for. It is no line.
-- **Final status**: what a cell's verifications come to: `pass`, `fail`, `fail, still verifying`, `ok so far`, `unverified`.
+- **Final status**: what a cell's verifications come to: `pass`, `pass, with stated differences`, `fail`, `fail, still verifying`, `ok so far`, `unverified`.
+- **Stated difference**: a failed header check the lane's `[differences]` states as its system's difference from the reference; a `stated` line, deciding nothing. Avoid: accepted delta, waiver.
 - **Attachment**: a kinded file on a job, a batch or a cell, in its holder's `attachments.jsonl`; an `attachments` row. Avoid: evidence (ADR-0055's).
 - **Collection level**: a named set of collector defaults a job is launched with.
 - **Required collector**: one no collection level and no lane switches off.
@@ -305,6 +316,11 @@ Definitions: [rig.md](docs/glossary/rig.md).
 - **Key**: a named value a cell carries, that a record is joined on.
 - **Cell description**: `cell.v1`, what a collector or a judge reads of each cell.
 - **Part**: a named lane property beyond its SIP target: a file several lanes may name, its schema declared by a pack or workspace.
+- **Target** (lane): what a lane's cells run through, its file's `[target]`: an ordered chain of elements and where the rig's endpoints bind at its two ends.
+- **Element**: one system of a target's chain, with an address per side, whether media crosses it and its Call-ID rule (`kept` or `replaced`).
+- **Two-sided element**: an element whose called side differs from its caller side: it takes SIP from each side at an address of its own, and each party's requests and the system's to it use that party's side, its address and port: every request of the system's the run records is checked against it.
+- **Planes**: what a case injects around a lane's target: its signalling, its media (which implies its signalling), or both; its signalling where it states none.
+- **Packet model**, **audio model**: how a lane's shape-mode media is judged, by RTP numbering (the default) or by the audio each listener played out. Avoid: audio mode.
 - **Registration seam**: what a product registers into the replay library: backend double, simulated SUT, in-process verifications, exports.
 - **Case source**: a module that yields compiled cells.
 - **Reference pack**: the pack this repository ships to exercise every seam. It has no test value.
@@ -313,3 +329,98 @@ Definitions: [rig.md](docs/glossary/rig.md).
 - **Timeline**: call facts' list of a call's messages, each with its leg, hop, transaction and source message or step. ADR-0061.
 - **Leg** (rig): one attempt at one position of a capture or document; its outcome its last opening transaction's final; not the call model's leg. ADR-0061.
 - **Delta rule**: a named replay-vs-capture difference, classed after the run by lane lists; not an Exemption. ADR-0062.
+
+## Media relay vocabulary
+
+Definitions: [media-relay.md](docs/glossary/media-relay.md).
+
+- **Media relay**: what forwards a call's media datagrams between its two far parties, unread (`media-relay-core`, `media-relay`). Avoid: media leg, RTP proxy.
+- **Relay session**: one call's media path through a media relay, named by its controller; two relay sides. Avoid: media session.
+- **Relay side**: one end of a relay session: a port pair facing one far party. Avoid: leg, peer.
+- **Relay interface**: the network interface a relay side opens on, named in the opening of its session; a route states it for each side (`call::features::MediaInterfaces`), a side it leaves unnamed on the relay's choice, fixed for the session's life; a re-ask of an undecided call opens on its own route's, whatever an earlier owner's opening named.
+- **Port pair**: a relay side's local ports, RTP on the even one and RTCP on the odd one above; never-used pairs lowest first, then released ones in the order freed.
+- **Far address**: the address a relay side's controller states for its far party (its SDP's, RTCP explicit or on the port above): the one source the side hears and where it sends, RTP only while the party's stated direction receives, RTCP whatever the direction; never on the relay's own IPs or port 0.
+- **Strict source**: a relay port dropping, and counting, every datagram not from exactly its side's stated address of the port's component; before an address is stated the side hears no one.
+- **Learning window**: the time from a statement that changes a learned relay side's addresses or its source (`media_relay_core::LEARNING_WINDOW`) in which each port forwards a source ranked at least as near the stated address as any before it and holds the last one; at its end the source held is final.
+- **Inactivity notice**: what a relay session raises once when the relay forwarded none of its datagrams, RTP or RTCP, for the inactivity time; it stays until released.
+- **Session gone notice**: what a relay raises when it lets a session go with no release from its controller; each notice carries the session's name and the notice address last stated for it (`media_relay::RelayNotice`).
+- **Relay session gone**: what the engine learns from a far address the relay answers not held, or from a session gone notice the host delivers; one internal event reaches the live call of the session's incarnation on its node alone, never bringing a call in, and the call ends (BYE, CANCEL, the caller's 503), counted by source and outcome (`b2bua::anchor::session_gone`).
+- **Notice inbox**: the bounded inbox a host gives a worker with its relay (`MediaRelay::with_notices`); the host delivers each session gone notice it has confirmed through its sender, never waiting, and a full inbox drops the notice, counted (`b2bua::anchor::notice_channel`).
+- **Media record**: what one relay session carried and how its release ended (released, unreported, not held, refused, given up), keyed by the call's incarnation as its CDR carries it; one per release the worker's command queue settles, handed to a bounded buffer and written off the call's path to the sink the host gives, a full buffer or a refusing sink dropping it, counted (`b2bua::anchor::MediaRecord`, `MediaRelay::with_records`). Avoid: media CDR.
+- **Simulated relay**: the media relay on the simulated fabric under the paused clock, as tests run it; where it and the rtpengine media port's relay differ: [docs/glossary/media-relays-compared.md](docs/glossary/media-relays-compared.md).
+- **Anchored call**: a call the B2BUA holds a relay session for, from its initial consult to its end, the session named from the call's incarnation and its release owed from the call's creation write; every description it puts on a leg names the relay side facing that leg (`b2bua::anchor`). Not a message anchor, nor a max-duration anchor.
+- **Attached early dialog**: the early dialog of a forked callee whose description the callee side states before the answer: among the live dialogs that stated one, a dialog claiming early media (RFC 5009) first, then the highest rank; with none left, or at an answer whose address the stack does not hold, the side is closed (the unspecified address, `inactive`), counted.
+- **Media port**: what a worker asks of a media relay (`Open`, `Far`, `Unaddressed`, `Release`, `List`, `Probe`), a session known by its name from any node; the opening passes the queue's admission, its own bound and the breaker, every other command leaves through the worker's command queue, keyed by name, sent by a pool one command per name, and flushed at a drain (`b2bua::anchor::AnchorPort`, `RelayBounds`).
+- **rtpengine media port**: the media port over an rtpengine daemon's NG control protocol (`media-relay-rtpengine`, `rtpengine-ng`): one relay call a session, an opening a placeholder `offer` then `answer`, a far address an `answer` toward the side's tag, a release a `delete`; each static audio payload type listed; a cookie sent again only for a retry.
+- **Media feature**: the cargo feature `media` the anchored call compiles under, off by default; the `@` core slots of a call's ext are the core's in both builds (`just media-off`).
+
+## RTP wire vocabulary
+
+Definitions: [rtp-wire.md](docs/glossary/rtp-wire.md).
+
+- **Serial number**: an RTP sequence number (`Seq`) or timestamp (`Timestamp`), which wraps; compared and subtracted only by RFC 1982 arithmetic, never as a plain integer. Avoid: counter.
+- **Extended sequence number** (`ExtendedSeq`): a sequence number with its stream's wraps counted above it (RFC 3550 A.1); plain integer order is the stream's order within one numbering, and the tracker's restarts order the numberings.
+- **Arrival**: what a sequence number is to its stream so far: in order, a duplicate, reordered, a jump, or the restart a jump confirms (`SeqTracker`); all but a jump count as received.
+- **Reception**: the RFC 3550 A.3 figures of one source a report block carries: expected, received, cumulative loss, and the interval's fraction lost (`SeqTracker::snapshot`).
+- **Padding-only packet**: an RTP packet whose padding takes every byte after its header; read with an empty payload, a departure from RFC 3550 A.1, as is an extension that ends the datagram.
+- **Compound packet**: the RTCP packets of one datagram, walked in order; the walk checks each packet's version and lengths, the caller the rules of the whole. Avoid: RTCP bundle.
+- **Shared port**: a port carrying RTP and RTCP, told apart by the second octet (RFC 5761 §4). Avoid: muxed port.
+
+## RTP player vocabulary
+
+Definitions: [rtp-player.md](docs/glossary/rtp-player.md).
+
+- **Player**: the RTP endpoint of the tests, the rig, the load generator and replay: a stream and a listener on an RTP endpoint, RTCP on the port above when bound as a pair (`rtp-player-core`, `rtp-player`). Avoid: talker.
+- **Script**: the verbs one play sends in order: say PCM, stay silent, send a telephone event, hold until resumed, restart the stream.
+- **Play**: one script being sent; it starts at its instant or after the previous frame, ends at its last packet or trailing silence or hold, and a later play replaces it. Avoid: playback.
+- **Event packet**: one packet of a telephone event, due once the event lasted the duration it states (RFC 4733 §2.3.5); the final three times at its end.
+- **Numbering**: a stream's SSRC with its first sequence number and timestamp, drawn from the seed at the start and at each restart; within it the timestamp follows elapsed time.
+- **Talkspurt**: audio packets each following the previous with no gap; its first carries the marker (RFC 3551 §4.1).
+- **Seed**: the value a stream draws its numberings from, by its own generator; one seed, one script, the same bytes.
+- **Listener**: what reads an endpoint's two flows into what it heard: decoded PCM in arrival order, events, per-SSRC reception and RTCP; bounded per SSRC.
+- **Playout**: the audio a strict receiver plays of a listener's tape: by timestamp through a playout buffer of a fixed depth, late packets not played until a few in a row resync it, copies once, each source on its own once two of its packets follow in sequence and two at once added, truncation said.
+- **Frame comparison**: the audio played set against the audio sent, frame by frame, the alignment following a path that delays, renumbers, re-stamps or closes a gap; it yields which sent packets were heard.
+
+## Agent media vocabulary
+
+Definitions: [agent-media.md](docs/glossary/agent-media.md).
+
+- **Agent media** (`Agent::media`): a scripted agent's player, bound through the run's media view on its first ask, the descriptions it states and takes, what it says and what it heard. Avoid: talker.
+- **Own clip**: the reference clip an agent's media says unless told otherwise: the clip of its name, else the first no other agent of the run says.
+- **Media variant**: the canonical call with media (`callflow::Call::with_media`): both parties say their own clips from the answer to the BYE, and `finish` judges what each heard. Avoid: media call.
+- **Listener judgement**: the run's end check of what a listener heard of its speaker (`AgentMedia::hears`): no window of another clip, and the milliseconds lost measured against the listener quality.
+- **Listener quality**: what the listener judgement or the media measure accepts (`ListenerQuality`), three judgements, the worst the verdict: the cut at the start within its 500 ms window, the longest silence in the middle (one span whatever its causes) within 500 ms, the total in the middle by its ratio alone, within 5 % of what was owed once past 200 ms; past 200 ms or 1 % degraded; `Harness::listener_quality` and `Harness::measure_quality` set another, `Harness::simulated_relay` the strict pair (ADR-0082 §12).
+- **Media measure**: what the media rules count rather than gate, per flow (an element's kept owed packets, a sender's early media), at the flow's own packet time, judged against the listener quality whether or not a party listens; a flow's `cut-at-start` and `lost-in-middle` are two findings (ADR-0082 §11).
+
+## Media trace vocabulary
+
+Definitions: [rtp-trace.md](docs/glossary/rtp-trace.md).
+
+- **Media bind**: an endpoint a scene binds through the recording's media view (`media_view`, `Harness::bind_media_peer`); a datagram between two media binds is media, whatever it reads as. Every other bind is a SIP bind.
+- **Media record**: one datagram between two media binds: stamp and instant of its send, source, destination, its RTP or RTCP header fields or, unreadable, its length, payload length and payload hash, fate; fixed size, never the payload (`MediaRecord`).
+- **Payload hash**: the 64-bit FNV-1a hash of an RTP payload without its padding, or of any other whole datagram; packets of two hops compare by it (`PayloadHash`).
+- **Fate**: what became of a recorded datagram: in flight (no fate seen, as a capture sees every packet), delivered, lost by the loss model, or refused.
+- **Flow**: one direction of media for one source: source, destination, SSRC; what a trace is queried by.
+- **Stream**: the RTP packets of one flow, viewed as one span with its counts, payload types and events (`StreamView`); a ladder draws it as one bar. Avoid: call leg.
+- **Stream event**: what happened in a stream at one packet: start, an SSRC change (the stream takes over a path every earlier stream left), a marker, an RFC 4733 event, a gap (a silence of the sender), stop.
+- **Media statement**: one description's first audio stream as one message of a capture's leg carried it, at its hop, by its author; the addresses it states make a capture's datagrams media (`sip_pcap::media::Statement`). ADR-0077.
+- **Attachment**: the statement a capture's flow belongs to, the one of its destination in force at its first packet, else of its source, and which ends were stated (`Attachment`, `AnnouncedBy`). ADR-0077.
+- **Start unseen**: a hop of a captured call with no initial INVITE in the capture; its session's media is judged against the signalling only from its first answered exchange the capture shows (`Session::opening_unseen`, `Signalled::StartUnseen`). ADR-0077.
+- **Capture copy**: one packet a capture wrote twice, identical and within the dedup window by any probe once aligned; counted on its flow, not kept. ADR-0077.
+
+## Media rules vocabulary
+
+Definitions: [rtp-rules.md](docs/glossary/rtp-rules.md).
+
+- **Media rule**: a rule over a media trace, with a `media-` token and an RFC reference or "this project's rule" (`rtp-rules`).
+- **Media finding**: one kind of fact on one flow, at its first packet, with a short fact and a count of the later ones. Avoid: violation.
+- **Purpose**: screening (a capture's quality, never failing) or asserting (a gating finding fails the test).
+- **Level**: gating (an RFC MUST) or advisory (a SHOULD, a note).
+- **Fitness**: a screened stream's result: fit, fit with notes, unfit.
+- **Explained gap**: sequence numbers a flow skips that the trace records lost or refused on an earlier hop; a note.
+- **Signalling (of the media rules)**: each session's exchanges (an offer and its outcome) and its end, who ended it and when; the caller fills it (`Signalling`).
+- **Exchange (of the media rules)**: an offer and its outcome, answered, refused or pending; an answer puts both descriptions in force, for the answerer at its send, for the offerer at its delivery (`Exchange`).
+- **Element (of the media rules)**: a named set of ports that forwards media untouched (a relay), with timed pairs; each copy out of a port must equal a packet that reached its pair at that packet's arrival, and its hops in are counted (`Elements`, `Forwarding`).
+- **Party of a port**: an address that sent to an element's port, or that the port forwarded a copy to, since the port's latest pair was stated; a copy toward another port's party is crossed.
+- **Owed packet**: a packet in an element must forward: seen to reach it, passing the rules against the signalling, from the peer in force for the port it reached, both of the element's legs settled on the end each leg's offerer follows, not ended and open toward the far party at its arrival; kept, it is not-forwarded, charged to the element, gated by a test that asserts and measured by one that measures.
+- **Tolerance**: the slack of the rules that compare instants; exact on the paused clock, a few milliseconds on a capture.

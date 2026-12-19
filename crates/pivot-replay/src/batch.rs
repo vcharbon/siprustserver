@@ -9,7 +9,9 @@
 //!
 //! The protocol is lines of JSON on stdout: `{"ready":…}` once the backend
 //! double is served, stating the descriptor limit; one `{"cell":…}` per cell
-//! as it ends, carrying the lines that cell wrote on stderr; `{"end":…}` once
+//! as it ends, carrying the lines that cell wrote on stderr, and before it,
+//! on a lane whose cells hold a window past their settle, one
+//! `{"settled":…}` the instant the cell settled; `{"end":…}` once
 //! stdin closed, every cell ended and the batch's own gates ran ([`End`]),
 //! with what the backend double served and how fast (`served`). Each stdin
 //! line is the path of one cell's run-spec, or, starting with `{`, the
@@ -29,7 +31,7 @@ use std::net::SocketAddr;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use pivot_interpreter::DialogIdentity;
@@ -42,7 +44,7 @@ use crate::{exit_code, nofile, Failure, RunSummary};
 pub use cell::{guarded, line_of, run_cell};
 pub use end::{End, Ended, BACKEND_SETTLE};
 pub use injects::{Injects, CLOSED, INJECT_WITHIN};
-pub use lines::{cell_line, end_line, inject_line, ready_line, CellLine};
+pub use lines::{cell_line, end_line, inject_line, ready_line, settled_line, CellLine};
 pub use placed::Placed;
 pub use served::{Quantiles, Served};
 pub use waiting::Waiting;
@@ -151,6 +153,8 @@ pub struct Host<P: Registered> {
     pub wiring: Wiring,
     /// The cells' injects asked of the harness and not answered yet.
     pub injects: Arc<Injects>,
+    /// Where the batch writes its protocol lines, once it serves them.
+    out: OnceLock<Out>,
 }
 
 impl<P: Registered> Deref for Host<P> {
@@ -182,7 +186,18 @@ impl<P: Registered> Host<P> {
             waiting: Waiting::start(waiting::EVERY, |line| eprintln!("{line}")),
             wiring: Wiring::default(),
             injects: Arc::default(),
+            out: OnceLock::new(),
         })
+    }
+
+    /// What says on the batch's lines that the cell whose run-spec is `spec`
+    /// settled ([`settled_line`]): the harness's pace counts it ended while
+    /// its window runs on, its `cell` line still to come. `None` before the
+    /// batch serves its lines.
+    pub fn settled(&self, spec: &str) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        let out = self.out.get()?.clone();
+        let line = settled_line(spec);
+        Some(Arc::new(move || emit(&out, &line)))
     }
 
     /// The cell whose bundle is `out_dir` places its calls under `seeds`.
@@ -289,6 +304,7 @@ pub fn serve<P: Registered>(
         rt.spawn(on_signal());
     }
     host.injects.speak_on(out.clone());
+    let _ = host.out.set(out.clone());
     let ready = ready_line(&host.backend.addr().to_string(), &process.nofile, seed);
     emit(&out, &ready);
     if let Some(note) = rt.block_on(P::before(&host)) {

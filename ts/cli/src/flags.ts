@@ -14,6 +14,7 @@ import * as Option from "effect/Option"
 import { Argument, type Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "./facts.js"
 import * as IdFlags from "./id-flags.js"
+import { paramFlag } from "./params.js"
 
 /** Where the roots and the registry are; absent means the deployment's (`Roots`). */
 export const pathFlags = {
@@ -168,7 +169,8 @@ export const triageFlags = (facts: CliFacts) => ({
   strictCensus: Flag.boolean("strict-census").pipe(
     Flag.withDescription("cut: refuse the cut when the census report does not cover every capture"),
     Flag.withDefault(false)
-  )
+  ),
+  param: paramFlag
 })
 
 export type TriageInput = Command.Command.Config.Infer<ReturnType<typeof triageFlags>>

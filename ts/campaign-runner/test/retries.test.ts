@@ -29,6 +29,8 @@ const cell = (id: string, retries = 0): Cell => ({
   heal: { healMs: 0, healRealClockOnSimulatedMs: 0 },
   dir: `/cells/${id}`,
   endpoints: ["alice", "bob"],
+  called: ["bob"],
+  planes: ["signalling"],
   egress: "bob"
 })
 

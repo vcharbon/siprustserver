@@ -14,6 +14,7 @@
 
 mod held;
 mod rider;
+mod send_home;
 mod thaw_landing;
 mod turn_entry;
 
@@ -277,7 +278,8 @@ fn prepare<'a>(
     });
     let (ack, cancel) = trigger.map_or((None, None), held::of);
     let (result, admission) = super::unheld_book::admit_turn(ctx, result, now_ms);
-    let result = crate::landing::land(result, &ctx.landing(), now_ms);
+    let config = ctx.landing_config_of(&result.call);
+    let result = crate::landing::land(result, &ctx.landing_under(&config), now_ms);
     let kind = TurnKind::of(&result, received);
     let awaited_before = ctx.state.resident(call_ref).is_some_and(|c| !c.awaited.is_empty());
     let commit = classify(Landed::of(&result), || Residency::of(ctx, call_ref));
@@ -363,21 +365,24 @@ async fn write_and_send(
         // the node that took the event, or the peers wedge on Timer B / Timer
         // H. A primary read dead is not there to release the call's keys:
         // they leave with the wire, and the CDR still waits for the primary.
-        let limiter_releases = if super::dead_verdict::primary_read_dead(ctx, call_ref) {
-            limiter_keys(effects.soft)
+        let (limiter_releases, callouts) = if super::dead_verdict::primary_read_dead(ctx, call_ref)
+        {
+            (limiter_keys(effects.soft), crate::anchor::releases_in(effects.fire_and_forget))
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         observe(ctx, &call, &effects.buffered, commit, now_ms).await;
         let entry = TurnEntry {
             ack,
             cancel,
             limiter_releases,
+            callouts,
             ..TurnEntry::new(ctx, call_ref, call, now_ms, effects.outbound, mark)
         };
         if fenced(ctx, call_ref) {
             return;
         }
+        note_rewrites(ctx, &effects.buffered);
         push(ctx, call_ref, entry).await;
         admission.sent(ctx);
         ctx.outboxes.drained(call_ref).await;
@@ -437,6 +442,7 @@ async fn write_and_send(
     if fenced(ctx, call_ref) {
         return;
     }
+    note_rewrites(ctx, &effects.buffered);
     push(ctx, call_ref, entry).await;
     admission.sent(ctx);
     if fenced(ctx, call_ref) {
@@ -519,10 +525,15 @@ fn takes(commit: CommitKind, eff: &BufferedObservabilityEffect) -> bool {
     match eff {
         BufferedObservabilityEffect::WriteCdr => !commit.removes() && !deferred,
         BufferedObservabilityEffect::TerminationUnrecorded => !deferred,
-        BufferedObservabilityEffect::StatedTextSkipped { .. } => false,
+        BufferedObservabilityEffect::StatedTextSkipped { .. }
+        | BufferedObservabilityEffect::RewriteNoted(_) => false,
         BufferedObservabilityEffect::SecondFinalRefused { .. }
         | BufferedObservabilityEffect::ProvisionalAfterFinalRefused { .. }
-        | BufferedObservabilityEffect::GoingAwayAbsorbed { .. } => true,
+        | BufferedObservabilityEffect::GoingAwayAbsorbed { .. }
+        | BufferedObservabilityEffect::LegNotDialled { .. }
+        | BufferedObservabilityEffect::EarlyDialogUntracked
+        | BufferedObservabilityEffect::EarlyAnswerClosed
+        | BufferedObservabilityEffect::AnchorSideClosed => true,
     }
 }
 
@@ -549,7 +560,29 @@ async fn observe(
             BufferedObservabilityEffect::TerminationUnrecorded => {
                 ctx.metrics.bump_termination_unrecorded()
             }
-            BufferedObservabilityEffect::StatedTextSkipped { .. } => {}
+            BufferedObservabilityEffect::LegNotDialled { past } => {
+                ctx.metrics.record_leg_not_dialled(*past)
+            }
+            BufferedObservabilityEffect::EarlyDialogUntracked => {
+                ctx.metrics.bump_early_dialogs_untracked()
+            }
+            BufferedObservabilityEffect::EarlyAnswerClosed => {
+                ctx.metrics.bump_early_answers_closed()
+            }
+            BufferedObservabilityEffect::AnchorSideClosed => ctx.metrics.bump_anchor_sides_closed(),
+            BufferedObservabilityEffect::StatedTextSkipped { .. }
+            | BufferedObservabilityEffect::RewriteNoted(_) => {}
+        }
+    }
+}
+
+/// Hand the embedder's sink the rewrite point's notes on the messages a turn
+/// queues behind its write: noted as they leave, never for a turn that sends
+/// nothing.
+fn note_rewrites(ctx: &RouterCtx, buffered: &[BufferedObservabilityEffect]) {
+    for eff in buffered {
+        if let BufferedObservabilityEffect::RewriteNoted(noted) = eff {
+            ctx.note_rewrite(*noted);
         }
     }
 }
@@ -580,8 +613,9 @@ pub(super) async fn commit_cancel(
     let kind = TurnKind::on_request();
     reach(ctx, call_ref, TurnPoint::Logged, version, wrote, kind, None).await;
     let now_ms = ctx.clock.now_ms();
+    let home = ctx.config.home_index(call.a_leg.home.as_deref()).unwrap_or_default();
     let entry = TurnEntry {
-        cancel: Some(HeldCancel::of(invite)),
+        cancel: Some(HeldCancel::of(invite, sip_txn::HomeId::new(home))),
         ..TurnEntry::new(ctx, call_ref, call, now_ms, Vec::new(), (version, wrote, kind))
     };
     if fenced(ctx, call_ref) {

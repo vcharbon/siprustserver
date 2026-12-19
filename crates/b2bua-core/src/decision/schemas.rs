@@ -81,6 +81,13 @@ pub struct SipDestination {
     pub host: String,
     pub port: Option<u16>,
     pub transport: Option<String>,
+    /// The name of the node's home the leg dialled toward this peer lives on
+    /// (ADR-0080): its Via and Contact state that home's address and its
+    /// messages leave from it. `None` is the caller's leg's home on a route,
+    /// and on a REFER decision the home of the leg the REFER arrived on. A
+    /// name no home of the node bears refuses the route or the transfer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 impl SipDestination {
@@ -88,7 +95,13 @@ impl SipDestination {
     pub const DEFAULT_PORT: u16 = 5060;
 
     pub fn new(host: impl Into<String>, port: u16) -> Self {
-        Self { host: host.into(), port: Some(port), transport: None }
+        Self { host: host.into(), port: Some(port), transport: None, home: None }
+    }
+
+    /// This destination, dialled from the node's home `name`.
+    pub fn on_home(mut self, name: impl Into<String>) -> Self {
+        self.home = Some(name.into());
+        self
     }
     pub fn port(&self) -> u16 {
         self.port.unwrap_or(Self::DEFAULT_PORT)
@@ -183,6 +196,23 @@ pub struct RejectDecision {
     pub service_ext: BTreeMap<String, serde_json::Value>,
     /// See [`RouteDecision::label`].
     pub label: Option<String>,
+    /// Whether the failing peer's relayable headers ride under
+    /// `update_headers` on the final of a reject that answers a
+    /// `/call/failure` consult (ADR-0017 X2). Read at that consult alone:
+    /// a reject of a new call answers no peer.
+    pub failed_peer_headers: FailedPeerHeaders,
+}
+
+/// What a final a decision authors at a `/call/failure` consult carries of
+/// the failing peer's final (ADR-0017 X2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub enum FailedPeerHeaders {
+    /// Its relayable headers ride under the decision's own statements.
+    #[default]
+    Restated,
+    /// None of its lines ride: the final carries what the decision states,
+    /// and the deployment's advertisement for a minted final.
+    Withheld,
 }
 
 /// A "redirect" decision — answer the caller with a 3xx (default 302) carrying an
@@ -313,6 +343,11 @@ pub struct CallSnapshot {
     pub features: Option<FeatureActivations>,
     /// The ids of the limiter set the call holds.
     pub limiter_ids: Vec<String>,
+    /// The config generation the call pinned at its creation (ADR-0076): the
+    /// decision reads its own values of that generation. `None`, and absent
+    /// from the serialized request, for a call that pins none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<crate::config_generation::ConfigGenerationId>,
 }
 
 impl CallSnapshot {
@@ -351,6 +386,7 @@ impl CallSnapshot {
                 .collect(),
             features: call.features.clone(),
             limiter_ids: call.limiter.held_ids(),
+            generation: crate::config_generation::pinned(call),
         }
     }
 }
@@ -470,6 +506,9 @@ pub fn default_platform_features() -> FeatureActivations {
         stated_headers: None,
         uncharged_media_legs: false,
         withhold_on_relayed_provisionals: None,
+        media_sources: None,
+        media_before_answer: None,
+        media_interfaces: None,
     }
 }
 

@@ -37,9 +37,18 @@ impl HeldBytes for WaiverScope {
             since: _,
             once_per_dialog: _,
             terminating: _,
+            kind,
+            ssrc: _,
+            opened_by,
+            cut_until_ms: _,
             justification,
         } = self;
-        rule.held_bytes() + party.held_bytes() + method.held_bytes() + justification.held_bytes()
+        rule.held_bytes()
+            + party.held_bytes()
+            + method.held_bytes()
+            + kind.held_bytes()
+            + opened_by.held_bytes()
+            + justification.held_bytes()
     }
 }
 

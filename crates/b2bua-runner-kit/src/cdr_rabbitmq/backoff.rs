@@ -59,6 +59,7 @@ impl Backoff {
 
 /// A number drawn in `0..=n` from the process's hash seed and the instant.
 fn drawn(n: u64) -> u64 {
+    #[expect(clippy::disallowed_methods, reason = "the instant varies a draw; no time is read")]
     let drawn = RandomState::new().hash_one(std::time::Instant::now());
     drawn % n.saturating_add(1)
 }

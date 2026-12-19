@@ -297,6 +297,71 @@ fn a_parameter_written_twice_renders_once() {
     assert_eq!(uri("sip:a@h;lr").repeated_params().count(), 0);
 }
 
+/// RFC 3261 §19.1.4 compares a parameter's name with an escape of an
+/// unreserved character read as that character: a name written twice in
+/// two such spellings is one parameter written twice.
+#[test]
+fn a_parameter_written_twice_in_two_spellings_is_one_parameter() {
+    let read = uri("sip:a@h;lr;L%72;%75ser=phone");
+    assert_eq!(read.to_string(), "sip:a@h;lr;%75ser=phone");
+    assert_eq!(read.params().iter().count(), 2);
+    assert!(Uri::parse(&SipStr::owned("sip:a@h;user=phone;%75SER=ip")).is_err());
+}
+
+/// An escape of a bracket is the bracket (§19.1.4: outside `reserved`), and
+/// an escape of a `reserved` byte is another name: a repeat is told by
+/// `same_uri_param`, in a short list and in one long enough to be indexed by
+/// hashing, collapsed where the values agree and refused where they differ.
+#[test]
+fn a_repeat_is_told_by_the_one_name_comparison_in_a_short_and_a_long_list() {
+    let padding: String = (0..20).map(|at| format!(";p{at}=0")).collect();
+    for pad in ["", padding.as_str()] {
+        let collapsed = uri(&format!("sip:a@h{pad};x[a=1;X%5ba=1;y=%5B1%5d;y=[1]"));
+        assert_eq!(collapsed.params().iter().count(), 2 + pad.matches(';').count(), "{pad}");
+        assert_eq!(collapsed.repeated_params().collect::<Vec<_>>(), ["X%5ba", "y"], "{pad}");
+        let refused = format!("sip:a@h{pad};x[a=1;x%5Ba=2");
+        assert!(Uri::parse(&SipStr::owned(&refused)).is_err(), "{refused}");
+        let apart = uri(&format!("sip:a@h{pad};x/a=1;x%2Fa=2;a+b=1;a%2bb=2"));
+        assert_eq!(apart.params().iter().count(), 4 + pad.matches(';').count(), "{pad}");
+    }
+}
+
+/// The parameter accessors and writers find a parameter by its name as
+/// `same_uri_param` tells it, written in any of its spellings.
+#[test]
+fn a_parameter_is_found_written_and_removed_in_any_spelling_of_its_name() {
+    let read = uri("sip:a@h;%75SER=phone;%6Cr;x%5Ba=1;x%2Fa=2");
+    assert_eq!(read.param("user").and_then(ParamValue::as_str), Some("phone"));
+    assert_eq!(read.param("x[a").and_then(ParamValue::as_str), Some("1"));
+    assert_eq!(read.param("x/a"), None);
+    assert!(read.is_loose_route());
+    let written = read.clone().with_param_value("user", "ip").expect("a value");
+    assert_eq!(written.to_string(), "sip:a@h;%75SER=ip;%6Cr;x%5Ba=1;x%2Fa=2");
+    let removed = read.without_param("X[A").without_param("lr");
+    assert_eq!(removed.to_string(), "sip:a@h;%75SER=phone;x%2Fa=2");
+    for (held, name, same) in [
+        ("x%5Ba%5D", "x[a]", true),
+        ("%74RANSPORT", "transport", true),
+        ("x%2fa", "x%2Fa", true),
+        ("x%2Fa", "x/a", false),
+        ("a%2Bb", "a+b", false),
+        ("a%3Ab", "a:b", false),
+    ] {
+        assert_eq!(Uri::same_uri_param(held, name), same, "{held} {name}");
+        assert_eq!(Uri::uri_param_name(held) == Uri::uri_param_name(name), same, "{held}");
+    }
+}
+
+/// A `maddr` named in another spelling is the `maddr`: held to a host, and
+/// where the request goes.
+#[test]
+fn a_maddr_spelled_with_escapes_is_the_maddr() {
+    assert!(Uri::parse(&SipStr::owned("sip:bob@h.example;%6Daddr=a%20b")).is_err());
+    let read = uri("sip:bob@h.example;%6DADDR=192.0.2.9;Transport=TCP");
+    assert_eq!(read.next_hop(), ("192.0.2.9", 5060));
+    assert_eq!(read.without_own_maddr().to_string(), "sip:bob@h.example");
+}
+
 /// §25.1 gives `transport`, `user` and `method` a token form, so a token value
 /// reads there; any other parameter's value is `paramchar`.
 #[test]
@@ -352,6 +417,49 @@ fn a_whole_hostport_reads_by_the_uri_host_grammar() {
     ] {
         assert!(HostPort::parse(refused).is_err(), "{refused:?} reads");
     }
+}
+
+/// A whole `host` (RFC 3261 §25.1) in its role: no port and no byte after
+/// it; an identity's top label may lead with a digit, a target's may not.
+#[test]
+fn a_whole_host_reads_by_the_uri_host_grammar_in_its_role() {
+    for (text, host) in [
+        ("192.0.2.7", "192.0.2.7"),
+        ("[2001:db8::7]", "2001:db8::7"),
+        ("proxy.example.com", "proxy.example.com"),
+    ] {
+        let read = HostPort::read_host(text, UriRole::Target);
+        assert_eq!(read.as_ref().map(SipStr::as_str), Ok(host), "{text}");
+    }
+    for refused in
+        ["", "host:5060", "exa?mple.com", "a;b=c", "2001:db8::7", "[2001:db8::7", "-host", "a b"]
+    {
+        assert!(HostPort::read_host(refused, UriRole::Target).is_err(), "{refused:?} reads");
+    }
+    assert!(HostPort::read_host("example.1com", UriRole::Target).is_err());
+    let identity = HostPort::read_host("example.1com", UriRole::Identity);
+    assert_eq!(identity.as_ref().map(SipStr::as_str), Ok("example.1com"));
+}
+
+/// A whole `port`: digits only, 1 to 65535.
+#[test]
+fn a_whole_port_reads_from_1_to_65535() {
+    assert_eq!(HostPort::read_port("5060"), Ok(5060));
+    assert_eq!(HostPort::read_port("65535"), Ok(65535));
+    for refused in ["", "0", "65536", "99999", "abc", "50x", " 5060", "+5060"] {
+        assert!(HostPort::read_port(refused).is_err(), "{refused:?} reads");
+    }
+}
+
+#[test]
+fn the_user_without_password_keeps_its_own_parameters() {
+    let u = uri("sip:+15550100;npdi;rn=+15550199:pw@192.0.2.1;user=phone");
+    assert_eq!(u.user(), Some("+15550100;npdi;rn=+15550199:pw"));
+    assert_eq!(u.user_without_password(), Some("+15550100;npdi;rn=+15550199"));
+    let u = uri("sip:5550100;phone-context=example.com@192.0.2.1");
+    assert_eq!(u.user_without_password(), Some("5550100;phone-context=example.com"));
+    assert_eq!(uri("sip:alice:@192.0.2.1").user_without_password(), Some("alice"));
+    assert_eq!(uri("sip:192.0.2.1").user_without_password(), None);
 }
 
 #[test]
