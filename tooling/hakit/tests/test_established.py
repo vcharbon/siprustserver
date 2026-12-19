@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from kit import T0, record
-from rundir import SCHEMAS, kill, run_dir
+from rundir import SCHEMAS, delay_then_kill, kill, run_dir
 
 from hakit import jsonval as jv
 from hakit.jsonval import Json
@@ -16,8 +16,9 @@ INJECT = T0 + 80_000
 SPANNING: Json = {"schema": "budget.v1", "name": "spanning", "description": "d", "established": {"min_calls": 2}}
 
 
-def established(tmp_path: Path, records: list[Json]) -> Json:
-    d = run_dir(tmp_path, records, calls=len(records), events=kill(1, INJECT, budget="spanning"), budgets=[SPANNING])
+def established(tmp_path: Path, records: list[Json], events: list[Json] | None = None) -> Json:
+    evs = events if events is not None else kill(1, INJECT, budget="spanning")
+    d = run_dir(tmp_path, records, calls=len(records), events=evs, budgets=[SPANNING])
     v = compute(d, SCHEMAS)
     assert SCHEMAS.errors("verdict.v1", v) == []
     (w,) = jv.objs(v, "windows")
@@ -29,6 +30,17 @@ def test_calls_up_at_the_inject_that_end_whole_pass(tmp_path: Path) -> None:
     up = [record(f"up{i}", INJECT - 10_000 + i) for i in range(3)]
     later = [record("later", INJECT + 1_000), record("before", T0)]
     row = established(tmp_path, up + later)
+    assert (row["calls"], row["count"], row["finding"]) == (3, 0, False)
+
+
+def test_a_staggered_event_judges_the_calls_up_at_its_crash_not_at_its_first_fault(tmp_path: Path) -> None:
+    """A delay set up 60 s before the kill: the calls answered under it and up
+    at the kill are the established ones, and an impact under the delay
+    alone, before the kill, hurts none of them."""
+    bye = [{"at_ms": INJECT - 5_000, "kind": "dialog_request", "method": "BYE", "code": 503}]
+    up = [record(f"up{i}", INJECT - 10_000 + i) for i in range(3)]
+    gone = record("gone", INJECT - 40_000, failures=bye)  # ended at INJECT - 10 s, before the kill
+    row = established(tmp_path, [*up, gone], events=delay_then_kill(1, INJECT - 60_000, INJECT, budget="spanning"))
     assert (row["calls"], row["count"], row["finding"]) == (3, 0, False)
 
 

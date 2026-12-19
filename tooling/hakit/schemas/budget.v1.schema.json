@@ -240,7 +240,7 @@
           "type": "boolean"
         },
         "unaccepted_s": {
-          "description": "`missing` only: also allows every missing CDR of a call refused before any 100 or provisional reached its caller (a profile's `cdr_required` call) within this many seconds after the window's strike: a new call refused by a worker that holds no record of it (its primary died before replicating it), which no worker writes a CDR for. The budget derives the span: the dead verdict, the backup's confirmation and the start bound, plus the retransmission that meets them.",
+          "description": "`missing` only: also allows every missing CDR of a call refused before any 100 or provisional reached its caller (a profile's `cdr_required` call) from the window's strike to this many seconds after the strike's `injected`: a new call refused by a worker that holds no record of it (its primary died before replicating it), which no worker writes a CDR for. The budget derives the span: the backup's confirmation of the loss, the start bound, and the retransmission the refusal answers.",
           "type": "number",
           "exclusiveMinimum": 0
         }

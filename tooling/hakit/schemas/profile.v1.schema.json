@@ -86,7 +86,7 @@
       }
     },
     "owner_check": {
-      "description": "The incidents that crash workers, whose windows are checked against the HA guarantee's R4 (owners.py): every impacted call of such a window must have named a struck pod as its primary or backup in the proxy's cookie (`w_pri`, `w_bak`) on its INVITE in the window's capture. A call that did not is an `owner` impact, a finding; so is a call none of whose INVITEs the capture holds (sent before it began: the capture keeps no ring back to the longest call's start), and every impacted call of a window with no capture or no target. A call whose INVITEs the capture holds without a cookie was never routed to a worker: `unrouted`, reported only. Where it read a call's cookie, a budget's `missing.unpublished` excuses only a call whose primary was struck.",
+      "description": "The incidents that crash workers, whose windows are checked against the HA guarantee's R4 (owners.py): every impacted call of such a window must have named a struck pod as its primary or backup in the proxy's cookie (`w_pri`, `w_bak`) on its INVITE in the window's capture. A call that did not is an `owner` impact, a finding; so is a call with no cookie in the capture that started before every source held its packets (the capture keeps no ring back to the longest call's start), and every impacted call of a window with no capture or no target. A call with no cookie that started after it was never routed to a worker: `unrouted`, reported only. Where it read a call's cookie, a budget's `missing.unpublished` excuses only a call whose primary was struck.",
       "type": "object",
       "additionalProperties": false,
       "required": ["incidents"],

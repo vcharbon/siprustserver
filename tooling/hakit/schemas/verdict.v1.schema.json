@@ -139,7 +139,7 @@
             "items": { "$ref": "#/$defs/series_read" }
           },
           "owners": {
-            "description": "A window of the profile's `owner_check` incidents (the HA guarantee's R4): `struck` the pods they targeted, `impacted` the calls with an impact the window holds or left pending, `unknown` those with no INVITE in the window's capture, `unrouted` those whose INVITEs carried no cookie (never routed to a worker, reported only), `foreign` (at most 20 listed) those whose cookie named no struck pod. `unread`: no capture or no target, every impacted call unknown. Each foreign, unknown or unread call counts in an `owner` impact of that reason, a finding.",
+            "description": "A window of the profile's `owner_check` incidents (the HA guarantee's R4): `struck` the pods they targeted, `impacted` the calls with an impact the window holds or left pending, `unknown` those with no cookie in the window's capture that started before its reach (the instant from which every source holds its packets), `unrouted` those with none that started within it (never routed to a worker, reported only), `foreign` (at most 20 listed) those whose cookie named no struck pod. `unread`: no capture or no target, every impacted call unknown. Each foreign, unknown or unread call counts in an `owner` impact of that reason, a finding.",
             "type": "object",
             "additionalProperties": false,
             "required": ["struck", "unread", "impacted", "unknown", "unrouted", "foreign"],

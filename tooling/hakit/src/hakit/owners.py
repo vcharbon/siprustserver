@@ -8,12 +8,13 @@ that crash workers; in each window of one, every impact whose call the window
 holds, or left pending at its close, is matched by Call-ID to the cookie of
 an INVITE of the window's capture (`pcap/windows/<event>/`). A call whose
 pair names no struck worker (the pods the incidents targeted) was not the
-crash's to touch: an `owner` impact, a finding. So is a call none of whose
-INVITEs the capture holds (`unknown`: sent before the window's capture began,
-which keeps no ring back to the longest call's start), and every impacted
-call of a window with no capture or no target (`unread`): nothing proved R4
-for them. A call whose INVITEs the capture holds with no cookie never reached
-a worker (`unrouted`, a refusal by the proxy): reported, R4 does not apply.
+crash's to touch: an `owner` impact, a finding. So is a call with no cookie
+that started before the capture's reach, the instant from which every
+source holds its packets (`unknown`: the capture keeps no ring back to the
+longest call's start), and every impacted call of a window with no capture
+or no target (`unread`): nothing proved R4 for them. A call started inside
+the reach with no cookie on any source never reached a worker (`unrouted`, a
+refusal by the proxy): reported, R4 does not apply.
 
 The same reading tells the CDR judgement whose primary a window struck
 (`primary_struck`), so a CDR lost unpublished is excused only for a call the
@@ -24,7 +25,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from .classify import Impact
@@ -54,12 +55,12 @@ class Pair:
 
 @dataclass(frozen=True)
 class WindowOwners:
-    """A crash window's struck pods, each captured call's pair and every
-    captured INVITE's Call-ID; `pairs` None when the window kept no capture."""
+    """A crash window's struck pods, each captured call's pair and the
+    capture's reach (`owners`); `pairs` None when the window kept no capture."""
 
     struck: set[str]
     pairs: dict[str, Pair] | None
-    invited: set[str] = field(default_factory=lambda: set())
+    reach_ms: float = 0.0
 
     @property
     def read(self) -> bool:
@@ -92,28 +93,28 @@ def pair_of(message: bytes) -> tuple[str, Pair] | None:
     return found[0], found[1]
 
 
-def owners(capture_dir: Path) -> tuple[dict[str, Pair], set[str]] | None:
+def owners(capture_dir: Path) -> tuple[dict[str, Pair], float] | None:
     """Each Call-ID's pair, the first cookie its INVITEs carry in the window's
-    capture, and every Call-ID of an INVITE it holds; None when the window
-    kept no capture."""
+    capture, and the capture's reach: the instant from which every source
+    (`<capture_dir>/<source>/`) holds its packets, the latest of their first
+    packets, in ms; None when the window kept no capture."""
     files = sorted(capture_dir.rglob("sip*.pcap*")) if capture_dir.is_dir() else []
     if not files:
         return None
     pairs: dict[str, Pair] = {}
-    invited: set[str] = set()
+    first_ns: dict[str, int] = {}
     for f in files:
         try:
             pf = read(f)
         except PcapError:
             continue
+        source = f.relative_to(capture_dir).parts[0]
         for p in sorted(pf.packets, key=lambda p: p.ts_ns):
-            found = invite_of(payload(pf.linktype, p.data))
-            if found is None:
-                continue
-            invited.add(found[0])
-            if found[1] is not None:
+            first_ns[source] = min(first_ns.get(source, p.ts_ns), p.ts_ns)
+            found = pair_of(payload(pf.linktype, p.data))
+            if found is not None:
                 pairs.setdefault(found[0], found[1])
-    return pairs, invited
+    return pairs, max(first_ns.values(), default=0) / 1e6
 
 
 def struck_pods(run_dir: Path, w: Window, incidents: set[str]) -> set[str]:
@@ -172,8 +173,8 @@ def owner_check(w: Window, windows: list[Window], impacts: Iterable[Impact], o: 
         return reading, [_row("unread", len(mine))] if mine else []
     pairs = o.pairs
     foreign = [i for i in mine if i.call_id in pairs and not pairs[i.call_id].names(o.struck)]
-    unrouted = sum(1 for i in mine if i.call_id not in pairs and i.call_id in o.invited)
-    unknown = sum(1 for i in mine if i.call_id not in pairs and i.call_id not in o.invited)
+    unrouted = sum(1 for i in mine if i.call_id not in pairs and i.started_at_ms >= o.reach_ms)
+    unknown = sum(1 for i in mine if i.call_id not in pairs and i.started_at_ms < o.reach_ms)
     reading |= {
         "unknown": unknown,
         "unrouted": unrouted,

@@ -163,11 +163,12 @@ def unpublished_span(w: Window, in_flight_ms: float) -> tuple[float, float] | No
 
 def unaccepted_span(w: Window, a: CountAllowance) -> tuple[float, float] | None:
     """The span a refusal of a call its primary never wrote falls in: from the
-    strike, `unaccepted_s` long; None without either."""
-    strike = w.strike()
-    if strike is None or a.unaccepted_s is None:
+    strike to `unaccepted_s` past its `injected` (the loss proven); None
+    without either."""
+    strike, struck = w.strike(), w.struck()
+    if strike is None or struck is None or a.unaccepted_s is None:
         return None
-    return float(strike), strike + a.unaccepted_s * 1000
+    return float(strike), struck + a.unaccepted_s * 1000
 
 
 def _within(span: tuple[float, float] | None, at_ms: float) -> bool:

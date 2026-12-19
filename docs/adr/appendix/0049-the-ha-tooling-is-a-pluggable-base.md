@@ -566,10 +566,11 @@ made. A run profile joins the two.
     names the crash incidents: in their windows, an impacted call whose
     INVITE in the window's capture carries a proxy cookie naming no struck
     pod as `w_pri` or `w_bak` is an `owner` finding, and so is one with no
-    INVITE in the capture (the capture keeps no ring back to the longest
-    call's start: at 200 cps its rings write about 43 MB/s, 12 GB more per
-    window for 280 s); one whose INVITEs carry no cookie was never routed,
-    reported only.
+    cookie that started before every source of the capture held its
+    packets: the capture keeps no ring back to the longest call's start,
+    whose copy would cost about 12 GB per window at 200 cps (4.3 MB/s
+    measured over nine sources at 20 cps, scaled). One with no cookie that
+    started after was never routed, reported only.
 
 ## 4. The call-outcome record
 

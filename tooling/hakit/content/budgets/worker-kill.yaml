@@ -10,10 +10,11 @@ description: >-
   call (R6: a new call fails fast, never a provisional followed by nothing),
   so each such setup ends unanswered or with a bare 503, its caller never
   having heard a provisional; it owes no CDR, since no worker holds its
-  record. Such a refusal comes within 9.6 s of the crash: the backup confirms
+  record. Such a refusal comes within 13.6 s of the crash: the backup confirms
   the loss 5.6 s after it at the latest (the probe's 3.6 s and one connect
-  bound), and the start bound (4 s) has passed for every copy it then holds;
-  a refusal unheard later owes its CDR. A caller who heard a provisional and
+  bound), the start bound (4 s) has passed for every copy it then holds, and
+  it answers the copy's next retransmission, at most T2 (4 s) later; a
+  refusal unheard later owes its CDR. A caller who heard a provisional and
   no final takes no allowance here or in any budget
   (`silent_after_provisional`). Every other failed setup is a finding. The calls up at the crash must end whole, at least 20
   of them (R1). A CDR the dead worker held unpublished is lost with it (R1,
@@ -45,7 +46,7 @@ established:
 cdr_mismatch:
   missing:
     unpublished: true
-    unaccepted_s: 9.6
+    unaccepted_s: 13.6
   differs:
     max_calls: 0
     excess_ms: 7500

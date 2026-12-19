@@ -32,7 +32,12 @@ def invite(call_id: str, pri: str | None, bak: str | None) -> bytes:
     ).encode()
 
 
-def judged(tmp_path: Path, owners: dict[str, tuple[str | None, str | None]], capture: bool = True) -> Json:
+def judged(
+    tmp_path: Path, owners: dict[str, tuple[str | None, str | None]], capture: bool = True, node_from_ms: int = AT - 5_000
+) -> Json:
+    """A kill of w-1 at AT with two refusals, `mine` (+200 ms) and `theirs`
+    (+300 ms); the proxy's ring holds `owners`' INVITEs from AT - 5 s, a
+    node's ring holds packets from `node_from_ms`."""
     recs = [record("ok", AT - 5_000), rejected("mine", AT + 200, 503, "503"), rejected("theirs", AT + 300, 503, "503")]
     for r in recs[1:]:
         r["retry_after_s"] = None
@@ -41,11 +46,14 @@ def judged(tmp_path: Path, owners: dict[str, tuple[str | None, str | None]], cap
     t.mkdir(parents=True)
     (t / "targets").write_text("w-1 uid-1 node-a\n")
     if capture:
-        pcap = d / "pcap" / "windows" / "001-kill_worker" / "proxy"
-        pcap.mkdir(parents=True)
-        packets = [Packet(n * 1_000, invite(cid, p, b)) for n, (cid, (p, b)) in enumerate(owners.items())]
-        packets.append(Packet(9_000, b"SIP/2.0 503 Service Unavailable\r\nCall-ID: theirs\r\n\r\n"))
-        write(pcap / "sip.pcap0", RAW_LINK, packets)
+        pcap = d / "pcap" / "windows" / "001-kill_worker"
+        (pcap / "proxy").mkdir(parents=True)
+        (pcap / "node").mkdir()
+        t0 = (AT - 5_000) * 1_000_000
+        packets = [Packet(t0 + n * 1_000, invite(cid, p, b)) for n, (cid, (p, b)) in enumerate(owners.items())]
+        packets.append(Packet(t0 + 9_000, b"SIP/2.0 503 Service Unavailable\r\nCall-ID: theirs\r\n\r\n"))
+        write(pcap / "proxy" / "sip.pcap0", RAW_LINK, packets)
+        write(pcap / "node" / "sip.pcap0", RAW_LINK, [Packet(node_from_ms * 1_000_000, b"SIP/2.0 100 Trying\r\n\r\n")])
     v = compute(d, SCHEMAS)
     assert SCHEMAS.errors("verdict.v1", v) == []
     return v
@@ -69,15 +77,17 @@ def test_an_impact_on_a_call_the_struck_worker_did_not_own_is_a_finding(tmp_path
     assert "  - theirs `setup_failed` owned by w-0/w-2" in render(v)
 
 
-def test_a_call_the_capture_never_saw_invited_is_unknown_and_a_finding(tmp_path: Path) -> None:
-    v = judged(tmp_path, {"mine": ("w-1", "w-2")})
+def test_a_call_started_before_every_ring_held_it_is_unknown_and_a_finding(tmp_path: Path) -> None:
+    """The node's ring rotated away its packets before +1 s: `theirs`
+    (+300 ms) may have been routed there, its cookie lost."""
+    v = judged(tmp_path, {"mine": ("w-1", "w-2"), "theirs": (None, None)}, node_from_ms=AT + 1_000)
     (w,) = jv.objs(v, "windows")
-    assert jv.obj(w, "owners")["unknown"] == 1
+    assert (jv.obj(w, "owners")["unknown"], jv.obj(w, "owners")["unrouted"]) == (1, 0)
     assert {"class": "owner", "reason": "unknown", "count": 1, "allowed": 0, "finding": True} in jv.objs(w, "impacts")
     assert v["status"] == "fail"
 
 
-def test_a_call_invited_without_a_cookie_was_never_routed_and_is_reported_only(tmp_path: Path) -> None:
+def test_a_call_started_within_every_rings_reach_without_a_cookie_was_never_routed(tmp_path: Path) -> None:
     v = judged(tmp_path, {"mine": ("w-1", "w-2"), "theirs": (None, None)})
     (w,) = jv.objs(v, "windows")
     assert (jv.obj(w, "owners")["unrouted"], jv.obj(w, "owners")["unknown"]) == (1, 0)
