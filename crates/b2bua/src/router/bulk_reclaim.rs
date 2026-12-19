@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use super::deferred_parks::DeferredParks;
 use super::readmission::ReadmissionGate;
-use super::reclaim::{self, Arming, Deferral, ParkTally};
+use super::reclaim::{self, Arming, BatchEnd, Deferral, ParkTally};
 use super::{ReplCommand, RouterCtx};
 use b2bua_sdk::event::CallEvent;
 
@@ -100,17 +100,23 @@ impl BulkReclaim {
                 }
                 Vec::new()
             }
-            Some(Pass::Arm { mut arming, then }) => {
-                if arming.arm_batch(ctx, BATCH).await {
+            Some(Pass::Arm { mut arming, then }) => match arming.arm_batch(ctx, BATCH).await {
+                BatchEnd::More => {
+                    self.pass = Some(Pass::Arm { arming, then });
+                    Vec::new()
+                }
+                BatchEnd::Done => {
                     after_arming(parks, arming.finish(ctx));
                     readmission.pass_ends();
                     self.next_pass(ctx, readmission);
                     then
-                } else {
-                    self.pass = Some(Pass::Arm { arming, then });
+                }
+                BatchEnd::NotReady => {
+                    readmission.arming_stopped(arming.stop(ctx), then);
+                    self.next_pass(ctx, readmission);
                     Vec::new()
                 }
-            }
+            },
         };
         tokio::task::yield_now().await;
         then

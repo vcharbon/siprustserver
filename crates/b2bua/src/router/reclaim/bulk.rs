@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use call::{Call, CallModelState, TimerType};
+use tokio::sync::watch;
 
 use super::super::materialise::{
     arm, has_invite_to_serve, materialise, Materialised, Origin, Reason,
@@ -134,6 +135,16 @@ fn ends_on_its_turn(call: &Call, now_ms: i64) -> bool {
         || record_reads(call, now_ms).is_err()
 }
 
+/// How a batch of the arming pass ended.
+pub(in crate::router) enum BatchEnd {
+    /// Calls of the cohort are left to arm.
+    More,
+    /// The cohort is armed.
+    Done,
+    /// The node's own endpoint does not read ready: the pass stops.
+    NotReady,
+}
+
 /// The keepalive smoothing of a bulk cohort whose largest past-due gap is
 /// `l_max` ms, read at `now_ms`.
 pub(super) fn smoothing(ctx: &RouterCtx, now_ms: i64, l_max: i64) -> Smoothing {
@@ -171,10 +182,17 @@ pub(super) fn smoothing(ctx: &RouterCtx, now_ms: i64, l_max: i64) -> Smoothing {
 /// smoothing read when that turn runs. `L_max` spans the deferred calls not
 /// parked yet too, read on the bodies the park scanned (`unparked`), and is
 /// read once, as the pass starts; each batch smooths from its own instant.
+///
+/// The pass arms a call only while the node's own endpoint reads ready: once
+/// it does not, the pass stops ([`stop`](Self::stop)), and the calls not armed
+/// yet stay parked until the gate releases their arming again.
 pub(in crate::router) struct Arming {
     /// The cohort's calls still to arm, the deferred ones left out.
     cohort: std::vec::IntoIter<String>,
     deferred: Vec<String>,
+    /// The node's own endpoint as its membership shows it; `None` when the
+    /// membership does not show it.
+    ready: Option<watch::Receiver<bool>>,
     l_max: i64,
     start_ms: i64,
     armed: u64,
@@ -199,17 +217,30 @@ impl Arming {
         let later: HashSet<&str> = deferred.iter().map(String::as_str).collect();
         let cohort: Vec<String> =
             parked.iter().filter(|r| !later.contains(r.as_str())).cloned().collect();
-        Self { cohort: cohort.into_iter(), deferred, l_max, start_ms, armed: 0, queued: 0 }
+        Self {
+            cohort: cohort.into_iter(),
+            deferred,
+            ready: ctx.readiness.own_endpoint_ready(),
+            l_max,
+            start_ms,
+            armed: 0,
+            queued: 0,
+        }
     }
 
-    /// Arm up to `batch` calls of the cohort; whether none is left.
+    /// Arm up to `batch` calls of the cohort, each while the node's own
+    /// endpoint reads ready, as a deferred arming reads it.
     pub(in crate::router) async fn arm_batch(
         &mut self,
         ctx: &Arc<RouterCtx>,
         batch: usize,
-    ) -> bool {
+    ) -> BatchEnd {
         let smoothing = smoothing(ctx, ctx.clock.now_ms(), self.l_max);
-        for call_ref in self.cohort.by_ref().take(batch) {
+        for _ in 0..batch {
+            if !self.ready.as_ref().is_none_or(|ready| *ready.borrow()) {
+                return BatchEnd::NotReady;
+            }
+            let Some(call_ref) = self.cohort.next() else { break };
             ctx.router_pulse.turning();
             let Some(_guard) = ctx.state.try_lock(&call_ref) else {
                 self.queued += u64::from(deferred::offer_arm(ctx, &call_ref, self.l_max));
@@ -223,7 +254,25 @@ impl Arming {
                 settle_undecided(ctx, &call_ref, call, seeded).await;
             }
         }
-        self.cohort.as_slice().is_empty()
+        match self.cohort.as_slice().is_empty() {
+            true => BatchEnd::Done,
+            false => BatchEnd::More,
+        }
+    }
+
+    /// End the pass before its cohort is armed, the node's own endpoint no
+    /// longer reading ready: the calls not armed yet stay parked. Returns the
+    /// deferred parks, whose arming is not queued.
+    pub(in crate::router) fn stop(self, ctx: &RouterCtx) -> Vec<String> {
+        tracing::info!(
+            node = observe::node(),
+            armed = self.armed,
+            queued = self.queued,
+            left = self.cohort.len(),
+            duration_ms = ctx.clock.now_ms() - self.start_ms,
+            "reclaimed calls' arming stopped: own endpoint no longer reads ready"
+        );
+        self.deferred
     }
 
     /// Queue the arming of each deferred park and log the pass. Returns, for

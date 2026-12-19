@@ -84,6 +84,17 @@ impl ReadmissionGate {
         self.arming = true;
     }
 
+    /// The arming pass stopped, the endpoint no longer reading ready: the
+    /// calls it left parked, its `deferred` parks not armed yet and the
+    /// commands `then` released behind it are held again, ahead of every
+    /// command held since.
+    pub(super) fn arming_stopped(&mut self, deferred: Vec<String>, then: Vec<ReplCommand>) {
+        self.passing = false;
+        self.arming = true;
+        self.deferred.extend(deferred);
+        self.held.splice(0..0, then);
+    }
+
     /// `cmd` when it runs now: it reclaims nothing, or no bulk pass runs and
     /// the gate is open and holds nothing older. Otherwise `cmd` is held.
     pub(super) fn admit(&mut self, cmd: ReplCommand) -> Option<ReplCommand> {
