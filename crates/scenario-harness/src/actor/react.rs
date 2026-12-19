@@ -123,7 +123,8 @@ pub(super) async fn default_react(st: &mut ActorState<'_>, msg: Inbound) -> Resu
 
 /// A request of the invite usage on a dialog this party sent a BYE on that
 /// has not ended (the Mortal state) draws 481 (RFC 5407 §3.2.1, §3.2.2),
-/// recorded as a serviced stray, and `None` is returned; the peer's BYE, the
+/// recorded as a refused arrival of its CSeq stream and a serviced stray, and
+/// `None` is returned; the peer's BYE, the
 /// ACK, a CANCEL, a PRACK and a subscription's NOTIFY pass on.
 async fn refuse_in_the_mortal_state(
     st: &mut ActorState<'_>,
@@ -135,6 +136,7 @@ async fn refuse_in_the_mortal_state(
         return Ok(Some(uas));
     }
     super::refusal::refusal(&mut uas, 481, &[], None).try_send().await?;
+    st.obs.record(refused_arrival(st.role, uas.request()), Instant::now());
     st.obs.record(
         Observation::ServicedStray { leg: st.role, method, action: "refused 481 after its BYE" },
         Instant::now(),
