@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use media_harness::player::Codec;
 use pivot_schema::media::StreamRtcp;
 
+use crate::media::fold::tests::{answer, bye, invite, sdp, Event};
 use crate::media::plan::Played;
 
 /// Leg A playing the fixture's stream 0 for `span_ms`, whose capture
@@ -97,7 +98,7 @@ fn an_endpoint_sends_at_most_the_reports_its_stream_s_capture_shows() {
 
 #[tokio::test(start_paused = true)]
 async fn finish_counts_the_packets_each_play_withheld_through_its_fold_s_acts() {
-    use crate::media::fold::tests::{invite, message, sdp};
+    use crate::media::fold::tests::message;
 
     let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
     let local: SocketAddr = "192.0.2.10:40000".parse().unwrap();
@@ -185,28 +186,65 @@ fn an_endpoint_whose_stream_s_capture_shows_no_report_sends_none() {
 /// and ends by a BYE at `bye_ms`: the datagrams that reached the system's
 /// RTCP port by 6 s.
 async fn reports_reaching_the_system(bye_ms: u64) -> usize {
-    use crate::media::fold::tests::{answer, bye, invite, sdp};
+    system_rtcp_after(vec![
+        Event::Out(0, invite(1, false, &sdp(ENDPOINT_RTP, "0", ""))),
+        Event::In(0, answer(200, "1 INVITE", &sdp(SYSTEM_RTP, "0", ""))),
+        Event::Step(0, "s5"),
+        Event::In(bye_ms, bye()),
+    ])
+    .await
+}
+
+const ENDPOINT_RTP: &str = "192.0.2.10:40000";
+const SYSTEM_RTP: &str = "192.0.2.1:30000";
+const SYSTEM_RTCP: &str = "192.0.2.1:30001";
+
+/// Leg A's endpoint, its stream showing one RTCP report and so sending it
+/// 5 s after the endpoint is bound, told `events` each at its instant: the
+/// datagrams that reached the system's RTCP port by 6 s.
+async fn system_rtcp_after(events: Vec<Event>) -> usize {
     use sip_net::{BindUdpOpts, SignalingNetwork};
 
     let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
-    let local: SocketAddr = "192.0.2.10:40000".parse().unwrap();
     let mut plan = crate::media::fold::tests::fold(0).plan().clone();
     plan.plays[0].stream.rtcp = Some(StreamRtcp { packets: 1, interval_us_p50: None });
-    let director = director_of(&net, local, plan, false).await;
-    let system_rtcp = net.bind_udp(BindUdpOpts::new("192.0.2.1:30001".parse().unwrap(), 1024));
+    let director = director_of(&net, ENDPOINT_RTP.parse().unwrap(), plan, false).await;
+    let system_rtcp = net.bind_udp(BindUdpOpts::new(SYSTEM_RTCP.parse().unwrap(), 1024));
     let system_rtcp = system_rtcp.await.unwrap();
     let tap = director.tap();
 
-    tap.datagram("A", Dir::Out, &invite(1, false, &sdp("192.0.2.10:40000", "0", "")));
-    tap.datagram("A", Dir::In, &answer(200, "1 INVITE", &sdp("192.0.2.1:30000", "0", "")));
-    tap.step("A", "s5");
-    tokio::time::sleep(Duration::from_millis(bye_ms)).await;
-    tap.datagram("A", Dir::In, &bye());
-    tokio::time::sleep(Duration::from_millis(6000 - bye_ms)).await;
+    let mut now_ms = 0;
+    for event in events {
+        let at_ms = match &event {
+            Event::Out(at, _) | Event::In(at, _) | Event::Step(at, _) => *at,
+        };
+        tokio::time::sleep(Duration::from_millis(at_ms - now_ms)).await;
+        now_ms = at_ms;
+        match event {
+            Event::Out(_, wire) => tap.datagram("A", Dir::Out, &wire),
+            Event::In(_, wire) => tap.datagram("A", Dir::In, &wire),
+            Event::Step(_, step) => tap.step("A", step),
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(6000 - now_ms)).await;
 
     let reached = system_rtcp.peek_queued().len();
     director.finish().await;
     reached
+}
+
+/// RFC 3261 §9.1, §15: the failure final to the initial INVITE ends the
+/// early session its 183 started, and the endpoint reports on it no more.
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_sends_no_report_once_a_failure_final_ended_its_early_session() {
+    let reached = system_rtcp_after(vec![
+        Event::Out(0, invite(1, false, &sdp(ENDPOINT_RTP, "0", ""))),
+        Event::In(0, answer(183, "1 INVITE", &sdp(SYSTEM_RTP, "0", ""))),
+        Event::Step(0, "s5"),
+        Event::In(1000, answer(486, "1 INVITE", "")),
+    ])
+    .await;
+    assert_eq!(reached, 0, "the report due after the 486");
 }
 
 /// RFC 3550 §6: an endpoint reports on a session while it is in it, and the
