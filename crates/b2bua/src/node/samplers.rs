@@ -1,5 +1,5 @@
-//! The worker's periodic samplers: the load sampler behind `X-Overload` and
-//! the capacity gate, and the wall-clock divergence sampler. Each rides
+//! The worker's periodic tasks: the load sampler behind `X-Overload` and
+//! the capacity gate, the wall-clock divergence sampler and the sweep. Each rides
 //! `tokio::time::interval`, so a paused-clock test advances it with
 //! `tokio::time::advance`; each owns no per-call state, so it needs no release
 //! path, and a run that panics is restarted and counted
@@ -88,4 +88,37 @@ pub(super) fn spawn_clock_divergence(clock: Clock, metrics: B2buaMetrics) -> Joi
             }
         }
     })
+}
+
+/// The one periodic sweep, each step behind its own panic boundary, counted
+/// per step: the reaper sweep (ADR-0020), a no-op for a disabled reaper; then
+/// the replica-store maintenance (ADR-0055 §5), the one eviction site of
+/// expired replica bodies, a no-op without a replicating store. It discharges
+/// nothing: the primary is the sole discharge authority.
+pub(super) fn spawn_sweep(reaper: &crate::reaper::Reaper, ctx: &Arc<RouterCtx>) -> JoinHandle<()> {
+    let reaper = reaper.clone();
+    let state = ctx.state.clone();
+    let in_flight = ctx.dispatcher.in_flight();
+    let interval = Duration::from_millis(reaper.sweep_interval_ms());
+    let (m1, m2) = (ctx.metrics.clone(), ctx.metrics.clone());
+    let reaper_ctx = ctx.clone();
+    let reaper_step = crate::sweep::SweepStep::new(
+        "reaper",
+        move || {
+            let (reaper, state, in_flight, ctx) =
+                (reaper.clone(), state.clone(), in_flight.clone(), reaper_ctx.clone());
+            async move { reaper.maybe_sweep(&state, &in_flight, ctx.clock.now_ms()) }
+        },
+        move || m1.bump_reaper_sweep_panic(),
+    );
+    let replica_ctx = ctx.clone();
+    let replica_step = crate::sweep::SweepStep::new(
+        "replica_reap",
+        move || {
+            let ctx = replica_ctx.clone();
+            async move { crate::router::reap_expired_replicas(&ctx, ctx.clock.now_ms()).await }
+        },
+        move || m2.bump_replica_reap_panic(),
+    );
+    observe::spawn_keeping_node(crate::sweep::run(interval, vec![reaper_step, replica_step]))
 }

@@ -18,7 +18,7 @@ use crate::cdr::CdrWriter;
 use crate::dispatch::PerCallDispatcher;
 use crate::metrics::B2buaMetrics;
 use crate::overload::OverloadSignal;
-use crate::repl::{Readiness, ReplServer, ReplicatingCallStore, ReplicationSupervisor, RouterSink};
+use crate::repl::{Readiness, ReplicatingCallStore, ReplicationSupervisor};
 use crate::router::{self, RouterCtx};
 use crate::rules::{compose_rules, default_rules_with, ServiceDef};
 use crate::store::CallState;
@@ -40,6 +40,7 @@ mod introspection;
 mod loops_tests;
 mod readiness;
 mod release_all;
+mod repl_wiring;
 mod samplers;
 pub mod stuck;
 #[cfg(test)]
@@ -341,7 +342,7 @@ impl B2buaCore {
         let (txn, txn_rx) = layer(&config, home, parser, txn_config)?;
         let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
 
-        let mut state =
+        let state =
             CallState::new(config.self_ordinal.clone(), metrics.clone()).with_clock(clock.clone());
 
         // Abort handles for the directly-spawned tasks (serve loop + router).
@@ -351,127 +352,26 @@ impl B2buaCore {
         let mut vital = vec![("timer_driver", timers.task())];
         let router_pulse = Arc::new(sip_txn::LoopPulse::ticking());
 
-        // Replication wiring (opt-in). When present: write the store directly,
-        // serve our changelog, start the puller supervisor, gate readiness on
-        // it, and open the X11 fail-back command channel (puller → router). An
-        // unwired node constructs none of these: no store write path, no
-        // channel, no receiver for the router to poll.
         let repl_store = replication.as_ref().map(|s| s.store.clone());
         let replica = replication.as_ref().map(|s| s.replica).unwrap_or_default();
         let wired = replication.as_ref().map(|s| (s.write_path, s.store.changelog().clone()));
         let capacity = capacity.unwrap_or_else(CapacityGate::live);
         capacity.configure(&config.capacity);
         capacity.configure_backup(&replica.backup);
-        let (readiness, supervisor, fail_back) = match replication {
-            Some(setup) => {
-                let self_ordinal = config.self_ordinal.clone();
-                setup.store.changelog().set_backlog_marks(setup.write_path.backlog);
-                let (repl_tx, repl_rx) =
-                    tokio::sync::mpsc::unbounded_channel::<router::ReplCommand>();
-                // Stamp the replicated-body TTL with the **reboot budget** (ADR-0011
-                // X11): an orphaned backup Element self-evicts after it, not after the
-                // 1 h max_duration backstop (`ReplicaConfig` outlasts one keepalive).
-                let replicated_ttl_ms = replica.reboot_budget_sec.saturating_mul(1000);
-                state = state
-                    .with_replication(setup.store.clone())
-                    .with_replicated_ttl_ms(replicated_ttl_ms);
-
-                let supervisor = ReplicationSupervisor::new(
-                    self_ordinal.clone(),
-                    (!identity.is_empty()).then(|| identity.clone()),
-                    setup.network.clone(),
-                    (*setup.store).clone(),
-                    setup.addr_resolver.clone(),
-                    setup.puller,
-                    metrics.clone(),
-                );
-                // Pullers forward X11 fail-back commands to the router; wire the
-                // sink BEFORE `start` so the initial pullers carry it.
-                let reclaims = crate::repl::BulkReclaims::default();
-                let sink = RouterSink::new(repl_tx.clone(), state.takeover_probe())
-                    .with_bulk_reclaims(reclaims.clone());
-                supervisor.set_repl_sink(sink);
-                supervisor.set_capacity(capacity.clone());
-                supervisor.set_turn_probe(turn_probe.clone());
-                supervisor.set_peer_sip(setup.peer_sip.clone());
-                let thaw = crate::repl::ThawFence::new(
-                    setup.thaw,
-                    supervisor.awake(),
-                    router_pulse.clone(),
-                    state.clone(),
-                    self_ordinal.clone(),
-                );
-                supervisor.set_thaw_fence(thaw.clone());
-                supervisor.start(setup.membership.clone());
-
-                // Serve our changelog to pulling peers. `ReplServer` reads bodies
-                // from the same replicating store (as a `BodySource`). No handback
-                // signal rides the wire under ADR-0014 — a backup self-releases its
-                // takeover copies on transaction completion, and reconciliation is
-                // the `(p,b)` version vector — so the server just streams changelog.
-                let server = ReplServer::new(
-                    self_ordinal,
-                    setup.store.changelog().clone(),
-                    setup.store.clone(),
-                )
-                .with_metrics(metrics.clone())
-                .with_config(setup.serve)
-                .with_router_pulse(router_pulse.clone());
-                let serving = observe::keep_node(server.run(setup.listener));
-                let server = match &setup.serve_on {
-                    Some(runtime) => runtime.spawn(serving),
-                    None => tokio::spawn(serving),
-                };
-                vital.push(("repl_server", server.abort_handle()));
-                tasks.push(server);
-
-                // Context rebuild is **puller-driven and continuous** (ADR-0014):
-                // each bootstrap pass signals `ReclaimAll` itself (puller.rs
-                // `signal_reclaim_all`) the instant it has imported bodies, and the
-                // steady-state tail materialises later reverse-flush stragglers per
-                // call. There is no bounded go-active sweep (one would strand every
-                // call landing after its cliff) and no go-active handshake — a
-                // rebooting node rebuilds from what it has pulled and keeps pulling.
-
-                let readiness = Readiness::new(Arc::new(supervisor.clone()))
-                    .with_incarnation(setup.incarnation_gen)
-                    .with_bulk_reclaims(reclaims);
-                // The worker's own withdrawal from routing latches Draining
-                // whether or not SIGTERM has arrived (ADR-0031 D6). A watch, not
-                // a handle held by the supervisor: readiness already owns the
-                // supervisor, and a cycle would outlive `abort`. A restarted run
-                // reads the watch afresh.
-                let watched = supervisor.clone();
-                let latch = readiness.clone();
-                tasks.push(crate::supervise::spawn(
-                    crate::supervise::WITHDRAWAL_LATCH,
-                    move || {
-                        let mut self_endpoint = watched.self_endpoint();
-                        let latch = latch.clone();
-                        async move {
-                            loop {
-                                if self_endpoint.borrow_and_update().is_withdrawn() {
-                                    latch.set_withdrawn();
-                                    return;
-                                }
-                                if self_endpoint.changed().await.is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                    },
-                ));
-                (readiness, Some((supervisor, thaw)), Some((repl_tx, repl_rx)))
-            }
-            // Unwired: always-200 OPTIONS, no replication; its boot instant is its incarnation.
-            None => (
-                Readiness::always_ready()
-                    .with_incarnation(u64::try_from(clock.now_ms()).unwrap_or(0)),
-                None,
-                None,
-            ),
+        let shared = repl_wiring::Shared {
+            config: &config,
+            identity: &identity,
+            metrics: &metrics,
+            reboot_budget_sec: replica.reboot_budget_sec,
+            boot_ms: clock.now_ms(),
+            capacity: &capacity,
+            turn_probe: &turn_probe,
+            router_pulse: &router_pulse,
+            tasks: &mut tasks,
+            vital: &mut vital,
         };
-        let (supervisor, thaw) = supervisor.unzip();
+        let repl_wiring::Wired { state, readiness, supervisor, thaw, fail_back } =
+            repl_wiring::wire(replication, state, shared);
         readiness.gate_options_on_queue(config.event_queue_gate, txn.metrics().clone(), switch);
         // One `Option` holds both halves of the fail-back channel: the router's
         // receiver exists only alongside the retained sender.
@@ -482,23 +382,7 @@ impl B2buaCore {
         // failure hook (two-strike panic escalation, ADR-0020 X6) can be wired
         // into the per-call workers at construction.
         let (reentry_tx, reentry_rx) = tokio::sync::mpsc::unbounded_channel();
-        let reaper = crate::reaper::Reaper::new(
-            config.reaper_enabled,
-            config.reaper_sweep_interval_sec,
-            config.reaper_idle_max_ms(),
-            reentry_tx.clone(),
-            metrics.clone(),
-        );
-        let dispatcher = PerCallDispatcher::new(
-            config.event_dispatch_concurrency,
-            config.per_call_queue_depth,
-            config.per_call_queue_cap,
-            metrics.clone(),
-        )
-        .with_new_call_bounds(config.new_call_permits(), config.new_call_queue_headroom())
-        .with_failure_hook(reaper.failure_hook());
-        // The reaper's verdict ends a capped call, with its sweep on or off.
-        let dispatcher = dispatcher.with_lifetime_cap(config.max_messages_per_call_lifetime);
+        let (reaper, dispatcher) = reaper_and_dispatcher(&config, &metrics, reentry_tx.clone());
         let awake = supervisor.as_ref().map(crate::repl::ReplicationSupervisor::awake);
         let outboxes = router::Outboxes::new(wired, metrics.clone(), dispatcher.in_flight())
             .with_thaw_fence(thaw.clone(), awake.unwrap_or_default());
@@ -613,51 +497,7 @@ impl B2buaCore {
                 loops.with_vital(name, task)
             });
         tasks.push(router);
-        // The single periodic sweep task, driving two concerns off ONE
-        // `tokio::time::interval` (`sweep::run`), each step behind its own panic
-        // boundary, counted per step. Aborted by the harness `crash()` like the
-        // router/serve loops. Per tick, in order:
-        //   1. the reaper sweep (ADR-0020): scan the last-touched ledger + inject
-        //      verdicts through the re-entry channel — `maybe_sweep` is a no-op for
-        //      a disabled reaper.
-        //   2. the replica-store maintenance (ADR-0055 §5, ADR-0020 X3): the one
-        //      eviction site of expired replica bodies (missed-delete ghosts AND a
-        //      deferred terminal whose primary never reclaimed it), plus the
-        //      resurrection-tombstone prune. **No discharge** — the primary is the
-        //      sole discharge authority; an evicted deferred terminal has its
-        //      limiter key released and its CDR counted lost. No-op without a
-        //      replicating store.
-        // The two gates are independent (reaper `enabled` vs replica store present),
-        // so neither disabling the reaper nor running without HA suppresses the
-        // other. The harness `advance` drives both under the paused clock.
-        {
-            let reaper = reaper.clone();
-            let state = ctx.state.clone();
-            let in_flight = ctx.dispatcher.in_flight();
-            let ctx2 = ctx.clone();
-            let interval = std::time::Duration::from_millis(reaper.sweep_interval_ms());
-            let (m1, m2) = (ctx.metrics.clone(), ctx.metrics.clone());
-            let reaper_ctx = ctx.clone();
-            let reaper_step = crate::sweep::SweepStep::new(
-                "reaper",
-                move || {
-                    let (reaper, state, in_flight, ctx) =
-                        (reaper.clone(), state.clone(), in_flight.clone(), reaper_ctx.clone());
-                    async move { reaper.maybe_sweep(&state, &in_flight, ctx.clock.now_ms()) }
-                },
-                move || m1.bump_reaper_sweep_panic(),
-            );
-            let replica_step = crate::sweep::SweepStep::new(
-                "replica_reap",
-                move || {
-                    let ctx = ctx2.clone();
-                    async move { router::reap_expired_replicas(&ctx, ctx.clock.now_ms()).await }
-                },
-                move || m2.bump_replica_reap_panic(),
-            );
-            let sweep = crate::sweep::run(interval, vec![reaper_step, replica_step]);
-            tasks.push(spawn_keeping_node(sweep));
-        }
+        tasks.push(samplers::spawn_sweep(&reaper, &ctx));
 
         tasks.push(spawn_keeping_node(router::refresh_gone_primaries_calls(ctx.clone())));
 
@@ -749,3 +589,30 @@ impl B2buaCore {
 
 #[cfg(test)]
 mod txn_config_tests;
+
+/// The call reaper and the per-call dispatcher it guards: the dispatcher's
+/// failure hook is the reaper's two-strike panic escalation (ADR-0020 X6),
+/// and the reaper's verdict ends a call past its lifetime cap.
+fn reaper_and_dispatcher<T: crate::dispatch::Runnable>(
+    config: &B2buaConfig,
+    metrics: &B2buaMetrics,
+    reentry_tx: tokio::sync::mpsc::UnboundedSender<b2bua_sdk::event::CallEvent>,
+) -> (crate::reaper::Reaper, PerCallDispatcher<T>) {
+    let reaper = crate::reaper::Reaper::new(
+        config.reaper_enabled,
+        config.reaper_sweep_interval_sec,
+        config.reaper_idle_max_ms(),
+        reentry_tx,
+        metrics.clone(),
+    );
+    let dispatcher = PerCallDispatcher::new(
+        config.event_dispatch_concurrency,
+        config.per_call_queue_depth,
+        config.per_call_queue_cap,
+        metrics.clone(),
+    )
+    .with_new_call_bounds(config.new_call_permits(), config.new_call_queue_headroom())
+    .with_failure_hook(reaper.failure_hook())
+    .with_lifetime_cap(config.max_messages_per_call_lifetime);
+    (reaper, dispatcher)
+}
