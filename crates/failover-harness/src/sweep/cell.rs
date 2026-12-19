@@ -124,16 +124,7 @@ pub async fn run_cell(
     owned: Option<OwnedLapses>,
     measured: &Mutex<CellReport>,
 ) -> Vec<Turn> {
-    let mut recipe = shape.recipe();
-    if cut.is_some_and(|c| c.incident == Incident::UnbackedKilled) {
-        // Every backup refuses every replica: each call has no backup.
-        recipe.replica.backup.calls = Some(0);
-    }
-    let mut cluster = if cut.is_some_and(|c| c.incident == Incident::ProxiesDisagree) {
-        Cluster::start_behind_two_proxies(name, &recipe, level, &parties::callee_side()).await
-    } else {
-        Cluster::start_at(name, &recipe, level).await
-    };
+    let mut cluster = start_cluster(shape, name, cut, level).await;
     if !report {
         cluster.fh.disarm_report_on_drop();
     }
@@ -329,6 +320,29 @@ pub async fn run_cell(
     hold_the_guaranteed_tier(name, &cell, struck, level);
     cluster.fh.tear_down().await;
     turns
+}
+
+/// The cluster of a cell named `name` at the sync `level`, as `cut` needs it:
+/// with no backup for an unbacked kill, behind two proxies for proxies that
+/// disagree, every party's flow but the caller's through the second.
+async fn start_cluster(
+    shape: &dyn SweepShape,
+    name: &str,
+    cut: Option<Cut>,
+    level: SyncLevel,
+) -> Cluster {
+    let mut recipe = shape.recipe();
+    match cut.map(|c| c.incident) {
+        Some(Incident::UnbackedKilled) => {
+            // Every backup refuses every replica: each call has no backup.
+            recipe.replica.backup.calls = Some(0);
+            Cluster::start_at(name, &recipe, level).await
+        }
+        Some(Incident::ProxiesDisagree) => {
+            Cluster::start_behind_two_proxies(name, &recipe, level, &parties::callee_side()).await
+        }
+        _ => Cluster::start_at(name, &recipe, level).await,
+    }
 }
 
 /// The shape's check of each CDR the call left. Panics on the first wrong.
