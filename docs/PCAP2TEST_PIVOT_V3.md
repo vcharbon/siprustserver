@@ -722,7 +722,10 @@ for it plays one PCMU stream each way.
   instant is after its leg's media end. One with no outcome, or several, fails the cell
   (`media-unaccounted`, on its `media` line). A leg's media ends at a BYE either way, or at a
   failure final to its initial INVITE (a CANCEL's 487 among them) that no new initial INVITE of
-  the leg follows; a refused re-INVITE ends nothing.
+  the leg follows; a refused re-INVITE ends nothing. A leg holds one player for all its
+  dialogs: where forking left it two (RFC 3261 §13.2.2.4), the BYE of either ends the leg's
+  sending, RTP and RTCP, while the other dialog goes on. A replay of such a leg is a stated
+  limit.
 - **The judgement** runs at the cell's end, off the recording (`media.json` in the bundle):
   per stream judged, the packets sent (matched by the SSRC its player gave each play), those
   counted (sent up to its listener's dialog end), those its listener (a leg of its call: the
