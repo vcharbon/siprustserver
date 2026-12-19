@@ -114,7 +114,7 @@ describe("a campaign landing", () => {
   })
 
   it("codes a pass with stated differences apart from a plain pass", () => {
-    const runs = [run(1, [result("fam-a/one", true), result("fam-b/two", true)])]
+    const runs = [run(1, [result("fam-a/one", false), result("fam-b/two", false)])]
     const outcomes = outcomesOf(runs).map((cell) =>
       cell.caseId === "fam-b/two" ? { ...cell, status: "pass, with stated differences" as const } : cell
     )
