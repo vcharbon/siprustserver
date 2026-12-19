@@ -12,9 +12,8 @@ use call::features::{
     Crossing, FeatureActivations, MediaBeforeAnswer, MediaInterfaces, MediaSource, MediaSources,
 };
 use call::{CallBodyCodec, MsgpackCodec};
-use serde::de::{self, IgnoredAny, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer};
-use std::fmt;
+use serde::de::IgnoredAny;
+use serde::Deserialize;
 
 /// Each combination of the media sources, what crosses before the answer and
 /// the relay interfaces, stated or not, decodes to the call encoded.
@@ -87,61 +86,60 @@ const RECORDS: &str = include_str!("media_features/records.hex");
 /// The position of `Call::features` in a call's positional record.
 const FEATURES_AT: usize = 20;
 
-/// The route's features a call record carries, read at [`FEATURES_AT`]: the
-/// record's other fields are skipped whatever their shape, so a record an
-/// earlier call model wrote is read for its features alone.
-struct FeaturesOfRecord(Option<FeatureActivations>);
-
-impl<'de> Deserialize<'de> for FeaturesOfRecord {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Fields;
-        impl<'de> Visitor<'de> for Fields {
-            type Value = FeaturesOfRecord;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a call record")
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                for at in 0..FEATURES_AT {
-                    if seq.next_element::<IgnoredAny>()?.is_none() {
-                        return Err(de::Error::invalid_length(at, &self));
-                    }
-                }
-                let features = seq
-                    .next_element::<Option<FeatureActivations>>()?
-                    .ok_or_else(|| de::Error::invalid_length(FEATURES_AT, &self))?;
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(FeaturesOfRecord(features))
-            }
-        }
-        deserializer.deserialize_seq(Fields)
+/// The length of the msgpack array header `record` starts with.
+fn array_header_len(record: &[u8]) -> usize {
+    match record.first() {
+        Some(0x90..=0x9f) => 1,
+        Some(0xdc) => 3,
+        Some(0xdd) => 5,
+        other => panic!("a call record is an array, not a record starting {other:x?}"),
     }
 }
 
-/// A call this build writes is read at [`FEATURES_AT`] for its own features.
+/// The route's features a call record carries at [`FEATURES_AT`], and the
+/// bytes of the record they are read from: the record's other fields are
+/// skipped whatever their shape, so a record an earlier call model wrote is
+/// read for its features alone.
+fn features_of_record(record: &[u8]) -> (Option<FeatureActivations>, &[u8]) {
+    let mut rest = &record[array_header_len(record)..];
+    for at in 0..FEATURES_AT {
+        let skipped = IgnoredAny::deserialize(&mut rmp_serde::Deserializer::new(&mut rest));
+        skipped.unwrap_or_else(|e| panic!("field {at} of the record: {e}"));
+    }
+    let start = record.len() - rest.len();
+    let features =
+        Option::<FeatureActivations>::deserialize(&mut rmp_serde::Deserializer::new(&mut rest))
+            .unwrap_or_else(|e| panic!("the record's features: {e}"));
+    let end = record.len() - rest.len();
+    (features, &record[start..end])
+}
+
+/// A call this build writes is read at [`FEATURES_AT`] for its own features,
+/// held in the bytes their own encoding makes.
 #[test]
 fn a_record_this_build_writes_carries_its_features_where_the_records_are_read() {
     let call = representative_call();
     let bytes = MsgpackCodec::new().encode(&call).unwrap();
-    let FeaturesOfRecord(read) = rmp_serde::from_slice(&bytes).unwrap();
+    let (read, held) = features_of_record(&bytes);
     assert_eq!(read, call.features);
+    assert_eq!(held, rmp_serde::to_vec(&call.features).unwrap());
 }
 
 /// Each record's features decode to the media features its line names and
-/// encode back to the bytes the record holds them in.
+/// encode back to the bytes the record holds them in, where it holds them.
 #[test]
 fn each_record_decodes_to_the_media_features_it_names_and_encodes_to_its_own_bytes() {
     for line in RECORDS.lines() {
         let (shape, kind, hexed) = fields(line);
         let bytes = unhex(hexed);
-        let FeaturesOfRecord(features) =
-            rmp_serde::from_slice(&bytes).unwrap_or_else(|e| panic!("{shape} {kind}: {e}"));
-        let features = features.expect("each record has features");
-        assert_eq!(media_kind(&features), kind, "{shape}");
+        let (features, held) = features_of_record(&bytes);
+        assert_eq!(
+            media_kind(features.as_ref().expect("each record has features")),
+            kind,
+            "{shape}"
+        );
         let written = rmp_serde::to_vec(&features).unwrap();
-        let held = bytes.windows(written.len()).any(|window| window == written);
-        assert!(held, "{shape} {kind}: other bytes");
+        assert!(held == written.as_slice(), "{shape} {kind}: other bytes");
     }
 }
 
