@@ -62,8 +62,11 @@ fn acked_call() -> Call {
     call
 }
 
+/// A datagram sent, with where it goes and its leg.
+type Sent<'a> = (&'a [u8], (&'a str, u16), Option<&'a str>);
+
 /// The datagrams `owed` sends, each with where it goes and its leg.
-fn sent(owed: &[OutboundSipEffect]) -> Vec<(&[u8], (&str, u16), Option<&str>)> {
+fn sent(owed: &[OutboundSipEffect]) -> Vec<Sent<'_>> {
     owed.iter()
         .map(|e| match &e.body {
             OutboundBody::Datagram(d) => {
