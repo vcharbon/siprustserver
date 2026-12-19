@@ -266,7 +266,7 @@ pub static TABLE: &[Row] = &[
             once_per_dialog: true,
         },
         closes_when_over: false,
-        witness: witness("refer", SyncLevel::Off, PrimaryKilled, 13, TurnPoint::Left),
+        witness: witness("basic", SyncLevel::Off, PrimaryKilled, 5, TurnPoint::Left),
     },
     Row {
         id: "W-off-crossing-relayed",
