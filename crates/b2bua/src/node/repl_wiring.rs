@@ -56,8 +56,9 @@ pub(super) fn wire(setup: Option<ReplicationSetup>, state: CallState, shared: Sh
     }
 }
 
-/// Wire `setup` around `state`: the supervisor starts its pullers with the
-/// router's sink, the changelog server runs as a vital task, and the
+/// Wire `setup` around `state`: replicated bodies expire after the reboot
+/// budget (ADR-0011 X11), the supervisor starts its pullers with the router's
+/// sink set before it starts, the changelog server runs as a vital task, and the
 /// worker's own withdrawal from routing latches Draining (ADR-0031 D6).
 fn replicating(setup: ReplicationSetup, state: CallState, shared: Shared<'_>) -> Wired {
     let Shared {
@@ -75,7 +76,6 @@ fn replicating(setup: ReplicationSetup, state: CallState, shared: Shared<'_>) ->
     let self_ordinal = config.self_ordinal.clone();
     setup.store.changelog().set_backlog_marks(setup.write_path.backlog);
     let (repl_tx, repl_rx) = tokio::sync::mpsc::unbounded_channel::<ReplCommand>();
-    // An orphaned backup body self-evicts after the reboot budget (ADR-0011 X11).
     let replicated_ttl_ms = reboot_budget_sec.saturating_mul(1000);
     let state =
         state.with_replication(setup.store.clone()).with_replicated_ttl_ms(replicated_ttl_ms);
@@ -89,7 +89,6 @@ fn replicating(setup: ReplicationSetup, state: CallState, shared: Shared<'_>) ->
         setup.puller,
         metrics.clone(),
     );
-    // The sink is set before `start`, so the initial pullers carry it.
     let reclaims = crate::repl::BulkReclaims::default();
     let sink = RouterSink::new(repl_tx.clone(), state.takeover_probe())
         .with_bulk_reclaims(reclaims.clone());
