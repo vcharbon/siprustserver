@@ -14,7 +14,7 @@
 //! - [`RunnerEnv::bind`] — UDP bind with the ingress brake installed,
 //!   the worker's addresses and mode, [`B2buaConfig`] assembly;
 //! - [`RunnerBase::deps`] — production-shaped defaults for every dependency
-//!   (store / buffered CDR / limiter-from-env / metrics / clock / id-gen),
+//!   (buffered CDR / limiter-from-env / metrics / clock / id-gen),
 //!   each overridable field-by-field on the returned [`B2buaDeps`];
 //! - [`RunnerBase::cdr_sink_from_env`] — the CDR sink the env selects, passed
 //!   to [`RunnerBase::deps`]: the JSON-lines file `B2BUA_CDR_FILE` names
@@ -97,7 +97,6 @@ use b2bua::decision::CallDecisionEngine;
 use b2bua::ingress_brake::{build_ingress_brake_hook, IngressBrakeConfig, IngressBrakeCounters};
 use b2bua::limiter::CallLimiter;
 use b2bua::metrics::{B2buaMetrics, LiveGauge, UdpTransportMetrics};
-use b2bua::store::InMemoryCallStore;
 use b2bua::{B2buaCore, B2buaDeps, ReplicationSetup};
 use http_net::{RealHttpNetwork, SystemResolver};
 use sip_clock::wall::millis_u64;
@@ -422,7 +421,7 @@ impl RunnerBase {
     }
 
     /// Production-shaped [`B2buaDeps`] defaults around the injected decision
-    /// engine: in-memory store, limiter-from-env, `cdr_sink` (default
+    /// engine: limiter-from-env, `cdr_sink` (default
     /// [`NullCdrWriter`]) behind the bounded `BufferedCdrWriter`
     /// (drop-on-overload at `cdr_queue` depth, drained on the CDR thread,
     /// [`buffered_cdr_writer`]), the shared metrics registry,
@@ -440,7 +439,6 @@ impl RunnerBase {
             decision,
             limiter: self.limiter_from_env().await,
             cdr: Arc::new(buffered_cdr_writer(sink, self.env.cdr_queue, self.metrics.clone())),
-            store: Arc::new(InMemoryCallStore::new()),
             // No injected fault and no turn probe in production (ADR-0023).
             store_faults: Default::default(),
             wire_faults: Default::default(),

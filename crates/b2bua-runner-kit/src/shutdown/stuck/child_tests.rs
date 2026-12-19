@@ -25,7 +25,7 @@ use b2bua::rules::{
     Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult, ServiceDef,
     ServiceSeed, SERVICE_LAYER,
 };
-use b2bua::store::{CallStore, InMemoryCallStore, PartitionRole};
+use b2bua::store::{CallStore, PartitionRole};
 use b2bua::{B2buaCore, B2buaDeps, CallEvent, ReplicationSetup};
 use poll_watchdog::Watchdog;
 use repl_net::transport::{RealReplicationNetwork, ReplicationListener, ReplicationNetwork};
@@ -740,7 +740,6 @@ impl Parts {
             )),
             limiter: Arc::new(NoopLimiter),
             cdr,
-            store: Arc::new(InMemoryCallStore::new()),
             store_faults: Default::default(),
             wire_faults: Default::default(),
             turn_probe: Default::default(),

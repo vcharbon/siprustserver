@@ -28,7 +28,7 @@ use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser, SipRequest};
 
-use super::{CallState, CallStore, InMemoryCallStore, PartitionRole, PutOpts};
+use super::{CallState, CallStore, PartitionRole, PutOpts};
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::metrics::B2buaMetrics;
@@ -107,8 +107,7 @@ fn peer<'a>(call_id: &'a str, tag: &'a str) -> IndexLookup<'a> {
 }
 
 fn state() -> CallState {
-    let store = Arc::new(InMemoryCallStore::new()) as Arc<dyn CallStore>;
-    CallState::new(store, "w0", B2buaMetrics::new())
+    CallState::new("w0", B2buaMetrics::new())
 }
 
 /// Both calls resident, with `last` written to the index after the other.
@@ -216,8 +215,7 @@ fn a_message_naming_an_outgoing_legs_own_tag_is_never_its_calls() {
 /// A backup holding both calls' replicas, `last` put after the other.
 async fn backup_with_replicas(last: u8) -> (CallState, Arc<ReplicatingCallStore>, Call, Call) {
     let repl = Arc::new(ReplicatingCallStore::new(1, Clock::test_at(0)));
-    let store = Arc::new(InMemoryCallStore::new()) as Arc<dyn CallStore>;
-    let s = CallState::new(store, "w1", B2buaMetrics::new()).with_replication(repl.clone());
+    let s = CallState::new("w1", B2buaMetrics::new()).with_replication(repl.clone());
     let (one, two) = (call_1(), call_2());
     let order: [&Call; 3] = if last == 1 { [&one, &two, &one] } else { [&two, &one, &two] };
     for call in order {

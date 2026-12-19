@@ -33,9 +33,7 @@ use super::ReplicatingCallStore;
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::metrics::B2buaMetrics;
-use crate::store::{
-    CallState, CallStore, InMemoryCallStore, MaterialiseOrigin, PartitionRole, PutOpts, ReplicaMiss,
-};
+use crate::store::{CallState, CallStore, MaterialiseOrigin, PartitionRole, PutOpts, ReplicaMiss};
 
 const PRI: PartitionRole = PartitionRole::Primary;
 const BAK: PartitionRole = PartitionRole::Backup;
@@ -103,8 +101,7 @@ fn call_state_metered(
     repl: Arc<ReplicatingCallStore>,
     metrics: B2buaMetrics,
 ) -> CallState {
-    let store = Arc::new(InMemoryCallStore::new()) as Arc<dyn CallStore>;
-    CallState::new(store, ordinal, metrics).with_replication(repl)
+    CallState::new(ordinal, metrics).with_replication(repl)
 }
 
 /// Seed a call body into `(role, primary)` of the replicating store.

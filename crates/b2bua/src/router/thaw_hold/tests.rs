@@ -14,12 +14,12 @@ use crate::metrics::B2buaMetrics;
 use crate::repl::{Awake, ThawBounds, ThawFence};
 use crate::router::test_support;
 use crate::router::txn_event::Arrival;
-use crate::store::{CallState, InMemoryCallStore};
+use crate::store::CallState;
 
 /// A fence on `w0` past a freeze gap, holding the two calls `w0` serves and
 /// `w1` backs up: their backup's catch-up is asked and unanswered.
 fn fence_holding_two_calls() -> (ThawFence, String, String) {
-    let state = CallState::new(Arc::new(InMemoryCallStore::new()), "w0", B2buaMetrics::new());
+    let state = CallState::new("w0", B2buaMetrics::new());
     let src = "10.0.0.9:5060".parse().unwrap();
     let place = |tag: &str| {
         state.create_placed(build_initial_call(

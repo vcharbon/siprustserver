@@ -2,11 +2,9 @@
 //! state-machine cursor census and the per-call Vec census, pinned value by
 //! value.
 
-use std::sync::Arc;
-
 use call::{Call, Dialog, DialogState, MachineId, PeerDialog, RequestRecord, StateLabel};
 
-use super::{CallState, InMemoryCallStore};
+use super::CallState;
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::metrics::B2buaMetrics;
@@ -48,7 +46,7 @@ fn line(text: &str, name: &str) -> String {
 #[test]
 fn a_seeded_store_publishes_its_census() {
     let metrics = B2buaMetrics::new();
-    let state = CallState::new(Arc::new(InMemoryCallStore::new()), "w0", metrics.clone());
+    let state = CallState::new("w0", metrics.clone());
 
     let mut a = call("census-a", &[("global-call", "Active"), ("transfer", "CRinging")]);
     a.a_leg.dialogs.insert(dialog("a1", 2, 2, 1));

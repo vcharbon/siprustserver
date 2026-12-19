@@ -49,7 +49,7 @@ pub use call_store::{
     partition_of, role_of, CallStore, PartitionRole, PropagateDirection, PutOpts, StoreError,
 };
 pub use envelope::{CallTopology, Enveloped};
-pub use faults::{FaultInjectingCallStore, StoreFaultPoint, StoreFaults};
+pub use faults::{StoreFaultPoint, StoreFaults};
 pub(crate) use index::resolve_in;
 pub use measured::Measured;
 pub use memory::InMemoryCallStore;
@@ -202,9 +202,6 @@ impl Inner {
 #[derive(Clone)]
 pub struct CallState {
     inner: Arc<Mutex<Inner>>,
-    /// The store the node is built over; the state reads nothing from it.
-    #[allow(dead_code)]
-    store: Arc<dyn CallStore>,
     /// The replicating store, present only on a wired node. It is the one switch
     /// on the store write path: `None` and
     /// [`flush`](CallState::flush)/[`remove`](CallState::remove) touch the store
@@ -240,16 +237,11 @@ pub struct CallState {
 }
 
 impl CallState {
-    /// An unwired call state over `store`, which it neither reads nor writes:
-    /// [`with_replication`](Self::with_replication) wires the store it writes.
-    pub fn new(
-        store: Arc<dyn CallStore>,
-        self_ordinal: impl Into<String>,
-        metrics: B2buaMetrics,
-    ) -> Self {
+    /// An unwired call state: it writes no store until
+    /// [`with_replication`](Self::with_replication) wires one.
+    pub fn new(self_ordinal: impl Into<String>, metrics: B2buaMetrics) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner::default())),
-            store,
             repl: None,
             codec: MsgpackCodec::new(),
             self_ordinal: self_ordinal.into(),

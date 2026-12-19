@@ -17,7 +17,6 @@ use crate::cdr::InMemoryCdrWriter;
 use crate::config::B2buaConfig;
 use crate::decision::ScriptedDecisionEngine;
 use crate::limiter::NoopLimiter;
-use crate::store::InMemoryCallStore;
 use crate::{B2buaCore, B2buaDeps, ReplicationSetup};
 
 /// Spawn a FULL rebooting `B2buaCore` reclaimer (`self_ordinal`, incarnation 2)
@@ -75,8 +74,7 @@ pub(super) async fn spawn_reclaimer_core(
         decision: Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 9)),
         limiter: Arc::new(NoopLimiter),
         cdr: Arc::new(InMemoryCdrWriter::new()),
-        store: Arc::new(InMemoryCallStore::new()), // throwaway legacy slot
-        store_faults: Default::default(),          // no injected faults
+        store_faults: Default::default(), // no injected faults
         wire_faults: Default::default(),
         turn_probe: Default::default(),
         clock: clock.clone(),

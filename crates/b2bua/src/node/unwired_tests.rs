@@ -19,7 +19,6 @@ use crate::decision::ScriptedDecisionEngine;
 use crate::limiter::NoopLimiter;
 use crate::metrics::B2buaMetrics;
 use crate::router::test_support;
-use crate::store::InMemoryCallStore;
 use crate::{B2buaCore, B2buaDeps};
 
 /// A core on a simulated SIP fabric with replication not wired: the default
@@ -42,7 +41,6 @@ pub(super) async fn unwired_core(ordinal: &str) -> B2buaCore {
         decision: Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.3", 9)),
         limiter: Arc::new(NoopLimiter),
         cdr: Arc::new(InMemoryCdrWriter::new()),
-        store: Arc::new(InMemoryCallStore::new()),
         store_faults: Default::default(),
         wire_faults: Default::default(),
         turn_probe: Default::default(),

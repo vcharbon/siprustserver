@@ -12,7 +12,7 @@ use b2bua::config::{B2buaConfig, Front};
 use b2bua::decision::CallDecisionEngine;
 use b2bua::limiter::CallLimiter;
 use b2bua::metrics::B2buaMetrics;
-use b2bua::store::{CallStore, StoreFaults};
+use b2bua::store::StoreFaults;
 use b2bua::wire_faults::WireFaults;
 use b2bua::B2buaCore;
 use callshapes::timers::HARNESS_KEEPALIVE;
@@ -106,7 +106,6 @@ pub struct B2buaSutBuilder {
     overload: Option<b2bua::overload::OverloadSignal>,
     adaptation_http: Option<b2bua::AdaptationHttpPort>,
     compose: b2bua::rules::ComposeOptions,
-    store: Option<Arc<dyn CallStore>>,
     store_faults: Option<StoreFaults>,
     wire_faults: Option<WireFaults>,
     capacity: Option<b2bua::capacity::CapacityGate>,
@@ -286,16 +285,8 @@ impl B2buaSutBuilder {
         self
     }
 
-    /// Override the [`CallStore`] (ADR-0023). Default: a fresh
-    /// [`InMemoryCallStore`](b2bua::store::InMemoryCallStore).
-    pub fn with_store(mut self, store: Arc<dyn CallStore>) -> Self {
-        self.store = Some(store);
-        self
-    }
-
-    /// Inject a store fault-control handle (ADR-0023). The SAME handle wraps
-    /// the store in a [`FaultInjectingCallStore`](b2bua::store::FaultInjectingCallStore) (per-op `StoreError::Backend`
-    /// switches) AND rides into the core as the router's live-path probe
+    /// Inject a store fault-control handle (ADR-0023): it rides into the core
+    /// as the router's live-path probe
     /// (`LiveInitialInvite`/`LiveInDialog`/`LiveAudit`), so a test retains its
     /// clone and flips per-path switches mid-call. Default: no faults.
     pub fn with_store_faults(mut self, faults: StoreFaults) -> Self {
@@ -324,7 +315,6 @@ impl B2buaSutBuilder {
             overload,
             adaptation_http,
             compose,
-            store,
             store_faults,
             wire_faults,
             capacity,
@@ -413,7 +403,6 @@ impl B2buaSutBuilder {
             overload,
             adaptation_http,
             compose,
-            store,
             store_faults,
             wire_faults,
             turn_probe,
@@ -490,7 +479,6 @@ impl B2buaSut {
             overload: None,
             adaptation_http: None,
             compose: b2bua::rules::ComposeOptions::default(),
-            store: None,
             store_faults: None,
             wire_faults: None,
             capacity: None,

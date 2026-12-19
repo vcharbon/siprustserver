@@ -70,9 +70,9 @@ pub fn one_peer(ordinal: &str, clock: &Clock) -> Arc<SimulatedMembership> {
 ///
 /// The `store` field is a bare [`ReplicatingCallStore`] — it is itself
 /// clone-cheap (internally `Arc`-backed), so the copy handed to the server
-/// shares state with this field. Callers that need an `Arc<dyn CallStore>`
-/// (e.g. to build a `CallState`) wrap a `store.clone()` at the use site; the
-/// outer `Arc` is irrelevant to which state they see.
+/// shares state with this field. A caller that wires it into a `CallState`
+/// wraps a `store.clone()` in an `Arc` at the use site; the outer `Arc` is
+/// irrelevant to which state they see.
 pub struct Node {
     pub store: ReplicatingCallStore,
     pub addr: SocketAddr,

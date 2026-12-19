@@ -130,7 +130,7 @@ mod tests {
     use sip_message::parser::custom::CustomParser;
     use sip_message::{SipMessage, SipParser};
 
-    use super::super::{CallStore, CallTopology, InMemoryCallStore};
+    use super::super::CallTopology;
     use super::*;
     use crate::config::B2buaConfig;
     use crate::initial_invite::build_initial_call;
@@ -164,8 +164,7 @@ mod tests {
     }
 
     fn state() -> CallState {
-        let store: Arc<dyn CallStore> = Arc::new(InMemoryCallStore::new());
-        CallState::new(store, "w0", B2buaMetrics::new())
+        CallState::new("w0", B2buaMetrics::new())
     }
 
     #[test]

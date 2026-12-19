@@ -134,7 +134,6 @@ impl B2buaCore {
             decision,
             limiter,
             cdr,
-            store,
             store_faults,
             wire_faults,
             turn_probe,
@@ -176,8 +175,8 @@ impl B2buaCore {
         let (txn, txn_rx) = TransactionLayer::spawn(endpoint, parser, txn_config);
         let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
 
-        let mut state = CallState::new(store, config.self_ordinal.clone(), metrics.clone())
-            .with_clock(clock.clone());
+        let mut state =
+            CallState::new(config.self_ordinal.clone(), metrics.clone()).with_clock(clock.clone());
 
         // Abort handles for the directly-spawned tasks (serve loop + router).
         // Collected so a harness can simulate a crash by aborting them.

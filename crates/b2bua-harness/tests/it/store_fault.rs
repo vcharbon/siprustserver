@@ -2,8 +2,7 @@
 //! semantics, driven end-to-end through a real `B2buaCore`.
 //!
 //! One `StoreFaults` handle (injected via `B2buaSutBuilder::with_store_faults`)
-//! controls both halves of the seam: the `FaultInjectingCallStore` decorator
-//! and the router's live-path probe. These tests pin the three defined
+//! drives the router's live-path probe. These tests pin the three defined
 //! semantics against the three live probe points:
 //!
 //!  1. **Initial INVITE** (`LiveInitialInvite`): fail CLOSED — the caller

@@ -1,14 +1,11 @@
 //! The setup-CANCEL marks: one per `callRef` and INVITE CSeq, cleared one at
 //! a time or by the release of their call.
 
-use std::sync::Arc;
-
-use super::{CallState, CallStore, InMemoryCallStore};
+use super::CallState;
 use crate::metrics::B2buaMetrics;
 
 fn state() -> CallState {
-    let store = Arc::new(InMemoryCallStore::new());
-    CallState::new(store as Arc<dyn CallStore>, "w0", B2buaMetrics::new())
+    CallState::new("w0", B2buaMetrics::new())
 }
 
 #[test]

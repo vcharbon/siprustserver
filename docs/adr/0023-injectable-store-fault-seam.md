@@ -22,18 +22,15 @@ Constraint: live handling stays **synchronous in-memory** — this ADR does NOT
 convert live lookups into async store reads. The seam makes the existing sync
 lookups *fallible* by consulting a probe before the map read.
 
-## Decision X1 — one generic fault seam, two halves, one handle
+## Decision X1 — one generic fault seam, one handle
 
 `b2bua::store::faults` provides:
 
-- **`FaultInjectingCallStore`** — a decorator over any `Arc<dyn CallStore>`;
-  each op (`get_call`/`put_call`/`delete_call`/`get_index`) can be made to
-  return `StoreError::Backend`.
 - **`StoreFaults`** — the shared, clone-cheap control handle: atomic per-path
-  switches (`arm`/`disarm`, one `StoreFaultPoint` per decorator op and per live
-  probe site) a test flips MID-CALL. `Default` = no faults, so the production
-  wiring pays one relaxed atomic read per guarded path.
-- **The live-path probe** — the same handle, threaded through `B2buaDeps`
+  switches (`arm`/`disarm`, one `StoreFaultPoint` per live probe site) a test
+  flips MID-CALL. `Default` = no faults, so the production wiring pays one
+  relaxed atomic read per guarded path.
+- **The live-path probe** — the handle, threaded through `B2buaDeps`
   (default no-fault) into `RouterCtx`; the router consults it *before* the
   sync map read at exactly three live-serving sites: the initial-INVITE
   dialog-existence check, the in-dialog per-event call fetch, and the
@@ -69,18 +66,13 @@ The probe sits ONLY on live-serving lookup sites. The HA replication/reclaim
 paths — reclaim discharge, the `(p,b)` reconciliation, `hydrate_from_replica`'s
 replica read, the terminate writer — change **no** behavior: they already ride
 the fallible `CallStore` seam and keep their existing error handling (ADR-0014:
-reclaim discharge never touches the SIP wire; ADR-0022 X5). Wrapping a
-replicating store in the decorator is possible (the decorator is
-implementation-agnostic) but is not done by any production wiring.
+reclaim discharge never touches the SIP wire; ADR-0022 X5).
 
 ## Decision X4 — harness injection
 
-`B2buaSutBuilder` gains `.with_store(Arc<dyn CallStore>)` (default: the
-historical fresh `InMemoryCallStore`) and `.with_store_faults(StoreFaults)`.
-The latter uses the SAME handle twice: wraps the store in
-`FaultInjectingCallStore` and threads the live-path probe — one control drives
-both halves. `B2buaSpawnParams` carries both as defaulted `Option`s;
-`failover-harness` passes `None`/`None` (behaviour identical).
+`B2buaSutBuilder` takes `.with_store_faults(StoreFaults)` and threads the
+handle as the live-path probe. `B2buaSpawnParams` carries it as a defaulted
+`Option`; `failover-harness` passes `None`.
 
 ## Consequences
 

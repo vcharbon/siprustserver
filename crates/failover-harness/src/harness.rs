@@ -499,9 +499,6 @@ impl ReplicatedB2buaSut {
             ))),
             adaptation_http: self.adaptation_http.clone(),
             compose: self.compose.clone(),
-            // Default store + no injected store faults (ADR-0023): the HA
-            // stack's behaviour is identical to the pre-seam wiring.
-            store: None,
             store_faults: None,
             wire_faults: None,
             turn_probe: Some(self.turn_probe.clone()),

@@ -529,8 +529,7 @@ async fn forward_delete_applies_once_the_authority_has_taken_the_answer() {
 /// store, the way a wired node builds it.
 fn call_state(ordinal: &str, store: &ReplicatingCallStore) -> CallState {
     let repl = Arc::new(store.clone());
-    CallState::new(repl.clone() as Arc<dyn CallStore>, ordinal, B2buaMetrics::new())
-        .with_replication(repl)
+    CallState::new(ordinal, B2buaMetrics::new()).with_replication(repl)
 }
 
 // ---------------------------------------------------------------------------

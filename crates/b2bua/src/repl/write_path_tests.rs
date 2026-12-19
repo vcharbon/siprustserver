@@ -20,7 +20,7 @@ use sip_clock::Clock;
 use super::test_support::{cref, fast_config, fwd, one_peer, supervisor_for, tick, Node};
 use super::{BacklogMarks, BodySource, Changelog, DeleteStated, ReplicatingCallStore};
 use crate::metrics::B2buaMetrics;
-use crate::store::{CallState, CallStore, InMemoryCallStore, PartitionRole};
+use crate::store::{CallState, CallStore, PartitionRole};
 
 fn addr(n: u16) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], 9450 + n))
@@ -28,8 +28,7 @@ fn addr(n: u16) -> SocketAddr {
 
 /// A wired `CallState` for `w0` over `repl`.
 fn wired(repl: &Arc<ReplicatingCallStore>) -> CallState {
-    let store = Arc::new(InMemoryCallStore::new()) as Arc<dyn CallStore>;
-    CallState::new(store, "w0", B2buaMetrics::new()).with_replication(repl.clone())
+    CallState::new("w0", B2buaMetrics::new()).with_replication(repl.clone())
 }
 
 /// A call of primary `w0` backed up by `w1`, built from a proxied INVITE.
