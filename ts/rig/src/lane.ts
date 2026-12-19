@@ -391,7 +391,7 @@ const meaningOf = (lane: LaneFile): string | undefined => {
   }
   const both = (lane.tags?.run ?? []).filter((tag) => (lane.tags?.exclude ?? []).includes(tag))
   if (both.length > 0) return `tags: ${both.join(", ")} stands in both run and exclude`
-  const carriesMedia = lane.clock === "real" && (lane.target?.chain.some((element) => element.media) ?? false)
+  const carriesMedia = lane.target?.chain.some((element) => element.media) ?? false
   const media = lane.media === undefined ? undefined : LaneMedia.meaningOf(lane.media, carriesMedia)
   if (media !== undefined) return media
   const differences = lane.differences === undefined ? undefined : LaneDifferences.meaningOf(lane.differences)

@@ -9,12 +9,13 @@ use std::sync::Arc;
 
 use layer_harness::{NetworkTag, Stamped};
 use media_harness::player::{Player, PlayerConfig};
-use rtp_rules::Tolerance;
-use rtp_trace::StreamOptions;
-use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use rtp_rules::{Formats, Signalling, Tolerance};
+use rtp_trace::{MediaTrace, StreamOptions};
+use sip_net::{BindError, BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::{ParanoidSignalingNetwork, SignalingNetworkEvent};
 
 use super::super::media_gate::{media_gate, MediaGate};
+use super::super::media_signalling::negotiated;
 use super::super::voice::{AgentVoice, ListenerQuality};
 use super::super::waiver::WaiverState;
 use super::element_binds::MediaElement;
@@ -111,6 +112,27 @@ impl Harness {
             Player::with_rtcp(rtp, rtcp, config).unwrap_or_else(|e| panic!("{name}'s player: {e}"));
         self.voices().watch(name, &player);
         player
+    }
+
+    /// A bare media endpoint at `addr` on the run's media view, as no lane
+    /// and no player: what a driver that plays its own media binds, as
+    /// [`AgentBinder::media_bind`](crate::AgentBinder::media_bind) binds
+    /// one; the network's refusal where the bind is refused.
+    pub async fn media_bind(&self, addr: SocketAddr) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX);
+        self.media_view_network().bind_udp(opts).await
+    }
+
+    /// The media trace of the run so far: every datagram of its media binds.
+    pub fn media_trace(&self) -> MediaTrace {
+        sip_net_testkit::media_trace(&self.recorder)
+    }
+
+    /// What the run's recorded SIP negotiated for its media, one session per
+    /// Call-ID, and the formats its `rtpmap`s bind; `None` where no message
+    /// carried a session description.
+    pub fn negotiated_media(&self) -> Option<(Signalling, Formats)> {
+        negotiated(&self.wire_entries())
     }
 
     /// The media hold of an agent bound on this harness: unbound until the

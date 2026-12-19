@@ -1,7 +1,9 @@
 /**
  * The lane block of a cell's run-spec: the simulated lane names its egress
  * alone; a declared simulated lane its name too, and where it lays out its
- * fabric its sides there and the `rewrite` SDP plane; a hosted lane its ingress and egress, its called side where its
+ * fabric its sides there and the `rewrite` SDP plane, shape-mode media for a
+ * cell asking for it where its target carries media, kept and judged as a
+ * hosted lane's; a hosted lane its ingress and egress, its called side where its
  * element takes it at an address of its own (a lane of one address names
  * none, its block pinned byte for byte), and, where its target carries
  * media, the `rewrite` SDP plane for every cell and shape-mode media for a
@@ -51,6 +53,30 @@ describe("a cell's lane block", () => {
     expect(JSON.stringify(laneBlockOf(laidOut, SIGNALLING))).toBe(
       `{"kind":"simulated","name":"fake","ingress":"192.0.2.10:5060","called_side":"192.0.2.11:5060","egress_endpoint":"bob","sdp":"rewrite"}`
     )
+    expect(laneBlockOf(laidOut, MEDIA)).not.toHaveProperty("media")
+  })
+
+  it("plays a cell's media in shape mode on a declared simulated lane whose target carries media, its audio kept and judged as a hosted lane's", () => {
+    const element = { name: "b2bua", caller_side: "192.0.2.10:5060", called_side: "192.0.2.11:5060", media: true, call_id: "replaced" as const }
+    const lane: LaneView.Simulated = {
+      ...LaneView.simulatedBuiltIn("fake-media", {}),
+      declared: true,
+      chain: { elements: [element], media: true },
+      fabric: { ingress: "192.0.2.10:5060", caller_host: "192.0.2.1", called: { kind: "host", host: "192.0.2.2" } },
+      byAudio: { judged_by: "audio" }
+    }
+    expect(laneBlockOf(lane, MEDIA, "failing")).toEqual({
+      kind: "simulated",
+      name: "fake-media",
+      ingress: "192.0.2.10:5060",
+      called_side: "192.0.2.11:5060",
+      egress_endpoint: "bob",
+      sdp: "rewrite",
+      media: "shape",
+      keep_audio: "failing",
+      media_judged_by: "audio"
+    })
+    expect(laneBlockOf(lane, SIGNALLING)).not.toHaveProperty("media")
   })
 
   it("rides the descriptions as stored and plays no media on a hosted lane whose target carries none", () => {

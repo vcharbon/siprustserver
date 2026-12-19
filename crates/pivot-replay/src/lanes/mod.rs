@@ -11,6 +11,7 @@
 
 pub mod bind;
 pub mod correlated;
+pub mod media;
 pub mod multiplexed;
 pub mod preflight;
 pub mod seed;

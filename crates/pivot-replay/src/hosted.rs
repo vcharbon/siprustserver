@@ -34,6 +34,7 @@ use sip_clock::Clock;
 use crate::compose::LaneComposer;
 use crate::lanes::bind::Bound;
 use crate::lanes::correlated::{keys_of, CellParts, Stamps};
+use crate::lanes::media::MediaLane;
 use crate::lanes::multiplexed::{CellBind, Multiplexed};
 use crate::lanes::preflight::carries_full_datagrams;
 use crate::lanes::sides::Sides;
@@ -41,7 +42,7 @@ use crate::lanes::sources;
 use crate::lanes::{actors_on_endpoints, booking, panic_text, seed, Ran};
 use crate::media::director::Director;
 use crate::numbers::lane_numbers;
-use crate::spec::{AudioKeeping, KeepAudio, MediaJudging, MediaReplay, RunOverlay, SdpPlane};
+use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane};
 use crate::sut::HostedSut;
 use crate::{audit, cancellation, run_config, sut_join, Case, Failure, RunSummary};
 
@@ -108,6 +109,19 @@ impl HostedLane<'_> {
     /// Every address the SUT takes SIP at.
     fn sut_hosts(&self) -> Vec<std::net::IpAddr> {
         std::iter::once(self.ingress).chain(self.called_side).map(|side| side.ip()).collect()
+    }
+
+    /// What the lane states of a cell's media.
+    pub fn media_lane(&self) -> MediaLane<'_> {
+        MediaLane {
+            name: self.name,
+            out_dir: self.out_dir,
+            sdp: self.sdp,
+            rtp_base: self.rtp_base,
+            replay: self.media_replay,
+            audio: self.audio,
+            judging: self.judging,
+        }
     }
 
     /// The media booking the cell's peers send under: none under
@@ -265,14 +279,9 @@ fn body(
     let egress = bound.egress_addr(lane.egress_endpoint, case.no_dial())?;
     let agents = actors_on_endpoints(case, &bound.agents)?;
     let addrs = bound.addrs.clone();
-    crate::media::report::clear(lane.out_dir)?;
-    crate::media::keep::clear(lane.out_dir)?;
-    let director = match lane.media_replay {
-        MediaReplay::None => None,
-        MediaReplay::Shape => {
-            Some(rt.block_on(shape_endpoints(lane, case, &binder, &bound, clock))?)
-        }
-    };
+    let media_lane = lane.media_lane();
+    media_lane.clear()?;
+    let director = rt.block_on(media_lane.endpoints(case, &binder, &bound.addrs, clock))?;
     let media = match &director {
         Some(director) => director.booking(&egress.ip().to_string()),
         None => lane.media(egress),
@@ -334,7 +343,7 @@ fn body(
     if let Some(director) = director {
         let runs = rt.block_on(director.finish());
         if let Ok(Ok(outcome)) = &mut ran {
-            judge_media(lane, &binder, &runs, case, &mut outcome.verdict);
+            media_lane.judge(&binder, &runs, case, &mut outcome.verdict);
         }
     }
     if let (Some(sides), Ok(Ok(outcome))) = (&sides, &mut ran) {
@@ -375,80 +384,6 @@ fn bind_multiplexed(
     };
     let (binder, bound) = multiplexed.bind(rt, &cell)?;
     Ok((binder, bound, keys.stamps))
-}
-
-/// The shape-mode endpoints of `case`, one per leg, each on the IP of the
-/// endpoint its leg's actor rides, bound through `binder` under `clock`.
-/// Refused under the `verbatim` plane, where no description would name them.
-async fn shape_endpoints(
-    lane: &HostedLane<'_>,
-    case: &Case,
-    binder: &AgentBinder,
-    bound: &Bound,
-    clock: Clock,
-) -> Result<Director, Failure> {
-    if lane.sdp.is_verbatim() {
-        return Err(Failure::Refused(format!(
-            "{}: media `shape` needs the `rewrite` plane: under `verbatim` no description names \
-             the endpoints that play it",
-            lane.name
-        )));
-    }
-    let document = &case.document;
-    let endpoint_of: BTreeMap<&str, &str> =
-        document.actors.iter().map(|a| (a.id.as_str(), a.endpoint.as_str())).collect();
-    let ip_of = document
-        .legs
-        .iter()
-        .filter_map(|leg| {
-            let endpoint = endpoint_of.get(leg.actor.as_str())?;
-            Some((leg.id.clone(), bound.addrs.get(*endpoint)?.ip()))
-        })
-        .collect();
-    let plans = crate::media::plan::legs(document);
-    let booked = pivot_interpreter::booked_streams(document, &case.base_dir);
-    let taping = !lane.audio.level.is_none() || !lane.judging.by.is_packets();
-    Director::bind(binder, plans, &ip_of, lane.rtp_base, &booked, clock, taping).await
-}
-
-/// The cell's media judged off `binder`'s recording: where the lane keeps
-/// audio, what each listener heard written into the lane's bundle and named
-/// in the report; `media.json` written there; each stream cut or lost past
-/// the failing threshold a failure of `verdict`, and a file that cannot be
-/// written one too.
-fn judge_media(
-    lane: &HostedLane<'_>,
-    binder: &AgentBinder,
-    runs: &[crate::media::director::LegRun],
-    case: &Case,
-    verdict: &mut pivot_interpreter::RunVerdict,
-) {
-    let out_dir = lane.out_dir;
-    let trace = binder.media_trace();
-    let negotiated = binder.negotiated_media();
-    let (mut report, failures) = crate::media::report::judge(
-        lane.media_replay,
-        lane.judging,
-        &trace,
-        runs,
-        negotiated,
-        &case.document,
-    );
-    let kept = match lane.audio.level {
-        KeepAudio::None => Ok(()),
-        KeepAudio::Failing | KeepAudio::All => {
-            crate::media::keep::keep(out_dir, &mut report, &trace, runs, lane.audio)
-        }
-    };
-    if let Err(detail) = kept {
-        verdict.fail(pivot_interpreter::Failure::RecordingFailed { detail });
-    }
-    if let Err(detail) = crate::media::report::write(out_dir, &report) {
-        verdict.fail(pivot_interpreter::Failure::RecordingFailed { detail });
-    }
-    for failure in failures {
-        verdict.fail(failure);
-    }
 }
 
 #[cfg(test)]

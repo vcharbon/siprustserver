@@ -7,7 +7,9 @@
 //! answers or rejects as the document states (a basic call, a call the callee
 //! refuses), and states no decision exchange or limiter: a case that needs a
 //! backend's decision or a service is a product's, which registers its own
-//! system.
+//! system. Its media plane is its fabric's harness: a lane asking for
+//! shape-mode media has the endpoints play it to each other there, the
+//! worker passing each description on as it took it.
 //!
 //! Its post-run gate is the worker's reap check, judged at the interpreter's
 //! settle and again once the harness settled the fabric: a breach fails the
@@ -33,6 +35,7 @@ use sip_net_testkit::SimulatedSignalingNetwork;
 
 use crate::compose::LaneComposer;
 use crate::lanes::{panic_text, recorded, Ran, Record};
+use crate::media::plane::MediaPlane;
 use crate::numbers::lane_numbers;
 use crate::register::{SimulatedCell, SimulatedRun, SimulatedSut, Standing, Stood};
 use crate::sut::WorkerSut;
@@ -188,6 +191,10 @@ impl SimulatedRun for PlainRun<'_> {
 
     fn wire(&self) -> Vec<sip_net_testkit::RecordedSipEntry> {
         self.h.wire_entries()
+    }
+
+    fn media(&self) -> Option<&dyn MediaPlane> {
+        Some(&self.h)
     }
 
     fn finish(

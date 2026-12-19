@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use media_harness::player::Codec;
 use pivot_schema::media::StreamRtcp;
+use scenario_harness::AgentBinder;
 
 use crate::media::fold::tests::{answer, bye, invite, sdp, Event};
 use crate::media::plan::Played;

@@ -274,13 +274,7 @@ impl HostedBlock {
 
     /// How the block's cells' media is judged.
     pub fn judging(&self) -> MediaJudging {
-        let default = MediaJudging::default();
-        MediaJudging {
-            by: self.media_judged_by,
-            playout_depth: self
-                .playout_depth_ms
-                .map_or(default.playout_depth, std::time::Duration::from_millis),
-        }
+        judging_of(self.media_judged_by, self.playout_depth_ms)
     }
 }
 
@@ -311,6 +305,49 @@ pub struct SimulatedBlock {
     /// What the scripted peers do to the SDP they send.
     #[serde(default, skip_serializing_if = "SdpPlane::is_verbatim")]
     pub sdp: SdpPlane,
+    /// What the endpoints do with media; `shape` plays it on the fabric
+    /// through the system's media plane, refused under the `verbatim` plane
+    /// and where the system binds none.
+    #[serde(default, skip_serializing_if = "MediaReplay::is_none")]
+    pub media: MediaReplay,
+    /// Which cells keep what each listener heard; read only under the
+    /// `shape` media.
+    #[serde(default, skip_serializing_if = "KeepAudio::is_none")]
+    pub keep_audio: KeepAudio,
+    /// The bytes of the WAV files one cell keeps at most.
+    #[serde(
+        default = "default_audio_max_bytes",
+        skip_serializing_if = "is_default_audio_max_bytes"
+    )]
+    pub audio_max_bytes: u64,
+    /// Which model judges the media; read only under the `shape` media.
+    #[serde(default, skip_serializing_if = "JudgedBy::is_packets")]
+    pub media_judged_by: JudgedBy,
+    /// The audio model's playout depth in ms; absent, the receiver's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playout_depth_ms: Option<u64>,
+}
+
+impl SimulatedBlock {
+    /// What the block's cells keep of what their listeners heard.
+    pub fn audio(&self) -> AudioKeeping {
+        AudioKeeping { level: self.keep_audio, max_bytes: self.audio_max_bytes }
+    }
+
+    /// How the block's cells' media is judged.
+    pub fn judging(&self) -> MediaJudging {
+        judging_of(self.media_judged_by, self.playout_depth_ms)
+    }
+}
+
+/// The judging of the model `by`, its playout depth `depth_ms` where stated,
+/// else the receiver's own.
+fn judging_of(by: JudgedBy, depth_ms: Option<u64>) -> MediaJudging {
+    let default = MediaJudging::default();
+    MediaJudging {
+        by,
+        playout_depth: depth_ms.map_or(default.playout_depth, std::time::Duration::from_millis),
+    }
 }
 
 #[cfg(test)]

@@ -581,7 +581,11 @@ none, its endpoints binding at their document's addresses, or it lays out each c
 fabric with every address a real lane states, held to the same rules but one: each cell runs on
 a fabric of its own, so fixed called addresses hold no cell back, and a `[correlation]` is
 refused there. The replay places an endpoint stated at port 0 on its fabric. A simulated lane
-stating no `[target]` is one element in process that carries no media. The
+stating no `[target]` is one element in process that carries no media. A declared simulated
+lane whose target carries media plays a media cell in shape mode on its fabric, under the paused
+clock: the endpoints bind on the media plane its system offers (`SimulatedRun::media`, the
+harness of its fabric), and the cell's media is judged, kept and its `[media]` table read as on a
+hosted lane; a system offering none refuses such a cell. The
 called endpoints of a case are those its calls dial and that place no call, in the order
 dialled; every other endpoint is at the caller end. Fixed called addresses let a target whose
 configuration names its peers be given them before it starts; a lane stating them is driven by

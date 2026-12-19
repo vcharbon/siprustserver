@@ -1,0 +1,122 @@
+//! A cell's shape-mode media, on whichever lane plays it: before the run,
+//! one endpoint per leg bound on the cell's media plane
+//! (`crate::media::plane`) on the IP of the endpoint its leg's actor rides;
+//! after it, the media judged off that plane's recording into the cell's
+//! bundle. A hosted lane's plane is its binder on real sockets, a simulated
+//! lane's the harness of its fabric, under the cell's paused clock.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::Path;
+
+use sip_clock::Clock;
+
+use crate::media::director::{Director, LegRun};
+use crate::media::plane::MediaPlane;
+use crate::spec::{AudioKeeping, KeepAudio, MediaJudging, MediaReplay, SdpPlane};
+use crate::{Case, Failure};
+
+/// What a lane states of a cell's media.
+#[derive(Debug, Clone, Copy)]
+pub struct MediaLane<'a> {
+    /// The lane's name, as a refusal names it.
+    pub name: &'a str,
+    /// Where the bundle is written.
+    pub out_dir: &'a Path,
+    /// What the scripted peers do to the SDP they send.
+    pub sdp: SdpPlane,
+    /// The port book's base.
+    pub rtp_base: u16,
+    /// What the endpoints do with media.
+    pub replay: MediaReplay,
+    /// What a shape-mode cell keeps of what its listeners heard.
+    pub audio: AudioKeeping,
+    /// Which model judges a shape-mode cell's media.
+    pub judging: MediaJudging,
+}
+
+impl MediaLane<'_> {
+    /// The cell's bundle cleared of a previous run's media report and kept
+    /// audio.
+    pub fn clear(&self) -> Result<(), Failure> {
+        crate::media::report::clear(self.out_dir)?;
+        crate::media::keep::clear(self.out_dir)
+    }
+
+    /// The shape-mode endpoints of `case`, one per leg, each on the IP of
+    /// the endpoint its leg's actor rides in `addrs`, bound on `plane` under
+    /// `clock`; none where the lane replays no media. Refused under the
+    /// `verbatim` plane, where no description would name them.
+    pub async fn endpoints(
+        &self,
+        case: &Case,
+        plane: &dyn MediaPlane,
+        addrs: &BTreeMap<String, SocketAddr>,
+        clock: Clock,
+    ) -> Result<Option<Director>, Failure> {
+        if self.replay.is_none() {
+            return Ok(None);
+        }
+        if self.sdp.is_verbatim() {
+            return Err(Failure::Refused(format!(
+                "{}: media `shape` needs the `rewrite` plane: under `verbatim` no description names \
+                 the endpoints that play it",
+                self.name
+            )));
+        }
+        let document = &case.document;
+        let endpoint_of: BTreeMap<&str, &str> =
+            document.actors.iter().map(|a| (a.id.as_str(), a.endpoint.as_str())).collect();
+        let ip_of = document
+            .legs
+            .iter()
+            .filter_map(|leg| {
+                let endpoint = endpoint_of.get(leg.actor.as_str())?;
+                Some((leg.id.clone(), addrs.get(*endpoint)?.ip()))
+            })
+            .collect();
+        let plans = crate::media::plan::legs(document);
+        let booked = pivot_interpreter::booked_streams(document, &case.base_dir);
+        let taping = !self.audio.level.is_none() || !self.judging.by.is_packets();
+        Director::bind(plane, plans, &ip_of, self.rtp_base, &booked, clock, taping).await.map(Some)
+    }
+
+    /// The cell's media judged off `plane`'s recording: where the lane keeps
+    /// audio, what each listener heard written into the bundle and named in
+    /// the report; `media.json` written there; each stream cut or lost past
+    /// the failing threshold a failure of `verdict`, and a file that cannot
+    /// be written one too.
+    pub fn judge(
+        &self,
+        plane: &dyn MediaPlane,
+        runs: &[LegRun],
+        case: &Case,
+        verdict: &mut pivot_interpreter::RunVerdict,
+    ) {
+        let trace = plane.media_trace();
+        let negotiated = plane.negotiated_media();
+        let (mut report, failures) = crate::media::report::judge(
+            self.replay,
+            self.judging,
+            &trace,
+            runs,
+            negotiated,
+            &case.document,
+        );
+        let kept = match self.audio.level {
+            KeepAudio::None => Ok(()),
+            KeepAudio::Failing | KeepAudio::All => {
+                crate::media::keep::keep(self.out_dir, &mut report, &trace, runs, self.audio)
+            }
+        };
+        if let Err(detail) = kept {
+            verdict.fail(pivot_interpreter::Failure::RecordingFailed { detail });
+        }
+        if let Err(detail) = crate::media::report::write(self.out_dir, &report) {
+            verdict.fail(pivot_interpreter::Failure::RecordingFailed { detail });
+        }
+        for failure in failures {
+            verdict.fail(failure);
+        }
+    }
+}

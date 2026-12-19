@@ -81,7 +81,7 @@ const judgingOf = (byAudio: LaneView.Hosted["byAudio"]) => {
  * lane says so ({@link judgingOf}); on a lane whose target carries none,
  * descriptions ride as stored and no media is played.
  */
-export const mediaOf = (found: Pick<LaneView.Hosted, "chain" | "byAudio">, cell: Pick<Cell, "planes">, audio?: KeptAudio.Level) => {
+export const mediaOf = (found: Pick<LaneView.View, "chain" | "byAudio">, cell: Pick<Cell, "planes">, audio?: KeptAudio.Level) => {
   if (!found.chain.media) return {}
   if (!cell.planes.includes("media")) return { sdp: "rewrite" }
   const kept = audio === undefined || audio === "none" ? {} : { keep_audio: audio }
@@ -113,9 +113,10 @@ const routingOf = (found: LaneView.Hosted) =>
  * out its fabric, the system's sides there, the called side where its
  * element takes it at an address of its own, and every description
  * rewritten onto the endpoints' own addresses, so that no stored address
- * reaches the system as a media destination.
+ * reaches the system as a media destination, a cell asking for media on a
+ * lane whose target carries it playing it on the fabric ({@link mediaOf}).
  */
-const simulatedBlockOf = (found: LaneView.Simulated, cell: Pick<Cell, "egress">) => {
+const simulatedBlockOf = (found: LaneView.Simulated, cell: Pick<Cell, "egress" | "planes">, audio?: KeptAudio.Level) => {
   const named = found.declared === true ? { name: found.id } : {}
   if (found.fabric === undefined) return { kind: SIMULATED, ...named, egress_endpoint: cell.egress }
   const called = LaneView.calledSideApart(found.chain)
@@ -125,7 +126,8 @@ const simulatedBlockOf = (found: LaneView.Simulated, cell: Pick<Cell, "egress">)
     ingress: found.fabric.ingress,
     ...(called === undefined ? {} : { called_side: called }),
     egress_endpoint: cell.egress,
-    sdp: "rewrite"
+    sdp: "rewrite",
+    ...mediaOf(found, cell, audio)
   }
 }
 
@@ -140,7 +142,7 @@ const simulatedBlockOf = (found: LaneView.Simulated, cell: Pick<Cell, "egress">)
  */
 export const laneBlockOf = (found: LaneView.View, cell: Pick<Cell, "egress" | "planes">, audio?: KeptAudio.Level) =>
   found.kind === "simulated"
-    ? simulatedBlockOf(found, cell)
+    ? simulatedBlockOf(found, cell, audio)
     : {
       kind: "hosted",
       name: found.id,

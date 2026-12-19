@@ -1,8 +1,9 @@
 /**
  * A lane's `[media]` table: the model its shape-mode media is judged by,
  * packets by default or audio through a playout buffer; refused on a lane
- * playing no media through its target, and a playout depth refused where the
- * media is not judged by audio.
+ * playing no media through its target, the simulated lane stating none among
+ * them, held on a declared simulated lane whose target carries media, and a
+ * playout depth refused where the media is not judged by audio.
  */
 import * as Result from "effect/Result"
 import { describe, expect, it } from "vitest"
@@ -44,9 +45,21 @@ describe("a lane's [media] table", () => {
     expect(byAudioOf(HOSTED(`[media]\njudged_by = "audio"\nplayout_depth_ms = 120\n`))).toEqual({ judged_by: "audio", playout_depth_ms: 120 })
   })
 
-  it("is refused on a lane whose target carries no media, and on the simulated lane", () => {
+  it("is refused on a lane whose target carries no media, and on a simulated lane stating no target", () => {
     expect(reasonOf(HOSTED(`[media]\njudged_by = "audio"\n`, false))).toMatch(/^media: the lane plays no media through a target/)
     expect(reasonOf(`schema = "lane.v1"\nclock = "simulated"\n[media]\njudged_by = "audio"\n`)).toMatch(/^media: /)
+  })
+
+  it("holds on a declared simulated lane whose target carries media, its view judging by audio", () => {
+    const text = `schema = "lane.v1"\nclock = "simulated"\n` +
+      `[[target.chain]]\nname = "b2bua"\ncaller_side = "192.0.2.10:5060"\ncalled_side = "192.0.2.11:5060"\nmedia = true\ncall_id = "replaced"\n` +
+      `[target.caller]\nhost = "192.0.2.1"\n[target.called]\nhost = "192.0.2.2"\n[media]\njudged_by = "audio"\n`
+    const lane = Lane.parse(FILE, text)
+    if (Result.isFailure(lane)) throw new Error(lane.failure.reason)
+    const loaded = { id: "one", file: FILE, lane: lane.success, parts: new Map(), operations: new Map(), capabilities: new Set<string>() }
+    const view = LaneView.declaredOf(loaded)
+    if (Result.isFailure(view)) throw new Error(view.failure.reason)
+    expect(view.success.byAudio).toEqual({ judged_by: "audio" })
   })
 
   it("refuses a playout depth where the media is not judged by audio, and a model or a depth it does not name", () => {

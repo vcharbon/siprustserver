@@ -8,7 +8,9 @@
 //! taking SIP from each side at an address of its own has each leg's
 //! requests sent to its side and the source of each request it sent checked
 //! off its fabric's wire (`crate::lanes::sides`, `crate::lanes::sources`), as
-//! on a hosted lane.
+//! on a hosted lane. A lane asking for shape-mode media has its endpoints play
+//! it on the fabric through the system's media plane, under the paused clock,
+//! and judged as a hosted lane's (`crate::lanes::media`).
 
 use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -19,11 +21,13 @@ use pivot_interpreter::Lane;
 use pivot_schema::bundle::ClockMode;
 use sip_clock::Clock;
 
+use crate::lanes::media::MediaLane;
 use crate::lanes::sides::Sides;
 use crate::lanes::sources;
 use crate::lanes::{actors_on_endpoints, booking, panic_text, seed};
+use crate::media::director::Director;
 use crate::register::{SimulatedCell, SimulatedSut, Stood};
-use crate::spec::{RunOverlay, SdpPlane};
+use crate::spec::{AudioKeeping, MediaJudging, MediaReplay, RunOverlay, SdpPlane};
 use crate::{run_config, Case, Failure, RunSummary};
 
 /// What the run-spec states of a simulated-lane cell.
@@ -40,6 +44,29 @@ pub struct SimulatedLane<'a> {
     pub sdp: SdpPlane,
     /// The port book's base, read only under [`SdpPlane::Rewrite`].
     pub rtp_base: u16,
+    /// What the endpoints do with media: under `shape`, they play it on the
+    /// fabric through the system's media plane
+    /// (`crate::register::SimulatedRun::media`).
+    pub media_replay: MediaReplay,
+    /// What a shape-mode cell keeps of what its listeners heard.
+    pub audio: AudioKeeping,
+    /// Which model judges a shape-mode cell's media.
+    pub judging: MediaJudging,
+}
+
+impl SimulatedLane<'_> {
+    /// What the lane states of a cell's media, the lane named `name`.
+    fn media_lane<'n>(&'n self, name: &'n str) -> MediaLane<'n> {
+        MediaLane {
+            name,
+            out_dir: self.out_dir,
+            sdp: self.sdp,
+            rtp_base: self.rtp_base,
+            replay: self.media_replay,
+            audio: self.audio,
+            judging: self.judging,
+        }
+    }
 }
 
 /// The first port an endpoint stated at port 0 takes on the fabric.
@@ -107,6 +134,25 @@ pub fn run(
         )
         .with_identity_nonce(nonce.clone());
         let (config, events) = run.directed(config);
+        let media_lane = lane.media_lane(sut.lane_name());
+        media_lane.clear()?;
+        let director = match media_lane.replay.is_none() {
+            true => None,
+            false => {
+                let plane = run.media().ok_or_else(|| {
+                    Failure::Refused(format!(
+                        "{}: the lane's system binds no media on its fabric: it plays none",
+                        sut.lane_name()
+                    ))
+                })?;
+                let addrs = &case.endpoint_addrs;
+                rt.block_on(media_lane.endpoints(case, plane, addrs, clock.clone()))?
+            }
+        };
+        let media = match &director {
+            Some(director) => director.booking(&egress.ip().to_string()),
+            None => booking(lane.sdp, &egress.ip().to_string(), lane.rtp_base),
+        };
         let lane_cfg = Lane {
             reader: run.reader(&agents)?,
             agents,
@@ -115,12 +161,12 @@ pub fn run(
                 .as_ref()
                 .map(|sides| sides.leg_route_targets(&case.document))
                 .unwrap_or_default(),
-            media: booking(lane.sdp, &egress.ip().to_string(), lane.rtp_base),
+            media,
             base_dir: case.base_dir.clone(),
             composer: &*composer,
             events,
             injector: None,
-            tap: None,
+            tap: director.as_ref().map(Director::tap),
             window: pivot_interpreter::Window::NONE,
         };
         let http_epoch_ms = rt.block_on(async { clock.now_ms() });
@@ -133,6 +179,12 @@ pub fn run(
                 lane.out_dir,
             ))
         }));
+        if let Some(director) = director {
+            let runs = rt.block_on(director.finish());
+            if let (Some(plane), Ok(Ok(outcome))) = (run.media(), &mut ran) {
+                media_lane.judge(plane, &runs, case, &mut outcome.verdict);
+            }
+        }
         if let (Some(sides), Ok(Ok(outcome))) = (&sides, &mut ran) {
             let ladders = outcome.recording.legs();
             let recorded = sources::arrivals(&ladders);

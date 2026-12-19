@@ -28,6 +28,7 @@ use sip_clock::Clock;
 use sip_net_testkit::RecordedSipEntry;
 
 use crate::lanes::Ran;
+use crate::media::plane::MediaPlane;
 use crate::spec::RunOverlay;
 use crate::{Case, Failure, RunSummary};
 
@@ -108,6 +109,13 @@ pub trait SimulatedRun: Sut {
     /// source and destination, which the per-side source check reads
     /// (`crate::lanes::sources`).
     fn wire(&self) -> Vec<RecordedSipEntry>;
+
+    /// Where the cell's shape-mode endpoints bind on its fabric and are
+    /// judged off; none by default, where a lane asking for media refuses
+    /// the cell.
+    fn media(&self) -> Option<&dyn MediaPlane> {
+        None
+    }
 
     /// The cell's end, once the interpreter ran (`ran`): the bundle's records,
     /// the system's post-run gates, its verifications and exports, and the RFC

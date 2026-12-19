@@ -98,6 +98,9 @@ pub fn execute_on(
         egress_endpoint: &lane.egress_endpoint,
         sdp: lane.sdp,
         rtp_base: lane.rtp_base,
+        media_replay: lane.media,
+        audio: lane.audio(),
+        judging: lane.judging(),
     };
     simulated::run(&lane, &case, sut)
 }

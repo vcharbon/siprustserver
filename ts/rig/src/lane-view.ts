@@ -124,6 +124,8 @@ export interface Simulated extends Common {
   readonly fabric?: Fabric
   /** How a campaign paces its cells (`[pacing.campaign]`), where it states it. */
   readonly campaign?: Target["campaign"]
+  /** Its media judged by audio, where its `[media]` table says so; absent where judged by packets. */
+  readonly byAudio?: LaneMedia.ByAudio
 }
 
 /** A hosted lane, read from its file. */
@@ -227,6 +229,7 @@ export const declaredOf = (loaded: Lanes.Loaded): Result.Result<Simulated, Refus
   const { campaign, ...knobs } = lane.pacing ?? {}
   const knob = Object.keys(knobs)[0]
   if (knob !== undefined) return Result.fail(refuse([file], `pacing.${knob}: a declared simulated lane states its campaign pace alone, [pacing.campaign]`))
+  const byAudio = LaneMedia.byAudioOf(lane.media)
   return Result.succeed({
     kind: "simulated",
     id: loaded.id,
@@ -239,7 +242,8 @@ export const declaredOf = (loaded: Lanes.Loaded): Result.Result<Simulated, Refus
     tags: tagListsOf(lane),
     ...differencesOf(lane),
     ...fabricOf(lane.target),
-    ...(campaign === undefined ? {} : { campaign })
+    ...(campaign === undefined ? {} : { campaign }),
+    ...(byAudio === undefined ? {} : { byAudio })
   })
 }
 
