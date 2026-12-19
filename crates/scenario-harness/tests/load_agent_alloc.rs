@@ -1,6 +1,7 @@
 //! What a load binder's agent costs the allocator: its bind allocates for
-//! its endpoint, its transaction view, its dialog table and its step
-//! counter, and nothing for media, which no load agent binds. One thread on
+//! its endpoint, its transaction view, its dialog table, its step counter and
+//! the cells its clones share (its advertised address, its decoration, its
+//! Contact form), and nothing for media, which no load agent binds. One thread on
 //! the paused clock, so the count is the same on every run. The bind's
 //! figures are a ceiling on totals: one more allocation per agent, a hold
 //! on media of its own among them, fails here; a hold the binder allocates
@@ -17,10 +18,10 @@ static ALLOC: CountingAlloc = CountingAlloc;
 
 /// What the bind of one load agent allocates at most, the run's warm-up
 /// agent bound before.
-const BIND_ALLOCS: usize = 18;
+const BIND_ALLOCS: usize = 21;
 
 /// What the bind of one load agent allocates at most, in bytes.
-const BIND_BYTES: usize = 2254;
+const BIND_BYTES: usize = 2926;
 
 #[test]
 fn a_load_bound_agent_allocates_nothing_for_media() {
