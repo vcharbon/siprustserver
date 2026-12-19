@@ -1,7 +1,9 @@
 //! The plain simulated system: what the simulated lane runs with nothing
 //! registered. The B2BUA worker with no service, every new call
 //! routed to the cell's egress endpoint (`ScriptedDecisionEngine::route_all_to`),
-//! at [`INGRESS`] on the shared fabric. It runs a case whose calls the callee
+//! at the lane's ingress on the shared fabric, [`INGRESS`] where it states
+//! none; on a lane stating a called side, a second home there, which dials
+//! every b-leg (`HomeRoutes`). It runs a case whose calls the callee
 //! answers or rejects as the document states (a basic call, a call the callee
 //! refuses), and states no decision exchange or limiter: a case that needs a
 //! backend's decision or a service is a product's, which registers its own
@@ -16,14 +18,13 @@
 //! cell's claim.
 
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::decision::ScriptedDecisionEngine;
-use b2bua_harness::B2buaSut;
+use b2bua_harness::{B2buaSut, HomeRoutes};
 use pivot_interpreter::{LaneEvents, Sut};
 use pivot_schema::bundle::RunConfig;
 use scenario_harness::{Agent, Harness};
@@ -53,8 +54,16 @@ pub static GATES: Gates = Gates {
     reference: None,
 };
 
-/// Where the plain worker takes SIP on the simulated fabric.
+/// Where the plain worker takes SIP on the simulated fabric, where the lane
+/// states no ingress of its own.
 pub const INGRESS: &str = "192.0.2.1:5060";
+
+/// The plain worker's home at its ingress, on a lane stating a called side.
+const CALLER_HOME: &str = "caller-side";
+
+/// The plain worker's home at the lane's called side, which it dials every
+/// b-leg from.
+const CALLED_HOME: &str = "called-side";
 
 /// The domain a From/To is composed at.
 pub const DOMAIN: &str = "pivot.invalid";
@@ -66,6 +75,7 @@ const RECV: Duration = Duration::from_secs(20);
 #[derive(Debug, Default)]
 pub struct PlainB2bua {
     leaks_a_call: bool,
+    from_its_ingress: bool,
 }
 
 impl PlainB2bua {
@@ -73,7 +83,14 @@ impl PlainB2bua {
     /// removes: the reap check's breach with the wire exchange intact, a
     /// test seam.
     pub fn leaking_a_call() -> PlainB2bua {
-        PlainB2bua { leaks_a_call: true }
+        PlainB2bua { leaks_a_call: true, ..PlainB2bua::default() }
+    }
+
+    /// The plain system that, on a lane stating a called side, still dials
+    /// the b-leg from its caller's home: the per-side source check's breach
+    /// with every message of the call delivered, a test seam.
+    pub fn dialling_from_its_ingress() -> PlainB2bua {
+        PlainB2bua { from_its_ingress: true, ..PlainB2bua::default() }
     }
 }
 
@@ -87,16 +104,16 @@ impl SimulatedSut for PlainB2bua {
     }
 
     fn stand<'a>(&'a self, cell: &'a SimulatedCell<'a>, clock: Clock) -> Standing<'a> {
-        Box::pin(stand(cell, clock, self.leaks_a_call))
+        Box::pin(stand(cell, clock, self))
     }
 }
 
 async fn stand<'a>(
     cell: &'a SimulatedCell<'a>,
     clock: Clock,
-    leaks_a_call: bool,
+    plain: &PlainB2bua,
 ) -> Result<Stood<'a>, Failure> {
-    let ingress: SocketAddr = INGRESS.parse().expect("the plain ingress is a socket");
+    let ingress = cell.sides.0.unwrap_or(INGRESS.parse().expect("the plain ingress is a socket"));
     let sim = Arc::new(SimulatedSignalingNetwork::new(1));
     let h = Harness::with_network_and_clock(
         format!("replay-{}", cell.case.document.case.id),
@@ -105,14 +122,20 @@ async fn stand<'a>(
         layer_harness::TransportKind::Fake,
         RECV,
     );
-    let decision =
-        ScriptedDecisionEngine::route_all_to(cell.egress.ip().to_string(), cell.egress.port());
-    let worker = B2buaSut::builder(Arc::new(decision))
-        .clock(clock)
-        .keep_terminated_calls()
-        .start(&h, "b2bua", INGRESS)
-        .await;
-    if leaks_a_call {
+    let builder = match cell.sides.1 {
+        Some(called) => {
+            let on = if plain.from_its_ingress { CALLER_HOME } else { CALLED_HOME };
+            let routes = HomeRoutes::new(CALLER_HOME).route(CALLER_HOME, cell.egress, on);
+            B2buaSut::route_by_home(routes).with_home(CALLED_HOME, &called.to_string())
+        }
+        None => B2buaSut::builder(Arc::new(ScriptedDecisionEngine::route_all_to(
+            cell.egress.ip().to_string(),
+            cell.egress.port(),
+        ))),
+    };
+    let worker =
+        builder.clock(clock).keep_terminated_calls().start(&h, "b2bua", &ingress.to_string()).await;
+    if plain.leaks_a_call {
         worker.metrics().bump_creation();
     }
     let mut agents = BTreeMap::new();
@@ -125,6 +148,7 @@ async fn stand<'a>(
         LaneComposer { ingress, domain: DOMAIN.to_string(), numbers, trunk: String::new() };
     Ok(Stood {
         ingress,
+        called_side: cell.sides.1,
         agents,
         identities,
         composer: Box::new(composer),
@@ -160,6 +184,10 @@ impl SimulatedRun for PlainRun<'_> {
         _actors: &BTreeMap<String, Agent>,
     ) -> Result<Arc<dyn sip_message::SipParser + Send + Sync>, Failure> {
         Ok(Arc::new(sip_message::CustomParser::built()))
+    }
+
+    fn wire(&self) -> Vec<sip_net_testkit::RecordedSipEntry> {
+        self.h.wire_entries()
     }
 
     fn finish(

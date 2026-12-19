@@ -4,8 +4,13 @@
 //! derive from the case's seed (`crate::lanes::seed`), so two runs of one
 //! document mint the same ones. The lane owns the runtime, the clock, the
 //! actors on the agents the system bound, the run configuration and the
-//! interpreter's run; the system owns its stand and the cell's end.
+//! interpreter's run; the system owns its stand and the cell's end. A system
+//! taking SIP from each side at an address of its own has each leg's
+//! requests sent to its side and the source of each request it sent checked
+//! off its fabric's wire (`crate::lanes::sides`, `crate::lanes::sources`), as
+//! on a hosted lane.
 
+use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,6 +19,8 @@ use pivot_interpreter::Lane;
 use pivot_schema::bundle::ClockMode;
 use sip_clock::Clock;
 
+use crate::lanes::sides::Sides;
+use crate::lanes::sources;
 use crate::lanes::{actors_on_endpoints, booking, panic_text, seed};
 use crate::register::{SimulatedCell, SimulatedSut, Stood};
 use crate::spec::{RunOverlay, SdpPlane};
@@ -24,12 +31,36 @@ pub struct SimulatedLane<'a> {
     /// Where the bundle is written.
     pub out_dir: &'a Path,
     pub overlay: &'a RunOverlay,
+    /// Where the lane states its system takes SIP from each side on the
+    /// fabric (`crate::register::SimulatedCell::sides`).
+    pub sides: (Option<SocketAddr>, Option<SocketAddr>),
     /// The `endpoints[].id` whose bound socket the system's egress targets.
     pub egress_endpoint: &'a str,
     /// What the scripted peers do to the SDP they send.
     pub sdp: SdpPlane,
     /// The port book's base, read only under [`SdpPlane::Rewrite`].
     pub rtp_base: u16,
+}
+
+/// The first port an endpoint stated at port 0 takes on the fabric.
+pub const FIRST_PLACED_PORT: u16 = 5060;
+
+/// Each endpoint of `case` stated at port 0 placed on the simulated fabric,
+/// where no OS places a port: at the lowest port from [`FIRST_PLACED_PORT`]
+/// up that no other endpoint of the case holds on its IP, in endpoint id
+/// order, so two runs of one case place it alike.
+pub fn place_on_fabric(case: &mut Case) {
+    let mut held: std::collections::BTreeSet<SocketAddr> =
+        case.endpoint_addrs.values().filter(|addr| addr.port() != 0).copied().collect();
+    for addr in case.endpoint_addrs.values_mut().filter(|addr| addr.port() == 0) {
+        let placed = (FIRST_PLACED_PORT..=u16::MAX)
+            .map(|port| SocketAddr::new(addr.ip(), port))
+            .find(|candidate| !held.contains(candidate));
+        if let Some(placed) = placed {
+            held.insert(placed);
+            *addr = placed;
+        }
+    }
 }
 
 /// Runs `case` on the simulated lane against `sut`.
@@ -53,6 +84,7 @@ pub fn run(
         case,
         out_dir: lane.out_dir,
         overlay: lane.overlay,
+        sides: lane.sides,
         egress,
         seed,
         nonce: &nonce,
@@ -61,8 +93,10 @@ pub fn run(
     let body = catch_unwind(AssertUnwindSafe(|| {
         let _trace_ids = observe::trace_ids::seed_thread(seed);
         let clock = rt.block_on(async { Clock::test_at(sut.anchor_ms(start)) });
-        let Stood { ingress, agents: by_endpoint, identities, composer, mut run } =
+        let Stood { ingress, called_side, agents: by_endpoint, identities, composer, mut run } =
             rt.block_on(sut.stand(&cell, clock.clone()))?;
+        let sides =
+            called_side.map(|called| Sides::of(&case.document, ingress, called)).transpose()?;
         let agents = actors_on_endpoints(case, &by_endpoint)?;
         let config = run_config(
             sut.lane_name(),
@@ -77,7 +111,10 @@ pub fn run(
             reader: run.reader(&agents)?,
             agents,
             route_target: ingress,
-            leg_route_targets: Default::default(),
+            leg_route_targets: sides
+                .as_ref()
+                .map(|sides| sides.leg_route_targets(&case.document))
+                .unwrap_or_default(),
             media: booking(lane.sdp, "127.0.0.1", lane.rtp_base),
             base_dir: case.base_dir.clone(),
             composer: &*composer,
@@ -87,7 +124,7 @@ pub fn run(
             window: pivot_interpreter::Window::NONE,
         };
         let http_epoch_ms = rt.block_on(async { clock.now_ms() });
-        let ran = catch_unwind(AssertUnwindSafe(|| {
+        let mut ran = catch_unwind(AssertUnwindSafe(|| {
             rt.block_on(pivot_interpreter::replay(
                 case.document.clone(),
                 config,
@@ -96,6 +133,12 @@ pub fn run(
                 lane.out_dir,
             ))
         }));
+        if let (Some(sides), Ok(Ok(outcome))) = (&sides, &mut ran) {
+            let ladders = outcome.recording.legs();
+            let recorded = sources::arrivals(&ladders);
+            let wire = run.wire();
+            sources::record(sides, &case.endpoint_addrs, &wire, &recorded, &mut outcome.verdict);
+        }
         run.finish(&rt, ran, http_epoch_ms)
     }));
     body.map_err(|panic| Failure::Panicked(panic_text(panic.as_ref())))?

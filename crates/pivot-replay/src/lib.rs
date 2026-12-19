@@ -21,6 +21,7 @@ pub mod batch;
 pub mod call_records;
 pub mod cancellation;
 pub mod cap_readings;
+pub mod cli;
 pub mod compose;
 pub mod diag;
 pub mod exports;
@@ -51,8 +52,11 @@ pub fn execute(spec: &spec::RunSpec) -> Result<RunSummary, Failure> {
 }
 
 /// Runs one spec of the binary's run-spec shape: its case on the simulated
-/// lane against `sut`. A hosted lane's spec is refused: its cell runs in the
-/// batch process ([`plain_batch`]).
+/// lane against `sut`, each endpoint stated at port 0 placed on the fabric
+/// ([`simulated::place_on_fabric`]). Refused: a hosted lane's spec, whose
+/// cell runs in the batch process ([`plain_batch`]); a simulated lane whose
+/// name (absent, the built-in [`plain::LANE_NAME`]) is not `sut`'s; a side
+/// the block states that is no socket address.
 pub fn execute_on(
     spec: &spec::RunSpec,
     sut: &dyn register::SimulatedSut,
@@ -67,10 +71,30 @@ pub fn execute_on(
             )))
         }
     };
-    let case = Case::load(&spec.case, false, &spec.run.endpoint_addresses)?;
+    let named = lane.name.as_deref().unwrap_or(plain::LANE_NAME);
+    if named != sut.lane_name() {
+        return Err(Failure::Refused(format!(
+            "the simulated lane {named} is not the lane of the system this run stands, {}",
+            sut.lane_name()
+        )));
+    }
+    let side = |field: &str, stated: &Option<String>| {
+        stated
+            .as_deref()
+            .map(|text| {
+                text.parse::<SocketAddr>().map_err(|e| {
+                    Failure::Refused(format!("lane.{field} {text:?} is no socket address: {e}"))
+                })
+            })
+            .transpose()
+    };
+    let sides = (side("ingress", &lane.ingress)?, side("called_side", &lane.called_side)?);
+    let mut case = Case::load(&spec.case, false, &spec.run.endpoint_addresses)?;
+    simulated::place_on_fabric(&mut case);
     let lane = simulated::SimulatedLane {
         out_dir: &spec.out_dir,
         overlay: &spec.run,
+        sides,
         egress_endpoint: &lane.egress_endpoint,
         sdp: lane.sdp,
         rtp_base: lane.rtp_base,

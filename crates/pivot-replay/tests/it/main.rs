@@ -6,4 +6,5 @@ mod plain_batch_inject;
 mod plain_binary;
 mod plain_cleanup;
 mod shape_media;
+mod simulated_sides;
 mod two_sided;

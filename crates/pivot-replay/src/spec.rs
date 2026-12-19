@@ -288,6 +288,21 @@ impl HostedBlock {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct SimulatedBlock {
+    /// The lane's id, where a pack declares it: the replay binary runs the
+    /// system it registers under that name ([`crate::cli`]). Absent, the
+    /// built-in lane, whose system is the plain one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Where the system takes SIP from the caller's side on the simulated
+    /// fabric, `ip:port`, where the lane states it; absent, where the system
+    /// stands (`crate::register::Stood::ingress`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ingress: Option<String>,
+    /// Where the system takes SIP from the called side on the simulated
+    /// fabric, where that is another address than `ingress`
+    /// (`crate::lanes::sides`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub called_side: Option<String>,
     /// The `endpoints[].id` whose bound socket the system dials a b-leg at.
     pub egress_endpoint: String,
     /// The port book's base, read only under [`SdpPlane::Rewrite`].
