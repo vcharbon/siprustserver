@@ -1,7 +1,8 @@
 //! The capacity gate's families: its level, its last RSS sample, its
 //! ceilings, the backup replicas it kept out, and the live calls left with no
 //! backup; the replication hold's: its outbox depth, its releases by reason,
-//! and the flows this node serves by state.
+//! the round trip its entries wait per backup, and the flows this node
+//! serves by state.
 
 use metric_catalogue::{assert_exposition_order, label_values, Dim, Family, Labels};
 
@@ -77,6 +78,19 @@ pub const REPL_OUTBOX_RELEASED: Family = Family::counter(
     Labels::Product(&[RELEASE_REASON]),
     "outbox entries released under the applied sync level, by why they left (ADR-0055 §3): no_live_backup, the call had no live, bootstrapped backup to wait for (none, a call unbacked by design included, or its flow stale or down: a backup with no position report for the claim TTL; alert on b2bua_repl_serving_flows{state=\"stale\"} instead); applied, the backup applied the write that records them; capped, the sync cap expired first; backup_lost, the flow to the backup went down first; call_released, the call was released here and its copy's write records them. Anything but applied left unprotected by the hold",
 );
+
+/// The upper bounds (seconds) of the `b2bua_repl_round_trip_seconds`
+/// buckets, ascending: 1 ms to twice the longest valid sync cap (under
+/// 200 ms), with 90 % of the default cap and the default cap itself.
+pub const REPL_ROUND_TRIP_BUCKETS: [f64; 14] =
+    [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.09, 0.1, 0.125, 0.15, 0.2, 0.3, 0.4];
+
+pub const REPL_ROUND_TRIP: Family = Family::histogram(
+    "b2bua_repl_round_trip_seconds",
+    Labels::Product(&[super::worker::PEER]),
+    "under the applied sync level, how long each outbox entry waited for its backup (peer) to report applying the write that records it, from the entry's enqueue right after that write is logged: the span the sync cap bounds, counted in the node's running time as the cap is (ADR-0055 §3). An entry the cap released observes the cap; one whose write was applied before it was queued observes 0; one released otherwise (backup_lost, call_released) observes nothing, and under the off level nothing is observed. A later write of the call carries the wait on to that write. Alert when the p99 passes 90 % of the sync cap",
+)
+.semi_open();
 
 pub const REPL_SERVING_FLOWS: Family = Family::gauge(
     "b2bua_repl_serving_flows",

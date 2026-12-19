@@ -12,7 +12,9 @@
 //! releases or outside requests once the call's backup wrote the call since it
 //! was queued (item 12), nor when a discharge by the backup releases it
 //! ([`Released::Superseded`]). Under `applied` every release is counted by its reason
-//! (`b2bua_repl_outbox_released_total`). No turn waits on the outbox: an entry that cannot leave at once is
+//! (`b2bua_repl_outbox_released_total`), and an entry's wait that ends on its
+//! backup's report or at the cap is timed per backup
+//! (`b2bua_repl_round_trip_seconds`). No turn waits on the outbox: an entry that cannot leave at once is
 //! sent by the call's drainer task, which a fence aborts with the worker's
 //! in-flight turns. The entries of one call are queued under its per-call
 //! lock.
@@ -150,22 +152,26 @@ impl Outboxes {
             }
         };
         // A call with entries queued keeps its order: this entry goes behind.
-        let Err(effects) = self.queue_behind(call_ref, wait, effects) else { return };
+        let Err((wait, effects)) = self.queue_behind(call_ref, wait, effects) else { return };
+        if let Some(target) = &wait {
+            self.metrics.observe_repl_round_trip(&target.peer, Duration::ZERO);
+        }
         self.publish_depth(1, 0);
         self.count(ready);
         effects(ready).await;
         self.publish_depth(0, 1);
     }
 
-    /// Queue `effects` behind `call_ref`'s queued entries, when it has any.
+    /// Queue `effects` behind `call_ref`'s queued entries, when it has any;
+    /// `Err` hands `wait` and `effects` back when it has none.
     fn queue_behind(
         &self,
         call_ref: &str,
         wait: Option<HoldTarget>,
         effects: Effects,
-    ) -> Result<(), Effects> {
+    ) -> Result<(), (Option<HoldTarget>, Effects)> {
         let calls = self.calls();
-        let Some(outbox) = calls.get(call_ref) else { return Err(effects) };
+        let Some(outbox) = calls.get(call_ref) else { return Err((wait, effects)) };
         outbox.queue(wait, self.backup_gen(call_ref), effects);
         self.publish_depth(1, 0);
         Ok(())
@@ -310,15 +316,23 @@ impl Outboxes {
                     Reach::Applied => {
                         let moved = current(at);
                         if moved == at {
-                            return Some(Released::Applied);
+                            return Some(self.waited(target, enqueued, Released::Applied));
                         }
                         at = moved;
                     }
                 },
-                () = &mut capped => return Some(Released::Capped),
+                () = &mut capped => return Some(self.waited(target, enqueued, Released::Capped)),
                 () = kick.notified() => return None,
             }
         }
+    }
+
+    /// `released`, once the wait of the entry queued at `enqueued` for
+    /// `target`'s peer is observed (`b2bua_repl_round_trip_seconds`), in the
+    /// running time the cap counts.
+    fn waited(&self, target: &HoldTarget, enqueued: Instant, released: Released) -> Released {
+        self.metrics.observe_repl_round_trip(&target.peer, self.awake.ran_since(enqueued));
+        released
     }
 
     /// Whether `target` is applied already.

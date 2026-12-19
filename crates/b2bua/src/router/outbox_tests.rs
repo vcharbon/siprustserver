@@ -310,6 +310,72 @@ async fn a_released_calls_entries_are_counted_call_released() {
     assert_eq!(released(&b.metrics), only(Released::CallReleased, 2));
 }
 
+/// The waits observed for `PEER`: `(count, sum in seconds)`.
+fn round_trips(metrics: &B2buaMetrics) -> (u64, f64) {
+    metrics.repl_round_trips(PEER).map_or((0, 0.0), |h| (h.count, h.sum))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_entry_observes_its_wait_for_the_backups_report() {
+    let b = at(SyncLevel::Applied);
+    let wait = b.write("c1");
+    b.push("c1", Some(wait), "200").await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    b.apply(1);
+    settle().await;
+    assert_eq!(b.sent(), vec![("200", Released::Applied)]);
+    assert_eq!(round_trips(&b.metrics), (1, 0.03));
+    let text = b.metrics.prometheus_text();
+    assert!(text.contains("b2bua_repl_round_trip_seconds_bucket{peer=\"w2\",le=\"0.025\"} 0"));
+    assert!(text.contains("b2bua_repl_round_trip_seconds_bucket{peer=\"w2\",le=\"0.05\"} 1"));
+    assert_eq!(crate::metrics::catalogue::capacity::REPL_ROUND_TRIP.check(&text), Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_whose_write_was_applied_before_it_was_queued_observes_zero() {
+    let b = at(SyncLevel::Applied);
+    let wait = b.write("c1");
+    b.apply(1);
+    b.push("c1", Some(wait), "200").await;
+    assert_eq!(round_trips(&b.metrics), (1, 0.0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_queued_behind_another_observes_its_own_wait_once() {
+    let b = at(SyncLevel::Applied);
+    let first = b.write("c1");
+    b.push("c1", Some(first), "ack").await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let second = b.write("c1");
+    b.apply(2);
+    b.push("c1", Some(second), "bye").await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    settle().await;
+    assert_eq!(b.sent().len(), 2);
+    assert_eq!(round_trips(&b.metrics), (2, 0.01), "the ACK waited 10 ms, the BYE none");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_released_with_no_report_and_no_cap_observes_nothing() {
+    let Bench { log, outboxes, metrics, sent, serving } = at(SyncLevel::Applied);
+    let at = log.bump_put(PEER, "c1", Partition::Bak);
+    let lost = HoldTarget { peer: PEER.to_string(), partition: Partition::Bak, at };
+    let effects = |sent: &Sent| -> Effects {
+        let sent = sent.clone();
+        Box::new(move |released| {
+            Box::pin(async move { sent.lock().unwrap().push(("200", released)) })
+        })
+    };
+    outboxes.push("c1", Some(lost.clone()), effects(&sent)).await;
+    outboxes.push("c2", Some(lost), effects(&sent)).await;
+    outboxes.release("c2", Released::CallReleased).await;
+    drop(serving);
+    settle().await;
+    let reasons: Vec<Released> = sent.lock().unwrap().iter().map(|(_, r)| *r).collect();
+    assert_eq!(reasons, vec![Released::CallReleased, Released::BackupLost]);
+    assert_eq!(metrics.repl_round_trips(PEER), None);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_off_level_counts_no_release() {
     let b = at(SyncLevel::Off);

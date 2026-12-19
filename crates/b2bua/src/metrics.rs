@@ -21,6 +21,7 @@ mod record_sizes;
 mod removal_class;
 mod repl_gauges;
 mod repl_hold;
+mod repl_round_trip;
 mod retransmit_row;
 mod rows;
 mod setup_times;
