@@ -27,6 +27,13 @@ no ordered `Debug` and no `Serialize`; the iterating methods stay listed as well
 reaches output it uses a `BTreeMap` / `BTreeSet` or an `IndexMap` / `IndexSet` (insertion
 order).
 
+No crate of either tier reads the system clock (`Instant::now`, `SystemTime::now`, their
+`elapsed`), a `system clock` entry of the root `clippy.toml`: a paused runtime moves tokio's
+clock and the clock crate's, never the system's, so a read there leaks real time into a
+paused-clock run. The one read a process needs (its start, handed down as a parameter) stands
+under its `#[expect]`. An untiered crate that runs in process on a paused clock declares
+`[package.metadata.purity] clock = "paused"` and is held to the same, with no allowlist.
+
 A feature is test support only where `purity.toml` lists it. `media` is production code an
 embedder opts into: the closure check lets it through, and `just media-off` holds the crates it
 gates without it (docs/glossary/media-relay.md).

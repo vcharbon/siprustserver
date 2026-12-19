@@ -33,11 +33,8 @@ crates declare none, so none of them can enter a production binary.
   offer no iteration. Where order reaches output it uses a `BTreeMap` / `BTreeSet` or an
   `IndexMap` / `IndexSet`. Detail: [appendix §1](appendix/0051-production-crates-never-panic-on-input.md#1-two-tiers-declared-per-crate).
 - **shell**: effects allowed.
-- **both**: the panic set of §2, and no read of the system clock (`Instant::now`,
-  `SystemTime::now`, their `elapsed`), which a paused runtime does not move: time comes from
-  tokio's clock or the clock crate's, or enters as a parameter. The one read a process needs
-  stands under its `#[expect]`; an untiered crate that runs on a paused clock declares
-  `[package.metadata.purity] clock = "paused"` and is held to the same, with no allowlist.
+- **both**: the panic set of §2; no read of the system clock, which a paused runtime does not
+  move (appendix §1).
 
 Each production binary is built by its own cargo command, and the closure check runs on that
 command's resolved features: a `testkit` or `test-util` feature reaching a production binary

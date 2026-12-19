@@ -9,7 +9,6 @@
 # adds one by those moved and revealed sites. A crate with no panic-class site
 # carries the zero attribute at its roots (`just panic-sites` names it).
 
-crates/b2bua-runner-kit/src/cdr_rabbitmq/backoff.rs 1
 crates/b2bua-runner-kit/src/cdr_rabbitmq/resolver.rs 2
 crates/b2bua-runner-kit/src/replication.rs 1
 crates/b2bua/src/overload/sampler.rs 2
@@ -25,7 +24,6 @@ crates/metric-values/src/fixed.rs 6
 crates/metric-values/src/open.rs 7
 crates/observe/src/panic_report.rs 1
 crates/observe/src/rate_draw.rs 1
-crates/observe/src/writer.rs 2
 crates/sip-clock/src/lib.rs 3
 crates/sip-net/src/capture.rs 1
 crates/topology/src/k8s/watch_health.rs 1
