@@ -101,13 +101,13 @@ pub(super) struct Takeover<'a> {
 
 impl Takeover<'_> {
     /// Whether `e` is a worker's send through the proxy.
-    fn from_a_worker(&self, e: &RecordedSipEntry) -> bool {
+    fn sent_by_a_worker(&self, e: &RecordedSipEntry) -> bool {
         e.to == self.proxy && self.workers.contains(&e.from)
     }
 
     /// Whether `e` is a send of a worker that survived the strike, after it.
-    fn from_a_survivor(&self, e: &RecordedSipEntry) -> bool {
-        self.from_a_worker(e) && e.from != self.struck && e.sent_ms >= self.struck_ms
+    fn sent_by_a_survivor(&self, e: &RecordedSipEntry) -> bool {
+        self.sent_by_a_worker(e) && e.from != self.struck && e.sent_ms >= self.struck_ms
     }
 }
 
@@ -127,7 +127,7 @@ pub(super) fn fired_in_the_takeover(
     deadline: &ServiceDeadline,
 ) -> bool {
     let Some(takeover_ms) =
-        capture.iter().find(|(_, e, _)| at.from_a_survivor(e)).map(|(_, e, _)| e.sent_ms)
+        capture.iter().find(|(_, e, _)| at.sent_by_a_survivor(e)).map(|(_, e, _)| e.sent_ms)
     else {
         return false;
     };
@@ -139,7 +139,7 @@ pub(super) fn fired_in_the_takeover(
         .map(|(_, _, m)| m.call_id.as_str());
     let mut first_sends = HashMap::new();
     for (_, e, m) in capture.iter() {
-        let armed_here = at.from_a_worker(e)
+        let armed_here = at.sent_by_a_worker(e)
             && m.method() == Some(&deadline.armed_at)
             && (deadline.armed_at != Method::Invite || m.to_tag.is_none());
         if armed_here {
@@ -190,7 +190,7 @@ fn answers_taken<'c>(
         }
         let left = capture
             .iter()
-            .find(|(_, s, _)| at.from_a_worker(s) && s.from == e.to && s.sent_ms >= e.sent_ms)
+            .find(|(_, s, _)| at.sent_by_a_worker(s) && s.from == e.to && s.sent_ms >= e.sent_ms)
             .map(|(_, s, _)| s.sent_ms);
         if let Some(left) = left {
             let first = taken.entry((m.call_id.as_str(), m.cseq)).or_insert(left);
@@ -211,12 +211,12 @@ fn gave(
     instants: RangeInclusive<u64>,
 ) -> bool {
     let sent_by_workers: Vec<_> =
-        capture.iter().filter(|(_, e, _)| at.from_a_worker(e)).map(|(_, e, m)| (e, m)).collect();
+        capture.iter().filter(|(_, e, _)| at.sent_by_a_worker(e)).map(|(_, e, m)| (e, m)).collect();
     sent_by_workers.iter().enumerate().any(|(k, (e, m))| {
         let same_kind = |(_, o): &(&RecordedSipEntry, &Captured)| {
             o.call_id == m.call_id && o.cseq == m.cseq && o.kind == m.kind
         };
-        at.from_a_survivor(e)
+        at.sent_by_a_survivor(e)
             && instants.contains(&e.sent_ms)
             && gives.iter().any(|g| is(g, m, caller_call_id))
             && !sent_by_workers[..k].iter().any(same_kind)

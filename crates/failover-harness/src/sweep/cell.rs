@@ -143,8 +143,7 @@ pub async fn run_cell(
     let mut call_ref: Option<String> = None;
     let mut settled = Duration::ZERO;
     let mut was_clear = false;
-    let mut unsettled = None;
-    loop {
+    let unsettled = loop {
         tokio::select! {
             biased;
             held = async { reached.as_mut().expect("guarded").await }, if reached.is_some() => {
@@ -186,16 +185,15 @@ pub async fn run_cell(
                     && !awaiting_ack
                     && !awaiting_answer;
                 if quiet && was_clear {
-                    break;
+                    break None;
                 }
                 if settled >= SETTLE_BUDGET {
-                    unsettled = unanswered(awaiting_answer, awaiting_ack);
-                    break;
+                    break unanswered(awaiting_answer, awaiting_ack);
                 }
                 was_clear = quiet;
             }
         }
-    }
+    };
 
     if let Some(cut) = cut.filter(|_| reached.is_some()) {
         panic!("[{name}] the call never reached {}", cut.at.label());
