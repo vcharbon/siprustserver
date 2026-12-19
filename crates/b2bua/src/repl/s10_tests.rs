@@ -90,10 +90,6 @@ async fn replicating_callstate_flush_lands_on_peer() {
     w1_sup.start(one_peer("w0", &clock));
     tick(50).await;
 
-    // The b2bua call path: a CallState writing w0's store, so the changelog
-    // bumps on the flush (exactly how B2buaCore wires it). `w0.store` is bare and
-    // clone-cheap (shares inner state); wrap once so the CallState and the
-    // replication handle share one Arc over that same state.
     let store: Arc<ReplicatingCallStore> = Arc::new(w0.store.clone());
     let state = CallState::new("w0", B2buaMetrics::new()).with_replication(store.clone());
 

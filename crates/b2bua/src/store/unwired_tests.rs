@@ -46,6 +46,20 @@ fn cookie_call() -> Call {
     )
 }
 
+/// With no replication store wired, a call whose cookie names a backup peer
+/// is created, updated and flushed, and no flush counts as propagated.
+#[test]
+fn an_unwired_flush_of_a_call_with_a_backup_peer_counts_as_not_propagated() {
+    let metrics = B2buaMetrics::new();
+    let state = CallState::new("w0", metrics.clone());
+    let call_ref = state.create_placed(cookie_call());
+    assert!(state.backup_of(&call_ref).is_some(), "the cookie names a backup peer");
+    let before = state.peek(&call_ref).expect("resident");
+    state.update(before.clone());
+    state.flush(&before);
+    assert_eq!(metrics.repl_flush_propagated_total(), 0);
+}
+
 /// The state stamp is set where the vector is bumped (ADR-0055 §7): a write
 /// that changes only exempt fields moves the vector and leaves the stamp; a
 /// write that changes a compared field stamps the vector it bumps.

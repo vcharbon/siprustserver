@@ -25,8 +25,8 @@ use b2bua_harness::{settle_until, B2buaScene, B2buaSut, OFFER_SDP};
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Scene with the fault handle injected: alice ↔ b2bua(→bob) ↔ bob at the
-/// canonical ports, the b2bua's store wrapped in the fault decorator and its
-/// live-path probe riding the same `StoreFaults` clone the test retains.
+/// canonical ports, the b2bua's live-path probe riding the `StoreFaults` clone
+/// the test retains.
 async fn scene_with_faults(name: &str, faults: &StoreFaults) -> B2buaScene {
     let faults = faults.clone();
     B2buaScene::with_b2bua(name, move |bob_port| {

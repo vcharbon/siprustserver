@@ -1,5 +1,5 @@
-//! `CallState` — the in-memory call map + per-call serialization, over the
-//! [`CallStore`] persistence/replication seam (ADR-0010).
+//! `CallState` — the in-memory call map + per-call serialization, holding the
+//! replicating [`CallStore`] when replication is wired (ADR-0010).
 //!
 //! Live calls are held *typed* in `calls`; the store path encodes via
 //! [`MsgpackCodec`] only for flush/replication. Routing uses the in-memory
@@ -52,7 +52,7 @@ pub use envelope::{CallTopology, Enveloped};
 pub use faults::{StoreFaultPoint, StoreFaults};
 pub(crate) use index::resolve_in;
 pub use measured::Measured;
-pub use memory::InMemoryCallStore;
+pub(crate) use memory::InMemoryCallStore;
 pub(crate) use poison::*;
 pub use poison::{LOCKS, LOCK_RECOVERIES};
 pub use reconcile::Reconciled;

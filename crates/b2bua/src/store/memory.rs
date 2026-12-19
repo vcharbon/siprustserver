@@ -1,8 +1,7 @@
-//! In-memory [`CallStore`] — the non-HA implementation. Bodies are keyed
-//! `{role}:{primary}:call:{callRef}`; indexes `idx:{key}` → callRef. The
+//! In-memory [`CallStore`] — the replicating store's backing map. Bodies are
+//! keyed `{role}:{primary}:call:{callRef}`; indexes `idx:{key}` → callRef. The
 //! replication params (`peer`/`direction`/`call_gen`/`ttl`) are accepted and
-//! ignored — that is the whole point of the seam (ADR-0010 X3). When the HA
-//! transport lands, a replicating impl honours them with no caller changes.
+//! ignored: the replicating store honours them around it (ADR-0010 X3).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -32,8 +31,8 @@ struct Inner {
     idx_by_ref: HashMap<String, Vec<String>>,
 }
 
-/// A process-local [`CallStore`]. Cheap to construct; clone the `Arc<dyn>` to
-/// share.
+/// A process-local [`CallStore`]: the map a replicating store keeps its bodies
+/// and index keys in.
 #[derive(Default)]
 pub struct InMemoryCallStore {
     inner: Mutex<Inner>,
