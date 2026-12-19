@@ -54,7 +54,7 @@ use tokio::time::Instant;
 
 use sip_ids::SigningKey;
 use sip_message::dead_notice::{dead_notice, DeadNotice, ReceivedNotice};
-use sip_message::SipRequest;
+use sip_message::{SipMessage, SipRequest};
 
 use b2bua_sdk::event::CallEvent;
 
@@ -93,6 +93,11 @@ pub(crate) struct VerdictBook {
     pending: Mutex<HashMap<String, Pending>>,
     /// The workers whose verdict acted, each with its latest.
     acted: Mutex<HashMap<String, Acted>>,
+    /// The held foreign INVITE copies taken in again once their worker's
+    /// death was confirmed, by Call-ID and top Via branch, each with when it
+    /// was first received here, until the router takes it in
+    /// ([`reentered_receipt`]).
+    receipts: Mutex<HashMap<(String, String), Instant>>,
 }
 
 /// A verdict that acted: the instant it did, the incarnation it named, and the
@@ -148,6 +153,14 @@ impl VerdictBook {
     /// The confirmation pending for `ordinal` ended: what it stood for.
     fn end_pending(&self, ordinal: &str) -> Pending {
         locked(&self.pending, DEAD_VERDICTS).remove(ordinal).unwrap_or_default()
+    }
+
+    /// Keep `received`, when the foreign INVITE copy `event` was first
+    /// received here, while it is taken in again.
+    fn note_receipt(&self, event: &CallEvent, received: Instant) {
+        if let Some(key) = receipt_key(event) {
+            locked(&self.receipts, DEAD_VERDICTS).insert(key, received);
+        }
     }
 
     /// Take `notice`, heard at `now`; whether it stood above every one taken
@@ -216,9 +229,25 @@ pub(super) struct Routed {
 pub(super) enum Refuted {
     /// Left to the worker ([`super::one_owner::leave`]).
     Left,
-    /// Dropped: another worker's initial INVITE copy
-    /// ([`super::foreign_copy::drop_copy`]).
-    DroppedAsForeign,
+    /// Dropped: another worker's initial INVITE copy, first received here at
+    /// `received` ([`super::foreign_copy::drop_copy`]). Taken in again once
+    /// confirmed, it is judged from `received` ([`reentered_receipt`]).
+    DroppedAsForeign { received: Instant },
+}
+
+/// When the foreign INVITE copy `event`, taken in again once its worker's
+/// death was confirmed, was first received here; forgotten once read.
+pub(super) fn reentered_receipt(ctx: &RouterCtx, event: &CallEvent) -> Option<Instant> {
+    let key = receipt_key(event)?;
+    locked(&ctx.dead_verdicts.receipts, DEAD_VERDICTS).remove(&key)
+}
+
+/// The Call-ID and top Via branch of the request `event` carries.
+fn receipt_key(event: &CallEvent) -> Option<(String, String)> {
+    let CallEvent::Sip { message, .. } = event else { return None };
+    let SipMessage::Request(req) = message.as_ref() else { return None };
+    let branch = req.top_via().branch()?.to_string();
+    Some((req.call_id().as_str().to_string(), branch))
 }
 
 /// Whether `call_ref`'s primary is another worker a verdict here acted on,
@@ -389,15 +418,18 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
             let Pending { noticed, held } = task_ctx.dead_verdicts.end_pending(&ordinal);
             if confirmed {
                 act(&task_ctx, &ordinal, told, generation, run);
-                for routed in held {
-                    let _ = task_ctx.reentry_tx.send(routed.event);
+                for Routed { event, refuted } in held {
+                    if let Refuted::DroppedAsForeign { received } = refuted {
+                        task_ctx.dead_verdicts.note_receipt(&event, received);
+                    }
+                    let _ = task_ctx.reentry_tx.send(event);
                 }
                 return;
             }
             for Routed { event, refuted } in &held {
                 match refuted {
                     Refuted::Left => super::one_owner::leave(&task_ctx, event, &ordinal).await,
-                    Refuted::DroppedAsForeign => {
+                    Refuted::DroppedAsForeign { .. } => {
                         super::foreign_copy::drop_copy(&task_ctx, event).await;
                     }
                 }

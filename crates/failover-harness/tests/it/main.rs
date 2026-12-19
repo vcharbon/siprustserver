@@ -79,6 +79,7 @@ mod ghost_of_a_departed_primary;
 
 mod death_on_a_live_node;
 mod held_cancel_takeover;
+mod held_copy_beside_the_takeover;
 mod held_request_takeover;
 mod inflight_resend;
 mod instants_across_takeovers;

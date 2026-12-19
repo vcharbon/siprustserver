@@ -152,25 +152,34 @@ copy's: the decision may be in flight at a primary the proxy misread dead;
 a confirmed verdict, the departure or a reclaim asks it again (ADR-0047 D4). An initial INVITE whose cookie
 names another primary and that copies no such record gets no final while
 this worker hears that primary on its replication stream, or holds a record
-of the INVITE's identity (`b2bua_foreign_invite_copies_dropped_total`; its
-transaction, which arms no 100 before a consult (ADR-0070), is relinquished
-with nothing sent, however long the router lags): the primary still owns that
-transaction, and a final from this worker would end the caller's. One whose
-primary reads dead here, or from which no stream runs, gets the bare `503`
-and no call is born (`b2bua_new_calls_total{reason="primary_dead"}`): no
-living worker holds its transaction, and the previous hop reroutes the call.
-While the stream does not hear the primary, the copy is held as a routed
-message is (ADR-0047 D1): answered once the stream confirms the death,
-dropped once it refutes it.
+of the call the INVITE's identity and CSeq opened
+(`b2bua_foreign_invite_copies_dropped_total`; its transaction, which arms no
+100 before a consult (ADR-0070), is relinquished with nothing sent, however
+long the router lags): the primary still owns that transaction, and a final
+from this worker would end the caller's. One whose primary reads dead here
+(a confirmed verdict, or a confirmed departure) gets the bare `503` and no
+call is born (`b2bua_new_calls_total{reason="primary_dead"}`): no living
+worker holds its transaction, and the previous hop reroutes the call. The
+`503` waits, the copy's transaction unanswered, until the start bound
+(ADR-0070) counted from this worker's first receipt of the copy has passed:
+the primary received the INVITE no later, so a stalled primary that thaws can
+no longer start the call; the copy is judged again then. While the stream
+does not hear the primary, the copy is held as a routed message is (ADR-0047
+D1): judged again once the stream confirms the death, dropped once it
+refutes it.
 Accepted residuals:
 - a copy of an undecided call whose primary really died is dropped: the
   confirmed dead verdict (§3) takes the call over and asks its decision again;
 - a copy reaching the backup while its stream still reads the dead primary
-  heard, up to 750 ms after the last frame, is dropped; the caller's next
-  copy is answered;
-- a re-offer on an identity (CSeq + 1) whose primary died before replicating
-  it is dropped while the backup still holds the replica of the identity's
-  earlier call; the caller's transaction timers end it;
+  heard, up to 750 ms after the last frame, and no confirmation of the
+  primary's death is pending there, is dropped; the caller's next copy is
+  held and answered (a copy that finds a confirmation pending is held at
+  once);
+- a copy reaching a worker that runs no Backup flow from its primary (its
+  Backup gate not latched yet after a restart, or the primary not listed in
+  its membership yet) is dropped: a live primary misread dead may still
+  serve it, and a dead one leaves the caller to her Timer B; both
+  conditions are short and need the primary's death or misreading besides;
 - a discovered pool whose watch never delivers a listing never has a first
   view, so every request is dropped: an initial INVITE ends on the caller's
   Timer B instead of a fast `503`; the drop counter and `/readyz` show it.

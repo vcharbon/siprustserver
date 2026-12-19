@@ -129,7 +129,9 @@ pub(super) async fn on_event(
         }
         InitialInvite::Deferred => res.deferred_copy = true,
         InitialInvite::Foreign { primary } => {
-            super::foreign_copy::take(ctx, &event, &primary).await;
+            let reentered = || super::dead_verdict::reentered_receipt(ctx, &event);
+            let received = opened_at.or_else(reentered).unwrap_or_else(Instant::now);
+            super::foreign_copy::take(ctx, &event, &primary, received).await;
             return;
         }
     }

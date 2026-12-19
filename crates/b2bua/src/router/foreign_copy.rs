@@ -9,15 +9,22 @@
 //! - Its primary heard, no confirmation of its death pending
 //!   ([`Owner::Primary`]): dropped. The primary holds its transaction, and a
 //!   final from here would end the caller's.
-//! - Its primary read dead here, or no Backup flow from it running
-//!   ([`Owner::Here`]): the bare 503, no call born. No living worker holds its
-//!   transaction, and the previous hop reroutes the call on it. With a record
-//!   of its identity here (an undecided call, or one it copies no transaction
-//!   of), dropped instead: the record's takeover serves the caller.
-//! - Otherwise held while the Backup flow is asked to confirm its primary
+//! - Its primary unheard: held while the Backup flow is asked to confirm it
 //!   dead ([`Owner::Held`]), as any message routed here for that primary's
 //!   calls: taken in again once confirmed, the calls this node backs for it
 //!   taken over; dropped once refuted.
+//! - Its primary read dead here, by a confirmed verdict or its confirmed
+//!   departure: the bare 503, no call born, once the primary's start bound
+//!   for the call has passed too, counted from this node's receipt of the
+//!   copy, never earlier than the primary's own: no living worker then holds
+//!   its transaction or may still start the call, and the previous hop
+//!   reroutes it. Until then the copy's transaction waits unanswered, and the
+//!   copy is judged again at the bound. With a record here of the call the
+//!   copy's CSeq opened (an undecided call, or one it copies no transaction
+//!   of), dropped instead: the record's takeover serves the caller.
+//! - Its primary read neither heard nor dead, no Backup flow from it running
+//!   (this node's Backup gate unlatched, or the primary not listed yet):
+//!   dropped (ADR-0050 appendix §5).
 //!
 //! A dropped copy's transaction is relinquished with nothing sent, so the
 //! caller's next copy reaches the router again; it is counted
@@ -25,35 +32,47 @@
 
 use std::sync::Arc;
 
+use tokio::time::Instant;
+
 use call::IndexLookup;
 use sip_message::{SipMessage, SipRequest};
 
-use super::dead_verdict::Refuted;
+use super::dead_verdict::{peer_read_dead, Refuted};
 use super::one_owner::{owner_by_hearing, Owner};
 use super::RouterCtx;
 use crate::new_calls::Refusal;
+use crate::store::ReplicaMiss;
 use b2bua_sdk::event::CallEvent;
 
 /// Answer, hold or drop the initial INVITE `event` carries, a copy whose
-/// cookie names `primary` that copies no record here (module doc).
-pub(super) async fn take(ctx: &Arc<RouterCtx>, event: &CallEvent, primary: &str) {
+/// cookie names `primary` that copies no record here, first received here at
+/// `received` (module doc).
+pub(super) async fn take(
+    ctx: &Arc<RouterCtx>,
+    event: &CallEvent,
+    primary: &str,
+    received: Instant,
+) {
     let CallEvent::Sip { message, src, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };
     if super::discharged::refuses(ctx, req) {
         super::discharged::refuse(ctx, req, *src).await;
         return;
     }
-    match owner_by_hearing(ctx, primary, event, Refuted::DroppedAsForeign) {
-        Owner::Here => {
-            if holds_record_of(ctx, req).await {
-                drop_copy(ctx, event).await;
-            } else {
-                super::admit::refuse_unborn(ctx, req, *src, Refusal::PrimaryDead).await;
-            }
-        }
-        Owner::Primary(_) => drop_copy(ctx, event).await,
-        Owner::Held => {}
+    let owner = owner_by_hearing(ctx, primary, event, Refuted::DroppedAsForeign { received });
+    if owner == Owner::Held {
+        return;
     }
+    if owner != Owner::Here || !reads_gone(ctx, primary) || holds_record_of(ctx, req).await {
+        drop_copy(ctx, event).await;
+        return;
+    }
+    let unstartable = received + ctx.config.call_start_bound();
+    if Instant::now() < unstartable {
+        take_again_at(ctx, event, primary, received, unstartable);
+        return;
+    }
+    super::admit::refuse_unborn(ctx, req, *src, Refusal::PrimaryDead).await;
 }
 
 /// Drop the copy `event` carries: count it and relinquish the server
@@ -63,11 +82,45 @@ pub(super) async fn drop_copy(ctx: &RouterCtx, event: &CallEvent) {
     super::ingress::relinquish_arrival(ctx, event).await;
 }
 
-/// Whether this node holds a record of a call on `req`'s Call-ID and
-/// From-tag, or cannot tell for a store fault.
+/// Whether `primary` reads gone here: dead by a verdict this node's Backup
+/// flow confirmed, or departed, its departure confirmed and its flows parked.
+fn reads_gone(ctx: &RouterCtx, primary: &str) -> bool {
+    peer_read_dead(ctx, primary)
+        || ctx.peer_streams.as_ref().is_some_and(|s| s.is_departed(primary))
+}
+
+/// Judge the copy `event` carries again at `at`, its transaction left
+/// unanswered until then.
+fn take_again_at(
+    ctx: &Arc<RouterCtx>,
+    event: &CallEvent,
+    primary: &str,
+    received: Instant,
+    at: Instant,
+) {
+    let (task_ctx, event, primary) = (ctx.clone(), event.clone(), primary.to_string());
+    let task = observe::spawn_keeping_node(async move {
+        tokio::time::sleep_until(at).await;
+        take(&task_ctx, &event, &primary, received).await;
+    });
+    ctx.dispatcher.track(task.abort_handle());
+}
+
+/// Whether this node holds a record of the call `req`'s Call-ID, From-tag
+/// and CSeq opened, or cannot tell for a store fault. A record of another
+/// CSeq on the identity is another call's.
 async fn holds_record_of(ctx: &RouterCtx, req: &SipRequest) -> bool {
     let call_id = req.call_id().as_str();
     let from_tag = req.from().tag().unwrap_or("");
     let lookup = IndexLookup::Invite { call_id, from_tag };
-    !matches!(ctx.state.replica_index_hit(lookup).await, Ok(None))
+    let hit = match ctx.state.replica_index_hit(lookup).await {
+        Ok(Some(hit)) => hit,
+        Ok(None) => return false,
+        Err(_) => return true,
+    };
+    match ctx.state.peek_replica(&hit.call_ref).await {
+        Ok((copy, _)) => copy.call.a_leg_invite.cseq == req.cseq().seq(),
+        Err(ReplicaMiss::Absent) => false,
+        Err(_) => true,
+    }
 }

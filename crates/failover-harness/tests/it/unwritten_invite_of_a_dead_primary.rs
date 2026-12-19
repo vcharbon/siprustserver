@@ -4,8 +4,9 @@
 //! the backup, and the caller holds no answer. The proxy places the caller's
 //! Timer A copies at the cookie's backup once it reads the primary dead. The
 //! backup holds no record of the call, so it cannot place the copy without
-//! dialling a second call; it reads the primary dead and answers the copy the
-//! bare 503 at once: the caller hears a final from the living worker that
+//! dialling a second call; it answers the copy the bare 503 once the
+//! primary's death is confirmed there and the start bound of its receipt of
+//! the copy passed: the caller hears a final from the living worker that
 //! received her INVITE, not silence until her Timer B (RFC 3261 §17.1.1.2),
 //! and the previous hop reroutes the call. No callee is dialled, no call is
 //! born, and nothing is left behind: the limiter admit the primary took,
@@ -50,9 +51,10 @@ pub(crate) const T1: Duration = Duration::from_millis(500);
 /// RFC 3261 Timer B (64·T1): the caller's INVITE transaction times out.
 pub(crate) const TIMER_B: Duration = Duration::from_millis(32_000);
 /// How long after a copy first reaches the backup the caller's final may
-/// arrive: the backup's confirmation of the primary's death on its own
-/// replication stream, and the next Timer A copy, at most.
-const FAST: Duration = Duration::from_millis(4_000);
+/// arrive: the start bound the backup waits out from its receipt of the copy
+/// (the primary may start the call until then), and the round trip to the
+/// caller.
+const FAST: Duration = Duration::from_millis(4_100);
 /// How long the routing decision takes: the primary dies before it answers.
 const DECISION_DELAY: Duration = Duration::from_secs(1);
 
@@ -134,6 +136,54 @@ async fn unwritten_invite_of_a_dead_primary(name: &str, kill: Kill) {
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     let cdrs: usize = cluster.nodes().iter().map(|n| n.cdr_records().len()).sum();
     assert_eq!(cdrs, 0, "[{name}] the call was never born on a living worker: no CDR");
+    cluster.fh.assert_sip_rfc_clean(name);
+}
+
+/// The primary's replication stream to the backup goes silent, still open,
+/// as the call arrives, and its host vanishes with the call's first write
+/// logged. The proxy's dead notice reaches the backup first; the caller's
+/// first copy follows within the window in which the stream's last frame
+/// still reads the primary heard. While the backup confirms the death the
+/// copy is held, not dropped, and once it is confirmed and the start bound
+/// of the copy's receipt has passed, the copy is answered the bare 503.
+#[tokio::test(start_paused = true)]
+async fn a_copy_within_the_last_heard_window_of_a_primary_read_dead_is_held_then_answered() {
+    let name = "unwritten-invite-primary-vanished";
+    let recipe = ClusterRecipe::routing_to(BOB.parse().expect("bob's address"));
+    let mut cluster = Cluster::start_at(name, &recipe, SyncLevel::Applied).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    let placement = cluster.place_next_call(&alice, "b1");
+    cluster.fh.partition(&placement.primary, &placement.backup);
+    let reached = cluster.fh.turn_points().arm(TurnAt { turn: 1, point: TurnPoint::Logged });
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
+    let held = tokio::time::timeout(Duration::from_secs(10), reached)
+        .await
+        .unwrap_or_else(|_| panic!("[{name}] the call never reached t1-logged"))
+        .expect("the armed turn is handed over");
+    cluster.fh.strike(Incident::PrimaryKilledUnannounced);
+    cluster.kill_unannounced(&placement.primary);
+    held.release();
+    cluster.proxy.set_health(&placement.primary, WorkerHealth::Dead);
+
+    retransmit_until_a_final(&cluster, &call, &alice, None).await;
+    let backup = cluster.node(&placement.backup);
+    let dropped = backup.metrics().foreign_invite_copies_dropped_total();
+    assert_eq!(dropped, 0, "[{name}] the copy inside the window is held, not dropped");
+    let first_copy = first_invite_reaching(&cluster, backup.sip_addr())
+        .unwrap_or_else(|| panic!("[{name}] no copy reached the backup"));
+    let finals = finals_to(&cluster, &alice);
+    let answered = finals.first().copied();
+    assert!(
+        answered.is_some_and(|(status, at)| status == 503 && at <= first_copy + FAST.as_millis() as u64),
+        "[{name}] the first copy is answered the bare 503 within {FAST:?}: {finals:?}"
+    );
+    assert_bare(&call.expect(503).await);
+    let refused = backup.metrics().new_calls().rejected(Refusal::PrimaryDead, Class::Normal);
+    assert_eq!(refused, 1, "[{name}] refused once as a dead primary's copy");
+    assert!(!cluster.fh.sip_entries().iter().any(|e| e.to == bob.addr()), "no callee dialled");
+    cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     cluster.fh.assert_sip_rfc_clean(name);
 }
 

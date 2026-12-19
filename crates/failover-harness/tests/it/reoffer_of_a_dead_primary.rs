@@ -12,6 +12,7 @@
 //!
 //! Beyond the failover sweep: the sweep's cells place one INVITE per call.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +21,8 @@ use b2bua::repl::SyncLevel;
 use failover_harness::cluster::{Cluster, ClusterRecipe};
 use failover_harness::sweep::{ALICE, BOB};
 use failover_harness::Incident;
+use sip_message::parser::custom::CustomParser;
+use sip_message::SipParser;
 use sip_proxy::health::HealthProbeConfig;
 
 use crate::call_terminate_on_backup::OFFER;
@@ -75,8 +78,18 @@ async fn a_reoffer_whose_primary_dies_unwritten_draws_the_bare_503_from_the_back
     assert_eq!(status, 503, "[{name}] the backup refuses the copy: {finals:?}");
     let mut second = second;
     assert_bare(&second.expect(503).await);
-    let invites = cluster.fh.sip_entries().into_iter().filter(|e| e.to == bob.addr());
-    assert_eq!(invites.filter(|e| e.raw.starts_with(b"INVITE ")).count(), 1, "the first only");
+    let parser = CustomParser::new();
+    let entries = cluster.fh.sip_entries();
+    let invites = entries.iter().filter(|e| e.to == bob.addr() && e.raw.starts_with(b"INVITE "));
+    let dialled: HashSet<String> = invites
+        .filter_map(|e| parser.parse(&e.raw).ok())
+        .map(|m| m.call_id().as_str().to_string())
+        .collect();
+    assert_eq!(
+        dialled.len(),
+        1,
+        "[{name}] the first call alone dialled, its takeover's resend included"
+    );
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     cluster.fh.assert_sip_rfc_clean(name);
 }
