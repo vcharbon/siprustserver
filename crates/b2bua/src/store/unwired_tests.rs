@@ -53,7 +53,8 @@ fn an_unwired_flush_of_a_call_with_a_backup_peer_counts_as_not_propagated() {
     let metrics = B2buaMetrics::new();
     let state = CallState::new("w0", metrics.clone());
     let call_ref = state.create_placed(cookie_call());
-    assert!(state.backup_of(&call_ref).is_some(), "the cookie names a backup peer");
+    let topology = state.topology(&call_ref).expect("a proxied call");
+    assert!(!topology.bak.is_empty(), "the cookie names a backup peer");
     let before = state.peek(&call_ref).expect("resident");
     state.update(before.clone());
     state.flush(&before);
