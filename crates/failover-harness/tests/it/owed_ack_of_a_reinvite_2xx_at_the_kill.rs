@@ -100,7 +100,6 @@ async fn a_takeover_acks_the_2xx_whose_ack_the_dead_primary_owed() {
     cluster.fh.advance(Duration::from_millis(500)).await;
     let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
 
-    // ── The delayed-offer re-INVITE is answered; her ACK's turn is applied ───
     let mut reinvite = dialog.reinvite(None).await;
     let mut at_bob = bob.receive("INVITE").await;
     let round_cseq = at_bob.request().cseq().seq();
@@ -114,7 +113,6 @@ async fn a_takeover_acks_the_2xx_whose_ack_the_dead_primary_owed() {
     let held = reached.await.expect("the backup applies her ACK's turn");
     assert_eq!(held.node, placement.backup, "the applied sub-point is the backup's");
 
-    // ── The primary dies, nobody told, before the relayed ACK leaves ─────────
     cluster.fh.strike(Strike::Incident {
         incident: Incident::PrimaryKilledUnannounced,
         in_window: false,
@@ -126,7 +124,6 @@ async fn a_takeover_acks_the_2xx_whose_ack_the_dead_primary_owed() {
     seen.extend(idle(&cluster, &alice, &bob, INFO_AFTER - PROBE_READS_DEAD).await);
     assert!(seen.is_empty(), "nothing reaches the callee before the takeover: {seen:?}");
 
-    // ── Her INFO takes the call over: the ACK first, then the INFO ───────────
     let mut info = dialog.request(InDialogMethod::Info, None).await;
     let sent = Instant::now();
     let mut seen = Vec::new();
@@ -141,11 +138,9 @@ async fn a_takeover_acks_the_2xx_whose_ack_the_dead_primary_owed() {
         "the callee's 2xx at {round_cseq} is acknowledged before the INFO: {seen:?}"
     );
 
-    // ── Nobody hangs up past the callee's 64·T1 ──────────────────────────────
     idle(&cluster, &alice, &bob, NOBODY_HANGS_UP).await;
     assert!(bob.given_up().is_empty(), "the callee gave up: {:?}", bob.given_up());
 
-    // ── The caller hangs up; the dead primary leaves: one CDR, nothing left ──
     let mut bye = dialog.bye().await;
     bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
     bye.expect_tolerating(200, &["OPTIONS"]).await;

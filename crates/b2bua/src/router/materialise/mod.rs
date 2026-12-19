@@ -38,9 +38,9 @@
 //! 6. `timers.restore`;
 //! 7. takeover only: each confirmed dialog's ACK of the 2xx its last INVITE
 //!    took, sent once ([`owed_acks`]): the dead node may never have sent it.
-//!    A reclaim sends none: a takeover copy that served the call sent them,
-//!    and a later copy of the 2xx draws the rules' re-ACK (RFC 3261
-//!    §13.2.2.4);
+//!    A reclaim sends none: its record may be behind what a takeover copy
+//!    sent (ADR-0055 §8), and a later copy of the 2xx draws the rules'
+//!    re-ACK (RFC 3261 §13.2.2.4);
 //! 8. **seed** — the in-flight transactions the record names, the answered
 //!    INVITEs whose 2xx it retains, every non-INVITE request record's client
 //!    and server halves ([`seeds::seeds_for`]) and every answered non-INVITE
