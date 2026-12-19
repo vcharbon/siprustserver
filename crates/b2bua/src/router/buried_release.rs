@@ -3,7 +3,9 @@
 //! queues the release of the call's key; the queue is not replicated, so a
 //! crash before the release leaves loses it. The backup holds no copy of the
 //! call then, but its resurrection tombstone names the call's incarnation,
-//! which is the limiter key. Once the primary reads dead or departed here,
+//! which is the limiter key; only a terminal turn writes a delete, so a call
+//! buried as deleted ended (a call another one replaced is not taken). Once
+//! the primary reads dead or departed here,
 //! the key of every call of it a delete removed here within the last lease is
 //! released: a queued release is given up after one lease, so an older call
 //! owes nothing the limiter still holds. The release is keyed by the call, so

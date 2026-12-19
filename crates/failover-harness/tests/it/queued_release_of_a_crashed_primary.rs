@@ -70,6 +70,11 @@ async fn a_release_queued_on_a_crashed_primary_leaves_from_the_backup_at_its_dep
 /// queue, the limiter resumes, and the backup reads the primary `gone`: the
 /// call's set is freed within the verdict's confirmation, by one release.
 /// Past the lease no set lapsed and nothing was released again.
+///
+/// Timing axes: the delete is applied on the backup before the crash (read
+/// there), the release still queued (the limiter stalled); the limiter answers
+/// again at the crash; the verdict or the departure comes after the crash,
+/// with no copy of the call anywhere to take over.
 async fn the_backup_sends_the_lost_release(gone: Gone) {
     let mut fh = failover_harness::FailoverHarness::new(
         "queued-release-of-a-crashed-primary",

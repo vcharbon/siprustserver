@@ -129,25 +129,27 @@ pub(super) fn keeps_calls_of(ctx: &RouterCtx, ordinal: &str) -> bool {
         || super::buried_release::buries_calls_of(ctx, ordinal)
 }
 
-/// Release the limiter keys of the calls `ordinal` removed within the last
-/// lease ([`buried_release`](super::buried_release)), then start the sweep for
-/// `cause` unless `ordinal`'s backup partition is empty; whether it started.
+/// Start a task of its own that releases the limiter keys of the calls
+/// `ordinal` removed within the last lease
+/// ([`buried_release`](super::buried_release)), then sweeps for `cause`
+/// unless `ordinal`'s backup partition is empty and `cause` a dead verdict;
+/// whether it sweeps.
 fn start(ctx: &Arc<RouterCtx>, ordinal: &str, cause: Cause) -> bool {
-    super::buried_release::release_buried(ctx, ordinal);
     let mut refs = ctx.state.partition_refs(PartitionRole::Backup, ordinal);
     refs.sort_unstable();
-    if refs.is_empty() && matches!(cause, Cause::ReadDead { .. }) {
-        return false;
-    }
+    let sweeps = !refs.is_empty() || cause == Cause::Departed;
     let (task_ctx, ordinal) = (ctx.clone(), ordinal.to_string());
     let task = observe::spawn_keeping_node(async move {
-        sweep(&task_ctx, &ordinal, cause, refs, move |ctx, call_ref| async move {
-            take_over_one(&ctx, &call_ref, cause).await
-        })
-        .await;
+        super::buried_release::release_buried(&task_ctx, &ordinal);
+        if sweeps {
+            sweep(&task_ctx, &ordinal, cause, refs, move |ctx, call_ref| async move {
+                take_over_one(&ctx, &call_ref, cause).await
+            })
+            .await;
+        }
     });
     ctx.dispatcher.track(task.abort_handle());
-    true
+    sweeps
 }
 
 /// What the sweep did with one call.
