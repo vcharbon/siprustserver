@@ -319,6 +319,111 @@ fn the_request_crossing_a_lost_bye_may_reach_the_bye_sender_once() {
     assert_eq!(differences(&uncut, &stray_ack, KILLED, true).len(), 1, "an ACK of no INVITE");
 }
 
+fn final_ended() -> Disposition {
+    ended(TerminationCause::RemoteFinal, LegDisposition::Bridged)
+}
+
+/// The caller alice, who hangs up: her call's answer, the requests the
+/// B2BUA sends her, and her BYE's final.
+fn hanging_up(sent: &[Seen], bye_final: u16) -> Vec<Seen> {
+    let mut alice = vec![resp(100, 7, "INVITE"), resp(200, 7, "INVITE")];
+    alice.extend(sent.iter().cloned());
+    alice.push(resp(bye_final, 8, "BYE"));
+    alice
+}
+
+/// The callee's INFO held past the caller's BYE, which died with the
+/// primary: the survivor relays it, the caller refuses it 481, the survivor
+/// ends her dialog with a BYE and her BYE's retransmission draws 481, the
+/// CDR ending on that 481. Never where the survivor knew the end, with no
+/// change of serving node, a 481 before the survivor's BYE, that BYE twice,
+/// nor a CDR ending on a final with no BYE of the survivor's.
+#[test]
+fn a_bye_lost_with_the_primary_may_draw_481_once_the_survivor_ended_the_dialog() {
+    let info = req("INFO", 2, "b", "a");
+    let uncut = observed(
+        hanging_up(std::slice::from_ref(&info), 200),
+        callee("x", 1),
+        &[("i1", bye_ended())],
+    );
+    let cut_with =
+        |alice: Vec<Seen>, cdr: Disposition| observed(alice, callee("x", 1), &[("i1", cdr)]);
+    let ended_by_survivor = hanging_up(&[info.clone(), req("BYE", 3, "b", "a")], 481);
+    let cut = cut_with(ended_by_survivor.clone(), final_ended());
+    assert!(differences(&uncut, &cut, UNANNOUNCED, true).is_empty());
+    assert!(differences(&uncut, &cut, KILLED, true).is_empty());
+    assert!(!differences(&uncut, &cut, UNANNOUNCED, false).is_empty(), "the survivor knew");
+    assert!(!differences(&uncut, &cut, Incident::BackupKilled, true).is_empty(), "unmoved");
+    let mut early = ended_by_survivor.clone();
+    let refused = early.pop().expect("the BYE's final");
+    early.insert(2, refused);
+    let early_481 = cut_with(early, final_ended());
+    assert!(!differences(&uncut, &early_481, KILLED, true).is_empty(), "481 before the BYE");
+    let mut twice = ended_by_survivor;
+    twice.insert(4, req("BYE", 4, "b", "a"));
+    assert!(!differences(&uncut, &cut_with(twice, final_ended()), KILLED, true).is_empty());
+    let unended = cut_with(hanging_up(&[info], 200), final_ended());
+    let found = differences(&uncut, &unended, KILLED, true);
+    assert!(found.len() == 1 && found[0].starts_with("CDR: "), "{found:?}");
+}
+
+/// A REFER crossing the transferee's BYE, which died with the primary, is
+/// carried out: the REFER answered 2xx, its NOTIFYs before the transferor's
+/// BYE, the transfer target dialled and released, the transferee re-INVITEd
+/// (she refuses it 481) and released, a second b-leg in the CDR. Never where
+/// the survivor knew the end, with a target leg left up, a NOTIFY after the
+/// BYE, a b-leg left up, or a second request carried out.
+#[test]
+fn a_refer_crossing_a_bye_lost_with_the_primary_may_be_carried_out() {
+    let transferor = |sent: &[Seen], refer_final: u16| {
+        let mut bob = vec![req("INVITE", 1, "x", ""), req("ACK", 1, "x", "b")];
+        bob.extend(sent.iter().cloned());
+        bob.push(req("BYE", 2 + sent.len() as u32, "x", "b"));
+        bob.push(resp(refer_final, 5, "REFER"));
+        bob
+    };
+    let uncut = observed(hanging_up(&[], 200), transferor(&[], 487), &[("i1", bye_ended())]);
+    let transferee = hanging_up(
+        &[req("INVITE", 2, "b", "a"), req("ACK", 2, "b", "a"), req("BYE", 3, "b", "a")],
+        481,
+    );
+    let notifies = [req("NOTIFY", 2, "x", "b"), req("NOTIFY", 3, "x", "b")];
+    let target = vec![req("INVITE", 1, "c", ""), req("ACK", 1, "c", "d"), req("BYE", 2, "c", "d")];
+    let legs = |second: LegState| Disposition {
+        ended: Some(TerminationCause::RemoteFinal),
+        a_leg: LegState::Terminated,
+        b_legs: vec![
+            (LegState::Terminated, LegDisposition::Bridged),
+            (second, LegDisposition::Bridged),
+        ],
+    };
+    let carried = |bob: Vec<Seen>, charlie: Vec<Seen>, cdr: Disposition| {
+        let mut o = observed(transferee.clone(), bob, &[("i1", cdr)]);
+        o.parties.insert("charlie".into(), charlie);
+        o
+    };
+    let cut = carried(transferor(&notifies, 202), target.clone(), legs(LegState::Terminated));
+    assert!(differences(&uncut, &cut, KILLED, true).is_empty());
+    assert!(!differences(&uncut, &cut, KILLED, false).is_empty(), "the survivor knew");
+    let left_up =
+        carried(transferor(&notifies, 202), target[..2].to_vec(), legs(LegState::Terminated));
+    assert_eq!(differences(&uncut, &left_up, KILLED, true).len(), 1, "a target leg left up");
+    let mut late = transferor(&notifies[..1], 202);
+    late.insert(4, req("NOTIFY", 4, "x", "b"));
+    let late_notify = carried(late, target.clone(), legs(LegState::Terminated));
+    let found = differences(&uncut, &late_notify, KILLED, true);
+    assert!(found[0].starts_with("bob: requests 4 differ"), "a NOTIFY after the BYE: {found:?}");
+    let up = carried(transferor(&notifies, 202), target.clone(), legs(LegState::Confirmed));
+    let found = differences(&uncut, &up, KILLED, true);
+    assert!(found.len() == 1 && found[0].starts_with("CDR: "), "a b-leg left up: {found:?}");
+    let mut two = transferor(&notifies, 202);
+    two.push(resp(202, 6, "REFER"));
+    let mut uncut_two = uncut.clone();
+    uncut_two.parties.get_mut("bob").expect("bob").push(resp(487, 6, "REFER"));
+    let twice = carried(two, target, legs(LegState::Terminated));
+    assert_eq!(differences(&uncut_two, &twice, KILLED, true).len(), 1, "two carried out");
+}
+
 /// The caller's CANCEL crossing the callee's answer on an unannounced kill,
 /// seen from either side: the callee answered and released, the caller
 /// answered and hanging up at once or keeping its 487, one CDR saying so.

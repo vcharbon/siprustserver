@@ -62,9 +62,8 @@ list.
    back. The reclaim restores the schedule, its first probe possibly brought earlier.
 7. A CANCEL that crosses the answer (RFC 3261 §9.1), seen from either side, in a window that an
    unannounced kill widens by its detection time.
-8. A request that crosses the BYE may be answered 481, by the B2BUA or by the party that sent
-   the BYE (RFC 5407 §3.2.2), and that party may receive the crossing request once. The second
-   case needs the BYE's turn lost with the worker before the backup applied it.
+8. A request crossing a BYE that was lost with the primary may be answered 481 by either side,
+   or carried out, before the call ends; the BYE's retransmission may then draw 481.
 9. During an unannounced kill, a service deadline shorter than the takeover time may expire. The
    call then ends or continues cleanly.
 

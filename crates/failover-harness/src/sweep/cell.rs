@@ -96,9 +96,10 @@ pub struct CellReport {
     /// unreleased, or a live call's uncounted.
     pub lease_freed: u64,
     pub lease_freed_while_up: u64,
-    /// The primary died and its last write never reached the backup: the
-    /// survivor's record lacks that turn.
-    pub end_lost: bool,
+    /// The primary died with a BYE the survivor never applied: its last
+    /// write never reached the backup, or a BYE sent to it after the strike
+    /// was never delivered.
+    pub bye_lost: bool,
 }
 
 impl CellReport {
@@ -268,8 +269,9 @@ pub async fn run_cell(
     match (cut, struck) {
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
-            cell.end_lost =
-                cut.incident.kills_the_primary() && end_known::last_write_unapplied(dead);
+            cell.bye_lost = cut.incident.kills_the_primary()
+                && (end_known::last_write_unapplied(dead)
+                    || a_bye_died_with(&cluster, primary_addr, struck_ms));
             let facts = cut_facts(&cluster, &placement, cut, &turns, dead);
             let (lapsed, struck_at) = (lease_freed_while_up > 0, (primary_addr, struck_ms));
             let unknown = no_copy_knows_the_end(&cluster, cut, cell.tier, dead, struck_at, lapsed);
@@ -477,6 +479,18 @@ fn a_survivor_saw_the_end(cluster: &Cluster, primary_addr: SocketAddr, struck_ms
         e.sent_ms > struck_ms && living.contains(&e.from) && ends
     });
     saw
+}
+
+/// Whether a BYE sent to the primary at `primary_addr` from the strike on,
+/// the last datagram before it sent at `struck_ms`, was never delivered: the
+/// BYE died with the primary, unread by any survivor.
+fn a_bye_died_with(cluster: &Cluster, primary_addr: SocketAddr, struck_ms: u64) -> bool {
+    let capture = CaptureIndex::new(cluster.fh.sip_entries());
+    let died = capture.iter().any(|(_, e, m)| {
+        let bye = m.status().is_none() && m.cseq_method == Method::Bye;
+        bye && e.to == primary_addr && e.sent_ms >= struck_ms && !e.delivered
+    });
+    died
 }
 
 /// What a party gave up at 64·T1 (R3: every request reaching a live worker

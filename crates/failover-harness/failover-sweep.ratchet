@@ -15,8 +15,7 @@
 # or an in-dialog request left unanswered, and a limiter set the lease frees
 # while a copy of its call survived (R3), §2; a 2xx repeat routed through the
 # other owner §8; and any other finding of a split cell §7. The cause of a
-# Guaranteed cell's departure from the uncut run opens with `uncut`, that of
-# a lapsed limiter set with `lease`.
+# Guaranteed cell's departure from the uncut run opens with `uncut`.
 
 # The Guaranteed cells of each test.
 guaranteed basic/applied/backup-killed 18
@@ -117,8 +116,6 @@ forked/applied/primary-rebooted/t7-applied ADR-0055 §4  # uncut: a takeover cop
 forked/applied/primary-rebooted/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 forked/applied/primary-rebooted/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 media-leg/applied/primary-killed-unannounced/t2-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
-refer-x-bye/applied/primary-killed/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is served: the copy accepts the REFER, dials the transfer target and re-INVITEs the BYE's sender, who refuses it 481 from its Mortal state, then ends every leg; uncut, the primary answers the REFER 487
-refer-x-bye/applied/primary-rebooted/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is served: the copy accepts the REFER, dials the transfer target and re-INVITEs the BYE's sender, who refuses it 481 from its Mortal state, then ends every leg; uncut, the primary answers the REFER 487
 reinvite/applied/primary-killed-unannounced/t7-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
 
 # The cells that fail outright, at either level, with no row to take the

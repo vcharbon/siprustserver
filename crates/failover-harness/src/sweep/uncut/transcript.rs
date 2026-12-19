@@ -37,6 +37,8 @@ pub(super) struct Token {
     pub(super) stream: usize,
     /// An expectation's token the run may not deliver.
     pub(super) optional: bool,
+    /// Its rank in the party's delivery order, keepalives counted.
+    pub(super) at: usize,
 }
 
 impl Token {
@@ -108,7 +110,7 @@ impl Transcript {
         let mut answered: Vec<(&str, &str)> = Vec::new();
         let mut tags: HashMap<&str, String> = HashMap::new();
         let mut transcript = Transcript::default();
-        for s in seen.iter().filter(|s| !is_keepalive(s)) {
+        for (at, s) in seen.iter().enumerate().filter(|(_, s)| !is_keepalive(s)) {
             let key = (s.call_id.as_str(), s.from_tag.as_str());
             let start = first[&key];
             let none = BTreeSet::new();
@@ -128,6 +130,7 @@ impl Transcript {
                 call: s.call_id.clone(),
                 stream,
                 optional: false,
+                at,
             };
             if let Kind::Request(_) = s.kind {
                 token.from = name_of(&s.from_tag, &mut tags);
@@ -216,7 +219,7 @@ mod tests {
             Transcript::of(&[resp(180, 1, "INVITE"), resp(200, 2, "INFO"), resp(200, 1, "INVITE")]);
         let other =
             Transcript::of(&[resp(200, 2, "INFO"), resp(180, 1, "INVITE"), resp(200, 1, "INVITE")]);
-        assert_eq!(one.responses, other.responses);
+        assert_eq!(texts(&one.responses), texts(&other.responses));
         assert_eq!(
             texts(&one.responses),
             ["RESP 180 cseq=0 INVITE", "RESP 200 cseq=0 INVITE", "RESP 200 cseq=1 INFO"]

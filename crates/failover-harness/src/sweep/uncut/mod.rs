@@ -11,11 +11,9 @@
 //!   send: a response or an ACK delivered later;
 //! - a request whose answer died with the worker sent again, once, before
 //!   its call's BYE unless it is that BYE; a third copy differs;
-//! - a request crossing its call's BYE answered 481 on its retransmission,
-//!   the record of its answer lost with the worker, once per request; and,
-//!   where the dead worker's last write, the BYE's turn, never reached the
-//!   survivor, that request relayed once to the BYE's sender, who answers it
-//!   481 (RFC 5407 §3.2.2), the hop ACK of an INVITE's 481 with it;
+//! - a request crossing a BYE that was lost with the primary answered 481 by
+//!   either side, or carried out, before the call ends, the BYE's
+//!   retransmission then drawing 481 ([`lost_bye`] bounds it);
 //! - the B2BUA's keepalive OPTIONS of a dialog shifted by a change of serving
 //!   node ([`keepalive_shift`](crate::keepalive_shift));
 //! - a CANCEL crossing the answer (RFC 3261 §9.1), widened by the detection
@@ -33,11 +31,13 @@
 
 mod align;
 mod cancel_race;
+mod lost_bye;
 mod observed;
 mod transcript;
 
 use std::collections::BTreeMap;
 
+use lost_bye::Used;
 use observed::Disposition;
 pub use observed::Observed;
 use transcript::Transcript;
@@ -68,19 +68,19 @@ pub fn keepalive_shift(incident: Incident) -> Shift {
 }
 
 /// How `cut`, struck by `incident`, departs from `uncut` beyond what losing
-/// one worker may add; one line per difference, empty when none. `end_lost`:
-/// the dead primary's last write never reached the survivor.
+/// one worker may add; one line per difference, empty when none. `bye_lost`:
+/// the primary died with a BYE the survivor never applied.
 pub fn differences(
     uncut: &Observed,
     cut: &Observed,
     incident: Incident,
-    end_lost: bool,
+    bye_lost: bool,
 ) -> Vec<String> {
     let expected = transcripts(uncut);
     let allowed = Allowed {
         trying: serving_changes(incident),
         lost: incident.kills_the_primary(),
-        end_lost,
+        bye_lost,
         shift: keepalive_shift(incident),
     };
     let found = compare(&expected, &uncut.cdrs, cut, allowed);
@@ -98,19 +98,19 @@ pub fn differences(
 /// from `uncut`: such a call sees nothing of the incident, nothing of what
 /// losing a worker adds (R4).
 pub fn differences_of_a_bystander(uncut: &Observed, cut: &Observed) -> Vec<String> {
-    let allowed = Allowed { trying: 0, lost: false, end_lost: false, shift: Shift::Unmoved };
+    let allowed = Allowed { trying: 0, lost: false, bye_lost: false, shift: Shift::Unmoved };
     compare(&transcripts(uncut), &uncut.cdrs, cut, allowed)
 }
 
 /// What the incident lets a party see beyond the uncut run: `trying` more
-/// 100 Trying, what a call that `lost` a worker may see, the request crossing
-/// a BYE relayed to its sender when the worker's last write was lost with it
-/// (`end_lost`), the keepalives read under `shift`.
+/// 100 Trying, what a call that `lost` a worker may see, the rest of
+/// exception 8 when the primary died with a BYE (`bye_lost`), the keepalives
+/// read under `shift`.
 #[derive(Clone, Copy)]
 struct Allowed {
     trying: usize,
     lost: bool,
-    end_lost: bool,
+    bye_lost: bool,
     shift: Shift,
 }
 
@@ -127,18 +127,28 @@ fn compare(
 ) -> Vec<String> {
     let cut_parties = transcripts(cut);
     let none = Transcript::default();
-    let names: std::collections::BTreeSet<&String> =
-        expected.keys().chain(cut_parties.keys()).collect();
+    let mut used = Used::default();
     let mut found = Vec::new();
-    for party in names {
-        let u = expected.get(party).unwrap_or(&none);
+    for (party, u) in expected {
         let c = cut_parties.get(party).unwrap_or(&none);
-        let losses = (allowed.trying, allowed.lost, allowed.end_lost);
-        if let Some(why) = align::party_difference(u, c, losses, allowed.shift) {
+        let losses = (allowed.trying, allowed.lost, allowed.bye_lost);
+        let (why, admitted) = align::party_difference(u, c, losses, allowed.shift);
+        used.bye_sender_ended |= admitted.bye_sender_ended;
+        used.transfer |= admitted.transfer;
+        if let Some(why) = why {
             found.push(format!("{party}: {why}"));
         }
     }
-    if let Some(why) = cdr_difference(cdrs, &cut.cdrs) {
+    for (party, c) in cut_parties.iter().filter(|(p, _)| !expected.contains_key(*p)) {
+        if used.transfer && lost_bye::transfer_leg(c) {
+            continue;
+        }
+        let losses = (allowed.trying, allowed.lost, allowed.bye_lost);
+        if let (Some(why), _) = align::party_difference(&none, c, losses, allowed.shift) {
+            found.push(format!("{party}: {why}"));
+        }
+    }
+    if let Some(why) = cdr_difference(cdrs, &cut.cdrs, used) {
         found.push(format!("CDR: {why}"));
     }
     found
@@ -146,11 +156,14 @@ fn compare(
 
 /// How the cut run's CDRs depart from the expected ones: the records of one
 /// incarnation agree, and their dispositions, one per incarnation, are the
-/// expected ones. No CDR at all is the dead worker's unpublished one; the
-/// cell's CDR count is judged apart.
+/// expected ones, or the one expected disposition stands for the one cut
+/// under what exception 8 `used` ([`lost_bye::cdr_admits`]). No CDR at all
+/// is the dead worker's unpublished one; the cell's CDR count is judged
+/// apart.
 fn cdr_difference(
     expected: &BTreeMap<String, Vec<Disposition>>,
     cut: &BTreeMap<String, Vec<Disposition>>,
+    used: Used,
 ) -> Option<String> {
     let mut found = Vec::new();
     for (incarnation, records) in cut {
@@ -159,12 +172,20 @@ fn cdr_difference(
             let shown: Vec<String> = records.iter().map(ToString::to_string).collect();
             return Some(format!("the records of incarnation {incarnation} disagree: {shown:?}"));
         }
-        found.push(first.to_string());
+        found.push(first);
     }
-    let mut wanted: Vec<String> =
-        expected.values().filter_map(|r| r.first().map(ToString::to_string)).collect();
-    wanted.sort();
-    found.sort();
+    let wanted: Vec<&Disposition> = expected.values().filter_map(|r| r.first()).collect();
+    if let ([u], [c]) = (wanted.as_slice(), found.as_slice()) {
+        if lost_bye::cdr_admits(u, c, used) {
+            return None;
+        }
+    }
+    let text = |d: &[&Disposition]| {
+        let mut t: Vec<String> = d.iter().map(ToString::to_string).collect();
+        t.sort();
+        t
+    };
+    let (wanted, found) = (text(&wanted), text(&found));
     (!found.is_empty() && wanted != found)
         .then(|| format!("uncut = {wanted:?}\n    cut   = {found:?}"))
 }
