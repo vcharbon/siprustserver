@@ -404,7 +404,7 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     let (primary, backup): (&mut ReplicatedB2buaSut, &mut ReplicatedB2buaSut) =
         if primary_ord == "b1" { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
 
-    // ── the primary crashes unannounced; the call is silent past the lease ─
+    // ── the primary crashes; the call is silent past the lease ───────────
     primary.crash();
     for _ in 0..15 {
         fh.advance(Duration::from_secs(10)).await;
@@ -686,7 +686,7 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     let (primary, backup): (&mut ReplicatedB2buaSut, &ReplicatedB2buaSut) =
         if primary_ord == "b1" { (&mut w_b1, &w_b2) } else { (&mut w_b2, &w_b1) };
 
-    // ── the primary crashes unannounced; the call is silent past the lease ─
+    // ── the primary crashes; the call is silent past the lease ───────────
     primary.crash();
     for _ in 0..15 {
         fh.advance(Duration::from_secs(10)).await;

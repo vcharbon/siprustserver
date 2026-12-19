@@ -288,11 +288,14 @@ async fn setup_stalled_call_is_released_at_the_deadline_after_crash_reboot_recla
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
 }
 
+/// One lease (120 s) and 5 s past the admit.
+const PAST_THE_LEASE: Duration = Duration::from_secs(125);
+
 /// A quiet call whose primary dies for good, read dead by the proxy's verdict
 /// and still a member: the survivor, which never takes the call over, keeps
-/// its set counted past the lease (120 s) from the admit. The caller's BYE on
-/// the survivor releases the set; the primary's departure then writes the
-/// call's CDR (ADR-0047 D8).
+/// its set counted [`PAST_THE_LEASE`]. The caller's BYE on the survivor
+/// releases the set; the primary's departure then writes the call's CDR
+/// (ADR-0047 D8), the release and the CDR settled on apart (ADR-0020).
 #[tokio::test(start_paused = true)]
 async fn a_quiet_call_of_a_dead_primary_stays_counted_past_the_lease() {
     let mut fh = ha_harness("limiter-ha-quiet-call-past-the-lease");
@@ -337,7 +340,6 @@ async fn a_quiet_call_of_a_dead_primary_stays_counted_past_the_lease() {
 
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
     let mut uas = bob.receive("INVITE").await;
-    // The cookie names the worker the LB picked as primary.
     let primary_ord = cookie_field(uas.request(), "w_pri").unwrap_or_default();
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
@@ -352,17 +354,13 @@ async fn a_quiet_call_of_a_dead_primary_stays_counted_past_the_lease() {
     primary.crash();
     proxy.set_health(&primary_ord, WorkerHealth::Dead);
 
-    // One lease and 5 s past the admit, the call quiet throughout.
-    fh.advance(Duration::from_secs(125)).await;
+    fh.advance(PAST_THE_LEASE).await;
     let stats = store.stats();
     assert_eq!(stats.lease_expired_calls, 0, "no set lapsed while the call is up");
     assert_eq!(stats.current_total, 1, "the live call's set is counted past the lease");
 
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     fh.advance(Duration::from_secs(1)).await;
-
-    // The primary departs: the sweep discharges the call. The limiter release
-    // and the CDR ride different lanes (ADR-0020), so settle on both.
     fh.depart(&primary_ord);
     let drained = fh
         .settle_terminal(async || {
