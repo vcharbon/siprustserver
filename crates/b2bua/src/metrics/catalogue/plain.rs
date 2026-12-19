@@ -147,12 +147,6 @@ plain_counters! {
         "b2bua_late_prack_answered_total",
         "PRACKs that reached this node after their call's release and named a reliable provisional it showed, answered 200 (RFC 3262 §3), each PRACK transaction once, its copies not counted; the caller's PRACK crossing the final",
     ) => late_prack_answered, bump_late_prack_answered, late_prack_answered_total;
-    // An initial INVITE the front proxy placed here as another primary's
-    // backup (its cookie names that primary) that is no copy of a replica
-    // this node holds, while that primary is heard or a record of its
-    // identity is here: dropped with no final rather than placed as a second
-    // call. One whose primary reads dead is refused instead
-    // (`b2bua_new_calls_total{reason="primary_dead"}`).
     FOREIGN_INVITE_COPY_DROPPED = (
         "b2bua_foreign_invite_copies_dropped_total",
         "initial INVITEs whose stickiness cookie names another worker as primary and that copy no replica this node holds, dropped with no final, their transaction relinquished with nothing sent, while that worker is heard on its replication stream or a record of the INVITE's identity is here: the primary or the record's takeover owns the transaction, so placing them would dial a second call. One whose primary reads dead here is answered the bare 503 and counted in b2bua_new_calls_total{reason=\"primary_dead\"}",
