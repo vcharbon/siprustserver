@@ -167,6 +167,72 @@ async fn losing_fork_answers_late(name: &str, kill: bool) -> Vec<(String, String
     requests_to(&cluster, bob.addr())
 }
 
+/// A fork rings and another answers; the ringing fork's late 200 draws one
+/// turn holding its ACK and its BYE (§13.2.2.4), and the primary dies with
+/// that turn applied at the backup, before either leaves. The takeover copy
+/// sends the ACK its record holds before it sends that BYE again: the callee
+/// sees its 2xx acknowledged before the request that ends its dialog.
+#[tokio::test(start_paused = true)]
+async fn a_late_forks_ack_and_bye_lost_with_the_primary_leave_the_takeover_in_order() {
+    const CAROL: &str = "carol";
+    let name = "forked-straggler-ack-bye-across-its-takeover";
+    let recipe = ClusterRecipe::routing_to(BOB.parse().unwrap());
+    let mut cluster = Cluster::start(name, &recipe).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    let placement = cluster.place_next_call(&alice, "b1");
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").with_to_tag(CAROL).await;
+    call.expect(180).await;
+    uas.adopt_to_tag(WINNER);
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    cluster.fh.advance(Duration::from_millis(500)).await;
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+
+    let straggled = cluster.fh.turn_points().turns(&call_ref).len() + 1;
+    let reached =
+        cluster.fh.turn_points().arm(TurnAt { turn: straggled, point: TurnPoint::Applied });
+    uas.respond(200, "OK").with_to_tag(CAROL).with_sdp(ANSWER).await;
+    let held = reached.await.expect("the backup applies the late 2xx's turn");
+    assert_eq!(held.node, placement.backup, "held where the backup applied the write");
+    cluster.kill(&placement.primary, &placement.backup);
+    held.release();
+
+    let mut seen = Vec::new();
+    while !seen.iter().any(|(m, _)| m == "BYE") {
+        assert!(seen.len() < 8, "the straggler's BYE reaches the callee: {seen:?}");
+        cluster.fh.advance(Duration::from_millis(100)).await;
+        while let Some(scenario_harness::Inbound::Request(mut r)) = bob.take_queued_inbound().await
+        {
+            let method = r.request().method().to_string();
+            seen.push((method.clone(), sip_message::sniff::to_tag(r.request().image())));
+            if method == "BYE" {
+                r.respond(200, "OK").await;
+            }
+        }
+    }
+    assert_eq!(
+        seen.first(),
+        Some(&("ACK".to_string(), CAROL.to_string())),
+        "the late fork's 2xx is acknowledged before its BYE: {seen:?}"
+    );
+
+    let mut bye = dialog.bye().await;
+    bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
+    bye.expect_tolerating(200, &["OPTIONS"]).await;
+    let drained = cluster.fh.settle_terminal(async || cluster.is_clear_of(&call_ref).await).await;
+    assert!(drained, "the cluster forgets the call");
+    cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
+    assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
+    cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
+}
+
 /// Every call routed to bob holding one limiter set; a failure of that leg
 /// reroutes the call to bob2.
 fn rerouting_on_failure() -> ClusterRecipe {
