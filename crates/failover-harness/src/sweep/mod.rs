@@ -178,7 +178,7 @@ fn uncut_finding(
     if !held_to_the_uncut_run(measured.tier, incident) || measured.deadline_in_the_takeover {
         return None;
     }
-    let mut found = uncut::differences(uncut, &measured.observed, incident, measured.bye_lost);
+    let mut found = uncut::differences(uncut, &measured.observed, incident, measured.end_lost);
     if measured.unaccepted && !incident.loses_no_worker() && !found.is_empty() {
         found = measured.new_call_departure.iter().cloned().collect();
     }

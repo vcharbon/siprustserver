@@ -336,8 +336,9 @@ fn hanging_up(sent: &[Seen], bye_final: u16) -> Vec<Seen> {
 /// primary: the survivor relays it, the caller refuses it 481, the survivor
 /// ends her dialog with a BYE and her BYE's retransmission draws 481, the
 /// CDR ending on that 481. Never where the survivor knew the end, with no
-/// change of serving node, a 481 before the survivor's BYE, that BYE twice,
-/// nor a CDR ending on a final with no BYE of the survivor's.
+/// change of serving node, a 481 before the survivor's BYE, that BYE twice
+/// or with no crossing request before it, nor a CDR ending on a final with
+/// no BYE of the survivor's.
 #[test]
 fn a_bye_lost_with_the_primary_may_draw_481_once_the_survivor_ended_the_dialog() {
     let info = req("INFO", 2, "b", "a");
@@ -362,6 +363,9 @@ fn a_bye_lost_with_the_primary_may_draw_481_once_the_survivor_ended_the_dialog()
     let mut twice = ended_by_survivor;
     twice.insert(4, req("BYE", 4, "b", "a"));
     assert!(!differences(&uncut, &cut_with(twice, final_ended()), KILLED, true).is_empty());
+    let uncrossed = observed(hanging_up(&[], 200), callee("x", 1), &[("i1", bye_ended())]);
+    let ended_unprompted = cut_with(hanging_up(&[req("BYE", 2, "b", "a")], 481), final_ended());
+    assert!(!differences(&uncrossed, &ended_unprompted, KILLED, true).is_empty(), "no crossing");
     let unended = cut_with(hanging_up(&[info], 200), final_ended());
     let found = differences(&uncut, &unended, KILLED, true);
     assert!(found.len() == 1 && found[0].starts_with("CDR: "), "{found:?}");

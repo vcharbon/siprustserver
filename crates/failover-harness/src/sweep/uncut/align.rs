@@ -13,14 +13,15 @@ use crate::keepalive_shift::{count_difference, Shift};
 /// node (`trying` above zero) may answer a request crossing its BYE with
 /// 481. Only a call that `lost` a worker may see a request sent again, an
 /// ACK delivered late or an unreliable provisional missing; and only one
-/// whose primary died with a BYE (`bye_lost`) the rest of exception 8.
+/// whose survivor may lack the call's end (`end_lost`) the rest of
+/// exception 8.
 pub(super) fn party_difference(
     uncut: &Transcript,
     cut: &Transcript,
-    (trying, lost, bye_lost): (usize, bool, bool),
+    (trying, lost, end_lost): (usize, bool, bool),
     shift: Shift,
 ) -> (Option<String>, Used) {
-    let mut fold = PartyFold::new(uncut, cut, trying > 0, lost && bye_lost);
+    let mut fold = PartyFold::new(uncut, cut, trying > 0, lost && end_lost);
     let found = requests_difference(&uncut.requests, &cut.requests, lost, &mut fold)
         .or_else(|| responses_difference(&uncut.responses, &cut.responses, trying, lost, &mut fold))
         .or_else(|| keepalive_difference(&uncut.keepalives, &cut.keepalives, shift));

@@ -4,9 +4,10 @@
 //!
 //! A call that changed serving node may answer a request crossing its BYE 481
 //! on its retransmission, the record of its answer lost with the worker. The
-//! rest is folded only where the primary died with the BYE (`bye_lost`: its
-//! turn never applied at the backup, or the BYE reaching it dead), so the
-//! survivor holds the call live:
+//! rest is folded only where the survivor may lack the call's end
+//! (`end_lost`: the primary's last write, the BYE's turn or a later one,
+//! never applied at the backup, or a BYE reaching it dead), so it holds the
+//! call live:
 //! - one crossing request per BYE, relayed to the BYE's sender, who answers
 //!   it 481 (RFC 5407 §3.2.2), with the hop ACK of an INVITE's;
 //! - its own sender answered 2xx in place of the uncut final, once: the
@@ -14,8 +15,9 @@
 //! - a REFER carried out: its NOTIFYs to the REFER's sender before that
 //!   dialog's BYE, the later requests of that stream numbered past them, and
 //!   the transfer target's leg, ended by a BYE;
-//! - the survivor's BYE to the BYE's sender, once, and after it, the 481 on
-//!   that sender's BYE in place of its 2xx;
+//! - the survivor's BYE to the BYE's sender, once, right after a request
+//!   inside the dialog it was sent (the crossing one, which it refused),
+//!   and after that BYE, the 481 on the sender's BYE in place of its 2xx;
 //! - the CDR ending on a peer's final rather than its BYE where the survivor
 //!   ended a BYE sender's dialog, a transfer's legs ended among its b-legs.
 
@@ -43,7 +45,8 @@ pub(super) struct PartyFold<'a> {
     ended: HashMap<&'a str, usize>,
     /// The NOTIFYs admitted in each request stream.
     notified: HashMap<usize, u32>,
-    /// The primary died with a BYE and the call changed serving node.
+    /// The survivor may lack the call's end and the call changed serving
+    /// node.
     lost: bool,
     /// The calls whose crossing request was carried out, answered 2xx in
     /// place of the uncut failure.
@@ -63,14 +66,14 @@ pub(super) struct Used {
 
 impl<'a> PartyFold<'a> {
     /// The fold of `cut` against `uncut`, on a call that `moved` serving
-    /// node and whose primary died with a BYE when `bye_lost`.
+    /// node and whose survivor may lack its end when `end_lost`.
     pub(super) fn new(
         uncut: &Transcript,
         cut: &'a Transcript,
         moved: bool,
-        bye_lost: bool,
+        end_lost: bool,
     ) -> Self {
-        let lost = moved && bye_lost;
+        let lost = moved && end_lost;
         PartyFold {
             crossed: if moved { ended_calls(&cut.requests) } else { HashSet::new() },
             byes_sent: if lost { byes_sent(&cut.responses) } else { HashSet::new() },
@@ -121,7 +124,7 @@ impl<'a> PartyFold<'a> {
             };
         }
         if c.is_request("BYE") {
-            if self.ended.contains_key(call) {
+            if self.ended.contains_key(call) || !after_a_crossing_request(c, earlier) {
                 return false;
             }
             self.ended.insert(call, c.at);
@@ -162,6 +165,17 @@ impl<'a> PartyFold<'a> {
         }
         false
     }
+}
+
+/// Whether the request the party was sent on `bye`'s call just before it,
+/// ACKs aside, is one inside the dialog other than a BYE: the crossing
+/// request the BYE's sender refused, which made the survivor end its dialog.
+fn after_a_crossing_request(bye: &Token, earlier: &[Token]) -> bool {
+    earlier
+        .iter()
+        .rev()
+        .find(|e| e.call == bye.call && !e.is_request("ACK"))
+        .is_some_and(|e| !e.to.is_empty() && !e.is_request("BYE"))
 }
 
 /// The calls whose dialog a BYE sent to the party ended.

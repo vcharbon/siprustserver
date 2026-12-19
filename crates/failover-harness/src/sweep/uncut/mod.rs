@@ -68,19 +68,20 @@ pub fn keepalive_shift(incident: Incident) -> Shift {
 }
 
 /// How `cut`, struck by `incident`, departs from `uncut` beyond what losing
-/// one worker may add; one line per difference, empty when none. `bye_lost`:
-/// the primary died with a BYE the survivor never applied.
+/// one worker may add; one line per difference, empty when none. `end_lost`:
+/// the primary died with its last write unapplied at the backup, or with a
+/// BYE sent to it undelivered.
 pub fn differences(
     uncut: &Observed,
     cut: &Observed,
     incident: Incident,
-    bye_lost: bool,
+    end_lost: bool,
 ) -> Vec<String> {
     let expected = transcripts(uncut);
     let allowed = Allowed {
         trying: serving_changes(incident),
         lost: incident.kills_the_primary(),
-        bye_lost,
+        end_lost,
         shift: keepalive_shift(incident),
     };
     let found = compare(&expected, &uncut.cdrs, cut, allowed);
@@ -98,19 +99,19 @@ pub fn differences(
 /// from `uncut`: such a call sees nothing of the incident, nothing of what
 /// losing a worker adds (R4).
 pub fn differences_of_a_bystander(uncut: &Observed, cut: &Observed) -> Vec<String> {
-    let allowed = Allowed { trying: 0, lost: false, bye_lost: false, shift: Shift::Unmoved };
+    let allowed = Allowed { trying: 0, lost: false, end_lost: false, shift: Shift::Unmoved };
     compare(&transcripts(uncut), &uncut.cdrs, cut, allowed)
 }
 
 /// What the incident lets a party see beyond the uncut run: `trying` more
 /// 100 Trying, what a call that `lost` a worker may see, the rest of
-/// exception 8 when the primary died with a BYE (`bye_lost`), the keepalives
-/// read under `shift`.
+/// exception 8 when the survivor may lack the call's end (`end_lost`), the
+/// keepalives read under `shift`.
 #[derive(Clone, Copy)]
 struct Allowed {
     trying: usize,
     lost: bool,
-    bye_lost: bool,
+    end_lost: bool,
     shift: Shift,
 }
 
@@ -131,7 +132,7 @@ fn compare(
     let mut found = Vec::new();
     for (party, u) in expected {
         let c = cut_parties.get(party).unwrap_or(&none);
-        let losses = (allowed.trying, allowed.lost, allowed.bye_lost);
+        let losses = (allowed.trying, allowed.lost, allowed.end_lost);
         let (why, admitted) = align::party_difference(u, c, losses, allowed.shift);
         used.bye_sender_ended |= admitted.bye_sender_ended;
         used.transfer |= admitted.transfer;
@@ -143,7 +144,7 @@ fn compare(
         if used.transfer && lost_bye::transfer_leg(c) {
             continue;
         }
-        let losses = (allowed.trying, allowed.lost, allowed.bye_lost);
+        let losses = (allowed.trying, allowed.lost, allowed.end_lost);
         if let (Some(why), _) = align::party_difference(&none, c, losses, allowed.shift) {
             found.push(format!("{party}: {why}"));
         }
