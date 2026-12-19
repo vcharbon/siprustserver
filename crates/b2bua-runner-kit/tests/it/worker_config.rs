@@ -72,6 +72,7 @@ async fn the_bind_refuses_what_is_refused_with_nothing_bound() {
     homes.further_homes = vec![FurtherHome { name: "b".to_string(), address }];
     let wildcard = refused_unbound(&homes);
     assert!(wildcard.starts_with("B2BUA_LISTEN=0.0.0.0:5070 is a wildcard"), "{wildcard}");
+    assert_eq!(homes.refusal_at_bind(), Err(wildcard.clone()), "the bind's part alone");
     assert_eq!(homes.bind("worker-config").await.err(), Some(wildcard));
 }
 

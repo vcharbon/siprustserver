@@ -26,10 +26,10 @@
 //!   depth; a backlog whose wait trips the event-queue gate sheds them on
 //!   every home; the shared refusal memo answers only copies of an INVITE
 //!   already refused. `B2BUA_CAPTURE` captures a node of one socket;
-//! - [`RunnerEnv::worker_config`] and [`RunnerEnv::refusal_unbound`] — the
-//!   worker's configuration and what the bind and the spawn refuse of it,
-//!   nothing bound, for an embedder that hosts the worker on a network of
-//!   its own;
+//! - [`RunnerEnv::worker_config`], [`RunnerEnv::refusal_at_bind`] and
+//!   [`RunnerEnv::refusal_unbound`] — the worker's configuration and what
+//!   the bind, then the spawn, refuse of it, nothing bound, for an embedder
+//!   that hosts the worker on a network of its own;
 //! - [`RunnerBase::deps`] — production-shaped defaults for every dependency
 //!   (store / buffered CDR / limiter-from-env / metrics / clock / id-gen),
 //!   each overridable field-by-field on the returned [`B2buaDeps`];

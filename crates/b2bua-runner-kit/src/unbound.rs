@@ -25,12 +25,20 @@ impl RunnerEnv {
         }
     }
 
+    /// `Err` is the refusal the bind gives this environment before any
+    /// socket is bound: an address that does not resolve, or homes it
+    /// refuses.
+    pub fn refusal_at_bind(&self) -> Result<(), String> {
+        self.bound_addresses().map(|_| ())
+    }
+
     /// `Err` is the refusal the bind and then the spawn give this
     /// environment with `config` as the worker's final configuration, but
-    /// for replication's relations: the bind's first, then every generic
+    /// for replication's relations: the bind's first
+    /// ([`refusal_at_bind`](Self::refusal_at_bind)), then every generic
     /// violation in one message ([`ConfigCheck::into_result`]).
     pub fn refusal_unbound(&self, config: &B2buaConfig) -> Result<(), String> {
-        self.bound_addresses()?;
+        self.refusal_at_bind()?;
         let mut check = ConfigCheck::new();
         check.of_worker(self, config);
         check.into_result()
