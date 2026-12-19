@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::decision::ScriptedDecisionEngine;
+use b2bua_harness::Pace;
 use failover_harness::{FailoverHarness, WorkerHealth};
 use repl_net::frame::Frame;
 use repl_net_testkit::Direction;
@@ -220,12 +221,12 @@ async fn a_restart_that_dies_before_it_writes_leaves_its_calls_to_the_sweep() {
 /// Two undecided calls: however the sweep falls against the reclaim write, one
 /// node acts on each decision, and each callee is dialled once (ADR-0047 D4, D7).
 async fn undecided_calls(name: &str, per_call: Duration) {
-    undecided_calls_read_over(name, per_call, Duration::ZERO).await;
+    undecided_calls_turning(name, per_call, Duration::ZERO).await;
 }
 
-/// [`undecided_calls`], each take holding `read_hold` between its read of the
-/// copy and the copy's mark. The decisions asked, by either node.
-async fn undecided_calls_read_over(name: &str, per_call: Duration, read_hold: Duration) -> usize {
+/// [`undecided_calls`], each turn of the backup's router loop holding it
+/// `turn` before the turn runs. The decisions asked, by either node.
+async fn undecided_calls_turning(name: &str, per_call: Duration, turn: Duration) -> usize {
     let mut fh =
         FailoverHarness::new(name, &["b1", "b2"]).with_worker_tune(a_start_bound_past_the_return);
     let alice = fh.agent("alice", ALICE).await;
@@ -248,7 +249,9 @@ async fn undecided_calls_read_over(name: &str, per_call: Duration, read_hold: Du
     assert_eq!(refs.len(), 2, "both calls reached their backup at birth");
 
     fh.turn_points().pace_sweep(&[per_call]);
-    fh.turn_points().pace_takeover_read("b2", read_hold);
+    if !turn.is_zero() {
+        fh.turn_points().router_pace().set("b2", Pace::PerTurn(turn));
+    }
     fh.black_hole("b1");
     fh.mark("b1", None, "crash", "the process dies, its address answers no connect");
     w_b1.crash();
@@ -317,12 +320,17 @@ async fn a_sweep_far_past_the_reclaim_write_dials_each_undecided_callee_once() {
     undecided_calls("sweep-undecided-far", FAR_PAST_THE_WRITE).await;
 }
 
-/// The take reads an undecided copy before the reclaim write lands and marks
-/// it after: the copy's re-ask runs once the write is in, sees the primary
-/// wrote the call since, and asks nothing; only the worker asks again.
+/// The sweep takes an undecided call before the reclaim write lands, and the
+/// backup's router turns lag behind it: the copy's re-ask turn runs once the
+/// write is in, sees the primary wrote the call since, and asks nothing; only
+/// the worker asks each decision again.
 #[tokio::test(start_paused = true)]
-async fn a_copy_read_before_the_reclaim_write_asks_no_undecided_decision_again() {
-    let name = "sweep-undecided-at-the-write";
-    let asked = undecided_calls_read_over(name, BEFORE_THE_WRITE, READ_ACROSS_THE_WRITE).await;
+async fn a_copy_whose_reask_turn_follows_the_reclaim_write_asks_nothing() {
+    let name = "sweep-undecided-reask-behind-the-write";
+    let asked = undecided_calls_turning(name, BEFORE_THE_WRITE, BACKUP_TURN_BEHIND_THE_WRITE).await;
     assert_eq!(asked, 4, "the worker asks each decision twice, at birth and at its reclaim");
 }
+
+/// How long each turn of the backup's router loop holds it: its re-ask turn,
+/// queued by a take 2 ms after the `Noop`, runs after the write 4 ms after it.
+const BACKUP_TURN_BEHIND_THE_WRITE: Duration = Duration::from_millis(20);
