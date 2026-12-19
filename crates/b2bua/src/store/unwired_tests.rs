@@ -150,14 +150,6 @@ impl CallStore for CountingStore {
     async fn get_index(&self, index_key: &str) -> Result<Option<String>, StoreError> {
         self.inner.get_index(index_key).await
     }
-
-    async fn scan_calls(
-        &self,
-        role: PartitionRole,
-        primary: &str,
-    ) -> Result<Vec<Vec<u8>>, StoreError> {
-        self.inner.scan_calls(role, primary).await
-    }
 }
 
 /// The delete is gated on its own, not only invisible behind a gated flush: with

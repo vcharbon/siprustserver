@@ -202,6 +202,8 @@ impl Inner {
 #[derive(Clone)]
 pub struct CallState {
     inner: Arc<Mutex<Inner>>,
+    /// The store the node is built over; the state reads nothing from it.
+    #[allow(dead_code)]
     store: Arc<dyn CallStore>,
     /// The replicating store, present only on a wired node. It is the one switch
     /// on the store write path: `None` and
@@ -238,16 +240,8 @@ pub struct CallState {
 }
 
 impl CallState {
-    /// Decode every call this worker owns as primary from the store (crash
-    /// recovery read-path), bounded by what the store holds for the primary
-    /// partition.
-    pub async fn load_owned(&self) -> Result<Vec<Enveloped>, StoreError> {
-        let bodies = self.store.scan_calls(PartitionRole::Primary, &self.self_ordinal).await?;
-        Ok(bodies.iter().filter_map(|b| envelope::decode(&self.codec, b).ok()).collect())
-    }
-
-    /// An unwired call state over `store`: the store is read (`load_owned`)
-    /// and never written until [`with_replication`](Self::with_replication).
+    /// An unwired call state over `store`, which it neither reads nor writes:
+    /// [`with_replication`](Self::with_replication) wires the store it writes.
     pub fn new(
         store: Arc<dyn CallStore>,
         self_ordinal: impl Into<String>,

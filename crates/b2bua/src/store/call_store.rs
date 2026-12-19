@@ -115,13 +115,6 @@ pub trait CallStore: Send + Sync {
 
     /// Resolve a SIP routing index key (a [`call::index_key`] key) to a `callRef`.
     async fn get_index(&self, index_key: &str) -> Result<Option<String>, StoreError>;
-
-    /// All call bodies this worker owns in `(role, primary)` (crash recovery).
-    async fn scan_calls(
-        &self,
-        role: PartitionRole,
-        primary: &str,
-    ) -> Result<Vec<Vec<u8>>, StoreError>;
 }
 
 /// Pick the partition for a `callRef`: this worker is the primary if the ref's

@@ -6,7 +6,7 @@
 //!
 //! Two independent halves, one handle:
 //!
-//! - **Decorator ops** ([`StoreFaultPoint::GetCall`] … [`ScanCalls`]): each
+//! - **Decorator ops** ([`StoreFaultPoint::GetCall`] … [`GetIndex`]): each
 //!   armed op on the wrapped store returns [`StoreError::Backend`] instead of
 //!   delegating — the persistence/replication read-write plane.
 //! - **Live probes** ([`LiveInitialInvite`]/[`LiveInDialog`]/[`LiveAudit`]):
@@ -39,7 +39,7 @@
 //! discharge, the `(p,b)` reconciliation, the store write path — are
 //! deliberately un-probed and behave exactly as before.
 //!
-//! [`ScanCalls`]: StoreFaultPoint::ScanCalls
+//! [`GetIndex`]: StoreFaultPoint::GetIndex
 //! [`LiveInitialInvite`]: StoreFaultPoint::LiveInitialInvite
 //! [`LiveInDialog`]: StoreFaultPoint::LiveInDialog
 //! [`LiveAudit`]: StoreFaultPoint::LiveAudit
@@ -60,7 +60,6 @@ pub enum StoreFaultPoint {
     PutCall,
     DeleteCall,
     GetIndex,
-    ScanCalls,
     // ── live-path probes (the router's sync lookup sites) ──
     /// The initial-INVITE dialog-existence lookup (fail-closed 500).
     LiveInitialInvite,
@@ -76,7 +75,6 @@ struct Inner {
     put_call: AtomicBool,
     delete_call: AtomicBool,
     get_index: AtomicBool,
-    scan_calls: AtomicBool,
     live_initial_invite: AtomicBool,
     live_in_dialog: AtomicBool,
     live_audit: AtomicBool,
@@ -103,7 +101,6 @@ impl StoreFaults {
             StoreFaultPoint::PutCall => &self.inner.put_call,
             StoreFaultPoint::DeleteCall => &self.inner.delete_call,
             StoreFaultPoint::GetIndex => &self.inner.get_index,
-            StoreFaultPoint::ScanCalls => &self.inner.scan_calls,
             StoreFaultPoint::LiveInitialInvite => &self.inner.live_initial_invite,
             StoreFaultPoint::LiveInDialog => &self.inner.live_in_dialog,
             StoreFaultPoint::LiveAudit => &self.inner.live_audit,
@@ -127,7 +124,6 @@ impl StoreFaults {
             StoreFaultPoint::PutCall,
             StoreFaultPoint::DeleteCall,
             StoreFaultPoint::GetIndex,
-            StoreFaultPoint::ScanCalls,
             StoreFaultPoint::LiveInitialInvite,
             StoreFaultPoint::LiveInDialog,
             StoreFaultPoint::LiveAudit,
@@ -220,15 +216,6 @@ impl CallStore for FaultInjectingCallStore {
         self.faults.check(StoreFaultPoint::GetIndex)?;
         self.inner.get_index(index_key).await
     }
-
-    async fn scan_calls(
-        &self,
-        role: PartitionRole,
-        primary: &str,
-    ) -> Result<Vec<Vec<u8>>, StoreError> {
-        self.faults.check(StoreFaultPoint::ScanCalls)?;
-        self.inner.scan_calls(role, primary).await
-    }
 }
 
 #[cfg(test)]
@@ -267,7 +254,7 @@ mod tests {
             Err(StoreError::Backend(_))
         ));
         // Other ops are unaffected by the get_call switch (per-path isolation).
-        assert!(s.scan_calls(PartitionRole::Primary, "w0").await.is_ok());
+        assert_eq!(s.get_index("a:x|t").await.unwrap(), None);
 
         faults.disarm(StoreFaultPoint::GetCall);
         let body = s.get_call(PartitionRole::Primary, "w0", "w0|c|t").await.unwrap();

@@ -474,14 +474,6 @@ impl CallStore for ReplicatingCallStore {
         let call_ref = self.inner.get_index(index_key).await?;
         Ok(call_ref.filter(|call_ref| !self.is_expired(call_ref)))
     }
-
-    async fn scan_calls(
-        &self,
-        role: PartitionRole,
-        primary: &str,
-    ) -> Result<Vec<Vec<u8>>, StoreError> {
-        self.inner.scan_calls(role, primary).await
-    }
 }
 
 /// The changelog drains bodies through this store. Reads live bodies + per-ref
