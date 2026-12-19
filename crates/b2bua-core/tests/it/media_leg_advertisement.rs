@@ -59,8 +59,9 @@ fn originate(
     let src = "127.0.0.1:5060".parse().unwrap();
     let mut call = build_initial_call(&invite(), src, config, &mut TurnIds::fixed(1), 0);
     if let Some(strategy) = strategy {
-        let features =
-            call.features.get_or_insert_with(b2bua_core::decision::default_platform_features);
+        let features = call
+            .features
+            .get_or_insert_with(|| Box::new(b2bua_core::decision::default_platform_features()));
         features.relay_first_18x_to_180 =
             Some(RelayFirst18xTo180Feature { strategy, messages: Default::default() });
     }

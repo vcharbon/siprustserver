@@ -144,7 +144,7 @@ impl<'a> RuleCall<'a> {
         self.0.callback_context.as_deref()
     }
     pub fn features(&self) -> Option<&'a FeatureActivations> {
-        self.0.features.as_ref()
+        self.0.features.as_deref()
     }
     pub fn active_peer(&self) -> Option<&'a ActivePeer> {
         self.0.active_peer.as_ref()

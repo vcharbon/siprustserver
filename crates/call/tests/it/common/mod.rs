@@ -341,7 +341,7 @@ pub fn representative_call() -> Call {
         sampled: Some(true),
         worker_index: Some(0),
         emergency: Some(true),
-        features: Some(FeatureActivations {
+        features: Some(Box::new(FeatureActivations {
             platform: PlatformActivations {
                 max_duration_ms: 3_600_000,
                 max_duration_anchor: Default::default(),
@@ -362,7 +362,7 @@ pub fn representative_call() -> Call {
             media_sources: None,
             media_before_answer: None,
             media_interfaces: None,
-        }),
+        })),
         policy_update_headers: None,
         policy_update_body: None,
         active_rules: Some(vec![
@@ -745,7 +745,7 @@ pub fn arb_call() -> impl Strategy<Value = Call> {
             sampled,
             worker_index,
             emergency,
-            features,
+            features: features.map(Box::new),
             policy_update_headers,
             policy_update_body,
             active_rules,

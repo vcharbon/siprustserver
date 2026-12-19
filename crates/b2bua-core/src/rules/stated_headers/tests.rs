@@ -185,7 +185,7 @@ fn the_end_of_turn_stamp_rebinds_a_retained_copy_of_what_it_changes() {
     stated.every_message.insert("X-Late".into(), HeaderUpdate::line("late"));
     let mut features = crate::decision::default_platform_features();
     features.stated_headers = Some(stated);
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
     let mut fx = HandlerEffects::new();
     fx.outbound.push(OutboundSipEffect {
         body: OutboundBody::Request(ack),
@@ -245,7 +245,7 @@ fn the_end_of_turn_stamp_rebinds_the_launched_invites_handle() {
     stated.every_message.insert("X-Stamp".into(), HeaderUpdate::line("s"));
     let mut features = crate::decision::default_platform_features();
     features.stated_headers = Some(stated);
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
     let mut fx = HandlerEffects::new();
     fx.outbound.push(effect);
     let result = stamp_outbound(HandlerResult { call, effects: fx }, &FirstIngressBound::DEFAULT);
@@ -301,7 +301,7 @@ fn an_ended_legs_own_set_stays_with_the_call() {
     stated.every_message.insert("X-Call".into(), HeaderUpdate::line("call"));
     let mut features = crate::decision::default_platform_features();
     features.stated_headers = Some(stated);
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
     let mut fx = HandlerEffects::new();
     fx.outbound.push(effect);
     let result = stamp_outbound(HandlerResult { call, effects: fx }, &FirstIngressBound::DEFAULT);
@@ -332,7 +332,7 @@ fn the_charging_arm_reads_the_legs_own_set() {
     let mut features = crate::decision::default_platform_features();
     features.charging_vector = Some(call::features::ChargingVectorFeature::default());
     features.stated_headers = Some(stated.clone());
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
     assert!(crate::rules::charging::minting_arm(&call, "b-1", None).is_some());
     assert!(crate::rules::charging::minting_arm(&call, "b-2", None).is_none());
     assert!(crate::rules::charging::minting_arm(&call, "b-3", None).is_none(), "the call's");
@@ -357,7 +357,7 @@ fn a_stated_reason_never_rides_a_5xx_the_stack_authors() {
     stated.originator_finals.insert("X-Final".into(), HeaderUpdate::line("stated"));
     let mut features = crate::decision::default_platform_features();
     features.stated_headers = Some(stated);
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
 
     let cases: [(u16, Provenance, Option<&str>, &[&str]); 6] = [
         (503, Provenance::Authored, None, &[]),

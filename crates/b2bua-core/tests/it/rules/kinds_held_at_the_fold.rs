@@ -50,7 +50,7 @@ fn set_features_holds_the_kinds_to_the_bound() {
 #[test]
 fn set_stated_headers_holds_the_kinds_to_the_bound() {
     let mut call = test_call();
-    call.features = Some(default_platform_features());
+    call.features = Some(Box::new(default_platform_features()));
     let headers = Some(past_the_bound());
     let result = execute_on(&call, &[RuleAction::SetStatedHeaders { headers }]);
     assert_eq!(held(&result), KINDS_MAX);

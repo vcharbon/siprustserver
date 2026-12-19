@@ -121,7 +121,7 @@ fn a_record_this_build_writes_carries_its_features_where_the_records_are_read() 
     let call = representative_call();
     let bytes = MsgpackCodec::new().encode(&call).unwrap();
     let (read, held) = features_of_record(&bytes);
-    assert_eq!(read, call.features);
+    assert_eq!(read.as_ref(), call.features.as_deref());
     assert_eq!(held, rmp_serde::to_vec(&call.features).unwrap());
 }
 

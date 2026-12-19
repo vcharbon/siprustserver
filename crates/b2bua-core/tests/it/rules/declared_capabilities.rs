@@ -17,7 +17,7 @@ fn call_declaring_asymmetric_capabilities() -> call::Call {
         }),
         by_kind: Vec::new(),
     });
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
     call
 }
 
@@ -141,7 +141,7 @@ fn a_final_turned_2xx_states_the_kind_declared_for_the_answer() {
             },
         }],
     });
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
     let transform = b2bua_sdk::model::MessageTransform {
         status: Some(200),
         reason: Some("OK".into()),

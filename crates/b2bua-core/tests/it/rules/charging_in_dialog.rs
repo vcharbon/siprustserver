@@ -88,7 +88,7 @@ fn call(caller: Option<&str>, option: bool, uncharged: bool) -> call::Call {
         confirmed("m-1", LegKind::Media, M1),
     ];
     call.active_peer = Some(ActivePeer { leg_a: "a".into(), leg_b: "b-1".into() });
-    call.features = Some(features(option, uncharged));
+    call.features = Some(Box::new(features(option, uncharged)));
     call
 }
 

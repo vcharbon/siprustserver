@@ -402,7 +402,7 @@ fn relayed_request_headers(
     now_ms: i64,
 ) -> (Vec<SipHeader>, CapabilitySet) {
     let sent = capabilities::SentMessage::request(req.method().as_str(), false);
-    let declared = capabilities::declared_advert_headers(call.features.as_ref(), face, sent);
+    let declared = capabilities::declared_advert_headers(call.features.as_deref(), face, sent);
     let situation = RelaySituation::request(req.method(), relay::toward_leg(target_leg));
     let stamp = generators::timestamp_value(now_ms);
     let scope = config.relay_scope(RelayScope::request(), situation).stamped(Some(&stamp));

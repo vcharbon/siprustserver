@@ -122,9 +122,9 @@ pub fn up_to_admit(
     // withheld option tags cannot restore one — merged before its features
     // replace the standing ones (SetFeatures parity).
     let mut features = route.features.clone();
-    features.latch_call_lifetime(call.features.as_ref());
+    features.latch_call_lifetime(call.features.as_deref());
     let kinds_left_out = crate::rules::kinds_held::hold(&mut features);
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
     call.callback_context = route.callback_context.clone();
     // Release-event subscription registry: recorded like
     // `features`, so it rides the call record. The latest applied
@@ -548,7 +548,7 @@ fn unserved_by_dialling(
     dialled: &OutboundSipEffect,
 ) -> Option<Unsupported> {
     let OutboundBody::Request(invite) = &dialled.body else { return None };
-    let unserved = capabilities::unserved_for_originator_in(call.features.as_ref());
+    let unserved = capabilities::unserved_for_originator_in(call.features.as_deref());
     sip_message::option_tags::unserved_on_relay(a_invite, &unserved, invite.headers())
 }
 
@@ -557,6 +557,6 @@ fn unserved_by_dialling(
 /// ([`capabilities::unserved_before_a_service_dials_in`]): the `Unsupported`
 /// of the 420 she is answered before the service dials anyone.
 fn unserved_before_a_service_dials(call: &Call, a_invite: &SipRequest) -> Option<Unsupported> {
-    let unserved = capabilities::unserved_before_a_service_dials_in(call.features.as_ref());
+    let unserved = capabilities::unserved_before_a_service_dials_in(call.features.as_deref());
     sip_message::option_tags::unserved(a_invite, &unserved)
 }

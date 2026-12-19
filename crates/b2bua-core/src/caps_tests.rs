@@ -66,7 +66,7 @@ fn a_call_already_past_a_cap_trips_only_when_a_turn_grows_it() {
 fn an_age_cap_grows_with_the_granted_duration() {
     let start = call();
     let mut after = start.clone();
-    after.features = Some(crate::decision::default_platform_features());
+    after.features = Some(Box::new(crate::decision::default_platform_features()));
     add_cdr_events(&mut after, 3);
     // Granted one hour: 2 + 1 × 1.
     assert!(held(&start, after.clone(), Checked::All).is_ok());
@@ -181,7 +181,7 @@ fn every_nested_stated_set_counts_its_lines() {
     let mut call = call();
     let mut features = crate::decision::default_platform_features();
     features.stated_headers = Some(root);
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
     assert_eq!(Gauge::of(&call).get(Cap::HeaderUpdates), 9, "2 at the top, 7 two sets down");
 }
 
@@ -200,7 +200,7 @@ fn every_statement_by_kind_counts_its_lines() {
     let mut call = call();
     let mut features = crate::decision::default_platform_features();
     features.stated_headers = Some(root);
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
     let expected = 3 * KINDS_MAX as u64;
     assert_eq!(Gauge::of(&call).get(Cap::HeaderUpdates), expected);
 }
@@ -215,7 +215,7 @@ fn a_stated_tree_past_the_walk_reads_as_past_every_cap() {
         let mut call = call();
         let mut features = crate::decision::default_platform_features();
         features.stated_headers = Some(root);
-        call.features = Some(features);
+        call.features = Some(Box::new(features));
         header_updates(&call, 64)
     };
     assert_eq!(tree(64), 0, "the walk's maximum, every set empty");
@@ -231,7 +231,7 @@ fn reading(scope: &TurnScope, cap: Cap) -> (u64, u64) {
 fn a_landed_turn_reads_what_it_left_against_each_cap() {
     let start = call();
     let mut after = start.clone();
-    after.features = Some(crate::decision::default_platform_features());
+    after.features = Some(Box::new(crate::decision::default_platform_features()));
     add_cdr_events(&mut after, 3);
     let mut scope = turn(1);
     assert!(scope.charge(7, 2_000));
@@ -271,7 +271,7 @@ fn an_aged_reading_is_per_started_hour_and_the_ext_value_is_read() {
     let mut after = start.clone();
     let mut features = crate::decision::default_platform_features();
     features.platform.max_duration_ms = 2 * 3_600_000 + 1;
-    after.features = Some(features);
+    after.features = Some(Box::new(features));
     add_cdr_events(&mut after, 7);
     call::helpers::set_call_ext(&mut after, "svc", Some(serde_json::json!({ "k": "abcd" })));
     let caps = CallCaps { cdr_events: AgeCap { base: 20, per_hour: 1 }, ..caps() };
