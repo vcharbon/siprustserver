@@ -5,8 +5,10 @@
 //!
 //! - `call`, the interpreter's: every failure no registered gate charged;
 //! - each gate of the product's [`Gates`] table: a line once the lane stated
-//!   how it stands on it ([`declare`]) or charged a failure to it; a gate the
-//!   batch's end answers is `pending` until the end settles it ([`settle`]);
+//!   how it stands on it ([`declare`]) or charged a failure to it, a pass
+//!   saying what the lane found where it stated one ([`Standing::Said`]); a
+//!   gate the batch's end answers is `pending` until the end settles it
+//!   ([`settle`]);
 //! - the table's [`Reference`], informative: why a gate compared no reference;
 //! - a gate the lane declares it does not check ([`Standing::NotChecked`]):
 //!   `not-checked` for the lane's reason, a failure charged to it failing
