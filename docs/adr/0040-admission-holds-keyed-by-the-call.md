@@ -43,8 +43,9 @@ and a lost release cannot be retried.
 7. **Only a counted Active call refreshes**, never waiting on the limiter in its turn. Every
    turn re-arms a missing or past-due `LimiterRefresh`. A Terminating call stops refreshing.
    While a call's primary reads departed or dead, the node that backs it marks the key due
-   once per refresh period from the call's body, unless a copy of the call is resident there,
-   with no set: that refresh extends a set the limiter holds and never re-creates one.
+   once per refresh period from the call's body when no copy of the call is resident there.
+   The mark carries no set: that refresh extends a set the limiter holds and never re-creates
+   one.
    [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-7).
 8. **The call state is `{key, release_owed, held, held_change, target, target_change, change,
    runs_on}`**, one replicated field. Every change is computed from `held`. The call is
@@ -79,8 +80,10 @@ and a lost release cannot be retried.
 The lease (120 s) is refreshed every 40 s within a 1 s tick, so one refresh may be missed. The
 replica TTL (600 s) is longer than the lease and takeover is reactive. A call whose primary
 crashed keeps its set once its backup reads the primary departed or dead (decision 7). One whose
-primary is not yet read so loses its set one lease after its last refresh; the node that
-materialises the call re-registers it within one refresh period (decision 4).
+primary is not yet read so loses its set one lease after its last refresh, and a verdict that
+comes later restores nothing, the survivor's refresh only extending: the call stays uncounted
+until a node materialises it and re-registers the set within one refresh period (decision 4), or
+until its BYE or its reap.
 [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#lease-refresh-and-the-replica-ttl).
 
 ## Consequences

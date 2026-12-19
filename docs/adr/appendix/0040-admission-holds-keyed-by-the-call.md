@@ -146,14 +146,19 @@ marks due the key of every counted Active body with no copy resident there,
 read from the body as it stands. The mark carries no set: the refresh extends
 a set the limiter holds and never re-creates one it released or let lapse
 (re-registration stays the refresh of a call's own turns, decision 4), and its
-answer is handed to no call. A body that ended, or left the store, is not
-marked, so no set is refreshed after an end this node's store holds. Each walk
-starts one period after the previous one started, the first within one period
-of the verdict, so the set's next refresh comes at most two periods and a
-quarter, two ticks and the verdict's delay (the probe's, then the stream's
-confirmation) after the primary's last one: about 99 s at the defaults, inside
-the lease of three periods. A resident copy that its own refresh timer sheds
-is marked by the next walk, at most a period and a quarter later.
+answer is handed to no call. Nor does it replace the set a call's own refresh
+left due in the batch: a mark with no set changes nothing while the batch
+holds the key, waiting or in flight, with a set. A body that ended, or left
+the store, is not marked, so no set is refreshed after an end this node's
+store holds. Each walk starts one period after the previous one started, the
+first within one period of the verdict, so the set's next refresh comes at
+most two periods and a quarter, two ticks and the verdict's delay (the
+probe's, then the stream's confirmation) after the primary's last one: about
+99 s at the defaults, inside the lease of three periods. A takeover copy shed
+with its refresh timer is marked by the next walk, at most a period and a
+quarter later. The walk's period is never shorter than the configured refresh
+tick, whatever lease is learnt, and a walk reads no replica metadata while no
+peer reads departed and no dead verdict stands.
 
 The stale body: a call its primary ended, whose end never reached the backup
 (a primary read dead behind a cut, a write lost before the kill), reads Active
@@ -386,7 +391,10 @@ node that backs it reads the primary departed or dead: that node refreshes it
 from the body (decision 7). Before then, or with no such verdict, a call that
 nobody has taken over stops refreshing and loses its set one lease after its
 last refresh, and the reap of a deferred terminal at the replica TTL releases
-a set the lease already dropped. Decision 4 closes this: the node that
+a set the lease already dropped. A verdict that comes after the lapse
+restores nothing, the survivor's refresh only extending: the call stays
+uncounted until a copy of it materialises, or until its BYE or its reap, as
+with no verdict at all. Decision 4 closes this: the node that
 materialises the call re-arms its timers; the restored past-due refresh, or the
 refresh the materialising turn arms, re-registers the set within one refresh
 period of the takeover or the reclaim. A takeover copy that reaches
