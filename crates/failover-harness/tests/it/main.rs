@@ -138,6 +138,7 @@ mod reoffer_on_the_backup;
 mod replica_of_a_lost_member;
 mod replication_hold;
 mod response_across_two_proxies;
+mod restart_bound_of_a_quiet_call;
 mod restarted_worker_not_ready_through_its_park_pass;
 mod retained_2xx_taken_into_the_record;
 mod retransmission_turn_is_quiet;
