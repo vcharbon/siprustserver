@@ -98,7 +98,7 @@ impl LimiterRig {
         Self::serve_with(LEASE_OUTLIVING_THE_REPLICA_TTL).await
     }
 
-    async fn serve_with(cfg: LimiterConfig) -> Self {
+    pub(crate) async fn serve_with(cfg: LimiterConfig) -> Self {
         let http = http_net_testkit::SimulatedHttpNetwork::new();
         let store = Arc::new(CallStore::new(cfg, Clock::test_at(0)));
         for id in IDS {
@@ -130,7 +130,7 @@ impl LimiterRig {
     }
 
     /// Extend every witness's lease.
-    fn refresh_witnesses(&self) {
+    pub(crate) fn refresh_witnesses(&self) {
         for id in IDS {
             assert_eq!(
                 self.store
