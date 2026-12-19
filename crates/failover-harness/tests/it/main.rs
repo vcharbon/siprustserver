@@ -102,6 +102,7 @@ mod primary_dies_before_the_calls_turn;
 mod probe_lost_with_the_primary;
 mod probe_wildcard_sent_by;
 mod promoted_answer_takeover;
+mod queued_release_of_a_crashed_primary;
 mod quiet_call_keeps_its_limiter_set;
 mod read_dead_primary_taken_over;
 mod ready_waits_for_the_backup_bootstrap;
