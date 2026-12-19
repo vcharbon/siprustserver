@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use b2bua::cdr::CdrRecord;
 use b2bua::repl::SyncLevel;
+use scenario_harness::absorption::GivenUp;
 use scenario_harness::actor::{
     run_actor_scenario_observed, ObservedState, ScenarioVerdict, StateInner,
 };
@@ -145,7 +146,7 @@ pub async fn run_cell(
     let mut call_ref: Option<String> = None;
     let mut settled = Duration::ZERO;
     let mut was_clear = false;
-    let unsettled = loop {
+    loop {
         tokio::select! {
             biased;
             held = async { reached.as_mut().expect("guarded").await }, if reached.is_some() => {
@@ -186,16 +187,13 @@ pub async fn run_cell(
                     && !answered
                     && !awaiting_ack
                     && !awaiting_answer;
-                if quiet && was_clear {
-                    break None;
-                }
-                if settled >= SETTLE_BUDGET {
-                    break unanswered(awaiting_answer, awaiting_ack);
+                if quiet && was_clear || settled >= SETTLE_BUDGET {
+                    break;
                 }
                 was_clear = quiet;
             }
         }
-    };
+    }
 
     if let Some(cut) = cut.filter(|_| reached.is_some()) {
         panic!("[{name}] the call never reached {}", cut.at.label());
@@ -247,7 +245,8 @@ pub async fn run_cell(
     for fired in cluster.fh.fired_rows() {
         cell.fire(fired.row);
     }
-    let mut failures: Vec<String> = unsettled.into_iter().collect();
+    let mut failures: Vec<String> =
+        unanswered(&parties.given_up(), fails_fast).into_iter().collect();
     match (cut, struck) {
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
@@ -358,15 +357,17 @@ fn cut_facts(
     }
 }
 
-/// What a party still waited on when the settle budget ran out: a request
-/// with no final (R3: every request reaching a live worker draws one), or a
-/// final with no ACK. `None` when it waited on nothing.
-fn unanswered(awaiting_answer: bool, awaiting_ack: bool) -> Option<String> {
-    match (awaiting_answer, awaiting_ack) {
-        (true, _) => Some("a party's request drew no final within the settle budget".to_string()),
-        (false, true) => Some("a party's final drew no ACK within the settle budget".to_string()),
-        (false, false) => None,
-    }
+/// What a party gave up at 64·T1 (R3: every request reaching a live worker
+/// draws its final, every final it owes an ACK draws one), `None` when
+/// nothing. A new call that `fails_fast` may meet silence (R6): its caller's
+/// out-of-dialog INVITE may go unanswered.
+fn unanswered(given_up: &[(String, GivenUp)], fails_fast: bool) -> Option<String> {
+    let excused = |g: &GivenUp| {
+        fails_fast
+            && matches!(g, GivenUp::Request { method, out_of_dialog: true } if method == "INVITE")
+    };
+    let (party, given_up) = given_up.iter().find(|(_, g)| !excused(g))?;
+    Some(format!("R3: {party} gave up: {given_up}"))
 }
 
 /// The call the cell placed: the first that took a turn.
@@ -487,6 +488,33 @@ mod tests {
         assert_eq!(cdrs(Incident::SplitHealed, 1), Ok(None));
         assert_eq!(cdrs(Incident::SplitHealed, 2), Ok(Some("W-cdr-two")));
         assert_eq!(cdrs(Incident::Split, 0), Ok(Some("W-cdr-split")));
+    }
+
+    /// A request or final a party gave up fails the cell; a new call that
+    /// fails fast may leave its caller's INVITE unanswered (R6), never a
+    /// request in its dialog.
+    #[test]
+    fn a_given_up_exchange_fails_the_cell_unless_a_new_call_fails_fast() {
+        let request = |method: &str, out_of_dialog| {
+            ("alice".to_string(), GivenUp::Request { method: method.to_string(), out_of_dialog })
+        };
+        let invite = [request("INVITE", true)];
+        assert_eq!(unanswered(&invite, true), None);
+        assert_eq!(
+            unanswered(&invite, false).as_deref(),
+            Some("R3: alice gave up: an out-of-dialog INVITE drew no final")
+        );
+        let bye = [request("INVITE", true), request("BYE", false)];
+        assert_eq!(
+            unanswered(&bye, true).as_deref(),
+            Some("R3: alice gave up: a BYE drew no final")
+        );
+        let ack = [("bob".to_string(), GivenUp::Final { status: 200 })];
+        assert_eq!(
+            unanswered(&ack, true).as_deref(),
+            Some("R3: bob gave up: a 200 to an INVITE drew no ACK")
+        );
+        assert_eq!(unanswered(&[], false), None);
     }
 
     /// A killed primary may leave two CDRs without a row (ADR-0055 §5); a

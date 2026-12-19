@@ -460,9 +460,13 @@ async fn a_sent_request_is_due_again_until_its_final() {
     assert_eq!(a.take_due_requests(t1), (vec![(INFO.as_bytes().to_vec(), dst)], true));
     sight(&a, INFO_OK);
     assert_eq!(a.take_due_requests(t1), (vec![], false), "its final ends it");
+    let timer_f = start + std::time::Duration::from_millis(64 * 500);
+    assert_eq!(a.take_due_requests(timer_f), (vec![], false));
+    assert_eq!(a.given_up(), vec![], "an answered request is never given up");
 
     let unanswered = Absorption::transaction_view();
     unanswered.note_sent(&parse(INFO), INFO.as_bytes(), dst, 0);
-    let timer_f = start + std::time::Duration::from_millis(64 * 500);
     assert_eq!(unanswered.take_due_requests(timer_f), (vec![], false), "given up at 64·T1");
+    let info = GivenUp::Request { method: "INFO".to_string(), out_of_dialog: false };
+    assert_eq!(unanswered.given_up(), vec![info], "and kept as given up");
 }

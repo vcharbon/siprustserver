@@ -5,6 +5,7 @@
 
 use std::net::SocketAddr;
 
+use scenario_harness::absorption::GivenUp;
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::{Agent, Inbound};
 
@@ -113,6 +114,16 @@ impl Parties {
         [&self.alice, &self.bob, &self.bob2, &self.media, &self.charlie]
             .into_iter()
             .chain(self.shared.iter().map(|(_, agent)| agent))
+    }
+
+    /// What each party gave up at 64·T1, by the party's name: a request no
+    /// final answered, a final to an INVITE no ACK acknowledged.
+    pub fn given_up(&self) -> Vec<(String, GivenUp)> {
+        let given_up = |agent: &Agent| {
+            let name = agent.name().to_string();
+            agent.given_up().into_iter().map(move |g| (name.clone(), g))
+        };
+        self.all().flat_map(given_up).collect()
     }
 
     /// Send again every party's final to an INVITE due for want of its ACK

@@ -110,6 +110,12 @@ impl Agent {
         awaiting
     }
 
+    /// What this UA gave up at 64·T1: a request no final answered, a final to
+    /// an INVITE no ACK acknowledged (RFC 3261 Timers B, F and H).
+    pub fn given_up(&self) -> Vec<crate::absorption::GivenUp> {
+        self.txn.given_up()
+    }
+
     /// This UA plays a peer that never retransmits: an actor driving it
     /// sends no request again for want of its answer and no final for want
     /// of its ACK.
