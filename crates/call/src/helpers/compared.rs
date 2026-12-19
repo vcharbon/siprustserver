@@ -299,6 +299,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         ended_at_timer_b,
         retries_left,
         retry_of,
+        kept_unsent,
     } = a;
     let same_2xx = |x: &Unacked2xx, y: &Unacked2xx| {
         let Unacked2xx { dialog_tag, cseq, emission } = x;
@@ -318,6 +319,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         && *ended_at_timer_b == b.ended_at_timer_b
         && *retries_left == b.retries_left
         && *retry_of == b.retry_of
+        && *kept_unsent == b.kept_unsent
 }
 
 /// An earlier ACK, its 2xx's copy count and last re-ACKed copy left out

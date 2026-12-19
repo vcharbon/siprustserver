@@ -38,8 +38,10 @@ const RESENT: [&str; 4] = ["INFO", "MESSAGE", "NOTIFY", "OPTIONS"];
 impl ActionExecutor<'_> {
     /// Send again the own request `event`'s final refused out of order on
     /// `leg_id` (module doc): its record is replaced by the resend's, marked
-    /// [`RequestRecord::resend_barred`], and taken off `resolved`. Whether it
-    /// was sent again: the rules then read nothing of `event`.
+    /// [`RequestRecord::resend_barred`], and taken off `resolved`; the resend
+    /// is the request as it left, not handed the rewrite point again
+    /// ([`HandlerEffects::send_as_left`]). Whether it was sent again: the
+    /// rules then read nothing of `event`.
     pub(crate) fn resend_overtaken(
         &mut self,
         call: &mut Call,
@@ -73,7 +75,7 @@ impl ActionExecutor<'_> {
         if record.method == "NOTIFY" {
             self.notify_resent(call, fx, leg_id, &id, record.outbound_cseq, cseq);
         }
-        fx.outbound.push(OutboundSipEffect {
+        fx.send_as_left(OutboundSipEffect {
             body: OutboundBody::Request(request),
             mode: OutboundTxnMode::NewClient(TxnKind::NonInvite),
             destination,
@@ -86,10 +88,11 @@ impl ActionExecutor<'_> {
         true
     }
 
-    /// `record`'s request as it left, under the next CSeq of `leg_id`'s
-    /// dialog `id` and a Via of a new branch stamped as that leg's are (an
-    /// INVITE's stating its route and whether it offers, as
-    /// [`Self::send_reinvite`]'s), with the destination it left toward. A
+    /// `record`'s request as the record holds it (as it left, the rewrite
+    /// point's edits included, unless it was kept unsent), under the next
+    /// CSeq of `leg_id`'s dialog `id` and a Via of a new branch stamped as
+    /// that leg's are (an INVITE's stating its route and whether it offers,
+    /// as [`Self::send_reinvite`]'s), with the destination it left toward. A
     /// target refresh settled since it left moves its Request-URI to the
     /// dialog's as it stands, and its destination with it (RFC 3261
     /// §12.2.1.1); `None` where its image does not read or the edit does not

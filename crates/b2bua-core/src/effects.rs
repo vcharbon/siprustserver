@@ -325,6 +325,11 @@ pub struct HandlerEffects {
     /// The turn asked again the routing decision of a call another node
     /// asked it for (ADR-0047 D4). Turn-local, never replicated.
     pub reasked: bool,
+    /// The top-Via branches of the requests the turn sends again from their
+    /// record as they left (ADR-0073, ADR-0075): they passed the rewrite
+    /// point then, carry its edits, and are not handed it again. Turn-local,
+    /// never replicated.
+    pub sent_as_left: Vec<String>,
 }
 
 impl HandlerEffects {
@@ -347,6 +352,16 @@ impl HandlerEffects {
         self.buffered.extend(other.buffered);
         self.fire_and_forget.extend(other.fire_and_forget);
         self.opened_attempts.extend(other.opened_attempts);
+        self.sent_as_left.extend(other.sent_as_left);
+    }
+
+    /// Send `effect`, a request sent again from its record as it left: the
+    /// rewrite point is not handed it ([`Self::sent_as_left`]).
+    pub fn send_as_left(&mut self, effect: OutboundSipEffect) {
+        if let OutboundBody::Request(req) = &effect.body {
+            self.sent_as_left.extend(req.top_via().branch().map(str::to_string));
+        }
+        self.outbound.push(effect);
     }
 }
 

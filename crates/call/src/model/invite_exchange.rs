@@ -183,6 +183,11 @@ pub struct InviteExchange {
     /// CSeq the first of its line left under.
     #[serde(default)]
     pub retry_of: Option<i64>,
+    /// Sent, on a re-INVITE this stack originated and keeps on its dialog to
+    /// wait before its first send ([`crate::Dialog::retry_waits`]): its image
+    /// never left, so the send that takes it from the wait is its first.
+    #[serde(default)]
+    pub kept_unsent: bool,
 }
 
 impl InviteExchange {
