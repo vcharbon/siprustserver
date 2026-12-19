@@ -24,8 +24,9 @@
 //! refreshed after its release was queued; all three are counted. An entry is
 //! a key, its call and its held set. The batch is not replicated:
 //! a worker that dies loses it, a call a peer materialises marks itself, and
-//! the peer that reads the worker gone marks its other calls
-//! (`router::survivor_refresh`).
+//! the peer that reads the worker gone marks its other calls with no set
+//! (`router::survivor_refresh`): such a refresh only extends, and its answer
+//! is handed to no call.
 //!
 //! `RefreshBatch::hold` and `RefreshBatch::resume` are the seam the
 //! worker's circuit breaker drives: while held nothing is sent, entries are
@@ -427,7 +428,9 @@ impl RefreshBatch {
 
     /// Apply an answered request: every key leaves the batch, each answer is
     /// counted, and each one that is not `Extended`, or states another set
-    /// than the one the refresh carried, is handed to its call.
+    /// than the one the refresh carried, is handed to its call, unless the
+    /// refresh carried no set: a survivor's keep-alive of a call not resident
+    /// here.
     fn settle(&self, calls: &[RefreshCall], replies: Vec<RefreshReply>) {
         debug_assert_eq!(calls.len(), replies.len(), "one reply per call");
         let mut handed = Vec::new();
@@ -438,7 +441,9 @@ impl RefreshBatch {
             for (call, RefreshReply { outcome, held }) in calls.iter().zip(replies) {
                 let entry = due.in_flight.remove(&call.key);
                 self.metrics.limiter().count_refresh_answer(outcome);
-                if outcome == RefreshOutcome::Extended && held.as_ref() == Some(&call.held) {
+                if call.held.entries.is_empty()
+                    || (outcome == RefreshOutcome::Extended && held.as_ref() == Some(&call.held))
+                {
                     continue;
                 }
                 // A forgotten key's call ended: nothing to hand back.

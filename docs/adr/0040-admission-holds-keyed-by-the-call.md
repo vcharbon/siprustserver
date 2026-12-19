@@ -42,8 +42,9 @@ and a lost release cannot be retried.
    confirmed. [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-6).
 7. **Only a counted Active call refreshes**, never waiting on the limiter in its turn. Every
    turn re-arms a missing or past-due `LimiterRefresh`. A Terminating call stops refreshing.
-   While a call's primary reads departed or dead, the node that backs it marks the set due
-   once per refresh period from the call's body, unless a copy of the call is resident there.
+   While a call's primary reads departed or dead, the node that backs it marks the key due
+   once per refresh period from the call's body, unless a copy of the call is resident there,
+   with no set: that refresh extends a set the limiter holds and never re-creates one.
    [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-7).
 8. **The call state is `{key, release_owed, held, held_change, target, target_change, change,
    runs_on}`**, one replicated field. Every change is computed from `held`. The call is
@@ -89,8 +90,8 @@ materialises the call re-registers it within one refresh period (decision 4).
 - Re-registration knows no cap: a stale counted copy, or the sets re-registered after a limiter
   restart, can read above the cap on `limiter_admission_max`.
 - A refresh answered `released` is not always a fault (a partitioned backup's reap).
-- A call a dead primary ended unseen by its backup stays counted there, re-created after its
-  release fence, until its body's replica TTL (decision 7).
+- A call whose end and release were both lost with its dead primary stays counted until its
+  backup's body leaves at the replica TTL (600 s), not the lease (decision 7).
 - No call waits on its release. A release lost with its worker is freed by the lease, so the
   counts read high for up to one lease.
 - A call holds one set under one key whatever legs it creates.

@@ -37,7 +37,8 @@ use crate::limiter::lease::LimiterLease;
 use crate::metrics::{B2buaMetrics, LimiterFailure, LimiterOp};
 
 /// One call a refresh names: its key and the set the server re-registers
-/// when it no longer holds one for it: the call's held set.
+/// when it no longer holds one for it: the call's held set. An empty set
+/// extends a set the server holds and re-creates none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefreshCall {
     /// The call's limiter key.

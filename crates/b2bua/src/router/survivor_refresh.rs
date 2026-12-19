@@ -5,8 +5,10 @@
 //! its refresh timer sheds instead is marked by the next pass); every other
 //! counted Active body of the primary's backup partition is marked due on the
 //! worker's refresh batch once per refresh period, read from the body as it
-//! stands, so a call that ended here, or whose body is gone, is never
-//! refreshed after its release.
+//! stands, with no set: the refresh extends a set the limiter holds and never
+//! re-creates one released or lapsed. So a call that ended here, or whose body
+//! is gone, is never refreshed after its release, and one the primary ended
+//! unseen here stays released.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +20,7 @@ use super::dead_verdict::peer_read_dead;
 use super::departure::peer_departed;
 use super::RouterCtx;
 use crate::abort_on_drop::AbortOnDrop;
+use crate::limiter::LimiterHeld;
 use crate::store::PartitionRole;
 
 /// How many bodies the pass reads between two pauses.
@@ -69,8 +72,8 @@ async fn pass(ctx: Arc<RouterCtx>, period: Duration) {
     }
 }
 
-/// Mark `call_ref`'s set due when no copy of it is resident here and its body
-/// is a counted Active call.
+/// Mark `call_ref`'s key due, with no set, when no copy of it is resident
+/// here and its body is a counted Active call.
 async fn refresh_unless_resident(ctx: &RouterCtx, call_ref: &str) {
     if ctx.state.contains(call_ref) {
         return;
@@ -78,7 +81,7 @@ async fn refresh_unless_resident(ctx: &RouterCtx, call_ref: &str) {
     let Ok((body, _)) = ctx.state.peek_replica(call_ref).await else { return };
     let limiter = &body.call.limiter;
     if body.call.state == CallModelState::Active && limiter.counted() {
-        ctx.limiter.refresh_due(limiter.key(), call_ref, &limiter.held_set());
+        ctx.limiter.refresh_due(limiter.key(), call_ref, &LimiterHeld::default());
     }
 }
 

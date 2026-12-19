@@ -142,8 +142,11 @@ turn of the call may run before the lease lapses: a quiet call is never taken
 over, and a takeover copy is shed with its timers once its transactions clear
 (ADR-0014). So that node walks the primary's backup partition once per
 refresh period, the walk's marks spread over a quarter of the period, and
-marks due the set of every counted Active body with no copy resident there,
-read from the body as it stands. A body that ended, or left the store, is not
+marks due the key of every counted Active body with no copy resident there,
+read from the body as it stands. The mark carries no set: the refresh extends
+a set the limiter holds and never re-creates one it released or let lapse
+(re-registration stays the refresh of a call's own turns, decision 4), and its
+answer is handed to no call. A body that ended, or left the store, is not
 marked, so no set is refreshed after an end this node's store holds. Each walk
 starts one period after the previous one started, the first within one period
 of the verdict, so the set's next refresh comes at most two periods and a
@@ -152,14 +155,19 @@ confirmation) after the primary's last one: about 99 s at the defaults, inside
 the lease of three periods. A resident copy that its own refresh timer sheds
 is marked by the next walk, at most a period and a quarter later.
 
-Residual, the stale body: a call its primary ended, whose end never reached
-the backup (a primary read dead behind a cut, a write lost before the kill),
-reads Active there. The primary's release fences the key for one lease, then
-the walk's refresh re-creates the set; a release lost with the primary leaves
-the set counted throughout. Either way the set stays counted until the body
-leaves at its replica TTL: the reap discharges the ghost of a departed or
-not-ready primary, which releases the key, and evicts a ready primary's
-silently, after which the lease frees the set.
+The stale body: a call its primary ended, whose end never reached the backup
+(a primary read dead behind a cut, a write lost before the kill), reads Active
+there. When the primary's release reached the limiter, the walk's refresh
+finds no set and re-creates none: nothing is counted after the release.
+Residual: when the release was lost with the primary too, the limiter still
+holds the set, and the walk extends it until the body leaves at its replica
+TTL (600 s) instead of the lease (120 s): the reap discharges the ghost of a
+departed or not-ready primary, which releases the key, and evicts a ready
+primary's silently, after which the lease frees the set. Which of a live
+quiet call and such an ended one a body is, no surviving node can know; the
+bound is the reap. A limiter that restarts while a primary is gone loses the
+sets of its quiet calls with no resident copy: the walk re-creates none, and
+the refresh of a copy that materialises does (decision 4).
 
 ### Decision 8
 
