@@ -1005,6 +1005,14 @@ class RealPass(Case):
         self.assertNotIn("crates/b/src/lib.rs:15:", out)
         self.assertIn("runs on a paused clock", out)
 
+    def test_a_thread_sleep_of_a_member_on_a_paused_clock_is_a_read_of_the_system_clock(self):
+        nap = "pub fn nap() {\n    std::thread::sleep(std::time::Duration::from_millis(1));\n}\n"
+        ws = self.clocks(ZERO + "pub fn f() {}\n", nap)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("crates/b/src/lib.rs:2:", out)
+        self.assertIn("runs on a paused clock", out)
+
     def test_an_untiered_member_that_states_no_clock_is_not_counted(self):
         ws = self.clocks(ZERO + "pub fn f() {}\n", self.READS, clock=None)
         rc, out = ws.run(SCRIPT)
