@@ -89,6 +89,8 @@ materialises the call re-registers it within one refresh period (decision 4).
 - Re-registration knows no cap: a stale counted copy, or the sets re-registered after a limiter
   restart, can read above the cap on `limiter_admission_max`.
 - A refresh answered `released` is not always a fault (a partitioned backup's reap).
+- A call a dead primary ended unseen by its backup stays counted there, re-created after its
+  release fence, until its body's replica TTL (decision 7).
 - No call waits on its release. A release lost with its worker is freed by the lease, so the
   counts read high for up to one lease.
 - A call holds one set under one key whatever legs it creates.

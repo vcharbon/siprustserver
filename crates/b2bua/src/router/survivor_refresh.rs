@@ -1,7 +1,8 @@
 //! The survivor's refresh of a gone primary's calls (ADR-0040 decision 7):
 //! while a call's primary reads departed or dead here, this node serves the
 //! call, and the call's limiter set stays counted whether a copy of it is
-//! resident here or not. A resident copy refreshes itself; every other
+//! resident here or not. A resident copy refreshes itself on its turns (one
+//! its refresh timer sheds instead is marked by the next pass); every other
 //! counted Active body of the primary's backup partition is marked due on the
 //! worker's refresh batch once per refresh period, read from the body as it
 //! stands, so a call that ended here, or whose body is gone, is never
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use call::CallModelState;
+use tokio::time::Instant;
 
 use super::dead_verdict::peer_read_dead;
 use super::departure::peer_departed;
@@ -21,13 +23,16 @@ use crate::store::PartitionRole;
 /// How many bodies the pass reads between two pauses.
 const CHUNK: usize = 256;
 
-/// One pass per refresh period, the period read anew before each (the learnt
-/// lease moves it), until the task is aborted with the worker. A pass that
-/// panics is logged, and the next runs one period later.
+/// One pass per refresh period, each starting one period after the previous
+/// one started (at once when that pass ran longer), the period read anew
+/// before each (the learnt lease moves it), until the task is aborted with
+/// the worker. A pass that panics is logged, and the next runs as scheduled.
 pub(crate) async fn run(ctx: Arc<RouterCtx>) {
+    let mut started = Instant::now();
     loop {
         let period = ctx.limiter.refresh_period();
-        tokio::time::sleep(period).await;
+        tokio::time::sleep_until(started + period).await;
+        started = Instant::now();
         let mut running = AbortOnDrop(observe::spawn_keeping_node(pass(ctx.clone(), period)));
         if let Err(e) = (&mut running.0).await {
             if e.is_panic() {
@@ -54,11 +59,13 @@ async fn pass(ctx: Arc<RouterCtx>, period: Duration) {
         .collect();
     let chunks = u32::try_from(refs.len().div_ceil(CHUNK)).unwrap_or(u32::MAX);
     let pause = (period / 4).checked_div(chunks).unwrap_or_default();
-    for chunk in refs.chunks(CHUNK) {
+    for (i, chunk) in refs.chunks(CHUNK).enumerate() {
+        if i > 0 {
+            tokio::time::sleep(pause).await;
+        }
         for call_ref in chunk {
             refresh_unless_resident(&ctx, call_ref).await;
         }
-        tokio::time::sleep(pause).await;
     }
 }
 

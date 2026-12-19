@@ -144,14 +144,22 @@ over, and a takeover copy is shed with its timers once its transactions clear
 refresh period, the walk's marks spread over a quarter of the period, and
 marks due the set of every counted Active body with no copy resident there,
 read from the body as it stands. A body that ended, or left the store, is not
-marked, so no set is refreshed after its call's release. The first walk after
-the verdict leaves within one period of it, so the set's next refresh comes at
-most two periods and a quarter, two ticks and the verdict's own delay after
-the primary's last one (96 s at the defaults with a 3.6 s probe verdict),
-inside the lease of three periods. Residual: a primary read dead behind a partition that ends a
-call by its own timer releases the key, which the survivor's refresh
-re-registers one lease later, until the partition heals or the body's replica
-TTL ends the walk; the lease then frees the set.
+marked, so no set is refreshed after an end this node's store holds. Each walk
+starts one period after the previous one started, the first within one period
+of the verdict, so the set's next refresh comes at most two periods and a
+quarter, two ticks and the verdict's delay (the probe's, then the stream's
+confirmation) after the primary's last one: about 99 s at the defaults, inside
+the lease of three periods. A resident copy that its own refresh timer sheds
+is marked by the next walk, at most a period and a quarter later.
+
+Residual, the stale body: a call its primary ended, whose end never reached
+the backup (a primary read dead behind a cut, a write lost before the kill),
+reads Active there. The primary's release fences the key for one lease, then
+the walk's refresh re-creates the set; a release lost with the primary leaves
+the set counted throughout. Either way the set stays counted until the body
+leaves at its replica TTL: the reap discharges the ghost of a departed or
+not-ready primary, which releases the key, and evicts a ready primary's
+silently, after which the lease frees the set.
 
 ### Decision 8
 
