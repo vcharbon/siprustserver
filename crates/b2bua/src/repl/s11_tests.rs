@@ -646,8 +646,6 @@ async fn churn_during_reclaim_keeps_state_consistent() {
     }
 
     let started = std::time::Instant::now();
-    // Reclaim task: the state-level core of the bulk reclaim (`router::bulk_reclaim`) — scan pri:w0,
-    // then per-call lock + materialise each into the live serving map.
     let reclaim = {
         let state = state.clone();
         tokio::spawn(async move {

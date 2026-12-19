@@ -110,16 +110,17 @@ struct Inner {
     // alone would not help. If `seeded` bumps and `repl_reclaimed_total` ≈ the
     // held count, re-hydration is whole.
     repl_bootstrap_last_applied: AtomicU64,
-    // Reboot-reclaim completeness. Per the MOST RECENT bulk reclaim pass
-    // (`router::reclaim::park_one`, a park pass): `scanned` = bodies found in `pri:{self}` (the
-    // denominator — everything the bootstrap import made reclaimable on this
-    // node) and `materialized` = how many of those this pass freshly inserted
-    // into the live serving map, parked until armed. The per-reboot chain localises
-    // exactly where a rebooted primary's quiescent dialogs are lost: `(peer)
-    // repl_meta_backup` → `repl_bootstrap_last_applied` → `repl_reclaim_scanned`
-    // → `repl_reclaim_materialized`. `scanned ≪ peer meta_backup` ⇒ a
-    // bootstrap-import / forward-replication gap; `materialized ≪ scanned`
-    // (cumulatively, via `repl_reclaimed_total`) ⇒ a materialise gap.
+    /// Reboot-reclaim completeness. Per the MOST RECENT bulk reclaim park
+    /// pass (`router::reclaim::park_one`): `scanned` = bodies found in
+    /// `pri:{self}` (the denominator — everything the bootstrap import made
+    /// reclaimable on this node) and `materialized` = how many of those this
+    /// pass freshly inserted into the live serving map, parked until armed.
+    /// The per-reboot chain localises exactly where a rebooted primary's
+    /// quiescent dialogs are lost: `(peer) repl_meta_backup` →
+    /// `repl_bootstrap_last_applied` → `repl_reclaim_scanned` →
+    /// `repl_reclaim_materialized`. `scanned ≪ peer meta_backup` ⇒ a
+    /// bootstrap-import / forward-replication gap; `materialized ≪ scanned`
+    /// (cumulatively, via `repl_reclaimed_total`) ⇒ a materialise gap.
     repl_reclaim_scanned: AtomicU64,
     repl_reclaim_materialized: AtomicU64,
     // Memory-attribution gauges (sampled). `store_calls` is the TRUE live

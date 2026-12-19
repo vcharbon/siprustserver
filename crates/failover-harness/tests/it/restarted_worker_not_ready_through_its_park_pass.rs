@@ -70,7 +70,6 @@ async fn a_restarted_worker_reads_not_ready_until_its_park_pass_ends() {
     assert_eq!(proxy.health("b1"), Some(WorkerHealth::Alive));
     assert_eq!(proxy.health("b2"), Some(WorkerHealth::Alive));
 
-    // ── an answered call; its primary crashes and leaves the slice ──────────
     let (mut dialog, _bob_dialog, (pri, bak)) = answered(&fh, &alice, &bob, &proxy).await;
     let (primary, backup): (&mut ReplicatedB2buaSut, &ReplicatedB2buaSut) =
         if pri == "b1" { (&mut w_b1, &w_b2) } else { (&mut w_b2, &w_b1) };
@@ -86,7 +85,6 @@ async fn a_restarted_worker_reads_not_ready_until_its_park_pass_ends() {
     bob.receive_tolerating("ACK", &["OPTIONS"]).await;
     assert!(backup.serves(&call_ref), "{bak} took the call over on the re-INVITE: a takeover copy");
 
-    // ── the primary reboots, paced, and is published ────────────────────────
     let pace = fh.turn_points().router_pace().clone();
     pace.set(&pri, Pace::PerTurn(PER_TURN));
     fh.mark(&pri, None, "reboot", "restart empty at a new address, router paced");
@@ -101,7 +99,6 @@ async fn a_restarted_worker_reads_not_ready_until_its_park_pass_ends() {
     assert!(asked, "the restarted primary asks its bulk reclaim");
     assert_eq!(primary.metrics().repl_reclaim_scanned(), 0, "its park pass has not ended");
 
-    // ── the caller hangs up as the reclaim starts ───────────────────────────
     let mut bye = dialog.bye().await;
     let answers_at_ask = probe_answers(&fh, new_addr);
     let mut alive_mid_pass = false;
@@ -119,7 +116,6 @@ async fn a_restarted_worker_reads_not_ready_until_its_park_pass_ends() {
     );
     assert!(!alive_mid_pass, "the proxy reads the restarted primary alive before its pass ends");
 
-    // ── the BYE is served once; the primary reads ready after its pass ──────
     bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
     bye.expect_tolerating(200, &["OPTIONS"]).await;
     let byes_to_the_restarted =
