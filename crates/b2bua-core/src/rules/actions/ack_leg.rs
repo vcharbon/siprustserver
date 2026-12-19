@@ -147,7 +147,7 @@ impl ActionExecutor<'_> {
                 e.destination.clone(),
                 call::Repeated::request(r.method().as_str()),
             );
-            call::helpers::retain_emitted_ack(call, leg_id, retained, cseq);
+            call::helpers::retain_emitted_ack(call, leg_id, retained, cseq, self.now_ms);
             fx.outbound.push(e);
             // Retain the ACK branch so a retransmitted 2xx is re-ACKed on the
             // SAME transaction (§13.2.2.4 — `re-ack-retransmitted-2xx`).

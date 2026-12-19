@@ -37,6 +37,7 @@ use crate::turn_scope::TurnScope;
 pub(super) use held::release_untaken;
 use held::HeldCancel;
 pub(super) use rider::{behind_the_write, Rider};
+pub(super) use turn_entry::emit;
 use turn_entry::TurnEntry;
 
 /// How a landed turn persists the call and ends it.

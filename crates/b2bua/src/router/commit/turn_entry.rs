@@ -209,8 +209,14 @@ fn call_out(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
     }
 }
 
-/// Put the outbound SIP `eff` of `call` on the wire.
-async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEffect, now_ms: i64) {
+/// Put the outbound SIP `eff` of `call` on the wire, traced and counted.
+pub(in crate::router) async fn emit(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    call: &Call,
+    eff: &OutboundSipEffect,
+    now_ms: i64,
+) {
     let Some(dest) = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1) else {
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::Unaddressable);
         return;

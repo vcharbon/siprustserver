@@ -36,11 +36,11 @@
 //! 5. the residency insert through the store; a parking reclaim stops here,
 //!    the call parked unarmed until [`arm`] runs the rest;
 //! 6. `timers.restore`;
-//! 7. takeover only: each confirmed dialog's ACK of the 2xx its last INVITE
-//!    took, sent once ([`owed_acks`]): the dead node may never have sent it.
-//!    A reclaim sends none: its record may be behind what a takeover copy
-//!    sent (ADR-0055 §8), and a later copy of the 2xx draws the rules'
-//!    re-ACK (RFC 3261 §13.2.2.4);
+//! 7. takeover only: each dialog's ACK of the 2xx its last INVITE took, sent
+//!    again within 64·T1 of that 2xx ([`owed_acks`]): the dead node may never
+//!    have sent it. A reclaim sends none: its record may be behind what a
+//!    takeover copy sent (ADR-0055 §8), and a later copy of the 2xx draws the
+//!    rules' re-ACK (RFC 3261 §13.2.2.4);
 //! 8. **seed** — the in-flight transactions the record names, the answered
 //!    INVITEs whose 2xx it retains, every non-INVITE request record's client
 //!    and server halves ([`seeds::seeds_for`]) and every answered non-INVITE
@@ -73,6 +73,7 @@ mod received_request;
 mod rejected_dialled;
 mod seed_images;
 mod seeds;
+mod trigger;
 pub(in crate::router) use met_seeds::{answered_invite_seeds, dialled_invite_seeds};
 pub(in crate::router) use named_requests::names_request_in_flight;
 pub(in crate::router) use rejected_dialled::rejected_dialled_seeds;
@@ -81,6 +82,7 @@ pub(in crate::router) use seeds::{
     caller_invite_key, names_server_branch, names_unanswered_caller_invite, rejected_seed,
     relayed_server_key,
 };
+pub(in crate::router) use trigger::Trigger;
 #[cfg(test)]
 mod tests;
 
@@ -177,18 +179,18 @@ pub(super) async fn materialise(
     call_ref: &str,
     origin: Origin,
 ) -> Materialised {
-    materialise_after(ctx, call_ref, origin, false).await
+    materialise_after(ctx, call_ref, origin, Trigger::default()).await
 }
 
-/// [`materialise`], for a trigger that shows the caller took a final when
-/// `answered`: a request only a confirmed dialog carries. A takeover's seeds
-/// then re-send no provisional, which would follow that final (RFC 3261
-/// §13.3.1.1).
+/// [`materialise`], after the event `trigger` describes. A takeover whose
+/// trigger shows the caller took a final re-sends no provisional, which would
+/// follow that final (RFC 3261 §13.3.1.1); one a dialog's 2xx copy draws
+/// sends that dialog no ACK of its own ([`owed_acks`]).
 pub(super) async fn materialise_after(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     origin: Origin,
-    answered: bool,
+    trigger: Trigger,
 ) -> Materialised {
     if let Some(live) = ctx.state.peek(call_ref) {
         if let Origin::Park = origin {
@@ -263,7 +265,7 @@ pub(super) async fn materialise_after(
         ctx.metrics.bump_repl_reclaimed();
         return Materialised::Parked(call);
     }
-    let seeded = serve(ctx, call_ref, &call, now_ms, origin, answered).await;
+    let seeded = serve(ctx, call_ref, &call, now_ms, origin, &trigger).await;
     match origin {
         Origin::Takeover => {
             ctx.state.mark_takeover(call_ref);
@@ -297,7 +299,7 @@ pub(super) async fn materialise_after(
 /// ([`owed_acks`]), its transactions seeded, a sent request past its deadline
 /// settled as the timeout it drew, the requests it awaits answers to sent
 /// again on a turn of its own ([`super::resend`]). A reclaim's seeds, and a
-/// takeover's whose trigger shows the caller `answered`, re-send no
+/// takeover's whose `trigger` shows the caller answered, re-send no
 /// provisional ([`seeds::without_provisional`]). What the layer seeded, `None`
 /// when it could not be asked.
 async fn serve(
@@ -306,7 +308,7 @@ async fn serve(
     call: &Call,
     now_ms: i64,
     origin: Origin,
-    answered: bool,
+    trigger: &Trigger,
 ) -> Option<usize> {
     // The answer deadlines of the requests sent again are the re-send's to
     // arm: one already past would read the answer as lost first.
@@ -318,15 +320,13 @@ async fn serve(
         .cloned()
         .collect();
     ctx.timers.restore(timers, call_ref.to_string(), call.incarnation()).await;
-    if let Origin::Takeover = origin {
-        for ack in owed_acks::owed_acks(call) {
-            let _ = ctx.txn.send_raw(&ack.call_id, ack.datagram, ack.dest).await;
-        }
+    for ack in owed_acks::owed_acks(call, origin, now_ms, trigger) {
+        super::commit::emit(ctx, call_ref, call, &ack, now_ms).await;
     }
     let mut seeds = seeds::seeds_for(call, now_ms);
     seeds.extend(seeds::answered_seeds(call, now_ms));
     seeds.extend(rejected_dialled::rejected_dialled_seeds(call, now_ms));
-    if answered || !matches!(origin, Origin::Takeover) {
+    if trigger.answered() || !matches!(origin, Origin::Takeover) {
         seeds = seeds::without_provisional(seeds);
     }
     let seeded = ctx.txn.seed(call_ref, seeds).await.ok();
@@ -367,7 +367,7 @@ pub(super) async fn arm(
         );
         ctx.state.update_quiet(call.clone());
     }
-    let seeded = serve(ctx, call_ref, &call, now_ms, Origin::Reclaim, false).await;
+    let seeded = serve(ctx, call_ref, &call, now_ms, Origin::Reclaim, &Trigger::default()).await;
     Some((call, seeded))
 }
 

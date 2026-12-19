@@ -203,23 +203,32 @@ async fn a_late_forks_ack_and_bye_lost_with_the_primary_leave_the_takeover_in_or
     cluster.kill(&placement.primary, &placement.backup);
     held.release();
 
-    let mut seen = Vec::new();
-    while !seen.iter().any(|(m, _)| m == "BYE") {
-        assert!(seen.len() < 8, "the straggler's BYE reaches the callee: {seen:?}");
+    let mut bye_answered = false;
+    for _ in 0..8 {
         cluster.fh.advance(Duration::from_millis(100)).await;
         while let Some(scenario_harness::Inbound::Request(mut r)) = bob.take_queued_inbound().await
         {
-            let method = r.request().method().to_string();
-            seen.push((method.clone(), sip_message::sniff::to_tag(r.request().image())));
-            if method == "BYE" {
+            if r.request().method().as_str() == "BYE" {
                 r.respond(200, "OK").await;
+                bye_answered = true;
             }
         }
+        if bye_answered {
+            break;
+        }
     }
+    assert!(bye_answered, "the straggler's BYE reaches the callee");
+    let to_carol: Vec<String> = cluster
+        .fh
+        .sip_entries()
+        .into_iter()
+        .filter(|e| e.to == bob.addr() && sip_message::sniff::to_tag(&e.raw) == CAROL)
+        .map(|e| String::from_utf8_lossy(&e.raw).split(' ').next().unwrap_or("").to_string())
+        .collect();
     assert_eq!(
-        seen.first(),
-        Some(&("ACK".to_string(), CAROL.to_string())),
-        "the late fork's 2xx is acknowledged before its BYE: {seen:?}"
+        to_carol.first().map(String::as_str),
+        Some("ACK"),
+        "the late fork's 2xx is acknowledged before its BYE, on the wire: {to_carol:?}"
     );
 
     let mut bye = dialog.bye().await;

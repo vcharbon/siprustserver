@@ -170,25 +170,26 @@ final its record keeps, sent on Timer G from the seed until her ACK
 the latest provisional its record keeps, which a copy of her INVITE draws
 again (§13.3.1.1); a reliable one is left to its own ladder (RFC 3262 §3). A
 reclaim re-sends none: its record may be behind what the takeover copy sent
-her (§8). On a takeover each confirmed dialog's ACK of the 2xx its last INVITE
-took leaves once, ahead of every seed: the answerer may await it still, its
-2xx copies lost with the dead node until the proxy reads it dead, and a later
-request would reach it first (§13.2.2.4). A repeat is the answerer's to
-discard, R1's exception 4, a request sent again once; so is the rules' re-ACK
-of a 2xx copy that reaches the copy after the seed ACK. Two residuals stay,
-both bounded by the answerer's 2xx ladder (§13.3.1.4) and its end at 64·T1:
-a reclaim sends none, so a request that reaches it before any 2xx copy is
-relayed ahead of the ACK; and two turns applied unsent within one round trip, the
-second a BYE, leave the dialog ending, which sends none. At sync level off
-the record may be stale, so the seed ACK may follow a BYE the dead primary
-already sent; the answerer absorbs it in the dialog that BYE ended (R2). The
-final of a
-received non-INVITE request is kept on the record
-while its server transaction is Completed, Timer J from the final
-(§17.2.2), and seeded Completed on it, the final sent once at the seed: the
-record may hold it before the wire saw it, and a copy of the request that
-reaches the node serving the call draws it again, so the rules never read the
-copy as a new request (a second relay, a REFER read as glare). A CANCEL the
+her (§8). On a takeover the ACK of the 2xx each dialog's last INVITE took
+leaves ahead of every seed, a BYE's resend included, the dialog confirmed,
+ending on this side's BYE or let go as a late fork: the answerer may await it
+still, its 2xx copies lost with the dead node until the proxy reads it dead,
+and a later request would reach it first (§13.2.2.4). It leaves only within
+64·T1 of the turn that composed it, which the record dates, and never on the
+takeover a copy of that 2xx draws: the rules re-ACK that copy. The ACK of a
+2xx may be sent again by a worker that takes the call over, within 64·T1 of
+the 2xx; the callee absorbs it (RFC 3261 §13.3.1.4). One residual stays,
+bounded by the answerer's 2xx ladder and its end at 64·T1: a reclaim sends
+none, so a request that reaches it before any 2xx copy is relayed ahead of
+the ACK. At sync level off the record may be stale, so the owed ACK may
+follow a BYE the dead primary already sent; the answerer absorbs it in the
+dialog that BYE ended (R2). The final of a received non-INVITE request is
+kept on the record while its server transaction is Completed, Timer J from
+the final (§17.2.2), and seeded Completed on it, the final sent once at the
+seed: the record may hold it before the wire saw it, and a copy of the
+request that reaches the node serving the call draws it again, so the rules
+never read the copy as a new request (a second relay, a REFER read as
+glare). A CANCEL the
 record holds as sent for a dialled INVITE rides that INVITE's seed, held
 until a provisional: the seed sends the INVITE once, which the callee answers
 with its latest provisional, releasing the CANCEL, or with its final, which
