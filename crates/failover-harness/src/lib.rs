@@ -221,10 +221,30 @@ pub async fn assert_call_ended(
     assert_eq!(got, cdrs, "{call_ref}: expected {cdrs} CDR(s) ({why}); got {got}");
 }
 
-/// **High-level cluster invariant**: a terminated call left **no trace anywhere** —
-/// no node serves it and no node holds a replica body for it, so a later reboot
-/// cannot resurrect it and no per-call memory leaked. Reads
-/// [`ReplicatedB2buaSut::holds_any_trace`] + [`ReplicatedB2buaSut::memory_clean`].
+/// The longest a finished SIP transaction lingers before it ends: Timer D, H,
+/// J or L at 64·T1 (RFC 3261 §17, RFC 6026), T1 500 ms, and a step more.
+pub const TRANSACTION_LINGER: std::time::Duration = std::time::Duration::from_secs(33);
+
+/// Move the paused clock on, a step at a time and [`TRANSACTION_LINGER`] at
+/// most, until no node of `nodes` holds a SIP transaction: the transactions
+/// of a call that is over end by their own timers.
+pub async fn wait_out_transactions(nodes: &[&ReplicatedB2buaSut]) {
+    let step = std::time::Duration::from_millis(200);
+    let mut waited = std::time::Duration::ZERO;
+    while waited < TRANSACTION_LINGER && nodes.iter().any(|n| n.transactions() > 0) {
+        sip_clock::testkit::pump(step).await;
+        waited += step;
+    }
+}
+
+/// **High-level cluster invariant (R3)**: a terminated call left **nothing
+/// anywhere** — no node serves it or holds a replica body of it, so a later
+/// reboot cannot resurrect it; every node's per-call memory is clean and no
+/// call timer is armed. A copy counts as left until its lifetime ends it, so
+/// a test whose backup keeps a copy settles past that lifetime first. Reads
+/// [`ReplicatedB2buaSut::holds_any_trace`],
+/// [`memory_clean`](ReplicatedB2buaSut::memory_clean) and
+/// [`call_timers`](ReplicatedB2buaSut::call_timers).
 pub async fn assert_call_fully_released(nodes: &[&ReplicatedB2buaSut], call_ref: &str) {
     for n in nodes {
         assert!(
@@ -239,6 +259,7 @@ pub async fn assert_call_fully_released(nodes: &[&ReplicatedB2buaSut], call_ref:
             n.active_calls(),
             n.lock_count(),
         );
+        assert_eq!(n.call_timers(), 0, "node {} still holds call timers armed", n.ordinal());
     }
 }
 

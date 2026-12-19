@@ -199,6 +199,10 @@ pub struct NodeEndState {
     pub alive: bool,
     pub active_calls: usize,
     pub lock_count: usize,
+    /// The call timers the node holds armed.
+    pub call_timers: u64,
+    /// The SIP transactions the node holds, their RFC lingering waited out.
+    pub transactions: usize,
     pub residual_pri: Vec<String>,
     pub residual_bak: Vec<String>,
     /// The store entries the node's reaper sweep corrected.
@@ -215,6 +219,8 @@ impl NodeEndState {
             alive,
             active_calls: node.active_calls(),
             lock_count: node.lock_count(),
+            call_timers: node.call_timers(),
+            transactions: node.transactions(),
             residual_pri: node.scan_primary(primary_ord),
             residual_bak: node.scan_backed_up(primary_ord),
             store_reconciled: node.metrics().store_reconciled_total(),
@@ -234,9 +240,10 @@ pub struct TeardownSweep {
 }
 
 impl TeardownSweep {
-    /// Assert everything cleared: no held context on any alive node, the limiter
-    /// drained to zero, exactly one CDR written for the call, and no store
-    /// correction, poisoned lock or task restart met on the way.
+    /// Assert everything cleared: no held context, call timer or SIP
+    /// transaction on any alive node, the limiter drained to zero, exactly
+    /// one CDR written for the call, and no store correction, poisoned lock
+    /// or task restart met on the way.
     pub fn assert_clean(&self, cell: &str) {
         for n in &self.nodes {
             if !n.alive {
@@ -251,6 +258,16 @@ impl TeardownSweep {
                 n.lock_count, 0,
                 "[{cell}] node {} leaked {} per-call lock(s) after teardown (orphan-reject leak)",
                 n.ordinal, n.lock_count,
+            );
+            assert_eq!(
+                n.call_timers, 0,
+                "[{cell}] node {} still holds {} call timer(s) armed after teardown",
+                n.ordinal, n.call_timers,
+            );
+            assert_eq!(
+                n.transactions, 0,
+                "[{cell}] node {} still holds {} SIP transaction(s) after teardown",
+                n.ordinal, n.transactions,
             );
             assert!(
                 n.residual_pri.is_empty(),
@@ -459,24 +476,44 @@ mod tests {
         sweep.assert_clean("self");
     }
 
-    #[test]
-    #[should_panic(expected = "still holds")]
-    fn a_leaked_active_call_fails_the_sweep() {
-        let sweep = TeardownSweep {
-            nodes: vec![NodeEndState {
-                ordinal: "b1".into(),
-                alive: true,
-                active_calls: 1,
-                lock_count: 0,
-                residual_pri: vec![],
-                residual_bak: vec![],
-                store_reconciled: 0,
-            }],
-            cdr_count: 1,
-            limiter_total: 0,
-            shell_faults: 0,
+    /// A sweep of one alive node holding what `node` sets, one CDR written.
+    fn one_node(node: impl FnOnce(&mut NodeEndState)) -> TeardownSweep {
+        let mut end = NodeEndState {
+            ordinal: "b1".into(),
+            alive: true,
+            active_calls: 0,
+            lock_count: 0,
+            call_timers: 0,
+            transactions: 0,
+            residual_pri: vec![],
+            residual_bak: vec![],
+            store_reconciled: 0,
         };
-        sweep.assert_clean("self");
+        node(&mut end);
+        TeardownSweep { nodes: vec![end], cdr_count: 1, limiter_total: 0, shell_faults: 0 }
+    }
+
+    #[test]
+    fn a_node_holding_nothing_passes_the_sweep() {
+        one_node(|_| {}).assert_clean("self");
+    }
+
+    #[test]
+    #[should_panic(expected = "still holds 1 active call")]
+    fn a_leaked_active_call_fails_the_sweep() {
+        one_node(|n| n.active_calls = 1).assert_clean("self");
+    }
+
+    #[test]
+    #[should_panic(expected = "call timer(s) armed")]
+    fn a_leaked_call_timer_fails_the_sweep() {
+        one_node(|n| n.call_timers = 1).assert_clean("self");
+    }
+
+    #[test]
+    #[should_panic(expected = "SIP transaction(s)")]
+    fn a_transaction_left_fails_the_sweep() {
+        one_node(|n| n.transactions = 1).assert_clean("self");
     }
 
     #[test]

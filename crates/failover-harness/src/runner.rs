@@ -321,6 +321,7 @@ pub async fn run_cell(cell: Cell, inject: bool) -> (Observation, TeardownSweep) 
             break;
         }
     }
+    crate::wait_out_transactions(&[primary, backup]).await;
 
     let sweep = TeardownSweep {
         nodes: vec![

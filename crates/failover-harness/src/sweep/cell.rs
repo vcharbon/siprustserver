@@ -3,8 +3,10 @@
 //! holds nothing of it, and judged by the rows of the window table its
 //! measured tier opens (ADR-0055 §11). Every check panics: the RFC audit, the
 //! model invariants and the tier gate when the harness drops; here, the
-//! parties' verdict, no node holding anything of the call, no limiter set
-//! left, its CDR count and the shape's check of every CDR. A Guaranteed cell
+//! parties' verdict, every party's request answered, no node holding
+//! anything of the call (no copy, call timer or SIP transaction:
+//! [`crate::assert_call_fully_released`]), no limiter set left, its CDR count
+//! and the shape's check of every CDR. A Guaranteed cell
 //! fires no row, and the evidence rule ends none of its calls. A call whose
 //! caller had heard nothing at the strike may fail, with no CDR, only as a
 //! new call fails fast ([`new_call`]).
@@ -141,6 +143,7 @@ pub async fn run_cell(
     let mut call_ref: Option<String> = None;
     let mut settled = Duration::ZERO;
     let mut was_clear = false;
+    let mut unsettled = None;
     loop {
         tokio::select! {
             biased;
@@ -182,7 +185,11 @@ pub async fn run_cell(
                     && !answered
                     && !awaiting_ack
                     && !awaiting_answer;
-                if (quiet && was_clear) || settled >= SETTLE_BUDGET {
+                if quiet && was_clear {
+                    break;
+                }
+                if settled >= SETTLE_BUDGET {
+                    unsettled = unanswered(awaiting_answer, awaiting_ack);
                     break;
                 }
                 was_clear = quiet;
@@ -240,7 +247,7 @@ pub async fn run_cell(
     for fired in cluster.fh.fired_rows() {
         cell.fire(fired.row);
     }
-    let mut failures = Vec::new();
+    let mut failures: Vec<String> = unsettled.into_iter().collect();
     match (cut, struck) {
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
@@ -347,6 +354,17 @@ fn cut_facts(
             &living,
             cluster.node(&placement.primary).sip_addr(),
         ),
+    }
+}
+
+/// What a party still waited on when the settle budget ran out: a request
+/// with no final (R3: every request reaching a live worker draws one), or a
+/// final with no ACK. `None` when it waited on nothing.
+fn unanswered(awaiting_answer: bool, awaiting_ack: bool) -> Option<String> {
+    match (awaiting_answer, awaiting_ack) {
+        (true, _) => Some("a party's request drew no final within the settle budget".to_string()),
+        (false, true) => Some("a party's final drew no ACK within the settle budget".to_string()),
+        (false, false) => None,
     }
 }
 
