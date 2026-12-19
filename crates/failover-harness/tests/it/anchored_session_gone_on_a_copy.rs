@@ -61,6 +61,7 @@ async fn a_session_gone_on_a_node_holding_a_copy_is_dropped_and_the_call_lives_o
     assert!(released, "the call's end releases its session");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 

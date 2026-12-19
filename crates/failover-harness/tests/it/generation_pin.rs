@@ -277,6 +277,7 @@ async fn a_call_on_its_node_reads_its_generation_to_its_end() {
     hang_up(&cluster, [first, second], &alice, &bob).await;
     assert_eq!(missing(&cluster), 0, "every node held every generation pinned");
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -295,6 +296,7 @@ async fn a_call_taken_over_reads_its_generation_on_the_backup() {
     hang_up(&cluster, [first, second], &alice, &bob).await;
     assert_eq!(missing(&cluster), 0);
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -331,6 +333,7 @@ async fn a_call_handed_back_reads_its_generation_on_the_restarted_primary() {
     hang_up(&cluster, [first, second], &alice, &bob).await;
     assert_eq!(missing(&cluster), 0);
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -372,6 +375,7 @@ async fn a_call_of_a_drained_node_reads_its_generation_on_the_backup() {
     hang_up(&cluster, [first, second], &alice, &bob).await;
     assert_eq!(missing(&cluster), 0);
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 /// The caller's INFO on `live`, met by a node that does not hold its
@@ -408,6 +412,7 @@ async fn a_call_taken_over_by_a_node_lacking_its_generation_is_ended_cleanly() {
     let ended = first.call_ref.clone();
     hang_up_one(&cluster, second, &alice, &bob, ended).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 /// The caller hangs up `live`; the cluster forgets it and `ended`.
@@ -437,6 +442,7 @@ async fn a_node_given_no_source_ends_each_pinned_call_it_takes_over() {
     assert_eq!(backup.metrics().config_generation_missing_total(), 2, "each call, once");
     forgotten(&cluster, &[first.call_ref, second.call_ref], &alice, &bob).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 const PAI: &str = "P-Asserted-Identity";
@@ -498,6 +504,7 @@ async fn a_reasked_decision_dials_under_the_generation_the_call_pinned() {
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -533,6 +540,7 @@ async fn a_reask_under_a_generation_the_backup_lacks_refuses_the_caller() {
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 

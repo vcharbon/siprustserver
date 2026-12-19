@@ -102,6 +102,7 @@ async fn an_end_on_the_copy_of_a_confirmed_dead_primary_releases_the_session() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(relay.held(), Vec::<String>::new());
     assert_call_fully_released(&[backup], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -171,5 +172,6 @@ async fn an_end_deferred_before_the_verdict_releases_the_session_at_the_confirme
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(relay.held(), Vec::<String>::new());
     assert_call_fully_released(&[backup], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

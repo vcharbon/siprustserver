@@ -142,6 +142,7 @@ async fn replaced_at_once(name: &str, streams: Streams) -> Allocations {
     assert_eq!(total_cdrs_for(&nodes, &call_ref), 1, "exactly one CDR across the cluster");
     assert_call_fully_released(&nodes, &call_ref).await;
     let released = relay.released();
+    fh.tear_down().await;
     drop((replacement, proxy));
     Allocations { asked, released, consults }
 }

@@ -71,5 +71,6 @@ async fn a_birth_turn_stuck_inside_its_allocation_is_discharged_with_its_session
     assert_eq!(relay.asked().len(), 1, "no node asks the relay again");
     assert_eq!(relay.held(), Vec::<String>::new());
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

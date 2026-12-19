@@ -87,6 +87,7 @@ async fn a_survivor_resends_the_dialled_invite_naming_the_relay_as_it_left() {
     assert_eq!(relay.allocated().len(), 1, "the survivor asks the relay nothing");
     assert_eq!(relay.sessions().await, 0, "the call's end released the session");
     assert_call_fully_released(&[survivor_of(&pri_ord, &w_b1, &w_b2)], &call_ref).await;
+    fh.tear_down().await;
     relay.close().await;
     drop(proxy);
 }
