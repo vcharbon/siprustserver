@@ -1,7 +1,8 @@
 """The calls established when a window's fault began (budget `established`).
 
 A fault of a call-setup dependency must leave the calls already up whole: a
-call answered before the window's first `inject` and not ended at it is
+call answered before the window's strike (`Window.strike`, its last
+`inject`: the crash, not a delay set up before it) and not ended at it is
 established. Each one must end with no impact its budget does not allow (an
 in-dialog request failed, a cut, a stranded teardown, an unexpected ending
 after answer) and no CDR mismatch from the fault's start to the next
@@ -29,9 +30,9 @@ def established_row(
     w: Window, min_calls: int, records: Iterable[Json], hurts: Iterable[tuple[str, float]], until_ms: float
 ) -> Json:
     """The window's `established` row: the established calls, those an
-    unallowed impact hurt from the window's first inject to `until_ms` (the
+    unallowed impact hurt from the window's strike to `until_ms` (the
     next window's, or the end), the count, allowed none, and the finding."""
-    inject = w.first("inject")
+    inject = w.strike()
     hurt = {c for c, at in hurts if inject is not None and inject <= at < until_ms}
     calls: list[str] = []
     answered_before = False

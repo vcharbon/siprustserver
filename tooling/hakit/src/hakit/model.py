@@ -178,15 +178,15 @@ class CountAllowance:
     window's outage; `excess_ms` also allows every impact whose excess past
     the join's tolerance is at most that much; `unpublished` every missing
     CDR of a call that ended within the sink's in-flight span before the
-    window's strike, `unaccepted` every missing CDR of a call refused before
-    any provisional."""
+    window's strike, `unaccepted_s` every missing CDR of a call refused
+    before any 100 or provisional within that many seconds after it."""
 
     max_calls: int | None = 0
     max_seconds: float | None = None
     over_outage: bool = False
     excess_ms: float | None = None
     unpublished: bool = False
-    unaccepted: bool = False
+    unaccepted_s: float | None = None
 
     def allowed(self, cps: float, outage_s: float = 0.0) -> float:
         if self.max_calls is not None:
@@ -257,7 +257,7 @@ def _count_allowance(d: Json) -> CountAllowance:
         over_outage=jv.boolean(d, "over_outage"),
         excess_ms=jv.opt_number(d, "excess_ms"),
         unpublished=jv.boolean(d, "unpublished"),
-        unaccepted=jv.boolean(d, "unaccepted"),
+        unaccepted_s=jv.opt_number(d, "unaccepted_s"),
     )
 
 

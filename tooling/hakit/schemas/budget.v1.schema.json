@@ -236,12 +236,13 @@
         },
         "excess_ms": { "type": "number", "minimum": 0 },
         "unpublished": {
-          "description": "`missing` only: also allows every missing CDR of a call that ended from the profile's `cdr_in_flight_s` before the window's first inject to its last `injected`: a CDR the lost worker held unpublished (the HA guarantee's R1, exception 5).",
+          "description": "`missing` only: also allows every missing CDR of a call that ended from the profile's `cdr_in_flight_s` before the window's strike (its last inject) to the strike's `injected`: a CDR the lost worker held unpublished (the HA guarantee's R1, exception 5). Where the profile's `owner_check` read the call's proxy cookie, only a call whose primary is a struck pod; a call with no cookie read is allowed too, a residual its budget states.",
           "type": "boolean"
         },
-        "unaccepted": {
-          "description": "`missing` only: also allows every missing CDR of a call refused before any provisional reached its caller, a profile's `cdr_required` call: a new call refused by a worker that holds no record of it (its primary died before replicating it), which no worker writes a CDR for.",
-          "type": "boolean"
+        "unaccepted_s": {
+          "description": "`missing` only: also allows every missing CDR of a call refused before any 100 or provisional reached its caller (a profile's `cdr_required` call) within this many seconds after the window's strike: a new call refused by a worker that holds no record of it (its primary died before replicating it), which no worker writes a CDR for. The budget derives the span: the dead verdict, the backup's confirmation and the start bound, plus the retransmission that meets them.",
+          "type": "number",
+          "exclusiveMinimum": 0
         }
       },
       "if": { "properties": { "over_outage": { "const": true } }, "required": ["over_outage"] },

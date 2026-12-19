@@ -85,14 +85,22 @@ def _parted_at(r: Json, cdr: Json) -> float:
     return ended
 
 
+def accepted(r: Json) -> bool:
+    """Whether a worker accepted the call: its caller heard a 100 Trying or a
+    provisional. Past either the caller retransmits nothing, so a refusal it
+    then hears is that worker's own, which owes its CDR."""
+    return any(jv.opt_number(r, k) is not None for k in ("trying_at_ms", "first_provisional_at_ms"))
+
+
 def deduped(cdrs: list[Json]) -> tuple[list[Json], list[Json]]:
-    """The observations, in order, each byte-identical copy dropped and each
-    later CDR of a call's incarnation already seen set apart: two CDRs of one
-    incarnation are one call's (ADR-0055 §5), and the first is the one a
-    billing chain that removes duplicates by incarnation keeps. The kept
-    observations, and the set-apart repeats."""
+    """The observations, in order, each byte-identical copy dropped and the
+    second CDR of a call's incarnation set apart: a lost worker and its
+    backup write one each (ADR-0055 §5), and the first is the one a billing
+    chain that removes duplicates by incarnation keeps. A third is no
+    failover's and stays kept, a duplicate. The kept observations, and the
+    set-apart repeats."""
     seen: set[str] = set()
-    incarnations: set[tuple[str, str]] = set()
+    incarnations: dict[tuple[str, str], int] = {}
     kept: list[Json] = []
     repeats: list[Json] = []
     for c in cdrs:
@@ -104,11 +112,9 @@ def deduped(cdrs: list[Json]) -> tuple[list[Json], list[Json]]:
         if inc is None:
             kept.append(c)
             continue
-        if (jv.string(c, "call_id"), inc) in incarnations:
-            repeats.append(c)
-            continue
-        incarnations.add((jv.string(c, "call_id"), inc))
-        kept.append(c)
+        k = (jv.string(c, "call_id"), inc)
+        incarnations[k] = incarnations.get(k, 0) + 1
+        (repeats if incarnations[k] == 2 else kept).append(c)
     return kept, repeats
 
 
@@ -144,10 +150,7 @@ def join(
             if charge_missing and jv.opt_number(r, "answered_at_ms") is not None:
                 out.append(impact(stream, call_id, ended, MISSING, NO_CDR, started_ms=started))
             elif charge_missing and required(r):
-                # A 100 Trying is enough: past it the caller retransmits nothing, so a
-                # refusal it then hears is the worker's own, which owes its CDR.
-                heard = any(jv.opt_number(r, k) is not None for k in ("trying_at_ms", "first_provisional_at_ms"))
-                detail = NO_REQUIRED_CDR if heard else NO_UNACCEPTED_CDR
+                detail = NO_REQUIRED_CDR if accepted(r) else NO_UNACCEPTED_CDR
                 out.append(impact(stream, call_id, ended, MISSING, detail, started_ms=started))
             continue
         why = _compare(r, mine[0])

@@ -13,13 +13,15 @@ from hakit.readers.cli import COMPARE_EXIT, run
 from hakit.readers.compare import compare, side
 
 
-def verdict(run: str, cps: float, windows: list[tuple[str, list[tuple[str, float]]]]) -> Json:
+def verdict(run: str, cps: float, windows: list[tuple[str, list[tuple[str, float] | tuple[str, float, bool]]]]) -> Json:
+    """Rows `(class, count)` are findings; `(class, count, False)` allowed."""
     return {
         "run": run,
         "streams": [{"stream": "a", "start": "run", "cps": cps / 2}, {"stream": "b", "start": "run", "cps": cps / 2},
                     {"stream": "x", "start": "incident", "cps": 100}],
         "windows": [
-            {"event": f"{k:03d}-{inc}", "incidents": [inc], "impacts": [{"class": c, "count": n} for c, n in rows]}
+            {"event": f"{k:03d}-{inc}", "incidents": [inc],
+             "impacts": [{"class": r[0], "count": r[1], "finding": r[2] if len(r) > 2 else True} for r in rows]}
             for k, (inc, rows) in enumerate(windows, 1)
         ],
         "in_dialog": [],
@@ -28,7 +30,7 @@ def verdict(run: str, cps: float, windows: list[tuple[str, list[tuple[str, float
 
 HA = verdict("ha", 200, [
     ("kill_worker", [("setup_failed", 100), ("recovery", 9), ("established", 0)]),
-    ("kill_worker", [("setup_failed", 300), ("cdr_mismatch", 20)]),
+    ("kill_worker", [("setup_failed", 300), ("cdr_mismatch", 20), ("final_late", 40, False)]),
     ("pod_kill", [("call_cut", 999)]),
 ])  # fmt: skip
 BASE = verdict("base", 32, [("kill_worker", [("setup_failed", 64), ("call_cut", 96)])])
@@ -37,8 +39,23 @@ BASE = verdict("base", 32, [("kill_worker", [("setup_failed", 64), ("call_cut", 
 def test_each_class_is_read_per_window_in_seconds_of_the_offered_rate() -> None:
     ha = side(HA, "kill_worker")
     assert (ha.windows, ha.cps) == (2, 200)
-    assert ha.seconds == {"setup_failed": 1.0, "cdr_mismatch": 0.05}
+    assert ha.seconds == {"setup_failed": 1.0, "cdr_mismatch": 0.05, "final_late": 0.1}
     assert side(BASE, "kill_worker").seconds == {"setup_failed": 2.0, "call_cut": 3.0}
+
+
+def test_the_ha_side_leaves_out_the_allowed_rows_of_r1s_exceptions() -> None:
+    """A final answered on a retransmission is R1's exception 3, no loss;
+    a CDR mismatch past its allowance is a loss all the same."""
+    assert side(HA, "kill_worker", ha=True).seconds == {"setup_failed": 1.0, "cdr_mismatch": 0.05}
+
+
+def test_each_side_reads_per_share_of_the_struck_worker() -> None:
+    """One of three HA workers struck loses a third of the calls a cell of
+    two loses for the same loss per struck call."""
+    assert side(HA, "kill_worker", share=1 / 4).seconds["setup_failed"] == 4.0
+    lines, worse = compare(side(HA, "kill_worker", share=1 / 4, ha=True), side(BASE, "kill_worker", share=1 / 2))
+    assert "| setup_failed | 4.000 | 4.000 | yes |" in lines
+    assert worse == 1  # cdr_mismatch
 
 
 def test_an_in_dialog_impact_no_budget_took_counts_for_the_window_it_may_belong_to() -> None:
@@ -50,7 +67,7 @@ def test_an_in_dialog_impact_no_budget_took_counts_for_the_window_it_may_belong_
 
 
 def test_a_class_the_ha_run_loses_more_of_is_a_finding() -> None:
-    lines, worse = compare(side(HA, "kill_worker"), side(BASE, "kill_worker"))
+    lines, worse = compare(side(HA, "kill_worker", ha=True), side(BASE, "kill_worker"))
     assert worse == 1
     assert "| cdr_mismatch | 0.050 | 0.000 | no — FINDING |" in lines
     assert "| setup_failed | 1.000 | 2.000 | yes |" in lines
@@ -61,7 +78,9 @@ def test_a_run_without_a_window_of_the_incident_is_unread(tmp_path: Path) -> Non
         (tmp_path / name).mkdir()
         (tmp_path / name / "verdict.json").write_text(json.dumps(v))
 
-    args = argparse.Namespace(ha_run=tmp_path / "ha", baseline_run=tmp_path / "base", incident="force_delete")
+    args = argparse.Namespace(
+        ha_run=tmp_path / "ha", baseline_run=tmp_path / "base", incident="force_delete", ha_share=1.0, baseline_share=1.0
+    )
     assert run("compare", args, {}, FakeExecutor([])) == COMPARE_EXIT
     args.incident = "kill_worker"
     assert run("compare", args, {}, FakeExecutor([])) == 1

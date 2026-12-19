@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from kit import T0, paced, record, rejected
-from rundir import CONTENT, SCHEMAS, kill, run_dir
+from rundir import CONTENT, SCHEMAS, delay_then_kill, kill, run_dir
 
 from hakit import jsonval as jv
 from hakit.cdrjoin import join
@@ -500,6 +500,10 @@ def test_two_cdrs_of_one_incarnation_count_as_one_and_are_reported_apart(tmp_pat
     first = cdr("a", T0, 100, 30_000, incarnation="w0|a#1")
     second = cdr("a", T0, 100, 36_000, incarnation="w0|a#1")
     assert details([ANSWERED], [first, second]) == []
+    third = cdr("a", T0, 100, 42_000, incarnation="w0|a#1")
+    assert details([ANSWERED], [first, second, third]) == [("a", T0 + 30_000, "CDR 2 of the call")], (
+        "a failover leaves two CDRs of an incarnation; a third is a duplicate"
+    )
     assert details([ANSWERED], [first, cdr("a", T0, 100, 30_000, incarnation="w0|a#2")]) == [
         ("a", T0 + 30_000, "CDR 2 of the call")
     ]
@@ -516,14 +520,17 @@ def test_two_cdrs_of_one_incarnation_count_as_one_and_are_reported_apart(tmp_pat
     assert (v["status"], v["cdr_pairs"]) == ("pass", {"count": 1, "call_ids": ["a"]})
 
 
-def missing_rows(tmp_path: Path, records: list[Json], allowance: Json, in_flight_s: float = 6) -> list[tuple[object, ...]]:
-    """The `missing` row of a kill window at T0 + 100 s whose budget allows `allowance`."""
+def missing_rows(
+    tmp_path: Path, records: list[Json], allowance: Json, in_flight_s: float = 6, events: list[Json] | None = None
+) -> list[tuple[object, ...]]:
+    """The `missing` row of a kill window at T0 + 100 s (or of `events`, budget
+    `lost`) whose budget allows `allowance`."""
     budget: Json = {"schema": "budget.v1", "name": "lost", "description": "d", "cdr_mismatch": {"missing": allowance}}
     d = run_dir(
         tmp_path,
         [ANSWERED, *records],
         calls=len(records) + 1,
-        events=kill(1, T0 + 100_000, budget="lost"),
+        events=events if events is not None else kill(1, T0 + 100_000, budget="lost"),
         budgets=[budget],
         profile={
             "cdr_join": True,
@@ -553,13 +560,28 @@ def test_a_cdr_the_killed_worker_held_unpublished_is_allowed_and_one_of_a_call_e
     assert missing_rows(tmp_path / "none", [before], {"max_calls": 0}) == [(1, 0.0, True, ["before"])]
 
 
-def test_a_new_call_refused_before_any_provisional_owes_no_cdr_where_the_budget_says_so(tmp_path: Path) -> None:
-    """A bare 503 its caller heard before any provisional (a worker that holds
-    no record of the call refused it) has no CDR; one refused after a 100
-    Trying was accepted and owes its CDR."""
+def test_the_unpublished_span_ends_at_the_crash_of_a_staggered_event_not_at_its_first_fault(tmp_path: Path) -> None:
+    """A delay injected 75 s before the kill sets the stage; the worker's
+    unpublished CDRs are those of calls ended in flight before the kill."""
+    events = delay_then_kill(1, T0 + 25_000, T0 + 100_000, budget="lost")
+    near_kill = record("near_kill", T0 + 100_000 - 35_000)  # ended 5 s before the kill
+    near_delay = record("near_delay", T0 + 25_000 - 32_000)  # ended 2 s before the delay
+    assert missing_rows(tmp_path / "kill", [near_kill], {"unpublished": True}, events=events) == [(1, 1.0, False, ["near_kill"])]
+    assert missing_rows(tmp_path / "delay", [near_delay], {"unpublished": True}, events=events) == [
+        (1, 0.0, True, ["near_delay"])
+    ]
+
+
+def test_a_new_call_refused_before_any_provisional_owes_no_cdr_within_its_span_after_the_strike(tmp_path: Path) -> None:
+    """A bare 503 its caller heard before any 100 or provisional (a worker
+    that holds no record of the call refused it) within `unaccepted_s` of the
+    kill has no CDR; one refused after a 100 Trying was accepted and owes its
+    CDR, and so does a bare refusal past the span: no lost primary explains it."""
     unaccepted = record("bare", T0 + 101_000, "rejected", answered=None, provisional=None, code=503, reason="503", ended=200)
     accepted = rejected("tried", T0 + 101_000, 503, "503")
     accepted["first_provisional_at_ms"], accepted["trying_at_ms"] = None, T0 + 101_020
-    got = missing_rows(tmp_path / "both", [unaccepted, accepted], {"unaccepted": True})
+    late = record("late", T0 + 112_000, "rejected", answered=None, provisional=None, code=503, reason="503", ended=200)
+    got = missing_rows(tmp_path / "both", [unaccepted, accepted], {"unaccepted_s": 10})
     assert got == [(2, 1.0, True, ["bare", "tried"])]
-    assert missing_rows(tmp_path / "bare", [unaccepted], {"unaccepted": True}) == [(1, 1.0, False, ["bare"])]
+    assert missing_rows(tmp_path / "bare", [unaccepted], {"unaccepted_s": 10}) == [(1, 1.0, False, ["bare"])]
+    assert missing_rows(tmp_path / "late", [late], {"unaccepted_s": 10}) == [(1, 0.0, True, ["late"])]

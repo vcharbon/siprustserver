@@ -279,7 +279,7 @@ class Runner:
             if profile.end_check is not None:
                 self.say(f"hakit: end check in {profile.end_check.wait_s:g} s")
                 wait_until(self.clock.now_ms() + int(profile.end_check.wait_s * 1000))
-                end_check.collect(profile.end_check, self.vm, run_dir, self.clock.now_ms())
+                end_check.collect(profile.end_check, self.vm, self.lab, self.executor, run_dir, self.clock.now_ms())
         except BaseException:
             in_progress = live.event or live.off.current
             if in_progress is not None:

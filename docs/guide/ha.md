@@ -457,15 +457,16 @@ caused it and compares the total to a budget. Each budget names the rule it judg
 
 | Rule | What a cluster run judges |
 |---|---|
-| R1 | `worker-kill`: the calls up at the crash end whole (`established`); the only failed setups are the new calls of R6; a CDR is missing only for a call the dead worker ended within the sink's in-flight span before the crash (exception 5), two CDRs of one `incarnation` count once, and a CDR's end may lead the caller's by the retransmission of exception 3. The window's tier is read at the crash: `b2bua_repl_outbox_released_total{reason="capped"}`, `b2bua_repl_calls_unbacked`, `b2bua_repl_backup_shed_total` and the p99 of `b2bua_repl_round_trip_seconds` against 90 % of the sync cap. A kill under a replication delay that puts the round trip just inside that bound must read Guaranteed. |
+| R1 | `worker-kill`: the calls up at the crash end whole (`established`); the only failed setups are the new calls of R6; a CDR is missing only for a call the dead worker was primary for and ended within the sink's in-flight span before the crash (exception 5), two CDRs of one `incarnation` count once, and a CDR's end may lead the caller's by the retransmission of exception 3. The window's tier is read at the crash: `b2bua_repl_outbox_released_total{reason="capped"}`, `b2bua_repl_calls_unbacked` and `b2bua_repl_backup_shed_total` over the longest call's life, and the p99 of `b2bua_repl_round_trip_seconds` against 90 % of the sync cap over the last minute. The label is a reading; a kill under a replication delay that puts the round trip just inside that bound must read Guaranteed. |
 | R2 | `dependency-fault`: a partition or a dependency lost, the calls up at the fault end whole. |
-| R3 | The end check: after the last window, the longest call life, the copy lifetime and the reap, every worker reads 0 on `b2bua_active_calls` and `b2bua_repl_meta_backup`, and every limiter on its held calls. |
-| R4 | The owner check: an impact in a crash window on a call whose cookie (`w_pri`, `w_bak`) names neither struck worker is a finding. |
+| R3 | The end check: after the last window, the longest call life, the copy lifetime and the reap, every worker reads 0 on `b2bua_active_calls`, `b2bua_repl_meta_backup`, `b2bua_txn_active_transactions` and `b2bua_census_dialogs`, and every limiter on its held calls; a pod that reports nothing is a finding. |
+| R4 | The owner check: an impact in a crash window on a call whose cookie (`w_pri`, `w_bak`) names neither struck worker is a finding, and so is one whose INVITE the window's capture does not hold. |
 | R5 | `worker-drain`: the calls up at the drain end whole. |
 | R6 | `worker-kill`: a new call the crash meets ends unanswered or with a bare 503, never a provisional followed by nothing. |
 
 A run with no replication takes the same kill as a baseline: `hakit compare` reads the loss per
-class of both runs, and the replicated run must lose no more.
+class of both runs, per share of the traffic the struck worker carried, and the replicated run
+must lose no more, R1's exceptions aside.
 
 The sweep and its tiers are in
 [ADR-0055](../adr/0055-services-are-ha-blind.md) and

@@ -46,6 +46,22 @@ class Window:
     def last(self, phase: str) -> int | None:
         return max((p.at_ms for p in self.phases if p.phase == phase), default=None)
 
+    def strike(self) -> int | None:
+        """The window's strike: its last incident's `inject`, the fault its
+        calls met under every fault injected before it (a crash after the
+        delay that sets its stage); None for a window never injected."""
+        return self.last("inject")
+
+    def struck(self) -> int | None:
+        """The strike's own `injected` (the fault proven applied), else the
+        strike itself."""
+        strike = self.strike()
+        if strike is None:
+            return None
+        step = next(p.step for p in self.phases if p.phase == "inject" and p.at_ms == strike)
+        done = [p.at_ms for p in self.phases if p.phase == "injected" and p.step == step and p.at_ms >= strike]
+        return min(done, default=strike)
+
     def close_on_recovery(self, back_at_ms: list[float | None], limit_ms: int) -> None:
         """Close `settle_s` after the latest stream's return when it is after the
         probe's; at `limit_ms` (the maximum, or the next window's opening) when a

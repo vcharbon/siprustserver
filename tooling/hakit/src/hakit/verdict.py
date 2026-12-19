@@ -42,7 +42,7 @@ from .model import Budget, Shape, parse_budget, parse_catalog
 from .profile import Profile, Stream, parse_profile
 from .recovery import Sample, StreamSamples
 from .end_check import judged as judged_end_check
-from .owners import owner_check
+from .owners import owner_check, primary_struck, read_owners
 from .report_metrics import kept as kept_report_metrics
 from .tiers import kept as kept_tiers
 from .tiers import label as tier_label
@@ -324,6 +324,7 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
     found += cdr_found + class_found
 
     cps = {jv.string(s, "stream"): jv.number(s, "cps") for s in streams_doc}
+    owners_of = read_owners(run_dir, windows, set(profile.owner_check))
     judged = judge(
         windows,
         impacts,
@@ -335,6 +336,7 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         stall_of=lambda lat: stall_of(stalls, lat.stream, lat.at_ms - lat.ms, lat.at_ms),
         run_cps=sum(jv.number(s, "cps") for s in streams_doc if s.get("start", "run") == "run"),
         cdr_in_flight_ms=profile.cdr_in_flight_s * 1000,
+        primary_struck=primary_struck(owners_of),
     )
     for lat, st in judged.stalled:
         stalled[st].append(lat.call_id)
@@ -364,7 +366,9 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
     tier_reads = kept_tiers(run_dir)
     findings = len(judged.in_dialog) + len(judged.unattributed) + len(limiters)
     hurt = hurts(
-        impacts, cdr_impacts + class_impacts, excused_in_window(windows, budgets, profile.cdr_in_flight_s * 1000)
+        impacts,
+        cdr_impacts + class_impacts,
+        excused_in_window(windows, budgets, profile.cdr_in_flight_s * 1000, primary_struck(owners_of)),
     )
     for w in windows:
         recs, rec_rows = recovered.get(w.event, ([], []))
@@ -378,9 +382,9 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         row = None if tier is None else tier_row(tier)
         if row is not None:
             rows.append(row)
-        owned = owner_check(run_dir, w, windows, [*impacts, *cdr_impacts], set(profile.owner_check))
-        if owned is not None and owned[1] is not None:
-            rows.append(owned[1])
+        owned = owner_check(w, windows, [*impacts, *cdr_impacts], owners_of.get(w.event))
+        if owned is not None:
+            rows += owned[1]
         healed = w.last("healed")
         n = sum(1 for r in rows if r.get("finding") is True)
         findings += n

@@ -220,8 +220,8 @@ def _window(w: Json, dialog: dict[str, int]) -> list[str]:
         else:
             foreign = jv.objs(own, "foreign")
             out.append(
-                f"- owners (struck {struck}): {own['impacted']} impacted calls, {own['unknown']} without a cookie, "
-                f"{len(foreign)} listed owned elsewhere"
+                f"- owners (struck {struck}): {own['impacted']} impacted calls, {own['unknown']} not in the capture, "
+                f"{own['unrouted']} never routed, {len(foreign)} listed owned elsewhere"
             )
             out += [f"  - {f['call_id']} `{f['class']}` owned by {f['primary']}/{f['backup']}" for f in foreign]
     tier = jv.opt_obj(w, "tier")
@@ -248,6 +248,8 @@ def _end_check(v: Json) -> list[str]:
         else:
             state = ", ".join(f"{h['pod']} {float(str(h['value'])):g}{' (faulted, exempt)' if h['exempt'] else ''}" for h in held)
             state = state or "0 on every pod"
+            absent = jv.strings(g, "absent")
+            state += f"; no series on {', '.join(absent)}" if absent else ""
         out.append(f"- `{g['metric']}`: {state}{' — FINDING' if g['finding'] is True else ''}")
     return out
 

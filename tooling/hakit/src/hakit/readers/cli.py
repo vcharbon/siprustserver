@@ -70,6 +70,8 @@ def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
     p.add_argument("ha_run", type=Path)
     p.add_argument("baseline_run", type=Path)
     p.add_argument("--incident", required=True, help="the incident whose windows are compared")
+    p.add_argument("--ha-share", type=float, default=1.0, help="the struck worker's share of the HA run's traffic (1/3 of three)")
+    p.add_argument("--baseline-share", type=float, default=1.0, help="the struck worker's share of the baseline's traffic")
     p = sub.add_parser("ramp-table", help="the per-step table of a capacity ramp, its limits and CPU fit")
     p.add_argument("run_dir", type=Path)
     p.add_argument("--spec", type=Path, help="YAML of the worker pods, container, settle and p99 bound")
@@ -78,8 +80,8 @@ def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
 def run(cmd: str, args: argparse.Namespace, env: Mapping[str, str], executor: Executor) -> int:
     vm_url = env.get("HAKIT_VM_URL", "http://127.0.0.1:8428")
     if cmd == "compare":
-        ha = compare_side(read_verdict(Path(args.ha_run)), str(args.incident))
-        base = compare_side(read_verdict(Path(args.baseline_run)), str(args.incident))
+        ha = compare_side(read_verdict(Path(args.ha_run)), str(args.incident), float(args.ha_share), ha=True)
+        base = compare_side(read_verdict(Path(args.baseline_run)), str(args.incident), float(args.baseline_share))
         lines, worse = compare(ha, base)
         print("\n".join(lines))
         return COMPARE_EXIT if worse < 0 else (1 if worse else 0)

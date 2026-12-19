@@ -173,6 +173,8 @@ class ReportMetric:
     metric: str
     read: str
     degraded_above: float | None = None
+    # As a tier read, its own span up to the strike (None: the tier's).
+    lookback_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -185,10 +187,13 @@ class TierSpec:
 
 @dataclass(frozen=True)
 class ZeroGauge:
-    """A gauge every pod must read 0 once the load ended (end_check.py)."""
+    """A gauge every pod of `pods` (a label selector) must read 0 once the
+    load ended (end_check.py); a pod faulted within `exempt_faulted_s` of the
+    read is exempt."""
 
     metric: str
-    exempt_faulted: bool = False
+    pods: str
+    exempt_faulted_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -282,7 +287,10 @@ def _stream(d: Json, final_wait_s: float | None) -> Stream:
 
 def _report_metric(d: Json) -> ReportMetric:
     return ReportMetric(
-        metric=jv.string(d, "metric"), read=jv.string(d, "read"), degraded_above=jv.opt_number(d, "degraded_above")
+        metric=jv.string(d, "metric"),
+        read=jv.string(d, "read"),
+        degraded_above=jv.opt_number(d, "degraded_above"),
+        lookback_s=jv.opt_number(d, "lookback_s"),
     )
 
 
@@ -295,7 +303,9 @@ def _tier(d: Json | None) -> TierSpec | None:
 def _end_check(d: Json | None) -> EndCheck | None:
     if d is None:
         return None
-    zero = [ZeroGauge(jv.string(z, "metric"), jv.boolean(z, "exempt_faulted")) for z in jv.objs(d, "zero")]
+    zero = [
+        ZeroGauge(jv.string(z, "metric"), jv.string(z, "pods"), jv.opt_number(z, "exempt_faulted_s")) for z in jv.objs(d, "zero")
+    ]
     return EndCheck(wait_s=jv.number(d, "wait_s"), zero=zero)
 
 

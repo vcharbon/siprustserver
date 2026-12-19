@@ -68,6 +68,25 @@ def run_dir(
     return d
 
 
+def delay_then_kill(seq: int, delay_at: int, kill_at: int, budget: str = "worker-kill") -> list[Json]:
+    """The phases of one staggered event: a replication delay injected at
+    `delay_at`, then a worker killed at `kill_at` (the strike)."""
+    ev = f"{seq:03d}-net_delay"
+    return [
+        event_line(ev, "schedule", ["net_delay", "kill_worker"], budget, 40, 220),
+        phase_line(ev, "net_delay", "inject", delay_at),
+        phase_line(ev, "net_delay", "injected", delay_at + 100),
+        phase_line(ev, "kill_worker", "inject", kill_at),
+        phase_line(ev, "kill_worker", "injected", kill_at + 100),
+        phase_line(ev, "kill_worker", "heal", kill_at + 100),
+        phase_line(ev, "net_delay", "heal", kill_at + 200),
+        phase_line(ev, "net_delay", "healed", kill_at + 300),
+        phase_line(ev, "kill_worker", "healed", kill_at + 300),
+        phase_line(ev, "kill_worker", "recovered", kill_at + 5_000),
+        phase_line(ev, "net_delay", "recovered", kill_at + 5_000),
+    ]
+
+
 def kill(seq: int, at: int, failed: bool = False, budget: str = "worker-kill", recovered_after: int = 5_000) -> list[Json]:
     """The phases of one kill_worker event injected at `at`."""
     ev = f"{seq:03d}-kill_worker"

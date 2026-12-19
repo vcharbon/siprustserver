@@ -142,8 +142,10 @@ class SimulatedLab:
         if call.kind == "http" and "/api/v1/query" in call.url:
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(call.url).query).get("query", [""])[0]
             value = self.clock.now_ms() / 1000 if "timestamp(" in query else 0
-            body = f'{{"status":"success","data":{{"resultType":"vector","result":[{{"metric":{{}},"value":[0,"{value}"]}}]}}}}'
-            return HttpResult(200, body)
+            # A per-pod read answers for the pods every selector names.
+            labels: list[dict[str, str]] = [{"pod": f"p{i}"} for i in (0, 1, 2)] if "by (pod)" in query else [{}]
+            result = [{"metric": m, "value": [0, str(value)]} for m in labels]
+            return HttpResult(200, json.dumps({"status": "success", "data": {"resultType": "vector", "result": result}}))
         if call.kind == "http" and "/api/v1/export" in call.url:
             return HttpResult(200, self._export(call.url))
         return None

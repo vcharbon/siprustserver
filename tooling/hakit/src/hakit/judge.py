@@ -5,7 +5,8 @@ setup that ended after the window it was pending in, to that window, and is
 charged to the first budget entry that matches it; a key no entry names allows
 0. A counted impact (`cdr_mismatch` by kind, a product's class) is charged to
 its window's allowance for the class and kind, beside every impact its kind's
-per-impact allowances excuse (`excused`); a missing CDR whose call ended
+per-impact allowances excuse (`excused`, each anchored on the window's strike,
+its last inject); a missing CDR whose call ended
 just before a window opened, within the sink's in-flight span, belongs to that
 window. A counted impact outside every window of a call whose lifetime
 overlapped windows takes no budget: it carries those windows, like an
@@ -36,6 +37,14 @@ MAX_CALL_IDS = 50
 ALL_CALL_IDS = "all_call_ids"
 
 type StallOf = Callable[[SetupLatency], Stall | None]
+# Whether a window's struck pods include the call's primary: True or False
+# where the capture read the call's proxy cookie, None where it did not.
+type PrimaryStruck = Callable[[Window, str], bool | None]
+
+
+def no_owners(_w: Window, _call_id: str) -> bool | None:
+    """No cookie read: every call's owner unknown."""
+    return None
 
 
 @dataclass(frozen=True)
@@ -143,30 +152,54 @@ def outage_s(w: Window) -> float:
 
 def unpublished_span(w: Window, in_flight_ms: float) -> tuple[float, float] | None:
     """The span a missing CDR's call ended in when the worker a window lost
-    held it unpublished: the sink's in-flight span before the first inject,
-    up to the last `injected` (the strike); None for a window never injected."""
-    first, last = w.first("inject"), w.last("injected")
-    if first is None:
+    held it unpublished: the sink's in-flight span before the strike (the
+    last inject, the loss itself, not a fault that set its stage), up to the
+    strike's `injected`; None for a window never injected."""
+    strike, struck = w.strike(), w.struck()
+    if strike is None or struck is None:
         return None
-    return first - in_flight_ms, float(last if last is not None else first)
+    return strike - in_flight_ms, float(struck)
 
 
-def excused(a: CountAllowance, i: Impact, w: Window, in_flight_ms: float) -> bool:
+def unaccepted_span(w: Window, a: CountAllowance) -> tuple[float, float] | None:
+    """The span a refusal of a call its primary never wrote falls in: from the
+    strike, `unaccepted_s` long; None without either."""
+    strike = w.strike()
+    if strike is None or a.unaccepted_s is None:
+        return None
+    return float(strike), strike + a.unaccepted_s * 1000
+
+
+def _within(span: tuple[float, float] | None, at_ms: float) -> bool:
+    return span is not None and span[0] <= at_ms <= span[1]
+
+
+def excused(a: CountAllowance, i: Impact, w: Window, in_flight_ms: float, primary_struck: PrimaryStruck = no_owners) -> bool:
     """Whether a counted impact is within its kind's per-impact allowance: a
-    duration within `excess_ms`, a missing CDR `unpublished` or `unaccepted`
-    allows."""
+    duration within `excess_ms`; a missing CDR of a call ended in the
+    `unpublished` span whose primary was not read to be a survivor; one of a
+    call refused unheard (`NO_UNACCEPTED_CDR`) in the `unaccepted` span."""
     if a.excess_ms is not None and i.excess_ms <= a.excess_ms:
         return True
     if i.reason != MISSING:
         return False
-    if a.unaccepted and i.detail == NO_UNACCEPTED_CDR:
+    if i.detail == NO_UNACCEPTED_CDR and _within(unaccepted_span(w, a), i.at_ms):
         return True
-    span = unpublished_span(w, in_flight_ms) if a.unpublished else None
-    return span is not None and span[0] <= i.at_ms <= span[1]
+    if not a.unpublished or not _within(unpublished_span(w, in_flight_ms), i.at_ms):
+        return False
+    return primary_struck(w, i.call_id) is not False
 
 
 def _counted_allowance(
-    budget: Budget, cls: str, kind: str, items: Sequence[Impact], run_cps: float, outage: float, w: Window, in_flight_ms: float
+    budget: Budget,
+    cls: str,
+    kind: str,
+    items: Sequence[Impact],
+    run_cps: float,
+    outage: float,
+    w: Window,
+    in_flight_ms: float,
+    primary_struck: PrimaryStruck,
 ) -> float:
     """A counted class's allowance in a window; for a `cdr_mismatch` kind, its
     allowance plus every impact its per-impact allowances excuse."""
@@ -175,7 +208,7 @@ def _counted_allowance(
     a = budget.cdr_mismatch.get(kind)
     if a is None:
         return 0.0
-    return a.allowed(run_cps, outage) + sum(1 for i in items if excused(a, i, w, in_flight_ms))
+    return a.allowed(run_cps, outage) + sum(1 for i in items if excused(a, i, w, in_flight_ms, primary_struck))
 
 
 def _holding(windows: list[Window], at_ms: float) -> Window | None:
@@ -212,7 +245,7 @@ def _counted_window(windows: list[Window], imp: Impact, in_flight_ms: float) -> 
 
 
 def excused_in_window(
-    windows: list[Window], budgets: dict[str, Budget], in_flight_ms: float
+    windows: list[Window], budgets: dict[str, Budget], in_flight_ms: float, primary_struck: PrimaryStruck = no_owners
 ) -> Callable[[Impact], bool]:
     """Whether a counted impact is one its window's per-impact allowance
     excuses (`excused`); one outside every window is not."""
@@ -222,7 +255,7 @@ def excused_in_window(
         if w is None or i.cls != CDR_MISMATCH:
             return False
         a = budget_of(w, budgets).cdr_mismatch.get(i.reason or "")
-        return a is not None and excused(a, i, w, in_flight_ms)
+        return a is not None and excused(a, i, w, in_flight_ms, primary_struck)
 
     return check
 
@@ -247,11 +280,13 @@ def judge(
     stall_of: StallOf = lambda _lat: None,
     run_cps: float = 0.0,
     cdr_in_flight_ms: float = 0.0,
+    primary_struck: PrimaryStruck = no_owners,
 ) -> Judged:
     """`run_cps` is the summed offered rate of the streams that run for the
     whole load, the rate a counted allowance in seconds reads;
     `cdr_in_flight_ms` how long a CDR stays in the system under test's sink
-    after its call ends (the profile's `cdr_in_flight_s`)."""
+    after its call ends (the profile's `cdr_in_flight_s`); `primary_struck`
+    whether a window struck a call's primary, as its capture read it."""
     in_window: dict[str, list[Impact]] = defaultdict(list)
     dialog_in_window: dict[str, list[Impact]] = defaultdict(list)
     counted_in_window: dict[str, list[Impact]] = defaultdict(list)
@@ -346,7 +381,7 @@ def judge(
         for imp in counted_in_window.get(w.event, []):
             by_class[(imp.cls, imp.reason or "")].append(imp)
         for (cls, kind), items in sorted(by_class.items()):
-            allowed = _counted_allowance(budget, cls, kind, items, run_cps, out_s, w, cdr_in_flight_ms)
+            allowed = _counted_allowance(budget, cls, kind, items, run_cps, out_s, w, cdr_in_flight_ms, primary_struck)
             row = _row(cls, "", items, allowed, 0.0)
             if kind:
                 row["reason"] = kind

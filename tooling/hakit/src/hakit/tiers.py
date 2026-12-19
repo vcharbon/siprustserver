@@ -1,16 +1,18 @@
 """The tier of a window at its strike: Guaranteed or Degraded (docs/guide/ha.md,
 the three tiers).
 
-A worker's loss is read against the HA guarantee's R1 only when its calls
-were in the Guaranteed tier when it struck: every replication round trip in
-time, every call backed. The profile's `tier` names the series that tell
-(each read per pod over `lookback_s` up to the strike, the window's last
-`inject`) and the value past which a read makes the window Degraded. The
-runner reads them from VictoriaMetrics after the drain and keeps them in
-`tiers.json`, so a verdict recomputed later judges the same readings; the
-verdict labels each window whose budget states `tier: measured`, and a window
-whose event states `require_tier` and is not Guaranteed is a finding: its
-calls were not in the tier its rule holds.
+R1 holds for a worker's loss whose calls were in the Guaranteed tier when it
+struck: every replication round trip in time, every call backed since its
+start. The profile's `tier` names the series that tell, each read per pod
+over its own `lookback_s` (the tier's by default) up to the strike
+(`Window.strike`): a counter of calls left unbacked or shed over the longest
+call's life, since a call born unbacked is outside R1 for all of it; the
+round trip's quantile over a span of its own. A read past its
+`degraded_above` makes the window Degraded. The runner reads them from
+VictoriaMetrics after the drain and keeps them in `tiers.json`, so a verdict
+recomputed later judges the same readings. The label is a reading: the
+window's budget judges it either way, but where its event states
+`require_tier`, anything but Guaranteed is a finding.
 """
 
 from __future__ import annotations
@@ -31,13 +33,6 @@ FILE = "tiers.json"
 GUARANTEED, DEGRADED, UNREAD = "guaranteed", "degraded", "unread"
 
 
-def strike_ms(w: Window) -> int | None:
-    """The window's strike: its last incident's inject, the fault the calls
-    met under every fault injected before it."""
-    injects = [p.at_ms for p in w.phases if p.phase == "inject"]
-    return max(injects) if injects else None
-
-
 def collect(
     profile: Profile,
     windows: list[Window],
@@ -54,12 +49,14 @@ def collect(
     doc: Json = {}
     for w in windows:
         b = budgets.get(w.budget)
-        strike = strike_ms(w)
+        strike = w.strike()
         measured = (b is not None and b.tier_measured) or w.event in required
         if not measured or strike is None:
             continue
-        span_s = math.ceil(spec.lookback_s)
-        reads = [read_at(vm, m, span_s, strike / 1000) for m in spec.reads]
+        reads: list[Json] = []
+        for m in spec.reads:
+            span_s = math.ceil(m.lookback_s if m.lookback_s is not None else spec.lookback_s)
+            reads.append({**read_at(vm, m, span_s, strike / 1000), "lookback_s": span_s})
         doc[w.event] = {"strike_ms": strike, "reads": reads, "required": w.event in required}
     (run_dir / FILE).write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
 

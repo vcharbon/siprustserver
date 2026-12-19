@@ -72,14 +72,21 @@
           "minItems": 1,
           "items": {
             "allOf": [{ "$ref": "#/$defs/series_read" }],
-            "properties": { "degraded_above": { "type": "number" } },
+            "properties": {
+              "degraded_above": { "type": "number" },
+              "lookback_s": {
+                "description": "This read's span up to the strike, instead of the tier's: the longest call's life for a count of calls left unbacked or shed.",
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
             "unevaluatedProperties": false
           }
         }
       }
     },
     "owner_check": {
-      "description": "The incidents that crash workers, whose windows are checked against the HA guarantee's R4 (owners.py): every impacted call of such a window must have named a struck pod as its primary or backup in the proxy's cookie (`w_pri`, `w_bak`) on its INVITE in the window's capture. A call that did not is an `owner` impact, a finding; so is a window with impacted calls and no capture or no target.",
+      "description": "The incidents that crash workers, whose windows are checked against the HA guarantee's R4 (owners.py): every impacted call of such a window must have named a struck pod as its primary or backup in the proxy's cookie (`w_pri`, `w_bak`) on its INVITE in the window's capture. A call that did not is an `owner` impact, a finding; so is a call none of whose INVITEs the capture holds (sent before it began: the capture keeps no ring back to the longest call's start), and every impacted call of a window with no capture or no target. A call whose INVITEs the capture holds without a cookie was never routed to a worker: `unrouted`, reported only. Where it read a call's cookie, a budget's `missing.unpublished` excuses only a call whose primary was struck.",
       "type": "object",
       "additionalProperties": false,
       "required": ["incidents"],
@@ -88,7 +95,7 @@
       }
     },
     "end_check": {
-      "description": "What the system under test must hold once the load ended (the HA guarantee's R3, nothing is left behind): `wait_s` after the drain (past every call's end, the longest a trace may outlive it and its reap), each gauge of `zero` reads 0 on every pod. A pod holding more is a finding, but under `exempt_faulted` one a window of the run targeted, which is reported only; a gauge with no series is a finding too. Read from VictoriaMetrics and kept in `end-check.json`.",
+      "description": "What the system under test must hold once the load ended (the HA guarantee's R3, nothing is left behind): `wait_s` after the drain (past every call's end, the longest a trace may outlive it and its reap), each gauge of `zero` reads 0 on every pod its `pods` selector names at the read. A pod holding more is a finding, but under `exempt_faulted_s` one an incident of the run targeted and healed within that many seconds before the read, which is reported only; a pod of the selector with no series of the gauge is a finding too. Read from VictoriaMetrics and the API server, kept in `end-check.json`.",
       "type": "object",
       "additionalProperties": false,
       "required": ["wait_s", "zero"],
@@ -100,12 +107,18 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["metric"],
+            "required": ["metric", "pods"],
             "properties": {
               "metric": { "$ref": "#/$defs/series_read/properties/metric" },
-              "exempt_faulted": {
-                "description": "A pod a window of the run targeted holds its own fault's repair: what it holds is reported, not a finding.",
-                "type": "boolean"
+              "pods": {
+                "description": "The label selector of the pods that must report the gauge, listed at the read.",
+                "type": "string",
+                "minLength": 1
+              },
+              "exempt_faulted_s": {
+                "description": "A pod an incident targeted, healed at most this long before the read, may still hold its own fault's repair (a lease and the repair that follows it): what it holds is reported, not a finding.",
+                "type": "number",
+                "exclusiveMinimum": 0
               }
             }
           }

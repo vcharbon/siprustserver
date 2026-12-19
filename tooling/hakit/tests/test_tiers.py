@@ -5,6 +5,8 @@ event requires Guaranteed."""
 from __future__ import annotations
 
 import json
+import re
+import urllib.parse
 from pathlib import Path
 
 from kit import T0, record
@@ -16,7 +18,7 @@ from hakit.jsonval import Json
 from hakit.model import parse_budget
 from hakit.profile import parse_profile
 from hakit.summary import render
-from hakit.tiers import collect, strike_ms
+from hakit.tiers import collect
 from hakit.verdict import compute
 from hakit.vm import VictoriaMetrics
 from hakit.windows import build_windows
@@ -26,7 +28,7 @@ TIER: Json = {
     "lookback_s": 60,
     "reads": [
         {"metric": "sut_round_trip_seconds", "read": "p99", "degraded_above": 0.09},
-        {"metric": "sut_unbacked", "read": "max", "degraded_above": 0},
+        {"metric": "sut_unbacked", "read": "max", "degraded_above": 0, "lookback_s": 185},
         {"metric": "sut_shed_total", "read": "increase"},
     ],
 }
@@ -105,13 +107,16 @@ def test_collect_reads_up_to_the_last_inject_of_a_measured_window(tmp_path: Path
     d = run_dir(tmp_path, [record("ok", AT + 1_000)], calls=1, events=kill(1, AT), profile={"tier": TIER})
     profile = parse_profile(json.loads((d / "profile.json").read_text()))
     windows = build_windows([json.loads(ln) for ln in (d / "events.jsonl").read_text().splitlines()])
-    assert strike_ms(windows[0]) == AT
+    assert windows[0].strike() == AT
     budgets = {"worker-kill": parse_budget(MEASURED | {"name": "worker-kill"})}
     collect(profile, windows, budgets, set(), VictoriaMetrics(FakeExecutor([rule]), "http://vm"), d)
     doc = json.loads((d / "tiers.json").read_text())
     kept = doc["001-kill_worker"]
     assert (kept["strike_ms"], kept["required"]) == (AT, False)
     assert [r["pods"] for r in kept["reads"]] == [{}, {"w-0": 1.0}, {"w-0": 1.0}], "a NaN quantile is no observation"
+    assert [r["lookback_s"] for r in kept["reads"]] == [60, 185, 60], "a read's own span, else the tier's"
+    spans = [re.findall(r"\[(\d+)s\]", urllib.parse.unquote_plus(u)) for u in times]
+    assert spans == [["60"], ["185"], ["60"]]
     assert all(f"time={AT / 1000:g}" in u or f"time={AT / 1000}" in u for u in times)
 
 

@@ -10,12 +10,18 @@ description: >-
   call (R6: a new call fails fast, never a provisional followed by nothing),
   so each such setup ends unanswered or with a bare 503, its caller never
   having heard a provisional; it owes no CDR, since no worker holds its
-  record. A caller who heard a provisional and no final takes no allowance
-  here or in any budget (`silent_after_provisional`). Every other failed
-  setup is a finding. The calls up at the crash must end whole, at least 20
+  record. Such a refusal comes within 9.6 s of the crash: the backup confirms
+  the loss 5.6 s after it at the latest (the probe's 3.6 s and one connect
+  bound), and the start bound (4 s) has passed for every copy it then holds;
+  a refusal unheard later owes its CDR. A caller who heard a provisional and
+  no final takes no allowance here or in any budget
+  (`silent_after_provisional`). Every other failed setup is a finding. The calls up at the crash must end whole, at least 20
   of them (R1). A CDR the dead worker held unpublished is lost with it (R1,
-  exception 5): the calls ended within the sink's in-flight span before the
-  crash may miss theirs. A BYE or a callee's 2xx sent to the worker before
+  exception 5): the calls it was primary for, ended within the sink's
+  in-flight span before the crash, may miss theirs. Where the profile's
+  `owner_check` reads the proxy's cookie, a survivor's call is not excused;
+  elsewhere any call ended in that span is, a residual of a few calls a
+  second for 6 s. A BYE or a callee's 2xx sent to the worker before
   the proxy moves its traffic reaches the backup on its first retransmission
   past that instant, while the CDR holds the first send's instant (R1,
   exception 3). The probe's dead verdict comes 3.6 s after the death at the
@@ -25,7 +31,9 @@ description: >-
   past the join's own 1 s tolerance. A force-deleted pod leaves the slice at
   once: the same bound covers it, loosely. Any other CDR mismatch is a
   finding. The window is labelled with the tier its calls were in at the
-  crash, where the profile reads it: R1 holds for the Guaranteed tier.
+  crash, where the profile reads it: R1 holds for the Guaranteed tier. The
+  label is a reading, the counts above judge the window either way; only
+  an event that states `require_tier` makes another label a finding.
 tier: measured
 setup_failed:
   - { stream: "*", code: 0, reason: timeout, max_seconds: 2 }
@@ -37,7 +45,7 @@ established:
 cdr_mismatch:
   missing:
     unpublished: true
-    unaccepted: true
+    unaccepted_s: 9.6
   differs:
     max_calls: 0
     excess_ms: 7500

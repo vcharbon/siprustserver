@@ -139,15 +139,16 @@
             "items": { "$ref": "#/$defs/series_read" }
           },
           "owners": {
-            "description": "A window of the profile's `owner_check` incidents (the HA guarantee's R4): `struck` the pods they targeted, `impacted` the calls with an impact the window holds or left pending, `unknown` those whose INVITE carried no cookie in the window's capture, `foreign` (at most 20 listed) those whose cookie named no struck pod, each an `owner` impact, a finding. `unread`: no capture or no target; with an impacted call, an `owner` impact of reason `unread`, a finding.",
+            "description": "A window of the profile's `owner_check` incidents (the HA guarantee's R4): `struck` the pods they targeted, `impacted` the calls with an impact the window holds or left pending, `unknown` those with no INVITE in the window's capture, `unrouted` those whose INVITEs carried no cookie (never routed to a worker, reported only), `foreign` (at most 20 listed) those whose cookie named no struck pod. `unread`: no capture or no target, every impacted call unknown. Each foreign, unknown or unread call counts in an `owner` impact of that reason, a finding.",
             "type": "object",
             "additionalProperties": false,
-            "required": ["struck", "unread", "impacted", "unknown", "foreign"],
+            "required": ["struck", "unread", "impacted", "unknown", "unrouted", "foreign"],
             "properties": {
               "struck": { "type": "array", "items": { "type": "string" } },
               "unread": { "type": "boolean" },
               "impacted": { "type": "integer" },
               "unknown": { "type": "integer" },
+              "unrouted": { "type": "integer" },
               "foreign": {
                 "type": "array",
                 "items": {
@@ -182,7 +183,7 @@
       }
     },
     "end_check": {
-      "description": "The profile's `end_check` (the HA guarantee's R3): each gauge read on every pod `wait_s` after the drain. `held` lists every pod above 0, `exempt` a pod a window of the run targeted when the gauge exempts it. Each held pod that is not exempt, and each gauge unread or with no series, is a finding counted in `findings`.",
+      "description": "The profile's `end_check` (the HA guarantee's R3): each gauge read on every pod `wait_s` after the drain. `held` lists every pod above 0, `exempt` a pod an incident targeted and healed within the gauge's `exempt_faulted_s` before the read; `absent` the pods its selector named at the read with no series of the gauge. A gauge with a held pod not exempt, an absent pod, no series or an error is a finding, counted in `findings`.",
       "type": "object",
       "additionalProperties": false,
       "required": ["read_at_ms", "gauges", "findings"],
@@ -193,10 +194,11 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["metric", "pods", "held", "finding"],
+            "required": ["metric", "pods", "held", "absent", "finding"],
             "properties": {
               "metric": { "type": "string" },
               "pods": { "type": "object", "additionalProperties": { "type": "number" } },
+              "absent": { "type": "array", "items": { "type": "string" } },
               "held": {
                 "type": "array",
                 "items": {
@@ -358,6 +360,7 @@
         "metric": { "type": "string" },
         "read": { "enum": ["increase", "max", "p50", "p99"] },
         "degraded_above": { "type": "number" },
+        "lookback_s": { "type": "number" },
         "pods": { "type": "object", "additionalProperties": { "type": "number" } },
         "error": { "type": "string" }
       }
