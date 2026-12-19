@@ -794,6 +794,31 @@ class Report(Case):
         self.assertIn("# a (shell): 2 sites in 1 files", out)
         self.assertIn("crates/a/src/lib.rs 2\n", out)
 
+    EXEMPT = ("pub fn f() {}\n"
+              "#[expect(\n    clippy::disallowed_methods,\n    reason = \"the WHO start\"\n)]\n"
+              "pub fn start() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
+              "#[expect(clippy::indexing_slicing, reason = \"bounded above\")]\n"
+              "pub fn first(v: &[u8; 2]) -> u8 {\n    v[0]\n}\n")
+
+    def test_report_lists_each_reasoned_expect_of_a_listed_method_in_a_tiered_or_paused_crate(self):
+        ws = Workspace()
+        self.addCleanup(ws.tmp.cleanup)
+        ws.crate("a", "shell", lib=self.EXEMPT.replace("WHO", "shell's"))
+        ws.crate("b", lib=self.EXEMPT.replace("WHO", "paused member's"), clock="paused")
+        ws.crate("c", lib=self.EXEMPT.replace("WHO", "free member's"))
+        ws.write("crates/a/tests/it.rs", self.EXEMPT.replace("WHO", "test's"))
+        ws.write("panic-sites.allow", HEADER)
+        ws.commit()
+        rc, out = self.check(ws, [], "--report")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("# expect crates/a/src/lib.rs:2 clippy::disallowed_methods: "
+                      "the shell's start\n", out)
+        self.assertIn("# expect crates/b/src/lib.rs:2 clippy::disallowed_methods: "
+                      "the paused member's start\n", out)
+        self.assertNotIn("free member's", out)
+        self.assertNotIn("test's", out)
+        self.assertNotIn("bounded above", out)
+
 
 @unittest.skipUnless(shutil.which("cargo"), "no cargo")
 class RealPass(Case):
