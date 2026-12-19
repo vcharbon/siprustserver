@@ -2,8 +2,8 @@
 //! turn of the router loop: no single task poll parks, and no turn arms, more
 //! than a slice of the partition, and work the loop takes between two batches
 //! is served at once.
-//! A request reaching a call whose batch has not run yet finds the call
-//! parked ahead of its batch, and the whole partition still ends parked, then
+//! A request reaching a call whose batch has not run yet is served on the
+//! call reclaimed on demand, and the whole partition still ends parked, then
 //! armed.
 
 use std::net::SocketAddr;
@@ -195,11 +195,20 @@ impl TurnProbe for HoldTurn {
     }
 }
 
+/// The caller's BYE of `call` ([`caller_bye`]) sent to our Contact: its
+/// Request-URI names the call.
+fn caller_bye_to_our_contact(call: &call::Call) -> Vec<u8> {
+    let bye = String::from_utf8(caller_bye(call)).expect("a UTF-8 BYE");
+    let call_ref = crate::stack_identity::encode_param(&call.call_ref);
+    let contact = format!("sip:b2bua@127.0.0.2:5080;callRef={call_ref}");
+    bye.replacen("sip:b2bua@127.0.0.2:5080", &contact, 1).into_bytes()
+}
+
 /// The caller of the partition's last call in `callRef` order hangs up as
-/// the reclaim starts: her BYE names no `callRef` of ours and reaches the
-/// router behind the reclaim command. It is answered and the call ends while
-/// the rest of the partition still waits for its batches; the rest is then
-/// parked and armed whole.
+/// the reclaim starts: her BYE, sent to our Contact, reaches the router behind
+/// the reclaim command. The call is reclaimed on demand, the BYE answered and
+/// the call ended while the rest of the partition still waits for its
+/// batches; the rest is then parked and armed whole.
 #[tokio::test(start_paused = true)]
 async fn a_request_to_a_call_not_parked_yet_is_served_between_batches() {
     let (go, held) = watch::channel(false);
@@ -216,7 +225,8 @@ async fn a_request_to_a_call_not_parked_yet_is_served_between_batches() {
     hold.armed.store(true, Ordering::SeqCst);
     send(&n, ReplCommand::ReclaimAll);
     sip_clock::testkit::settle().await;
-    caller.send_to(&caller_bye(last), SocketAddr::from(NODE_SIP_ADDR)).await.unwrap();
+    let bye = caller_bye_to_our_contact(last);
+    caller.send_to(&bye, SocketAddr::from(NODE_SIP_ADDR)).await.unwrap();
     tokio::time::sleep(Duration::from_millis(5)).await;
     assert_eq!(ctx.state.active_count(), 0, "the router is held on the reclaim command");
 

@@ -159,8 +159,8 @@ impl Inbox {
                     biased;
                     ev = next_on_lane(keepalive) => Next::Keepalive(ev),
                     next = others => next,
-                    ev = next_on_lane(unattributed) => Next::Unattributed(ev),
                     () = batch => Next::Work(Work::BulkBatch),
+                    ev = next_on_lane(unattributed) => Next::Unattributed(ev),
                     () = tick => Next::Tick,
                 }
             } else {
