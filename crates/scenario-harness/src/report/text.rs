@@ -132,7 +132,6 @@ pub fn render(
     let base_ts = entries.iter().map(|e| e.sent_ms as i64).min().unwrap_or(0);
     let mut files = BTreeMap::new();
 
-    // Global view — the SHARED unified renderer over the run's doc.
     files.insert(format!("{scenario_name}.global.txt"), seq_report::render_global_txt(doc));
 
     // Per-service views — the HTTP exchanges each recorded service took, on the

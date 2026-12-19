@@ -80,8 +80,6 @@ pub fn normalize(doc: &SeqDoc, role_map: &HashMap<String, String>) -> SeqDoc {
     let resolve =
         |id: &str| -> String { role_map.get(id).cloned().unwrap_or_else(|| role_of_lane_id(id)) };
 
-    // Lanes an HTTP or media row references and no other row does leave with
-    // the rows.
     let dropped_only = dropped_plane_lanes(doc);
 
     // Lanes → roles, order-preserving, deduplicated on the resolved role.

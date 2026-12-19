@@ -268,9 +268,6 @@ impl RunnerEnv {
         // The worker's identifier generator, keyed from the OS RNG once: the
         // core's, and the To-tag secret of its refusals.
         let id_gen = Arc::new(entropy::keyed_id_gen()?);
-        // The worker's one answer and memo for refused new INVITEs, shared by
-        // the brake of each home's socket and, through `deps`, the core's
-        // transaction layer: sized for every socket's queue.
         let refusals = Refusals::new(
             self.retry_after_base_sec,
             self.retry_after_jitter_sec,
@@ -374,9 +371,6 @@ impl RunnerEnv {
             udp_metrics,
             id_gen,
             refusals,
-            // The shared registry, built BEFORE any deps so components a runner
-            // constructs pre-spawn (notably CDR writers) record into the SAME
-            // registry the core exports at `/metrics`.
             metrics: B2buaMetrics::new(),
             clock,
             metrics_sa,

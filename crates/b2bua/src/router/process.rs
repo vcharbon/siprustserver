@@ -272,8 +272,6 @@ pub(super) async fn process(
             Err(Missing) if call.state == CallModelState::Active => {
                 Handled::Missing(Box::new(call))
             }
-            // The limiter-refresh timer marks the call due on the worker's refresh
-            // batch outside the rule chain; the call never waits on the limiter.
             _ if fired(event, &TimerType::LimiterRefresh) => {
                 let before = call.clone();
                 let limiter = &ctx.limiter;
