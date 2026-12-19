@@ -13,6 +13,7 @@ mod stateful_proxy;
 
 mod a_returned_primary_serves_its_dialogs;
 mod abandoned_callee_via_lb;
+mod ack_sent_again_once;
 mod answer_lost;
 mod answer_lost_with_primary_no_answer;
 mod answer_through_a_misreading_proxy;

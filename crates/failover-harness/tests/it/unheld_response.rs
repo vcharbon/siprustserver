@@ -15,6 +15,7 @@ use failover_harness::{
 use scenario_harness::callflow::ANSWER_SDP;
 use sip_message::generators::InDialogMethod;
 
+use crate::ack_sent_again_once::forward_an_ack_sent_again_once;
 use crate::call_terminate_on_backup::{establish, OFFER};
 
 /// How long the replication between the two nodes takes to settle.
@@ -131,6 +132,7 @@ async fn a_487_failed_over_is_acked_at_the_hop_its_invite_took() {
     let mut bye = bob_dialog.bye().await;
     hop.forward_request(addr(LB)).await;
     alice.receive("BYE").await.respond(200, "OK").await;
+    forward_an_ack_sent_again_once(&fh, &hop, addr(BOB)).await;
     hop.forward_response(addr(BOB)).await;
     bye.expect(200).await;
     round.expect(487).await;
@@ -214,6 +216,7 @@ async fn acked_at_the_hop_across_instances(name: &str, final_via: Instance, ack_
     let mut bye = bob_dialog.bye().await;
     hop.forward_request(addr(LB)).await;
     alice.receive("BYE").await.respond(200, "OK").await;
+    forward_an_ack_sent_again_once(&fh, &hop, addr(BOB)).await;
     hop.forward_response(addr(BOB)).await;
     bye.expect(200).await;
     round.expect(487).await;

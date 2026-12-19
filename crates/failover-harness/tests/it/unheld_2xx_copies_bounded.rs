@@ -166,7 +166,7 @@ async fn a_vanished_calls_2xx_repeated_on_every_ack_draws_bounded_acks_and_one_b
     let mut lost = lose_a_round("unheld-2xx-copies-bounded-vanished").await;
     lost.at_bob.respond(200, "OK").with_sdp(REANSWER).await;
     let answer = last_invite_2xx(&lost.fh, lost.bob.addr());
-    lost.bob.receive("ACK").await;
+    lost.next_ack().await;
     lost.taken_over_once("the callee's 200");
     lost.ended_on_both_legs().await;
     lost.fh.strike(failover_harness::Incident::PrimaryKilled);

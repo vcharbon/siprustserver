@@ -173,8 +173,14 @@ reclaim re-sends none: its record may be behind what the takeover copy sent
 her (§8). On a takeover each confirmed dialog's ACK of the 2xx its last INVITE
 took leaves once, ahead of every seed: the answerer may await it still, its
 2xx copies lost with the dead node until the proxy reads it dead, and a later
-request would reach it first (§13.2.2.4); a repeat is the answerer's to
-discard, and a reclaim sends none. The final of a received non-INVITE request is kept on the record
+request would reach it first (§13.2.2.4). A repeat is the answerer's to
+discard, R1's exception 4, a request sent again once; so is the rules' re-ACK
+of a 2xx copy that reaches the copy after the seed ACK. Two residuals stay,
+both bounded by the answerer's 2xx ladder (§13.3.1.4) and its end at 64·T1:
+a reclaim sends none, so a request that reaches it before any 2xx copy is
+relayed ahead of the ACK; and two turns applied unsent within one round trip, the
+second a BYE, leave the dialog ending, which sends none. The final of a
+received non-INVITE request is kept on the record
 while its server transaction is Completed, Timer J from the final
 (§17.2.2), and seeded Completed on it, the final sent once at the seed: the
 record may hold it before the wire saw it, and a copy of the request that

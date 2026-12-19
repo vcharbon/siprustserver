@@ -24,6 +24,7 @@ use std::time::Duration;
 use failover_harness::{FailoverHarness, PartitionRole, ProxySut, ReplicatedB2buaSut};
 use scenario_harness::agent::{Agent, Dialog, ServerTxn};
 
+use crate::ack_sent_again_once::receive_past_an_ack_sent_again_once;
 use crate::departure_support::kill_announced;
 use crate::inflight_resend::{
     bring_up, establish, reboot_and_reclaim, settle_to_one_cdr, split_mut, survivor_of,
@@ -131,6 +132,12 @@ impl LostRound {
         self.at_bob.request().cseq().seq()
     }
 
+    /// The next ACK reaching the callee past the one the takeover's seed sent
+    /// again: the ACK of the record's last round, which the dead node sent.
+    pub(crate) async fn next_ack(&self) -> ServerTxn {
+        receive_past_an_ack_sent_again_once(&self.fh, &self.bob, "ACK").await
+    }
+
     /// The survivor ends the call: the callee's BYE, numbered past the lost
     /// round, and the caller's, both answered 200.
     pub(crate) async fn ended_on_both_legs(&mut self) {
@@ -175,7 +182,7 @@ async fn a_round_answered_2xx_before_it_replicated_is_acknowledged_and_the_call_
         .rfind(|e| e.from == lost.bob.addr() && e.opens_with("SIP/2.0 200"))
         .map(|e| (e.raw, e.to))
         .expect("the callee's 200 is on the wire");
-    let ack = lost.bob.receive("ACK").await;
+    let ack = lost.next_ack().await;
     assert_eq!(
         ack.request().cseq().seq(),
         lost.round_cseq(),
@@ -216,7 +223,7 @@ async fn a_round_refused_before_it_replicated_is_acknowledged_and_the_call_ended
     let mut lost = lose_a_round("reinvite-round-refused-not-yet-replicated").await;
 
     lost.at_bob.respond(488, "Not Acceptable Here").await;
-    let ack = lost.bob.receive("ACK").await;
+    let ack = lost.next_ack().await;
     assert_eq!(ack.request().cseq().seq(), lost.round_cseq(), "the ACK names the round");
     assert_eq!(
         ack.request().top_via().branch(),

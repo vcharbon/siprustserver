@@ -31,6 +31,7 @@ use sip_message::generators::InDialogMethod;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipMessage, SipParser};
 
+use crate::ack_sent_again_once::drain_tu_past_an_ack_sent_again_once;
 use crate::answer_lost::kill_serving_node_answer_lost;
 use crate::departure_support::bring_up_reactive;
 use crate::inflight_resend::{
@@ -54,10 +55,14 @@ const RESEND_AT: Duration = Duration::from_millis(3 * 500);
 /// first copy `first` received: the same transaction, its branch (RFC 3261
 /// §17.2.3), which the callee's transaction layer absorbs, repeating the
 /// final it answered the dead node with (§17.2.2). Nothing new reaches the
-/// callee's transaction user.
+/// callee's transaction user but the takeover's ACK sent again, once.
 pub(crate) async fn callee_repeats_its_final(fh: &FailoverHarness, uas: &Agent, first: &ServerTxn) {
     fh.advance(T1 + Duration::from_millis(100)).await;
-    assert_eq!(uas.drain_tu().await, 0, "the callee's transaction layer absorbs the copy");
+    assert_eq!(
+        drain_tu_past_an_ack_sent_again_once(fh, uas).await,
+        0,
+        "the callee's transaction layer absorbs the copy; its ACK sent again, once, aside"
+    );
     let method = first.request().method().clone();
     let branch = first.request().top_via().branch().map(str::to_string);
     let parser = CustomParser::new();

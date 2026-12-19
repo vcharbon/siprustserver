@@ -54,7 +54,8 @@ list.
 3. An answer on the sender's retransmission, when the answer died with the worker.
 4. A request whose answer died with the worker, sent again, once. This holds for SIP peers and
    for outside services (the decision backend, the limiter): they must accept a repeat
-   (ADR-0039).
+   (ADR-0039). The ACK of a 2xx, which has no answer, is sent again once by the worker that
+   takes the call over.
 5. One CDR, or two with the same `incarnation`. A CDR that the dead worker had not published is
    lost.
 6. The B2BUA's own keepalive OPTIONS may shift when the call changes serving worker. After a
