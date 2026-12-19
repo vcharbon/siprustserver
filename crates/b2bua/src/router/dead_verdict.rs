@@ -93,10 +93,9 @@ pub(crate) struct VerdictBook {
     pending: Mutex<HashMap<String, Pending>>,
     /// The workers whose verdict acted, each with its latest.
     acted: Mutex<HashMap<String, Acted>>,
-    /// The held foreign INVITE copies taken in again once their worker's
-    /// death was confirmed, by Call-ID and top Via branch, each with when it
-    /// was first received here, until the router takes it in
-    /// ([`reentered_receipt`]).
+    /// The foreign INVITE copies taken in again ([`take_in_again`]), by
+    /// Call-ID and top Via branch, each with when it was first received here,
+    /// until the router takes it in ([`reentered_receipt`]).
     receipts: Mutex<HashMap<(String, String), Instant>>,
 }
 
@@ -235,8 +234,16 @@ pub(super) enum Refuted {
     DroppedAsForeign { received: Instant },
 }
 
+/// Send the foreign INVITE copy `event`, first received here at `received`,
+/// back to the router, which takes it in again judged from `received`.
+pub(super) fn take_in_again(ctx: &RouterCtx, event: CallEvent, received: Instant) {
+    ctx.dead_verdicts.note_receipt(&event, received);
+    let _ = ctx.reentry_tx.send(event);
+}
+
 /// When the foreign INVITE copy `event`, taken in again once its worker's
-/// death was confirmed, was first received here; forgotten once read.
+/// death was confirmed or its start bound passed, was first received here;
+/// forgotten once read.
 pub(super) fn reentered_receipt(ctx: &RouterCtx, event: &CallEvent) -> Option<Instant> {
     let key = receipt_key(event)?;
     locked(&ctx.dead_verdicts.receipts, DEAD_VERDICTS).remove(&key)
@@ -419,10 +426,14 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
             if confirmed {
                 act(&task_ctx, &ordinal, told, generation, run);
                 for Routed { event, refuted } in held {
-                    if let Refuted::DroppedAsForeign { received } = refuted {
-                        task_ctx.dead_verdicts.note_receipt(&event, received);
+                    match refuted {
+                        Refuted::DroppedAsForeign { received } => {
+                            take_in_again(&task_ctx, event, received);
+                        }
+                        Refuted::Left => {
+                            let _ = task_ctx.reentry_tx.send(event);
+                        }
                     }
-                    let _ = task_ctx.reentry_tx.send(event);
                 }
                 return;
             }

@@ -69,7 +69,7 @@ pub(super) async fn take(
     }
     let unstartable = received + ctx.config.call_start_bound();
     if Instant::now() < unstartable {
-        take_again_at(ctx, event, primary, received, unstartable);
+        take_again_at(ctx, event, received, unstartable);
         return;
     }
     super::admit::refuse_unborn(ctx, req, *src, Refusal::PrimaryDead).await;
@@ -89,19 +89,13 @@ fn reads_gone(ctx: &RouterCtx, primary: &str) -> bool {
         || ctx.peer_streams.as_ref().is_some_and(|s| s.is_departed(primary))
 }
 
-/// Judge the copy `event` carries again at `at`, its transaction left
-/// unanswered until then.
-fn take_again_at(
-    ctx: &Arc<RouterCtx>,
-    event: &CallEvent,
-    primary: &str,
-    received: Instant,
-    at: Instant,
-) {
-    let (task_ctx, event, primary) = (ctx.clone(), event.clone(), primary.to_string());
+/// Take the copy `event` carries, first received here at `received`, in
+/// again at `at`, its transaction left unanswered until then.
+fn take_again_at(ctx: &Arc<RouterCtx>, event: &CallEvent, received: Instant, at: Instant) {
+    let (task_ctx, event) = (ctx.clone(), event.clone());
     let task = observe::spawn_keeping_node(async move {
         tokio::time::sleep_until(at).await;
-        take(&task_ctx, &event, &primary, received).await;
+        super::dead_verdict::take_in_again(&task_ctx, event, received);
     });
     ctx.dispatcher.track(task.abort_handle());
 }
