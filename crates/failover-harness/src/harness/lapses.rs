@@ -1,7 +1,9 @@
 //! R3's limiter clause at the end of a run: a call's set is released at its
-//! end, never left to the limiter's lease, unless no copy of the call
-//! survived the owner the run lost, or a known defect, named by the decision
-//! that owns its correction, leaves an exact count of calls to the lease.
+//! end, never left to the limiter's lease, unless no surviving copy knows the
+//! call ended (none survived the owner the run lost, or the end was lost with
+//! the primary outside the Guaranteed tier: the lease frees it, as without
+//! HA), or a known defect, named by the decision that owns its correction,
+//! leaves an exact count of calls to the lease.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -19,8 +21,9 @@ pub struct OwnedLapses {
 /// What a run allows the limiter's lease to free.
 #[derive(Default)]
 pub(super) struct Lapses {
-    /// No copy of a call the run lost survived: the lease is its release.
-    copyless: AtomicBool,
+    /// No surviving copy knows a call the run lost ended: the lease is its
+    /// release.
+    unknown_end: AtomicBool,
     owned: Mutex<Option<OwnedLapses>>,
 }
 
@@ -28,7 +31,7 @@ impl Lapses {
     /// Why `lapsed` calls whose set the lease freed break R3; `None` when
     /// the run allows them.
     pub(super) fn breach(&self, lapsed: u64) -> Option<String> {
-        if self.copyless.load(Ordering::SeqCst) {
+        if self.unknown_end.load(Ordering::SeqCst) {
             return None;
         }
         let owned = *self.owned.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -49,12 +52,14 @@ impl Lapses {
 }
 
 impl FailoverHarness {
-    /// The run lost a call of which no copy survived: an unbacked worker's
-    /// death, or a primary that died before any backup applied a write of
-    /// the call. The limiter's lease may then free sets by the teardown; a
-    /// surviving copy owes its call's release.
-    pub fn lost_a_call_with_no_copy(&self) {
-        self.harness.remains.lapses.copyless.store(true, Ordering::SeqCst);
+    /// The run lost a call no surviving copy knows ended: no copy survived
+    /// (an unbacked worker's death, a primary that died before any backup
+    /// applied a write of the call), or, outside the Guaranteed tier, the
+    /// call ended through a primary that died with the end's write
+    /// unreplicated. The limiter's lease may then free sets by the teardown,
+    /// as without HA (R2); a copy that knows the end owes its call's release.
+    pub fn lost_a_call_no_copy_knows_ended(&self) {
+        self.harness.remains.lapses.unknown_end.store(true, Ordering::SeqCst);
     }
 
     /// A known defect leaves exactly `owned.calls` of the run's calls to the

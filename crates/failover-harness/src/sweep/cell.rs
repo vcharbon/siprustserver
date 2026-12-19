@@ -6,7 +6,8 @@
 //! parties' verdict, every party's request answered, no node holding
 //! anything of the call (no copy, call timer or SIP transaction:
 //! [`crate::assert_call_fully_released`]), no limiter set left, none freed
-//! by its lease while a copy of the call survived, nothing of any call on any
+//! by its lease while a copy that knows the call ended survived
+//! ([`end_known`]), nothing of any call on any
 //! worker past the copy lifetime
 //! ([`crate::FailoverHarness::tear_down`]), its CDR count
 //! and the shape's check of every CDR. A Guaranteed cell
@@ -14,6 +15,7 @@
 //! caller had heard nothing at the strike may fail, with no CDR, only as a
 //! new call fails fast ([`new_call`]).
 
+use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -24,9 +26,11 @@ use scenario_harness::actor::{
     run_actor_scenario_observed, ObservedState, ScenarioVerdict, StateInner,
 };
 use scenario_harness::realcall::CallCtx;
+use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 
 use super::aftermath::Aftermath;
+use super::end_known::{self, Survival};
 use super::parties::{self, Parties, ALICE};
 use super::uncut::Observed;
 use super::window::{self, Windows};
@@ -271,8 +275,15 @@ pub async fn run_cell(
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
             let facts = cut_facts(&cluster, &placement, cut, &turns, dead);
-            if !a_copy_survived(cut.incident, dead) {
-                cluster.fh.lost_a_call_with_no_copy();
+            let survival = Survival {
+                incident: cut.incident,
+                tier: cell.tier,
+                dead,
+                a_survivor_saw_the_end: a_survivor_saw_the_end(&cluster, primary_addr, struck_ms),
+                lapsed_while_up: lease_freed_while_up > 0,
+            };
+            if end_known::no_copy_knows_the_end(&survival) {
+                cluster.fh.lost_a_call_no_copy_knows_ended();
             }
             if !verdict.is_success() {
                 match outcome_row(strike, level, &facts, &verdict, &obs) {
@@ -400,13 +411,26 @@ fn cut_facts(
     }
 }
 
-/// Whether a copy of the call outlived the owner `incident` killed: no
-/// primary died, or a backup applied a write of the dead primary's `dead`
-/// turns. Where none did, the limiter's lease alone frees the call's set
-/// (R3).
-fn a_copy_survived(incident: Incident, dead: &[Turn]) -> bool {
-    let primary_died = incident.kills_the_primary() || incident.loses_the_call();
-    !primary_died || dead.iter().any(|t| t.applied)
+/// Whether a worker other than the primary at `primary_addr`, a rebooted
+/// primary at its new address included, sent a message that ends the call
+/// after the strike, the last datagram before it sent at `struck_ms`: a BYE
+/// or a CANCEL, a 2xx to one, or a final of 300 or more to an INVITE but a
+/// 481. Such a survivor knows the call ended; one that answers the call's
+/// end 481 does not.
+fn a_survivor_saw_the_end(cluster: &Cluster, primary_addr: SocketAddr, struck_ms: u64) -> bool {
+    let living: Vec<_> =
+        cluster.workers.iter().map(|w| w.sip_addr()).filter(|a| *a != primary_addr).collect();
+    let capture = CaptureIndex::new(cluster.fh.sip_entries());
+    let saw = capture.iter().any(|(_, e, m)| {
+        let ending = matches!(m.cseq_method, Method::Bye | Method::Cancel);
+        let ends = match m.status() {
+            None => ending,
+            Some(status) if ending => (200..300).contains(&status),
+            Some(status) => m.cseq_method == Method::Invite && status >= 300 && status != 481,
+        };
+        e.sent_ms > struck_ms && living.contains(&e.from) && ends
+    });
+    saw
 }
 
 /// What a party gave up at 64·T1 (R3: every request reaching a live worker

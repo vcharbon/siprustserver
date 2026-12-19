@@ -32,6 +32,7 @@ mod aftermath;
 mod answered;
 pub mod catalogue;
 mod cell;
+mod end_known;
 mod new_call;
 mod parties;
 mod ratchet;

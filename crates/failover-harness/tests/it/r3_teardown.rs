@@ -1,6 +1,6 @@
 //! The R3 teardown every run ends with fails a run that leaves something of
 //! a call behind: a call still up, a limiter set still held or freed by its
-//! lease while a copy of its call survived, or no teardown.
+//! lease while a copy that knows its call ended survived, or no teardown.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -96,12 +96,12 @@ async fn a_set_freed_by_its_lease_fails_the_teardown() {
     cluster.fh.tear_down().await;
 }
 
-/// A set the lease freed, its call lost with no copy: the lease is its only
-/// release.
+/// A set the lease freed, its call lost with no copy that knows it ended:
+/// the lease is its only release.
 #[tokio::test(start_paused = true)]
-async fn a_set_freed_by_its_lease_passes_when_no_copy_of_its_call_survived() {
+async fn a_set_freed_by_its_lease_passes_when_no_copy_knows_its_call_ended() {
     let cluster = lapsed_set("r3-set-lapsed-no-copy").await;
-    cluster.fh.lost_a_call_with_no_copy();
+    cluster.fh.lost_a_call_no_copy_knows_ended();
     cluster.fh.tear_down().await;
 }
 

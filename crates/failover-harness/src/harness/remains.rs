@@ -124,7 +124,7 @@ impl FailoverHarness {
     /// **R3 at the end of a run**, called once its calls are over. Within
     /// [`TRANSACTION_LINGER`] no living worker holds a call and every
     /// watched limiter is back at zero, no set freed by its lease unless the
-    /// run [lost a call with no copy](Self::lost_a_call_with_no_copy) or
+    /// run [lost a call no copy knows ended](Self::lost_a_call_no_copy_knows_ended) or
     /// [declared a known defect's lapses](Self::lapses_owned_by); then,
     /// past the longest copy lifetime
     /// (reboot budget and one replica reap), no living worker holds anything
