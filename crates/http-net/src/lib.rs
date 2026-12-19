@@ -83,5 +83,5 @@ pub use settings::ClientSettings;
 pub use transport::RealHttpNetwork;
 pub use transport::{
     peer, AddressedClient, BindError, HttpAnswer, HttpClient, HttpError, HttpRequest, HttpResponse,
-    HttpServerHandle, HttpService, HttpTransport, Receipt, MAX_BODY_BYTES,
+    HttpServerHandle, HttpService, HttpTransport, Receipt, Refusal, ServerLimits, MAX_BODY_BYTES,
 };

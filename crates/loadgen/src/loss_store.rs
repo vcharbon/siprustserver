@@ -313,3 +313,6 @@ mod tests;
 
 #[cfg(test)]
 mod lane_losses_tests;
+
+#[cfg(test)]
+mod mux_tests;

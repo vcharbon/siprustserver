@@ -37,11 +37,11 @@ pub(super) async fn in_dialog_store_fault_gate(
     call_ref: &str,
     now_ms: i64,
 ) -> bool {
-    if let CallEvent::Sip { message, src, .. } = event {
+    if let CallEvent::Sip { message, src, home, .. } = event {
         if let SipMessage::Request(req) = message.as_ref() {
             if ctx.store_faults.check(StoreFaultPoint::LiveInDialog).is_err() {
                 let resident = ctx.state.peek(call_ref);
-                refuse_on_store_fault(ctx, req, *src, resident.as_ref()).await;
+                refuse_on_store_fault(ctx, req, (*src, *home), resident.as_ref()).await;
                 return true;
             }
         }
@@ -84,13 +84,14 @@ pub(super) async fn in_dialog_store_fault_gate(
 }
 
 /// Fail an in-dialog request CLOSED on a store fault (ADR-0023): 500 through
-/// its server transaction, an ACK dropped unanswered (RFC 3261 §17). Never the
-/// 481 of a lookup miss: the dialog may exist, the store cannot say. A call
-/// still resident (`resident`) states its headers on the refusal.
+/// its server transaction, from the home at place `home` it arrived on from
+/// `src`, an ACK dropped unanswered (RFC 3261 §17). Never the 481 of a lookup
+/// miss: the dialog may exist, the store cannot say. A call still resident
+/// (`resident`) states its headers on the refusal.
 pub(super) async fn refuse_on_store_fault(
     ctx: &RouterCtx,
     req: &sip_message::SipRequest,
-    src: SocketAddr,
+    (src, home): (SocketAddr, u8),
     resident: Option<&Call>,
 ) {
     // A request whose lines no response can echo draws none.
@@ -103,8 +104,10 @@ pub(super) async fn refuse_on_store_fault(
                 let detail = format!("stated header: {skipped}");
                 crate::model_invariants::stated_text_skipped(&ctx.metrics, call, &detail);
             }
+            ctx.rewrite_answer(call, req, src, &mut resp);
         }
-        let _ = ctx.txn.send_response(resp, super::reply_to::reply_to(req, src)).await;
+        let dest = super::reply_to::reply_to(req, src);
+        let _ = ctx.txn.send_response_on(resp, dest, sip_txn::HomeId::new(home)).await;
     }
     ctx.metrics.bump_store_fault_rejected();
 }

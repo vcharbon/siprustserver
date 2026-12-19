@@ -3,7 +3,9 @@
 //! resolution (a copy of the INVITE of a call whose park a bulk reclaim
 //! deferred included, [`DeferredParks`]; an event resolving to no call goes
 //! to [`super::unroutable`]; another primary's copy of an initial INVITE is
-//! dropped, held or answered the bare 503, [`super::foreign_copy`]), a
+//! dropped, held or answered the bare 503, [`super::foreign_copy`]; a request
+//! or an unmatched response on another home than its dialog's leg is refused,
+//! its call untouched, [`super::wrong_home`]), a
 //! new INVITE's router rungs of the admission ladder ([`super::admit`]), then
 //! the offer of the event's [`Turn`] to its call's queue under its dispatch
 //! class ([`crate::dispatch::class`]). The router acts on the offer: an
@@ -108,10 +110,10 @@ pub(super) async fn on_event(
     // Out-of-dialog OPTIONS keepalive: self-report readiness (ADR-0011 X6) on
     // its two axes (ADR-0050 §2), read by the front proxy's health probe, and
     // take the proxy's dead verdicts it carries (ADR-0050 §3).
-    if let CallEvent::Sip { message, src, .. } = &event {
+    if let CallEvent::Sip { message, src, home, .. } = &event {
         if let SipMessage::Request(req) = message.as_ref() {
             if req.method() == "OPTIONS" && req.to().tag().is_none() {
-                answer_keepalive(ctx, req, *src).await;
+                answer_keepalive(ctx, req, (*src, *home)).await;
                 return;
             }
         }
@@ -159,6 +161,9 @@ pub(super) async fn on_event(
             return;
         }
     };
+    if super::wrong_home::refused(ctx, (&event, matched_client_txn), &res, &call_ref).await {
+        return;
+    }
     attach_arrival(ctx, &event, &call_ref).await;
 
     // ── Setup-CANCEL mark ──────────────────────────────────────────────
@@ -199,13 +204,13 @@ pub(super) async fn on_event(
     // run with no await between them.
     let mut unborn = None;
     if class.is_new_call() {
-        if let CallEvent::Sip { message, src, .. } = &event {
+        if let CallEvent::Sip { message, src, home, .. } = &event {
             if let SipMessage::Request(req) = message.as_ref() {
                 if !res.deferred_copy && admit::absorbs_retransmission(ctx, &call_ref, req).await {
                     return;
                 }
                 if !res.deferred_copy && !admit::is_copy(ctx, &call_ref, req) {
-                    match admit::admit(ctx, &call_ref, req, *src, class).await {
+                    match admit::admit(ctx, &call_ref, req, (*src, *home), class).await {
                         Some(hold) => unborn = Some(hold),
                         None => return,
                     }
@@ -247,7 +252,7 @@ pub(super) async fn on_event(
             ctx.state.retain_setup_cancelled(&call_ref, |cseq| ctx.unborn.holds(&call_ref, cseq));
         }
         let admitted = item.unborn.is_some();
-        OwedAnswer::of(ctx).render(&item.event, why, owed, admitted).await;
+        OwedAnswer::on(ctx, &call_ref).render(&item.event, why, owed, admitted).await;
     }
 }
 
@@ -273,11 +278,12 @@ async fn attach_arrival(ctx: &RouterCtx, event: &CallEvent, call_ref: &str) {
     }
 }
 
-/// Answer `req`, an out-of-dialog OPTIONS from `src`, with this node's health
-/// report, then take the proxy's dead verdicts it carries. One requiring an
-/// option tag this stack does not understand is answered 420 naming those
-/// tags (RFC 3261 §8.2.2.3), and its verdicts are not taken.
-async fn answer_keepalive(ctx: &Arc<RouterCtx>, req: &SipRequest, src: SocketAddr) {
+/// Answer `req`, an out-of-dialog OPTIONS from `src` on the home at place
+/// `home`, from that home, with this node's health report, then take the
+/// proxy's dead verdicts it carries. One requiring an option tag this stack
+/// does not understand is answered 420 naming those tags (RFC 3261
+/// §8.2.2.3), and its verdicts are not taken.
+async fn answer_keepalive(ctx: &Arc<RouterCtx>, req: &SipRequest, (src, home): (SocketAddr, u8)) {
     let refused = sip_message::option_tags::not_understood(req);
     let resp = match &refused {
         Some(unsupported) => {
@@ -292,7 +298,8 @@ async fn answer_keepalive(ctx: &Arc<RouterCtx>, req: &SipRequest, src: SocketAdd
         ),
     };
     if let Ok(resp) = resp {
-        let _ = ctx.txn.send_response(resp, super::reply_to::reply_to(req, src)).await;
+        let dest = super::reply_to::reply_to(req, src);
+        let _ = ctx.txn.send_response_on(resp, dest, sip_txn::HomeId::new(home)).await;
     }
     if refused.is_none() {
         super::dead_verdict::on_options(ctx, req);

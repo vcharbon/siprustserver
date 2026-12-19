@@ -115,6 +115,50 @@ pub async fn node_probed(
     services: Vec<crate::rules::ServiceDef>,
     turn_probe: crate::turn_probe::TurnProbes,
 ) -> Node {
+    node_given(
+        net,
+        ordinal,
+        decision,
+        tune,
+        services,
+        turn_probe,
+        Arc::new(NoopLimiter),
+        #[cfg(feature = "media")]
+        None,
+    )
+    .await
+}
+
+/// [`node_probed`] on `limiter`, given the media relay `anchor`
+/// ([`crate::anchor`]); `None` anchors nothing.
+#[cfg(feature = "media")]
+#[allow(clippy::too_many_arguments)]
+pub async fn node_anchored(
+    net: &SimulatedSignalingNetwork,
+    ordinal: &str,
+    decision: Arc<dyn CallDecisionEngine>,
+    tune: impl FnOnce(&mut B2buaConfig),
+    services: Vec<crate::rules::ServiceDef>,
+    turn_probe: crate::turn_probe::TurnProbes,
+    limiter: Arc<dyn crate::limiter::CallLimiter>,
+    anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
+) -> Node {
+    node_given(net, ordinal, decision, tune, services, turn_probe, limiter, anchor).await
+}
+
+/// The node [`node_probed`] spawns on `limiter`, given, with the `media`
+/// feature, the media relay `anchor`.
+#[allow(clippy::too_many_arguments)]
+async fn node_given(
+    net: &SimulatedSignalingNetwork,
+    ordinal: &str,
+    decision: Arc<dyn CallDecisionEngine>,
+    tune: impl FnOnce(&mut B2buaConfig),
+    services: Vec<crate::rules::ServiceDef>,
+    turn_probe: crate::turn_probe::TurnProbes,
+    limiter: Arc<dyn crate::limiter::CallLimiter>,
+    #[cfg(feature = "media")] anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
+) -> Node {
     let clock = Clock::test_at(0);
     let sip_addr = SocketAddr::from(NODE_SIP_ADDR);
     let endpoint = net
@@ -161,7 +205,7 @@ pub async fn node_probed(
         config,
         identity: String::new(),
         decision,
-        limiter: Arc::new(NoopLimiter),
+        limiter,
         cdr: Arc::new(cdr.clone()),
         store_faults: Default::default(),
         wire_faults: Default::default(),
@@ -175,10 +219,22 @@ pub async fn node_probed(
         adaptation_http: None,
         compose: crate::rules::ComposeOptions::default(),
         capacity: None,
+        generations: None,
+        rewrite_notes: None,
         release_on: None,
     };
     Node {
-        core: B2buaCore::spawn_with_services(endpoint, deps, services),
+        core: B2buaCore::spawn_given(
+            endpoint,
+            deps,
+            services,
+            None,
+            #[cfg(feature = "media")]
+            anchor.map(|port| {
+                crate::anchor::MediaRelay::new(port, crate::anchor::NoticeAddress::new(ordinal))
+            }),
+        )
+        .expect("one home"),
         membership: view,
         store,
         cdr,

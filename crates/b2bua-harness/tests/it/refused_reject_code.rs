@@ -13,6 +13,7 @@ const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.
 
 fn reject(code: u16) -> CallTreatment {
     CallTreatment::Reject(RejectDecision {
+        failed_peer_headers: Default::default(),
         reject_code: code,
         reject_reason: None,
         update_headers: None,

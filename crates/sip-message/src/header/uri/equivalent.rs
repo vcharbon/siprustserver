@@ -20,7 +20,9 @@ impl Uri {
     /// password, host and port match, a part present on one side only (an
     /// explicit 5060 included) making them differ; an IP-literal host
     /// compares as the address it names (`[::1]` is `[0:0::1]`), and no host
-    /// name is resolved; a uri-parameter present on both sides matches, and
+    /// name is resolved; a uri-parameter, its name told as
+    /// [`same_uri_param`](Self::same_uri_param) tells it, present on both
+    /// sides matches, and
     /// `user`, `ttl`, `method`, `maddr` or `transport` present on one side
     /// only makes them differ, any other one being ignored; a parameter
     /// repeated on one side compares by its first occurrence, the one every
@@ -127,9 +129,10 @@ fn same_value(a: &ParamValue, b: &ParamValue) -> bool {
     same_part(a.as_str(), b.as_str(), Case::Insensitive)
 }
 
-/// The value of the first parameter of `params` named `name`.
+/// The value of the first parameter of `params` named `name`, as
+/// [`Uri::same_uri_param`] tells names.
 fn lookup<'a>(params: &'a Params, name: &str) -> Option<&'a ParamValue> {
-    params.iter().find(|(n, _)| same_text(n, name, Case::Insensitive)).map(|(_, v)| v)
+    params.iter().find(|(n, _)| Uri::same_uri_param(n, name)).map(|(_, v)| v)
 }
 
 fn params_equivalent(a: &Params, b: &Params) -> bool {
@@ -140,9 +143,7 @@ fn params_equivalent(a: &Params, b: &Params) -> bool {
             !first
                 || match lookup(to, name) {
                     Some(other) => same_value(value, other),
-                    None => !DEFAULT_BEARING_PARAMS
-                        .iter()
-                        .any(|p| same_text(name, p, Case::Insensitive)),
+                    None => !DEFAULT_BEARING_PARAMS.iter().any(|p| Uri::same_uri_param(name, p)),
                 }
         })
     };

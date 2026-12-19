@@ -1,4 +1,12 @@
 {
+  "arrival_claims": [
+    {
+      "captured": "15550100",
+      "dialled": "15550100",
+      "identity": "called-0-0",
+      "leg": "B"
+    }
+  ],
   "branches": {
     "a1": "answered"
   },

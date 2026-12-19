@@ -10,6 +10,7 @@ impl Default for B2buaConfig {
             cluster_key: None,
             sip_local_ip: "127.0.0.1".to_string(),
             sip_local_port: 5060,
+            homes: Vec::new(),
             front: Front::Standalone,
             event_dispatch_concurrency: 1024,
             per_call_queue_depth: 64,
@@ -67,6 +68,7 @@ impl Default for B2buaConfig {
             own_release_reason_by_cause: Vec::new(),
             default_sdp: None,
             sdp_form: std::sync::Arc::new(AsWritten),
+            leg_origin: super::LegOrigin::Authored,
             node_capabilities: sip_message::generators::CapabilitySet::default(),
             relayed_options_advertisement: super::RelayedOptionsAdvertisement::NodeSet,
             minted_final_advertisement: sip_message::generators::CapabilitySet::silent(),
@@ -75,6 +77,7 @@ impl Default for B2buaConfig {
             event_queue_gate: EventQueueGateConfig::default(),
             service_params: ServiceParams::default(),
             caps: CallCaps::DEFAULT,
+            outbound_rewrite: None,
         }
     }
 }

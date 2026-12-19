@@ -8,15 +8,11 @@ use std::sync::Arc;
 use repl_net::transport::{RealReplicationNetwork, ReplicationNetwork};
 use sip_clock::Clock;
 use sip_net::{BindUdpOpts, RealSignalingNetwork, SignalingNetwork};
-use sip_txn::IdGen;
 use topology::{Membership, Peer, SimulatedMembership};
 
 use super::super::{Changelog, FnPeerResolver, PullerConfig, ReplicatingCallStore, ServeConfig};
 use super::loopback;
-use crate::cdr::InMemoryCdrWriter;
 use crate::config::B2buaConfig;
-use crate::decision::ScriptedDecisionEngine;
-use crate::limiter::NoopLimiter;
 use crate::{B2buaCore, B2buaDeps, ReplicationSetup};
 
 /// Spawn a FULL rebooting `B2buaCore` reclaimer (`self_ordinal`, incarnation 2)
@@ -62,31 +58,16 @@ pub(super) async fn spawn_reclaimer_core(
         thaw: Default::default(),
         peer_sip: Default::default(),
     };
-    let deps = B2buaDeps {
-        config: B2buaConfig {
-            self_ordinal: self_ordinal.into(),
-            sip_local_ip: "127.0.0.1".into(),
-            sip_local_port: sip_port,
-            keepalive_interval_sec: 300,
-            ..Default::default()
-        },
-        identity: String::new(),
-        decision: Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 9)),
-        limiter: Arc::new(NoopLimiter),
-        cdr: Arc::new(InMemoryCdrWriter::new()),
-        store_faults: Default::default(), // no injected faults
-        wire_faults: Default::default(),
-        turn_probe: Default::default(),
-        clock: clock.clone(),
-        id_gen: Arc::new(IdGen::seeded(0xB2B1)),
-        refusals: None,
-        deferred_ceilings: None,
-        replication: Some(setup),
-        metrics: crate::metrics::B2buaMetrics::new(),
-        adaptation_http: None,
-        compose: crate::rules::ComposeOptions::default(),
-        capacity: None,
-        release_on: None,
+    let config = B2buaConfig {
+        self_ordinal: self_ordinal.into(),
+        sip_local_ip: "127.0.0.1".into(),
+        sip_local_port: sip_port,
+        keepalive_interval_sec: 300,
+        ..Default::default()
     };
-    (B2buaCore::spawn(endpoint, deps), store)
+    let deps = B2buaDeps {
+        replication: Some(setup),
+        ..crate::node::test_deps::test_deps(config, clock.clone(), 0xB2B1)
+    };
+    (B2buaCore::spawn(endpoint, deps).expect("one home"), store)
 }

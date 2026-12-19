@@ -255,6 +255,7 @@ export const ROUTES: { readonly [K in RouteKind]: RouteDoc<RouteOf<K>> } = {
       check: "a selected check facet; repeated per value",
       group: "a selected group facet; repeated per value",
       family: "a selected family facet; repeated per value",
+      media: "a selected media band facet (`normal`, `degraded`, `failing`); repeated per value",
       case: "the case whose history is open",
       delta: "`<run>:<lane>`: the open case's result on that run and lane"
     },

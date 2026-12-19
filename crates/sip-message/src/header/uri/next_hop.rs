@@ -1,5 +1,6 @@
 //! Where a request to a [`Uri`] is sent: its `maddr`, else its host.
 
+use super::super::params::ParamValue;
 use super::read::{unbracketed, MADDR};
 use super::{HostPort, Uri};
 
@@ -21,7 +22,7 @@ impl Uri {
         if !self.is_sip_or_sips() {
             return None;
         }
-        self.params.value(MADDR).map(unbracketed)
+        self.param(MADDR).and_then(ParamValue::as_str).map(unbracketed)
     }
 
     /// This URI once its `maddr` named the element reading it (RFC 3261 §16.4):
@@ -29,15 +30,17 @@ impl Uri {
     /// other than the UDP a `sip` URI defaults to, every other part kept.
     pub fn without_own_maddr(self) -> Self {
         let keeps_port = self.port().is_none_or(|port| port == HostPort::DEFAULT_PORT);
-        let keeps_transport =
-            self.params.value("transport").is_none_or(|t| t.eq_ignore_ascii_case("udp"));
+        let keeps_transport = self
+            .param("transport")
+            .and_then(ParamValue::as_str)
+            .is_none_or(|t| Uri::normalized_uri_param_value(t) == "udp");
         let mut uri = self.without_param(MADDR);
         if !keeps_port {
             uri.authority = HostPort::new(uri.authority.host().to_string(), None);
         }
-        if !keeps_transport {
-            uri.params.remove("transport");
+        match keeps_transport {
+            true => uri,
+            false => uri.without_param("transport"),
         }
-        uri
     }
 }

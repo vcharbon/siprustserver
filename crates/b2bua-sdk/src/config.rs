@@ -2,6 +2,7 @@
 //! rules read. Behavioural timeouts that have a
 //! tokio analogue stay here as plain values.
 
+use crate::leg_origin::LegOrigin;
 use crate::sdp_form::{AsWritten, SdpFormPolicy};
 use crate::service_params::ServiceParams;
 
@@ -12,6 +13,8 @@ mod cdr;
 mod defaults;
 mod event_queue_gate;
 mod front;
+mod generation_values;
+mod homes;
 mod relayed_options;
 mod retry_after;
 mod validate;
@@ -20,11 +23,16 @@ pub use capacity::{CapacityConfig, Ceilings};
 pub use cdr::CdrConfig;
 pub use event_queue_gate::{EventQueueGateConfig, GateBound, GateViolation, EVENT_QUEUE_CAPACITY};
 pub use front::Front;
+pub use generation_values::GenerationValues;
+pub use homes::{Home, HomeAddress};
 pub use relayed_options::RelayedOptionsAdvertisement;
 pub use retry_after::RetryAfterRange;
 
 /// Tunables for a B2BUA worker. Cheap to clone (a handful of scalars + two
-/// short strings); share one instance across the stack.
+/// short strings); share one instance across the stack. The fields
+/// [`GenerationValues`] names are generation values, which a call pinned to a
+/// config generation reads under its pin; every other field is a node value
+/// (ADR-0076 §5).
 #[derive(Clone, Debug)]
 pub struct B2buaConfig {
     /// What the process reads the wire under: stated once at startup, held by
@@ -44,6 +52,11 @@ pub struct B2buaConfig {
     pub sip_local_ip: String,
     /// Local signaling port stamped into Via, and into Contact standalone.
     pub sip_local_port: u16,
+    /// The node's local signalling addresses, each a home a leg lives on
+    /// (ADR-0080), in the order the transaction layer serves them: the first
+    /// is [`Self::sip_local_ip`] / [`Self::sip_local_port`]. Empty: the node's
+    /// own address is its one home.
+    pub homes: Vec<Home>,
     /// The deployment mode: standalone, or behind the SIP front proxy.
     pub front: Front,
     /// Global cap on concurrently-running handlers across all calls.
@@ -358,6 +371,11 @@ pub struct B2buaConfig {
     /// The service's hook deciding the form an in-dialog session description
     /// leaves in ([`SdpFormPolicy`]); [`AsWritten`] by default.
     pub sdp_form: std::sync::Arc<dyn SdpFormPolicy>,
+    /// Whose origin (`o=`) each session description the stack sends on a leg
+    /// states ([`LegOrigin`]): the author's by default.
+    /// [`validate`](Self::validate) refuses an owned origin whose username RFC
+    /// 4566 §5.2 does not allow.
+    pub leg_origin: LegOrigin,
     /// **Node capability advertisement.** The `Allow`/`Supported`/`Accept`
     /// set this worker states on every 200 it answers to an OPTIONS (RFC 3261
     /// §11.2) — the out-of-dialog health reply, the one it answers in a
@@ -396,6 +414,11 @@ pub struct B2buaConfig {
     /// one turn may do; a crossing fails the turn. The upstream defaults are
     /// [`CallCaps::DEFAULT`].
     pub caps: CallCaps,
+    /// **The rewrite point** (ADR-0078): the embedder's function every
+    /// message a call sends passes just before it leaves, a node value.
+    /// `None` by default: nothing is handed it and every message leaves as
+    /// the stack built it.
+    pub outbound_rewrite: Option<crate::rewrite::OutboundRewrite>,
 }
 
 impl B2buaConfig {

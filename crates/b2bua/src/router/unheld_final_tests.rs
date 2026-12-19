@@ -203,6 +203,20 @@ async fn a_2xx_naming_no_dialog_of_the_held_leg_is_acked_and_byed_from_its_exten
     assert_eq!(methods, ["ACK", "BYE"], "the 2xx is ACKed and its dialog BYEd: {sent:?}");
 }
 
+/// The same 2xx, its Via naming this node's own address in its IPv4-mapped
+/// IPv6 spelling: a response to a request this node sent, owed nothing here
+/// (ADR-0080 §1), so neither ACK nor BYE reaches the callee.
+#[tokio::test(start_paused = true)]
+async fn a_2xx_whose_via_names_this_node_in_another_spelling_draws_nothing() {
+    let (_node, proxy, callee, call_ref, mark) = holding_a_call().await;
+    let this = ("::ffff:127.0.0.2", NODE_SIP_ADDR.1);
+    let answered = final_on(&call_ref, &mark, "b-1", this, 200, true);
+    let SipMessage::Response(resp) = &answered else { unreachable!() };
+    assert!(String::from_utf8_lossy(resp.image()).contains("Via: SIP/2.0/UDP [::ffff:127.0.0.2]"));
+    proxy.send_to(resp.image(), SocketAddr::from(NODE_SIP_ADDR)).await.unwrap();
+    assert!(heard(callee.as_ref()).await.is_empty(), "nothing to the callee");
+}
+
 /// A 2xx naming the dialog this node holds of `b-1` passes the gate to the
 /// call's turn: no BYE ends the dialog the call holds.
 #[tokio::test(start_paused = true)]

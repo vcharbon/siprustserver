@@ -14,13 +14,13 @@ use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::header::Via;
 use sip_message::received::stamped_destination;
 use sip_message::{Method, SipMessage, SipRequest};
-use sip_net::UdpEndpoint;
 
 use crate::event::TransactionEvent;
 use call::TxnKind;
 
 use super::call_id_budget::Retired;
 use super::copy_gate::opening_copies;
+use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
 use super::txn::{NewTransaction, Transaction, TxnId, TxnState, UnsentCancel};
@@ -28,7 +28,8 @@ use super::unattributed_lane::Lane;
 
 impl Owner {
     /// RFC 3261 §9.2 at this layer: a CANCEL matching an active INVITE server
-    /// transaction is answered 200 and its INVITE 487, the 487 of a re-INVITE
+    /// transaction of the home it arrived on, never one of another home
+    /// (ADR-0079 §4), is answered 200 and its INVITE 487, the 487 of a re-INVITE
     /// left to the consumer instead (`consumer_ends_cancelled_reinvite`), and
     /// `Cancelled` is emitted; `true`. Its copies, once the INVITE took its
     /// final or while a re-INVITE left open awaits it, draw the 200 again on
@@ -55,9 +56,9 @@ impl Owner {
     /// INVITE.
     pub(super) async fn handle_cancel(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         req: SipRequest,
-        src: SocketAddr,
+        (src, home): Arrival,
         datagram: Option<Bytes>,
     ) -> bool {
         let cancel_dest = stamped_destination(req.top_via(), src);
@@ -69,11 +70,11 @@ impl Owner {
         // §9.1), the INVITE transaction's key (§9.2, §17.2.3): one lookup, and
         // a miss is no match. Call-ID and From-tag are confirmed on the hit.
         let cancel_via = req.top_via();
-        if self.cancel_answers_held(cancel_via) {
+        if self.cancel_answers_held(cancel_via, home) {
             return true;
         }
-        if self.cancel_answered_in_own_txn(&req) {
-            self.replay_cached(endpoint, &req, src).await;
+        if self.cancel_answered_in_own_txn(&req, home) {
+            self.replay_cached(homes, &req, (src, home)).await;
             return true;
         }
         let is_cancel_target = |t: &Transaction| {
@@ -82,7 +83,7 @@ impl Owner {
                 && t.from_tag == from_tag
                 && t.state.is_active()
         };
-        let matched = self.cancelled_invite(cancel_via, is_cancel_target);
+        let matched = self.cancelled_invite(cancel_via, home, is_cancel_target);
 
         // A server INVITE txn that has sent its final is still held — Accepted
         // after a 2xx for Timer L (RFC 6026 §7.1), Completed after a non-2xx for
@@ -100,16 +101,16 @@ impl Owner {
                         TxnState::Completed | TxnState::Confirmed | TxnState::Accepted
                     )
             };
-            if let Some(key) = self.cancelled_invite(cancel_via, is_answered_target) {
+            if let Some(key) = self.cancelled_invite(cancel_via, home, is_answered_target) {
                 if !self.cancel_copy_owed(key.id()) {
                     return true;
                 }
+                let homed = (homes, home);
                 let to_tag = self.uas_to_tag_of(key.id());
                 let opts = GenerateResponseOpts { to_tag, ..Default::default() };
                 if let Ok(cancel_ok) = generate_response(&req, 200, "OK", &opts) {
-                    self.settle_cancel_txn(&req, cancel_ok.image());
-                    self.send_buffer(endpoint, call_id.as_str(), cancel_ok.image(), cancel_dest)
-                        .await;
+                    self.settle_cancel_txn(&req, home, cancel_ok.image());
+                    self.send_buffer(homed, call_id.as_str(), cancel_ok.image(), cancel_dest).await;
                 }
                 return true;
             }
@@ -122,7 +123,7 @@ impl Owner {
             Some(key) => key,
             None => {
                 if let Some(datagram) = datagram {
-                    self.take_stray_cancel(endpoint, req, src, datagram).await;
+                    self.take_stray_cancel(homes, req, (src, home), datagram).await;
                 }
                 return false;
             }
@@ -139,8 +140,9 @@ impl Owner {
             .and_then(|t| t.original_request.as_ref())
             .map(|r| (Some(r.cseq().seq()), r.to().tag().is_some()))
             .unwrap_or((None, false));
+        let homed = (homes, home);
         if self.server(id).is_some_and(|t| t.cancel_copies.is_some()) {
-            return self.answer_cancel_copy(endpoint, &req, id, cancel_dest).await;
+            return self.answer_cancel_copy(homed, &req, id, cancel_dest).await;
         }
         let lane = if datagram.is_some() { self.cancelled_lane(id) } else { Lane::Events };
         if !self.lane_has_room(lane) {
@@ -162,10 +164,10 @@ impl Owner {
         let cancel_ok = generate_response(&req, 200, "OK", &opts).ok();
         let cancel_ok = cancel_ok.map(|ok| (ok.image().clone(), cancel_dest));
         if let Some((buf, _)) = cancel_ok.as_ref() {
-            self.settle_cancel_txn(&req, buf);
+            self.settle_cancel_txn(&req, home, buf);
         }
         if let Some((buf, dest)) = cancel_ok.as_ref().filter(|_| !hold) {
-            self.send_buffer(endpoint, call_id.as_str(), buf, *dest).await;
+            self.send_buffer(homed, call_id.as_str(), buf, *dest).await;
         }
 
         // 487 Request Terminated on the matched INVITE.
@@ -179,7 +181,7 @@ impl Owner {
             if hold {
                 held_487 = Some((terminated_buf.clone(), invite_dest));
             } else {
-                self.send_buffer(endpoint, call_id.as_str(), &terminated_buf, invite_dest).await;
+                self.send_buffer(homed, call_id.as_str(), &terminated_buf, invite_dest).await;
             }
             self.record_uas_tag(id, &terminated);
             if !invite_open {
@@ -197,6 +199,7 @@ impl Owner {
                 call_id.as_str().to_string(),
                 from_tag.to_string(),
                 invite_cseq.unwrap_or_default(),
+                home,
             );
             let answers = UnsentCancel { cancel_ok, terminated: held_487, held_as, invite_open };
             self.hold_cancel_answers(&key, answers);
@@ -211,6 +214,7 @@ impl Owner {
             in_dialog,
             headers: req.headers().to_vec(),
             to_tag: uas_to_tag,
+            home,
         };
         self.emit_critical_on(lane, cancelled);
         true
@@ -223,7 +227,7 @@ impl Owner {
     /// `true`.
     async fn answer_cancel_copy(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homed: (&Homes, HomeId),
         req: &SipRequest,
         id: ServerTxnId<'_>,
         dest: SocketAddr,
@@ -232,23 +236,23 @@ impl Owner {
             return true;
         }
         let to_tag = self.uas_to_tag_of(id);
-        self.send_cancel_ok(endpoint, req, to_tag, dest).await;
+        self.send_cancel_ok(homed, req, to_tag, dest).await;
         true
     }
 
     /// Send the CANCEL `req` the layer's own 200 under `to_tag` to `dest`,
-    /// its response target; a request whose lines no response can echo
-    /// draws none.
+    /// its response target, from the home `homed` names; a request whose
+    /// lines no response can echo draws none.
     async fn send_cancel_ok(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homed: (&Homes, HomeId),
         req: &SipRequest,
         to_tag: Option<String>,
         dest: SocketAddr,
     ) {
         let opts = GenerateResponseOpts { to_tag, ..Default::default() };
         if let Ok(ok) = generate_response(req, 200, "OK", &opts) {
-            self.send_buffer(endpoint, req.call_id().as_str(), ok.image(), dest).await;
+            self.send_buffer(homed, req.call_id().as_str(), ok.image(), dest).await;
         }
     }
 
@@ -277,20 +281,20 @@ impl Owner {
     /// no transaction behind.
     async fn take_stray_cancel(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         req: SipRequest,
-        src: SocketAddr,
+        (src, home): Arrival,
         datagram: Bytes,
     ) {
-        if self.replay_cached(endpoint, &req, src).await {
+        if self.replay_cached(homes, &req, (src, home)).await {
             return;
         }
-        let retired = self.retired_copy(&req);
+        let retired = self.retired_copy(&req, home);
         match retired {
             Retired::Absorbed => return,
             Retired::Answered(to_tag) => {
                 let dest = stamped_destination(req.top_via(), src);
-                self.send_cancel_ok(endpoint, &req, Some(to_tag), dest).await;
+                self.send_cancel_ok((homes, home), &req, Some(to_tag), dest).await;
                 return;
             }
             Retired::Unknown | Retired::Reopens(_) => {}
@@ -309,6 +313,7 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Trying,
             destination: Some(stamped_destination(req.top_via(), src)),
+            home,
         };
         let continued = matches!(retired, Retired::Reopens(_));
         let copies = opening_copies(&Method::Cancel, retired);
@@ -316,6 +321,7 @@ impl Owner {
         let event = TransactionEvent::Message {
             message: Box::new(SipMessage::Request(req)),
             src,
+            home,
             matched_client_txn: false,
             datagram,
             opened_at: None,
@@ -325,33 +331,35 @@ impl Owner {
         }
     }
 
-    /// Whether the 200 to a CANCEL with top Via `via` is still held: it
-    /// answers the CANCEL's copies when released. Once it left with the 487 of
-    /// an INVITE left open still held, a copy is answered again
-    /// ([`Self::answer_cancel_copy`]).
-    fn cancel_answers_held(&self, via: &Via) -> bool {
+    /// Whether the 200 to a CANCEL with top Via `via`, received on `home`, is
+    /// still held: it answers the CANCEL's copies when released. Once it left
+    /// with the 487 of an INVITE left open still held, a copy is answered
+    /// again ([`Self::answer_cancel_copy`]).
+    fn cancel_answers_held(&self, via: &Via, home: HomeId) -> bool {
         let held =
             |t: &Transaction| t.unsent_cancel.as_ref().is_some_and(|u| u.cancel_ok.is_some());
-        self.cancelled_invite(via, held).is_some()
+        self.cancelled_invite(via, home, held).is_some()
     }
 
     /// Whether the CANCEL `req`'s own server transaction (a stray CANCEL's,
-    /// [`take_stray_cancel`](Self::take_stray_cancel)) holds its final: that
-    /// transaction answers every copy of it.
-    fn cancel_answered_in_own_txn(&self, req: &SipRequest) -> bool {
+    /// [`take_stray_cancel`](Self::take_stray_cancel)) on `home`, the home
+    /// `req` arrived on, holds its final: that transaction answers every copy
+    /// of it.
+    fn cancel_answered_in_own_txn(&self, req: &SipRequest, home: HomeId) -> bool {
         ServerTxnId::of_request(req)
-            .and_then(|id| self.server(id))
+            .and_then(|id| self.server_on(id, home))
             .is_some_and(|t| !t.state.is_active())
     }
 
-    /// The CANCEL `req`'s own server transaction, still unanswered, takes
-    /// `ok`, the 200 this layer answers the CANCEL with, as its final:
+    /// The CANCEL `req`'s own server transaction on `home`, still unanswered,
+    /// takes `ok`, the 200 this layer answers the CANCEL with, as its final:
     /// Completed under Timer J (RFC 3261 §17.2.2), so a later copy draws `ok`
     /// from it and the TU's own answer to the CANCEL is dropped. The CANCEL
     /// it kept goes: no answer is bound to its To-tag any more.
-    fn settle_cancel_txn(&mut self, req: &SipRequest, ok: &Bytes) {
+    fn settle_cancel_txn(&mut self, req: &SipRequest, home: HomeId, ok: &Bytes) {
         let Some(id) = ServerTxnId::of_request(req) else { return };
-        let Some(txn) = self.server_mut(id).filter(|t| t.state.is_active()) else { return };
+        let unanswered = |t: &&mut Transaction| t.home == home && t.state.is_active();
+        let Some(txn) = self.server_mut(id).filter(unanswered) else { return };
         txn.state = TxnState::Completed;
         txn.last_response = Some(ok.clone());
         txn.last_response_status = Some(200);
@@ -359,16 +367,17 @@ impl Owner {
         self.arm_final_hold(id, TxnKind::NonInvite, 200);
     }
 
-    /// The INVITE server transaction a CANCEL with top Via `via` names —
-    /// the one on its branch and sent-by (§9.2, §17.2.3) — when `pick`
-    /// accepts it.
+    /// The INVITE server transaction of `home` a CANCEL with top Via `via`
+    /// received there names — the one on its branch and sent-by (§9.2,
+    /// §17.2.3) — when `pick` accepts it.
     fn cancelled_invite(
         &self,
         via: &Via,
+        home: HomeId,
         pick: impl Fn(&Transaction) -> bool,
     ) -> Option<ServerTxnKey> {
         ServerTxnId::cancelled_invite(via)
-            .and_then(|id| self.server(id))
+            .and_then(|id| self.server_on(id, home))
             .filter(|t| pick(t))
             .and_then(Transaction::server_key)
     }

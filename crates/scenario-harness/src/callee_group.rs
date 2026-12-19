@@ -375,6 +375,7 @@ impl<'h> CalleeGroupBuilder<'h> {
                 answers_as: crate::Party::Callee,
                 advertised: std::sync::Arc::default(),
                 arrivals: Some(arrivals.clone()),
+                voice: self.harness.agent_voice(),
                 decoration: Default::default(),
                 contact_form: Default::default(),
             };

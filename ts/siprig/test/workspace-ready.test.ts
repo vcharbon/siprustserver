@@ -3,7 +3,8 @@
  * workspace's rig.toml is checked alone, then `init` brings the workspace up
  * to the image (it may replace files a whole check would refuse), then the
  * whole workspace is checked; a refused rig.toml stops the step before `init`
- * touches anything. On a docker network other than the host's, a site bound
+ * touches anything. The site's port is stated to every verb as
+ * `SIPRIG_SITE_PORT`. On a docker network other than the host's, a site bound
  * to every interface whose URL nothing states is named by the container's
  * address.
  */
@@ -95,6 +96,11 @@ describe("the container's first step", () => {
       calls: [`check --config-only ${out.workspace}`, `init ${out.workspace}`, `check ${out.workspace}`],
       env: true
     })
+  })
+
+  it("states the port of the site it serves as SIPRIG_SITE_PORT, so a verb's run links to that site", () => {
+    const out = ready()
+    expect(out.env?.split("\n").filter((line) => line.startsWith("SIPRIG_SITE_PORT=")), out.stderr).toEqual(["SIPRIG_SITE_PORT='1'"])
   })
 
   it("stops on a refused rig.toml before init touches the workspace", () => {

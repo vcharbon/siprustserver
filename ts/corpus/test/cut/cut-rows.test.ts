@@ -223,6 +223,20 @@ describe("the rows a cut becomes", () => {
     await expect(requestOf(two)).rejects.toThrow(/states 2 call key/)
   })
 
+  it("keys a case carrying no side row by its name line, and a case whose rows state a key by its rows", async () => {
+    const capture = "capture_rowless.pcap.gz"
+    const prepared = cutCapture(capture, { cases: 2 })
+    fs.rmSync(path.join(prepared.cases[0]!.dir, "rows"), { recursive: true })
+    const names = path.join(path.dirname(prepared.excluded), "names.json")
+    fs.writeFileSync(names, JSON.stringify({
+      [`${capture}-case1`]: { callKey: "a1@example.test" },
+      [`${capture}-case2`]: { callKey: "named-but-rows-win@example.test" }
+    }))
+    const request = await requestOf({ ...prepared, names })
+    expect(request.cases.map((entry) => entry.callKey)).toEqual(["a1@example.test", `call2-${capture}`])
+    await expect(requestOf(prepared)).rejects.toThrow(/states 0 call key/)
+  })
+
   it("keeps a broken cut apart from one that refused every case", async () => {
     const broke = await requestOf(cutCapture("capture_broke.pcap.gz", { broke: "[prep200] enrich failed" }))
     expect(broke.broke).toEqual("[prep200] enrich failed")

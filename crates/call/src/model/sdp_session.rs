@@ -79,6 +79,13 @@ pub struct DialogSdpSession {
     /// the dialog, as the author wrote it.
     #[serde(default)]
     pub author_origin: Option<String>,
+    /// Where the stack owns the origin on the leg: what the last description
+    /// it sent on the dialog stated under it ([`OwnedSent`]). `None` until
+    /// one leaves, and on a leg under the author's origin. The record's last
+    /// field, left out while `None`: a call under the author's origin writes
+    /// the record it writes without the policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned: Option<OwnedSent>,
 }
 
 /// What the stack keeps of a leg's session descriptions across its dialogs:
@@ -112,6 +119,18 @@ pub struct LegSdpFacts {
     /// break (RFC 3264 §8). Never cleared: a call with any such leg has had a
     /// restatement.
     pub has_restated: bool,
+}
+
+/// What the last description the stack sent on a dialog under the origin it
+/// owns there stated.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnedSent {
+    /// Its `o=` value, under the identity the stack owns on the dialog.
+    pub origin: String,
+    /// A digest (64-bit FNV-1a) of it apart from its `o=` line, as it left: a
+    /// later description with the same digest keeps its version (RFC 3264
+    /// §8).
+    pub digest: u64,
 }
 
 /// A description this stack sent on a dialog, as it left.

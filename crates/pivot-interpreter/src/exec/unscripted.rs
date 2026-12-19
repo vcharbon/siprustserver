@@ -158,7 +158,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         message: &SipMessage,
     ) -> Option<(String, DialogVerdict)> {
         let SipMessage::Request(request) = message else { return None };
-        let leg = self.leg_by_call_id(request.call_id().as_str())?;
+        let leg = self.leg_by_call_id(actor, request.call_id().as_str())?;
         let verdict = self.lane.agents.get(actor)?.dialog_verdict(request)?;
         Some((leg, verdict))
     }
@@ -221,7 +221,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         };
         let wire = sip_message::serialize(&SipMessage::Response(response));
-        let dst = via_target(request).unwrap_or(self.lane.route_target);
+        let dst = via_target(request).unwrap_or(self.lane.route_target_of(leg));
         match agent.try_send_datagram(&wire, dst).await {
             Ok(()) => {
                 self.instance.recording().push(

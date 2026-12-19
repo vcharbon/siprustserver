@@ -66,6 +66,18 @@ pub const LATE_2XX_DROPPED: Family = Family::counter(
     "2xx responses a re-INVITE client transaction absorbed, neither ACKed nor handed up, because it owes them nothing (RFC 6026 sections 7.2, 8.4): it took a non-2xx final, or it gave up at Timer B with no response. Each is a peer answering a round that already ended; it repeats the 2xx to 64*T1 and then ends the dialog with a BYE.",
 );
 
+pub const RESPONSES_OFF_HOME: Family = Family::counter(
+    "b2bua_txn_responses_off_home_total",
+    Labels::None,
+    "Responses dropped because they arrived on another home than the one their client transaction lives on (ADR-0079 section 4): their request left from the address its top Via names, so a response arriving elsewhere matches it not (RFC 3261 section 18.1.2). Zero on a layer of one home.",
+);
+
+pub const COPIES_OFF_HOME: Family = Family::counter(
+    "b2bua_txn_copies_off_home_total",
+    Labels::None,
+    "Copies of a request dropped because they arrived on another home than the one their server transaction lives on (ADR-0079 section 4): no replay, nothing of the copy schedule spent. Zero on a layer of one home.",
+);
+
 pub const VIA_STAMPS_UNWRITTEN: Family = Family::counter(
     "b2bua_txn_via_stamps_unwritten_total",
     Labels::None,
@@ -105,7 +117,7 @@ pub const POISONED_LOCK_RECOVERIES: Family = Family::counter(
 pub const SEND_ERRORS: Family = Family::counter(
     "b2bua_txn_send_errors_total",
     Labels::None,
-    "Outbound datagrams the socket refused for a reason other than a full send buffer (that one is b2bua_udp_send_would_block_total): ENOBUFS, a filter's EPERM, an unreachable peer.",
+    "Outbound datagrams the socket refused for a reason other than a full send buffer (that one is b2bua_udp_send_would_block_total): ENOBUFS, a filter's EPERM, an unreachable peer; and datagrams never sent because their send named a home the transaction layer does not serve.",
 );
 
 pub const EVENT_QUEUE_DEPTH: Family = Family::gauge(

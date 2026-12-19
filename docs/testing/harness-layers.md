@@ -34,6 +34,8 @@ Note the crate boundary people trip on: `callflow`/`Harness`/`Agent` live in
 | HA failover with SIP: kill/reboot/partition mid-call, takeover transparency, limiter parity | `failover-harness` |
 | Replication-plane correctness in isolation (convergence, split-brain) | `ha-harness` |
 | A SUT's HTTP exchanges stated as a program: any request the program does not state fails the run | `http-net-testkit::scripted` — `ScriptedHttpService` bound on the scene's `SimulatedHttpNetwork` (or `RealHttpNetwork`), one `add` per expected conversation, `verdict()` at the end; served through a `RecordingHttpNetwork` built on `Harness::recorder()`, its exchanges join the ladder and `report::http::verdict_anomalies` puts the verdict in the report |
+| A call whose parties talk | the canonical call's media variant, `callflow::Call::new(..).with_media()` ([below](#writing-a-new-b2bua-or-failover-test)): each scripted agent's media (`Agent::media`) is bound through the run's media view and judged at `finish` |
+| RTP and RTCP a test sends on the harness's recorded fabric | bind each media endpoint as a media bind: a player with `Harness::media_player` (or `media_player_with_rtcp`), watched by the run's ledger of refused sends, a raw endpoint with `Harness::bind_media_peer`, a relay on `Harness::media_element(name).network()` (ADR-0081 §1). The recording keeps one `rtp_trace::MediaRecord` per datagram between two media binds on its media plane (never in the SIP trace or the RFC audit); any other bind's datagrams are SIP. `RunReport::media` queries them by flow, `RunReport::streams` gives one stream view per RTP flow, the ladder draws each stream as one bar, and `Harness::read_streams_with` names the run's telephone-event payload type for its ladder and dump |
 | Real cluster / load / endurance | `crates/loadgen` + `e2e/` (see their READMEs) — out of scope for this doc |
 
 ## What is checked automatically vs. what you must assert
@@ -83,6 +85,22 @@ Automatic (you cannot opt out, only waive per-rule):
   purpose waives the `dialog-…` rule on the receiving UA
   (`h.waive(WaiverScope::rule(DIALOG_UNKNOWN, why).on_party("alice"))`); a
   dialog waiver naming no UA covers nothing.
+- **Media rules** — a run that recorded media (its endpoints bound through
+  a `Harness::media_element` or `bind_media_peer`) is checked at `finish()`,
+  and in the Drop backstop of a run that never reaches it, by
+  `rtp-rules`: inside each flow, and against the descriptions its SIP carried
+  ([ADR-0082](../adr/0082-the-media-rules-gate-a-run-and-screen-a-capture.md)).
+  A gating finding fails the run, charged to the packet's source; a party that
+  breaks a media rule on purpose waives it like a SIP rule
+  (`h.waive(WaiverScope::rule("media-sequence", why).on_party("mallory"))`).
+  The checks are exact on the paused clock; a real-clock run sets
+  `Harness::media_tolerance(Tolerance::CAPTURE)`. `RunReport::media_findings`
+  lists every finding, notes included. Each bind made through a
+  `media_element(name)`'s network is a port of that element, which does not
+  touch RTP: the scene states its pairs (`MediaElement::pair`), every copy
+  out of a port must equal a packet that reached its pair, a finding the
+  copy alone shows is charged to the element's name, and
+  `RunReport::media_forwarding` counts each hop in.
 - **Model invariants** — every harness B2BUA (`B2buaConfig::model_invariants`,
   on by default in debug builds) checks the call record at the end of each
   turn against the list in `b2bua::rules::model_invariants` and panics with
@@ -209,6 +227,104 @@ ONLY for the uninterrupted happy-path setup, any dance that asserts on the 18x,
 reads the relayed cookie/SDP, or injects a crash/partition mid-handshake stays
 hand-rolled (those are the subject of the test). When unsure, hand-roll it.
 
+The canonical call sends no media: a test that does not ask binds no media
+endpoint, opens no media channel and leaves the same report. A test that wants
+media asks with one word, `Call::new(..).with_media()` (`B2buaScene::call()`
+is that builder on the scene's parties; a test of a B2BUA anchored on a relay
+uses it by default):
+
+```rust
+let s = B2buaScene::new("my-media-test").await;
+let mut dialog = s.call().with_media().establish().await;
+// ... the interesting part, between the answer and the BYE ...
+s.hangup(&mut dialog).await;
+s.finish().await;
+```
+
+Each party binds its media through the run's media view (an even RTP port of
+its address from 16384 up), states it in its description (PCMU and telephone
+events, its direction always stated), and says its own clip (alice's, bob's,
+charlie's reference clip, by its name, else the first free one: three agents
+with media at most in a run) to the address the description it received
+states: the callee from its answer's send, the caller from the answer's
+receipt (RFC 3264 §8.3.2). An answer that closes its direction stops its
+sender at `answer()`, before the 200 leaves. Media runs on the paused clock
+only: a bind on a clock that is not paused is refused with a message that says
+so, unless the run's media goes outside the recording. A run whose relay is
+another process on real sockets calls `Harness::media_outside()` before its
+first media bind: each agent's media and each player then binds on the
+recording's outside view, every datagram it sends or takes is a media record
+(its sends in flight for good, the relay's copies arrivals of their own), and
+an agent's media binds on the wall clock, with `media_tolerance(Tolerance::CAPTURE)`.
+The media rules judge each party's sends and arrivals against the recorded
+signalling there; the relay is no element of the run, so what it forwards is
+not judged (ADR-0082 §7, §8). `hangup` first lets the call go on until each listener heard one clip of
+its speaker, then sends the BYE: each party stops talking where the BYE is
+sighted, whatever verb takes it, its sender at the send and its taker at the
+receipt. A BYE ends a party's media only when it names the party's own
+dialog (Call-ID and both tags): a dropped fork's leaves it talking. The
+non-2xx final of an INVITE no 2xx confirmed ends it too, so an early dialog
+with media ends at its 487. Datagrams still in flight toward a media bind that a party or an
+element released, sent while that bind lived or within the grace after its
+release (one hop of the fabric plus 20 ms,
+`sip_net_testkit::media::release_grace_ms`), are recorded as released, not as
+undeliverable (ADR-0081 §3), so a BYE sent by hand with media running passes
+too.
+
+`finish` then asserts, unasked: the listener judgement of each party, no
+player met a refused send it did not declare (`AgentMedia::declare_refused`
+for an agent, `Harness::declare_refused(name, n)` for a player bound with
+`media_player`, whose name is refused when the run already gives it), and the
+media rules over every hop, a relay being an element with its pairs. The
+judgement reads what a listener heard in windows of 400 ms against the
+reference clips: a window of another clip, the listener's own included, fails
+the run at once. It then measures in milliseconds what the listener lost of
+what its speaker owed it by the listener's hang-up, less the media path's
+latency (read off the trace). The speaker owes every span the test let it
+speak (it says a clip, the test did not silence it, the listener did not hold
+the call, an exchange is in force); a hold owes nothing from `hold()` until
+the exchange that resumes is in force for the holder, and a call begun held
+owes nothing from its first offer. Lost is the audio
+frames the speaker sent and the listener never took, both read off the media
+trace (a telephone event's packets are no audio frame, a frame taken twice
+counts once), the windows heard silent or unclear, and the time the
+descriptions closed the speaker against the test's wish, the figure naming
+what closed it. The figure splits it into the cut at the start and the loss
+in the middle, with the middle's ratio to what was owed and the longest
+silence. Each is judged on its own, the worst the verdict: the cut up to
+500 ms (the start window), the longest silence up to 500 ms, and the total in
+the middle by its ratio alone, up to 5 %, once past 200 ms, pass; up to 200 ms
+(and 1 %) `finish` prints the figure, beyond it prints it marked `degraded`; a
+failure names each figure past its threshold. The longest silence is the
+longest span of the middle in which the listener got nothing it was owed,
+whatever the cause, causes apart by less than a frame one span.
+`h.listener_quality(..)` sets other thresholds
+(`ListenerQuality { reported_up_to, fails_past, start_window, .. }`,
+`ListenerQuality::NOTHING_LOST`), and `h.measure_quality(..)` those of the media
+measure: per flow, what a relay owed and kept and a party's media before its
+description, whether or not anybody listens there (ADR-0082 §11); a flow it
+fails fails the run after the media rules' gating findings and before the
+listener judgement, one it passes is printed (`media measure:`). A
+speaker that owed under 2 s in its call is too short to judge, which fails
+unless the test declared it (`AgentMedia::expect_no_judgement`); one the
+descriptions in force never let send fails with what they state, unless it
+owed nothing. A listener whose player refused a source or dropped samples in
+the call (past the 16 sources or the ten minutes of samples a player keeps)
+cannot be judged: the run fails naming the bound. A test whose subject is a
+lossy element waives the judgement like a rule:
+`h.waive(WaiverScope::rule("listener-heard", why).on_party("alice"))`. A
+later call of the same parties restarts each stream and is judged on its own.
+A wrapper that closes through `Harness::media_gate_failure` meets the same
+judgement, and so does a run dropped without `finish` (its Drop backstop).
+The report lists each listener's figure under rule `listener-heard`, a
+degradation under `listener-degraded`; `finish_collecting` returns each
+undeclared refused send (rule `refused-send`) and each failing judgement as a
+gating finding, and each degradation as an advisory one that
+`scenario_harness::collected_finding_gates` says does not gate. `offer()` and
+`answer()` are refused with `with_media()`. A hand-rolled handshake drives
+the same verbs one by one (`take_offer`, `answer`, `answered`, `take_answer`,
+`hears`), as `Call::establish` does.
+
 ## Cookbook
 
 The agent verbs a test reaches for most, each in a few lines.
@@ -268,6 +384,25 @@ let tag = uas.answer_unrung();
 uas.respond(200, "OK").with_sdp(ANSWER).send().await;
 ```
 
+**Drive a party's media** in a call with media (`agent.media()`): each verb
+acts from now, each expectation judges what the party heard since its last
+expectation or the last exchange it took part in. A party the test silenced
+from before its call never spoke, and its listener is judged to hear no audio.
+An event is heard a transit after it is sent: advance the clock between.
+
+```rust
+s.h.advance(Duration::from_secs(2)).await;       // a clip's worth
+s.alice.media().expect_heard(ClipName::Bob);
+callflow::hold(&mut dialog, &s.bob).await;       // a=sendonly, bob answers a=recvonly and stops
+s.h.advance(Duration::from_secs(2)).await;
+s.alice.media().expect_silence();
+callflow::resume(&mut dialog, &s.bob).await;     // a=sendrecv both ways
+s.alice.media().event(5, Duration::from_millis(100)); // RFC 4733, then the clip goes on
+s.h.advance(Duration::from_secs(1)).await;       // the event, its end and a transit
+s.bob.media().expect_event(5);
+s.bob.media().silence();                         // also: say(), say_clip(clip), restart(), stop()
+```
+
 **Take addresses from the harness** instead of picking ports:
 
 ```rust
@@ -309,6 +444,10 @@ The dump follows, in this order:
 
 1. `══ FAILED '<name>': <digest> ══` — the line above.
 2. **wire ladder** — every recorded message, sender → receiver, relative time.
+   When the run recorded media, a **media** section follows: each RTP
+   stream with its count of each fate and its events, then every media packet
+   sent within 100 ms of the instant the run failed (header fields, payload
+   hash, fate).
 3. **SUT trace per call** — each sampled call's trace-plane facts (ADR-0026),
    grouped per call, one line each: `sip.in`/`sip.out` with the message's
    first line, `rule.fired`, `rule.lifecycle`, `rule.transition`,

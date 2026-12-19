@@ -39,7 +39,9 @@ const PACK = (): string => root({ "pack.toml": pack(), "parts/records-store.sche
 
 /** A hosted lane on backend `mode`, `top` before its tables and `tail` after them. */
 const HOSTED = (mode: string, top = "", tail = ""): string =>
-  `schema = "lane.v1"\nclock = "real"\n${top}\n[sip]\nlifecycle = "standing"\ningress = "192.0.2.10:5060"\nendpoint_host = "192.0.2.1"\n` +
+  `schema = "lane.v1"\nclock = "real"\n${top}\n[sip]\nlifecycle = "standing"\n` +
+  `[[target.chain]]\nname = "b2bua"\ncaller_side = "192.0.2.10:5060"\ncalled_side = "192.0.2.11:5060"\nmedia = true\ncall_id = "replaced"\n` +
+  `[target.caller]\nhost = "192.0.2.1"\n[target.called]\nhost = "192.0.2.2"\n` +
   `[backend]\nmode = "${mode}"\n${mode === "none" ? "" : `listen = "192.0.2.1:8080"\n`}` +
   `[backend.http_budget]\nnew_call_ms = 200\nfollow_up_ms = 300\ntransit_ms = 1\n${tail}`
 
@@ -90,6 +92,19 @@ describe("the lane catalog", () => {
     expect(LaneCatalog.hosted(catalog, "sim")).toBeUndefined()
   })
 
+  it("holds out a lane whose part refers to an unset variable, with its refusal, and reads the others", async () => {
+    const files = {
+      "lanes/stored.toml": HOSTED("none", "", `[parts]\nrecords-store = "dark"\n`),
+      "lanes/plain.toml": HOSTED("none"),
+      "targets/records-store/dark.toml": `address = "192.0.2.20:\${DARK_PORT}"\n`
+    }
+    const catalog = await catalogOf(files)
+    expect(LaneCatalog.ids(catalog)).toEqual(["sim", "plain"])
+    expect(catalog.unloaded.map((lane) => lane.id)).toEqual(["stored"])
+    expect(LaneCatalog.unloadedRefusal(catalog, "stored")).toMatch(/targets\/records-store\/dark\.toml: address: \$\{DARK_PORT\} is unset or empty$/)
+    expect(LaneCatalog.unloadedRefusal(catalog, "plain")).toBeUndefined()
+  })
+
   it("states the simulated lane first, then the hosted ones by order then id, each as its file states it", async () => {
     const catalog = await catalogOf({
       "lanes/b.toml": HOSTED("served", "order = 1"),
@@ -109,10 +124,16 @@ describe("the lane catalog", () => {
       description: "a lab system",
       lifecycle: "standing",
       ingress: "192.0.2.10:5060",
-      endpoint_host: "192.0.2.1",
+      caller_host: "192.0.2.1",
+      called: { kind: "host", host: "192.0.2.2" },
       known_bugs: ["provisional-rewrite-not-applied"],
       http_budget: { new_call_ms: 200, follow_up_ms: 300, transit_ms: 1 }
     })
+    expect(a.chain).toEqual({
+      elements: [{ name: "b2bua", caller_side: "192.0.2.10:5060", called_side: "192.0.2.11:5060", media: true, call_id: "replaced" }],
+      media: true
+    })
+    expect(LaneCatalog.find(catalog, "sim")!.chain).toEqual(LaneView.IN_PROCESS)
     expect([...a.capabilities].sort()).toEqual(["real-clock", "routing-visible"])
     const c = LaneCatalog.hosted(catalog, "c")!
     expect(c).toMatchObject({ backendMode: "none", backendListen: undefined, timers: { keepalive_ms: 300_000 }, tags: { run: ["long"], exclude: ["short"] } })

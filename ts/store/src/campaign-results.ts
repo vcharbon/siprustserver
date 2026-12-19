@@ -13,7 +13,7 @@
  * judged (its main error is `refused`); or why it did not run, from its
  * `skipped` reason (`not-ported` for a case no file ports yet,
  * `not-runnable: …` for a cell its lane or target cannot run, `excluded: …`
- * for one a campaign tag left out). Its outcome ({@link outcomeOf}) is what a
+ * for one a campaign tag, or its lane by its case's shape, left out). Its outcome ({@link outcomeOf}) is what a
  * JUnit report makes of that status.
  */
 import { Verification } from "@sip/contracts"
@@ -45,6 +45,14 @@ export interface Check<S extends string = string> {
   readonly step?: string | null
   /** Its index in `verdict.json`'s failures, where a verdict failure states it. */
   readonly failure?: number
+  /** The difference its lane states it is, where it is one: it then decides nothing. */
+  readonly stated?: StatedDifference
+}
+
+/** A failed check's stated difference: its name (a class, or a named difference) and its reason. */
+export interface StatedDifference {
+  readonly difference: string
+  readonly reason: string
 }
 
 /** How a check's expected and seen are read against each other. */
@@ -59,7 +67,7 @@ export const NOT_RUNNABLE = "not-runnable"
 /** The skipped reason's head of a cell whose every other check passed and one its lane cannot make: `not-checkable: <why>`. */
 export const NOT_CHECKABLE = "not-checkable"
 
-/** The skipped reason's head of a cell a campaign left out by a tag of its case: `excluded: <why>`. */
+/** The skipped reason's head of a cell a campaign left out by a tag of its case, or its lane by its case's shape: `excluded: <why>`. */
 export const EXCLUDED = "excluded"
 
 /** What a run's tags selected: the tags it opted into, and each lane's tags it left out. */
@@ -115,7 +123,7 @@ export interface Result<S extends string = string> {
   readonly attempts?: ReadonlyArray<Attempt>
 }
 
-/** Whether a campaign tag left `result`'s cell out of its lane. */
+/** Whether a campaign tag, or its lane by its case's shape, left `result`'s cell out of its lane. */
 export const isExcluded = (result: Pick<Result, "skipped">): boolean => result.skipped?.startsWith(`${EXCLUDED}:`) === true
 
 /**
@@ -172,15 +180,17 @@ export const detailOf = (check: Check): Verification.Detail => ({
   ...(check.side === null ? {} : { side: check.side }),
   ...(check.said === null ? {} : { said: check.said }),
   ...(check.compare === undefined || check.compare === null ? {} : { compare: check.compare }),
-  ...(check.failure === undefined ? {} : { failure: check.failure })
+  ...(check.failure === undefined ? {} : { failure: check.failure }),
+  ...(check.stated === undefined ? {} : { difference: check.stated.difference, reason: check.stated.reason })
 })
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null)
 
 /**
  * The failed check a failing line states ({@link detailOf} read back), its
- * side read as one of `S` unchecked; undefined for a line no check wrote (it
- * names no anchor and field).
+ * side read as one of `S` unchecked, its stated difference where the line is
+ * a stated one; undefined for a line no check wrote (it names no anchor and
+ * field).
  */
 export const checkOf = <S extends string = string>(line: Verification.Verification): Check<S> | undefined => {
   const detail = line.detail
@@ -190,7 +200,9 @@ export const checkOf = <S extends string = string>(line: Verification.Verificati
   if (anchor === null || field === null) return undefined
   const compare = text(detail["compare"]) as Compare | null
   const failure = detail["failure"]
+  const difference = text(detail["difference"])
   return {
+    ...(line.stated === true && difference !== null ? { stated: { difference, reason: text(detail["reason"]) ?? "" } } : {}),
     anchor,
     field,
     expected: detail.expected ?? null,
@@ -203,7 +215,7 @@ export const checkOf = <S extends string = string>(line: Verification.Verificati
   }
 }
 
-/** A result's failed checks: those its deciding lines state (a waived or informative failure fails no check). */
+/** A result's failed checks: those its deciding lines state (a waived, informative or stated failure fails no check). */
 export const checksOf = <S extends string = string>(
   lines: ReadonlyArray<Verification.Verification>
 ): ReadonlyArray<Check<S>> => lines.filter(Verification.decides).flatMap((line) => checkOf<S>(line) ?? [])

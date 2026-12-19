@@ -120,8 +120,52 @@ test-cpu-quota:
 
 # ── review gates ───────────────────────────────────────────────────────
 
-lint: file-size comments purity panic-sites audit-gate
+lint: file-size comments purity purity-check panic-sites audit-gate media-off
     cargo clippy --workspace --all-targets
+
+# The engine without the `media` feature (docs/glossary/media-relay.md), the
+# build of an embedder that gives the worker no media relay. The workspace's
+# own runs unify the feature on (media-anchor asks for it), so these packages
+# run alone, and the recipe first fails when their graph, dev-dependencies
+# included, turns the feature on anyway. Then the libraries of the three
+# crates that gate it are checked, clippy with every warning denied (but
+# too_many_lines, the ratchet) runs over them and the harness, and their
+# tests run. The libraries of the failover harness and of the runner kit,
+# which another workspace may link, are linted alone without it too: the
+# tests of each turn its `media` feature on through a dev-dependency on
+# itself, so their graph is read and linted without dev edges, in a run of
+# their own that no test target joins.
+media-off:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    engine=(-p sip-message -p b2bua-core -p b2bua)
+    linted=("${engine[@]}" -p b2bua-harness)
+    linked=(-p failover-harness -p b2bua-runner-kit)
+    tree="$(cargo tree -e features "${linted[@]}")"
+    harness="$(cargo tree -e features,no-dev "${linked[@]}")"
+    if grep -F 'feature "media"' <<<"$tree"$'\n'"$harness"; then
+        echo 'media-off: the graph above turns the media feature on; the build would not be the one without it' >&2
+        exit 1
+    fi
+    cargo check "${engine[@]}" --lib
+    cargo clippy "${linted[@]}" --all-targets -- -D warnings -A clippy::too_many_lines
+    cargo clippy "${linked[@]}" --lib -- -D warnings -A clippy::too_many_lines
+    cargo nextest run "${engine[@]}" --no-fail-fast
+
+# The public API of the engine's crates built without the `media` feature
+# against `base`'s (scripts/api-off.py, scripts/api-off.allow): every item
+# that differs is printed, and an item the allow list does not name fails.
+# rustdoc's JSON output needs the nightly the fuzz workspace pins
+# (fuzz/rust-toolchain.toml; `rustup toolchain install <that channel>
+# --profile minimal`), so the recipe is no gate step. Two cold builds under
+# target/api-off take minutes.
+api-off base="origin/develop":
+    scripts/api-off.py --base {{ base }}
+
+# The API diff's normaliser and allow list on hand-written rustdoc JSON (under
+# a second).
+api-off-check:
+    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/api-off-check
 
 # In-body comment ban on the modules comments.clean lists, those the
 # delete-comment skill swept: a comment is a doc comment stating its item's
@@ -207,12 +251,13 @@ panic-sites:
 panic-sites-update:
     scripts/panic-sites.py --update
 
-# The counts per crate, then every file with a site in allowlist form.
+# The counts per crate, then every file with a site in allowlist form, then
+# each reasoned expect of a listed method in a tiered or paused-clock crate.
 panic-sites-report:
     @scripts/panic-sites.py --report
 
-# Both checks on throwaway cargo workspaces, one real clippy pass under this
-# repository's clippy.toml included (a few seconds).
+# Both checks on throwaway cargo workspaces, real clippy passes under this
+# repository's clippy.toml included (about 40 s); `lint` runs it.
 purity-check:
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/purity-check
 

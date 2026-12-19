@@ -66,14 +66,14 @@ mod hist;
 mod loss_store;
 mod metrics_server;
 mod mix_entry;
-pub mod mux;
+pub use sip_mux as mux;
 pub mod outcome;
 pub mod rate;
 pub mod report;
 pub mod scenarios;
 pub mod scope;
 mod settlement;
-mod timers;
+use mux::timers;
 pub mod waiver;
 
 pub use case::{DwellOverrides, LoadCase, ResolvedCall};

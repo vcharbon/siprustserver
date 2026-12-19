@@ -5,6 +5,28 @@ fn default_config_validates() {
     assert!(B2buaConfig::default().validate().is_ok());
 }
 
+/// An owned origin's username is one or more visible ASCII characters, no
+/// space (RFC 4566 §5.2): `-` and a token pass; an empty one, one with a
+/// space and one with a control character are refused.
+#[test]
+fn an_owned_origin_states_a_username_rfc_4566_allows() {
+    let with = |username: &str| {
+        let owned =
+            crate::leg_origin::OwnedOrigin { username: username.to_string(), ..Default::default() };
+        let c = B2buaConfig {
+            leg_origin: crate::leg_origin::LegOrigin::Owned(owned),
+            ..Default::default()
+        };
+        c.validate()
+    };
+    assert!(with("-").is_ok());
+    assert!(with("b2bua").is_ok());
+    for refused in ["", "two words", "tab\there"] {
+        let e = with(refused).expect_err("a username RFC 4566 refuses");
+        assert!(e.contains("leg_origin username"), "{e}");
+    }
+}
+
 #[test]
 fn the_limiter_refresh_and_release_queue_bounds_are_checked() {
     let with = |f: fn(&mut B2buaConfig)| {

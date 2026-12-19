@@ -1,6 +1,7 @@
 //! What the end of a run holds when its harness drops: the report it writes,
 //! then its gates (model invariants, the R3 teardown, the RFC audit, the
-//! tier gate), each failing a test that is not already failing.
+//! media rules, the tier gate), each failing a test that is not already
+//! failing.
 
 use super::FailoverHarness;
 
@@ -19,8 +20,9 @@ impl Drop for FailoverHarness {
     /// 4. **The trace gates**, unless the harness was consumed or the test is
     ///    already failing: a request a simulated UA's dialog table refused, an
     ///    RFC 3261 audit finding (the audit the teardown took as the calls
-    ///    ended, else one taken now), and a window-table row that fired where
-    ///    the run's measured tier keeps it closed, each fail the test.
+    ///    ended, else one taken now), a media rule's finding, and a
+    ///    window-table row that fired where the run's measured tier keeps it
+    ///    closed, each fail the test.
     fn drop(&mut self) {
         if self.report_on_drop.get() {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -60,7 +62,7 @@ impl Drop for FailoverHarness {
                     .join("\n"),
             );
         }
-        if let Some(why) = self.tier_gate_failure() {
+        if let Some(why) = self.media_gate_failure().or_else(|| self.tier_gate_failure()) {
             panic!("{why}");
         }
     }

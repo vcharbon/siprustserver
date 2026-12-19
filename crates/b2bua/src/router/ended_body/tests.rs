@@ -16,8 +16,8 @@ fn met(state: CallModelState) -> Call {
     call
 }
 
-fn owed(owed_final: bool, limiter_release: bool, discharge: Option<Discharge>) -> Disposition {
-    Disposition { owed_final, limiter_release, discharge }
+fn owed(owed_final: bool, turnless_release: bool, discharge: Option<Discharge>) -> Disposition {
+    Disposition { owed_final, turnless_release, discharge }
 }
 
 #[test]

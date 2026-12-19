@@ -9,17 +9,36 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use scenario_harness::{Agent, AgentBinder};
+use sip_mux::MuxNetwork;
 
+use crate::lanes::multiplexed::Turns;
 use crate::{Case, Failure, NoDial};
 
 /// A document's endpoints, bound.
+#[derive(Default)]
 pub struct Bound {
     /// Endpoint id → the agent playing it.
     pub agents: BTreeMap<String, Agent>,
     /// Endpoint id → the socket it ACTUALLY listens on.
     pub addrs: BTreeMap<String, SocketAddr>,
+    /// The keys the cell holds on the batch's multiplexer, where it binds
+    /// there: released not clean when the endpoints drop unreleased.
+    held: Option<Held>,
+}
+
+/// A cell's keys on the batch's multiplexer, and the turns its release ends.
+pub struct Held {
+    net: Arc<MuxNetwork>,
+    turns: Arc<Turns>,
+}
+
+impl Held {
+    pub fn new(net: Arc<MuxNetwork>, turns: Arc<Turns>) -> Self {
+        Held { net, turns }
+    }
 }
 
 impl Bound {
@@ -36,18 +55,44 @@ impl Bound {
     ) -> Result<SocketAddr, Failure> {
         crate::egress_target(&self.addrs, endpoint, no_dial)
     }
+
+    /// Endpoint `id` played by `agent`, at the socket it listens on.
+    pub fn insert(&mut self, id: &str, agent: Agent) {
+        self.addrs.insert(id.to_string(), agent.addr());
+        self.agents.insert(id.to_string(), agent);
+    }
+
+    /// The endpoints hold keys on the batch's multiplexer.
+    pub fn hold(&mut self, held: Held) {
+        self.held = Some(held);
+    }
+
+    /// The cell's keys released, `clean` where every leg of it ended by
+    /// completed exchanges (a key released not clean cools), then its
+    /// endpoints dropped and the cells waiting on a key told. Nothing where
+    /// the endpoints hold no key.
+    pub fn release(&mut self, clean: bool) {
+        let Some(held) = self.held.take() else { return };
+        held.net.release_keys(clean);
+        self.agents.clear();
+        held.turns.passed();
+    }
+}
+
+impl Drop for Bound {
+    fn drop(&mut self) {
+        self.release(false);
+    }
 }
 
 /// Bind every endpoint the document declares, at the address the lane resolved
 /// for it.
 pub async fn endpoints(binder: &AgentBinder, case: &Case) -> Bound {
-    let mut agents = BTreeMap::new();
-    let mut addrs = BTreeMap::new();
+    let mut bound = Bound::default();
     for endpoint in &case.document.endpoints {
         let asked = case.endpoint_addrs[&endpoint.id];
         let agent = binder.agent(endpoint.id.as_str(), &asked.to_string()).await;
-        addrs.insert(endpoint.id.clone(), agent.addr());
-        agents.insert(endpoint.id.clone(), agent);
+        bound.insert(&endpoint.id, agent);
     }
-    Bound { agents, addrs }
+    bound
 }

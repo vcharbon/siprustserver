@@ -1,6 +1,7 @@
 //! The run's RFC-audit waivers: the scoped [`WaiverScope`]s a test declares
 //! for a deliberate non-compliance of a simulated party.
 
+use super::super::run_guards::sut_addrs;
 use super::super::waiver::{WaiverScope, WaiverState};
 use super::Harness;
 
@@ -32,8 +33,13 @@ impl Harness {
     /// finding (and the SAME rule on any other party) stays gated. A declared
     /// waiver that filters nothing is an error at [`finish`](Self::finish)
     /// unless it is [`conditional`](WaiverScope::conditional). The `justification`
-    /// is logged.
+    /// is logged. A cut waiver's bound is derived here from the transaction it
+    /// names ([`WaiverScope::cut_until_answered`]).
     pub fn waive(&self, scope: WaiverScope) {
+        let scope = match scope.opened_by {
+            Some(_) => scope.bounded(&self.wire_entries(), &sut_addrs(&self.recorder)),
+            None => scope,
+        };
         eprintln!(
             "[harness] waive '{}'{}{} on '{}': {}",
             scope.rule,

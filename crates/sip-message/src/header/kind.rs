@@ -109,7 +109,7 @@ pub trait NumericKind: HeaderKind {
 pub trait CredentialsKind: HeaderKind {}
 
 /// Each kind's cardinality, checked at compile time against the table of
-/// single-valued headers.
+/// single-valued headers, and the count of the kinds.
 macro_rules! kinds {
     ($($(#[$doc:meta])* $marker:ident => $name:ident, $lines:ident;)+) => {
         $(
@@ -124,6 +124,24 @@ macro_rules! kinds {
 
             held_to_the_table!(kind $marker);
         )+
+
+        /// The count of the kinds this module declares: the length a table
+        /// with one row per kind is held to.
+        pub(crate) const KINDS: usize = [$(stringify!($marker)),+].len();
+    };
+}
+
+/// The header-parameter axis of the name-addr kinds, every one on one side
+/// of it, and their count: the length a table with one row per name-addr
+/// kind is held to.
+macro_rules! parameter_axis {
+    (with: $($rich:ident),+ ; without: $($bare:ident),+ $(,)?) => {
+        $(impl RichParams for $rich {})+
+        $(impl NoParams for $bare {})+
+
+        /// The count of the name-addr kinds.
+        pub(crate) const NAME_ADDR_KINDS: usize =
+            [$(stringify!($rich),)+ $(stringify!($bare)),+].len();
     };
 }
 
@@ -266,12 +284,11 @@ macro_rules! route_kinds {
 
 route_kinds!(Route, RecordRoute, Path, ServiceRoute);
 
-capability! { RichParams:
-    From, To, Contact, Route, RecordRoute, Path, ServiceRoute, ReferTo, ReferredBy, ReplyTo,
-    Diversion, HistoryInfo, RemotePartyId,
+parameter_axis! {
+    with: From, To, Contact, Route, RecordRoute, Path, ServiceRoute, ReferTo, ReferredBy,
+        ReplyTo, Diversion, HistoryInfo, RemotePartyId;
+    without: PAssertedIdentity, PPreferredIdentity
 }
-
-capability! { NoParams: PAssertedIdentity, PPreferredIdentity }
 
 capability! { TaggedKind: From, To }
 

@@ -100,13 +100,19 @@ impl B2buaCore {
             withdrawn: Arc::new(move || supervisor.as_ref().is_some_and(|s| s.is_withdrawn())),
             accept_window: Arc::new(move || readiness.accept_window()),
             flush_releases: Arc::new({
-                let limiter = limiter.clone();
+                let (limiter, ctx) = (limiter.clone(), self.ctx.clone());
                 move |within| {
-                    let limiter = limiter.clone();
-                    Box::pin(async move { limiter.flush(within).await })
+                    let (limiter, ctx) = (limiter.clone(), ctx.clone());
+                    Box::pin(async move {
+                        let relay = crate::anchor::flush(&ctx, within);
+                        tokio::join!(limiter.flush(within), relay).0
+                    })
                 }
             }),
-            releases_waiting: Arc::new(move || limiter.unsent()),
+            releases_waiting: Arc::new({
+                let ctx = self.ctx.clone();
+                move || limiter.unsent() + crate::anchor::unsent(&ctx)
+            }),
             outboxes_waiting: Arc::new({
                 let outboxes = self.ctx.outboxes.clone();
                 move || outboxes.depth()
@@ -157,7 +163,8 @@ impl B2buaCore {
     /// the window has closed wait for the first of:
     /// the live call map clearing, a withdrawn worker's backups holding every
     /// live call past the floor (ADR-0031 D2), or the grace; the limiter
-    /// release queue is flushed before the exit, a clean exit re-verified
+    /// release queue, and the command queue of the media relay a worker
+    /// given one holds, are flushed before the exit, a clean exit re-verified
     /// after it ([`drain_until_quiescent`](crate::drain::drain_until_quiescent)).
     /// Returns the named exit, the residual active-call count, how long it
     /// waited and what the flush did; the cut is never silent. `Draining` is

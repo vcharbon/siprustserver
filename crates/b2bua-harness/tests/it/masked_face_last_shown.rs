@@ -55,6 +55,7 @@ mod fork_out {
             handle: |_ctx: &RuleContext| {
                 Some(RuleHandleResult::new(vec![
                     RuleAction::CreateLeg {
+                        home: None,
                         destination: ("127.0.0.1".into(), super::SECOND_PORT),
                         new_ruri: None,
                         new_from: None,

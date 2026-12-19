@@ -12,7 +12,7 @@ import { Verification } from "@sip/contracts"
 import { Attachments, type Model } from "@sip/store"
 import * as Effect from "effect/Effect"
 import * as path from "node:path"
-import type { CellResult } from "./cell.js"
+import { type CellResult, failedChecksOf } from "./cell.js"
 import * as CheckLines from "./check-lines.js"
 import * as Results from "@sip/store/campaign-results"
 
@@ -37,9 +37,11 @@ export const failedLines = (
 
 /**
  * A cell's case result as the store holds it, its failed checks typed over
- * `own`: the lines of a cell that ran end with what the rig's collectors
+ * `own`: the lines of a cell that ran end with the informative line of the
+ * probes its lane's list does not accept, then what the rig's collectors
  * answered of it, then a `not-checked` line of each check its lane does not
- * make that none of them states (`Verification.withNotChecked`).
+ * make that none of them states (`Verification.withNotChecked`); a pass's
+ * lines hold its stated checks, which decide nothing.
  */
 export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.CaseResult => {
   const caseId = Results.caseIdOf(result.cell.ref, result.cell.subcase)
@@ -55,19 +57,23 @@ export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.Cas
     document: null
   }
   const collected = result.collected ?? []
+  const judged = [
+    ...CheckLines.linesOf(own, result.checks, result.answered, result.audit, result.deltaList),
+    ...(result.deltas === undefined ? [] : [result.deltas])
+  ]
   switch (result.status) {
     case "pass":
       return {
         ...base,
         passed: true,
         mainError: null,
-        verifications: listed([...CheckLines.linesOf(own, [], result.answered, result.audit), ...collected])
+        verifications: listed([...judged, ...collected])
       }
     case "skipped": {
       const skipped = result.skipped ?? result.message
       const lines = Results.ranUnchecked(skipped)
         ? listed([
-          ...CheckLines.linesOf(own, [], result.answered, result.audit),
+          ...judged,
           ...(result.unchecked === undefined ? [] : [result.unchecked]),
           ...collected
         ])
@@ -81,7 +87,7 @@ export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.Cas
         mainError: { kind: "refused", rule: Results.ERROR_RULE, rfc: null, step: null, expected: null, detail: result.message }
       }
     case "failure": {
-      const first = result.checks[0]
+      const first = failedChecksOf(result)[0]
       return {
         ...base,
         passed: false,
@@ -94,7 +100,7 @@ export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.Cas
           detail: firstLine(result.message)
         },
         verifications: failedLines(
-          listed([...CheckLines.linesOf(own, result.checks, result.answered, result.audit), ...collected]),
+          listed([...judged, ...collected]),
           firstLine(result.message)
         )
       }
@@ -111,15 +117,19 @@ export const attachedResultOf = (own: CheckLines.Own, result: CellResult) =>
       attachments
     }))
 
-/** A cell's outcome as its stored case result reads back (`Results.outcomeOf` over its lines). */
-export const storedOutcomeOf = (own: CheckLines.Own, result: CellResult): Results.Outcome => {
+/** A cell's stored case result as its status and outcome read it. */
+const storedOf = (own: CheckLines.Own, result: CellResult) => {
   const stored = caseResultOf(own, result)
-  return Results.outcomeOf({
-    skipped: stored.skipped,
-    errorKind: stored.mainError?.kind ?? null,
-    verifications: stored.verifications ?? []
-  })
+  return { skipped: stored.skipped, errorKind: stored.mainError?.kind ?? null, verifications: stored.verifications ?? [] }
 }
+
+/** A cell's outcome as its stored case result reads back (`Results.outcomeOf` over its lines). */
+export const storedOutcomeOf = (own: CheckLines.Own, result: CellResult): Results.Outcome =>
+  Results.outcomeOf(storedOf(own, result))
+
+/** A cell's final status as its stored case result reads back (`Results.statusOf` over its lines). */
+export const storedStatusOf = (own: CheckLines.Own, result: CellResult): Verification.CellStatus =>
+  Results.statusOf(storedOf(own, result))
 
 /** A ref no case file covers, skipped. */
 export const notPortedOf = (ref: string): Model.CaseResult => ({

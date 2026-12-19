@@ -98,12 +98,16 @@ describe("receptionsOf", () => {
 })
 
 describe("sentOf", () => {
-  it("states each datagram the leg's actor sent, its From included, retransmissions left out", () => {
-    const update = line(crlf(["UPDATE sip:t@192.0.2.2 SIP/2.0", "From: <sip:+339@h.example>;tag=x", "CSeq: 5 UPDATE", "Content-Length: 0", ""]), { dir: "out", step: "s20" })
+  it("states each datagram the leg's actor sent, its From and its instant included, retransmissions left out", () => {
+    const update = line(crlf(["UPDATE sip:t@192.0.2.2 SIP/2.0", "From: <sip:+339@h.example>;tag=x", "CSeq: 5 UPDATE", "Content-Length: 0", ""]), {
+      dir: "out",
+      step: "s20",
+      at_us: 7_000
+    })
     const again = line(crlf(["UPDATE sip:t@192.0.2.2 SIP/2.0", "From: <sip:+339@h.example>;tag=x", "CSeq: 5 UPDATE", "Content-Length: 0", ""]), { dir: "out", repeat_of: 1 })
     const received = line(crlf(["SIP/2.0 200 OK", "From: <sip:+339@h.example>;tag=x", "CSeq: 5 UPDATE", "Content-Length: 0", ""]))
     const got = sentOf(new Map([["A", [update, again, received]], ["B", [received]]]))
-    expect(got.get("A")).toEqual([{ atUs: 0, step: "s20", method: "UPDATE", cseqMethod: "UPDATE", cseq: 5, from: "<sip:+339@h.example>;tag=x" }])
+    expect(got.get("A")).toEqual([{ atUs: 7_000, step: "s20", method: "UPDATE", cseqMethod: "UPDATE", cseq: 5, from: "<sip:+339@h.example>;tag=x" }])
     expect(got.has("B")).toBe(false)
   })
 })

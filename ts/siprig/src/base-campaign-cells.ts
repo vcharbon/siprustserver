@@ -12,6 +12,7 @@ import type { Broken, CaseFile, Selected } from "@sip/campaign-runner/case-file"
 import type { Cell } from "@sip/campaign-runner/cell"
 import { CLEANUP_GATE, RFC_GATE } from "@sip/campaign-runner/checked"
 import { pivotLint } from "@sip/campaign-runner/lint"
+import type { Only } from "@sip/campaign-runner/scope"
 import { cellOfSource } from "@sip/campaign-runner/source-cells"
 import { Postcondition } from "@sip/contracts"
 import { CaseSource, CompiledCell } from "@sip/rig"
@@ -128,12 +129,12 @@ export const COMPILER: CaseCompiler<Cell, never, Selected, FileSystem.FileSystem
 /**
  * The compile phase over `selection` into `cellsDir`, its documents linted by
  * the `pivot-schema` at `binary`, its cells' tags read against those
- * `declared`.
+ * `declared`, the cells of `only` alone where it names a case.
  */
-export const compile = (selection: Selected, cellsDir: string, binary: string, declared: Declared) =>
+export const compile = (selection: Selected, cellsDir: string, binary: string, declared: Declared, only: Only | null = null) =>
   Effect.flatMap(
     pivotLint(Effect.succeed(binary)),
-    (lint) => compileCases(COMPILER, selection, cellsDir, null, { lint, declared })
+    (lint) => compileCases(COMPILER, selection, cellsDir, only, { lint, declared })
   )
 
 export * as BaseCampaignCells from "./base-campaign-cells.ts"

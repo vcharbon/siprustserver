@@ -18,7 +18,7 @@ pub(super) fn reject_stray_cancel(
     to_tag: Option<&str>,
     event: &CallEvent,
 ) -> Option<SipResponse> {
-    let CallEvent::Sip { message, .. } = event else { return None };
+    let CallEvent::Sip { message, src, .. } = event else { return None };
     let SipMessage::Request(req) = message.as_ref() else { return None };
     if req.method() != Method::Cancel {
         return None;
@@ -30,5 +30,6 @@ pub(super) fn reject_stray_cancel(
         let detail = format!("stated header: {skipped}");
         crate::model_invariants::stated_text_skipped(&ctx.metrics, call, &detail);
     }
+    ctx.rewrite_answer(call, req, *src, &mut refusal);
     Some(refusal)
 }

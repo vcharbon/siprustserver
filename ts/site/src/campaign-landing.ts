@@ -150,6 +150,13 @@ export const failingOf = (outcomes: ReadonlyArray<StoreRuns.CellOutcome>): Reado
 
 const CODE: Readonly<Record<Results.Outcome, string>> = { pass: "p", failure: "f", error: "e", skipped: "-" }
 
+/** A pass with stated differences, apart from a plain pass. */
+const STATED_CODE = "s"
+
+/** `cell`'s code on the grid. */
+const codeOf = (cell: StoreRuns.CellOutcome): string =>
+  cell.outcome === "pass" && cell.status === "pass, with stated differences" ? STATED_CODE : CODE[cell.outcome]
+
 /**
  * The grid page over `headers` (any order) and their cells' `outcomes`: its
  * cases those a lane ran or a tag left out, described by `described` (newest
@@ -174,7 +181,7 @@ export const gridOf = (
     const at = position.get(cell.caseId)
     if (at === undefined || !laneRuns.has(cell.runId)) continue
     const row = codes.get(cell.runId) ?? caseIds.map(() => CODE.skipped)
-    row[at] = CODE[cell.outcome]
+    row[at] = codeOf(cell)
     codes.set(cell.runId, row)
   }
   const oldest = [...headers].sort((a, b) => a.id - b.id)

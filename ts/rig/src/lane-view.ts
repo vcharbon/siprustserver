@@ -7,9 +7,12 @@
  * other lane is hosted: a SUT the rig reaches over SIP on the wall clock.
  */
 import { Check } from "@sip/contracts"
+import type * as Arr from "effect/Array"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Lane from "./lane.js"
+import * as LaneDifferences from "./lane-differences.js"
+import * as LaneMedia from "./lane-media.js"
 import * as Lanes from "./lanes.js"
 import { decoderOf, type Refusal, refuse } from "./manifest-file.js"
 
@@ -32,7 +35,35 @@ export interface HttpBudget {
   readonly transit_ms: number
 }
 
-/** A hosted lane's SUT as its file's `[sip]`, `[backend]`, `[pacing]` and `known_bugs` state it; `name` and `file` are the lane's. */
+/**
+ * A lane's target as its `[target]` states it: its elements in order, the
+ * caller's side first, and whether media crosses it, which it does where one
+ * of its elements carries media.
+ */
+export interface Chain {
+  readonly elements: Arr.NonEmptyReadonlyArray<Lane.Element>
+  readonly media: boolean
+}
+
+/** The chain of a lane stating no `[target]`: the simulated lane's system, one element in process, which carries no media. */
+export const IN_PROCESS: Chain = { elements: [{ name: "in-process", media: false, call_id: "replaced" }], media: false }
+
+/** `elements` as a chain. */
+const chainOf = (elements: Arr.NonEmptyReadonlyArray<Lane.Element>): Chain => ({
+  elements,
+  media: elements.some((element) => element.media)
+})
+
+/**
+ * Where a hosted lane binds the endpoints at its chain's called end: each at
+ * a port the OS places on `host`, or the n-th called endpoint of a case at
+ * the n-th of `addresses`, fixed before the SUT starts.
+ */
+export type CalledEnd =
+  | { readonly kind: "host"; readonly host: string }
+  | { readonly kind: "fixed"; readonly addresses: Arr.NonEmptyReadonlyArray<string> }
+
+/** A hosted lane's SUT as its file's `[sip]`, `[target]`, `[backend]`, `[pacing]` and `known_bugs` state it; `name` and `file` are the lane's. */
 export interface Target {
   readonly name: string
   readonly file: string
@@ -40,8 +71,11 @@ export interface Target {
   readonly description: string
   /** `managed`: the rig starts the SUT per batch; `standing`: up before the run, up after it. */
   readonly lifecycle: Lane.Lifecycle
+  /** Where the SUT takes SIP from the caller: its chain's first element's caller side. */
   readonly ingress: string
-  readonly endpoint_host: string
+  /** Where the endpoints at the chain's caller end bind, each at a port the OS places. */
+  readonly caller_host: string
+  readonly called: CalledEnd
   readonly exclusive?: boolean
   readonly known_bugs?: ReadonlyArray<Check.KnownBug>
   readonly http_budget: HttpBudget
@@ -56,9 +90,13 @@ interface Common {
   /** It as {@link Lanes.load} loaded it. */
   readonly loaded: Lanes.Loaded
   readonly capabilities: ReadonlySet<string>
+  /** Its target's chain of elements. */
+  readonly chain: Chain
   /** Its SUT's timers. */
   readonly timers: Timers
   readonly tags: TagLists
+  /** The differences its system is stated to have from the reference; absent where it states none. */
+  readonly differences?: LaneDifferences.Differences
 }
 
 /** The built-in simulated lane. */
@@ -76,10 +114,23 @@ export interface Hosted extends Common {
   readonly backendMode: Lane.BackendMode
   /** Where the rig serves or relays the backend; absent where the mode is `none`. */
   readonly backendListen: string | undefined
+  /** Its media judged by audio, where its `[media]` table says so; absent where judged by packets. */
+  readonly byAudio?: LaneMedia.ByAudio
 }
 
 /** Any lane's view. */
 export type View = Simulated | Hosted
+
+/**
+ * Where `chain`'s SUT takes SIP from the called parties, where that is
+ * another address than where it takes SIP from the caller (its first
+ * element's caller side); `undefined` on a SUT of one address and on a chain
+ * stating no sides.
+ */
+export const calledSideApart = (chain: Chain): string | undefined => {
+  const called = chain.elements[chain.elements.length - 1]!.called_side
+  return called !== undefined && called !== chain.elements[0].caller_side ? called : undefined
+}
 
 /** The built-in lane `id` where no file states it: simulated, naming no part. */
 export const builtIn = (id: string): Lanes.Loaded => ({
@@ -94,10 +145,14 @@ export const builtIn = (id: string): Lanes.Loaded => ({
 /** The built-in lane `id` with no file, naming no part, its in-process SUT's timers `timers`. */
 export const simulatedBuiltIn = (id: string, timers: Timers): Simulated => {
   const loaded = builtIn(id)
-  return { kind: "simulated", id, file: undefined, loaded, capabilities: loaded.capabilities, timers, tags: NO_TAG_LISTS }
+  return { kind: "simulated", id, file: undefined, loaded, capabilities: loaded.capabilities, chain: IN_PROCESS, timers, tags: NO_TAG_LISTS }
 }
 
 const tagListsOf = (lane: Lane.LaneFile): TagLists => ({ run: lane.tags?.run ?? [], exclude: lane.tags?.exclude ?? [] })
+
+/** The view's `differences` key where `lane` states a `[differences]` table, else none. */
+const differencesOf = (lane: Lane.LaneFile): { readonly differences?: LaneDifferences.Differences } =>
+  lane.differences === undefined ? {} : { differences: LaneDifferences.differencesOf(lane.differences) }
 
 /** The keys of a lane file the built-in lane's own file may not state: its SUT is the in-process worker. */
 const SIMULATED_FIXED = ["timers", "pacing", "known_bugs", "order"] as const
@@ -119,8 +174,10 @@ export const simulatedOf = (loaded: Lanes.Loaded, timers: Timers): Result.Result
     file: loaded.file,
     loaded,
     capabilities: loaded.capabilities,
+    chain: loaded.lane.target === undefined ? IN_PROCESS : chainOf(loaded.lane.target.chain),
     timers,
-    tags: tagListsOf(loaded.lane)
+    tags: tagListsOf(loaded.lane),
+    ...differencesOf(loaded.lane)
   })
 }
 
@@ -131,10 +188,13 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
   const { lane, file } = loaded
   if (lane.clock === "simulated") return Result.fail(refuse([file], `clock: the one simulated lane is the built-in ${simulatedId}`))
   const sip = lane.sip!
+  const target = lane.target!
   const backend = lane.backend!
   const knownBugs = lane.known_bugs === undefined ? undefined : decodeKnownBugs(lane.known_bugs)
   if (knownBugs !== undefined && Result.isFailure(knownBugs)) return Result.fail(refuse([file], `known_bugs.${knownBugs.failure}`))
   const { ceilings, campaign, ...knobs } = lane.pacing ?? {}
+  const addresses = target.called!.addresses
+  const byAudio = LaneMedia.byAudioOf(lane.media)
   return Result.succeed({
     kind: "hosted",
     id: loaded.id,
@@ -144,8 +204,9 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
       file,
       description: lane.description ?? loaded.id,
       lifecycle: sip.lifecycle,
-      ingress: sip.ingress,
-      endpoint_host: sip.endpoint_host,
+      ingress: target.chain[0].caller_side!,
+      caller_host: target.caller!.host,
+      called: addresses === undefined ? { kind: "host", host: target.called!.host! } : { kind: "fixed", addresses },
       exclusive: sip.exclusive,
       known_bugs: knownBugs?.success,
       http_budget: backend.http_budget,
@@ -157,7 +218,10 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
     backendMode: backend.mode,
     backendListen: backend.listen,
     capabilities: loaded.capabilities,
+    chain: chainOf(target.chain),
     timers: lane.timers ?? {},
-    tags: tagListsOf(lane)
+    tags: tagListsOf(lane),
+    ...differencesOf(lane),
+    ...(byAudio === undefined ? {} : { byAudio })
   })
 }

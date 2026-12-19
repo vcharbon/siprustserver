@@ -61,11 +61,24 @@ impl UnheldAnswer {
     }
 }
 
-/// What this node owes `resp`, a response to a request of ours whose call it
-/// does not hold, received from `src` at `now_ms`; `None` when it owes
-/// nothing. `ids` draws the branches.
+/// [`answer_unheld_response_on`] for a response received on the first home.
+#[cfg(any(test, feature = "testkit"))]
 pub fn answer_unheld_response(
     config: &B2buaConfig,
+    resp: &SipResponse,
+    src: (String, u16),
+    ids: &mut TurnIds,
+    now_ms: i64,
+) -> Option<UnheldAnswer> {
+    answer_unheld_response_on((config, None), resp, src, ids, now_ms)
+}
+
+/// What this node owes `resp`, a response to a request of ours whose call it
+/// does not hold, received from `src` at `now_ms` on the home `home` names;
+/// `None` when it owes nothing. `ids` draws the branches; what it owes states
+/// that home's address (ADR-0080).
+pub fn answer_unheld_response_on(
+    (config, home): (&B2buaConfig, Option<&str>),
     resp: &SipResponse,
     src: (String, u16),
     ids: &mut TurnIds,
@@ -82,8 +95,9 @@ pub fn answer_unheld_response(
     };
     let class = crate::copy_schedule::class_of(resp.status());
     if resp.status() < 300 {
-        let answer = (!ext.offer).then(|| rejecting_answer(config, resp, now_ms)).flatten();
-        let (ack, bye) = answer_2xx(config, resp, &ext.leg, answer, ids)?;
+        let local = config.home_address(home);
+        let answer = (!ext.offer).then(|| rejecting_answer(local.0, resp, now_ms)).flatten();
+        let (ack, bye) = answer_2xx((config, local), resp, &ext.leg, answer, ids)?;
         return Some(UnheldAnswer { key, class, ack, bye: Some(bye) });
     }
     let uri = Uri::parse(&SipStr::owned(&ext.request_uri)).ok()?;
@@ -109,25 +123,23 @@ fn next_hop(req: &SipRequest) -> (String, u16) {
 }
 
 /// The answer to the offer `resp` makes, every stream rejected (RFC 3264 §6).
-fn rejecting_answer(config: &B2buaConfig, resp: &SipResponse, now_ms: i64) -> Option<Vec<u8>> {
-    let options =
-        sip_message::BuildHeldSdpOptions { local_ip: config.sip_local_ip.clone(), now_ms };
+/// The description states `local_ip`.
+fn rejecting_answer(local_ip: &str, resp: &SipResponse, now_ms: i64) -> Option<Vec<u8>> {
+    let options = sip_message::BuildHeldSdpOptions { local_ip: local_ip.to_string(), now_ms };
     sip_message::sdp_answer::reject_offer(resp.sdp()?, &options)
 }
 
 /// The ACK, carrying `answer`, and the BYE of a 2xx whose dialog no record
-/// holds.
+/// holds, their Vias at `(local_ip, local_port)`.
 fn answer_2xx(
-    config: &B2buaConfig,
+    (config, (local_ip, local_port)): (&B2buaConfig, (&str, u16)),
     resp: &SipResponse,
     leg: &str,
     answer: Option<Vec<u8>>,
     ids: &mut TurnIds,
 ) -> Option<(OutboundSipEffect, OutboundSipEffect)> {
     let next = resp.cseq().seq().saturating_add(1);
-    let hop = |branch: String| {
-        call_via_of(resp.top_via(), &config.sip_local_ip, config.sip_local_port, branch)
-    };
+    let hop = |branch: String| call_via_of(resp.top_via(), local_ip, local_port, branch);
     let (ack_hop, bye_hop) = (hop(ids.new_branch())?, hop(ids.new_branch())?);
     let ack = generate_ack_for_unheld_2xx(resp, ack_hop, answer).ok()?;
     let bye = generate_bye_for_unheld_2xx(resp, next, bye_hop).ok()?;
@@ -162,5 +174,6 @@ fn effect(
         label: label.to_string(),
         leg_id: Some(leg.to_string()),
         provenance: Provenance::Authored,
+        from_leg: None,
     }
 }

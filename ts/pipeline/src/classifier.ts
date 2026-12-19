@@ -121,6 +121,8 @@ export interface DocumentStep {
   readonly sdp?: true
   /** A provisional the document states as reliable: `RSeq`, or `Require: 100rel` (RFC 3262). */
   readonly reliable?: true
+  /** The captured instant of the step's message, in µs, where the document states it (`observed.at_us`). */
+  readonly atUs?: number
 }
 
 /** One scripted INVITE final the flow states no ACK expectation for. */
@@ -192,6 +194,8 @@ export interface Reception {
   readonly cseqMethod: string
   /** The CSeq number as the run's wire carried it; absent where the datagram states none readable. */
   readonly cseq?: number
+  /** When the recording put it on the wire, in microseconds from the run's start: orders it against the other direction. */
+  readonly atUs?: number
   /** The Subscription-State's state token, lowercased (RFC 6665 §8.2.3), where it carries one. */
   readonly subscriptionState?: string
   /** The status line a `message/sipfrag` body states (RFC 3420), where it carries one. */
@@ -202,8 +206,6 @@ export interface Reception {
   readonly from?: string
   /** Every Record-Route value it carries, in header order (RFC 3261 §20.30); absent where it carries none. */
   readonly recordRoute?: ReadonlyArray<string>
-  /** When the recording put it on the wire, in microseconds from the run's start: orders it against the other direction. */
-  readonly atUs?: number
   /** The To header's `tag` parameter (RFC 3261 §19.3), which names the dialog it rides; absent where the To carries none. */
   readonly toTag?: string
   /** The first Contact value, as written (RFC 3261 §20.10); absent where it carries none. */

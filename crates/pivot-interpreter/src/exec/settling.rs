@@ -45,8 +45,9 @@ impl<'a, 'p> Runner<'a, 'p> {
             SipMessage::Request(r) => r.image().to_vec(),
             SipMessage::Response(r) => r.image().to_vec(),
         };
-        let leg =
-            self.leg_by_call_id(&inbound.call_id).unwrap_or_else(|| "unattributed".to_string());
+        let leg = self
+            .leg_by_call_id(actor, &inbound.call_id)
+            .unwrap_or_else(|| "unattributed".to_string());
 
         let sighting = self.absorption.sight(&bytes, &message, tokio::time::Instant::now());
         let repeat = sighting.repeat;
@@ -89,7 +90,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             if let Some((index, policy)) = self.background_policy(
                 actor,
                 method,
-                self.leg_by_call_id(&inbound.call_id).as_deref(),
+                self.leg_by_call_id(actor, &inbound.call_id).as_deref(),
             ) {
                 self.record_arrival(
                     &leg,
@@ -161,6 +162,12 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// nothing scripted and it FAILS the run; after a flow that already failed
     /// it is the aftermath of that failure and is recorded with a note, since
     /// stacking a second diagnosis on the first says nothing new.
+    ///
+    /// Once settled, the run keeps pumping until the lane's window
+    /// ([`Lane::window`](crate::Lane)) from the settle's start has passed,
+    /// each arrival judged as above; it is settled at the first instant it
+    /// settled, the window's `opened` told then, and the budget bounds only
+    /// the time until it does.
     pub(super) async fn settle(
         &mut self,
         sut: &dyn Sut,
@@ -169,8 +176,10 @@ impl<'a, 'p> Runner<'a, 'p> {
     ) -> Option<u64> {
         let post = self.instance.plan().document().postconditions.clone();
         let deadline = Instant::now() + Duration::from_millis(budget_ms);
+        let held_until = Instant::now() + self.lane.window.span;
+        let mut settled_at = None;
         let mut timed_out = false;
-        let mut stall = Stall::new(self.wall_ceiling());
+        let mut stall = Stall::new(self.wall_ceiling() + self.lane.window.span);
         loop {
             if let Some(failure) = stall.check("settle", || {
                 let done = self.instance.cursor().is_done() || self.abandoned.is_some();
@@ -211,14 +220,23 @@ impl<'a, 'p> Runner<'a, 'p> {
             // A rung still owed keeps the run open: the flow ending does not
             // end a transaction's own timer, and `drive` counts the ladders
             // only after settle for exactly that reason.
-            if owed.is_empty()
+            let settled = owed.is_empty()
                 && self.pending_repeats.is_empty()
                 && !floor.holds()
-                && settle::is_settled(flow_done, sut)
-            {
-                break;
+                && settle::is_settled(flow_done, sut);
+            if settled {
+                if settled_at.is_none() {
+                    settled_at = Some(self.now_ms());
+                    if let Some(opened) = &self.lane.window.opened {
+                        opened();
+                    }
+                }
+                if Instant::now() >= held_until {
+                    break;
+                }
             }
-            if Instant::now() >= deadline {
+            let give_up = if settled_at.is_some() { deadline.max(held_until) } else { deadline };
+            if !settled && Instant::now() >= give_up {
                 let mut open = settle::open_reasons(flow_done, sut);
                 open.extend(close_reasons(&owed));
                 open.extend(floor.reasons());
@@ -235,7 +253,8 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.close_turn(owed).await;
             // Poll in small steps so the settle condition is re-read as the
             // system tears down, and drain whatever arrives in between.
-            let mut wake = deadline.min(Instant::now() + Duration::from_millis(20));
+            let until = if settled { held_until } else { give_up };
+            let mut wake = until.min(Instant::now() + Duration::from_millis(20));
             if let Some(rung) = self.next_repeat() {
                 wake = wake.min(rung);
             }
@@ -262,7 +281,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         if timed_out {
             return None;
         }
-        let settled_at = self.now_ms();
+        let settled_at = settled_at.unwrap_or_else(|| self.now_ms());
         let findings = {
             let resolver = Resolver::new(self.instance.state(), &self.instance.config().identities);
             settle::evaluate(sut, post.as_ref(), &resolver)

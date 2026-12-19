@@ -42,6 +42,10 @@ async fn main() {
     let cfg = LimiterConfig { lease_sec: env.lease_sec };
     let (addr, janitor_secs) = (env.listen, env.janitor_sec);
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the limiter process's one clock, anchored on the system's at its start"
+    )]
     let clock = match Clock::checked_system() {
         Ok(clock) => clock,
         Err(e) => {

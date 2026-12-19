@@ -12,6 +12,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
+import type { CampaignRuns } from "../src/campaign-runs.ts"
 import { PACK, values } from "./fixture-pack.ts"
 import { ask, get } from "./server.ts"
 
@@ -277,6 +278,258 @@ describe("the campaign list", () => {
     )
     expect(answer.status).toBe(200)
     expect(answer.json).toEqual([{ capture: "kept", title: null }, { capture: "smoke", title: "Smoke run" }])
+  })
+})
+
+/** A result of the case `alice-calls-bob` written as the cell `cell`, its lines `lines`. */
+const resultOf = (cell: string | null, lines: ReadonlyArray<{ name: string; message: string }>) => ({
+  caseId: "alice calls bob []",
+  cell,
+  log: null,
+  passed: true,
+  skipped: null,
+  verdict: "ok",
+  errorKind: null,
+  errorRule: null,
+  errorDetail: null,
+  checks: [],
+  verifications: lines.map((line) => ({ ...line, source: "replay", answer: "pass" as const, informative: true }))
+})
+
+/** Campaign run `id` of `capture`, its lane runs `lanes`, each its own and its case results. */
+const campaignRun = (
+  id: number,
+  startedAt: string,
+  lanes: ReadonlyArray<{ lane: string; runId: number; results: ReadonlyArray<ReturnType<typeof resultOf>> }>,
+  capture = "smoke"
+) => ({
+  id,
+  capture,
+  env: null,
+  branch: null,
+  seed: null,
+  dir: `/nowhere/smoke/${id}`,
+  scope: null,
+  selection: null,
+  startedAt,
+  finishedAt: null,
+  labels: [],
+  about: {},
+  lanes: lanes.map((lane) => ({
+    ...lane,
+    status: "done",
+    detail: null,
+    bundlePath: `/nowhere/sessions/${capture}/run${lane.runId}`,
+    components: []
+  }))
+})
+
+type StoredRun = ReturnType<typeof campaignRun>
+
+/**
+ * The campaign store's reads the replays make: the full runs `fullOf` lists
+ * for a campaign and environment as headers, no partial run, and the runs
+ * an id read names among `everyOf`'s; `asked` gets each header read's
+ * environment.
+ */
+const replayStore = (
+  fullOf: (capture: string, env: string | undefined) => ReadonlyArray<StoredRun>,
+  everyOf: (capture: string) => ReadonlyArray<StoredRun> = (capture) => fullOf(capture, undefined),
+  asked: Array<string | undefined> = []
+) => ({
+  headers: (capture: string, options: CampaignRuns.HeaderOptions) => {
+    const env = "env" in options ? options.env : undefined
+    asked.push(env)
+    const runs = "partial" in options && options.partial === true ? [] : fullOf(capture, env)
+    return Effect.succeed(runs.map((run) => ({ ...run, target: {}, lanes: run.lanes.map((lane) => ({ ...lane, results: lane.results.length })) })))
+  },
+  read: (capture: string, options: CampaignRuns.ReadOptions) =>
+    Effect.succeed(everyOf(capture).filter((run) => "ids" in options && options.ids !== undefined && options.ids.includes(run.id)))
+})
+
+describe("a case's replays", () => {
+  it("lists each cell of the case the campaign runs hold, newest first, with its lines and its bundle's media as written", async () => {
+    const sessions = scratch()
+    const media = { mode: "shape", audio: "synthetic", figures: { legs: [], streams: [] } }
+    fs.mkdirSync(path.join(sessions, "smoke", "aside", "run12", "alice-calls-bob"), { recursive: true })
+    fs.writeFileSync(path.join(sessions, "smoke", "aside", "run12", "alice-calls-bob", "media.json"), JSON.stringify(media))
+    fs.writeFileSync(
+      path.join(sessions, "smoke", "aside", "run12", "alice-calls-bob", "pivot.json"),
+      JSON.stringify({ case: { id: "alice-calls-bob" }, media: { streams: [{ leg: "A", sender: "peer" }] } })
+    )
+    fs.mkdirSync(path.join(sessions, "smoke", "run11", "alice-calls-bob"), { recursive: true })
+    fs.writeFileSync(path.join(sessions, "smoke", "run11", "alice-calls-bob", "media.json"), "{ not json")
+    const runs = [
+      campaignRun(4, "2026-11-30T08:00:00.000Z", [
+        { lane: "sim", runId: 11, results: [resultOf("alice-calls-bob", [{ name: "planes", message: "signalling" }])] },
+        { lane: "hosted", runId: 12, results: [resultOf("alice-calls-bob", [{ name: "media", message: "1 stream(s) judged" }])] }
+      ]),
+      campaignRun(3, "2026-11-29T08:00:00.000Z", [
+        { lane: "sim", runId: 9, results: [resultOf("alice-calls-bob-who-is-busy", []), resultOf(null, [])] }
+      ])
+    ]
+    const answer = await get(
+      values({ sessions }),
+      {
+        campaignRuns: {
+          captures: Effect.succeed(["smoke", "elsewhere"]),
+          envs: () => Effect.succeed([]),
+          ...replayStore(() => runs)
+        }
+      },
+      "/api/campaign-replays?case=alice-calls-bob",
+      sessions
+    )
+    expect(answer.status).toBe(200)
+    const { replays } = answer.json as {
+      replays: ReadonlyArray<{ run: number; lane: string; session: string; dir: string; media: unknown; pivotMedia: unknown; problem?: string; lines: ReadonlyArray<{ name: string }> }>
+    }
+    expect(replays.map((one) => [one.run, one.lane, one.session])).toEqual([[4, "hosted", "run12"], [4, "sim", "run11"]])
+    expect(replays[0]?.dir).toBe(path.join(sessions, "smoke", "aside", "run12", "alice-calls-bob"))
+    expect(replays[0]?.media).toEqual(media)
+    expect(replays[0]?.pivotMedia).toEqual({ streams: [{ leg: "A", sender: "peer" }] })
+    expect(replays[0]?.lines.map((line) => line.name)).toEqual(["media"])
+    expect(replays[1]).toMatchObject({ media: null, pivotMedia: null })
+    expect(replays[1]?.problem).toMatch(/^media\.json: /)
+  })
+
+  it("reads the runs of the environment the campaign page reads, and says where a bundle is not on disk", async () => {
+    const sessions = scratch()
+    fs.mkdirSync(path.join(sessions, "smoke", "run21", "alice-calls-bob"), { recursive: true })
+    const here = [
+      campaignRun(6, "2026-11-30T09:00:00.000Z", [
+        { lane: "hosted", runId: 21, results: [resultOf("alice-calls-bob", [])] },
+        { lane: "sim", runId: 20, results: [resultOf("alice-calls-bob", [])] }
+      ])
+    ]
+    const there = [
+      campaignRun(7, "2026-11-30T10:00:00.000Z", [{ lane: "hosted", runId: 30, results: [resultOf("alice-calls-bob", [])] }])
+    ]
+    const asked: Array<string | undefined> = []
+    const answer = await get(
+      values({ sessions }),
+      {
+        campaignRuns: {
+          captures: Effect.succeed(["smoke"]),
+          envs: () => Effect.succeed(["here", "there"]),
+          ...replayStore((_capture, env) => (env === "here" ? here : there), () => [...here, ...there], asked)
+        }
+      },
+      "/api/campaign-replays?case=alice-calls-bob",
+      sessions
+    )
+    const { replays } = answer.json as { replays: ReadonlyArray<{ run: number; lane: string; problem?: string }> }
+    expect(new Set(asked)).toEqual(new Set(["here"]))
+    expect(replays.map((one) => [one.run, one.lane, one.problem])).toEqual([
+      [6, "hosted", undefined],
+      [6, "sim", "bundle not on disk"]
+    ])
+  })
+
+  it("orders the replays of every campaign newest first", async () => {
+    const sessions = scratch()
+    for (const capture of ["smoke", "kept"]) fs.mkdirSync(path.join(sessions, capture), { recursive: true })
+    const byCampaign: Record<string, ReadonlyArray<ReturnType<typeof campaignRun>>> = {
+      smoke: [campaignRun(2, "2026-11-29T08:00:00.000Z", [{ lane: "sim", runId: 3, results: [resultOf("alice-calls-bob", [])] }])],
+      kept: [campaignRun(1, "2026-11-30T08:00:00.000Z", [{ lane: "sim", runId: 4, results: [resultOf("alice-calls-bob", [])] }], "kept")]
+    }
+    const answer = await get(
+      values({ sessions }),
+      {
+        campaignRuns: {
+          captures: Effect.succeed(["smoke", "kept"]),
+          envs: () => Effect.succeed([]),
+          ...replayStore((capture) => byCampaign[capture] ?? [])
+        }
+      },
+      "/api/campaign-replays?case=alice-calls-bob",
+      sessions
+    )
+    const { replays } = answer.json as { replays: ReadonlyArray<{ campaign: string }> }
+    expect(replays.map((one) => one.campaign)).toEqual(["kept", "smoke"])
+  })
+
+  it("names a run bundle's directory with its links resolved, as the replays name the cell", async () => {
+    const sessions = scratch()
+    const cell = path.join(sessions, "smoke", "aside", "run12", "alice-calls-bob")
+    fs.mkdirSync(cell, { recursive: true })
+    fs.writeFileSync(path.join(cell, "pivot.json"), JSON.stringify({ case: { id: "alice-calls-bob" } }))
+    const linked = scratch()
+    fs.symlinkSync(cell, path.join(linked, "alice-calls-bob-hosted"))
+    const config = { ...values({ sessions }), runRoots: [{ id: "replays", label: "Replays", path: linked }] }
+    const runs = [campaignRun(4, "2026-11-30T08:00:00.000Z", [{ lane: "hosted", runId: 12, results: [resultOf("alice-calls-bob", [])] }])]
+    const members = {
+      campaignRuns: {
+        captures: Effect.succeed(["smoke"]),
+        envs: () => Effect.succeed([]),
+        ...replayStore(() => runs)
+      }
+    }
+    const run = await get(config, members, "/api/runs/replays~alice-calls-bob-hosted", sessions)
+    const replays = await get(config, members, "/api/campaign-replays?case=alice-calls-bob", sessions)
+    const bundle = (run.json as { bundle: string }).bundle
+    expect(bundle).toBe(fs.realpathSync(cell))
+    expect((replays.json as { replays: ReadonlyArray<{ dir: string }> }).replays[0]?.dir).toBe(bundle)
+  })
+
+  it("answers none for a case no run replayed", async () => {
+    const answer = await get(
+      values(),
+      { campaignRuns: { captures: Effect.succeed([]) } },
+      "/api/campaign-replays?case=nobody"
+    )
+    expect(answer.status).toBe(200)
+    expect(answer.json).toEqual({ caseKey: "nobody", replays: [] })
+  })
+})
+
+describe("a run's and a cell's media report", () => {
+  const report = { mode: "shape", audio: "synthetic", figures: { legs: [], streams: [{ stream: 0, from_leg: "A" }] } }
+
+  /** A session tree holding `smoke`'s run 12, a bundle per case: one with a report, one with none, one whose report does not read. */
+  const bundles = () => {
+    const sessions = scratch()
+    const run = path.join(sessions, "smoke", "run12")
+    const bundle = (name: string, media: string | undefined) => {
+      fs.mkdirSync(path.join(run, name), { recursive: true })
+      fs.writeFileSync(path.join(run, name, "pivot.json"), JSON.stringify({ case: { id: name }, media: { streams: [] } }))
+      if (media !== undefined) fs.writeFileSync(path.join(run, name, "media.json"), media)
+    }
+    bundle("with-media", JSON.stringify(report))
+    bundle("signalling-only", undefined)
+    bundle("torn-media", "{ not json")
+    const linked = scratch()
+    for (const name of ["with-media", "signalling-only", "torn-media"]) fs.symlinkSync(path.join(run, name), path.join(linked, name))
+    return { sessions, linked }
+  }
+
+  it("carries the cell's media.json beside its document, none where the bundle holds none, and why where it does not read", async () => {
+    const { sessions } = bundles()
+    const cell = (name: string) => get(values({ sessions }), {}, `/api/triage/smoke/cells/run12/${name}`)
+    const media = await cell("with-media")
+    expect(media.status).toBe(200)
+    expect(media.json).toMatchObject({ media: report, pivot: { media: { streams: [] } } })
+    expect(media.json).not.toHaveProperty("mediaProblem")
+    const none = await cell("signalling-only")
+    expect(none.status).toBe(200)
+    expect(none.json).not.toHaveProperty("media")
+    expect(none.json).not.toHaveProperty("mediaProblem")
+    const torn = await cell("torn-media")
+    expect(torn.json).not.toHaveProperty("media")
+    expect((torn.json as { mediaProblem?: string }).mediaProblem).toMatch(/^media\.json: /)
+  })
+
+  it("carries a run bundle's media.json the same way", async () => {
+    const { linked } = bundles()
+    const config = { ...values(), runRoots: [{ id: "replays", label: "Replays", path: linked }] }
+    const run = (name: string) => get(config, {}, `/api/runs/replays~${name}`)
+    expect((await run("with-media")).json).toMatchObject({ media: report })
+    const none = (await run("signalling-only")).json
+    expect(none).not.toHaveProperty("media")
+    expect(none).not.toHaveProperty("mediaProblem")
+    const torn = (await run("torn-media")).json
+    expect(torn).not.toHaveProperty("media")
+    expect((torn as { mediaProblem?: string }).mediaProblem).toMatch(/^media\.json: /)
   })
 })
 

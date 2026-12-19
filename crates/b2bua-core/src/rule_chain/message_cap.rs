@@ -2,6 +2,7 @@
 //! per-interval message count past `max_messages_per_call` ends the call
 //! through the standard executor, after the turn's own event was serviced.
 
+use b2bua_sdk::failure_image::no_failure_image;
 use b2bua_sdk::model::RuleAction;
 use call::{LegState, TerminationCause};
 
@@ -15,7 +16,9 @@ use crate::rules::{ActionExecutor, RuleCall, RuleContext};
 /// closes with the terminal invariants as a rule-driven termination does: a
 /// call whose legs are all resolved here is `Terminated` — CDR written,
 /// limiter released, removed — in this turn. The RFC 3326 cause rides the
-/// reason (it must start with "SIP").
+/// reason (it must start with "SIP"). The caller's 503 is the stack's own
+/// refusal: it carries nothing of a failed peer, also in the turn that folds
+/// a `/call/failure` consult (ADR-0017 X2).
 pub(super) fn tear_down_runaway(
     fw: &Framework<'_>,
     exec: &mut ActionExecutor,
@@ -45,6 +48,7 @@ pub(super) fn tear_down_runaway(
     // path inside begin_termination — no response then.
     let mut cap_actions = Vec::new();
     if matches!(result.call.a_leg.state(), LegState::Trying | LegState::Early) {
+        cap_actions.push(RuleAction::MergeCallExt { ext: no_failure_image() });
         cap_actions.push(RuleAction::RespondToALeg {
             status: 503,
             reason: "Service Unavailable".into(),

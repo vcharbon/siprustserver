@@ -3,65 +3,58 @@
 //! transaction, so every copy of the request is answered again; or nothing.
 //! Each outcome is counted. The ACK to such an answer ends here.
 
-use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::received::response_destination;
 use sip_message::{SipParseError, SipRequest};
-use sip_net::UdpEndpoint;
 use tokio::time::Instant;
 
 use crate::parse_refusal::{refuse, ParseRefusal, ParseRefusalCap};
 use crate::rng::IdGen;
 use crate::StatelessTagger;
 
+use super::home::{Arrival, Homes};
 use super::owner::Owner;
 
 /// The owner's cap on its answers to refused requests, on a timeline starting
-/// at `origin`; the tagger deriving each answer's To-tag from the refused
-/// request, so every copy draws the same tag (RFC 3261 §8.2.6.2); and the
-/// `hostport` the answer's Warning names, the address it leaves from when
-/// `None`.
+/// at `origin`; and the tagger deriving each answer's To-tag from the refused
+/// request, so every copy draws the same tag (RFC 3261 §8.2.6.2).
 pub(super) struct ParseRefusals {
     cap: ParseRefusalCap,
     origin: Instant,
     tagger: StatelessTagger,
-    advertised: Option<String>,
 }
 
 impl ParseRefusals {
-    pub(super) fn new(id_gen: &IdGen, advertised: Option<String>) -> Self {
+    pub(super) fn new(id_gen: &IdGen) -> Self {
         Self {
             cap: ParseRefusalCap::new(std::time::Duration::ZERO),
             origin: Instant::now(),
             tagger: StatelessTagger::from_id_gen(id_gen),
-            advertised,
         }
     }
 }
 
 impl Owner {
     /// Answer the datagram from `src` the parser refused with `error`, or drop
-    /// it, and count which.
+    /// it, and count which. The 400 leaves from `home`, the one the datagram
+    /// arrived on, and its Warning names that home.
     pub(super) async fn refuse_unparsed(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         error: &SipParseError,
-        src: SocketAddr,
+        (src, home): Arrival,
     ) {
+        let Some(served) = homes.get(home) else { return };
         let refusals = &mut self.parse_refusals;
         let now = refusals.origin.elapsed();
-        let advertised = &refusals.advertised;
-        let agent = || match advertised {
-            Some(advertised) => advertised.clone(),
-            None => endpoint.egress_local_addr(src).to_string(),
-        };
+        let agent = || served.agent(src);
         let cap = &mut refusals.cap;
         match refuse(error, src, &refusals.tagger, agent, || cap.try_take(now)) {
             ParseRefusal::Answer(response) => {
                 // §18.2.2: the stamped top Via's response target.
                 let dest = response_destination(response.top_via()).unwrap_or(src);
-                self.send_uncounted(endpoint, response.image(), dest).await;
+                self.send_uncounted((homes, home), response.image(), dest).await;
                 self.metrics.parse_refusals_answered.fetch_add(1, Relaxed);
             }
             ParseRefusal::Capped => {

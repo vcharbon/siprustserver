@@ -4,13 +4,13 @@
 //! back from its backup.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
-    CallReferRequest, CallReferResponse, NewCallRequest, NewCallResponse,
+    CallReferRequest, CallReferResponse, NewCallOrigin, NewCallRequest, NewCallResponse,
 };
 use b2bua::limiter::NoopLimiter;
 use failover_harness::{FailoverHarness, ProxySut, ReplicatedB2buaSut, WorkerHealth};
@@ -23,12 +23,18 @@ pub(crate) const PROXY: &str = "127.0.0.1:5080";
 pub(crate) const B1: &str = "127.0.0.1:5091";
 pub(crate) const B2: &str = "127.0.0.1:5092";
 
-/// A decision engine that answers `new_call` after `delay`, counting the
-/// consults it receives across every worker it serves.
+/// The origin each new-call consult was handed, in the order the consults
+/// arrived across every worker.
+pub(crate) type HandedOrigins = Arc<Mutex<Vec<NewCallOrigin>>>;
+
+/// A decision engine that answers a new call after `delay`, counting the
+/// consults it receives across every worker it serves and keeping the origin
+/// each was handed; the origin reaches `inner`.
 pub(crate) struct CountedDecision {
     inner: Arc<dyn CallDecisionEngine>,
     delay: Duration,
     consults: Arc<AtomicUsize>,
+    origins: HandedOrigins,
 }
 
 impl CountedDecision {
@@ -37,18 +43,44 @@ impl CountedDecision {
         inner: Arc<dyn CallDecisionEngine>,
         delay: Duration,
     ) -> (Arc<dyn CallDecisionEngine>, Arc<AtomicUsize>) {
-        let consults = Arc::new(AtomicUsize::new(0));
-        let engine = Arc::new(Self { inner, delay, consults: consults.clone() });
+        let (engine, consults, _origins) = Self::counting_origins(inner, delay);
         (engine, consults)
+    }
+
+    /// [`counting`](Self::counting), and the origins the consults were
+    /// handed.
+    pub(crate) fn counting_origins(
+        inner: Arc<dyn CallDecisionEngine>,
+        delay: Duration,
+    ) -> (Arc<dyn CallDecisionEngine>, Arc<AtomicUsize>, HandedOrigins) {
+        let consults = Arc::new(AtomicUsize::new(0));
+        let origins = HandedOrigins::default();
+        let engine =
+            Arc::new(Self { inner, delay, consults: consults.clone(), origins: origins.clone() });
+        (engine, consults, origins)
+    }
+
+    /// One consult counted, then `delay` waited.
+    async fn counted(&self) {
+        self.consults.fetch_add(1, Ordering::SeqCst);
+        tokio::time::sleep(self.delay).await;
     }
 }
 
 #[async_trait]
 impl CallDecisionEngine for CountedDecision {
     async fn new_call(&self, req: NewCallRequest) -> Result<NewCallResponse, CallDecisionError> {
-        self.consults.fetch_add(1, Ordering::SeqCst);
-        tokio::time::sleep(self.delay).await;
+        self.counted().await;
         self.inner.new_call(req).await
+    }
+    async fn new_call_under(
+        &self,
+        origin: NewCallOrigin,
+        req: NewCallRequest,
+    ) -> Result<NewCallResponse, CallDecisionError> {
+        self.origins.lock().unwrap().push(origin.clone());
+        self.counted().await;
+        self.inner.new_call_under(origin, req).await
     }
     async fn call_failure(
         &self,

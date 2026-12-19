@@ -1,6 +1,6 @@
 import type { Body, Bundle, Flow, Flows, Pivot } from "@sip/contracts"
 import { describe, expect, it } from "vitest"
-import { capturedOf, confront, diffHeaders, recordOf, retransmissionProbes, scopeOfRaw, shapeProbes } from "../src/confront.js"
+import { capturedOf, confront, confrontShapes, diffHeaders, recordOf, retransmissionProbes, scopeOfRaw, shapeProbes } from "../src/confront.js"
 import type { MsgScope } from "../src/probe.js"
 import { signature } from "../src/probe.js"
 import { headersInOrderRaw } from "../src/wire.js"
@@ -1232,6 +1232,51 @@ describe("the document's own shape", () => {
     const laddered = { ...sendFinal("s5", "B", 200), retransmits: 2 }
     expect(read([laddered]).unackedFinals).toEqual([
       { step: "s5", leg: "B", status: 200, legTail: true, repeated: true }
+    ])
+  })
+})
+
+describe("a cell confronted without its captured legs and stated bodies", () => {
+  const REF = "resources/uas1_r0_0.xml"
+  const pivot: Pivot.PivotV3 = {
+    pivot_version: 3,
+    case: { id: "c", title: "t", family: "f", variant: "repro", origin: "capture", lanes: {} },
+    identities: [],
+    calls: [],
+    endpoints: [],
+    actors: [],
+    legs: [],
+    flow: [
+      step("s9", { leg: "B", in_dialog: true, check: "record", msg: { method: "INFO", body: { ref: REF, mode: "frozen", "content-type": "application/example+xml" } } }),
+      step("s11", { leg: "B", in_dialog: true, msg: { method: "BYE" } })
+    ],
+    timing: { expect_budget_ms: 1000, settle_budget_ms: 1000 }
+  }
+  const received = crlf(["INFO sip:callee@127.0.0.1 SIP/2.0", "To: <sip:+15551@h.example>;tag=b", "CSeq: 2 INFO", "Content-Type: application/example+xml", "Content-Length: 4"]) + "<b/>"
+  const recordings = new Map([
+    ["B", [{ seq: 1, dir: "in", at_us: 1200, step: "s9", raw: received, ...laidOut("application/example+xml", "<b/>") }] as Array<Bundle.RecordedMessage>]
+  ])
+  const verdict = verdictWith([{ failure: "expect-timed-out", step: "s11", leg: "B", gated_on: "BYE", within_ms: 32000 }])
+
+  it("states the shape probes and the case context the whole confrontation states, and no body probe", () => {
+    const whole = confront({ pivot, verdict, recordings, resources: new Map([[REF, utf8.encode("<a/>")]]) })
+    const shapes = confrontShapes({ pivot, verdict, recordings })
+    expect(whole.probes.map((p) => p.probe.kind)).toEqual(["shape", "body"])
+    expect(shapes.probes).toEqual(whole.probes.filter((p) => p.probe.kind === "shape"))
+    expect(shapes.probes.map((p) => signature(p.probe))).toEqual(["shape:missing-message:BYE"])
+    expect(shapes.context).toEqual(whole.context)
+  })
+
+  it("reads no stated body, where the whole confrontation refuses a document whose body the caller did not supply", () => {
+    expect(() => confront({ pivot, verdict, recordings })).toThrow(/did not supply/)
+    expect(confrontShapes({ pivot, verdict, recordings }).probes).toHaveLength(1)
+  })
+
+  it("states each step's captured instant where the document states one, and none where it does not", () => {
+    const observed = { ...pivot, flow: [pivot.flow[0]!, { ...pivot.flow[1]!, observed: { leg: 1, msg: 4, at_us: 2_500 } }] }
+    expect(confrontShapes({ pivot: observed, verdict, recordings }).context.document.steps.map((s) => [s.id, s.atUs])).toEqual([
+      ["s9", undefined],
+      ["s11", 2_500]
     ])
   })
 })

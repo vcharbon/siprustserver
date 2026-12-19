@@ -77,11 +77,14 @@ pub fn run(
             reader: run.reader(&agents)?,
             agents,
             route_target: ingress,
+            leg_route_targets: Default::default(),
             media: booking(lane.sdp, "127.0.0.1", lane.rtp_base),
             base_dir: case.base_dir.clone(),
             composer: &*composer,
             events,
             injector: None,
+            tap: None,
+            window: pivot_interpreter::Window::NONE,
         };
         let http_epoch_ms = rt.block_on(async { clock.now_ms() });
         let ran = catch_unwind(AssertUnwindSafe(|| {

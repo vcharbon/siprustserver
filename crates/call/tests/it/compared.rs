@@ -110,6 +110,35 @@ fn a_relay_or_a_dialog_state_is_compared() {
     assert!(!same_state(&before, &ending), "a dialog ending");
 }
 
+/// A leg's home is compared: two copies differing only in the home of one
+/// leg, set on one side or named apart, are not the same state.
+#[test]
+fn a_legs_home_is_compared() {
+    let before = call();
+    let mut homed = before.clone();
+    homed.b_legs[0].home = Some("north".into());
+    assert!(!same_state(&before, &homed), "a home set");
+    let mut moved = homed.clone();
+    moved.b_legs[0].home = Some("south".into());
+    assert!(!same_state(&homed, &moved), "another home");
+}
+
+/// The relay interfaces a route states are compared: two copies differing
+/// only in them, stated on one side or naming another interface, are not the
+/// same state.
+#[test]
+fn a_routes_relay_interfaces_are_compared() {
+    let before = call();
+    let mut stated = before.clone();
+    let interfaces = call::features::MediaInterfaces { caller: Some("inner".into()), callee: None };
+    stated.features.as_mut().expect("features").media_interfaces = Some(interfaces);
+    assert!(!same_state(&before, &stated), "interfaces stated");
+    let mut other = stated.clone();
+    let features = other.features.as_mut().expect("features");
+    features.media_interfaces.as_mut().expect("stated").callee = Some("outer".into());
+    assert!(!same_state(&stated, &other), "another interface");
+}
+
 /// A leg's session descriptions are compared: its dialog's session state and
 /// its facts across dialogs.
 #[test]

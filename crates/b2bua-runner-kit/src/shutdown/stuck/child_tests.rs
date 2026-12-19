@@ -752,8 +752,11 @@ impl Parts {
             adaptation_http: None,
             compose: Default::default(),
             capacity: None,
+            generations: None,
+            rewrite_notes: None,
             release_on: None,
         };
-        (B2buaCore::spawn_with_services(endpoint, deps, vec![spin_service()]), store)
+        let core = B2buaCore::spawn_with_services(endpoint, deps, vec![spin_service()]);
+        (core.expect("one home"), store)
     }
 }

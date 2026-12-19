@@ -10,6 +10,8 @@ mod conformance;
 mod lint;
 mod lint_claims;
 mod lint_events;
+mod lint_media;
+mod lint_source;
 mod part_compare;
 mod recording_arms;
 mod recording_fixture;

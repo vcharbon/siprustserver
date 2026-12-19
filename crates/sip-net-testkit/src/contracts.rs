@@ -41,6 +41,9 @@ use layer_harness::{
     lane_key, Channel, LaneKey, RecordedAnomaly, Recorder, RunContext, Severity, Stamped,
 };
 
+use rtp_trace::MediaTrace;
+
+use crate::media::{MediaPlane, Settled};
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::types::{
     all_ua_roles, BindError, BindUdpOpts, RecvDisposition, SendError, SendNote, SendTap, UaRole,
@@ -116,10 +119,45 @@ struct RecordingInner {
     closed: AtomicBool,
     /// Handed each `SendLost` once recorded ([`RecordingSignalingNetwork::watch_losses`]).
     loss_watch: Arc<Mutex<Option<LossWatch>>>,
+    /// The media binds and where the datagrams between them go instead of
+    /// the SIP events.
+    media: Arc<MediaPlane>,
+    /// The datagrams the fabric could not deliver, taken from it by
+    /// [`RecordingSignalingNetwork::settle_released_media`] and not settled
+    /// there: what `close` reports.
+    undelivered: Mutex<Vec<UndeliveredPacket>>,
 }
 
 /// What a recording hands each `SendLost` it records.
 type LossWatch = Arc<dyn Fn(&SignalingNetworkEvent) + Send + Sync>;
+
+/// Which plane a bind of the recording is on: what a media bind exchanges
+/// with another media bind is media, and everything an outside media bind
+/// exchanges; everything else is SIP (ADR-0081 §1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BindPlane {
+    Sip,
+    Media,
+    /// A media bind whose far parties are outside the recording: a relay
+    /// in another process.
+    MediaOutside,
+}
+
+/// A media bind's hold on the recording's media plane.
+#[derive(Clone)]
+struct BindMedia {
+    plane: Arc<MediaPlane>,
+    /// Whether every datagram of the bind is media, its far party a bind of
+    /// the recording or not.
+    outside: bool,
+}
+
+/// The media plane of a bind, when it is a media bind, if `peer` is a
+/// media bind too or the bind is an outside one: where a datagram between
+/// them is recorded.
+fn media_between(media: &Option<BindMedia>, peer: SocketAddr) -> Option<&BindMedia> {
+    media.as_ref().filter(|m| m.outside || m.plane.binds(peer))
+}
 
 /// Records every call onto the typed channel and runs the audit rules. Clone
 /// shares the same recorder + channel, so a clone kept for `close()` sees the
@@ -136,6 +174,7 @@ impl RecordingSignalingNetwork {
     ) -> Self {
         let channel = recorder.for_tag::<SignalingNetworkEvent>(SIGNALING_TAG);
         let should_audit = opts.should_audit_bind.unwrap_or_else(|| Arc::new(|_: &LaneKey| true));
+        let media = Arc::new(MediaPlane::new(recorder.clone()));
         Self(Arc::new(RecordingInner {
             inner,
             recorder,
@@ -147,7 +186,32 @@ impl RecordingSignalingNetwork {
             bind_roles: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
             loss_watch: Arc::default(),
+            media,
+            undelivered: Mutex::default(),
         }))
+    }
+
+    /// Settle on the media plane each datagram the fabric could not deliver
+    /// that is a media datagram sent toward a media bind released within
+    /// the grace before ([`crate::media::release_grace_ms`] of the fabric's
+    /// hop), as [`Settled::Released`]: a call's last packets, not a fault.
+    /// Every other undelivered datagram is kept for `close`, which reports
+    /// it as before. A fabric that reports no transit delay is left alone.
+    pub async fn settle_released_media(&self) {
+        let Some(transit) = self.0.inner.transit_delay_ms() else { return };
+        let undelivered = self.0.inner.drain_undeliverable().await;
+        if undelivered.is_empty() {
+            return;
+        }
+        let grace = crate::media::release_grace_ms(transit);
+        let faults = self.0.media.settle_released(undelivered, grace);
+        self.0.undelivered.lock().unwrap().extend(faults);
+    }
+
+    /// The media trace so far: one record per datagram between two of the
+    /// recording's media binds.
+    pub fn media(&self) -> MediaTrace {
+        self.0.media.trace()
     }
 
     /// Hand `watch` each `SendLost` recorded from now on, right after it is
@@ -163,11 +227,17 @@ impl RecordingSignalingNetwork {
     /// endpoint does below this decorator goes on the channel, a re-emitted
     /// recovery frame as `ReEmit` (on the ladder, judged by no rule), a
     /// datagram its loss model dropped as `SendLost`, then handed to the loss
-    /// watch.
-    fn send_tap(&self, bind_key: LaneKey) -> SendTap {
+    /// watch. A datagram from the media bind at `from` to another media
+    /// bind goes to the bind's `media` plane instead, as a send or as the
+    /// loss of its send, and never to the loss watch.
+    fn send_tap(&self, bind_key: LaneKey, from: SocketAddr, media: Option<BindMedia>) -> SendTap {
         let channel = self.0.channel.clone();
         let loss_watch = self.0.loss_watch.clone();
         Arc::new(move |raw: &[u8], to, note| {
+            if let Some(media) = media_between(&media, to) {
+                media.plane.below(from, to, raw, note);
+                return;
+            }
             let event = SignalingNetworkEvent::sent_below(bind_key.clone(), to, raw.to_vec(), note);
             let watch = loss_watch.lock().unwrap().clone();
             match watch.filter(|_| note == SendNote::LossModel) {
@@ -217,7 +287,9 @@ impl RecordingSignalingNetwork {
                 );
             }
 
-            for pkt in inner.drain_undeliverable().await {
+            self.settle_released_media().await;
+            let undelivered = std::mem::take(&mut *self.0.undelivered.lock().unwrap());
+            for pkt in undelivered {
                 self.push_layer_anomaly(
                     "undeliverable",
                     "A2_undeliverable",
@@ -327,17 +399,35 @@ impl RecordingSignalingNetwork {
     }
 }
 
-#[async_trait]
-impl SignalingNetwork for RecordingSignalingNetwork {
-    async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+impl RecordingSignalingNetwork {
+    /// Bind `opts` on `plane`: a SIP bind records everything it exchanges
+    /// as SIP events; a media bind records what it exchanges with another
+    /// media bind on the media plane, and the rest as a SIP bind does.
+    pub(crate) async fn bind_on(
+        &self,
+        opts: BindUdpOpts,
+        plane: BindPlane,
+    ) -> Result<Box<dyn UdpEndpoint>, BindError> {
         let (roles, label, mut summary) =
             (opts.effective_roles(), opts.lane_label.clone(), opts.summary());
         let endpoint = self.0.inner.bind_udp(opts).await?;
         // The lane is the socket the bind was GIVEN (port 0 resolved); a
         // labelled bind records under `ip:port#<label>` so endpoints sharing a
         // socket stay distinct columns. `report::lane_addr` recovers the address.
-        summary.addr = endpoint.local_addr();
-        let key = lane_key(summary.addr);
+        let local = endpoint.local_addr();
+        let media = match plane {
+            BindPlane::Media | BindPlane::MediaOutside => {
+                self.0.media.bound(local);
+                let outside = plane == BindPlane::MediaOutside;
+                Some(BindMedia { plane: self.0.media.clone(), outside })
+            }
+            BindPlane::Sip => {
+                self.0.media.bound_for_sip(local);
+                None
+            }
+        };
+        summary.addr = local;
+        let key = lane_key(local);
         let bind_key = label.map_or_else(|| key.clone(), |label| format!("{key}#{label}"));
         self.0.bind_roles.lock().unwrap().insert(bind_key.clone(), roles.clone());
         self.0
@@ -353,7 +443,12 @@ impl SignalingNetwork for RecordingSignalingNetwork {
         // (shared with the recv-time fallback below, which runs instead of it).
         let repeat_tables = Arc::new(crate::repeat::RepeatTables::default());
         let tap_tables = repeat_tables.clone();
+        let tap_media = media.clone();
         let tapped = endpoint.install_recv_tap(Arc::new(move |pkt, disposition| {
+            if let Some(media) = media_between(&tap_media, pkt.src) {
+                media.plane.arrived(pkt.src, local, &pkt.raw, disposition);
+                return;
+            }
             tap_channel.record_with(|seq| SignalingNetworkEvent::RecvItem {
                 bind_key: tap_key.clone(),
                 packet: pkt.clone(),
@@ -361,9 +456,11 @@ impl SignalingNetwork for RecordingSignalingNetwork {
                 wire: WireStamp::classify(&tap_tables, &pkt.raw, seq),
             });
         }));
-        endpoint.install_send_tap(self.send_tap(bind_key.clone()));
+        endpoint.install_send_tap(self.send_tap(bind_key.clone(), local, media.clone()));
         Ok(Box::new(RecordedEndpoint {
             inner: endpoint,
+            local,
+            media,
             channel: self.0.channel.clone(),
             recorder: self.0.recorder.clone(),
             ctx: self.0.ctx,
@@ -374,6 +471,14 @@ impl SignalingNetwork for RecordingSignalingNetwork {
             tapped,
             repeat_tables,
         }))
+    }
+}
+
+#[async_trait]
+impl SignalingNetwork for RecordingSignalingNetwork {
+    /// A SIP bind: what crosses it is recorded as SIP, whatever its bytes.
+    async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        self.bind_on(opts, BindPlane::Sip).await
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
@@ -398,6 +503,10 @@ impl SignalingNetwork for RecordingSignalingNetwork {
 
 struct RecordedEndpoint {
     inner: Box<dyn UdpEndpoint>,
+    /// The address the bind was given, the source of what it sends.
+    local: SocketAddr,
+    /// The recording's media plane for a media bind, `None` for a SIP bind.
+    media: Option<BindMedia>,
     channel: Channel<SignalingNetworkEvent>,
     recorder: Recorder,
     ctx: RunContext,
@@ -417,6 +526,12 @@ struct RecordedEndpoint {
 
 impl RecordedEndpoint {
     fn record_read(&self, p: &UdpPacket) {
+        if let Some(media) = media_between(&self.media, p.src) {
+            if !self.tapped {
+                media.plane.arrived(p.src, self.local, &p.raw, RecvDisposition::Delivered);
+            }
+            return;
+        }
         if !self.tapped {
             self.channel.record_with(|seq| SignalingNetworkEvent::RecvItem {
                 bind_key: self.bind_key.clone(),
@@ -430,11 +545,35 @@ impl RecordedEndpoint {
             packet: p.clone(),
         });
     }
+
+    /// Send `buf` to `dst` on the bind's media plane: its send recorded
+    /// before the network takes it, a failed send refused. A send to an
+    /// address no media bind of the recording holds stays in flight: its
+    /// taker is outside the recording.
+    async fn send_media(
+        &self,
+        media: &BindMedia,
+        buf: &[u8],
+        dst: SocketAddr,
+    ) -> Result<(), SendError> {
+        let plane = &media.plane;
+        plane.sent(self.local, dst, buf);
+        let sent = self.inner.send_to(buf, dst).await;
+        match &sent {
+            Err(_) => plane.settled_on_send(self.local, dst, buf, Settled::Refused),
+            Ok(()) if !plane.binds(dst) => plane.left(self.local, dst, buf),
+            Ok(()) => {}
+        }
+        sent
+    }
 }
 
 #[async_trait]
 impl UdpEndpoint for RecordedEndpoint {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        if let Some(media) = media_between(&self.media, dst) {
+            return self.send_media(media, buf, dst).await;
+        }
         let bind_key = self.bind_key.clone();
         record_call(
             &self.channel,
@@ -505,6 +644,9 @@ impl Drop for RecordedEndpoint {
     /// The per-bind scope close.
     fn drop(&mut self) {
         self.channel.record(SignalingNetworkEvent::BindRelease { bind_key: self.bind_key.clone() });
+        if let Some(media) = &self.media {
+            media.plane.released(self.local);
+        }
 
         // Queue-leak: capture depth BEFORE the inner endpoint drops and closes
         // its queue. Advisory — many fixtures release a bind with packets

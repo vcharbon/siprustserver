@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest"
 import type { Campaign, CampaignGridPage, CampaignResult } from "../src/api.ts"
 import { charDiff } from "../src/char-diff.ts"
-import { grid, history } from "../src/campaign-history.ts"
+import { grid, history, verdictOf } from "../src/campaign-history.ts"
 
 const result = (caseId: string, outcome: CampaignResult["outcome"], keys: ReadonlyArray<string> = []): CampaignResult => ({
   caseId,
@@ -89,6 +89,21 @@ describe("the run grid", () => {
       ["fam-b", ["1:lane-x:none:0/0", "2:lane-x:pass:0/1", "3:lane-x:pass:0/1"]]
     ])
     expect(g.rows[0]!.cases.map((c) => c.caseId)).toEqual(["fam-a/one", "fam-a/two"])
+  })
+
+  it("shows a pass with stated differences apart, under a failure or an error, over a plain pass", () => {
+    const stated: CampaignResult = { ...result("fam-b/three", "pass"), status: "pass, with stated differences" }
+    const run = VIEW.runs[0]!
+    const lanes = [{ ...run.lanes[0]!, results: [result("fam-a/one", "pass"), result("fam-a/two", "error"), stated] }]
+    const view: Campaign = { ...VIEW, runs: [{ ...run, lanes }] }
+    const g = grid({ ...PAGE, runs: [3], cells: [{ run: 3, lane: "lane-x", outcomes: "pes" }] }, ["lane-x"])
+    expect(g.rows.map((row) => [row.name, row.cells.map((c) => `${c.worst}:${c.failing}/${c.ran}:${c.stated}≈`)])).toEqual([
+      ["fam-a", ["error:1/2:0≈"]],
+      ["fam-b", ["stated:0/1:1≈"]]
+    ])
+    expect(verdictOf(stated)).toBe("stated")
+    expect([verdictOf(result("x", "pass")), verdictOf(undefined)]).toEqual(["pass", "none"])
+    expect(history(view, "fam-b/three", ["lane-x"]).verdicts).toEqual({ "lane-x": ["stated"] })
   })
 
   it("puts a case under each of its groups, under its family where it has none", () => {

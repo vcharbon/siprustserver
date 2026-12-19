@@ -209,6 +209,18 @@ pub(super) fn read_whole_hostport(text: &str) -> Result<HostPort, String> {
     }
 }
 
+/// `text` whole as a URI's `host` in `role` ([`read_host`]), an IPv6
+/// reference held without its brackets. `Err` names the refusal, a byte
+/// after the host among them.
+pub(super) fn read_whole_host(text: &str, role: UriRole) -> Result<SipStr, String> {
+    let value = SipStr::owned(text);
+    let (host, end) = read_host(&value, 0, role, b";?")?;
+    match byte_at(value.as_bytes(), end) {
+        None => Ok(host),
+        Some(b) => Err(format!("byte 0x{b:02x} after the host")),
+    }
+}
+
 /// `sent-by = host [ COLON port ]` (RFC 3261 §20.42, `COLON = SWS ":" SWS`)
 /// from byte `i` of one Via value, the host read as a [`UriRole::Target`]
 /// URI host. Yields the host, the port's digits as a number (its range is the
@@ -260,7 +272,7 @@ pub(super) fn maddr_refusal(value: &str) -> Option<String> {
 }
 
 /// `port = 1*DIGIT`, 1 to 65535: port 0 names no socket (ADR-0001).
-fn port_value(port: &str) -> Result<u16, String> {
+pub(super) fn port_value(port: &str) -> Result<u16, String> {
     if port.is_empty() {
         return Err("empty port".to_string());
     }

@@ -237,6 +237,10 @@ async fn run() -> Result<i32, String> {
     let face = FaceMonitor::start(cfg.external_face_check.clone(), cfg.external_face_period);
     tracing::info!(observer = ?cfg.observer, "load-observer bands and AIMD ladder");
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the proxy process's one clock, anchored on the system's at its start"
+    )]
     let clock = Clock::checked_system().map_err(|e| e.to_string())?;
     let metrics = Arc::new(ProxyMetrics::new());
     let pool = worker_pool(&cfg.workers, clock.clone()).map_err(|e| refusal(&[e]))?;

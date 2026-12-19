@@ -236,6 +236,26 @@ describe("a lane the document declares blocked", () => {
     expect(text).toBe(E2e.emitCellSkip(skip))
   })
 
+  it("is skipped with the lane's reason where its presets cannot place the case, the interpreter never invoked", async () => {
+    const cases = runDir("cases")
+    dirs.push(cases)
+    const { dir, cell } = await one(
+      replayCell({ case: caseWithLanes(cases, "unplaced.v3.json", {}) }),
+      {
+        rig: {
+          lanes: LanePresets.layerWith((one) =>
+            Effect.fail(new LanePresets.LaneNotRunnable({ lane: one.lane, reason: "not-runnable: two called parties, one address" })))
+        }
+      }
+    )
+    expect(cell.skipped).toBe("blocked:not-runnable: two called parties, one address")
+    expect(cell.passed).toBe(false)
+    expect(cell.error).toBeUndefined()
+    expect(fs.existsSync(path.join(dir, SPECS_DIR))).toBe(false)
+    const skip = E2e.decodeCellSkipSync(JSON.parse(fs.readFileSync(path.join(dir, cell.dir, SKIP_FILE), "utf8")) as unknown)
+    expect(skip.verdict).toBe("blocked:not-runnable: two called parties, one address")
+  })
+
   it("runs the cell where the document says the lane is ok", async () => {
     const cases = runDir("cases")
     dirs.push(cases)

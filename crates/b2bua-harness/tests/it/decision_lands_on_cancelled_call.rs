@@ -260,6 +260,7 @@ async fn reject_decision_landing_after_the_callers_cancel_is_recorded_not_applie
             ScriptedDecisionEngine::builder()
                 .fallback(|_req| {
                     NewCallResponse::Reject(RejectDecision {
+                        failed_peer_headers: Default::default(),
                         reject_code: 484,
                         reject_reason: Some("Address Incomplete".into()),
                         update_headers: None,
@@ -580,6 +581,7 @@ async fn failover_reject_fold_landing_after_the_callers_cancel_is_dropped() {
         move |_req| {
             consults_in.fetch_add(1, Ordering::SeqCst);
             CallTreatment::Reject(RejectDecision {
+                failed_peer_headers: Default::default(),
                 reject_code: 480,
                 reject_reason: Some("Temporarily Unavailable".into()),
                 update_headers: None,

@@ -61,9 +61,10 @@ pub(super) fn re_ack_earlier(
 impl ActionExecutor<'_> {
     /// ACK `leg_id`'s confirmed dialog, carrying `body`/`content_type` through
     /// (a delayed-offer answer rides the ACK, RFC 3261 §13.2.2.4 / RFC 3264 §4)
-    /// and `extra_headers`, the relayed ACK's end-to-end lines. `provenance`
-    /// says whose ACK it is: the peer's, relayed, or one this stack composes on
-    /// its own account; `author` whose description `body` is.
+    /// and `extra_headers`, the relayed ACK's end-to-end lines. `relayed_from`
+    /// says whose ACK it is: the ACK of the peer on that leg, relayed, or,
+    /// `None`, one this stack composes on its own account; `author` whose
+    /// description `body` is.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ack_leg(
         &mut self,
@@ -73,11 +74,11 @@ impl ActionExecutor<'_> {
         body: Vec<u8>,
         content_type: Option<MediaType>,
         extra_headers: Vec<SipHeader>,
-        provenance: Provenance,
+        relayed_from: Option<&str>,
         author: relay::Author<'_>,
     ) {
         let parts = (body, content_type, extra_headers);
-        self.ack_leg_at(call, fx, leg_id, None, parts, provenance, author);
+        self.ack_leg_at(call, fx, leg_id, None, parts, relayed_from, author);
     }
 
     /// [`Self::ack_leg`] for the 2xx to the INVITE numbered `acked`, when the
@@ -91,9 +92,11 @@ impl ActionExecutor<'_> {
         leg_id: &str,
         acked: Option<u32>,
         (body, content_type, extra_headers): (Vec<u8>, Option<MediaType>, Vec<SipHeader>),
-        provenance: Provenance,
+        relayed_from: Option<&str>,
         author: relay::Author<'_>,
     ) {
+        let provenance =
+            if relayed_from.is_some() { Provenance::Relayed } else { Provenance::Authored };
         // The ACK rides the leg's dialog: the one a 2xx established.
         let established =
             call::helpers::find_leg(call, leg_id).and_then(|l| l.dialogs.established());
@@ -136,7 +139,8 @@ impl ActionExecutor<'_> {
                 provenance,
             )
         });
-        if let Some((e, branch)) = ack {
+        if let Some((mut e, branch)) = ack {
+            e.from_leg = relayed_from.map(str::to_string);
             let OutboundBody::Request(r) = &e.body else { return };
             let cseq = i64::from(r.cseq().seq());
             // Retain THE ACK's exact bytes + destination before it leaves, so a
@@ -196,7 +200,7 @@ impl ActionExecutor<'_> {
         let mut own = Vec::new();
         relay::describe_body(&mut own, bytes, descriptors);
         let body = bytes.to_vec();
-        self.ack_leg(call, fx, leg_id, body, Some(ct), own, Provenance::Authored, author);
+        self.ack_leg(call, fx, leg_id, body, Some(ct), own, None, author);
     }
 
     /// ACK `leg_id`'s confirmed dialog with `answer`, another leg's answer
@@ -231,16 +235,7 @@ impl ActionExecutor<'_> {
     /// owed (RFC 3262 §5), so the wire reads PRACK, ACK.
     pub(super) fn ack_own_bare(&mut self, call: &mut Call, fx: &mut HandlerEffects, leg_id: &str) {
         self.prack_deferred_offer(call, fx, leg_id, None);
-        self.ack_leg(
-            call,
-            fx,
-            leg_id,
-            Vec::new(),
-            None,
-            Vec::new(),
-            Provenance::Authored,
-            relay::Author::Stack,
-        );
+        self.ack_leg(call, fx, leg_id, Vec::new(), None, Vec::new(), None, relay::Author::Stack);
     }
 
     /// ACK `leg_id`'s confirmed dialog on this stack's own account, answering
@@ -266,7 +261,7 @@ impl ActionExecutor<'_> {
         let Some(leg) = call::helpers::find_leg(call, leg_id) else { return };
         let origin = leg.dialogs.confirmed().and_then(|d| relay::next_origin_on(leg, d));
         let options = sip_message::BuildHeldSdpOptions {
-            local_ip: self.config.sip_local_ip.clone(),
+            local_ip: self.config.home_address(leg.home.as_deref()).0.to_string(),
             now_ms: self.now_ms,
         };
         let answer = sip_message::sdp_answer::reject_offer(offer, &options)
@@ -280,7 +275,7 @@ impl ActionExecutor<'_> {
             answer,
             content_type,
             Vec::new(),
-            Provenance::Authored,
+            None,
             relay::Author::Stack,
         );
     }
@@ -343,7 +338,7 @@ impl ActionExecutor<'_> {
             return Some((answer, true));
         }
         let options = sip_message::BuildHeldSdpOptions {
-            local_ip: self.config.sip_local_ip.clone(),
+            local_ip: self.config.home_address(leg.home.as_deref()).0.to_string(),
             now_ms: self.now_ms,
         };
         let rejected = sip_message::sdp_answer::reject_offer(&offer, &options)?;

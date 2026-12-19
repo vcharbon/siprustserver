@@ -131,6 +131,22 @@ fn a_service_value_is_measured_by_its_encoding() {
     assert_eq!(out.unwrap_err().cap, Cap::ExtBytes, "a value past its cap trips");
 }
 
+#[cfg(feature = "media")]
+#[test]
+fn the_media_relay_anchors_slot_is_no_services_value() {
+    let mut call = call();
+    call::helpers::set_call_ext(&mut call, "svc", Some(serde_json::json!("ab")));
+    let pair = "a".repeat(64);
+    let at = "203.0.113.1:30000".parse().unwrap();
+    let granted = crate::anchor::CallAnchor::granted(at, at);
+    crate::anchor::grant_session(&mut call, &pair, &granted);
+    assert_eq!(ext_bytes(&call), r#""ab""#.len() as u64);
+    let a_leg = call.a_leg.leg_id.clone();
+    let on_a_leg = serde_json::json!("abcd");
+    call::helpers::set_leg_ext(&mut call, &a_leg, crate::anchor::ANCHOR_EXT, on_a_leg);
+    assert_eq!(ext_bytes(&call), r#""abcd""#.len() as u64, "a leg's slot of that name counts");
+}
+
 #[test]
 fn a_turn_that_trips_notes_no_half_crossing() {
     let mut start = call();
@@ -167,6 +183,26 @@ fn every_nested_stated_set_counts_its_lines() {
     features.stated_headers = Some(root);
     call.features = Some(features);
     assert_eq!(Gauge::of(&call).get(Cap::HeaderUpdates), 9, "2 at the top, 7 two sets down");
+}
+
+#[test]
+fn every_statement_by_kind_counts_its_lines() {
+    use call::features::{KindStatement, StatedHeaders};
+    use call::header_update::HeaderUpdate;
+    use call::message_kind::{MessageKind, RequestKind, KINDS_MAX};
+
+    let statement = KindStatement {
+        kind: MessageKind::Request(RequestKind::ReInvite),
+        toward: None,
+        headers: [("X-Kind".to_string(), HeaderUpdate::Set(vec!["v".to_string(); 3]))].into(),
+    };
+    let root = StatedHeaders { by_kind: vec![statement; KINDS_MAX], ..StatedHeaders::default() };
+    let mut call = call();
+    let mut features = crate::decision::default_platform_features();
+    features.stated_headers = Some(root);
+    call.features = Some(features);
+    let expected = 3 * KINDS_MAX as u64;
+    assert_eq!(Gauge::of(&call).get(Cap::HeaderUpdates), expected);
 }
 
 #[test]

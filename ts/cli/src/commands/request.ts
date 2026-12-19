@@ -7,7 +7,7 @@
  *   request create --lane L --cells FILE
  *   … [--repeat N]   (each job replays the cells in N passes; `compare` reads split repeats as unstable)
  *     [--prep N] [--concurrency N] [--batch N] [--memory-max SIZE] [--starts-per-second N] [--no-cleanup]
- *     [--whole-first C...] [--dry-run]
+ *     [--whole-first C...] [--dry-run] [--param KEY=VALUE]...
  *   (an unstated --concurrency, --batch or --starts-per-second is the lane's default, else the generic one)
  *   request resolve <id> [--prep N]
  *   request list [--limit N]
@@ -19,7 +19,9 @@
  * file of cells — and prints the id, the cell count and the captures;
  * `--dry-run` prints what it would come to — per capture full or cases — and
  * writes nothing; `--whole-first C…` widens the selection to those captures
- * whole. `resolve` prints what the cells come to against a prep and grows a
+ * whole. `--param` keeps preparer parameters on the request's row, which
+ * every job of it, a restart's included, hands its lane's preparer.
+ * `resolve` prints what the cells come to against a prep and grows a
  * whole-capture request by what that prep holds; it runs nothing. The batch
  * that replays a request is `replay`'s.
  */
@@ -48,7 +50,8 @@ import { Argument, Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { laneFlag, pathFlags } from "../flags.js"
 import * as IdFlags from "../id-flags.js"
-import { overridesOf, pathsOf, statedKnobs } from "../options.js"
+import { overridesOf, paramsRefusal, pathsOf, statedKnobs } from "../options.js"
+import { paramFlag, paramsOf, statedParams } from "../params.js"
 import * as Refusals from "../refusals.js"
 import { exit } from "../runner.js"
 import { createdBy } from "./compare.js"
@@ -136,21 +139,28 @@ export const createFlags = (facts: CliFacts) => ({
   dryRun: Flag.boolean("dry-run").pipe(
     Flag.withDescription("Print what the selection comes to on the lane and create nothing"),
     Flag.withDefault(false)
-  )
+  ),
+  param: paramFlag
 })
 
 type CreateInput = Command.Command.Config.Infer<ReturnType<typeof createFlags>>
 
-/** The knobs the request is created with: each as the line states it, else the lane's default, else the generic one. */
+/**
+ * The knobs the request is created with: each as the line states it, else
+ * the lane's default, else the generic one; the line's preparer parameters,
+ * which every job of the request hands its lane's preparer.
+ */
 export const createKnobs = Effect.fn("RequestCli.createKnobs")(function*(input: CreateInput) {
   const knobs = KnobResolution.resolve(statedKnobs(input), undefined, yield* KnobResolution.forLane(input.lane))
+  const read = paramsOf(input.param)
   return {
     concurrency: Math.max(1, knobs.concurrency),
     batchSize: Math.max(1, knobs.batchSize),
     memoryMax: input.memoryMax,
     startsPerSecond: Math.max(0, knobs.startsPerSecond),
     cleanup: input.cleanup,
-    ...(input.repeat > 1 ? { repeat: input.repeat } : {})
+    ...(input.repeat > 1 ? { repeat: input.repeat } : {}),
+    ...statedParams("params" in read ? read.params : {})
   } satisfies Requests.Knobs
 })
 
@@ -230,6 +240,11 @@ const createOf = (facts: CliFacts, root: ReturnType<typeof rootOf>) =>
       const selection = selectionOf(input)
       if (selection instanceof Refused) {
         yield* Console.error(`[request] refused: ${selection.message}`)
+        return yield* exit(2)
+      }
+      const unread = paramsRefusal(input)
+      if (unread !== null) {
+        yield* Console.error(`[request] refused: ${unread}`)
         return yield* exit(2)
       }
       const repeat = repeatRefusal(true, input.repeat)

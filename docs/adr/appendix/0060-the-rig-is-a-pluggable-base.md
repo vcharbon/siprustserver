@@ -397,9 +397,11 @@ probe  = "./probe"             # optional
 
 A line: `name`, `source` (the interpreter, the RFC audit, the backend double, the in-process
 seam, a collector or a judge), `answer`, `message`, and an optional `detail` the site renders
-when present: `step`, `expected`, `seen`, `side`. Two marks: `informative` (it never decides the
-cell) and `waived` (a failure the lane file lists as a known bug). An expected failure a case
-declares is a `pass` of the line that expected it.
+when present: `step`, `expected`, `seen`, `side`. Three marks: `informative` (it never decides
+the cell), `waived` (a failure the lane file lists as a known bug) and `stated` (a failure that
+is a difference the lane's `[differences]` states its system has, §11; its detail names the
+difference and its reason). An expected failure a case declares is a `pass` of the line that
+expected it.
 
 An answer `not-checked` is a check the cell's lane states it does not make (its `[not_checked]`,
 §11): the line's message is the lane's reason, whatever its source answered, and the base adds
@@ -414,15 +416,35 @@ declaration does this: a source the lane names that cannot be read stays `not ch
 
 A cell that ran:
 
-| Its lines, informative, waived and not-checked ones aside | Final status | JUnit |
+| Its lines, informative, waived, stated and not-checked ones aside | Final status | JUnit |
 |---|---|---|
+| all `pass`, a `stated` failure beside them | `pass, with stated differences` | passed |
 | all `pass` | `pass` | passed |
 | one `fail`, none pending | `fail` | failure, typed by `side` |
 | one `fail`, some pending | `fail, still verifying` | (job still open) |
 | no `fail`, some pending | `ok so far` | (job still open) |
 | no `fail`, none pending, one `not checkable` | `unverified` | error |
 
-A cell that did not run keeps the outcome it has today, with its reason: `excluded` (a tag),
+The campaign's judge marks a verdict failure `stated` where the lane's `[differences]` states
+it; the stated ones are lines of the cell whatever its status, and an informative `differences`
+line counts them (how many, on how many headers, per difference with its reason). A cell
+passes with stated differences only where each of its verdict failures is stated, its
+`rfc.json` reads and no finding of it gates, its lane answered a `call` line
+(`verifications.json`), and each failing line its lane answered is charged with stated
+failures alone; else it fails, its stated lines beside its failures, a missing or unreadable
+audit failing it as it does where the lane states nothing. A deciding line charged with stated
+failures alone stays on the pass, passing, its stated lines beside it.
+
+Where the pack names the lists of the ready delta classifier and the lane one of them
+(`delta_list`, §11), a failure its table leaves is classified (ADR-0062 item 9, appendix §9):
+one whose probes at its place the lane's list all accepts is stated as the rule that names
+them, the rule's `why` its reason, and the `differences` line names the list that decided. A
+probe the list does not accept decides nothing: it shows on the informative line `deltas`,
+and the failure it answers stands. The report counts each stated difference, a class or a
+rule, by the cells showing it.
+
+A cell that did not run keeps the outcome it has today, with its reason: `excluded` (a tag, or
+a shape of case its lane leaves out),
 `not runnable` (a need or an operation the lane lacks), `not ported`, each a JUnit skip, and
 `error` (the cell could not be driven), a JUnit error. A verification the job's collection
 level or the lane did not ask for is *not requested*: no line, and no effect on the status.
@@ -482,10 +504,25 @@ clock  = "real"                # real | simulated
 order  = 10
 [sip]                          # a real lane only
 lifecycle = "standing"         # managed | standing
-ingress = "192.0.2.10:5060"
-endpoint_host = "192.0.2.1"
 exclusive = false
 up = "…"                       # how a standing system is brought up, said when its ingress is silent
+probe = true                   # a standing lane only: whether its system is probed before any call
+[[target.chain]]               # the target's elements in order, the caller's side first
+name = "b2bua"
+caller_side = "192.0.2.10:5060"  # where it takes SIP from each side: a real lane only
+called_side = "192.0.2.10:5060"
+media = false                  # whether a call's media crosses it
+call_id = "replaced"           # kept | replaced: how a call's legs either side are joined
+[target.caller]                # a real lane only: the caller endpoints, each at a port the OS places
+host = "192.0.2.1"
+[target.called]                # a real lane only: one of
+host = "192.0.2.1"             #   each called endpoint at a port the OS places
+# addresses = ["192.0.2.2:5062"] #   the n-th called endpoint of a case at the n-th, fixed
+[correlation]                  # fixed called addresses only: the cells run side by side there
+strategy = "ruri-user"         # header | to-user | from-user | ruri-user | call-id
+# name = "X-Case"              #   strategy header: the header; template = "…${token}…" shapes its value
+# extract = "^\\d+-(.+)$"      #   the key, the first capture group over what the called side receives
+window_ms = 32000              # how long a cell keeps its keys past its last step, at most 64·T1
 [backend]                      # a real lane only
 mode = "served"                # served | proxied | none
 listen = "192.0.2.1:8080"      # stated unless mode = "none"
@@ -508,6 +545,25 @@ timing_tolerance_ms = 20
 [timers]                       # the system's own timers a case may name, in ms
 keepalive_ms = 30000
 known_bugs = ["…"]             # failures this lane waives
+[differences]                  # what its system is stated to do otherwise than the reference
+judged_headers = ["From", "To", "Call-ID", "CSeq", "Supported"]   # any other one is stated
+unjudged = "a header the system does not process"
+[[differences.classes]]        # unjudged headers of their own class and reason
+name = "stack-advertisement"
+headers = ["Accept"]
+reason = "…"
+[[differences.named]]          # a design difference on a judged header
+name = "own-option-tag"
+header = "Supported"
+adds = ["replaces"]            # the tokens the system adds to the list the reference carries
+reason = "…"
+[[differences.leaves_out]]     # a shape of case the lane does not replay
+shape = "invite-resent-after-challenge"
+reason = "…"
+# delta_list = "lab-a"          # in [differences]: the lane list (ADR-0062) its cells' failures are classified by
+[media]                        # a hosted lane whose target carries media: how its media is judged
+judged_by = "packets"          # packets | audio
+# playout_depth_ms = 120        # under audio alone: the listener's playout buffer
 [not_checked]                  # the checks this lane does not make, each with its reason
 call-records = "this lab keeps no call record"
 [parts]
@@ -519,10 +575,250 @@ exclude = ["disruptive"]
 restart-worker = "restart-worker-compose"
 ```
 
+The target is an ordered chain of elements, the rig's endpoints at its two ends. A real lane's
+element states an address per side, a simulated lane's none (its element runs in process; a
+simulated lane stating no `[target]` is one element in process that carries no media). The
+called endpoints of a case are those its calls dial and that place no call, in the order
+dialled; every other endpoint is at the caller end. Fixed called addresses let a target whose
+configuration names its peers be given them before it starts; a lane stating them is driven by
+one invocation at a time (`[sip] exclusive = false` refused), and runs one cell at a time
+(`[pacing.campaign] concurrency = 1`, refused otherwise) unless it states a `[correlation]`
+(below). A fixed address naming port 0, the unspecified host or
+a side of one of the chain's elements is refused at load, as is any socket address of the file
+whose port is over 65535. On such a lane a case dialling more endpoints than it fixes addresses
+is not runnable, and so is a case dialling an endpoint that also places a call, which binds at
+the caller end. A target carries media where one of its elements does. The runner runs a chain
+of one element: a lane whose chain has several is read, and its run refused as not built, since
+joining a call's legs across several elements needs a correlation today's calls do not carry.
+An element whose `called_side` differs from its `caller_side` is two-sided: it takes SIP from
+each side at an address of its own. The lane block of its cells states `called_side` beside
+`ingress` (a lane of one address states none, its block unchanged); each called party's requests
+go to the called side, the caller end's to the ingress, and each request the system sends a party
+and the run records, whichever leg, policy or none takes it, must come from that party's side,
+address and port, or the cell fails at `per-side source`: a system sending from its side's IP on
+another source port fails it. A datagram the run never took (one arriving after its settle
+window) is not judged. On such a lane a case dialling
+an endpoint that also places a call is not runnable. The base's hosted lane hands its B2BUA
+runner the caller side alone (`B2BUA_LISTEN`), so a two-sided runner binds its called side from
+its own configuration. Once the runner is ready, the base refuses the batch where nothing is
+bound at the called side, stopping the runner it stood; the
+probe tells a socket is there, not that the runner holds it, and a called side the host cannot
+bind at refuses the batch as not probed. A standing lane's called side is probed as its ingress
+is (below). A two-sided element is refused on an unspecified side and with a
+`sip-capture` part (a capture of one socket). The base does not check which side a response
+leaves from, the address a Request-URI names outside a dialog (the ingress), nor the called side
+of a runner it stands again after a death. A file
+stating `ingress` or `endpoint_host` in `[sip]`, the form before the chain, is refused naming
+where they go.
+
+A lane stating a `[correlation]` runs its cells side by side on its fixed called addresses. The
+smallest such file:
+
+```toml
+schema = "lane.v1"
+clock = "real"
+[sip]
+lifecycle = "standing"
+[[target.chain]]
+name = "b2bua"
+caller_side = "192.0.2.10:5060"
+called_side = "192.0.2.10:5060"
+media = false
+call_id = "replaced"
+[target.caller]
+host = "192.0.2.1"
+[target.called]
+addresses = ["192.0.2.2:5062"]
+[backend]
+mode = "none"
+[backend.http_budget]
+new_call_ms = 2000
+follow_up_ms = 2000
+transit_ms = 1
+[correlation]
+strategy = "ruri-user"
+```
+
+- **What it gets.** The table is refused on a lane with no fixed called addresses, and a part its
+  strategy does not read is refused naming the field. The strategies are the load generator's
+  (`sip-mux`): `header` reads the header `name` (its value shaped by `template` around
+  `${token}`, the key the first capture group of `extract` where stated), `to-user`,
+  `from-user` and `ruri-user` the user the called side receives (`extract` optional but for
+  `to-user`), `call-id` the first capture group of `extract` over the Call-ID it receives. The
+  batch-spec carries the table with the addresses; the batch stands one multiplexer over them on
+  its runtime, and each cell binds its called parties there under its keys: under `header` its
+  nonce, which each dial carries in the header; under `ruri-user` and `to-user` every number its
+  calls dial; under `from-user` its callers'; under `call-id` each call's Call-ID. The
+  multiplexer picks the cell, the interpreter's claim the leg within it. The pacing's
+  one-cell-at-a-time rule is lifted; a lane stating no table binds and runs as before, its
+  batch-spec, lines and bundles unchanged.
+- **Callers apart.** A cell's callers bind ports of their own, each call's Call-ID its own,
+  so only the called parties need the multiplexer. Nothing is lost for a system that calls a
+  caller back: it reaches the caller's own socket. Behind a system that keeps the Call-ID, the
+  caller's leg and the called party's carry one Call-ID on two sockets, and each takes what
+  reaches its own: the called party's INVITE opens a leg by its claim there, never the caller's
+  dialog (`pivot-replay` `correlated::call_id_kept`). A case whose endpoint places a call from a
+  fixed called address is refused before it binds: behind a system that keeps the Call-ID, the
+  leg back to it would reach the caller's dialog on that socket.
+- **What reaches a cell.** A leg of a running cell's call and a request inside one of its
+  dialogs reach that cell; so does a request outside any dialog (no To tag, not an ACK), of any
+  method, on a Call-ID no dialog holds and no ended cell's call released (an OPTIONS, say), where
+  its key names one receiver accepting legs at the address, the cell's called party there. The
+  cell judges it by its own rules, during
+  its call as in its window: a method a `background` policy of the receiving endpoint states is
+  answered by it; a request the call does not expect fails the cell, and no other.
+- **Keys in turn.** Two cells bearing one key never run at once: the second waits before its
+  run until the first released its keys, its wait charged to no budget and woken by the release,
+  never a busy loop. A cell releases its keys not clean where the interpreter's verdict on its
+  call (its signalling, read before the media and source checks) did not pass, and each such key
+  cools for 64·T1, so a late leg of its call reaches no later cell: a cell held back on a
+  cooling key waits it out. A cell failing on media alone completed its call and releases clean.
+- **The window.** A cell keeps its keys, its endpoints and its recording for `window_ms` past
+  the start of its settle (64·T1 where unstated): what arrives bearing its key in that time is
+  the cell's, recorded in its recording and judged as within its settle. A retransmitted request,
+  a BYE among them, is recorded in the cell as the retransmission it absorbs, and
+  fails nothing; any other request fails the cell. The instant the cell settled the batch writes
+  its `settled` line, and the campaign's scheduler gives the cell's slot back then: the next
+  cell starts while the window runs on, the verdict still the `cell` line's. A batch whose cells
+  bear keys of their own so pays the window once, at its tail: three cells fed one at a time,
+  the next on the last one's settle, ran 0.90 s with no window and 2.40 s with a 1.5 s window
+  (`pivot-replay` `correlated`). Cells sharing a key run in turn, and each waits out the window
+  of the one before it, so each pays a window: a pack gives each case a key of its own (its own
+  dialled number, say), or states a short window.
+- **What reaches no cell.** A datagram that reaches no running cell fails nothing, neither a
+  cell nor the batch's exit: the batch writes it on stderr, `replay batch: correlated to no cell
+  (<reason>), key <key|none>: <first line>, Call-ID <id>`, the reason the multiplexer's orphan
+  label, or `released-request` and `released-final` for a request or a final the hold-back of an
+  ended cell's call took (it draws a retransmitted request's final from what the call sent, as
+  the multiplexer does for the load generator). A request no cell and no hold-back takes (orphan
+  `no_header`, `unknown_token`, `stray`, or an INVITE on a released Call-ID) draws the response
+  of a UA that knows no such call, so the system's transaction ends at once: a `404` with a To
+  tag to a request outside a dialog, a `481` to one inside a dialog, nothing to an ACK. Among
+  them, whatever key it bears, is a request inside a dialog no running cell holds, an ACK, and a
+  request on an ended cell's Call-ID: a late request of a call never reaches the next cell on its
+  number. The other orphans (`early`, `call_id_reuse`, `no_route`) are logged only.
+- **For a pack's author.** The multiplexer's rules (`sip-mux`, "What a user of the mux holds
+  to") bind the batch: a key is released not clean, and cools, unless its call ended by completed
+  exchanges; one receiver per address per call, the interpreter's claim picking the leg; behind a
+  system that keeps the Call-ID, callers and called parties bind on separate sockets.
+
+A standing lane (`lifecycle = "standing"`) runs against a system the rig neither starts nor
+stops, at the addresses its `[target]` states. What it requires, skips and still runs on the
+base's hosted lane:
+
+- **Requires** its `[target]` and `[backend] mode = "none"`, nothing of a runner. It names a
+  `b2bua-runner` part only where its system publishes the gauges of the batch's cleanup gate
+  (`b2bua_active_calls`, `b2bua_store_calls`, `b2bua_store_sip_index`); the parts naming a file
+  a runner the base stands writes (`runner-log`, `runner-pid`, `sip-capture`, `cdr-file`) are
+  refused.
+- **Skips** what its system does not give. Naming no `b2bua-runner` part, the batch-spec states
+  no `metrics`: the batch's end waits for no gauge and states no gate, and no cell has a
+  `cleanup` line (§8, not requested); the case view marks its cleanup check `not requested`
+  there, never passed. Where it binds its called endpoints at fixed addresses
+  (`[target.called] addresses`) and names no `b2bua-runner` part, its system routes each call
+  there by its own configuration: the cell's lane block states `routes_itself`, and no dial
+  carries `X-Api-Call`. With ports the OS places, every dial carries it, the one routing datum
+  such a system can read; so does every dial of a lane naming the `b2bua-runner` part, the
+  base's runner started by hand, which routes on the header. The lane's `[not_checked]` names
+  only a check a collector, a judge or an in-process gate of the pack's rig answers (§8); a
+  name nothing of it answers refuses the lane at load (`not_checked.<name>: no collector,
+  judge or in-process gate of the rig answers <name>`). So on a pack that defines a
+  `call-records` collector, a system whose call records the rig does not read is stated there:
+  `call-records = "<reason>"`. Each cell's `call-records` line then reads `not-checked` with
+  that reason and decides nothing, and a pack marking the collector `required` does not refuse
+  the lane's batch for it; a standing lane that leaves a `required` collector unwired and states
+  nothing is refused as a managed one is. On a pack that defines no `call-records` collector,
+  and on a lane naming no `b2bua-runner` part for `cleanup`, the lane states nothing: its cells
+  carry no line of the check, the claim is not judged, and no line says so. That is the limit
+  of such a lane.
+- **Probes** its system before any call: where its ingress, or its called side where apart, is
+  an address of this host and nothing is bound there, the batch is refused naming the address
+  and the lane's `up`. An address is this host's as the loopback preflight decides it: a
+  loopback or unspecified one, or one the route lookup answers from itself (a UDP socket
+  connected to it states it as its local address, the two compared as parsed addresses in
+  whatever spelling); a bind is no answer, since under
+  `ip_nonlocal_bind` a socket binds any address. An address of another host is not probed: a
+  system down there shows as its cells' calls timing out. `[sip] probe = false`, a key of a
+  standing lane alone (refused on a managed one), turns the probe off: nothing is probed, and a
+  system that is down shows as its cells' calls failing, the first cell's first. It exists for
+  a system reached through address translation alone (a container published with no userland
+  proxy), which holds no socket on this host at the address the lane states, so the probe
+  would refuse it healthy. The probe of the corpus lab's lanes (`lab-host` `lane-checks.ts`,
+  a lane serving a backend) is its own and reads no such key.
+- **Still runs** each cell's steps, the RFC audit of the endpoints' wire, the media plane where
+  its chain carries media, and every collector the pack or the workspace wires on it by its
+  parts, as on any lane: the hooks for a standing system's logs or records are the pack's.
+
+`[differences]` states what a lane's system does otherwise than the reference a case was cut
+from, so that a cell shows it apart from a failure (§8). Only a header check that did not hold
+(`check-failed` on `header(<Name>)`, its op `eq` or `exists`) can be stated: the start line, the
+sequence of the messages, a body, a dialled user and a timer are always judged.
+
+- `judged_headers`: where it is stated, a header check on any other header is a difference of
+  the class a `[[differences.classes]]` entry (`name`, `headers`, `reason`) holds the header
+  in, for that reason, else of the class `unjudged-header`, for the reason `unjudged` states;
+  the two are stated together, and the list holds From, To, Call-ID and CSeq, which identify
+  the dialog (RFC 3261 §8.1.1, §12). A header stands in one class at most, never a judged one.
+- `[[differences.named]]`: a known design difference on a judged header, `adds` the tokens the
+  system's list carries beside every token the step's failing rows of the header state; a list
+  lacking a token, or holding one neither the rows nor `adds` name, still fails.
+- `[[differences.leaves_out]]`: a shape of case the lane does not replay; such a cell is
+  skipped `excluded: <shape> on <lane>: <reason>`, a case run on its own too. The shapes the
+  base reads: `invite-resent-after-challenge`, a leg sending a dialog-creating INVITE after it
+  took a 401 or a 407 to its dialog-creating INVITE (RFC 3261 §22.2), on one path of the
+  document, each branch of an alternative read apart.
+- `delta_list`: the name of the lane list of the pack's ready delta classifier (§16 `[deltas]`)
+  a cell's failures the table leaves are classified by (§8); a lane naming one where the pack
+  names no lists, and a list that does not load, refuse the run.
+
+Header names compare as RFC 3261 §7.3.1 reads them, letter case aside and a compact form as its
+full name. The loader refuses a header stated twice so read, `judged_headers` empty or without
+one of the dialog's four, a named difference on a header `judged_headers` leaves out, a class
+on a judged header, a header in two classes, a name or a shape stated twice, a shape the base
+does not read, and a reason over 300 characters. A lane stating no `[differences]` judges every failure as before.
+
+A case states the planes it injects (`planes`, beside its document: `signalling`, `media`, or
+both; `signalling` where it states none, and `signalling` beside `media` where it states
+`media` alone, since the signalling sets up the call the media rides; a cut case states
+`media` where its document holds a stream). The runner injects a case's signalling; on a hosted
+lane whose target carries media it rewrites every description onto the endpoints' own
+addresses and ports, and replays a case asking for media in shape mode (`PCAP2TEST_PIVOT_V3.md`
+§12.1), which writes `media.json` into the cell's bundle. Every judged cell carries one
+informative line of the rig's, `planes`: `expected` what its case asks for, `seen` what the
+lane exercised; `pass` for a case asking for its signalling alone, and for one asking for media
+whose bundle holds a `media.json` that reads (saying the mode and the streams played and not
+played); else `not-checkable` with `media not exercised on this lane` where the target carries
+no media, `media not replayed: the cell's bundle holds no media.json` (or why it does not read)
+where it does. The line decides nothing: a cell whose media was not exercised runs its
+signalling, sends no media around the target, and does not fail for it; what decides of the
+media is the replay's own `media` line.
+
+`[media]` states how a hosted lane's shape-mode media is judged. `judged_by = "packets"`, the
+default, matches each packet sent to one heard by its RTP numbering; `judged_by = "audio"` holds
+the audio each listener played out to the audio each stream sent, so a system that re-originates
+or transcodes RTP is followed (`PCAP2TEST_PIVOT_V3.md` §12.1). `playout_depth_ms`, read under
+`audio` alone, is the listener's playout buffer, the receiver's own where it is not stated. The
+lane block of a cell played in shape mode then states `media_judged_by = "audio"` and the depth
+where stated. The table is refused on the simulated lane and on a lane whose target carries no
+media, and `playout_depth_ms` without `judged_by = "audio"`. A lane stating no `[media]` emits
+its block as before.
+
+```toml
+[media]
+judged_by = "audio"            # packets | audio
+playout_depth_ms = 120         # under audio alone
+```
+
 A part file `targets/<kind>/<name>.toml` is validated against `parts/<kind>.schema.json` of the
 path, a JSON Schema whose root is an object, written in the Draft 2020-12 subset Effect's importer
-translates: a keyword outside it refuses the schema, naming its JSON Pointer. A refusal of a part
-file names the file and the dotted field. Several lanes may name one file. The schema's root keyword `x-siprig` states what the base reads of the kind:
+translates: a keyword outside it refuses the schema, naming its JSON Pointer. Before it is
+validated, each of its strings' `${VAR}` and `${VAR:-default}` (a default holds no `{` or `}`)
+is read once from the environment the lanes are loaded in, so every reader of the part (the
+pack's reading, a collector's context) sees one value; `$${` writes a literal `${`, and a `${`
+that opens neither form refuses the file. A reference to a variable unset or empty with no
+default holds out the lanes naming the file, and no other: a run naming one of them, or naming
+no lane, is refused, naming the file, the dotted key and the variable. A refusal of a part file
+names the file and the dotted field. Several lanes may name one file. The schema's root keyword `x-siprig` states what the base reads of the kind:
 
 ```json
 "x-siprig": {
@@ -570,8 +866,8 @@ while it runs, where an operation acting on it finds it; the `sip-capture` part'
 takes each SIP datagram (`B2BUA_CAPTURE`, `sip-net` `CaptureEndpoint`), a packet capture with no
 privilege and no tool; the `cdr-file` part's takes each call's record, a JSON line each
 (`B2BUA_CDR_FILE`, `b2bua-runner-kit` `FileCdrWriter`). The base's
-campaign run (`siprig-campaign run`) is a pack's one campaign: the run names its setup
-(`--setup`).
+campaign run (`siprig-campaign run`) runs a pack's campaign: the one named after the pack, or one
+its manifest declares (§16 `[campaign.<name>]`); the run names its setup (`--setup`).
 
 ## 14. The minimal case form
 
@@ -584,6 +880,7 @@ defineBasicCase({
   final: [{ field: "status", eq: 200 }],
   claims: { "call-records": { count: 1 } },
   tags: ["disruptive"],                                    // optional
+  planes: ["signalling", "media"],                         // optional (§11)
   steps: [{ operation: "restart-worker", at: "answered" }] // optional
 })
 ```
@@ -620,15 +917,22 @@ setup = "./image/setup"        # run once while the image builds, in the pack's 
 run = ""                       # empty: no provisioning
 [cases]
 sources = ["./cases.ts"]       # modules that yield compiled cells
+[campaign.calls]               # a campaign the base's site lists and starts, its own run history
+title = "the calls"            # absent, its name
+sources = ["./cases.ts"]       # read as a run's --sources reads them
+lanes = ["reference"]          # absent, every lane
 [modules]
 deployment = "./deployment.ts" # the pipeline and corpus seams the pack fills
 lanes = "./lanes"              # default lane and part files
+[deltas]
+lists = "./deltas"             # the lane lists of the ready classifier over the generic delta rows (ADR-0062)
 [decides]
 extraction = ["./anonymiser"]  # the pack's paths whose content decides an extraction
 cut = ["./rules"]              # and a cut: a change under one re-runs the step
 ```
 
-Every path the manifest names exists in the pack's tree when the rig path loads it.
+Every path the manifest names exists in the pack's tree when the rig path loads it, but a
+campaign's sources: a pack's own campaign verb may resolve them itself.
 
 The image kit (`tooling/siprig/`, its README) builds the pack's image `<name>-rig:<tag>`
 from the base image `siprig:<tag>`: the `[image]` packages, the binaries ahead of the
@@ -641,7 +945,7 @@ package that is no Debian package name.
 
 A case source is a module whose default export is an array of compiled cells
 (`@sip/rig` `CompiledCell`: id, case, sub-case, title, the pivot v3 document,
-its resources by path, its claims, its tags). `CaseSource.load` refuses, naming the
+its resources by path, its claims, its tags, its planes). `CaseSource.load` refuses, naming the
 module, one that does not load, an export that is no such array, a cell that
 does not decode, a body naming a resource the cell does not carry, and two
 cells of one id. A module, not a glob: a pack keeps its own case form and

@@ -314,6 +314,7 @@ async fn two_turns_within_one_millisecond_carry_two_turn_numbers() {
             })
             .on_failure(|_| {
                 CallTreatment::Reject(RejectDecision {
+                    failed_peer_headers: Default::default(),
                     reject_code: 486,
                     reject_reason: Some("Busy Here".into()),
                     update_headers: None,

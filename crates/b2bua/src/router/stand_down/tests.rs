@@ -140,6 +140,7 @@ fn relaying(mut copy: Enveloped, by: RelayOwner) -> Enveloped {
         deadline_ms: None,
         cancelled: false,
         cancel_relayed: false,
+        cancel_image: None,
         offered_100rel: false,
         offered: false,
         offer_crossed: None,

@@ -3,12 +3,13 @@
  * status, the failed checks as large cards, each
  * with its decision line and the attachment it was read from beside it, the
  * cell's attachments, the on-demand collectors its lane offers, and its records compared with the case's other
- * sub-cases or lanes, then the ladder of what the run produced and the HTTP exchanges, the
+ * sub-cases or lanes, then the ladder of what the run produced (its streams among the messages
+ * where the bundle holds a media report, its player where the bundle keeps their audio), the report's tables and the HTTP exchanges, the
  * selected message above the ladder. A check's anchor (the datagram it names
  * where one arrived, else its step's message) and an exchange's preceding
  * message select a ladder message; the header copies the modal's own link.
  */
-import { buildRecordingLayout, type LadderEvent, NO_HTTP_EXCHANGES, parseRecording } from "@sip/viewer-core"
+import { type LadderEvent, NO_HTTP_EXCHANGES } from "@sip/viewer-core"
 import type { JSX } from "react"
 import { useMemo, useRef, useState } from "react"
 import {
@@ -20,20 +21,24 @@ import {
   type CampaignResult,
   useAsync
 } from "../api.ts"
+import { callAudioPlan, cellAudioHref, legsOf, sidesOf } from "../call-audio.ts"
 import { arrivedMessages } from "../campaign-arrived-message.ts"
 import { caseLink } from "../campaign-case-link.ts"
 import { checkMessages } from "../campaign-check-message.ts"
 import { statusOf } from "../campaign-facets.ts"
+import { verdictOf } from "../campaign-history.ts"
+import { cellLadder } from "../cell-ladder.ts"
 import { exchangesAfter } from "../exchange-after.ts"
-import { cellDocument } from "../opening.ts"
 import { useLinkOrigin } from "../server-config.ts"
 import { useCopy } from "../use-copy.ts"
 import { AttachmentList } from "./attachments/AttachmentList.tsx"
+import { useCallPlayer } from "./CallPlayer.tsx"
 import { collectCellOf, CollectOnDemand } from "./attachments/CollectOnDemand.tsx"
 import { CheckCard } from "./CheckCard.tsx"
 import { Exchange } from "./Exchange.tsx"
 import { LadderPane } from "./LadderPane.tsx"
 import { RecordsCompare } from "./RecordsCompare.tsx"
+import { ReplayMedia } from "./ReplayMedia.tsx"
 import { scrollTopFor } from "./scroll.ts"
 import { SipMessageView } from "./SipMessageView.tsx"
 import { VerificationLines } from "./VerificationLines.tsx"
@@ -79,16 +84,24 @@ const CallDetails = ({ view, laneRun, result, caseId, run, lane }: {
   const [selected, setSelected] = useState<string | undefined>(undefined)
   const ladderRef = useRef<HTMLDivElement | null>(null)
   const value = detail.state === "ok" ? detail.value : undefined
-  const recording = useMemo(() => (value === undefined ? undefined : parseRecording(value.recording ?? {})), [value])
-  const layout = useMemo(() => {
-    if (value === undefined || recording === undefined) return undefined
-    const document = cellDocument(value.pivot, undefined)
-    return buildRecordingLayout(recording, {
-      document: document.ok ? document.document : undefined,
-      title: cell ?? "",
-      subtitle: `${recording.legs.length} legs · ${recording.messages.length} messages`
-    })
-  }, [value, recording, cell])
+  const ladder = useMemo(() => (value === undefined ? undefined : cellLadder(value, cell ?? "")), [value, cell])
+  const recording = ladder?.recording
+  const layout = ladder?.layout
+  const media = ladder?.media
+  const plan = useMemo(
+    () =>
+      ladder === undefined || cell === null
+        ? undefined
+        : callAudioPlan(
+          ladder.layout,
+          ladder.recording.messages,
+          ladder.media,
+          sidesOf(legsOf(value?.pivot), ladder.recording.legs),
+          (stream) => cellAudioHref(capture, session, cell, stream)
+        ),
+    [ladder, value, cell, capture, session]
+  )
+  const player = useCallPlayer(layout, plan)
   const http = value?.http ?? NO_HTTP_EXCHANGES
   const targets = useMemo(() => {
     const arrived = arrivedMessages(result.checks, value?.verdict, recording?.messages ?? [])
@@ -112,7 +125,9 @@ const CallDetails = ({ view, laneRun, result, caseId, run, lane }: {
       {result.lines !== undefined && (
         <VerificationLines lines={result.lines} status={statusOf(result)} sides={view.sides} />
       )}
-      {result.outcome === "pass" && <p className="cp-ok">✓ every check</p>}
+      {result.outcome === "pass" && (verdictOf(result) === "stated"
+        ? <p className="cp-stated">≈ every judged check · {(result.lines ?? []).filter((line) => line.stated === true).length} stated</p>
+        : <p className="cp-ok">✓ every check</p>)}
       {result.outcome === "error" && <pre className="cp-pre">{result.detail}</pre>}
       {result.checks.map((check, at) => {
         const target = targets[at]
@@ -152,11 +167,22 @@ const CallDetails = ({ view, laneRun, result, caseId, run, lane }: {
               layout={layout}
               heading="Ladder"
               selectedId={selected}
-              onSelect={(event) => setSelected(event.id)}
+              onSelect={(event) => {
+                setSelected(event.id)
+                player?.seek(event)
+              }}
               legend={false}
               detail={picked === undefined ? undefined : <SipMessageView record={picked.source} label={picked.id} />}
+              controls={player?.controls}
+              overlay={player?.overlay}
             />
           </div>
+          {media !== undefined && (
+            <>
+              <h3>Media</h3>
+              <ReplayMedia read={media} />
+            </>
+          )}
           <h3>HTTP</h3>
           <Exchange
             exchanges={http.exchanges}

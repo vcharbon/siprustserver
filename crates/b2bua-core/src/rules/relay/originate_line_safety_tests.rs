@@ -217,6 +217,18 @@ fn rewritten(
     new_from: &str,
     new_to: &str,
 ) -> Result<(SipRequest, Vec<WriteRefusal>), super::UnreadableAddress> {
+    let a = a_leg_invite_carrying(&[]);
+    dialled_under(&a, Some(new_from), Some(new_to), &B2buaConfig::default())
+}
+
+/// The leg minted from the originator's INVITE `a`, `new_from` / `new_to`
+/// stated, under `config`, and what was left out.
+fn dialled_under(
+    a: &SipRequest,
+    new_from: Option<&str>,
+    new_to: Option<&str>,
+    config: &B2buaConfig,
+) -> Result<(SipRequest, Vec<WriteRefusal>), super::UnreadableAddress> {
     let mut skipped = Vec::new();
     let (_leg, effect) = build_b_leg(
         CallMarks {
@@ -226,12 +238,12 @@ fn rewritten(
             owners: crate::owners::Owners::none(),
         },
         "b-1",
-        &a_leg_invite_carrying(&[]),
+        a,
         ("192.0.2.7".to_string(), 5060),
         None,
-        Some(new_from),
-        Some(new_to),
-        &B2buaConfig::default(),
+        new_from,
+        new_to,
+        config,
         &mut TurnIds::fixed(0x643),
         None,
         &[],
@@ -250,18 +262,188 @@ fn rewritten(
     }
 }
 
-/// An identity replace the wire cannot carry keeps the relayed identity and
-/// is handed back; the other replace applies. One that does not read still
-/// refuses the leg.
+/// The field and the text a refusal to dial names.
+fn refusal_of(
+    dialled: Result<(SipRequest, Vec<WriteRefusal>), super::UnreadableAddress>,
+) -> Option<(&'static str, String)> {
+    dialled.err().map(|refusal| (refusal.field, refusal.value))
+}
+
+/// An identity replace the wire cannot carry dials no leg, the refusal
+/// naming the field alone, none of the stated text: the B2BUA never sends
+/// the relayed identity in its place. One that does not read refuses the
+/// leg too; the other replace alone dials it.
 #[test]
-fn an_identity_with_a_line_break_keeps_the_relayed_one() {
-    let a = a_leg_invite_carrying(&[]);
+fn an_identity_with_a_line_break_dials_no_leg() {
     let split = format!("\"x{SPLITTING}\" <sip:mallory@example.com>");
-    let (invite, skipped) = rewritten(&split, "<sip:bob@example.com>").expect("the leg is built");
-    assert_eq!(skipped.len(), 1, "{skipped:?}");
-    assert_eq!(invite.from().uri(), a.from().uri(), "the relayed identity stands");
-    assert_eq!(invite.from().display(), None);
-    assert_eq!(invite.to().uri().user(), Some("bob"));
-    assert_eq!(invite.via().len(), 1);
+    let refused = refusal_of(rewritten(&split, "<sip:bob@example.com>"));
+    assert_eq!(refused, Some(("new_from", String::new())));
+    let refused = refusal_of(rewritten("<sip:alice@example.com>", &split));
+    assert_eq!(refused, Some(("new_to", String::new())));
     assert!(rewritten("<sip:mallory@example.com", "<sip:bob@example.com>").is_err());
+    let (invite, skipped) =
+        rewritten("<sip:alice@example.com>", "<sip:bob@example.com>").expect("the leg is built");
+    assert_eq!((invite.to().uri().user(), skipped.len()), (Some("bob"), 0));
+}
+
+/// The bytes of the line `name` of `invite`, its name and `: ` included.
+fn line_bytes(invite: &SipRequest, name: &str) -> usize {
+    let line = lines(invite, name).into_iter().next().unwrap_or_default();
+    name.len() + ": ".len() + line.len()
+}
+
+/// [`B2buaConfig::default`] with the next hop's first-ingress line bound at
+/// `bytes`.
+fn line_bound(bytes: usize) -> B2buaConfig {
+    let mut config = B2buaConfig::default();
+    config.parser_limits.first_ingress.header_length = bytes;
+    config
+}
+
+/// The originator's INVITE identified by the From line `from` and the To
+/// line `to`.
+fn a_leg_identified(from: &str, to: &str) -> SipRequest {
+    let raw = format!(
+        "INVITE sip:bob@192.0.2.7:5060 SIP/2.0\r\n\
+Via: SIP/2.0/UDP 192.0.2.5:5060;branch=z9hG4bK-alice;lg=a\r\n\
+Max-Forwards: 70\r\n\
+From: {from}\r\n\
+To: {to}\r\n\
+Contact: <sip:alice@192.0.2.5:5060>\r\n\
+Call-ID: c@192.0.2.5\r\n\
+CSeq: 1 INVITE\r\n\
+Content-Length: 0\r\n\r\n"
+    );
+    match CustomParser::new().parse(raw.as_bytes()).expect("the fixture INVITE parses") {
+        SipMessage::Request(r) => r,
+        SipMessage::Response(_) => panic!("a request"),
+    }
+}
+
+/// A stated From whose line, under the tag the B2BUA draws, passes the
+/// first-ingress bound its next hop reads the new request under (RFC 3261
+/// §8.1.1.3: the tag is the B2BUA's) dials no leg, the refusal naming the
+/// field alone: the relayed identity, shorter, never stands in its place.
+/// At the bound it is dialled. A stated To likewise.
+#[test]
+fn a_stated_identity_whose_line_passes_the_next_hops_bound_dials_no_leg() {
+    let a = a_leg_invite_carrying(&[]);
+    let from = "\"Example Caller\" <sip:5550100@192.0.2.9>";
+    let to = format!("\"Example Callee {}\" <sip:5550199@192.0.2.9>", "x".repeat(64));
+    let stated = |config: &B2buaConfig, from, to| {
+        dialled_under(&a, from, to, config).expect("the leg is built")
+    };
+    let (at_default, _) = stated(&B2buaConfig::default(), Some(from), None);
+    let from_line = line_bytes(&at_default, "From");
+    assert!(from_line > line_bytes(&a, "From"), "the relayed From is shorter");
+    let (invite, skipped) = stated(&line_bound(from_line), Some(from), None);
+    assert_eq!((invite.from().display(), skipped.len()), (Some("Example Caller"), 0));
+    let refused = refusal_of(dialled_under(&a, Some(from), None, &line_bound(from_line - 1)));
+    assert_eq!(refused, Some(("new_from", String::new())));
+
+    let (at_default, _) = stated(&B2buaConfig::default(), None, Some(&to));
+    let to_line = line_bytes(&at_default, "To");
+    let (invite, skipped) = stated(&line_bound(to_line), None, Some(&to));
+    assert_eq!((invite.to().uri().user(), skipped.len()), (Some("5550199"), 0));
+    let refused = refusal_of(dialled_under(&a, None, Some(&to), &line_bound(to_line - 1)));
+    assert_eq!(refused, Some(("new_to", String::new())));
+}
+
+/// The originator's From relayed whose line, under the tag the B2BUA draws
+/// in place of the originator's shorter one, passes the next hop's
+/// first-ingress bound: no leg is dialled, the refusal naming the field
+/// alone, none of the originator's text. At the bound it is dialled. The
+/// To, which the B2BUA writes in angle brackets, likewise.
+#[test]
+fn a_relayed_identity_whose_line_passes_the_next_hops_bound_dials_no_leg() {
+    let from = format!("sip:{}@192.0.2.5;tag=1", "a".repeat(64));
+    let a = a_leg_identified(&from, "<sip:bob@192.0.2.7:5060>");
+    let (at_default, _) = dialled_under(&a, None, None, &B2buaConfig::default()).expect("built");
+    let from_line = line_bytes(&at_default, "From");
+    assert!(from_line > "From: ".len() + from.len(), "the B2BUA's tag and brackets are longer");
+    assert!(dialled_under(&a, None, None, &line_bound(from_line)).is_ok(), "at the bound");
+    let refused = dialled_under(&a, None, None, &line_bound(from_line - 1)).err();
+    let refused = refused.map(|refusal| (refusal.field, refusal.value));
+    assert_eq!(refused, Some(("from", String::new())));
+
+    let to = format!("sip:{}@192.0.2.7:5060", "b".repeat(64));
+    let a = a_leg_identified("<sip:alice@192.0.2.5>;tag=alice-from-tag", &to);
+    let (at_default, _) = dialled_under(&a, None, None, &B2buaConfig::default()).expect("built");
+    let to_line = line_bytes(&at_default, "To");
+    assert_eq!(to_line, "To: ".len() + to.len() + "<>".len());
+    assert!(dialled_under(&a, None, None, &line_bound(to_line)).is_ok(), "at the bound");
+    let refused = dialled_under(&a, None, None, &line_bound(to_line - 1)).err();
+    let refused = refused.map(|refusal| (refusal.field, refusal.value));
+    assert_eq!(refused, Some(("to", String::new())));
+}
+
+/// The lines of the head of `invite`, its start line included, up to the
+/// blank line that ends it.
+fn head_lines(invite: &SipRequest) -> usize {
+    let image = String::from_utf8_lossy(invite.image()).into_owned();
+    image.split("\r\n\r\n").next().map_or(0, |head| head.split("\r\n").count())
+}
+
+/// [`B2buaConfig::default`] with the next hop's first-ingress bound on the
+/// lines of a head at `lines`.
+fn head_bound(lines: usize) -> B2buaConfig {
+    let mut config = B2buaConfig::default();
+    config.parser_limits.first_ingress.header_lines = lines;
+    config
+}
+
+/// The originator's INVITE carrying lines of its own, which ride, and a
+/// decision setting three more: the leg whose head, as the B2BUA builds
+/// it, passes the bound on the lines of a head its next hop reads the new
+/// request under (RFC 3261 §7.3, ADR-0001) dials no leg, the refusal naming
+/// the INVITE alone and none of its text. At the bound it is dialled.
+#[test]
+fn a_leg_whose_head_passes_the_next_hops_line_bound_dials_no_leg() {
+    let own: Vec<(String, String)> =
+        (0..20).map(|n| (format!("X-Own-{n}"), n.to_string())).collect();
+    let own: Vec<(&str, &str)> = own.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let a = a_leg_invite_carrying(&own);
+    let sets: Vec<(String, Option<String>)> =
+        (0..3).map(|n| (format!("X-Set-{n}"), Some(n.to_string()))).collect();
+    let dialled = |config: &B2buaConfig| {
+        let mut skipped = Vec::new();
+        build_b_leg(
+            CallMarks {
+                call_ref: "w0|call-ref|xyz",
+                incarnation_mark: "k",
+                is_emergency: false,
+                owners: crate::owners::Owners::none(),
+            },
+            "b-1",
+            &a,
+            ("192.0.2.7".to_string(), 5060),
+            None,
+            None,
+            None,
+            config,
+            &mut TurnIds::fixed(0x643),
+            None,
+            &sets,
+            &CapabilitySet::default(),
+            None,
+            &[],
+            &[],
+            None,
+            true,
+            0,
+            &mut skipped,
+        )
+        .map(|(_leg, effect)| match effect.body {
+            OutboundBody::Request(r) => r,
+            OutboundBody::Response(_) | OutboundBody::Datagram(_) => panic!("an INVITE"),
+        })
+    };
+    let at_default = dialled(&B2buaConfig::default()).expect("the leg is built");
+    let head = head_lines(&at_default);
+    assert!(head > own.len() + sets.len(), "the B2BUA's own lines are counted: {head}");
+    let at_bound = dialled(&head_bound(head)).expect("at the bound");
+    assert_eq!(lines(&at_bound, "X-Set-2"), ["2"]);
+    let refused =
+        dialled(&head_bound(head - 1)).err().map(|refusal| (refusal.field, refusal.value));
+    assert_eq!(refused, Some(("invite", String::new())));
 }

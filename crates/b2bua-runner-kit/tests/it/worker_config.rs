@@ -1,0 +1,88 @@
+//! The worker's configuration an environment states: read through a lookup,
+//! not the process's environment, and yielded without a socket bound; the
+//! configuration the bind gives the worker is that one, and what the bind
+//! and the spawn refuse of it is refused with nothing bound. Addresses are
+//! RFC 5737's and the loopback.
+
+use b2bua_runner_kit::{FurtherHome, RunnerEnv};
+
+/// An environment stating a standalone worker at `advertise`, its listen
+/// address `listen`, and a keepalive no default states.
+fn stated(advertise: &str, listen: &str) -> impl Fn(&str) -> Option<String> {
+    let (advertise, listen) = (advertise.to_string(), listen.to_string());
+    move |name| match name {
+        "B2BUA_ADVERTISE" => Some(advertise.clone()),
+        "B2BUA_MODE" => Some("standalone".to_string()),
+        "B2BUA_LISTEN" => Some(listen.clone()),
+        "B2BUA_METRICS" => Some("127.0.0.1:0".to_string()),
+        "B2BUA_KEEPALIVE_SEC" => Some("450".to_string()),
+        _ => None,
+    }
+}
+
+#[test]
+fn an_environment_a_lookup_states_configures_the_worker_with_nothing_bound() {
+    let env = RunnerEnv::from_lookup(stated("192.0.2.10:5070", "192.0.2.10:5070"));
+    let env = env.unwrap_or_else(|refusal| panic!("{refusal}"));
+    let config = env.worker_config().unwrap_or_else(|refusal| panic!("{refusal}"));
+    assert_eq!(config.keepalive_interval_sec, 450);
+    assert_eq!((config.sip_local_ip.as_str(), config.sip_local_port), ("192.0.2.10", 5070));
+    assert!(config.homes.is_empty(), "one home, unnamed");
+}
+
+/// The environment of [`stated`] at 192.0.2.10:5070 with `name` set to
+/// `value`.
+fn stated_and(name: &'static str, value: &'static str) -> RunnerEnv {
+    let base = stated("192.0.2.10:5070", "192.0.2.10:5070");
+    let env = RunnerEnv::from_lookup(
+        move |key| if key == name { Some(value.to_string()) } else { base(key) },
+    );
+    env.unwrap_or_else(|refusal| panic!("{refusal}"))
+}
+
+/// The refusal of `env` with nothing bound, its own configuration the
+/// worker's.
+fn refused_unbound(env: &RunnerEnv) -> String {
+    let config = env.worker_config().unwrap_or_else(|refusal| panic!("{refusal}"));
+    env.refusal_unbound(&config).err().unwrap_or_else(|| panic!("the environment was taken"))
+}
+
+#[test]
+fn an_environment_the_start_takes_is_refused_nothing_unbound() {
+    let env = stated_and("B2BUA_CALL_CAP", "8");
+    let config = env.worker_config().unwrap_or_else(|refusal| panic!("{refusal}"));
+    assert_eq!(env.refusal_unbound(&config), Ok(()));
+}
+
+#[test]
+fn a_worker_with_no_call_slot_is_refused_with_nothing_bound() {
+    let refused = refused_unbound(&stated_and("B2BUA_CALL_CAP", "0"));
+    assert!(refused.contains("B2BUA_CALL_CAP=0: a worker with no handler or no call slot"));
+}
+
+#[tokio::test]
+async fn the_bind_refuses_what_is_refused_with_nothing_bound() {
+    let metrics = refused_unbound(&stated_and("B2BUA_METRICS", "nonsense"));
+    assert!(metrics.starts_with("cannot resolve \"nonsense\": "), "{metrics}");
+    let bound = stated_and("B2BUA_METRICS", "nonsense").bind("worker-config").await.err();
+    assert_eq!(bound, Some(metrics));
+    let mut homes = stated_and("B2BUA_LISTEN", "0.0.0.0:5070");
+    homes.first_home = Some("a".to_string());
+    let address = "198.51.100.10:5060".parse().unwrap_or_else(|e| panic!("{e}"));
+    homes.further_homes = vec![FurtherHome { name: "b".to_string(), address }];
+    let wildcard = refused_unbound(&homes);
+    assert!(wildcard.starts_with("B2BUA_LISTEN=0.0.0.0:5070 is a wildcard"), "{wildcard}");
+    assert_eq!(homes.refusal_at_bind(), Err(wildcard.clone()), "the bind's part alone");
+    assert_eq!(homes.bind("worker-config").await.err(), Some(wildcard));
+}
+
+#[tokio::test]
+async fn the_bind_configures_the_worker_as_its_environment_states_it() {
+    let read = || {
+        let env = RunnerEnv::from_lookup(stated("127.0.0.1:5070", "127.0.0.1:0"));
+        env.unwrap_or_else(|refusal| panic!("{refusal}"))
+    };
+    let stated = read().worker_config().unwrap_or_else(|refusal| panic!("{refusal}"));
+    let base = read().bind("worker-config").await.unwrap_or_else(|refusal| panic!("{refusal}"));
+    assert_eq!(format!("{:?}", base.config), format!("{stated:?}"));
+}

@@ -230,30 +230,44 @@ fn header_updates(call: &Call, max_sets: usize) -> u64 {
 /// The stated sets the header-updates gauge walks at most: past a call at the
 /// default leg cap on the longest grant a decision can state (`i32::MAX` ms,
 /// 597 started hours), each leg holding a set and the one it reverts to.
-const STATED_SETS_MAX: usize = 1 << 20;
+pub(crate) const STATED_SETS_MAX: usize = 1 << 20;
 
-/// The lines one stated set states over its three scopes.
+/// The lines one stated set states over its three scopes and its statements
+/// by kind.
 fn stated_lines(set: &StatedHeaders) -> u64 {
     [&set.launched_invite, &set.originator_finals, &set.every_message]
         .into_iter()
+        .chain(set.by_kind.iter().map(|k| &k.headers))
         .flat_map(|scope| scope.values())
         .map(|update| len(update.lines().len().max(1)))
         .sum()
 }
 
 /// The longest JSON encoding of one service's value in the call's ext or a
-/// leg's.
+/// leg's. A core slot of the call's ext (a key named with
+/// [`b2bua_sdk::service::CORE_SLOT_PREFIX`]) is no service's and is not
+/// counted; a leg's ext holds no core slot, and each of its values counts.
 pub fn ext_bytes(call: &Call) -> u64 {
     let legs = std::iter::once(&call.a_leg).chain(call.b_legs.iter());
-    legs.map(|l| longest(l.ext.as_ref()))
-        .chain(std::iter::once(longest(call.ext.as_ref())))
+    legs.map(|l| longest(l.ext.as_ref(), |_| true))
+        .chain(std::iter::once(longest(call.ext.as_ref(), |key| {
+            !crate::core_slot::is_core_slot(key)
+        })))
         .max()
         .unwrap_or(0)
 }
 
-/// The longest JSON encoding of one value in `ext`.
-fn longest(ext: Option<&ExtMap>) -> u64 {
-    ext.map_or(0, |ext| ext.values().map(encoded_len).max().unwrap_or(0))
+/// The longest JSON encoding of one value in `ext` whose key `counted`
+/// holds of.
+fn longest(ext: Option<&ExtMap>, counted: impl Fn(&str) -> bool) -> u64 {
+    let services = |ext: &ExtMap| {
+        ext.iter()
+            .filter(|(key, _)| counted(key))
+            .map(|(_, value)| encoded_len(value))
+            .max()
+            .unwrap_or(0)
+    };
+    ext.map_or(0, services)
 }
 
 /// The length of `value`'s JSON encoding, counted without building it.

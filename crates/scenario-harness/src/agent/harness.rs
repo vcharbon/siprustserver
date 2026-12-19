@@ -5,7 +5,7 @@
 //! [`super::failure_dump`] (the digest, ladder, traces and tables of a failing
 //! run).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -16,19 +16,21 @@ use std::time::Duration;
 
 use layer_harness::{NetworkTag, Recorder, RunContext, TransportKind};
 use sip_clock::Clock;
-use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use sip_net::{BindUdpOpts, SignalingNetwork};
 
 use super::addr_alloc::AddrAlloc;
 use super::artifact_dump::ArtifactDump;
-use super::dialog_gate::{as_findings, render_dialog_panic, surviving_verdicts};
+use super::dialog_gate::{render_dialog_panic, surviving_verdicts};
 use super::failure_dump::{first_cause, FailureDump, FailureView, FailureViews, Judges};
 use super::ids::Ids;
+use super::media_gate::MediaSetup;
 use super::party::Party;
 use super::rr_fold::decide_rr_fold;
 use super::rule_coverage::{self, WaivedFindings};
 use super::run_guards::{
     render_rfc_panic, rfc_hard_gate_findings, waived_sut_line, CseqGate, HardGate,
 };
+use super::run_shared::RunShared;
 use super::step::StepCounter;
 use super::waiver::{unused_waivers, WaiverState};
 use super::weak_agent::WeakAgent;
@@ -37,12 +39,17 @@ use crate::absorption::Absorption;
 use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
 use echo_parties::EchoParties;
+mod collecting;
 mod dialog_judges;
 mod echo_parties;
+pub(in crate::agent) mod element_binds;
+pub use element_binds::MediaElement;
 mod loss_notes;
+mod media_binds;
 mod peer_binds;
 mod serve;
 mod shared_lanes;
+mod sut_binds;
 mod waivers;
 
 /// Fake-fabric per-`recv` silent-wait bound (virtual time — a paused clock
@@ -66,6 +73,14 @@ pub struct Harness {
     /// [`describe`](Harness::describe) set — one cell, no second copy to
     /// drift.
     description: Rc<RefCell<Option<String>>>,
+    /// How the run's artifacts and failure dump read its RTP streams
+    /// ([`read_streams_with`](Harness::read_streams_with)), shared with both.
+    stream_options: Rc<Cell<rtp_trace::StreamOptions>>,
+    /// What the media rules check the run's media plane with: the
+    /// [`media_tolerance`](Harness::media_tolerance), the stream options,
+    /// the ports bound through each [`media_element`](Harness::media_element)
+    /// and their pairs; shared with the Drop backstop.
+    media: MediaSetup,
     /// MANDATORY HARD GATE: fails the test on Drop if the recorded trace violates
     /// any non-advisory RFC rule — the backstop for a harness dropped WITHOUT
     /// [`finish`](Harness::finish) (which enforces the same gate inline).
@@ -109,8 +124,10 @@ pub struct Harness {
     bound: RefCell<Vec<WeakAgent>>,
     /// What the SUTs bound on this harness add to its failure dump.
     views: FailureViews,
-    /// The ordinal source of the run's scripted waits, shared by its agents.
-    steps: StepCounter,
+    /// What the run shares with its agents: the ordinal source of its
+    /// scripted waits, and their media ([`Agent::media`]), judged at
+    /// `finish`.
+    run: Arc<RunShared>,
     /// The `dialog-…` waivers, shared with every UA so a scripted receive
     /// honours them.
     dialog_opt_ins: DialogOptIns,
@@ -187,12 +204,14 @@ impl Harness {
         );
         let judges: Judges = Rc::default();
         let views: FailureViews = Rc::default();
+        let stream_options: Rc<Cell<rtp_trace::StreamOptions>> = Rc::default();
         let dump = FailureDump::new(
             name.clone(),
             wrapped.recording.channel(),
             recorder.clone(),
             judges.clone(),
             views.clone(),
+            stream_options.clone(),
         );
         super::panic_note::install();
         let anchors: Rc<RefCell<Vec<crate::anchors::AnchorTag>>> =
@@ -204,14 +223,19 @@ impl Harness {
             wrapped.recording.channel(),
             recorder.clone(),
             anchors.clone(),
+            stream_options.clone(),
         );
         let waivers: Rc<RefCell<Vec<WaiverState>>> = Rc::new(RefCell::new(Vec::new()));
+        let media = MediaSetup { streams: stream_options.clone(), ..MediaSetup::default() };
+        let run = RunShared::of_run(wrapped.recording.clone(), recorder.clone());
         let cseq_gate = CseqGate::new(
             name.clone(),
             wrapped.recording.channel(),
             waivers.clone(),
             recorder.clone(),
             judges.clone(),
+            media.clone(),
+            run.clone(),
         );
         Self {
             network: wrapped.network,
@@ -220,6 +244,8 @@ impl Harness {
             ids: Arc::new(Ids::new()),
             name,
             description,
+            stream_options,
+            media,
             cseq_gate,
             dump,
             artifact_dump,
@@ -230,7 +256,7 @@ impl Harness {
             judges,
             bound: RefCell::new(Vec::new()),
             views,
-            steps: StepCounter::default(),
+            run,
             dialog_opt_ins: DialogOptIns::default(),
             addrs: AddrAlloc::default(),
             lossy: false,
@@ -246,7 +272,17 @@ impl Harness {
 
     /// The ordinal source of the run's scripted waits.
     pub(crate) fn steps(&self) -> StepCounter {
-        self.steps.clone()
+        StepCounter::Run(self.run.clone())
+    }
+
+    /// What the run shares with its agents.
+    pub(crate) fn run_shared(&self) -> Arc<RunShared> {
+        self.run.clone()
+    }
+
+    /// The media of the run's agents.
+    pub(crate) fn voices(&self) -> &super::RunVoices {
+        self.run.voices()
     }
 
     /// Re-seed the shared branch/tag/Call-ID counter. The default (1) is
@@ -439,10 +475,11 @@ impl Harness {
             two_xx_acks: Arc::default(),
             holdback: Arc::default(),
             dialogs,
-            steps: self.steps.clone(),
+            steps: self.steps(),
             answers_as: Party::Callee,
             advertised: Arc::default(),
             arrivals: Some(arrivals),
+            voice: self.agent_voice(),
             decoration: Default::default(),
             contact_form: Default::default(),
         };
@@ -496,60 +533,6 @@ impl Harness {
         Proxy::new(self.agent_with_roles(name, addr, HashSet::from([sip_net::UaRole::Proxy])).await)
     }
 
-    /// Bind a **System-Under-Test** endpoint on the shared, recording-wrapped
-    /// fabric and register a `Core` lane for it. Returns the raw [`UdpEndpoint`]
-    /// and the address the bind was given (port 0 resolved to the OS's port) so
-    /// a real SUT (e.g. `sip-proxy`'s `ProxyCore`) can run its own recv loop on
-    /// the same network the agents use — every `send_to`/`recv` still flows
-    /// through the recorder, so the recording remains the trace. The caller owns
-    /// the spawned loop (abort it on drop). This is the seam that lets the harness
-    /// drive a real proxy, not just peer-to-peer agents (ADR-0006 → ADR-0009).
-    pub async fn bind_sut(
-        &self,
-        name: impl Into<String>,
-        addr: &str,
-    ) -> (Box<dyn UdpEndpoint>, SocketAddr) {
-        self.bind_sut_with_roles(name, addr, sip_net::all_ua_roles()).await
-    }
-
-    /// [`bind_sut`](Self::bind_sut) with explicit bind roles for RFC-rule
-    /// subject dispatch: a `ProxyCore` SUT declares `{Proxy}`, a B2BUA SUT
-    /// `{Uac, Uas}` (it terminates each leg as a UA — proxy-subject rules like
-    /// no-target-404 do not govern it). The roles ride the recorded
-    /// `BindAcquire` summary, so the hard gate and the report projection
-    /// dispatch rules per endpoint with no extra plumbing.
-    pub async fn bind_sut_with_roles(
-        &self,
-        name: impl Into<String>,
-        addr: &str,
-        roles: HashSet<sip_net::UaRole>,
-    ) -> (Box<dyn UdpEndpoint>, SocketAddr) {
-        self.bind_sut_with_opts(name, addr, roles, None).await
-    }
-
-    /// [`bind_sut_with_roles`](Self::bind_sut_with_roles) with the SUT's own
-    /// arrival-time [`sip_net::PreIngressHook`], run on every datagram with the
-    /// bind's live queue depth before it is queued (a SUT's ingress brake).
-    pub async fn bind_sut_with_opts(
-        &self,
-        name: impl Into<String>,
-        addr: &str,
-        roles: HashSet<sip_net::UaRole>,
-        pre_ingress: Option<sip_net::PreIngressHook>,
-    ) -> (Box<dyn UdpEndpoint>, SocketAddr) {
-        let name = name.into();
-        let addr: SocketAddr = addr.parse().unwrap_or_else(|e| panic!("bad addr {addr:?}: {e}"));
-        let mut opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX).with_roles(roles);
-        if let Some(hook) = pre_ingress {
-            opts = opts.with_pre_ingress(hook);
-        }
-        let ep =
-            self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
-        let addr = ep.local_addr();
-        self.register_lane(addr, name, NetworkTag::Core);
-        (ep, addr)
-    }
-
     /// Advance virtual time by `d` (requires a paused runtime —
     /// `#[tokio::test(start_paused = true)]`), running the work in flight at
     /// every instant a timer falls due inside the span
@@ -570,7 +553,9 @@ impl Harness {
     /// nothing: a passive test agent's queue is untouched — its unread
     /// datagrams are already recorded at DELIVERY (arrival is a wire fact,
     /// tagged `unconsumed` on the ladder), so the audit sees them without any
-    /// explicit read.
+    /// explicit read. A call's last media packets toward a media bind
+    /// released within the grace are settled on the media plane then, so the
+    /// snapshot shows their fate (ADR-0081).
     async fn settle_network(&self) {
         self.network.await_in_flight(Duration::from_millis(200)).await;
         for _ in 0..8 {
@@ -579,6 +564,7 @@ impl Harness {
         // The reads above may themselves send (an auto-answered keepalive) —
         // one more drain so the snapshot closes on a quiet wire.
         self.network.await_in_flight(Duration::from_millis(200)).await;
+        self.recording.settle_released_media().await;
     }
 
     /// The run's recorder, so a scene records other channels (an HTTP
@@ -615,6 +601,7 @@ impl Harness {
             Ok(()),
             self.anchors.borrow().clone(),
         )
+        .reading_streams_with(self.stream_options.get())
     }
 
     /// Close the recording layer and return the [`RunReport`] (trace projected
@@ -635,6 +622,7 @@ impl Harness {
         // gate panic unwinds with them live, so a finish-time failure is dumped
         // (ladder included) and leaves its artifacts.
         self.cseq_gate.disarm();
+        self.voices().quiet();
         self.run_finish_settles().await;
         self.settle_network().await;
         self.judge_unread();
@@ -657,6 +645,7 @@ impl Harness {
             }
         }
         let waived_sut;
+        let media;
         {
             let waivers = self.waivers.borrow();
             // The dialog verdicts first: they name the UA and the request, the
@@ -670,7 +659,18 @@ impl Harness {
             if !gate.gating.is_empty() && !std::thread::panicking() {
                 panic!("{}", render_rfc_panic(&self.name, &gate.gating));
             }
+            media = self.media_gate(&events, &waivers);
+            if let Some(failure) = media.as_ref().and_then(|m| m.failure(&self.name)) {
+                if !std::thread::panicking() {
+                    panic!("{failure}");
+                }
+            }
+            for line in media.iter().flat_map(|m| m.passing_lines(&self.name)) {
+                eprintln!("{line}");
+            }
+            self.judge_voices(&waivers);
             gate.waived_sut.extend(waived_dialog);
+            gate.waived_sut.extend(media.iter().flat_map(|m| m.waived_sut.clone()));
             if let Some(line) = waived_sut_line(&gate.waived_sut) {
                 eprintln!("[{}] {line}", self.name);
             }
@@ -698,6 +698,7 @@ impl Harness {
         }
         self.dump.disarm();
         self.artifact_dump.disarm();
+        let listened = self.voices().listener_findings(&self.waivers.borrow());
         let audit = self.recording.close().await;
         let anchors = self.anchors.borrow().clone();
         let description = self.description.borrow().clone();
@@ -708,64 +709,15 @@ impl Harness {
             events,
             audit,
             anchors,
-        );
-        report.seed_rfc_findings(rfc_findings);
+        )
+        .reading_streams_with(self.stream_options.get());
+        let measured = media.iter().flat_map(|m| m.measured.clone()).collect();
+        report.seed_rfc_findings([rfc_findings, measured, listened].concat());
         report.seed_waived_sut_findings(waived_sut);
-        report
-    }
-
-    /// [`finish`](Self::finish) that **collects** the hard-gate findings
-    /// instead of panicking — for executors (the e2e run core) that want a
-    /// gating RFC violation to FAIL the cell *with the full report intact*
-    /// (diagram, checks, findings table) rather than crash it report-less.
-    /// The returned findings are exactly the set `finish` would have panicked
-    /// on: non-advisory, subject-applicable to the originating bind's declared
-    /// roles, and not waived via a scoped waiver / [`allow_violation`](Self::allow_violation).
-    ///
-    /// The unused-waiver check is [`finish`](Self::finish)-only: this collecting
-    /// path applies the waivers but does NOT error on one that filtered nothing
-    /// (an executor keeps the report over a dead-waiver abort).
-    pub async fn finish_collecting(self) -> (RunReport, Vec<sip_net_testkit::RfcFinding>) {
-        self.dump.disarm();
-        self.artifact_dump.disarm();
-        self.cseq_gate.disarm();
-        self.run_finish_settles().await;
-        self.settle_network().await;
-        self.judge_unread();
-        let events = self.recording.channel().snapshot();
-        // The full RFC suite runs ONCE per finished run: this set feeds the gate,
-        // the returned gating findings, and (seeded) the report projection.
-        let audit = sip_net_testkit::evaluate_rfc_audit(&events);
-        let rfc_findings = audit.findings;
-        // The gating set the scoped waivers leave unwaived. Computed in a scope
-        // so the borrow is released before the `close().await` below.
-        let (gate, verdicts) = {
-            let waivers = self.waivers.borrow();
-            let mut gate = rfc_hard_gate_findings(&rfc_findings, &events, &waivers, &self.recorder);
-            rule_coverage::record(&self.name, &audit.population, waived_findings(&gate));
-            let (verdicts, waived_dialog) = surviving_verdicts(&self.judges.borrow(), &waivers);
-            gate.waived_sut.extend(waived_dialog);
-            (gate, verdicts)
-        };
-        if let Some(line) = waived_sut_line(&gate.waived_sut) {
-            eprintln!("[{}] {line}", self.name);
+        if let Some(media) = media {
+            report.seed_media(media.trace, media.findings, media.forwarding);
         }
-        let mut gating = as_findings(verdicts);
-        gating.extend(gate.gating.into_iter().map(|g| g.finding));
-        let audit = self.recording.close().await;
-        let anchors = self.anchors.borrow().clone();
-        let description = self.description.borrow().clone();
-        let mut report = RunReport::from_recording(
-            self.name,
-            description,
-            self.recorder,
-            events,
-            audit,
-            anchors,
-        );
-        report.seed_rfc_findings(rfc_findings);
-        report.seed_waived_sut_findings(gate.waived_sut);
-        (report, gating)
+        report
     }
 }
 

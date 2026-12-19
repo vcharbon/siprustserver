@@ -5,14 +5,17 @@
  * the campaign's setup operations around the rest of the run
  * (`setup-phase.ts`; one that left the lab changed makes each lane the report
  * closed an error), the job's collectors around the lanes' replays
- * (`job-collectors.ts`; one whose close left the lab changed likewise), each
+ * (`job-collectors.ts`; one whose close left the lab changed likewise; then,
+ * the cells' status final, the audio a passing cell keeps removed under the
+ * `failing` level, `kept-audio.ts`), each
  * lane's replay under its run row's bundle (`replay.ts`), and the report
  * (`report.ts`). A retry's batch (`run.ts`) adds its cells to the cells a
  * campaign job plans.
  *
  * A cell is skipped on a lane, never replayed and never an error, where a tag
  * leaves it out of a campaign on its lane (`excluded: …`, `selection.ts`),
- * forced or not, a case run on its own never; where the pack's lane says it
+ * forced or not, a case run on its own never; where its lane leaves out a
+ * case of its shape (`excluded: …`, `shapes.ts`), always; where the pack's lane says it
  * does not run it; where it asks for an operation its lane binds none of
  * (`operation-needs.ts`), forced or not; where its case needs a capability
  * its lane lacks, unless the run is forced (`needs.ts`); where it was compiled
@@ -32,7 +35,8 @@ import * as Effect from "effect/Effect"
 import { type Cell, type CellResult, errored, type Lane, skippedOf } from "./cell.js"
 import { callRecordsUnwiredOf, requestedOn, requiredUnansweredOf } from "./claims.js"
 import * as JobScope from "./job-collectors.js"
-import { catalogLane, resolve } from "./lanes.js"
+import * as KeptAudio from "./kept-audio.js"
+import { catalogLane, resolve, unplacedOf } from "./lanes.js"
 import { unfitOf } from "./needs.js"
 import { unboundOperationsOf } from "./operation-needs.js"
 import type { CampaignPack } from "./pack.js"
@@ -43,6 +47,7 @@ import { report, type ReportPack, type ReportStore } from "./report.js"
 import type * as Results from "@sip/store/campaign-results"
 import { type CompiledCells, type LaneOutcome, PhaseFailed, type Phases } from "./run.js"
 import { exclusionOf, logLines, type Tagging } from "./selection.js"
+import { leftOutOf } from "./shapes.js"
 import { leftChangedOf, setupOf } from "./setup-phase.js"
 import { type TimerKeys, unrunnableOf as timerUnrunnableOf } from "./timers.js"
 
@@ -66,14 +71,18 @@ export interface Options<L extends LaneView.View = LaneView.View> {
   /** The run's directory. */
   readonly root: string
   readonly junit: string | undefined
-  /** The triage site the report's links point at. */
-  readonly site: string
+  /** The triage site the report's links point at; no link is printed or written where undefined. */
+  readonly site: string | undefined
   /** What a campaign job counts: the cells it plans once compiled, each judged one as it lands. */
   readonly progress?: Progress
   /** The run's record: its campaign run row and each lane's run row. */
   readonly record: Record.Record
   /** Its campaign's setup operations, planned over its lanes, and where their events go (`setup-phase.ts`). */
   readonly setup: { readonly instances: ReadonlyArray<OperationRun.Instance>; readonly sink: OperationRun.Sink }
+  /** The directory of its partial overlays of its cells, by lane (`overlays.ts`); none where undefined. */
+  readonly overlays?: string | undefined
+  /** The audio its cells keep (`kept-audio.ts`): under `failing`, a passing cell's removed once its status is final; `none` where undefined. */
+  readonly audio?: KeptAudio.Level | undefined
 }
 
 /** A campaign job's counts: its planned cells, the judged ones so far. */
@@ -113,6 +122,7 @@ export type Needs<C extends Cell, L extends LaneView.View, RH, RS, R> =
   | Effect.Services<ReturnType<typeof report<Results.CampaignRun>>>
   | Effect.Services<ReturnType<typeof JobScope.around<C, never, never>>>
   | Effect.Services<ReturnType<typeof setupOf<never>>>
+  | Effect.Services<ReturnType<typeof KeptAudio.prune>>
 
 /** Why `cell` is skipped on `found`, or `undefined` where it runs: a tag first, forced or not, then what the lane or the target lacks. */
 export const skipReasonOf = <C extends Cell, L extends LaneView.View>(
@@ -125,8 +135,10 @@ export const skipReasonOf = <C extends Cell, L extends LaneView.View>(
   (found === undefined
     ? undefined
     : exclusionOf(options.tagging, found, cell.tags, options.individually) ??
+      leftOutOf(found, cell.shapes ?? []) ??
       pack.laneUnrunnable(found, cell) ??
       unboundOperationsOf(found, cell) ??
+      unplacedOf(found, cell) ??
       unfitOf(found, cell, options.force) ??
       timerUnrunnableOf(timerKeys, found, cell)) ??
   pack.targetUnrunnable(cell)
@@ -197,6 +209,7 @@ export const phases = <C extends Cell, L extends LaneView.View, X extends Result
           quick: options.quick,
           attempt,
           job: options.record.jobId,
+          overlays: options.overlays,
           landed: () => options.progress === undefined ? Effect.void : Effect.suspend(() => options.progress!.judged(++judged))
         })
       const counted = Effect.suspend(() =>
@@ -215,7 +228,11 @@ export const phases = <C extends Cell, L extends LaneView.View, X extends Result
     collectors: (cells, replays) =>
       Effect.tap(
         JobScope.around(campaign, job, cells, replays),
-        ({ leftChanged }) => leftChanged.length === 0 ? Effect.void : leftOnRecord(JobScope.leftChangedOf(leftChanged))
+        ({ leftChanged, results }) =>
+          Effect.andThen(
+            KeptAudio.prune(options.audio, campaign.own, results),
+            leftChanged.length === 0 ? Effect.void : leftOnRecord(JobScope.leftChangedOf(leftChanged))
+          )
       ),
     compile: Effect.tap(filled.compile, ({ cells }) =>
       Effect.suspend(() => options.progress?.planned(planned = cells.length * options.record.lanes.length) ?? Effect.void)),

@@ -132,6 +132,7 @@ pub(super) fn event_of(
         }
         Step::AliceCancels => {
             let event = CallEvent::Cancelled {
+                home: 0,
                 call_id: CALL_ID.into(),
                 from_tag: ALICE_TAG.into(),
                 invite_cseq: Some(1),

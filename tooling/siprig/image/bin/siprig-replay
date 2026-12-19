@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The base's `replay` command on the corpus route (`ts/siprig/src/replay-cli.ts`), over the base's deployment.
+set -euo pipefail
+pkg=/opt/siprig/ts/siprig
+exec "$pkg/node_modules/.bin/tsx" "$pkg/src/replay-cli.ts" "$@"

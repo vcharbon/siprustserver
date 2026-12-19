@@ -6,7 +6,7 @@
 //! spaces and Contacts are the B2BUA's own), which is the whole point of a
 //! B2BUA. One module per concern:
 //!
-//! - `originate` — [`build_b_leg`], the single mint point for every leg the
+//! - `originate` — [`build_b_leg_on`], the single mint point for every leg the
 //!   B2BUA originates (the callee leg and the REFER transfer leg)
 //! - `a_leg_response` — the UAS response minted on the a-leg's INVITE
 //! - `ack` — the ACK-for-2xx on a b-leg dialog
@@ -19,6 +19,7 @@
 //! - `body` — the media type describing a body this stack emits
 //! - `failure_ext` — the relayed-failure-headers `Call.ext` slot
 //! - `sdp_session` — each dialog's one session across description authors
+//! - `owned_origin` — the origin this stack owns on a leg, where it owns one
 //! - `sdp_role` — a description's role in its exchange, from the message it
 //!   rides
 //! - `session_timer` — which minted requests carry the RFC 4028 negotiation
@@ -35,15 +36,21 @@ mod advert;
 mod body;
 mod call_id;
 mod cancelled_final;
+mod dialled_head;
 mod dialog;
 mod egress;
 mod failure_ext;
 mod held_description;
+mod home;
 mod identity;
+mod identity_line;
+mod leaving;
 mod option_tags;
 mod originate;
 mod owed_answer;
+mod owned_origin;
 mod passthrough;
+mod past_bound;
 mod provisional_withhold;
 mod repeat;
 mod sdp_dialogs;
@@ -57,6 +64,8 @@ mod unbuilt;
 mod call_id_tests;
 #[cfg(test)]
 mod contact_tests;
+#[cfg(test)]
+mod home_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]
@@ -76,8 +85,11 @@ pub(crate) use ack::{
     acked_invite, acked_invite_carries_offer, acked_invite_cseq, dialled_invite_carries_offer,
 };
 pub use cancelled_final::cancelled_final;
+pub(crate) use dialled_head::{head_bound, held_to_first_ingress};
 pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel};
+#[cfg(any(test, feature = "testkit"))]
 pub use originate::build_b_leg;
+pub use originate::build_b_leg_on;
 pub(crate) use originate::{decided_sets, dialling_invite};
 pub use owed_answer::owe_ack_of_untaken_2xx;
 pub(crate) use owed_answer::{
@@ -96,12 +108,16 @@ pub(crate) use stated_text::{
 pub(crate) use unbuilt::unbuilt;
 
 // One session per dialog, whoever authored the description (RFC 3264 §8).
+pub use owned_origin::{
+    next_owned_origin_on, own_dialled_invite, own_on_dialog, own_on_released_dialog,
+    state_leg_origin, ORIGIN_EXT,
+};
 pub use sdp_dialogs::{
     adopt_answered_caller_dialog, adopt_confirmed_dialog, composed_on_dialog, in_dialog_session,
     next_origin_in_dialog, next_origin_on, sent_reinvite_origins,
 };
 pub(crate) use sdp_role::offers_in;
-pub use sdp_role::Rides;
+pub use sdp_role::{Carried, Rides};
 pub use sdp_session::{
     continue_on_leg, note_absorbed_offer, note_request, offer_crossed, opened, Author, Leaving,
 };
@@ -125,6 +141,8 @@ pub use body::{
 };
 pub(crate) use dialog::shown_tag_of;
 pub use dialog::{received_on, target_dest, to_gen_dialog, uas_addresses, wire_cseq};
+pub use identity_line::{dialled_from_line, dialled_to_line};
+pub use past_bound::PastBound;
 
 // The relayed-failure-headers Call.ext slot.
 pub use failure_ext::{
@@ -132,6 +150,9 @@ pub use failure_ext::{
 };
 
 // The B2BUA's own per-leg identity.
+pub use home::{dialled_home, leg_home, transfer_home, UnknownHome};
+#[cfg(test)]
+pub use identity::{allocate_leg_contact, leg_via};
 pub use identity::{
-    allocate_leg_contact, leg_contact, leg_via, CallMarks, ContactMarks, RequestFacts,
+    allocate_leg_contact_on, leg_contact, leg_via_on, CallMarks, ContactMarks, RequestFacts,
 };

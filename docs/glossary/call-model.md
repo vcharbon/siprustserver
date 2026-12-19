@@ -82,3 +82,30 @@ The one pair of legs the call bridges at an instant, or none. Merge and split
 re-point it across the call's legs; it is never a set, so two pairs are never
 bridged at once.
 _Avoid_: "peers" for the leg collection.
+
+**Config generation** (`b2bua::config_generation::ConfigGenerationId`,
+`b2bua::generation_source::ConfigGenerationSource`):
+One whole, validated, immutable configuration a node holds beside others. Its
+identity is 64 bits, opaque to the engine and the same on every node that
+holds it; the embedder names it and gives the node a source of them through
+`B2buaDeps::generations`.
+_Avoid_: "version"; "gen" (a boot's epoch on a watermark).
+
+**Pin** (of a config generation, `config_generation::pinned`):
+The generation current when a call was created, written into the core slot
+`@generation` of its record before the creation write. It replicates with the
+call, so every node that serves the call reads the same one, and no service,
+rule or decision writes it. A node given no source pins nothing and its
+records carry no slot (ADR-0076). A node that does not hold a call's pinned
+generation ends the call cleanly, a CDR event naming `generation-missing`,
+and counts it (ADR-0076 §6).
+
+**Generation values** (`b2bua::config::GenerationValues`):
+The fields of `B2buaConfig` a call reads under its pin, on whichever node
+serves it: what a deployment states of the calls it treats (its relay and
+release policy, its services' parameters). Each node composes a generation's
+whole configuration once, from its own node values and these.
+
+**Node values**:
+Every other field of `B2buaConfig`: what a node binds, bounds and times. Never
+pinned; a field whose kind is in doubt is one (ADR-0076 §5).

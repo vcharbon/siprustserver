@@ -10,7 +10,7 @@
  * whatever process happened to be listening, and report the result as if the
  * campaign had asked for it.
  */
-import type { Campaign } from "@sip/contracts"
+import type { Campaign, Pivot } from "@sip/contracts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -30,11 +30,27 @@ export class LaneUnknown extends Schema.TaggedError<LaneUnknown>()("Driver.LaneU
   }
 }
 
+/**
+ * The lane runs no cell of this document: it cannot place what the case asks
+ * of it (more called parties than it has addresses, say). The cell is a skip
+ * whose lane verdict is `blocked:<reason>`, as one the document states, never
+ * a crash.
+ */
+export class LaneNotRunnable extends Schema.TaggedError<LaneNotRunnable>()("Driver.LaneNotRunnable", {
+  lane: Schema.String,
+  reason: Schema.String
+}) {
+  override get message(): string {
+    return `lane '${this.lane}' does not run this case: ${this.reason}`
+  }
+}
+
 export interface Interface {
-  /** The interpreter lane block this cell runs on. */
+  /** The interpreter lane block this cell, of the document `pivot`, runs on. */
   readonly laneOf: (
-    cell: Campaign.PivotReplayCell
-  ) => Effect.Effect<LaneBlock, LaneUnknown>
+    cell: Campaign.PivotReplayCell,
+    pivot: Pivot.PivotV3
+  ) => Effect.Effect<LaneBlock, LaneUnknown | LaneNotRunnable>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/driver/LanePresets") {}
@@ -57,7 +73,7 @@ export const layer = Layer.succeed(
 
 /** A deployment's own presets. */
 export const layerWith = (
-  laneOf: (cell: Campaign.PivotReplayCell) => Effect.Effect<LaneBlock, LaneUnknown>
+  laneOf: (cell: Campaign.PivotReplayCell, pivot: Pivot.PivotV3) => Effect.Effect<LaneBlock, LaneUnknown | LaneNotRunnable>
 ): Layer.Layer<Service> => Layer.succeed(Service, Service.of({ laneOf }))
 
 export * as LanePresets from "./lanes.js"

@@ -41,8 +41,10 @@ pub fn compose_rules(services: &[ServiceDef], core: Vec<RuleDefinition>) -> Vec<
 /// setup applied ([`RuleCall::setup_route`]). The cursor is keyed by the service
 /// id (== machine id). A dormant service (`init` → `None`) is skipped. A seed
 /// that ends the call (a refused `CreateLeg`) ends the seeding: no later service
-/// is seeded on a terminating call. With an empty service list this returns
-/// `result` unchanged.
+/// is seeded on a terminating call. A seed's data backing and its configured
+/// part leave every core slot of the call's ext (a key named with
+/// [`b2bua_sdk::service::CORE_SLOT_PREFIX`]) as it was, whatever the
+/// service's id. With an empty service list this returns `result` unchanged.
 pub fn seed_services(
     mut result: HandlerResult,
     route: Option<&RouteAnswer>,
@@ -66,11 +68,14 @@ pub fn seed_services(
         // 1) seed the cursor (the service id is its machine id),
         result.call.sm_cursors.insert(MachineId::new(def.id), seed.initial_state);
         // 2) install the data backing, then the part stated from the config,
-        (seed.data_write)(&mut result.call);
         let mut actions = seed.actions;
-        if let Some(configured) = seed.configured {
-            actions.extend(configured(exec.config, &mut result.call));
-        }
+        let (data_write, configured) = (seed.data_write, seed.configured);
+        crate::core_slot::guarded_from(&mut result.call, |call| {
+            data_write(call);
+            if let Some(configured) = configured {
+                actions.extend(configured(exec.config, call));
+            }
+        });
         // 3) fold the initial actions through the executor (no back-door write).
         if !actions.is_empty() {
             let sub = {

@@ -13,6 +13,7 @@ use crate::capacity::CapacityGate;
 use crate::cdr::CdrWriter;
 use crate::config::B2buaConfig;
 use crate::decision::CallDecisionEngine;
+use crate::generation_source::ConfigGenerationSource;
 use crate::limiter::CallLimiter;
 use crate::metrics::B2buaMetrics;
 use crate::repl::ReplicatingCallStore;
@@ -158,9 +159,21 @@ pub struct B2buaDeps {
     /// installs the gate on its ingress brake passes the same gate; a test
     /// passes one over a simulated [`SystemProbe`](crate::capacity::SystemProbe).
     pub capacity: Option<CapacityGate>,
+    /// The config generations this node holds (ADR-0076): each call created
+    /// here pins the source's current one in its record. `None`: no call is
+    /// pinned, and the records are those of an engine with no pin.
+    pub generations: Option<Arc<dyn ConfigGenerationSource>>,
+    /// Where the notes of the rewrite point ([`crate::config::B2buaConfig::outbound_rewrite`],
+    /// ADR-0078) go, the engine's discards among them: each note once, as
+    /// the turn whose message it names is sent. `None`: they are dropped.
+    pub rewrite_notes: Option<RewriteNotes>,
     /// The runtime the limiter's release sender runs on, so the releases
     /// queued at exit leave while a call turn holds a main runtime thread: a
     /// runner's control thread. `None` runs it on the runtime that spawns the
     /// core.
     pub release_on: Option<tokio::runtime::Handle>,
 }
+
+/// The embedder's sink of the rewrite point's notes: it counts them, and
+/// returns at once.
+pub type RewriteNotes = Arc<dyn Fn(crate::rewrite::Noted) + Send + Sync>;

@@ -1,12 +1,17 @@
 /**
- * The failures of the run read as facets: checks, statuses, lines, groups and families to pick, the calls they narrow to,
- * one check's shapes; a cell a later partial run replayed shows that replay's outcome, which opens that run.
+ * The failures of the run read as facets: checks, statuses, media bands,
+ * lines, groups and families to pick, the calls they narrow to, one check's
+ * shapes; each call's dot per lane, its media chip beside it where its cell
+ * sums its media up; a cell a later partial run replayed shows that replay's
+ * outcome, which opens that run.
  */
 import type { JSX } from "react"
 import type { Campaign, CampaignReplay } from "../api.ts"
-import type { FacetKind, Facets, Selection } from "../campaign-facets.ts"
+import { type FacetKind, type Facets, resultOf, type Selection } from "../campaign-facets.ts"
+import { bandChip } from "../replay-media.ts"
 import { statusTone } from "../verification-lines.ts"
 import { CheckCard, SideTag } from "./CheckCard.tsx"
+import { MediaChip } from "./MediaChip.tsx"
 
 const MARK: Readonly<Record<string, string>> = { pass: "✓", failure: "✗", error: "!", none: "—" }
 
@@ -43,6 +48,23 @@ export const CampaignFailures = ({ view, facets, run, vs, lanes, selected, repla
             {facets.statuses.length === 0 && <span className="muted">none</span>}
           </div>
         </section>
+        {facets.media.length > 0 && (
+          <section className="cp-panel">
+            <h2>Media</h2>
+            <div className="cp-chips">
+              {facets.media.map((one) => (
+                <button
+                  key={one.band}
+                  type="button"
+                  className={`cp-chip media-band ${bandChip(one.band).tone}${selected.media.includes(one.band) ? " on" : ""}`}
+                  onClick={() => onToggle("media", one.band)}
+                >
+                  {one.band} <b>{one.calls}</b>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         {facets.lines.length > 0 && (
           <section className="cp-panel">
             <h2>Lines</h2>
@@ -127,9 +149,11 @@ export const CampaignFailures = ({ view, facets, run, vs, lanes, selected, repla
       </aside>
       <section className="cp-panel">
         <div className="cp-matched">
-          <b>{facets.matching.length}</b> {selected.statuses.length + selected.lines.length > 0 ? "matching" : "failing"} of {facets.ran}
+          <b>{facets.matching.length}</b>{" "}
+          {selected.statuses.length + selected.lines.length + selected.media.length > 0 ? "matching" : "failing"} of {facets.ran}
           {[
             ...selected.statuses.map((k) => ["status", k] as const),
+            ...selected.media.map((k) => ["media", k] as const),
             ...selected.lines.map((k) => ["line", k] as const),
             ...selected.checks.map((k) => ["check", k] as const),
             ...selected.groups.map((k) => ["group", k] as const),
@@ -171,6 +195,7 @@ export const CampaignFailures = ({ view, facets, run, vs, lanes, selected, repla
                   return (
                     <td key={lane}>
                       <span className={`cp-dot ${m.outcomes[lane]}`} title={m.statuses[lane]}>{MARK[m.outcomes[lane] ?? "none"]}</span>
+                      <MediaChip lines={resultOf(view.runs.find((r) => r.id === run), lane, m.caseId)?.lines} />
                       {replay !== undefined && (
                         <button
                           type="button"

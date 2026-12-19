@@ -14,6 +14,7 @@ mod budgets;
 mod cancel;
 mod cancel_answer;
 mod cancel_answer_tag;
+mod claimed_by_arrival;
 mod close;
 mod deviations;
 mod drafts;
@@ -25,6 +26,7 @@ mod hunting;
 mod inject;
 mod limiter;
 mod matching;
+mod rerouted_by_arrival;
 mod retransmissions;
 mod settle_floor;
 mod system_prack;
@@ -648,12 +650,15 @@ async fn replay_directed(
     let lane = Lane {
         agents,
         route_target: ingress,
+        leg_route_targets: Default::default(),
         media: Booking::new("127.0.0.1", LANE_RTP_BASE),
         base_dir,
         composer: &composer,
         events: None,
         injector: directives.injector.clone(),
         reader: std::sync::Arc::new(sip_message::CustomParser::built()),
+        tap: None,
+        window: pivot_interpreter::Window::NONE,
     };
 
     let dir = bundle_dir(&case);

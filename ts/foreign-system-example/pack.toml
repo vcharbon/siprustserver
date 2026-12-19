@@ -1,0 +1,20 @@
+# An example pack on a foreign system (README.md): two calls with media
+# through a FreeSWITCH someone else starts, on a standing lane. Every path
+# below is relative to this directory.
+schema    = "pack.v1"
+name      = "foreign-system-example"
+title     = "siprig on a foreign system"
+wrapper   = "rigforeign"
+
+[cases]
+sources = ["./cases.ts"]
+
+# The campaign the base's site lists and offers to start: the two calls on the
+# FreeSWITCH lane, recorded under the pack's name as a run naming no campaign is.
+[campaign.foreign-system-example]
+title   = "two calls through FreeSWITCH"
+sources = ["./cases.ts"]
+lanes   = ["freeswitch"]
+
+[modules]
+lanes = "./lanes"

@@ -28,10 +28,11 @@ pub(super) fn refuses(ctx: &RouterCtx, req: &SipRequest) -> bool {
         })
 }
 
-/// Answer `req`, a new INVITE from `src` that [`refuses`] refuses, the bare
-/// 503 and count it ([`admit::refuse_unborn`]). Another primary's copy is
-/// answered so too: that primary may have sent its 100 Trying, and the caller
-/// gets her final from this live worker (ADR-0022), not silence.
-pub(super) async fn refuse(ctx: &RouterCtx, req: &SipRequest, src: SocketAddr) {
-    admit::refuse_unborn(ctx, req, src, Refusal::Discharged).await;
+/// Answer `req`, a new INVITE `arrival` names the sender and the home of that
+/// [`refuses`] refuses, the bare 503 from that home, and count it
+/// ([`admit::refuse_unborn`]). Another primary's copy is answered so too: that
+/// primary may have sent its 100 Trying, and the caller gets her final from
+/// this live worker (ADR-0022), not silence.
+pub(super) async fn refuse(ctx: &RouterCtx, req: &SipRequest, arrival: (SocketAddr, u8)) {
+    admit::refuse_unborn(ctx, req, arrival, Refusal::Discharged).await;
 }

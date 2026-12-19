@@ -24,6 +24,9 @@ pivot-schema = { path = "../pivot-schema" }
 pivot-interpreter = { path = "../pivot-interpreter" }
 sip-message = { path = "../sip-message", features = ["sniff"] }
 scenario-harness = { path = "../scenario-harness" }
+# A lane whose cells share its fixed called addresses binds them on one
+# multiplexer per batch.
+sip-mux = { path = "../sip-mux" }
 sip-clock = { path = "../sip-clock" }
 sip-net = { path = "../sip-net" }
 sip-net-testkit = { path = "../sip-net-testkit" }
@@ -34,6 +37,13 @@ http-net-testkit = { path = "../http-net-testkit" }
 b2bua = { path = "../b2bua", features = ["testkit"] }
 b2bua-harness = { path = "../b2bua-harness" }
 layer-harness = { path = "../layer-harness" }
+# Shape mode's endpoints: the RTP player, the synthetic voices they say, the
+# media trace they leave and the media rules it is judged by.
+media-harness = { path = "../media-harness" }
+# The audio model's receiver: what each listener played out of its tape.
+rtp-player-core = { path = "../rtp-player-core" }
+rtp-trace = { path = "../rtp-trace" }
+rtp-rules = { path = "../rtp-rules" }
 observe = { path = "../observe" }
 call = { path = "../call" }
 sha1 = { workspace = true }
@@ -42,3 +52,16 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 schemars = { workspace = true }
 rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+# The two-sided and shape-mode batch tests' free loopback addresses.
+loopback-ports = { path = "../loopback-ports" }
+# The shape-mode batch test's system: the B2BUA anchored on the simulated
+# relay over real UDP, as a product gives its node a relay.
+b2bua-harness = { path = "../b2bua-harness", features = ["media"] }
+media-anchor = { path = "../media-anchor" }
+media-relay = { path = "../media-relay" }
+media-relay-core = { path = "../media-relay-core" }
+async-trait = { workspace = true }
+# The RTP packets the media figures' tests make their traces of.
+rtp-wire = { path = "../rtp-wire" }

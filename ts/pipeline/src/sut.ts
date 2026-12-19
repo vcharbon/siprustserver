@@ -84,6 +84,24 @@ export interface StatedSut extends Schema.Schema.Type<typeof StatedSut> {}
 export const isDialogCreatingInvite = (m: Flows.Msg): boolean =>
   Flows.isInvite(m) && !m.retx && m.summary.to.tag === null
 
+/**
+ * Why the stated set `sut` gives `flows` no call to cut, where it gives none:
+ * no dialog-creating INVITE of the capture enters it, or every address such an
+ * INVITE travels between is in it, so no peer is left on either side.
+ * `undefined` where the set has a boundary to cut at.
+ */
+export const unfitStatedSet = (flows: Flows.FlowsDoc, sut: SutSet): string | undefined => {
+  const invites = flows.legs.flatMap((leg) => leg.msgs.filter(isDialogCreatingInvite))
+  const named = sut.addresses.join(", ")
+  if (!invites.some((m) => sut.has(m.dst))) {
+    return `no dialog-creating INVITE of the capture enters the stated set (${named})`
+  }
+  if (invites.every((m) => sut.has(m.src) && sut.has(m.dst))) {
+    return `every address the capture's dialog-creating INVITEs travel between is in the stated set (${named}): no peer is left`
+  }
+  return undefined
+}
+
 interface Candidate {
   readonly ip: string
   readonly firstAt_us: number

@@ -216,6 +216,7 @@ async fn only_routes_gain_the_default_entry() {
     let ids: Vec<&str> = route.call_limiter.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["x", DEFAULT_LIMITER_ID], "the route's own entries come first");
     let reject = CallTreatment::Reject(RejectDecision {
+        failed_peer_headers: Default::default(),
         reject_code: 486,
         reject_reason: None,
         update_headers: None,

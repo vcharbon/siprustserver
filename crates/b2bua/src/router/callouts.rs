@@ -16,7 +16,8 @@ use super::RouterCtx;
 use crate::answer_deadline;
 use crate::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallReleaseResponse, CallSnapshot,
-    CallTreatment, FailureInfo, RedirectContact, SipHeaderUpdates,
+    CallTreatment, FailedPeerHeaders, FailureCaller, FailureInfo, RedirectContact,
+    SipHeaderUpdates,
 };
 use crate::decision_log::STACK_AUTHORED;
 use crate::limiter::report::{admit_report_of, LimiterAdmitResult};
@@ -25,6 +26,7 @@ use crate::metrics::AdmitSite;
 use crate::rules::release_reroute::RELEASE_HEADERS;
 use crate::{failure_terminate, failure_unavailable};
 use b2bua_sdk::event::CallEvent;
+use b2bua_sdk::failure_image::WITHHOLDS_FAILURE_IMAGE;
 use route_admit::admit_route_limiters;
 use tokio::sync::mpsc;
 
@@ -196,7 +198,8 @@ struct FailureRedirectPayload {
 
 /// Kick the async `/call/failure` decision (b-leg failover) and fold the
 /// treatment back in as a `call-failure-result` internal event. Call-scoped
-/// context is attached HERE; the seed rule's JSON carries only the event-scoped
+/// context is attached HERE, the call's snapshot and its caller
+/// ([`FailureCaller::of`]); the seed rule's JSON carries only the event-scoped
 /// facts (origin, failed leg, sip headers). The fold states `deadline`, the
 /// answer deadline its turn armed, when there is one.
 pub(super) fn spawn_failure_callout(
@@ -209,13 +212,14 @@ pub(super) fn spawn_failure_callout(
 ) {
     let ctx2 = ctx.clone();
     let snapshot = CallSnapshot::of(call);
+    let caller = FailureCaller::of(call);
     let trace = crate::trace::emit::TraceHandle::of(call);
     let limiter = call.limiter.clone();
     let to = Caller::of(call_ref, call);
     observe::spawn_keeping_node(async move {
         let sent_at_ms = ctx2.clock.now_ms();
         let (outcome, mut payload) =
-            failure_outcome(&ctx2, &limiter, admits, snapshot, &request).await;
+            failure_outcome(&ctx2, &limiter, admits, (snapshot, caller), &request).await;
         record_round_trip(&trace, &ctx2, "/call/failure", sent_at_ms, &request, outcome, &payload);
         // The fold names the deadline it answers, when its turn armed one.
         if let Some(deadline) = deadline {
@@ -240,12 +244,13 @@ pub(super) fn spawn_failure_callout(
 /// (ADR-0017 X2). A resolution other than a route after a refusal carries the
 /// refused admit's report in `limiter_admit`: the refusal dropped the call's
 /// set. The chain's admits are numbered from `admits.first_change` on, one
-/// each, in the block the dispatching turn reserved for them.
+/// each, in the block the dispatching turn reserved for them. Every consult
+/// of the chain carries the call's `snapshot` and is handed its `caller`.
 async fn failure_outcome(
     ctx: &Arc<RouterCtx>,
     limiter: &CallLimiterState,
     admits: ConsultAdmits,
-    snapshot: CallSnapshot,
+    (snapshot, caller): (CallSnapshot, Option<FailureCaller>),
     request: &serde_json::Value,
 ) -> (&'static str, serde_json::Value) {
     let mut req = super::callout_requests::parse_call_failure_request(request);
@@ -262,7 +267,7 @@ async fn failure_outcome(
     // as an attempt that dialled nothing.
     let mut refused_routes = Vec::new();
     let (outcome, mut payload) = loop {
-        match ctx.decision.call_failure(req).await {
+        match ctx.decision.call_failure_of(caller.clone(), req).await {
             Ok(CallTreatment::Route(route)) => {
                 let change = admits.first_change + u64::from(depth);
                 let admitted =
@@ -324,18 +329,20 @@ async fn failure_outcome(
             // Decision-authored reject — the plan declined to fail over and
             // supplied its own final failure (code/reason/headers).
             Ok(CallTreatment::Reject(rj)) => {
-                break (
-                    "reject",
-                    to_payload(FailureRejectPayload {
-                        code: rj.reject_code,
-                        reason: rj.reject_reason,
-                        update_headers: rj.update_headers,
-                        failed_leg_id,
-                        origin: (depth > 0).then_some("call_limiter"),
-                        service_ext: rj.service_ext,
-                        label: rj.label,
-                    }),
-                );
+                let withholds = rj.failed_peer_headers == FailedPeerHeaders::Withheld;
+                let mut payload = to_payload(FailureRejectPayload {
+                    code: rj.reject_code,
+                    reason: rj.reject_reason,
+                    update_headers: rj.update_headers,
+                    failed_leg_id,
+                    origin: (depth > 0).then_some("call_limiter"),
+                    service_ext: rj.service_ext,
+                    label: rj.label,
+                });
+                if withholds {
+                    put(&mut payload, WITHHOLDS_FAILURE_IMAGE, json!(true));
+                }
+                break ("reject", payload);
             }
             // Decision-authored 3xx redirect with a Contact list.
             Ok(CallTreatment::Redirect(rd)) => {

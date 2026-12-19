@@ -37,6 +37,9 @@ fn features(option: bool, uncharged: bool) -> FeatureActivations {
         stated_headers: None,
         uncharged_media_legs: uncharged,
         withhold_on_relayed_provisionals: None,
+        media_sources: None,
+        media_before_answer: None,
+        media_interfaces: None,
     }
 }
 

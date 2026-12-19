@@ -199,6 +199,7 @@ async fn consulting_scene(name: &str, policy: RelayPolicy) -> B2buaScene {
                 })
                 .on_failure(|_| {
                     CallTreatment::Reject(RejectDecision {
+                        failed_peer_headers: Default::default(),
                         reject_code: 603,
                         reject_reason: Some("Decline".into()),
                         update_headers: None,

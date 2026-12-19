@@ -1,6 +1,6 @@
 /**
  * The summary page's place as the URL carries it: the environment, the tab, the run read and
- * the one compared, the lanes, the filters, the selected facets (checks, groups, families, statuses, lines),
+ * the one compared, the lanes, the filters, the selected facets (checks, groups, families, statuses, lines, media bands),
  * the open case and the delta on screen. Read from a query string and written back to
  * one, so a reload and a pasted link show the same view.
  */
@@ -43,7 +43,8 @@ export const readState = (query: URLSearchParams): CampaignState => {
       groups: query.getAll("group"),
       families: query.getAll("family"),
       statuses: query.getAll("status"),
-      lines: query.getAll("line")
+      lines: query.getAll("line"),
+      media: query.getAll("media")
     },
     caseId: query.get("case") ?? undefined,
     delta: campaignDelta(query)
@@ -67,6 +68,7 @@ export const paramsOf = (state: CampaignState): CampaignParams => ({
   family: state.selection.families,
   status: state.selection.statuses,
   line: state.selection.lines,
+  media: state.selection.media,
   case: state.caseId,
   delta: state.delta === undefined ? undefined : `${state.delta.run}:${state.delta.lane}`
 })

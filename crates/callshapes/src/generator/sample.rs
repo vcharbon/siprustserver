@@ -16,7 +16,7 @@ use super::{
 /// dimensions, and every transfer value with every other dimension's value.
 pub fn sample() -> Vec<Cell> {
     let legal = compatible_cells();
-    let mut cover = Cover::of(&legal);
+    let mut cover = Cover::of(legal);
     let first = legal
         .iter()
         .position(|c| *c == CALLEE_EARLY_UPDATES_THEN_REINVITE)
@@ -162,7 +162,7 @@ mod tests {
         let pairs = call_dims.map(|i| vec![i, TRANSFER_DIM]);
         for dims in triples.chain(pairs) {
             let missing: Vec<_> =
-                values_on(&legal, &dims).difference(&values_on(&sample, &dims)).cloned().collect();
+                values_on(legal, &dims).difference(&values_on(&sample, &dims)).cloned().collect();
             assert!(missing.is_empty(), "dimensions {dims:?}: no sampled cell holds {missing:?}");
         }
     }

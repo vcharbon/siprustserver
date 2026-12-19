@@ -992,6 +992,16 @@ the re-anchor deadband of each other.
     answered 2xx before the kill; she discards it (RFC 6026 §8.4) and owes it
     no ACK.
 
+  One deviation is outside the table, since no incident alone causes it: a
+  call pinned to a config generation its other owner does not hold (ADR-0076
+  §6) is ended cleanly, not continued, in every tier, Guaranteed included, as
+  `W-clean-end` ends a call, and counted
+  (`b2bua_config_generation_missing_total`). It opens only where the embedder
+  broke its precondition: a generation installed on every node before it is
+  current on any, and kept while a call may pin it (`docs/guide/ha.md`, What
+  you must provide). The generation scenarios of `failover-harness` witness
+  it.
+
   A split that never heals is not supposed to last: it cuts a representative
   few shapes (the re-INVITE, the REFER), whose cells check the worst case, no
   leaked resource (the call ends on every side, full cleanup, the limiter

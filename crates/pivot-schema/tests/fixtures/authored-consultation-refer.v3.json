@@ -640,13 +640,6 @@
       "id": "D"
     }
   ],
-  "media": {
-    "profiles": {
-      "book": {
-        "codec": "PCMA"
-      }
-    }
-  },
   "pivot_version": 3,
   "postconditions": {
     "cdr": {

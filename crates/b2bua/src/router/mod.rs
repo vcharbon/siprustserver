@@ -9,6 +9,8 @@
 //! admission ladder, `discharged` the refusal of the identity of a call a
 //! peer discharged, `foreign_copy` another worker's initial INVITE re-placed
 //! here, `process` the per-call handler body,
+//! `session_gone_gate` the drop of a relay session gone that names no live
+//! call of its incarnation here,
 //! `commit` the tail of a turn, `record_cap` the record-size cap its write is
 //! held to, `turn_mark` a turn's marks at the turn-point
 //! seam, `callouts` the fire-and-forget
@@ -49,6 +51,8 @@ mod deferred_copy;
 mod deferred_parks;
 mod departure;
 mod dialog_gate;
+#[cfg(all(test, feature = "media"))]
+mod discarded_turn_tests;
 mod discharged;
 mod dropped_on_delete;
 mod ended_body;
@@ -59,6 +63,7 @@ mod fold_payload;
 mod foreign_copy;
 #[cfg(test)]
 mod foreign_copy_tests;
+mod generation_missing;
 mod inbox;
 mod incarnation_gate;
 mod ingress;
@@ -73,6 +78,7 @@ mod owed;
 mod owed_final;
 mod owed_limiter_key;
 mod peer_metrics;
+mod pinned;
 #[cfg(test)]
 mod possibly_confirmed_tests;
 pub(crate) use peer_metrics::outbound_proxy_target;
@@ -102,12 +108,20 @@ mod restore_hygiene;
 #[cfg(test)]
 mod retired_prack_turn_tests;
 mod route_payload;
+#[cfg(feature = "media")]
+mod session_gone_gate;
+#[cfg(all(test, feature = "media"))]
+mod session_gone_gate_tests;
 mod stand_down;
 mod store_fault_gate;
 mod stray_cancel;
 mod stuck;
+#[cfg(all(test, feature = "media"))]
+mod stuck_anchored_tests;
 mod survivor_refresh;
 pub(crate) mod takeover_window;
+#[cfg(all(test, feature = "media"))]
+pub(crate) mod test_relay;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod thaw_hold;
@@ -129,6 +143,7 @@ mod unrecoverable;
 #[cfg(test)]
 mod unrecoverable_tests;
 mod unroutable;
+mod wrong_home;
 
 use bulk_reclaim::BulkReclaim;
 use deferred_parks::DeferredParks;
@@ -208,7 +223,8 @@ pub struct RouterCtx {
     pub services: Arc<Vec<ServiceDef>>,
     pub metrics: B2buaMetrics,
     /// The obligation registry (ADR-0020 X7) — what every call owes at release
-    /// (the CDR, the limiter release), derived from the snapshot by
+    /// (the CDR, the limiter release, and the relay session's release on a
+    /// worker given a media relay), derived from the snapshot by
     /// `invariants::enforce` on each `→ Terminated` transition.
     pub obligations: Arc<ObligationSet>,
     /// Self-reported readiness driving the OPTIONS health responder. The
@@ -285,26 +301,38 @@ pub struct RouterCtx {
     /// `None` → the `ServiceHttpRequest` dispatch arm folds an `outcome:"error"`
     /// re-entry instead of hitting a wire.
     pub adaptation_http: Option<Arc<AdaptationHttpPort>>,
+    /// The config generations the host gave the worker, with the
+    /// configurations it keeps of them ([`crate::generation_source`]);
+    /// `None`: no call is pinned.
+    pub(crate) generations: Option<crate::generation_source::KeptGenerations>,
+    /// The embedder's sink of the rewrite point's notes (ADR-0078); `None`:
+    /// they are dropped.
+    pub(crate) rewrite_notes: Option<crate::node::RewriteNotes>,
+    /// The media relay the host gave the worker ([`crate::anchor`]); `None`:
+    /// no call is anchored.
+    #[cfg(feature = "media")]
+    pub(crate) anchor: Option<crate::anchor::WorkerRelay>,
 }
 
 impl RouterCtx {
-    /// The per-process values a turn reads (ADR-0052 §2).
+    /// The per-process values a turn reads (ADR-0052 §2), under the node's
+    /// own configuration.
     pub(crate) fn framework(&self) -> crate::rule_chain::Framework<'_> {
-        crate::rule_chain::Framework {
-            config: &self.config,
-            rules: &self.rules,
-            obligations: &self.obligations,
-        }
+        self.framework_under(&self.config)
     }
 
-    /// What a turn's result lands under: the configuration, the budgets the
+    /// What a turn's result lands under: `config`, the configuration the
+    /// turn's call reads ([`config_of`](Self::config_of)), the budgets the
     /// requests sent off a call's turn are answered by (the adaptation port's
     /// default, the limiter's admit budget, a `/call/failure` consult's chain
     /// under the decision deadline) and the limiter's refresh period.
-    pub(crate) fn landing(&self) -> crate::landing::Landing<'_> {
+    pub(crate) fn landing_under<'a>(
+        &'a self,
+        config: &'a crate::config::B2buaConfig,
+    ) -> crate::landing::Landing<'a> {
         let admit = self.limiter.admit_budget();
         crate::landing::Landing {
-            config: &self.config,
+            config,
             budgets: crate::answer_deadline::AnswerBudgets {
                 http: self
                     .adaptation_http
@@ -315,6 +343,53 @@ impl RouterCtx {
                 release: crate::answer_deadline::release_budget_under(&self.config, admit),
             },
             refresh_period: self.limiter.refresh_period(),
+        }
+    }
+
+    /// Hand `noted` to the embedder's sink, when it gave one.
+    pub(crate) fn note_rewrite(&self, noted: crate::rewrite::Noted) {
+        if let Some(sink) = &self.rewrite_notes {
+            sink(noted);
+        }
+    }
+
+    /// Hand `answer`, this stack's own answer to `req`, received from `src`
+    /// on a leg of `call`, sent with the call's record in hand outside a
+    /// turn's landing pass, to the rewrite point of the configuration `call`
+    /// reads, as the landing pass hands it a message, toward where the answer
+    /// goes (ADR-0078); its notes to the sink.
+    pub(crate) fn rewrite_answer(
+        &self,
+        call: &call::Call,
+        req: &sip_message::SipRequest,
+        src: std::net::SocketAddr,
+        answer: &mut sip_message::SipResponse,
+    ) {
+        if self.config.outbound_rewrite.is_none() {
+            return;
+        }
+        let Some(leg_id) = crate::rules::stated_headers::answering_leg(call, req) else { return };
+        let config = self.ending_config_of(call);
+        let to = reply_to::reply_to(req, src);
+        let toward = (to.ip().to_string(), to.port());
+        for noted in crate::rewrite::rewrite_answer(call, &config, leg_id, answer, &toward) {
+            self.note_rewrite(noted);
+        }
+    }
+
+    /// [`rewrite_answer`](Self::rewrite_answer) with the record of
+    /// `call_ref` resident here, read only where the node has a rewrite
+    /// point; a call not resident leaves `answer` as it is.
+    pub(crate) fn rewrite_resident_answer(
+        &self,
+        call_ref: &str,
+        req: &sip_message::SipRequest,
+        src: std::net::SocketAddr,
+        answer: &mut sip_message::SipResponse,
+    ) {
+        let resident = self.config.outbound_rewrite.and_then(|_| self.state.resident(call_ref));
+        if let Some(call) = resident {
+            self.rewrite_answer(&call, req, src, answer);
         }
     }
 

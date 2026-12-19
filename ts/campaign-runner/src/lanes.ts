@@ -1,17 +1,24 @@
 /**
  * What each lane of the rig's catalog (`@sip/rig` `lane-catalog.ts`) states
  * for a campaign run: the name a run gives it, why a campaign cannot run on
- * it, its pacing, its timer tolerance and its endpoint rebinding.
+ * it, its pacing, its timer tolerance, its endpoint rebinding, the cells it
+ * cannot place and the targets the base does not run.
  *
  * A run names a lane by its catalog id or, for an id `<prefix><short>` (the
  * pack's prefix), by `<short>`: the short form names its directories under
- * the run, the id its run row. A hosted lane's cell binds every endpoint at
- * port 0 on its SIP target's `endpoint_host`, so the cells of one batch run
- * side by side.
+ * the run, the id its run row. A lane the catalog holds out for a variable
+ * the environment leaves unset or empty refuses a run that names it, or that
+ * names none and so asks for every lane. A hosted lane's cell binds every endpoint at
+ * port 0 on the host of its target's end, so the cells of one batch run side
+ * by side, but where the lane fixes its called addresses, which it runs one
+ * cell at a time (`@sip/rig` `Lane.FIXED_CONCURRENCY`) unless it states a
+ * `[correlation]`: then its cells share those addresses on the batch's one
+ * multiplexer, side by side.
  */
-import { Capability, LaneCatalog, type LaneView } from "@sip/rig"
+import { Capability, LaneCatalog, LaneView } from "@sip/rig"
+import * as Results from "@sip/store/campaign-results"
 import * as Arr from "effect/Array"
-import type { Lane } from "./cell.js"
+import type { Cell, Lane } from "./cell.js"
 import type { Pacing } from "./schedule.js"
 
 /** The short form of a lane id: the id without the pack's `prefix`. */
@@ -29,14 +36,27 @@ export const laneNamed = (prefix: string, catalog: LaneCatalog.Catalog, name: st
 export const lanesOf = (prefix: string, catalog: LaneCatalog.Catalog): ReadonlyArray<Lane> =>
   catalog.lanes.map((lane) => shortOf(prefix, lane.id))
 
-/** A comma-separated list of lanes (ids or short forms) → the catalog's lanes, or why not. */
+/** The refusal of the first of `named` (ids or short forms) the catalog holds out (`@sip/rig` `LaneCatalog.unloaded`), `undefined` where it holds out none of them. */
+const unloadedAmong = (prefix: string, catalog: LaneCatalog.Catalog, named: ReadonlyArray<string>): string | undefined =>
+  named
+    .map((name) => LaneCatalog.unloadedRefusal(catalog, name) ?? LaneCatalog.unloadedRefusal(catalog, `${prefix}${name}`))
+    .find((said) => said !== undefined)
+
+/** Every lane of the catalog in its short form, the lanes a run naming none asks for; or the refusal of a lane it holds out. */
+export const everyLane = (prefix: string, catalog: LaneCatalog.Catalog): ReadonlyArray<Lane> | string =>
+  catalog.unloaded[0] === undefined ? lanesOf(prefix, catalog) : `${catalog.unloaded[0].refusal.message}: a run naming no lane asks for every lane`
+
+/** A comma-separated list of lanes (ids or short forms) → the catalog's lanes, or why not: a lane it holds out, refused as it is, among them. */
 export const lanesIn = (
   prefix: string,
   text: string,
   catalog: LaneCatalog.Catalog
 ): Arr.NonEmptyReadonlyArray<Lane> | string => {
   const known = lanesOf(prefix, catalog)
-  const named = text.split(",").map((s) => s.trim()).filter((s) => s !== "").map((s) => laneNamed(prefix, catalog, s))
+  const stated = text.split(",").map((s) => s.trim()).filter((s) => s !== "")
+  const unloaded = unloadedAmong(prefix, catalog, stated)
+  if (unloaded !== undefined) return unloaded
+  const named = stated.map((s) => laneNamed(prefix, catalog, s))
   const unknown = named.filter((s) => !known.includes(s))
   if (unknown.length > 0) return `unknown lane(s) ${unknown.join(", ")}; lanes: ${known.join(", ")}`
   return Arr.isReadonlyArrayNonEmpty(named) ? named : "no lane named"
@@ -69,12 +89,61 @@ const campaignOf = (found: LaneView.Hosted) => found.sip.campaign ?? DEFAULT_CAM
 export const timingToleranceOf = (found: LaneView.View): number =>
   found.kind === "simulated" ? SIMULATED_TOLERANCE_MS : campaignOf(found).timing_tolerance_ms
 
-/** The endpoint rebinding of a cell's run-spec on `found`: port 0 on a hosted lane, the document's own on the simulated one. */
+/**
+ * The endpoint rebinding of a cell's run-spec on `found`: the document's own
+ * on the simulated lane; on a hosted one each endpoint at the chain's caller
+ * end at port 0 on its `caller_host`, and each called endpoint at port 0 on
+ * the called end's host, or the n-th at the n-th of its fixed addresses.
+ */
 export const endpointAddresses = (
   found: LaneView.View,
-  endpoints: ReadonlyArray<string>
-): Readonly<Record<string, string>> =>
-  found.kind === "simulated" ? {} : Object.fromEntries(endpoints.map((id) => [id, `${found.sip.endpoint_host}:0`]))
+  cell: Pick<Cell, "endpoints" | "called">
+): Readonly<Record<string, string>> => {
+  if (found.kind === "simulated") return {}
+  const { caller_host, called } = found.sip
+  const calledAt = (n: number) => (called.kind === "host" ? `${called.host}:0` : called.addresses[n])
+  return Object.fromEntries(cell.endpoints.map((id) => {
+    const n = cell.called.indexOf(id)
+    return [id, (n < 0 ? undefined : calledAt(n)) ?? `${caller_host}:0`]
+  }))
+}
+
+/**
+ * Why `cell` is not runnable on `found`, or `undefined`: the case dials an
+ * endpoint that also places a call, which binds at the caller end, where
+ * the lane fixes its called addresses (so at no fixed address) or where its
+ * system takes the called side at an address of its own (so the system's leg
+ * to it would leave from the called side toward the caller end); or, where
+ * the lane fixes its called addresses, the case dials more endpoints than it
+ * fixes addresses for.
+ */
+export const unplacedOf = (found: LaneView.View, cell: Pick<Cell, "ref" | "called" | "dialledCallers">): string | undefined => {
+  if (found.kind === "simulated") return undefined
+  const both = cell.dialledCallers ?? []
+  const calledSide = LaneView.calledSideApart(found.chain)
+  if (both.length > 0 && calledSide !== undefined) {
+    return `${Results.NOT_RUNNABLE}: ${found.id} takes its called side at ${calledSide}, an address of its own, and the case ${cell.ref} dials ` +
+      `${both.join(", ")}, which also place(s) a call and so bind(s) at the caller end`
+  }
+  if (found.sip.called.kind === "host") return undefined
+  if (both.length > 0) {
+    return `${Results.NOT_RUNNABLE}: ${found.id} binds its called endpoints at fixed addresses, and the case ${cell.ref} dials ` +
+      `${both.join(", ")}, which also place(s) a call and so bind(s) at the caller end`
+  }
+  const fixed = found.sip.called.addresses.length
+  return cell.called.length <= fixed
+    ? undefined
+    : `${Results.NOT_RUNNABLE}: ${found.id} binds ${fixed} called endpoint(s) at fixed addresses, and the case ${cell.ref} dials ${cell.called.length}`
+}
+
+/** Why the base cannot run `found`'s target, or `undefined`: a chain of several elements, which the rig does not join across. */
+export const unbuiltOf = (found: LaneView.View): string | undefined => {
+  const elements = found.chain.elements
+  return elements.length === 1
+    ? undefined
+    : `${found.id}: its target is a chain of ${elements.length} elements (${elements.map((e) => e.name).join(", ")}): ` +
+      "the rig runs a chain of one; joining a call's legs across several elements is not built"
+}
 
 /** How fast `found` runs its cells: the simulated lane one process per cell, a hosted one at its SIP target's campaign pace. */
 export const pacingOf = (found: LaneView.View): Pacing => {

@@ -395,5 +395,6 @@ pub(super) fn repeat_of(
         label,
         leg_id: Some(leg_id.to_string()),
         provenance: Provenance::Authored,
+        from_leg: None,
     }
 }

@@ -114,6 +114,7 @@ pub(crate) fn no_answer_decision() -> Arc<dyn CallDecisionEngine> {
             })
             .on_failure(|_| {
                 CallTreatment::Reject(RejectDecision {
+                    failed_peer_headers: Default::default(),
                     reject_code: 480,
                     reject_reason: Some("Temporarily Unavailable".into()),
                     update_headers: None,

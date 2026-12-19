@@ -15,7 +15,6 @@ fn at_vantage(
     vantage: impl Fn(&rfc_rules::Finding, &view::BindView) -> bool,
     detail: impl Fn(&rfc_rules::Finding, &str) -> String,
 ) -> Vec<PositionedFinding> {
-    let positions = pass.positions();
     let mut out = Vec::new();
     for &(view, obs) in views {
         for f in rule.eval(&WireView { msgs: &view.msgs, obs }) {
@@ -30,7 +29,7 @@ fn at_vantage(
             out.push((
                 view.bind.clone(),
                 format!("{}: {}", f.emitter, detail(&f, cid)),
-                positions.get(seq).copied(),
+                pass.positions().get(seq).copied(),
                 Some(f.emitter.clone()),
                 Some(f.taker.clone()),
             ));
@@ -49,7 +48,6 @@ impl Live {
     ) -> Vec<PositionedFinding> {
         let recorded = pass.recorded().scoped(scoped_out);
         let (view, obs) = pass.whole_call();
-        let positions = pass.positions();
         let explained = |f: &rfc_rules::Finding| match self.vantage {
             Vantage::EmitterUnlessLost(explained) => {
                 explained(pass.loss_facts(), view, f).excuses()
@@ -70,7 +68,7 @@ impl Live {
             out.push((
                 lane.clone(),
                 format!("{}: {}", f.emitter, (self.detail)(&f, cid)),
-                positions.get(seq).copied(),
+                pass.positions().get(seq).copied(),
                 Some(f.emitter.clone()),
                 Some(f.taker.clone()),
             ));

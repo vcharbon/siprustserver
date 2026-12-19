@@ -265,6 +265,7 @@ mod tests {
             messages: Default::default(),
             sdp_session: Default::default(),
             sdp_facts: Default::default(),
+            home: None,
         }
     }
 

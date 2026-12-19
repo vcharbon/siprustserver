@@ -109,10 +109,22 @@ impl Drop for LogWriterGuard {
     /// wrote them, both within [`EXIT_FLUSH_BOUND`]; a writer still held by
     /// its sink then is left to the process's exit.
     fn drop(&mut self) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the exit's bound, on a thread of no runtime"
+        )]
         let give_up = Instant::now() + EXIT_FLUSH_BOUND;
         let mut tx = self.tx.take();
         let Some(handle) = self.handle.take() else { return };
-        while Instant::now() < give_up {
+        let within = || {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the exit's bound, on a thread of no runtime"
+            )]
+            let now = Instant::now();
+            now < give_up
+        };
+        while within() {
             if let Some(sender) = tx.take() {
                 if let Err(TrySendError::Full(_)) = sender.try_send(Msg::Shutdown) {
                     tx = Some(sender);
@@ -122,6 +134,10 @@ impl Drop for LogWriterGuard {
                 let _ = handle.join();
                 return;
             }
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the exit's poll of the writer, on a thread of no runtime"
+            )]
             std::thread::sleep(EXIT_POLL);
         }
     }

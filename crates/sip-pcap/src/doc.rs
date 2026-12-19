@@ -12,7 +12,9 @@
 //! - **Enrichment is derived.** Every field beyond the schema-4 core is a pure
 //!   function of the message bytes and of the document's own structure, so a
 //!   transformed document (anonymized, filtered) re-derives them and can never
-//!   carry an enrichment its bytes no longer justify.
+//!   carry an enrichment its bytes no longer justify. A group's `media` is
+//!   no enrichment: it is read from the capture's media, and a transformed
+//!   document keeps it ([`CallMediaJson`]).
 
 use std::collections::BTreeMap;
 
@@ -421,6 +423,9 @@ pub struct GroupJson {
     /// XML bodies, an INVITE with SDP) without reading a message.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub methods: BTreeMap<String, MethodFacts>,
+    /// The call's media, read from the capture: absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<CallMediaJson>,
 }
 
 /// A message coordinate inside the document.
@@ -476,6 +481,13 @@ pub enum Evidence {
         dt_us: u64,
     },
 }
+
+mod media;
+pub use media::{
+    AnnouncedByJson, AuthorJson, CallMediaJson, CallScreeningJson, FitnessJson, GapJson,
+    IntervalsJson, PassThroughJson, PayloadTypeJson, RtcpJson, SequenceJson, SignalledJson,
+    StreamJson, StreamScreeningJson, TelephoneEventJson,
+};
 
 #[cfg(test)]
 mod tests;

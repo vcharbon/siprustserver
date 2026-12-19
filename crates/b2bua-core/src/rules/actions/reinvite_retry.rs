@@ -106,6 +106,7 @@ impl ActionExecutor<'_> {
     ) {
         if let Some(x) = record.invite.as_mut() {
             x.retries_left = x.retries_left.saturating_add(1);
+            x.kept_unsent = true;
         }
         let kept = Box::new(record);
         update_dialog(call, leg_id, id, |d| d.retry_waits = Some(kept));
@@ -117,7 +118,9 @@ impl ActionExecutor<'_> {
     /// leg's dialog keeps leaves again, with one retry less, unless the leg
     /// is going away; it is snoozed while a refusal of the peer's INVITE
     /// there awaits its ACK (module doc), a refusal whose Timer H passed
-    /// dropped first.
+    /// dropped first. A re-INVITE that left leaves again as it left, not
+    /// handed the rewrite point again ([`HandlerEffects::send_as_left`]); one
+    /// kept unsent is handed it on this, its first send.
     pub(crate) fn retry_reinvite(
         &mut self,
         call: &mut Call,
@@ -142,6 +145,7 @@ impl ActionExecutor<'_> {
             return;
         }
         let Some((request, destination)) = self.resend(call, leg_id, &id, &kept) else { return };
+        let first_send = kept.invite.as_ref().is_some_and(|x| x.kept_unsent);
         let retries_left = kept.invite.as_ref().map_or(0, |x| x.retries_left).saturating_sub(1);
         let exchange = InviteExchange {
             retries_left,
@@ -157,14 +161,20 @@ impl ActionExecutor<'_> {
         };
         bump_our_cseq(call, leg_id, &id, 1);
         open_sent_invite(call, leg_id, &id, retry);
-        fx.outbound.push(OutboundSipEffect {
+        let effect = OutboundSipEffect {
             body: OutboundBody::Request(request),
             mode: OutboundTxnMode::NewClient(TxnKind::Invite),
             destination,
             label: format!("re-INVITE again → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance: Provenance::Authored,
-        });
+            from_leg: None,
+        };
+        if first_send {
+            fx.outbound.push(effect);
+        } else {
+            fx.send_as_left(effect);
+        }
     }
 
     /// The wait before `resp`'s refused re-INVITE on `leg_id` leaves again

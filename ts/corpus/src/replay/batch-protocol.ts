@@ -56,8 +56,13 @@ export type Injector = (ask: InjectAsk) => Effect.Effect<void, string>
 
 /** A batch process, as the batch holds it. */
 export interface BatchHost {
-  /** Runs one cell's run-spec in the process, the injects it asks performed by `injector`, refused where none is given. */
-  readonly run: (specPath: string, injector?: Injector) => Effect.Effect<ReplayCli.RunReport>
+  /**
+   * Runs one cell's run-spec in the process, the injects it asks performed by
+   * `injector`, refused where none is given; `onSettled` told once where the
+   * process says the cell settled while its window runs on, before the run
+   * resolves on its cell line.
+   */
+  readonly run: (specPath: string, injector?: Injector, onSettled?: () => void) => Effect.Effect<ReplayCli.RunReport>
   /** How the process died, if it has; `undefined` while it lives. */
   readonly died: () => string | undefined
   /** Closes the process's input once every cell ended, and resolves on what the SUT still held (`undefined` clean). */

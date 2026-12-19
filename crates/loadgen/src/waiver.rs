@@ -48,7 +48,7 @@ impl CampaignWaivers {
         self.scopes
             .iter()
             .zip(&self.used)
-            .filter(|(s, &u)| !u && !s.conditional)
+            .filter(|(s, &u)| !u && !s.is_conditional())
             .map(|(s, _)| s)
             .collect()
     }
@@ -73,7 +73,7 @@ mod tests {
         t.record(&[c.clone(), a.clone()], &[true, false]);
         t.record(&[a, b, c], &[false, false, false]);
 
-        let unused: Vec<&str> = t.unused().iter().map(|w| w.rule.as_str()).collect();
+        let unused: Vec<&str> = t.unused().iter().map(|w| w.rule_id()).collect();
         assert_eq!(unused, vec!["rfc3261.a"], "only the stale non-conditional waiver surfaces");
     }
 

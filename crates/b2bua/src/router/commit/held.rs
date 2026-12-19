@@ -5,27 +5,31 @@
 use b2bua_sdk::event::CallEvent;
 use call::Call;
 use sip_message::{Method, SipMessage, SipRequest};
-use sip_txn::CancelledInvite;
+use sip_txn::{CancelledInvite, HomeId};
 
 use crate::router::RouterCtx;
 
 /// The CANCEL of the INVITE named by its Call-ID, From-tag and CSeq number,
-/// whose answers the layer holds, and whether that INVITE is a re-INVITE.
+/// whose answers the layer holds on the home that INVITE's transaction lives
+/// on, and whether that INVITE is a re-INVITE.
 pub struct HeldCancel {
     pub call_id: String,
     pub from_tag: String,
     pub cseq: u32,
     pub in_dialog: bool,
+    pub home: HomeId,
 }
 
 impl HeldCancel {
-    /// The CANCEL of `invite`, the caller's initial INVITE.
-    pub fn of(invite: &SipRequest) -> Self {
+    /// The CANCEL of `invite`, the caller's initial INVITE, which arrived on
+    /// `home`.
+    pub fn of(invite: &SipRequest, home: HomeId) -> Self {
         Self {
             call_id: invite.call_id().as_str().to_string(),
             from_tag: invite.from().tag().unwrap_or_default().to_string(),
             cseq: invite.cseq().seq(),
             in_dialog: false,
+            home,
         }
     }
 
@@ -37,7 +41,8 @@ impl HeldCancel {
         let relayed = self.in_dialog
             && call::helpers::holds_relayed_cancel(call, &self.call_id, i64::from(self.cseq));
         let invite = if relayed { CancelledInvite::Keep } else { CancelledInvite::End };
-        let _ = ctx.txn.release_cancel(&self.call_id, &self.from_tag, self.cseq, invite).await;
+        let (call_id, from_tag, cseq) = (&self.call_id, &self.from_tag, self.cseq);
+        let _ = ctx.txn.release_cancel_on(call_id, from_tag, cseq, invite, self.home).await;
     }
 }
 
@@ -64,11 +69,12 @@ fn held_ack_branch(trigger: &SipMessage) -> Option<String> {
 /// The CANCEL `trigger` reports: the layer holds the 200 to it and the 487
 /// to the INVITE until the turn's entry releases them.
 fn held_cancel_answers(trigger: &CallEvent) -> Option<HeldCancel> {
-    let CallEvent::Cancelled { call_id, from_tag, invite_cseq, in_dialog, .. } = trigger else {
+    let CallEvent::Cancelled { call_id, from_tag, invite_cseq, in_dialog, home, .. } = trigger
+    else {
         return None;
     };
-    let (call_id, from_tag) = (call_id.clone(), from_tag.clone());
-    Some(HeldCancel { call_id, from_tag, cseq: (*invite_cseq)?, in_dialog: *in_dialog })
+    let (call_id, from_tag, home) = (call_id.clone(), from_tag.clone(), HomeId::new(*home));
+    Some(HeldCancel { call_id, from_tag, cseq: (*invite_cseq)?, in_dialog: *in_dialog, home })
 }
 
 /// Release what the layer holds for `event`'s turn when no turn's outbox
@@ -84,6 +90,7 @@ pub async fn release_untaken(ctx: &RouterCtx, event: &CallEvent) {
     }
     if let Some(held) = held_cancel_answers(event) {
         let (call_id, from_tag, cseq) = (&held.call_id, &held.from_tag, held.cseq);
-        let _ = ctx.txn.release_cancel(call_id, from_tag, cseq, CancelledInvite::End).await;
+        let end = CancelledInvite::End;
+        let _ = ctx.txn.release_cancel_on(call_id, from_tag, cseq, end, held.home).await;
     }
 }

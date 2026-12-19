@@ -6,9 +6,11 @@
  * campaign reports them, then reads the run back from the store and writes
  * from it: one line per cell on the console (its outcome, lane, case, bundle;
  * the lines failing it indented under it, each with its side, and its waived
- * ones; the status of a cell its lines leave unverified; a cell replayed more
+ * and stated ones; the status of a cell its lines leave unverified; a cell replayed more
  * than once, each attempt with its bundle and the kept one marked; what a
- * quick run did not judge), the counts per lane, `results.json` and
+ * quick run did not judge), the counts per lane (the passes with stated
+ * differences among the passes, then each stated difference by the cells
+ * showing it), `results.json` and
  * `junit.xml` in the run's directory, and the JUnit file where the run asked
  * for one elsewhere (`junit.ts`); a quick run writes no JUnit file.
  *
@@ -82,6 +84,7 @@ export const lines = (
         out.push(`        [${sideOf(line) ?? "untyped"}] ${labelOf(line)}: expected ${expected ?? "(no value)"}, seen ${seen ?? "(absent)"}`)
       }
       for (const line of r.verifications.filter((one) => one.waived === true)) out.push(`        waived: ${labelOf(line)}`)
+      for (const line of r.verifications.filter(Verification.isStated)) out.push(`        stated: ${labelOf(line)}`)
       if (status === "error") out.push(`        ${(r.errorDetail ?? "").split("\n")[0]}`)
       else if (outcome === "error") out.push(`        ${status}`)
       if (outcome === "skipped" || (r.skipped !== null && Results.ranUnchecked(r.skipped))) {
@@ -97,8 +100,9 @@ export const lines = (
     const unported = lane.results.filter((r) => r.skipped === Results.NOT_PORTED).length
     const excluded = lane.results.filter(Results.isExcluded).length
     const skipped = count("skipped") - unported - excluded
+    const stated = lane.results.filter((r) => Results.statusOf(r) === "pass, with stated differences").length
     const counts = [
-      `${count("pass")} passed`,
+      `${count("pass")} passed${stated === 0 ? "" : ` (${stated} with stated differences)`}`,
       `${count("failure")} failed`,
       `${count("error")} errored`,
       ...(skipped === 0 ? [] : [`${skipped} skipped`]),
@@ -106,8 +110,22 @@ export const lines = (
       ...(!coverage ? [] : [absent === undefined ? `${unported} not ported` : `not ported unknown: ${pack.universe.absent(absent)}`])
     ]
     out.push(`${lane.lane}: ${counts.join(", ")}`)
+    const named = statedCellsOf(lane.results)
+    if (named.length > 0) {
+      out.push(`${lane.lane}: stated differences, by the cells showing each: ${named.map(([name, cells]) => `${name} ${cells}`).join(", ")}`)
+    }
   }
   return out
+}
+
+/** Each stated difference of `results` (a class, a named difference or a delta rule), by name, with how many cells show it, passing or not. */
+const statedCellsOf = (results: ReadonlyArray<Results.Result>): ReadonlyArray<readonly [string, number]> => {
+  const cells = new Map<string, number>()
+  for (const r of results) {
+    const names = new Set(r.verifications.filter(Verification.isStated).map((line) => String(line.detail?.["difference"] ?? "")))
+    for (const name of names) cells.set(name, (cells.get(name) ?? 0) + 1)
+  }
+  return [...cells].sort(([a], [b]) => a.localeCompare(b))
 }
 
 /** Each of `bundles`' log file (the `collector`'s, as its attachments list it); a bundle whose list does not read names none. */
@@ -121,10 +139,15 @@ export const logFilesOf = (collector: string, bundles: ReadonlyArray<string>) =>
     (pairs) => new Map(pairs.flat()) as ReadonlyMap<string, string>
   )
 
+/** The console's line linking the run `id` of `capture` on the triage site `site`; none where no site is stated. */
+export const summaryLinesOf = (site: string | undefined, capture: string, id: number): ReadonlyArray<string> =>
+  site === undefined ? [] : [`summary: ${site}/campaign/${capture}?run=${id}`]
+
 export interface Reporting {
   readonly root: string
   readonly junit: string | undefined
-  readonly site: string
+  /** The triage site the report's links point at; none where undefined. */
+  readonly site: string | undefined
   readonly record: Record
   /** A run of less than every case: no ref is recorded not ported. */
   readonly partial: boolean
@@ -186,7 +209,7 @@ export const report = <R extends Results.CampaignRun>(
       yield* fs.writeFileString(reporting.junit, xml)
       yield* Console.log(`junit: ${reporting.junit}`)
     }
-    yield* Console.log(`summary: ${reporting.site}/campaign/${reporting.record.capture}?run=${run.id}`)
+    for (const line of summaryLinesOf(reporting.site, reporting.record.capture, run.id)) yield* Console.log(line)
     yield* Console.log(`run: ${reporting.root}`)
   }).pipe(
     Effect.catch((e) =>

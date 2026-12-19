@@ -29,6 +29,9 @@
  * - **retransmission** — a declared ACK-hold's evidenced re-pass count against
  *   the re-passed un-ACKed 2xx finals the recording actually shows.
  *
+ * {@link confrontShapes} states the shape and retransmission parts alone, for
+ * a cell whose capture's legs and stated bodies are not at hand.
+ *
  * Classification is not here: probes are handed to the {@link Classifier}
  * seam, and the driver writes the classified rows.
  */
@@ -112,21 +115,49 @@ export const confront = (input: ConfrontInput): Confronted => {
   const inbound = inboundEvidence(input.pivot)
   const shape = shapeProbes(input.verdict, steps, input.recordings)
   const headers = headerProbes(input, steps, inbound)
-  const placeOf = legPlaces(input.pivot.calls)
-  const placed = (at: ProbeAt): ProbeAt => {
-    const leg = steps.get(at.step)?.leg
-    return leg === undefined ? at : { ...at, probe: { ...at.probe, leg: placeOf(leg) } }
-  }
   const probes = [
     ...shape,
     ...retransmissionProbes(input.pivot.deviations ?? [], input.recordings),
     ...suppressCrossFinal(shape, [...headers.probes, ...bodyProbes(input, steps)])
-  ].map(placed)
+  ].map(placerOf(input.pivot, steps))
   return {
     probes,
     compared: headers.compared,
     unreferenced: headers.unreferenced,
     context: caseContextOf(input.pivot, runShape(input.verdict, input.recordings), input.packOf)
+  }
+}
+
+/** What a cell's confrontation states without its captured legs and stated bodies: its shape probes and its case context. */
+export interface ShapesConfronted {
+  readonly probes: ReadonlyArray<ProbeAt>
+  readonly context: CaseContext
+}
+
+/**
+ * The part of {@link confront} that reads the document, the verdict and the
+ * recordings alone: the shape and retransmission probes, each placed on its
+ * leg, and the case context, as `confront` states them. A cell whose capture's
+ * legs and stated bodies are not at hand is confronted so; it yields no header
+ * and no body probe.
+ */
+export const confrontShapes = (input: Pick<ConfrontInput, "pivot" | "verdict" | "recordings" | "packOf">): ShapesConfronted => {
+  const steps = new Map(Pivot.pivotSteps(input.pivot).map((step) => [step.id, step]))
+  return {
+    probes: [
+      ...shapeProbes(input.verdict, steps, input.recordings),
+      ...retransmissionProbes(input.pivot.deviations ?? [], input.recordings)
+    ].map(placerOf(input.pivot, steps)),
+    context: caseContextOf(input.pivot, runShape(input.verdict, input.recordings), input.packOf)
+  }
+}
+
+/** A probe placed on the leg of its step: the leg's role and the way the message travelled; one at no step as it is. */
+const placerOf = (pivot: Pivot.PivotV3, steps: ReadonlyMap<string, Flow.Step>) => {
+  const placeOf = legPlaces(pivot.calls)
+  return (at: ProbeAt): ProbeAt => {
+    const leg = steps.get(at.step)?.leg
+    return leg === undefined ? at : { ...at, probe: { ...at.probe, leg: placeOf(leg) } }
   }
 }
 
@@ -203,7 +234,8 @@ const documentStep = (step: Flow.Step): DocumentStep => {
     optional: step.optional ?? false,
     inDialog: step.in_dialog ?? false,
     ...(carriesSdp(step.msg.body) ? { sdp: true as const } : {}),
-    ...(statesReliable(step.msg) ? { reliable: true as const } : {})
+    ...(statesReliable(step.msg) ? { reliable: true as const } : {}),
+    ...(step.observed === undefined ? {} : { atUs: step.observed.at_us })
   }
 }
 

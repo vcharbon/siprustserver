@@ -359,6 +359,7 @@ Content-Length: 0\r\n\r\n";
         let caps = crate::rules::capabilities::relaying_in(
             None,
             crate::rules::capabilities::Face::Originated,
+            crate::rules::capabilities::DIALLED_INVITE,
             invite.headers(),
         );
         let (allow, supported) = b_leg_advert_from(&invite, &caps, &[]);
@@ -377,6 +378,7 @@ Content-Length: 0\r\n\r\n";
         let caps = crate::rules::capabilities::relaying_in(
             None,
             crate::rules::capabilities::Face::Originated,
+            crate::rules::capabilities::DIALLED_INVITE,
             invite.headers(),
         );
         let (_leg, effect) = build_b_leg(
@@ -410,6 +412,7 @@ Content-Length: 0\r\n\r\n";
         let caps = crate::rules::capabilities::relaying_in(
             None,
             crate::rules::capabilities::Face::Originated,
+            crate::rules::capabilities::DIALLED_INVITE,
             bare.headers(),
         );
         let (_leg, effect) = build_b_leg(
@@ -447,6 +450,7 @@ Content-Length: 0\r\n\r\n";
         let caps = crate::rules::capabilities::relaying_in(
             None,
             crate::rules::capabilities::Face::Originated,
+            crate::rules::capabilities::DIALLED_INVITE,
             invite.headers(),
         );
         let (_, supported) = b_leg_advert_from(&invite, &caps, &[]);
@@ -462,6 +466,7 @@ Content-Length: 0\r\n\r\n";
         let caps = crate::rules::capabilities::relaying_in(
             Some(&features),
             crate::rules::capabilities::Face::Originated,
+            crate::rules::capabilities::DIALLED_INVITE,
             invite.headers(),
         );
         let (allow, supported) = b_leg_advert_from(&invite, &caps, &[]);
@@ -488,12 +493,17 @@ Content-Length: 0\r\n\r\n";
             stated_headers: None,
             uncharged_media_legs: false,
             withhold_on_relayed_provisionals: None,
+            media_sources: None,
+            media_before_answer: None,
+            media_interfaces: None,
             advertise_capabilities: Some(call::features::AdvertiseCapabilitiesFeature {
                 toward_originator: None,
                 toward_originated: Some(call::features::AdvertisedCapabilities {
                     allow,
                     supported,
+                    accept: None,
                 }),
+                by_kind: Vec::new(),
             }),
         }
     }

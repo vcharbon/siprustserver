@@ -28,6 +28,7 @@
 //! one variable group no composition step sets; they are checked where their
 //! grammar is read.
 
+use b2bua::config::B2buaConfig;
 use b2bua::B2buaDeps;
 
 use crate::{liveness_env, validate_ingress_brake_pct, RunnerEnv};
@@ -82,6 +83,30 @@ impl ConfigCheck {
     /// Adds the generic relations of `env` and the final `deps`.
     pub(crate) fn generic(&mut self, env: &RunnerEnv, deps: &B2buaDeps) {
         let config = &deps.config;
+        self.of_worker(env, config);
+        if let Some(repl) = &deps.replication {
+            self.take(repl.replica.validate(config));
+            self.take(repl.write_path.validate().map_err(|why| {
+                format!(
+                    "B2BUA_REPL_SYNC_CAP_MS / B2BUA_REPL_ACK_BOUND_MS / \
+                     B2BUA_REPL_CANCEL_BOUND_MS / B2BUA_REPL_BACKLOG_*: {why}"
+                )
+            }));
+            self.start_and_sync_fit_the_budget(config, &repl.write_path);
+            self.take(
+                repl.verdict.validate().map_err(|why| format!("B2BUA_DEAD_VERDICT_HOLD_MS: {why}")),
+            );
+            self.accept_bounds(&repl.serve, &repl.puller);
+            if let Some(settings) = &env.replication {
+                self.confirmation_fits_the_hold(repl, settings);
+            }
+            self.bootstrap_outlasts_a_retry(&repl.puller);
+        }
+    }
+
+    /// Adds the generic relations of `env` and the worker's final `config`
+    /// that hold with or without replication.
+    pub(crate) fn of_worker(&mut self, env: &RunnerEnv, config: &B2buaConfig) {
         self.take(config.validate());
         self.take(crate::runner_env::caps_env::check_caps(&config.caps));
         self.take(validate_ingress_brake_pct(env.udp_ingress_brake_pct));
@@ -110,24 +135,6 @@ impl ConfigCheck {
                 env.concurrency, env.call_cap
             )
         });
-        if let Some(repl) = &deps.replication {
-            self.take(repl.replica.validate(config));
-            self.take(repl.write_path.validate().map_err(|why| {
-                format!(
-                    "B2BUA_REPL_SYNC_CAP_MS / B2BUA_REPL_ACK_BOUND_MS / \
-                     B2BUA_REPL_CANCEL_BOUND_MS / B2BUA_REPL_BACKLOG_*: {why}"
-                )
-            }));
-            self.start_and_sync_fit_the_budget(config, &repl.write_path);
-            self.take(
-                repl.verdict.validate().map_err(|why| format!("B2BUA_DEAD_VERDICT_HOLD_MS: {why}")),
-            );
-            self.accept_bounds(&repl.serve, &repl.puller);
-            if let Some(settings) = &env.replication {
-                self.confirmation_fits_the_hold(repl, settings);
-            }
-            self.bootstrap_outlasts_a_retry(&repl.puller);
-        }
     }
 
     /// The drain's accept window W against its floor and its grace: the

@@ -1,6 +1,7 @@
 //! The failure dump of a run: when a scenario unwinds before
 //! [`Harness::finish`](super::Harness::finish) returns, stderr gets one digest
-//! line saying why, then the wire ladder, each sampled call's SUT trace, what
+//! line saying why, then the wire ladder, the media streams and the packets
+//! around the failure when the run recorded media, each sampled call's SUT trace, what
 //! a SUT adds through a [`FailureView`] (its timer ledger), every simulated
 //! UA's dialog table and verdicts, and the tail of what the SUT logged.
 //!
@@ -18,11 +19,13 @@ use std::sync::Arc;
 use futures::FutureExt;
 
 use layer_harness::{Channel, Recorder};
-use sip_net_testkit::SignalingNetworkEvent;
+use rtp_trace::StreamOptions;
+use sip_net_testkit::{media_trace, to_sip_entries, SignalingNetworkEvent};
 
 use super::call_trace::render_call_traces;
-use super::ladder::render_ladder;
+use super::ladder::{render_ladder, Parties};
 use super::log_dump::{render_log_tail, LogCapture};
+use super::media_dump::{render_media, WINDOW_MS};
 use crate::dialogs::DialogJudge;
 
 /// One titled block of a failure dump.
@@ -141,6 +144,9 @@ pub(super) struct FailureDump {
     capture: LogCapture,
     judges: Judges,
     views: FailureViews,
+    /// How the dump reads the run's RTP streams, shared with the owning
+    /// `Harness`.
+    stream_options: Rc<Cell<StreamOptions>>,
     armed: Cell<bool>,
 }
 
@@ -151,9 +157,11 @@ impl FailureDump {
         recorder: Recorder,
         judges: Judges,
         views: FailureViews,
+        stream_options: Rc<Cell<StreamOptions>>,
     ) -> Self {
         let capture = LogCapture::install();
-        Self { name, channel, recorder, capture, judges, views, armed: Cell::new(true) }
+        let armed = Cell::new(true);
+        Self { name, channel, recorder, capture, judges, views, stream_options, armed }
     }
 
     /// Stop the dump from firing — the run reported through its normal path.
@@ -177,7 +185,19 @@ impl FailureDump {
                 out.push_str(&format!("  {line}\n"));
             }
         };
-        section("wire ladder", &render_ladder(&self.channel, &self.recorder));
+        let entries = to_sip_entries(&self.channel.snapshot());
+        let media = media_trace(&self.recorder);
+        let parties = Parties::of(&self.recorder);
+        let first_sip = entries.iter().map(|e| e.sent_ms);
+        let first_media = media.records().first().map(|r| r.at_ms);
+        let base_ms = first_sip.chain(first_media).min().unwrap_or(0) as i64;
+        section("wire ladder", &render_ladder(&entries, &parties, base_ms));
+        if !media.is_empty() {
+            let failed_at_ms = self.recorder.clock().now_ms().max(0) as u64;
+            let title = format!("media (packets within {WINDOW_MS} ms of the failure)");
+            let options = self.stream_options.get();
+            section(&title, &render_media(&media, &parties, &options, base_ms, failed_at_ms));
+        }
         let events = self.capture.events();
         section("SUT trace per call", &render_call_traces(&events));
         for view in &views {

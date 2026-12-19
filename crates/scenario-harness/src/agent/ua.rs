@@ -122,6 +122,9 @@ pub struct Agent {
     /// `None` where the network keeps its own (a load mux): a datagram is
     /// then judged when it is read.
     pub(crate) arrivals: Option<Clock>,
+    /// This UA's media ([`Agent::media`]), unbound until it asks. Shared
+    /// across clones.
+    pub(crate) voice: super::voice::AgentVoice,
     /// What this UA adds to every message it sends on a dialog
     /// ([`Decoration`]). Shared across clones.
     pub(crate) decoration: Arc<Mutex<Decoration>>,
@@ -295,7 +298,7 @@ impl Agent {
         // answers is retransmitted, the CORE owes the same ACK again. A hop ACK
         // to a non-2xx is cached too and never read — its final is absorbed as a
         // transaction-layer duplicate before the cache is ever consulted.
-        self.dialogs.note_sent(msg);
+        self.note_sent(msg);
         let wire = self.decorated(serialize(msg));
         if let SipMessage::Request(r) = msg {
             self.two_xx_acks.remember(r, &wire, dst);
@@ -312,7 +315,7 @@ impl Agent {
         wire: &[u8],
         dst: SocketAddr,
     ) -> Result<(), StepError> {
-        self.dialogs.note_sent(msg);
+        self.note_sent(msg);
         self.send_bytes(&self.decorated(wire.to_vec()), dst).await
     }
 
@@ -338,9 +341,9 @@ impl Agent {
         wire: &[u8],
         dst: SocketAddr,
     ) -> Result<(), StepError> {
-        if self.dialogs.is_on() {
+        if self.dialogs.is_on() || self.voice.bound(&self.name) {
             if let Ok(msg) = self.txn.read(wire) {
-                self.dialogs.note_sent(&msg);
+                self.note_sent(&msg);
             }
         }
         self.send_bytes(wire, dst).await
@@ -448,9 +451,24 @@ impl Agent {
             return None;
         }
         if matches!(sighting.owner, Owner::Tu | Owner::TxnHopAck) && !sighting.repeat {
-            self.dialogs.sight(&msg, Sender::of(pkt));
+            self.sight(&msg, Sender::of(pkt));
         }
         Some(msg)
+    }
+
+    /// What this UA takes, by whatever pull, meets its dialog table and its
+    /// media: what ends its call ends the call's media at the sighting (RFC
+    /// 3261 §15).
+    pub(super) fn sight(&self, msg: &SipMessage, sender: Sender) {
+        self.dialogs.sight(msg, sender);
+        self.voice.at_message(&self.name, msg, false);
+    }
+
+    /// What this UA sends meets its dialog table and its media: what ends
+    /// its call ends the call's media before it leaves.
+    fn note_sent(&self, msg: &SipMessage) {
+        self.dialogs.note_sent(msg);
+        self.voice.at_message(&self.name, msg, true);
     }
 
     /// When `pkt` arrived, on the runtime's clock: read off its arrival stamp
@@ -618,7 +636,7 @@ impl Agent {
         let mut n = 0;
         while let Some(pkt) = self.ep.try_recv() {
             if let Ok(msg) = self.parse(&pkt.raw) {
-                self.dialogs.sight(&msg, Sender::of(&pkt));
+                self.sight(&msg, Sender::of(&pkt));
             }
             n += 1;
         }

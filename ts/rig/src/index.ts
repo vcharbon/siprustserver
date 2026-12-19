@@ -1,6 +1,7 @@
 /**
  * `@sip/rig`: the contract a pack and a workspace plug into (ADR-0060). The
- * manifests (`pack.v1`, `collector.v1`, `judge.v1`, `operation.v1`), the rig
+ * manifests (`pack.v1`, `collector.v1`, `judge.v1`, `operation.v1`,
+ * `preparer.v1`, with a preparer's run over a capture replay's batch), the rig
  * path that finds them, the lane file (`lane.v1`) and the parts it names, the
  * catalog of a deployment's lanes over a pack's reading of their parts, `${VAR}`
  * expansion of a part's strings, whether a run fits a lane, the
@@ -11,8 +12,8 @@
  * answer, an on-demand run, a batch's cell-scope ones), its pre-checks, its exports, the join of its
  * records and its
  * judges, the main
- * of a process that runs them, the cell description, and the compiled cells a
- * case source yields. `defineCollector`, which a collector module runs as its
+ * of a process that runs them, the cell description, the compiled cells a
+ * case source yields and the planes a case injects. `defineCollector`, which a collector module runs as its
  * main, is `@sip/rig/define-collector`.
  */
 export * as Attached from "./attached.js"
@@ -40,14 +41,18 @@ export * as JudgePlan from "./judge-plan.js"
 export * as JudgeRun from "./judge-run.js"
 export * as Lane from "./lane.js"
 export * as LaneCatalog from "./lane-catalog.js"
+export * as LaneDifferences from "./lane-differences.js"
 export * as LaneView from "./lane-view.js"
 export * as Lanes from "./lanes.js"
 export * as ManifestFile from "./manifest-file.js"
 export * as Operation from "./operation.js"
 export * as OperationRun from "./operation-run.js"
 export * as OperationStep from "./operation-step.js"
+export * as Preparer from "./preparer.js"
+export * as PreparerRun from "./preparer-run.js"
 export * as Pack from "./pack.js"
 export * as Part from "./part.js"
+export * as Planes from "./planes.js"
 export * as PreCheck from "./pre-check.js"
 export * as RigPath from "./rig-path.js"
 export * as RunMain from "./run-main.js"

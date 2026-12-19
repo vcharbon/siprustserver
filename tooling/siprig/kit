@@ -1,19 +1,29 @@
 #!/usr/bin/env bash
 # The siprig image kit (README.md beside this file):
 #
-#   kit base [--tag T]                              siprig:<T> from this checkout; default the short sha, `-dirty` for a dirty tree
-#   kit pack <dir> [--tag T] [--base IMAGE]         <name>-rig:<T> from the pack at <dir> (its pack.toml), FROM IMAGE;
+#   kit base [--tag T] [--stamp F]                  siprig:<T> from this checkout; default the short sha, `-dirty` for a dirty tree
+#   kit pack <dir> [--tag T] [--base IMAGE] [--stamp F]
+#                                                   <name>-rig:<T> from the pack at <dir> (its pack.toml), FROM IMAGE;
 #                                                   default T the pack's checkout's short sha (`-dirty`), IMAGE siprig:<this checkout's>
-#   kit tar <dir> [--tag T] [--base IMAGE] [--out DIR]
+#   kit tar <dir> [--tag T] [--base IMAGE] [--stamp F] [--out DIR]
 #                                                   pack, then DIR/<name>-rig-<T>.tar.zst and DIR/<wrapper>, the wrapper
 #                                                   naming that image (default DIR target/siprig-kit/out)
+#   kit stamp <dir> [--full]                        the provenance of the checkout holding <dir>, as the labels state it;
+#                                                   --full adds its branch, the form --stamp F takes
 #
 # A pack manifest the kit cannot honour is refused before any build, exit 2,
 # naming the key, the pack's tree checked as staged for the image (what its
 # checkout holds, ignored files left out); the binaries are copied with every
 # link followed. Each image's provenance is read off git here, since no image
-# ships a repository: SHA, BRANCH, DIRTY and DIFF (a digest of the diff and the
-# untracked files) in <component>.env, which the image's `git` answers from.
+# ships a repository: SHA, BRANCH, DIRTY and DIFF (a digest of the whole
+# checkout's diff and untracked files) in <component>.env, which the image's `git` answers from,
+# and SHA, DIRTY and DIFF as the labels org.siprig.base.{commit,dirty,diff} of
+# the base image (which a pack's image inherits) and org.siprig.pack.{…} of a
+# pack's image; `kit stamp` prints them for a checkout, `KEY=value` lines.
+# `--stamp F` states that provenance in place of the checkout as it stands at
+# the build: F is what `kit stamp --full` printed, taken before the caller's
+# first build step, refused (exit 2, before any build) where a key lacks or a
+# value is not of its form.
 # The base's Rust stage runs with 4 jobs under a memory cap
 # (SIPRIG_IMAGE_BUILD_MEMORY, default 12g), its target dir a BuildKit cache.
 set -euo pipefail
@@ -24,26 +34,128 @@ TSX="$ROOT/ts/siprig/node_modules/.bin/tsx"
 BUILD_MEMORY="${SIPRIG_IMAGE_BUILD_MEMORY:-12g}"
 TAG_FORM='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
 
-usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "kit: $*" >&2; exit 2; }
 
-# One checkout's stamp: SHA, BRANCH, DIRTY (0|1), DIFF (the digest of its diff and untracked files), DIR (where the image holds it).
+# The untracked path <path> of the checkout at <top> on a line: a link by the digest of its
+# text, a file by its mode (git's 100755 for an executable one, else 100644) and the digest of
+# its content; anything else nothing.
+entry_digest() {
+  local top=$1 path=$2 mode=100644
+  if [ -L "$top/$path" ]; then
+    printf 'link %s %s\n' "$path" "$(readlink "$top/$path" | sha256sum | cut -d' ' -f1)"
+  elif [ -f "$top/$path" ]; then
+    [ ! -x "$top/$path" ] || mode=100755
+    printf 'file %s %s %s\n' "$mode" "$path" "$(sha256sum < "$top/$path" | cut -d' ' -f1)"
+  fi
+}
+
+# Each file and link under the nested repository <dir> of the checkout at <top>, in C order, as
+# plain untracked paths (entry_digest): its `.git` left out, and every path the checkout's own
+# ignore rules leave out.
+nested_digests() {
+  local top=$1 dir=$2 path
+  find "$top/$dir" -name .git -prune -o \( -type f -o -type l \) -printf "%P\0" \
+    | while IFS= read -r -d '' path; do printf '%s\0' "$dir/$path"; done \
+    | LC_ALL=C sort -z \
+    | { git -C "$top" check-ignore --no-index --verbose --non-matching -z --stdin || [ $? = 1 ]; } \
+    | while IFS= read -r -d '' _ && IFS= read -r -d '' _ && IFS= read -r -d '' matched && IFS= read -r -d '' path; do
+        if [ -z "$matched" ] || [[ "$matched" == '!'* ]]; then entry_digest "$top" "$path"; fi
+      done
+}
+
+# Each untracked path of the checkout at <top>, ignored ones left out, whatever the checkout's
+# settings say of untracked files: a file or a link on a line (entry_digest), and a nested
+# repository by each of its own paths (nested_digests).
+untracked_digests() {
+  local top=$1 path
+  git -C "$top" ls-files --others --exclude-standard -z | while IFS= read -r -d '' path; do
+    if [ -d "$top/$path" ] && [ ! -L "$top/$path" ]; then
+      nested_digests "$top" "${path%/}"
+    else
+      entry_digest "$top" "$path"
+    fi
+  done
+}
+
+# Whether the checkout at <top> differs from its HEAD: a tracked change, a change of a
+# submodule's, or an untracked path git does not ignore, whatever the checkout's settings hide.
+is_dirty() {
+  local top=$1
+  [ -n "$(git -C "$top" status --porcelain --untracked-files=all --ignore-submodules=none)" ]
+}
+
+# The stamp of the checkout holding <dir>, the whole checkout: SHA, BRANCH, DIRTY (0|1), DIFF
+# (the digest of its diff against HEAD, binary files included, and of its untracked files),
+# DIR (where the image holds it).
 stamp_of() {
-  local dir=$1 at=$2 sha branch dirty=0 diff=""
-  sha="$(git -C "$dir" rev-parse HEAD)"
-  branch="$(git -C "$dir" rev-parse --abbrev-ref HEAD)"
-  if [ -n "$(git -C "$dir" status --porcelain)" ]; then
+  local dir=$1 at=$2 top sha branch dirty=0 diff=""
+  top="$(git -C "$dir" rev-parse --show-toplevel)"
+  sha="$(git -C "$top" rev-parse HEAD)"
+  branch="$(git -C "$top" rev-parse --abbrev-ref HEAD)"
+  if is_dirty "$top"; then
     dirty=1
-    diff="$({ git -C "$dir" diff HEAD; git -C "$dir" ls-files --others --exclude-standard -z | (cd "$dir" && xargs -0 -r sha256sum); } | sha256sum | cut -d' ' -f1)"
+    diff="$({ git -C "$top" diff --binary --no-ext-diff --no-color --ignore-submodules=none HEAD; untracked_digests "$top"; } | sha256sum | cut -d' ' -f1)"
   fi
   printf 'SHA=%s\nBRANCH=%s\nDIRTY=%s\nDIFF=%s\nDIR=%s\n' "$sha" "$branch" "$dirty" "$diff" "$at"
 }
 
-# The short sha of the checkout holding <dir>, `-dirty` for a dirty tree.
+# The stamp file <file> handed by --stamp, as `kit stamp --full` prints it, with DIR <at>; the
+# build refused where a key lacks or appears twice, a key is no stamp's, or a value is not of
+# its form.
+handed_stamp() {
+  local file=$1 at=$2 key value sha="" branch="" dirty="" diff="" seen=" "
+  [ -f "$file" ] || die "--stamp $file: no such file"
+  while IFS='=' read -r key value; do
+    [ -n "$key" ] || continue
+    case "$key" in
+      SHA) sha=$value ;; BRANCH) branch=$value ;; DIRTY) dirty=$value ;; DIFF) diff=$value ;;
+      *) die "--stamp $file: $key is no key of a stamp (SHA, BRANCH, DIRTY, DIFF)" ;;
+    esac
+    [[ "$seen" != *" $key "* ]] || die "--stamp $file: $key twice"
+    seen+="$key "
+  done < "$file"
+  for key in SHA BRANCH DIRTY DIFF; do [[ "$seen" == *" $key "* ]] || die "--stamp $file: no $key"; done
+  [[ "$sha" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || die "--stamp $file: SHA=$sha is no commit"
+  [[ ( "$dirty" == 0 && -z "$diff" ) || ( "$dirty" == 1 && "$diff" =~ ^[0-9a-f]{64}$ ) ]] \
+    || die "--stamp $file: DIRTY=$dirty and DIFF=$diff do not agree (0 and none, or 1 and a digest)"
+  printf 'SHA=%s\nBRANCH=%s\nDIRTY=%s\nDIFF=%s\nDIR=%s\n' "$sha" "$branch" "$dirty" "$diff" "$at"
+}
+
+# The stamp the image of the checkout holding <dir> states, DIR <at>: the one --stamp hands
+# where it is given, else the checkout's as it stands.
+image_stamp_of() {
+  local dir=$1 at=$2
+  if [ -n "$stamp" ]; then handed_stamp "$stamp" "$at"; else stamp_of "$dir" "$at"; fi
+}
+
+# The SHA, DIRTY and DIFF of the stamp file <file> as the docker build flags of the labels
+# org.siprig.<role>.commit, .dirty and .diff, in LABELS.
+label_flags() {
+  local role=$1 file=$2 key value
+  LABELS=()
+  while IFS='=' read -r key value; do
+    case "$key" in
+      SHA) LABELS+=(--label "org.siprig.$role.commit=$value") ;;
+      DIRTY) LABELS+=(--label "org.siprig.$role.dirty=$value") ;;
+      DIFF) LABELS+=(--label "org.siprig.$role.diff=$value") ;;
+    esac
+  done < "$file"
+}
+
+# The short sha of the checkout holding <dir>, `-dirty` for a dirty tree; of the commit and the
+# dirty flag the stamp file <handed> states, where one is named.
 tag_of() {
-  local dir=$1 sha
-  sha="$(git -C "$dir" rev-parse --short HEAD)"
-  [ -z "$(git -C "$dir" status --porcelain)" ] || sha="$sha-dirty"
+  local dir=$1 handed=${2:-} sha dirty=0
+  if [ -n "$handed" ]; then
+    sha="$(handed_stamp "$handed" "" | sed -n 's/^SHA=//p')"
+    sha="$(git -C "$dir" rev-parse --short "$sha" 2>/dev/null || echo "${sha:0:12}")"
+    [ "$(handed_stamp "$handed" "" | sed -n 's/^DIRTY=//p')" = 0 ] || dirty=1
+  else
+    sha="$(git -C "$dir" rev-parse --short HEAD)"
+    ! is_dirty "$(git -C "$dir" rev-parse --show-toplevel)" || dirty=1
+  fi
+  [ "$dirty" = 0 ] || sha="$sha-dirty"
   echo "$sha"
 }
 
@@ -72,34 +184,41 @@ value_of() {
 verb="${1:-}"; [ -n "$verb" ] || usage; shift
 dir=""
 case "$verb" in
-  pack | tar) dir="${1:-}"; [ -n "$dir" ] || usage; shift ;;
+  pack | tar | stamp) dir="${1:-}"; [ -n "$dir" ] || usage; shift ;;
   base) ;;
   -h | --help) usage ;;
   *) echo "kit: unknown verb $verb" >&2; usage ;;
 esac
-tag=""; base=""; out="$WORK/out"
+tag=""; base=""; out="$WORK/out"; stamp=""; full=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag) tag="$(value_of "$@")"; shift 2 ;;
     --base) base="$(value_of "$@")"; shift 2 ;;
     --out) out="$(value_of "$@")"; shift 2 ;;
+    --stamp) stamp="$(value_of "$@")"; shift 2 ;;
+    --full) full=1; shift ;;
     -h | --help) usage ;;
     *) echo "kit: unknown argument $1" >&2; usage ;;
   esac
 done
 [ -z "$tag" ] || [[ "$tag" =~ $TAG_FORM ]] || die "--tag $tag is no image tag (letters, digits, _ . -)"
+[ "$full" = 0 ] || [ "$verb" = stamp ] || die "--full is an option of kit stamp"
+[ -z "$stamp" ] || [ "$verb" != stamp ] || die "--stamp is an option of kit base, pack and tar"
+[ -z "$stamp" ] || handed_stamp "$stamp" "" > /dev/null
 
 build_base() {
   local commit
-  commit="$(tag_of "$ROOT")"
+  commit="$(tag_of "$ROOT" "$stamp")"
   [ -n "$tag" ] || tag="$commit"
   mkdir -p "$WORK/base-stamp"
-  stamp_of "$ROOT" /opt/siprig > "$WORK/base-stamp/siprig.env"
+  image_stamp_of "$ROOT" /opt/siprig > "$WORK/base-stamp/siprig.env"
+  label_flags base "$WORK/base-stamp/siprig.env"
   echo "kit: building siprig:$tag" >&2
   docker build -f "$KIT/Dockerfile" \
     --build-context "stamp=$WORK/base-stamp" \
     --build-arg "SIPRIG_BUILD_COMMIT=$commit" \
     --resource "memory=$BUILD_MEMORY" \
+    "${LABELS[@]}" \
     -t "siprig:$tag" "$ROOT"
 }
 
@@ -133,7 +252,7 @@ build_pack() {
   read_pack "$staging/pack"
   if [ -z "$tag" ]; then
     git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$dir is in no git checkout: name the image's --tag"
-    tag="$(tag_of "$dir")"
+    tag="$(tag_of "$dir" "$stamp")"
   fi
   [ -n "$base" ] || base="siprig:$(tag_of "$ROOT")"
   docker image inspect "$base" >/dev/null 2>&1 || die "no base image $base: \`kit base\` builds it, or name one with --base"
@@ -144,8 +263,10 @@ build_pack() {
   staging=""
   mkdir -p "$stage/stamp" "$stage/binaries"
   [ -z "$BINARIES" ] || cp -RL --preserve=mode,timestamps "$BINARIES/." "$stage/binaries/"
-  if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    stamp_of "$dir" /opt/siprig/pack > "$stage/stamp/$COMPONENT.env"
+  LABELS=()
+  if [ -n "$stamp" ] || git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    image_stamp_of "$dir" /opt/siprig/pack > "$stage/stamp/$COMPONENT.env"
+    label_flags pack "$stage/stamp/$COMPONENT.env"
   fi
   "$KIT/render-wrapper" "$WRAPPER" "$IMAGE:$tag" > "$stage/wrapper"
   chmod +x "$stage/wrapper"
@@ -157,12 +278,23 @@ build_pack() {
     --build-arg "NAME=$NAME" \
     --build-arg "WRAPPER=$WRAPPER" \
     --build-arg "COMPONENT=$COMPONENT" \
+    "${LABELS[@]}" \
     -t "$IMAGE:$tag" "$stage"
+}
+
+# The SHA, DIRTY and DIFF lines of the checkout holding $dir, the values an image built from it
+# labels; with --full its BRANCH line too, after SHA, the form --stamp takes.
+print_stamp() {
+  local keys='SHA|DIRTY|DIFF'
+  git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$dir is in no git checkout"
+  [ "$full" = 0 ] || keys='SHA|BRANCH|DIRTY|DIFF'
+  stamp_of "$dir" "" | grep -E "^($keys)="
 }
 
 case "$verb" in
   base) build_base ;;
   pack) build_pack ;;
+  stamp) print_stamp ;;
   tar)
     build_pack
     mkdir -p "$out"

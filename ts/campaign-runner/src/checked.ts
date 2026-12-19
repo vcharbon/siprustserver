@@ -36,7 +36,14 @@ export const CLEANUP_GATE: Checked = {
 }
 
 /** The RFC audit: no finding of the cell's wire gates it. */
-export const RFC_GATE: Checked = { step: null, anchor: "rfc", field: "*", op: "audit", expected: "no gating finding" }
+export const RFC_GATE: Checked = {
+  step: null,
+  anchor: "rfc",
+  field: "*",
+  op: "audit",
+  expected: "no gating finding",
+  line: "rfc-audit"
+}
 
 /** `text` with each `${num:<identity>:<form>}` bound to the identity's number and each leg address named. */
 const bound = (document: unknown, text: string): string => {

@@ -66,6 +66,24 @@ describe.skipIf(process.env["TOOLCHAIN_TEST_SKIP"] === "1")("the fixture source'
   })
 })
 
+describe.skipIf(process.env["TOOLCHAIN_TEST_SKIP"] === "1")("a case asking for media", () => {
+  it("passes the pivot schema lint with no error, its streams included", async () => {
+    const cell = defineBasicCase({
+      title: "alice talks to bob",
+      shape: "basic_call",
+      caller: "sip:alice@atlanta.example.com",
+      callee: "sip:bob@biloxi.example.com",
+      final: [],
+      planes: ["signalling", "media"]
+    })
+    expect(cell.document.media?.streams.length).toBe(4)
+    const scenario = path.join(dir, `${cell.id}.json`)
+    fs.writeFileSync(scenario, Pivot.emitPivot(cell.document))
+    const errors = (await diagnosticsOf(scenario)).filter((d) => d.startsWith("error "))
+    expect(errors).toEqual([])
+  })
+})
+
 describe.skipIf(process.env["TOOLCHAIN_TEST_SKIP"] === "1")("a case stating an operation step", () => {
   it("passes the pivot schema lint with no error at each point of each shape", async () => {
     const parties = { caller: "sip:alice@atlanta.example.com", callee: "sip:bob@biloxi.example.com", final: [] }

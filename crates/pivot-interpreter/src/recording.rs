@@ -18,6 +18,8 @@ use std::sync::{Arc, Mutex};
 use pivot_schema::bundle::{Dir, RecordedMessage};
 use sip_message::SipParser;
 
+use crate::tap::LegTap;
+
 /// One datagram as its recorder states it, before the leg numbers it: `seq` is
 /// the log's to assign, never a caller's.
 struct Entry<'a> {
@@ -43,6 +45,9 @@ struct Log {
 pub struct Recording {
     log: Arc<Mutex<Log>>,
     reader: Arc<dyn SipParser + Send + Sync>,
+    /// The lane's tap, told each datagram and each step's match as the
+    /// recording takes it.
+    tap: Option<Arc<dyn LegTap>>,
 }
 
 impl std::fmt::Debug for Recording {
@@ -54,7 +59,15 @@ impl std::fmt::Debug for Recording {
 impl Recording {
     /// An empty recording whose messages `reader` reads.
     pub fn new(reader: Arc<dyn SipParser + Send + Sync>) -> Self {
-        Recording { log: Arc::default(), reader }
+        Recording { log: Arc::default(), reader, tap: None }
+    }
+
+    /// This recording, telling `tap` each datagram it takes and each step it
+    /// attributes, where the lane has one.
+    #[must_use]
+    pub fn with_tap(mut self, tap: Option<Arc<dyn LegTap>>) -> Self {
+        self.tap = tap;
+        self
     }
 
     /// The reader of every message this recording holds.
@@ -121,6 +134,12 @@ impl Recording {
     }
 
     fn push_entry(&self, leg: &str, entry: Entry<'_>) {
+        if let Some(tap) = &self.tap {
+            tap.datagram(leg, entry.dir, &entry.wire);
+            if let Some(step) = entry.step {
+                tap.step(leg, step);
+            }
+        }
         let mut log =
             self.log.lock().expect("the recording lock is never poisoned by a panic while held");
         let entries = log.by_leg.entry(leg.to_string()).or_default();
@@ -144,11 +163,17 @@ impl Recording {
     /// claims it is only known after it was recorded (an expect matches the
     /// datagram the receive loop had to record first).
     pub fn attribute(&self, leg: &str, seq: u64, step: &str) {
-        let mut log = self.log.lock().expect("the recording lock outlives its critical sections");
-        if let Some(entry) =
-            log.by_leg.get_mut(leg).and_then(|l| l.iter_mut().find(|m| m.seq == seq))
         {
-            entry.step = Some(step.to_string());
+            let mut log =
+                self.log.lock().expect("the recording lock outlives its critical sections");
+            if let Some(entry) =
+                log.by_leg.get_mut(leg).and_then(|l| l.iter_mut().find(|m| m.seq == seq))
+            {
+                entry.step = Some(step.to_string());
+            }
+        }
+        if let Some(tap) = &self.tap {
+            tap.step(leg, step);
         }
     }
 
@@ -297,5 +322,39 @@ mod tests {
         let second: RecordedMessage = serde_json::from_str(lines[1]).unwrap();
         assert_eq!(second.note.as_deref(), Some("absorbed repeat"));
         assert_eq!(second.step, None, "an unclaimed datagram is recorded, not dropped");
+    }
+
+    /// What a tap was told, in order.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<String>>);
+
+    impl LegTap for Told {
+        fn datagram(&self, leg: &str, dir: Dir, wire: &[u8]) {
+            let wire = String::from_utf8_lossy(wire);
+            self.0.lock().unwrap().push(format!("{leg} {dir:?} {}", wire.trim_end()));
+        }
+
+        fn step(&self, leg: &str, step: &str) {
+            self.0.lock().unwrap().push(format!("{leg} step {step}"));
+        }
+    }
+
+    /// The tap hears every datagram as it is recorded, a send's step with
+    /// it, an expect's step when the arrival is attributed to it, and a
+    /// repeat as a datagram of its own.
+    #[test]
+    fn the_tap_is_told_each_datagram_and_each_step_as_the_recording_takes_it() {
+        let told = Arc::new(Told::default());
+        let tap: Arc<dyn LegTap> = told.clone();
+        let rec = Recording::new(Arc::new(sip_message::CustomParser::built())).with_tap(Some(tap));
+        rec.push("A", Dir::Out, 0, "INVITE\r\n", Some("s1"), None);
+        rec.push("B", Dir::In, 10, "INVITE\r\n", None, None);
+        let seq = rec.last_seq("B").expect("just recorded");
+        rec.attribute("B", seq, "s2");
+        rec.push_repeat("A", Dir::Out, 500, "INVITE\r\n", Some("s1"), None);
+        assert_eq!(
+            *told.0.lock().unwrap(),
+            ["A Out INVITE", "A step s1", "B In INVITE", "B step s2", "A Out INVITE", "A step s1",]
+        );
     }
 }

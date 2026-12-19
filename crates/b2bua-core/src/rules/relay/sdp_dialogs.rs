@@ -8,6 +8,7 @@
 use call::{Call, Dialog, DialogId, DialogSdpSession, Leg, LegState};
 use sip_message::Method;
 
+use super::owned_origin::next_owned_origin_on;
 use super::sdp_role::Rides;
 use super::sdp_session::{continue_on_leg, leg_mut, leg_ref, Author, Leaving};
 use crate::config::SdpFormPolicy;
@@ -134,8 +135,9 @@ pub fn next_origin_on(leg: &Leg, dialog: &Dialog) -> Option<String> {
 }
 
 /// For each re-INVITE `call` sent and holds on a dialog of its legs, the
-/// branch of its client transaction and [`next_origin_on`] that dialog: the
-/// origin an answer composed for its 2xx once the call is released states. A
+/// branch of its client transaction and the origin an answer composed for
+/// its 2xx once the call is released states: the one this stack owns there
+/// one up ([`next_owned_origin_on`]), else [`next_origin_on`] that dialog. A
 /// dialling INVITE's record names no transaction, its dialog holding no
 /// session of this stack's yet.
 pub fn sent_reinvite_origins(call: &Call) -> Vec<(String, String)> {
@@ -143,7 +145,9 @@ pub fn sent_reinvite_origins(call: &Call) -> Vec<(String, String)> {
     legs.flat_map(|leg| leg.dialogs.iter().map(move |dialog| (leg, dialog)))
         .filter_map(|(leg, dialog)| {
             let sent = dialog.sent_invite.as_ref()?.sent.as_ref()?;
-            Some((sent.branch.clone(), next_origin_on(leg, dialog)?))
+            let origin =
+                next_owned_origin_on(leg, dialog).or_else(|| next_origin_on(leg, dialog))?;
+            Some((sent.branch.clone(), origin))
         })
         .collect()
 }

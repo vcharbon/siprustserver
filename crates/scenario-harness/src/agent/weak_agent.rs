@@ -14,6 +14,7 @@ use super::ids::Ids;
 use super::party::Party;
 use super::rr_fold::RecordRouteFold;
 use super::step::{StepCounter, StepError};
+use super::voice::AgentVoice;
 use super::Agent;
 use crate::absorption::{Absorption, TwoXxAcks};
 use crate::decoration::Decoration;
@@ -37,6 +38,7 @@ pub(crate) struct WeakAgent {
     answers_as: Party,
     advertised: Arc<Mutex<Option<SocketAddr>>>,
     arrivals: Option<Clock>,
+    voice: AgentVoice,
     decoration: Arc<Mutex<Decoration>>,
     contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
 }
@@ -60,6 +62,7 @@ impl WeakAgent {
             answers_as: self.answers_as,
             advertised: self.advertised.clone(),
             arrivals: self.arrivals.clone(),
+            voice: self.voice.clone(),
             decoration: self.decoration.clone(),
             contact_form: self.contact_form.clone(),
         })
@@ -85,6 +88,7 @@ impl Agent {
             answers_as: self.answers_as,
             advertised: self.advertised.clone(),
             arrivals: self.arrivals.clone(),
+            voice: self.voice.clone(),
             decoration: self.decoration.clone(),
             contact_form: self.contact_form.clone(),
         }

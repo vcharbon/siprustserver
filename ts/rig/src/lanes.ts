@@ -1,7 +1,8 @@
 /**
  * The lanes of one root (ADR-0060 appendix §11): every `lanes/<id>.toml` of
  * it, each with the parts it names read from `targets/<kind>/<name>.toml` of
- * the same root and validated against the rig path's `parts/<kind>.schema.json`,
+ * the same root, their strings' `${VAR}` references read from the environment
+ * the load states (`expand.ts`), and validated against the rig path's `parts/<kind>.schema.json`,
  * the operations it binds resolved on the path, and its capabilities.
  *
  * Loading refuses, naming the file: a lane file that does not hold
@@ -11,7 +12,9 @@
  * whose parts the lane lacks, or with a parameter its manifest does not
  * declare or of another type, and a check it states it does not make
  * (`[not_checked]`) that no collector, judge or in-process gate of the rig
- * answers ({@link answerableOf}). {@link sharedOf} refuses a job whose lanes
+ * answers ({@link answerableOf}). A part whose string refers to a variable the
+ * environment leaves unset or empty holds out the lanes naming it, and no
+ * other. {@link sharedOf} refuses a job whose lanes
  * name different files of a kind its schema declares shared.
  */
 import { Verification } from "@sip/contracts"
@@ -22,6 +25,7 @@ import * as Schema from "effect/Schema"
 import * as path from "node:path"
 import * as Capability from "./capability.js"
 import * as Collection from "./collection.js"
+import type * as Expand from "./expand.js"
 import * as Collector from "./collector.js"
 import * as Lane from "./lane.js"
 import { Name, type ParamValue, type Refusal, refuse } from "./manifest-file.js"
@@ -183,16 +187,35 @@ const operationsOf = (rig: RigPath.RigPath, file: string, lane: Lane.LaneFile, p
   return Result.succeed({ bound, params })
 }
 
+/** A lane held out of a root's lanes: one of its parts refers to a variable the environment leaves unset or empty, which `refusal` names. */
+export interface Unloaded {
+  readonly id: string
+  readonly file: string
+  readonly refusal: Refusal
+}
+
+/** The lanes of a root: those loaded, and those held out for a variable the environment leaves unset or empty. */
+export interface Root {
+  readonly lanes: ReadonlyArray<Loaded>
+  readonly unloaded: ReadonlyArray<Unloaded>
+}
+
+/** A part refused for a fault of its files, which refuses every lane of the root. */
+const faultOf = (refusal: Refusal): Part.Unread => ({ refusal, unset: false })
+
 /**
- * Every lane of `root`, by `order`, then id; the first file at fault refuses
- * them all. `inProcess` names the lines the pack's lanes answer in process
- * beside the call, which a lane may state it does not make.
+ * Every lane of `root`, by `order`, then id, its parts' `${VAR}` references read from `env`. A
+ * lane one of whose parts refers to a variable `env` leaves unset or empty, its other parts
+ * read, is held out ({@link Unloaded}), so that it refuses only a run that asks for it; the
+ * first file at fault in any other way refuses them all. `inProcess` names the lines the
+ * pack's lanes answer in process beside the call, which a lane may state it does not make.
  */
 export const load = (
   rig: RigPath.RigPath,
   root: string,
+  env: Expand.Env,
   inProcess: ReadonlyArray<string> = []
-): Effect.Effect<ReadonlyArray<Loaded>, Refusal, FileSystem.FileSystem> =>
+): Effect.Effect<Root, Refusal, FileSystem.FileSystem> =>
   Effect.gen(function*() {
     const answerable = answerableOf(rig, inProcess)
     const fs = yield* FileSystem.FileSystem
@@ -201,26 +224,38 @@ export const load = (
     const partOf = (lane: string, kind: string, name: string) =>
       Effect.gen(function*() {
         const schema = rig.parts.get(kind)
-        if (schema === undefined) return yield* Effect.fail(refuse([lane], `parts.${kind}: no part schema ${kind}${RigPath.PART_SUFFIX} on the path`))
+        if (schema === undefined) {
+          return yield* Effect.fail(faultOf(refuse([lane], `parts.${kind}: no part schema ${kind}${RigPath.PART_SUFFIX} on the path`)))
+        }
         const file = Part.fileOf(root, kind, name)
         const known = read.get(file)
         if (known !== undefined) return [schema.reads, known] as const
         if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false)))) {
-          return yield* Effect.fail(refuse([lane], `parts.${kind}: no part file ${file}`))
+          return yield* Effect.fail(faultOf(refuse([lane], `parts.${kind}: no part file ${file}`)))
         }
-        const value = Part.parse(schema.reads, file, yield* readText(file))
+        const text = yield* readText(file).pipe(Effect.mapError(faultOf))
+        const value = Part.parse(schema.reads, file, text, env)
         if (Result.isFailure(value)) return yield* Effect.fail(value.failure)
         const part: Part.Part = { kind, name, file, value: value.success }
         read.set(file, part)
         return [schema.reads, part] as const
       })
     const loaded: Array<Loaded> = []
+    const unloaded: Array<Unloaded> = []
     for (const id of yield* idsOf(dir)) {
       const file = path.join(dir, `${id}.toml`)
       if (!Schema.is(Name)(id)) return yield* Effect.fail(refuse([file], "a lane id is lower-case letters, digits and dashes"))
       const lane = Lane.parse(file, yield* readText(file))
       if (Result.isFailure(lane)) return yield* Effect.fail(lane.failure)
-      const named = yield* Effect.forEach(Object.entries(lane.success.parts ?? {}), ([kind, name]) => partOf(file, kind, name))
+      const results = yield* Effect.forEach(Object.entries(lane.success.parts ?? {}), ([kind, name]) => Effect.result(partOf(file, kind, name)))
+      const unread = results.filter(Result.isFailure).map((result) => result.failure)
+      const faulty = unread.find((one) => !one.unset)
+      if (faulty !== undefined) return yield* Effect.fail(faulty.refusal)
+      if (unread[0] !== undefined) {
+        unloaded.push({ id, file, refusal: unread[0].refusal })
+        continue
+      }
+      const named = results.filter(Result.isSuccess).map((result) => result.success)
       const parts = new Map(named.map(([, part]) => [part.kind, part] as const))
       const operations = operationsOf(rig, file, lane.success, parts)
       if (Result.isFailure(operations)) return yield* Effect.fail(operations.failure)
@@ -238,7 +273,7 @@ export const load = (
       })
     }
     const orderOf = (lane: Loaded) => lane.lane.order ?? Number.MAX_SAFE_INTEGER
-    return loaded.sort((a, b) => orderOf(a) - orderOf(b) || a.id.localeCompare(b.id))
+    return { lanes: loaded.sort((a, b) => orderOf(a) - orderOf(b) || a.id.localeCompare(b.id)), unloaded } satisfies Root
   })
 
 /** The part kinds the schemas of `rig` declare shared (`part.ts`), sorted. */

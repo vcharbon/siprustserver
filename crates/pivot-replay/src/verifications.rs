@@ -14,10 +14,18 @@
 //!   its own;
 //! - a lane's known bug ([`RunVerdict::waived`]) is a `waived` failure of the
 //!   line its finding belongs to, an informative check one marked
-//!   `informative`: neither decides the cell.
+//!   `informative`: neither decides the cell;
+//! - `claim`, the interpreter's, one per leg claimed by arrival order in place
+//!   of its position claim ([`RunVerdict::arrival_claims`]): an informative
+//!   pass where the system dialled the user the capture shows, a failure
+//!   naming both users where it did not;
+//! - a cell that replayed media (`media.json`, [`crate::media::report`]):
+//!   `media`, failing on each stream cut or lost past the failing threshold,
+//!   then its informative figures.
 //!
 //! A failing line's detail names the verdict failures charged to it
-//! (`failures`, their indices in `verdict.json`). The file is rewritten from
+//! (`failures`, their indices in `verdict.json`); the `media` line's, on a
+//! pass as on a failure, sums the cell's media up (`media`). The file is rewritten from
 //! the verdict on every [`crate::verdict::write`], so it never states a
 //! failure the verdict lost nor misses one it gained; how the lane stands on
 //! each gate is read back off the lines the file already holds.
@@ -25,9 +33,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use pivot_schema::bundle::{Failure as Finding, RunVerdict, VerdictStatus};
+use pivot_schema::bundle::{ArrivalClaim, Failure as Finding, RunVerdict, VerdictStatus};
 use serde::{Deserialize, Serialize};
 
+use crate::media::summary::MediaSummary;
 use crate::Failure;
 
 /// The bundle file holding a cell's lines.
@@ -36,7 +45,10 @@ pub const FILE: &str = "verifications.json";
 /// The interpreter's line: the call as the document states it.
 pub const CALL: &str = "call";
 
-/// The source of the `call` line.
+/// The interpreter's line of a leg claimed by arrival in place of its position claim.
+pub const CLAIM: &str = "claim";
+
+/// The source of the `call` and `claim` lines.
 const INTERPRETER: &str = "interpreter";
 
 /// One gate a product registers: its line's name and source, and which
@@ -74,8 +86,12 @@ impl Gates {
         self.gates.iter().map(|gate| gate.name)
     }
 
-    /// The line `failure` belongs to: the first gate that charges it, else the call.
+    /// The line `failure` belongs to: `media` for a stream's media lost or
+    /// unaccounted, the first gate that charges it, else the call.
     pub fn line_of(&self, failure: &Finding) -> &'static str {
+        if crate::media::report::is_media(failure) {
+            return crate::media::report::MEDIA;
+        }
         self.gates.iter().find(|gate| (gate.charges)(failure)).map_or(CALL, |gate| gate.name)
     }
 
@@ -140,6 +156,9 @@ pub struct Detail {
     /// The indices in `verdict.json`'s `failures` of the failures charged to the line.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<usize>,
+    /// The cell's media summed up, on its deciding `media` line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaSummary>,
 }
 
 /// One verification line, as `@sip/contracts` `Verification` reads it.
@@ -202,6 +221,7 @@ impl Writer<'_> {
             seen,
             side,
             failures: at.into_iter().collect(),
+            media: None,
         }
     }
 
@@ -315,13 +335,54 @@ impl Writer<'_> {
                 )
             },
         ));
+        lines.extend(verdict.arrival_claims.iter().map(|claim| arrival_line(verdict, claim)));
         lines
+    }
+}
+
+/// The `claim` line of one leg claimed by arrival in place of its position
+/// claim: what the capture shows against what the system dialled, and where
+/// they differ the verdict failure that says so.
+fn arrival_line(verdict: &RunVerdict, claim: &ArrivalClaim) -> Line {
+    let agrees = claim.agrees();
+    let ArrivalClaim { leg, captured, dialled, .. } = claim;
+    let message = if agrees {
+        format!(
+            "leg {leg} claimed by arrival order, dialled at user {dialled:?} as the capture shows"
+        )
+    } else {
+        format!(
+            "leg {leg} claimed by arrival order, dialled at user {dialled:?}: the capture shows {captured:?}"
+        )
+    };
+    let failures = verdict
+        .failures
+        .iter()
+        .position(|failure| {
+            matches!(failure, Finding::DialledUserDiffers { leg: failed, .. } if failed == leg)
+        })
+        .into_iter()
+        .collect();
+    Line {
+        name: CLAIM.into(),
+        source: INTERPRETER.into(),
+        answer: if agrees { Answer::Pass } else { Answer::Fail },
+        message: Some(message),
+        detail: Some(Detail {
+            expected: Some(captured.clone()),
+            seen: Some(dialled.clone()),
+            failures,
+            ..Detail::default()
+        }),
+        informative: agrees,
+        waived: false,
     }
 }
 
 /// The lines of `verdict` under `gates`: `call` first, then each gate of
 /// `standings` or charged in table order, the reference line where it stands
-/// unchecked, then the waived and informative findings.
+/// unchecked, the waived and informative findings, then each leg claimed by
+/// arrival in place of its position claim.
 pub fn lines_of(
     verdict: &RunVerdict,
     standings: &BTreeMap<String, Standing>,
@@ -364,7 +425,9 @@ fn write(
     standings: &BTreeMap<String, Standing>,
     gates: &Gates,
 ) -> Result<(), Failure> {
-    let text = serde_json::to_string_pretty(&lines_of(verdict, standings, gates))
+    let mut lines = lines_of(verdict, standings, gates);
+    lines.extend(crate::media::report::lines_in(out_dir, verdict));
+    let text = serde_json::to_string_pretty(&lines)
         .map_err(|e| Failure::Environment(format!("serialize {FILE}: {e}")))?;
     std::fs::write(out_dir.join(FILE), text + "\n")
         .map_err(|e| Failure::Environment(format!("write {FILE}: {e}")))

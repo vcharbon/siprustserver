@@ -153,6 +153,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         messages: _,
         sdp_session,
         sdp_facts,
+        home,
     } = a;
     *leg_id == b.leg_id
         && *call_id == b.call_id
@@ -173,6 +174,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         && *adopted == b.adopted
         && *sdp_session == b.sdp_session
         && *sdp_facts == b.sdp_facts
+        && *home == b.home
 }
 
 fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
@@ -246,6 +248,7 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         source_to,
         cancelled,
         cancel_relayed,
+        cancel_image,
         offered_100rel,
         offered,
         offer_crossed,
@@ -268,6 +271,7 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         && *source_to == b.source_to
         && *cancelled == b.cancelled
         && *cancel_relayed == b.cancel_relayed
+        && *cancel_image == b.cancel_image
         && *offered_100rel == b.offered_100rel
         && *offered == b.offered
         && *offer_crossed == b.offer_crossed
@@ -296,6 +300,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         ended_at_timer_b,
         retries_left,
         retry_of,
+        kept_unsent,
     } = a;
     let same_2xx = |x: &Unacked2xx, y: &Unacked2xx| {
         let Unacked2xx { dialog_tag, cseq, emission } = x;
@@ -316,6 +321,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         && *ended_at_timer_b == b.ended_at_timer_b
         && *retries_left == b.retries_left
         && *retry_of == b.retry_of
+        && *kept_unsent == b.kept_unsent
 }
 
 /// An earlier ACK, its 2xx's copy count and last re-ACKed copy left out

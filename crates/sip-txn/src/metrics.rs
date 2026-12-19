@@ -158,9 +158,15 @@ pub(crate) struct MetricsInner {
     pub call_attach_refused: AtomicU64,
     /// Outbound sends the socket refused for a reason other than a full send
     /// buffer (counted by the endpoint as would-block): ENOBUFS, a filter's
-    /// EPERM, an unreachable peer. Swallowed so a send error never aborts the
-    /// owner.
+    /// EPERM, an unreachable peer; and sends from a home the layer does not
+    /// serve. Swallowed so a send error never aborts the owner.
     pub send_errors: AtomicU64,
+    /// Responses dropped because they arrived on another home than the one
+    /// their client transaction sent its request from (counter).
+    pub responses_off_home: AtomicU64,
+    /// Copies of a request dropped because they arrived on another home than
+    /// the one their server transaction's request arrived on (counter).
+    pub copies_off_home: AtomicU64,
     /// Call-IDs that passed their message budget and were muted (counter).
     pub message_budget_trips: AtomicU64,
     /// Datagrams of a new Call-ID a full map with no idle Call-ID left
@@ -216,6 +222,8 @@ impl MetricsInner {
             released_unanswered_invites_answered: AtomicU64::new(0),
             call_attach_refused: AtomicU64::new(0),
             send_errors: AtomicU64::new(0),
+            responses_off_home: AtomicU64::new(0),
+            copies_off_home: AtomicU64::new(0),
             message_budget_trips: AtomicU64::new(0),
             message_budget_uncounted: AtomicU64::new(0),
             muted_in: AtomicU64::new(0),
@@ -231,6 +239,11 @@ impl MetricsInner {
             self.send_errors.fetch_add(1, Ordering::Relaxed);
         }
     }
+
+    /// Count a send from a home the layer does not serve, which sent nothing.
+    pub(crate) fn count_unserved_send(&self) {
+        self.send_errors.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Cloneable read handle over the live transaction-layer atomics.
@@ -242,9 +255,10 @@ pub struct TransactionMetrics {
     events_tx: mpsc::Sender<TransactionEvent>,
     /// The entry stamps of the events in that queue.
     ages: Arc<EventAges>,
-    /// The endpoint the owner reads, for its inbound queue's wait. Weak: the
-    /// owner alone keeps the endpoint, which closes with it.
-    inbound: Weak<dyn UdpEndpoint>,
+    /// The endpoint of each home the owner reads, one per home since each
+    /// holds its own inbound queue, for that queue's wait. Weak: the owner
+    /// alone keeps them, so aborting it closes them.
+    inbound: Vec<Weak<dyn UdpEndpoint>>,
     /// The node's shared refusals the layer answers from, which count the
     /// copies of refused INVITEs they absorb.
     refusals: Option<InviteRefusals>,
@@ -254,7 +268,7 @@ impl TransactionMetrics {
     pub(crate) fn new(
         inner: Arc<MetricsInner>,
         events_tx: mpsc::Sender<TransactionEvent>,
-        (ages, inbound): (Arc<EventAges>, Weak<dyn UdpEndpoint>),
+        (ages, inbound): (Arc<EventAges>, Vec<Weak<dyn UdpEndpoint>>),
         refusals: Option<InviteRefusals>,
     ) -> Self {
         Self { inner, events_tx, ages, inbound, refusals }
@@ -292,11 +306,17 @@ impl TransactionMetrics {
         self.ages.oldest()
     }
 
-    /// How long the oldest datagram in the layer's inbound queue has waited
-    /// for the owner, read now; zero while that queue is empty, and once the
-    /// owner is gone. An owner that takes nothing still reads it grow.
+    /// How long the oldest datagram in the layer's inbound queues, one per
+    /// home, has waited for the owner, read now; zero while they are empty,
+    /// and once the owner is gone. An owner that takes nothing still reads it
+    /// grow.
     pub fn inbound_queue_delay(&self) -> Duration {
-        self.inbound.upgrade().map_or(Duration::ZERO, |endpoint| endpoint.queue_wait())
+        self.inbound
+            .iter()
+            .filter_map(Weak::upgrade)
+            .map(|endpoint| endpoint.queue_wait())
+            .max()
+            .unwrap_or(Duration::ZERO)
     }
 
     /// Out-of-dialog OPTIONS the full keepalive lane dropped (counter).
@@ -486,9 +506,25 @@ impl TransactionMetrics {
         self.inner.call_attach_refused.load(Ordering::Relaxed)
     }
 
-    /// Outbound sends the socket refused, a full send buffer aside (counter).
+    /// Outbound sends the socket refused, a full send buffer aside, and sends
+    /// from a home the layer does not serve (counter).
     pub fn send_errors(&self) -> u64 {
         self.inner.send_errors.load(Ordering::Relaxed)
+    }
+
+    /// Responses dropped because they arrived on another home than their
+    /// client transaction's (counter): a response reaches the address its
+    /// top Via names (RFC 3261 §18.1.2), the home the request left from.
+    pub fn responses_off_home(&self) -> u64 {
+        self.inner.responses_off_home.load(Ordering::Relaxed)
+    }
+
+    /// Copies of a request dropped because they arrived on another home than
+    /// their server transaction's (counter): a copy from another network is
+    /// not answered, nor does it spend its transaction's copy schedule
+    /// (ADR-0079).
+    pub fn copies_off_home(&self) -> u64 {
+        self.inner.copies_off_home.load(Ordering::Relaxed)
     }
 }
 

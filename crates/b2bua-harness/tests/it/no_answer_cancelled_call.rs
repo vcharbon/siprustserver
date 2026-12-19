@@ -61,6 +61,7 @@ fn failover_capable_decision(port: u16, consults: Arc<AtomicUsize>) -> Arc<dyn C
             .on_failure(move |_req| {
                 consults.fetch_add(1, Ordering::SeqCst);
                 CallTreatment::Reject(RejectDecision {
+                    failed_peer_headers: Default::default(),
                     reject_code: 480,
                     reject_reason: Some("Temporarily Unavailable".into()),
                     update_headers: None,
@@ -341,6 +342,7 @@ async fn invite_transaction_timeout_on_a_caller_cancelled_call_is_inert() {
             .on_failure(move |_req| {
                 consults_in.fetch_add(1, Ordering::SeqCst);
                 CallTreatment::Reject(RejectDecision {
+                    failed_peer_headers: Default::default(),
                     reject_code: 480,
                     reject_reason: Some("Temporarily Unavailable".into()),
                     update_headers: None,

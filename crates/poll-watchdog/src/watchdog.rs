@@ -267,6 +267,10 @@ fn watch_slots(shared: &Shared, threshold: Duration) {
     let period = period_for(threshold);
     let mut watches: Vec<(u64, Watch)> = Vec::new();
     loop {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the watchdog's period on its own thread, real time a stuck runtime cannot hold"
+        )]
         std::thread::sleep(period);
         let slots = live_slots(shared);
         let mut next = Vec::with_capacity(watches.len());
@@ -332,6 +336,10 @@ pub const LAST_LINE_BOUND: Duration = Duration::from_millis(50);
 /// written to stderr from a thread of its own: a stderr nobody reads holds
 /// the exit [`LAST_LINE_BOUND`] at most.
 fn hard_exit(after_ms: u64) -> ! {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the hard exit's wait, real time the stuck runtime cannot hold"
+    )]
     std::thread::sleep(Duration::from_millis(after_ms));
     let line = format!(
         "poll watchdog: the process did not exit within {after_ms} ms of a stuck poll: exiting now\n"

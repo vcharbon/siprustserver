@@ -333,6 +333,18 @@ pub fn under_origin(sdp: &[u8], origin: &str) -> Option<Vec<u8>> {
     Some(sdp_octets::encode(&text.replacen(&current.raw_origin_line, &format!("o={origin}"), 1)))
 }
 
+/// The `o=` value of a session this stack owns (RFC 4566 §5.2): `username`,
+/// `session_id`, `version`, `IN`, and `address` under its address type,
+/// `IP6` for an IPv6 literal and `IP4` for anything else (an IPv4 literal or a
+/// domain name).
+pub fn owned_origin(username: &str, session_id: u64, version: u64, address: &str) -> String {
+    let addrtype = match address.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(_)) => "IP6",
+        _ => "IP4",
+    };
+    format!("{username} {session_id} {version} IN {addrtype} {address}")
+}
+
 /// `sdp` as the first description of a session this stack opens at `stamp`:
 /// its `o=` sess-id and sess-version both `stamp` (RFC 4566 §5.2 suggests a
 /// timestamp for both), every other byte as written. `None` where `sdp` has
@@ -525,6 +537,14 @@ mod tests {
             "v=0\no=- 7 7 IN IP4 192.0.2.10\ns=-\nt=0 0"
         );
         assert_eq!(stamp_session(b"v=0\r\ns=-\r\n", 7), None, "no o= to stamp");
+    }
+
+    /// An owned origin states its address type by the address it names.
+    #[test]
+    fn an_owned_origin_states_the_address_type_of_its_address() {
+        assert_eq!(owned_origin("-", 42, 7, "203.0.113.1"), "- 42 7 IN IP4 203.0.113.1");
+        assert_eq!(owned_origin("sbc", 42, 8, "2001:db8::1"), "sbc 42 8 IN IP6 2001:db8::1");
+        assert_eq!(owned_origin("-", 1, 1, "sbc.example.com"), "- 1 1 IN IP4 sbc.example.com");
     }
 
     /// Text a rewrite inserts holding a character that stands for a byte in

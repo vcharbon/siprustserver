@@ -23,6 +23,11 @@ pub struct RunOverlay {
     pub timing_tolerance_ms: u64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub injected_headers: BTreeMap<String, String>,
+    /// Call id → the headers stamped on that call's dial alone
+    /// (`RunConfig::call_headers`). The system's own direction of the cell
+    /// (`directed`) is applied over them: a header it states for a call wins.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub call_headers: BTreeMap<String, BTreeMap<String, String>>,
     /// Explicit identity bindings; anything left unstated is allocated back
     /// from the document's `observed` values.
     #[serde(default, skip_serializing_if = "IdentityBindings::is_empty")]
@@ -59,6 +64,103 @@ impl SdpPlane {
     pub fn is_verbatim(&self) -> bool {
         matches!(self, SdpPlane::Verbatim)
     }
+}
+
+/// What a hosted lane's endpoints do with media: `none` (the default) sends
+/// and receives none; `shape` plays each stream the document's `media`
+/// gives its leg's actor, in its shape and timing, with synthetic audio,
+/// and records what reaches each endpoint (`crate::media`). It needs the
+/// `rewrite` plane: each leg's description names the endpoint that plays it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MediaReplay {
+    #[default]
+    None,
+    Shape,
+}
+
+impl MediaReplay {
+    /// Whether the endpoints replay no media.
+    pub fn is_none(&self) -> bool {
+        matches!(self, MediaReplay::None)
+    }
+}
+
+/// Which cells of a shape-mode lane keep what each listener heard, one WAV
+/// per stream in the bundle (`crate::media::keep`): `none` (the default),
+/// `failing` (every cell writes them, and the campaign that knows a cell's
+/// final status removes those of a cell that passes), or `all`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeepAudio {
+    #[default]
+    None,
+    Failing,
+    All,
+}
+
+impl KeepAudio {
+    /// Whether no audio is kept.
+    pub fn is_none(&self) -> bool {
+        matches!(self, KeepAudio::None)
+    }
+}
+
+/// Which model judges a shape-mode lane's media: `packets` (the default)
+/// holds what each listener took to what was sent by SSRC, sequence number
+/// and timestamp (`crate::media::figures`); `audio` holds the audio each
+/// listener played out to the audio sent, frame by frame
+/// (`crate::media::audio`), and so follows a system that re-originates or
+/// transcodes RTP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum JudgedBy {
+    #[default]
+    Packets,
+    Audio,
+}
+
+impl JudgedBy {
+    /// Whether the packet model judges.
+    pub fn is_packets(&self) -> bool {
+        matches!(self, JudgedBy::Packets)
+    }
+}
+
+/// How a cell's media is judged: by `by`, the audio model playing each
+/// listener's tape out through a buffer of `playout_depth`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaJudging {
+    pub by: JudgedBy,
+    pub playout_depth: std::time::Duration,
+}
+
+impl Default for MediaJudging {
+    /// The packet model; the receiver's own playout depth where the audio
+    /// model is asked for.
+    fn default() -> Self {
+        Self { by: JudgedBy::Packets, playout_depth: rtp_player_core::PLAYOUT_DEPTH }
+    }
+}
+
+/// The bytes of WAV files a cell keeps at most, where its lane states no
+/// bound: 8 MiB, about four minutes of one stream.
+pub const DEFAULT_AUDIO_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+fn default_audio_max_bytes() -> u64 {
+    DEFAULT_AUDIO_MAX_BYTES
+}
+
+fn is_default_audio_max_bytes(bytes: &u64) -> bool {
+    *bytes == DEFAULT_AUDIO_MAX_BYTES
+}
+
+/// What a cell keeps of what its listeners heard: at `level`, files of
+/// `max_bytes` together at most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioKeeping {
+    pub level: KeepAudio,
+    pub max_bytes: u64,
 }
 
 /// The port book's base a lane rebooks RTP ports from under
@@ -107,6 +209,7 @@ pub enum LaneSpec {
     Simulated(SimulatedBlock),
     /// A B2BUA in its own process, on real UDP and the wall clock, every
     /// call's b-leg pinned to the cell's egress by the call's `X-Api-Call`
+    /// unless the block states the system routes itself
     /// (`crate::plain_hosted`). Its cells run in the batch process
     /// (`pivot-replay batch`, `crate::plain_batch`), never on their own.
     Hosted(HostedBlock),
@@ -120,16 +223,65 @@ pub enum LaneSpec {
 pub struct HostedBlock {
     /// The lane's name, echoed into the bundle.
     pub name: String,
-    /// Where the system takes SIP, `ip:port`.
+    /// Where the system takes SIP from the caller's side, `ip:port`.
     pub ingress: String,
+    /// Where the system takes SIP from the called side, `ip:port`, where that
+    /// is another address than `ingress`; absent on a system of one address
+    /// (`crate::lanes::sides`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub called_side: Option<String>,
     /// The `endpoints[].id` whose bound socket the system dials a b-leg at.
     pub egress_endpoint: String,
+    /// Whether the system routes each call by its own configuration, to
+    /// called addresses fixed before the run: no dial carries the
+    /// `X-Api-Call` destination. Absent, every dial carries it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routes_itself: bool,
     /// The port book's base, read only under [`SdpPlane::Rewrite`].
     #[serde(default = "default_rtp_base")]
     pub rtp_base: u16,
     /// What the scripted peers do to the SDP they send.
     #[serde(default, skip_serializing_if = "SdpPlane::is_verbatim")]
     pub sdp: SdpPlane,
+    /// What the endpoints do with media; `shape` is refused under the
+    /// `verbatim` plane.
+    #[serde(default, skip_serializing_if = "MediaReplay::is_none")]
+    pub media: MediaReplay,
+    /// Which cells keep what each listener heard; read only under the
+    /// `shape` media.
+    #[serde(default, skip_serializing_if = "KeepAudio::is_none")]
+    pub keep_audio: KeepAudio,
+    /// The bytes of the WAV files one cell keeps at most.
+    #[serde(
+        default = "default_audio_max_bytes",
+        skip_serializing_if = "is_default_audio_max_bytes"
+    )]
+    pub audio_max_bytes: u64,
+    /// Which model judges the media; read only under the `shape` media.
+    #[serde(default, skip_serializing_if = "JudgedBy::is_packets")]
+    pub media_judged_by: JudgedBy,
+    /// The audio model's playout depth in ms; absent, the receiver's own.
+    /// Read only where the audio model judges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playout_depth_ms: Option<u64>,
+}
+
+impl HostedBlock {
+    /// What the block's cells keep of what their listeners heard.
+    pub fn audio(&self) -> AudioKeeping {
+        AudioKeeping { level: self.keep_audio, max_bytes: self.audio_max_bytes }
+    }
+
+    /// How the block's cells' media is judged.
+    pub fn judging(&self) -> MediaJudging {
+        let default = MediaJudging::default();
+        MediaJudging {
+            by: self.media_judged_by,
+            playout_depth: self
+                .playout_depth_ms
+                .map_or(default.playout_depth, std::time::Duration::from_millis),
+        }
+    }
 }
 
 /// The simulated lane's knobs.
@@ -145,3 +297,7 @@ pub struct SimulatedBlock {
     #[serde(default, skip_serializing_if = "SdpPlane::is_verbatim")]
     pub sdp: SdpPlane,
 }
+
+#[cfg(test)]
+#[path = "spec_tests.rs"]
+mod tests;

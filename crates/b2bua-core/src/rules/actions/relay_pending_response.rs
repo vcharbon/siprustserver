@@ -27,7 +27,18 @@ impl ActionExecutor<'_> {
     /// re-INVITE advertises this face's capability set (RFC 3261 §13.2.1); a
     /// 2xx to OPTIONS advertises what `relayed_options_advertisement` names
     /// (§11.2). A 401 or 407 whose challenge the relay withholds leaves as 403
-    /// ([`generators::challenge_less_as_forbidden`]).
+    /// ([`generators::challenge_less_as_forbidden`]). With the `media`
+    /// feature, a non-2xx final to an INVITE or an UPDATE refuses the offer
+    /// an anchored call holds of the originator
+    /// ([`crate::anchor::offer_refused`]);
+    /// a provisional that leaves toward the originator unreliable, however it
+    /// arrived, previews the answer and settles none
+    /// ([`crate::anchor::previewing`]). The description crosses the session
+    /// seam in the dialog the answered request came in on, named by its
+    /// sender's tag. A relay in a dialog the answer retired leaves as
+    /// written but for the origin this stack owns there
+    /// ([`relay::own_on_dialog`]): its description belongs to no session
+    /// this stack keeps, and never moves the answered one's (RFC 3264 §8).
     pub(super) fn relay_pending_response(
         &mut self,
         call: &mut Call,
@@ -38,6 +49,9 @@ impl ActionExecutor<'_> {
     ) {
         let (status, target_leg, source_leg_id) =
             (r.status, r.target_leg, r.source_leg_id.as_str());
+        if status >= 300 && matches!(r.cseq_method.as_str(), "INVITE" | "UPDATE") {
+            crate::anchor::offer_refused(call, target_leg);
+        }
         // §18.2.2: a relayed response goes to the originator's top Via
         // response target, and the snapshot holds that Via as stamped on
         // receipt (§18.2.1, RFC 3581 §4). A Via no
@@ -80,7 +94,9 @@ impl ActionExecutor<'_> {
             ),
         );
         if r.cseq_method == "INVITE" && (200..300).contains(&status) {
-            let caps = capabilities::relaying_for_leg(call, target_leg, &transparent_headers);
+            let answer = capabilities::SentMessage::response(status, "INVITE", false);
+            let caps =
+                capabilities::relaying_for_leg(call, target_leg, answer, &transparent_headers);
             relay::stamp_advertisement(&mut transparent_headers, &r.transform.add_headers, &caps);
         }
         if r.cseq_method == "OPTIONS"
@@ -127,10 +143,6 @@ impl ActionExecutor<'_> {
                 None => relay::strip_reliability(&mut transparent_headers),
             }
         }
-        // The dialog the answered request came in on: its sender's tag. A
-        // relay of a dialog the answer retired leaves as written: its
-        // description belongs to no session this stack keeps, and never
-        // moves the answered one's (RFC 3264 §8).
         let dialog = From::parse(&SipStr::owned(&pending.source_from))
             .ok()
             .and_then(|from| from.tag().map(str::to_string))
@@ -138,22 +150,49 @@ impl ActionExecutor<'_> {
                 our_tag: shown_tag_of(&pending).unwrap_or_default(),
                 peer_tag,
             });
+        let previews = (101..200).contains(&status) && ladder.is_none();
         let leaving = relay::Leaving {
             body: r.body.clone(),
             content_type: r.content_type.clone(),
             headers: transparent_headers,
         };
         let leaving = match &holder {
-            RecordHolder::Retired(_) => leaving,
-            RecordHolder::Dialog(answered_on) => relay::continue_on_leg(
-                call,
-                target_leg,
-                dialog.as_ref(),
-                relay::Author::Leg(source_leg_id),
-                relay::Rides::RelayedResponse { record: &pending, status, answered_on },
-                leaving,
-                self.config.sdp_form.as_ref(),
-            ),
+            RecordHolder::Retired(_) => match dialog.as_ref() {
+                Some(id) => {
+                    let description = relay::description_in(
+                        &leaving.body,
+                        leaving.content_type.as_ref(),
+                        &leaving.headers,
+                    );
+                    let body = relay::own_on_dialog(
+                        call,
+                        target_leg,
+                        id,
+                        leaving.body.clone(),
+                        description,
+                    );
+                    relay::Leaving { body, ..leaving }
+                }
+                None => leaving,
+            },
+            RecordHolder::Dialog(answered_on) => {
+                let cross = |call: &mut Call| {
+                    relay::continue_on_leg(
+                        call,
+                        target_leg,
+                        dialog.as_ref(),
+                        relay::Author::Leg(source_leg_id),
+                        relay::Rides::RelayedResponse { record: &pending, status, answered_on },
+                        leaving,
+                        self.config.sdp_form.as_ref(),
+                    )
+                };
+                if previews {
+                    crate::anchor::previewing(call, cross)
+                } else {
+                    cross(call)
+                }
+            }
         };
         let opts = snapshot_response_opts(
             &pending,
@@ -209,6 +248,7 @@ impl ActionExecutor<'_> {
             label: format!("{status} {} → {target_leg}", r.cseq_method),
             leg_id: Some(target_leg.to_string()),
             provenance: Provenance::Relayed,
+            from_leg: Some(source_leg_id.to_string()),
         };
         // A reliable provisional leaving under our own number is ours
         // to repeat until PRACKed (RFC 3262 §3): retain it + arm the

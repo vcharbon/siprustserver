@@ -52,6 +52,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
             arb_uri(),
             arb_uri(),
             proptest::option::of("[0-9]{1,10}(\\.[0-9]{1,3})?"),
+            proptest::option::of(proptest::collection::vec(any::<u8>(), 0..64)),
         ),
     )
         .prop_map(
@@ -64,6 +65,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
                     source_from,
                     source_to,
                     source_timestamp,
+                    cancel_image,
                 ),
             )| {
                 RequestRecord {
@@ -80,6 +82,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
                     source_to,
                     cancelled: false,
                     cancel_relayed: false,
+                    cancel_image,
                     offered_100rel: false,
                     offered: false,
                     offer_crossed: None,
@@ -110,7 +113,7 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
             proptest::option::of(100u16..700),
             proptest::option::of(200u16..300),
             any::<bool>(),
-            (any::<u8>(), proptest::option::of(any::<i64>())),
+            (any::<u8>(), proptest::option::of(any::<i64>()), any::<bool>()),
         ),
         (
             proptest::collection::vec(
@@ -130,7 +133,13 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
         .prop_map(
             |(
                 (ack_branch, emitted_ack, awaited_ack_cseq, answered_2xx, emitted_ack_at_ms),
-                (dialled, final_sent, answer_preempted, ended_at_timer_b, (retries_left, retry_of)),
+                (
+                    dialled,
+                    final_sent,
+                    answer_preempted,
+                    ended_at_timer_b,
+                    (retries_left, retry_of, kept_unsent),
+                ),
                 (earlier_acks, rejection, provisional, copies_received, re_acked),
             )| InviteExchange {
                 ack_branch,
@@ -161,6 +170,7 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
                 ended_at_timer_b,
                 retries_left,
                 retry_of,
+                kept_unsent,
             },
         )
 }

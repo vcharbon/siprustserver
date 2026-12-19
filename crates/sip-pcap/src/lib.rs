@@ -17,7 +17,8 @@
 //!
 //! Container and frame decoding are this module tree's whole concern. On top
 //! of it sit three separable phases: [`flow`] correlates legs into calls
-//! (after [`align`] has put a merged capture's probes on one clock),
+//! (after [`align`] has put a merged capture's probes on one clock) and
+//! keeps, through [`media`], the RTP and RTCP their descriptions state,
 //! [`query`] selects and projects the calls answering a question (over the
 //! transaction view in [`txn`]), and [`emit`] serializes the model. The
 //! `sipflow` bin is a presenter over all four.
@@ -33,6 +34,7 @@ pub mod enrich;
 pub mod flow;
 mod frame;
 pub mod header_errors;
+pub mod media;
 mod msgfacts;
 mod pcapng;
 pub mod pcapngout;

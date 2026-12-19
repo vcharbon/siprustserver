@@ -6,6 +6,7 @@
 use call::TerminationCause;
 use call::TimeoutKind;
 
+use b2bua_sdk::failure_image::{no_failure_image, WITHHOLDS_FAILURE_IMAGE};
 use b2bua_sdk::header_update::final_adds;
 use b2bua_sdk::model::{Match, RuleAction, RuleDefinition};
 use b2bua_sdk::redirect_contact::RedirectContact;
@@ -94,6 +95,7 @@ fn failover_create_leg() -> RuleDefinition {
             let leg_body = fold.leg_body(ctx);
             actions.push(RuleAction::CreateLeg {
                 attempt: Some(fold.attempt(call::AttemptCause::Failover, payload)),
+                home: fold.home,
                 destination: fold.destination,
                 new_ruri: fold.new_ruri,
                 new_from: fold.new_from,
@@ -158,7 +160,10 @@ fn failover_terminate() -> RuleDefinition {
 
 /// `reject` → the plan declined to fail over and authored its own final
 /// failure (code/reason/headers, e.g. a `Reason:` header). Send it to A and
-/// tear the call down. Port-parallel of `failover-terminate` (ADR-0017).
+/// tear the call down. Port-parallel of `failover-terminate` (ADR-0017). A
+/// reject that withholds the failing peer's headers
+/// ([`WITHHOLDS_FAILURE_IMAGE`]) clears the image first, so its final
+/// carries no line of that peer's.
 fn failover_reject() -> RuleDefinition {
     rule(
         "failover-reject",
@@ -194,6 +199,9 @@ fn failover_reject() -> RuleDefinition {
                 by_leg: None,
             };
             let header_updates = parse_header_updates(payload);
+            if payload.get(WITHHOLDS_FAILURE_IMAGE).and_then(|v| v.as_bool()) == Some(true) {
+                actions.push(RuleAction::MergeCallExt { ext: no_failure_image() });
+            }
             // A decided reject applies no route: the failed route's stated
             // headers leave the call, and the reject's own adds ride its
             // final, yielding to the lines the final carries. The stack's

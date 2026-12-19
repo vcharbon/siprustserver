@@ -42,7 +42,7 @@ import * as CaseDoc from "@sip/corpus/report/case-doc"
 import * as Where from "@sip/corpus/report/where"
 import { read as readOverlay } from "@sip/corpus/triage-overlay"
 import { captures as universeOf } from "@sip/corpus/universe"
-import { Delta, Forget, Jobs, Model, Pins, Queue, Runs, RunSets, StoreBinding, Sweeps } from "@sip/store"
+import { AutoMigrate, Delta, Forget, Jobs, Model, Pins, Queue, Runs, RunSets, StoreBinding, Sweeps } from "@sip/store"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
@@ -260,8 +260,15 @@ const rootOf = <Name extends string>(facts: CliFacts, name: Name, verbLines: () 
 export const verbs = <E, R>(facts: CliFacts, rootPaths: Effect.Effect<Paths, E, R>) => {
   const migrate = Command.make("migrate", {}, () =>
     Effect.gen(function*() {
-      const binding = yield* StoreBinding.Service
-      const applied = yield* binding.migrate
+      const migrated = yield* AutoMigrate.inPlace.pipe(
+        Effect.catchTag("StoreSchema.SkippedMigrations", (skipped) =>
+          Effect.as(Console.error(`[store] ${skipped.message}; nothing migrated`), undefined))
+      )
+      if (migrated === undefined) return yield* exit(1)
+      for (const { earlier, now } of migrated.renumbered) {
+        yield* Console.log(`[store] ${earlier} forgotten: it applies again as ${now}`)
+      }
+      const applied = migrated.applied
       yield* Console.log(
         applied.length === 0
           ? "[store] schema already current"

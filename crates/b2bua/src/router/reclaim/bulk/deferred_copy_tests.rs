@@ -383,6 +383,7 @@ async fn cancel_taken_in(s: &Scene) {
     let mut parks = crate::router::deferred_parks::DeferredParks::default();
     parks.defer(s.call.clone());
     let cancelled = b2bua_sdk::event::CallEvent::Cancelled {
+        home: 0,
         call_id: s.call.a_leg.call_id.clone(),
         from_tag: "alicetag".into(),
         invite_cseq: Some(1),

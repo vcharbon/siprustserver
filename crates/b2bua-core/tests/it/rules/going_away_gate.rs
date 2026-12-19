@@ -193,6 +193,7 @@ fn begin_termination_disarms_service_watchdogs_and_deactivates_machines() {
     call.sm_cursors
         .insert(b2bua_core::rules::invariants::GLOBAL_CALL_MACHINE, StateLabel::new("Active"));
     let event = CallEvent::Cancelled {
+        home: 0,
         call_id: call.a_leg.call_id.clone(),
         from_tag: call.a_leg_invite.from_tag.clone(),
         invite_cseq: None,

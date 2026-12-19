@@ -35,6 +35,18 @@ observe = { path = "../observe" }
 observe-testkit = { path = "../observe-testkit" }
 sip-net = { path = "../sip-net" }
 sip-net-testkit = { path = "../sip-net-testkit" }
+# The media plane of a run: its records and stream views, on the report and
+# the ladder.
+rtp-trace = { path = "../rtp-trace" }
+# The media rules a run with a media plane is gated by at `finish`.
+rtp-rules = { path = "../rtp-rules" }
+# What the run's SIP negotiated for its media, as those rules read it.
+media-signalling = { path = "../media-signalling" }
+rtp-wire = { path = "../rtp-wire" }
+# An agent's media: the RTP player it talks through, the reference clips it
+# says, the classifier that judges what it heard, the ledger of its refused
+# sends.
+media-harness = { path = "../media-harness" }
 layer-harness = { path = "../layer-harness" }
 seq-report = { path = "../seq-report" }
 # HTTP exchanges a run records on its `Recorder` join the ladder.
@@ -44,6 +56,10 @@ sip-clock = { path = "../sip-clock", features = ["testkit"] }
 
 [dev-dependencies]
 tokio = { workspace = true }
+# The allocation count of a load binder's agent (tests/load_agent_alloc.rs).
+alloc-counter = { path = "../alloc-counter" }
+# The RTP packets the media-plane tests send.
+rtp-wire = { path = "../rtp-wire" }
 # The HTTP sample runs on real sockets too.
 http-net = { path = "../http-net", features = ["real"] }
 # Test-only: the harness itself never emits. Its own tests log through the

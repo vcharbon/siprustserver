@@ -7,7 +7,8 @@
  */
 import { bodyProbe, dropped, headerProbe, minted, shape } from "@sip/delta-rules/test-probes"
 import type { Classifier, Probe } from "@sip/pipeline"
-import type { RfcFacts } from "../src/facts.js"
+import { documentReadingOf } from "@sip/delta-rules/document-reading"
+import { type RfcFacts, rfcFactsOf } from "../src/facts.js"
 
 /** One probe, with the facts it is read under where it needs any. */
 export interface Seen {
@@ -59,6 +60,8 @@ export const NO_FACTS: RfcFacts = {
   referOutcomeAtStep: new Map(),
   untriedInviteSteps: new Set(),
   dialledAfterCancelSteps: new Set(),
+  teardownCrossAnswerSteps: new Set(),
+  teardownCrossRelaySteps: new Map(),
   prackAfterOwnCancelSteps: new Set(),
   facts: { run: EMPTY_RUN, legOfStep: new Map(), callerLegOf: new Map() }
 }
@@ -136,6 +139,121 @@ const sessionOpenedAt8 = ranWith(
   { s8: "A", s34: "A" },
   { receptions: { A: [{ step: "s8", status: 200, cseqMethod: "INVITE", origin: "o=- 111 100 IN IP4 192.0.2.10" }] } }
 )
+
+/** A 200 to the BYE of CSeq 3 that leg A received and no step claimed. */
+const byeAnswer200: ReadonlyArray<Classifier.Reception> = [{ status: 200, cseqMethod: "BYE", cseq: 3 }]
+
+/**
+ * A teardown crossed with `step` the system's final to a crossing BYE, on leg
+ * `stepLeg`; leg A received `received`.
+ */
+const crossAnsweredAt = (step: string, received: ReadonlyArray<Classifier.Reception> = [], stepLeg = "A"): RfcFacts => ({
+  ...ranWith({ [step]: stepLeg }, { receptions: { A: received } }),
+  teardownCrossAnswerSteps: new Set([step])
+})
+
+/** A 200 that leg `leg` received under CSeq `cseq` and no step claimed. */
+const strayAnswer = (cseq: number, leg = "A"): Probe.ShapeProbe => ({
+  kind: "shape",
+  step: "",
+  shapeKind: { shape: "extra-message", method: "200" },
+  scope: undefined,
+  stray: { leg, cseq }
+})
+
+/**
+ * The system's BYE at s23 onto leg B, which B's party released by its BYE at
+ * s19 (CSeq 3, at `releaseAtUs` in the run, 1 ms where unstated, none where
+ * `null`); A's party sent its own BYE at `otherAtUs` (11 ms where unstated,
+ * no instant where `null`), or none where `alone`. The release holds on the
+ * document's final, or, where `received` is stated, on the run's answer: leg
+ * B received `received`.
+ */
+const relayOnto = (o: {
+  readonly received?: ReadonlyArray<Classifier.Reception>
+  readonly releaseAtUs?: number | null
+  readonly otherAtUs?: number | null
+  readonly alone?: true
+} = {}): RfcFacts => {
+  const at = (value: number | null | undefined, unstated: number) => (value === null ? {} : { atUs: value ?? unstated })
+  return {
+    ...ranWith({ s19: "B", s22: "A", s23: "B" }, {
+      sent: {
+        B: [{ step: "s19", method: "BYE", cseqMethod: "BYE", cseq: 3, ...at(o.releaseAtUs, 1_000) }],
+        ...(o.alone ? {} : { A: [{ step: "s22", method: "BYE", cseqMethod: "BYE", cseq: 5, ...at(o.otherAtUs, 11_000) }] })
+      },
+      receptions: { B: o.received ?? [] }
+    }),
+    teardownCrossRelaySteps: new Map([["s23", { release: "s19", onRunAnswer: o.received !== undefined, callLegs: ["A", "B"] }]])
+  }
+}
+const bye200 = (cseq: number, step?: string): Classifier.Reception =>
+  ({ ...(step === undefined ? {} : { step }), status: 200, cseqMethod: "BYE", cseq })
+
+/** One in-dialog step of a teardown document. */
+const teardownStep = (id: string, leg: string, op: "send" | "expect", over: Partial<Classifier.DocumentStep>): Classifier.DocumentStep =>
+  ({ id, leg, op, auto: false, optional: false, inDialog: true, ...over })
+
+/** The facts of a teardown document of the calls `attempts` states, its run `run`, empty where unstated. */
+const teardownFactsOf = (
+  steps: ReadonlyArray<Classifier.DocumentStep>,
+  attempts: ReadonlyArray<Classifier.DocumentAttempt>,
+  run: Classifier.RunShape = EMPTY_RUN
+): RfcFacts => rfcFactsOf(documentReadingOf({ unackedFinals: [], calls: 1, attempts, steps }), run)
+
+/** A run whose parties sent the BYEs `byes`, each at its step and instant, one per leg. */
+const byesSent = (byes: Readonly<Record<string, { readonly step: string; readonly atUs: number }>>): Classifier.RunShape => ({
+  ...EMPTY_RUN,
+  sent: new Map(Object.entries(byes).map(([leg, { step, atUs }]) => [leg, [{ step, method: "BYE", cseqMethod: "BYE", cseq: 2, atUs }]] as const))
+})
+
+const CALL_AB: ReadonlyArray<Classifier.DocumentAttempt> = [{ call: "c1", callerLeg: "A", leg: "B", status: 200 }]
+
+/**
+ * The facts of a document where the party answered the system's BYE 200 and
+ * then sent a BYE of its own on the dialog that had ended, answered 481: no
+ * teardown crossed.
+ */
+const endedThenBye = teardownFactsOf([
+  teardownStep("s1", "B", "send", { method: "BYE", atUs: 1_000 }),
+  teardownStep("s2", "A", "expect", { method: "BYE", atUs: 2_000 }),
+  teardownStep("s3", "A", "send", { status: 200, cseqMethod: "BYE", atUs: 3_000 }),
+  teardownStep("s4", "B", "expect", { status: 200, cseqMethod: "BYE", atUs: 4_000 }),
+  teardownStep("s5", "A", "send", { method: "BYE", atUs: 5_000 }),
+  teardownStep("s6", "A", "expect", { status: 481, cseqMethod: "BYE", atUs: 6_000 })
+], CALL_AB)
+
+/**
+ * The facts of a document where the system's BYE to A has no final, and A's
+ * own BYE leaves 40 s later, past that BYE's transaction: no teardown crossed.
+ */
+const unansweredThenLateBye = teardownFactsOf([
+  teardownStep("s19", "B", "send", { method: "BYE", atUs: 0 }),
+  teardownStep("s21", "A", "expect", { method: "BYE", atUs: 1_000 }),
+  teardownStep("s27", "B", "expect", { status: 408, cseqMethod: "BYE", atUs: 2_000 }),
+  teardownStep("s40", "A", "send", { method: "BYE", atUs: 40_001_000 }),
+  teardownStep("s41", "A", "expect", { status: 481, cseqMethod: "BYE", atUs: 40_002_000 })
+], CALL_AB)
+
+/**
+ * The facts of a document where B's BYE was refused 403, its dialog kept, and
+ * then a teardown crossed on A with C released: the system's BYE onto B at s23
+ * is no BYE onto a released leg, though B's BYE is the run's first.
+ */
+const refusedPeerThenCross = teardownFactsOf([
+  teardownStep("s5", "B", "send", { method: "BYE", atUs: 1_000 }),
+  teardownStep("s6", "B", "expect", { status: 403, cseqMethod: "BYE", atUs: 2_000 }),
+  teardownStep("s19", "C", "send", { method: "BYE", atUs: 3_000 }),
+  teardownStep("s21", "A", "expect", { method: "BYE", atUs: 4_000 }),
+  teardownStep("s22", "A", "send", { method: "BYE", atUs: 5_000 }),
+  teardownStep("s23", "B", "expect", { method: "BYE", atUs: 6_000 }),
+  teardownStep("s25", "A", "expect", { status: 481, cseqMethod: "BYE", atUs: 7_000 }),
+  teardownStep("s26", "A", "send", { status: 501, cseqMethod: "BYE", atUs: 8_000 })
+], [...CALL_AB, { call: "c1", callerLeg: "A", leg: "C", status: 200 }], byesSent({
+  B: { step: "s5", atUs: 1_000 },
+  C: { step: "s19", atUs: 3_000 },
+  A: { step: "s22", atUs: 5_000 }
+}))
 
 const inDialog = (method: string): Probe.MsgScope => ({ kind: "request", method, inDialog: true })
 const answering = (status: number, cseqMethod: string): Probe.MsgScope => ({ kind: "response", status, cseqMethod })
@@ -1651,6 +1769,155 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
       probe: shape({ shape: "status-substitution", captured: 501, observed: 481 }, answering(481, "NOTIFY"), "s23"),
       facts: factsWith({ roundsPastReleaseSteps: new Set(["s28"]) })
     }]
+  },
+  {
+    id: "bye-teardown-cross-answered-locally",
+    named: [
+      { probe: shape({ shape: "status-substitution", captured: 481, observed: 200 }, on200Bye, "s25"), facts: crossAnsweredAt("s25") },
+      { probe: shape({ shape: "status-substitution", captured: 501, observed: 200 }, on200Bye, "s27"), facts: crossAnsweredAt("s27") },
+      { probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"), facts: relayOnto() },
+      { probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"), facts: relayOnto({ received: [bye200(3)] }) },
+      {
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: relayOnto({ received: [bye200(3), { status: 403, cseqMethod: "BYE", cseq: 4 }] })
+      },
+      { probe: shape({ shape: "missing-message", method: "481-to-BYE" }, undefined, "s25"), facts: crossAnsweredAt("s25", byeAnswer200) },
+      { probe: strayAnswer(3), facts: crossAnsweredAt("s25", byeAnswer200) }
+    ],
+    visible: [
+      {
+        defect: "one BYE answered twice: the final the script takes at its step, then a 200 outside the script",
+        leftTo: undefined,
+        probe: strayAnswer(3),
+        facts: crossAnsweredAt("s25", [{ step: "s25", status: 481, cseqMethod: "BYE", cseq: 3 }, ...byeAnswer200])
+      },
+      {
+        defect: "the answer to the crossing BYE missing, a 200 outside the script beside the final a step took to that BYE",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "481-to-BYE" }, undefined, "s25"),
+        facts: crossAnsweredAt("s25", [{ step: "s24", status: 501, cseqMethod: "BYE", cseq: 3 }, ...byeAnswer200])
+      },
+      {
+        defect: "a BYE missing onto a leg whose party's BYE the run answered with a non-2xx final besides a 200",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: relayOnto({ received: [{ step: "s27", status: 501, cseqMethod: "BYE", cseq: 3 }, bye200(3)] })
+      },
+      {
+        defect: "a BYE missing onto a leg whose party's BYE the run never answered",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: relayOnto({ received: [] })
+      },
+      {
+        defect: "a BYE missing onto a leg whose party's BYE the run never answered, a 200 to another BYE of the leg beside it",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: relayOnto({ received: [bye200(4)] })
+      },
+      {
+        defect: "a BYE missing onto a leg whose party's BYE left after another party's BYE of the call, in the run",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: relayOnto({ otherAtUs: 500 })
+      },
+      {
+        defect: "a BYE missing onto a leg released on the run's answer, its party's BYE after another party's BYE of the call",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: relayOnto({ received: [bye200(3)], otherAtUs: 500 })
+      },
+      {
+        defect: "a BYE missing onto a leg whose party's BYE left at the instant another party's BYE of the call left",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: relayOnto({ otherAtUs: 1_000 })
+      },
+      {
+        defect: "a BYE missing onto a leg where another party's BYE of the call has no instant in the run",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: relayOnto({ otherAtUs: null })
+      },
+      {
+        defect: "a BYE missing onto a leg whose party's BYE has no instant in the run",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: relayOnto({ releaseAtUs: null })
+      },
+      {
+        defect: "a BYE missing onto a leg whose party's BYE, the call's only one, has no instant in the run",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: relayOnto({ releaseAtUs: null, alone: true })
+      },
+      {
+        defect: "a 481 turned 200 on a BYE the party sent once the system's BYE had ended the dialog, no teardown crossed",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 481, observed: 200 }, on200Bye, "s6"),
+        facts: endedThenBye
+      },
+      {
+        defect: "a 481 turned 200 on a BYE that left past the transaction of the system's unanswered BYE, no teardown crossed",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 481, observed: 200 }, on200Bye, "s41"),
+        facts: unansweredThenLateBye
+      },
+      {
+        defect: "a BYE missing onto a leg whose party's BYE was refused 403, its dialog kept",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: refusedPeerThenCross
+      },
+      {
+        defect: "a 481 turned 200 on a BYE whose teardown crossed nowhere",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 481, observed: 200 }, on200Bye, "s25"),
+        facts: crossAnsweredAt("s27")
+      },
+      {
+        defect: "the 200 the capture shows turned 481 on the crossing BYE",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 200, observed: 481 }, answering(481, "BYE"), "s25"),
+        facts: crossAnsweredAt("s25")
+      },
+      {
+        defect: "a 481 turned 200 on a NOTIFY's answer at the crossing's step",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 481, observed: 200 }, answering(200, "NOTIFY"), "s25"),
+        facts: crossAnsweredAt("s25")
+      },
+      {
+        defect: "a 100 turned 200 on the crossing BYE, the trying row's to name",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 100, observed: 200 }, on200Bye, "s25"),
+        facts: crossAnsweredAt("s25")
+      },
+      {
+        defect: "a BYE missing on a leg its party never released",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: crossAnsweredAt("s25")
+      },
+      {
+        defect: "the answer to the crossing BYE missing, and no 200 to a BYE outside the script",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "481-to-BYE" }, undefined, "s25"),
+        facts: crossAnsweredAt("s25")
+      },
+      {
+        defect: "a 200 outside the script on a leg where no teardown crossed",
+        leftTo: undefined,
+        probe: strayAnswer(3),
+        facts: crossAnsweredAt("s25", byeAnswer200, "B")
+      },
+      {
+        defect: "a 200 outside the script that answers no BYE",
+        leftTo: undefined,
+        probe: strayAnswer(3),
+        facts: crossAnsweredAt("s25", [{ status: 200, cseqMethod: "INVITE", cseq: 3 }])
+      }
+    ]
   }
 ]
 

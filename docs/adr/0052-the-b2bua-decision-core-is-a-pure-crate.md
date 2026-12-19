@@ -69,8 +69,10 @@ turn's start into a `WireFaultSet`, a plain `Copy` value the core reads at each 
 Every result the shell persists first takes the core's landing pass, with its inputs as values:
 the answer deadlines of the requests the turn sent off its turn (the budgets of §2), the refresh
 arming (the refresh period), the stated headers on every outbound message, the message ring's
-record of what the turn sends and the turn's seal. The interpreter calls it. The model invariant
-check, persistence and effects follow.
+record of what the turn sends and the turn's seal. After the stated headers, each outbound message
+passes the configuration's rewrite point, all or none (ADR-0078). The interpreter calls it, under
+the configuration the call pinned where the node has a rewrite point, else under the node's. The
+model invariant check, persistence and effects follow.
 
 ### 7. The initial INVITE
 

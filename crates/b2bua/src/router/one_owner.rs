@@ -88,7 +88,7 @@ pub(super) fn owner_by_hearing(
 /// else dropped, and the unanswered server transaction its request opened
 /// here relinquished.
 pub(super) async fn leave(ctx: &RouterCtx, event: &CallEvent, primary: &str) {
-    let CallEvent::Sip { message, src, datagram } = event else { return };
+    let CallEvent::Sip { message, src, datagram, .. } = event else { return };
     if relay(ctx, message, *src, datagram, primary).await {
         ctx.metrics.bump_routed_relayed();
     } else {

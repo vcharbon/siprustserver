@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema"
 import * as path from "node:path"
 import { Name, RelativePath, Text } from "./manifest-file.js"
 import * as OperationStep from "./operation-step.js"
+import * as Planes from "./planes.js"
 
 /** The file a cell's claims are written to, beside its document. */
 export const CLAIMS_FILE = "claims.json"
@@ -40,7 +41,9 @@ export const CompiledCell = Schema.Struct({
   /** What the case expects of each collector, by its name (§4), opaque to the base. */
   claims: Schema.Record(Name, Schema.Unknown),
   /** The campaign tags its case carries: one stating alone runs the cell with nothing else on its lane. */
-  tags: Schema.optionalKey(Schema.Array(Name))
+  tags: Schema.optionalKey(Schema.Array(Name)),
+  /** What its case injects around the lane's target (`planes.ts`): its signalling alone where it states none. */
+  planes: Schema.optionalKey(Planes.Stated)
 })
 export interface CompiledCell extends Schema.Schema.Type<typeof CompiledCell> {}
 

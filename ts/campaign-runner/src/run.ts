@@ -31,7 +31,7 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { storedOutcomeOf } from "./case-result.js"
-import { type Cell, type CellResult, errored, type Lane } from "./cell.js"
+import { type Cell, type CellResult, errored, failedChecksOf, type Lane } from "./cell.js"
 import type * as CheckLines from "./check-lines.js"
 
 /** A selected case file the compile could not use, and why. */
@@ -135,7 +135,7 @@ export const bestOf = (attempts: ReadonlyArray<CellResult<Cell>>): number => {
   let best = -1
   for (const [i, a] of attempts.entries()) {
     if (a.status !== "failure") continue
-    if (best < 0 || a.checks.length < attempts[best]!.checks.length) best = i
+    if (best < 0 || failedChecksOf(a).length < failedChecksOf(attempts[best]!).length) best = i
   }
   return best < 0 ? 0 : best
 }
@@ -150,7 +150,7 @@ const keptOf = <C extends Cell>(attempts: ReadonlyArray<CellResult<C>>): CellRes
     attempts: attempts.map((a, i) => ({
       ...(a.bundle === undefined ? {} : { bundle: a.bundle }),
       status: a.status,
-      failed: a.checks.length,
+      failed: failedChecksOf(a).length,
       kept: i === kept
     }))
   }

@@ -53,10 +53,10 @@ pub(super) async fn take(
     primary: &str,
     received: Instant,
 ) {
-    let CallEvent::Sip { message, src, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };
     if super::discharged::refuses(ctx, req) {
-        super::discharged::refuse(ctx, req, *src).await;
+        super::discharged::refuse(ctx, req, (*src, *home)).await;
         return;
     }
     let owner = owner_by_hearing(ctx, primary, event, Refuted::DroppedAsForeign { received });
@@ -72,7 +72,7 @@ pub(super) async fn take(
         take_again_at(ctx, event, received, unstartable);
         return;
     }
-    super::admit::refuse_unborn(ctx, req, *src, Refusal::PrimaryDead).await;
+    super::admit::refuse_unborn(ctx, req, (*src, *home), Refusal::PrimaryDead).await;
 }
 
 /// Drop the copy `event` carries: count it and relinquish the server

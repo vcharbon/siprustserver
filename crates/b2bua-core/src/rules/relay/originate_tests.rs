@@ -33,17 +33,22 @@ mod identity_tests {
     /// A representative inbound a-leg INVITE with its OWN Call-ID, From-tag, an
     /// absent To-tag (initial INVITE), CSeq 314 and a caller-owned Contact user.
     fn a_leg_invite() -> SipRequest {
-        parse(
+        a_leg_invite_called("alice-call-id@192.0.2.5")
+    }
+
+    /// [`a_leg_invite`] under the Call-ID `call_id`.
+    fn a_leg_invite_called(call_id: &str) -> SipRequest {
+        parse(&format!(
             "INVITE sip:bob@10.244.2.7:5060 SIP/2.0\r\n\
 Via: SIP/2.0/UDP 192.0.2.5:5060;branch=z9hG4bK-alice;lg=a\r\n\
 Max-Forwards: 70\r\n\
 From: <sip:alice@192.0.2.5:5060>;tag=alice-from-tag\r\n\
 To: <sip:bob@10.244.2.7:5060>\r\n\
 Contact: <sip:alice@192.0.2.5:5060>\r\n\
-Call-ID: alice-call-id@192.0.2.5\r\n\
+Call-ID: {call_id}\r\n\
 CSeq: 314 INVITE\r\n\
 Content-Length: 0\r\n\r\n",
-        )
+        ))
     }
 
     /// The b-leg INVITE's Contact.
@@ -51,8 +56,9 @@ Content-Length: 0\r\n\r\n",
         req.first::<Contact>().expect("b-leg INVITE has a Contact").expect("a readable Contact")
     }
 
-    /// The b-leg INVITE `build_b_leg` dials on `config` for leg `b-1`.
-    fn dialled_b1(config: &B2buaConfig) -> SipRequest {
+    /// The b-leg INVITE `build_b_leg` dials from `a` on `config` for leg
+    /// `b-1`.
+    fn dialled_b1(a: &SipRequest, config: &B2buaConfig) -> SipRequest {
         let (_, effect) = build_b_leg(
             CallMarks {
                 call_ref: "w0|call-ref|xyz",
@@ -61,7 +67,7 @@ Content-Length: 0\r\n\r\n",
                 owners: crate::owners::Owners::none(),
             },
             "b-1",
-            &a_leg_invite(),
+            a,
             ("10.244.2.7".to_string(), 5060),
             None,
             None,
@@ -89,17 +95,20 @@ Content-Length: 0\r\n\r\n",
     }
 
     /// A derived Call-ID line one byte past the next hop's first-ingress bound is
-    /// not sent: the leg takes a Call-ID of the B2BUA's own.
+    /// not sent: the leg takes a Call-ID of the B2BUA's own. The originator's
+    /// Call-ID is longer than every other line the leg's INVITE is held to.
     #[test]
     fn a_derived_call_id_past_the_first_ingress_bound_falls_back_to_a_minted_one() {
-        let derived = format!("Call-ID: 1-{}", a_leg_invite().call_id().as_str()).len();
+        let call_id = format!("alice-call-id-{}@192.0.2.5", "x".repeat(64));
+        let a = a_leg_invite_called(&call_id);
+        let derived = format!("Call-ID: 1-{call_id}").len();
         let mut config = B2buaConfig::default();
         config.parser_limits.first_ingress.header_length = derived;
-        let at_bound = dialled_b1(&config);
-        assert_eq!(at_bound.call_id().as_str(), "1-alice-call-id@192.0.2.5");
+        let at_bound = dialled_b1(&a, &config);
+        assert_eq!(at_bound.call_id().as_str(), format!("1-{call_id}"));
 
         config.parser_limits.first_ingress.header_length = derived - 1;
-        let past = dialled_b1(&config);
+        let past = dialled_b1(&a, &config);
         let call_id = past.call_id();
         let call_id = call_id.as_str();
         let host = format!("@{}", config.sip_local_ip);
@@ -484,6 +493,7 @@ mod withhold_tests {
             &crate::rules::capabilities::relaying_in(
                 None,
                 crate::rules::capabilities::Face::Originated,
+                crate::rules::capabilities::DIALLED_INVITE,
                 a.headers(),
             ),
             None, // no charging vector

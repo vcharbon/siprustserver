@@ -121,7 +121,8 @@ export const RFC_SECTIONS: ReadonlyArray<{ readonly name: RfcSection; readonly r
       Shape.referProgressTerminalNotify,
       Shape.tryingProvisionalUnscripted,
       Shape.tryingOmittedBeforeFinal,
-      Shape.requestPastReleaseAnswered481
+      Shape.requestPastReleaseAnswered481,
+      Shape.byeTeardownCrossAnsweredLocally
     ]
   }
 ]

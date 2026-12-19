@@ -1,0 +1,30 @@
+[package]
+name = "rtpengine-ng"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The NG control protocol of the rtpengine media relay, pure: a bounded, borrowing bencode reader (input, depth and item count bounded, every length checked before a slice) and a flat writer; the frame (a cookie, a space, one dictionary); the requests a media port sends (`offer`, `answer`, `delete`, `list`, `query`) and the replies it reads; the session description the port writes; the cookie mint (an instance tag, a boot nonce, a counter) and the retry table that hands an equal retry its cookie again; the session the relay's callback names when it lets a session go on its own timer, read by the body's fixed frame, bounded, never as XML."
+
+[package.metadata.purity]
+tier = "pure"
+
+[package.metadata.ha]
+side = "blind"
+
+[lints]
+workspace = true
+
+[dependencies]
+bounds = { path = "../bounds" }
+# The callback's name bound follows the first-ingress header bound and the tag's length.
+sip-ids = { path = "../sip-ids" }
+sip-message = { path = "../sip-message" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+# The description tests read the stream the engine's SDP reader finds in it.
+sip-message = { path = "../sip-message", features = ["media"] }
+# The no-panic lane's runner and binary mutations (ADR-0051 §8).
+wire-mutations = { path = "../wire-mutations" }

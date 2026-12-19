@@ -3,12 +3,14 @@
  * the same geometry as the scenario it came from, so the two compare visually.
  *
  * A recording has no alternatives and no groups — it is one thing that
- * happened — so every event sits in the root frame, ordered by arrival.
+ * happened — so every event sits in the root frame, ordered by arrival. The
+ * run's streams, where given, stand among the messages in time order; a
+ * message keeps its `row`, its ordinal among the messages.
  */
 import type { PivotV3 } from "../generated/pivot-v3.ts"
 import { callBands } from "../layout/calls.ts"
 import { dialogTags, type TagOwner } from "../layout/dialogs.ts"
-import { rootFrame } from "../layout/frames.ts"
+import { lifelineXOf, rootFrame } from "../layout/frames.ts"
 import { buildLifelines, sutLifelineId } from "../layout/lifelines.ts"
 import {
   defaultLayoutOptions,
@@ -19,7 +21,10 @@ import {
   type LayoutOptions,
   type Lifeline
 } from "../layout/model.ts"
+import { interleave } from "../flows/media-layout.ts"
+import type { ReplayedStream } from "../flows/replay-join.ts"
 import { recordedDialogTags, recordedEventId } from "./dialogs.ts"
+import { drawRunMedia, runMediaPlan } from "./media.ts"
 import type { RecordedMessage, RunRecording } from "./parse.ts"
 
 export interface RecordingLayoutInput {
@@ -27,6 +32,12 @@ export interface RecordingLayoutInput {
   readonly document?: PivotV3 | undefined
   readonly title?: string | undefined
   readonly subtitle?: string | undefined
+  /**
+   * The run's streams, its `media.json` joined to its document's: their rows
+   * stand among the messages in time order (`media.ts`). Absent, the ladder
+   * holds the messages alone and its layout has no `media`.
+   */
+  readonly media?: readonly ReplayedStream[] | undefined
 }
 
 /**
@@ -79,15 +90,29 @@ export const buildRecordingLayout = (
   const sut = sutLifelineId(lifelines)
   const legActor = new Map((doc?.legs ?? []).map((leg) => [leg.id, leg.actor]))
   const frame = rootFrame(lifelines, options)
+  const sutX = lifelineXOf(frame, sut) ?? frame.x1
+  const mediaPlan = input.media === undefined
+    ? undefined
+    : runMediaPlan(recording.messages, input.media, {
+      ofLeg: (leg) => lifelineXOf(frame, legActor.get(leg) ?? leg),
+      sutX
+    })
+  warnings.push(...(mediaPlan?.warnings ?? []))
+  const order = interleave(
+    recording.messages.map((message) => message.atUs),
+    (mediaPlan?.events ?? []).map((event) => event.atUs)
+  )
+  const yAt = (slot: number): number => options.headerHeight + slot * options.rowHeight + options.rowHeight / 2
+  const media = mediaPlan === undefined ? undefined : drawRunMedia(mediaPlan, (index) => yAt(order.events[index] ?? index))
+  const slots = recording.messages.length + (media?.rows.length ?? 0)
 
   // The scenario tokens the legend lists are the ones some event fell back on.
   const borrowed = new Set<string>()
   const events: LadderEvent[] = recording.messages.map((message, row) => {
     const actorId = legActor.get(message.leg) ?? message.leg
-    const actorX = frame.lifelineX[actorId]
+    const actorX = lifelineXOf(frame, actorId)
     if (actorX === undefined) warnings.push(`recorded leg "${message.leg}" has no lifeline`)
     const ax = actorX ?? frame.x0
-    const sx = frame.lifelineX[sut] ?? frame.x1
     const fromActor = message.dir === "out"
     const decorations: Decoration[] = [{ kind: "observed", atUs: message.atUs }]
     if (message.stepId) decorations.push({ kind: "step", id: message.stepId })
@@ -106,7 +131,7 @@ export const buildRecordingLayout = (
       kind: "message",
       id,
       row,
-      y: options.headerHeight + row * options.rowHeight + options.rowHeight / 2,
+      y: yAt(order.messages[row] ?? row),
       frameId: ROOT_FRAME,
       legId: message.leg,
       actorId,
@@ -114,8 +139,8 @@ export const buildRecordingLayout = (
       direction: fromActor ? "toSut" : "fromSut",
       fromLifeline: fromActor ? actorId : sut,
       toLifeline: fromActor ? sut : actorId,
-      x1: fromActor ? ax : sx,
-      x2: fromActor ? sx : ax,
+      x1: fromActor ? ax : sutX,
+      x2: fromActor ? sutX : ax,
       label: messageLabel(message),
       sublabel: messageSublabel(message),
       decorations,
@@ -140,10 +165,11 @@ export const buildRecordingLayout = (
     blocks: [],
     calls: calls?.bands ?? [],
     dialogs: [...recorded.all, ...(dialogs?.all ?? []).filter((token) => borrowed.has(token.token))],
-    rowCount: events.length,
+    rowCount: slots,
     width: (lastLifeline?.x ?? options.marginX) + options.badgeGutter,
-    height: options.headerHeight + events.length * options.rowHeight + options.footerHeight,
+    height: options.headerHeight + slots * options.rowHeight + options.footerHeight,
     options,
-    warnings
+    warnings,
+    ...(media === undefined ? {} : { media })
   }
 }

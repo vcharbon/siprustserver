@@ -1,4 +1,4 @@
-//! [`build_b_leg`] — the single mint point for every leg the B2BUA originates:
+//! [`build_b_leg_on`] — the single mint point for every leg the B2BUA originates:
 //! the callee b-leg, and the REFER transfer leg (fed the caller's rehydrated
 //! INVITE via [`super::rebuild_a_leg_invite`]). The originated leg's tags, CSeq
 //! space and Contact are minted fresh; its Call-ID derives from the
@@ -18,10 +18,12 @@ use sip_message::{hops, SipHeader as MsgHeader, SipRequest, SipStr};
 use crate::config::B2buaConfig;
 use crate::effects::{OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance};
 
-use super::address::{address, identity, UnreadableAddress};
+use super::address::{address, UnreadableAddress};
 use super::body::{description_in, media_type, override_content_type};
+use super::dialled_head::{head_bound, held_to_first_ingress};
 use super::egress::apply_b_leg_egress;
-use super::identity::{allocate_leg_contact, dialling_via, stated_contact, CallMarks};
+use super::identity::{allocate_leg_contact_on, dialling_via_on, stated_contact, CallMarks};
+use super::identity_line::{dialled_from_line, dialled_identity, dialled_to_line, stated_identity};
 use super::option_tags::{apply_offered_option_tags, apply_withheld_option_tags};
 use super::stated_text::{admitted, writable_on_new_request};
 use b2bua_sdk::model::Body;
@@ -144,17 +146,6 @@ fn minted_body(
     (body, content_type, described)
 }
 
-/// Whether `text` fits a header value; a refusal is pushed onto `skipped`.
-fn fits_a_line(text: &str, skipped: &mut Vec<WriteRefusal>) -> bool {
-    match write_check::header_value(text) {
-        Ok(()) => true,
-        Err(refusal) => {
-            skipped.push(refusal);
-            false
-        }
-    }
-}
-
 /// True iff `header_updates` names `header` with no value — a caller stating
 /// that this name does not ride, which the §16.6 relay and the configured
 /// carry-through both honour so a withheld name has one meaning on every path.
@@ -184,19 +175,73 @@ pub(crate) fn dialling_invite(leg: &Leg) -> Option<SipRequest> {
     super::ack::parse_request(&leg.dialled_sent()?.image)
 }
 
+/// [`build_b_leg_on`] for a leg on the first home.
+#[cfg(any(test, feature = "testkit"))]
+#[allow(clippy::too_many_arguments)]
+pub fn build_b_leg(
+    marks: CallMarks,
+    leg_id: &str,
+    a_leg_invite: &SipRequest,
+    dest: (String, u16),
+    new_ruri: Option<&str>,
+    new_from: Option<&str>,
+    new_to: Option<&str>,
+    config: &B2buaConfig,
+    ids: &mut TurnIds,
+    body_override: Option<&Body>,
+    header_updates: &[(String, Option<String>)],
+    capabilities: &CapabilitySet,
+    charging: Option<&call::features::ChargingVectorFeature>,
+    withheld_option_tags: &[String],
+    offered_option_tags: &[String],
+    kind: Option<call::LegKind>,
+    caller_invite_pending: bool,
+    now_ms: i64,
+    skipped: &mut Vec<WriteRefusal>,
+) -> Result<(Leg, OutboundSipEffect), UnreadableAddress> {
+    build_b_leg_on(
+        marks,
+        leg_id,
+        a_leg_invite,
+        dest,
+        new_ruri,
+        new_from,
+        new_to,
+        (config, None),
+        ids,
+        body_override,
+        header_updates,
+        capabilities,
+        charging,
+        withheld_option_tags,
+        offered_option_tags,
+        kind,
+        caller_invite_pending,
+        now_ms,
+        skipped,
+    )
+}
+
 /// Build a fresh b-leg + its outbound INVITE effect (initial route + failover).
 ///
 /// Errs when a decision-supplied address (`new_ruri` / `new_from` / `new_to`)
-/// does not read: there is no b-leg to originate, and the caller answers the
-/// affected leg instead of dialing a fabricated target.
+/// does not read, or a stated From or To is one the INVITE cannot carry as
+/// stated (no header value, or a line past the next hop's first-ingress
+/// bound), and when the relayed one's line passes that bound: there is no
+/// b-leg to originate, and the caller answers the affected leg instead of
+/// dialing a fabricated target or an identity nobody stated.
 ///
 /// A `header_updates` statement, set or removal, of a header the mint does
 /// not take from a decision ([`HeaderName::stated_at_mint`]) is refused onto
 /// `skipped` and reaches no line: the INVITE carries the stack's own, the
 /// relayed one, or the line describing the minted body, as though nothing was
 /// stated. Every entity header is the minted body's, never a decision's.
+///
+/// The leg lives on the home `home` names, which its record states: its Via,
+/// its Contact, the host of a Call-ID it mints and the default charging host
+/// name that home's address (ADR-0080).
 #[allow(clippy::too_many_arguments)]
-pub fn build_b_leg(
+pub fn build_b_leg_on(
     // The call's marks, stamped on the originated b-leg INVITE's Via + Contact.
     marks: CallMarks,
     leg_id: &str,
@@ -208,7 +253,7 @@ pub fn build_b_leg(
     // `None` keeps the relayed a-leg URI. The basic path passes `(None, None)`.
     new_from: Option<&str>,
     new_to: Option<&str>,
-    config: &B2buaConfig,
+    (config, home): (&B2buaConfig, Option<&str>),
     ids: &mut TurnIds,
     // Body override: replaces the cloned a-leg body (held SDP, or empty =
     // drop), or attaches parts beside its session description
@@ -254,6 +299,7 @@ pub fn build_b_leg(
     // INVITE (ADR-0053): a header line, a part line, a charging host.
     skipped: &mut Vec<WriteRefusal>,
 ) -> Result<(Leg, OutboundSipEffect), UnreadableAddress> {
+    let (home_ip, _) = config.home_address(home);
     let header_updates = &admitted(header_updates, Minted::Request, skipped);
     let stamp = generators::timestamp_value(now_ms);
     // The INVITE is a new request: its next hop reads it at first ingress.
@@ -269,24 +315,26 @@ pub fn build_b_leg(
     let from_tag = ids.new_tag();
     let b_call_id =
         super::call_id::dialled_call_id(leg_id, a_leg_invite.call_id().as_str(), first_ingress)
-            .unwrap_or_else(|| format!("{}-{}@{}", leg_id, ids.new_tag(), config.sip_local_ip));
-    let contact = allocate_leg_contact(config, marks.into(), leg_id);
+            .unwrap_or_else(|| format!("{}-{}@{}", leg_id, ids.new_tag(), home_ip));
+    let contact = allocate_leg_contact_on((config, home), marks.into(), leg_id);
     // Each rewrite is read here or the leg is not built. `None` keeps the
     // relayed a-leg value, which the parser already accepted.
     let request_uri = match new_ruri {
         Some(text) => address("new_ruri", text)?,
         None => a_leg_invite.request_uri().clone(),
     };
-    // An identity the wire cannot carry whole keeps the relayed one, skipped
-    // and handed back; one that does not read refuses the leg.
-    let from_addr = match new_from.filter(|text| fits_a_line(text, skipped)) {
-        Some(text) => identity("new_from", text)?,
-        None => NameAddr::new(a_leg_invite.from().uri().clone()),
-    };
-    let to_addr = match new_to.filter(|text| fits_a_line(text, skipped)) {
-        Some(text) => identity("new_to", text)?,
-        None => NameAddr::new(a_leg_invite.to().uri().clone()),
-    };
+    let from_addr = dialled_identity(
+        stated_identity("new_from", new_from)?,
+        NameAddr::new(a_leg_invite.from().uri().clone()),
+        |addr| dialled_from_line(addr, first_ingress),
+        ("new_from", "from"),
+    )?;
+    let to_addr = dialled_identity(
+        stated_identity("new_to", new_to)?,
+        NameAddr::new(a_leg_invite.to().uri().clone()),
+        |addr| dialled_to_line(addr, first_ingress),
+        ("new_to", "to"),
+    )?;
     let (body, content_type, entity_headers) = minted_body(a_leg_invite, body_override, skipped);
     // `(name, Some(v))` sets, `(name, None)` removes — either way the name is the
     // caller's and no relayed or configured copy of it rides (see [`removed`]).
@@ -383,7 +431,7 @@ pub fn build_b_leg(
     if let Some(charging) = charging {
         let name = ChargingVector::header_name();
         if !extra_headers.iter().any(|h| name.matches(&h.name)) && !removed(header_updates, &name) {
-            let host = charging.generated_at.clone().unwrap_or_else(|| config.sip_local_ip.clone());
+            let host = charging.generated_at.clone().unwrap_or_else(|| home_ip.to_string());
             let icid = format!("{}-{}", ids.new_tag(), leg_id);
             let line = MsgHeader {
                 name: SipStr::owned(name.as_wire_str()),
@@ -403,8 +451,8 @@ pub fn build_b_leg(
         from: Some(header::From::new(from_addr.clone()).with_tag(SipStr::owned(&from_tag))),
         to: Some(header::To::new(to_addr.clone())),
         cseq: 1,
-        via: Some(dialling_via(
-            config,
+        via: Some(dialling_via_on(
+            (config, home),
             marks,
             leg_id,
             super::RequestFacts { method: "INVITE", uri: &request_uri.text(), route: "", offer },
@@ -429,6 +477,7 @@ pub fn build_b_leg(
     // transaction's send + retransmits; the preloaded Route rides the snapshot so
     // retransmits carry it too.
     let (invite, wire_dest) = apply_b_leg_egress(config, leg_id, &[], invite, dest.clone());
+    held_to_first_ingress(&invite, head_bound(config))?;
 
     // The `call` crate stores dialog identity as text (ADR-0008), so the values
     // this INVITE was built from are written down as the bytes it carries: the
@@ -473,6 +522,7 @@ pub fn build_b_leg(
         messages: Default::default(),
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
+        home: home.map(str::to_string),
     };
 
     let effect = OutboundSipEffect {
@@ -488,6 +538,7 @@ pub fn build_b_leg(
             Some(_) => Provenance::Authored,
             None => Provenance::Relayed,
         },
+        from_leg: None,
     };
     Ok((leg, effect))
 }

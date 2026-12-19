@@ -69,6 +69,7 @@ fn repeat(leg: &Leg, x: &InviteExchange) -> Option<OutboundSipEffect> {
         label: format!("ACK (owed at the takeover) → {}", leg.leg_id),
         leg_id: Some(leg.leg_id.clone()),
         provenance: Provenance::Authored,
+        from_leg: None,
     })
 }
 

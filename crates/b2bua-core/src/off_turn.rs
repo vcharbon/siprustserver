@@ -39,7 +39,8 @@ pub fn record(mut result: HandlerResult, now_ms: i64) -> HandlerResult {
 }
 
 /// The record image of `fx`, a request sent off the call's turn at
-/// `now_ms`; `None` for an answer the turn re-enters itself.
+/// `now_ms`; `None` for an answer the turn re-enters itself, and for an
+/// anchor command, which awaits no answer.
 fn image_of(fx: &FireAndForgetEffect, now_ms: i64) -> Option<OffTurnRequest> {
     Some(match fx {
         FireAndForgetEffect::ReferAsyncHttp { request, .. } => {
@@ -77,6 +78,8 @@ fn image_of(fx: &FireAndForgetEffect, now_ms: i64) -> Option<OffTurnRequest> {
             }
         }
         FireAndForgetEffect::Reenter(_) => return None,
+        #[cfg(feature = "media")]
+        FireAndForgetEffect::Anchor(_) => return None,
     })
 }
 

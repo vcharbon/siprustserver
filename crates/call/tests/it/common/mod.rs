@@ -17,12 +17,15 @@ use sip_retransmit::Class;
 
 mod dialog;
 mod emission;
+mod features;
+mod kinds;
 mod leg;
 mod provisional;
 mod request_record;
 mod sdp_session;
 mod subscription;
 use emission::arb_retained_emission;
+use features::arb_features;
 use leg::arb_leg;
 use provisional::arb_provisional;
 
@@ -179,6 +182,10 @@ fn representative_a_leg() -> Leg {
             restated: true,
             restated_in_place: true,
             author_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
+            owned: Some(call::OwnedSent {
+                origin: "- 4242 3 IN IP4 203.0.113.1".into(),
+                digest: 0x5eed_d16e_5700_0002,
+            }),
         },
         sdp_facts: LegSdpFacts {
             exchanges_opened: 1,
@@ -190,6 +197,7 @@ fn representative_a_leg() -> Leg {
             absorbed_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
             has_restated: true,
         },
+        home: None,
     };
     a_leg.dialogs.confirmed_mut().expect("the answered dialog").fronts =
         vec![PeerDialog { leg_id: "b-1".into(), peer_tag: "bob-to-tag-007".into() }];
@@ -242,6 +250,7 @@ fn representative_b_leg() -> Leg {
         messages: Default::default(),
         sdp_session: DialogSdpSession::default(),
         sdp_facts: LegSdpFacts::default(),
+        home: None,
     };
     let b_dialog = b_leg.dialogs.confirmed_mut().expect("the confirmed dialog");
     let mut b_invite =
@@ -350,6 +359,9 @@ pub fn representative_call() -> Call {
             stated_headers: Some(representative_stated_headers()),
             uncharged_media_legs: true,
             withhold_on_relayed_provisionals: Some(vec!["P-Asserted-Identity".into()]),
+            media_sources: None,
+            media_before_answer: None,
+            media_interfaces: None,
         }),
         policy_update_headers: None,
         policy_update_body: None,
@@ -511,51 +523,6 @@ fn arb_limiter() -> impl Strategy<Value = CallLimiterState> {
 fn arb_active_rule() -> impl Strategy<Value = ActiveRule> {
     (arb_tag(), any::<bool>()).prop_map(|(id, active)| ActiveRule { id, active })
 }
-fn arb_features() -> impl Strategy<Value = FeatureActivations> {
-    let platform = (any::<i64>(), any::<i64>(), any::<i64>()).prop_map(
-        |(max_duration_ms, interval_sec, max_missed)| PlatformActivations {
-            max_duration_ms,
-            max_duration_anchor: Default::default(),
-            keepalive: KeepaliveActivation { interval_sec, max_missed },
-        },
-    );
-    let strat = prop_oneof![
-        Just(RelayFirst18xStrategy::DropSdp),
-        Just(RelayFirst18xStrategy::KeepSdp),
-        Just(RelayFirst18xStrategy::FakePrack),
-        Just(RelayFirst18xStrategy::PromotePemTo200),
-    ];
-    let messages = prop_oneof![
-        Just(call::features::Relay18xMessages::All),
-        Just(call::features::Relay18xMessages::First),
-        Just(call::features::Relay18xMessages::OnePerValue),
-    ];
-    (
-        platform,
-        proptest::option::of(proptest::option::of(any::<i64>())),
-        proptest::option::of((strat, messages)),
-        proptest::option::of(any::<i64>()),
-        proptest::option::of(arb_stated_headers()),
-        proptest::option::of(proptest::collection::vec("[A-Za-z][A-Za-z-]{0,15}", 0..3)),
-    )
-        .prop_map(|(platform, refer_depth, strategy, no_answer, stated, withheld)| {
-            FeatureActivations {
-                platform,
-                refer: refer_depth
-                    .map(|max_chain_depth| call::features::ReferFeature { max_chain_depth }),
-                relay_first_18x_to_180: strategy
-                    .map(|(strategy, messages)| RelayFirst18xTo180Feature { strategy, messages }),
-                no_answer_ms: no_answer,
-                advertise_capabilities: None,
-                charging_vector: None,
-                withhold_option_tags: None,
-                stated_headers: stated,
-                uncharged_media_legs: false,
-                withhold_on_relayed_provisionals: withheld,
-            }
-        })
-}
-
 /// One statement of each kind in each scope.
 pub fn representative_stated_headers() -> call::features::StatedHeaders {
     use call::header_update::HeaderUpdate;
@@ -564,6 +531,14 @@ pub fn representative_stated_headers() -> call::features::StatedHeaders {
     s.originator_finals.insert("X-Final".into(), HeaderUpdate::Set(vec!["f1".into(), "f2".into()]));
     s.every_message.insert("X-Gone".into(), HeaderUpdate::Remove);
     s.every_message.insert("X-Every".into(), HeaderUpdate::line("e"));
+    s.by_kind.push(call::features::KindStatement {
+        kind: call::message_kind::MessageKind::Response {
+            to: call::message_kind::RequestKind::DialogCreatingInvite,
+            statuses: call::message_kind::Statuses::Class(1),
+        },
+        toward: Some(call::message_kind::Face::Originator),
+        headers: [("X-Ring".into(), HeaderUpdate::line("r"))].into(),
+    });
     let mut leg = call::features::StatedHeaders::default();
     leg.every_message.insert("X-Leg".into(), HeaderUpdate::line("b"));
     s.legs.insert("b-2".into(), leg);
@@ -588,13 +563,17 @@ fn arb_header_updates() -> impl Strategy<Value = call::header_update::SipHeaderU
 }
 
 fn arb_scoped_sets() -> impl Strategy<Value = call::features::StatedHeaders> {
-    (arb_header_updates(), arb_header_updates(), arb_header_updates()).prop_map(
-        |(launched_invite, originator_finals, every_message)| call::features::StatedHeaders {
-            launched_invite,
-            originator_finals,
-            every_message,
-            legs: Default::default(),
-            reverts_to: None,
+    let scopes = (arb_header_updates(), arb_header_updates(), arb_header_updates());
+    (scopes, kinds::arb_kind_statements()).prop_map(
+        |((launched_invite, originator_finals, every_message), by_kind)| {
+            call::features::StatedHeaders {
+                launched_invite,
+                originator_finals,
+                every_message,
+                by_kind,
+                legs: Default::default(),
+                reverts_to: None,
+            }
         },
     )
 }

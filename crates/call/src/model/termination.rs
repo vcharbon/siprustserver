@@ -50,13 +50,16 @@ pub enum TerminationCause {
     Timeout(TimeoutKind),
     /// The stack refused the call on its own account: a limiter, the destination
     /// allow-list, a spent hop budget, a malformed INVITE, an unreadable or
-    /// unanswered decision.
+    /// unanswered decision, a call being set up whose config generation its
+    /// node does not hold (ADR-0076 §6).
     Admission,
     /// The per-call message cap.
     MessageCap,
     /// The message budget of a Call-ID the call holds (ADR-0063 §4).
     MessageBudget,
-    /// The supervisor ended it: a reaper strike, a forced terminal.
+    /// The supervisor ended it: a reaper strike, a forced terminal, an
+    /// established call whose config generation its node does not hold
+    /// (ADR-0076 §6).
     Supervisor,
     /// The worker released the call: an operator's release-all (ADR-0050
     /// §10), or a drain's grace for a call no peer holds (ADR-0055 §3). An

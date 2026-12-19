@@ -30,6 +30,7 @@ mod fsm;
 mod handles;
 mod held_ack;
 mod held_cancel;
+mod homes;
 mod hop_alive;
 mod invite_give_up;
 mod keepalive_lane;

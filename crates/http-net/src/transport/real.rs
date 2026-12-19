@@ -11,8 +11,15 @@
 //! [`request`](HttpTransport::request); a backend gets a client of its own
 //! ([`HttpTransport::client`], `real_client`).
 //!
-//! The server carries a request body up to [`MAX_BODY_BYTES`]; the client
-//! reads an answer body up to its settings' `max_body_bytes`.
+//! The server holds each service's connections to the limits it states
+//! ([`HttpService::limits`], [`ServerLimits`]), read once at `serve`: a peer
+//! it does not admit ([`HttpService::admits`]) and a connection past its
+//! cap closed at accept, before a byte is read; a body up to its bound
+//! ([`MAX_BODY_BYTES`] by default) and within its deadline; a head up to its
+//! bound and within its deadline; an idle connection within its deadline.
+//! Each refusal is reported to the service ([`HttpService::refused`]). The
+//! default limits time nothing. The client reads an answer body up to its
+//! settings' `max_body_bytes`.
 //!
 //! No TLS: this is internal cluster `http://` traffic. The caller owns its
 //! budget; this layer surfaces transport failures as [`HttpError`],
@@ -33,9 +40,10 @@ use tokio::net::TcpStream;
 use tokio::task::{JoinHandle, JoinSet};
 
 use super::receipt::{self, Receipt};
+use super::watch::{Phase, Watch, Watched};
 use super::{
     listener, peer, BindError, HttpAnswer, HttpClient, HttpError, HttpRequest, HttpResponse,
-    HttpServerHandle, HttpService, HttpTransport, MAX_BODY_BYTES,
+    HttpServerHandle, HttpService, HttpTransport, Refusal, ServerLimits,
 };
 use crate::resolved_target::ResolvedTarget;
 use crate::settings::ClientSettings;
@@ -100,6 +108,7 @@ impl HttpTransport for RealHttpNetwork {
         })?;
         let local = listener.local_addr().map_err(|e| BindError::Io(e.to_string()))?;
 
+        let limits = service.limits();
         let task = tokio::spawn(async move {
             // Dropped with this task when the handle aborts it, which aborts
             // every connection still open (a withheld answer included).
@@ -108,9 +117,15 @@ impl HttpTransport for RealHttpNetwork {
                 tokio::select! {
                     accepted = listener.accept() => match accepted {
                         Ok((stream, peer)) => {
+                            while connections.try_join_next().is_some() {}
+                            if let Some(refusal) = refusal_at_accept(&*service, &limits, peer, connections.len()) {
+                                drop(stream);
+                                service.refused(refusal);
+                                continue;
+                            }
                             // Answers are small: none waits on Nagle for the client's ACK.
                             let _ = stream.set_nodelay(true);
-                            connections.spawn(serve_connection(stream, peer, service.clone()));
+                            connections.spawn(serve_connection(stream, peer, service.clone(), limits));
                         }
                         Err(e) => {
                             if let Some(backoff) = listener::accept_backoff(&e) {
@@ -142,16 +157,43 @@ impl HttpTransport for RealHttpNetwork {
     }
 }
 
-/// Serve one accepted connection until the peer closes it. A service
-/// answering [`HttpAnswer::Abort`] fails the exchange, and hyper closes the
-/// connection without writing a response (RFC 9112 §9.6).
-async fn serve_connection(stream: TcpStream, peer: SocketAddr, service: Arc<dyn HttpService>) {
+/// Why a connection from `peer` is closed at its accept, before a byte is
+/// read, while `held` connections are open: a peer `service` does not
+/// admit, then a connection past the cap of `limits`.
+fn refusal_at_accept(
+    service: &dyn HttpService,
+    limits: &ServerLimits,
+    peer: SocketAddr,
+    held: usize,
+) -> Option<Refusal> {
+    if !service.admits(peer) {
+        return Some(Refusal::Unadmitted);
+    }
+    let over = limits.max_connections.is_some_and(|cap| held >= cap.get());
+    over.then_some(Refusal::OverCap)
+}
+
+/// Serve one accepted connection until the peer closes it, or until it
+/// passes a deadline of `limits`. A service answering [`HttpAnswer::Abort`]
+/// fails the exchange, and hyper closes the connection without writing a
+/// response (RFC 9112 §9.6).
+async fn serve_connection(
+    stream: TcpStream,
+    peer: SocketAddr,
+    service: Arc<dyn HttpService>,
+    limits: ServerLimits,
+) {
     let _open = Opened::announce(service.clone());
-    let io = TokioIo::new(stream);
+    let watch = Watch::new();
+    let io = TokioIo::new(Watched::new(stream, watch.clone()));
+    let refused = service.clone();
+    let handler_watch = watch.clone();
     let handler = service_fn(move |req: Request<Incoming>| {
         // hyper calls this once the head is read: the receipt precedes the body.
         let received = Receipt::now();
         let svc = service.clone();
+        let watch = handler_watch.clone();
+        watch.enter(Phase::Busy);
         async move {
             let method = req.method().to_string();
             // path_and_query preserves the query string (`?debug=true`); fall
@@ -167,17 +209,41 @@ async fn serve_connection(stream: TcpStream, peer: SocketAddr, service: Arc<dyn 
                 .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string()))
                 .collect();
             let body = req.into_body();
-            if body.size_hint().lower() > MAX_BODY_BYTES as u64 {
+            let max = limits.max_body_bytes;
+            if body.size_hint().lower() > u64::try_from(max).unwrap_or(u64::MAX) {
+                svc.refused(Refusal::TooLarge);
                 return Ok(content_too_large());
             }
-            let body = match Limited::new(body, MAX_BODY_BYTES).collect().await {
+            let collected = Limited::new(body, max).collect();
+            let collected = match limits.body {
+                Some(deadline) => match tokio::time::timeout(deadline, collected).await {
+                    Ok(collected) => collected,
+                    Err(_) => {
+                        svc.refused(Refusal::BodyDeadline);
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "the body took longer than its deadline",
+                        ));
+                    }
+                },
+                None => collected.await,
+            };
+            let body = match collected {
                 Ok(collected) => collected.to_bytes().to_vec(),
-                Err(e) if e.is::<LengthLimitError>() => return Ok(content_too_large()),
-                Err(e) => return Err(std::io::Error::other(e)),
+                Err(e) if e.is::<LengthLimitError>() => {
+                    svc.refused(Refusal::TooLarge);
+                    return Ok(content_too_large());
+                }
+                Err(e) => {
+                    svc.refused(Refusal::Malformed);
+                    return Err(std::io::Error::other(e));
+                }
             };
             let req = HttpRequest { method, path, headers, body };
             let answer = receipt::scope(received, peer::scope(peer, svc.answer(req)));
-            let resp = match answer.await {
+            let answer = answer.await;
+            watch.enter(Phase::Idle);
+            let resp = match answer {
                 HttpAnswer::Response(resp) => resp,
                 HttpAnswer::Abort => {
                     return Err(std::io::Error::new(
@@ -195,8 +261,31 @@ async fn serve_connection(stream: TcpStream, peer: SocketAddr, service: Arc<dyn 
             builder.body(Full::new(Bytes::from(resp.body))).map_err(std::io::Error::other)
         }
     });
-    let _ = hyper::server::conn::http1::Builder::new().serve_connection(io, handler).await;
+    let mut builder = hyper::server::conn::http1::Builder::new();
+    if let Some(max) = limits.max_head_bytes {
+        builder.max_buf_size(max.max(MIN_HEAD_BYTES));
+    }
+    let connection = builder.serve_connection(io, handler);
+    let ended = if limits.times_connections() {
+        tokio::select! {
+            ended = connection => ended,
+            refusal = watch.passed(&limits) => {
+                refused.refused(refusal);
+                return;
+            }
+        }
+    } else {
+        connection.await
+    };
+    if let Err(e) = ended {
+        if e.is_parse() || e.is_parse_too_large() {
+            refused.refused(Refusal::Malformed);
+        }
+    }
 }
+
+/// The smallest head buffer hyper takes ([`ServerLimits::max_head_bytes`]).
+const MIN_HEAD_BYTES: usize = 8_192;
 
 /// One accepted connection as its service hears of it: opened when made,
 /// closed when dropped, the connection task aborted with its server included.

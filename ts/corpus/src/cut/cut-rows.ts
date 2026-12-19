@@ -10,7 +10,8 @@
  * side rows go WITH it: the case is named over them too, so a cut that moved
  * only a row is a case the store has never seen. The case's CALL KEY is read
  * off its side rows (`CaseLayout.callKeyOf`): the cut states each call's name
- * once, where it dials it.
+ * once, where it dials it; a case carrying no side row states it on its name
+ * line (`cut-contract.ts` `NameLine.callKey`).
  *
  * The rows ARE the cut: the scratch goes as soon as they are written. A
  * capture the store refuses is named on stderr and counted, and stands at
@@ -53,19 +54,22 @@ const filesUnder = (
   })
 
 /**
- * The call key a case's side rows state. A case dials exactly one row, and a
- * case with none or several names no call the store can resolve: that case
- * fails, and with it the capture's reading — never a key made up here.
+ * The call key a case's side rows state, else the one its name line states
+ * where its rows state none. A case dials exactly one row, and a case naming
+ * no key, or several on its rows, names no call the store can resolve: that
+ * case fails, and with it the capture's reading — never a key made up here.
  */
-const callKeyOf = (
+export const callKeyOf = (
   layout: CaseLayout.Interface,
   caseId: string,
-  rows: ReadonlyArray<Model.LedgerRow>
+  rows: ReadonlyArray<Model.LedgerRow>,
+  named: string | undefined
 ): Effect.Effect<string> => {
   const keys = new Set(rows.flatMap((row) => {
     const key = layout.callKeyOf(row)
     return key === undefined ? [] : [key]
   }))
+  if (keys.size === 0 && named !== undefined) return Effect.succeed(named)
   if (keys.size !== 1) {
     return Effect.die(new Error(`case '${caseId}' states ${keys.size} call key(s) on its ledger rows, expected one`))
   }
@@ -109,7 +113,7 @@ const caseOf = (entry: CutCase, names: ReadonlyMap<string, NameLine>) =>
     }
     return {
       caseId: entry.id,
-      callKey: yield* callKeyOf(layout, entry.id, ledger),
+      callKey: yield* callKeyOf(layout, entry.id, ledger, names.get(entry.id)?.callKey),
       document,
       assets,
       ledger,

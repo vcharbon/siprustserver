@@ -23,16 +23,19 @@ impl ActionExecutor<'_> {
     /// a `Reject` CDR records the cause, the call ends by
     /// [`Self::begin_termination`] (every confirmed leg BYEd, every ringing one
     /// CANCELled) and `Break` stops the rule's remaining actions, which
-    /// presumed the leg. An admitted leg is recorded with its `InviteSent` as
-    /// its INVITE leaves, under the decision current at this turn. A leg
-    /// dialled for an attempt opens it and joins it.
+    /// presumed the leg. A leg naming a home the node does not serve is
+    /// refused alike, its `Reject` CDR at 503 naming the home. An admitted leg
+    /// lives on the home it names, the caller's leg's when it names none
+    /// (ADR-0080), and is recorded with its `InviteSent` as its INVITE leaves,
+    /// under the decision current at this turn. A leg dialled for an attempt
+    /// opens it and joins it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn create_leg(
         &mut self,
         call: &mut Call,
         fx: &mut HandlerEffects,
         ctx: &RuleContext,
-        destination: &(String, u16),
+        (home, destination): (Option<&str>, &(String, u16)),
         new_ruri: Option<&str>,
         new_from: Option<&str>,
         new_to: Option<&str>,
@@ -61,6 +64,23 @@ impl ActionExecutor<'_> {
             );
             return self.refuse_leg(call, fx, ctx);
         }
+        let home = match relay::dialled_home(self.config, call, home) {
+            Ok(home) => home,
+            Err(relay::UnknownHome(name)) => {
+                add_cdr_event(
+                    call,
+                    CdrEvent {
+                        event_type: call::CdrEventType::Reject,
+                        timestamp: self.now_ms,
+                        leg_id: ctx.source_leg_id.to_string(),
+                        status_code: Some(503),
+                        reason: Some(format!("unknown_home home={name}")),
+                        decision_ordinal: 0,
+                    },
+                );
+                return self.refuse_leg(call, fx, ctx);
+            }
+        };
         let leg_id = call::helpers::next_b_leg_id(call);
         let Some(a_invite) = self.caller_invite(call) else { return ControlFlow::Break(()) };
         let offers_sdp = relay::mints_offer(&a_invite, body_override);
@@ -74,14 +94,19 @@ impl ActionExecutor<'_> {
             header_updates.push((HeaderName::Accept.as_wire_str().to_string(), None));
         }
         let header_updates = header_updates.as_slice();
-        let advertised = capabilities::relaying_for_leg(call, &leg_id, a_invite.headers());
+        let advertised = capabilities::relaying_for_leg(
+            call,
+            &leg_id,
+            capabilities::DIALLED_INVITE,
+            a_invite.headers(),
+        );
         // Same refusal as the admission reject above, for the other way a
         // decision can name no destination: an address field that does not read.
         // The leg is not created and no INVITE goes out — originating on
         // a fabricated target would dial an address the decision never stated.
         // A stated line the wire cannot carry whole is left off and reported.
         let mut skipped = Vec::new();
-        let (mut leg, mut effect) = match relay::build_b_leg(
+        let (mut leg, mut effect) = match relay::build_b_leg_on(
             self.marks(call),
             &leg_id,
             &a_invite,
@@ -89,7 +114,7 @@ impl ActionExecutor<'_> {
             new_ruri,
             new_from,
             new_to,
-            self.config,
+            (self.config, home.as_deref()),
             &mut self.turn.ids,
             body_override,
             header_updates,
@@ -103,27 +128,9 @@ impl ActionExecutor<'_> {
             &mut skipped,
         ) {
             Ok(built) => built,
-            Err(err) => {
-                tracing::warn!(
-                    call_ref = %call.call_ref,
-                    %leg_id,
-                    detail = %err.detail(),
-                    "leg not created"
-                );
-                add_cdr_event(
-                    call,
-                    CdrEvent {
-                        event_type: call::CdrEventType::Reject,
-                        timestamp: self.now_ms,
-                        leg_id: ctx.source_leg_id.to_string(),
-                        status_code: Some(500),
-                        reason: Some(format!("unreadable_address field={}", err.field)),
-                        decision_ordinal: 0,
-                    },
-                );
-                return self.refuse_leg(call, fx, ctx);
-            }
+            Err(err) => return self.undialled(call, fx, ctx, &leg_id, &err),
         };
+        effect.from_leg = Some(call.a_leg.leg_id.clone());
         crate::rules::charging::uncharge_media_leg(
             call,
             kind,
@@ -131,18 +138,36 @@ impl ActionExecutor<'_> {
             &mut leg,
             &mut effect,
         );
-        skipped.extend(crate::rules::stated_headers::add_to_minted(
+        let added = crate::rules::stated_headers::add_to_minted(
             &mut leg,
             &mut effect,
             header_adds,
-            &self.config.parser_limits.first_ingress,
-        ));
+            self.config,
+        );
+        match added {
+            Ok(refused) => skipped.extend(refused),
+            Err(err) => return self.undialled(call, fx, ctx, &leg_id, &err),
+        }
+        let kind_dialled = kind.unwrap_or(LegKind::Destination);
+        let stamped = crate::rules::stated_headers::held_as_stamped(
+            call,
+            &leg_id,
+            kind_dialled,
+            &effect,
+            self.config,
+        );
+        if let Err(err) = stamped {
+            return self.undialled(call, fx, ctx, &leg_id, &err);
+        }
         fx.buffered.extend(BufferedObservabilityEffect::skipped("originated INVITE", skipped));
+        let dialled_by = body_override.map(|body| relay::Author::from(&body.author));
+        crate::anchor::anchor_dialled_invite(call, &mut leg, dialled_by, &mut effect);
         let author = match body_override {
             Some(body) => relay::Author::from(&body.author),
             None => relay::Author::Leg(&call.a_leg.leg_id),
         };
         leg.sdp_session = relay::opened(&effect, author);
+        relay::own_dialled_invite(call, &mut leg, &mut effect);
         if let Some(ctx_str) = callback_context {
             call.callback_context = Some(ctx_str.to_string());
         }
@@ -155,6 +180,42 @@ impl ActionExecutor<'_> {
             call::helpers::join_attempt(call, id, &leg_id);
         }
         ControlFlow::Continue(())
+    }
+
+    /// End the call whose rule asked for the leg `leg_id`, not created for
+    /// `err`, its CDR naming the field. A refusal for a first-ingress bound
+    /// the INVITE would pass is counted
+    /// ([`BufferedObservabilityEffect::LegNotDialled`]), as a caller's own
+    /// text can reach it; any other is logged.
+    fn undialled(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        ctx: &RuleContext,
+        leg_id: &str,
+        err: &relay::UnreadableAddress,
+    ) -> ControlFlow<()> {
+        match err.past {
+            Some(past) => fx.buffered.push(BufferedObservabilityEffect::LegNotDialled { past }),
+            None => tracing::warn!(
+                call_ref = %call.call_ref,
+                %leg_id,
+                detail = %err.detail(),
+                "leg not created"
+            ),
+        }
+        add_cdr_event(
+            call,
+            CdrEvent {
+                event_type: call::CdrEventType::Reject,
+                timestamp: self.now_ms,
+                leg_id: ctx.source_leg_id.to_string(),
+                status_code: Some(500),
+                reason: Some(format!("unreadable_address field={}", err.field)),
+                decision_ordinal: 0,
+            },
+        );
+        self.refuse_leg(call, fx, ctx)
     }
 
     /// End the call whose rule asked for a leg that is not created.

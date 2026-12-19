@@ -115,14 +115,15 @@ fn set_hop_dead(call: &mut Call, leg_id: &str, cseq: i64, dead: bool) {
     })
 }
 
-/// Note this stack's CANCEL of `leg_id`'s INVITE, stating `stated`, leaving
-/// (RFC 3261 §9.1): the leg's INVITE is cancelled, and each early dialog it
-/// opened is ending, to end on the INVITE's final.
-pub fn record_cancel_sent(call: &mut Call, leg_id: &str, stated: Vec<(String, String)>) {
+/// Note this stack's CANCEL of `leg_id`'s INVITE leaving as `image` (RFC
+/// 3261 §9.1), `None` where none could be built: the leg's INVITE is
+/// cancelled, and each early dialog it opened is ending, to end on the
+/// INVITE's final.
+pub fn record_cancel_sent(call: &mut Call, leg_id: &str, image: Option<Vec<u8>>) {
     update_leg(call, leg_id, |l| {
         if let Some(invite) = l.outbound_invite_mut() {
             invite.cancel_sent = true;
-            invite.cancel_headers = stated;
+            invite.cancel_image = image;
         }
     });
     cancel_early_dialogs(call, leg_id)

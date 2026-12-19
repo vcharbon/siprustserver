@@ -1,7 +1,8 @@
 //! An outbound emission that cannot leave: its next hop is not an IP literal
 //! (the worker resolves no name; a name reaches the wire through the outbound
-//! proxy), or it is a request opening a client transaction whose datagram is
-//! past the largest UDP payload of its destination's family (ADR-0001). A
+//! proxy), it is a request opening a client transaction whose datagram is
+//! past the largest UDP payload of its destination's family (ADR-0001), or no
+//! home the worker serves is its own (ADR-0080). A
 //! request that would open a client transaction draws no response, so the
 //! call gets at once the response `Timeout` that transaction reports for a
 //! dead hop, instead of waiting on a timer. Every other emission with no IP
@@ -27,6 +28,10 @@ pub(super) enum CannotLeave {
     Unaddressable,
     /// It is a new client request past the largest UDP payload.
     TooLong,
+    /// No home this worker serves is its: its leg lives on a home the worker
+    /// does not serve, or, on a worker of several homes, its call holds no
+    /// leg it names (ADR-0080).
+    UnservedHome,
 }
 
 impl CannotLeave {
@@ -34,6 +39,7 @@ impl CannotLeave {
         match self {
             CannotLeave::Unaddressable => "unaddressable",
             CannotLeave::TooLong => "too_long",
+            CannotLeave::UnservedHome => "unserved_home",
         }
     }
 }

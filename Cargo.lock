@@ -525,8 +525,6 @@ dependencies = [
  "http-net-testkit",
  "layer-harness",
  "load-shed",
- "media",
- "media-harness",
  "observe",
  "observe-testkit",
  "proptest",
@@ -574,6 +572,7 @@ dependencies = [
  "amqp-connect",
  "async-trait",
  "b2bua",
+ "b2bua-runner-kit",
  "call",
  "call-limiter",
  "futures-util",
@@ -1570,11 +1569,16 @@ dependencies = [
  "call",
  "call-limiter",
  "callshapes",
+ "failover-harness",
  "ha-harness",
  "http-net",
  "http-net-testkit",
  "layer-harness",
  "load-shed",
+ "media-anchor",
+ "media-harness",
+ "media-relay",
+ "media-relay-core",
  "observe",
  "observe-testkit",
  "repl-net",
@@ -2718,6 +2722,7 @@ dependencies = [
  "serde_json",
  "sip-clock",
  "sip-message",
+ "sip-mux",
  "sip-net",
  "sip-net-testkit",
  "tikv-jemallocator",
@@ -2790,15 +2795,98 @@ dependencies = [
 ]
 
 [[package]]
+name = "media-anchor"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "b2bua",
+ "b2bua-harness",
+ "call",
+ "lock-poison",
+ "media-harness",
+ "media-relay",
+ "media-relay-core",
+ "rtp-rules",
+ "rtp-trace",
+ "rtp-wire",
+ "scenario-harness",
+ "serde_json",
+ "sip-message",
+ "sip-net",
+ "sip-net-testkit",
+ "sip-pcap",
+ "tokio",
+]
+
+[[package]]
 name = "media-harness"
 version = "0.1.0"
 dependencies = [
  "media",
+ "rtp-player",
+ "rtp-player-core",
+ "rtp-wire",
  "rustfft",
  "sip-clock",
  "sip-net",
  "sip-net-testkit",
  "tokio",
+]
+
+[[package]]
+name = "media-relay"
+version = "0.1.0"
+dependencies = [
+ "media-harness",
+ "media-relay-core",
+ "rtp-rules",
+ "rtp-trace",
+ "rtp-wire",
+ "scenario-harness",
+ "seq-report",
+ "sip-clock",
+ "sip-net",
+ "sip-net-testkit",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "media-relay-core"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "media-relay-rtpengine"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "b2bua",
+ "b2bua-harness",
+ "http-net",
+ "http-net-testkit",
+ "lock-poison",
+ "observe-testkit",
+ "rtpengine-ng",
+ "scenario-harness",
+ "sip-net",
+ "sip-net-testkit",
+ "task-restart",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "media-signalling"
+version = "0.1.0"
+dependencies = [
+ "rtp-rules",
+ "rtp-trace",
+ "rtp-wire",
+ "sip-message",
 ]
 
 [[package]]
@@ -3424,15 +3512,25 @@ dependencies = [
 name = "pivot-replay"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "b2bua",
  "b2bua-harness",
  "call",
  "http-net",
  "http-net-testkit",
  "layer-harness",
+ "loopback-ports",
+ "media-anchor",
+ "media-harness",
+ "media-relay",
+ "media-relay-core",
  "observe",
  "pivot-interpreter",
  "pivot-schema",
+ "rtp-player-core",
+ "rtp-rules",
+ "rtp-trace",
+ "rtp-wire",
  "rustix",
  "scenario-harness",
  "schemars",
@@ -3441,6 +3539,7 @@ dependencies = [
  "sha1 0.11.0",
  "sip-clock",
  "sip-message",
+ "sip-mux",
  "sip-net",
  "sip-net-testkit",
  "tokio",
@@ -4050,6 +4149,69 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtp-player"
+version = "0.1.0"
+dependencies = [
+ "lock-poison",
+ "media-harness",
+ "rtp-player-core",
+ "rtp-wire",
+ "sip-clock",
+ "sip-net",
+ "sip-net-testkit",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "rtp-player-core"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rtp-wire",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rtp-rules"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rtp-player-core",
+ "rtp-trace",
+ "rtp-wire",
+]
+
+[[package]]
+name = "rtp-trace"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rtp-wire",
+]
+
+[[package]]
+name = "rtp-wire"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "thiserror 2.0.21",
+ "wire-mutations",
+]
+
+[[package]]
+name = "rtpengine-ng"
+version = "0.1.0"
+dependencies = [
+ "bounds",
+ "proptest",
+ "sip-ids",
+ "sip-message",
+ "thiserror 2.0.21",
+ "wire-mutations",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4255,14 +4417,20 @@ dependencies = [
 name = "scenario-harness"
 version = "0.1.0"
 dependencies = [
+ "alloc-counter",
  "async-trait",
  "futures",
  "http-net",
  "http-net-testkit",
  "layer-harness",
+ "media-harness",
+ "media-signalling",
  "observe",
  "observe-testkit",
  "rfc-rules",
+ "rtp-rules",
+ "rtp-trace",
+ "rtp-wire",
  "seq-report",
  "serde",
  "serde_json",
@@ -4612,6 +4780,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "sip-mux"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "layer-harness",
+ "metric-catalogue",
+ "metric-values",
+ "regex",
+ "rfc-rules",
+ "scenario-harness",
+ "sip-clock",
+ "sip-message",
+ "sip-net",
+ "sip-net-testkit",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "sip-net"
 version = "0.1.0"
 dependencies = [
@@ -4633,8 +4820,11 @@ name = "sip-net-testkit"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "insn-counter",
  "layer-harness",
  "rfc-rules",
+ "rtp-trace",
+ "rtp-wire",
  "sip-clock",
  "sip-message",
  "sip-net",
@@ -4649,7 +4839,11 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "flate2",
+ "media-signalling",
  "rfc-rules",
+ "rtp-rules",
+ "rtp-trace",
+ "rtp-wire",
  "schemars",
  "serde",
  "serde_json",
@@ -4757,6 +4951,7 @@ dependencies = [
  "metric-catalogue",
  "metric-values",
  "proptest",
+ "scenario-harness",
  "sip-clock",
  "sip-ids",
  "sip-message",

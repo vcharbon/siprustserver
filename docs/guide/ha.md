@@ -200,6 +200,9 @@ tier says which rule holds the call when one worker is lost.
 R3 to R6 hold in every tier. "Lost" means killed, crashed, lost with its node, or restarted. A
 planned exit is not a loss. See [Incidents and timings](#incidents-and-timings).
 
+No tier continues a call whose config generation the other owner does not hold. That owner
+ends the call cleanly. See item 11 of [What you must provide](#what-you-must-provide).
+
 ### The CDR count
 
 The worker that ends a call writes its CDR (ADR-0055 §5).
@@ -381,6 +384,12 @@ backups serve too.
 9. **Endpoints that follow RFC 3261.** The guarantee uses their retransmissions.
 10. **A lost worker back within R1's restart bound**, or its node removed from the cluster so
     that its pod leaves (see [A lost node](#a-lost-node)).
+11. **Each config generation on every worker first.** This applies when your embedder gives the
+    engine a source of config generations. Install a generation on each worker before you make
+    it current on any worker. Keep it on each worker while a call can pin it. A worker that
+    serves a call whose generation it does not hold ends the call cleanly, in every tier. It
+    does not continue the call. The counter `b2bua_config_generation_missing_total` counts these
+    calls (ADR-0076 §6).
 
 ## Settings
 

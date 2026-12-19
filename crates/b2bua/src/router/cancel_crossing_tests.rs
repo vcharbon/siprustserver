@@ -73,6 +73,7 @@ async fn a_cancel_that_beat_the_relayed_2xx_byes_the_callee_only() {
     let node = node("w0").await;
     let call = relayed_answer_call();
     let event = CallEvent::Cancelled {
+        home: 0,
         call_id: call.a_leg.call_id.clone(),
         from_tag: call.a_leg_invite.from_tag.clone(),
         invite_cseq: Some(1),

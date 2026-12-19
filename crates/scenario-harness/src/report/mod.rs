@@ -8,6 +8,7 @@
 pub mod html;
 pub mod http;
 pub mod http_verdict;
+pub mod media;
 pub mod project;
 pub mod text;
 pub mod wire;
@@ -17,25 +18,41 @@ use std::path::{Path, PathBuf};
 use crate::run::RunReport;
 
 /// Project a finished run into the neutral [`seq_report::SeqDoc`] — the SIP
-/// rows, the HTTP exchanges, the RFC cross-message anomaly fold and the
-/// report's extra anomalies — for callers that persist it (the E2E
-/// `result.json`, ADR-0018, whose `rfc` field keeps the rule-sourced
+/// rows, the HTTP exchanges, the RTP streams, the RFC cross-message anomaly
+/// fold and the report's extra anomalies — for callers that persist it (the
+/// E2E `result.json`, ADR-0018, whose `rfc` field keeps the rule-sourced
 /// findings only) and draw it later via `seq_report::render_svg`/`render_html`.
 /// Failed expects stay out.
 pub fn seq_doc(report: &RunReport) -> seq_report::SeqDoc {
-    let entries = report.entries();
-    let scenario = report.scenario();
     let mut anomalies = cross_message_anomalies(report);
     anomalies.extend(report.extra_anomalies.iter().cloned());
+    let entries = report.entries();
+    let http = report.http_entries();
+    let scenario = report.scenario();
+    planes_doc(report, &entries, &http, &scenario, &anomalies)
+}
+
+/// The doc of every plane of `report`: its SIP `entries` with `anomalies`,
+/// its `http` exchanges, and its RTP streams read with the run's
+/// [`RunReport::stream_options`].
+fn planes_doc(
+    report: &RunReport,
+    entries: &[sip_net_testkit::RecordedSipEntry],
+    http: &[http_net_testkit::RecordedHttpEntry],
+    scenario: &layer_harness::RecordedScenario,
+    anomalies: &[seq_report::Anomaly],
+) -> seq_report::SeqDoc {
     let doc = project::sip_doc(
         &report.scenario_name,
         report.description.as_deref(),
-        &entries,
-        &scenario,
+        entries,
+        scenario,
         report.passed(),
-        &anomalies,
+        anomalies,
     );
-    http::with_rows(doc, &report.http_entries(), &scenario.lanes)
+    let doc = http::with_rows(doc, http, &scenario.lanes);
+    let streams = report.streams(&report.stream_options());
+    media::with_streams(doc, &streams, &scenario.lanes)
 }
 
 /// The extra (non-recorder) anomalies the WRITTEN artifacts carry: the RFC
@@ -48,6 +65,7 @@ pub fn seq_doc(report: &RunReport) -> seq_report::SeqDoc {
 /// `result.json` `rfc` field) publish the doc anomalies AS RFC findings.
 fn doc_anomalies(report: &RunReport) -> Vec<seq_report::Anomaly> {
     let mut anomalies = cross_message_anomalies(report);
+    anomalies.extend(report.media_findings().iter().map(media_anomaly));
     anomalies.extend(report.extra_anomalies.iter().cloned());
     anomalies.extend(report.expects.iter().filter(|e| !e.passed).map(|e| {
         seq_report::Anomaly {
@@ -61,6 +79,30 @@ fn doc_anomalies(report: &RunReport) -> Vec<seq_report::Anomaly> {
         }
     }));
     anomalies
+}
+
+/// A media rule's finding as a doc anomaly, beside the SIP rules' own: its
+/// token, its fact, the source it charges, its level.
+fn media_anomaly(finding: &rtp_rules::Finding) -> seq_report::Anomaly {
+    let rule = finding.rule();
+    seq_report::Anomaly {
+        check: rule.token().to_string(),
+        detail: format!(
+            "{}: {} (×{}) at {} ms, {} → {} ({})",
+            finding.kind.name(),
+            finding.fact,
+            finding.count,
+            finding.at_ms,
+            finding.from,
+            finding.to,
+            rule.reference()
+        ),
+        lane: Some(finding.from.to_string()),
+        endpoint: None,
+        advisory: Some(!finding.gates()),
+        row_seqs: Vec::new(),
+        rule_sourced: true,
+    }
 }
 
 /// RFC status reaches the report: fold the report's full-suite finding set
@@ -118,24 +160,21 @@ fn cross_message_anomalies(report: &RunReport) -> Vec<seq_report::Anomaly> {
 }
 
 /// Render and write the artifacts of a run under `out_dir`: `<name>.svg` and
-/// `<name>.html` (one doc, the SIP and HTTP planes), `<name>.global.txt`,
-/// `<net>/<agent>.txt` per endpoint and `service/<name>.txt` per recorded
-/// HTTP service. Returns the paths written.
+/// `<name>.html` (one doc, the SIP, HTTP and media planes),
+/// `<name>.global.txt` (the same doc), `<net>/<agent>.txt` per endpoint and
+/// `service/<name>.txt` per recorded HTTP service. Returns the paths written.
 pub fn write_all(report: &RunReport, out_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let entries = report.entries();
     let http = report.http_entries();
     let scenario = report.scenario();
-    let passed = report.passed();
     let name = &report.scenario_name;
-    let desc = report.description.as_deref();
 
     let extra_anomalies = doc_anomalies(report);
 
     std::fs::create_dir_all(out_dir)?;
     let mut written = Vec::new();
 
-    let doc = project::sip_doc(name, desc, &entries, &scenario, passed, &extra_anomalies);
-    let doc = http::with_rows(doc, &http, &scenario.lanes);
+    let doc = planes_doc(report, &entries, &http, &scenario, &extra_anomalies);
 
     let svg_path = out_dir.join(format!("{name}.svg"));
     std::fs::write(&svg_path, seq_report::render_svg(&doc))?;
@@ -145,7 +184,7 @@ pub fn write_all(report: &RunReport, out_dir: &Path) -> std::io::Result<Vec<Path
     std::fs::write(&html_path, seq_report::render_html(&doc))?;
     written.push(html_path);
 
-    let texts = text::render(name, desc, &entries, &http, &scenario, passed, &extra_anomalies);
+    let texts = text::render(&doc, &entries, &http, &scenario, report.passed());
     written.extend(texts.write_to(out_dir)?);
 
     Ok(written)

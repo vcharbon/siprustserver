@@ -71,6 +71,7 @@
 //!   command where a clip response answers the other clip command (RFC 5022).
 //! - `stack` — the per-leg UA: tier-1 regeneration and the automatics.
 //! - `exec` — the run loop that drives a plan over the scenario harness.
+//! - `tap` — what the lane is told of each leg's recording as it is made.
 //! - `wall` — the wall clock a bundle's timing states beside the run's own.
 //!
 //! The §17.2 receive view is NOT one of them: it lives once for the whole tree
@@ -108,7 +109,9 @@ pub(crate) mod scripted_final;
 pub(crate) mod settle;
 pub(crate) mod stack;
 pub(crate) mod state;
+pub(crate) mod tap;
 pub(crate) mod wall;
+pub(crate) mod window;
 
 pub use events::{LaneEventSender, LaneEvents};
 pub use exec::{Lane, Outcome};
@@ -117,10 +120,12 @@ pub use instance::mint_nonce;
 pub use media::{Booking, MediaMode};
 pub use plan::{Plan, PlanError};
 pub use recording::Recording;
-pub use render::UriComposer;
+pub use render::{booked_streams, UriComposer};
 pub use replay::{replay, ReplayError};
 pub use settle::Sut;
 pub use stack::{dialog_identity, DialogIdentity};
+pub use tap::LegTap;
+pub use window::Window;
 
 /// The run bundle's wire contracts, owned by [`pivot_schema::bundle`].
 pub use pivot_schema::bundle::{

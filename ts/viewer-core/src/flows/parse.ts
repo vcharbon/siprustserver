@@ -9,6 +9,7 @@
  */
 
 import { readBody, readPayload, type WireBody, type WireBodyPart, type WirePartHeader } from "../wire/payload.ts"
+import { type FlowsCallMedia, readCallMedia } from "./media.ts"
 
 /** The schema version this reader was written against. */
 export const FLOWS_SCHEMA = 5
@@ -20,6 +21,8 @@ export interface FlowsMessage {
   readonly msgIndex: number
   /** Absolute capture timestamp in microseconds. */
   readonly tsUs: number
+  /** The observation hop of its leg it was seen at: an index into the leg's `hops`. */
+  readonly hop: number
   readonly src: string
   readonly dst: string
   /** The extractor's retransmission verdict. */
@@ -93,6 +96,8 @@ export interface FlowsGroup {
   readonly evidence: readonly FlowsEvidence[]
   readonly t0Us: number | undefined
   readonly finalStatus: number | undefined
+  /** The call's media as the capture shows it; undefined where the group has none. */
+  readonly media: FlowsCallMedia | undefined
 }
 
 export interface FlowsDocument {
@@ -141,6 +146,7 @@ const readMessage = (
     legIndex,
     msgIndex,
     tsUs: num(message["ts_us"]) ?? 0,
+    hop: num(message["hop"]) ?? 0,
     src: str(message["src"]) ?? "?",
     dst: str(message["dst"]) ?? "?",
     retx: message["retx"] === true,
@@ -213,7 +219,8 @@ export const parseFlowsDocument = (value: unknown): FlowsRead => {
         }]
       }),
       t0Us: num(group["t0_us"]),
-      finalStatus: num(group["final_status"])
+      finalStatus: num(group["final_status"]),
+      media: readCallMedia(group["media"], `group ${index}`, warnings)
     }
   })
 

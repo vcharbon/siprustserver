@@ -188,6 +188,18 @@ impl Recorder {
         Channel { buf, seq: self.seq.clone(), clock: self.clock.clone() }
     }
 
+    /// The typed channel for `tag` when one was opened, `None` otherwise:
+    /// unlike [`for_tag`](Self::for_tag) it opens none, so reading a channel
+    /// nothing recorded on adds nothing to the recorder. Asking with a
+    /// different `E` than the channel was opened with panics, as there.
+    pub fn opened<E: Send + Sync + 'static>(&self, tag: &'static str) -> Option<Channel<E>> {
+        let st = self.state.lock().unwrap();
+        let buf = st.channels.get(tag)?.clone().downcast::<Mutex<Vec<Stamped<E>>>>().expect(
+            "Recorder::opened called with a different event type than the tag's channel holds",
+        );
+        Some(Channel { buf, seq: self.seq.clone(), clock: self.clock.clone() })
+    }
+
     // ---- anomaly ledger -------------------------------------------------
 
     /// Append a finding eagerly (used by layer-close finalizers that compute a

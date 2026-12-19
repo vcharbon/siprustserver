@@ -1,0 +1,23 @@
+[package]
+name = "rtp-wire"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "RTP and RTCP on the wire, pure: views that borrow a datagram and read the RTP fixed header, its CSRC list, header extension and padding (RFC 3550 §5), the packets of a compound RTCP datagram (SR, RR, SDES, BYE read, every other type opaque; RFC 3550 §6) and the RFC 4733 event payload; the writers of the same into a caller's buffer; sequence numbers and timestamps compared only by serial arithmetic (RFC 1982) and the extended sequence number of RFC 3550 appendix A.1; RTP told from RTCP on one port (RFC 5761 §4). No input panics, no read passes the datagram, no parse allocates."
+
+[package.metadata.purity]
+tier = "pure"
+
+[package.metadata.ha]
+side = "blind"
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+wire-mutations = { path = "../wire-mutations" }

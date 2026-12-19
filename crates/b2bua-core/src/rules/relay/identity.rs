@@ -41,11 +41,12 @@ impl<'a> CallMarks<'a> {
         }
     }
 
-    /// The Via options of a request on `leg_id`. One that `dials` the leg
-    /// states the call's primary and its backup; any other, the other owner.
+    /// The Via options of a request on `leg_id`, a leg on the home `home`
+    /// names. One that `dials` the leg states the call's primary and its
+    /// backup; any other, the other owner.
     fn opts<'b>(
         &self,
-        config: &'b B2buaConfig,
+        (config, home): (&'b B2buaConfig, Option<&'b str>),
         leg_id: &'b str,
         request: Option<RequestFacts<'b>>,
         dials: bool,
@@ -57,9 +58,10 @@ impl<'a> CallMarks<'a> {
         let primary = owners.primary.as_deref().filter(|_| dials);
         let backup =
             if primary.is_some() { owners.backup.as_deref() } else { owners.other.as_deref() };
+        let (local_ip, local_port) = config.home_address(home);
         StackIdentityOpts {
-            local_ip: &config.sip_local_ip,
-            local_port: config.sip_local_port,
+            local_ip,
+            local_port,
             call_ref: self.call_ref,
             leg: leg_id,
             incarnation_mark: self.incarnation_mark,
@@ -71,8 +73,8 @@ impl<'a> CallMarks<'a> {
     }
 }
 
-/// The B2BUA's Via for a leg's outbound message; a request that states its
-/// facts carries them, signed, in the via-extension (ADR-0055 §12).
+/// [`leg_via_on`] for a leg on the first home.
+#[cfg(test)]
 pub fn leg_via(
     config: &B2buaConfig,
     marks: CallMarks,
@@ -80,14 +82,24 @@ pub fn leg_via(
     request: Option<RequestFacts>,
     branch: String,
 ) -> Via {
-    build_call_via(&marks.opts(config, leg_id, request, false), branch)
+    leg_via_on((config, None), marks, leg_id, request, branch)
 }
 
-/// [`leg_via`] for the request that dials leg `leg_id`, its dialog-creating
-/// INVITE: it states the call's primary and backup whichever owner sends it,
-/// so the leg's cookie names the call's two owners and its INVITE responses
-/// reach the primary while it lives (ADR-0055 §8). Its CANCEL and non-2xx ACK
-/// share this Via.
+/// The B2BUA's Via for a message of the leg `leg_id`, sent from the leg's home
+/// `home` and naming its address (ADR-0080); a request that states its facts
+/// carries them, signed, in the via-extension (ADR-0055 §12).
+pub fn leg_via_on(
+    (config, home): (&B2buaConfig, Option<&str>),
+    marks: CallMarks,
+    leg_id: &str,
+    request: Option<RequestFacts>,
+    branch: String,
+) -> Via {
+    build_call_via(&marks.opts((config, home), leg_id, request, false), branch)
+}
+
+/// [`dialling_via_on`] for a leg on the first home.
+#[cfg(test)]
 pub fn dialling_via(
     config: &B2buaConfig,
     marks: CallMarks,
@@ -95,15 +107,44 @@ pub fn dialling_via(
     request: RequestFacts,
     branch: String,
 ) -> Via {
-    build_call_via(&marks.opts(config, leg_id, Some(request), true), branch)
+    dialling_via_on((config, None), marks, leg_id, request, branch)
 }
 
-/// The Contact URI of the leg `leg_id` of the call `marks` name, allocated
-/// when the leg is created and stored on it ([`call::Leg::contact`]): it names
-/// [`B2buaConfig::contact_address`], so every copy of the call states the same
-/// Contact (ADR-0055 §14).
+/// [`leg_via_on`] for the request that dials leg `leg_id`, its dialog-creating
+/// INVITE: it states the call's primary and backup whichever owner sends it,
+/// so the leg's cookie names the call's two owners and its INVITE responses
+/// reach the primary while it lives (ADR-0055 §8). Its CANCEL and non-2xx ACK
+/// share this Via.
+pub fn dialling_via_on(
+    (config, home): (&B2buaConfig, Option<&str>),
+    marks: CallMarks,
+    leg_id: &str,
+    request: RequestFacts,
+    branch: String,
+) -> Via {
+    build_call_via(&marks.opts((config, home), leg_id, Some(request), true), branch)
+}
+
+/// [`allocate_leg_contact_on`] for a leg on the first home.
+#[cfg(test)]
 pub fn allocate_leg_contact(config: &B2buaConfig, marks: ContactMarks, leg_id: &str) -> String {
-    let (host, port) = config.contact_address();
+    allocate_leg_contact_on((config, None), marks, leg_id)
+}
+
+/// The Contact URI of the leg `leg_id` of the call `marks` name, on the
+/// home `home` names, allocated when the leg is created and stored on it
+/// ([`call::Leg::contact`]): it names [`B2buaConfig::contact_address`] behind
+/// the proxy, the home's address standalone (ADR-0080), so every copy of the
+/// call states the same Contact (ADR-0055 §14).
+pub fn allocate_leg_contact_on(
+    (config, home): (&B2buaConfig, Option<&str>),
+    marks: ContactMarks,
+    leg_id: &str,
+) -> String {
+    let (host, port) = match &config.front {
+        crate::config::Front::Standalone => config.home_address(home),
+        crate::config::Front::Proxied { .. } => config.contact_address(),
+    };
     build_call_contact(&ContactFacts {
         host,
         port,

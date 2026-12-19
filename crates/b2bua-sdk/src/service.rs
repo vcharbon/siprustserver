@@ -87,10 +87,29 @@ impl ServiceSeed {
     }
 }
 
+/// The first byte (`@`) of a core-reserved `Call.ext` slot named with it, and
+/// of no service id, so a service's slice never takes such a slot (ADR-0016).
+pub const CORE_SLOT_PREFIX: u8 = b'@';
+
+/// `1` for a service id, `0` for one that begins with [`CORE_SLOT_PREFIX`]:
+/// the length of the array [`define_service!`](crate::define_service) builds
+/// at compile time against a one-element array type, so such an id does not
+/// compile (an array of size 0 where one of size 1 is expected).
+#[doc(hidden)]
+pub const fn service_id_check(id: &str) -> usize {
+    match id.as_bytes().first() {
+        Some(first) if *first == CORE_SLOT_PREFIX => 0,
+        _ => 1,
+    }
+}
+
 /// A registered callflow service: its id (== its [`MachineId`](call::MachineId)),
 /// the setup `init` hook (returns `None` to stay dormant — a vanilla call pays
 /// nothing), and a factory for its state-gated rules.
 pub struct ServiceDef {
+    /// Never begins with [`CORE_SLOT_PREFIX`]: [`define_service!`](crate::define_service)
+    /// refuses such an id at compile time, and a definition built by hand
+    /// with one still takes no core slot when it is seeded.
     pub id: &'static str,
     pub init: fn(&RuleCall) -> Option<ServiceSeed>,
     pub rules: fn() -> Vec<RuleDefinition>,
@@ -148,6 +167,8 @@ macro_rules! define_service {
             let f: fn(&$crate::rules::RuleCall) -> ::core::option::Option<$crate::rules::ServiceSeed> = $init;
             f(call)
         }
+
+        const _: [(); 1] = [(); $crate::service::service_id_check($id)];
 
         /// The registry descriptor composed into the engine.
         pub fn service_def() -> $crate::rules::ServiceDef {

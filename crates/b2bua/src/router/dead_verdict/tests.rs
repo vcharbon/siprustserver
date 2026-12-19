@@ -106,6 +106,7 @@ fn a_confirmation_holds_at_most_held_max_routed_messages() {
             headers: Vec::new(),
             to_tag: None,
             at_ms: 0,
+            home: 0,
         },
         refuted,
     };

@@ -1,0 +1,1644 @@
+{
+  "schema": 5,
+  "emit_headers": [],
+  "decode_stats": {
+    "records": 0,
+    "non_ip": 0,
+    "non_udp": 0,
+    "snap_truncated": 0,
+    "datagrams": 0,
+    "fragments": 0,
+    "reassembled": 0,
+    "frag_dropped": 0,
+    "tail_truncated": 0
+  },
+  "flow_stats": {
+    "sip_messages": 27,
+    "capture_dups": 0,
+    "parse_failed": 0,
+    "non_sip": 322
+  },
+  "legs": [
+    {
+      "call_id": "alice-1@127.0.0.1",
+      "hops": [
+        {
+          "a": "127.0.0.1:5060",
+          "b": "127.0.0.1:5080"
+        }
+      ],
+      "invite": {
+        "ruri": "sip:bob@127.0.0.1:5070",
+        "from_uri": "sip:alice@127.0.0.1",
+        "to_uri": "sip:bob@127.0.0.1",
+        "cseq": 1001
+      },
+      "final_status": 200,
+      "saw_180": true,
+      "terminated_by": "BYE",
+      "tokens": [],
+      "msgs": [
+        {
+          "ts_us": 0,
+          "src": "127.0.0.1:5060",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "INVITE sip:bob@127.0.0.1:5070 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-3\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1001 INVITE\r\nContact: <sip:alice@127.0.0.1:5060>\r\nContent-Type: application/sdp\r\nContent-Length: 173\r\n\r\nv=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "INVITE",
+            "uri": "sip:bob@127.0.0.1:5070",
+            "cseq": {
+              "seq": 1001,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": null
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-3"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:bob@127.0.0.1:5070",
+              "user": "bob",
+              "digits": null
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 173
+          }
+        },
+        {
+          "ts_us": 1000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5060",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 100 Trying\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-3\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1001 INVITE\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 100,
+            "reason": "Trying",
+            "cseq": {
+              "seq": 1001,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": null
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-3"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        },
+        {
+          "ts_us": 5000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5060",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 180 Ringing\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-3\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1001 INVITE\r\nContact: <sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk>\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 180,
+            "reason": "Ringing",
+            "cseq": {
+              "seq": 1001,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-3"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        },
+        {
+          "ts_us": 7000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5060",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-3\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1001 INVITE\r\nContact: <sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk>\r\nAllow: INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, REFER, NOTIFY, PRACK\r\nSupported: 100rel, replaces\r\nContent-Type: application/sdp\r\nContent-Length: 175\r\n\r\nv=0\r\no=bob 2808844564 2808844564 IN IP4 198.51.100.20\r\ns=-\r\nc=IN IP4 203.0.113.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 200,
+            "reason": "OK",
+            "cseq": {
+              "seq": 1001,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-3"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 175
+          }
+        },
+        {
+          "ts_us": 8000,
+          "src": "127.0.0.1:5060",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "ACK sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-5\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1001 ACK\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "ACK",
+            "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+            "cseq": {
+              "seq": 1001,
+              "method": "ACK"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-5"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+              "user": "b2bua",
+              "digits": "2"
+            }
+          }
+        },
+        {
+          "ts_us": 610000,
+          "src": "127.0.0.1:5060",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "INVITE sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-6\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1002 INVITE\r\nContact: <sip:alice@127.0.0.1:5060>\r\nContent-Type: application/sdp\r\nContent-Length: 185\r\n\r\nv=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\na=sendonly\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "INVITE",
+            "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+            "cseq": {
+              "seq": 1002,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-6"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+              "user": "b2bua",
+              "digits": "2"
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 185
+          }
+        },
+        {
+          "ts_us": 611000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5060",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 100 Trying\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-6\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1002 INVITE\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 100,
+            "reason": "Trying",
+            "cseq": {
+              "seq": 1002,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-6"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        },
+        {
+          "ts_us": 613000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5060",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-6\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1002 INVITE\r\nAllow: INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, REFER, NOTIFY, PRACK\r\nSupported: 100rel, replaces\r\nContact: <sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk>\r\nContent-Type: application/sdp\r\nContent-Length: 187\r\n\r\nv=0\r\no=bob 2808844564 2808844565 IN IP4 198.51.100.20\r\ns=-\r\nc=IN IP4 203.0.113.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\na=recvonly\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 200,
+            "reason": "OK",
+            "cseq": {
+              "seq": 1002,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-6"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 187
+          }
+        },
+        {
+          "ts_us": 614000,
+          "src": "127.0.0.1:5060",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "ACK sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-8\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1002 ACK\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "ACK",
+            "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+            "cseq": {
+              "seq": 1002,
+              "method": "ACK"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-8"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+              "user": "b2bua",
+              "digits": "2"
+            }
+          }
+        },
+        {
+          "ts_us": 1416000,
+          "src": "127.0.0.1:5060",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "INVITE sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-9\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1003 INVITE\r\nContact: <sip:alice@127.0.0.1:5060>\r\nContent-Type: application/sdp\r\nContent-Length: 173\r\n\r\nv=0\r\no=alice 2890844526 2890844528 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "INVITE",
+            "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+            "cseq": {
+              "seq": 1003,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-9"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+              "user": "b2bua",
+              "digits": "2"
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 173
+          }
+        },
+        {
+          "ts_us": 1417000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5060",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 100 Trying\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-9\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1003 INVITE\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 100,
+            "reason": "Trying",
+            "cseq": {
+              "seq": 1003,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-9"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        },
+        {
+          "ts_us": 1419000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5060",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-9\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1003 INVITE\r\nAllow: INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, REFER, NOTIFY, PRACK\r\nSupported: 100rel, replaces\r\nContact: <sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk>\r\nContent-Type: application/sdp\r\nContent-Length: 175\r\n\r\nv=0\r\no=bob 2808844564 2808844566 IN IP4 198.51.100.20\r\ns=-\r\nc=IN IP4 203.0.113.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 200,
+            "reason": "OK",
+            "cseq": {
+              "seq": 1003,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-9"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 175
+          }
+        },
+        {
+          "ts_us": 1420000,
+          "src": "127.0.0.1:5060",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "ACK sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-11\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1003 ACK\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "ACK",
+            "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+            "cseq": {
+              "seq": 1003,
+              "method": "ACK"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-11"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+              "user": "b2bua",
+              "digits": "2"
+            }
+          }
+        },
+        {
+          "ts_us": 3622000,
+          "src": "127.0.0.1:5060",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "BYE sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-12\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1004 BYE\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "BYE",
+            "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+            "cseq": {
+              "seq": 1004,
+              "method": "BYE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-12"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=a;ci=1i6znzuk",
+              "user": "b2bua",
+              "digits": "2"
+            }
+          }
+        },
+        {
+          "ts_us": 3623000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5060",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-alice-12\r\nFrom: <sip:alice@127.0.0.1>;tag=alice-tag-2\r\nTo: <sip:bob@127.0.0.1>;tag=3s3wnjxd\r\nCall-ID: alice-1@127.0.0.1\r\nCSeq: 1004 BYE\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 200,
+            "reason": "OK",
+            "cseq": {
+              "seq": 1004,
+              "method": "BYE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "alice-tag-2"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "3s3wnjxd"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5060",
+              "transport": "UDP",
+              "branch": "z9hG4bK-alice-12"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "call_id": "1-alice-1@127.0.0.1",
+      "hops": [
+        {
+          "a": "127.0.0.1:5070",
+          "b": "127.0.0.1:5080"
+        }
+      ],
+      "invite": {
+        "ruri": "sip:bob@127.0.0.1:5070",
+        "from_uri": "sip:alice@127.0.0.1",
+        "to_uri": "sip:bob@127.0.0.1",
+        "cseq": 1
+      },
+      "final_status": 200,
+      "saw_180": true,
+      "terminated_by": "BYE",
+      "tokens": [],
+      "msgs": [
+        {
+          "ts_us": 3000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5070",
+          "hop": 0,
+          "retx": false,
+          "raw": "INVITE sip:bob@127.0.0.1:5070 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bKb4366a6a001e1e63;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..o.5Sk5DlXSU1fRFIMUgutpjw\r\nMax-Forwards: 69\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 1 INVITE\r\nContact: <sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=b-1;ci=1i6znzuk>\r\nContent-Type: application/sdp\r\nContent-Length: 174\r\n\r\nv=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 203.0.113.1\r\nt=0 0\r\nm=audio 30002 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "INVITE",
+            "uri": "sip:bob@127.0.0.1:5070",
+            "cseq": {
+              "seq": 1,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": null
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bKb4366a6a001e1e63"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:bob@127.0.0.1:5070",
+              "user": "bob",
+              "digits": null
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 174
+          }
+        },
+        {
+          "ts_us": 4000,
+          "src": "127.0.0.1:5070",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 180 Ringing\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bKb4366a6a001e1e63;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..o.5Sk5DlXSU1fRFIMUgutpjw\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 1 INVITE\r\nContact: <sip:bob@127.0.0.1:5070>\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 180,
+            "reason": "Ringing",
+            "cseq": {
+              "seq": 1,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bKb4366a6a001e1e63"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        },
+        {
+          "ts_us": 6000,
+          "src": "127.0.0.1:5070",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bKb4366a6a001e1e63;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..o.5Sk5DlXSU1fRFIMUgutpjw\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 1 INVITE\r\nContact: <sip:bob@127.0.0.1:5070>\r\nAllow: INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, REFER, NOTIFY, PRACK\r\nSupported: 100rel, replaces\r\nContent-Type: application/sdp\r\nContent-Length: 176\r\n\r\nv=0\r\no=bob 2808844564 2808844564 IN IP4 198.51.100.20\r\ns=-\r\nc=IN IP4 198.51.100.20\r\nt=0 0\r\nm=audio 5004 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 200,
+            "reason": "OK",
+            "cseq": {
+              "seq": 1,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bKb4366a6a001e1e63"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 176
+          }
+        },
+        {
+          "ts_us": 9000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5070",
+          "hop": 0,
+          "retx": false,
+          "raw": "ACK sip:bob@127.0.0.1:5070 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bKdc9740e04eede4ff;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 1 ACK\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "ACK",
+            "uri": "sip:bob@127.0.0.1:5070",
+            "cseq": {
+              "seq": 1,
+              "method": "ACK"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bKdc9740e04eede4ff"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:bob@127.0.0.1:5070",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        },
+        {
+          "ts_us": 611000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5070",
+          "hop": 0,
+          "retx": false,
+          "raw": "INVITE sip:bob@127.0.0.1:5070 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bKf80cb5e361642c9c;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..o.5vF0ErjVWKTCezh87_koPQ\r\nMax-Forwards: 69\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 2 INVITE\r\nContact: <sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=b-1;ci=1i6znzuk>\r\nContent-Type: application/sdp\r\nContent-Length: 186\r\n\r\nv=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 203.0.113.1\r\nt=0 0\r\nm=audio 30002 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\na=sendonly\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "INVITE",
+            "uri": "sip:bob@127.0.0.1:5070",
+            "cseq": {
+              "seq": 2,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bKf80cb5e361642c9c"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:bob@127.0.0.1:5070",
+              "user": "bob",
+              "digits": null
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 186
+          }
+        },
+        {
+          "ts_us": 612000,
+          "src": "127.0.0.1:5070",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bKf80cb5e361642c9c;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..o.5vF0ErjVWKTCezh87_koPQ\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 2 INVITE\r\nContact: <sip:bob@127.0.0.1:5070>\r\nAllow: INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, REFER, NOTIFY, PRACK\r\nSupported: 100rel, replaces\r\nContent-Type: application/sdp\r\nContent-Length: 188\r\n\r\nv=0\r\no=bob 2808844564 2808844565 IN IP4 198.51.100.20\r\ns=-\r\nc=IN IP4 198.51.100.20\r\nt=0 0\r\nm=audio 5004 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\na=recvonly\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 200,
+            "reason": "OK",
+            "cseq": {
+              "seq": 2,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bKf80cb5e361642c9c"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 188
+          }
+        },
+        {
+          "ts_us": 615000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5070",
+          "hop": 0,
+          "retx": false,
+          "raw": "ACK sip:bob@127.0.0.1:5070 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK6421ba6d151873da;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 2 ACK\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "ACK",
+            "uri": "sip:bob@127.0.0.1:5070",
+            "cseq": {
+              "seq": 2,
+              "method": "ACK"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bK6421ba6d151873da"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:bob@127.0.0.1:5070",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        },
+        {
+          "ts_us": 1417000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5070",
+          "hop": 0,
+          "retx": false,
+          "raw": "INVITE sip:bob@127.0.0.1:5070 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bKd5b32a1addbd7c7b;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..o.znbRlIb0pedIYRtjPOHAEw\r\nMax-Forwards: 69\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 3 INVITE\r\nContact: <sip:b2bua@127.0.0.1:5080;callRef=w0%7calice-1%40127.0.0.1%7calice-tag-2;leg=b-1;ci=1i6znzuk>\r\nContent-Type: application/sdp\r\nContent-Length: 174\r\n\r\nv=0\r\no=alice 2890844526 2890844528 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 203.0.113.1\r\nt=0 0\r\nm=audio 30002 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "INVITE",
+            "uri": "sip:bob@127.0.0.1:5070",
+            "cseq": {
+              "seq": 3,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bKd5b32a1addbd7c7b"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:bob@127.0.0.1:5070",
+              "user": "bob",
+              "digits": null
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 174
+          }
+        },
+        {
+          "ts_us": 1418000,
+          "src": "127.0.0.1:5070",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bKd5b32a1addbd7c7b;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..o.znbRlIb0pedIYRtjPOHAEw\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 3 INVITE\r\nContact: <sip:bob@127.0.0.1:5070>\r\nAllow: INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, REFER, NOTIFY, PRACK\r\nSupported: 100rel, replaces\r\nContent-Type: application/sdp\r\nContent-Length: 176\r\n\r\nv=0\r\no=bob 2808844564 2808844566 IN IP4 198.51.100.20\r\ns=-\r\nc=IN IP4 198.51.100.20\r\nt=0 0\r\nm=audio 5004 RTP/AVP 8 101\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 200,
+            "reason": "OK",
+            "cseq": {
+              "seq": 3,
+              "method": "INVITE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bKd5b32a1addbd7c7b"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          },
+          "body": {
+            "content_type": "application/sdp",
+            "len": 176
+          }
+        },
+        {
+          "ts_us": 1421000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5070",
+          "hop": 0,
+          "retx": false,
+          "raw": "ACK sip:bob@127.0.0.1:5070 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bKe803983a66e55008;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 3 ACK\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "ACK",
+            "uri": "sip:bob@127.0.0.1:5070",
+            "cseq": {
+              "seq": 3,
+              "method": "ACK"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bKe803983a66e55008"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:bob@127.0.0.1:5070",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        },
+        {
+          "ts_us": 3623000,
+          "src": "127.0.0.1:5080",
+          "dst": "127.0.0.1:5070",
+          "hop": 0,
+          "retx": false,
+          "raw": "BYE sip:bob@127.0.0.1:5070 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK10347f277865cea5;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..n.t_bJm5UhaUe2tyl_N8K1kw\r\nMax-Forwards: 69\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 4 BYE\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "request",
+            "method": "BYE",
+            "uri": "sip:bob@127.0.0.1:5070",
+            "cseq": {
+              "seq": 4,
+              "method": "BYE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bK10347f277865cea5"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            },
+            "ruri": {
+              "uri": "sip:bob@127.0.0.1:5070",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        },
+        {
+          "ts_us": 3624000,
+          "src": "127.0.0.1:5070",
+          "dst": "127.0.0.1:5080",
+          "hop": 0,
+          "retx": false,
+          "raw": "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK10347f277865cea5;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..n.t_bJm5UhaUe2tyl_N8K1kw\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 4 BYE\r\nContact: <sip:bob@127.0.0.1:5070>\r\nContent-Length: 0\r\n\r\n",
+          "summary": {
+            "kind": "response",
+            "status": 200,
+            "reason": "OK",
+            "cseq": {
+              "seq": 4,
+              "method": "BYE"
+            },
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "tag": "5v5fsltp"
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "tag": "bob-tag-4"
+            }
+          },
+          "via": [
+            {
+              "sent_by": "127.0.0.1:5080",
+              "transport": "UDP",
+              "branch": "z9hG4bK10347f277865cea5"
+            }
+          ],
+          "identities": {
+            "from": {
+              "uri": "sip:alice@127.0.0.1",
+              "user": "alice",
+              "digits": null
+            },
+            "to": {
+              "uri": "sip:bob@127.0.0.1",
+              "user": "bob",
+              "digits": null
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "legs": [
+        0,
+        1
+      ],
+      "evidence": [
+        {
+          "kind": "identity_adjacency",
+          "strategy": 3,
+          "legs": [
+            0,
+            1
+          ],
+          "shared_host": "127.0.0.1",
+          "dt_us": 3000
+        }
+      ],
+      "t0_us": 0,
+      "initial_invite": {
+        "leg": 0,
+        "msg": 0
+      },
+      "final_us": 1419000,
+      "final_status": 200,
+      "methods": {
+        "ACK": {
+          "requests": 6
+        },
+        "BYE": {
+          "requests": 2
+        },
+        "INVITE": {
+          "requests": 6,
+          "content_types": [
+            "application/sdp"
+          ]
+        }
+      },
+      "media": {
+        "streams": [
+          {
+            "leg": 0,
+            "hop": 0,
+            "author": "callee",
+            "announced_by": "both",
+            "src": "192.0.2.10:49170",
+            "dst": "203.0.113.1:30000",
+            "ssrc": 2429149038,
+            "packets": 107,
+            "first_us": 10000,
+            "last_us": 2150000,
+            "after_answer_us": 3000,
+            "payload_types": [
+              {
+                "pt": 8,
+                "packets": 100,
+                "first_us": 10000,
+                "last_us": 2150000
+              },
+              {
+                "pt": 101,
+                "packets": 7,
+                "first_us": 530000,
+                "last_us": 650000
+              }
+            ],
+            "interval_us": {
+              "p10": 20000,
+              "p50": 20000,
+              "p90": 20000,
+              "p99": 20000,
+              "max": 40000
+            },
+            "timestamp_step": 160,
+            "sequence": {
+              "lost": 0,
+              "reordered": 0
+            },
+            "markers_us": [
+              670000
+            ],
+            "telephone_events": [
+              {
+                "timestamp": 2417257855,
+                "at_us": 530000,
+                "packets": 7
+              }
+            ],
+            "rtcp": {
+              "packets": 4,
+              "types": [
+                200,
+                202,
+                203
+              ],
+              "interval_us_p50": 1000000
+            },
+            "screening": {
+              "fitness": "unfit",
+              "pass_through": "applied",
+              "kinds": {
+                "media-sequence/jump": 1
+              }
+            }
+          },
+          {
+            "leg": 1,
+            "hop": 0,
+            "author": "caller",
+            "announced_by": "both",
+            "src": "198.51.100.20:5004",
+            "dst": "203.0.113.1:30002",
+            "ssrc": 2306191530,
+            "packets": 50,
+            "first_us": 10000,
+            "last_us": 1902000,
+            "after_answer_us": 4000,
+            "payload_types": [
+              {
+                "pt": 8,
+                "packets": 50,
+                "first_us": 10000,
+                "last_us": 1902000
+              }
+            ],
+            "interval_us": {
+              "p10": 20000,
+              "p50": 20000,
+              "p90": 20000,
+              "p99": 932000,
+              "max": 932000
+            },
+            "timestamp_step": 160,
+            "sequence": {
+              "lost": 0,
+              "reordered": 0
+            },
+            "markers_us": [
+              1422000
+            ],
+            "gaps": [
+              {
+                "at_us": 1422000,
+                "silent_ms": 932
+              }
+            ],
+            "screening": {
+              "fitness": "fit",
+              "pass_through": "applied"
+            }
+          },
+          {
+            "leg": 1,
+            "hop": 0,
+            "author": "callee",
+            "announced_by": "both",
+            "src": "203.0.113.1:30002",
+            "dst": "198.51.100.20:5004",
+            "ssrc": 2429149038,
+            "packets": 107,
+            "first_us": 11000,
+            "last_us": 2151000,
+            "after_answer_us": 5000,
+            "payload_types": [
+              {
+                "pt": 8,
+                "packets": 100,
+                "first_us": 11000,
+                "last_us": 2151000
+              },
+              {
+                "pt": 101,
+                "packets": 7,
+                "first_us": 531000,
+                "last_us": 651000
+              }
+            ],
+            "interval_us": {
+              "p10": 20000,
+              "p50": 20000,
+              "p90": 20000,
+              "p99": 20000,
+              "max": 40000
+            },
+            "timestamp_step": 160,
+            "sequence": {
+              "lost": 0,
+              "reordered": 0
+            },
+            "markers_us": [
+              671000
+            ],
+            "telephone_events": [
+              {
+                "timestamp": 2417257855,
+                "at_us": 531000,
+                "packets": 7
+              }
+            ],
+            "rtcp": {
+              "packets": 4,
+              "types": [
+                200,
+                202,
+                203
+              ],
+              "interval_us_p50": 1000000
+            },
+            "screening": {
+              "fitness": "fit",
+              "pass_through": "applied"
+            }
+          },
+          {
+            "leg": 0,
+            "hop": 0,
+            "author": "caller",
+            "announced_by": "both",
+            "src": "203.0.113.1:30000",
+            "dst": "192.0.2.10:49170",
+            "ssrc": 2306191530,
+            "packets": 50,
+            "first_us": 11000,
+            "last_us": 1903000,
+            "after_answer_us": 4000,
+            "payload_types": [
+              {
+                "pt": 8,
+                "packets": 50,
+                "first_us": 11000,
+                "last_us": 1903000
+              }
+            ],
+            "interval_us": {
+              "p10": 20000,
+              "p50": 20000,
+              "p90": 20000,
+              "p99": 932000,
+              "max": 932000
+            },
+            "timestamp_step": 160,
+            "sequence": {
+              "lost": 0,
+              "reordered": 0
+            },
+            "markers_us": [
+              1423000
+            ],
+            "gaps": [
+              {
+                "at_us": 1423000,
+                "silent_ms": 932
+              }
+            ],
+            "screening": {
+              "fitness": "fit",
+              "pass_through": "applied"
+            }
+          }
+        ],
+        "screening": {
+          "signalled": "read",
+          "fit": 3,
+          "fit_with_notes": 0,
+          "unfit": 1,
+          "kinds": {
+            "media-sequence/jump": 1
+          }
+        }
+      }
+    }
+  ]
+}

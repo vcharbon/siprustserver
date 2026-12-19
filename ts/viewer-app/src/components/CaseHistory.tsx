@@ -5,23 +5,33 @@
  * the file it was compiled from, folded), every check it makes marked per
  * lane (folded),
  * its verdict per run and lane, what changed between runs, the flip table, the
- * runs with their status, waived lines and deltas and, for a cell replayed more than once, its attempts,
+ * runs with their status, their media chip where the cell sums its media up, waived and stated lines and deltas and, for a cell replayed more than once, its attempts,
  * over the latest runs the case ran in unless every one is asked for.
  */
 import { type JSX, useState } from "react"
 import type { Campaign } from "../api.ts"
 import { resultOf, statusOf } from "../campaign-facets.ts"
 import { attemptLines } from "../campaign-attempts.ts"
-import { checkList } from "../campaign-checks.ts"
+import { checkList, type Mark } from "../campaign-checks.ts"
 import { exclusionsOf } from "../campaign-tags.ts"
 import { CaseReplay } from "./CampaignLaunch.tsx"
-import { history } from "../campaign-history.ts"
+import { MediaChip } from "./MediaChip.tsx"
+import { history, type Verdict, verdictOf } from "../campaign-history.ts"
 import { sourceLines } from "../source-lines.ts"
 
 /** How many of the runs the case ran in the drawer shows before "show all". */
 const LATEST = 12
 
-const MARK: Readonly<Record<string, string>> = { pass: "✓", failure: "✗", error: "!", "not-checked": "–", none: "—" }
+const MARK: Readonly<Record<Verdict, string>> = { pass: "✓", stated: "≈", failure: "✗", error: "!", none: "—" }
+
+/** How a check's mark reads on a lane: a run's verdict's glyph, `–` where its lane does not check it, or `not requested` where its lane read no source for it. */
+const CHECK_MARK: Readonly<Record<Mark, string>> = {
+  pass: MARK.pass,
+  failure: MARK.failure,
+  "not-checked": "–",
+  none: MARK.none,
+  "not-requested": "not requested"
+}
 
 /** What a check's mark says on hover, where its glyph alone is ambiguous. */
 const TITLE: Readonly<Record<string, string>> = { "not-checked": "not checked on this lane", none: "not judged on this lane" }
@@ -194,7 +204,7 @@ export const CaseHistory = ({ view, total, caseId, lanes, onClose, onDelta }: {
                     {lanes.map((lane) => (
                       <td key={lane}>
                         <span className={`cp-dot ${row.marks[lane]}`} title={TITLE[row.marks[lane] ?? "none"]}>
-                          {MARK[row.marks[lane] ?? "none"]}
+                          {CHECK_MARK[row.marks[lane] ?? "none"]}
                         </span>
                       </td>
                     ))}
@@ -219,13 +229,17 @@ export const CaseHistory = ({ view, total, caseId, lanes, onClose, onDelta }: {
                     <td className="mono">#{run.id}</td>
                     <td className="mono">{lane}</td>
                     <td>
-                      <span className={`cp-dot ${result.outcome}`}>{MARK[result.outcome]}</span>
+                      <span className={`cp-dot ${verdictOf(result)}`}>{MARK[verdictOf(result)]}</span>
+                      <MediaChip lines={result.lines} />
                       <div className="muted cp-small">{statusOf(result)}</div>
                     </td>
                     <td className="mono cp-small">
                       {result.checks.map((c) => <div key={`${c.anchor}${c.field}`}>✗ {c.anchor} · {c.field}</div>)}
                       {(result.lines ?? []).filter((line) => line.waived).map((line, at) => (
                         <div key={`waived${at}`} className="muted">waived {line.name}{line.message === null ? "" : ` · ${line.message}`}</div>
+                      ))}
+                      {(result.lines ?? []).filter((line) => line.stated === true).map((line, at) => (
+                        <div key={`stated${at}`} className="muted">≈ {line.message ?? line.name}</div>
                       ))}
                       {result.outcome === "error" && <div>{(result.detail ?? "").split("\n")[0]}</div>}
                       {result.unchecked !== undefined && <div className="muted">{result.unchecked}</div>}

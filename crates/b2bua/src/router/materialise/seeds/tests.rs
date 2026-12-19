@@ -6,11 +6,13 @@ use sip_message::generators::{
     generate_out_of_dialog_request, GenerateOutOfDialogRequestOpts, OutOfDialogMethod,
 };
 use sip_message::header::{self, Uri};
+use sip_message::SipHeader;
 
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::router::materialise::rejected_dialled_seeds;
 
+mod held_cancel;
 mod stored_image;
 
 const A_BRANCH: &str = "z9hG4bK-alice";
@@ -115,6 +117,7 @@ fn b_leg(state: LegState, handle: Option<call::SentRequest>) -> Leg {
         messages: Default::default(),
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
+        home: None,
     };
     let dialog_state = match state {
         LegState::Confirmed => DialogState::Confirmed,
@@ -161,6 +164,7 @@ fn relayed_reinvite(outbound_cseq: i64, cancelled: bool) -> RequestRecord {
         deadline_ms: None,
         cancelled,
         cancel_relayed: false,
+        cancel_image: None,
         offered_100rel: false,
         offered: false,
         offer_crossed: None,
@@ -580,62 +584,6 @@ fn a_retained_reinvite_2xx_seeds_an_accepted_server_invite() {
     assert_eq!(leg_id, Some("b-1"), "the originator's leg holds the dialog");
     assert!(names_server_branch(&call, RELAYED_BRANCH), "a copy of its INVITE is re-offered");
     assert!(super::super::has_invite_to_serve(&call), "its 2xx awaits the ACK");
-}
-
-/// The b-leg client seed's `provisional` flag and the `Reason` lines of the
-/// CANCEL it carries (`None`: no CANCEL).
-fn client_cancel(seeds: &[TxnSeed]) -> (bool, Option<Vec<String>>) {
-    seeds
-        .iter()
-        .find_map(|s| match s {
-            TxnSeed::ClientInvite { provisional, cancel, .. } => Some((
-                *provisional,
-                cancel.as_ref().map(|c| {
-                    assert_eq!(c.method(), "CANCEL");
-                    c.raw(header::HeaderName::Reason).map(str::to_string).collect()
-                }),
-            )),
-            _ => None,
-        })
-        .expect("a client seed")
-}
-
-/// A b-leg INVITE with no dialog on record drew no provisional the record
-/// knows of: its seed opens `Trying`, so a CANCEL on it waits (RFC 3261 §9.1).
-#[test]
-fn a_b_leg_with_no_dialog_seeds_its_invite_with_no_provisional() {
-    let call = call_with(LegState::Trying, b_leg(LegState::Trying, Some(b_handle(B_BRANCH, 1))));
-    assert_eq!(client_cancel(&seeds_for(&call, 0)), (false, None));
-}
-
-/// An early dialog is the record of a provisional.
-#[test]
-fn an_early_b_leg_seeds_its_invite_with_a_provisional() {
-    let call = call_with(LegState::Early, b_leg(LegState::Early, Some(b_handle(B_BRANCH, 1))));
-    assert_eq!(client_cancel(&seeds_for(&call, 0)), (true, None));
-}
-
-/// A CANCEL the record says was sent rides the seed, stating the `Reason` it
-/// stated, held until a provisional: with one on record the seed opens as an
-/// INVITE that drew none, so the INVITE re-sent at the seed draws the callee's
-/// latest provisional, which releases the CANCEL, or its final.
-#[test]
-fn a_cancelled_b_leg_seeds_its_held_cancel_with_the_stated_reason() {
-    let reason = vec![("Reason".to_string(), "Q.850;cause=16".to_string())];
-    let mut call =
-        call_with(LegState::Trying, b_leg(LegState::Trying, Some(b_handle(B_BRANCH, 1))));
-    call::helpers::record_cancel_sent(&mut call, "b-1", reason.clone());
-    assert_eq!(
-        client_cancel(&seeds_for(&call, 0)),
-        (false, Some(vec!["Q.850;cause=16".to_string()]))
-    );
-
-    let mut call = call_with(LegState::Early, b_leg(LegState::Early, Some(b_handle(B_BRANCH, 1))));
-    call::helpers::record_cancel_sent(&mut call, "b-1", reason);
-    assert_eq!(
-        client_cancel(&seeds_for(&call, 0)),
-        (false, Some(vec!["Q.850;cause=16".to_string()]))
-    );
 }
 
 /// This stack's own INFO on the b-leg's confirmed dialog, sent with the

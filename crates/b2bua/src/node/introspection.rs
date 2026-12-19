@@ -17,6 +17,23 @@ impl B2buaCore {
         &self.cdr
     }
 
+    /// What the command queue of the media relay this worker was given
+    /// counted so far; `None` for a worker given none.
+    #[cfg(feature = "media")]
+    pub fn relay_counts(&self) -> Option<crate::anchor::RelayCounts> {
+        self.ctx.anchor.as_ref().map(crate::anchor::WorkerRelay::counts)
+    }
+
+    /// What the command queue of the media relay this worker was given
+    /// holds now: the commands waiting and in flight, and how long the one
+    /// that could be sent first has waited for a place
+    /// ([`RelayBacklog`](crate::anchor::RelayBacklog)); `None` for a worker
+    /// given none.
+    #[cfg(feature = "media")]
+    pub fn relay_backlog(&self) -> Option<crate::anchor::RelayBacklog> {
+        self.ctx.anchor.as_ref().map(crate::anchor::WorkerRelay::backlog)
+    }
+
     /// The process's one parser: what a hook on this worker's bind reads with.
     pub fn parser(&self) -> sip_message::CustomParser {
         self.ctx.config.parser()

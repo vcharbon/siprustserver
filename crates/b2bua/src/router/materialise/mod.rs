@@ -90,7 +90,7 @@ use std::sync::Arc;
 
 use call::{Call, CallModelState};
 use sip_message::{Method, SipMessage};
-use sip_txn::Reoffer;
+use sip_txn::{HomeId, Reoffer};
 
 use super::reclaim::format_pb;
 use super::restore_hygiene::{
@@ -323,7 +323,12 @@ async fn serve(
     for ack in owed_acks::owed_acks(call, origin, now_ms, trigger) {
         Box::pin(super::commit::emit(ctx, call_ref, call, &ack, now_ms)).await;
     }
-    let mut seeds = seeds::seeds_for(call, now_ms);
+    let reads = seed_images::ImageReads::default();
+    let mut seeds = seeds::seeds_reading(call, now_ms, &reads);
+    for _ in 0..reads.cancels_rebuilt() {
+        tracing::warn!(%call_ref, "a held CANCEL's image does not read: rebuilt from its INVITE");
+        ctx.metrics.bump_held_cancel_rebuilt();
+    }
     seeds.extend(seeds::answered_seeds(call, now_ms));
     seeds.extend(rejected_dialled::rejected_dialled_seeds(call, now_ms));
     if trigger.answered() || !matches!(origin, Origin::Takeover) {
@@ -372,7 +377,9 @@ pub(super) async fn arm(
 }
 
 /// Re-offer `event` — a datagram the layer emitted with no transaction to
-/// match it — against the transactions `call`'s materialisation seeded. A
+/// match it — against the transactions `call`'s materialisation seeded, as
+/// arrived on the home it arrived on: it meets that home's alone (ADR-0079
+/// §4). A
 /// response no client transaction matched and a CANCEL are always re-offered:
 /// a seeded client INVITE ACKs the final it was waiting for, a seeded server
 /// INVITE answers the CANCEL 200 + 487. An INVITE is re-offered only when the
@@ -397,7 +404,7 @@ pub(super) async fn reoffer_trigger(
     event: &CallEvent,
     matched_client_txn: bool,
 ) -> Offered {
-    let CallEvent::Sip { message, src, .. } = event else {
+    let CallEvent::Sip { message, src, home, .. } = event else {
         return Offered::Turn(Box::new(call));
     };
     let offer = match message.as_ref() {
@@ -435,7 +442,8 @@ pub(super) async fn reoffer_trigger(
     if !offer {
         return Offered::Turn(Box::new(call));
     }
-    match ctx.txn.reoffer((**message).clone(), *src).await.unwrap_or(Reoffer::Unmatched) {
+    let offered = ctx.txn.reoffer_on((**message).clone(), *src, HomeId::new(*home)).await;
+    match offered.unwrap_or(Reoffer::Unmatched) {
         Reoffer::Matched | Reoffer::Muted => Offered::Absorbed,
         Reoffer::Unmatched => Offered::Turn(Box::new(call)),
     }

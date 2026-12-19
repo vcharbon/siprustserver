@@ -67,6 +67,37 @@ describe("the lock scheduler", () => {
     expect(t.peak()).toBe(3)
   })
 
+  it("starts the next cell once a running one says it settled, its run ending after", async () => {
+    const SETTLE_MS = 100
+    const WINDOW_MS = 1000
+    const starts: Array<number> = []
+    const jobs = Array.from({ length: 4 }, (_, i) => ({ id: `j${i}`, locks: [] }))
+    const run = (job: Job, settled: Effect.Effect<void>) =>
+      Effect.gen(function*() {
+        starts.push(yield* Clock.currentTimeMillis)
+        yield* Effect.sleep(SETTLE_MS)
+        yield* settled
+        yield* settled
+        yield* Effect.sleep(WINDOW_MS)
+        return job.id
+      })
+    const done = await runAll(schedule(jobs, { concurrency: 1 }, run))
+    expect(done).toEqual(["j0", "j1", "j2", "j3"])
+    expect(starts).toEqual([0, 100, 200, 300])
+  })
+
+  it("keeps the slot until the run ends where the run never says it settled", async () => {
+    const starts: Array<number> = []
+    const jobs = Array.from({ length: 3 }, (_, i) => ({ id: `j${i}`, locks: [] }))
+    const run = (_: Job) =>
+      Effect.gen(function*() {
+        starts.push(yield* Clock.currentTimeMillis)
+        yield* Effect.sleep(100)
+      })
+    await runAll(schedule(jobs, { concurrency: 1 }, run))
+    expect(starts).toEqual([0, 100, 200])
+  })
+
   it("starts cells no faster than the pace", async () => {
     const starts: Array<number> = []
     const jobs = Array.from({ length: 4 }, (_, i) => ({ id: `j${i}`, locks: [] }))

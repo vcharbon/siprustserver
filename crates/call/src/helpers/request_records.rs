@@ -151,13 +151,20 @@ pub fn cancel_relay(call: &mut Call, leg_id: &str, id: &DialogId, outbound_cseq:
 
 /// Mark the relayed re-INVITE `leg_id`'s dialog `id` holds under
 /// `outbound_cseq` as CANCELled by its originator, the CANCEL relayed toward
-/// its target ([`RequestRecord::cancel_relayed`]): the target's final is
-/// relayed back.
-pub fn relay_cancel(call: &mut Call, leg_id: &str, id: &DialogId, outbound_cseq: i64) {
+/// its target ([`RequestRecord::cancel_relayed`]) as `image`: the target's
+/// final is relayed back.
+pub fn relay_cancel(
+    call: &mut Call,
+    leg_id: &str,
+    id: &DialogId,
+    outbound_cseq: i64,
+    image: Option<Vec<u8>>,
+) {
     update_dialog(call, leg_id, id, |d| {
         let relay = d.sent_invite.as_mut().filter(|p| p.is_relay());
         if let Some(p) = relay.filter(|p| p.outbound_cseq == outbound_cseq) {
             p.cancel_relayed = true;
+            p.cancel_image = image;
         }
     })
 }

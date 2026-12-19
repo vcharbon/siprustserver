@@ -1152,6 +1152,52 @@ const errorHeaders = Effect.gen(function*() {
 export const ERROR_HEADERS = "26_error_headers"
 
 /**
+ * A verification line's third mark, `stated` (`@sip/contracts`
+ * `Verification`): a failure the lane states as a difference of its system,
+ * which decides nothing, as a `not-checked` line decides nothing;
+ * `cell_statuses` reads a cell whose deciding lines all pass beside a stated
+ * one as `pass, with stated differences`. The column is added where it is
+ * missing: a store that ran this migration under its earlier number
+ * ({@link RENUMBERED}) holds it already, with its lines.
+ */
+const statedLines = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  yield* sql`
+    ALTER TABLE verifications ADD COLUMN IF NOT EXISTS stated boolean NOT NULL DEFAULT false
+      CHECK (NOT stated OR answer = 'fail')
+  `
+  yield* sql`
+    CREATE OR REPLACE VIEW cell_statuses AS
+    SELECT run_id, case_id,
+           CASE
+             WHEN bool_or(answer = 'fail') FILTER (WHERE deciding) THEN
+               CASE WHEN bool_or(answer = 'pending') FILTER (WHERE deciding) THEN 'fail, still verifying' ELSE 'fail' END
+             WHEN bool_or(answer = 'pending') FILTER (WHERE deciding) THEN 'ok so far'
+             WHEN bool_or(answer = 'not-checkable') FILTER (WHERE deciding) THEN 'unverified'
+             WHEN bool_and(NOT deciding) THEN 'unverified'
+             WHEN bool_or(stated) THEN 'pass, with stated differences'
+             ELSE 'pass'
+           END AS status
+    FROM (SELECT run_id, case_id, answer, stated,
+                 NOT informative AND NOT waived AND NOT stated AND answer <> 'not-checked' AS deciding
+          FROM verifications WHERE scope = 'cell') lines
+    GROUP BY run_id, case_id
+  `
+})
+
+/** The key of the migration that marks a line a stated difference. */
+export const STATED_LINES = "27_stated_lines"
+
+/**
+ * The migrations a branch of the store numbered otherwise before they took
+ * their number here, by the key a store that ran them records: their earlier
+ * key to their key here (`schema-state.ts` `renumberingOf`).
+ */
+export const RENUMBERED: Readonly<Record<string, string>> = {
+  "24_stated_lines": STATED_LINES
+}
+
+/**
  * The migration record, static so `tsx` and a bundler both resolve it: the
  * filesystem loader would make the package's own layout a runtime dependency.
  */
@@ -1181,7 +1227,8 @@ export const record: Record<string, Effect.Effect<void, unknown, SqlClient>> = {
   [INGEST_FAILURE_KIND]: ingestFailureKind,
   [NOT_CHECKED]: notChecked,
   [PARTIAL_FOREIGN_KEY_INDEXES]: partialForeignKeyIndexes,
-  [ERROR_HEADERS]: errorHeaders
+  [ERROR_HEADERS]: errorHeaders,
+  [STATED_LINES]: statedLines
 }
 
 export const loader: Migrator.Loader = Migrator.fromRecord(record)

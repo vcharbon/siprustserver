@@ -18,12 +18,17 @@ describe("the summary page's place", () => {
         groups: ["group-a", "group b"],
         families: ["fam-a"],
         statuses: ["fail", "fail, still verifying"],
-        lines: ["cdr fail", "call fail waived"]
+        lines: ["cdr fail", "call fail waived"],
+        media: ["degraded", "failing"]
       },
       caseId: "fam-a/one [s]",
       delta: { run: 5, lane: "lane-x" }
     }
     expect(readState(query(href.campaign("c", paramsOf(state))))).toEqual(state)
+  })
+
+  it("reads a link written before media facets as one selecting no band", () => {
+    expect(readState(query("/campaign/c?status=fail&line=cdr+fail")).selection.media).toEqual([])
   })
 
   it("opens the delta a report's link names by its run, lane and case", () => {

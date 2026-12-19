@@ -52,6 +52,14 @@ plain_counters! {
         "b2bua_late_2xx_dropped_total",
         "2xx responses the dialog gate dropped unread and unanswered, the dialog untouched: each answers an INVITE whose round on its dialog ended with no 2xx taken (rejected, or past its Timer B) and that no client transaction holds any more, so it is owed no ACK (RFC 6026 section 7.2). The peer repeats it to 64*T1 and then ends the dialog with a BYE; the transaction layer counts those its transactions absorbed on b2bua_txn_late_2xx_dropped_total",
     ) => late_2xx_dropped, bump_late_2xx_dropped, late_2xx_dropped_total;
+    WRONG_HOME_REQUESTS = (
+        "b2bua_wrong_home_requests_total",
+        "requests of a call held here, other than its initial INVITE, that name no leg of the call on the home they arrived on (ADR-0080): their leg lives on another home, or their call mark names no leg of the call. Each answered 481 from the home it reached, an ACK dropped, its call untouched. Zero on a node of one home; a party writing in a dialog of another network otherwise",
+    ) => wrong_home_requests, bump_wrong_home_request, wrong_home_requests_total;
+    WRONG_HOME_RESPONSES = (
+        "b2bua_wrong_home_responses_total",
+        "responses of a call held here that no client transaction of the home they arrived on owned and that name no leg of the call on that home (ADR-0080): their leg lives on another home, or their call mark names no leg of the call. Each dropped unread, its call untouched; a 2xx among them answers an INVITE no transaction of that home holds, owed no ACK there (RFC 6026 section 7.2). Zero on a node of one home; a party of one network sending the node a response of a dialog of another network otherwise",
+    ) => wrong_home_responses, bump_wrong_home_response, wrong_home_responses_total;
     MESSAGE_CAP_LIFETIME_CROSSED = (
         "b2bua_message_cap_lifetime_crossed_total",
         "calls that crossed max_messages_per_call_lifetime: more events offered over the call's life than any healthy call sees, counted at dispatch until the call's release is queued; each is sent one verdict that ends it",
@@ -143,6 +151,21 @@ plain_counters! {
         "b2bua_going_away_absorbed_total",
         "asynchronous triggers (timer fire / transaction timeout / internal-event fold) absorbed on a Terminating or Terminated call because the rule they matched is not a teardown rule; the race between a call's own clocks and its teardown, not a fault",
     ) => going_away_absorbed, bump_going_away_absorbed, going_away_absorbed_total;
+    // An anchored call's early dialogs past the table's cap a leg: the
+    // oldest one that was not attached left the table, so the relay can no
+    // longer be told its far address before the answer.
+    EARLY_DIALOGS_UNTRACKED = (
+        "b2bua_early_dialogs_untracked_total",
+        "early dialogs of a dialled leg an anchored call stopped tracking or never tracked past the cap of early dialogs a leg: one that stated no description first, else, for a new one that states a description, the oldest one not attached, else the new one; a callee forking past the cap",
+    ) => early_dialogs_untracked, bump_early_dialogs_untracked, early_dialogs_untracked_total;
+    EARLY_ANSWERS_CLOSED = (
+        "b2bua_early_answers_closed_total",
+        "anchored calls answered by an early dialog of which the stack holds no address (dropped past the cap, never seen, or a hold from one that never stated an address) with a 2xx stating none: the relay's callee side is closed, no media forwarded either way, until the party offers again",
+    ) => early_answers_closed, bump_early_answers_closed, early_answers_closed_total;
+    ANCHOR_SIDES_CLOSED = (
+        "b2bua_anchor_sides_closed_total",
+        "relay sides an anchored call told closed, no media forwarded either way: the attached early dialog ended with no other described one alive, an answer gave the callee side no address of its winner's, or a party receives at an address family the side lacks",
+    ) => anchor_sides_closed, bump_anchor_sides_closed, anchor_sides_closed_total;
     LATE_PRACK_ANSWERED = (
         "b2bua_late_prack_answered_total",
         "PRACKs that reached this node after their call's release and named a reliable provisional it showed, answered 200 (RFC 3262 §3), each PRACK transaction once, its copies not counted; the caller's PRACK crossing the final",
@@ -151,6 +174,14 @@ plain_counters! {
         "b2bua_foreign_invite_copies_dropped_total",
         "initial INVITEs whose stickiness cookie names another worker as primary and that copy no replica this node holds, dropped with no final, their transaction relinquished with nothing sent, placing them would dial a second call: while that worker is heard on its replication stream, up to 750 ms after its last frame included, with no confirmation of its death pending; once held while the stream confirms its death and the stream refutes it; past the most held for one worker while unheard; while no stream from it runs and it reads neither dead nor departed; while a record of the call the INVITE's identity and CSeq opened is here, which its takeover serves; or when the store cannot tell. One whose primary reads dead or departed here is answered the bare 503 once the start bound from its receipt has passed, and counted in b2bua_new_calls_total{reason=\"primary_dead\"}",
     ) => foreign_invite_copy_dropped, bump_foreign_invite_copy_dropped, foreign_invite_copies_dropped_total;
+    // A CANCEL a call's record holds as sent whose image does not read: the
+    // copy seeding its INVITE's client transaction rebuilds it from the
+    // INVITE, stating nothing more. Expected 0: a stored image is the stack's
+    // own bytes.
+    HELD_CANCEL_REBUILT = (
+        "b2bua_held_cancels_rebuilt_total",
+        "CANCELs a call's record holds as sent whose image did not read, rebuilt from their INVITE where a node seeded the INVITE's client transaction from the record (RFC 3261 §9.1); a stored image is the stack's own bytes — expected 0",
+    ) => held_cancel_rebuilt, bump_held_cancel_rebuilt, held_cancels_rebuilt_total;
     // Another incarnation's event: a timer fire, transaction timeout,
     // callout result or late message of an earlier call on the same
     // callRef, dropped before the live call's rules read it. Measures the
@@ -348,4 +379,8 @@ plain_counters! {
         "b2bua_repl_bootstrap_stalled_total",
         "cold flows, either flow, whose bootstrap hard deadline ran out before their first catch-up Noop, while connecting, backing off or streaming (ADR-0011 X5): the bootstrap completes best-effort, a stream open then keeps streaming, and a peer never reached stops holding readiness. On a flow that reached its peer a warning line names the bodies applied; bodies past them may be missing, and no caught-up read is made until a catch-up Noop (b2bua_repl_bootstrap_dropped_total)",
     ) => repl_bootstrap_stalled, bump_repl_bootstrap_stalled, repl_bootstrap_stalled_total;
+    CONFIG_GENERATION_MISSING = (
+        "b2bua_config_generation_missing_total",
+        "calls this node ended because it does not hold the config generation they pinned at their creation (ADR-0076 section 6): an established call BYEd on both legs under the termination cause supervisor, a call in setup refused or CANCELled under the cause admission, each with a CDR event of reason generation-missing. This counter alone tells these endings from the other endings of either cause. A backstop: every node holds each generation a live call may pin, so any increment is a generation installed late or retired early",
+    ) => config_generation_missing, bump_config_generation_missing, config_generation_missing_total;
 }

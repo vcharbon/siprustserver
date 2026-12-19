@@ -27,6 +27,7 @@ pub mod exports;
 pub mod hosted;
 pub mod http_stub;
 pub mod lanes;
+pub mod media;
 pub mod nofile;
 pub mod numbers;
 pub mod plain;
@@ -343,7 +344,7 @@ pub fn run_config(
         lane: lane_name.to_string(),
         clock,
         injected_headers: overlay.injected_headers.clone(),
-        call_headers: BTreeMap::new(),
+        call_headers: overlay.call_headers.clone(),
         timing_tolerance_ms: overlay.timing_tolerance_ms,
         route_target,
         identities,

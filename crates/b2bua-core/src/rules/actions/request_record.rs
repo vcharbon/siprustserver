@@ -295,6 +295,7 @@ pub(super) fn answer_received(
         label: format!("{status} {} → {originator}", record.method),
         leg_id: Some(originator.to_string()),
         provenance: Provenance::Authored,
+        from_leg: None,
     });
 }
 

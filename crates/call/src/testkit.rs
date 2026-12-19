@@ -115,6 +115,7 @@ pub fn dialled_leg(leg_id: &str, our_tag: &str) -> Leg {
         messages: Default::default(),
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
+        home: None,
     }
 }
 

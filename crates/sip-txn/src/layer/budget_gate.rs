@@ -1,5 +1,6 @@
 //! Every datagram the owner receives or sends, held to its Call-ID's message
-//! budget (ADR-0063 §3, §4): counted, or dropped under a mute. The trip that
+//! budget on the home it arrives on or leaves from (ADR-0063 §3, §4;
+//! ADR-0079): counted, or dropped under a mute. The trip that
 //! mutes a Call-ID is counted, logged and told to the consumer on the
 //! lossless path. A probe on the keepalive lane, the answer of any
 //! out-of-dialog OPTIONS and the stateless 400 of a refused parse are outside
@@ -9,12 +10,12 @@ use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::{Method, SipMessage, SipRequest};
-use sip_net::UdpEndpoint;
 use tokio::time::Instant;
 
 use crate::event::TransactionEvent;
 
 use super::call_id_budget::Admission;
+use super::home::{HomeId, Homes};
 use super::key::ServerTxnId;
 use super::owner::Owner;
 
@@ -26,27 +27,27 @@ pub(super) enum Direction {
 }
 
 impl Owner {
-    /// Whether `message`, just received, may be dispatched: nothing under a
-    /// muted Call-ID is. It counts under its Call-ID when it matches a
+    /// Whether `message`, just received on `home`, may be dispatched: nothing
+    /// under a muted Call-ID is. It counts under its Call-ID when it matches a
     /// transaction or draws an answer: every request but an ACK no server
-    /// transaction holds and a probe on the keepalive lane, and a
-    /// response a client transaction holds. What the consumer sends
-    /// for a message counted on neither side counts as it leaves.
-    pub(super) fn admits_inbound(&mut self, message: &SipMessage) -> bool {
+    /// transaction of `home` holds and a probe on the keepalive lane, and a
+    /// response a client transaction holds. What the consumer sends for a
+    /// message counted on neither side counts as it leaves.
+    pub(super) fn admits_inbound(&mut self, message: &SipMessage, home: HomeId) -> bool {
         let counted = match message {
             SipMessage::Request(req) if *req.method() == Method::Ack => {
-                ServerTxnId::of_request(req).is_some_and(|id| self.server(id).is_some())
+                ServerTxnId::of_request(req).is_some_and(|id| self.server_on(id, home).is_some())
             }
             SipMessage::Request(req) => !self.rides_keepalive_lane(req),
             SipMessage::Response(resp) => {
                 resp.top_via().branch().is_some_and(|branch| self.clients.contains_key(branch))
             }
         };
-        let call_id = message.call_id().as_str();
+        let counted_as = (message.call_id().as_str(), home);
         if counted {
-            self.within_budget(call_id, Direction::In)
+            self.within_budget(counted_as, Direction::In)
         } else {
-            self.not_muted(call_id, Direction::In)
+            self.not_muted(counted_as, Direction::In)
         }
     }
 
@@ -65,35 +66,39 @@ impl Owner {
             && crate::is_probe(req, self.keepalive_key.as_ref())
     }
 
-    /// Send `buf` to `dest`, counted under `call_id`; nothing leaves under a
-    /// muted Call-ID.
+    /// Send `buf` from `home` to `dest`, counted under `call_id` on `home`;
+    /// nothing leaves under a Call-ID muted there.
     pub(super) async fn send_buffer(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        (homes, home): (&Homes, HomeId),
         call_id: &str,
         buf: &[u8],
         dest: SocketAddr,
     ) {
-        if self.within_budget(call_id, Direction::Out) {
-            self.send_uncounted(endpoint, buf, dest).await;
+        if self.within_budget((call_id, home), Direction::Out) {
+            self.send_uncounted((homes, home), buf, dest).await;
         }
     }
 
-    /// Send `buf` to `dest` outside every budget: the 400 refusing a parse,
-    /// the answer of an out-of-dialog OPTIONS.
+    /// Send `buf` from `home` to `dest` outside every budget: the 400
+    /// refusing a parse, the answer of an out-of-dialog OPTIONS. A home the
+    /// layer does not serve sends nothing and counts a send error.
     pub(super) async fn send_uncounted(
         &self,
-        endpoint: &dyn UdpEndpoint,
+        (homes, home): (&Homes, HomeId),
         buf: &[u8],
         dest: SocketAddr,
     ) {
-        self.metrics.count_send(endpoint.send_to(buf, dest).await);
+        match homes.get(home) {
+            Some(served) => self.metrics.count_send(served.endpoint().send_to(buf, dest).await),
+            None => self.metrics.count_unserved_send(),
+        }
     }
 
-    /// Count one datagram under `call_id` going `direction`; `false` when a
-    /// mute drops it, the one that trips the budget included.
-    fn within_budget(&mut self, call_id: &str, direction: Direction) -> bool {
-        match self.budgets.admit(call_id, Instant::now()) {
+    /// Count one datagram under `call_id` on `home` going `direction`;
+    /// `false` when a mute drops it, the one that trips the budget included.
+    fn within_budget(&mut self, (call_id, home): (&str, HomeId), direction: Direction) -> bool {
+        match self.budgets.of(home).admit(call_id, Instant::now()) {
             Admission::Counted => true,
             Admission::Uncounted => {
                 self.metrics.message_budget_uncounted.fetch_add(1, Relaxed);
@@ -108,6 +113,7 @@ impl Owner {
                 self.count_muted(direction);
                 tracing::warn!(
                     call_id = %trip.call_id,
+                    home = trip.home.index(),
                     ?direction,
                     calls = ?trip.call_refs,
                     callers = ?trip.caller_tags,
@@ -119,10 +125,15 @@ impl Owner {
         }
     }
 
-    /// Whether a datagram under `call_id` going `direction`, outside the
-    /// count, passes: `false` under a mute, which it extends.
-    pub(super) fn not_muted(&mut self, call_id: &str, direction: Direction) -> bool {
-        if self.budgets.drops(call_id, Instant::now()) {
+    /// Whether a datagram under `call_id` on `home` going `direction`,
+    /// outside the count, passes: `false` under a mute there, which it
+    /// extends.
+    pub(super) fn not_muted(
+        &mut self,
+        (call_id, home): (&str, HomeId),
+        direction: Direction,
+    ) -> bool {
+        if self.budgets.of(home).drops(call_id, Instant::now()) {
             self.count_muted(direction);
             return false;
         }

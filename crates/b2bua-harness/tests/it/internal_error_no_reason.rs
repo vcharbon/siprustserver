@@ -151,6 +151,7 @@ async fn a_backends_own_reject_keeps_the_reason_it_states() {
         let mut updates = call::header_update::SipHeaderUpdates::default();
         updates.insert("Reason".into(), HeaderUpdate::Set(vec![ITS_OWN.to_string()]));
         let reject = RejectDecision {
+            failed_peer_headers: Default::default(),
             reject_code: 503,
             reject_reason: Some("Service Unavailable".into()),
             update_headers: Some(updates),

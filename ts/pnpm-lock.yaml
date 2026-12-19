@@ -76,6 +76,9 @@ importers:
       '@sip/corpus':
         specifier: workspace:*
         version: link:../corpus
+      '@sip/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@sip/rig':
         specifier: workspace:*
         version: link:../rig
@@ -273,6 +276,37 @@ importers:
         specifier: 4.1.12
         version: 4.1.12(@types/node@24.10.1)(vite@8.2.6(@types/node@24.10.1)(tsx@4.20.6))
 
+  foreign-system-example:
+    dependencies:
+      '@sip/basic-case':
+        specifier: workspace:*
+        version: link:../basic-case
+      '@sip/reference-pack':
+        specifier: workspace:*
+        version: link:../reference-pack
+      '@sip/rig':
+        specifier: workspace:*
+        version: link:../rig
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 4.0.0-rc.111
+        version: 4.0.0-rc.111(effect@4.0.0-rc.111)(redis@6.2.1)
+      '@sip/siprig':
+        specifier: workspace:*
+        version: link:../siprig
+      '@types/node':
+        specifier: 24.10.1
+        version: 24.10.1
+      effect:
+        specifier: 4.0.0-rc.111
+        version: 4.0.0-rc.111
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 4.1.12
+        version: 4.1.12(@types/node@24.10.1)(vite@8.2.6(@types/node@24.10.1)(tsx@4.20.6))
+
   lab-host:
     dependencies:
       '@sip/cli':
@@ -436,9 +470,18 @@ importers:
       '@sip/corpus':
         specifier: workspace:*
         version: link:../corpus
+      '@sip/driver':
+        specifier: workspace:*
+        version: link:../driver
       '@sip/lab-host':
         specifier: workspace:*
         version: link:../lab-host
+      '@sip/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
+      '@sip/rfc-delta-rules':
+        specifier: workspace:*
+        version: link:../rfc-delta-rules
       '@sip/rig':
         specifier: workspace:*
         version: link:../rig
@@ -448,6 +491,9 @@ importers:
       '@sip/store':
         specifier: workspace:*
         version: link:../store
+      '@sip/toolchain':
+        specifier: workspace:*
+        version: link:../toolchain
       '@sip/workspace':
         specifier: workspace:*
         version: link:../workspace

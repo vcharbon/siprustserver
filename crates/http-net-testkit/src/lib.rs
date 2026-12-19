@@ -36,7 +36,7 @@ pub mod stub;
 // The seam's types and modules, imported under the paths this crate's modules read them by.
 use http_net::{
     peer, settings, BindError, HttpAnswer, HttpError, HttpRequest, HttpResponse, HttpServerHandle,
-    HttpService, HttpTransport,
+    HttpService, HttpTransport, Refusal, ServerLimits,
 };
 
 pub use entries::{to_http_entries, CapturedExchange, ExchangeOutcome, RecordedHttpEntry};

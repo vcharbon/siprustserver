@@ -7,7 +7,9 @@
 //! loudly when too little audio arrived, so a dead media path can't masquerade
 //! as a weak match.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use super::clips::{reference_clips, ClipName};
 use super::spectral::{clip_signature, cosine_distance, MfccOptions};
@@ -71,19 +73,25 @@ fn rms_full_scale(pcm: &[i16]) -> f64 {
     (acc / pcm.len() as f64).sqrt()
 }
 
+/// The signatures of the bundled reference clips, computed once per process.
+static BUNDLED_SIGNATURES: LazyLock<BTreeMap<ClipName, Vec<f64>>> =
+    LazyLock::new(|| signatures_of(&reference_clips()));
+
+/// The signature of each of `clips`.
+fn signatures_of(clips: &BTreeMap<ClipName, Vec<i16>>) -> BTreeMap<ClipName, Vec<f64>> {
+    let opts = MfccOptions::default();
+    clips.iter().filter_map(|(&name, pcm)| clip_signature(pcm, &opts).map(|s| (name, s))).collect()
+}
+
+/// The signatures `pcm` is compared with: of `refs`, else of the bundled
+/// clips.
 fn reference_signatures(
     refs: &Option<BTreeMap<ClipName, Vec<i16>>>,
-) -> BTreeMap<ClipName, Vec<f64>> {
-    let opts = MfccOptions::default();
-    let owned;
-    let clips: &BTreeMap<ClipName, Vec<i16>> = match refs {
-        Some(r) => r,
-        None => {
-            owned = reference_clips();
-            &owned
-        }
-    };
-    clips.iter().filter_map(|(&name, pcm)| clip_signature(pcm, &opts).map(|s| (name, s))).collect()
+) -> Cow<'static, BTreeMap<ClipName, Vec<f64>>> {
+    match refs {
+        Some(r) => Cow::Owned(signatures_of(r)),
+        None => Cow::Borrowed(&BUNDLED_SIGNATURES),
+    }
 }
 
 /// Classify a single recorded clip against the reference set.
@@ -131,7 +139,7 @@ pub fn classify(pcm: &[i16], opts: &ClassifyOptions) -> MediaVerdict {
     let mut best: Option<ClipName> = None;
     let mut best_d = f64::INFINITY;
     let mut second_d = f64::INFINITY;
-    for (&name, ref_sig) in &refs {
+    for (&name, ref_sig) in refs.iter() {
         let d = cosine_distance(&sig, ref_sig);
         distances.insert(name, d);
         if d < best_d {

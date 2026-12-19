@@ -7,13 +7,13 @@ use std::net::SocketAddr;
 
 use sip_message::received::response_destination;
 use sip_message::{serialize, Method, SipMessage, SipRequest, SipResponse};
-use sip_net::UdpEndpoint;
 
 use crate::seed::{Reoffer, TxnSeed};
 use crate::timers::ms;
 use call::{TxnKind, TxnTimeoutKind};
 
 use super::budget_gate::Direction;
+use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
 use super::owner::Owner;
@@ -38,9 +38,11 @@ impl Owner {
     /// backstop is an active INVITE's, measured from now, so a taken-over
     /// INVITE lives at most one bound longer than it would have on the node
     /// that sent or admitted it; an Accepted seed is held for Timer L from now.
+    /// A seed names no home: every seed opens on the first home and sends
+    /// from it, and an occupant taking a seed's final sends from its own.
     pub(super) async fn do_seed(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         seeds: Vec<TxnSeed>,
     ) -> usize {
@@ -53,7 +55,7 @@ impl Owner {
                     let went_in =
                         self.seed_client_invite(call_ref, invite, dest, provisional, cancel);
                     if let Some((ack, to)) = ack_ahead.filter(|_| went_in && !provisional) {
-                        self.send_buffer(endpoint, &call_id, &ack, to).await;
+                        self.send_buffer((homes, HomeId::FIRST), &call_id, &ack, to).await;
                     }
                     went_in
                 }
@@ -61,32 +63,25 @@ impl Owner {
                     self.seed_client_rejected(call_ref, invite, dest, bound_ms)
                 }
                 TxnSeed::ServerInvite { request, to_tag, provisional, leg_id } => {
-                    self.seed_server_invite(
-                        endpoint,
-                        call_ref,
-                        request,
-                        to_tag,
-                        provisional,
-                        leg_id,
-                    )
-                    .await
+                    self.seed_server_invite(homes, call_ref, request, to_tag, provisional, leg_id)
+                        .await
                 }
                 TxnSeed::ServerAccepted { response, leg_id } => {
-                    self.seed_accepted(endpoint, call_ref, response, leg_id).await
+                    self.seed_accepted(homes, call_ref, response, leg_id).await
                 }
                 TxnSeed::ServerRejected { response, dest, leg_id, bound_ms } => {
                     let seed = (response, dest, leg_id, bound_ms);
-                    self.seed_rejected(endpoint, call_ref, seed).await
+                    self.seed_rejected(homes, call_ref, seed).await
                 }
                 TxnSeed::ClientNonInvite { request, dest, bound_ms } => {
-                    self.seed_client_non_invite(endpoint, call_ref, request, dest, bound_ms).await
+                    self.seed_client_non_invite(homes, call_ref, request, dest, bound_ms).await
                 }
                 TxnSeed::ServerNonInvite { request, leg_id } => {
                     self.seed_server_non_invite(call_ref, request, leg_id)
                 }
                 TxnSeed::ServerNonInviteAnswered { response, dest, bound_ms, leg_id } => {
                     let seed = (response, dest, bound_ms, leg_id);
-                    self.seed_answered_non_invite(endpoint, call_ref, seed).await
+                    self.seed_answered_non_invite(homes, call_ref, seed).await
                 }
             };
             if went_in {
@@ -108,7 +103,7 @@ impl Owner {
     /// its identity is occupied.
     async fn seed_server_invite(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         request: SipRequest,
         to_tag: Option<String>,
@@ -133,6 +128,7 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Proceeding,
             destination,
+            home: HomeId::FIRST,
         };
         self.open_txn_with(head, |txn| {
             txn.uas_to_tag = to_tag.filter(|t| !t.is_empty());
@@ -145,7 +141,8 @@ impl Owner {
             txn.last_response_status = Some(provisional.status());
         }
         if let Some(dest) = destination {
-            self.send_buffer(endpoint, provisional.call_id().as_str(), provisional.image(), dest)
+            let homed = (homes, HomeId::FIRST);
+            self.send_buffer(homed, provisional.call_id().as_str(), provisional.image(), dest)
                 .await;
         }
         true
@@ -161,7 +158,7 @@ impl Owner {
     /// holds a transaction that has sent its final.
     async fn seed_accepted(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         response: SipResponse,
         leg_id: Option<String>,
@@ -174,12 +171,13 @@ impl Owner {
                 return false;
             }
             let dest = occupant.destination.filter(|_| !occupant.seeded);
+            let homed = (homes, occupant.home);
             self.attribute_server(key.id(), call_ref);
             self.accept(key.id(), &response);
             match dest {
                 Some(dest) => {
                     let call_id = response.call_id().as_str();
-                    self.send_buffer(endpoint, call_id, response.image(), dest).await;
+                    self.send_buffer(homed, call_id, response.image(), dest).await;
                 }
                 None => self.owe_seeded_2xx(key.id()),
             }
@@ -198,6 +196,7 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Accepted,
             destination: response_destination(response.top_via()),
+            home: HomeId::FIRST,
         });
         self.hold_seeded_identity(TxnRef::Server(key.id()));
         self.accept(key.id(), &response);
@@ -223,7 +222,7 @@ impl Owner {
     /// transaction that has sent its final.
     async fn seed_rejected(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         (response, dest, leg_id, bound_ms): (SipResponse, SocketAddr, Option<String>, Option<u64>),
     ) -> bool {
@@ -233,7 +232,7 @@ impl Owner {
         let occupant = match self.server(key.id()) {
             Some(occupant) if !occupant.state.is_active() => return false,
             Some(occupant) => {
-                let source = occupant.destination.unwrap_or(dest);
+                let source = (occupant.destination.unwrap_or(dest), occupant.home);
                 self.attribute_server(key.id(), call_ref);
                 Some(source)
             }
@@ -252,6 +251,7 @@ impl Owner {
                     incarnation_mark: None,
                     state: TxnState::Completed,
                     destination: Some(dest),
+                    home: HomeId::FIRST,
                 });
                 self.hold_seeded_identity(TxnRef::Server(key.id()));
                 None
@@ -264,15 +264,16 @@ impl Owner {
             txn.last_response_status = Some(response.status());
             txn.original_request = None;
         }
-        if let (Some(source), Some(txn)) = (occupant, self.server_mut(key.id())) {
+        if let (Some((source, _)), Some(txn)) = (occupant, self.server_mut(key.id())) {
             txn.destination = Some(source);
         }
         self.arm_final_hold(key.id(), TxnKind::Invite, response.status());
         if let Some(left) = bound_ms {
             self.hold_for(TxnRef::Server(key.id()), Hold::TimerH, ms(left));
         }
-        if let Some(source) = occupant {
-            self.send_buffer(endpoint, response.call_id().as_str(), response.image(), source).await;
+        if let Some((source, home)) = occupant {
+            let call_id = response.call_id().as_str();
+            self.send_buffer((homes, home), call_id, response.image(), source).await;
         }
         true
     }
@@ -349,6 +350,7 @@ impl Owner {
             incarnation_mark,
             state: if provisional { TxnState::Proceeding } else { TxnState::Trying },
             destination: Some(dest),
+            home: HomeId::FIRST,
         };
         self.open_txn_with(head, |txn| {
             txn.timeout_kind = TxnTimeoutKind::Transaction;
@@ -396,6 +398,7 @@ impl Owner {
             incarnation_mark,
             state: TxnState::Completed,
             destination: Some(dest),
+            home: HomeId::FIRST,
         });
         self.hold_for(TxnRef::Client(&branch), Hold::TimerD, ms(bound_ms));
         true
@@ -441,20 +444,21 @@ impl Owner {
     /// transaction matches (§17.2.3) is absorbed with nothing sent: the layer
     /// answered that datagram when it emitted it, and §17.2.1 replays a
     /// response only to a retransmission received from the wire. Under a
-    /// muted Call-ID it is dropped, counted once already on its arrival.
+    /// muted Call-ID it is dropped, counted once already on its arrival. It is
+    /// taken as arrived where `arrival` says, the home its consumer names.
     pub(super) async fn do_reoffer(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         message: SipMessage,
-        src: SocketAddr,
+        arrival: Arrival,
     ) -> Reoffer {
-        if !self.not_muted(message.call_id().as_str(), Direction::In) {
+        if !self.not_muted((message.call_id().as_str(), arrival.1), Direction::In) {
             return Reoffer::Muted;
         }
         let matched = match message {
-            SipMessage::Response(resp) => self.inbound_response(endpoint, resp, src, true).await,
+            SipMessage::Response(resp) => self.inbound_response(homes, resp, arrival, true).await,
             SipMessage::Request(req) if req.method() == Method::Cancel => {
-                self.handle_cancel(endpoint, req, src, None).await
+                self.handle_cancel(homes, req, arrival, None).await
             }
             SipMessage::Request(req) => {
                 ServerTxnId::of_request(&req).is_some_and(|id| self.server(id).is_some())

@@ -23,13 +23,21 @@
  * no-answer dwell runs from the attempt's first 180–189 to the CANCEL, the
  * no-provisional one from its INVITE, each to the millisecond and refused
  * outside the armable band.
+ *
+ * A handover from an attempt whose INVITE drew no response at all is refused by
+ * the deployment's reading ({@link sequentialChain}): which timer the platform
+ * gave up on is not on the wire. The reading of a cut no deployment configures
+ * ({@link observedChain}) states it `transaction-timeout` where the wire shows
+ * the INVITE's transaction over: the next attempt dialled its Timer B (64·T1)
+ * after it, less the relay skew, and the INVITE not sent again after that; a
+ * next attempt dialled sooner, or an INVITE still retransmitted, is refused.
  */
-import { Tokens, type Case } from "@sip/contracts"
+import { Tokens, type Case, type Flows } from "@sip/contracts"
 import * as CallFacts from "./call-facts.js"
 import * as MsgSpec from "./msgspec.js"
-import type { CasePolicy, CauseReading } from "./policy.js"
+import type { CasePolicy, CauseReading, ChainReading } from "./policy.js"
 import { RELAY_SKEW_US } from "./relay-placement.js"
-import type { ActorObs } from "./topology.js"
+import type { ActorObs, Layout } from "./topology.js"
 
 /**
  * The floor a captured no-answer dwell must clear to be a usable fact: the
@@ -50,11 +58,36 @@ const MAX_ARMABLE_DWELL_MS = Tokens.NO_ANSWER_MS_BAND.max
 export const FAILOVER_CAUSE_UNREADABLE = "failover-cause-unreadable"
 
 /**
+ * What a reading makes of a handover from an attempt that drew no response at
+ * all, its INVITE on the wire and the next attempt dialled: `unreadable`, the
+ * give-up timer the platform ran not being on the wire, or
+ * `transaction-timeout` where the wire shows the attempt's INVITE transaction
+ * ending with no response (RFC 3261 §17.1.1.2), unreadable otherwise
+ * ({@link silentHandover}).
+ */
+type Silence = "unreadable" | "transaction-timeout"
+
+/**
  * Why each attempt of the case's sequential chains handed over, a caller give-up
  * stamped within {@link RELAY_SKEW_US} after a platform CANCEL being what that
- * CANCEL relayed.
+ * CANCEL relayed. A handover from an attempt that drew no response is
+ * unreadable: a lane cannot arm a timer it is not told.
  */
-export const sequentialChain: CasePolicy["chain"] = (flows, layout) => {
+export const sequentialChain: CasePolicy["chain"] = (flows, layout) => chainRead(flows, layout, "unreadable")
+
+/**
+ * The reading of a cut no deployment configures (the base's case generator):
+ * {@link sequentialChain}'s, and a handover from an attempt that drew no
+ * response at all is `transaction-timeout` where the next attempt came once
+ * the attempt's transaction had timed out ({@link silentHandover}). Its
+ * document then states why each attempt ended wherever the attempt's own
+ * final, the platform's own CANCEL or, on a handover, the silence before the
+ * next attempt shows it.
+ */
+export const observedChain: CasePolicy["chain"] = (flows, layout) => chainRead(flows, layout, "transaction-timeout")
+
+/** The chain reading of `flows` at `layout`, a handover from an attempt that drew no response read as `silence` says. */
+const chainRead = (flows: Flows.FlowsDoc, layout: Layout, silence: Silence): ChainReading => {
   const positions = new Map<string, ActorObs>()
   for (const a of layout.actorsObs) {
     const bs = MsgSpec.parseCalledPos(a.pos)
@@ -70,7 +103,9 @@ export const sequentialChain: CasePolicy["chain"] = (flows, layout) => {
   for (const [key, attempt] of [...positions].sort()) {
     const [b, s] = key.split("|").map(Number) as [number, number]
     const next = positions.get(`${b}|${s + 1}`)
-    const read = causeOf(call, CallFacts.atActor(flows, attempt))
+    const facts = CallFacts.atActor(flows, attempt)
+    const silent = next !== undefined && silence === "transaction-timeout" ? silentHandover(facts, CallFacts.atActor(flows, next)) : undefined
+    const read = silent ?? causeOf(call, facts)
     if (read.kind === "cause") {
       const evidence = [...read.evidence]
       if (next?.chainEvidence) evidence.push(next.chainEvidence)
@@ -104,6 +139,50 @@ type Read =
     }
   | { readonly kind: "unreadable"; readonly detail: string }
   | { readonly kind: "answered" }
+
+/**
+ * The shortest wait from an attempt's INVITE to the next attempt's that reads
+ * as the attempt's transaction timing out: Timer B, 64·T1 (RFC 3261
+ * §17.1.1.2), less the {@link RELAY_SKEW_US} a vantage may stamp the two apart
+ * by.
+ */
+const TIMED_OUT_AFTER_US = CallFacts.GIVE_UP_SILENCE_US - RELAY_SKEW_US
+
+/**
+ * Why `attempt`, whose INVITE is on the wire and drew no response and no
+ * CANCEL, handed over to `next`: its transaction timing out where `next`'s
+ * INVITE came {@link TIMED_OUT_AFTER_US} or later after it and the INVITE was
+ * not sent again after `next`'s; else unreadable, its transaction still
+ * running when the next attempt was dialled. `undefined` where the attempt
+ * drew a response or a CANCEL, or its INVITE is not on the wire.
+ */
+const silentHandover = (attempt: CallFacts.LegFacts, next: CallFacts.LegFacts): Read | undefined => {
+  const outcome = attempt.outcome
+  const invite = outcome?.request
+  if (outcome === undefined || invite === undefined || outcome.responses.length > 0 || outcome.cancel !== undefined) return undefined
+  const nextAt = CallFacts.valueOf(next.invite)?.at_us
+  if (nextAt === undefined) return { kind: "unreadable", detail: "the attempt INVITE drew no response, and the next attempt's INVITE did not reach the vantage" }
+  const dwell = Math.round((nextAt - invite.at_us) / 1000)
+  if (nextAt - invite.at_us < TIMED_OUT_AFTER_US) {
+    return {
+      kind: "unreadable",
+      detail: `the next attempt was dialled ${dwell} ms after the attempt INVITE, which drew no response, ` +
+        `before its transaction's 64·T1 (${CallFacts.GIVE_UP_SILENCE_US / 1000} ms) ran out`
+    }
+  }
+  const resent = invite.repeats.filter((repeat) => repeat.at_us > nextAt).length
+  if (resent > 0) {
+    return {
+      kind: "unreadable",
+      detail: `the attempt INVITE, which drew no response, was sent again ${resent} time(s) after the next attempt was dialled: its transaction still ran`
+    }
+  }
+  return {
+    kind: "cause",
+    cause: Tokens.causeToken({ _tag: "transaction-timeout" }),
+    evidence: [`no response to the attempt INVITE reached the vantage, and the next attempt was dialled ${dwell} ms after it, once its transaction's 64·T1 had run out`]
+  }
+}
 
 const causeOf = (call: CallFacts.OfCall, attempt: CallFacts.LegFacts): Read => {
   if (attempt.outcome === undefined) {

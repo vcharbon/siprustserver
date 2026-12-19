@@ -1,6 +1,9 @@
 //! The wire messages that went nowhere: outbound ones that could not leave
-//! (`b2bua_outbound_unsent_total`) and inbound ones or own events that named no
-//! call (`b2bua_unroutable_*`).
+//! (`b2bua_outbound_unsent_total`), legs whose INVITE was never sent for a
+//! first-ingress bound it would pass (`b2bua_legs_not_dialled_total`), and
+//! inbound ones or own events that named no call (`b2bua_unroutable_*`).
+
+use b2bua_core::rules::relay::PastBound;
 
 use super::B2buaMetrics;
 
@@ -15,6 +18,17 @@ impl B2buaMetrics {
     /// The count of one `b2bua_outbound_unsent_total{reason,kind}` row.
     pub fn outbound_unsent_of(&self, reason: &str, kind: &str) -> u64 {
         self.inner.rows.outbound_unsent.get(&[reason, kind])
+    }
+
+    /// Count one leg not dialled because its INVITE would pass `past`, for
+    /// `b2bua_legs_not_dialled_total{reason}`, `reason` its label.
+    pub fn record_leg_not_dialled(&self, past: PastBound) {
+        self.inner.rows.legs_not_dialled.add(&[past.label()], 1);
+    }
+
+    /// The legs not dialled because their INVITE would pass `past`.
+    pub fn legs_not_dialled_of(&self, past: PastBound) -> u64 {
+        self.inner.rows.legs_not_dialled.get(&[past.label()])
     }
 
     /// Count one wire message naming no call that drew no answer, for

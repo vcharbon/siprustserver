@@ -37,6 +37,7 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Api } from "../src/api.ts"
 import { AttachmentFile } from "../src/attachment-file.ts"
 import { AttachmentReads } from "../src/attachments.ts"
+import { BundleAudio } from "../src/bundle-audio.ts"
 import { Campaign } from "../src/campaign.ts"
 import { CampaignCases } from "../src/campaign-cases.ts"
 import { CampaignRuns } from "../src/campaign-runs.ts"
@@ -222,6 +223,7 @@ export const site = (config: ViewerConfig.Values, members: Members = {}, session
         Layer.provide(ApiSchemaErrors.layer)
       ),
       AttachmentFile.layer,
+      BundleAudio.layer,
       LlmsRoute,
       ShellRoutes,
       StaticRoutes,
@@ -268,6 +270,27 @@ const parsed = (body: string): unknown => {
     return undefined
   }
 }
+
+/** A response's status, its headers and its body's bytes. */
+export interface Fetched {
+  readonly status: number
+  readonly headers: Readonly<Record<string, string>>
+  readonly bytes: Uint8Array
+}
+
+/** `GET path` on the site over `config`, its body kept as bytes; `headers` sent with it. */
+export const fetchBytes = (
+  config: ViewerConfig.Values,
+  path: string,
+  headers: Readonly<Record<string, string>> = {}
+): Promise<Fetched> =>
+  Effect.runPromise(
+    Effect.gen(function*() {
+      const response = yield* (yield* HttpClient.HttpClient).get(path, { headers })
+      const bytes = new Uint8Array(yield* response.arrayBuffer)
+      return { status: response.status, headers: response.headers, bytes }
+    }).pipe(Effect.scoped, Effect.provide(site(config, {})))
+  )
 
 /** `GET path` on the site. */
 export const get = (config: ViewerConfig.Values, members: Members, path: string, sessions?: string): Promise<Answer> =>

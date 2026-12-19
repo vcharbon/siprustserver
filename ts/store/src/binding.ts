@@ -23,11 +23,14 @@ import * as Selector from "./selector.js"
 /**
  * One migration set: the table it records its applied ids in, and its
  * migrations keyed `<id>_<name>`. A migration is applied when its id is past
- * the newest its table records, and pending until then.
+ * the newest its table records, and pending until then. `renumbered` names
+ * the migrations a store may record under an earlier key: that key to the
+ * migration's key in `record`.
  */
 export interface MigrationSet {
   readonly table: string
   readonly record: Readonly<Record<string, unknown>>
+  readonly renumbered?: Readonly<Record<string, string>>
 }
 
 export interface Interface {

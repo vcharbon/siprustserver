@@ -2,15 +2,16 @@
 //! node, run in one go when the call's outbox releases it. It runs the turn's
 //! first provisional of a re-INVITE, the ACK of the non-2xx final it took, the
 //! answers to the CANCEL it took, then the transactions it relinquishes, its
-//! SIP in emission order, its limiter releases and its requests to outside
-//! services, and marks the turn [`Left`](TurnPoint::Left) last.
+//! SIP in emission order, each message from its home ([`super::send_home`]),
+//! its limiter releases and its requests to outside services, and marks the
+//! turn [`Left`](TurnPoint::Left) last.
 
 use std::sync::Arc;
 
 use call::{Call, TxnKind};
 use sip_message::header::Via;
 use sip_message::{Method, SipRequest, SipResponse};
-use sip_txn::ServerTxnKey;
+use sip_txn::{HomeId, HomeSendError, ServerTxnKey};
 
 use super::held::HeldCancel;
 use crate::effects::{FireAndForgetEffect, OutboundBody, OutboundSipEffect, OutboundTxnMode};
@@ -204,6 +205,12 @@ fn call_out(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
                 },
             );
         }
+        #[cfg(feature = "media")]
+        FireAndForgetEffect::Anchor(command) => {
+            if let Some(anchor) = &ctx.anchor {
+                anchor.hand_over(command);
+            }
+        }
         // Taken in the turn: it never leaves the node.
         FireAndForgetEffect::Reenter(_) => {}
     }
@@ -225,6 +232,13 @@ pub(in crate::router) async fn emit(
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::TooLong);
         return;
     }
+    let Some(home) = super::send_home::home_of(&ctx.config, call, eff) else {
+        cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::UnservedHome);
+        return;
+    };
+    let unserved = || {
+        cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::UnservedHome);
+    };
     // Meter outbound requests we originate/relay (the in-dialog keepalive
     // OPTIONS lands here) — pairs with inbound responses_total{OPTIONS,200} to
     // isolate the keepalive round-trip (sent vs answered) on the b2bua itself.
@@ -257,7 +271,10 @@ pub(in crate::router) async fn emit(
                 repeated.code(),
             );
             let (wire, _) = emission.wire();
-            let _ = ctx.txn.send_raw(repeat_call_id(call, eff), wire.to_vec(), dest).await;
+            let sent = ctx.txn.send_raw_on(repeat_call_id(call, eff), wire.to_vec(), dest, home);
+            if let Err(HomeSendError::Unserved(_)) = sent.await {
+                unserved();
+            }
         }
         // A response goes through its server transaction, whatever the mode
         // says: `Raw` is for requests, and the only raw path for response
@@ -274,20 +291,26 @@ pub(in crate::router) async fn emit(
             // retained this image for a repeat must have composed it
             // right, or the repeat and the wire disagree.
             let sent = if refusal_awaiting_ack(call, eff, resp) {
-                ctx.txn.send_refusal_awaiting_ack(resp.clone(), dest).await
+                ctx.txn.send_refusal_awaiting_ack_on(resp.clone(), dest, home).await
             } else {
-                ctx.txn.send_response(resp.clone(), dest).await
+                ctx.txn.send_response_on(resp.clone(), dest, home).await
             };
-            if let Ok(sent) = sent {
-                debug_assert!(
+            match sent {
+                Ok(sent) => debug_assert!(
                     sent == *resp.image(),
                     "{}: the response left re-rendered under the bound To-tag",
                     eff.label
-                );
+                ),
+                Err(HomeSendError::Unserved(_)) => unserved(),
+                Err(HomeSendError::Closed) => {}
             }
         }
         (OutboundBody::Request(req), OutboundTxnMode::NewClient(kind)) => {
-            let _ = ctx.txn.send_request(req.clone(), dest, *kind).await;
+            if let Err(HomeSendError::Unserved(_)) =
+                ctx.txn.send_request_on(req.clone(), dest, *kind, home).await
+            {
+                unserved();
+            }
         }
         (OutboundBody::Request(req), OutboundTxnMode::Raw) => {
             // A CANCEL reuses its INVITE's branch, and the INVITE client txn
@@ -297,17 +320,32 @@ pub(in crate::router) async fn emit(
             // txn allows it. An ACK goes through it too, raw: the Accepted
             // INVITE client txn of its 2xx keeps it, and replays it to a
             // repeat of that 2xx once this call is released (RFC 6026 §7.2).
-            if matches!(*req.method(), Method::Ack | Method::Cancel) {
-                let _ = ctx.txn.send_request(req.clone(), dest, TxnKind::Invite).await;
+            let sent = if matches!(*req.method(), Method::Ack | Method::Cancel) {
+                ctx.txn.send_request_on(req.clone(), dest, TxnKind::Invite, home).await.map(drop)
             } else {
-                let _ = ctx.txn.send_raw(req.call_id().as_str(), req.image().to_vec(), dest).await;
+                send_raw_request(ctx, req, dest, home).await
+            };
+            if let Err(HomeSendError::Unserved(_)) = sent {
+                unserved();
             }
         }
         (OutboundBody::Request(req), OutboundTxnMode::ServerResponse) => {
             // A request tagged ServerResponse is a misuse; send raw as a fallback.
-            let _ = ctx.txn.send_raw(req.call_id().as_str(), req.image().to_vec(), dest).await;
+            if let Err(HomeSendError::Unserved(_)) = send_raw_request(ctx, req, dest, home).await {
+                unserved();
+            }
         }
     }
+}
+
+/// Send `req` raw to `dest` from `home`, counted under its own Call-ID.
+async fn send_raw_request(
+    ctx: &RouterCtx,
+    req: &SipRequest,
+    dest: std::net::SocketAddr,
+    home: HomeId,
+) -> Result<(), HomeSendError> {
+    ctx.txn.send_raw_on(req.call_id().as_str(), req.image().to_vec(), dest, home).await
 }
 
 /// Whether `resp`, sent on `eff`'s leg, refuses the peer's INVITE whose
@@ -333,3 +371,7 @@ fn repeat_call_id<'a>(call: &'a Call, eff: &OutboundSipEffect) -> &'a str {
     debug_assert!(leg.is_some(), "a repeat names no leg of its call: {:?}", eff.leg_id);
     leg.map_or("", |leg| leg.call_id.as_str())
 }
+
+#[cfg(test)]
+#[path = "unserved_tests.rs"]
+mod tests;

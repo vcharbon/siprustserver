@@ -41,13 +41,20 @@
     )
 )]
 
+#[cfg(feature = "media")]
+pub mod anchor;
+#[cfg(not(feature = "media"))]
+#[path = "anchor_off.rs"]
+pub(crate) mod anchor;
 pub mod answer_deadline;
 pub mod answered_finals;
 pub mod attempts;
 pub use b2bua_sdk::caller_tags;
 pub mod caps;
 pub mod config;
+pub mod config_generation;
 pub mod copy_schedule;
+pub(crate) mod core_slot;
 pub mod decision;
 pub mod decision_log;
 pub mod destination_allowlist;
@@ -63,6 +70,7 @@ pub mod obligations;
 pub mod off_turn;
 pub mod owners;
 pub mod reaper_verdict;
+pub mod rewrite;
 pub mod ring_deadline;
 pub mod rule_chain;
 #[cfg(any(test, feature = "testkit"))]

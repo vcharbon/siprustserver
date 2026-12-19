@@ -37,6 +37,9 @@
  * A cell's files are its attachments (`attachments.ts`), read by the run and
  * case the lane stores it under; the view names the one a check's `said` was
  * read from. Where the cell holds no such log, the store's mark says why.
+ *
+ * One case's replays are read across every stored campaign's latest runs,
+ * each with its bundle's media (`case-replays.ts`).
  */
 import * as CampaignLanes from "@sip/campaign-runner/lanes"
 import * as Runnable from "@sip/campaign-runner/runnable"
@@ -48,10 +51,12 @@ import type { CampaignTags } from "@sip/workspace"
 import { Effect, Layer } from "effect"
 import * as Context from "effect/Context"
 import { FileSystem } from "effect/FileSystem"
+import { Path } from "effect/Path"
 import * as path from "node:path"
-import type { CampaignCaseView, CampaignListed } from "./api.ts"
+import type { CampaignCaseView, CampaignListed, CaseReplays } from "./api.ts"
 import { CampaignLanding } from "./campaign-landing.ts"
 import { CampaignRuns } from "./campaign-runs.ts"
+import { replaysIn } from "./case-replays.ts"
 import { casesOf, checkedOf, type Facts as ShapeFacts, headOf, laneOf, resultOf } from "./campaign-shape.ts"
 import { ViewerConfig } from "./config.ts"
 import { SitePack } from "./site-pack.ts"
@@ -116,6 +121,8 @@ export interface Interface {
   readonly streaks: (capture: string, query: Query) => Effect.Effect<CampaignLanding.Streaks>
   readonly grid: (capture: string, query: GridQuery) => Effect.Effect<CampaignLanding.Grid>
   readonly caseView: (capture: string, query: CaseQuery) => Effect.Effect<View>
+  /** Every replay of the case `caseKey` in the latest runs of each stored campaign (`case-replays.ts`), newest first. */
+  readonly replays: (caseKey: string) => Effect.Effect<typeof CaseReplays.Type>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/site/Campaign") {}
@@ -229,13 +236,17 @@ export const layer = Layer.effect(
 
     const base = (yield* ViewerConfig.Service).linkBase
 
+    /** The environment a read that names none reads: the one the campaign starts runs in, else this one, else the first of `envs`. */
+    const envOf = (envs: ReadonlyArray<string>, starts: string | null): string | undefined =>
+      starts ?? (own !== null && envs.includes(own) ? own : envs[0])
+
     /** The environment `query` reads of `capture`, every environment that wrote it, and where the server starts it. */
     const placeOf = (capture: string, query: Query) =>
       Effect.gen(function*() {
         const envs = yield* results.envs(capture)
         const defined = yield* definitions
         const starts = startsIn(capture, own, runnableOf(defined, capture))
-        const env = query.env ?? starts ?? (own !== null && envs.includes(own) ? own : envs[0])
+        const env = query.env ?? envOf(envs, starts)
         const limit = Math.min(MAX_RUNS, Math.max(1, query.limit ?? DEFAULT_RUNS))
         return { envs, defined, starts, env, limit, ...(env === undefined ? {} : { scoped: { env } }) }
       })
@@ -387,13 +398,34 @@ export const layer = Layer.effect(
         return viewOf(facts, capture, runs, place.env ?? null, place.envs, null, place.starts, base, title, held.total)
       }).pipe(Effect.orDie)
 
+    const paths = yield* Path
+    const replays = (caseKey: string) =>
+      Effect.gen(function*() {
+        const found: Array<typeof CaseReplays.Type["replays"][number]> = []
+        const defined = yield* definitions
+        for (const capture of yield* stored) {
+          const env = envOf(yield* results.envs(capture), startsIn(capture, own, runnableOf(defined, capture)))
+          const asked = { limit: MAX_RUNS, ...(env === undefined ? {} : { env }) }
+          const latest = [
+            ...(yield* results.headers(capture, { ...asked, partial: false })),
+            ...(yield* results.headers(capture, { ...asked, partial: true }))
+          ]
+          const ids = [...new Set(latest.map((header) => header.id))]
+          const runs = ids.length === 0 ? [] : yield* results.read(capture, { ids, about: "none" })
+          found.push(...(yield* replaysIn(capture, runs, path.join(root.dir, capture), caseKey)))
+        }
+        const newest = [...found].sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))
+        return { caseKey, replays: newest }
+      }).pipe(Effect.provideService(FileSystem, fs), Effect.provideService(Path, paths), Effect.orDie)
+
     return Service.of({
       list: Effect.map(listed, (rows) => rows.map((row) => row.capture)),
       listed,
       overview,
       streaks,
       grid,
-      caseView
+      caseView,
+      replays
     })
   })
 )

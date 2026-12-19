@@ -1,5 +1,5 @@
 //! The batch's protocol lines on stdout, one JSON object each: `ready`,
-//! `cell`, `inject` and `end`. A product pins every shape it writes beside its
+//! `settled`, `cell`, `inject` and `end`. A product pins every shape it writes beside its
 //! crate, where its batch client's suite decodes the same file.
 
 use pivot_interpreter::InjectRequest;
@@ -30,6 +30,12 @@ pub fn ready_line(backend: &str, nofile: &str, seed: u64) -> serde_json::Value {
 /// One cell's line.
 pub fn cell_line(line: &CellLine) -> serde_json::Value {
     serde_json::json!({ "cell": line })
+}
+
+/// The `settled` line of the cell whose run-spec is `spec`, as its `cell`
+/// line names it: its flow settled and its window runs on.
+pub fn settled_line(spec: &str) -> serde_json::Value {
+    serde_json::json!({ "settled": { "spec": spec } })
 }
 
 /// The `inject` line asking the harness to perform `request` for the cell

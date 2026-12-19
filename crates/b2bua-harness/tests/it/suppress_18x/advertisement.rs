@@ -82,7 +82,9 @@ async fn a_declared_advertisement_is_narrowed_by_the_strategy_not_discarded() {
                         toward_originated: Some(call::features::AdvertisedCapabilities {
                             allow: None,
                             supported: Some(vec!["timer".to_string(), "100rel".to_string()]),
+                            accept: None,
                         }),
+                        by_kind: Vec::new(),
                     });
                 NewCallResponse::Route(r)
             })

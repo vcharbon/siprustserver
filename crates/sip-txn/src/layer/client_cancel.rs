@@ -5,11 +5,11 @@
 
 use sip_clock::delay_queue;
 use sip_message::Method;
-use sip_net::UdpEndpoint;
 use sip_retransmit::{Class, Ladder, Schedule};
 
 use crate::metrics::method_slot;
 
+use super::home::Homes;
 use super::lifetime::Hold;
 use super::owner::Owner;
 use super::txn::{CancelWire, Timer, TxnRef};
@@ -21,26 +21,22 @@ impl Owner {
     /// send on an INVITE that gave up restarts its hold, and one on a live
     /// INVITE brings its give-up within 64·T1 ([`Owner::bound_after_cancel`]):
     /// §9.1's 64·T1 runs from the CANCEL.
-    pub(super) async fn flush_cancel_on_provisional(
-        &mut self,
-        endpoint: &dyn UdpEndpoint,
-        branch: &str,
-    ) {
+    pub(super) async fn flush_cancel_on_provisional(&mut self, homes: &Homes, branch: &str) {
         let send = match self.clients.get_mut(branch) {
             Some(t) => match t.held_cancel.as_mut() {
                 Some(h) if h.wire == CancelWire::Held => {
                     h.wire = CancelWire::Sent;
-                    Some((h.buf.clone(), h.dest, t.lifetime.gave_up(), t.call_id.clone()))
+                    Some((h.buf.clone(), h.dest, t.lifetime.gave_up(), t.call_id.clone(), t.home))
                 }
                 _ => None,
             },
             None => None,
         };
-        if let Some((buf, dest, on_given_up, call_id)) = send {
+        if let Some((buf, dest, on_given_up, call_id, home)) = send {
             if on_given_up {
                 self.hold(TxnRef::Client(branch), Hold::GaveUp);
             }
-            self.send_buffer(endpoint, &call_id, &buf, dest).await;
+            self.send_buffer((homes, home), &call_id, &buf, dest).await;
             self.metrics.held_cancels_flushed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.arm_cancel_timers(branch);
         }
@@ -76,23 +72,19 @@ impl Owner {
     /// the ladder's whole life: the host txn's `Proceeding` belongs to the
     /// INVITE, and the CANCEL sub-state never has a Proceeding of its own — any
     /// response with a CANCEL CSeq (1xx included) ends the ladder outright.
-    pub(super) async fn fire_cancel_retransmit(
-        &mut self,
-        endpoint: &dyn UdpEndpoint,
-        branch: &str,
-    ) {
+    pub(super) async fn fire_cancel_retransmit(&mut self, homes: &Homes, branch: &str) {
         let send = match self.clients.get_mut(branch) {
             Some(t) if t.state.is_active() => match t.held_cancel.as_mut() {
                 Some(h) if h.wire != CancelWire::Held => {
                     let rearm = h.ladder.as_mut().and_then(Ladder::advance);
-                    Some((h.buf.clone(), h.dest, rearm, t.call_id.clone()))
+                    Some((h.buf.clone(), h.dest, rearm, t.call_id.clone(), t.home))
                 }
                 _ => None,
             },
             _ => None,
         };
-        let Some((buf, dest, rearm, call_id)) = send else { return };
-        self.send_buffer(endpoint, &call_id, &buf, dest).await;
+        let Some((buf, dest, rearm, call_id, home)) = send else { return };
+        self.send_buffer((homes, home), &call_id, &buf, dest).await;
         self.metrics.retransmits.record_request(Class::CancelClient, method_slot(&Method::Cancel));
         if let Some(interval) = rearm {
             let key = self.arm(Timer::CancelRetransmit(branch.to_string()), interval);

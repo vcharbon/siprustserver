@@ -555,7 +555,9 @@ async fn a_declared_supported_without_timer_withdraws_the_session_timer() {
                         toward_originated: Some(AdvertisedCapabilities {
                             allow: None,
                             supported: Some(vec!["replaces".into()]),
+                            accept: None,
                         }),
+                        by_kind: Vec::new(),
                     });
                     NewCallResponse::Route(r)
                 })
@@ -608,7 +610,9 @@ fn declaring(
                     toward_originated: Some(AdvertisedCapabilities {
                         allow: None,
                         supported: Some(supported.iter().map(|t| t.to_string()).collect()),
+                        accept: None,
                     }),
+                    by_kind: Vec::new(),
                 });
                 if !withheld.is_empty() {
                     r.features.withhold_option_tags =

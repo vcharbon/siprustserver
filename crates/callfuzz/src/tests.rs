@@ -589,7 +589,7 @@ async fn only_the_establishing_ack_withheld_is_waived() {
     let waived = |hold: DelayedAutomatic| {
         let mut call = basic(&env);
         call.actors.iter_mut().find(|a| a.role == "alice").expect("alice").delayed.push(hold);
-        call.waivers().iter().any(|w| w.rule.as_str() == "no-ack-to-dialog-creating-2xx")
+        call.waivers().iter().any(|w| w.rule_id() == "no-ack-to-dialog-creating-2xx")
     };
     let establishing = DelayedAutomatic::establishing_ack_withheld();
     assert!(waived(establishing));
@@ -646,9 +646,9 @@ async fn an_origin_break_waives_its_own_party_alone_and_only_where_drawn() {
         let (breaks, waivers) = drawn(100, seed);
         assert_eq!(breaks.len(), 1, "seed {seed}: {breaks:?}");
         let [w] = waivers.as_slice() else { panic!("seed {seed}: {waivers:?}") };
-        let party = w.party.as_deref().expect("a party-scoped waiver");
+        let party = w.party().expect("a party-scoped waiver");
         assert!(breaks[0].starts_with(&format!("o-break({party}):")), "seed {seed}: {breaks:?}");
-        assert_eq!((w.rule.as_str(), w.conditional), ("sdp-origin-continuity", true));
+        assert_eq!((w.rule_id(), w.is_conditional()), ("sdp-origin-continuity", true));
         assert_eq!(drawn(0, seed), (Vec::new(), Vec::new()), "seed {seed}");
     }
     h.finish().await;

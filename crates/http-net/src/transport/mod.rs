@@ -20,13 +20,17 @@ mod real;
 #[cfg(feature = "real")]
 mod real_client;
 mod receipt;
+mod server_limits;
 #[cfg(feature = "real")]
 mod target_resolve;
+#[cfg(feature = "real")]
+mod watch;
 
 pub use addressed::AddressedClient;
 #[cfg(feature = "real")]
 pub use real::RealHttpNetwork;
 pub use receipt::Receipt;
+pub use server_limits::{Refusal, ServerLimits};
 
 use crate::failures::FailureCause;
 use crate::resolved_target::ResolvedTarget;
@@ -162,6 +166,28 @@ pub trait HttpService: Send + Sync {
     /// A connection [`connection_opened`](Self::connection_opened) announced
     /// ended.
     fn connection_closed(&self) {}
+
+    /// The bounds the transport holds this service's connections to, read
+    /// once when it is served. The default states none past
+    /// [`MAX_BODY_BYTES`].
+    fn limits(&self) -> ServerLimits {
+        ServerLimits::default()
+    }
+
+    /// Whether a connection from `peer` is taken, asked at its accept, before
+    /// a byte of it is read; one refused is closed and reported
+    /// ([`refused`](Self::refused)). A transport that knows no peer asks
+    /// nothing. The default takes every peer.
+    fn admits(&self, peer: SocketAddr) -> bool {
+        let _ = peer;
+        true
+    }
+
+    /// The transport closed a connection, or refused a request, without
+    /// handing it to this service. The default ignores it.
+    fn refused(&self, refusal: Refusal) {
+        let _ = refusal;
+    }
 }
 
 /// What a service does with one request.

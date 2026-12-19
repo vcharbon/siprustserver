@@ -191,17 +191,17 @@ impl<'a, 'p> Runner<'a, 'p> {
             return false;
         };
         // A response goes back where the request came from (§18.2.2); a request
-        // goes to the lane's route target.
+        // goes to the leg's route target.
         let mut fallback: Option<String> = None;
         let dst = match self.stacks.get(&step.leg) {
-            None => self.lane.route_target,
+            None => self.lane.route_target_of(&step.leg),
             Some(stack) if step.msg.status.is_some() => {
                 match stack.response_target(step.msg.cseq_method.as_deref()) {
                     Some(addr) => addr,
                     None => {
                         fallback = Some(
                             "the answered request named no reachable Via sent-by; \
-                             addressed at the lane's route target"
+                             addressed at the leg's route target"
                                 .to_string(),
                         );
                         stack.next_hop()

@@ -9,6 +9,8 @@ use sip_message::generators::GenerateError;
 use sip_message::header::{self, HeaderName, HeaderValue, NameAddr, Uri};
 use sip_message::{SipHeader as MsgHeader, SipStr};
 
+use super::PastBound;
+
 /// An address a decision named that no reader accepts, so the B2BUA has nothing
 /// to route toward. `Display` names the offending **field only** — it is what a
 /// refusal puts in a reason phrase, and the field is this stack's own static
@@ -27,6 +29,9 @@ pub struct UnreadableAddress {
     pub value: String,
     /// Why no reader accepts it.
     pub reason: String,
+    /// The first-ingress bound the INVITE would pass, where that is why:
+    /// a reason counted, never logged per call.
+    pub past: Option<PastBound>,
 }
 
 impl std::fmt::Display for UnreadableAddress {
@@ -41,11 +46,22 @@ impl std::error::Error for UnreadableAddress {}
 /// the leg has nothing to dial either.
 impl From<GenerateError> for UnreadableAddress {
     fn from(e: GenerateError) -> Self {
-        UnreadableAddress { field: "invite", value: String::new(), reason: e.to_string() }
+        UnreadableAddress {
+            field: "invite",
+            value: String::new(),
+            reason: e.to_string(),
+            past: None,
+        }
     }
 }
 
 impl UnreadableAddress {
+    /// The refusal of the field `field` whose INVITE would pass `past`, with
+    /// none of its text.
+    pub(super) fn past_bound(field: &'static str, past: PastBound, reason: String) -> Self {
+        UnreadableAddress { field, value: String::new(), reason, past: Some(past) }
+    }
+
     /// The full detail, value included — for a local log, never for the wire.
     pub fn detail(&self) -> String {
         format!("{}={:?}: {}", self.field, self.value, self.reason)
@@ -59,6 +75,7 @@ pub(super) fn address(field: &'static str, text: &str) -> Result<Uri, Unreadable
         field,
         value: text.to_string(),
         reason: err.reason,
+        past: None,
     })
 }
 
@@ -70,6 +87,7 @@ pub(super) fn identity(field: &'static str, text: &str) -> Result<NameAddr, Unre
         field,
         value: text.to_string(),
         reason: err.reason,
+        past: None,
     })
 }
 
@@ -86,6 +104,7 @@ pub fn redirect_contact(target: &RedirectContact) -> Result<MsgHeader, Unreadabl
         field: "contact",
         value: target.uri.clone(),
         reason: reason.to_string(),
+        past: None,
     };
     let mut wire = header::Contact::new(NameAddr::new(address("contact", &target.uri)?)).to_wire();
     if let Some(q) = target.q {
