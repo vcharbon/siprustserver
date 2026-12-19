@@ -179,7 +179,10 @@ of a 2xx copy that reaches the copy after the seed ACK. Two residuals stay,
 both bounded by the answerer's 2xx ladder (§13.3.1.4) and its end at 64·T1:
 a reclaim sends none, so a request that reaches it before any 2xx copy is
 relayed ahead of the ACK; and two turns applied unsent within one round trip, the
-second a BYE, leave the dialog ending, which sends none. The final of a
+second a BYE, leave the dialog ending, which sends none. At sync level off
+the record may be stale, so the seed ACK may follow a BYE the dead primary
+already sent; the answerer absorbs it in the dialog that BYE ended (R2). The
+final of a
 received non-INVITE request is kept on the record
 while its server transaction is Completed, Timer J from the final
 (§17.2.2), and seeded Completed on it, the final sent once at the seed: the
