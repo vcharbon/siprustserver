@@ -151,6 +151,19 @@ pub(super) enum Materialised {
     Refused(Reason),
 }
 
+/// `read` once a turn probe's `hold` is waited out, boxed: the read crosses
+/// the hold's await inside the box, so the caller's future holds a pointer
+/// where an unprobed worker's holds nothing.
+fn held_read<T: Send + 'static>(
+    hold: crate::turn_probe::Hold,
+    read: T,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>> {
+    Box::pin(async move {
+        hold.await;
+        read
+    })
+}
+
 /// Materialise `call_ref` from the partition `origin` names (module doc). The
 /// caller holds the per-call lock.
 pub(super) async fn materialise(
@@ -183,8 +196,10 @@ pub(super) async fn materialise_after(
     let read = match origin {
         Origin::Takeover => {
             let read = ctx.state.peek_replica(call_ref).await;
-            ctx.turn_probe.takeover_read(&ctx.config.self_ordinal, call_ref).await;
-            read
+            match ctx.turn_probe.takeover_read(&ctx.config.self_ordinal, call_ref) {
+                None => read,
+                Some(hold) => held_read(hold, read).await,
+            }
         }
         Origin::Reclaim | Origin::Park => ctx.state.peek_reclaimable(call_ref).await,
     };
