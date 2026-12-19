@@ -162,7 +162,7 @@ mod tests {
         let pairs = call_dims.map(|i| vec![i, TRANSFER_DIM]);
         for dims in triples.chain(pairs) {
             let missing: Vec<_> =
-                values_on(&legal, &dims).difference(&values_on(&sample, &dims)).cloned().collect();
+                values_on(legal, &dims).difference(&values_on(&sample, &dims)).cloned().collect();
             assert!(missing.is_empty(), "dimensions {dims:?}: no sampled cell holds {missing:?}");
         }
     }

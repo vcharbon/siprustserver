@@ -177,7 +177,11 @@ async fn a_cancel_copied_past_timer_i_draws_its_200_until_64_t1() {
         since_cancel += 20;
         let out = stack.drain_peer();
         let at = since_cancel;
-        assert_eq!(cancel_answer_tags(&out, 200), [tag.clone()], "copy {copy} at {at} ms: {out:?}");
+        assert_eq!(
+            cancel_answer_tags(&out, 200),
+            std::slice::from_ref(&tag),
+            "copy {copy} at {at} ms: {out:?}"
+        );
         assert_eq!(count_responses(&out, 481), 0, "copy {copy}: no second final: {out:?}");
         assert_eq!(cancels_handed_up(&stack.drain_events()), 0, "copy {copy} reaches no TU");
     }
@@ -217,13 +221,21 @@ async fn a_cancel_of_a_2xx_copied_past_timer_l_draws_its_200_until_64_t1() {
     stack.inject(&cancel).await;
     elapse_ms(37).await;
     let out = stack.drain_peer();
-    assert_eq!(cancel_answer_tags(&out, 200), [tag.clone()], "the CANCEL's 200: {out:?}");
+    assert_eq!(
+        cancel_answer_tags(&out, 200),
+        std::slice::from_ref(&tag),
+        "the CANCEL's 200: {out:?}"
+    );
     for copy in 1..=14 {
         elapse_ms(2_000).await;
         stack.inject(&cancel).await;
         elapse_ms(37).await;
         let out = stack.drain_peer();
-        assert_eq!(cancel_answer_tags(&out, 200), [tag.clone()], "copy {copy}: {out:?}");
+        assert_eq!(
+            cancel_answer_tags(&out, 200),
+            std::slice::from_ref(&tag),
+            "copy {copy}: {out:?}"
+        );
         assert_eq!(count_responses(&out, 481), 0, "copy {copy}: no second final: {out:?}");
         assert_eq!(cancels_handed_up(&stack.drain_events()), 0, "copy {copy} reaches no TU");
     }
