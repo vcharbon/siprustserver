@@ -35,7 +35,7 @@ const NOTIFY_CAP: Duration = Duration::from_secs(4);
 
 /// A service that answers the caller's MESSAGE itself and sends the callee
 /// an INFO of its own carrying [`PROBE_BODY`].
-mod probe {
+pub(crate) mod probe {
     use b2bua::rules::{
         Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult, ServiceDef,
         ServiceSeed, SERVICE_LAYER,
