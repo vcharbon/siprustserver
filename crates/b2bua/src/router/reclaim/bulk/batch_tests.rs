@@ -1,7 +1,7 @@
 //! The bulk reclaim of a large partition runs in bounded batches, each its own
-//! turn of the router loop: no single task poll parks or arms more than a
-//! slice of the partition, and work the loop takes between two batches is
-//! served at once.
+//! turn of the router loop: no single task poll parks, and no turn arms, more
+//! than a slice of the partition, and work the loop takes between two batches
+//! is served at once.
 //! A request reaching a call whose batch has not run yet finds the call
 //! parked ahead of its batch, and the whole partition still ends parked, then
 //! armed.
@@ -69,16 +69,14 @@ pub(super) async fn release_all_and_nothing_left(n: &Node) {
     assert_eq!(n.metrics.timer_live(), 0, "no timer is left behind");
 }
 
-/// The most calls one task poll made live, and the most it armed, read by the
-/// runtime's poll hooks: the stuck-poll watchdog's reading of a poll, in calls
-/// parked or armed instead of CPU time.
+/// The most calls one task poll made live, read by the runtime's poll hooks:
+/// the stuck-poll watchdog's reading of a poll, in calls parked instead of
+/// CPU time.
 #[derive(Clone, Default)]
 struct WidestPoll {
     ctx: Arc<OnceLock<Arc<RouterCtx>>>,
-    live_at_entry: Arc<AtomicUsize>,
-    parked_at_entry: Arc<AtomicUsize>,
-    widest_park: Arc<AtomicUsize>,
-    widest_arming: Arc<AtomicUsize>,
+    at_entry: Arc<AtomicUsize>,
+    widest: Arc<AtomicUsize>,
 }
 
 impl WidestPoll {
@@ -86,25 +84,15 @@ impl WidestPoll {
         self.ctx.get().map_or(0, |ctx| ctx.state.active_count())
     }
 
-    fn parked(&self) -> usize {
-        self.ctx.get().map_or(0, |ctx| ctx.state.parked().len())
-    }
-
     fn runtime(&self) -> tokio::runtime::Runtime {
         let (before, after) = (self.clone(), self.clone());
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .start_paused(true)
-            .on_before_task_poll(move |_| {
-                before.live_at_entry.store(before.live(), Ordering::SeqCst);
-                before.parked_at_entry.store(before.parked(), Ordering::SeqCst);
-            })
+            .on_before_task_poll(move |_| before.at_entry.store(before.live(), Ordering::SeqCst))
             .on_after_task_poll(move |_| {
-                let made = after.live().saturating_sub(after.live_at_entry.load(Ordering::SeqCst));
-                after.widest_park.fetch_max(made, Ordering::SeqCst);
-                let armed =
-                    after.parked_at_entry.load(Ordering::SeqCst).saturating_sub(after.parked());
-                after.widest_arming.fetch_max(armed, Ordering::SeqCst);
+                let made = after.live().saturating_sub(after.at_entry.load(Ordering::SeqCst));
+                after.widest.fetch_max(made, Ordering::SeqCst);
             })
             .build()
             .expect("the runtime builds")
@@ -112,7 +100,7 @@ impl WidestPoll {
 }
 
 #[test]
-fn a_large_partition_is_parked_then_armed_a_bounded_batch_per_poll() {
+fn a_large_partition_is_parked_a_bounded_batch_per_poll() {
     let widest = WidestPoll::default();
     widest.runtime().block_on(async {
         let n = node_on(&SimulatedSignalingNetwork::new(1), "w0", |_| {}, Vec::new()).await;
@@ -121,18 +109,68 @@ fn a_large_partition_is_parked_then_armed_a_bounded_batch_per_poll() {
 
         send(&n, ReplCommand::ReclaimAll);
         until_armed(&n, PARTITION).await;
-        let parked = widest.widest_park.load(Ordering::SeqCst);
+        let most = widest.widest.load(Ordering::SeqCst);
         assert!(
-            parked <= PARTITION / 4,
-            "one poll parked {parked} of {PARTITION} calls: the pass must yield between batches"
-        );
-        let armed = widest.widest_arming.load(Ordering::SeqCst);
-        assert!(
-            armed <= PARTITION / 4,
-            "one poll armed {armed} of {PARTITION} calls: the pass must yield between batches"
+            most <= PARTITION / 4,
+            "one poll parked {most} of {PARTITION} calls: the pass must yield between batches"
         );
         release_all_and_nothing_left(&n).await;
     });
+}
+
+/// The most parked calls one router turn armed: read as each turn starts, and
+/// once more as the test reads it, so the last turn counts too.
+#[derive(Default)]
+struct WidestArmingTurn {
+    ctx: OnceLock<Arc<RouterCtx>>,
+    parked_at_last_turn: AtomicUsize,
+    widest: AtomicUsize,
+}
+
+impl WidestArmingTurn {
+    fn note(&self) {
+        let parked = self.ctx.get().map_or(0, |ctx| ctx.state.parked().len());
+        let before = self.parked_at_last_turn.swap(parked, Ordering::SeqCst);
+        self.widest.fetch_max(before.saturating_sub(parked), Ordering::SeqCst);
+    }
+
+    fn widest(&self) -> usize {
+        self.note();
+        self.widest.load(Ordering::SeqCst)
+    }
+}
+
+impl TurnProbe for WidestArmingTurn {
+    fn reached(&self, _mark: &TurnMark<'_>) -> Option<Hold> {
+        None
+    }
+
+    fn router_turn(&self, _node: &str) -> Option<Hold> {
+        self.note();
+        None
+    }
+}
+
+/// The arming pass arms the parked partition a bounded batch per turn of the
+/// router loop, so work the loop takes waits for one batch at most.
+#[tokio::test(start_paused = true)]
+async fn a_large_partition_is_armed_a_bounded_batch_per_router_turn() {
+    let widest = Arc::new(WidestArmingTurn::default());
+    let net = SimulatedSignalingNetwork::new(1);
+    let decision = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9));
+    let probes = TurnProbes::new(widest.clone());
+    let n = node_probed(&net, "w0", decision, |_| {}, Vec::new(), probes).await;
+    stored_partition(&n).await;
+    let _ = widest.ctx.set(n.core.router_ctx().clone());
+
+    send(&n, ReplCommand::ReclaimAll);
+    until_armed(&n, PARTITION).await;
+    let most = widest.widest();
+    assert!(
+        most <= PARTITION / 4,
+        "one router turn armed {most} of {PARTITION} calls: the pass must arm in batches"
+    );
+    release_all_and_nothing_left(&n).await;
 }
 
 /// Holds the router loop's next turn once armed, until the test lets it go.
