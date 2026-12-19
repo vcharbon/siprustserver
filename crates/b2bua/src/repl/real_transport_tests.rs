@@ -59,8 +59,8 @@ fn fast_config() -> PullerConfig {
 // ── Materialisation-gate helpers ────────────────────────────────────────────
 // The stream gates seed garbage `0xAB` bodies — fine, because they only assert
 // the body LANDED. The materialisation gate must reclaim them into LIVE calls,
-// and `scan_partition` decodes every body and silently drops the undecodable ones
-// (`store/mod.rs`). So this gate seeds VALID `Call` encodings.
+// and the bulk park's per-body read (`peek_reclaimable_raw`, `store/mod.rs`)
+// passes over an undecodable body. So this gate seeds VALID `Call` encodings.
 
 fn src() -> SocketAddr {
     SocketAddr::from(([10, 0, 0, 9], 5060))
@@ -578,9 +578,9 @@ async fn reclaim_materialises_into_live_map_under_serving_load() {
     let (w1, w1_store) = spawn_reclaimer_core("w1", "w0", w0_addr, &net, &clock).await;
 
     // Concurrent serving load: hammer w1's store with backup forward-flushes
-    // while it reclaims. These hit the SAME inner Mutex as `scan_partition` + the
-    // bootstrap applies but land in `bak:w9` — NOT scanned by reclaim (which
-    // scans `pri:w1`), so they pressure the lock without polluting the count.
+    // while it reclaims. These hit the SAME store locks as the reclaim's reads and
+    // the bootstrap applies but land in `bak:w9` — NOT listed by reclaim (which
+    // lists `pri:w1`), so they pressure the locks without polluting the count.
     let stop = Arc::new(AtomicBool::new(false));
     let mut writers = Vec::new();
     for w in 0..3usize {

@@ -7,8 +7,9 @@
 //! 2. **local-only self-release** — `drop_local` sheds the live copy WITHOUT
 //!    propagating a delete: the backup `Element` survives (the call lives on at
 //!    its reclaiming primary) and the takeover flag clears;
-//! 3. **narrow read-paths** — `scan_partition` (bulk) + `peek_reclaimable`
-//!    (reactive straggler) decode this node's `pri:` partition, `peek_replica`
+//! 3. **narrow read-paths** — `partition_refs` lists this node's `pri:`
+//!    partition, whose bodies `peek_reclaimable_raw` (the bulk park) and
+//!    `peek_reclaimable` (the reclaim itself) decode, `peek_replica`
 //!    the `bak:` takeover source, and `materialize_if_absent` inserts
 //!    idempotently. The decision over what they return (the `Terminated`
 //!    refusal, the timer re-arm, the takeover mark) is `router::materialise`,
@@ -276,11 +277,12 @@ async fn skew_offset_is_computed_persisted_and_reaches_hydration() {
         "skew_offset = receiver_now(100_000) − origin(70_000)",
     );
 
-    // Reaches hydration: scan_partition pairs each call with its offset.
-    let scanned = state.scan_partition(PRI, "w0", &|| {}).await;
-    assert_eq!(scanned.len(), 1);
-    assert_eq!(scanned[0].0.call.call_ref, r);
-    assert_eq!(scanned[0].1, 30_000, "scan_partition surfaces the skew offset to the router");
+    // Reaches hydration: the bulk park lists the partition and reads each body
+    // with its offset.
+    assert_eq!(state.partition_refs(PRI, "w0"), vec![r.clone()]);
+    let (parked, skew) = state.peek_reclaimable_raw(&r).await.expect("parkable");
+    assert_eq!(parked.call.call_ref, r);
+    assert_eq!(skew, 30_000, "peek_reclaimable_raw surfaces the skew offset to the bulk park");
 
     // And the on-demand reclaim read-path surfaces it too.
     let (peeked, skew) = state.peek_reclaimable(&r).await.expect("reclaimable");
@@ -389,18 +391,18 @@ async fn reclaim_scan_materialises_pri_partition_idempotently() {
     put(&repl, PRI, "w0", &call).await;
 
     // Bulk sweep sees it.
-    let scanned = state.scan_partition(PRI, "w0", &|| {}).await;
-    assert_eq!(scanned.len(), 1);
-    assert_eq!(scanned[0].0.call.call_ref, r);
+    assert_eq!(state.partition_refs(PRI, "w0"), vec![r.clone()]);
+    let (read, _skew) = state.peek_reclaimable(&r).await.expect("reclaimable");
+    assert_eq!(read.call.call_ref, r);
 
     // Materialise into the live map: first inserts, second is a no-op.
     assert!(
-        state.materialize_if_absent(scanned[0].0.clone(), MaterialiseOrigin::Reclaim),
+        state.materialize_if_absent(read.clone(), MaterialiseOrigin::Reclaim),
         "first materialise inserts"
     );
     assert!(state.peek(&r).is_some(), "now live + routable");
     assert!(
-        !state.materialize_if_absent(scanned[0].0.clone(), MaterialiseOrigin::Reclaim),
+        !state.materialize_if_absent(read, MaterialiseOrigin::Reclaim),
         "second materialise is a no-op"
     );
 
@@ -594,10 +596,10 @@ async fn reclaimed_call_is_visible_to_backup_bootstrap() {
     // Materialise the reclaimed call into the live serving map (what the bulk reclaim
     // / the reactive `ReclaimCall` do on reboot) — this must re-establish the
     // denormalised backup from `topology.bak`.
-    let scanned = state.scan_partition(PRI, "w0", &|| {}).await;
-    assert_eq!(scanned.len(), 1);
+    assert_eq!(state.partition_refs(PRI, "w0"), vec![r.clone()]);
+    let (read, _skew) = state.peek_reclaimable(&r).await.expect("reclaimable");
     assert!(
-        state.materialize_if_absent(scanned[0].0.clone(), MaterialiseOrigin::Reclaim),
+        state.materialize_if_absent(read, MaterialiseOrigin::Reclaim),
         "first materialise inserts"
     );
 
@@ -613,8 +615,8 @@ async fn reclaimed_call_is_visible_to_backup_bootstrap() {
 // ---------------------------------------------------------------------------
 // (5) CONCURRENCY (unit, no SIP): a bulk reclaim runs WHILE create/update/delete
 // churn hammers the SAME `CallState` on a multi-thread runtime. This drives the
-// state-level mutations the router makes — reclaim's `scan_partition → lock →
-// materialize_if_absent` (the core of `reclaim_into_live`) racing live
+// state-level mutations the router makes — reclaim's `partition_refs → lock →
+// peek_reclaimable → materialize_if_absent` (the core of `reclaim_into_live`) racing live
 // `create`/`update`/`remove`, each under the per-call `lock` the dispatcher
 // serialises on in production — under TRUE parallelism. It is the unit-level
 // answer to "is reclaim safe against concurrent call lifecycle?" without standing
@@ -631,7 +633,7 @@ async fn churn_during_reclaim_keeps_state_consistent() {
     let repl = Arc::new(ReplicatingCallStore::new(1, Clock::test_at(0)));
     let state = call_state("w0", repl.clone());
 
-    // Seed N reclaim targets into pri:w0 (the partition `scan_partition` reads).
+    // Seed N reclaim targets into pri:w0 (the partition `partition_refs` lists).
     let mut targets = Vec::with_capacity(TARGETS);
     for i in 0..TARGETS {
         let call = build_initial_call(
@@ -649,9 +651,9 @@ async fn churn_during_reclaim_keeps_state_consistent() {
     let reclaim = {
         let state = state.clone();
         tokio::spawn(async move {
-            for (call, _skew) in state.scan_partition(PRI, "w0", &|| {}).await {
-                let cr = call.call.call_ref.clone();
+            for cr in state.partition_refs(PRI, "w0") {
                 let _g = state.lock(&cr).await;
+                let (call, _skew) = state.peek_reclaimable(&cr).await.expect("reclaimable");
                 state.materialize_if_absent(call, MaterialiseOrigin::Reclaim);
             }
         })
@@ -713,30 +715,4 @@ async fn churn_during_reclaim_keeps_state_consistent() {
         state.active_count(),
         "no per-call lock leak after concurrent churn + reclaim",
     );
-}
-
-/// A scan beats its caller once per body read, so a caller's loop pulse shows
-/// a scan of a large partition making progress (a paused clock cannot time
-/// the decode, so the beat is pinned by count).
-#[tokio::test]
-async fn a_scan_beats_once_per_body_read() {
-    let repl = Arc::new(ReplicatingCallStore::new(1, Clock::test_at(0)));
-    let state = call_state("w0", repl.clone());
-    for i in 0..5 {
-        let call = build_initial_call(
-            &invite("w0", "w1", &format!("beat-{i}")),
-            src(),
-            &config_for("w0"),
-            &mut sip_ids::TurnIds::fixed(1),
-            0,
-        );
-        put(&repl, PRI, "w0", &call).await;
-    }
-    let beats = std::sync::atomic::AtomicUsize::new(0);
-    let beat = || {
-        beats.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    };
-    let scanned = state.scan_partition(PRI, "w0", &beat).await;
-    assert_eq!(scanned.len(), 5);
-    assert_eq!(beats.load(std::sync::atomic::Ordering::SeqCst), 5);
 }
