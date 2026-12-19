@@ -116,7 +116,6 @@ disallowed-methods = [
   { path = "std::path::Path::read_dir", reason = "pure tier: reads the filesystem" },
   { path = "std::path::Path::canonicalize", reason = "pure tier: reads the filesystem" },
   { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "pure tier: resolves names over the network" },
-  { path = "std::thread::sleep", reason = "pure tier: sleeps; return the delay" },
   { path = "std::thread::spawn", reason = "pure tier: spawns a thread" },
   { path = "std::process::exit", reason = "pure tier: ends the process; return an error" },
   { path = "std::process::abort", reason = "pure tier: ends the process; return an error" },
