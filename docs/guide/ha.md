@@ -255,9 +255,7 @@ test that triggers it. The most visible ones are:
   level `off`;
 - a 503 to the caller, when the routing decision died with the primary after the start bound
   (`B2BUA_CALL_START_BOUND_MS`, counted from the receipt of the INVITE). The backup does not
-  ask the decision backend again (ADR-0070);
-- a bare 503 to the caller, when the primary died before the backup received the call. The
-  backup does not place the INVITE as a new call (ADR-0050 §5).
+  ask the decision backend again (ADR-0070).
 
 What R3 forbids is never permitted, in any tier: a call with no owner, a request with no final
 response from a live worker, a trace of an ended call past the copy lifetime.

@@ -168,6 +168,9 @@ Accepted residuals:
 - a copy reaching the backup while its stream still reads the dead primary
   heard, up to 750 ms after the last frame, is dropped; the caller's next
   copy is answered;
+- a re-offer on an identity (CSeq + 1) whose primary died before replicating
+  it is dropped while the backup still holds the replica of the identity's
+  earlier call; the caller's transaction timers end it;
 - a discovered pool whose watch never delivers a listing never has a first
   view, so every request is dropped: an initial INVITE ends on the caller's
   Timer B instead of a fast `503`; the drop counter and `/readyz` show it.

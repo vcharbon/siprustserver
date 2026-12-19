@@ -42,9 +42,9 @@
 //! the one wait per worker, and acts as a notice does once confirmed. The
 //! message waits with it, held off its call's queue, up to [`HELD_MAX`] per
 //! worker: once confirmed it is taken in again, and the worker read dead
-//! serves it here; refuted, it is left to the worker
-//! ([`super::one_owner::leave`]), and another worker's initial INVITE copy
-//! dropped ([`super::foreign_copy`]).
+//! serves it here; refuted, it gets what it was held with ([`Refuted`]): it is
+//! left to the worker ([`super::one_owner::leave`]), or dropped as another
+//! worker's initial INVITE copy ([`super::foreign_copy`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -125,7 +125,7 @@ impl VerdictBook {
     /// Mark a confirmation pending for `ordinal`, told as `told`, holding
     /// `routed`, the message that told it, while fewer than [`HELD_MAX`] are;
     /// whether none was pending, and whether `routed` is held.
-    fn start_pending(&self, ordinal: &str, told: Told, routed: Option<CallEvent>) -> (bool, bool) {
+    fn start_pending(&self, ordinal: &str, told: Told, routed: Option<Routed>) -> (bool, bool) {
         let mut pending = locked(&self.pending, DEAD_VERDICTS);
         let started = !pending.contains_key(ordinal);
         let entry = pending.entry(ordinal.to_string()).or_default();
@@ -201,7 +201,24 @@ struct Pending {
     /// A notice is among the verdicts it stands for.
     noticed: bool,
     /// The routed messages that wait on it, in arrival order.
-    held: Vec<CallEvent>,
+    held: Vec<Routed>,
+}
+
+/// A message a proxy routed here for a worker this node does not hear, held
+/// while that worker's death is confirmed.
+pub(super) struct Routed {
+    pub(super) event: CallEvent,
+    pub(super) refuted: Refuted,
+}
+
+/// What a held message gets once its worker's death is refuted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Refuted {
+    /// Left to the worker ([`super::one_owner::leave`]).
+    Left,
+    /// Dropped: another worker's initial INVITE copy
+    /// ([`super::foreign_copy::drop_copy`]).
+    DroppedAsForeign,
 }
 
 /// Whether `call_ref`'s primary is another worker a verdict here acted on,
@@ -337,7 +354,7 @@ fn act(ctx: &Arc<RouterCtx>, ordinal: &str, told: Told, generation: Option<u64>,
 /// calls while this node does not hear it, held until the confirmation ends;
 /// the wait pending for it, if any, stands for this one. Whether `routed` is
 /// held: `false` past [`HELD_MAX`], or on a node that pulls no stream.
-pub(super) fn confirm_routed(ctx: &Arc<RouterCtx>, ordinal: &str, routed: CallEvent) -> bool {
+pub(super) fn confirm_routed(ctx: &Arc<RouterCtx>, ordinal: &str, routed: Routed) -> bool {
     let Some(streams) = &ctx.peer_streams else { return false };
     let (started, held) = ctx.dead_verdicts.start_pending(ordinal, Told::Routed, Some(routed));
     if started {
@@ -372,16 +389,17 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
             let Pending { noticed, held } = task_ctx.dead_verdicts.end_pending(&ordinal);
             if confirmed {
                 act(&task_ctx, &ordinal, told, generation, run);
-                for event in held {
-                    let _ = task_ctx.reentry_tx.send(event);
+                for routed in held {
+                    let _ = task_ctx.reentry_tx.send(routed.event);
                 }
                 return;
             }
-            for event in &held {
-                if super::foreign_copy::is_initial_invite(event) {
-                    super::foreign_copy::drop_copy(&task_ctx, event).await;
-                } else {
-                    super::one_owner::leave(&task_ctx, event, &ordinal).await;
+            for Routed { event, refuted } in &held {
+                match refuted {
+                    Refuted::Left => super::one_owner::leave(&task_ctx, event, &ordinal).await,
+                    Refuted::DroppedAsForeign => {
+                        super::foreign_copy::drop_copy(&task_ctx, event).await;
+                    }
                 }
             }
             if !noticed {

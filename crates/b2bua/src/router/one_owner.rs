@@ -29,7 +29,7 @@ use std::sync::Arc;
 use b2bua_sdk::event::CallEvent;
 use sip_message::{Method, SipMessage};
 
-use super::dead_verdict::{confirm_routed, confirming, peer_read_dead};
+use super::dead_verdict::{confirm_routed, confirming, peer_read_dead, Refuted, Routed};
 use super::RouterCtx;
 use crate::relay::envelope;
 use crate::repl::Hearing;
@@ -57,24 +57,29 @@ pub(super) fn owner_of(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) 
         return Owner::Here;
     }
     let Some(primary) = call::call_ref_primary(call_ref) else { return Owner::Here };
-    owner_by_hearing(ctx, primary, event)
+    owner_by_hearing(ctx, primary, event, Refuted::Left)
 }
 
 /// Who serves `event`, a message of a call `primary` created and no copy here
 /// serves, by how this node hears `primary` (module doc): [`Owner::Here`]
 /// once `primary` reads dead here or no Backup flow from it runs. Holds it
-/// while the Backup flow is asked to confirm `primary` dead.
-pub(super) fn owner_by_hearing(ctx: &Arc<RouterCtx>, primary: &str, event: &CallEvent) -> Owner {
+/// while the Backup flow is asked to confirm `primary` dead; a refutation
+/// then does with it what `refuted` says.
+pub(super) fn owner_by_hearing(
+    ctx: &Arc<RouterCtx>,
+    primary: &str,
+    event: &CallEvent,
+    refuted: Refuted,
+) -> Owner {
     if primary == ctx.config.self_ordinal || peer_read_dead(ctx, primary) {
         return Owner::Here;
     }
     let Some(streams) = &ctx.peer_streams else { return Owner::Here };
+    let held = || confirm_routed(ctx, primary, Routed { event: event.clone(), refuted });
     match streams.hearing(primary) {
         Hearing::NoFlow => Owner::Here,
         Hearing::Heard if !confirming(ctx, primary) => Owner::Primary(primary.to_string()),
-        Hearing::Heard | Hearing::Unheard if confirm_routed(ctx, primary, event.clone()) => {
-            Owner::Held
-        }
+        Hearing::Heard | Hearing::Unheard if held() => Owner::Held,
         Hearing::Heard | Hearing::Unheard => Owner::Primary(primary.to_string()),
     }
 }

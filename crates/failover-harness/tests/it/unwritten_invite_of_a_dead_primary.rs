@@ -8,7 +8,8 @@
 //! bare 503 at once: the caller hears a final from the living worker that
 //! received her INVITE, not silence until her Timer B (RFC 3261 §17.1.1.2),
 //! and the previous hop reroutes the call. No callee is dialled, no call is
-//! born, and nothing is left behind.
+//! born, and nothing is left behind: the limiter admit the primary took,
+//! which no copy learnt of, is freed by its lease.
 //!
 //! The live primary's side: a copy whose primary the backup hears is still
 //! dropped unanswered, and the primary answers the call. The written side: a
@@ -128,6 +129,8 @@ async fn unwritten_invite_of_a_dead_primary(name: &str, kill: Kill) {
     let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
     let drained = cluster.fh.settle_terminal(async || cluster.is_clear_of(&call_ref).await).await;
     assert!(drained, "[{name}] nothing of the call is left, its limiter set included");
+    let lapsed = cluster.limiter.stats().lease_expired_calls;
+    assert_eq!(lapsed, 1, "[{name}] the lease frees the dead primary's admit, no copy knew of it");
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     let cdrs: usize = cluster.nodes().iter().map(|n| n.cdr_records().len()).sum();
     assert_eq!(cdrs, 0, "[{name}] the call was never born on a living worker: no CDR");

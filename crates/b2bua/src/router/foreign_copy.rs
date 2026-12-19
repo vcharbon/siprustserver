@@ -28,6 +28,7 @@ use std::sync::Arc;
 use call::IndexLookup;
 use sip_message::{SipMessage, SipRequest};
 
+use super::dead_verdict::Refuted;
 use super::one_owner::{owner_by_hearing, Owner};
 use super::RouterCtx;
 use crate::new_calls::Refusal;
@@ -42,7 +43,7 @@ pub(super) async fn take(ctx: &Arc<RouterCtx>, event: &CallEvent, primary: &str)
         super::discharged::refuse(ctx, req, *src).await;
         return;
     }
-    match owner_by_hearing(ctx, primary, event) {
+    match owner_by_hearing(ctx, primary, event, Refuted::DroppedAsForeign) {
         Owner::Here => {
             if holds_record_of(ctx, req).await {
                 drop_copy(ctx, event).await;
@@ -53,14 +54,6 @@ pub(super) async fn take(ctx: &Arc<RouterCtx>, event: &CallEvent, primary: &str)
         Owner::Primary(_) => drop_copy(ctx, event).await,
         Owner::Held => {}
     }
-}
-
-/// Whether `event` carries an initial INVITE: held while its primary's death
-/// was asked, it is another worker's copy ([`take`]).
-pub(super) fn is_initial_invite(event: &CallEvent) -> bool {
-    let CallEvent::Sip { message, .. } = event else { return false };
-    let SipMessage::Request(req) = message.as_ref() else { return false };
-    req.method() == sip_message::Method::Invite && req.to().tag().is_none()
 }
 
 /// Drop the copy `event` carries: count it and relinquish the server
