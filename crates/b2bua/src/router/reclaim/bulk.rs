@@ -1,7 +1,9 @@
 //! The bulk reboot reclaim and the one-call straggler reclaim: this node
-//! re-serving its own `pri:{self}` partition (ADR-0011 X11 / ADR-0014).
+//! re-serving its own `pri:{self}` partition (ADR-0011 X11 / ADR-0014). The
+//! bulk reclaim's two passes are taken a call at a time here; the router loop
+//! runs them a bounded batch per turn (`router::bulk_reclaim`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use call::{Call, CallModelState, TimerType};
@@ -16,76 +18,105 @@ use super::super::RouterCtx;
 use super::deferred;
 use crate::store::PartitionRole;
 
-/// **Bulk reclaim, first pass** (ADR-0014, ADR-0055 §8): make every
-/// `pri:{self}` call resident and park it, nothing armed, so nothing of it
+/// The `callRef` of every live body of this node's own `pri:{self}`
+/// partition, in `callRef` order: what the bulk park takes, nothing decoded.
+pub(in crate::router) fn own_partition(ctx: &RouterCtx) -> BTreeSet<String> {
+    let own = &ctx.config.self_ordinal;
+    ctx.state.partition_refs(PartitionRole::Primary, own).into_iter().collect()
+}
+
+/// What a bulk park did, reported once its pass ends: the per-reboot
+/// completeness gauges and the pass's lifecycle line.
+pub(in crate::router) struct ParkTally {
+    start_ms: i64,
+    active_before: u64,
+    /// Bodies read and decoded.
+    scanned: u64,
+    /// Calls made resident and parked, or discharged as ended.
+    materialized: u64,
+    announced: u64,
+    deferred: u64,
+}
+
+impl ParkTally {
+    /// A tally opened as a pass starts.
+    pub(in crate::router) fn start(ctx: &RouterCtx) -> Self {
+        Self {
+            start_ms: ctx.clock.now_ms(),
+            active_before: ctx.state.active_count() as u64,
+            scanned: 0,
+            materialized: 0,
+            announced: 0,
+            deferred: 0,
+        }
+    }
+
+    /// Publish the pass's `scanned` and `materialized` gauges and its line.
+    pub(in crate::router) fn report(&self, ctx: &RouterCtx) {
+        ctx.metrics.set_repl_reclaim_pass(self.scanned, self.materialized);
+        tracing::info!(
+            node = observe::node(),
+            active_before = self.active_before,
+            scanned = self.scanned,
+            materialized = self.materialized,
+            announced = self.announced,
+            deferred = self.deferred,
+            active_after = ctx.state.active_count() as u64,
+            duration_ms = ctx.clock.now_ms() - self.start_ms,
+            "reboot reclaim"
+        );
+    }
+}
+
+/// **Bulk reclaim, first pass** (ADR-0014, ADR-0055 §8), for the own call
+/// `call_ref`: make it resident and park it, nothing armed, so nothing of it
 /// leaves the node; a call with an INVITE to serve, or one its backup wrote,
 /// is written once ([`announce_reclaim`]), so the backup's takeover copy of
-/// it meets that write before the proxy routes anything to this node, and
-/// stands down on it when the write covers it (ADR-0047 D7): not when the
-/// copy wrote after this node's pull, nor while it holds a request of its own
-/// open. It runs on bootstrap
+/// it meets that write and stands down on it when the write covers it
+/// (ADR-0047 D7): not when the copy wrote after this node's pull, nor while
+/// it holds a request of its own open. The pass runs on bootstrap
 /// completion, whether or not the node's own endpoint reads ready; the
-/// parked calls are armed once it does ([`arm_parked`]). Each body is read
-/// through the TTL-gated reclaim read, so a body whose TTL ran out is dead and
-/// is never re-served: it counts in `scanned` and not in `materialized`.
+/// parked calls are armed once it does ([`Arming`]). The body is read and
+/// decoded here, then read again through the TTL-gated reclaim read, so a
+/// body whose TTL ran out is dead and is never re-served: it counts in
+/// `scanned` and not in `materialized`. A body gone from the store counts
+/// in neither.
 ///
-/// The pass waits on no call's lock: a call whose lock a turn holds, and every
+/// The step waits on no call's lock: a call whose lock a turn holds, and an
 /// ended or unrecoverable body, whose discharge waits on its write's
 /// replication, is parked on a turn of its own queue ([`deferred`]) and
 /// returned, to be armed only by a turn queued behind that park. Those calls
 /// count in neither `materialized` nor `announced`.
-pub(in crate::router) async fn park_all(ctx: &Arc<RouterCtx>) -> Vec<Deferral> {
-    let start_ms = ctx.clock.now_ms();
-    let active_before = ctx.state.active_count() as u64;
-    let own = &ctx.config.self_ordinal;
-    // The whole turn works through the partition, one call at a time: each
-    // call read or parked is a piece of work of its own, so the router's
-    // pulse shows the turn making progress, however large the partition.
-    let beat = || ctx.router_pulse.turning();
-    let calls = ctx.state.scan_partition(PartitionRole::Primary, own, &beat).await;
-    let scanned = calls.len() as u64;
-    let mut materialized = 0u64;
-    let mut announced = 0u64;
-    let mut deferrals = Vec::new();
-    for (mut copy, skew) in calls {
-        beat();
-        let call_ref = copy.call.call_ref.clone();
-        reanchor(&mut copy.call, skew);
-        let ends = ends_on_its_turn(&copy.call, ctx.clock.now_ms());
-        let Some(_guard) = (!ends).then(|| ctx.state.try_lock(&call_ref)).flatten() else {
-            if deferred::offer_park(ctx, &call_ref) {
-                deferrals.push(Deferral { scanned: (!ends).then_some(copy.call), call_ref });
-            }
-            continue;
-        };
-        let call_ref = &call_ref;
-        match materialise(ctx, call_ref, Origin::Park).await {
-            Materialised::Parked(call) => {
-                materialized += 1;
-                announced += u64::from(announce_reclaim(ctx, call));
-            }
-            Materialised::Refused(Reason::Terminated | Reason::Unrecoverable) => materialized += 1,
-            _ => {}
+pub(in crate::router) async fn park_one(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    tally: &mut ParkTally,
+) -> Option<Deferral> {
+    ctx.router_pulse.turning();
+    let (mut copy, skew) = ctx.state.peek_reclaimable_raw(call_ref).await?;
+    tally.scanned += 1;
+    reanchor(&mut copy.call, skew);
+    let ends = ends_on_its_turn(&copy.call, ctx.clock.now_ms());
+    let Some(_guard) = (!ends).then(|| ctx.state.try_lock(call_ref)).flatten() else {
+        if !deferred::offer_park(ctx, call_ref) {
+            return None;
         }
+        tally.deferred += 1;
+        let call_ref = call_ref.to_string();
+        return Some(Deferral { scanned: (!ends).then_some(copy.call), call_ref });
+    };
+    drop(copy);
+    match materialise(ctx, call_ref, Origin::Park).await {
+        Materialised::Parked(call) => {
+            tally.materialized += 1;
+            tally.announced += u64::from(announce_reclaim(ctx, call));
+        }
+        Materialised::Refused(Reason::Terminated | Reason::Unrecoverable) => {
+            tally.materialized += 1
+        }
+        _ => {}
     }
-    // Per-reboot completeness telemetry. The gauges expose the pass's
-    // denominator/numerator; the structured lifecycle line (visible in
-    // `kubectl logs`) records the per-pass triple.
-    ctx.metrics.set_repl_reclaim_pass(scanned, materialized);
-    let active_after = ctx.state.active_count() as u64;
-    let duration_ms = ctx.clock.now_ms() - start_ms;
-    tracing::info!(
-        node = observe::node(),
-        active_before,
-        scanned,
-        materialized,
-        announced,
-        deferred = deferrals.len(),
-        active_after,
-        duration_ms,
-        "reboot reclaim"
-    );
-    deferrals
+    None
 }
 
 /// A call the bulk park deferred to a turn of its own queue.
@@ -117,6 +148,9 @@ pub(super) fn smoothing(ctx: &RouterCtx, now_ms: i64, l_max: i64) -> Smoothing {
 /// **Bulk reclaim, second pass**: arm every parked call once the node's own
 /// endpoint reads ready (ADR-0055 §8, `router::readmission`) — its timers
 /// re-armed, its transactions seeded, an undecided call asked again (ADR-0047 D4).
+/// The cohort is the calls parked as the pass starts; the pass arms them a
+/// batch at a time ([`arm_batch`](Self::arm_batch)). A call armed meanwhile,
+/// by an event of its own, or gone, is passed over.
 ///
 /// **Keepalive smoothing (ADR-0014, performance-only).** Many keepalive timers in
 /// a just-rehydrated partition are past-due; firing them all at once floods the
@@ -132,58 +166,89 @@ pub(super) fn smoothing(ctx: &RouterCtx, now_ms: i64, l_max: i64) -> Smoothing {
 /// here, in the reclaim handler — never inside the timer driver (CLAUDE.md).
 ///
 /// The pass waits on no call's lock: a parked call whose lock a turn holds,
-/// and every call of `deferred` (the parks [`park_all`] deferred, which may
+/// and every call of `deferred` (the parks [`park_one`] deferred, which may
 /// not have run yet), is armed by a turn queued on its own queue, its
 /// smoothing read when that turn runs. `L_max` spans the deferred calls not
-/// parked yet too, read on the bodies the park scanned (`unparked`). Returns,
-/// for each call of `deferred`, whether its arming was queued: one discarded
-/// met a released queue.
-pub(in crate::router) async fn arm_parked<'a>(
-    ctx: &Arc<RouterCtx>,
-    deferred: &[String],
-    unparked: impl IntoIterator<Item = &'a Call>,
-) -> Vec<(String, bool)> {
-    let start_ms = ctx.clock.now_ms();
-    let beat = || ctx.router_pulse.turning();
-    let parked = ctx.state.parked();
-    let calls: Vec<Call> = parked
-        .iter()
-        .filter_map(|call_ref| {
-            beat();
-            ctx.state.peek(call_ref)
-        })
-        .collect();
-    let unparked = unparked.into_iter().filter(|c| !ctx.state.is_parked(&c.call_ref));
-    let l_max = largest_keepalive_gap(&calls, start_ms, &beat)
-        .max(largest_keepalive_gap(unparked, start_ms, &beat));
-    let smoothing = smoothing(ctx, start_ms, l_max);
-    let later: HashSet<&str> = deferred.iter().map(String::as_str).collect();
-    let (mut armed, mut queued) = (0u64, 0u64);
-    for call_ref in parked.iter().filter(|r| !later.contains(r.as_str())) {
-        beat();
-        let Some(_guard) = ctx.state.try_lock(call_ref) else {
-            queued += u64::from(deferred::offer_arm(ctx, call_ref, l_max));
-            continue;
-        };
-        let Some((call, seeded)) = arm(ctx, call_ref, Some(smoothing)).await else { continue };
-        armed += 1;
-        if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
-            settle_undecided(ctx, call_ref, call, seeded).await;
-        }
+/// parked yet too, read on the bodies the park scanned (`unparked`), and is
+/// read once, as the pass starts; each batch smooths from its own instant.
+pub(in crate::router) struct Arming {
+    /// The cohort's calls still to arm, the deferred ones left out.
+    cohort: std::vec::IntoIter<String>,
+    deferred: Vec<String>,
+    l_max: i64,
+    start_ms: i64,
+    armed: u64,
+    queued: u64,
+}
+
+impl Arming {
+    /// The arming of every call parked now and of the `deferred` parks.
+    pub(in crate::router) fn start<'a>(
+        ctx: &RouterCtx,
+        deferred: Vec<String>,
+        unparked: impl IntoIterator<Item = &'a Call>,
+    ) -> Self {
+        let start_ms = ctx.clock.now_ms();
+        let beat = || ctx.router_pulse.turning();
+        let parked = ctx.state.parked();
+        let resident: Vec<Arc<Call>> =
+            parked.iter().filter_map(|r| ctx.state.resident(r)).collect();
+        let unparked = unparked.into_iter().filter(|c| !ctx.state.is_parked(&c.call_ref));
+        let l_max = largest_keepalive_gap(resident.iter().map(Arc::as_ref), start_ms, &beat)
+            .max(largest_keepalive_gap(unparked, start_ms, &beat));
+        let later: HashSet<&str> = deferred.iter().map(String::as_str).collect();
+        let cohort: Vec<String> =
+            parked.iter().filter(|r| !later.contains(r.as_str())).cloned().collect();
+        Self { cohort: cohort.into_iter(), deferred, l_max, start_ms, armed: 0, queued: 0 }
     }
-    let arming: Vec<(String, bool)> =
-        deferred.iter().map(|r| (r.clone(), deferred::offer_arm(ctx, r, l_max))).collect();
-    queued += arming.iter().filter(|(_, q)| *q).count() as u64;
-    let duration_ms = ctx.clock.now_ms() - start_ms;
-    tracing::info!(
-        node = observe::node(),
-        armed,
-        queued,
-        l_max_ms = l_max,
-        duration_ms,
-        "reclaimed calls armed"
-    );
-    arming
+
+    /// Arm up to `batch` calls of the cohort; whether none is left.
+    pub(in crate::router) async fn arm_batch(
+        &mut self,
+        ctx: &Arc<RouterCtx>,
+        batch: usize,
+    ) -> bool {
+        let smoothing = smoothing(ctx, ctx.clock.now_ms(), self.l_max);
+        for call_ref in self.cohort.by_ref().take(batch) {
+            ctx.router_pulse.turning();
+            let Some(_guard) = ctx.state.try_lock(&call_ref) else {
+                self.queued += u64::from(deferred::offer_arm(ctx, &call_ref, self.l_max));
+                continue;
+            };
+            let Some((call, seeded)) = arm(ctx, &call_ref, Some(smoothing)).await else {
+                continue;
+            };
+            self.armed += 1;
+            if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
+                settle_undecided(ctx, &call_ref, call, seeded).await;
+            }
+        }
+        self.cohort.as_slice().is_empty()
+    }
+
+    /// Queue the arming of each deferred park and log the pass. Returns, for
+    /// each, whether its arming was queued: one discarded met a released
+    /// queue.
+    pub(in crate::router) fn finish(mut self, ctx: &Arc<RouterCtx>) -> Vec<(String, bool)> {
+        let l_max = self.l_max;
+        let arming: Vec<(String, bool)> = std::mem::take(&mut self.deferred)
+            .into_iter()
+            .map(|r| {
+                let queued = deferred::offer_arm(ctx, &r, l_max);
+                (r, queued)
+            })
+            .collect();
+        self.queued += arming.iter().filter(|(_, q)| *q).count() as u64;
+        tracing::info!(
+            node = observe::node(),
+            armed = self.armed,
+            queued = self.queued,
+            l_max_ms = l_max,
+            duration_ms = ctx.clock.now_ms() - self.start_ms,
+            "reclaimed calls armed"
+        );
+        arming
+    }
 }
 
 /// `L_max`: the largest past-due keepalive gap across `calls`, read on

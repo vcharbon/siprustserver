@@ -1,0 +1,183 @@
+//! The bulk reclaim in progress (ADR-0055 §8): the park pass over this node's
+//! own `pri:{self}` partition, then the arming pass over the calls it parked,
+//! each run a bounded batch per turn of the router loop. The loop takes other
+//! work between two batches (`inbox`), and each batch ends with a yield to the
+//! runtime, so one task poll spans one batch at most: however large the
+//! partition, no poll nears the stuck-poll watchdog's threshold (ADR-0057 §6)
+//! and the router's pulse turns with every batch.
+//!
+//! An event the loop takes during the park pass whose call's batch has not run
+//! yet has that call parked first, ahead of its batch ([`BulkReclaim::park_ahead`]):
+//! every event meets its call parked, as it would behind a pass of one turn,
+//! and is then served as any parked call's is. No event waits for the pass.
+//!
+//! While a pass runs, the readmission gate holds the reclaim commands and
+//! releases nothing. A `ReclaimAll` taken while a pass runs starts another
+//! park pass once that one ends.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use super::deferred_parks::DeferredParks;
+use super::readmission::ReadmissionGate;
+use super::reclaim::{self, Arming, Deferral, ParkTally};
+use super::{ReplCommand, RouterCtx};
+use b2bua_sdk::event::CallEvent;
+
+/// The calls one batch takes.
+const BATCH: usize = 128;
+
+/// The bulk reclaim's pass in progress, if any.
+#[derive(Default)]
+pub(super) struct BulkReclaim {
+    pass: Option<Pass>,
+    /// A `ReclaimAll` was taken while a pass ran.
+    again: bool,
+}
+
+enum Pass {
+    /// The calls of the partition not parked yet, in `callRef` order.
+    Park { pending: BTreeSet<String>, tally: ParkTally },
+    /// The arming, and the commands the gate released behind it.
+    Arm { arming: Arming, then: Vec<ReplCommand> },
+}
+
+impl BulkReclaim {
+    /// Whether a pass has a batch to run.
+    pub(super) fn due(&self) -> bool {
+        self.pass.is_some()
+    }
+
+    /// Start the park pass of a `ReclaimAll`, or another once the pass
+    /// running ends.
+    pub(super) fn reclaim_all(&mut self, ctx: &RouterCtx, readmission: &mut ReadmissionGate) {
+        if self.pass.is_some() {
+            self.again = true;
+            return;
+        }
+        readmission.pass_starts();
+        let pending = reclaim::own_partition(ctx);
+        self.pass = Some(Pass::Park { pending, tally: ParkTally::start(ctx) });
+    }
+
+    /// Start the arming pass the gate released: the parked calls and the
+    /// `deferred` parks, then the commands `then`.
+    pub(super) fn arm(
+        &mut self,
+        ctx: &RouterCtx,
+        readmission: &mut ReadmissionGate,
+        parks: &DeferredParks,
+        deferred: Vec<String>,
+        then: Vec<ReplCommand>,
+    ) {
+        readmission.pass_starts();
+        let arming = Arming::start(ctx, deferred, parks.unarmed());
+        self.pass = Some(Pass::Arm { arming, then });
+    }
+
+    /// Run the next batch, then yield to the runtime. Returns the commands to
+    /// run now: those the gate released behind an arming that just ended.
+    pub(super) async fn step(
+        &mut self,
+        ctx: &Arc<RouterCtx>,
+        readmission: &mut ReadmissionGate,
+        parks: &mut DeferredParks,
+    ) -> Vec<ReplCommand> {
+        let then = match self.pass.take() {
+            None => Vec::new(),
+            Some(Pass::Park { mut pending, mut tally }) => {
+                for _ in 0..BATCH {
+                    let Some(call_ref) = pending.pop_first() else { break };
+                    if let Some(deferral) = reclaim::park_one(ctx, &call_ref, &mut tally).await {
+                        defer(deferral, readmission, parks);
+                    }
+                }
+                if pending.is_empty() {
+                    tally.report(ctx);
+                    self.parked(ctx, readmission, parks);
+                } else {
+                    self.pass = Some(Pass::Park { pending, tally });
+                }
+                Vec::new()
+            }
+            Some(Pass::Arm { mut arming, then }) => {
+                if arming.arm_batch(ctx, BATCH).await {
+                    after_arming(parks, arming.finish(ctx));
+                    readmission.pass_ends();
+                    self.next_pass(ctx, readmission);
+                    then
+                } else {
+                    self.pass = Some(Pass::Arm { arming, then });
+                    Vec::new()
+                }
+            }
+        };
+        tokio::task::yield_now().await;
+        then
+    }
+
+    /// Park the call `event` names now when the park pass has not taken it
+    /// yet, so the event meets it parked.
+    pub(super) async fn park_ahead(
+        &mut self,
+        ctx: &Arc<RouterCtx>,
+        event: &CallEvent,
+        readmission: &mut ReadmissionGate,
+        parks: &mut DeferredParks,
+    ) {
+        let Some(Pass::Park { pending, tally }) = &mut self.pass else { return };
+        let Some(call_ref) = super::resolve::call_named(ctx, event).await else { return };
+        if !pending.remove(&call_ref) {
+            return;
+        }
+        if let Some(deferral) = reclaim::park_one(ctx, &call_ref, tally).await {
+            defer(deferral, readmission, parks);
+        }
+    }
+
+    /// The park pass ended: its arming starts now when the gate is open and
+    /// holds nothing, else the gate holds it.
+    fn parked(
+        &mut self,
+        ctx: &RouterCtx,
+        readmission: &mut ReadmissionGate,
+        parks: &DeferredParks,
+    ) {
+        readmission.pass_ends();
+        match readmission.arm_now() {
+            Some(deferred) => self.arm(ctx, readmission, parks, deferred, Vec::new()),
+            None => self.next_pass(ctx, readmission),
+        }
+    }
+
+    /// Start the park pass a `ReclaimAll` taken meanwhile asked for.
+    fn next_pass(&mut self, ctx: &RouterCtx, readmission: &mut ReadmissionGate) {
+        if std::mem::take(&mut self.again) {
+            self.reclaim_all(ctx, readmission);
+        }
+    }
+}
+
+/// Note a park deferred to a turn of the call's own queue: ingress serves the
+/// call from its scanned body until its deferred arming ran, and the gate
+/// arms it with the rest.
+fn defer(deferral: Deferral, readmission: &mut ReadmissionGate, parks: &mut DeferredParks) {
+    let Deferral { call_ref, scanned } = deferral;
+    if let Some(call) = scanned {
+        parks.defer(call);
+    }
+    readmission.defer([call_ref]);
+}
+
+/// Note how an arming pass left each deferred call: its arming queued, or
+/// discarded by the call's released queue, the call ended and no longer
+/// deferred.
+fn after_arming(parks: &mut DeferredParks, arming: Vec<(String, bool)>) {
+    for (call_ref, queued) in arming {
+        if queued {
+            parks.arming(&call_ref);
+        } else {
+            parks.armed(&call_ref);
+        }
+    }
+}
