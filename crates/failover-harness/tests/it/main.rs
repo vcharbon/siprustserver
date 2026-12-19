@@ -180,6 +180,7 @@ mod turn_point_verbs;
 mod two_plane;
 mod unbacked_turns_write_nothing;
 mod undecided_call_settled_on_departure;
+mod undecided_copy_releases_its_admit;
 mod unheld_2xx_copies_bounded;
 mod unheld_response;
 mod verdict_meets_a_down_stream;
