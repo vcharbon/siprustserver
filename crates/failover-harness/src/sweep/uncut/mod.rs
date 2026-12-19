@@ -13,13 +13,13 @@
 //!   its call's BYE unless it is that BYE; a third copy differs;
 //! - a request crossing a BYE answered 481 by either side; when the BYE was
 //!   lost with the primary, the request carried out before the call ends,
-//!   the BYE's retransmission then drawing 481 ([`lost_bye`] bounds it);
+//!   the BYE's retransmission then drawing 481 (`lost_bye` bounds it);
 //! - the B2BUA's keepalive OPTIONS of a dialog shifted by a change of serving
 //!   node ([`keepalive_shift`](crate::keepalive_shift));
 //! - a CANCEL crossing the answer (RFC 3261 §9.1), widened by the detection
 //!   time of an unannounced kill, seen from either side: the callee is
 //!   answered and released, the caller answered and hanging up at once or
-//!   keeping its 487, the call's one CDR saying so ([`cancel_race`]);
+//!   keeping its 487, the call's one CDR saying so (`cancel_race`);
 //! - two CDRs of one incarnation, or none when the dead worker had not
 //!   published it.
 //!
@@ -28,7 +28,7 @@
 //! ([`differences_before`], the sweep's `service_deadline`).
 //!
 //! A party's transcript is every datagram delivered to it
-//! ([`observed`]), read as [`transcript`] does.
+//! (`observed`), read as `transcript` does.
 
 mod align;
 mod cancel_race;

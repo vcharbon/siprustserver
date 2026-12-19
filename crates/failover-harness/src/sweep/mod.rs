@@ -98,7 +98,7 @@ pub trait SweepShape: Send + Sync {
     /// The deadlines the call's services arm at the requests the B2BUA sends:
     /// none by default. One that fired between an unannounced kill and the
     /// takeover lifts the uncut comparison of its cell, and lets the call end
-    /// cleanly ([`service_deadline`]).
+    /// cleanly (`service_deadline`).
     fn service_deadlines(&self) -> Vec<ServiceDeadline> {
         Vec::new()
     }

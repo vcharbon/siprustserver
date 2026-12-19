@@ -78,7 +78,7 @@ pub struct CellReport {
     /// What the parties observed and the CDRs the call left.
     pub observed: Observed,
     /// The caller had heard no response when the incident struck: its call
-    /// was never accepted, and a new call fails fast ([`new_call`]).
+    /// was never accepted, and a new call fails fast (`new_call`).
     pub unaccepted: bool,
     /// How an unaccepted call broke the new-call rule; `None` when it held,
     /// or the call was accepted.
@@ -87,7 +87,7 @@ pub struct CellReport {
     /// report.
     pub entries: Vec<RecordedSipEntry>,
     /// When a service deadline of the shape expired between an unannounced
-    /// kill and the takeover ([`service_deadline`]): the cell is compared
+    /// kill and the takeover (`service_deadline`): the cell is compared
     /// with the uncut run only before that instant, and its parties' clean
     /// goal drop is owed. The strike's instant is the last datagram sent
     /// before it.
