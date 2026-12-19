@@ -714,18 +714,23 @@ base's hosted lane:
 - **Skips** what its system does not give. Naming no `b2bua-runner` part, the batch-spec states
   no `metrics`: the batch's end waits for no gauge and states no gate, and no cell has a
   `cleanup` line (§8, not requested); the case view marks its cleanup check `not requested`
-  there, never passed. Nothing of the rig answers `cleanup` on such a lane, so its
-  `[not_checked]` cannot name it. Where it binds its called endpoints at fixed addresses
+  there, never passed. Where it binds its called endpoints at fixed addresses
   (`[target.called] addresses`) and names no `b2bua-runner` part, its system routes each call
   there by its own configuration: the cell's lane block states `routes_itself`, and no dial
   carries `X-Api-Call`. With ports the OS places, every dial carries it, the one routing datum
   such a system can read; so does every dial of a lane naming the `b2bua-runner` part, the
-  base's runner started by hand, which routes on the header. A system whose call records the
-  rig does not read is stated in the lane's `[not_checked]` as any lane states the checks it
-  does not make (§8): `call-records = "<reason>"`. Each cell's `call-records` line reads
-  `not-checked` with that reason and decides nothing, and a pack marking the `call-records`
-  collector `required` does not refuse the lane's batch for it; a standing lane that leaves a
-  `required` collector unwired and states nothing is refused as a managed one is.
+  base's runner started by hand, which routes on the header. The lane's `[not_checked]` names
+  only a check a collector, a judge or an in-process gate of the pack's rig answers (§8); a
+  name nothing of it answers refuses the lane at load (`not_checked.<name>: no collector,
+  judge or in-process gate of the rig answers <name>`). So on a pack that defines a
+  `call-records` collector, a system whose call records the rig does not read is stated there:
+  `call-records = "<reason>"`. Each cell's `call-records` line then reads `not-checked` with
+  that reason and decides nothing, and a pack marking the collector `required` does not refuse
+  the lane's batch for it; a standing lane that leaves a `required` collector unwired and states
+  nothing is refused as a managed one is. On a pack that defines no `call-records` collector,
+  and on a lane naming no `b2bua-runner` part for `cleanup`, the lane states nothing: its cells
+  carry no line of the check, the claim is not judged, and no line says so. That is the limit
+  of such a lane.
 - **Probes** its system before any call: where its ingress, or its called side where apart, is
   an address of this host and nothing is bound there, the batch is refused naming the address
   and the lane's `up`. An address is this host's as the loopback preflight decides it: a

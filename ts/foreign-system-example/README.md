@@ -108,9 +108,12 @@ the lane as the campaign run reads it, the cases, and holds FreeSWITCH's configu
 ## What the rig does not do here
 
 - It starts, stops and restarts nothing: the lane is `standing`, and it names no runner part.
-- It reads no gauge and no call record of the system: the lane names no runner part and the pack
-  defines no `call-records` collector, so no cell has a `cleanup` or a `call-records` line, and
-  the lane's `[not_checked]` (ADR-0060 appendix §11) has nothing of the rig to name.
+- It reads no gauge and no call record of the system. A lane's `[not_checked]` names only a check
+  a collector, a judge or an in-process gate of the pack's rig answers (ADR-0060 appendix §11),
+  and nothing of this pack answers `cleanup` or `call-records`: the lane names no runner part
+  and the pack defines no `call-records` collector. So the lane states nothing, its cells carry
+  no `cleanup` and no `call-records` line, those claims are not judged, and no line says so:
+  that is the limit of this lane.
 - It sends no `X-Api-Call`: FreeSWITCH routes each call by its own dialplan.
 - It ties no log line to its call: a cell's log is what docker logged of the container over the
   cell's time window, from its start to a second past its end, so it carries whatever else the
