@@ -198,6 +198,7 @@ mod undecided_call_settled_on_departure;
 mod undecided_copy_releases_its_admit;
 mod unheld_2xx_copies_bounded;
 mod unheld_response;
+mod unwritten_invite_of_a_dead_primary;
 mod verdict_meets_a_down_stream;
 mod via_lb_retarget_glare;
 mod whole_process_freeze;
