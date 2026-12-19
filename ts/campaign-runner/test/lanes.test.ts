@@ -1,12 +1,25 @@
 /**
  * A run's lanes under the pack's id prefix: a lane named by its id or its
  * short form, a list of them read or refused, the campaign it takes them from,
- * and the simulated lane's pacing and endpoints.
+ * the simulated lane's pacing and endpoints, and a declared one's on its fabric.
  */
 import { LaneCatalog, LaneView } from "@sip/rig"
 import { describe, expect, it } from "vitest"
 import { campaignRunOf } from "../src/campaign-run.js"
-import { catalogLane, endpointAddresses, everyLane, laneNamed, lanesIn, lanesOf, pacingOf, refusalOf, resolve, unbuiltOf, unplacedOf } from "../src/lanes.js"
+import {
+  catalogLane,
+  endpointAddresses,
+  everyLane,
+  laneNamed,
+  lanesIn,
+  lanesOf,
+  pacingOf,
+  refusalOf,
+  resolve,
+  timingToleranceOf,
+  unbuiltOf,
+  unplacedOf
+} from "../src/lanes.js"
 
 const PREFIX = "pack-"
 const SIM = LaneView.simulatedBuiltIn("pack-sim", {})
@@ -50,7 +63,29 @@ describe("a run's lanes under the pack's prefix", () => {
 
   it("run the simulated lane's cells four at once on the document's own endpoints", () => {
     expect(pacingOf(SIM)).toEqual({ concurrency: 4 })
+    expect(timingToleranceOf(SIM)).toBe(20)
     expect(endpointAddresses(SIM, { endpoints: ["alice"], called: [] })).toEqual({})
+  })
+})
+
+describe("a declared simulated lane laying out its fabric", () => {
+  const FAKE: LaneView.Simulated = {
+    ...LaneView.simulatedBuiltIn("pack-fake", {}),
+    declared: true,
+    fabric: { ingress: "192.0.2.10:5060", caller_host: "192.0.2.1", called: { kind: "fixed", addresses: ["192.0.2.3:5062"] } },
+    campaign: { concurrency: 8, starts_per_second: 0, timing_tolerance_ms: 30 }
+  }
+
+  it("runs its cells at its campaign pace and tolerance", () => {
+    expect(pacingOf(FAKE)).toEqual({ concurrency: 8 })
+    expect(timingToleranceOf(FAKE)).toBe(30)
+  })
+
+  it("places its endpoints on its fabric as a hosted lane does, its fixed called addresses no bar to cells at once", () => {
+    const cell = { ref: "cases/c", endpoints: ["alice", "bob"], called: ["bob"] }
+    expect(endpointAddresses(FAKE, cell)).toEqual({ alice: "192.0.2.1:0", bob: "192.0.2.3:5062" })
+    expect(unplacedOf(FAKE, cell)).toBeUndefined()
+    expect(unplacedOf(FAKE, { ...cell, called: ["bob", "carol"] })).toContain("binds 1 called endpoint(s) at fixed addresses")
   })
 })
 

@@ -576,8 +576,12 @@ restart-worker = "restart-worker-compose"
 ```
 
 The target is an ordered chain of elements, the rig's endpoints at its two ends. A real lane's
-element states an address per side, a simulated lane's none (its element runs in process; a
-simulated lane stating no `[target]` is one element in process that carries no media). The
+element states an address per side. A simulated lane's element runs in process: it states
+none, its endpoints binding at their document's addresses, or it lays out each cell's simulated
+fabric with every address a real lane states, held to the same rules but one: each cell runs on
+a fabric of its own, so fixed called addresses hold no cell back, and a `[correlation]` is
+refused there. The replay places an endpoint stated at port 0 on its fabric. A simulated lane
+stating no `[target]` is one element in process that carries no media. The
 called endpoints of a case are those its calls dial and that place no call, in the order
 dialled; every other endpoint is at the caller end. Fixed called addresses let a target whose
 configuration names its peers be given them before it starts; a lane stating them is driven by
@@ -854,6 +858,14 @@ collector or pre-check: the lane says so, and the details show it.
 | its simulated system under test | per cell on a simulated lane |
 | in-process verifications | at a cell's end and at a batch's drain; each answers lines |
 | exports and keys | at a cell's end and at a batch's drain |
+
+A product builds its own replay binary over `pivot_replay::cli`, registering each simulated
+system under the id of its lane; the base's binary registers the plain one under the built-in
+lane's. Beside the built-in lane a pack declares simulated lanes of its own, each a lane file on
+the simulated clock (`lane-view.ts` `declaredOf`): its run-spec names it, the binary runs the
+system registered under that name and refuses a name it registers none under; it states its own
+timers, order and `[pacing.campaign]`, never a known bug or another pacing knob. The pack ships
+its binary in its image and names it to the base's runs (`REPLAY_BIN`).
 
 How a managed lane stands its system under test stays a module of the pack's deployment.
 With nothing registered, the base hosts a real lane itself (`ts/siprig` `base-hosted-lane.ts`):

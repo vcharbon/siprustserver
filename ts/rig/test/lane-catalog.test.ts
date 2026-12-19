@@ -1,8 +1,9 @@
 /**
  * The lane catalog over a pack's reading: the built-in simulated lane stands
  * first, read from its own file where one stands; each hosted lane's view is
- * what its file states, sorted by order then id; a key the simulated lane's
- * in-process SUT fixes, a second simulated lane, an unknown known bug and the
+ * what its file states, sorted by order then id, a simulated lane the pack
+ * declares among them; a key the built-in lane's in-process SUT fixes, a
+ * known bug or a pacing knob on a declared one, an unknown known bug and the
  * reading's own refusal each refuse the catalog; and the lanes of one job
  * group by the shared parts they name.
  */
@@ -154,13 +155,38 @@ describe("the lane catalog", () => {
     expect(sim.capabilities.has("records-readable")).toBe(false)
   })
 
+  it("reads a simulated lane a pack declares beside the built-in one: its timers, order, campaign pace and fabric", async () => {
+    const reads: Array<string> = []
+    const fabric = `[[target.chain]]\nname = "b2bua"\ncaller_side = "192.0.2.10:5060"\ncalled_side = "192.0.2.11:5060"\nmedia = false\n` +
+      `call_id = "replaced"\n[target.caller]\nhost = "192.0.2.1"\n[target.called]\naddresses = ["192.0.2.20:5060"]\n`
+    const catalog = await catalogOf({
+      "lanes/fake.toml": SIMULATED(
+        `order = 1\n[timers]\nkeepalive_ms = 1000\n[pacing.campaign]\nconcurrency = 4\nstarts_per_second = 0\ntiming_tolerance_ms = 20\n${fabric}`
+      ),
+      "lanes/a.toml": HOSTED("none", "order = 2")
+    }, reads)
+    expect(reads).toEqual(["fake", "sim"])
+    expect(catalog.lanes.map((lane) => [lane.id, lane.kind])).toEqual([["sim", "simulated"], ["fake", "simulated"], ["a", "hosted"]])
+    const fake = LaneCatalog.find(catalog, "fake")!
+    expect(fake).toMatchObject({
+      kind: "simulated",
+      declared: true,
+      timers: { keepalive_ms: 1000 },
+      campaign: { concurrency: 4, starts_per_second: 0, timing_tolerance_ms: 20 },
+      fabric: { ingress: "192.0.2.10:5060", caller_host: "192.0.2.1", called: { kind: "fixed", addresses: ["192.0.2.20:5060"] } }
+    })
+    expect(LaneView.calledSideApart(fake.chain)).toBe("192.0.2.11:5060")
+    expect(LaneCatalog.find(catalog, "sim")!).not.toHaveProperty("declared")
+  })
+
   const refusals: ReadonlyArray<readonly [string, Readonly<Record<string, Entry>>, RegExp]> = [
     ["the built-in lane's id on a hosted lane", { "lanes/sim.toml": HOSTED("served") }, /sim\.toml: sim is the built-in lane: its clock is simulated$/],
     ["the built-in lane's file stating its SUT's timers", { "lanes/sim.toml": SIMULATED("[timers]\nkeepalive_ms = 1") }, /sim\.toml: timers: sim is the built-in lane, its SUT the in-process worker$/],
     ["the built-in lane's file stating a pacing", { "lanes/sim.toml": SIMULATED("[pacing]\nconcurrency = 1") }, /sim\.toml: pacing: sim is the built-in lane/],
     ["the built-in lane's file stating known bugs", { "lanes/sim.toml": SIMULATED(`known_bugs = ["provisional-rewrite-not-applied"]`) }, /sim\.toml: known_bugs: sim is the built-in lane/],
     ["the built-in lane's file stating an order", { "lanes/sim.toml": SIMULATED("order = 1") }, /sim\.toml: order: sim is the built-in lane/],
-    ["a simulated lane other than the built-in one", { "lanes/x.toml": SIMULATED() }, /x\.toml: clock: the one simulated lane is the built-in sim$/],
+    ["a declared simulated lane stating known bugs", { "lanes/x.toml": SIMULATED(`known_bugs = ["provisional-rewrite-not-applied"]`) }, /x\.toml: known_bugs: a declared simulated lane waives no failure of its system$/],
+    ["a declared simulated lane stating a pacing knob", { "lanes/x.toml": SIMULATED("[pacing]\nconcurrency = 1") }, /x\.toml: pacing\.concurrency: a declared simulated lane states its campaign pace alone/],
     ["a known bug nobody defines", { "lanes/x.toml": HOSTED("served", `known_bugs = ["typo"]`) }, /x\.toml: known_bugs\..*Expected "provisional-rewrite-not-applied"$/],
     ["a lane file that is no TOML", { "lanes/x.toml": "sip = \n" }, /x\.toml: not TOML/],
     ["the pack's reading of a hosted lane", { "lanes/x.toml": HOSTED("served", `description = "refused"`) }, /^refused by the pack$/]

@@ -4,7 +4,8 @@
  * (`[target]`), an ordered chain of elements, each with an address per side on
  * a real lane, whether media crosses it and how a call's legs are joined
  * across it, and on a real lane where the rig's endpoints bind at the chain's
- * two ends; on a real lane its SIP lifecycle (`[sip]`) and backend
+ * two ends (a simulated lane may state those addresses too, laying out each
+ * cell's simulated fabric); on a real lane its SIP lifecycle (`[sip]`) and backend
  * (`[backend]`); its pacing, how its cells are told apart on fixed called
  * addresses (`[correlation]`), its
  * system's timers a case names, the failures it waives, the differences its
@@ -100,9 +101,9 @@ export type CallIdRule = (typeof CALL_ID_RULES)[number]
 export const Element = Schema.Struct({
   /** The element in one word, for a reader of a result. */
   name: Name,
-  /** Where it takes SIP from the caller's side; stated on a real lane, none on a simulated one. */
+  /** Where it takes SIP from the caller's side; stated on a real lane, and on a simulated one laying out its cells' fabric. */
   caller_side: Schema.optionalKey(HostPort),
-  /** Where it takes SIP from the called side; stated on a real lane, none on a simulated one. */
+  /** Where it takes SIP from the called side; stated on a real lane, and on a simulated one laying out its cells' fabric. */
   called_side: Schema.optionalKey(HostPort),
   /** Whether a call's media crosses it. */
   media: Schema.Boolean,
@@ -123,7 +124,7 @@ const CalledEnd = Schema.Struct({
   addresses: Schema.optionalKey(Schema.NonEmptyArray(HostPort))
 })
 
-/** The lane's target (`[target]`): its ordered chain of elements and, on a real lane, where the rig's endpoints bind at its two ends. */
+/** The lane's target (`[target]`): its ordered chain of elements and, on a real lane or a simulated one laying out its fabric, where the rig's endpoints bind at its two ends. */
 const Target = Schema.Struct({
   chain: Schema.NonEmptyArray(Element),
   caller: Schema.optionalKey(CallerEnd),
@@ -258,12 +259,43 @@ const decode = decoderOf(LaneShape)
 /** The concurrency a lane binding its called endpoints at fixed addresses and stating no `[correlation]` takes: one cell at a time holds them. */
 export const FIXED_CONCURRENCY = 1
 
-/** The rules of a simulated lane's `[target]`: its element runs in process, its endpoints at their document's addresses. */
-const simulatedTargetOf = (target: NonNullable<LaneFile["target"]>): string | undefined => {
-  if (target.caller !== undefined) return "target.caller: a simulated lane's endpoints bind at their document's addresses"
-  if (target.called !== undefined) return "target.called: a simulated lane's endpoints bind at their document's addresses"
-  const at = target.chain.findIndex((element) => element.caller_side !== undefined || element.called_side !== undefined)
-  return at < 0 ? undefined : `target.chain[${at}]: a simulated lane's element runs in process, at no address`
+/** Whether `target` states an address: a side of one of its elements, or where the endpoints bind at either end. */
+const statesAddresses = (target: NonNullable<LaneFile["target"]>): boolean =>
+  target.caller !== undefined || target.called !== undefined ||
+  target.chain.some((element) => element.caller_side !== undefined || element.called_side !== undefined)
+
+/**
+ * The rules of a simulated lane's `[target]`: its element runs in process,
+ * its endpoints at their document's addresses where the target states no
+ * address; where it states one, each cell's simulated fabric is laid out as
+ * a real lane's addresses are (an address per side of each element, both
+ * ends stated, fixed called addresses distinct and bindable), each cell on
+ * a fabric of its own, so any number of cells hold the fixed addresses at
+ * once.
+ */
+const simulatedTargetOf = (target: NonNullable<LaneFile["target"]>): string | undefined =>
+  statesAddresses(target) ? addressesOf(target, "simulated") : undefined
+
+/**
+ * The address rules of `target` on a lane of clock `clock`: an address per
+ * side of each element, both ends stated, one of the called end's host and
+ * addresses, the fixed called addresses distinct and bindable.
+ */
+const addressesOf = (target: NonNullable<LaneFile["target"]>, clock: Clock): string | undefined => {
+  const at = target.chain.findIndex((element) => element.caller_side === undefined || element.called_side === undefined)
+  if (at >= 0) return `target.chain[${at}]: a ${clock} lane's element states its caller_side and its called_side`
+  if (target.caller === undefined) return `target.caller: a ${clock} lane states where its caller endpoints bind`
+  const called = target.called
+  if (called === undefined) return `target.called: a ${clock} lane states where its called endpoints bind`
+  if ((called.host === undefined) === (called.addresses === undefined)) return "target.called: states one of host and addresses"
+  const addresses: ReadonlyArray<string> = called.addresses ?? []
+  const twice = addresses.find((address, i) => addresses.indexOf(address) !== i)
+  if (twice !== undefined) return `target.called.addresses: ${twice} stands twice: each called endpoint binds an address of its own`
+  for (const address of addresses) {
+    const unbindable = unbindableOf(address, target.chain)
+    if (unbindable !== undefined) return `target.called.addresses: ${unbindable}`
+  }
+  return undefined
 }
 
 /**
@@ -290,19 +322,9 @@ const unbindableOf = (address: string, chain: ReadonlyArray<Element>): string | 
 const realTargetOf = (lane: LaneFile): string | undefined => {
   const target = lane.target
   if (target === undefined) return "target: a real lane states its target: its chain of elements, an address per side each, and where the rig's endpoints bind at its two ends"
-  const at = target.chain.findIndex((element) => element.caller_side === undefined || element.called_side === undefined)
-  if (at >= 0) return `target.chain[${at}]: a real lane's element states its caller_side and its called_side`
-  if (target.caller === undefined) return "target.caller: a real lane states where its caller endpoints bind"
-  const called = target.called
-  if (called === undefined) return "target.called: a real lane states where its called endpoints bind"
-  if ((called.host === undefined) === (called.addresses === undefined)) return "target.called: states one of host and addresses"
-  const addresses: ReadonlyArray<string> = called.addresses ?? []
-  const twice = addresses.find((address, i) => addresses.indexOf(address) !== i)
-  if (twice !== undefined) return `target.called.addresses: ${twice} stands twice: each called endpoint binds an address of its own`
-  for (const address of addresses) {
-    const unbindable = unbindableOf(address, target.chain)
-    if (unbindable !== undefined) return `target.called.addresses: ${unbindable}`
-  }
+  const stated = addressesOf(target, "real")
+  if (stated !== undefined) return stated
+  const addresses: ReadonlyArray<string> = target.called?.addresses ?? []
   if (addresses.length === 0) return undefined
   if (lane.sip?.exclusive === false) {
     return "sip.exclusive: a lane binding its called endpoints at fixed addresses is driven by one invocation at a time: state none, or true"
@@ -341,6 +363,9 @@ const correlationOf = (lane: LaneFile): string | undefined => {
 
 /** The rules a shape cannot state. */
 const meaningOf = (lane: LaneFile): string | undefined => {
+  if (lane.clock === "simulated" && lane.correlation !== undefined) {
+    return "correlation: a simulated lane runs each cell on a fabric of its own, where no other cell's call arrives"
+  }
   const correlation = correlationOf(lane)
   if (correlation !== undefined) return correlation
   if (lane.clock === "simulated") {

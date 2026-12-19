@@ -13,7 +13,9 @@
  * by side, but where the lane fixes its called addresses, which it runs one
  * cell at a time (`@sip/rig` `Lane.FIXED_CONCURRENCY`) unless it states a
  * `[correlation]`: then its cells share those addresses on the batch's one
- * multiplexer, side by side.
+ * multiplexer, side by side. A simulated lane laying out its cells' fabric
+ * places their endpoints as a hosted lane does, each cell on a fabric of its
+ * own, so its fixed called addresses hold no cell back.
  */
 import { Capability, LaneCatalog, LaneView } from "@sip/rig"
 import * as Results from "@sip/store/campaign-results"
@@ -82,25 +84,36 @@ const SIMULATED_TOLERANCE_MS = 20
 const campaignOf = (found: LaneView.Hosted) => found.sip.campaign ?? DEFAULT_CAMPAIGN
 
 /**
+ * Where `found` binds its endpoints: a hosted lane's SIP target, a simulated
+ * lane's fabric where it lays one out; none on a simulated lane binding them
+ * at their document's addresses.
+ */
+const placementOf = (found: LaneView.View): LaneView.Fabric | undefined => (found.kind === "simulated" ? found.fabric : found.sip)
+
+/**
  * How far a timer-anchored dwell may land from the document's value (ms): the
  * SIP target's `campaign.timing_tolerance_ms`, just above the deviation
- * measured on its SUT.
+ * measured on its SUT; a simulated lane's own where it states a campaign pace.
  */
 export const timingToleranceOf = (found: LaneView.View): number =>
-  found.kind === "simulated" ? SIMULATED_TOLERANCE_MS : campaignOf(found).timing_tolerance_ms
+  found.kind === "simulated"
+    ? found.campaign?.timing_tolerance_ms ?? SIMULATED_TOLERANCE_MS
+    : campaignOf(found).timing_tolerance_ms
 
 /**
  * The endpoint rebinding of a cell's run-spec on `found`: the document's own
- * on the simulated lane; on a hosted one each endpoint at the chain's caller
- * end at port 0 on its `caller_host`, and each called endpoint at port 0 on
- * the called end's host, or the n-th at the n-th of its fixed addresses.
+ * on a simulated lane laying out no fabric; elsewhere each endpoint at the
+ * chain's caller end at port 0 on its `caller_host`, and each called endpoint
+ * at port 0 on the called end's host, or the n-th at the n-th of its fixed
+ * addresses (on a simulated fabric, port 0 is placed by the replay).
  */
 export const endpointAddresses = (
   found: LaneView.View,
   cell: Pick<Cell, "endpoints" | "called">
 ): Readonly<Record<string, string>> => {
-  if (found.kind === "simulated") return {}
-  const { caller_host, called } = found.sip
+  const placement = placementOf(found)
+  if (placement === undefined) return {}
+  const { caller_host, called } = placement
   const calledAt = (n: number) => (called.kind === "host" ? `${called.host}:0` : called.addresses[n])
   return Object.fromEntries(cell.endpoints.map((id) => {
     const n = cell.called.indexOf(id)
@@ -118,19 +131,20 @@ export const endpointAddresses = (
  * fixes addresses for.
  */
 export const unplacedOf = (found: LaneView.View, cell: Pick<Cell, "ref" | "called" | "dialledCallers">): string | undefined => {
-  if (found.kind === "simulated") return undefined
+  const placement = placementOf(found)
+  if (placement === undefined) return undefined
   const both = cell.dialledCallers ?? []
   const calledSide = LaneView.calledSideApart(found.chain)
   if (both.length > 0 && calledSide !== undefined) {
     return `${Results.NOT_RUNNABLE}: ${found.id} takes its called side at ${calledSide}, an address of its own, and the case ${cell.ref} dials ` +
       `${both.join(", ")}, which also place(s) a call and so bind(s) at the caller end`
   }
-  if (found.sip.called.kind === "host") return undefined
+  if (placement.called.kind === "host") return undefined
   if (both.length > 0) {
     return `${Results.NOT_RUNNABLE}: ${found.id} binds its called endpoints at fixed addresses, and the case ${cell.ref} dials ` +
       `${both.join(", ")}, which also place(s) a call and so bind(s) at the caller end`
   }
-  const fixed = found.sip.called.addresses.length
+  const fixed = placement.called.addresses.length
   return cell.called.length <= fixed
     ? undefined
     : `${Results.NOT_RUNNABLE}: ${found.id} binds ${fixed} called endpoint(s) at fixed addresses, and the case ${cell.ref} dials ${cell.called.length}`
@@ -145,9 +159,13 @@ export const unbuiltOf = (found: LaneView.View): string | undefined => {
       "the rig runs a chain of one; joining a call's legs across several elements is not built"
 }
 
-/** How fast `found` runs its cells: the simulated lane one process per cell, a hosted one at its SIP target's campaign pace. */
+/**
+ * How fast `found` runs its cells: a simulated lane one process per cell, at
+ * its campaign pace where it states one, a hosted one at its SIP target's.
+ */
 export const pacingOf = (found: LaneView.View): Pacing => {
-  if (found.kind === "simulated") return SIMULATED_PACING
-  const { concurrency, starts_per_second } = campaignOf(found)
+  const campaign = found.kind === "simulated" ? found.campaign : campaignOf(found)
+  if (campaign === undefined) return SIMULATED_PACING
+  const { concurrency, starts_per_second } = campaign
   return starts_per_second > 0 ? { concurrency, startIntervalMs: 1000 / starts_per_second } : { concurrency }
 }

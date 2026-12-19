@@ -1,6 +1,7 @@
 /**
  * The lane block of a cell's run-spec: the simulated lane names its egress
- * alone; a hosted lane its ingress and egress, its called side where its
+ * alone; a declared simulated lane its name too, and where it lays out its
+ * fabric its sides there and the `rewrite` SDP plane; a hosted lane its ingress and egress, its called side where its
  * element takes it at an address of its own (a lane of one address names
  * none, its block pinned byte for byte), and, where its target carries
  * media, the `rewrite` SDP plane for every cell and shape-mode media for a
@@ -36,6 +37,20 @@ const hosted = (media: boolean, calledSide = "192.0.2.10:5060"): LaneView.View =
 describe("a cell's lane block", () => {
   it("names the simulated lane's egress alone, a cell asking for media included", () => {
     expect(laneBlockOf(LaneView.simulatedBuiltIn("sim", {}), MEDIA)).toEqual({ kind: "simulated", egress_endpoint: "bob" })
+  })
+
+  it("names a declared simulated lane, and where it lays out its fabric its sides there, every description rewritten", () => {
+    const declared: LaneView.Simulated = { ...LaneView.simulatedBuiltIn("fake", {}), declared: true }
+    expect(laneBlockOf(declared, SIGNALLING)).toEqual({ kind: "simulated", name: "fake", egress_endpoint: "bob" })
+    const element = { name: "b2bua", caller_side: "192.0.2.10:5060", called_side: "192.0.2.11:5060", media: false, call_id: "replaced" as const }
+    const laidOut: LaneView.Simulated = {
+      ...declared,
+      chain: { elements: [element], media: false },
+      fabric: { ingress: "192.0.2.10:5060", caller_host: "192.0.2.1", called: { kind: "fixed", addresses: ["192.0.2.3:5062"] } }
+    }
+    expect(JSON.stringify(laneBlockOf(laidOut, SIGNALLING))).toBe(
+      `{"kind":"simulated","name":"fake","ingress":"192.0.2.10:5060","called_side":"192.0.2.11:5060","egress_endpoint":"bob","sdp":"rewrite"}`
+    )
   })
 
   it("rides the descriptions as stored and plays no media on a hosted lane whose target carries none", () => {

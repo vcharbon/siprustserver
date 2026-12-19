@@ -75,6 +75,10 @@ const REAL = (mode: string, extra = "", called?: string): string =>
 
 const SIMULATED = (extra = ""): string => `schema = "lane.v1"\nclock = "simulated"\n${extra}\n`
 
+/** A simulated lane's `[target]` laying out its whole fabric: two sides, the caller host, two fixed called addresses. */
+const FABRIC = `[[target.chain]]\nname = "b2bua"\ncaller_side = "192.0.2.10:5060"\ncalled_side = "192.0.2.11:5060"\nmedia = false\ncall_id = "replaced"\n` +
+  `[target.caller]\nhost = "192.0.2.1"\n[target.called]\naddresses = ["192.0.2.20:5060", "192.0.2.21:5060"]\n`
+
 const STORE_A = `address = "192.0.2.20:6379"\nmode = "append"\n[reader]\nuser = "reader"\n`
 
 const loaded = (dir: string, env: Readonly<Record<string, string>> = {}, inProcess: ReadonlyArray<string> = []) =>
@@ -298,7 +302,7 @@ describe("the lanes of a root", () => {
     )
   })
 
-  it("refuses a real lane's target that leaves an address unstated, and a simulated one stating where its endpoints bind", async () => {
+  it("refuses a real lane's target that leaves an address unstated, and a simulated one laying out part of its fabric", async () => {
     const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
     const noTarget = REAL("none").replace(TARGET(), "")
     expect(await reasonOf(noTarget)).toMatch(/^target: a real lane states its target/)
@@ -315,9 +319,20 @@ describe("the lanes of a root", () => {
       "target.called.addresses: 192.0.2.2:5062 stands twice: each called endpoint binds an address of its own"
     )
     expect(await reasonOf(SIMULATED(`[target.caller]\nhost = "192.0.2.1"\n[[target.chain]]\nname = "b2bua"\nmedia = false\ncall_id = "kept"`)))
-      .toBe("target.caller: a simulated lane's endpoints bind at their document's addresses")
+      .toBe("target.chain[0]: a simulated lane's element states its caller_side and its called_side")
     expect(await reasonOf(SIMULATED(`[[target.chain]]\nname = "b2bua"\ncaller_side = "192.0.2.10:5060"\nmedia = false\ncall_id = "kept"`)))
-      .toBe("target.chain[0]: a simulated lane's element runs in process, at no address")
+      .toBe("target.chain[0]: a simulated lane's element states its caller_side and its called_side")
+    expect(await reasonOf(SIMULATED(FABRIC.replace(`[target.called]\naddresses = ["192.0.2.20:5060", "192.0.2.21:5060"]\n`, ""))))
+      .toBe("target.called: a simulated lane states where its called endpoints bind")
+  })
+
+  it("takes a simulated lane laying out its whole fabric, its fixed called addresses held by any number of cells, and refuses a correlation there", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    expect(await reasonOf(SIMULATED(FABRIC))).toBeUndefined()
+    expect(await reasonOf(SIMULATED(`${FABRIC}[pacing.campaign]\nconcurrency = 4\nstarts_per_second = 0\ntiming_tolerance_ms = 20\n`)))
+      .toBeUndefined()
+    expect(await reasonOf(SIMULATED(`${FABRIC}[correlation]\nstrategy = "to-user"\n`)))
+      .toBe("correlation: a simulated lane runs each cell on a fabric of its own, where no other cell's call arrives")
   })
 
   it("holds fixed called addresses one cell at a time", async () => {
