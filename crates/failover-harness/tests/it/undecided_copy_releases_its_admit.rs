@@ -15,9 +15,9 @@
 //!
 //! The copy may have been admitted, so it releases the call's key when it ends,
 //! not the lease (here an hour long, so only a release frees the set). The
-//! release is keyed by the call: a second one, the restarted primary's reclaim
-//! of the ended copy, frees nothing more, each id carrying a witness hold a
-//! surplus release would take.
+//! release is keyed by the call: a second one, the departure's discharge of the
+//! ended copy, frees nothing more, each id carrying a witness hold a surplus
+//! release would take.
 //!
 //! Timing axes: the primary dies with its decision turn held where its write
 //! is logged, nothing of it sent; the copy ends past the start bound, by the
@@ -161,24 +161,15 @@ async fn an_undecided_copy_ended_on_the_departure_releases_the_admit_its_primary
 
 /// The proxy reads the primary dead past the start bound and the silent stream
 /// confirms it: the backup takes the call over, refuses the caller the bare
-/// 503, defers the CDR to the primary and releases the key at once. The primary
-/// restarts and reclaims the ended call: the one CDR, and a second release of
-/// the key, which frees nothing more.
+/// 503, defers the CDR to the primary and releases the key at once. The
+/// primary's departure then discharges the ended copy: the one CDR, and a
+/// second release of the key, which frees nothing more.
 #[tokio::test(start_paused = true)]
-async fn an_undecided_copy_ended_on_the_dead_verdict_releases_once_and_the_reclaim_frees_nothing() {
+async fn an_undecided_copy_ended_on_the_dead_verdict_releases_once_and_the_departure_frees_nothing()
+{
     let name = "undecided-copy-release-on-the-verdict";
-    let Killed {
-        mut fh,
-        alice,
-        bob,
-        rig,
-        proxy,
-        mut primary,
-        backup,
-        call_ref,
-        mut call,
-        received,
-    } = admitted_then_killed(name).await;
+    let Killed { mut fh, alice, bob, rig, proxy, primary, backup, call_ref, mut call, received } =
+        admitted_then_killed(name).await;
     advance_to(&fh, received, ENDS_AT).await;
     fh.mark(PRIMARY, None, "verdict", "the proxy reads it dead, its endpoint stays");
     proxy.set_health(PRIMARY, WorkerHealth::Dead);
@@ -192,35 +183,27 @@ async fn an_undecided_copy_ended_on_the_dead_verdict_releases_once_and_the_recla
     let released_at_the_end = rig.store.stats().releases_total;
     assert_eq!(released_at_the_end, 1, "one release");
 
-    let new_addr = primary.reboot().await;
-    for _ in 0..40 {
-        fh.advance(Duration::from_millis(500)).await;
-        if primary.is_ready() {
-            break;
-        }
-    }
-    assert!(primary.is_ready(), "the restarted primary re-hydrated from the backup");
-    proxy.set_address(PRIMARY, new_addr);
-    fh.note_worker_rebound(PRIMARY, new_addr);
-    proxy.set_health(PRIMARY, WorkerHealth::Alive);
-    let reclaimed = fh
+    fh.mark(PRIMARY, None, "departure", "the dead primary's endpoint leaves");
+    fh.depart(PRIMARY);
+    let discharged = fh
         .settle_terminal(async || {
-            total_cdrs_for(&[&primary], &call_ref) == 1
-                && !primary.holds_any_trace(&call_ref).await
+            total_cdrs_for(&[&backup], &call_ref) == 1
+                && backup.memory_clean()
                 && !backup.holds_any_trace(&call_ref).await
         })
         .await;
-    assert!(reclaimed, "the reclaim discharged the ended copy on the primary");
+    assert!(discharged, "the departure's sweep discharged the ended copy");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(
         rig.store.stats().releases_total,
         released_at_the_end + 1,
-        "the reclaim releases the key again"
+        "the discharge releases the key again"
     );
     assert_eq!(rig.holds(), [0, 0, 0], "which frees nothing more: the witnesses are intact");
-    assert_eq!(total_cdrs_for(&[&backup], &call_ref), 0, "the backup writes none");
+    assert_eq!(rig.store.stats().lease_expired_calls, 0, "no lease lapsed");
     assert!(!fh.sip_entries().iter().any(|e| e.to == bob.addr()), "the callee is never dialled");
     rig.release_witnesses();
-    assert_call_fully_over(&[&primary, &backup], &call_ref, &rig.store).await;
+    assert_call_fully_over(&[&backup], &call_ref, &rig.store).await;
     fh.assert_sip_rfc_clean(name);
+    drop((primary, proxy));
 }
