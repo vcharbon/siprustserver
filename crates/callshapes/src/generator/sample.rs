@@ -16,7 +16,7 @@ use super::{
 /// dimensions, and every transfer value with every other dimension's value.
 pub fn sample() -> Vec<Cell> {
     let legal = compatible_cells();
-    let mut cover = Cover::of(&legal);
+    let mut cover = Cover::of(legal);
     let first = legal
         .iter()
         .position(|c| *c == CALLEE_EARLY_UPDATES_THEN_REINVITE)
