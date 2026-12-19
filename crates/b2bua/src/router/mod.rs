@@ -14,7 +14,8 @@
 //! async-HTTP folds, `materialise` the one path a stored replica takes to
 //! become the live copy this node serves (takeover or reclaim), `departure`
 //! the takeover of a departed peer's in-flight calls, `survivor_refresh` the
-//! limiter refresh of a gone primary's calls, `undecided` the end of
+//! limiter refresh of a gone primary's calls, `buried_release` the limiter
+//! release of the calls it removed just before it went, `undecided` the end of
 //! a call materialised before its routing decision, `quiesced` the
 //! self-release turn of a takeover copy, `stand_down` the turn that releases a
 //! takeover copy on its primary's write, `dropped_on_delete` the turn that
@@ -34,6 +35,7 @@ mod admit;
 #[cfg(test)]
 mod answer_deadline_tests;
 mod bulk_reclaim;
+mod buried_release;
 mod callout_requests;
 mod callouts;
 #[cfg(test)]
@@ -369,6 +371,12 @@ pub enum ReplCommand {
     /// real stop. Its calls this node backs up with an INVITE transaction to
     /// serve are taken over at once (`departure`, ADR-0047). Sent once per stop.
     PeerDeparted(String),
+    /// The Backup flow from `peer`, resumed from a position of one
+    /// incarnation, heard a later one at `heard_at_ms` on the store's clock,
+    /// before applying anything of it: the process it streamed from is gone,
+    /// and with it the releases that process queued (`buried_release`). Sent
+    /// at most once per stream.
+    PeerRestarted { peer: String, heard_at_ms: i64 },
     /// The first `Noop` of a Reclaim stream from `peer`, behind every command
     /// that stream sent before it: the stream answered the catch-up `asked`
     /// of the thaw fence ([`crate::repl::ThawFence`]).
@@ -509,6 +517,9 @@ async fn on_repl_command(
             dropped_on_delete::offer(ctx, call_ref, incarnation).await
         }
         ReplCommand::PeerDeparted(ordinal) => departure::take_over_departed(ctx, &ordinal),
+        ReplCommand::PeerRestarted { peer, heard_at_ms } => {
+            buried_release::start(ctx, &peer, heard_at_ms)
+        }
         ReplCommand::CaughtUp { peer, asked } => {
             if let Some(fence) = &ctx.thaw {
                 flush_turn::offer_caught_up(ctx, &peer).await;

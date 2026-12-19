@@ -251,8 +251,20 @@ key and its lease expiry, nothing of the call: about 200 bytes with an
 entry that has waited one lease is given up, since the limiter has let
 the call's set lapse; at the queue's cap the oldest entry is given up;
 both are counted. A given-up entry may still land if a send carrying it
-was in flight. The queue is not replicated: a worker that dies loses it
-and the lease frees what it held. A planned exit flushes it before the
+was in flight. The queue is not replicated: a worker that dies loses it.
+The worker's backup buries each call the worker removed under its
+incarnation, the limiter key, for the resurrection window (5 min). Once it
+reads the worker dead or departed, or its Backup flow, resumed from a
+position of the worker's last incarnation, hears the next one, it releases
+the key of every call the worker removed within the last lease; on a
+restart, only those removed before the next incarnation was heard, since
+that incarnation releases its own. That is every key the lost queue can
+have held while the lease is at most the resurrection window; a longer
+lease leaves the keys of calls removed earlier to the lease. Each release
+frees what the limiter still holds for its call, or nothing, and fences
+the key for one lease: a call whose release had left, or that sent no
+admit, costs one key in the request and one fence. An unbacked worker's
+lost queue is freed by the lease. A planned exit flushes it before the
 process leaves: every waiting key leaves at once whatever the backoff,
 and the exit waits for the queue to empty within its own bound, and is
 taken only with the queue empty. A queue held by an open breaker, at the
@@ -507,8 +519,27 @@ cells that prove re-registration run the deployed relation.
 - No call waits on its release: a stalled or unreachable limiter delays
   no CDR and no removal, those of calls whose admit failed open included.
   What waits is the release queue, at most one lease of ending calls per
-  worker and never more than its cap. A release lost with its worker or
-  given up by the queue is freed by the lease, so the limiter's counts read
+  worker and never more than its cap. A release lost with a backed worker
+  leaves from its backup at the dead verdict, the departure or the
+  worker's next incarnation, up to one lease of the worker's ended calls
+  re-released at once, and again at each of those that follows. It does
+  not leave, and the lease frees the hold, when:
+  - the backup restarted too after it applied the delete (a double
+    fault): the tombstones live in its memory only;
+  - the worker's changelog compacted the delete under the write of a
+    re-attempt on the same ref before the backup pulled it: the backup
+    buries the ended call as replaced, not deleted;
+  - the backup handled the verdict or the departure before it applied the
+    last deletes it had received from the worker; a restart is heard
+    behind them;
+  - a lease longer than the resurrection window: the calls removed before
+    the window;
+  - a restart heard by a Backup flow that holds no position of the
+    worker's last incarnation (a flow reset to bootstrap since): nothing
+    tells it the incarnation changed.
+
+  A release lost with an unbacked worker, or
+  given up by the queue, is freed by the lease, so the limiter's counts read
   high by those calls for up to one lease, and each such hold is counted on
   `limiter_lease_expired_holds_total`.
 - `LimiterRefresh` entries are not cohort-smoothed on a bulk reclaim: the

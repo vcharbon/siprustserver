@@ -1,6 +1,7 @@
-//! What a puller is handed beside its stream: the router's command sink, the
-//! memory admission gate and the refusal it tells the primary there, and the
-//! turn-point seam it reports applied writes to.
+//! What a puller is handed beside its stream: the router's command sink and
+//! what it tells the router of the peer, the memory admission gate and the
+//! refusal it tells the primary there, and the turn-point seam it reports
+//! applied writes to.
 
 use repl_net::frame::{Frame, Op, Watermark};
 use repl_net::transport::ReplicationConnection;
@@ -56,6 +57,24 @@ impl Puller {
             let peer = self.peer_ordinal().to_string();
             sink.send(crate::router::ReplCommand::CaughtUp { peer, asked });
         }
+    }
+
+    /// Read the peer's incarnation off `frame`, on a stream resumed from
+    /// `since`, before `frame` is applied: on the Backup flow resumed warm, a
+    /// frame of a later incarnation than `since`'s tells the router the peer
+    /// restarted, and when. Whether `frame` states one, which every later
+    /// frame of the stream shares.
+    pub(super) fn read_incarnation(&self, since: Watermark, frame: &Frame) -> bool {
+        let (Frame::Data { at, .. } | Frame::Noop { at, .. }) = frame else { return false };
+        let warm = since != Watermark::new(0, 0);
+        if warm && at.gen > since.gen && !self.is_reclaim() {
+            if let Some(sink) = &self.repl_tx {
+                let peer = self.peer_ordinal().to_string();
+                let heard_at_ms = self.store.now_ms();
+                sink.send(crate::router::ReplCommand::PeerRestarted { peer, heard_at_ms });
+            }
+        }
+        true
     }
 
     /// Resolves once a catch-up later than `opened` is asked of this peer;

@@ -48,6 +48,9 @@
 //! Connecting → (send PullRequest) → Streaming{bootstrapped} → Backoff → Connecting
 //! ```
 //! - connect ok → send one `PullRequest{ partition, since = retained W }`.
+//! - Backup flow, warm: the stream's first `Data` or `Noop` of a later
+//!   incarnation than `since`'s tells the router the peer restarted
+//!   ([`PeerRestarted`](crate::router::ReplCommand::PeerRestarted)).
 //! - `Data{at}` → apply under `(p,b)`; if `bootstrapped`, `W = at` (+ Reclaim
 //!   straggler [`ReclaimCall`](crate::router::ReplCommand::ReclaimCall)).
 //! - `Noop{at}` → the first one first drops the copies an earlier cold pass
@@ -472,6 +475,7 @@ impl Puller {
         // is left, whatever the phase.
         let idle = Duration::from_millis(self.config.idle_timeout_ms);
         let mut quiet_from = tokio::time::Instant::now();
+        let mut incarnation_read = false;
 
         let outcome = loop {
             // While bootstrap is outstanding, race the first frame against the
@@ -526,6 +530,7 @@ impl Puller {
             if let Some(frame) = &frame {
                 quiet_from = tokio::time::Instant::now();
                 self.status_tx.send_modify(|s| s.heard(frame));
+                incarnation_read = incarnation_read || self.read_incarnation(since, frame);
             }
             match frame {
                 Some(Frame::Data {

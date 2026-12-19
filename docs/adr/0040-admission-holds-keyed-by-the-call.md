@@ -35,7 +35,9 @@ and a lost release cannot be retried.
    re-creates the set the refresh carries, with no cap check. A fenced call stays refused.
    [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-4).
 5. **A set whose lease lapses is dropped and counted.** The lease is the backstop for every
-   release the server never received.
+   release the server never received. A crashed primary's backup releases the keys its ended
+   copies owe at the dead verdict or the departure, and those its tombstones name then and at
+   the primary's next incarnation ([detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-9)).
 6. **A call that sent an admit request releases its key at its end**, whatever the answer. An
    admit that sent no request owes nothing by itself; a copy of an undecided call owes it.
    Refresh is reserved to a set the server
@@ -95,8 +97,11 @@ until its BYE or its reap.
 - A refresh answered `released` is not always a fault (a partitioned backup's reap).
 - A call whose end and release were both lost with its dead primary stays counted until its
   backup's body leaves at the replica TTL (600 s), not the lease (decision 7).
-- No call waits on its release. A release lost with its worker is freed by the lease, so the
-  counts read high for up to one lease.
+- No call waits on its release. A release lost with a backed worker leaves from its backup,
+  bar a double fault, a delete compacted under a same-ref re-attempt, a verdict or departure
+  handled before the last deletes applied, a lease past the 5 min tombstones, and a flow with no
+  position of the lost incarnation. One lost with an unbacked worker, or in such a residual, is
+  freed by the lease, so the counts read high for up to one lease.
 - A call holds one set under one key whatever legs it creates.
 - Replica bodies decode strictly: a body without the limiter key is dropped.
 

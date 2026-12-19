@@ -21,8 +21,10 @@
 //! task, no `DelayQueue` aliasing (CLAUDE.md timer hazard).
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -308,6 +310,42 @@ impl ReplicatingCallStore {
         locked(&self.tombstones, RESURRECTION_TOMBSTONES)
             .burial(call_ref, incarnation, now)
             .is_some()
+    }
+
+    /// The incarnation of every call of `primary` a delete removed here within
+    /// the last `within`, and before `before_ms` when given, from the
+    /// resurrection tombstones: the calls that ended inside the window, whether
+    /// their release left or not. The window never reaches past a tombstone's
+    /// [`RESURRECTION_TOMBSTONE_MS`](super::RESURRECTION_TOMBSTONE_MS), whatever
+    /// `within`.
+    pub fn deleted_within(
+        &self,
+        primary: &str,
+        within: Duration,
+        before_ms: Option<i64>,
+    ) -> Vec<String> {
+        let (span, now_ms) = self.removed_within(within, before_ms);
+        locked(&self.tombstones, RESURRECTION_TOMBSTONES).deleted_in(primary, span, now_ms)
+    }
+
+    /// Whether [`deleted_within`](Self::deleted_within) names any call, with
+    /// no `before_ms`.
+    pub fn buries_deleted_within(&self, primary: &str, within: Duration) -> bool {
+        let (span, now_ms) = self.removed_within(within, None);
+        locked(&self.tombstones, RESURRECTION_TOMBSTONES).buries_deleted_in(primary, span, now_ms)
+    }
+
+    /// The instants of a removal within the last `within` and before
+    /// `before_ms`, and now.
+    fn removed_within(&self, within: Duration, before_ms: Option<i64>) -> (Range<i64>, i64) {
+        let now_ms = self.clock.now_ms();
+        let within_ms = i64::try_from(within.as_millis()).unwrap_or(i64::MAX);
+        (now_ms.saturating_sub(within_ms)..before_ms.unwrap_or(i64::MAX), now_ms)
+    }
+
+    /// Now, on the clock the resurrection tombstones are stamped with.
+    pub fn now_ms(&self) -> i64 {
+        self.clock.now_ms()
     }
 
     /// Take the backup bodies of calls another call on their ref replaced

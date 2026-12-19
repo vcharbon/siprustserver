@@ -121,6 +121,16 @@ impl LimiterRig {
         IDS.map(|id| self.store.held(id) - 1)
     }
 
+    /// Hold every request to the limiter unanswered until [`resume`](Self::resume).
+    pub(crate) fn stall(&self) {
+        self.http.apply_fault(http_net_testkit::Fault::Stall { dst: laddr() });
+    }
+
+    /// Answer requests to the limiter again.
+    pub(crate) fn resume(&self) {
+        self.http.apply_fault(http_net_testkit::Fault::Resume { dst: laddr() });
+    }
+
     /// Release the witnesses, so the universal post-conditions read the store
     /// empty.
     pub(crate) fn release_witnesses(&self) {
