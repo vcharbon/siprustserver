@@ -11,7 +11,8 @@
 //! stream falls due.
 //!
 //! The endpoint sends RTCP reports as the first played stream that had RTCP
-//! did, at most as many, never closer than RFC 3550 §6.2's 5 s.
+//! did, at most as many, never closer than RFC 3550 §6.2's 5 s, and none
+//! once its leg's dialog ended.
 //! [`Director::finish`] ends every leg's media and hands back what was
 //! played, the events each endpoint heard, and what it taped where it
 //! taped, each read while the director still holds its player; the players go with
@@ -92,7 +93,8 @@ impl Leg {
     }
 
     /// What the fold answered, done on the leg's player; each play's source
-    /// told back to the fold.
+    /// told back to the fold. Once the leg's dialog ended, the player sends
+    /// nothing more, RTP or RTCP (RFC 3550 §6), and still listens.
     fn act(&self, fold: &mut LegFold, acts: Vec<Act>) {
         let player = self.player();
         let Some(player) = player.as_ref() else { return };
@@ -120,6 +122,9 @@ impl Leg {
                 Act::Silence(to) => drop(player.play(Script::new(), to)),
                 Act::Withhold(withheld) => player.withhold(withheld),
             }
+        }
+        if fold.ended_ms().is_some() {
+            player.end();
         }
     }
 }

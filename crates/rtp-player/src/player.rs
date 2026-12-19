@@ -175,6 +175,15 @@ impl Player {
         self.shared.send_errors()
     }
 
+    /// End the session's sending: every play ends at once and no report is
+    /// due, so nothing more leaves, RTP or RTCP, no BYE among it, and
+    /// [`stop`](Self::stop) sends nothing either; the endpoints are still
+    /// read.
+    pub fn end(&self) {
+        self.shared.stream().stop();
+        self.shared.wake();
+    }
+
     /// Stop: every play ends, an event being sent ending first with its
     /// three finals a packet time apart (RFC 4733 §2.5.1.2, §2.5.1.4); then
     /// the last report and a BYE leave when the player sends RTCP (RFC 3550
