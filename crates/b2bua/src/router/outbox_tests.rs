@@ -59,6 +59,17 @@ impl Bench {
         })
     }
 
+    /// Effects that take `busy` to run before they record `name`.
+    fn slow_effects(&self, name: &'static str, busy: Duration) -> Effects {
+        let sent = self.sent.clone();
+        Box::new(move |released| {
+            Box::pin(async move {
+                tokio::time::sleep(busy).await;
+                sent.lock().unwrap().push((name, released))
+            })
+        })
+    }
+
     async fn push(&self, call_ref: &str, wait: Option<HoldTarget>, name: &'static str) {
         self.outboxes.push(call_ref, wait, self.effects(name)).await;
     }
@@ -374,6 +385,25 @@ async fn an_entry_released_with_no_report_and_no_cap_observes_nothing() {
     let reasons: Vec<Released> = sent.lock().unwrap().iter().map(|(_, r)| *r).collect();
     assert_eq!(reasons, vec![Released::CallReleased, Released::BackupLost]);
     assert_eq!(metrics.repl_round_trips(PEER), None);
+}
+
+/// The second entry reaches the head 150 ms after its enqueue, past its cap,
+/// while the first one's effects run: it records the cap, not its time in
+/// the queue.
+#[tokio::test(start_paused = true)]
+async fn an_entry_capped_behind_a_slow_one_records_the_cap() {
+    let b = at(SyncLevel::Applied);
+    let first = b.write("c1");
+    let never = b.write("c2");
+    let busy = Duration::from_millis(150);
+    b.outboxes.push("c1", Some(first), b.slow_effects("ack", busy)).await;
+    b.push("c1", Some(never), "bye").await;
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    b.apply(1);
+    tokio::time::sleep(busy + Duration::from_millis(10)).await;
+    settle().await;
+    assert_eq!(b.sent(), vec![("ack", Released::Applied), ("bye", Released::Capped)]);
+    assert_eq!(round_trips(&b.metrics), (2, 0.101), "the ACK's 1 ms, then the cap");
 }
 
 #[tokio::test(start_paused = true)]
