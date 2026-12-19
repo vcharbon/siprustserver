@@ -31,7 +31,7 @@ export interface Checked {
   readonly op: string
   /** Null for an operator that states no value (`absent`, `exists`). */
   readonly expected: string | null
-  /** The cell's verification line answering a gate, where a lane may state it does not check it. */
+  /** The cell's verification line answering a gate: the one a lane may state it does not check, or leave unrequested. */
   readonly line?: string
 }
 

@@ -45,16 +45,13 @@ export const ownerOf = (listed: readonly CampaignChecked[], failed: CampaignChec
 /** The row a lane that failed without naming a check is marked on. */
 const UNNAMED: CampaignChecked = { step: null, anchor: "call", field: "verdict", op: "", expected: null }
 
-/** The verification line each gate every cell runs is answered on, by the gate's anchor. */
-const GATE_LINES: Readonly<Record<string, string>> = { "post-run cleanup": "cleanup", rfc: "rfc-audit" }
-
 /**
  * Whether the gate `row` was not requested of `result`: its lines are
- * stated and hold none of the gate's, as on a lane that reads no source for
- * it.
+ * stated and hold none answering the gate (`row.line`), as on a lane that
+ * reads no source for it.
  */
 const unrequested = (row: CampaignChecked, result: CampaignResult | undefined): boolean => {
-  const line = row.step === null ? GATE_LINES[row.anchor] : undefined
+  const line = row.line
   return line !== undefined && result?.lines !== undefined && !result.lines.some((one) => one.name === line)
 }
 

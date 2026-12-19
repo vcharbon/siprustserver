@@ -712,9 +712,10 @@ base's hosted lane:
   a runner the base stands writes (`runner-log`, `runner-pid`, `sip-capture`, `cdr-file`) are
   refused.
 - **Skips** what its system does not give. Naming no `b2bua-runner` part, the batch-spec states
-  no `metrics`: the batch's end waits for no gauge and states no gate, and no cell has a
-  `cleanup` line (§8, not requested); the case view marks its cleanup check `not requested`
-  there, never passed. Where it binds its called endpoints at fixed addresses
+  no `metrics`: the batch's end waits for no gauge and states no gate, and a cell has no
+  `cleanup` line of a source (§8, not requested): the case view marks its cleanup check `not
+  requested` there, never passed, unless the lane states `cleanup` in its `[not_checked]`,
+  below, where the line reads `not-checked`. Where it binds its called endpoints at fixed addresses
   (`[target.called] addresses`) and names no `b2bua-runner` part, its system routes each call
   there by its own configuration: the cell's lane block states `routes_itself`, and no dial
   carries `X-Api-Call`. With ports the OS places, every dial carries it, the one routing datum

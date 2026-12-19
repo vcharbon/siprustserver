@@ -137,8 +137,8 @@ describe("a case's check list", () => {
   })
 
   it("marks a gate not requested, never passed, on a lane whose stated lines hold none of the gate's", () => {
-    const CLEANUP = at(null, "post-run cleanup", "sut.reaped", "reaped", "every call removed")
-    const checked = [...LISTED, CLEANUP]
+    const CLEANUP = { ...at(null, "post-run cleanup", "sut.reaped", "reaped", "every call removed"), line: "cleanup" }
+    const checked = [...LISTED.map((row) => (row.anchor === "rfc" ? { ...row, line: "rfc-audit" } : row)), CLEANUP]
     const line = (name: string) => ({ name, source: "s", answer: "pass" as const, message: null, detail: null, informative: false, waived: false })
     const stating = (outcome: CampaignResult["outcome"], names: readonly string[]): CampaignResult => ({
       ...result(outcome),
