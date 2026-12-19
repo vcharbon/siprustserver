@@ -175,22 +175,7 @@ pub(crate) fn dialling_invite(leg: &Leg) -> Option<SipRequest> {
     super::ack::parse_request(&leg.dialled_sent()?.image)
 }
 
-/// Build a fresh b-leg + its outbound INVITE effect (initial route + failover).
-///
-/// Errs when a decision-supplied address (`new_ruri` / `new_from` / `new_to`)
-/// does not read, or a stated From or To is one the INVITE cannot carry as
-/// stated (no header value, or a line past the next hop's first-ingress
-/// bound), and when the relayed one's line passes that bound: there is no
-/// b-leg to originate, and the caller answers the affected leg instead of
-/// dialing a fabricated target or an identity nobody stated.
-///
-/// A `header_updates` statement, set or removal, of a header the mint does
-/// not take from a decision ([`HeaderName::stated_at_mint`]) is refused onto
-/// `skipped` and reaches no line: the INVITE carries the stack's own, the
-/// relayed one, or the line describing the minted body, as though nothing was
-/// stated. Every entity header is the minted body's, never a decision's.
-///
-/// The leg lives on the first home; [`build_b_leg_on`] dials one on another.
+/// [`build_b_leg_on`] for a leg on the first home.
 #[cfg(any(test, feature = "testkit"))]
 #[allow(clippy::too_many_arguments)]
 pub fn build_b_leg(
@@ -237,9 +222,24 @@ pub fn build_b_leg(
     )
 }
 
-/// [`build_b_leg`] for a leg on the home `home` names, which its record
-/// states: its Via, its Contact, the host of a Call-ID it mints and the
-/// default charging host name that home's address (ADR-0080).
+/// Build a fresh b-leg + its outbound INVITE effect (initial route + failover).
+///
+/// Errs when a decision-supplied address (`new_ruri` / `new_from` / `new_to`)
+/// does not read, or a stated From or To is one the INVITE cannot carry as
+/// stated (no header value, or a line past the next hop's first-ingress
+/// bound), and when the relayed one's line passes that bound: there is no
+/// b-leg to originate, and the caller answers the affected leg instead of
+/// dialing a fabricated target or an identity nobody stated.
+///
+/// A `header_updates` statement, set or removal, of a header the mint does
+/// not take from a decision ([`HeaderName::stated_at_mint`]) is refused onto
+/// `skipped` and reaches no line: the INVITE carries the stack's own, the
+/// relayed one, or the line describing the minted body, as though nothing was
+/// stated. Every entity header is the minted body's, never a decision's.
+///
+/// The leg lives on the home `home` names, which its record states: its Via,
+/// its Contact, the host of a Call-ID it mints and the default charging host
+/// name that home's address (ADR-0080).
 #[allow(clippy::too_many_arguments)]
 pub fn build_b_leg_on(
     // The call's marks, stamped on the originated b-leg INVITE's Via + Contact.
