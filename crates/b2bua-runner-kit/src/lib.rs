@@ -256,7 +256,8 @@ impl RunnerEnv {
         if let Some(refusal) = homes_env::refusal(&self, listen_sa) {
             return Err(refusal);
         }
-        let homes = homes_env::checked(&self)?;
+        let config = self.worker_config()?;
+        let homes = &config.homes;
 
         let brake_counters = IngressBrakeCounters::new();
         let brake_config = IngressBrakeConfig::by_depth(self.queue_max, self.udp_ingress_brake_pct);
@@ -336,7 +337,7 @@ impl RunnerEnv {
                 %advertise_ip,
                 advertise_port,
                 bind = %local,
-                homes = %homes_env::listed(&homes),
+                homes = %homes_env::listed(homes),
                 "advertised SIP identity"
             );
         }
@@ -357,12 +358,40 @@ impl RunnerEnv {
             ),
         }
         let identity = entropy::worker_identity(name, self.identity.clone(), &id_gen);
-        let config = B2buaConfig {
+        tracing::info!(service = name, capacity = ?config.capacity, "capacity ceilings");
+
+        Ok(RunnerBase {
+            name: name.to_string(),
+            endpoint,
+            local,
+            further_homes,
+            config,
+            identity,
+            udp_metrics,
+            id_gen,
+            refusals,
+            // The shared registry, built BEFORE any deps so components a runner
+            // constructs pre-spawn (notably CDR writers) record into the SAME
+            // registry the core exports at `/metrics`.
+            metrics: B2buaMetrics::new(),
+            clock,
+            metrics_sa,
+            env: self,
+        })
+    }
+
+    /// The worker's configuration this environment states, its homes checked
+    /// (`homes_env`), nothing bound: the one [`bind`](Self::bind) configures
+    /// the worker with, so an embedder that hosts the worker on a network of
+    /// its own runs it on the same values. `Err` is the boot refusal of homes
+    /// the core's check refuses.
+    pub fn worker_config(&self) -> Result<B2buaConfig, String> {
+        Ok(B2buaConfig {
             self_ordinal: self.ordinal.clone(),
             cluster_key: self.cluster_key.clone(),
-            sip_local_ip: advertise_ip,
-            sip_local_port: advertise_port,
-            homes,
+            sip_local_ip: self.addresses.advertise.ip().to_string(),
+            sip_local_port: self.addresses.advertise.port(),
+            homes: homes_env::checked(self)?,
             front: self.addresses.front.clone(),
             event_dispatch_concurrency: self.concurrency,
             per_call_queue_cap: self.call_cap,
@@ -396,26 +425,6 @@ impl RunnerEnv {
             event_queue_gate: self.event_queue_gate,
             parser_limits: self.parser_limits.clone(),
             ..Default::default()
-        };
-        tracing::info!(service = name, capacity = ?config.capacity, "capacity ceilings");
-
-        Ok(RunnerBase {
-            name: name.to_string(),
-            endpoint,
-            local,
-            further_homes,
-            config,
-            identity,
-            udp_metrics,
-            id_gen,
-            refusals,
-            // The shared registry, built BEFORE any deps so components a runner
-            // constructs pre-spawn (notably CDR writers) record into the SAME
-            // registry the core exports at `/metrics`.
-            metrics: B2buaMetrics::new(),
-            clock,
-            metrics_sa,
-            env: self,
         })
     }
 

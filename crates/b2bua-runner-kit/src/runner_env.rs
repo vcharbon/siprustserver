@@ -14,8 +14,8 @@ use b2bua::config::{B2buaConfig, CapacityConfig, CdrConfig};
 use sip_message::{Exemptions, SipParserLimits};
 
 use crate::{
-    addresses_from_lookup, capacity_env, drain_env, env_or, limiter_env, liveness_env, split_csv,
-    stated, stated_list, FurtherHome, ReplicationSettings, WorkerAddresses,
+    addresses_from_lookup, capacity_env, drain_env, limiter_env, liveness_env, split_csv, stated,
+    stated_list, FurtherHome, ReplicationSettings, WorkerAddresses,
 };
 
 pub(crate) mod caps_env;
@@ -258,21 +258,24 @@ pub struct RunnerEnv {
     pub further_homes: Vec<FurtherHome>,
 }
 
-/// `key` parsed as `T`, `default` when unset; `Err` names the variable and
-/// its value.
-fn knob<T>(key: &str, default: &str) -> Result<T, String>
+/// `key` as `lookup` reads it, parsed as `T`, `default` when unset; `Err`
+/// names the variable and its value.
+fn knob<T>(lookup: &dyn Fn(&str) -> Option<String>, key: &str, default: &str) -> Result<T, String>
 where
     T: FromStr,
     T::Err: Display,
 {
-    let value = env_or(key, default);
+    let value = lookup(key).unwrap_or_else(|| default.to_string());
     value.parse().map_err(|e| format!("{key}={value:?}: {e}"))
 }
 
 /// The socket buffer size a `B2BUA_UDP_*BUF` knob requests, in bytes: 4 MiB
 /// when unset, `None` (the kernel default) when set blank.
-fn socket_buffer_knob(key: &str) -> Result<Option<usize>, String> {
-    stated(Some(env_or(key, "4194304")))
+fn socket_buffer_knob(
+    lookup: &dyn Fn(&str) -> Option<String>,
+    key: &str,
+) -> Result<Option<usize>, String> {
+    stated(Some(lookup(key).unwrap_or_else(|| "4194304".to_string())))
         .map(|s| s.parse().map_err(|e| format!("{key}={s:?}: {e}")))
         .transpose()
 }
@@ -357,82 +360,106 @@ impl RunnerEnv {
     /// Parse the full generic env grammar. `Err` is the boot refusal of the
     /// first value the worker cannot honour, naming its variable.
     pub fn from_env() -> Result<Self, String> {
-        let lookup = |k: &str| env::var(k).ok();
+        Self::from_lookup(|k| env::var(k).ok())
+    }
+
+    /// The grammar of [`from_env`](Self::from_env) over the variables `lookup`
+    /// reads: an embedder that hosts the worker in process states its
+    /// environment without the process's.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let lookup: &dyn Fn(&str) -> Option<String> = &lookup;
         let invalid = |e: String| format!("invalid B2BUA config: {e}");
         let cdr = cdr_ring_from_lookup(lookup)?;
         let limiter = limiter_env::limiter_from_lookup(lookup).map_err(invalid)?;
         let call_control_timeout_ms: i64 = knob(
+            lookup,
             "B2BUA_CALL_CONTROL_TIMEOUT_MS",
             &B2buaConfig::DEFAULT_CALL_CONTROL_TIMEOUT_MS.to_string(),
         )?;
         let call_control = B2buaConfig::call_control_timeout_of(call_control_timeout_ms);
+        let or = |key: &str, default: &str| lookup(key).unwrap_or_else(|| default.to_string());
         let loop_stall =
             liveness_env::loop_stall_from_lookup(lookup, call_control).map_err(invalid)?;
         let addresses = addresses_from_lookup(lookup)?;
         Ok(Self {
-            listen: env_or("B2BUA_LISTEN", "0.0.0.0:5060"),
+            listen: or("B2BUA_LISTEN", "0.0.0.0:5060"),
             addresses,
-            metrics_addr: env_or("B2BUA_METRICS", "0.0.0.0:9091"),
+            metrics_addr: or("B2BUA_METRICS", "0.0.0.0:9091"),
             admin_addr: admin_addr(lookup)?,
-            queue_max: knob("B2BUA_QUEUE", "8192")?,
+            queue_max: knob(lookup, "B2BUA_QUEUE", "8192")?,
             capture: stated(lookup("B2BUA_CAPTURE")).map(PathBuf::from),
             parser_limits: parser_limits(lookup)?,
-            udp_sndbuf: socket_buffer_knob("B2BUA_UDP_SNDBUF")?,
-            udp_rcvbuf: socket_buffer_knob("B2BUA_UDP_RCVBUF")?,
+            udp_sndbuf: socket_buffer_knob(lookup, "B2BUA_UDP_SNDBUF")?,
+            udp_rcvbuf: socket_buffer_knob(lookup, "B2BUA_UDP_RCVBUF")?,
             cdr_queue: cdr_queue_from_lookup(lookup)?,
-            ordinal: env_or("B2BUA_ORDINAL", "w0"),
-            identity: stated(env::var("POD_UID").ok()),
-            cluster_key: cluster_key(stated(env::var("B2BUA_CLUSTER_KEY").ok()))?,
+            ordinal: or("B2BUA_ORDINAL", "w0"),
+            identity: stated(lookup("POD_UID")),
+            cluster_key: cluster_key(stated(lookup("B2BUA_CLUSTER_KEY")))?,
             // Dispatch throttle ceilings — deliberately high so they never cap
             // throughput below the offered rate; `cap_drops`/`saturation`
             // metrics flag if either is actually hit.
-            concurrency: knob("B2BUA_CONCURRENCY", "8192")?,
-            call_cap: knob("B2BUA_CALL_CAP", "1000000")?,
-            new_call_permit_share_percent: knob("B2BUA_NEW_CALL_PERMIT_SHARE_PCT", "50")?,
-            new_call_queue_headroom_percent: knob("B2BUA_NEW_CALL_QUEUE_HEADROOM_PCT", "5")?,
-            max_messages_per_call: knob("B2BUA_MAX_MESSAGES_PER_CALL", "200")?,
-            max_messages_per_call_lifetime: knob("B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME", "100000")?,
-            max_messages_per_call_id: knob("B2BUA_CAP_MESSAGES_PER_CALL_ID", "10000000")?,
-            keepalive_sec: knob("B2BUA_KEEPALIVE_SEC", "300")?,
+            concurrency: knob(lookup, "B2BUA_CONCURRENCY", "8192")?,
+            call_cap: knob(lookup, "B2BUA_CALL_CAP", "1000000")?,
+            new_call_permit_share_percent: knob(lookup, "B2BUA_NEW_CALL_PERMIT_SHARE_PCT", "50")?,
+            new_call_queue_headroom_percent: knob(
+                lookup,
+                "B2BUA_NEW_CALL_QUEUE_HEADROOM_PCT",
+                "5",
+            )?,
+            max_messages_per_call: knob(lookup, "B2BUA_MAX_MESSAGES_PER_CALL", "200")?,
+            max_messages_per_call_lifetime: knob(
+                lookup,
+                "B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME",
+                "100000",
+            )?,
+            max_messages_per_call_id: knob(lookup, "B2BUA_CAP_MESSAGES_PER_CALL_ID", "10000000")?,
+            keepalive_sec: knob(lookup, "B2BUA_KEEPALIVE_SEC", "300")?,
             replica: b2bua::ReplicaConfig {
-                reboot_budget_sec: knob("B2BUA_REBOOT_BUDGET_SEC", "600")?,
+                reboot_budget_sec: knob(lookup, "B2BUA_REBOOT_BUDGET_SEC", "600")?,
                 backup: capacity_env::backup_from_lookup(lookup).map_err(invalid)?,
                 ..Default::default()
             },
-            setup_timeout_ms: knob("B2BUA_SETUP_TIMEOUT_MS", "150000")?,
+            setup_timeout_ms: knob(lookup, "B2BUA_SETUP_TIMEOUT_MS", "150000")?,
             invite_txn_timeout_sec: knob(
+                lookup,
                 "B2BUA_INVITE_TXN_TIMEOUT_SEC",
                 &B2buaConfig::DEFAULT_INVITE_TXN_TIMEOUT_SEC.to_string(),
             )?,
             invite_first_response_timeout_sec: knob(
+                lookup,
                 "B2BUA_INVITE_FIRST_RESPONSE_TIMEOUT_SEC",
                 "5",
             )?,
             call_control_timeout_ms,
             call_start_bound_ms: knob(
+                lookup,
                 "B2BUA_CALL_START_BOUND_MS",
                 &B2buaConfig::DEFAULT_CALL_START_BOUND_MS.to_string(),
             )?,
-            ack_timeout_sec: knob("B2BUA_ACK_TIMEOUT_SEC", "32")?,
-            cps_bucket_size: knob("B2BUA_CPS_BUCKET_SIZE", "1000")?,
-            cps_bucket_rate: knob("B2BUA_CPS_BUCKET_RATE", "500")?,
-            overload_panic_elu_threshold: knob("B2BUA_OVERLOAD_PANIC_ELU_THRESHOLD", "0.75")?,
-            retry_after_base_sec: knob("B2BUA_RETRY_AFTER_BASE_SEC", "5")?,
-            worker_allowed_target_suffixes: split_csv(&env_or(
+            ack_timeout_sec: knob(lookup, "B2BUA_ACK_TIMEOUT_SEC", "32")?,
+            cps_bucket_size: knob(lookup, "B2BUA_CPS_BUCKET_SIZE", "1000")?,
+            cps_bucket_rate: knob(lookup, "B2BUA_CPS_BUCKET_RATE", "500")?,
+            overload_panic_elu_threshold: knob(
+                lookup,
+                "B2BUA_OVERLOAD_PANIC_ELU_THRESHOLD",
+                "0.75",
+            )?,
+            retry_after_base_sec: knob(lookup, "B2BUA_RETRY_AFTER_BASE_SEC", "5")?,
+            worker_allowed_target_suffixes: split_csv(&or(
                 "WORKER_ALLOWED_TARGET_SUFFIXES",
                 ".svc.cluster.local",
             )),
-            udp_ingress_brake_pct: knob("B2BUA_UDP_INGRESS_BRAKE_PCT", "70")?,
-            retry_after_jitter_sec: knob("B2BUA_RETRY_AFTER_JITTER_SEC", "5")?,
-            relay_headers: split_csv(&env_or("B2BUA_RELAY_HEADERS", "")),
+            udp_ingress_brake_pct: knob(lookup, "B2BUA_UDP_INGRESS_BRAKE_PCT", "70")?,
+            retry_after_jitter_sec: knob(lookup, "B2BUA_RETRY_AFTER_JITTER_SEC", "5")?,
+            relay_headers: split_csv(&or("B2BUA_RELAY_HEADERS", "")),
             privacy_service: switch(
                 "B2BUA_PRIVACY_SERVICE",
-                env::var("B2BUA_PRIVACY_SERVICE").ok(),
+                lookup("B2BUA_PRIVACY_SERVICE"),
                 true,
             )?,
             trace_header: switch(
                 observe::TRACE_HEADER_ENV,
-                env::var(observe::TRACE_HEADER_ENV).ok(),
+                lookup(observe::TRACE_HEADER_ENV),
                 false,
             )?,
             cdr,
