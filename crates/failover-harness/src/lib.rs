@@ -124,8 +124,10 @@ pub fn terminated_calls_for(nodes: &[&ReplicatedB2buaSut], call_ref: &str) -> Ve
 /// set a crashed primary never releases is freed by the backup's reap or the
 /// reborn primary's reclaim, never by the lease, so a cell proves the release
 /// it names. Production runs the opposite relation (lease 120 s, refresh 40 s,
-/// see ADR-0040): there the lease frees such a set first and the reap's
-/// release is a no-op.
+/// see ADR-0040): there a quiet call keeps its set past the lease only while
+/// its backup reads the primary departed or dead and refreshes it (decision
+/// 7), to the reap whose release frees it; otherwise the lease frees the set
+/// first and the reap's release is a no-op.
 pub const LEASE_OUTLIVING_THE_REPLICA_TTL: call_limiter::LimiterConfig =
     call_limiter::LimiterConfig { lease_sec: 3600 };
 

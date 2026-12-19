@@ -65,6 +65,9 @@ const REPLACED_AT: Duration = Duration::from_secs(540);
 /// How long a released set is watched: the key's fence of one lease (120 s)
 /// and two refresh periods (40 s each) more, with a margin.
 const RELEASED_WATCHED: Duration = Duration::from_secs(220);
+/// How long a quiet call's set is watched counted: three leases (120 s each),
+/// short of the replica TTL (600 s).
+const COUNTED_WATCHED: Duration = Duration::from_secs(360);
 
 /// The latest verdict of the default probe.
 fn probe_reads_dead_after() -> Duration {
@@ -149,17 +152,20 @@ fn read_dead_reaps(backup: &ReplicatedB2buaSut) -> (u64, u64) {
     )
 }
 
-/// Pump `fh` a second at a time, up to the replica TTL and a margin, until
-/// `backup` holds no trace of `call_ref`: the instant of the last look that
-/// still found one and of the first that found none; `None` when one stays.
+/// Pump `fh` a second at a time, up to the replica TTL and a margin, the
+/// `rig`'s witnesses refreshed at each look, until `backup` holds no trace of
+/// `call_ref`: the instant of the last look that still found one and of the
+/// first that found none; `None` when one stays.
 async fn reap_window(
     fh: &FailoverHarness,
+    rig: &LimiterRig,
     backup: &ReplicatedB2buaSut,
     call_ref: &str,
 ) -> Option<(i64, i64)> {
     let held_at = std::cell::Cell::new(None);
     let gone = fh
         .pump_until(Duration::from_secs(1), Duration::from_secs(720), async || {
+            rig.refresh_witnesses();
             let gone = backup.memory_clean() && !backup.holds_any_trace(call_ref).await;
             if !gone {
                 held_at.set(Some(fh.now_ms()));
@@ -211,9 +217,10 @@ async fn establish_counted(name: &str, cfg: LimiterConfig) -> Counted {
 /// A quiet call of the lost primary: no party speaks, no node takes it over.
 /// At its replica's TTL the backup's reap ends it off the wire with its CDR,
 /// the call's only one, ending at the reap's instant: no node knows when the
-/// call really ended. Its limiter set stays counted to the reap, whose end
-/// releases it. The parties' own hangups then meet no dialog (RFC 3261
-/// §12.2.2).
+/// call really ended. Under the production lease (120 s) its limiter set
+/// stays counted to the reap, the backup refreshing it (ADR-0040 decision 7),
+/// and the reap's end releases it: no set lapses. The parties' own hangups
+/// then meet no dialog (RFC 3261 §12.2.2).
 #[tokio::test(start_paused = true)]
 async fn a_quiet_call_of_a_lost_member_is_reaped_with_its_cdr() {
     let Counted {
@@ -227,7 +234,7 @@ async fn a_quiet_call_of_a_lost_member_is_reaped_with_its_cdr() {
         pri_ord,
         call_ref,
         mut dialog,
-    } = establish_counted("quiet-call-of-a-lost-member", LEASE_OUTLIVING_THE_REPLICA_TTL).await;
+    } = establish_counted("quiet-call-of-a-lost-member", LimiterConfig::default()).await;
     let (primary, backup) =
         if pri_ord == "b1" { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
     lose_the_node(&mut fh, &proxy, primary, &pri_ord).await;
@@ -235,12 +242,21 @@ async fn a_quiet_call_of_a_lost_member_is_reaped_with_its_cdr() {
     assert!(!backup.serves(&call_ref), "the quiet call stays reactive");
     read_dead_and_kept(backup, &pri_ord, &call_ref).await;
 
-    assert_eq!(rig.holds(), [2, 1, 0], "the quiet call stays counted");
+    let lapsed = fh
+        .pump_until(Duration::from_secs(10), COUNTED_WATCHED, async || {
+            rig.refresh_witnesses();
+            rig.holds() != [2, 1, 0]
+        })
+        .await;
+    assert!(!lapsed, "the quiet call stays counted past the lease: {:?}", rig.holds());
+    assert_eq!(rig.store.stats().lease_expired_calls, 0, "no set lapsed");
 
-    let (held_at, gone_at) =
-        reap_window(&fh, backup, &call_ref).await.expect("the reap ends the call past its TTL");
+    let (held_at, gone_at) = reap_window(&fh, &rig, backup, &call_ref)
+        .await
+        .expect("the reap ends the call past its TTL");
     fh.advance(Duration::from_secs(1)).await;
     assert_eq!(rig.holds(), [0, 0, 0], "the reap's end releases the call's set");
+    assert_eq!(rig.store.stats().lease_expired_calls, 0, "released, not lapsed");
     assert!(alice.take_queued().await.is_none(), "nothing reaches the caller");
     assert!(bob.take_queued().await.is_none(), "nothing reaches the callee");
     assert_eq!(total_cdrs_for(&[backup], &call_ref), 1, "the reap writes the call's one CDR");
