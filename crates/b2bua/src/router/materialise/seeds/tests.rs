@@ -9,6 +9,7 @@ use sip_message::header::{self, Uri};
 
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
+use crate::router::materialise::rejected_dialled_seeds;
 
 mod stored_image;
 
@@ -389,6 +390,38 @@ fn a_self_originated_reinvite_in_flight_seeds_its_client_invite() {
     let id = ended.b_legs[0].dialogs.confirmed().expect("the confirmed dialog").id();
     call::helpers::end_invite_at_timer_b(&mut ended, "b-1", &id);
     assert!(seeds_for(&ended, 0).is_empty(), "Timer B ended the client transaction");
+}
+
+/// A forked b-leg one fork answered: the early dialog another fork left holds
+/// a copy of the dialling INVITE, which seeds nothing once the leg holds its
+/// final (a later 2xx of that fork is a straggler, RFC 3261 §13.2.2.4). A
+/// re-INVITE on the confirmed dialog is a round of its own and still seeds.
+#[test]
+fn an_unanswered_fork_of_an_answered_leg_seeds_nothing() {
+    let mut leg = b_leg(LegState::Confirmed, Some(b_handle(B_BRANCH, 1)));
+    let mut fork = Dialog::new("svc", "fk1", DialogState::Early, 1);
+    fork.remote_target = "sip:bob@10.0.0.2:5070".into();
+    fork.sent_invite = Some(RequestRecord::dialled_on_dialog(1));
+    leg.dialogs.insert(fork);
+    let answered = call_with(LegState::Confirmed, leg.clone());
+    assert!(seeds_for(&answered, 0).is_empty(), "the leg's 2xx leaves no copy to send");
+
+    confirmed(&mut leg).sent_invite = Some(own_reinvite(2, b_handle(REINVITE_BRANCH, 2)));
+    let seeds = seeds_for(&call_with(LegState::Confirmed, leg), 0);
+    assert_eq!(client_branches(&seeds), vec![REINVITE_BRANCH.to_string()]);
+}
+
+/// A b-leg that rang, then took a 486: the early dialog holds a copy of the
+/// dialling INVITE, which seeds nothing (the non-2xx ended it, RFC 3261
+/// §13.2.2.3); the dialling INVITE's only client seed is the Completed one
+/// that ACKs the callee's repeated 486 (§17.1.1.2).
+#[test]
+fn a_rejected_leg_that_rang_seeds_only_its_completed_invite() {
+    let mut call = call_with(LegState::Early, b_leg(LegState::Early, Some(b_handle(B_BRANCH, 1))));
+    call::helpers::record_dialled_invite_final(&mut call, "b-1", 1, 486, 0);
+    assert!(client_branches(&seeds_for(&call, 0)).is_empty(), "the early dialog's copy is done");
+    let dialled = rejected_dialled_seeds(&call, 0);
+    assert!(matches!(dialled.as_slice(), [TxnSeed::ClientRejected { .. }]), "{dialled:?}");
 }
 
 /// A re-INVITE opened on a dialog whose 2xx before it drew an ACK carries
