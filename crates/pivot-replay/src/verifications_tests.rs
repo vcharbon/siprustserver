@@ -137,6 +137,26 @@ fn a_reference_qualifies_its_gate_and_the_end_settles_only_a_pending_one() {
     );
 }
 
+/// A gate the lane answers saying what it found passes with that message,
+/// kept through the file's rewrite; a failure charged to it fails it with the
+/// failure's own.
+#[test]
+fn a_gate_said_passes_with_what_the_lane_found_until_a_failure_is_charged() {
+    let dir = cell("said");
+    crate::verdict::write(&dir, &RunVerdict::ok("case", "lane"), &TABLE).unwrap();
+    let said = "2 datagram(s) over, within the margin";
+    declare(&dir, &RunVerdict::ok("case", "lane"), &[(DRAIN, Standing::Said(said.into()))], &TABLE)
+        .unwrap();
+    crate::verdict::write(&dir, &RunVerdict::ok("case", "lane"), &TABLE).unwrap();
+    let kept = lines_of(&RunVerdict::ok("case", "lane"), &standings_in(&dir, &TABLE), &TABLE);
+    assert_eq!(answers(&kept), ["call interpreter Pass", "drain lane gate Pass"]);
+    assert_eq!(kept[1].message.as_deref(), Some(said));
+    crate::verdict::charge(&dir, drain_breach(), &TABLE).unwrap();
+    let lines = written(&dir);
+    assert_eq!(answers(&lines), ["call interpreter Pass", "drain lane gate Fail"]);
+    assert_ne!(lines[1].message.as_deref(), Some(said));
+}
+
 fn arrival(dialled: &str) -> ArrivalClaim {
     ArrivalClaim {
         leg: "B".into(),
