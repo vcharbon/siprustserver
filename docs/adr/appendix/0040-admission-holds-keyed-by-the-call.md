@@ -533,7 +533,10 @@ cells that prove re-registration run the deployed relation.
     last deletes it had received from the worker; a restart is heard
     behind them;
   - a lease longer than the resurrection window: the calls removed before
-    the window.
+    the window;
+  - a restart heard by a Backup flow that holds no position of the
+    worker's last incarnation (a flow reset to bootstrap since): nothing
+    tells it the incarnation changed.
 
   A release lost with an unbacked worker, or
   given up by the queue, is freed by the lease, so the limiter's counts read
