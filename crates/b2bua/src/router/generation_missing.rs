@@ -7,9 +7,10 @@
 //! response or of the caller's CANCEL is written on the call
 //! ([`super::tripped_event`]), but a 2xx the turn takes itself
 //! ([`taking_2xx`]): either way the 2xx to an INVITE this stack sent is ACKed
-//! before its dialog's BYE (RFC 3261 §13.2.2.4, §15). The call then ends as a clean teardown ends it: a 503 to
-//! a caller still unanswered, a BYE to each confirmed leg, a CANCEL to each
-//! ringing one, under the node's own values, the only ones it holds. A call
+//! before its dialog's BYE (RFC 3261 §13.2.2.4, §15). The call then ends as a
+//! clean teardown ends it: a 503 to a caller still unanswered, a BYE to each
+//! confirmed leg, a CANCEL to each ringing one, under the node's own values,
+//! the only ones it holds. A call
 //! whose caller holds a 2xx ends under the cause
 //! [`TerminationCause::Supervisor`], any other under
 //! [`TerminationCause::Admission`], her CANCEL in hand included; a CDR event of
