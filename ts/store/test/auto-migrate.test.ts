@@ -12,7 +12,9 @@
  * the guard and by the step, which then dumps and applies nothing. A store
  * recording a renumbered migration under its earlier key is dumped, and the
  * migration applied again under its key now, after the ones it ran ahead of,
- * its rows kept.
+ * its rows kept. The store's own stated-lines migration, run under its
+ * earlier key as it ran there (`earlier-stated-lines.ts`), ends in the schema
+ * a store never migrated and one that ran 1 to 26 first end in.
  */
 import { NodeServices } from "@effect/platform-node"
 import * as StoreBinding from "../src/binding.js"
@@ -30,6 +32,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest"
 import * as AutoMigrate from "../src/auto-migrate.js"
 import * as Migrations from "../src/migrations.js"
 import * as SchemaState from "../src/schema-state.js"
+import { earlierRecord } from "./earlier-stated-lines.js"
 import { A, apply, B, BINDING, Binding, migrate, REMEDY } from "./schema-plan.js"
 
 const MISSING = await scratch("store_schema_missing")
@@ -38,6 +41,8 @@ const CURRENT = await scratch("store_schema_current")
 const BEHIND = await scratch("store_schema_behind")
 const SKIPPED = await scratch("store_schema_skipped")
 const RENUMBERED = await scratch("store_schema_renumbered")
+const NEVER_MIGRATED = await scratch("store_schema_never_migrated")
+const RAN_TO_26 = await scratch("store_schema_ran_to_26")
 
 let backups: string
 beforeEach(() => {
@@ -49,7 +54,9 @@ afterEach(() => {
 
 afterAll(async () => {
   if (!served) return
-  for (const database of [MISSING, EMPTY, CURRENT, BEHIND, SKIPPED, RENUMBERED]) await drop(database)
+  for (const database of [MISSING, EMPTY, CURRENT, BEHIND, SKIPPED, RENUMBERED, NEVER_MIGRATED, RAN_TO_26]) {
+    await drop(database)
+  }
 })
 
 /** `step` over the test binding and the node services. */
@@ -122,6 +129,53 @@ const recorded = (database: string, table: string) =>
     Effect.flatMap(SqlClient, (sql) =>
       sql<{ readonly key: string }>`SELECT migration_id || '_' || name AS key FROM ${sql(table)} ORDER BY migration_id`)
   ).then((rows) => rows.map((row) => row.key))
+
+/** The store's migrations numbered `last` or less. */
+const recordTo = (last: number) =>
+  Object.fromEntries(Object.entries(Migrations.record).filter(([key]) => Number(key.split("_")[0]) <= last))
+
+/** The store's migration over `record`, recorded where the store records its own. */
+const migrateWith = (record: Record<string, Effect.Effect<void, unknown, SqlClient>>) =>
+  Migrator.make({})({ loader: Migrator.fromRecord(record), table: Migrations.TABLE })
+
+/** `database` made empty, then migrated as a store of the branch that numbered stated_lines 24 migrated it. */
+const ranEarlierStatedLines = async (database: string) => {
+  await fresh(database)
+  await on(database, migrateWith(earlierRecord))
+}
+
+/** The unattended step over the store's own binding. */
+const storeAuto = (database: string) =>
+  Effect.runPromise(
+    AutoMigrate.run(urlFor(database), backups).pipe(Effect.provide(StoreBinding.layer), Effect.provide(NodeServices.layer))
+  )
+
+/** The tables the migrations from 24 on change. */
+const TOUCHED = ["verifications", "attachments", "case_results"]
+
+/**
+ * The schema those migrations shape in `database`, one line per fact, sorted:
+ * each column of {@link TOUCHED} with its type, nullability and default, each
+ * constraint and index of them by its definition, and each view's definition.
+ */
+const schemaOf = (database: string) =>
+  on(
+    database,
+    Effect.flatMap(SqlClient, (sql) =>
+      sql<{ readonly line: string }>`
+        SELECT 'column ' || table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable || ' ' ||
+               coalesce(column_default, '') AS line
+        FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ${sql.in(TOUCHED)}
+        UNION ALL
+        SELECT 'constraint ' || conrelid::regclass::text || ' ' || pg_get_constraintdef(oid)
+        FROM pg_constraint WHERE conrelid::regclass::text IN ${sql.in(TOUCHED)}
+        UNION ALL
+        SELECT 'index ' || indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename IN ${sql.in(TOUCHED)}
+        UNION ALL
+        SELECT 'view ' || viewname || ' ' || definition FROM pg_views WHERE schemaname = 'public'
+        ORDER BY 1
+      `)
+  ).then((rows) => rows.map((row) => row.line))
 
 const tables = (database: string) =>
   on(
@@ -227,18 +281,8 @@ describe.skipIf(!served)("the unattended step", () => {
   })
 
   it("brings a store that ran stated_lines as 24 through 24 to 26, then stated_lines as 27", async () => {
-    await fresh(RENUMBERED)
-    const earlier = Object.fromEntries([
-      ...Object.entries(Migrations.record).filter(([key]) => Number(key.split("_")[0]) <= 23),
-      ["24_stated_lines", Migrations.record[Migrations.STATED_LINES]!]
-    ])
-    await on(RENUMBERED, Migrator.make({})({ loader: Migrator.fromRecord(earlier), table: Migrations.TABLE }))
-    const outcome = await Effect.runPromise(
-      AutoMigrate.run(urlFor(RENUMBERED), backups).pipe(
-        Effect.provide(StoreBinding.layer),
-        Effect.provide(NodeServices.layer)
-      )
-    )
+    await ranEarlierStatedLines(RENUMBERED)
+    const outcome = await storeAuto(RENUMBERED)
     expect(outcome.renumbered).toEqual([{ table: Migrations.TABLE, earlier: "24_stated_lines", now: "27_stated_lines" }])
     expect(outcome.applied.map(([id, name]) => `${id}_${name}`)).toEqual(
       ["24_not_checked", "25_partial_foreign_key_indexes", "26_error_headers", "27_stated_lines"]
@@ -250,6 +294,20 @@ describe.skipIf(!served)("the unattended step", () => {
     )
     expect(view!.text).toContain("not-checked")
     expect(view!.text).toContain("pass, with stated differences")
+  })
+
+  it("leaves a store that ran stated_lines as 24 in the schema of one never migrated, and of one that ran 1 to 26 first", async () => {
+    await fresh(NEVER_MIGRATED)
+    await storeAuto(NEVER_MIGRATED)
+    await fresh(RAN_TO_26)
+    await on(RAN_TO_26, migrateWith(recordTo(26)))
+    expect((await storeAuto(RAN_TO_26)).applied.map(([id, name]) => `${id}_${name}`)).toEqual([Migrations.STATED_LINES])
+    await ranEarlierStatedLines(RENUMBERED)
+    await storeAuto(RENUMBERED)
+    const never = await schemaOf(NEVER_MIGRATED)
+    expect(never.some((line) => line.includes("stated"))).toBe(true)
+    expect(await schemaOf(RAN_TO_26)).toEqual(never)
+    expect(await schemaOf(RENUMBERED)).toEqual(never)
   })
 
   it("creates a missing database once when two steps race for it", async () => {
