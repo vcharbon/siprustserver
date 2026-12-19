@@ -151,3 +151,17 @@ fn a_response_and_a_datagram_between_recorded_binds_are_not_judged() {
         checked(&[arrival(CALLER_SIDE, BOB, OK, true), arrival(ALICE, BOB, INVITE, false)]);
     assert_eq!(verdict.status, VerdictStatus::Ok, "{:?}", verdict.failures);
 }
+
+/// A simulated fabric records every datagram between its own binds, the
+/// system's included: a request from the system is judged by its source, not
+/// by whether its sender is a bind of the recording.
+#[test]
+fn a_request_the_system_sent_from_a_bind_of_the_recording_is_judged() {
+    let verdict = checked(&[arrival(CALLER_SIDE, BOB, INVITE, false)]);
+    assert!(
+        matches!(&verdict.failures[..], [Failure::CheckFailed { site, expected, .. }]
+            if site == SITE && expected == CALLED_SIDE),
+        "{:?}",
+        verdict.failures
+    );
+}

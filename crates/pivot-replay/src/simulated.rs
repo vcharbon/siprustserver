@@ -115,7 +115,7 @@ pub fn run(
                 .as_ref()
                 .map(|sides| sides.leg_route_targets(&case.document))
                 .unwrap_or_default(),
-            media: booking(lane.sdp, "127.0.0.1", lane.rtp_base),
+            media: booking(lane.sdp, &egress.ip().to_string(), lane.rtp_base),
             base_dir: case.base_dir.clone(),
             composer: &*composer,
             events,
