@@ -54,10 +54,10 @@
 //! - `Data{at}` → apply under `(p,b)`; if `bootstrapped`, `W = at` (+ Reclaim
 //!   straggler [`ReclaimCall`](crate::router::ReplCommand::ReclaimCall)).
 //! - `Noop{at}` → the first one first drops the copies an earlier cold pass
-//!   carried and this one did not ([`carried`]); then `current = true` (sticky),
-//!   and the first one marks bootstrap-complete, flips `bootstrapped` and
-//!   (Reclaim flow) fires the bulk
-//!   [`ReclaimAll`](crate::router::ReplCommand::ReclaimAll); advance `W` if greater.
+//!   carried and this one did not ([`carried`]) and (Reclaim flow) fires the
+//!   bulk [`ReclaimAll`](crate::router::ReplCommand::ReclaimAll); then
+//!   `current = true` (sticky) and `W` advances if greater; then the first one
+//!   marks bootstrap-complete and flips `bootstrapped`.
 //! - `ResetToBootstrap` → discard `W`, clear bootstrap-complete, bump
 //!   `reset_gen`, disconnect (reconnect re-bootstraps from `(0,0)`).
 //! - after a post-bootstrap `Data` and on every `Noop` → `Position{at}` back to
@@ -604,6 +604,11 @@ impl Puller {
                     let first = !bootstrapped;
                     if first {
                         self.sweep_uncarried(pass, at).await;
+                        if self.is_reclaim() {
+                            self.metrics.bump_repl_bootstrap_seeded();
+                            self.metrics.set_repl_bootstrap_last_applied(applied_in_bootstrap);
+                            self.signal_reclaim_all();
+                        }
                     }
                     self.status_tx.send_modify(|s| {
                         s.current = true;
@@ -616,13 +621,6 @@ impl Puller {
                         // tail advances W and (Reclaim) applies the Reverse rule.
                         bootstrapped = true;
                         self.scan_applied.store(0, std::sync::atomic::Ordering::Relaxed);
-                        // Reclaim flow: bulk-materialise everything the bootstrap
-                        // scan imported into the live serving map (smoothed).
-                        if self.is_reclaim() {
-                            self.metrics.bump_repl_bootstrap_seeded();
-                            self.metrics.set_repl_bootstrap_last_applied(applied_in_bootstrap);
-                            self.signal_reclaim_all();
-                        }
                         self.mark_bootstrap_complete(applied_in_bootstrap, "first catch-up Noop");
                         *deadline = None;
                     }
