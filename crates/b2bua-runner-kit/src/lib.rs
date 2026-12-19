@@ -26,6 +26,10 @@
 //!   depth; a backlog whose wait trips the event-queue gate sheds them on
 //!   every home; the shared refusal memo answers only copies of an INVITE
 //!   already refused. `B2BUA_CAPTURE` captures a node of one socket;
+//! - [`RunnerEnv::worker_config`] and [`RunnerEnv::refusal_unbound`] — the
+//!   worker's configuration and what the bind and the spawn refuse of it,
+//!   nothing bound, for an embedder that hosts the worker on a network of
+//!   its own;
 //! - [`RunnerBase::deps`] — production-shaped defaults for every dependency
 //!   (store / buffered CDR / limiter-from-env / metrics / clock / id-gen),
 //!   each overridable field-by-field on the returned [`B2buaDeps`];
@@ -157,6 +161,7 @@ mod socket_buffers;
 mod spawn;
 pub mod threads;
 mod udp_metrics;
+mod unbound;
 mod validate;
 mod worker_metrics;
 pub use base::{BoundHome, RunnerBase};
@@ -255,11 +260,7 @@ impl RunnerEnv {
         )]
         let clock = Clock::checked_system().map_err(|e| e.to_string())?;
 
-        let listen_sa = resolve(&self.listen)?;
-        let metrics_sa = resolve(&self.metrics_addr)?;
-        if let Some(refusal) = homes_env::refusal(&self, listen_sa) {
-            return Err(refusal);
-        }
+        let (listen_sa, metrics_sa) = self.bound_addresses()?;
         let config = self.worker_config()?;
         let homes = &config.homes;
 
