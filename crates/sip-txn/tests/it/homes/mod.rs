@@ -267,12 +267,25 @@ pub fn node_response_to(from: &str, status: u16, reason: &str, call: (&str, &str
 /// [`node_response_to`] the request of CSeq `cseq` and `method`.
 pub fn node_response_at(
     from: &str,
+    status: (u16, &str),
+    request: (&str, u32),
+    call: (&str, &str),
+) -> SipResponse {
+    node_response_on(SECOND, from, status, request, call)
+}
+
+/// [`node_response_at`] as the home `home` gives it: a 2xx to an INVITE
+/// names `home` as the node's Contact, the dialog's remote target there
+/// (RFC 3261 §12.1.1).
+pub fn node_response_on(
+    home: &str,
+    from: &str,
     (status, reason): (u16, &str),
     (method, cseq): (&str, u32),
     (branch, call_id): (&str, &str),
 ) -> SipResponse {
     let contact = match method {
-        "INVITE" if status < 300 => format!("Contact: <sip:555@{SECOND}>\n"),
+        "INVITE" if status < 300 => format!("Contact: <sip:555@{home}>\n"),
         "OPTIONS" if status < 300 => "Allow: INVITE, ACK, CANCEL, BYE, OPTIONS\n".to_string(),
         _ => String::new(),
     };

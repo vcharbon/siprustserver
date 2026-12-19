@@ -68,9 +68,9 @@ impl Node {
         }
     }
 
-    /// The TU answers `party`'s request of `method` and `cseq`.
+    /// The TU answers `party`'s request of `method` and `cseq` on its home.
     async fn answer(&self, party: Party, status: (u16, &str), request: (&str, u32)) {
-        let answer = node_response_at(party.from, status, request, party.call);
+        let answer = node_response_on(party.home, party.from, status, request, party.call);
         self.txn.send_response(answer, addr(party.from)).await.unwrap();
     }
 }
