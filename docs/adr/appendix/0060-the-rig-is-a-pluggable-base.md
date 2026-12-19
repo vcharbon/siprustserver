@@ -712,21 +712,20 @@ base's hosted lane:
   a runner the base stands writes (`runner-log`, `runner-pid`, `sip-capture`, `cdr-file`) are
   refused.
 - **Skips** what its system does not give. Naming no `b2bua-runner` part, the batch-spec states
-  no `metrics`: the batch's end waits for no gauge and states no gate, and a cell has no
-  `cleanup` line of a source (§8, not requested): the case view marks its cleanup check `not
-  requested` there, never passed, unless the lane states `cleanup` in its `[not_checked]`,
-  below, where the line reads `not-checked`. Where it binds its called endpoints at fixed addresses
+  no `metrics`: the batch's end waits for no gauge and states no gate, and no cell has a
+  `cleanup` line (§8, not requested); the case view marks its cleanup check `not requested`
+  there, never passed. Nothing of the rig answers `cleanup` on such a lane, so its
+  `[not_checked]` cannot name it. Where it binds its called endpoints at fixed addresses
   (`[target.called] addresses`) and names no `b2bua-runner` part, its system routes each call
   there by its own configuration: the cell's lane block states `routes_itself`, and no dial
   carries `X-Api-Call`. With ports the OS places, every dial carries it, the one routing datum
   such a system can read; so does every dial of a lane naming the `b2bua-runner` part, the
-  base's runner started by hand, which routes on the header. A system whose call records or
-  gauges the rig does not read is stated in the lane's `[not_checked]` as any lane states the
-  checks it does not make (§8): `call-records = "<reason>"`, `cleanup = "<reason>"`. Each
-  cell's line of such a check reads `not-checked` with that reason and decides nothing, and a
-  pack marking the `call-records` collector `required` does not refuse the lane's batch for it;
-  a standing lane that leaves the collector unwired and states nothing is refused as a managed
-  one is.
+  base's runner started by hand, which routes on the header. A system whose call records the
+  rig does not read is stated in the lane's `[not_checked]` as any lane states the checks it
+  does not make (§8): `call-records = "<reason>"`. Each cell's `call-records` line reads
+  `not-checked` with that reason and decides nothing, and a pack marking the `call-records`
+  collector `required` does not refuse the lane's batch for it; a standing lane that leaves a
+  `required` collector unwired and states nothing is refused as a managed one is.
 - **Probes** its system before any call: where its ingress, or its called side where apart, is
   an address of this host and nothing is bound there, the batch is refused naming the address
   and the lane's `up`. An address is this host's as the loopback preflight decides it: a

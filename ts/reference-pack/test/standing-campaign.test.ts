@@ -7,10 +7,10 @@
  * and a part and a collector of the workspace's own read the system's log.
  *
  * With the system up, the base's campaign run passes both cases and exits 0:
- * each cell is verified by what its endpoints saw, its `cleanup` and
- * `call-records` lines `not-checked` for the reasons the lane states
- * (`[not_checked]`: the rig reads no gauge and no call record of the system),
- * and the workspace's collector's attachment of
+ * each cell is verified by what its endpoints saw, holds no `cleanup` line
+ * (the lane states no gauges), its `call-records` line `not-checked` for the
+ * reason the lane states (`[not_checked]`: the rig reads no call record of
+ * the system), and the workspace's collector's attachment of
  * the system's log; no dial carries `X-Api-Call`. With nothing at the lane's
  * ingress, the run exits 2 at once, each cell refused naming the address and
  * how to bring the system up, no call placed.
@@ -70,9 +70,6 @@ const LANE = "standing"
 
 /** Why the lane does not check call records, as it states it. */
 const NO_RECORDS = "the rig reads no call record of this system"
-
-/** Why the lane does not check the cleanup, as it states it. */
-const NO_GAUGES = "the rig reads no gauge of this system"
 
 /** What the lane says brings its system up. */
 const UP = "start the system under test by hand"
@@ -171,7 +168,6 @@ const standingWorkspace = (dir: string, ingress: string, called: string, log: st
       `timing_tolerance_ms = 250`,
       `[not_checked]`,
       `call-records = "${NO_RECORDS}"`,
-      `cleanup = "${NO_GAUGES}"`,
       `[parts]`,
       `system-log = "${LANE}"`,
       ``
@@ -250,7 +246,7 @@ describe.skipIf(!served || skipping)("the reference campaign on a standing lane"
         expect(CampaignResults.statusOf(result)).toBe("pass")
         const answered = Object.fromEntries(result.verifications.map((line) => [line.name, line]))
         expect(answered["call"]?.answer).toBe("pass")
-        expect([answered["cleanup"]?.answer, answered["cleanup"]?.message]).toEqual(["not-checked", NO_GAUGES])
+        expect(answered["cleanup"], "the lane states no gauges: no cleanup gate").toBeUndefined()
         expect([answered["call-records"]?.answer, answered["call-records"]?.message]).toEqual(["not-checked", NO_RECORDS])
         const bundle = path.join(run!.lanes[0]!.bundlePath, result.cell!)
         const dials = dialsOf(bundle)
