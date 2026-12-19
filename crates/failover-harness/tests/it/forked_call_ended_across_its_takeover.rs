@@ -16,11 +16,15 @@
 //! pass; here the callee is sent none.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
-use failover_harness::cluster::{Cluster, ClusterRecipe};
-use failover_harness::sweep::{ALICE, BOB};
-use failover_harness::{assert_call_ended, assert_call_fully_over, TurnAt, TurnPoint};
+use b2bua::decision::test_adapter::route_to;
+use b2bua::decision::{CallDecisionEngine, CallTreatment, NewCallResponse, ScriptedDecisionEngine};
+use call::LimiterEntry;
+use failover_harness::cluster::{Cluster, ClusterRecipe, TRUNK};
+use failover_harness::sweep::{ALICE, BOB, BOB2};
+use failover_harness::{assert_call_fully_over, TurnAt, TurnPoint};
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
@@ -161,19 +165,37 @@ async fn losing_fork_answers_late(name: &str, kill: bool) -> Vec<(String, String
     requests_to(&cluster, bob.addr())
 }
 
-/// A fork rings, then the callee refuses the call 486; the primary dies with
-/// the 486's turn applied at the backup, before its effects leave (the
-/// relayed 486, the ACK). The takeover copy relays the 486 to the caller,
-/// and ACKs the 486 the callee repeats for want of its ACK (§17.1.1.3); the
-/// callee is sent no INVITE again. Both workers write the call's CDR, as a
-/// killed primary's ending turn may leave it (ADR-0055 §5).
+/// Every call routed to bob holding one limiter set; a failure of that leg
+/// reroutes the call to bob2.
+fn rerouting_on_failure() -> ClusterRecipe {
+    ClusterRecipe::deciding(|_| -> Arc<dyn CallDecisionEngine> {
+        Arc::new(
+            ScriptedDecisionEngine::builder()
+                .fallback(|_| {
+                    let mut r = route_to("127.0.0.1", 5070);
+                    r.call_limiter = vec![LimiterEntry { id: TRUNK.into(), limit: 8 }];
+                    r.callback_context = Some("reroute-on-failure".into());
+                    NewCallResponse::Route(r)
+                })
+                .on_failure(|_| CallTreatment::Route(route_to("127.0.0.1", 5071)))
+                .build(),
+        )
+    })
+}
+
+/// A fork rings, then the callee refuses the call 486, which the failure
+/// consult reroutes to bob2; the primary dies with the 486's turn applied at
+/// the backup, before its effects leave (the ACK of the 486). The takeover
+/// copy ACKs the 486 the callee repeats for want of its ACK (§17.1.1.3),
+/// sends the callee no INVITE again, and the rerouted call is answered and
+/// ended.
 #[tokio::test(start_paused = true)]
 async fn a_rejection_behind_a_ringing_fork_is_acked_by_the_takeover_with_no_new_invite() {
     let name = "forked-rejection-across-its-takeover";
-    let recipe = ClusterRecipe::routing_to(BOB.parse().unwrap());
-    let mut cluster = Cluster::start(name, &recipe).await;
+    let mut cluster = Cluster::start(name, &rerouting_on_failure()).await;
     let alice = cluster.fh.agent("alice", ALICE).await;
     let bob = cluster.fh.agent("bob", BOB).await;
+    let bob2 = cluster.fh.agent("bob2", BOB2).await;
     let placement = cluster.place_next_call(&alice, "b1");
 
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
@@ -191,16 +213,23 @@ async fn a_rejection_behind_a_ringing_fork_is_acked_by_the_takeover_with_no_new_
     cluster.kill(&placement.primary, &placement.backup);
     held.release();
 
-    call.expect(486).await;
     cluster.fh.advance(Duration::from_millis(500)).await;
     assert!(bob.repeat_unacked_finals().await, "the callee's 486 awaits its ACK");
     bob.receive("ACK").await;
+    let mut rerouted = bob2.receive("INVITE").await;
+    rerouted.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob2.receive("ACK").await;
+    cluster.fh.advance(Duration::from_millis(500)).await;
+
+    let mut bye = dialog.bye().await;
+    bob2.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
+    bye.expect_tolerating(200, &["OPTIONS"]).await;
     let drained = cluster.fh.settle_terminal(async || cluster.is_clear_of(&call_ref).await).await;
     assert!(drained, "the cluster forgets the call");
-    cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
+    cluster.fh.linger_peers(&[&alice, &bob, &bob2], Duration::from_secs(3)).await;
     assert_eq!(invites_to(&cluster, bob.addr()), 1, "the callee is sent the dialling INVITE alone");
-    let why = "the dead primary's at its ending turn and the backup's discharge (ADR-0055 §5)";
-    assert_call_ended(&cluster.nodes(), &call_ref, 2, why).await;
-    assert_eq!(cluster.limiter.stats().current_total, 0, "the limiter set is released");
+    assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
     cluster.fh.assert_sip_rfc_clean(name);
 }
