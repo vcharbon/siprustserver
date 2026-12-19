@@ -53,14 +53,21 @@ impl Remains {
                 .is_empty()
     }
 
-    /// What each living incarnation holds, by its key.
+    /// What each living incarnation holds, by its key. Panics on a living
+    /// incarnation that cannot be read: its worker was dropped before the
+    /// teardown, which then would check nothing of it.
     fn held(&self) -> Vec<(String, Holdings)> {
         let incarnations =
             self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         incarnations
             .iter()
             .filter(|w| w.alive.load(Ordering::SeqCst))
-            .filter_map(|w| Some((w.key.clone(), (w.holdings)()?)))
+            .map(|w| {
+                let holdings = (w.holdings)().unwrap_or_else(|| {
+                    panic!("R3: worker {} was dropped before its teardown read it", w.key)
+                });
+                (w.key.clone(), holdings)
+            })
             .collect()
     }
 
@@ -135,5 +142,11 @@ impl FailoverHarness {
             self.name,
             left.join("; "),
         );
+    }
+
+    /// What each living worker incarnation holds now, by its key: what the
+    /// teardown reads.
+    pub fn holdings(&self) -> Vec<(String, Holdings)> {
+        self.harness.remains.held()
     }
 }

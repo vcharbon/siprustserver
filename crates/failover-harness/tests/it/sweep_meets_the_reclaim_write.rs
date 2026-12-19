@@ -220,13 +220,19 @@ async fn a_restart_that_dies_before_it_writes_leaves_its_calls_to_the_sweep() {
 /// Two undecided calls: however the sweep falls against the reclaim write, one
 /// node acts on each decision, and each callee is dialled once (ADR-0047 D4, D7).
 async fn undecided_calls(name: &str, per_call: Duration) {
+    undecided_calls_read_over(name, per_call, Duration::ZERO).await;
+}
+
+/// [`undecided_calls`], each take holding `read_hold` between its read of the
+/// copy and the copy's mark. The decisions asked, by either node.
+async fn undecided_calls_read_over(name: &str, per_call: Duration, read_hold: Duration) -> usize {
     let mut fh =
         FailoverHarness::new(name, &["b1", "b2"]).with_worker_tune(a_start_bound_past_the_return);
     let alice = fh.agent("alice", ALICE).await;
     let carol = fh.agent("carol", CAROL).await;
     let bob = fh.agent("bob", BOB).await;
     let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
-    let (decision, _consults) = CountedDecision::counting(route, DECISION_DELAY);
+    let (decision, consults) = CountedDecision::counting(route, DECISION_DELAY);
     let (proxy, mut w_b1, w_b2) = bring_up_deciding(&mut fh, decision).await;
 
     // A caller each: the worker answers them in no fixed order.
@@ -242,6 +248,7 @@ async fn undecided_calls(name: &str, per_call: Duration) {
     assert_eq!(refs.len(), 2, "both calls reached their backup at birth");
 
     fh.turn_points().pace_sweep(&[per_call]);
+    fh.turn_points().pace_takeover_read("b2", read_hold);
     fh.black_hole("b1");
     fh.mark("b1", None, "crash", "the process dies, its address answers no connect");
     w_b1.crash();
@@ -287,6 +294,7 @@ async fn undecided_calls(name: &str, per_call: Duration) {
     fh.assert_sip_rfc_clean(name);
     fh.tear_down().await;
     drop(proxy);
+    consults.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 #[tokio::test(start_paused = true)]
@@ -307,4 +315,14 @@ async fn a_sweep_past_the_reclaim_write_dials_each_undecided_callee_once() {
 #[tokio::test(start_paused = true)]
 async fn a_sweep_far_past_the_reclaim_write_dials_each_undecided_callee_once() {
     undecided_calls("sweep-undecided-far", FAR_PAST_THE_WRITE).await;
+}
+
+/// The take reads an undecided copy before the reclaim write lands and marks
+/// it after: the copy's re-ask runs once the write is in, sees the primary
+/// wrote the call since, and asks nothing; only the worker asks again.
+#[tokio::test(start_paused = true)]
+async fn a_copy_read_before_the_reclaim_write_asks_no_undecided_decision_again() {
+    let name = "sweep-undecided-at-the-write";
+    let asked = undecided_calls_read_over(name, BEFORE_THE_WRITE, READ_ACROSS_THE_WRITE).await;
+    assert_eq!(asked, 4, "the worker asks each decision twice, at birth and at its reclaim");
 }
