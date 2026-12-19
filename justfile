@@ -120,7 +120,7 @@ test-cpu-quota:
 
 # ── review gates ───────────────────────────────────────────────────────
 
-lint: file-size comments purity panic-sites audit-gate media-off
+lint: file-size comments purity purity-check panic-sites audit-gate media-off
     cargo clippy --workspace --all-targets
 
 # The engine without the `media` feature (docs/glossary/media-relay.md), the
@@ -255,8 +255,8 @@ panic-sites-update:
 panic-sites-report:
     @scripts/panic-sites.py --report
 
-# Both checks on throwaway cargo workspaces, one real clippy pass under this
-# repository's clippy.toml included (a few seconds).
+# Both checks on throwaway cargo workspaces, real clippy passes under this
+# repository's clippy.toml included (about 40 s); `lint` runs it.
 purity-check:
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/purity-check
 
