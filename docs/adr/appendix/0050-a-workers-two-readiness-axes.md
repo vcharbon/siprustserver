@@ -150,16 +150,24 @@ primary still lives, the callee may get the dialled INVITE twice under one
 branch. A call whose routing decision the record does not hold is no
 copy's: the decision may be in flight at a primary the proxy misread dead;
 a confirmed verdict, the departure or a reclaim asks it again (ADR-0047 D4). An initial INVITE whose cookie
-names another primary and that copies no such record gets no final
-(`b2bua_foreign_invite_copies_dropped_total`; its transaction, which arms no
-100 before a consult (ADR-0070), is relinquished with nothing sent, however
-long the router lags): the primary still owns that transaction, and a final from this
-worker would end the caller's.
+names another primary and that copies no such record gets no final while
+this worker hears that primary on its replication stream, or holds a record
+of the INVITE's identity (`b2bua_foreign_invite_copies_dropped_total`; its
+transaction, which arms no 100 before a consult (ADR-0070), is relinquished
+with nothing sent, however long the router lags): the primary still owns that
+transaction, and a final from this worker would end the caller's. One whose
+primary reads dead here, or from which no stream runs, gets the bare `503`
+and no call is born (`b2bua_new_calls_total{reason="primary_dead"}`): no
+living worker holds its transaction, and the previous hop reroutes the call.
+While the stream does not hear the primary, the copy is held as a routed
+message is (ADR-0047 D1): answered once the stream confirms the death,
+dropped once it refutes it.
 Accepted residuals:
 - a copy of an undecided call whose primary really died is dropped: the
   confirmed dead verdict (§3) takes the call over and asks its decision again;
-- an INVITE that never replicated, from a primary that really died, gets
-  no final from the backup; the caller's transaction timers end it;
+- a copy reaching the backup while its stream still reads the dead primary
+  heard, up to 750 ms after the last frame, is dropped; the caller's next
+  copy is answered;
 - a discovered pool whose watch never delivers a listing never has a first
   view, so every request is dropped: an initial INVITE ends on the caller's
   Timer B instead of a fast `503`; the drop counter and `/readyz` show it.

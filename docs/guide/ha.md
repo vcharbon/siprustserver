@@ -255,7 +255,9 @@ test that triggers it. The most visible ones are:
   level `off`;
 - a 503 to the caller, when the routing decision died with the primary after the start bound
   (`B2BUA_CALL_START_BOUND_MS`, counted from the receipt of the INVITE). The backup does not
-  ask the decision backend again (ADR-0070).
+  ask the decision backend again (ADR-0070);
+- a bare 503 to the caller, when the primary died before the backup received the call. The
+  backup does not place the INVITE as a new call (ADR-0050 §5).
 
 What R3 forbids is never permitted, in any tier: a call with no owner, a request with no final
 response from a live worker, a trace of an ended call past the copy lifetime.
@@ -417,6 +419,8 @@ relation and the effect of a higher or lower value.
 | `b2bua_repl_peers_pulled_not_ready` | Peers that a worker keeps while their endpoint reads not ready. Alert when it stays above 0 for 120 s: `min_over_time(b2bua_repl_peers_pulled_not_ready[2m]) > 0`. Most often a lost node whose pod stays. See [A lost node](#a-lost-node). |
 | `b2bua_repl_reap_read_dead_discharged_total{kind}` | Copies that a backup ended at their lifetime, with their CDR, because it reads their primary dead and not ready: `ghost`, a call that no worker ended; `deferred_terminal`, a call that the backup ended for its primary. |
 | `b2bua_new_calls_total{reason="discharged"}` | New INVITEs refused because a peer ended a call with the same Call-ID and From tag after a stuck poll. A rise follows a query of death on a peer. |
+| `b2bua_new_calls_total{reason="primary_dead"}` | Retransmitted new INVITEs that a proxy re-placed on a worker after their primary died before replicating the call, answered with a bare 503 so that the previous hop reroutes the call. A rise follows the death of a worker during setups. |
+| `b2bua_foreign_invite_copies_dropped_total` | Retransmitted new INVITEs that a proxy re-placed on a worker while their primary still lives, or while the worker holds a copy of the call that it takes over: dropped, because the call is answered elsewhere. A rise follows a proxy that reads a live worker dead. |
 
 ## How the guarantee is proven
 
