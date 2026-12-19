@@ -176,12 +176,17 @@ class CountAllowance:
     """One kind of a counted class's allowance (a `cdr_mismatch` kind):
     `max_calls`, or `max_seconds` of an offered rate, optionally beyond the
     window's outage; `excess_ms` also allows every impact whose excess past
-    the join's tolerance is at most that much."""
+    the join's tolerance is at most that much; `unpublished` every missing
+    CDR of a call that ended within the sink's in-flight span before the
+    window's strike, `unaccepted` every missing CDR of a call refused before
+    any provisional."""
 
     max_calls: int | None = 0
     max_seconds: float | None = None
     over_outage: bool = False
     excess_ms: float | None = None
+    unpublished: bool = False
+    unaccepted: bool = False
 
     def allowed(self, cps: float, outage_s: float = 0.0) -> float:
         if self.max_calls is not None:
@@ -218,6 +223,8 @@ class Budget:
     in_dialog: list[InDialogAllowance] = field(default_factory=lambda: [])
     # Finals later than the stream's setup deadline after the first provisional.
     final_late: SetupSlowAllowance = SetupSlowAllowance(None, None, None)
+    # The window is labelled with its tier (tiers.py).
+    tier_measured: bool = False
 
 
 NO_BUDGET =Budget("", [], [], SetupSlowAllowance(None, None, None), raw={})
@@ -249,6 +256,8 @@ def _count_allowance(d: Json) -> CountAllowance:
         max_seconds=seconds,
         over_outage=jv.boolean(d, "over_outage"),
         excess_ms=jv.opt_number(d, "excess_ms"),
+        unpublished=jv.boolean(d, "unpublished"),
+        unaccepted=jv.boolean(d, "unaccepted"),
     )
 
 
@@ -282,6 +291,7 @@ def parse_budget(d: Json) -> Budget:
             max_seconds=jv.opt_number(late, "max_seconds"),
         ),
         established_min=jv.opt_int(jv.obj(d, "established"), "min_calls"),
+        tier_measured=jv.opt_string(d, "tier") == "measured",
         in_dialog=[
             InDialogAllowance(
                 stream=jv.string(e, "stream"),

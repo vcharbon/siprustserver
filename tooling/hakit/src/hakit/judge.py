@@ -4,7 +4,8 @@ A budgetable impact belongs to the window that holds its instant, or, for a
 setup that ended after the window it was pending in, to that window, and is
 charged to the first budget entry that matches it; a key no entry names allows
 0. A counted impact (`cdr_mismatch` by kind, a product's class) is charged to
-its window's allowance for the class and kind; a missing CDR whose call ended
+its window's allowance for the class and kind, beside every impact its kind's
+per-impact allowances excuse (`excused`); a missing CDR whose call ended
 just before a window opened, within the sink's in-flight span, belongs to that
 window. A counted impact outside every window of a call whose lifetime
 overlapped windows takes no budget: it carries those windows, like an
@@ -24,10 +25,10 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from .cdrjoin import CDR_MISMATCH, MISSING
+from .cdrjoin import CDR_MISMATCH, MISSING, NO_UNACCEPTED_CDR
 from .classify import FINAL_LATE, SETUP_FAILED, SETUP_SLOW, SILENT_AFTER_PROVISIONAL, UNEXPECTED_ENDING, Impact, SetupLatency
 from .jsonval import Json
-from .model import NO_BUDGET, Allowance, Budget, InDialogAllowance
+from .model import NO_BUDGET, Allowance, Budget, CountAllowance, InDialogAllowance
 from .stalls import Stall
 from .windows import Window, candidate_windows
 
@@ -140,16 +141,41 @@ def outage_s(w: Window) -> float:
     return max(0.0, (end - start) / 1000.0)
 
 
-def _counted_allowance(budget: Budget, cls: str, kind: str, items: Sequence[Impact], run_cps: float, outage: float) -> float:
+def unpublished_span(w: Window, in_flight_ms: float) -> tuple[float, float] | None:
+    """The span a missing CDR's call ended in when the worker a window lost
+    held it unpublished: the sink's in-flight span before the first inject,
+    up to the last `injected` (the strike); None for a window never injected."""
+    first, last = w.first("inject"), w.last("injected")
+    if first is None:
+        return None
+    return first - in_flight_ms, float(last if last is not None else first)
+
+
+def excused(a: CountAllowance, i: Impact, w: Window, in_flight_ms: float) -> bool:
+    """Whether a counted impact is within its kind's per-impact allowance: a
+    duration within `excess_ms`, a missing CDR `unpublished` or `unaccepted`
+    allows."""
+    if a.excess_ms is not None and i.excess_ms <= a.excess_ms:
+        return True
+    if i.reason != MISSING:
+        return False
+    if a.unaccepted and i.detail == NO_UNACCEPTED_CDR:
+        return True
+    span = unpublished_span(w, in_flight_ms) if a.unpublished else None
+    return span is not None and span[0] <= i.at_ms <= span[1]
+
+
+def _counted_allowance(
+    budget: Budget, cls: str, kind: str, items: Sequence[Impact], run_cps: float, outage: float, w: Window, in_flight_ms: float
+) -> float:
     """A counted class's allowance in a window; for a `cdr_mismatch` kind, its
-    allowance plus every impact within the kind's `excess_ms`."""
+    allowance plus every impact its per-impact allowances excuse."""
     if cls != CDR_MISMATCH:
         return budget.classes.get(cls, 0.0)
     a = budget.cdr_mismatch.get(kind)
     if a is None:
         return 0.0
-    within = 0 if a.excess_ms is None else sum(1 for i in items if i.excess_ms <= a.excess_ms)
-    return a.allowed(run_cps, outage) + within
+    return a.allowed(run_cps, outage) + sum(1 for i in items if excused(a, i, w, in_flight_ms))
 
 
 def _holding(windows: list[Window], at_ms: float) -> Window | None:
@@ -183,6 +209,22 @@ def _counted_window(windows: list[Window], imp: Impact, in_flight_ms: float) -> 
     if w is not None or imp.cls != CDR_MISMATCH or imp.reason != MISSING:
         return w
     return next((w for w in windows if imp.at_ms < w.opened_at_ms <= imp.at_ms + in_flight_ms), None)
+
+
+def excused_in_window(
+    windows: list[Window], budgets: dict[str, Budget], in_flight_ms: float
+) -> Callable[[Impact], bool]:
+    """Whether a counted impact is one its window's per-impact allowance
+    excuses (`excused`); one outside every window is not."""
+
+    def check(i: Impact) -> bool:
+        w = _counted_window(windows, i, in_flight_ms)
+        if w is None or i.cls != CDR_MISMATCH:
+            return False
+        a = budget_of(w, budgets).cdr_mismatch.get(i.reason or "")
+        return a is not None and excused(a, i, w, in_flight_ms)
+
+    return check
 
 
 def budget_of(w: Window, budgets: dict[str, Budget]) -> Budget:
@@ -304,7 +346,8 @@ def judge(
         for imp in counted_in_window.get(w.event, []):
             by_class[(imp.cls, imp.reason or "")].append(imp)
         for (cls, kind), items in sorted(by_class.items()):
-            row = _row(cls, "", items, _counted_allowance(budget, cls, kind, items, run_cps, out_s), 0.0)
+            allowed = _counted_allowance(budget, cls, kind, items, run_cps, out_s, w, cdr_in_flight_ms)
+            row = _row(cls, "", items, allowed, 0.0)
             if kind:
                 row["reason"] = kind
             rows.append(row)

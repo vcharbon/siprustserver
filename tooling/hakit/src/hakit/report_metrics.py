@@ -3,9 +3,10 @@
 A reading for the run's report, never a judgement: read once from
 VictoriaMetrics after the drain, kept in `report-metrics.json` of the run
 directory, so a verdict recomputed later still shows it. Each is summed (a
-counter's `increase`) or maxed (a gauge's `max`) per pod over the window, one
-scrape past its close so a value written at the end is in. A read that fails
-is kept as its error.
+counter's `increase`), maxed (a gauge's `max`) or a histogram's quantile of
+its buckets' increase (`p50`, `p99`) per pod over the window, one scrape
+past its close so a value written at the end is in. A read that fails is
+kept as its error.
 """
 
 from __future__ import annotations
@@ -24,20 +25,39 @@ FILE = "report-metrics.json"
 SCRAPE_PAD_S = 30
 
 
+QUANTILES = {"p50": 0.5, "p99": 0.99}
+
+
+def buckets(metric: str) -> str:
+    """A histogram's bucket series: `name{sel}` -> `name_bucket{sel}`."""
+    name, brace, rest = metric.partition("{")
+    return f"{name}_bucket{brace}{rest}"
+
+
 def query(m: ReportMetric, span_s: int) -> str:
     if m.read == "increase":
         return f"sum by (pod) (increase({m.metric}[{span_s}s]))"
+    if m.read in QUANTILES:
+        q = QUANTILES[m.read]
+        return f"histogram_quantile({q:g}, sum by (pod, le) (increase({buckets(m.metric)}[{span_s}s])))"
     return f"max by (pod) (max_over_time({m.metric}[{span_s}s]))"
 
 
-def _read(vm: VictoriaMetrics, m: ReportMetric, w: Window) -> Json:
+def read_at(vm: VictoriaMetrics, m: ReportMetric, span_s: int, at_s: float) -> Json:
+    """One read of `m` over the `span_s` seconds up to `at_s`, per pod; a pod
+    whose quantile has no observation (NaN) is left out."""
     row: Json = {"metric": m.metric, "read": m.read}
-    span_s = math.ceil((w.closed_at_ms - w.opened_at_ms) / 1000) + SCRAPE_PAD_S
     try:
-        row["pods"] = vm.by_label(query(m, span_s), "pod", (w.closed_at_ms / 1000) + SCRAPE_PAD_S)
+        pods = vm.by_label(query(m, span_s), "pod", at_s)
+        row["pods"] = {p: v for p, v in pods.items() if not math.isnan(v)}
     except QueryFailed as e:
         row["error"] = str(e)[:200]
     return row
+
+
+def _read(vm: VictoriaMetrics, m: ReportMetric, w: Window) -> Json:
+    span_s = math.ceil((w.closed_at_ms - w.opened_at_ms) / 1000) + SCRAPE_PAD_S
+    return read_at(vm, m, span_s, (w.closed_at_ms / 1000) + SCRAPE_PAD_S)
 
 
 def collect(profile: Profile, windows: list[Window], vm: VictoriaMetrics, run_dir: Path) -> None:

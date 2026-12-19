@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "profile.v1.schema.json",
-  "$comment": "minor 8",
+  "$comment": "minor 9",
   "title": "profile.v1",
   "description": "A file `profiles/<name>.yaml`: one run. The load streams, the schedule of incident events, the budget of each event's window, and the defaults of an event the schedule did not fire. Impact outside every window is `unattributed`. ADR-0049.",
   "type": "object",
@@ -56,19 +56,59 @@
       }
     },
     "report_metrics": {
-      "description": "Series of the system under test the run's report reads per window and per pod, from the window's open to its close, a reading and never a judgement: `increase` of a counter, `max` of a gauge.",
+      "description": "Series of the system under test the run's report reads per window and per pod, from the window's open to its close, a reading and never a judgement: `increase` of a counter, `max` of a gauge, `p50` or `p99` of a histogram (the quantile of its buckets' increase).",
       "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["metric", "read"],
-        "properties": {
-          "metric": {
-            "description": "A metric name, with an optional selector of exact label matches: `name{label=\"value\",...}`.",
-            "type": "string",
-            "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*(\\{[a-zA-Z_][a-zA-Z0-9_]*=\"[^\"{}]*\"(,[a-zA-Z_][a-zA-Z0-9_]*=\"[^\"{}]*\")*\\})?$"
-          },
-          "read": { "enum": ["increase", "max"] }
+      "items": { "allOf": [{ "$ref": "#/$defs/series_read" }], "unevaluatedProperties": false }
+    },
+    "tier": {
+      "description": "How the tier of a window whose budget states `tier: measured` is read (the HA guarantee's tiers): each series read per pod over `lookback_s` up to the window's strike, its last `inject`; a pod above a read's `degraded_above` makes the window Degraded, every read at or under it Guaranteed, and a read with no series leaves it unread. A read without `degraded_above` is reported only. Read from VictoriaMetrics after the drain and kept in `tiers.json`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lookback_s", "reads"],
+      "properties": {
+        "lookback_s": { "type": "number", "exclusiveMinimum": 0 },
+        "reads": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "allOf": [{ "$ref": "#/$defs/series_read" }],
+            "properties": { "degraded_above": { "type": "number" } },
+            "unevaluatedProperties": false
+          }
+        }
+      }
+    },
+    "owner_check": {
+      "description": "The incidents that crash workers, whose windows are checked against the HA guarantee's R4 (owners.py): every impacted call of such a window must have named a struck pod as its primary or backup in the proxy's cookie (`w_pri`, `w_bak`) on its INVITE in the window's capture. A call that did not is an `owner` impact, a finding.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["incidents"],
+      "properties": {
+        "incidents": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      }
+    },
+    "end_check": {
+      "description": "What the system under test must hold once the load ended (the HA guarantee's R3, nothing is left behind): `wait_s` after the drain (past every call's end, the longest a trace may outlive it and its reap), each gauge of `zero` reads 0 on every pod. A pod holding more is a finding, but under `exempt_faulted` one a window of the run targeted, which is reported only; a gauge with no series is a finding too. Read from VictoriaMetrics and kept in `end-check.json`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wait_s", "zero"],
+      "properties": {
+        "wait_s": { "type": "number", "minimum": 0 },
+        "zero": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["metric"],
+            "properties": {
+              "metric": { "$ref": "#/$defs/series_read/properties/metric" },
+              "exempt_faulted": {
+                "description": "A pod a window of the run targeted holds its own fault's repair: what it holds is reported, not a finding.",
+                "type": "boolean"
+              }
+            }
+          }
         }
       }
     },
@@ -370,6 +410,15 @@
           "exclusiveMinimum": 0
         },
         "settle_s": { "type": "number", "minimum": 0 },
+        "stagger_s": {
+          "description": "With `incidents`: the seconds between one incident's inject step and the next's, so an incident strikes under the fault of the one before it.",
+          "type": "number",
+          "minimum": 0
+        },
+        "require_tier": {
+          "description": "The window must measure Guaranteed (the profile's `tier`): a Degraded or unread one is a finding.",
+          "const": "guaranteed"
+        },
         "budget": {
           "description": "The budget of the event's window, by name.",
           "type": "string",
@@ -380,6 +429,18 @@
         { "required": ["incident"], "not": { "required": ["incidents"] } },
         { "required": ["incidents"], "not": { "required": ["incident"] } }
       ]
+    },
+    "series_read": {
+      "type": "object",
+      "required": ["metric", "read"],
+      "properties": {
+        "metric": {
+          "description": "A metric name, with an optional selector of exact label matches: `name{label=\"value\",...}`; a histogram's base name.",
+          "type": "string",
+          "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*(\\{[a-zA-Z_][a-zA-Z0-9_]*=\"[^\"{}]*\"(,[a-zA-Z_][a-zA-Z0-9_]*=\"[^\"{}]*\")*\\})?$"
+        },
+        "read": { "enum": ["increase", "max", "p50", "p99"] }
+      }
     }
   }
 }

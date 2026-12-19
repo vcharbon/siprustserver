@@ -67,6 +67,10 @@ class EventSpec:
     duration_s: float | None
     expected_s: float | None
     settle_s: float | None
+    # Seconds between one incident's inject step and the next's.
+    stagger_s: float = 0.0
+    # The window must measure Guaranteed (tiers.py).
+    require_tier: bool = False
 
     @property
     def label(self) -> str:
@@ -162,10 +166,35 @@ class Placement:
 @dataclass(frozen=True)
 class ReportMetric:
     """A series the run's report reads per window, per pod (report_metrics.py):
-    a counter's `increase`, or a gauge's `max`."""
+    a counter's `increase`, a gauge's `max`, or a histogram's `p50` or `p99`;
+    as a tier read, the value above which the window is Degraded (None: only
+    reported)."""
 
     metric: str
     read: str
+    degraded_above: float | None = None
+
+
+@dataclass(frozen=True)
+class TierSpec:
+    """How a window's tier is read at its strike (tiers.py)."""
+
+    lookback_s: float
+    reads: list[ReportMetric]
+
+
+@dataclass(frozen=True)
+class ZeroGauge:
+    """A gauge every pod must read 0 once the load ended (end_check.py)."""
+
+    metric: str
+    exempt_faulted: bool = False
+
+
+@dataclass(frozen=True)
+class EndCheck:
+    wait_s: float
+    zero: list[ZeroGauge]
 
 
 @dataclass(frozen=True)
@@ -193,6 +222,10 @@ class Profile:
     one_at_a_time: list[OneAtATime] = field(default_factory=lambda: [])
     report_metrics: list[ReportMetric] = field(default_factory=lambda: [])
     placement: list[Placement] = field(default_factory=lambda: [])
+    tier: TierSpec | None = None
+    end_check: EndCheck | None = None
+    # The crash incidents whose windows owners.py checks.
+    owner_check: list[str] = field(default_factory=lambda: [])
 
     def stream(self, name: str) -> Stream | None:
         return next((s for s in self.streams if s.name == name), None)
@@ -221,6 +254,8 @@ def _event(d: Json) -> EventSpec:
         duration_s=jv.opt_number(d, "duration_s"),
         expected_s=jv.opt_number(d, "expected_s"),
         settle_s=jv.opt_number(d, "settle_s"),
+        stagger_s=jv.number(d, "stagger_s", 0),
+        require_tier=jv.opt_string(d, "require_tier") == "guaranteed",
     )
 
 
@@ -246,7 +281,22 @@ def _stream(d: Json, final_wait_s: float | None) -> Stream:
 
 
 def _report_metric(d: Json) -> ReportMetric:
-    return ReportMetric(metric=jv.string(d, "metric"), read=jv.string(d, "read"))
+    return ReportMetric(
+        metric=jv.string(d, "metric"), read=jv.string(d, "read"), degraded_above=jv.opt_number(d, "degraded_above")
+    )
+
+
+def _tier(d: Json | None) -> TierSpec | None:
+    if d is None:
+        return None
+    return TierSpec(lookback_s=jv.number(d, "lookback_s"), reads=[_report_metric(m) for m in jv.objs(d, "reads")])
+
+
+def _end_check(d: Json | None) -> EndCheck | None:
+    if d is None:
+        return None
+    zero = [ZeroGauge(jv.string(z, "metric"), jv.boolean(z, "exempt_faulted")) for z in jv.objs(d, "zero")]
+    return EndCheck(wait_s=jv.number(d, "wait_s"), zero=zero)
 
 
 def parse_profile(d: Json) -> Profile:
@@ -301,6 +351,9 @@ def parse_profile(d: Json) -> Profile:
         defaults={k: jv.as_obj(v, k) for k, v in jv.obj(d, "defaults").items()},
         raw=d,
         report_metrics=[_report_metric(m) for m in jv.objs(d, "report_metrics")],
+        tier=_tier(jv.opt_obj(d, "tier")),
+        end_check=_end_check(jv.opt_obj(d, "end_check")),
+        owner_check=jv.strings(jv.obj(d, "owner_check"), "incidents"),
         placement=[
             Placement(jv.string(p, "selector"), jv.string(p, "node_selector"), jv.opt_int(p, "min_pods") or 1)
             for p in jv.objs(d, "placement")

@@ -491,3 +491,74 @@ def test_a_2xx_repaired_on_the_retransmission_at_7_5_s_is_within_the_crash_budge
 def test_a_cdr_end_9_s_ahead_of_the_caller_is_a_finding_of_the_crash_budgets(tmp_path: Path, budget: str) -> None:
     far = [record("far", UP, ended=29_500)]
     assert crash_differs(tmp_path, shipped(budget), far, [cdr("far", UP, 100, 20_500)]) == [(1, True)]
+
+
+def test_two_cdrs_of_one_incarnation_count_as_one_and_are_reported_apart(tmp_path: Path) -> None:
+    """A worker lost around the call's end leaves two CDRs of its incarnation:
+    the first is joined, the second is a reading; another incarnation on the
+    same Call-ID (a new call) is a duplicate."""
+    first = cdr("a", T0, 100, 30_000, incarnation="w0|a#1")
+    second = cdr("a", T0, 100, 36_000, incarnation="w0|a#1")
+    assert details([ANSWERED], [first, second]) == []
+    assert details([ANSWERED], [first, cdr("a", T0, 100, 30_000, incarnation="w0|a#2")]) == [
+        ("a", T0 + 30_000, "CDR 2 of the call")
+    ]
+    d = run_dir(
+        tmp_path,
+        [ANSWERED],
+        calls=1,
+        events=kill(1, T0 + 100_000),
+        profile={"cdr_join": True, "generator_stall_ms": 3_600_000},
+        cdrs=[first, second],
+    )
+    v = compute(d, SCHEMAS)
+    assert SCHEMAS.errors("verdict.v1", v) == []
+    assert (v["status"], v["cdr_pairs"]) == ("pass", {"count": 1, "call_ids": ["a"]})
+
+
+def missing_rows(tmp_path: Path, records: list[Json], allowance: Json, in_flight_s: float = 6) -> list[tuple[object, ...]]:
+    """The `missing` row of a kill window at T0 + 100 s whose budget allows `allowance`."""
+    budget: Json = {"schema": "budget.v1", "name": "lost", "description": "d", "cdr_mismatch": {"missing": allowance}}
+    d = run_dir(
+        tmp_path,
+        [ANSWERED, *records],
+        calls=len(records) + 1,
+        events=kill(1, T0 + 100_000, budget="lost"),
+        budgets=[budget],
+        profile={
+            "cdr_join": True,
+            "generator_stall_ms": 3_600_000,
+            "cdr_in_flight_s": in_flight_s,
+            "cdr_required": [{"ending": "rejected", "retry_after": False}],
+        },
+        cdrs=[cdr("a", T0, 100, 30_000)],
+    )
+    v = compute(d, SCHEMAS)
+    assert SCHEMAS.errors("verdict.v1", v) == []
+    (w,) = jv.objs(v, "windows")
+    return [(r["count"], r["allowed"], r["finding"], r["call_ids"]) for r in jv.objs(w, "impacts") if r["class"] == "cdr_mismatch"]
+
+
+def test_a_cdr_the_killed_worker_held_unpublished_is_allowed_and_one_of_a_call_ended_after_the_strike_is_not(
+    tmp_path: Path,
+) -> None:
+    """The strike is the kill's inject (+100 s) to its injected (+100.1 s): a
+    call ended 5 s before it, inside the 6 s in flight, lost its CDR with
+    the worker; one ended 2 s after it was ended by a survivor, which owes it."""
+    strike = T0 + 100_000
+    before = record("before", strike - 35_000)
+    after = record("after", strike - 28_000)
+    assert missing_rows(tmp_path / "before", [before], {"unpublished": True}) == [(1, 1.0, False, ["before"])]
+    assert missing_rows(tmp_path / "after", [after], {"unpublished": True}) == [(1, 0.0, True, ["after"])]
+    assert missing_rows(tmp_path / "none", [before], {"max_calls": 0}) == [(1, 0.0, True, ["before"])]
+
+
+def test_a_new_call_refused_before_any_provisional_owes_no_cdr_where_the_budget_says_so(tmp_path: Path) -> None:
+    """A bare 503 its caller heard before any provisional (a worker that holds
+    no record of the call refused it) has no CDR; one refused after a 100
+    Trying was accepted and owes its CDR."""
+    unaccepted = record("bare", T0 + 101_000, "rejected", answered=None, provisional=None, code=503, reason="503", ended=200)
+    accepted = rejected("tried", T0 + 101_000, 503, "503")
+    got = missing_rows(tmp_path / "both", [unaccepted, accepted], {"unaccepted": True})
+    assert got == [(2, 1.0, True, ["bare", "tried"])]
+    assert missing_rows(tmp_path / "bare", [unaccepted], {"unaccepted": True}) == [(1, 1.0, False, ["bare"])]

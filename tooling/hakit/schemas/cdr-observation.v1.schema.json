@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "cdr-observation.v1.schema.json",
-  "$comment": "minor 0",
+  "$comment": "minor 1",
   "title": "cdr-observation.v1",
   "description": "One CDR the CDR consumer received, reduced to what the `cdr_mismatch` join compares. The run directory holds them as JSON lines in `cdrs.jsonl`. Times are Unix epoch milliseconds. ADR-0049.",
   "type": "object",
@@ -39,6 +39,11 @@
       "type": ["integer", "null"],
       "minimum": 200,
       "maximum": 699
+    },
+    "incarnation": {
+      "description": "The call's incarnation, when the CDR states one. Two CDRs of one call (a worker lost around its end) carry the same one, and the join counts them as one; a new call on the same Call-ID carries another. Absent: every CDR of the Call-ID is its own.",
+      "type": "string",
+      "minLength": 1
     }
   }
 }

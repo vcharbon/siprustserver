@@ -252,8 +252,8 @@ def test_the_verdict_carries_it_and_the_summary_answers_the_priority_question(tm
     recs = [record(f"ok{i}", T0 + i * 50) for i in range(20)]
     recs += [refused(f"d{i}", T0 + 80_200 + i, None) for i in range(4)] + [refused("o", T0 + 400_000, 2)]
     recs += [refused("k", T0 + 230_200, None)]
-    events = kill(1, T0 + 80_000, budget="bare") + kill(2, T0 + 230_000)
-    d = run_dir(tmp_path, recs, calls=26, events=events, budgets=[budget("bare", False)])
+    events = kill(1, T0 + 80_000, budget="bare") + kill(2, T0 + 230_000, budget="ra")
+    d = run_dir(tmp_path, recs, calls=26, events=events, budgets=[budget("bare", False), budget("ra", True)])
     v = compute(d, SCHEMAS)
     assert SCHEMAS.errors("verdict.v1", v) == []
     (s,) = jv.objs(jv.obj(v, "unanswered"), "streams")

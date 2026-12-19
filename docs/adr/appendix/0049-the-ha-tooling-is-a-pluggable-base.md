@@ -539,6 +539,28 @@ made. A run profile joins the two.
     one's `at_s + expected_s` (the clients' time to spread their connections
     again), refused at load otherwise; and the run is refused before the
     load while fewer than `min_ready` (2) pods of the selector are ready.
+16. **A lost worker's CDRs.** Two CDRs of one Call-ID and `incarnation`
+    count once, the pair listed in the verdict's `cdr_pairs`. A `missing`
+    allowance may state `unpublished`: a call ended within the profile's
+    `cdr_in_flight_s` before the window's first `inject`, or up to its last
+    `injected`, may miss its CDR; and `unaccepted`: a call the runner must
+    see a CDR of, refused before any provisional, may miss it. Such an
+    excused CDR mismatch hurts no established call.
+17. **The tier of a window.** A budget's `tier: measured` labels its window
+    with what the profile's `tier` reads per pod over `lookback_s` up to
+    the strike (the last `inject`): Degraded when a read passed its
+    `degraded_above`, unread when a bounded read found no series, else
+    Guaranteed. An event's `require_tier: guaranteed` makes any other label
+    a `tier` finding. An event's `stagger_s` waits between its incidents'
+    inject steps, so a crash strikes under a fault set up before it.
+18. **The end check.** A profile's `end_check` waits `wait_s` after the
+    drain, then reads each `zero` gauge per pod: above 0 is a finding, but
+    on a pod a window targeted where the gauge states `exempt_faulted`;
+    no series is a finding too.
+19. **The owners of a crash window's calls.** A profile's `owner_check`
+    names the crash incidents: in their windows, an impacted call whose
+    INVITE in the window's capture carries a proxy cookie naming no struck
+    pod as `w_pri` or `w_bak` is an `owner` finding.
 
 ## 4. The call-outcome record
 
@@ -890,7 +912,9 @@ made. A run profile joins the two.
    two minutes before the
    load within a stated tolerance) and one CDR outcome per call, on samples outside
    the verdict's windows, and exits non-zero on a `fail` or `na`; `chart` draws a range query with the
-   run's windows and phases; `logs` reads every container incarnation's lines
+   run's windows and phases; `compare` reads one incident's loss per class in
+   two runs, in seconds of each run's offered rate per window, and exits
+   non-zero where the first (replicated) run lost more; `logs` reads every container incarnation's lines
    back from VictoriaLogs; `obs-check` checks the series of named scopes;
    `probe` is the live snapshot of a run, running or ended: each window's
    live status from `events.jsonl`, the integrity findings appended so far,

@@ -20,6 +20,10 @@ CONTENT = discover([BASE_CONTENT], SCHEMAS)
 # Hand-written records are not paced at the stream's rate: a gap between two of
 # them is no generator stall unless a test says so.
 UNPACED: Json = {"generator_stall_ms": 3_600_000}
+# The base's worker-kill without its `established` count, which a handful of
+# hand-written calls does not reach; a test of the shipped budget passes it in
+# `budgets`, which overrides this one.
+UNESTABLISHED_KILL: Json = {k: v for k, v in CONTENT.budgets["worker-kill"].raw.items() if k != "established"}
 
 
 def run_dir(
@@ -45,7 +49,7 @@ def run_dir(
     base = CONTENT.profiles["kill-worker-smoke"].raw
     streams = [{**s, "cps": cps} for s in jv.objs(base, "streams")]
     (d / "profile.json").write_text(json.dumps({**base, "streams": streams, **profile}))
-    for b in [CONTENT.budgets["worker-kill"].raw, *budgets]:
+    for b in [UNESTABLISHED_KILL, *budgets]:
         (d / "budgets" / f"{b['name']}.json").write_text(json.dumps(b))
     (d / "catalogs" / "x-api-call.json").write_text(json.dumps(CONTENT.catalogs["x-api-call"].raw))
     s = {"stream": "basic", "shape": "basic", "start": "run", "cps": cps, "calls": calls, "not_placed": 0, **(stream or {})}

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "budget.v1.schema.json",
-  "$comment": "minor 8",
+  "$comment": "minor 9",
   "title": "budget.v1",
   "description": "A file `budgets/<name>.yaml`: the impact one incident window may cause. It never says how an incident is made. Every class or key it does not name allows 0. `dialog_request_failed`, `call_cut`, `call_stranded` and `protocol_anomaly` take a budget only through `in_dialog`; an `unexpected_ending` after answer (but a consult's contract refusal, below) and `unattributed` take none, so this schema has no place for them. ADR-0049.",
   "type": "object",
@@ -95,6 +95,10 @@
           "default": 50
         }
       }
+    },
+    "tier": {
+      "description": "`measured`: the window is labelled with the tier the profile's `tier` reads at its strike, Guaranteed or Degraded (the HA guarantee's tiers), so a Degraded window of a worker's loss is not read against the rule of a Guaranteed one. A label only; an event's `require_tier` makes a Degraded window a finding.",
+      "const": "measured"
     },
     "established": {
       "description": "The calls answered before the window's first `inject` and still up at it, the calls a fault of a call-setup dependency must leave whole: each of them ends with no impact the budget does not allow (no in-dialog request failed, no cut, its CDR joined), and the window holds at least `min_calls` of them once the run answered any call before it, so the check is never vacuous. Absent: not judged.",
@@ -220,7 +224,7 @@
       ]
     },
     "counted": {
-      "description": "One kind of a counted class: `max_calls`, or `max_seconds` of the summed offered rate of the run's `run` streams (calls end at the rate they start), optionally beyond the window's outage; for `differs`, `excess_ms` also allows every duration that differs from the caller's by at most that much past the join's own tolerance.",
+      "description": "One kind of a counted class: `max_calls`, or `max_seconds` of the summed offered rate of the run's `run` streams (calls end at the rate they start), optionally beyond the window's outage; for `differs`, `excess_ms` also allows every duration that differs from the caller's by at most that much past the join's own tolerance; for `missing`, `unpublished` and `unaccepted` also allow the CDRs a lost worker could not publish.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -230,7 +234,15 @@
           "description": "max_seconds counts beyond the window's outage, from its first inject to its last recovered.",
           "type": "boolean"
         },
-        "excess_ms": { "type": "number", "minimum": 0 }
+        "excess_ms": { "type": "number", "minimum": 0 },
+        "unpublished": {
+          "description": "`missing` only: also allows every missing CDR of a call that ended from the profile's `cdr_in_flight_s` before the window's first inject to its last `injected`: a CDR the lost worker held unpublished (the HA guarantee's R1, exception 5).",
+          "type": "boolean"
+        },
+        "unaccepted": {
+          "description": "`missing` only: also allows every missing CDR of a call refused before any provisional reached its caller, a profile's `cdr_required` call: a new call refused by a worker that holds no record of it (its primary died before replicating it), which no worker writes a CDR for.",
+          "type": "boolean"
+        }
       },
       "if": { "properties": { "over_outage": { "const": true } }, "required": ["over_outage"] },
       "then": { "required": ["max_seconds"] },

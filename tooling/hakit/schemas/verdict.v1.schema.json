@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "verdict.v1.schema.json",
-  "$comment": "minor 6",
+  "$comment": "minor 7",
   "title": "verdict.v1",
   "description": "The `verdict.json` of a run directory: every window with its impact against its budget, the in-dialog impact with the windows it may belong to, the impact outside every window, and the integrity of the measurement. `hakit verdict <run-dir>` recomputes it from the run directory alone. ADR-0049.",
   "type": "object",
@@ -136,19 +136,82 @@
           "metrics": {
             "description": "The series the profile's `report_metrics` name, read over this window per pod: a reading that takes no budget and changes no status. `error` in place of `pods` when the read failed.",
             "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["metric", "read"],
-              "properties": {
-                "metric": { "type": "string" },
-                "read": { "enum": ["increase", "max"] },
-                "pods": { "type": "object", "additionalProperties": { "type": "number" } },
-                "error": { "type": "string" }
+            "items": { "$ref": "#/$defs/series_read" }
+          },
+          "owners": {
+            "description": "A window of the profile's `owner_check` incidents (the HA guarantee's R4): `struck` the pods they targeted, `impacted` the calls with an impact the window holds or left pending, `unknown` those whose INVITE carried no cookie in the window's capture, `foreign` (at most 20 listed) those whose cookie named no struck pod, each an `owner` impact, a finding. `unread`: no capture or no target, nothing judged.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["struck", "unread", "impacted", "unknown", "foreign"],
+            "properties": {
+              "struck": { "type": "array", "items": { "type": "string" } },
+              "unread": { "type": "boolean" },
+              "impacted": { "type": "integer" },
+              "unknown": { "type": "integer" },
+              "foreign": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["call_id", "class", "primary", "backup"],
+                  "properties": {
+                    "call_id": { "type": "string" },
+                    "class": { "type": "string" },
+                    "primary": { "type": "string" },
+                    "backup": { "type": "string" }
+                  }
+                }
               }
+            }
+          },
+          "tier": {
+            "description": "A window whose budget states `tier: measured`, in a profile that states its `tier` reads: `guaranteed` when every read stayed at or under its `degraded_above` on every pod over `lookback_s` up to the strike, `degraded` when one rose past it (each such read in `degraded_by`), `unread` when a read failed or found no series. With the event's `require_tier`, anything but `guaranteed` adds a `tier` impact, a finding.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "strike_ms", "lookback_s", "reads", "degraded_by", "required"],
+            "properties": {
+              "label": { "enum": ["guaranteed", "degraded", "unread"] },
+              "strike_ms": { "type": "number" },
+              "lookback_s": { "type": "number" },
+              "reads": { "type": "array", "items": { "$ref": "#/$defs/series_read" } },
+              "degraded_by": { "type": "array", "items": { "type": "string" } },
+              "required": { "type": "boolean" }
             }
           }
         }
+      }
+    },
+    "end_check": {
+      "description": "The profile's `end_check` (the HA guarantee's R3): each gauge read on every pod `wait_s` after the drain. `held` lists every pod above 0, `exempt` a pod a window of the run targeted when the gauge exempts it. Each held pod that is not exempt, and each gauge unread or with no series, is a finding counted in `findings`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["read_at_ms", "gauges", "findings"],
+      "properties": {
+        "read_at_ms": { "type": "number" },
+        "gauges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["metric", "pods", "held", "finding"],
+            "properties": {
+              "metric": { "type": "string" },
+              "pods": { "type": "object", "additionalProperties": { "type": "number" } },
+              "held": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["pod", "value", "exempt"],
+                  "properties": { "pod": { "type": "string" }, "value": { "type": "number" }, "exempt": { "type": "boolean" } }
+                }
+              },
+              "error": { "type": "string" },
+              "finding": { "type": "boolean" }
+            }
+          }
+        },
+        "findings": { "type": "integer" }
       }
     },
     "in_dialog": {
@@ -236,6 +299,16 @@
         }
       }
     },
+    "cdr_pairs": {
+      "description": "The second CDRs of a call's incarnation the join counted as one with the first (a worker lost around the call's end wrote both): a reading that takes no budget and changes no status. Absent when there is none. `call_ids` keeps the first 50.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "call_ids"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "call_ids": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "integrity": {
       "description": "Why the measurement itself is in doubt.",
       "type": "array",
@@ -277,6 +350,18 @@
     }
   },
   "$defs": {
+    "series_read": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "read"],
+      "properties": {
+        "metric": { "type": "string" },
+        "read": { "enum": ["increase", "max", "p50", "p99"] },
+        "degraded_above": { "type": "number" },
+        "pods": { "type": "object", "additionalProperties": { "type": "number" } },
+        "error": { "type": "string" }
+      }
+    },
     "unanswered_tally": {
       "type": "object",
       "required": ["calls", "answered", "causes", "answered_share"],

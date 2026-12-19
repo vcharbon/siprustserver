@@ -1,9 +1,10 @@
 """`hakit run`: one profile against the lab, from preflight to `verdict.json`.
 
 Start the `run` streams, fire the schedule (a load incident starts and stops
-its own stream), drain, collect each generator's counter and its records, and
-compute the verdict from the run directory. An interruption heals the event in
-progress and removes the generators.
+its own stream), drain, wait out the profile's end check and read it, collect
+each generator's counter and its records, the windows' report and tier reads,
+and compute the verdict from the run directory. An interruption heals the
+event in progress and removes the generators.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import report_metrics
+from . import end_check, report_metrics, tiers
 from .capture import CaptureFailed, Captures
 from .check import profile_errors
 from .one_at_a_time import ready_errors
@@ -275,6 +276,10 @@ class Runner:
             while close is not None:
                 wait_until(close)
                 close = journal.next_close_ms()
+            if profile.end_check is not None:
+                self.say(f"hakit: end check in {profile.end_check.wait_s:g} s")
+                wait_until(self.clock.now_ms() + int(profile.end_check.wait_s * 1000))
+                end_check.collect(profile.end_check, self.vm, run_dir, self.clock.now_ms())
         except BaseException:
             in_progress = live.event or live.off.current
             if in_progress is not None:
@@ -298,7 +303,10 @@ class Runner:
         if profile.cdr_join:
             integrity.add(collect_cdrs(self.vlogs, self.vm, self.lab, self.clock, run, run_dir, started))
         run_counts(self.content.classes, run_dir, self.executor)
-        report_metrics.collect(profile, build_windows(read_jsonl(run_dir / "events.jsonl")), self.vm, run_dir)
+        windows = build_windows(read_jsonl(run_dir / "events.jsonl"))
+        report_metrics.collect(profile, windows, self.vm, run_dir)
+        required = {ev.event_id for ev in plan(profile, self.content.incidents) if ev.spec.require_tier}
+        tiers.collect(profile, windows, self.content.budgets, required, self.vm, run_dir)
         write_jsonl(run_dir / "integrity.jsonl", integrity.items)
         meta = json.loads((run_dir / "run-meta.json").read_text())
         meta["ended_at_ms"] = self.clock.now_ms()

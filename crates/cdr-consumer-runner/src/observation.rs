@@ -20,10 +20,19 @@ pub struct CdrObservation {
     pub duration_unit_ms: i64,
     /// `answered` or `not_answered`.
     pub disposition: &'static str,
+    /// The call's incarnation, when the payload states one: two CDRs of one
+    /// call carry the same, the join counts them as one (ADR-0055 §5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incarnation: Option<String>,
 }
 
 impl CdrObservation {
     pub const SCHEMA: &'static str = "cdr-observation.v1";
+
+    /// This observation, naming the call's incarnation; an empty one is none.
+    pub fn with_incarnation(self, incarnation: Option<String>) -> Self {
+        CdrObservation { incarnation: incarnation.filter(|i| !i.is_empty()), ..self }
+    }
 
     /// An observation from the instants a payload states; the duration runs
     /// from the answer to the end, 0 without an answer.
@@ -43,6 +52,7 @@ impl CdrObservation {
             duration_ms: answer_ms.map_or(0, |a| (end_ms - a).max(0)),
             duration_unit_ms,
             disposition: if answer_ms.is_some() { "answered" } else { "not_answered" },
+            incarnation: None,
         }
     }
 }
@@ -58,6 +68,8 @@ pub struct JsonRecordView;
 
 #[derive(Deserialize)]
 struct RecordView {
+    #[serde(default)]
+    incarnation: Option<String>,
     created_at: i64,
     terminated_at: i64,
     a_leg: ALegView,
@@ -90,7 +102,10 @@ impl ObservationView for JsonRecordView {
             .iter()
             .find(|e| e.event_type == "answer" && e.reason.is_none())
             .map(|e| e.timestamp);
-        Some(CdrObservation::new(r.a_leg.call_id, r.created_at, answer, r.terminated_at, 1))
+        Some(
+            CdrObservation::new(r.a_leg.call_id, r.created_at, answer, r.terminated_at, 1)
+                .with_incarnation(r.incarnation),
+        )
     }
 }
 
@@ -100,7 +115,7 @@ mod tests {
 
     fn record(events: &str) -> Vec<u8> {
         format!(
-            r#"{{"call_ref":"r","created_at":1000,"terminated_at":31000,"a_leg":{{"call_id":"c1","from_tag":"f","state":"terminated"}},"b_legs":[],"events":[{events}],"decision_log":[],"termination":null}}"#
+            r#"{{"call_ref":"r","incarnation":"w0|r#1","created_at":1000,"terminated_at":31000,"a_leg":{{"call_id":"c1","from_tag":"f","state":"terminated"}},"b_legs":[],"events":[{events}],"decision_log":[],"termination":null}}"#
         )
         .into_bytes()
     }
@@ -122,6 +137,19 @@ mod tests {
             ("c1", 1000, Some(6000), 31000, 25000, "answered")
         );
         assert_eq!(o.duration_unit_ms, 1);
+        assert_eq!(o.incarnation.as_deref(), Some("w0|r#1"));
+    }
+
+    /// A record that states no incarnation, or an empty one, is observed
+    /// without one, and its line carries no `incarnation` key.
+    #[test]
+    fn a_record_without_an_incarnation_is_observed_without_one() {
+        let data =
+            br#"{"created_at":1,"terminated_at":2,"a_leg":{"call_id":"c"},"incarnation":""}"#;
+        let o = JsonRecordView.observe(data).expect("observed");
+        assert_eq!(o.incarnation, None);
+        let v = serde_json::to_value(&o).unwrap();
+        assert!(v.get("incarnation").is_none(), "{v}");
     }
 
     #[test]
@@ -146,5 +174,7 @@ mod tests {
             serde_json::json!({"schema":"cdr-observation.v1","call_id":"c","start_ms":1,"answer_ms":null,
                 "end_ms":2,"duration_ms":0,"duration_unit_ms":1000,"disposition":"not_answered"})
         );
+        let named = o.with_incarnation(Some("i1".into()));
+        assert_eq!(serde_json::to_value(&named).unwrap()["incarnation"], "i1");
     }
 }

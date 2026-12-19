@@ -1,10 +1,13 @@
 """The CDR join: the run's `cdr-observation.v1` lines against its records (ADR-0049 §3.8).
 
-Byte-identical observations (a broker redelivery, a re-post) count once.
+Byte-identical observations (a broker redelivery, a re-post) count once, and
+so do two CDRs of one call's `incarnation` (a worker lost around the call's
+end wrote both): the first is joined, the second only reported.
 Joined on `call_id`, each mismatch of a kind (its impact's `reason`):
 `missing`, an answered call with no CDR, charged at its `ended_at_ms` (unless
 the export was cut with CDRs still owed), and an unanswered one the
-profile's `cdr_required` names; `extra`, a CDR with no record, at its own
+profile's `cdr_required` names, its detail telling whether its caller heard
+a provisional first; `extra`, a CDR with no record, at its own
 `end_ms`; `duplicate`, each distinct CDR after the first of a call, at the
 record's `ended_at_ms`; `differs`, a disposition other than the caller saw,
 and for a planned teardown (`ending: answered`) a duration that differs from
@@ -33,6 +36,7 @@ MISSING, EXTRA, DUPLICATE, DIFFERS = "missing", "extra", "duplicate", "differs"
 KINDS = (MISSING, EXTRA, DUPLICATE, DIFFERS)
 NO_CDR = "answered call without a CDR"
 NO_REQUIRED_CDR = "a call that must have a CDR without one"
+NO_UNACCEPTED_CDR = "a call refused before any provisional, that must have a CDR, without one"
 
 
 def impact(
@@ -81,16 +85,36 @@ def _parted_at(r: Json, cdr: Json) -> float:
     return ended
 
 
-def distinct(cdrs: list[Json]) -> list[Json]:
-    """The observations, each byte-identical copy dropped, in order."""
+def deduped(cdrs: list[Json]) -> tuple[list[Json], list[Json]]:
+    """The observations, in order, each byte-identical copy dropped and each
+    later CDR of a call's incarnation already seen set apart: two CDRs of one
+    incarnation are one call's (ADR-0055 §5), and the first is the one a
+    billing chain that removes duplicates by incarnation keeps. The kept
+    observations, and the set-apart repeats."""
     seen: set[str] = set()
-    out: list[Json] = []
+    incarnations: set[tuple[str, str]] = set()
+    kept: list[Json] = []
+    repeats: list[Json] = []
     for c in cdrs:
         key = json.dumps(c, sort_keys=True)
-        if key not in seen:
-            seen.add(key)
-            out.append(c)
-    return out
+        if key in seen:
+            continue
+        seen.add(key)
+        inc = jv.opt_string(c, "incarnation")
+        if inc is None:
+            kept.append(c)
+            continue
+        if (jv.string(c, "call_id"), inc) in incarnations:
+            repeats.append(c)
+            continue
+        incarnations.add((jv.string(c, "call_id"), inc))
+        kept.append(c)
+    return kept, repeats
+
+
+def distinct(cdrs: list[Json]) -> list[Json]:
+    """The observations `deduped` keeps."""
+    return deduped(cdrs)[0]
 
 
 def join(
@@ -120,7 +144,9 @@ def join(
             if charge_missing and jv.opt_number(r, "answered_at_ms") is not None:
                 out.append(impact(stream, call_id, ended, MISSING, NO_CDR, started_ms=started))
             elif charge_missing and required(r):
-                out.append(impact(stream, call_id, ended, MISSING, NO_REQUIRED_CDR, started_ms=started))
+                heard = jv.opt_number(r, "first_provisional_at_ms") is not None
+                detail = NO_REQUIRED_CDR if heard else NO_UNACCEPTED_CDR
+                out.append(impact(stream, call_id, ended, MISSING, detail, started_ms=started))
             continue
         why = _compare(r, mine[0])
         if why is not None:

@@ -54,6 +54,8 @@ def plan_event(
         expected = duration + 60
     else:
         expected = max(i.expected_s for i in incs)
+    if spec.expected_s is None:
+        expected += spec.stagger_s * (len(incs) - 1)
     settle = spec.settle_s if spec.settle_s is not None else profile.settle_s
     return PlannedEvent(
         seq=seq, at_s=at_s, spec=spec, duration_s=duration, expected_s=expected, settle_s=settle, prefix=prefix

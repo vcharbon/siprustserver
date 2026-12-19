@@ -65,6 +65,9 @@ def _why(v: Json) -> list[str]:
         out.append(f"- {n_dialog} in-dialog findings in all")
     out += [f"- unattributed: {_impact(r)[2:]}" for r in jv.objs(v, "unattributed")]
     out += [f"- {_limiter(r)[2:]}" for r in jv.objs(v, "limiters")]
+    end = jv.opt_obj(v, "end_check")
+    if end is not None:
+        out += [f"- end of the run: {line[2:]}" for line in _end_check(v)[1:] if line.endswith("FINDING")]
     return out or ["- every impact within its allowance, measurement intact"]
 
 
@@ -209,7 +212,43 @@ def _window(w: Json, dialog: dict[str, int]) -> list[str]:
     out += [_impact(r) for r in rows] or ["- no impact"]
     out += [f"- in-dialog {k}: {n} (this window a candidate) — FINDING" for k, n in sorted(dialog.items())]
     out += [_metric(m) for m in jv.objs(w, "metrics")]
+    own = jv.opt_obj(w, "owners")
+    if own is not None:
+        struck = ", ".join(jv.strings(own, "struck")) or "none"
+        if own["unread"] is True:
+            out.append(f"- owners (struck {struck}): unread, no capture or no target")
+        else:
+            foreign = jv.objs(own, "foreign")
+            out.append(
+                f"- owners (struck {struck}): {own['impacted']} impacted calls, {own['unknown']} without a cookie, "
+                f"{len(foreign)} listed owned elsewhere"
+            )
+            out += [f"  - {f['call_id']} `{f['class']}` owned by {f['primary']}/{f['backup']}" for f in foreign]
+    tier = jv.opt_obj(w, "tier")
+    if tier is not None:
+        by = jv.strings(tier, "degraded_by")
+        why = f" ({', '.join(by)} above its bound)" if by else ""
+        out.append(f"- tier at {_t(jv.number(tier, 'strike_ms'))}: **{tier['label']}**{why}")
+        out += [_metric(m) for m in jv.objs(tier, "reads")]
     out.append("")
+    return out
+
+
+def _end_check(v: Json) -> list[str]:
+    end = jv.opt_obj(v, "end_check")
+    if end is None:
+        return ["- not read"]
+    out = [f"- read at {_t(jv.number(end, 'read_at_ms'))}"]
+    for g in jv.objs(end, "gauges"):
+        held = jv.objs(g, "held")
+        if "error" in g:
+            state = f"unread: {g['error']}"
+        elif not jv.obj(g, "pods"):
+            state = "no series"
+        else:
+            state = ", ".join(f"{h['pod']} {float(str(h['value'])):g}{' (faulted, exempt)' if h['exempt'] else ''}" for h in held)
+            state = state or "0 on every pod"
+        out.append(f"- `{g['metric']}`: {state}{' — FINDING' if g['finding'] is True else ''}")
     return out
 
 
@@ -259,6 +298,8 @@ def render(v: Json) -> str:
     out += [_impact(r) for r in jv.objs(v, "unattributed")] or ["- none"]
     out += ["", "## Limiters", ""]
     out += [_limiter(r) for r in jv.objs(v, "limiters")] or ["- every limiter in its band"]
+    out += ["", "## End of the run", ""]
+    out += _end_check(v)
     out += ["", "## Integrity", ""]
     out += [_integrity(i) for i in jv.objs(v, "integrity")] or ["- none"]
     return "\n".join(out) + "\n"

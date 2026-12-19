@@ -5,8 +5,10 @@ budgets and catalogs it used, `events.jsonl`, the exported `records.jsonl`,
 `cdrs.jsonl` when the profile joins CDRs, the kept answers of the product
 classes (`classes/`), `streams.json` (each generator's own counters),
 `integrity.jsonl` (what the runner saw go wrong while it ran), `host.jsonl`
-(the host's pressure, host_stress.py) and `report-metrics.json` (the series the
-profile asks the report to read per window, report_metrics.py).
+(the host's pressure, host_stress.py), `report-metrics.json` (the series the
+profile asks the report to read per window, report_metrics.py), `tiers.json`
+(each measured window's tier reads, tiers.py) and `end-check.json` (what the
+system under test held once the load ended, end_check.py).
 
 The per-call verdict holds every record in memory, 2.5 to 3.5 bytes for a byte
 of the file: about 1.6 KB for a SIPp record of 0.6 KB, 8 KB for a loadgen one of
@@ -27,19 +29,24 @@ from pathlib import Path
 
 from . import jsonval as jv
 from . import loadgen
-from .cdr_check import cdr_impacts_of
+from .cdr_check import CdrSide, cdr_impacts_of
 from .cdrjoin import DIFFERS
 from .classes import read_counts
 from .jsonl import read_jsonl, stream_counts
 from .classify import FINAL_LATE, SETUP_FAILED, SILENT_AFTER_PROVISIONAL, Classified, Impact, SetupLatency, classify
 from .established import established_row, hurts, until_next
-from .judge import ALL_CALL_IDS, budget_of, judge
+from .judge import ALL_CALL_IDS, budget_of, excused_in_window, judge
 from .limiters import judge_limiters
 from .jsonval import Json, as_obj
 from .model import Budget, Shape, parse_budget, parse_catalog
 from .profile import Profile, Stream, parse_profile
 from .recovery import Sample, StreamSamples
+from .end_check import judged as judged_end_check
+from .owners import owner_check
 from .report_metrics import kept as kept_report_metrics
+from .tiers import kept as kept_tiers
+from .tiers import label as tier_label
+from .tiers import tier_row
 from .generator_stats import FailureSpan, failure_spans, read_stat_csv
 from .paths import BASE_CONTENT
 from .scenario_lint import key_defaults
@@ -304,9 +311,10 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         found.append(run.skipped)
 
     recovered = {} if run.skipped else recover_windows(windows, _samples(calls, stalls, profile), budgets)
-    cdr_all, cdr_found = ([], []) if run.skipped else cdr_impacts_of(run_dir, profile, [r for r, _ in calls.valid], schemas)
+    cdr = CdrSide() if run.skipped else cdr_impacts_of(run_dir, profile, [r for r, _ in calls.valid], schemas)
+    cdr_found = cdr.found
     cdr_impacts: list[Impact] = []
-    for imp in cdr_all:
+    for imp in cdr.impacts:
         st = _spoiled_cdr(imp, calls.by_id, stalls)
         if st is None:
             cdr_impacts.append(imp)
@@ -353,8 +361,11 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
     limiters = [] if run.skipped else judge_limiters(profile, [r for r, _ in calls.valid], windows, budgets, run.load_start_ms, load_end_ms)
     windows_out: list[Json] = []
     read_series = kept_report_metrics(run_dir)
+    tier_reads = kept_tiers(run_dir)
     findings = len(judged.in_dialog) + len(judged.unattributed) + len(limiters)
-    hurt = hurts(impacts, cdr_impacts + class_impacts)
+    hurt = hurts(
+        impacts, cdr_impacts + class_impacts, excused_in_window(windows, budgets, profile.cdr_in_flight_s * 1000)
+    )
     for w in windows:
         recs, rec_rows = recovered.get(w.event, ([], []))
         rows = judged.per_window.get(w.event, []) + rec_rows
@@ -363,6 +374,13 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
             rows.append(
                 established_row(w, established_min, (r for r, _ in calls.valid), hurt, until_next(windows, w))
             )
+        tier = None if profile.tier is None or w.event not in tier_reads else tier_label(profile.tier, tier_reads[w.event])
+        row = None if tier is None else tier_row(tier)
+        if row is not None:
+            rows.append(row)
+        owned = owner_check(run_dir, w, windows, [*impacts, *cdr_impacts], set(profile.owner_check))
+        if owned is not None and owned[1] is not None:
+            rows.append(owned[1])
         healed = w.last("healed")
         n = sum(1 for r in rows if r.get("finding") is True)
         findings += n
@@ -383,12 +401,19 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
             out["recovery"] = [{"stream": r.stream, "recovery_s": r.recovery_s(healed)} for r in recs]
         if w.event in read_series:
             out["metrics"] = read_series[w.event]
+        if tier is not None:
+            out["tier"] = tier
+        if owned is not None:
+            out["owners"] = owned[0]
         windows_out.append(out)
     by_cause = unanswered(
         ((r, run.shapes[jv.string(r, "shape")]) for r, _ in calls.valid), windows, budgets, profile, run.shapes
     )
+    end = judged_end_check(run_dir)
+    if end is not None:
+        findings += int(jv.number(end, "findings"))
     status = "invalid" if any(not tolerated(f) for f in found) else ("fail" if findings else "pass")
-    return {
+    out_doc: Json = {
         "schema": "verdict.v1",
         "run": jv.string(meta, "run"),
         "profile": profile.name,
@@ -403,3 +428,8 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         "unanswered": by_cause,
         "integrity": found,
     }
+    if cdr.pairs:
+        out_doc["cdr_pairs"] = {"count": len(cdr.pairs), "call_ids": cdr.pairs[:MAX_CALL_IDS]}
+    if end is not None:
+        out_doc["end_check"] = end
+    return out_doc

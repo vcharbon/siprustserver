@@ -1,4 +1,4 @@
-"""The readers' `hakit` subcommands: drift, chart, logs, obs-check, probe, ramp-table."""
+"""The readers' `hakit` subcommands: drift, chart, compare, logs, obs-check, probe, ramp-table."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from .. import jsonval as jv
 from ..executor import Executor
 from ..lab import lab_from_env
 from .chart import ChartRequest, chart
+from .compare import compare, read_verdict
+from .compare import side as compare_side
 from .drift import Drift
 from .drift_spec import load_spec
 from .logs import format_line, incarnations, query
@@ -26,8 +28,10 @@ from .ramp_table import table as ramp_markdown
 from .run_view import read_run
 from .vmrange import Vm
 
-COMMANDS = ("drift", "chart", "logs", "obs-check", "probe", "ramp-table")
+COMMANDS = ("drift", "chart", "compare", "logs", "obs-check", "probe", "ramp-table")
 DRIFT_EXIT = {"pass": 0, "warn": 0, "fail": 1, "na": 3}
+# `compare` with a run that has no window of the incident: nothing compared.
+COMPARE_EXIT = 3
 
 
 def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
@@ -62,6 +66,10 @@ def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
     p.add_argument("run_dir", type=Path)
     p.add_argument("--spec", type=Path, help="YAML of the product's ballast streams, restart pods and bounds")
     p.add_argument("--recent", type=float, help="seconds of records read back (default: the spec's)")
+    p = sub.add_parser("compare", help="one incident's impact per class, an HA run against its baseline")
+    p.add_argument("ha_run", type=Path)
+    p.add_argument("baseline_run", type=Path)
+    p.add_argument("--incident", required=True, help="the incident whose windows are compared")
     p = sub.add_parser("ramp-table", help="the per-step table of a capacity ramp, its limits and CPU fit")
     p.add_argument("run_dir", type=Path)
     p.add_argument("--spec", type=Path, help="YAML of the worker pods, container, settle and p99 bound")
@@ -69,6 +77,12 @@ def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
 
 def run(cmd: str, args: argparse.Namespace, env: Mapping[str, str], executor: Executor) -> int:
     vm_url = env.get("HAKIT_VM_URL", "http://127.0.0.1:8428")
+    if cmd == "compare":
+        ha = compare_side(read_verdict(Path(args.ha_run)), str(args.incident))
+        base = compare_side(read_verdict(Path(args.baseline_run)), str(args.incident))
+        lines, worse = compare(ha, base)
+        print("\n".join(lines))
+        return COMPARE_EXIT if worse < 0 else (1 if worse else 0)
     if cmd == "probe":
         pspec = load_probe_spec(args.spec)
         if args.recent is not None:
