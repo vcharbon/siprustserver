@@ -89,7 +89,7 @@ pub(crate) async fn forward_an_ack_sent_again_once(
 /// is stepped over, the second surfaces.
 #[tokio::test(start_paused = true)]
 async fn the_first_repeat_of_an_ack_is_stepped_over_and_a_second_surfaces() {
-    let mut fh = FailoverHarness::new("ack-sent-again-once", &["b1", "b2"]);
+    let fh = FailoverHarness::new("ack-sent-again-once", &["b1", "b2"]);
     let alice = fh.agent("alice", "127.0.0.1:5060").await;
     let bob = fh.agent("bob", "127.0.0.1:5070").await;
     let mut call = alice.invite(&bob).with_sdp(OFFER).send().await;
