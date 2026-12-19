@@ -63,10 +63,14 @@ use crate::store::PartitionRole;
 
 /// Whether `call_ref`'s primary is another node that has departed.
 pub(super) fn primary_departed(ctx: &RouterCtx, call_ref: &str) -> bool {
-    match (&ctx.departed, call::call_ref_primary(call_ref)) {
-        (Some(departed), Some(primary)) => primary != ctx.config.self_ordinal && departed(primary),
-        _ => false,
-    }
+    call::call_ref_primary(call_ref).is_some_and(|primary| peer_departed(ctx, primary))
+}
+
+/// Whether `ordinal` is another node that has departed.
+pub(super) fn peer_departed(ctx: &RouterCtx, ordinal: &str) -> bool {
+    ctx.departed
+        .as_ref()
+        .is_some_and(|departed| ordinal != ctx.config.self_ordinal && departed(ordinal))
 }
 
 /// Whether `call_ref`'s primary is another node this node's membership view

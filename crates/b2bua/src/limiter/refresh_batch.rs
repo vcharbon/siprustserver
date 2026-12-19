@@ -23,7 +23,9 @@
 //! waiting, and the release of a call forgets its entry, so an ended call's set is never
 //! refreshed after its release was queued; all three are counted. An entry is
 //! a key, its call and its held set. The batch is not replicated:
-//! a worker that dies loses it, and a call a peer materialises marks itself.
+//! a worker that dies loses it, a call a peer materialises marks itself, and
+//! the peer that reads the worker gone marks its other calls
+//! (`router::survivor_refresh`).
 //!
 //! `RefreshBatch::hold` and `RefreshBatch::resume` are the seam the
 //! worker's circuit breaker drives: while held nothing is sent, entries are

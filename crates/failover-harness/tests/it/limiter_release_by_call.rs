@@ -6,9 +6,9 @@
 //! one frees nothing: a neighbour's hold on the same id is never taken. A deferred terminal of a
 //! primary that departs is released once, by the backup's departure sweep.
 //!
-//! A counted call whose set lapsed while its primary was down (the lease is shorter than a silent
-//! takeover window) is counted again by the first refresh of the node that materialises it: the
-//! refresh re-registers the set. A call that sent an admit request releases its key on every end
+//! A counted call whose set lapsed while its primary was down and read gone by nobody is counted
+//! again by the first refresh of the node that materialises it: the refresh re-registers the set.
+//! A call that sent an admit request releases its key on every end
 //! path, a late-landed initial admit included; a fold set whose admit no surviving copy of the call
 //! knows of lapses with its lease and is counted there.
 //!
@@ -372,8 +372,8 @@ pub(crate) fn limited_decision(ids: &'static [&'static str]) -> Arc<dyn CallDeci
     )
 }
 
-/// The primary crashes and the call is silent for longer than the lease: its
-/// set lapses. The caller's re-INVITE then fails over to the backup, which
+/// The primary crashes unannounced (nobody reads it gone) and the call is silent past the lease:
+/// its set lapses. Once the proxy reads it dead, the re-INVITE fails over to the backup, which
 /// materialises the call and re-arms its timers; the refresh re-registers the
 /// set within one refresh period of the takeover. The caller's BYE ends the
 /// call on the backup, whose takeover copy defers the CDR to the dead primary
@@ -404,9 +404,8 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     let (primary, backup): (&mut ReplicatedB2buaSut, &mut ReplicatedB2buaSut) =
         if primary_ord == "b1" { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
 
-    // ── the primary crashes; the call is silent past the lease ───────────
+    // ── the primary crashes unannounced; the call is silent past the lease ─
     primary.crash();
-    proxy.set_health(&primary_ord, WorkerHealth::Dead);
     for _ in 0..15 {
         fh.advance(Duration::from_secs(10)).await;
         rig.refresh_witnesses();
@@ -416,6 +415,8 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     assert_eq!(rig.store.stats().lease_expired_calls, 1);
 
     // ── a re-INVITE fails over to the backup, whose refresh re-registers ──
+    proxy.set_health(&primary_ord, WorkerHealth::Dead);
+    fh.advance(CONFIRMED_WITHIN).await;
     let reinvite_at = fh.now_ms();
     let mut reinv = dialog.request(InDialogMethod::Invite, None).await;
     let mut bob_uas = bob.receive("INVITE").await;
@@ -655,8 +656,8 @@ async fn a_primary_back_inside_the_ttl_discharges_the_served_terminal_and_the_re
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
 }
 
-/// The reboot variant: the primary crashes, the call is silent past the
-/// lease, and the primary reboots inside the replica TTL. Its reclaim
+/// The reboot variant: the primary crashes unannounced, the call is silent past
+/// the lease, and the primary reboots inside the replica TTL. Its reclaim
 /// re-arms the call's timers; the refresh re-registers the set within one
 /// refresh period of the node being ready. The caller's BYE lands on the
 /// reborn primary, which releases the call once: the re-registered set is
@@ -685,10 +686,8 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     let (primary, backup): (&mut ReplicatedB2buaSut, &ReplicatedB2buaSut) =
         if primary_ord == "b1" { (&mut w_b1, &w_b2) } else { (&mut w_b2, &w_b1) };
 
-    // ── the primary crashes; the call is silent past the lease ───────────
+    // ── the primary crashes unannounced; the call is silent past the lease ─
     primary.crash();
-    proxy.set_health(&primary_ord, WorkerHealth::Dead);
-    backup.simulate_peer_removed(&primary_ord);
     for _ in 0..15 {
         fh.advance(Duration::from_secs(10)).await;
         rig.refresh_witnesses();
@@ -697,6 +696,7 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     assert_eq!(rig.holds(), [0, 0, 0], "the set lapsed: nobody refreshed it");
 
     // ── the primary reboots and reclaims; its refresh re-registers ───────
+    backup.simulate_peer_removed(&primary_ord);
     let new_addr = primary.reboot().await;
     proxy.set_address(&primary_ord, new_addr);
     fh.note_worker_rebound(&primary_ord, new_addr);

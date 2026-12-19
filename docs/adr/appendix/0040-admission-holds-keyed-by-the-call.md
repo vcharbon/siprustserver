@@ -135,6 +135,24 @@ refreshing: a teardown may outlast the lease (a release consult, then the
 sliding 32 s backstop), in which case the set lapses early and the
 terminal release is a no-op.
 
+**The survivor refreshes a gone primary's calls.** While a call's primary
+reads departed or dead on the node that backs it (the conditions under which
+a takeover copy there releases the key at the call's end, ADR-0047 D8), no
+turn of the call may run before the lease lapses: a quiet call is never taken
+over, and a takeover copy is shed with its timers once its transactions clear
+(ADR-0014). So that node walks the primary's backup partition once per
+refresh period, the walk's marks spread over a quarter of the period, and
+marks due the set of every counted Active body with no copy resident there,
+read from the body as it stands. A body that ended, or left the store, is not
+marked, so no set is refreshed after its call's release. The first walk after
+the verdict leaves within one period of it, so the set's next refresh comes at
+most two periods and a quarter, two ticks and the verdict's own delay after
+the primary's last one (96 s at the defaults with a 3.6 s probe verdict),
+inside the lease of three periods. Residual: a primary read dead behind a partition that ends a
+call by its own timer releases the key, which the survivor's refresh
+re-registers one lease later, until the partition heals or the body's replica
+TTL ends the walk; the lease then frees the set.
+
 ### Decision 8
 
 **The call state is `{key, release_owed, held, held_change, target,
@@ -347,13 +365,15 @@ no call releases the key once more.
 The lease (120 s) is refreshed every 40 s within a 1 s tick: one refresh may
 be missed. The replica TTL (`reboot_budget_sec`, 600 s) is longer than the lease, and a
 takeover is reactive (a call moves to its backup only when an in-dialog
-request reaches it). So a call whose primary crashed and that nobody has taken
-over stops refreshing and loses its set one lease after its last refresh, and
-the reap of a deferred terminal at the replica TTL releases a set the lease
-already dropped. Decision 4 is what closes this: the node that materialises
-the call re-arms its timers; the restored past-due refresh, or the refresh the
-materialising turn arms, re-registers the set within one
-refresh period of the takeover or the reclaim. A takeover copy that reaches
+request reaches it). A call whose primary crashed keeps its set once the
+node that backs it reads the primary departed or dead: that node refreshes it
+from the body (decision 7). Before then, or with no such verdict, a call that
+nobody has taken over stops refreshing and loses its set one lease after its
+last refresh, and the reap of a deferred terminal at the replica TTL releases
+a set the lease already dropped. Decision 4 closes this: the node that
+materialises the call re-arms its timers; the restored past-due refresh, or the
+refresh the materialising turn arms, re-registers the set within one refresh
+period of the takeover or the reclaim. A takeover copy that reaches
 its end defers the release to the primary, unless a dead verdict on the primary
 acted on the backup and nothing was heard from the primary since: that copy
 releases the key at its end, and the verdict's

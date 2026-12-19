@@ -14,6 +14,12 @@ impl CallState {
         self.repl_store().map(|repl| repl.scan_call_refs(role, primary)).unwrap_or_default()
     }
 
+    /// The primary of every `role` partition holding a live call body, each
+    /// once. Empty when no replicating store is wired.
+    pub fn partition_primaries(&self, role: PartitionRole) -> Vec<String> {
+        self.repl_store().map(|repl| repl.scan_primaries(role)).unwrap_or_default()
+    }
+
     /// Whether this node authored the version it holds of the `bak:{primary}`
     /// Element of `call_ref` as its acting backup: the backup counter is past
     /// zero, so a takeover here served it (ADR-0055 §7), and no write of the

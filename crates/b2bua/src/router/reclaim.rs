@@ -21,6 +21,8 @@ mod diverged;
 mod ending;
 mod meeting;
 mod reap;
+#[cfg(test)]
+pub(super) use bulk::bench::{answered_trunk_call, status_kb, Shape};
 use bulk::reclaim_into_live;
 pub(super) use bulk::{
     announce_caught_up, announce_reclaim, own_partition, park_one, Arming, BatchEnd, Deferral,

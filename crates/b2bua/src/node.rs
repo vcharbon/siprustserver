@@ -479,6 +479,8 @@ impl B2buaCore {
             tasks.push(spawn_keeping_node(sweep));
         }
 
+        tasks.push(spawn_keeping_node(router::refresh_gone_primaries_calls(ctx.clone())));
+
         // The worker-side load sampler. Rides `tokio::time::interval` so a
         // paused-clock test advances it like every other behaviour timer
         // (CLAUDE.md). Each tick reads the ELU/GC sampler, feeds the EWMAs

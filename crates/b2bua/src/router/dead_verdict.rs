@@ -205,7 +205,12 @@ struct Pending {
 /// or its endpoint is bound anew, and the new run has read nothing of the
 /// process that now holds the ordinal.
 pub(super) fn primary_read_dead(ctx: &RouterCtx, call_ref: &str) -> bool {
-    let Some(primary) = call::call_ref_primary(call_ref) else { return false };
+    call::call_ref_primary(call_ref).is_some_and(|primary| peer_read_dead(ctx, primary))
+}
+
+/// Whether the worker `primary` reads dead here, as [`primary_read_dead`]
+/// reads a call's primary.
+pub(super) fn peer_read_dead(ctx: &RouterCtx, primary: &str) -> bool {
     if primary == ctx.config.self_ordinal {
         return false;
     }

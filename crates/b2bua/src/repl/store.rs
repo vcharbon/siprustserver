@@ -235,6 +235,20 @@ impl ReplicatingCallStore {
             .collect()
     }
 
+    /// The primary of every `role` partition holding a live callRef, each
+    /// once, read as [`scan_call_refs`](Self::scan_call_refs) reads the refs.
+    pub fn scan_primaries(&self, role: PartitionRole) -> Vec<String> {
+        let now = self.clock.now_ms();
+        let meta = locked(&self.meta, REPLICA_METADATA);
+        let primaries: std::collections::BTreeSet<&str> = meta
+            .values()
+            .filter(|m| m.role == role)
+            .filter(|m| !matches!(m.expiry_at_ms, Some(e) if now >= e))
+            .map(|m| m.primary.as_str())
+            .collect();
+        primaries.into_iter().map(str::to_string).collect()
+    }
+
     /// Read a body whatever its TTL. [`get_call`](Self::get_call) reads an
     /// expired body as absent; the live reverse-flush reconcile reads through
     /// here ([`CallState::peek_reclaimable_raw`]) so it can still meet an

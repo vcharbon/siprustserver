@@ -401,7 +401,7 @@ pub(in crate::router) async fn announce_caught_up(ctx: &Arc<RouterCtx>, call_ref
 #[cfg(test)]
 mod batch_tests;
 #[cfg(test)]
-mod bench;
+pub(super) mod bench;
 #[cfg(test)]
 mod deferral_tests;
 #[cfg(test)]

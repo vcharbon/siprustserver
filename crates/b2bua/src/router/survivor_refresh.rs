@@ -1,0 +1,81 @@
+//! The survivor's refresh of a gone primary's calls (ADR-0040 decision 7):
+//! while a call's primary reads departed or dead here, this node serves the
+//! call, and the call's limiter set stays counted whether a copy of it is
+//! resident here or not. A resident copy refreshes itself; every other
+//! counted Active body of the primary's backup partition is marked due on the
+//! worker's refresh batch once per refresh period, read from the body as it
+//! stands, so a call that ended here, or whose body is gone, is never
+//! refreshed after its release.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use call::CallModelState;
+
+use super::dead_verdict::peer_read_dead;
+use super::departure::peer_departed;
+use super::RouterCtx;
+use crate::abort_on_drop::AbortOnDrop;
+use crate::store::PartitionRole;
+
+/// How many bodies the pass reads between two pauses.
+const CHUNK: usize = 256;
+
+/// One pass per refresh period, the period read anew before each (the learnt
+/// lease moves it), until the task is aborted with the worker. A pass that
+/// panics is logged, and the next runs one period later.
+pub(crate) async fn run(ctx: Arc<RouterCtx>) {
+    loop {
+        let period = ctx.limiter.refresh_period();
+        tokio::time::sleep(period).await;
+        let mut running = AbortOnDrop(observe::spawn_keeping_node(pass(ctx.clone(), period)));
+        if let Err(e) = (&mut running.0).await {
+            if e.is_panic() {
+                tracing::error!(
+                    node = observe::node(),
+                    "the survivor's limiter refresh pass panicked; it runs again next period"
+                );
+            }
+        }
+    }
+}
+
+/// Mark due the set of every counted Active call of a departed or read-dead
+/// primary that has no copy resident here, the marks spread over a quarter of
+/// `period`: a dead peer's whole partition never lands on the batch at once.
+async fn pass(ctx: Arc<RouterCtx>, period: Duration) {
+    let gone = |primary: &String| peer_departed(&ctx, primary) || peer_read_dead(&ctx, primary);
+    let refs: Vec<String> = ctx
+        .state
+        .partition_primaries(PartitionRole::Backup)
+        .iter()
+        .filter(|primary| gone(primary))
+        .flat_map(|primary| ctx.state.partition_refs(PartitionRole::Backup, primary))
+        .collect();
+    let chunks = u32::try_from(refs.len().div_ceil(CHUNK)).unwrap_or(u32::MAX);
+    let pause = (period / 4).checked_div(chunks).unwrap_or_default();
+    for chunk in refs.chunks(CHUNK) {
+        for call_ref in chunk {
+            refresh_unless_resident(&ctx, call_ref).await;
+        }
+        tokio::time::sleep(pause).await;
+    }
+}
+
+/// Mark `call_ref`'s set due when no copy of it is resident here and its body
+/// is a counted Active call.
+async fn refresh_unless_resident(ctx: &RouterCtx, call_ref: &str) {
+    if ctx.state.contains(call_ref) {
+        return;
+    }
+    let Ok((body, _)) = ctx.state.peek_replica(call_ref).await else { return };
+    let limiter = &body.call.limiter;
+    if body.call.state == CallModelState::Active && limiter.counted() {
+        ctx.limiter.refresh_due(limiter.key(), call_ref, &limiter.held_set());
+    }
+}
+
+#[cfg(test)]
+mod bench;
+#[cfg(test)]
+mod tests;

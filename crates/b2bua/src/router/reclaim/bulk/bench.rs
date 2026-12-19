@@ -83,7 +83,7 @@ impl PollCpu {
 }
 
 /// A `/proc/self/status` field, in kB.
-fn status_kb(field: &str) -> u64 {
+pub(crate) fn status_kb(field: &str) -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     status
         .lines()
@@ -164,7 +164,7 @@ fn trunk_invite(n: usize) -> SipRequest {
 
 /// The calls the bench reclaims.
 #[derive(Clone, Copy, PartialEq)]
-enum Shape {
+pub(crate) enum Shape {
     /// The caller's leg alone, the keepalive a minute out, never written.
     Quiet,
     /// Both legs, the backup's counter past zero, the keepalive due.
@@ -172,7 +172,7 @@ enum Shape {
 }
 
 /// Answered call `n` of `w0`'s, backed by `w1`, shaped as `shape` says.
-fn answered_trunk_call(n: usize, shape: Shape) -> call::Call {
+pub(crate) fn answered_trunk_call(n: usize, shape: Shape) -> call::Call {
     let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
     let mut ids = sip_ids::TurnIds::fixed(1);
     let invite = trunk_invite(n);

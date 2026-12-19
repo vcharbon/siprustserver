@@ -13,7 +13,8 @@
 //! seam, `callouts` the fire-and-forget
 //! async-HTTP folds, `materialise` the one path a stored replica takes to
 //! become the live copy this node serves (takeover or reclaim), `departure`
-//! the takeover of a departed peer's in-flight calls, `undecided` the end of
+//! the takeover of a departed peer's in-flight calls, `survivor_refresh` the
+//! limiter refresh of a gone primary's calls, `undecided` the end of
 //! a call materialised before its routing decision, `quiesced` the
 //! self-release turn of a takeover copy, `stand_down` the turn that releases a
 //! takeover copy on its primary's write, `dropped_on_delete` the turn that
@@ -99,6 +100,7 @@ mod stand_down;
 mod store_fault_gate;
 mod stray_cancel;
 mod stuck;
+mod survivor_refresh;
 pub(crate) mod takeover_window;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -128,6 +130,7 @@ pub(crate) use outbox::Outboxes;
 use readmission::ReadmissionGate;
 pub(crate) use reclaim::reap_expired_replicas;
 pub(crate) use stuck::discharge_stuck;
+pub(crate) use survivor_refresh::run as refresh_gone_primaries_calls;
 pub(crate) use undecided::is_undecided;
 // Consumed by the S7 readiness tests (`repl::s7_tests`) only.
 #[cfg(test)]
