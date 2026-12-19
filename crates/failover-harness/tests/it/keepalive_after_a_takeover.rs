@@ -18,7 +18,7 @@ use std::time::Duration;
 use callshapes::shapes::default_binder;
 use callshapes::{ByeFeed, DwellKnob, Establishment, Script, ShapePlan, Stage, Teardown};
 use failover_harness::sweep::{self, Incident, SweepShape, SyncLevel, ALICE, BOB};
-use failover_harness::{ClusterRecipe, OwnedLapses, TurnAt, TurnPoint};
+use failover_harness::{ClusterRecipe, TurnAt, TurnPoint};
 use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
 use sip_message::Method;
@@ -145,17 +145,9 @@ fn by_leg(probes: &[Probe]) -> BTreeMap<&str, Vec<&Probe>> {
     legs
 }
 
-/// The lapses of a known defect in the killed primary's cell: the takeover
-/// copy of the quiet call lets its limiter set lapse while the call is up,
-/// once before the INFO and once after it.
-const QUIET_COPY_LAPSES: OwnedLapses = OwnedLapses {
-    calls: 2,
-    owner: "ADR-0055 §2 (a takeover copy of a quiet live call lets its limiter set lapse)",
-};
-
-fn replay(incident: Incident, owned: Option<OwnedLapses>) -> Vec<RecordedSipEntry> {
+fn replay(incident: Incident) -> Vec<RecordedSipEntry> {
     let at = TurnAt { turn: ACK_TURN, point: TurnPoint::Left };
-    sweep::replay_capture(&QuietThenInfo, incident, SyncLevel::Applied, at, owned)
+    sweep::replay_capture(&QuietThenInfo, incident, SyncLevel::Applied, at, None)
 }
 
 /// The survivor sends no keepalive on its own clock while the taken-over
@@ -163,7 +155,7 @@ fn replay(incident: Incident, owned: Option<OwnedLapses>) -> Vec<RecordedSipEntr
 /// otherwise equals the uncut run.
 #[test]
 fn after_a_takeover_keepalives_ride_the_calls_messages() {
-    let entries = replay(Incident::PrimaryKilled, Some(QUIET_COPY_LAPSES));
+    let entries = replay(Incident::PrimaryKilled);
     let info_at = sent_by_alice(&entries, Method::Info);
     let primary = primary_port(&entries);
     let probes = probes(&entries);
@@ -185,7 +177,7 @@ fn after_a_takeover_keepalives_ride_the_calls_messages() {
 /// run's, as many as the uncut run sends before the BYE.
 #[test]
 fn a_reclaim_restores_the_keepalive_schedule() {
-    let entries = replay(Incident::PrimaryRebooted, None);
+    let entries = replay(Incident::PrimaryRebooted);
     let established = sent_by_alice(&entries, Method::Ack);
     let bye_at = sent_by_alice(&entries, Method::Bye);
     let period = u64::try_from(PERIOD_SEC).expect("a positive period") * 1000;
