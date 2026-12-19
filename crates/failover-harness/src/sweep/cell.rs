@@ -36,7 +36,7 @@ use super::uncut::Observed;
 use super::window::{self, Windows};
 use super::SweepShape;
 use super::{new_call, service_deadline};
-use crate::cluster::Cluster;
+use crate::cluster::{Cluster, ClusterRecipe};
 use crate::incident::Incident;
 use crate::roles::Placement;
 use crate::turn_points::{HeldTurn, Released, Turn, TurnAt, TurnPoint};
@@ -331,18 +331,20 @@ async fn start_cluster(
     cut: Option<Cut>,
     level: SyncLevel,
 ) -> Cluster {
-    let mut recipe = shape.recipe();
+    let recipe = shape.recipe();
     match cut.map(|c| c.incident) {
-        Some(Incident::UnbackedKilled) => {
-            // Every backup refuses every replica: each call has no backup.
-            recipe.replica.backup.calls = Some(0);
-            Cluster::start_at(name, &recipe, level).await
-        }
+        Some(Incident::UnbackedKilled) => Cluster::start_at(name, &unbacked(recipe), level).await,
         Some(Incident::ProxiesDisagree) => {
             Cluster::start_behind_two_proxies(name, &recipe, level, &parties::callee_side()).await
         }
         _ => Cluster::start_at(name, &recipe, level).await,
     }
+}
+
+/// `recipe` with every backup refusing every replica: each call has no backup.
+fn unbacked(mut recipe: ClusterRecipe) -> ClusterRecipe {
+    recipe.replica.backup.calls = Some(0);
+    recipe
 }
 
 /// The shape's check of each CDR the call left. Panics on the first wrong.
