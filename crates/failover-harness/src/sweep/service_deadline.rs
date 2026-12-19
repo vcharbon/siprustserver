@@ -48,7 +48,9 @@ pub enum Gives {
     CallerRinging,
     /// A request of this method, as a transfer reports its outcome to the
     /// transferor (a NOTIFY, an INFO), sent as the leg the deadline's own
-    /// INVITE armed fails: the survivor CANCELs it, or it never rang.
+    /// INVITE armed fails: the survivor CANCELs it then, or it never rang and
+    /// the survivor ends it afterwards, by a CANCEL or by the ACK and BYE of
+    /// its late 2xx.
     Request(Method),
 }
 
@@ -150,8 +152,9 @@ pub(super) fn fired_in_the_takeover(
             let due = due(e, at, takeover_ms, deadline.after)?;
             let unanswered = answered.get(&(m.call_id.as_str(), m.cseq)).is_none_or(|&a| a > due);
             let fires = due.max(takeover_ms);
-            let leg_failed =
-                cancelled(capture, at, m, around(fires)) || !rang_before(capture, at, m, fires);
+            let leg_failed = cancelled(capture, at, m, around(fires))
+                || (!rang_before(capture, at, m, fires)
+                    && ended_after(capture, at, m, before_it_fired(fires)));
             let gives = Gave { caller_call_id, leg_failed };
             (unanswered
                 && span.contains(&due)
@@ -162,7 +165,7 @@ pub(super) fn fired_in_the_takeover(
 }
 
 /// What a deadline's own message is read against: the caller's dialog, and
-/// whether the leg it armed failed at its instant.
+/// whether the leg it armed failed at its instant ([`Gives::Request`]).
 struct Gave<'c> {
     caller_call_id: Option<&'c str>,
     leg_failed: bool,
@@ -185,9 +188,30 @@ fn cancelled(
     })
 }
 
+/// Whether a survivor ended the leg of the INVITE `armed` from the instant
+/// `from` on: it CANCELed that INVITE, or it ACKed the INVITE's 2xx and then
+/// sent a BYE on the leg.
+fn ended_after(capture: &CaptureIndex, at: &Takeover<'_>, armed: &Captured, from: u64) -> bool {
+    let mut acked = false;
+    capture.iter().any(|(_, e, m)| {
+        let on_the_leg =
+            at.sent_by_a_survivor(e) && e.sent_ms >= from && m.call_id == armed.call_id;
+        match m.method() {
+            Some(Method::Cancel) => on_the_leg && m.cseq == armed.cseq,
+            Some(Method::Ack) => {
+                acked |= on_the_leg && m.cseq == armed.cseq;
+                false
+            }
+            Some(Method::Bye) => on_the_leg && acked,
+            _ => false,
+        }
+    })
+}
+
 /// Whether a worker was delivered a provisional to the INVITE `armed` before
-/// `fires`: only then may the leg be CANCELed (RFC 3261 §9.1); one with no
-/// provisional fails with no CANCEL.
+/// `fires`: only then may the leg be CANCELed at once (RFC 3261 §9.1); one
+/// with no provisional fails only when the survivor ends it later
+/// ([`ended_after`]).
 fn rang_before(capture: &CaptureIndex, at: &Takeover<'_>, armed: &Captured, fires: u64) -> bool {
     capture.iter().any(|(_, e, m)| {
         e.delivered

@@ -162,9 +162,6 @@ fn a_report_request_is_the_deadlines_own_when_new() {
     entries.push(cancel());
     entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
     assert!(judged_by(&reported, entries), "the survivor's NOTIFY as it cancels the leg");
-    let mut entries = dialled_at(3_000);
-    entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
-    assert!(judged_by(&reported, entries), "a NOTIFY on a leg that never rang: no CANCEL owed");
     let ringing = || response(3_100, PROXY, B1, 180, "leg-2");
     let mut entries = dialled_at(3_000);
     entries.insert(2, ringing());
@@ -180,6 +177,34 @@ fn a_report_request_is_the_deadlines_own_when_new() {
     entries.insert(2, request(4_000, B1, "NOTIFY", "leg-1", ";tag=b"));
     entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
     assert!(!judged_by(&reported, entries), "the dead primary's NOTIFY sent again");
+}
+
+/// [`dialled_at`], the survivor's NOTIFY at the takeover on a leg that never
+/// rang, then `after`.
+fn reported_unrung(after: Vec<RecordedSipEntry>) -> Vec<RecordedSipEntry> {
+    let mut entries = dialled_at(3_000);
+    entries.push(request(TAKEOVER_MS, B2, "NOTIFY", "leg-1", ";tag=b"));
+    entries.extend(after);
+    entries
+}
+
+#[test]
+fn a_report_on_a_leg_that_never_rang_is_owned_only_once_the_survivor_ends_that_leg() {
+    let reported = ServiceDeadline { gives: &[Gives::Request(Method::Notify)], ..NO_ANSWER };
+    let rings_late = response(TAKEOVER_MS + 500, PROXY, B2, 180, "leg-2");
+    let cancelled =
+        reported_unrung(vec![rings_late, request(TAKEOVER_MS + 501, B2, "CANCEL", "leg-2", "")]);
+    assert!(judged_by(&reported, cancelled), "the leg CANCELed once it rings");
+    let answered = response(TAKEOVER_MS + 500, PROXY, B2, 200, "leg-2");
+    let acked = request(TAKEOVER_MS + 501, B2, "ACK", "leg-2", ";tag=b");
+    let byed = request(TAKEOVER_MS + 502, B2, "BYE", "leg-2", ";tag=b");
+    let ended = reported_unrung(vec![answered.clone(), acked.clone(), byed.clone()]);
+    assert!(judged_by(&reported, ended), "its late 2xx ACKed, then the leg BYEd");
+    let unended = reported_unrung(vec![answered.clone(), acked]);
+    assert!(!judged_by(&reported, unended), "its late 2xx ACKed, the leg left up");
+    let unacked = reported_unrung(vec![answered, byed]);
+    assert!(!judged_by(&reported, unacked), "a BYE with no ACK of the 2xx");
+    assert!(!judged_by(&reported, reported_unrung(Vec::new())), "the leg left up");
 }
 
 #[test]
