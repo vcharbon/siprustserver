@@ -3,7 +3,8 @@
 //! routes that worker's traffic here, so this node takes over the calls it
 //! backs for it that have work in flight, as the departure sweep does, and
 //! releases the limiter keys its ended calls owe, writing none of their CDRs
-//! ([`super::departure`]).
+//! ([`super::departure`]), and those of the calls it removed within the last
+//! lease ([`super::buried_release`]).
 //!
 //! A notice is taken only when it verifies under the cluster key and its
 //! number stands above every one taken from the same proxy incarnation on the
@@ -56,7 +57,7 @@ use sip_message::SipRequest;
 
 use b2bua_sdk::event::CallEvent;
 
-use super::departure::{backs_calls_of, take_over_read_dead};
+use super::departure::{keeps_calls_of, take_over_read_dead};
 use super::RouterCtx;
 use crate::poison::{locked, DEAD_VERDICTS};
 use crate::repl::ReplicationSupervisor;
@@ -279,7 +280,7 @@ fn take(ctx: &Arc<RouterCtx>, received: &ReceivedNotice) {
         tracing::info!(node = observe::node(), "a proxy reads this node dead");
         return;
     }
-    if !ctx.dead_verdicts.take(notice, now) || !backs_calls_of(ctx, &notice.ordinal) {
+    if !ctx.dead_verdicts.take(notice, now) || !keeps_calls_of(ctx, &notice.ordinal) {
         return;
     }
     ctx.metrics.bump_dead_verdict_taken();

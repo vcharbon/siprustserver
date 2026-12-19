@@ -21,7 +21,9 @@
 //! silent ends at their own timers or the replica's TTL. A call a takeover
 //! copy here ended and deferred to the peer, which left without reconciling
 //! it, is discharged — CDR, limiter release, delete — since no node is left
-//! to (ADR-0047 D8).
+//! to (ADR-0047 D8). Before the sweep, the limiter key of every call the peer
+//! removed within the last lease is released: its queue may have lost the
+//! release ([`super::buried_release`]).
 //!
 //! A proxy's dead verdict on the peer (ADR-0050 §3), once the replication
 //! stream from the peer confirms it ([`super::dead_verdict`]), runs the
@@ -119,14 +121,19 @@ pub(super) fn take_over_read_dead(
     start(ctx, ordinal, Cause::ReadDead { generation })
 }
 
-/// Whether this node backs any call for `ordinal`.
-pub(super) fn backs_calls_of(ctx: &RouterCtx, ordinal: &str) -> bool {
+/// Whether this node backs any call for `ordinal`, or buries one `ordinal`
+/// removed whose limiter release it may have lost
+/// ([`buried_release`](super::buried_release)).
+pub(super) fn keeps_calls_of(ctx: &RouterCtx, ordinal: &str) -> bool {
     !ctx.state.partition_refs(PartitionRole::Backup, ordinal).is_empty()
+        || super::buried_release::buries_calls_of(ctx, ordinal)
 }
 
-/// Start the sweep for `cause` unless `ordinal`'s backup partition is empty;
-/// whether it started.
+/// Release the limiter keys of the calls `ordinal` removed within the last
+/// lease ([`buried_release`](super::buried_release)), then start the sweep for
+/// `cause` unless `ordinal`'s backup partition is empty; whether it started.
 fn start(ctx: &Arc<RouterCtx>, ordinal: &str, cause: Cause) -> bool {
+    super::buried_release::release_buried(ctx, ordinal);
     let mut refs = ctx.state.partition_refs(PartitionRole::Backup, ordinal);
     refs.sort_unstable();
     if refs.is_empty() && matches!(cause, Cause::ReadDead { .. }) {

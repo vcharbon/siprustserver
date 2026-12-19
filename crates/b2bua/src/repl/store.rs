@@ -23,6 +23,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -308,6 +309,15 @@ impl ReplicatingCallStore {
         locked(&self.tombstones, RESURRECTION_TOMBSTONES)
             .burial(call_ref, incarnation, now)
             .is_some()
+    }
+
+    /// The incarnation of every call of `primary` a delete removed here within
+    /// the last `within`, from the resurrection tombstones: the calls that
+    /// ended inside the window, whether their release left or not.
+    pub fn deleted_within(&self, primary: &str, within: Duration) -> Vec<String> {
+        let within_ms = i64::try_from(within.as_millis()).unwrap_or(i64::MAX);
+        let since = self.clock.now_ms().saturating_sub(within_ms);
+        locked(&self.tombstones, RESURRECTION_TOMBSTONES).deleted_since(primary, since)
     }
 
     /// Take the backup bodies of calls another call on their ref replaced

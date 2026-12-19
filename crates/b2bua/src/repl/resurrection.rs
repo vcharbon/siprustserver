@@ -82,6 +82,19 @@ impl ResurrectionTombstones {
             .min_by_key(|b| *b != Burial::Deleted)
     }
 
+    /// The incarnation of every call of `primary` a delete buried at or after
+    /// `since_ms`, each once: a tombstone naming none, or of a replaced call,
+    /// is left out.
+    pub(super) fn deleted_since(&self, primary: &str, since_ms: i64) -> Vec<String> {
+        self.by_ref
+            .iter()
+            .filter(|(call_ref, _)| call::call_ref_primary(call_ref) == Some(primary))
+            .flat_map(|(_, buried)| buried)
+            .filter(|t| t.burial == Burial::Deleted && t.buried_at_ms >= since_ms)
+            .filter_map(|t| t.incarnation.clone())
+            .collect()
+    }
+
     /// Drop every tombstone past its window at `now_ms`. Nothing reads one
     /// older, so the set holds at most `delete_rate × RESURRECTION_TOMBSTONE_MS`
     /// entries.
@@ -135,6 +148,23 @@ mod tests {
         assert_eq!(t.burial("r", Some("r#2"), 200_000), Some(Burial::Replaced));
         assert_eq!(t.burial("r", Some("r#1"), RESURRECTION_TOMBSTONE_MS), None, "its own window");
         assert_eq!(t.burial("r", Some("r#2"), RESURRECTION_TOMBSTONE_MS), Some(Burial::Replaced));
+    }
+
+    #[test]
+    fn the_calls_a_primary_deleted_since_an_instant_are_named_by_their_incarnation() {
+        let (a, b) = (call::derive_call_ref("w0", "a", "t"), call::derive_call_ref("w0", "b", "t"));
+        let other = call::derive_call_ref("w1", "c", "t");
+        let mut t = ResurrectionTombstones::default();
+        t.bury(&a, Some("a#old".into()), DELETED, 1_000);
+        t.bury(&a, Some("a#new".into()), DELETED, 5_000);
+        t.bury(&a, None, DELETED, 5_000);
+        t.bury(&b, Some("b#1".into()), Burial::Replaced, 5_000);
+        t.bury(&other, Some("c#1".into()), DELETED, 5_000);
+        assert_eq!(t.deleted_since("w0", 2_000), vec!["a#new".to_string()]);
+        let mut since_start = t.deleted_since("w0", 1_000);
+        since_start.sort();
+        assert_eq!(since_start, vec!["a#new".to_string(), "a#old".to_string()]);
+        assert!(t.deleted_since("w2", 0).is_empty(), "no call of w2 was buried");
     }
 
     #[test]

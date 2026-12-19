@@ -14,7 +14,8 @@
 //! async-HTTP folds, `materialise` the one path a stored replica takes to
 //! become the live copy this node serves (takeover or reclaim), `departure`
 //! the takeover of a departed peer's in-flight calls, `survivor_refresh` the
-//! limiter refresh of a gone primary's calls, `undecided` the end of
+//! limiter refresh of a gone primary's calls, `buried_release` the limiter
+//! release of the calls it removed just before it went, `undecided` the end of
 //! a call materialised before its routing decision, `quiesced` the
 //! self-release turn of a takeover copy, `stand_down` the turn that releases a
 //! takeover copy on its primary's write, `dropped_on_delete` the turn that
@@ -34,6 +35,7 @@ mod admit;
 #[cfg(test)]
 mod answer_deadline_tests;
 mod bulk_reclaim;
+mod buried_release;
 mod callout_requests;
 mod callouts;
 #[cfg(test)]

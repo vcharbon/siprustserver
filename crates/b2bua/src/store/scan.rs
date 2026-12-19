@@ -45,6 +45,12 @@ impl CallState {
         self.repl_store().is_some_and(|repl| repl.buries(call_ref, Some(incarnation)))
     }
 
+    /// The incarnation of every call of `primary` a delete removed here within
+    /// the last `within`, each once. Empty without a replicating store.
+    pub fn deleted_within(&self, primary: &str, within: std::time::Duration) -> Vec<String> {
+        self.repl_store().map(|repl| repl.deleted_within(primary, within)).unwrap_or_default()
+    }
+
     /// The body of the `bak:{primary}` Element of `call_ref` as its primary
     /// wrote it, not decoded; `None` for a ref this node holds no Element of.
     pub async fn replica_body(&self, call_ref: &str) -> Option<Arc<[u8]>> {
