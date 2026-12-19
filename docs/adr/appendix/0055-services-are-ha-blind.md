@@ -635,7 +635,11 @@ the backup's takeover copy stands down on that write when it covers the copy
 (an INVITE the copy dialled awaiting its final or not), and the burst of those
 writes drains, before the proxy routes anything to the worker: the worker
 answers the proxy's probes NotReady until that park pass ends (ADR-0050 §2),
-though its loop answers them between the pass's batches. A copy the
+though its loop answers them between the pass's batches. A worker ready on
+its bootstrap hard timer reclaims its own calls from a backup it reaches only
+later, while it reads ready: a request for such a call reclaims it on demand,
+and the copy stands down on that write
+(`late_park_pass_of_a_worker_ready_on_its_hard_timer.rs`). A copy the
 write does not cover, one that wrote after the worker's pull, or holds a
 non-INVITE request of its own open, plays on until a later write of the
 worker covers it. A message the proxy routes to the backup

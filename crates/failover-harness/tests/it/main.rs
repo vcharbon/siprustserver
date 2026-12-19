@@ -81,6 +81,7 @@ mod held_request_takeover;
 mod inflight_resend;
 mod instants_across_takeovers;
 mod keepalive_after_a_takeover;
+mod late_park_pass_of_a_worker_ready_on_its_hard_timer;
 mod limiter_ha;
 mod limiter_lease_frees_lost_sets;
 mod limiter_refresh_batch;

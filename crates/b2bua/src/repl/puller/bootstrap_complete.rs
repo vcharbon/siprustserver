@@ -89,9 +89,9 @@ impl Puller {
     /// open; the router parks the partition a batch per turn and arms it
     /// while the node's own endpoint reads ready (ADR-0055 §8). Idempotent
     /// (`materialize_if_absent`), so a partial pass plus a later one
-    /// self-heal. Signalled before the bootstrap
-    /// completion it follows is marked, so the node never reads ready on that
-    /// completion before the reclaim counts as owed (`BulkReclaims`).
+    /// self-heal. Signalled before the catch-up's `current` and the bootstrap
+    /// completion it follows are published, so the node never reads ready on
+    /// either before the reclaim counts as owed (`BulkReclaims`).
     pub(super) fn signal_reclaim_all(&self) {
         if let Some(sink) = &self.repl_tx {
             sink.reclaim_all();
