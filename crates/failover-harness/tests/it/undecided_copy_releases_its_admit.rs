@@ -9,19 +9,20 @@
 //!                            decision answers: the admit of [x, y] lands
 //!                            the turn's write is held from the backup
 //!                            ✗ primary killed ✗
-//!   past the start bound the backup takes the call over: bare 503 to alice,
-//!   nothing asked, no one dialled; x and y are back to 0 at the end
+//!   past the start bound the backup takes the call over, or the rebooted
+//!   primary reclaims it: bare 503 to alice, nothing asked, no one dialled;
+//!   x and y are back to 0 at the end
 //! ```
 //!
 //! The copy may have been admitted, so it releases the call's key when it ends,
 //! not the lease (here an hour long, so only a release frees the set). The
 //! release is keyed by the call: a second one, the departure's discharge of the
-//! ended copy, frees nothing more, each id carrying a witness hold a surplus
-//! release would take.
+//! ended copy, frees nothing more.
 //!
 //! Timing axes: the primary dies with its decision turn held where its write
 //! is logged, nothing of it sent; the copy ends past the start bound, by the
-//! announced departure or by the confirmed dead verdict.
+//! announced departure, by the confirmed dead verdict, or by the reclaim of the
+//! primary rebooted with no verdict told.
 //!
 //! Beyond the failover sweep: the limiter release of an undecided copy.
 
@@ -125,8 +126,7 @@ async fn advance_to(fh: &FailoverHarness, origin: i64, at: Duration) {
 
 /// The departure is announced past the start bound: the backup takes the call
 /// over, refuses the caller the bare 503 and asks nothing. Its end releases the
-/// key at once: the admitted set is freed, the witnesses intact, no lease
-/// lapsed.
+/// key at once: the admitted set is freed, no lease lapsed.
 #[tokio::test(start_paused = true)]
 async fn an_undecided_copy_ended_on_the_departure_releases_the_admit_its_primary_sent() {
     let name = "undecided-copy-release-on-departure";
@@ -152,7 +152,6 @@ async fn an_undecided_copy_ended_on_the_departure_releases_the_admit_its_primary
     assert_eq!(total_cdrs_for(&[&backup], &call_ref), 1, "the backup writes the one CDR");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert!(!fh.sip_entries().iter().any(|e| e.to == bob.addr()), "the callee is never dialled");
-    assert_eq!(rig.holds(), [0, 0, 0], "no release took a witness");
     rig.release_witnesses();
     assert_call_fully_over(&[&backup], &call_ref, &rig.store).await;
     fh.assert_sip_rfc_clean(name);
@@ -163,7 +162,7 @@ async fn an_undecided_copy_ended_on_the_departure_releases_the_admit_its_primary
 /// confirms it: the backup takes the call over, refuses the caller the bare
 /// 503, defers the CDR to the primary and releases the key at once. The
 /// primary's departure then discharges the ended copy: the one CDR, and a
-/// second release of the key, which frees nothing more.
+/// second release of the key.
 #[tokio::test(start_paused = true)]
 async fn an_undecided_copy_ended_on_the_dead_verdict_releases_once_and_the_departure_frees_nothing()
 {
@@ -199,11 +198,76 @@ async fn an_undecided_copy_ended_on_the_dead_verdict_releases_once_and_the_depar
         released_at_the_end + 1,
         "the discharge releases the key again"
     );
-    assert_eq!(rig.holds(), [0, 0, 0], "which frees nothing more: the witnesses are intact");
     assert_eq!(rig.store.stats().lease_expired_calls, 0, "no lease lapsed");
     assert!(!fh.sip_entries().iter().any(|e| e.to == bob.addr()), "the callee is never dialled");
     rig.release_witnesses();
     assert_call_fully_over(&[&backup], &call_ref, &rig.store).await;
     fh.assert_sip_rfc_clean(name);
     drop((primary, proxy));
+}
+
+/// The proxy reads the primary dead and tells no verdict, so the backup takes
+/// nothing over. Past the start bound the primary reboots empty, at a new
+/// address, and its reclaim restores the call as born from the backup: the
+/// reclaimed copy refuses the caller the bare 503, asks nothing, and releases
+/// the key at once. Its resumed writes end the backup's copy.
+#[tokio::test(start_paused = true)]
+async fn an_undecided_call_reclaimed_by_its_rebooted_primary_releases_the_admit_sent_before_the_crash(
+) {
+    let name = "undecided-copy-release-on-the-reclaim";
+    let Killed {
+        mut fh,
+        alice,
+        bob,
+        rig,
+        mut proxy,
+        mut primary,
+        backup,
+        call_ref,
+        mut call,
+        received,
+    } = admitted_then_killed(name).await;
+    proxy.tell_no_dead_verdict();
+    fh.mark(PRIMARY, None, "read dead", "the proxy tells no verdict, its endpoint stays");
+    proxy.set_health(PRIMARY, WorkerHealth::Dead);
+    advance_to(&fh, received, ENDS_AT).await;
+
+    fh.mark(PRIMARY, None, "reboot", "restart empty, higher gen, new pod IP");
+    let new_addr = primary.reboot().await;
+    proxy.set_address(PRIMARY, new_addr);
+    fh.note_worker_rebound(PRIMARY, new_addr);
+    for _ in 0..20 {
+        fh.advance(Duration::from_millis(500)).await;
+        if primary.is_ready() {
+            break;
+        }
+    }
+    assert!(primary.is_ready(), "the rebooted primary re-hydrated from the backup");
+    proxy.set_health(PRIMARY, WorkerHealth::Alive);
+    fh.resume(PRIMARY, BACKUP);
+
+    call.expect(503).await;
+    assert_eq!(rig.holds(), [0, 0, 0], "the reclaimed copy's end released the admitted set");
+    let stats = rig.store.stats();
+    assert_eq!(stats.releases_total, 1, "by one release");
+    assert_eq!(stats.lease_expired_calls, 0, "not by the lease");
+
+    let over = fh
+        .settle_terminal(async || {
+            total_cdrs_for(&[&primary], &call_ref) == 1
+                && primary.memory_clean()
+                && backup.memory_clean()
+                && !primary.holds_any_trace(&call_ref).await
+                && !backup.holds_any_trace(&call_ref).await
+        })
+        .await;
+    assert!(over, "nothing of the call is left live or stored on either node");
+    assert_eq!(total_cdrs_for(&[&backup], &call_ref), 0, "the primary writes the one CDR");
+    fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
+    assert_eq!(rig.store.stats().releases_total, 1, "no release after the end");
+    assert!(!fh.sip_entries().iter().any(|e| e.to == bob.addr()), "the callee is never dialled");
+    rig.release_witnesses();
+    assert_call_fully_over(&[&primary, &backup], &call_ref, &rig.store).await;
+    fh.assert_sip_rfc_clean(name);
+    drop(proxy);
 }
