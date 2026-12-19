@@ -141,7 +141,7 @@ async fn ack_under(
 }
 
 /// alice hangs up once the replication healed; the call settles to one CDR
-/// on a clean cluster.
+/// on a clean cluster, held to its R3 teardown.
 async fn ends(mut c: Cluster, mut dialog: Dialog, primary: &str, backup: &str, call_ref: &str) {
     c.fh.heal(primary, backup);
     scenario_harness::callflow::hangup(&mut dialog, &c.bob).await;
@@ -151,6 +151,7 @@ async fn ends(mut c: Cluster, mut dialog: Dialog, primary: &str, backup: &str, c
     c.fh.linger_peers(&[&c.alice, &c.bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&c.w_b1, &c.w_b2], call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&c.w_b1, &c.w_b2], call_ref).await;
+    c.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
