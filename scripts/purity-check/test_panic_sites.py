@@ -1032,6 +1032,14 @@ class RealPass(Case):
             self.assertIn(f"crates/b/src/lib.rs:{line}: ", out)
         self.assertNotIn("crates/b/src/lib.rs:10:", out)
 
+    def test_no_cfg_keeps_a_clock_read_of_a_member_on_a_paused_clock_out_of_the_pass(self):
+        release = ("#[cfg(not(debug_assertions))]\n"
+                   "pub fn a() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n")
+        ws = self.clocks(ZERO + "pub fn f() {}\n", release)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("crates/b/src/lib.rs:1: `cfg(not(debug_assertions))` keeps code out", out)
+
     def test_an_untiered_member_that_states_no_clock_is_not_counted(self):
         ws = self.clocks(ZERO + "pub fn f() {}\n", self.READS, clock=None)
         rc, out = ws.run(SCRIPT)
