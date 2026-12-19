@@ -189,6 +189,13 @@ impl DialogJudge {
         self.inner.lock().unwrap().reliable.names(prack)
     }
 
+    /// Whether the received `request` rides a dialog this UA sent a BYE on
+    /// that has not ended yet (RFC 5407 §2, the Mortal state); never while
+    /// the judge is fed nothing.
+    pub fn mortal(&self, request: &SipRequest) -> bool {
+        self.inner.lock().unwrap().table.mortal(request)
+    }
+
     /// Whether the judge is fed at all.
     pub fn is_on(&self) -> bool {
         self.inner.lock().unwrap().judging != DialogJudging::Off

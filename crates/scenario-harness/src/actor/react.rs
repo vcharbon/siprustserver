@@ -1,6 +1,7 @@
 //! The reactive answer policy — dispatch whatever arrives, whenever it
 //! arrives: the inbound-request answer table (re-INVITE→200+SDP, NOTIFY→200,
-//! BYE→200+terminate, CANCEL→200+487, ACK→absorb) and the CANCEL automatic.
+//! BYE→200+terminate, CANCEL→200+487, ACK→absorb, a request on a dialog the
+//! party sent a BYE on→481) and the CANCEL automatic.
 //! Response folding does NOT live here — see [`super::response`]; the initial-
 //! INVITE disposition entry lives in [`super::answer`].
 
@@ -120,6 +121,27 @@ pub(super) async fn default_react(st: &mut ActorState<'_>, msg: Inbound) -> Resu
     }
 }
 
+/// A request of the invite usage on a dialog this party sent a BYE on that
+/// has not ended (the Mortal state) draws 481 (RFC 5407 §3.2.1, §3.2.2),
+/// recorded as a serviced stray, and `None` is returned; the peer's BYE, the
+/// ACK, a CANCEL, a PRACK and a subscription's NOTIFY pass on.
+async fn refuse_in_the_mortal_state(
+    st: &mut ActorState<'_>,
+    mut uas: ServerTxn,
+) -> Result<Option<ServerTxn>, StepError> {
+    let method = uas.request().method().as_str().to_string();
+    let passes = matches!(method.as_str(), "BYE" | "ACK" | "CANCEL" | "PRACK" | "NOTIFY");
+    if passes || !st.agent.in_mortal_state(uas.request()) {
+        return Ok(Some(uas));
+    }
+    super::refusal::refusal(&mut uas, 481, &[], None).try_send().await?;
+    st.obs.record(
+        Observation::ServicedStray { leg: st.role, method, action: "refused 481 after its BYE" },
+        Instant::now(),
+    );
+    Ok(None)
+}
+
 async fn react_request(st: &mut ActorState<'_>, uas: ServerTxn) -> Result<(), StepError> {
     let method = uas.request().method().as_str().to_string();
     let is_initial_invite = method == "INVITE" && uas.request().to().tag().is_none();
@@ -161,6 +183,8 @@ async fn react_request(st: &mut ActorState<'_>, uas: ServerTxn) -> Result<(), St
             return Ok(());
         }
     }
+
+    let Some(uas) = refuse_in_the_mortal_state(st, uas).await? else { return Ok(()) };
 
     if method != "ACK" && method != "CANCEL" {
         record_request(st, uas.request());
