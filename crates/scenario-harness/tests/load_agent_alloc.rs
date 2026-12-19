@@ -20,8 +20,10 @@ static ALLOC: CountingAlloc = CountingAlloc;
 /// agent bound before.
 const BIND_ALLOCS: usize = 21;
 
-/// What the bind of one load agent allocates at most, in bytes.
-const BIND_BYTES: usize = 2926;
+/// What the bind of one load agent allocates at most, in bytes: its dialog
+/// table among them, which holds the dialogs a sent BYE leaves in the Mortal
+/// state until that BYE's final (RFC 5407 §2).
+const BIND_BYTES: usize = 2958;
 
 #[test]
 fn a_load_bound_agent_allocates_nothing_for_media() {
