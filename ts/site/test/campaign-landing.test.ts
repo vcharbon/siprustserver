@@ -114,10 +114,18 @@ describe("a campaign landing", () => {
   })
 
   it("codes a pass with stated differences apart from a plain pass", () => {
-    const runs = [run(1, [result("fam-a/one", false), result("fam-b/two", false)])]
-    const outcomes = outcomesOf(runs).map((cell) =>
-      cell.caseId === "fam-b/two" ? { ...cell, status: "pass, with stated differences" as const } : cell
-    )
+    const plain = result("fam-a/one", false)
+    const stated: Results.Result = {
+      ...result("fam-b/two", false),
+      verifications: [line("pass", "call"), { ...line("fail", "cleanup"), stated: true }]
+    }
+    const runs = [run(1, [plain, stated])]
+    const outcomes = outcomesOf(runs)
+    expect(outcomes.map((cell) => [cell.caseId, cell.status, cell.outcome])).toContainEqual([
+      "fam-b/two",
+      "pass, with stated differences",
+      "pass"
+    ])
     const grid = CampaignLanding.gridOf(FACTS, runs.map(headerOf), outcomes, runs, null, undefined)
     expect(grid.cells.map((cell) => `${cell.run}:${cell.lane}:${cell.outcomes}`)).toEqual(["1:lane-x:ps", "1:lane-y:ps"])
   })

@@ -160,7 +160,8 @@ export interface Interface {
   /**
    * Every case result of the lane runs `runIds` (of the case ids `caseIds`
    * names, where it names them) as its status and outcome, read off the
-   * answers of its deciding lines without loading them.
+   * answers of its deciding lines and whether a stated difference stands
+   * beside them, without loading them.
    */
   readonly outcomes: (
     runIds: ReadonlyArray<number>,
@@ -243,6 +244,8 @@ interface OutcomeRow {
   readonly error_kind: string | null
   /** Each answer its deciding lines give, once; null where none decides it. */
   readonly answers: ReadonlyArray<Verification.Answer> | null
+  /** Whether a line of the cell is a stated difference (a stated line is a failure, and decides nothing). */
+  readonly stated: boolean
 }
 
 /** The log a cell row states: its records counted, or why it is missing; null where neither is stated. */
@@ -495,24 +498,27 @@ export const layer = Layer.effect(
       const ids = runIds.map(String)
       const scope = casesOf(caseIds === undefined ? {} : { caseIds })
       const rows = yield* sql<OutcomeRow>`
-        SELECT x.run_id, x.case_id, x.skipped, x.error_kind, v.answers
+        SELECT x.run_id, x.case_id, x.skipped, x.error_kind, v.answers, coalesce(v.stated, false) AS stated
         FROM case_results x
         LEFT JOIN (
-          SELECT run_id, case_id, array_agg(DISTINCT answer) AS answers
+          SELECT run_id, case_id,
+                 array_agg(DISTINCT answer) FILTER (
+                   WHERE NOT informative AND NOT waived AND NOT stated AND answer <> 'not-checked'
+                 ) AS answers,
+                 bool_or(stated) AS stated
           FROM verifications x
           WHERE scope = 'cell' AND run_id = ANY(${ids}::bigint[]) AND ${scope}
-            AND NOT informative AND NOT waived AND answer <> 'not-checked'
           GROUP BY run_id, case_id
         ) v ON v.run_id = x.run_id AND v.case_id = x.case_id
         WHERE x.run_id = ANY(${ids}::bigint[]) AND ${scope}
         ORDER BY x.run_id, x.case_id
       `
       return rows.map((row): CellOutcome => {
-        const result = {
-          skipped: row.skipped,
-          errorKind: row.error_kind,
-          verifications: (row.answers ?? []).map((answer) => ({ name: "", source: "", answer }))
-        }
+        const deciding = (row.answers ?? []).map((answer): Verification.Verification => ({ name: "", source: "", answer }))
+        const stated: ReadonlyArray<Verification.Verification> = row.stated
+          ? [{ name: "", source: "", answer: "fail", stated: true }]
+          : []
+        const result = { skipped: row.skipped, errorKind: row.error_kind, verifications: [...deciding, ...stated] }
         return { runId: Number(row.run_id), caseId: row.case_id, skipped: row.skipped, status: statusOf(result), outcome: outcomeOf(result) }
       })
     })
