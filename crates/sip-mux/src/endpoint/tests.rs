@@ -239,6 +239,52 @@ async fn a_stray_on_a_fresh_call_id_draws_its_answer_back() {
     }
 }
 
+/// An OPTIONS outside any dialog, under the key `key`, on `call_id`.
+fn options_outside_a_dialog(key: &str, call_id: &str) -> Vec<u8> {
+    format!(
+        "OPTIONS sip:bob@{PEER} SIP/2.0\r\nMax-Forwards: 70\r\n\
+         Via: SIP/2.0/UDP {CALLER};branch=z9hG4bK-o1\r\nX-Loadgen-Id: {key}\r\n\
+         Call-ID: {call_id}\r\nFrom: <sip:carol@h>;tag=c1\r\nTo: <sip:bob@h>\r\nCSeq: 1 OPTIONS\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// A request outside any dialog that one call's endpoint sends on a Call-ID
+/// another endpoint of the socket holds leaves the Call-ID where it is: the
+/// answer to the holder's INVITE on it reaches the holder, never the sender.
+#[tokio::test(start_paused = true)]
+async fn a_request_on_a_call_id_another_endpoint_holds_leaves_it_with_the_holder() {
+    let (caller, peer): (SocketAddr, SocketAddr) = (CALLER.parse().unwrap(), PEER.parse().unwrap());
+    let sim = SimulatedSignalingNetwork::new(1);
+    let core = MuxCore::bind_on(
+        &sim,
+        vec![EndpointSpec { addr: caller, role: Role::Caller }],
+        Correlation::header("X-Loadgen-Id"),
+        64,
+        4,
+        Duration::from_secs(5),
+        Clock::test_at(0),
+    )
+    .await
+    .unwrap();
+    let holder = core.network_tuned(CallRouting::new("lgLOSS"), 0.0, false, 7, None);
+    let other = core.network_tuned(CallRouting::new("lgOTHER"), 0.0, false, 8, None);
+    let bob = sim.bind_udp(BindUdpOpts::new(peer, 64)).await.unwrap();
+    let alice = holder.bind_udp(BindUdpOpts::new(caller, 64)).await.unwrap();
+    let carol = other.bind_udp(BindUdpOpts::new(caller, 64)).await.unwrap();
+    alice.send_to(&invite(), peer).await.unwrap();
+    carol.send_to(&options_outside_a_dialog("lgOTHER", "loss-1@h"), peer).await.unwrap();
+
+    let answer = ok(1, "INVITE");
+    bob.send_to(&answer, caller).await.unwrap();
+    let read = tokio::time::timeout(Duration::from_secs(1), alice.recv()).await;
+    let read = read.ok().flatten().expect("the 200 to her INVITE reaches the Call-ID's holder");
+    assert_eq!(read.raw[..], answer[..]);
+    let stray = tokio::time::timeout(Duration::from_secs(1), carol.recv()).await;
+    assert!(stray.ok().flatten().is_none(), "nothing on the held Call-ID reaches the sender");
+}
+
 /// A simulated UA's 2xx to an INVITE may be held: on a mux that holds every
 /// datagram it may, it departs when its hold ends, never as it is sent.
 #[tokio::test(start_paused = true)]
