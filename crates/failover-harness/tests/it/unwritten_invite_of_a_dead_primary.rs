@@ -137,6 +137,8 @@ async fn unwritten_invite_of_a_dead_primary(name: &str, kill: Kill) {
     let cdrs: usize = cluster.nodes().iter().map(|n| n.cdr_records().len()).sum();
     assert_eq!(cdrs, 0, "[{name}] the call was never born on a living worker: no CDR");
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.lost_a_call_no_copy_knows_ended();
+    cluster.fh.tear_down().await;
 }
 
 /// The primary's replication stream to the backup goes silent, still open,
@@ -183,8 +185,13 @@ async fn a_copy_within_the_last_heard_window_of_a_primary_read_dead_is_held_then
     let refused = backup.metrics().new_calls().rejected(Refusal::PrimaryDead, Class::Normal);
     assert_eq!(refused, 1, "[{name}] refused once as a dead primary's copy");
     assert!(!cluster.fh.sip_entries().iter().any(|e| e.to == bob.addr()), "no callee dialled");
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+    let drained = cluster.fh.settle_terminal(async || cluster.is_clear_of(&call_ref).await).await;
+    assert!(drained, "[{name}] nothing of the call is left, its limiter set included");
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.lost_a_call_no_copy_knows_ended();
+    cluster.fh.tear_down().await;
 }
 
 /// The primary lives: its router lags on the INVITE, and the proxy misreads
@@ -232,6 +239,7 @@ async fn a_live_primarys_unwritten_invite_is_left_to_it_and_it_answers() {
     assert_eq!(cdrs.len(), 1, "one CDR");
     assert_eq!(cluster.node(&placement.primary).cdr_records().len(), 1, "the primary's");
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 /// The primary's routing decision takes [`DECISION_DELAY`]; the caller's 100
@@ -294,6 +302,7 @@ async fn a_dead_primarys_undecided_invite_is_left_to_the_takeover() {
     let invites = cluster.fh.sip_entries().into_iter().filter(|e| e.to == bob.addr());
     assert_eq!(invites.filter(|e| e.raw.starts_with(b"INVITE ")).count(), 1, "dialled once");
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 /// The caller sends the copies Timer A owes, from T1 on, until a final

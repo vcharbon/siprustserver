@@ -94,4 +94,5 @@ async fn the_takeovers_non_2xx_reaches_the_caller_through_the_held_copys_transac
     let distinct: std::collections::HashSet<_> = invites.map(|e| &e.raw).collect();
     assert_eq!(distinct.len(), 1, "[{name}] dialled once, its copies byte for byte");
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }

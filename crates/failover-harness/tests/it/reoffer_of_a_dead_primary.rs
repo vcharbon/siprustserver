@@ -39,6 +39,10 @@ const DIES_AFTER: Duration = Duration::from_millis(300);
 /// 404 on: the end of the first call and the creation of the second are both
 /// in flight when the primary dies, and lost with it.
 const IN_FLIGHT_MS: u64 = 1_000;
+/// How long the first call's takeover at the backup runs: resumed from a
+/// record whose end was lost with the primary, it ends at the setup timeout,
+/// its final retransmitted until Timer H.
+const TAKEOVER_ENDS_WITHIN: Duration = Duration::from_secs(200);
 
 #[tokio::test(start_paused = true)]
 async fn a_reoffer_whose_primary_dies_unwritten_draws_the_bare_503_from_the_backup() {
@@ -90,6 +94,8 @@ async fn a_reoffer_whose_primary_dies_unwritten_draws_the_bare_503_from_the_back
         1,
         "[{name}] the first call alone dialled, its takeover's resend included"
     );
+    cluster.fh.advance(TAKEOVER_ENDS_WITHIN).await;
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }

@@ -87,6 +87,7 @@ async fn a_stalled_primary_thawed_inside_its_start_bound_serves_the_call_alone()
     let cdrs: usize = cluster.nodes().iter().map(|n| n.cdr_records().len()).sum();
     assert_eq!(cdrs, 1, "[{name}] one CDR");
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 /// The router thaws 5.7 s after the INVITE reached it, past the start bound:
@@ -116,6 +117,7 @@ async fn a_stalled_primary_thawed_past_its_start_bound_dials_no_one() {
     assert!(finals.iter().all(|(s, _)| *s == 503), "[{name}] one outcome: {finals:?}");
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 /// Stall `b1`'s router on an OPTIONS sent straight to it, send the INVITE
