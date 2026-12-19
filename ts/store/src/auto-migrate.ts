@@ -177,6 +177,31 @@ export const dump = (url: string, file: string) =>
     return file
   })
 
+/** What a migration in place did: the migrations forgotten under an earlier key, and every one it applied. */
+export interface InPlace {
+  readonly renumbered: ReadonlyArray<SchemaState.Renumbering>
+  readonly applied: Applied
+}
+
+/**
+ * The client's store brought up to date by its binding's migration as
+ * {@link run} brings it, dumping nothing: a renumbered migration the store
+ * records under its earlier key is forgotten there and applied under its key
+ * now with the rest, and a store that skipped a migration is refused
+ * (`schema-state.ts` `SkippedMigrations`) before any is applied. Under the
+ * step's lock, so it never runs beside a step.
+ */
+export const inPlace = Effect.gen(function*() {
+  const binding = yield* StoreBinding.Service
+  return yield* exclusively(Effect.gen(function*() {
+    const renumbered = yield* SchemaState.renumberingOf(binding.sets)
+    yield* SchemaState.forgetEarlierKeys(renumbered)
+    yield* SchemaState.refuseSkipped(binding)
+    const applied = yield* binding.migrate
+    return { renumbered, applied } satisfies InPlace
+  }))
+})
+
 /**
  * The store `url` names brought up to date by its binding's migration, its
  * backup under `backups` first where one is needed, refused {@link Undumped}

@@ -14,7 +14,8 @@
  * migration applied again under its key now, after the ones it ran ahead of,
  * its rows kept. The store's own stated-lines migration, run under its
  * earlier key as it ran there (`earlier-stated-lines.ts`), ends in the schema
- * a store never migrated and one that ran 1 to 26 first end in.
+ * a store never migrated and one that ran 1 to 26 first end in; migrated in
+ * place with no dump (`store migrate`), it ends there too.
  */
 import { NodeServices } from "@effect/platform-node"
 import * as StoreBinding from "../src/binding.js"
@@ -43,6 +44,7 @@ const SKIPPED = await scratch("store_schema_skipped")
 const RENUMBERED = await scratch("store_schema_renumbered")
 const NEVER_MIGRATED = await scratch("store_schema_never_migrated")
 const RAN_TO_26 = await scratch("store_schema_ran_to_26")
+const IN_PLACE = await scratch("store_schema_in_place")
 
 let backups: string
 beforeEach(() => {
@@ -54,7 +56,7 @@ afterEach(() => {
 
 afterAll(async () => {
   if (!served) return
-  for (const database of [MISSING, EMPTY, CURRENT, BEHIND, SKIPPED, RENUMBERED, NEVER_MIGRATED, RAN_TO_26]) {
+  for (const database of [MISSING, EMPTY, CURRENT, BEHIND, SKIPPED, RENUMBERED, NEVER_MIGRATED, RAN_TO_26, IN_PLACE]) {
     await drop(database)
   }
 })
@@ -308,6 +310,22 @@ describe.skipIf(!served)("the unattended step", () => {
     expect(never.some((line) => line.includes("stated"))).toBe(true)
     expect(await schemaOf(RAN_TO_26)).toEqual(never)
     expect(await schemaOf(RENUMBERED)).toEqual(never)
+  })
+
+  it("migrates in place, with no dump, a store that ran stated_lines as 24 to the schema the unattended step leaves", async () => {
+    await fresh(NEVER_MIGRATED)
+    await storeAuto(NEVER_MIGRATED)
+    await ranEarlierStatedLines(IN_PLACE)
+    const migrated = await Effect.runPromise(
+      AutoMigrate.inPlace.pipe(Effect.provide(StoreBinding.layer), Effect.provide(layerFromUrl(urlFor(IN_PLACE))))
+    )
+    expect(migrated.renumbered).toEqual([{ table: Migrations.TABLE, earlier: "24_stated_lines", now: "27_stated_lines" }])
+    expect(migrated.applied.map(([id, name]) => `${id}_${name}`)).toEqual(
+      ["24_not_checked", "25_partial_foreign_key_indexes", "26_error_headers", "27_stated_lines"]
+    )
+    expect(dumps()).toEqual([])
+    expect(await schemaOf(IN_PLACE)).toEqual(await schemaOf(NEVER_MIGRATED))
+    expect(await on(IN_PLACE, SchemaState.pendingOf(StoreBinding.STORE.sets))).toEqual([])
   })
 
   it("creates a missing database once when two steps race for it", async () => {
