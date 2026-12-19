@@ -157,10 +157,10 @@ pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
 }
 
 /// Whether a cell in `tier`, struck by `incident`, is held to the uncut run:
-/// one in the Guaranteed tier, or one of an incident that spares the call
-/// ([`Incident::spares_the_call`]) in every tier.
+/// one in the Guaranteed tier, or one of an incident that loses no worker
+/// ([`Incident::loses_no_worker`]) in every tier.
 fn held_to_the_uncut_run(tier: Option<Tier>, incident: Incident) -> bool {
-    tier == Some(Tier::Guaranteed) || incident.spares_the_call()
+    tier == Some(Tier::Guaranteed) || incident.loses_no_worker()
 }
 
 /// The finding of a cell that passed every other check and is held to the
@@ -179,11 +179,11 @@ fn uncut_finding(
         return None;
     }
     let mut found = uncut::differences(uncut, &measured.observed, incident);
-    if measured.unaccepted && !incident.spares_the_call() && !found.is_empty() {
+    if measured.unaccepted && !incident.loses_no_worker() && !found.is_empty() {
         found = measured.new_call_departure.iter().cloned().collect();
     }
     let heads: Vec<&str> = found.iter().filter_map(|f| f.lines().next()).collect();
-    let held = if guaranteed { "guaranteed tier" } else { "a call spared" };
+    let held = if guaranteed { "guaranteed tier" } else { "no worker lost" };
     (!found.is_empty()).then(|| {
         format!(
             "[{name}] {held}: differs from the uncut run: {}\n{}",
@@ -437,12 +437,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_kill_holds_only_the_guaranteed_tier_to_the_uncut_run_and_a_spared_call_every_tier() {
+    fn a_kill_holds_only_the_guaranteed_tier_to_the_uncut_run_and_no_loss_every_tier() {
         let degraded = [Some(Tier::Degraded), Some(Tier::Off), None];
         assert!(held_to_the_uncut_run(Some(Tier::Guaranteed), Incident::PrimaryKilled));
+        let no_loss =
+            [Incident::ReplicationCut, Incident::ReplicationCutHealed, Incident::ProxiesDisagree];
         for tier in degraded {
             assert!(!held_to_the_uncut_run(tier, Incident::PrimaryKilled), "{tier:?}");
-            for spared in [Incident::ReplicationCut, Incident::ReplicationCutHealed] {
+            for spared in no_loss {
                 assert!(held_to_the_uncut_run(tier, spared), "{spared:?} in {tier:?}");
             }
         }

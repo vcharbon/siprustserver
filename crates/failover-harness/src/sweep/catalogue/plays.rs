@@ -2,6 +2,8 @@
 //! established call, a BYE crossing an in-dialog request, and a call whose
 //! service first plays an announcement from a media server.
 
+use std::time::Duration;
+
 use scenario_harness::actor::{
     phase, ActorCall, ActorScenario, ActorSpec, Barrier, CtxFeed, Disposition, Expect, Goal,
     GoalStep, LegPhase, MediaState, SettleBarrier, StateInner,
@@ -130,10 +132,19 @@ pub enum Crossed {
     Refer,
 }
 
+/// How long the BYE leads the request it crosses in a [`ByeCrossing`]: past
+/// one more 1 ms hop of the signalling fabric, the backup's relay to the
+/// primary when proxies disagree, so the primary serves the BYE first in
+/// every run; short of the four hops the primary's BYE takes to reach the
+/// request's sender, so the two still cross.
+const BYE_LEADS_BY: Duration = Duration::from_millis(2);
+
 /// A BYE crossing an in-dialog request: once the call is established, one
-/// party sends the request and the other hangs up at the same instant, so each
-/// meets the other in flight. The callee hangs up on the caller's re-INVITE,
-/// UPDATE or INFO; the caller hangs up on the callee's REFER.
+/// party hangs up, and the other sends its request 2 ms later
+/// (`BYE_LEADS_BY`), before the BYE reaches it, so each meets the other in
+/// flight and the primary serves the BYE first. The callee hangs up on the
+/// caller's re-INVITE, UPDATE or INFO; the caller hangs up on the callee's
+/// REFER.
 pub struct ByeCrossing(pub Crossed);
 
 impl ActorScenario for ByeCrossing {
@@ -162,14 +173,15 @@ impl ActorScenario for ByeCrossing {
                 (GoalStep::Bye, GoalStep::Refer { refer_to, authorization, referred_by: None })
             }
         };
-        let alice = caller(env, vec![Goal::new(gate(), alice_goal).after(env.talk_time)]);
-        let bob = callee(
-            "bob",
-            env.bob,
-            ring,
-            ANSWER_SDP,
-            vec![Goal::new(gate(), bob_goal).after(env.talk_time)],
-        );
+        let goal = |step: GoalStep| {
+            let dwell = match step {
+                GoalStep::Bye => env.talk_time,
+                _ => env.talk_time + BYE_LEADS_BY,
+            };
+            Goal::new(gate(), step).after(dwell)
+        };
+        let alice = caller(env, vec![goal(alice_goal)]);
+        let bob = callee("bob", env.bob, ring, ANSWER_SDP, vec![goal(bob_goal)]);
         let mut actors = vec![alice, bob];
         if let (Crossed::Refer, Some(charlie)) = (self.0, env.charlie) {
             actors.push(callee("charlie", charlie, Disposition::Answer, ANSWER_SDP, vec![]));

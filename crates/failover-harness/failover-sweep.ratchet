@@ -38,11 +38,11 @@ guaranteed forked/applied/primary-killed 22  # narrow window not cut (owner cave
 guaranteed forked/applied/primary-killed-unannounced 22  # narrow window not cut (owner caveat)
 guaranteed forked/applied/primary-rebooted 22  # narrow window not cut (owner caveat)
 guaranteed forked/applied/proxies-disagree 22
-guaranteed info-x-bye/applied/backup-killed 17  # narrow window not cut (owner caveat)
-guaranteed info-x-bye/applied/primary-killed 17  # narrow window not cut (owner caveat)
-guaranteed info-x-bye/applied/primary-killed-unannounced 17  # narrow window not cut (owner caveat)
-guaranteed info-x-bye/applied/primary-rebooted 17  # narrow window not cut (owner caveat)
-guaranteed info-x-bye/applied/proxies-disagree 17
+guaranteed info-x-bye/applied/backup-killed 18
+guaranteed info-x-bye/applied/primary-killed 18
+guaranteed info-x-bye/applied/primary-killed-unannounced 18
+guaranteed info-x-bye/applied/primary-rebooted 18
+guaranteed info-x-bye/applied/proxies-disagree 18
 guaranteed info/applied/backup-killed 24
 guaranteed info/applied/primary-killed 24
 guaranteed info/applied/primary-killed-unannounced 24
@@ -63,21 +63,21 @@ guaranteed prack/applied/primary-killed 23  # narrow window not cut (owner cavea
 guaranteed prack/applied/primary-killed-unannounced 23  # narrow window not cut (owner caveat)
 guaranteed prack/applied/primary-rebooted 23  # narrow window not cut (owner caveat)
 guaranteed prack/applied/proxies-disagree 23
-guaranteed refer-x-bye/applied/backup-killed 26  # narrow window not cut (owner caveat)
-guaranteed refer-x-bye/applied/primary-killed 26  # narrow window not cut (owner caveat)
-guaranteed refer-x-bye/applied/primary-killed-unannounced 26  # narrow window not cut (owner caveat)
-guaranteed refer-x-bye/applied/primary-rebooted 26  # narrow window not cut (owner caveat)
-guaranteed refer-x-bye/applied/proxies-disagree 26
+guaranteed refer-x-bye/applied/backup-killed 18  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
+guaranteed refer-x-bye/applied/primary-killed 18  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
+guaranteed refer-x-bye/applied/primary-killed-unannounced 18  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
+guaranteed refer-x-bye/applied/primary-rebooted 18  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
+guaranteed refer-x-bye/applied/proxies-disagree 18  # the BYE leads: the crossing REFER is refused, the call takes no transfer turn
 guaranteed refer/applied/backup-killed 45
 guaranteed refer/applied/primary-killed 45
 guaranteed refer/applied/primary-killed-unannounced 45
 guaranteed refer/applied/primary-rebooted 45
 guaranteed refer/applied/proxies-disagree 45
-guaranteed reinvite-x-bye/applied/backup-killed 17  # narrow window not cut (owner caveat)
-guaranteed reinvite-x-bye/applied/primary-killed 17  # narrow window not cut (owner caveat)
-guaranteed reinvite-x-bye/applied/primary-killed-unannounced 17  # narrow window not cut (owner caveat)
-guaranteed reinvite-x-bye/applied/primary-rebooted 17  # narrow window not cut (owner caveat)
-guaranteed reinvite-x-bye/applied/proxies-disagree 17
+guaranteed reinvite-x-bye/applied/backup-killed 18
+guaranteed reinvite-x-bye/applied/primary-killed 18
+guaranteed reinvite-x-bye/applied/primary-killed-unannounced 18
+guaranteed reinvite-x-bye/applied/primary-rebooted 18
+guaranteed reinvite-x-bye/applied/proxies-disagree 18
 guaranteed reinvite/applied/backup-killed 27
 guaranteed reinvite/applied/primary-killed 27
 guaranteed reinvite/applied/primary-killed-unannounced 27
@@ -88,11 +88,11 @@ guaranteed reject/applied/primary-killed 6
 guaranteed reject/applied/primary-killed-unannounced 6
 guaranteed reject/applied/primary-rebooted 6
 guaranteed reject/applied/proxies-disagree 6
-guaranteed update-x-bye/applied/backup-killed 17  # narrow window not cut (owner caveat)
-guaranteed update-x-bye/applied/primary-killed 17  # narrow window not cut (owner caveat)
-guaranteed update-x-bye/applied/primary-killed-unannounced 17  # narrow window not cut (owner caveat)
-guaranteed update-x-bye/applied/primary-rebooted 17  # narrow window not cut (owner caveat)
-guaranteed update-x-bye/applied/proxies-disagree 17
+guaranteed update-x-bye/applied/backup-killed 18
+guaranteed update-x-bye/applied/primary-killed 18
+guaranteed update-x-bye/applied/primary-killed-unannounced 18
+guaranteed update-x-bye/applied/primary-rebooted 18
+guaranteed update-x-bye/applied/proxies-disagree 18
 guaranteed update/applied/backup-killed 24
 guaranteed update/applied/primary-killed 24
 guaranteed update/applied/primary-killed-unannounced 24
@@ -116,59 +116,32 @@ forked/applied/primary-rebooted/t6-logged ADR-0055 §4  # uncut: a takeover copy
 forked/applied/primary-rebooted/t7-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 forked/applied/primary-rebooted/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 forked/applied/primary-rebooted/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-info-x-bye/applied/proxies-disagree/t1-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t1-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t1-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t2-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t2-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t2-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t3-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t3-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t3-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t4-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t4-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-info-x-bye/applied/proxies-disagree/t4-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
+info-x-bye/applied/primary-killed/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
+info-x-bye/applied/primary-rebooted/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
 media-leg/applied/primary-killed-unannounced/t2-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
-refer-x-bye/applied/proxies-disagree/t1-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t1-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t1-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t2-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t2-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t2-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t3-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t3-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t3-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t4-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t4-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-refer-x-bye/applied/proxies-disagree/t4-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t1-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t1-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t1-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t2-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t2-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t2-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t3-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t3-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t3-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t4-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t4-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-reinvite-x-bye/applied/proxies-disagree/t4-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
+refer-x-bye/applied/primary-killed/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is served: the copy carries the transfer out; uncut, the primary refuses it
+refer-x-bye/applied/primary-rebooted/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is served: the copy carries the transfer out; uncut, the primary refuses it
+reinvite-x-bye/applied/primary-killed/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
+reinvite-x-bye/applied/primary-rebooted/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
 reinvite/applied/primary-killed-unannounced/t7-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
-update-x-bye/applied/proxies-disagree/t1-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t1-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t1-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t2-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t2-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t2-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t3-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t3-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t3-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t4-applied ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t4-left ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
-update-x-bye/applied/proxies-disagree/t4-logged ADR-0055 §11  # uncut: proxies disagreeing: the callee's request crossing the caller's reaches the primary one hop later, through the backup's relay; uncut, both reach it at one instant and the callee's is served first; here the caller's is, and the crossing resolves the other way
+update-x-bye/applied/primary-killed/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
+update-x-bye/applied/primary-rebooted/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
 
 # The cells that fail outright, at either level, with no row to take the
 # finding.
+
+# off: the primary dies once the BYE's turn left it; the request crossing
+# the BYE, sent before the BYE reached its sender, reaches the copy, which
+# never learnt the end, and is relayed into the dialog the BYE ended.
+info-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
+info-x-bye/off/primary-killed/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
+info-x-bye/off/primary-rebooted/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
+reinvite-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
+reinvite-x-bye/off/primary-killed/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
+reinvite-x-bye/off/primary-rebooted/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
+update-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
+update-x-bye/off/primary-killed/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
+update-x-bye/off/primary-rebooted/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
 
 # applied, a replication link delayed each way: a call never accepted at the
 # strike that does not fail fast.
@@ -243,12 +216,12 @@ prack/applied/primary-killed/t8-applied ADR-0055 §2  # lease: the limiter relea
 prack/applied/primary-killed/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
 prack/applied/primary-rebooted/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
 prack/applied/primary-rebooted/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
-refer-x-bye/applied/primary-killed-unannounced/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
-refer-x-bye/applied/primary-killed-unannounced/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
-refer-x-bye/applied/primary-killed/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
-refer-x-bye/applied/primary-killed/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
-refer-x-bye/applied/primary-rebooted/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
-refer-x-bye/applied/primary-rebooted/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-killed/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-killed/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-rebooted/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-rebooted/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
 refer/applied/primary-killed-unannounced/t15-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
 refer/applied/primary-killed-unannounced/t15-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
 refer/applied/primary-killed/t15-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
@@ -280,182 +253,4 @@ update/applied/primary-killed/t8-left ADR-0055 §2  # lease: the limiter release
 update/applied/primary-rebooted/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
 update/applied/primary-rebooted/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
 
-keepalive/applied/primary-killed-unannounced/t1-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t1-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t10-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t11-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t12-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t2-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t3-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t3-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t3-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t4-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t5-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t5-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t7-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t8-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t9-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed-unannounced/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t1-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t1-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t10-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t11-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t12-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t2-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t3-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t3-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t3-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t4-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t5-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t5-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t6-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t7-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t8-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t9-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/primary-killed/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t1-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t3-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t5-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/applied/stalled-killed/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t1-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t10-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t11-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t12-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t2-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t3-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t3-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t3-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t4-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t5-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t5-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t7-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t8-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t9-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed-unannounced/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t1-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t10-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t11-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t12-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t2-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t3-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t3-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t4-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t5-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t6-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t7-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t8-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t9-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/primary-killed/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t5-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
-keepalive/off/stalled-killed/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
 

@@ -1,11 +1,9 @@
 //! What the parties of a cell observed, and its comparison with the uncut run
 //! of the same shape: a Guaranteed cell's parties see what they would have
 //! seen with no loss (ADR-0055 §11), and so do those of an incident that
-//! loses no worker: one that spares the call in every tier
-//! ([`Incident::spares_the_call`]), proxies that disagree on a live primary
-//! when Guaranteed. A call that lost a worker may see beyond the uncut run
-//! the closed list of what losing one worker adds; a call that lost none sees
-//! none of it:
+//! loses no worker ([`Incident::loses_no_worker`]), in every tier. A call
+//! that lost a worker may see beyond the uncut run the closed list of what
+//! losing one worker adds; a call that lost none sees none of it:
 //!
 //! - one more 100 Trying per change of serving node;
 //! - an unreliable provisional the cut run never delivered, a 100 included;

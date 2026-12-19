@@ -128,10 +128,12 @@ impl Incident {
     }
 
     /// Whether the incident loses no worker and leaves the caller's proxy
-    /// reading every worker alive: a call it strikes before its caller heard
-    /// anything is served as an accepted one, never held to failing fast
-    /// (R6).
-    pub fn serves_new_calls(self) -> bool {
+    /// reading every worker alive. Without HA its calls would go on
+    /// untouched, so R2 holds the parties of every cell it strikes, in every
+    /// tier, to what they see uncut; a call it strikes before its caller
+    /// heard anything is served as an accepted one, never held to failing
+    /// fast (R6).
+    pub fn loses_no_worker(self) -> bool {
         self.spares_the_call() || self == Incident::ProxiesDisagree
     }
 

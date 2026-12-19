@@ -121,7 +121,7 @@ pub static TABLE: &[Row] = &[
             admits: Some(|i, capture, _| second_bye_at_one_cseq(i, capture)),
         },
         closes_when_over: false,
-        witness: witness("keepalive", SyncLevel::Applied, SplitHealed, 4, TurnPoint::Logged),
+        witness: witness("reinvite", SyncLevel::Applied, Split, 4, TurnPoint::Logged),
     },
     Row {
         id: "W-split-cseq",
@@ -134,7 +134,7 @@ pub static TABLE: &[Row] = &[
             admits: None,
         },
         closes_when_over: false,
-        witness: witness("keepalive", SyncLevel::Applied, SplitHealed, 14, TurnPoint::Logged),
+        witness: witness("reinvite", SyncLevel::Applied, Split, 4, TurnPoint::Logged),
     },
     Row {
         id: "W-split-outcome",

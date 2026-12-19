@@ -169,7 +169,7 @@ pub async fn run_cell(
                 let entries = cluster.fh.sip_entries();
                 struck_ms = entries.iter().map(|e| e.sent_ms).max().unwrap_or(0);
                 unaccepted =
-                    !cut.incident.serves_new_calls() && !new_call::accepted(entries, alice);
+                    !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice);
                 let strike = strike(&mut cluster, &placement, cut, held);
                 if goal_drop_row(strike, level).is_some() {
                     ctx.accept_clean_ends();
