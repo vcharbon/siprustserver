@@ -1,15 +1,18 @@
 //! **A call neither of whose owners is lost sees nothing of the loss (R4).**
 //! Three workers: alice's call is owned by b1 and backed by b2, charlie's by
 //! b2 and backed by b3. b1 is lost, its pod deleted, and b2 takes alice's
-//! call over while it serves charlie's. Charlie's call, hung up right at the
-//! loss, is compared with the same run without the loss: its parties see the
-//! same datagrams and it leaves the same one CDR, nothing added.
+//! call over while it serves charlie's. Charlie's call, an INFO in flight at
+//! the loss and hung up right after, is compared with the same run without
+//! the loss: its parties see the same datagrams, none sent again, and it
+//! leaves the same one CDR, nothing added.
 //!
 //! ```text
 //!   alice   ─INVITE─▶ proxy ─▶ b1 (backup b2) ─▶ bob; 200; ACK
 //!   charlie ─INVITE─▶ proxy ─▶ b2 (backup b3) ─▶ bob; 200; ACK
+//!   charlie ─INFO─▶ proxy ─▶ b2 ─▶ bob, held 100 ms
 //!   b1 lost (cut run only)
-//!   charlie ─BYE─▶ proxy ─▶ b2 ─▶ bob; 200     compared with the uncut run
+//!   bob ─200─▶ b2 ─▶ charlie                    compared with the uncut run
+//!   charlie ─BYE─▶ proxy ─▶ b2 ─▶ bob; 200
 //!   alice   ─BYE─▶ proxy ─▶ b2 (or b1) ─▶ bob; 200
 //! ```
 //!
@@ -22,12 +25,17 @@ use std::time::Duration;
 use failover_harness::sweep::uncut::{differences_of_a_bystander, Observed};
 use failover_harness::sweep::{ALICE, BOB, CHARLIE};
 use failover_harness::{total_cdrs_for, FailoverHarness, WorkerHealth};
+use sip_message::generators::InDialogMethod;
 use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 
 use crate::away_backup_support::{answered_with, caller_hangs_up, settle};
 use crate::three_worker_support::{bring_up_three, call_id_owned_by};
 
 const WORKERS: [&str; 3] = ["b1", "b2", "b3"];
+
+/// How long bob holds charlie's INFO across the loss: under T1, so it is
+/// never sent again.
+const INFO_HELD: Duration = Duration::from_millis(100);
 
 /// What charlie's call left: its parties' datagrams and its CDRs.
 struct Bystander {
@@ -73,12 +81,17 @@ async fn two_calls(name: &str, lose: bool) -> Bystander {
     let mut bystander = answered_with(&fh, &charlie, &bob, &proxy, &b2, Some(&bystander_id)).await;
     assert_eq!(bystander.cookie, ("b2".to_string(), "b3".to_string()), "charlie's call's owners");
 
+    let mut info = bystander.dialog.request(InDialogMethod::Info, None).await;
+    let mut held_info = bob.receive("INFO").await;
     if lose {
         fh.mark("b1", None, "crash", "kill (pod deleted)");
         b1.crash();
         proxy.set_health("b1", WorkerHealth::Dead);
         fh.depart("b1");
     }
+    fh.advance(INFO_HELD).await;
+    held_info.respond(200, "OK").await;
+    info.expect(200).await;
     caller_hangs_up(&mut bystander.dialog, &bob).await;
     fh.advance(Duration::from_secs(1)).await;
     caller_hangs_up(&mut struck.dialog, &bob).await;
