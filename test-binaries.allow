@@ -12,6 +12,7 @@ crates/b2bua-runner-kit/tests/cdr_rabbitmq_io_threads.rs counts every thread of 
 crates/b2bua-runner-kit/tests/homes_wiring.rs sets the process environment
 crates/b2bua-runner-kit/tests/parser_wiring.rs sets the process environment
 crates/b2bua-runner-kit/tests/relay_wiring.rs sets the process environment
+crates/b2bua-runner-kit/tests/vital_wiring.rs sets the process environment and installs the signal handlers
 crates/failover-harness/tests/takeover_linked_span.rs installs the process trace registry
 crates/http-net/tests/body_cap_alloc.rs installs the global allocation counter
 crates/jemalloc-stats/tests/footprint.rs installs jemalloc as the global allocator
