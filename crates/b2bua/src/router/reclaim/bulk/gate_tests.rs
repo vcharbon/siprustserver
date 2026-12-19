@@ -1,6 +1,10 @@
 //! The readmission gate across a bulk reclaim's passes: while a pass runs it
 //! holds the reclaim commands and releases nothing, whatever the node's own
-//! endpoint reads.
+//! endpoint reads, and an endpoint that stops reading ready during the arming
+//! pass leaves the calls not armed yet parked, as it leaves them behind a
+//! closed gate.
+
+use std::time::Duration;
 
 use sip_net_testkit::SimulatedSignalingNetwork;
 
@@ -106,6 +110,40 @@ async fn an_endpoint_reading_ready_mid_pass_releases_nothing_before_the_pass_end
     );
 
     drop(turn);
+    until_armed(&n, PARTITION + 1).await;
+    release_all_and_nothing_left(&n).await;
+}
+
+/// The own endpoint reads ready, the arming pass starts, then the endpoint
+/// stops reading ready before the pass ends. The calls not armed yet stay
+/// parked and the straggler's reclaim stays held while it does not read
+/// ready; once it reads ready again, the rest is armed and the straggler
+/// reclaimed.
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_flapping_mid_arming_leaves_the_rest_parked_until_it_reads_ready() {
+    let n = node_on(&SimulatedSignalingNetwork::new(1), "w0", |_| {}, Vec::new()).await;
+    n.membership.set_conditions("w0", false, false);
+    until_endpoint_reads(&n, false).await;
+    let ctx = n.core.router_ctx().clone();
+    stored_partition(&n).await;
+    send(&n, ReplCommand::ReclaimAll);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(ctx.state.parked().len(), PARTITION, "the whole partition is parked, none armed");
+    let straggler = answered("w0", "w1", "straggler");
+    put_body(&n.store, PartitionRole::Primary, "w0", &straggler).await;
+    send(&n, ReplCommand::ReclaimCall(straggler.call_ref.clone()));
+
+    n.membership.set_conditions("w0", true, false);
+    until_parked(&n, |parked| parked < PARTITION).await;
+    n.membership.set_conditions("w0", false, false);
+    until_endpoint_reads(&n, false).await;
+    let at_flap = ctx.state.parked().len();
+    assert!(at_flap > 0, "the endpoint stops reading ready before the arming pass ends");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(ctx.state.parked().len(), at_flap, "no call is armed while it does not read ready");
+    assert!(ctx.state.peek(&straggler.call_ref).is_none(), "the straggler's reclaim is held");
+
+    n.membership.set_conditions("w0", true, false);
     until_armed(&n, PARTITION + 1).await;
     release_all_and_nothing_left(&n).await;
 }
