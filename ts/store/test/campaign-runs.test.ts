@@ -267,6 +267,12 @@ describe.skipIf(!Server.served)("the campaign record", () => {
         result("c/undecided", { verifications: [line("pass", { informative: true }), line("not-checked")] }),
         result("c/waived", { verifications: [line("pass"), { ...failing("call", PAI), waived: true }] }),
         result("c/informative", { verifications: [line("pass"), line("fail", { informative: true })] }),
+        result("c/stated", { verifications: [line("pass"), { ...failing("call", PAI), stated: true }] }),
+        result("c/stated-only", { verifications: [{ ...failing("call", PAI), stated: true }] }),
+        result("c/stated-beside-fail", {
+          passed: false,
+          verifications: [{ ...failing("call", PAI), stated: true }, failing("cleanup", REAPED)]
+        }),
         result("c/unchecked", { skipped: `${CampaignResults.NOT_CHECKABLE}: no claim`, verifications: [line("pass")] }),
         result("c/refused", {
           passed: false,
@@ -281,8 +287,24 @@ describe.skipIf(!Server.served)("the campaign record", () => {
       const expected = full!.lanes[0]!.results.map((r) => [r.caseId, CampaignResults.statusOf(r), CampaignResults.outcomeOf(r)])
       const answered = (yield* store.outcomes([lane.id])).map((cell) => [cell.caseId, cell.status, cell.outcome])
       expect(answered).toEqual(expected)
+      const statusOf = (caseId: string) => answered.find(([answeredId]) => answeredId === caseId)?.[1]
+      expect(["c/stated", "c/stated-only", "c/stated-beside-fail"].map(statusOf)).toEqual([
+        "pass, with stated differences",
+        "unverified",
+        "fail"
+      ])
       expect(new Set(expected.map(([, status]) => status))).toEqual(
-        new Set(["pass", "fail", "fail, still verifying", "ok so far", "unverified", "error", "not ported", "excluded"])
+        new Set([
+          "pass",
+          "pass, with stated differences",
+          "fail",
+          "fail, still verifying",
+          "ok so far",
+          "unverified",
+          "error",
+          "not ported",
+          "excluded"
+        ])
       )
       expect((yield* store.outcomes([lane.id], ["c/fail", "c/pass"])).map((cell) => cell.caseId)).toEqual(["c/fail", "c/pass"])
       expect(yield* store.outcomes([])).toEqual([])
