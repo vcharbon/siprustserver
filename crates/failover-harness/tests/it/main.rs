@@ -107,6 +107,7 @@ mod not_ready_member_stays_pulled;
 mod offer_2xx_after_the_copy_ends;
 mod one_backup_on_every_leg;
 mod outbound_invite_after_the_departure;
+mod owed_ack_of_a_reinvite_2xx_at_the_kill;
 mod prack_repeat_takeover;
 mod prack_takeover;
 mod primary_dies_before_the_calls_turn;
