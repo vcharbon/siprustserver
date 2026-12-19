@@ -43,7 +43,8 @@ take a new call, and may an in-dialog request of a call it owns reach it.
   it joined, and, after a proxy restart, every dialog of every worker. The
   case it was built for (a worker routed before its first OPTIONS answer) is
   covered by `Unknown` health and by the worker's own Ready gate, which
-  latches only once its partition is bootstrapped and current.
+  latches only once its partition is bootstrapped and current and its bulk
+  reclaim's park pass ended.
 - A freshly started proxy answered `503` to everything, in-dialog requests
   included, until its first probe round, a full probe interval after boot.
 - Taking a worker or a whole site out of service cleanly needs a state that
@@ -59,7 +60,8 @@ A worker answers its peer proxy's OPTIONS `200`
 whenever it serves dialogs (Ready, Cordoned, Draining), always with its
 load payload (`X-Overload`), its `X-Readiness`, and its `X-Incarnation`
 (the process's boot generation, ADR-0011 X9). It answers `503` only while
-NotReady (not yet bootstrapped), with its `X-Incarnation` and no payload.
+NotReady (not yet bootstrapped, or its bulk reclaim's park pass not ended),
+with its `X-Incarnation` and no payload.
 
 ```
 X-Readiness: new=accept
@@ -189,7 +191,8 @@ the cookie's `w_bak`, unchanged.
 The guard, its 20 s window and its promotion
 reason are removed. A worker joins `Unknown` (ADR-0012 D4) and is routed
 once a probe answers `200`, its endpoint ready or none ready (§11), which its
-Ready gate allows only after its partition is bootstrapped and current; a
+Ready gate allows only after its partition is bootstrapped and current and
+its bulk reclaim's park pass ended; a
 worker that answered while it read not ready is routed as soon as it reads
 ready. The calls its backup changed while
 it was away are folded by on-demand reclaim, stand-down (ADR-0047 D7) and
