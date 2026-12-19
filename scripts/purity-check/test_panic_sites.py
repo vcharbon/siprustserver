@@ -933,5 +933,62 @@ class RealPass(Case):
         rc, out = clean.run(SCRIPT)
         self.assertEqual(rc, 0, out)
 
+    # Four reads of the system clock (lines 2, 5, 8, 11), one more under its
+    # reasoned `#[expect]` (line 15), a time taken as a parameter, and a
+    # type of the crate's own named `Instant`.
+    READS = ("pub fn started() -> std::time::Instant {\n    std::time::Instant::now()\n}\n"
+             "pub fn waited(at: std::time::Instant) -> std::time::Duration {\n"
+             "    at.elapsed()\n}\n"
+             "pub fn stamped() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n"
+             "pub fn aged(at: std::time::SystemTime) -> Option<std::time::Duration> {\n"
+             "    at.elapsed().ok()\n}\n"
+             "#[expect(clippy::disallowed_methods, reason = \"the process's start\")]\n"
+             "pub fn start() -> std::time::SystemTime {\n"
+             "    std::time::SystemTime::now()\n}\n"
+             "pub fn given(at: std::time::SystemTime) -> std::time::SystemTime {\n    at\n}\n"
+             "pub struct Instant;\nimpl Instant {\n    pub fn now() -> Self {\n        Instant\n"
+             "    }\n}\npub fn own() -> Instant {\n    Instant::now()\n}\n")
+
+    def clocks(self, tiered_lib, untiered_lib, clock="paused"):
+        ws = Workspace()
+        self.addCleanup(ws.tmp.cleanup)
+        ws.crate("a", "shell", lib=tiered_lib)
+        ws.crate("b", lib=untiered_lib, clock=clock)
+        with open(REAL_CLIPPY_TOML) as f:
+            ws.write("clippy.toml", f.read())
+        ws.write("panic-sites.allow", HEADER)
+        ws.commit()
+        return ws
+
+    def test_a_read_of_the_system_clock_is_a_site_of_a_shell_crate(self):
+        ws = self.clocks(self.READS, "pub fn f() {}\n", clock=None)
+        rc, out = ws.run(SCRIPT, "--report")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("crates/a/src/lib.rs 4\n", out)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("crates/a/src/lib.rs has 4 sites (4 system-clock), budget 0", out)
+        self.assertIn("tokio's clock", out)
+
+    def test_an_untiered_member_on_a_paused_clock_reads_none_but_under_its_expect(self):
+        ws = self.clocks(ZERO + "pub fn f() {}\n", self.READS)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 1, out)
+        for line in (2, 5, 8, 11):
+            self.assertIn(f"crates/b/src/lib.rs:{line}:", out)
+        self.assertNotIn("crates/b/src/lib.rs:15:", out)
+        self.assertIn("runs on a paused clock", out)
+
+    def test_an_untiered_member_that_states_no_clock_is_not_counted(self):
+        ws = self.clocks(ZERO + "pub fn f() {}\n", self.READS, clock=None)
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_clock_other_than_paused_is_refused(self):
+        ws = self.clocks(ZERO + "pub fn f() {}\n", "pub fn f() {}\n", clock="real")
+        rc, out = ws.run(SCRIPT)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("b declares clock `real`", out)
+
 if __name__ == "__main__":
     unittest.main()
