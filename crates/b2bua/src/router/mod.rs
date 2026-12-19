@@ -333,7 +333,7 @@ pub enum ReplCommand {
     /// own endpoint reads ready (`readmission`, ADR-0055 §8), each pass a
     /// batch per loop turn (`bulk_reclaim`).
     /// Keepalive timers are *smoothed* (oldest-overdue first; see
-    /// `reclaim::arm_parked`) so a freshly-rehydrated node is not flooded by a
+    /// `reclaim::Arming`) so a freshly-rehydrated node is not flooded by a
     /// burst of past-due OPTIONS.
     ReclaimAll,
     /// **Reactive reclaim** of one call a backup just reverse-flushed to us — the

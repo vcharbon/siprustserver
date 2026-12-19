@@ -5,7 +5,7 @@
 //! goes to the call's other owner, which reads it as evidence of a lost write and
 //! ends the call (§4). With no worker ready the proxy routes on the workers'
 //! answers (ADR-0050 §11), and the gate holds all the same: the node cannot tell
-//! the two apart. The bulk reclaim parks its calls at once, nothing armed; the gate
+//! the two apart. The bulk reclaim parks its calls, nothing armed; the gate
 //! holds their arming, the straggler reclaims and the refused reverse flushes
 //! that meet what they reclaim until the endpoint reads ready, then releases
 //! the arming first and the commands in arrival order; every other command

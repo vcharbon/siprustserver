@@ -526,7 +526,7 @@ async fn bootstrap_synchronises_above_5k_contexts_per_second_over_real_tcp() {
 // The stream gates above stop one stage too early: they assert the body LANDED
 // in the store (`scan_call_refs` / `repl_pull_applied`). A call only becomes
 // LIVE + routable + keepalive-armed after the SECOND stage —
-// `ReclaimAll → park_all → materialize_if_absent`, then `arm_parked → timers.restore`
+// `ReclaimAll → park_one → materialize_if_absent`, then `Arming → timers.restore`
 // (`router.rs`), which a bare `ReplicatingCallStore` can't reach. That second
 // stage is exactly what was slow on the live cluster (`repl_reclaimed_total`
 // trickled 203→433 over 15 min at ~30% CPU — wait-bound, not compute-bound), so

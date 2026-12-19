@@ -116,7 +116,7 @@ pub(in crate::router) fn deferred_turn<'a>(
     })
 }
 
-/// The bulk park of `call_ref`, as the bulk pass takes it (`bulk::park_all`).
+/// The bulk park of `call_ref`, as the park pass takes it (`bulk::park_one`).
 async fn park_turn(ctx: &Arc<RouterCtx>, call_ref: &str) {
     {
         let _guard = ctx.state.lock(call_ref).await;
@@ -128,7 +128,7 @@ async fn park_turn(ctx: &Arc<RouterCtx>, call_ref: &str) {
 }
 
 /// The arming of the parked `call_ref`, its smoothing read at the turn's
-/// instant, as the arming pass takes it (`bulk::arm_parked`), while the node's
+/// instant, as the arming pass takes it (`bulk::Arming`), while the node's
 /// own endpoint reads ready; otherwise the call is left parked. A copy of the
 /// caller's INVITE that reached the call meanwhile kept the transaction the
 /// layer opened for it: while that transaction has sent no final and taken

@@ -87,8 +87,8 @@ impl Puller {
     /// each into the live serving map, parked, then re-arm its timers with the
     /// keepalive backlog smoothed (ADR-0014 §4). Fired by the **Reclaim** flow on
     /// its first `Noop` and on the hard timer running out while a stream is
-    /// open; the router parks at once and arms while the node's own endpoint
-    /// reads ready (ADR-0055 §8). Idempotent (`materialize_if_absent`), so a
+    /// open; the router parks the partition a batch per turn and arms it
+    /// while the node's own endpoint reads ready (ADR-0055 §8). Idempotent (`materialize_if_absent`), so a
     /// partial pass plus a later one self-heal.
     pub(super) fn signal_reclaim_all(&self) {
         if let Some(sink) = &self.repl_tx {

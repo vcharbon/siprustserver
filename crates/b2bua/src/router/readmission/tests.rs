@@ -44,7 +44,7 @@ async fn the_arming_and_the_reclaims_wait_for_a_ready_endpoint_arming_first() {
     let (tx, rx) = watch::channel(false);
     let mut gate = ReadmissionGate::new(Some(rx));
     assert!(gate.admit(ReplCommand::ReclaimCall("r0".into())).is_none());
-    assert!(gate.admit(ReplCommand::ReclaimAll).is_some(), "the bulk reclaim parks at once");
+    assert!(gate.admit(ReplCommand::ReclaimAll).is_some(), "the bulk reclaim's park pass starts");
     assert!(gate.arm_now().is_none(), "its arming waits for a ready endpoint");
     assert!(gate.admit(ReplCommand::ReclaimCall("r1".into())).is_none());
     assert!(gate.arm_now().is_none(), "a second parking pass is armed with the first");
