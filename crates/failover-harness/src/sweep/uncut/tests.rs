@@ -263,10 +263,10 @@ fn keepalives_shift_with_the_serving_node() {
 
 /// A request crossing a BYE may draw 481 in place of the uncut final, once
 /// per call, when the call changed serving node and the party was sent that
-/// BYE, lost with the primary or not; never a BYE's own final, never
-/// without the BYE, never with no change of serving node, never for a
-/// second request of the call, never answered more than 64·T1 from the
-/// BYE.
+/// BYE, lost with the primary or not, and 2xx where it was carried out only
+/// when the BYE was lost; never a BYE's own final, never without the BYE,
+/// never with no change of serving node, never for a second request of the
+/// call, never answered more than 64·T1 from the BYE.
 #[test]
 fn a_request_crossing_the_bye_may_draw_481() {
     let crossing = |info_final: u16, bye_to_alice: bool| {
@@ -284,6 +284,13 @@ fn a_request_crossing_the_bye_may_draw_481() {
     assert_eq!(differences(&uncut, &crossing(481, true), Incident::ProxiesDisagree, true).len(), 1);
     assert_eq!(differences(&crossing(200, false), &crossing(481, false), KILLED, true).len(), 1);
     assert_eq!(differences(&crossing(487, true), &crossing(403, true), KILLED, true).len(), 1);
+    let refused = crossing(481, true);
+    assert!(differences(&refused, &crossing(200, true), KILLED, true).is_empty(), "carried out");
+    assert_eq!(
+        differences(&refused, &crossing(200, true), KILLED, false).len(),
+        1,
+        "carried out, the end known"
+    );
     let mut twice = crossing(481, true);
     twice.parties.get_mut("alice").unwrap().insert(2, resp(481, 8, "INFO"));
     assert_eq!(differences(&uncut, &twice, KILLED, true).len(), 1, "two 481 for one request");
