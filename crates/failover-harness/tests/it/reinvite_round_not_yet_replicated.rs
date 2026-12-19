@@ -24,7 +24,7 @@ use std::time::Duration;
 use failover_harness::{FailoverHarness, PartitionRole, ProxySut, ReplicatedB2buaSut};
 use scenario_harness::agent::{Agent, Dialog, ServerTxn};
 
-use crate::ack_sent_again_once::receive_past_an_ack_sent_again_once;
+use crate::ack_sent_again_within_64t1::receive_past_acks_sent_again;
 use crate::departure_support::kill_announced;
 use crate::inflight_resend::{
     bring_up, establish, reboot_and_reclaim, settle_to_one_cdr, split_mut, survivor_of,
@@ -132,10 +132,10 @@ impl LostRound {
         self.at_bob.request().cseq().seq()
     }
 
-    /// The next ACK reaching the callee past the one the takeover's seed sent
+    /// The next ACK reaching the callee past those the takeover's seed sent
     /// again: the ACK of the record's last round, which the dead node sent.
     pub(crate) async fn next_ack(&self) -> ServerTxn {
-        receive_past_an_ack_sent_again_once(&self.fh, &self.bob, "ACK").await
+        receive_past_acks_sent_again(&self.fh, &self.bob, "ACK").await
     }
 
     /// The survivor ends the call: the callee's BYE, numbered past the lost

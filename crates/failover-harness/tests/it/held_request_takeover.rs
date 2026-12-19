@@ -25,7 +25,7 @@ use sip_message::parser::custom::CustomParser;
 use sip_message::Method;
 use sip_message::{SipMessage, SipParser};
 
-use crate::ack_sent_again_once::drain_tu_past_an_ack_sent_again_once;
+use crate::ack_sent_again_within_64t1::drain_tu_past_acks_sent_again;
 use crate::departure_support::bring_up_reactive;
 use crate::inflight_resend::{
     assert_not_taken_over, assert_taken_over_once, establish, kill_serving_node, last_request_sent,
@@ -137,9 +137,9 @@ async fn a_held_request_is_answered_by_the_takeover_copy() {
 
     info.expect(202).await;
     assert_eq!(
-        drain_tu_past_an_ack_sent_again_once(&fh, &bob).await,
+        drain_tu_past_acks_sent_again(&fh, &bob).await,
         0,
-        "nothing reaches the callee but its ACK sent again, once"
+        "nothing reaches the callee but its ACK sent again within 64·T1"
     );
 
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
