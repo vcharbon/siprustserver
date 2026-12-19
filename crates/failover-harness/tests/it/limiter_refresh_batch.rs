@@ -271,4 +271,5 @@ async fn a_bulk_reclaim_refreshes_its_counted_calls_in_batches() {
     for call_ref in &all_refs {
         assert_call_fully_over(&[&w_b1, &w_b2], call_ref, &store).await;
     }
+    fh.tear_down().await;
 }

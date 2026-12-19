@@ -135,5 +135,6 @@ async fn a_takeover_whose_backend_fails_on_the_backup_draws_a_bare_503_at_once()
     assert_eq!(rejections_to(&fh, &alice), 1, "one final");
     assert_eq!(dialled(&fh, &bob), 0, "the callee is never dialled");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((w_b1, proxy));
 }

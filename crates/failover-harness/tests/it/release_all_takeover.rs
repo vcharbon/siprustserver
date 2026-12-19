@@ -94,5 +94,6 @@ async fn a_released_takeover_copy_is_settled_once_by_the_departure_sweep() {
     fh.advance(Duration::from_secs(1)).await;
     rig.release_witnesses();
     assert_call_fully_over(&[&*backup], &call_ref, &rig.store).await;
+    fh.tear_down().await;
     drop(proxy);
 }

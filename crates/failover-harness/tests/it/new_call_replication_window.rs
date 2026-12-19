@@ -106,5 +106,6 @@ async fn a_new_calls_100_leaves_once_its_backup_holds_it() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }

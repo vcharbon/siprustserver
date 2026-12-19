@@ -142,6 +142,7 @@ async fn the_primary_consults_on_a_refusal_of_the_invite_its_copy_dialled() {
     assert_eq!(r.failures.load(Ordering::SeqCst), 1, "the primary's consult alone");
     settle_to_one_cdr(&r.fh, &[&r.alice, &r.bob], &[&r.w_b1, &r.w_b2], &r.call_ref).await;
     r.fh.assert_sip_rfc_clean(name);
+    r.fh.tear_down().await;
     drop(r.proxy);
 }
 
@@ -173,5 +174,6 @@ async fn a_refusal_reaching_the_copy_before_the_primary_is_routable_is_consulted
     assert_eq!(r.failures.load(Ordering::SeqCst), 1, "one consult, the primary's");
     settle_to_one_cdr(&r.fh, &[&r.alice, &r.bob], &[&r.w_b1, &r.w_b2], &r.call_ref).await;
     r.fh.assert_sip_rfc_clean(name);
+    r.fh.tear_down().await;
     drop(r.proxy);
 }

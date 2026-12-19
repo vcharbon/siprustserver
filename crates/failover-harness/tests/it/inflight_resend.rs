@@ -382,6 +382,7 @@ async fn an_update_in_flight_at_the_kill_is_served_on_the_peers_resend() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -429,6 +430,7 @@ async fn an_info_in_flight_at_the_kill_is_served_on_the_peers_resend() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -476,6 +478,7 @@ async fn a_bye_in_flight_at_the_kill_is_served_on_the_peers_resend() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop((dialog, proxy));
 }
 
@@ -542,6 +545,7 @@ async fn a_reinvite_in_flight_at_the_kill_is_served_on_the_peers_resend() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -629,6 +633,7 @@ async fn a_reinvite_retransmitted_after_another_takeover_is_absorbed_by_its_seed
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -689,6 +694,7 @@ async fn a_cancel_in_flight_at_the_kill_is_served_on_the_peers_resend() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -784,5 +790,6 @@ async fn the_487_the_survivor_answers_a_cancel_with_carries_no_stated_set() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

@@ -217,6 +217,7 @@ async fn the_callees_answer_across_a_rejoined_instance_reaches_the_live_primary(
     r.assert_over().await;
     let cdrs = r.primary().cdr_records().len();
     assert_eq!(cdrs, 1, "the primary writes the call's CDR");
+    r.fh.tear_down().await;
 }
 
 /// A reads the backup alive first; the caller cancels across A.
@@ -232,4 +233,5 @@ async fn the_callers_cancel_across_a_rejoined_instance_ends_the_call() {
     let primary_ord = r.primary_ord.clone();
     r.pair.a.set_health(&primary_ord, WorkerHealth::Alive);
     r.assert_over().await;
+    r.fh.tear_down().await;
 }

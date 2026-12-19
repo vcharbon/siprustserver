@@ -206,6 +206,7 @@ async fn with_no_kill_the_answers_leave_before_their_bound_and_the_cdr_records_t
     assert!(cdr.b_legs.is_empty(), "the CDR dials nobody");
     assert_eq!(cluster.node(&placement.backup).cdr_records().len(), 0, "the primary wrote it");
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 /// The caller CANCELs 100 ms into a 3 s decision; the primary dies at
@@ -292,6 +293,7 @@ async fn cancelled_during_its_decision(kill: Kill, name: &str, turn: usize, poin
     let only_the_487 = finals_to(&cluster, &alice).iter().all(|s| *s == 487);
     assert!(only_the_487, "[{name}] nothing but the 487 ends the caller's INVITE");
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 /// The primary, killed unannounced, restarts empty at a new address,

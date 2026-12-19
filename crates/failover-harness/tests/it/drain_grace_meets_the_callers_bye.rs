@@ -95,6 +95,7 @@ async fn the_grace_ending_the_call_first_answers_the_callers_bye_481() {
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR, the grace's");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -124,5 +125,6 @@ async fn the_callers_bye_ending_the_call_first_is_left_its_teardown_by_the_grace
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR, the BYE's");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

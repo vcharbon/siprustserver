@@ -5,7 +5,9 @@
 //! model invariants and the tier gate when the harness drops; here, the
 //! parties' verdict, every party's request answered, no node holding
 //! anything of the call (no copy, call timer or SIP transaction:
-//! [`crate::assert_call_fully_released`]), no limiter set left, its CDR count
+//! [`crate::assert_call_fully_released`]), no limiter set left, nothing of
+//! any call on any worker past the copy lifetime
+//! ([`crate::FailoverHarness::tear_down`]), its CDR count
 //! and the shape's check of every CDR. A Guaranteed cell
 //! fires no row, and the evidence rule ends none of its calls. A call whose
 //! caller had heard nothing at the strike may fail, with no CDR, only as a
@@ -295,6 +297,7 @@ pub async fn run_cell(
     crate::assert_call_fully_released(&cluster.nodes(), &call_ref).await;
     let held = cluster.limiter.stats().current_total;
     assert_eq!(held, 0, "[{name}] the limiter still holds {held} set(s) of the call");
+    cluster.fh.tear_down().await;
     for cdr in &cdrs {
         if let Err(why) = shape.check_cdr(cdr) {
             panic!("[{name}] a CDR is wrong: {why}");

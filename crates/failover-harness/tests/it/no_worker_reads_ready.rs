@@ -256,6 +256,7 @@ async fn workers_that_read_not_ready_and_stay_silent_are_no_worker() {
     call.expect(503).await;
     drop(call);
     c.fh.advance(Duration::from_secs(1)).await;
+    c.fh.tear_down().await;
 }
 
 /// One not-ready worker among ready ones takes no new call, draws no verdict
@@ -532,6 +533,7 @@ async fn a_worker_restarted_inside_the_view_takes_new_calls_beside_its_parked_on
     for call_ref in [&p.ringing_ref, &p.quiet_ref, &new_call.call_ref] {
         settle_to_one_cdr(&p.fh, &[&p.alice, &p.bob], &[&p.w_b1, &p.w_b2], call_ref).await;
     }
+    p.fh.tear_down().await;
     drop(p.proxy);
 }
 
@@ -598,5 +600,6 @@ async fn a_bye_in_the_gap_between_the_flips_ends_its_call() {
     for call_ref in [&p.ringing_ref, &p.quiet_ref] {
         settle_to_one_cdr(&p.fh, &[&p.alice, &p.bob], &[&p.w_b1, &p.w_b2], call_ref).await;
     }
+    p.fh.tear_down().await;
     drop(p.proxy);
 }

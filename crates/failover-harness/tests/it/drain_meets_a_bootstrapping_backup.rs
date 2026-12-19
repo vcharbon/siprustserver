@@ -136,6 +136,7 @@ async fn a_primarys_drain_waits_for_its_returned_backups_bootstrap() {
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -182,6 +183,7 @@ async fn calls_a_returned_backup_has_not_received_by_the_grace_are_ended_off_the
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}, the drain's");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -223,6 +225,7 @@ async fn ended_off_the_wire_then_healed(name: &str, before_exit: bool) {
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}, the drain's");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -286,5 +289,6 @@ async fn calls_ended_off_the_wire_whose_copies_reached_the_backup_stay_ended() {
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}, the drain's");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

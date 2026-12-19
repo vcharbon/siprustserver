@@ -172,5 +172,6 @@ async fn the_callees_answer_after_the_primarys_death_reaches_the_replica_holder(
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&nodes, &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&nodes, &call_ref).await;
+    fh.tear_down().await;
     drop((workers, proxy));
 }

@@ -282,6 +282,7 @@ pub(crate) async fn finish(mut p: Placed) {
     for call_ref in [&p.ringing_ref, &p.quiet_ref] {
         settle_to_one_cdr(&p.fh, &[&p.alice, &p.bob], &[&p.w_b1, &p.w_b2], call_ref).await;
     }
+    p.fh.tear_down().await;
     drop(p.proxy);
 }
 

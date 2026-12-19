@@ -204,5 +204,6 @@ async fn a_withdrawn_worker_whose_backup_reports_nothing_drains_to_the_grace() {
         "running, then draining, then dead at the end of its grace: {elder_view:?}",
     );
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, replacement, proxy));
 }

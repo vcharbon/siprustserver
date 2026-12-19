@@ -133,6 +133,7 @@ async fn an_undecided_call_whose_node_departs_is_asked_again_by_its_backup() {
     assert_eq!(consults.load(Ordering::SeqCst), 2, "the reclaim asks no decision");
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean("undecided-call-departure");
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -168,6 +169,7 @@ async fn a_cancel_of_an_undecided_call_whose_node_died_is_answered_by_its_backup
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -222,6 +224,7 @@ async fn an_undecided_call_reclaimed_by_its_restarted_node_is_asked_again() {
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean("undecided-call-restart-in-place");
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -279,6 +282,7 @@ async fn a_retransmission_placed_on_the_survivor_is_not_answered_for_the_departe
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -338,6 +342,7 @@ async fn an_undecided_call_of_a_node_replaced_at_once_is_asked_again_once() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&nodes, &call_ref), 1, "exactly one CDR across the cluster");
     assert_call_fully_released(&nodes, &call_ref).await;
+    fh.tear_down().await;
     drop((replacement, proxy));
 }
 
@@ -401,6 +406,7 @@ async fn a_decision_returning_to_a_removed_process_is_not_applied() {
     assert_eq!(elder_cdrs, 0, "the superseded process wrote no CDR");
     assert_eq!(total_cdrs_for(&nodes, &call_ref), 1, "one CDR across the cluster");
     assert_call_fully_released(&nodes, &call_ref).await;
+    fh.tear_down().await;
     drop((replacement, proxy));
 }
 
@@ -453,6 +459,7 @@ async fn a_reask_has_a_setup_budget_of_its_own() {
     assert_eq!(total_cdrs_for(&[survivor], &call_ref), 1, "the backup writes the one CDR");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -494,6 +501,7 @@ async fn an_unanswered_reask_refuses_the_caller_at_its_budget() {
     assert_eq!(total_cdrs_for(&[survivor], &call_ref), 1, "the backup writes the one CDR");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -542,6 +550,7 @@ async fn a_reask_past_the_start_bound_refuses_the_caller_and_dials_no_one() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert!(!reached(&fh, &bob), "the callee is never dialled");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -589,6 +598,7 @@ async fn a_route_applied_before_it_replicated_is_dialled_again_by_the_backup() {
     assert_eq!(total_cdrs_for(&[survivor], &call_ref), 1, "the backup writes the one CDR");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop((call, proxy));
 }
 
@@ -627,6 +637,7 @@ async fn an_undecided_call_of_a_node_that_never_returns_is_discharged_by_its_bac
     assert_eq!(total_cdrs_for(&[survivor], &call_ref), 1, "the backup writes the one CDR");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -668,6 +679,7 @@ async fn a_cancel_during_the_backups_asked_again_decision_dials_nobody() {
     assert_eq!(total_cdrs_for(&[survivor], &call_ref), 1, "the backup writes the one CDR");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -708,5 +720,6 @@ async fn a_removed_process_whose_backup_holds_no_replica_answers_the_caller() {
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
     fh.mark("b1", None, "crash", "the removed process exits");
     w_b1.crash();
+    fh.tear_down().await;
     drop(proxy);
 }

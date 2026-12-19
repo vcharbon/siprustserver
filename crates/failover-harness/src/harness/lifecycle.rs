@@ -93,6 +93,12 @@ impl ReplicatedB2buaSut {
             membership: self.membership.clone(),
             metrics: core.metrics().clone(),
         });
+        self.harness.remains.watch(
+            self.incarnation_key(),
+            self.alive.clone(),
+            core.holdings_probe(),
+            core.copy_lifetime(),
+        );
     }
 
     /// The SIP address a reboot at the current `gen` binds on. Models a new pod

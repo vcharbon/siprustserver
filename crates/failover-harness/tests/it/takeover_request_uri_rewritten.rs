@@ -250,6 +250,7 @@ async fn a_callee_bye_without_our_request_uri_reaches_the_backup_on_the_outgoing
     assert_eq!(bye.leg_id, cdr.b_legs[0].leg_id, "the callee's BYE is the outgoing leg's");
     let termination = cdr.termination.as_ref().expect("the record names who ended the call");
     assert_eq!(termination.by_leg.as_deref(), Some(cdr.b_legs[0].leg_id.as_str()));
+    c.fh.tear_down().await;
 }
 
 /// bob sends an INFO, rewritten, and the reply flows back through the
@@ -313,6 +314,7 @@ async fn a_callee_info_behind_the_self_release_notice_holds_the_takeover_copy() 
     bye.expect(200).await;
     let cdr = primary_returns(&mut c).await;
     assert_eq!(cdr.b_legs.len(), 1, "{cdr:?}");
+    c.fh.tear_down().await;
 }
 
 /// bob's re-INVITE takes the call over on the backup through the replica's
@@ -349,4 +351,5 @@ async fn a_callee_reinvite_without_our_request_uri_whose_handler_died_is_answere
 
     let cdr = primary_returns(&mut c).await;
     assert_eq!(cdr.b_legs.len(), 1, "{cdr:?}");
+    c.fh.tear_down().await;
 }

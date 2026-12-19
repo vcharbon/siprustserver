@@ -107,6 +107,7 @@ async fn a_call_admitted_during_the_backups_bootstrap_reaches_it() {
         assert_eq!(total_cdrs_for(&[&a, &b], r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -192,5 +193,6 @@ async fn a_call_admitted_while_the_backup_bootstraps_a_backlog_over_high_water_s
         assert_eq!(total_cdrs_for(&[&a, &b], r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

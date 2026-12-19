@@ -37,5 +37,6 @@ async fn a_worker_crashed_after_its_readiness_flip_pulls_nothing() {
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

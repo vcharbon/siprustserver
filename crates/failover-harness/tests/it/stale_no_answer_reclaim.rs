@@ -254,5 +254,6 @@ async fn stale_no_answer_restored_by_reclaim_is_absorbed_and_scrubbed() {
         );
     }
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }

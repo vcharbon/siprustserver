@@ -85,5 +85,6 @@ async fn a_drained_worker_exits_once_its_backup_read_the_end_of_a_call() {
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR, b2's");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

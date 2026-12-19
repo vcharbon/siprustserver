@@ -100,4 +100,5 @@ async fn each_dead_verdict_on_a_live_primary_is_refuted_and_its_round_relayed_to
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

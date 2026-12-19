@@ -268,5 +268,6 @@ async fn a_repeat_after_takeover_draws_no_second_prack_from_the_survivor() {
         "exactly one CDR for the failed-over call across the cluster",
     );
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

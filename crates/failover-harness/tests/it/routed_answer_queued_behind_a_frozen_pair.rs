@@ -178,5 +178,6 @@ async fn a_routed_answer_queued_on_a_backup_frozen_with_its_primary_takes_nothin
         assert_eq!(node.metrics().repl_copies_diverged_total(), 0, "no copies ever diverged");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

@@ -142,6 +142,7 @@ async fn a_held_request_is_answered_by_the_takeover_copy() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -197,5 +198,6 @@ async fn a_copy_of_a_held_request_the_takeover_answered_draws_its_final_again() 
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

@@ -111,6 +111,7 @@ pub async fn run_cell(cell: Cell, inject: bool) -> (Observation, TeardownSweep) 
     let store = Arc::new(CallStore::new(crate::LEASE_OUTLIVING_THE_REPLICA_TTL, Clock::test_at(0)));
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let _lh: Box<dyn HttpServerHandle> = http.serve(laddr(), server).await.unwrap();
+    fh.watch_limiter(store.clone());
 
     let proxy = fh
         .spawn_proxy_with_health_probe(
@@ -354,6 +355,7 @@ pub async fn run_cell(cell: Cell, inject: bool) -> (Observation, TeardownSweep) 
         eprintln!("[{name}/{run}] could not write unified seq-report: {e}");
     }
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
     let _ = fh.repl_report();
     (obs, sweep)

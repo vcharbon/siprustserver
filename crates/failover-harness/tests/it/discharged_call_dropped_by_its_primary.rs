@@ -136,5 +136,6 @@ async fn a_replacement_drops_the_call_its_backup_discharged_before_seeing_it_rej
     assert_eq!(cdrs, 1, "the backup's discharge is the call's one CDR");
     assert!(drained, "the replacement dropped the copy it reclaimed");
     assert_call_fully_released(&nodes, &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

@@ -396,6 +396,7 @@ async fn own_2xx_ladder_across_a_kill(name: &str, k: usize) {
         "exactly one CDR for the call whose ladder crossed the kill",
     );
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -511,6 +512,7 @@ async fn the_rung_that_ceases_the_2xx_ladder_is_a_write() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -619,6 +621,7 @@ async fn the_repeated_2xx_that_trips_the_cap_is_a_write() {
         .and_then(|r| r.termination.map(|t| t.cause));
     assert_eq!(cause, Some(TerminationCause::MessageCap), "the CDR names the cap as the cause");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -697,5 +700,6 @@ async fn a_re_ack_of_a_repeated_2xx_replicates_nothing() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

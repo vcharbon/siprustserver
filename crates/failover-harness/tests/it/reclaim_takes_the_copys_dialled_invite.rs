@@ -353,6 +353,7 @@ async fn settle(r: Ringing, name: &str) {
     let peers = [&r.alice, &r.bob, &r.charlie];
     settle_to_one_cdr(&r.fh, &peers, &[&r.w_b1, &r.w_b2], &r.call_ref).await;
     r.fh.assert_sip_rfc_clean(name);
+    r.fh.tear_down().await;
     drop(r.proxy);
 }
 

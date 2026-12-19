@@ -36,6 +36,7 @@ async fn callee_roles_sharing_bob_s_address_are_bound_in_the_call_s_environment(
     for role in ["first", "second"] {
         assert_eq!(env.callee_agent(role).addr(), bob, "{role} answers on bob's address");
     }
+    cluster.fh.tear_down().await;
 }
 
 #[test]

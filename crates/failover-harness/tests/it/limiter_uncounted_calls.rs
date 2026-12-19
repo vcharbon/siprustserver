@@ -176,4 +176,5 @@ async fn a_call_failing_open_counts_on_the_node_it_is_resident_on() {
     assert_eq!(primary.metrics().limiter().uncounted_calls(), 0, "the call's end");
     assert_eq!(backup.metrics().limiter().uncounted_calls(), 0);
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
+    fh.tear_down().await;
 }

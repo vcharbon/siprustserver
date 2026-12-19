@@ -254,5 +254,6 @@ async fn a_withdrawn_workers_exit_waits_for_its_release_flush_and_a_current_back
     assert_call_fully_released(&nodes[..], &call_ref).await;
     assert_eq!(held(&store), [0, 0, 0], "every limiter hold is released");
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, replacement, proxy));
 }

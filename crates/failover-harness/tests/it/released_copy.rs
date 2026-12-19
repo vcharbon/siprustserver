@@ -357,6 +357,7 @@ async fn a_late_request_naming_a_released_takeover_copy_draws_481() {
     }
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     assert_one_hydration_then_a_refusal(&log);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -430,6 +431,7 @@ async fn a_late_response_naming_a_released_takeover_copy_is_dropped() {
     }
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     assert_one_hydration_then_a_refusal(&log);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -507,6 +509,7 @@ async fn an_info_whose_handler_died_on_the_takeover_copy_draws_481_on_its_retran
         reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     }
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -575,5 +578,6 @@ async fn a_reinvite_whose_handler_died_on_the_takeover_copy_is_answered_481_at_i
         reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     }
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

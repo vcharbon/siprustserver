@@ -372,5 +372,6 @@ async fn a_member_flapping_not_ready_keeps_its_dialogs_and_is_still_pulled() {
     eprintln!("report: {}", written[0].display());
 
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }

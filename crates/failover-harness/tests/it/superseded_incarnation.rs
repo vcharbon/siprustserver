@@ -126,5 +126,6 @@ async fn a_force_deleted_worker_stops_authoring_once_its_ordinal_is_rebound() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_released(&nodes[..], &call_ref).await;
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, replacement, proxy));
 }

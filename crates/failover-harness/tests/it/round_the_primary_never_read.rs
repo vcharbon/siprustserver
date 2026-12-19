@@ -68,6 +68,7 @@ async fn a_round_opened_across_a_cut_ends_with_the_call_once_healed() {
     accept_the_clean_end(&mut est);
     est.fh.heal(&est.primary_ord, &est.bak_ord);
     the_round_ends_with_the_call(&mut est, round, at_bob).await;
+    est.fh.tear_down().await;
 }
 
 /// The cut heals as in the cell above, but the callee answers the primary's
@@ -97,6 +98,7 @@ async fn a_round_opened_across_a_cut_ends_when_the_callee_answers_the_bye_first(
         0,
         "the copy's meeting is no divergence"
     );
+    est.fh.tear_down().await;
 }
 
 /// Each node's writes are held from the other while the copy takes the round
@@ -116,6 +118,7 @@ async fn a_round_held_one_way_behind_the_primarys_write_ends_with_the_call() {
     info_crossing_the_end(&est.alice, &mut est.bob_dialog).await;
     est.fh.resume(&b_ord, &p_ord);
     the_round_ends_with_the_call(&mut est, round, at_bob).await;
+    est.fh.tear_down().await;
 }
 
 /// The replication is held both ways and the copy serves the caller's whole
@@ -145,6 +148,7 @@ async fn a_round_served_at_the_copy_across_the_primarys_own_round_ends_the_call(
     est.fh.resume(&p_ord, &b_ord);
     let (caller, callee) = answer_the_clean_end(&mut est).await;
     assert!(caller.byes > 0 && callee.byes > 0, "a BYE ends each dialog");
+    est.fh.tear_down().await;
 }
 
 /// The replication is cut both ways and the copy serves the whole round —
@@ -170,4 +174,5 @@ async fn a_round_served_whole_at_the_copy_ends_the_call_past_its_sequence() {
     let (_, callee) = answer_the_clean_end(&mut est).await;
     let first = callee.first_bye_cseq.expect("a BYE ends the callee's dialog");
     assert!(first > round_cseq, "the callee's BYE follows the round's CSeq {round_cseq}");
+    est.fh.tear_down().await;
 }

@@ -151,6 +151,7 @@ async fn reinvite_2xx_acked_through_the_primary(name: &str, write: PrimaryWrite,
     assert!(drained, "the call drains cleanly");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
+    fh.tear_down().await;
 }
 
 /// The callee sends an INFO the proxy routes to the primary; the caller

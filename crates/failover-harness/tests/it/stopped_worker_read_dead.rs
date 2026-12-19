@@ -53,6 +53,7 @@ async fn a_worker_whose_router_loop_is_wedged_is_read_dead_and_alive_once_it_tur
     assert_eq!(c.proxy.health("b1"), Some(WorkerHealth::Alive), "turning again: read alive");
     drain(&fh, &c).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -72,4 +73,5 @@ async fn a_worker_cut_off_the_signalling_plane_is_read_dead_and_alive_once_resto
     assert_eq!(c.proxy.health("b1"), Some(WorkerHealth::Alive), "restored: read alive");
     drain(&fh, &c).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

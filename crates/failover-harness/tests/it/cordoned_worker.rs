@@ -87,6 +87,7 @@ async fn a_cordoned_worker_takes_no_new_call_while_another_accepts_and_keeps_its
         assert_call_fully_released(&c.nodes(), call_ref).await;
     }
     fh.assert_sip_rfc_clean("cordoned-worker-keeps-dialogs");
+    fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -129,4 +130,5 @@ async fn with_every_worker_cordoned_a_new_call_is_refused_by_a_worker_with_its_r
     let cdrs: usize = c.nodes().iter().map(|n| n.cdr_records().len()).sum();
     assert_eq!(cdrs, 2, "one CDR per call, the refused one included");
     fh.assert_sip_rfc_clean("every-worker-cordoned");
+    fh.tear_down().await;
 }

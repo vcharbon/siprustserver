@@ -272,6 +272,7 @@ async fn a_quiet_call_of_a_lost_member_is_reaped_with_its_cdr() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     rig.release_witnesses();
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -325,6 +326,7 @@ async fn a_call_ended_during_a_members_loss_is_discharged_with_its_cdr_at_the_tt
     assert_eq!(rig.holds(), [0, 0, 0], "and frees nothing more: the witnesses are intact");
     rig.release_witnesses();
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
 }
 
 /// A primary read dead that still reads ready: the replication link from it
@@ -374,6 +376,7 @@ async fn a_primary_read_dead_that_reads_ready_keeps_its_call_past_the_ttl() {
     assert!(drained, "the primary ends the call");
     assert_eq!(cdrs, 1, "with the call's one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -425,6 +428,7 @@ async fn a_call_its_primary_ended_behind_a_cut_stays_released() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     rig.release_witnesses();
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -476,6 +480,7 @@ async fn a_primary_heard_after_its_verdict_is_not_reaped_as_lost() {
     bye.expect(481).await;
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -560,5 +565,6 @@ async fn a_lost_primary_replaced_before_the_ttl_keeps_its_reclaimed_call() {
     assert!(drained, "the replacement ends the call");
     assert_eq!(cdrs, 1, "with the call's one CDR");
     assert_call_fully_released(&nodes, &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

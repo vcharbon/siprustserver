@@ -87,6 +87,7 @@ async fn the_copies_of_a_call_its_primary_never_started_reach_the_backup_and_dra
     assert!(w_b2.memory_clean(), "the backup holds nothing of the call");
     assert!(w_b2.cdr_records().is_empty(), "no call, no CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }
 

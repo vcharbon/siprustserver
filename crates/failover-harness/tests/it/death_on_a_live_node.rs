@@ -152,6 +152,7 @@ pub(crate) async fn hang_up_and_depart(mut p: Placed) {
     for call_ref in [&p.ringing_ref, &p.quiet_ref] {
         settle_to_one_cdr(&p.fh, &[&p.alice, &p.bob], &[&p.w_b1, &p.w_b2], call_ref).await;
     }
+    p.fh.tear_down().await;
     drop(p.proxy);
 }
 
@@ -249,6 +250,7 @@ async fn an_undecided_call_is_asked_again_on_the_probes_verdict() {
     fh.depart(&pri_ord);
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -463,6 +465,7 @@ async fn an_undecided_call_whose_worker_returns_inside_the_decision_is_dialled_o
     assert_eq!(survivor.metrics().repl_stand_down_total(), 1, "the copy stood down");
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -497,6 +500,7 @@ async fn an_undecided_call_whose_worker_returns_past_the_start_bound_is_refused_
     assert_eq!(consults.load(Ordering::SeqCst), 2, "the restarted worker asks nothing");
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 

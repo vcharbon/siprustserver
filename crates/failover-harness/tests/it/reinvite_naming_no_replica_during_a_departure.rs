@@ -77,5 +77,6 @@ async fn a_reinvite_naming_no_replica_during_a_departure_absorbs_its_copy() {
     fh.advance(Duration::from_secs(60)).await;
     reboot_and_reclaim(&mut fh, &mut w_b1, &w_b2, "b1", &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

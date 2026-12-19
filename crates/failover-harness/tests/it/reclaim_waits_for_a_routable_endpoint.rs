@@ -165,4 +165,5 @@ async fn returns_and_probes(name: &str, shape: Shape) {
     assert!(drained, "the call drains cleanly");
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

@@ -133,5 +133,6 @@ async fn a_drain_waits_for_an_unbacked_call_then_ends_it_off_the_wire() {
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

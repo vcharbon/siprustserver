@@ -388,6 +388,7 @@ async fn failure_cell(name: &str, recovery: Recovery) {
         copy_lets_go_then_reboot(&mut c, &primary, &call_ref).await;
     }
     assert_eq!(fully_over(&mut c, &call_ref).await, TerminationCause::Admission);
+    c.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -448,6 +449,7 @@ async fn release_cell(name: &str, recovery: Recovery) {
         copy_lets_go_then_reboot(&mut c, &primary, &call.call_ref).await;
     }
     assert_eq!(fully_over(&mut c, &call.call_ref).await, TerminationCause::MaxDuration);
+    c.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -494,6 +496,7 @@ async fn a_refer_consult_lost_with_its_node_is_sent_again_and_ends_at_the_subscr
     assert_eq!(c.asked.load(Ordering::SeqCst), 2, "the authorization is sent again once");
     scenario_harness::callflow::hangup(&mut call.dialog, &c.bob).await;
     assert_eq!(fully_over(&mut c, &call.call_ref).await, TerminationCause::RemoteBye);
+    c.fh.tear_down().await;
 }
 
 /// How long the proxy's probe takes to read a node killed unannounced dead
@@ -557,4 +560,5 @@ async fn a_refer_consult_lost_with_a_node_killed_unannounced_is_sent_again_at_th
     c.fh.mark(&primary, None, "depart", "the evicted pod is force-deleted");
     worker(&mut c, backup).simulate_peer_removed(&primary);
     assert_eq!(fully_over(&mut c, &call.call_ref).await, TerminationCause::RemoteBye);
+    c.fh.tear_down().await;
 }

@@ -138,6 +138,7 @@ async fn a_reinvite_right_after_the_primary_returns_is_served_by_the_primary() {
     assert!(drained, "the call drains cleanly");
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }
 
 /// P crashes and comes back while S refuses new calls, so the next call is
@@ -200,4 +201,5 @@ async fn a_call_placed_on_a_worker_just_after_it_joined_is_served_by_it() {
     assert_eq!(total_cdrs_for(&c.nodes(), &call_ref), 1, "one CDR for the call");
     assert_call_fully_released(&c.nodes(), &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

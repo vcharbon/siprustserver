@@ -146,6 +146,7 @@ impl Cluster {
         if let Some(port) = &recipe.adaptation_http {
             fh = fh.with_worker_adaptation_http(port(&http));
         }
+        fh.watch_limiter(limiter.clone());
         let pool: Vec<(&str, SocketAddr)> = WORKERS.iter().map(|(o, a)| (*o, addr(a))).collect();
         let proxy = fh.spawn_proxy(PROXY, &pool).await;
         let px = addr(PROXY);

@@ -213,5 +213,6 @@ async fn a_withdrawn_workers_drain_exits_on_its_backup_holding_the_call() {
         "running, then draining, then dead once the drain returned: {elder_view:?}",
     );
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, replacement, proxy));
 }

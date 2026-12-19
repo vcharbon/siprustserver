@@ -285,6 +285,7 @@ async fn undecided_calls(name: &str, per_call: Duration) {
         settle_to_one_cdr(&fh, &[&alice, &carol, &bob], &[&w_b1, &w_b2], call_ref).await;
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 

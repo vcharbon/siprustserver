@@ -192,5 +192,6 @@ async fn a_silent_replication_stream_is_reopened_from_its_watermark_and_calls_ne
     eprintln!("report: {}", written[0].display());
 
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }

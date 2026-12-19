@@ -116,6 +116,7 @@ async fn retarget_on_486_via_lb_keeps_response_txn_correlation() {
     // Full per-bind suite — including the relay bind's own client-transaction
     // correlation (`response-echoes-request-via`), which the Drop-time endpoint gate skips.
     fh.assert_full_rfc_clean("via-lb-486-retarget");
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -187,5 +188,6 @@ async fn bye_bye_glare_via_lb_keeps_response_txn_correlation() {
     // Full per-bind suite — including the relay bind's own client-transaction
     // correlation (`response-echoes-request-via`), which the Drop-time endpoint gate skips.
     fh.assert_full_rfc_clean("via-lb-bye-glare");
+    fh.tear_down().await;
     drop(proxy);
 }

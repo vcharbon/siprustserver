@@ -124,5 +124,6 @@ async fn a_reask_counts_its_start_bound_from_the_invites_receipt() {
     let dialled = fh.sip_entries().iter().any(|e| e.to == bob.addr());
     assert!(!dialled, "the callee is never dialled");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((w_b1, proxy));
 }

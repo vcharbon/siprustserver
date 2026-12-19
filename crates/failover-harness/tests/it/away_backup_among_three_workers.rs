@@ -48,6 +48,7 @@ async fn with_one_other_worker_alive_it_is_the_backup() {
     settle(&fh, &nodes, &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&nodes, &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -81,5 +82,6 @@ async fn with_every_other_worker_away_the_call_key_names_one_of_them() {
     settle(&fh, &nodes, &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&nodes, &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

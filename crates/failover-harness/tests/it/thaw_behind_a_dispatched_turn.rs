@@ -121,4 +121,5 @@ async fn answers_dispatched_before_the_freeze_land_nothing_over_the_takeover() {
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

@@ -140,4 +140,5 @@ async fn the_callers_request_dropped_at_the_thaw_is_served_on_its_next_copy() {
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

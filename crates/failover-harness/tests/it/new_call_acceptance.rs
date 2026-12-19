@@ -277,6 +277,7 @@ async fn a_cluster_wide_backend_outage_keeps_every_dialog_and_refuses_new_calls_
     let cdrs: usize = c.nodes().iter().map(|n| n.cdr_records().len()).sum();
     assert_eq!(cdrs, 3, "one CDR per call, the refused one included");
     fh.assert_sip_rfc_clean("backend-outage-keeps-dialogs");
+    fh.tear_down().await;
 }
 
 /// b1's backend is down, b2's is up. Every new call lands on b2, while the
@@ -330,4 +331,5 @@ async fn a_worker_refusing_new_calls_keeps_its_dialogs_and_the_others_take_the_n
         assert_call_fully_released(&c.nodes(), call_ref).await;
     }
     fh.assert_sip_rfc_clean("refusing-worker-keeps-dialogs");
+    fh.tear_down().await;
 }

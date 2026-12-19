@@ -141,5 +141,6 @@ async fn a_reasked_calls_attempt_deadline_runs_from_the_decision() {
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean("reask-deadline");
+    fh.tear_down().await;
     drop(proxy);
 }

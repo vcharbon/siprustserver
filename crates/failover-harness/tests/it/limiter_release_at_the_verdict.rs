@@ -176,6 +176,7 @@ async fn an_end_deferred_before_the_verdict_releases_its_holds_at_the_confirmed_
     assert_eq!(rig.holds(), [0, 0, 0], "which frees nothing more: the witnesses are intact");
     rig.release_witnesses();
     assert_call_fully_over(&[backup], &call_ref, &rig.store).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -244,6 +245,7 @@ async fn an_end_after_the_confirmed_verdict_releases_its_holds_at_once() {
     assert_eq!(total_cdrs_for(&[backup], &call_ref), 0, "the backup {bak_ord} writes none");
     rig.release_witnesses();
     assert_call_fully_over(&[primary, backup], &call_ref, &rig.store).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -303,6 +305,7 @@ async fn a_misread_verdict_behind_a_partition_keeps_one_cdr_and_the_count() {
     assert_eq!(rig.holds(), [0, 0, 0], "no release took a witness");
     rig.release_witnesses();
     assert_call_fully_over(&[primary, backup], &call_ref, &rig.store).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -349,6 +352,7 @@ async fn an_unconfirmed_verdict_releases_nothing() {
     assert_eq!(rig.store.stats().releases_total, releases_before + 1, "once");
     rig.release_witnesses();
     assert_call_fully_over(&[primary, backup], &call_ref, &rig.store).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -405,6 +409,7 @@ async fn a_verdict_the_primary_s_frames_answer_releases_nothing_at_a_later_end()
     assert_eq!(rig.store.stats().releases_total, releases_before + 1, "once");
     rig.release_witnesses();
     assert_call_fully_over(&[primary, backup], &call_ref, &rig.store).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 

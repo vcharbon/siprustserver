@@ -1,0 +1,139 @@
+//! The end of a run, R3: once its calls are over, the limiter holds none of
+//! their sets, and within the copy lifetime no worker holds a call, copy,
+//! SIP transaction or call timer. [`FailoverHarness::tear_down`] asserts it;
+//! the harness's drop fails a run whose workers never met it.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use b2bua::node::holdings::{Holdings, HoldingsProbe};
+use call_limiter::CallStore;
+
+use super::FailoverHarness;
+use crate::TRANSACTION_LINGER;
+
+/// Every worker incarnation of a run and every limiter it watches, read at
+/// its teardown.
+#[derive(Default)]
+pub(crate) struct Remains {
+    incarnations: Mutex<Vec<Watched>>,
+    limiters: Mutex<Vec<Arc<CallStore>>>,
+    torn_down: AtomicBool,
+}
+
+/// One worker incarnation: read while its process lives.
+struct Watched {
+    key: String,
+    alive: Arc<AtomicBool>,
+    holdings: HoldingsProbe,
+    copy_lifetime: Duration,
+}
+
+impl Remains {
+    /// Watch the incarnation `key` while `alive` holds.
+    pub(crate) fn watch(
+        &self,
+        key: String,
+        alive: Arc<AtomicBool>,
+        holdings: HoldingsProbe,
+        copy_lifetime: Duration,
+    ) {
+        let watched = Watched { key, alive, holdings, copy_lifetime };
+        self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(watched);
+    }
+
+    /// Whether a teardown is owed: some worker ran, and no teardown ran.
+    pub(crate) fn owed(&self) -> bool {
+        !self.torn_down.load(Ordering::SeqCst)
+            && !self
+                .incarnations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+    }
+
+    /// What each living incarnation holds, by its key.
+    fn held(&self) -> Vec<(String, Holdings)> {
+        let incarnations =
+            self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        incarnations
+            .iter()
+            .filter(|w| w.alive.load(Ordering::SeqCst))
+            .filter_map(|w| Some((w.key.clone(), (w.holdings)()?)))
+            .collect()
+    }
+
+    /// The longest copy lifetime of a living incarnation.
+    fn copy_lifetime(&self) -> Duration {
+        let incarnations =
+            self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        incarnations
+            .iter()
+            .filter(|w| w.alive.load(Ordering::SeqCst))
+            .map(|w| w.copy_lifetime)
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// The sets the watched limiters hold.
+    fn limited(&self) -> i64 {
+        let limiters = self.limiters.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        limiters.iter().map(|l| l.stats().current_total).sum()
+    }
+
+    /// The living incarnations that hold a call, by key.
+    fn calling(&self) -> Vec<String> {
+        self.held().into_iter().filter(|(_, h)| h.holds_a_call()).map(|(key, _)| key).collect()
+    }
+}
+
+impl FailoverHarness {
+    /// Count the sets `limiter` holds in the run's teardown.
+    pub fn watch_limiter(&self, limiter: Arc<CallStore>) {
+        let remains = &self.harness.remains;
+        remains.limiters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(limiter);
+    }
+
+    /// **R3 at the end of a run**, called once its calls are over. Within
+    /// [`TRANSACTION_LINGER`] no living worker holds a call and every
+    /// watched limiter is back at zero; then, past the longest copy lifetime
+    /// (reboot budget and one replica reap), no living worker holds anything
+    /// of any call: no call, copy, SIP transaction or call timer. Panics on
+    /// the first clause broken, naming the worker and what it holds.
+    pub async fn tear_down(&self) {
+        let remains = &self.harness.remains;
+        remains.torn_down.store(true, Ordering::SeqCst);
+        let step = Duration::from_millis(200);
+        let mut waited = Duration::ZERO;
+        while waited < TRANSACTION_LINGER
+            && (remains.limited() > 0 || !remains.calling().is_empty())
+        {
+            sip_clock::testkit::advance_settled(step).await;
+            waited += step;
+        }
+        let calling = remains.calling();
+        assert!(
+            calling.is_empty(),
+            "[{}] R3: the run ended with a call on {}: a test ends its calls",
+            self.name,
+            calling.join(", "),
+        );
+        let limited = remains.limited();
+        assert_eq!(limited, 0, "[{}] R3: the limiter holds {limited} set(s) at the end", self.name);
+        let lifetime = remains.copy_lifetime();
+        sip_clock::testkit::advance_settled(lifetime).await;
+        let left: Vec<_> = remains
+            .held()
+            .into_iter()
+            .filter(|(_, h)| !h.is_empty())
+            .map(|(key, h)| format!("{key} {h:?}"))
+            .collect();
+        assert!(
+            left.is_empty(),
+            "[{}] R3: {lifetime:?} after its calls ended, a worker still holds: {}",
+            self.name,
+            left.join("; "),
+        );
+    }
+}

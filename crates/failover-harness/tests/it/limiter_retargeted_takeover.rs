@@ -115,4 +115,5 @@ async fn retargeted_call_holds_drain_on_the_takeover_node_without_re_releasing_t
         1,
         "exactly one lost-CDR cleanup counted across the cluster",
     );
+    fh.tear_down().await;
 }

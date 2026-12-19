@@ -183,4 +183,5 @@ async fn a_takeover_copy_live_across_two_bootstrap_passes_stands_down_on_the_end
     assert_eq!(byes_of(&fh, b2.sip_addr(), &calls[x]), 0, "b2 sends no BYE inside X's dialogs");
     assert_eq!(total_cdrs_for(&nodes, &x_ref), 1, "X keeps its one CDR, b1's");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

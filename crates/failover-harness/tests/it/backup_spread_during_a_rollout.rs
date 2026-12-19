@@ -101,5 +101,6 @@ async fn calls_past_the_concentrated_backups_ceiling_are_ended_off_the_wire_at_t
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

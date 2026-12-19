@@ -111,6 +111,7 @@ async fn the_write_arriving_after_her_ack_was_dropped_leaves_the_callee_one_ack(
     est.bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
     bye.expect_tolerating(200, &["OPTIONS"]).await;
     settled(&est).await;
+    est.fh.tear_down().await;
 }
 
 /// What a party does with the requests that reach it: a BYE of the dialog it
@@ -187,4 +188,5 @@ async fn a_write_that_never_arrives_ends_the_call_within_a_keepalive() {
         answers_as_its_dialog_stands(&est.bob, &mut bob_ended).await;
     }
     settled(&est).await;
+    est.fh.tear_down().await;
 }

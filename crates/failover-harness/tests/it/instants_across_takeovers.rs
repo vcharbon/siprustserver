@@ -236,6 +236,7 @@ async fn a_call_taken_over_twice_keeps_its_instants_anchored() {
     fh.advance(Duration::from_secs(60)).await;
     reboot_and_reclaim(&mut fh, primary, backup, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], [&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -265,5 +266,6 @@ async fn a_call_reclaimed_through_its_backup_keeps_its_instants_anchored() {
 
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], [&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

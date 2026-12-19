@@ -65,6 +65,7 @@ async fn calls_born_in_two_consecutive_restarts_of_the_backup_survive_the_primar
         assert_eq!(total_cdrs_for(&[&a, &b], r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -113,6 +114,7 @@ async fn a_rolling_restart_of_both_workers_loses_no_call_born_in_either_gap() {
         assert_eq!(total_cdrs_for(&[&a, &b], r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -165,5 +167,6 @@ async fn a_call_its_restarted_primary_reclaimed_is_left_to_its_backup_at_the_gra
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

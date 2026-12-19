@@ -217,4 +217,5 @@ async fn a_bye_through_the_instance_reading_the_primary_alive_crosses_a_reinvite
     };
     let listed = fired.len() == 1 && accepted("BYE");
     assert!(listed, "the two copies' findings: {fired:?}");
+    fh.tear_down().await;
 }

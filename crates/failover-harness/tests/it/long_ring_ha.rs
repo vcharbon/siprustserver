@@ -224,5 +224,6 @@ async fn raised_bound_holds_a_ring_across_crash_reboot_reclaim_until_the_origina
         }
     }
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
+    fh.tear_down().await;
     drop(proxy);
 }

@@ -137,5 +137,6 @@ async fn withdrawn_worker_latches_draining_without_sigterm() {
         "the survivor never drained: {survivor_view:?}",
     );
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, replacement, proxy));
 }

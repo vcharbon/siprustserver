@@ -72,6 +72,7 @@ async fn an_invite_on_a_calls_identity_that_copies_no_transaction_is_not_answere
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     let cdrs: usize = [&w_b1, &w_b2].iter().map(|n| n.cdr_records().len()).sum();
     assert_eq!(cdrs, 1, "one CDR");
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -120,5 +121,6 @@ async fn a_reoffer_placed_on_the_backup_is_a_new_call_there() {
     let cdrs: usize = [&w_b1, &w_b2].iter().map(|n| n.cdr_records().len()).sum();
     assert_eq!(cdrs, 2, "one CDR per call");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

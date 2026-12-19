@@ -175,6 +175,7 @@ async fn hold_is_released_on_the_takeover_node_after_primary_crash() {
     // The unified seq-report (HTML + global.txt + replication.mmd) is emitted by
     // `FailoverHarness`'s write-on-Drop fallback into
     // `target/seq-reports/limiter-ha-takeover/` — no explicit call needed.
+    fh.tear_down().await;
 }
 
 /// A call caught **mid-setup** (b-leg ringing, no final response) by a primary
@@ -286,6 +287,7 @@ async fn setup_stalled_call_is_released_at_the_deadline_after_crash_reboot_recla
     );
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
+    fh.tear_down().await;
 }
 
 /// One lease (120 s) and 5 s past the admit.
@@ -380,6 +382,7 @@ async fn a_quiet_call_of_a_dead_primary_stays_counted_past_the_lease() {
     for cdr in survivor.cdr_records() {
         failover_harness::assert_call_fully_released(&[survivor], &cdr.call_ref).await;
     }
+    fh.tear_down().await;
 }
 
 /// **Switchback-BYE release**: a re-INVITE served on the backup, the primary
@@ -625,4 +628,5 @@ async fn switchback_bye_on_returned_primary_releases_the_shared_limiter() {
     // Universal teardown post-condition: exactly one CDR cluster-wide, limiter at 0,
     // no resurrectable trace, memory clean.
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
+    fh.tear_down().await;
 }

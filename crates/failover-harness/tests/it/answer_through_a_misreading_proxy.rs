@@ -83,5 +83,6 @@ async fn a_callee_answer_and_the_caller_ack_through_a_misreading_proxy_reach_the
         "nothing was ever taken over"
     );
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

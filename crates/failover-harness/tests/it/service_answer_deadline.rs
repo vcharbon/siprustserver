@@ -464,6 +464,7 @@ async fn http_cell(name: &str, recovery: Recovery) {
     let mut c = cluster(name, &http, Arc::new(NoopLimiter), recovery).await;
     let read = ("ok", HTTP_BUDGET);
     lost_answer_cell(&mut c, &http, service_addr(), b"http", recovery, read, &store).await;
+    c.fh.tear_down().await;
 }
 
 async fn admit_cell(name: &str, recovery: Recovery) {
@@ -477,6 +478,7 @@ async fn admit_cell(name: &str, recovery: Recovery) {
     let read = ("admitted", ADMIT_BUDGET);
     lost_answer_cell(&mut c, &http, limiter_addr(), b"admit", recovery, read, &store).await;
     assert_eq!(store.stats().current_total, 0, "the call's release drained the limiter");
+    c.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]

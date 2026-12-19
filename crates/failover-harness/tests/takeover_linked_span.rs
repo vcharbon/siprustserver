@@ -244,5 +244,6 @@ async fn a_takeover_opens_this_nodes_own_root_span_linked_to_the_nominals() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_lost_no_cdr(&[&w_b1, &w_b2], &call_ref, &store).await;
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }

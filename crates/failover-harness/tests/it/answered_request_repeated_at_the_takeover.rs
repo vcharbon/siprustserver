@@ -76,4 +76,5 @@ async fn the_backup_repeats_the_relayed_200_the_dead_primary_never_sent() {
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }

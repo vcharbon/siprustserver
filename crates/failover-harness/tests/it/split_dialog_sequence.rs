@@ -63,6 +63,7 @@ async fn each_nodes_sequence_outlives_the_split_into_the_clean_end() {
     est.proxy.set_health(&est.primary_ord, WorkerHealth::Alive);
     let toward_callee = caller_info(&mut est).await;
     heal_and_end(&mut est, toward_caller, toward_callee).await;
+    est.fh.tear_down().await;
 }
 
 /// The copy relays the caller's re-INVITE and the primary reads it, holding
@@ -93,4 +94,5 @@ async fn a_round_served_at_the_copy_and_the_primarys_info_end_past_both_sequence
     est.fh.advance(Duration::from_millis(100)).await;
     est.proxy.set_health(&p_ord, WorkerHealth::Alive);
     heal_and_end(&mut est, toward_caller, info_toward_callee.max(round_toward_callee)).await;
+    est.fh.tear_down().await;
 }

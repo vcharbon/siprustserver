@@ -27,14 +27,14 @@ use failover_harness::{
 use scenario_harness::Agent;
 use sip_message::generators::InDialogMethod;
 
-const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
-const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
+pub(crate) const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
+pub(crate) const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 
-const ALICE: &str = "127.0.0.1:5060";
-const BOB: &str = "127.0.0.1:5070";
-const PROXY: &str = "127.0.0.1:5080";
-const B1: &str = "127.0.0.1:5091";
-const B2: &str = "127.0.0.1:5092";
+pub(crate) const ALICE: &str = "127.0.0.1:5060";
+pub(crate) const BOB: &str = "127.0.0.1:5070";
+pub(crate) const PROXY: &str = "127.0.0.1:5080";
+pub(crate) const B1: &str = "127.0.0.1:5091";
+pub(crate) const B2: &str = "127.0.0.1:5092";
 
 const BAK: PartitionRole = PartitionRole::Backup;
 
@@ -206,7 +206,7 @@ async fn canonical_failover() {
     // Emitted by `FailoverHarness`'s write-on-Drop fallback into
     // `target/seq-reports/s10b-canonical-failover/report.{html,global.txt,replication.mmd}`
     // (the SUTs drop here, but the Drop report reads the recordings non-consuming).
-    drop((w_b1, w_b2, proxy));
+    fh.tear_down().await;
 }
 
 /// Receive the b-leg INVITE on bob, racing whichever worker created it; returns
@@ -339,6 +339,7 @@ async fn hydrated_takeover_copy_self_releases_without_leaking() {
 
     drop((w_b1, w_b2, proxy));
     let _ = fh.repl_report();
+    fh.tear_down().await;
 }
 
 // ===========================================================================
@@ -458,6 +459,7 @@ async fn successful_long_call_with_b2bua_generated_options() {
 
     drop((w_b1, w_b2, proxy));
     let _ = fh.repl_report();
+    fh.tear_down().await;
 }
 
 // ===========================================================================
@@ -546,6 +548,7 @@ async fn keepalive_as_options_increments_dialog_cseq() {
 
     drop((w_b1, w_b2, proxy));
     let _ = fh.repl_report();
+    fh.tear_down().await;
 }
 
 // ===========================================================================
@@ -655,7 +658,7 @@ async fn reboot_reclaim_exactly_one_owner_after_self_release() {
     fh.advance(Duration::from_secs(1)).await;
     assert_call_ended(&[&*b1, &*b2], &call_ref, 1, "the reclaimed primary ends the call").await;
 
-    drop((w_b1, w_b2, proxy));
+    fh.tear_down().await;
 }
 
 // ===========================================================================
@@ -746,7 +749,7 @@ async fn quiescent_long_call_survives_kill_reboot_reclaim() {
     fh.advance(Duration::from_secs(1)).await;
     assert_call_ended(&[&*b1, &*b2], &call_ref, 1, "the reclaimed primary ends the call").await;
 
-    drop((w_b1, w_b2, proxy));
+    fh.tear_down().await;
 }
 
 // ===========================================================================
@@ -854,7 +857,7 @@ async fn cseq_stays_in_order_across_failover_and_reclaim() {
     // trace, and passes; see `keepalive_as_options_increments_dialog_cseq` for the
     // focused regression.
 
-    drop((w_b1, w_b2, proxy));
+    fh.tear_down().await;
 }
 
 /// Pump to the next keepalive deadline and answer the B2BUA-generated OPTIONS on both
@@ -988,76 +991,7 @@ async fn acting_backup_terminate_leaves_no_expired_context_for_reclaim() {
         "one CDR cluster-wide for the reclaimed-and-discharged deferred terminal",
     );
 
-    drop((w_b1, w_b2, proxy));
-}
-
-// ===========================================================================
-// REPORT — assert the combined artifact carries BOTH planes
-// ===========================================================================
-#[tokio::test(start_paused = true)]
-async fn combined_report_carries_sip_and_replication() {
-    let mut fh = FailoverHarness::new("s10b-report", &["b1", "b2"]);
-    let alice = fh.agent("alice", ALICE).await;
-    let bob = fh.agent("bob", BOB).await;
-    let proxy =
-        fh.spawn_proxy(PROXY, &[("b1", B1.parse().unwrap()), ("b2", B2.parse().unwrap())]).await;
-    let w_b1 =
-        fh.spawn_worker("b1", "b1", B1, &["b2"], ("127.0.0.1", 5070), ("127.0.0.1", 5080)).await;
-    let w_b2 =
-        fh.spawn_worker("b2", "b2", B2, &["b1"], ("127.0.0.1", 5070), ("127.0.0.1", 5080)).await;
-    fh.advance(Duration::from_millis(500)).await;
-
-    // A full establish + teardown so the SIP plane has INVITE/200/ACK/BYE and
-    // the repl plane has at least a PullRequest + Data (the replicated call).
-    let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
-    let mut uas = bob.receive("INVITE").await;
-    uas.respond(200, "OK").with_sdp(ANSWER).await;
-    call.expect(200).await;
-    let mut dialog = call.ack().await;
-    bob.receive("ACK").await;
-    fh.advance(Duration::from_millis(500)).await;
-    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
-
-    // A crash marker so the report shows a crash/reboot event band.
-    fh.mark("b1", None, "crash", "report demo");
-    fh.advance(Duration::from_millis(300)).await;
-
-    // Repl plane has frames (PullRequest + Data) before we consume the harness.
-    let repl = fh.repl_report();
-    assert!(repl.frame_count() > 0, "replication recording captured frames");
-    assert!(
-        repl.any_frame(|f| matches!(f, repl_net::Frame::PullRequest { .. })),
-        "repl exchange contains a PullRequest",
-    );
-
-    drop((w_b1, w_b2, proxy));
-    let combined = fh.report().await;
-
-    // ALL THREE planes present in the ONE unified timeline (the shared
-    // seq-report global.txt): SIP rows tagged `[SIP ]`, replication rows tagged
-    // `[REPL]`, and the lifecycle crash marker as a band. Assert on actual rows
-    // (the `->` arrow form), not just the legend.
-    assert!(
-        combined.contains("[SIP ]") && combined.contains("[SIP ]"),
-        "unified report has SIP rows"
-    );
-    assert!(
-        combined.contains("[REPL]") && combined.contains("-> b1"),
-        "unified report has replication rows"
-    );
-    assert!(combined.contains("INVITE"), "SIP exchange shows the INVITE");
-    assert!(combined.contains("BYE"), "SIP exchange shows the BYE");
-    assert!(
-        combined.contains("PullRequest") || combined.contains("Data") || combined.contains("Noop"),
-        "replication exchange shows a repl frame",
-    );
-    assert!(combined.contains("=== crash"), "report shows the crash lifecycle band");
-    // The crux: the three planes share ONE time-ordered axis — the b1 column
-    // carries SIP, repl, AND lifecycle. Assert the b1 column header is present.
-    assert!(combined.contains("b1"), "the b1 column collapses SIP + repl + lifecycle");
-
-    // Quote a snippet to stderr for inspection.
-    eprintln!("\n──── combined report snippet ────\n{}", &combined[..combined.len().min(1400)]);
+    fh.tear_down().await;
 }
 
 // ===========================================================================
@@ -1196,7 +1130,7 @@ async fn skew_ahead_backup_no_immediate_options_at_takeover() {
     reboot_and_reclaim(&mut fh, &proxy, b1).await;
     assert_call_ended(&[&*b1, &*b2], &call_ref, 1, "the reclaim discharges the deferred end").await;
 
-    drop((w_b1, w_b2, proxy));
+    fh.tear_down().await;
 }
 
 // ===========================================================================
@@ -1312,4 +1246,5 @@ async fn in_dialog_bye_races_bulk_reclaim_served_on_demand() {
     );
     assert_call_ended(&[&*b1, &*b2], &call_ref, 1, "the primary ends the call it materialised")
         .await;
+    fh.tear_down().await;
 }

@@ -145,6 +145,7 @@ async fn assert_dialled_once(c: Cancelled, name: &str) {
     assert_eq!(requests_to(&c.fh, c.bob.addr(), "INVITE"), 1, "the callee is dialled once");
     settle_to_one_cdr(&c.fh, &[&c.alice, &c.bob], &[&c.w_b1, &c.w_b2], &c.call_ref).await;
     c.fh.assert_sip_rfc_clean(name);
+    c.fh.tear_down().await;
 }
 
 /// The streams come back with the thaw.

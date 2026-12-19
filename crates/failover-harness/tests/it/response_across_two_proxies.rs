@@ -103,6 +103,7 @@ async fn bye_answered_across_two_proxies(name: &str, misread: Misread) {
 
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((proxy_a, proxy_b));
 }
 

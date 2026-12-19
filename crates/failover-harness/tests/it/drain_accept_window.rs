@@ -186,6 +186,7 @@ async fn a_draining_worker_serves_a_new_call_inside_its_window_and_refuses_one_a
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &inside_ref).await;
     assert!(drain.poll().is_some(), "the drain of an idle worker returned");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -223,6 +224,7 @@ async fn an_idle_draining_worker_outlives_its_window_and_serves_a_call_inside_it
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller inside W is not refused");
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &inside_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -271,6 +273,7 @@ async fn a_drain_exits_only_once_the_call_awaiting_its_routing_decision_is_decid
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller is answered");
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -313,6 +316,7 @@ async fn a_static_pool_worker_exits_caught_up_once_its_window_has_ended() {
     reboot_and_reclaim(&mut fh, &mut b1, &b2, "b1", &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -364,6 +368,7 @@ async fn a_call_accepted_as_the_window_ends_is_decided_before_the_exit_inside_th
     reboot_and_reclaim(&mut fh, &mut b1, &b2, "b1", &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -411,5 +416,6 @@ async fn a_force_deleted_worker_killed_with_a_decision_in_flight_leaves_its_call
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller is answered");
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

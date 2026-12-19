@@ -266,7 +266,7 @@ async fn prack_after_takeover_translates_the_rack_and_relays_the_answer() {
         "exactly one CDR for the failed-over PRACK call across the cluster",
     );
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
-    drop(proxy);
+    fh.tear_down().await;
 }
 
 /// The refusing half: after the takeover, a PRACK naming an `RSeq` this stack
@@ -400,7 +400,7 @@ async fn prack_naming_an_unshown_rseq_after_takeover_draws_481() {
         "the refused PRACK cost the call nothing: still exactly one CDR",
     );
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
-    drop(proxy);
+    fh.tear_down().await;
 }
 
 /// A NON-2xx final on the b-leg INVITE — a client transaction the DEAD primary
@@ -528,7 +528,7 @@ async fn non_2xx_b_leg_final_after_a_takeover_reaches_the_caller_and_acks_the_ca
         "the rejected call is billed exactly once, by the reclaiming primary",
     );
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
-    drop(proxy);
+    fh.tear_down().await;
 }
 
 /// The SURVIVOR's non-2xx final is answered by an a-leg server transaction it
@@ -715,7 +715,7 @@ async fn the_callers_ack_for_a_post_takeover_reject_reaches_the_survivor_that_se
         "the rejected call is billed exactly once, by the reclaiming primary",
     );
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
-    drop(proxy);
+    fh.tear_down().await;
 }
 
 /// The ACK a takeover node composes for a b-leg transaction it never held is
@@ -893,5 +893,5 @@ async fn a_lost_takeover_ack_is_resent_when_the_callee_retransmits_its_final() {
         "the rejected call is billed exactly once, by the reclaiming primary",
     );
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
-    drop(proxy);
+    fh.tear_down().await;
 }

@@ -171,6 +171,7 @@ async fn trying_only_callee_abandoned_via_lb__reject__is_cancelled() {
     fh.advance(Duration::from_millis(10)).await;
 
     assert_reaped(&fh, &b1).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -210,6 +211,7 @@ async fn ringing_callee_no_answer_via_lb__retarget__is_cancelled_and_retargeted(
     d_bye.expect(200).await;
 
     assert_reaped(&fh, &b1).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -264,6 +266,7 @@ async fn silent_callee_abandoned_via_lb__reject__reaps_crossing_200() {
     fh.advance(Duration::from_millis(10)).await;
 
     assert_reaped(&fh, &b1).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -317,6 +320,7 @@ async fn silent_callee_abandoned_via_lb__reject__delayed_crossing_200_still_reap
     fh.advance(Duration::from_millis(10)).await;
 
     assert_reaped(&fh, &b1).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -371,6 +375,7 @@ async fn silent_callee_abandoned_via_lb__retarget__reaps_crossing_200_and_retarg
     d_bye.expect(200).await;
 
     assert_reaped(&fh, &b1).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -423,5 +428,6 @@ async fn a_2xx_after_the_call_ended_via_lb__leaves_for_the_proxy_whatever_the_ca
         assert_eq!(entry.to, proxy_addr, "b1 sent {} around the proxy", entry.start_line());
     }
     assert_reaped(&fh, &b1).await;
+    fh.tear_down().await;
     drop(proxy);
 }

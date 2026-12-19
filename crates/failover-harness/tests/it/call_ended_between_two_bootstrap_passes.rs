@@ -357,6 +357,7 @@ async fn holds_the_live_set(name: &str, in_the_cut: InTheCut) {
         assert_eq!(total_cdrs_for(&[&c.holder, &c.restarted], r), 1, "one CDR for {r}");
     }
     c.fh.assert_sip_rfc_clean(name);
+    c.fh.tear_down().await;
 }
 
 /// The second pass runs on the puller the first one ran on.
@@ -401,6 +402,7 @@ async fn a_takeover_after_two_bootstrap_passes_never_ends_the_call_ended_between
     );
     assert_eq!(total_cdrs_for(&nodes, &x.call_ref), 1, "X keeps its one CDR, b1's");
     c.fh.assert_sip_rfc_clean(name);
+    c.fh.tear_down().await;
 }
 
 /// The reclaiming node serves Y alone and holds no trace of X; both calls end
@@ -419,6 +421,7 @@ async fn reclaims_y_alone(name: &str, back: Return) {
         assert_eq!(total_cdrs_for(&[&c.holder, &c.restarted], r), 1, "one CDR for {r}");
     }
     c.fh.assert_sip_rfc_clean(name);
+    c.fh.tear_down().await;
 }
 
 /// Restarted in place: the backup's copy that ended X keeps X's record, so

@@ -71,5 +71,6 @@ async fn a_relayed_bye_ending_a_call_at_the_drains_exit_leaves_one_cdr() {
     assert_eq!(b.cdrs_dropped_at_close(), 0, "no CDR is written once the sink closed");
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

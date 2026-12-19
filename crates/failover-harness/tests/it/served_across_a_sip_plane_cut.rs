@@ -57,5 +57,6 @@ async fn a_call_whose_primary_takes_sip_only_from_its_backup_ends_on_the_primary
     assert_call_fully_released(&nodes, &call_ref).await;
     fh.restore_signalling(&pri_ord, pri_sip);
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

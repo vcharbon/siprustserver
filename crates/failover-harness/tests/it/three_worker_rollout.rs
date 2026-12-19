@@ -118,6 +118,7 @@ async fn a_rolling_restart_of_three_workers_loses_no_call() {
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -165,6 +166,7 @@ async fn a_call_served_by_its_backups_copy_survives_the_backups_restart_after_th
     settle(&fh, &nodes, &[&x.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&nodes, &x.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -212,5 +214,6 @@ async fn a_copys_backup_draining_before_the_reclaim_completes_is_recorded() {
     settle(&fh, &nodes, &[&x.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&nodes, &x.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

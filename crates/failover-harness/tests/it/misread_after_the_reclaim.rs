@@ -99,5 +99,6 @@ async fn a_bye_misrouted_to_the_backup_after_the_reclaim_ends_the_call_on_the_pr
     let by_primary = primary.cdr_records().into_iter().filter(|r| r.call_ref == call_ref).count();
     assert_eq!(by_primary, 1, "the primary writes the call's one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

@@ -112,6 +112,7 @@ async fn a_bye_reaching_an_in_place_restart_before_its_reclaim_is_served_once_re
     for call_ref in [&p.ringing_ref, &p.quiet_ref] {
         settle_to_one_cdr(&p.fh, &[&p.alice, &p.bob], &[&p.w_b1, &p.w_b2], call_ref).await;
     }
+    p.fh.tear_down().await;
 }
 
 /// `b1`'s process dies and its container restarts in its pod, at its address,

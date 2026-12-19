@@ -85,6 +85,7 @@ async fn a_returned_worker_reads_ready_only_once_it_holds_the_calls_it_backs_up(
         assert_eq!(total_cdrs_for(&[&a, &b], r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -143,5 +144,6 @@ async fn a_peer_unreachable_since_the_return_holds_readiness_no_longer_than_the_
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

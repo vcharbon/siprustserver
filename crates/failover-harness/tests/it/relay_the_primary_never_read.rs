@@ -41,6 +41,7 @@ async fn a_relay_the_primary_never_read_and_the_primarys_own_end_the_call() {
     info_crossing_the_end(&est.alice, &mut est.bob_dialog).await;
     est.fh.resume(&b_ord, &p_ord);
     answer_the_clean_end(&mut est).await;
+    est.fh.tear_down().await;
 }
 
 /// The same, the callee holding the caller's INFO through the clean end. The
@@ -69,6 +70,7 @@ async fn a_relay_the_copy_holds_through_the_end_draws_its_final() {
     info_at_bob.respond(487, "Request Terminated").await;
     est.fh.resume(&b_ord, &p_ord);
     answer_the_clean_end(&mut est).await;
+    est.fh.tear_down().await;
 }
 
 /// The primary relays the caller's UPDATE, which both nodes read, so the
@@ -97,6 +99,7 @@ async fn a_relay_the_primary_made_and_closed_is_no_record_of_the_copys() {
     update.expect_tolerating(200, &["BYE"]).await;
     est.fh.resume(&b_ord, &p_ord);
     answer_the_clean_end(&mut est).await;
+    est.fh.tear_down().await;
 }
 
 /// **A copy the primary's ending contains never hands the primary an active
@@ -146,4 +149,5 @@ async fn a_copy_the_primarys_ending_contains_never_hands_back_an_active_call() {
         0,
         "the copy's meeting is no divergence"
     );
+    est.fh.tear_down().await;
 }

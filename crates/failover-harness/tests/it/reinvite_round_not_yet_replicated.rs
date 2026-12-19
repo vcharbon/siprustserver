@@ -151,6 +151,7 @@ impl LostRound {
         reboot_and_reclaim(&mut self.fh, primary, survivor, &self.pri_ord, &self.proxy).await;
         let nodes = [&self.w_b1, &self.w_b2];
         settle_to_one_cdr(&self.fh, &[&self.alice, &self.bob], &nodes, &self.call_ref).await;
+        self.fh.tear_down().await;
         drop(self.proxy);
     }
 }
@@ -289,5 +290,6 @@ async fn at_a_primary_returned_behind_a_round_her_ack_is_ignored_and_the_callees
     lost.ended_on_both_legs().await;
     let nodes = [&lost.w_b1, &lost.w_b2];
     settle_to_one_cdr(&lost.fh, &[&lost.alice, &lost.bob], &nodes, &lost.call_ref).await;
+    lost.fh.tear_down().await;
     drop(lost.proxy);
 }

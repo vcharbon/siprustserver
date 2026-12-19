@@ -145,5 +145,6 @@ async fn lost_relayed_603_recovers_via_worker_timer_g_and_relayed_ack() {
         b1.active_calls(),
         b1.lock_count(),
     );
+    fh.tear_down().await;
     drop(proxy);
 }

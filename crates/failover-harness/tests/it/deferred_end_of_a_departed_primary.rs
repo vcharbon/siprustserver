@@ -74,6 +74,7 @@ async fn an_end_deferred_to_a_primary_that_departs_is_discharged_by_the_sweep() 
         "discharged by the sweep, not reaped at the replica TTL"
     );
     assert_call_fully_released(&[backup], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -124,6 +125,7 @@ async fn an_end_reconciled_by_a_primary_that_departs_before_its_delete_lands_is_
     let calls = terminated_calls_for(&[primary, backup], &call_ref);
     let behind: Vec<&str> = calls.iter().map(|c| c.incarnation()).collect();
     assert_eq!(behind, [incarnation.as_str(); 2], "each CDR's terminated call is the call");
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -213,4 +215,5 @@ async fn a_deferred_terminal_of_a_departing_primary_is_released_once() {
     assert_eq!(rig.holds(), [0, 0, 0], "the witnesses on x and y are intact");
     rig.release_witnesses();
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
 }

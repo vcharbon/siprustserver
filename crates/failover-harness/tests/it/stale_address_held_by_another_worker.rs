@@ -63,5 +63,6 @@ async fn a_pull_reaching_another_worker_at_the_primarys_address_is_refused_and_t
     settle(&fh, &nodes, &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&nodes, &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

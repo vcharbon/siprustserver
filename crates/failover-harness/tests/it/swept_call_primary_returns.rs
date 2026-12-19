@@ -123,6 +123,7 @@ pub(crate) async fn hang_up_quiet_and_settle(mut p: Placed, ended: &[String]) {
     for call_ref in [&p.ringing_ref, &p.quiet_ref].into_iter().chain(ended) {
         settle_to_one_cdr(&p.fh, &[&p.alice, &p.bob], &[&p.w_b1, &p.w_b2], call_ref).await;
     }
+    p.fh.tear_down().await;
     drop(p.proxy);
 }
 
