@@ -165,11 +165,48 @@ describe("a case's check list", () => {
     expect(list.rows.slice(0, -2).every((r) => Object.values(r.marks).every((mark) => mark === "pass"))).toBe(true)
   })
 
+  it("reads the gate's line off its anchor where a stored row names none, as a run stored before rows named their line", () => {
+    const CLEANUP = at(null, "post-run cleanup", "sut.reaped", "reaped", "every call removed")
+    const line = (name: string, answer: "pass" | "not-checked" = "pass") => ({
+      name,
+      source: "s",
+      answer,
+      message: null,
+      detail: null,
+      informative: false,
+      waived: false
+    })
+    const stating = (names: readonly string[], unchecked: readonly string[] = []): CampaignResult => ({
+      ...result("pass"),
+      lines: [...names.map((name) => line(name)), ...unchecked.map((name) => line(name, "not-checked"))]
+    })
+    const list = checkList(
+      view({
+        id: 2,
+        checked: [...LISTED, CLEANUP],
+        lanes: [
+          lane("unread", [stating(["call", "rfc-audit"])]),
+          lane("unaudited", [stating(["call", "cleanup"])]),
+          lane("stated", [stating(["call", "rfc-audit"], ["cleanup"])])
+        ]
+      }),
+      "c",
+      ["unread", "unaudited", "stated"]
+    )
+    expect(list.rows.map((r) => [r.anchor, r.marks]).slice(-2)).toEqual([
+      ["rfc", { unread: "pass", unaudited: "not-requested", stated: "pass" }],
+      ["post-run cleanup", { unread: "not-requested", unaudited: "pass", stated: "not-checked" }]
+    ])
+  })
+
   it("marks a gate not checked on a lane whose line answering it reads not-checked, and passed on one checking it", () => {
     const gate: CampaignChecked = { ...at(null, "post-run cleanup", "sut.reaped", "reaped", "every call removed"), line: "cleanup" }
     const answering = (answer: VerificationAnswer): CampaignResult => ({
       ...result("pass"),
-      lines: [{ name: "cleanup", source: "lane gate", answer, message: null, detail: null, informative: false, waived: false }]
+      lines: [
+        { name: "cleanup", source: "lane gate", answer, message: null, detail: null, informative: false, waived: false },
+        { name: "rfc-audit", source: "rig", answer: "pass", message: null, detail: null, informative: false, waived: false }
+      ]
     })
     const list = checkList(
       view({ id: 2, lanes: [lane("x", [answering("not-checked")]), lane("y", [answering("pass")])], checked: [...LISTED, gate] }),

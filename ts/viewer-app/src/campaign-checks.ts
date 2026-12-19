@@ -45,13 +45,20 @@ export const ownerOf = (listed: readonly CampaignChecked[], failed: CampaignChec
 /** The row a lane that failed without naming a check is marked on. */
 const UNNAMED: CampaignChecked = { step: null, anchor: "call", field: "verdict", op: "", expected: null }
 
+/** The line each gate every cell runs is answered on, by the gate's anchor: a stored row naming no `line` reads it here. */
+const GATE_LINES: Readonly<Record<string, string>> = { "post-run cleanup": "cleanup", rfc: "rfc-audit" }
+
+/** The line answering the gate `row`: the one it names, else its anchor's when it names no step; undefined for any other row. */
+export const gateLineOf = (row: CampaignChecked): string | undefined =>
+  row.line ?? (row.step === null ? GATE_LINES[row.anchor] : undefined)
+
 /**
  * Whether the gate `row` was not requested of `result`: its lines are
- * stated and hold none answering the gate (`row.line`), as on a lane that
- * reads no source for it.
+ * stated and hold none answering the gate ({@link gateLineOf}), as on a lane
+ * that reads no source for it.
  */
 const unrequested = (row: CampaignChecked, result: CampaignResult | undefined): boolean => {
-  const line = row.line
+  const line = gateLineOf(row)
   return line !== undefined && result?.lines !== undefined && !result.lines.some((one) => one.name === line)
 }
 
@@ -89,7 +96,7 @@ export const checkList = (view: Campaign, caseId: string, lanes: readonly string
       ? "not-checked"
       : "pass"
   const gateMarkOf = (row: CampaignChecked, lane: string, failed: ReadonlySet<string> | undefined): Mark => {
-    const mark = markOf(lane, failed, row.line)
+    const mark = markOf(lane, failed, gateLineOf(row))
     return mark === "pass" && unrequested(row, resultOf(run, lane, caseId)) ? "not-requested" : mark
   }
   return {
