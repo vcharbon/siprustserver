@@ -19,9 +19,9 @@
 //! entry is a key and the instant it was queued, nothing of the call. The
 //! queue is not replicated: a worker that dies loses it, and its backup
 //! releases the keys of the calls it removed within the last lease once it
-//! reads it dead or departed (`router::buried_release`), the lease freeing
-//! what an unbacked worker held; a release is idempotent per key, so a key
-//! another node also releases frees nothing twice.
+//! reads it dead, departed or restarted (`router::buried_release`), the lease
+//! freeing what an unbacked worker held; a release is idempotent per key, so a
+//! key another node also releases frees nothing twice.
 //!
 //! `ReleaseQueue::hold` and `ReleaseQueue::resume` are the seam a circuit
 //! breaker drives: while held nothing is sent (leases still expire), and a

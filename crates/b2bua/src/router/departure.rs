@@ -140,7 +140,7 @@ fn start(ctx: &Arc<RouterCtx>, ordinal: &str, cause: Cause) -> bool {
     let sweeps = !refs.is_empty() || cause == Cause::Departed;
     let (task_ctx, ordinal) = (ctx.clone(), ordinal.to_string());
     let task = observe::spawn_keeping_node(async move {
-        super::buried_release::release_buried(&task_ctx, &ordinal);
+        super::buried_release::release_buried(&task_ctx, &ordinal, None);
         if sweeps {
             sweep(&task_ctx, &ordinal, cause, refs, move |ctx, call_ref| async move {
                 take_over_one(&ctx, &call_ref, cause).await

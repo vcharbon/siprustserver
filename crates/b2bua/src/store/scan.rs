@@ -46,9 +46,24 @@ impl CallState {
     }
 
     /// The incarnation of every call of `primary` a delete removed here within
-    /// the last `within`, each once. Empty without a replicating store.
-    pub fn deleted_within(&self, primary: &str, within: std::time::Duration) -> Vec<String> {
-        self.repl_store().map(|repl| repl.deleted_within(primary, within)).unwrap_or_default()
+    /// the last `within`, and before `before_ms` when given, each once
+    /// ([`ReplicatingCallStore::deleted_within`](crate::repl::ReplicatingCallStore::deleted_within)).
+    /// Empty without a replicating store.
+    pub fn deleted_within(
+        &self,
+        primary: &str,
+        within: std::time::Duration,
+        before_ms: Option<i64>,
+    ) -> Vec<String> {
+        self.repl_store()
+            .map(|repl| repl.deleted_within(primary, within, before_ms))
+            .unwrap_or_default()
+    }
+
+    /// Whether a delete removed a call of `primary` here within the last
+    /// `within`; `false` without a replicating store.
+    pub fn buries_deleted_within(&self, primary: &str, within: std::time::Duration) -> bool {
+        self.repl_store().is_some_and(|repl| repl.buries_deleted_within(primary, within))
     }
 
     /// The body of the `bak:{primary}` Element of `call_ref` as its primary

@@ -8,6 +8,7 @@
 //! buried. A call a write of another one replaced is buried the same way.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// How long a deleted call rejects re-creating `Put`s. A discharge deletes the
 /// call and propagates the delete, but a peer's late reverse-flush (a backup
@@ -82,17 +83,36 @@ impl ResurrectionTombstones {
             .min_by_key(|b| *b != Burial::Deleted)
     }
 
-    /// The incarnation of every call of `primary` a delete buried at or after
-    /// `since_ms`, each once: a tombstone naming none, or of a replaced call,
-    /// is left out.
-    pub(super) fn deleted_since(&self, primary: &str, since_ms: i64) -> Vec<String> {
+    /// The incarnation of every call of `primary` a delete buried at an
+    /// instant inside `buried`, each once, read at `now_ms`: a tombstone past
+    /// its window then is left out, pruned or not, as is one naming no call or
+    /// burying a replaced one.
+    pub(super) fn deleted_in(&self, primary: &str, buried: Range<i64>, now_ms: i64) -> Vec<String> {
+        self.deleted(primary, buried, now_ms).cloned().collect()
+    }
+
+    /// Whether [`deleted_in`](Self::deleted_in) names any call.
+    pub(super) fn buries_deleted_in(&self, primary: &str, buried: Range<i64>, now_ms: i64) -> bool {
+        self.deleted(primary, buried, now_ms).next().is_some()
+    }
+
+    /// The incarnations [`deleted_in`](Self::deleted_in) names, borrowed.
+    fn deleted<'a>(
+        &'a self,
+        primary: &'a str,
+        buried: Range<i64>,
+        now_ms: i64,
+    ) -> impl Iterator<Item = &'a String> + 'a {
         self.by_ref
             .iter()
-            .filter(|(call_ref, _)| call::call_ref_primary(call_ref) == Some(primary))
-            .flat_map(|(_, buried)| buried)
-            .filter(|t| t.burial == Burial::Deleted && t.buried_at_ms >= since_ms)
-            .filter_map(|t| t.incarnation.clone())
-            .collect()
+            .filter(move |(call_ref, _)| call::call_ref_primary(call_ref) == Some(primary))
+            .flat_map(|(_, tombstones)| tombstones)
+            .filter(move |t| {
+                t.burial == Burial::Deleted
+                    && buried.contains(&t.buried_at_ms)
+                    && now_ms - t.buried_at_ms < RESURRECTION_TOMBSTONE_MS
+            })
+            .filter_map(|t| t.incarnation.as_ref())
     }
 
     /// Drop every tombstone past its window at `now_ms`. Nothing reads one
@@ -150,8 +170,11 @@ mod tests {
         assert_eq!(t.burial("r", Some("r#2"), RESURRECTION_TOMBSTONE_MS), Some(Burial::Replaced));
     }
 
+    /// The calls of a primary deleted inside a span of instants, by their
+    /// incarnation: one buried before the span or at its end is left out, and
+    /// so is one past its tombstone window when read, though not yet pruned.
     #[test]
-    fn the_calls_a_primary_deleted_since_an_instant_are_named_by_their_incarnation() {
+    fn the_calls_a_primary_deleted_inside_a_span_are_named_by_their_incarnation() {
         let (a, b) = (call::derive_call_ref("w0", "a", "t"), call::derive_call_ref("w0", "b", "t"));
         let other = call::derive_call_ref("w1", "c", "t");
         let mut t = ResurrectionTombstones::default();
@@ -159,12 +182,21 @@ mod tests {
         t.bury(&a, Some("a#new".into()), DELETED, 5_000);
         t.bury(&a, None, DELETED, 5_000);
         t.bury(&b, Some("b#1".into()), Burial::Replaced, 5_000);
+        t.bury(&b, Some("b#2".into()), DELETED, 9_000);
         t.bury(&other, Some("c#1".into()), DELETED, 5_000);
-        assert_eq!(t.deleted_since("w0", 2_000), vec!["a#new".to_string()]);
-        let mut since_start = t.deleted_since("w0", 1_000);
-        since_start.sort();
-        assert_eq!(since_start, vec!["a#new".to_string(), "a#old".to_string()]);
-        assert!(t.deleted_since("w2", 0).is_empty(), "no call of w2 was buried");
+        let names = |span: Range<i64>, now_ms: i64| {
+            let mut names = t.deleted_in("w0", span.clone(), now_ms);
+            names.sort();
+            assert_eq!(t.buries_deleted_in("w0", span, now_ms), !names.is_empty());
+            names
+        };
+        assert_eq!(names(2_000..9_000, 10_000), ["a#new"], "a#old before, b#2 at the end");
+        assert_eq!(names(0..i64::MAX, 10_000), ["a#new", "a#old", "b#2"]);
+        let a_old_expired = 1_000 + RESURRECTION_TOMBSTONE_MS;
+        assert_eq!(names(0..i64::MAX, a_old_expired), ["a#new", "b#2"], "a#old's window ran out");
+        assert!(names(0..i64::MAX, 9_000 + RESURRECTION_TOMBSTONE_MS).is_empty());
+        assert!(t.deleted_in("w2", 0..i64::MAX, 10_000).is_empty(), "no call of w2 was buried");
+        assert!(!t.buries_deleted_in("w2", 0..i64::MAX, 10_000));
     }
 
     #[test]
