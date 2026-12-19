@@ -316,22 +316,23 @@ impl Outboxes {
                     Reach::Applied => {
                         let moved = current(at);
                         if moved == at {
-                            return Some(self.waited(target, enqueued, Released::Applied));
+                            let waited = self.awake.ran_since(enqueued);
+                            return Some(self.waited(target, waited, Released::Applied));
                         }
                         at = moved;
                     }
                 },
-                () = &mut capped => return Some(self.waited(target, enqueued, Released::Capped)),
+                () = &mut capped => return Some(self.waited(target, self.cap, Released::Capped)),
                 () = kick.notified() => return None,
             }
         }
     }
 
-    /// `released`, once the wait of the entry queued at `enqueued` for
-    /// `target`'s peer is observed (`b2bua_repl_round_trip_seconds`), in the
-    /// running time the cap counts.
-    fn waited(&self, target: &HoldTarget, enqueued: Instant, released: Released) -> Released {
-        self.metrics.observe_repl_round_trip(&target.peer, self.awake.ran_since(enqueued));
+    /// `released`, once an entry's wait of `waited` for `target`'s peer is
+    /// observed (`b2bua_repl_round_trip_seconds`): the running time the cap
+    /// counts, or the cap itself when it released the entry.
+    fn waited(&self, target: &HoldTarget, waited: Duration, released: Released) -> Released {
+        self.metrics.observe_repl_round_trip(&target.peer, waited);
         released
     }
 
