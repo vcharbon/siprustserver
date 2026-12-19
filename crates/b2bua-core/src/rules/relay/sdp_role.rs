@@ -61,7 +61,7 @@ pub enum Carried {
     /// in place repeats on what the peer holds instead, wherever it stands.
     Answering,
     /// Outside any exchange: a method that negotiates nothing
-    /// ([`Exchange::negotiates`]), or a response of 300 or more, which
+    /// (`Exchange::negotiates`), or a response of 300 or more, which
     /// describes capabilities (RFC 3261 §13.2.1 / §21.4.26): left as written,
     /// recorded nowhere.
     Outside,
