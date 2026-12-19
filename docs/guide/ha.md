@@ -62,8 +62,9 @@ list.
    back. The reclaim restores the schedule, its first probe possibly brought earlier.
 7. A CANCEL that crosses the answer (RFC 3261 §9.1), seen from either side, in a window that an
    unannounced kill widens by its detection time.
-8. A request crossing a BYE that was lost with the primary may be answered 481 by either side,
-   or carried out, before the call ends; the BYE's retransmission may then draw 481.
+8. A request crossing a BYE may be answered 481 by either side; when the BYE was lost with the
+   primary, the request may also be carried out before the call ends, and the BYE's
+   retransmission may then draw 481.
 9. During an unannounced kill, a service deadline shorter than the takeover time may expire. The
    call then ends or continues cleanly.
 
@@ -289,7 +290,7 @@ stops immediately (ADR-0055 §6).
 | A survivor is above its admission ceilings after a takeover | It keeps the calls it took over. It refuses new calls until its count falls (R2). See [overload.md](overload.md). |
 
 The backup of a call is any peer. The selection does not know zones or racks. Do not put the
-workers of one pool on links that cannot complete the round trip in the sync cap.
+workers of one pool on links that cannot complete the round trip within 90 % of the sync cap.
 
 **The two owners of a call do not change.** The proxy selects them when the call starts, and
 they stay the owners until the call ends. This is a design restriction:
@@ -321,7 +322,7 @@ All values are the defaults.
 | Worker restarted | It returns empty, with a new identity. | It takes its calls back from the backups. It reads ready when it holds them, or after 10 s if it cannot reach a peer (ADR-0014). | Nothing more than for the kill. |
 | Backup lost | The stream of the primary to it ends. | The primary continues. Its calls have no backup until the backup returns and completes its bootstrap. | Nothing (R5). |
 | Replication link cut, then restored or not | A stream with no data for 2 s reads down. | The puller connects again and continues from its position (ADR-0045). The backup's stale copy lives out its lifetime. | Nothing (R2: with no worker lost, the parties see what they see with no cut). |
-| The proxies disagree: one reads the primary dead, the other alive | The backup's own stream still hears the primary. | The backup relays what it is routed to the primary (ADR-0047 D1). | Nothing but at most one more 100 Trying per relayed INVITE (R2, with R1's exception 1). |
+| The proxies disagree: one reads the primary dead, the other alive | The backup's own stream still hears the primary. | The backup relays what it is routed to the primary (ADR-0047 D1). | Nothing (R2). |
 | One proxy lost | The routers remove its routes. | The other proxy routes with the cookie. | Retransmissions. |
 | The POP returns after a total outage | Its proxies read fit again. | It takes its full share at once. The workers' admission refuses the excess with fast 503s. | The SBC retries the refused calls elsewhere. |
 | A backend answers slowly, inside its budget | The request has a deadline (ADR-0039). | The call waits for the answer. | A longer setup. |
@@ -434,8 +435,8 @@ cells, which must not fall.
 | R2 | In the Degraded and Off tiers, every deviation must be a row of the window table, and each row names a cell that must trigger it. An incident that loses no worker (a replication cut, proxies that disagree) is compared with the uncut run in every tier. |
 | R3 | A teardown ends every failover run, each sweep cell and each hand-written test: once the calls are over, the limiter holds no set and none was freed by its lease where a surviving copy knew the call ended; past the copy lifetime no worker holds a call, copy, transaction or timer. |
 | R4 | `bystander_of_a_lost_worker.rs`: among three workers, a call whose owners both survive sees what it sees with no loss, an INFO in flight across the loss included. |
-| R5 | The drain cells of `transparent_v1` compare a drained or restarted worker's calls with the uncut run. Backup-killed cells are R1 cells. |
-| R6 | A cell whose caller heard no 100 Trying at a kill must get a bare 5xx, or a timeout no longer than the detection window. |
+| R5 | The drain cells of `transparent_v1` compare a drained or restarted worker's calls with the uncut run. Backup-killed cells are compared with the uncut run in every tier. |
+| R6 | A cell whose caller heard no response at a kill and was not served must get a bare 5xx, or a timeout no longer than the detection window. One the pool then served is compared with the uncut run. |
 
 A cell that departs from its rule is listed in the ratchet with its cause until its correction
 lands. Runs on a real cluster add incidents under load: worker kill, node stop, partition,

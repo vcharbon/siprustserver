@@ -40,15 +40,16 @@ flowchart TB
 
 - Each call has a primary worker and a backup worker. The primary replicates the call to the
   backup before its messages leave.
-- If the backup confirms in 100 ms, the call continues after the loss of one worker. The
-  parties see retransmissions. A ringing tone sent without RFC 3262 can be lost.
+- If the backup confirms each write within 90 % of the 100 ms sync cap, the call continues
+  after the loss of one worker. The parties see retransmissions. A ringing tone sent without
+  RFC 3262 can be lost.
 - If it does not, the platform still has a defined behaviour. The call continues, or it ends
   as RFC 3261 permits, or its dialogs are left to the timers of the endpoints. No call stays
   in the platform with no owner.
 - A planned stop, such as a rolling update, hands the calls to their backups with no effect on
   the parties.
-- 1 488 failover cases prove the Guaranteed tier: 15 call flows, cut at each step, by each kind
-  of worker loss.
+- 1 872 failover cases prove the Guaranteed tier: 15 call flows, cut at each step, by each kind
+  of worker loss, and the plain call with its replication delayed.
 
 Read [High availability: guarantees and constraints](docs/guide/ha.md).
 

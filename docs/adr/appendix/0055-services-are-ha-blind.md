@@ -818,9 +818,9 @@ the re-anchor deadband of each other.
     brought earlier (`failover_harness::keepalive_shift`);
   - a CANCEL crossing the answer (RFC 3261 §9.1), seen from either side,
     widened by the detection time of an unannounced kill;
-  - a request crossing a BYE that was lost with the primary may be answered
-    481 by either side, or carried out, before the call ends; the BYE's
-    retransmission may then draw 481;
+  - a request crossing a BYE may be answered 481 by either side; when the
+    BYE was lost with the primary, the request may also be carried out
+    before the call ends, and the BYE's retransmission may then draw 481;
   - during an unannounced kill, a service deadline shorter than the takeover
     time may expire; the call ends or continues cleanly.
 
