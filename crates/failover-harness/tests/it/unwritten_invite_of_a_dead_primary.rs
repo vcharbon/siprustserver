@@ -46,9 +46,9 @@ use crate::departure_support::CountedDecision;
 const ROUND_TRIP_LEG_MS: u64 = 45;
 /// RFC 3261 T1: the caller's first INVITE retransmission is due this long
 /// after the INVITE, each later one twice the previous gap (Timer A).
-const T1: Duration = Duration::from_millis(500);
+pub(crate) const T1: Duration = Duration::from_millis(500);
 /// RFC 3261 Timer B (64·T1): the caller's INVITE transaction times out.
-const TIMER_B: Duration = Duration::from_millis(32_000);
+pub(crate) const TIMER_B: Duration = Duration::from_millis(32_000);
 /// How long after a copy first reaches the backup the caller's final may
 /// arrive: the backup's confirmation of the primary's death on its own
 /// replication stream, and the next Timer A copy, at most.
@@ -247,14 +247,16 @@ async fn a_dead_primarys_undecided_invite_is_left_to_the_takeover() {
 }
 
 /// The caller sends the copies Timer A owes, from T1 on, until a final
-/// reaches her or her Timer B fires. `probe_reads_dead`: the proxy's probe
-/// reads that worker dead this long after the INVITE.
-async fn retransmit_until_a_final(
+/// beyond those she heard before reaches her or her Timer B fires.
+/// `probe_reads_dead`: the proxy's probe reads that worker dead this long
+/// after the INVITE.
+pub(crate) async fn retransmit_until_a_final(
     cluster: &Cluster,
     call: &ClientInvite,
     alice: &Agent,
     mut probe_reads_dead: Option<(Duration, &str)>,
 ) {
+    let heard = finals_to(cluster, alice).len();
     let (mut now, mut next, mut gap) = (Duration::ZERO, T1, T1 * 2);
     while next < TIMER_B {
         if let Some((at, worker)) = probe_reads_dead.take_if(|(at, _)| *at < next) {
@@ -264,7 +266,7 @@ async fn retransmit_until_a_final(
         }
         cluster.fh.advance(next - now).await;
         now = next;
-        if !finals_to(cluster, alice).is_empty() {
+        if finals_to(cluster, alice).len() > heard {
             return;
         }
         call.retransmit().await;
@@ -274,21 +276,21 @@ async fn retransmit_until_a_final(
 }
 
 /// When the first INVITE delivered to `node` arrived, in capture ms.
-fn first_invite_reaching(cluster: &Cluster, node: SocketAddr) -> Option<u64> {
+pub(crate) fn first_invite_reaching(cluster: &Cluster, node: SocketAddr) -> Option<u64> {
     let entries = cluster.fh.sip_entries();
     let invites = entries.iter().filter(|e| e.delivered && e.to == node);
     invites.filter(|e| e.raw.starts_with(b"INVITE ")).filter_map(|e| e.received_ms).min()
 }
 
 /// The finals to the caller's INVITE delivered so far, with when each arrived.
-fn finals_to(cluster: &Cluster, alice: &Agent) -> Vec<(u16, u64)> {
+pub(crate) fn finals_to(cluster: &Cluster, alice: &Agent) -> Vec<(u16, u64)> {
     let finals = responses_to(cluster, alice).into_iter().filter(|(s, _)| *s >= 200);
     finals.collect()
 }
 
 /// Every response to an INVITE delivered to `alice`, by status, with when it
 /// arrived.
-fn responses_to(cluster: &Cluster, alice: &Agent) -> Vec<(u16, u64)> {
+pub(crate) fn responses_to(cluster: &Cluster, alice: &Agent) -> Vec<(u16, u64)> {
     let parser = CustomParser::new();
     let delivered = cluster.fh.sip_entries().into_iter().filter(|e| e.delivered);
     delivered
@@ -303,7 +305,7 @@ fn responses_to(cluster: &Cluster, alice: &Agent) -> Vec<(u16, u64)> {
 }
 
 /// A bare 503: no Retry-After, no Reason.
-fn assert_bare(resp: &sip_message::SipResponse) {
+pub(crate) fn assert_bare(resp: &sip_message::SipResponse) {
     assert_eq!(resp.reason(), "Service Unavailable");
     assert!(!resp.has(&HeaderName::RetryAfter), "no Retry-After");
     assert!(!resp.has(&HeaderName::Reason), "no Reason");
