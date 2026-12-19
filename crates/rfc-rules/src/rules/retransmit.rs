@@ -61,11 +61,13 @@
 //! ORIGINAL bytes.
 //!
 //! **So are two parameters of a relayed request: the `received` and `rport`
-//! the emitter stamps on the Via below its own** (§18.2.1, RFC 3581 §4) — the
-//! source address and port of the copy it relays, which a sender that moved
-//! between its copies changes while the message stays one (the downstream
-//! server transaction matches it on its branch, §17.2.3). They are left out of
-//! each copy on its own, unpaired.
+//! on every Via below the emitter's own** (§18.2.1, RFC 3581 §4) — the source
+//! address and port of the copy each relay on the path received, the emitter
+//! stamping the Via below its own and a relay before it the next one down. A
+//! hop that sent its copy again from another address changes them at every
+//! relay downstream of it while the message stays one (the downstream server
+//! transaction matches it on its branch, §17.2.3). They are left out of each
+//! copy on its own, unpaired.
 //!
 //! **The repeat mark does not decide it.** Both adapters mark a repeat only
 //! where the copies ALREADY match, so a re-composed rung arrives unmarked and

@@ -14,7 +14,7 @@ pub enum Except<'a> {
     /// (RFC 3261 §7.3.3, case-insensitive), its continuation lines and line
     /// ending included.
     Header(&'a str),
-    /// The `received` and `rport` stamps on the second Via
+    /// The `received` and `rport` stamps on every Via below the top one
     /// ([`relay_stamp_spans`]).
     RelayStamps,
 }

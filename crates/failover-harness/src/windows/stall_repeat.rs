@@ -11,8 +11,8 @@ pub(super) const RULE_RUNG_BYTE_IDENTICAL: &str = "rung-byte-identical";
 
 /// Whether the entry at index `i` of `capture` is a CANCEL whose first copy
 /// before it — same transaction, sent to the same address — differs from it
-/// in the Reason header field and nowhere else, the stamps a relaying hop
-/// leaves on the Via below its own (RFC 3261 §18.2.1, RFC 3581 §4) apart.
+/// in the Reason header field and nowhere else, the stamps relaying hops
+/// leave on the Vias below the top one (RFC 3261 §18.2.1, RFC 3581 §4) apart.
 pub(super) fn reason_only_cancel_repeat(i: usize, capture: &CaptureIndex) -> bool {
     let cancel_txn = |i: usize| {
         capture

@@ -1,23 +1,26 @@
-//! The stamps a relay leaves on the Via of the hop it received a request
-//! from: where it located that hop's `received` (RFC 3261 §18.2.1) and filled
-//! `rport` (RFC 3581 §4) parameters.
+//! The stamps relays leave on the Vias of the hops they received a request
+//! from: where each located that hop's `received` (RFC 3261 §18.2.1) and
+//! filled `rport` (RFC 3581 §4) parameters.
 
 use std::ops::Range;
 
 /// The spans of the `;received=<value>` and `;rport=<value>` parameters on
-/// the SECOND Via entry of `raw` (comma folds split, §7.3.1), in wire order —
-/// the Via of the hop the top-Via sender received the request from, which it
-/// stamps with the copy's source address and port (RFC 3261 §18.2.1, RFC 3581
-/// §4). Empty where that Via carries neither, or the head has fewer than two
-/// Via entries.
+/// every Via entry of `raw` below the top one (comma folds split, §7.3.1), in
+/// wire order. Each such Via is a hop's, stamped by the relay that received
+/// the request from it with that copy's source address and port (RFC 3261
+/// §18.2.1, RFC 3581 §4): the top-Via sender stamps the second, a relay
+/// before it the third, and so on. A copy a hop sent again from another
+/// address carries other stamps from every relay downstream of it. Empty
+/// where no Via below the top carries either.
 pub fn relay_stamp_spans(raw: &[u8]) -> Vec<Range<usize>> {
     let mut entry = 0usize;
     let mut pos = 0;
+    let mut spans: Vec<Range<usize>> = Vec::new();
     for row in raw.split_inclusive(|&b| b == b'\n') {
         let line = row.strip_suffix(b"\n").unwrap_or(row);
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         if line.is_empty() {
-            return Vec::new(); // end of headers
+            break; // end of headers
         }
         let mut halves = line.splitn(2, |&b| b == b':');
         if let (Some(name), Some(value)) = (halves.next(), halves.next()) {
@@ -27,15 +30,15 @@ pub fn relay_stamp_spans(raw: &[u8]) -> Vec<Range<usize>> {
             if name.eq_ignore_ascii_case("via") || name.eq_ignore_ascii_case("v") {
                 let mut start = colon + 1;
                 for part in value.split(|&b| b == b',') {
-                    if entry == 1 {
+                    if entry >= 1 {
                         let at = pos + start;
-                        let mut spans: Vec<Range<usize>> = [b";received=".as_slice(), b";rport="]
+                        let mut stamps: Vec<Range<usize>> = [b";received=".as_slice(), b";rport="]
                             .into_iter()
                             .filter_map(|key| param_span(part, key))
                             .map(|r| at + r.start..at + r.end)
                             .collect();
-                        spans.sort_by_key(|r| r.start);
-                        return spans;
+                        stamps.sort_by_key(|r| r.start);
+                        spans.extend(stamps);
                     }
                     entry += 1;
                     start += part.len() + 1;
@@ -44,7 +47,7 @@ pub fn relay_stamp_spans(raw: &[u8]) -> Vec<Range<usize>> {
         }
         pos += row.len();
     }
-    Vec::new()
+    spans
 }
 
 /// The span of the parameter that opens with `key` (case-insensitive) in
@@ -85,8 +88,20 @@ Call-ID: c\r\n\r\n";
         assert_eq!(&raw[spans[0].clone()], b";received=c");
     }
 
+    /// A relay's stamps on a Via deeper than the second, as a spiral carries
+    /// them back through a second hop, are located with the second's.
     #[test]
-    fn the_top_vias_stamps_and_an_unstamped_second_are_not() {
+    fn the_stamps_of_every_via_below_the_top_are_located() {
+        let raw = b"ACK sip:b SIP/2.0\r\n\
+Via: SIP/2.0/UDP a:1;branch=x\r\n\
+Via: SIP/2.0/UDP b:2;branch=y;rport\r\n\
+Via: SIP/2.0/UDP c:3;branch=z;rport=3;received=10.0.0.3\r\n\r\n";
+        let stamps: Vec<&[u8]> = relay_stamp_spans(raw).into_iter().map(|r| &raw[r]).collect();
+        assert_eq!(stamps, [b";rport=3".as_slice(), b";received=10.0.0.3"]);
+    }
+
+    #[test]
+    fn the_top_vias_stamps_and_unstamped_lower_ones_are_not() {
         let raw =
             b"ACK sip:b SIP/2.0\r\nVia: SIP/2.0/UDP a:1;received=z\r\nVia: SIP/2.0/UDP b:2\r\n\r\n";
         assert!(relay_stamp_spans(raw).is_empty());
