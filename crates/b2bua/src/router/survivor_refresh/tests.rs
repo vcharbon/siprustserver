@@ -1,6 +1,7 @@
 //! The survivor's pass over a wired core: of every backup partition it marks
 //! the counted Active calls of a departed primary, and nothing of an ended
-//! call, an uncounted one or a primary still a member.
+//! call, an uncounted one, one whose copy is resident here (it refreshes on
+//! its own turns) or a primary still a member.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,8 +44,10 @@ async fn only_the_counted_active_calls_of_a_departed_primary_are_marked() {
     n.membership.remove("w0");
     tokio::time::sleep(Duration::from_millis(500)).await;
 
+    let resident = call_of("w0", "resident", CallModelState::Active, true);
     let bodies = [
         ("w0", call_of("w0", "quiet", CallModelState::Active, true)),
+        ("w0", resident.clone()),
         ("w0", call_of("w0", "ended", CallModelState::Terminated, true)),
         ("w0", call_of("w0", "uncounted", CallModelState::Active, false)),
         ("w2", call_of("w2", "member", CallModelState::Active, true)),
@@ -66,6 +69,7 @@ async fn only_the_counted_active_calls_of_a_departed_primary_are_marked() {
             .await
             .unwrap();
     }
+    ctx.state.create(resident, None);
 
     pass(Arc::clone(&ctx), Duration::ZERO).await;
     assert_eq!(ctx.limiter.refreshes_due(), 1, "the departed primary's quiet call alone");

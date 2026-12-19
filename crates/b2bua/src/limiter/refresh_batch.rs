@@ -12,7 +12,9 @@
 //! applies it on its own turn.
 //!
 //! A key marked again while due keeps its place and its expiry, and takes the
-//! latest held set. A request with no usable answer puts its keys
+//! latest held set, unless that mark carries none: a set the batch holds for
+//! the key, waiting or in flight, is never replaced by an empty one. A
+//! request with no usable answer puts its keys
 //! back, and the next round waits the batch's backoff: a tick, or longer once
 //! the doubling from `BACKOFF_INITIAL` passes it, up to `BACKOFF_MAX`;
 //! an answered request ends it. The limiter is one endpoint, so the backoff
@@ -196,6 +198,14 @@ impl Due {
         self.by_key.len() + self.in_flight.len()
     }
 
+    /// Whether `key` waits, or is in flight, with a non-empty set.
+    fn carries_a_set(&self, key: &str) -> bool {
+        [self.by_key.get(key), self.in_flight.get(key)]
+            .into_iter()
+            .flatten()
+            .any(|entry| !entry.held.entries.is_empty())
+    }
+
     /// Hold `entry` under `key` at its own place.
     fn insert(&mut self, key: String, entry: Entry) {
         self.order.insert(entry.place(), key.clone());
@@ -242,11 +252,16 @@ impl RefreshBatch {
     }
 
     /// Mark the refresh of `key`, the limiter key of `call_ref`, due with
-    /// the set `held` the call last learnt it holds, and return at once.
+    /// the set `held` the call last learnt it holds, and return at once. A
+    /// mark carrying no set changes nothing while the batch holds the key,
+    /// waiting or in flight, with a set.
     pub(crate) fn mark(&self, key: &str, call_ref: &str, held: &LimiterHeld) {
         let now = Instant::now();
         let mut due = self.lock();
         self.expire(&mut due, now);
+        if held.entries.is_empty() && due.carries_a_set(key) {
+            return;
+        }
         if let Some(entry) = due.by_key.get_mut(key) {
             entry.call_ref = call_ref.to_string();
             entry.held = held.clone();
