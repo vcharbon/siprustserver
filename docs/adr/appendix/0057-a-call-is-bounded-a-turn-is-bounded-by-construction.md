@@ -226,8 +226,10 @@ watchdog's exit. A backlog of N timers due at once delays the next packet read,
 the probe's among them, by ⌈N/128⌉ polls; the backlog is bounded, and without
 packets nothing refills it. The router's pass over a whole partition, a
 restarted node's bulk reclaim, takes 128 calls per loop turn and yields after
-each, so one of its polls spends what a batch costs, whatever the partition
-holds, and the loop serves other work between two batches. A thread blocked behind
+each, so one of its polls spends what a batch costs, plus, as each of its two
+passes starts, one light scan of the partition's references, linear in the
+partition with no body decoded; the loop serves other work between two
+batches. A thread blocked behind
 a stuck one is not stuck, and needs not be: the stuck one is. A node whose
 `schedstat` cannot be read refuses to boot.
 

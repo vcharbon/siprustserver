@@ -250,29 +250,19 @@ pub(super) async fn replica_takeover(
     ctx: &RouterCtx,
     event: &CallEvent,
 ) -> Result<Option<IndexHit>, StoreError> {
-    let Some(req) = dialog_request(event) else { return Ok(None) };
+    let CallEvent::Sip { message, .. } = event else { return Ok(None) };
+    let SipMessage::Request(req) = message.as_ref() else { return Ok(None) };
+    if req.to().tag().is_none() && req.method() != Method::Cancel {
+        return Ok(None);
+    }
     ctx.state.resolve_from_replica_index(request_lookup(req)).await
 }
 
-/// The call `event` names, found as ingress finds it: by its own `callRef`,
-/// else, for an in-dialog request or a CANCEL naming none, through the
-/// replica store's SIP index, read counting nothing. `None` for an event
-/// naming no call, or an index read that failed.
-pub(super) async fn call_named(ctx: &RouterCtx, event: &CallEvent) -> Option<String> {
-    if let Some(call_ref) = resolve_call(ctx, event).call_ref {
-        return Some(call_ref);
-    }
-    let req = dialog_request(event)?;
-    let hit = ctx.state.replica_index_hit(request_lookup(req)).await.ok()??;
-    Some(hit.call_ref)
-}
-
-/// The SIP request `event` carries when the replica index may name its call:
-/// an in-dialog request, or a CANCEL.
-fn dialog_request(event: &CallEvent) -> Option<&sip_message::SipRequest> {
-    let CallEvent::Sip { message, .. } = event else { return None };
-    let SipMessage::Request(req) = message.as_ref() else { return None };
-    (req.to().tag().is_some() || req.method() == Method::Cancel).then_some(req)
+/// The `callRef` of this node's own call an initial INVITE names, as a copy
+/// of that call's INVITE names it; `None` for any other event.
+pub(super) fn initial_invite_named(ctx: &RouterCtx, event: &CallEvent) -> Option<String> {
+    let res = resolve_call(ctx, event);
+    res.call_ref.filter(|_| res.initial_invite)
 }
 
 /// What an initial INVITE is to this node ([`initial_invite_copy`]).
