@@ -36,9 +36,9 @@
 //! 5. the residency insert through the store; a parking reclaim stops here,
 //!    the call parked unarmed until [`arm`] runs the rest;
 //! 6. `timers.restore`;
-//! 7. takeover only: each dialog's ACK of the 2xx its last INVITE took, sent
-//!    again within 64·T1 of that 2xx ([`owed_acks`]): the dead node may never
-//!    have sent it. A reclaim sends none: its record may be behind what a
+//! 7. takeover only: each confirmed dialog's ACK of the 2xx its last INVITE
+//!    took, sent again within 64·T1 of the turn that composed it
+//!    ([`owed_acks`]): the dead node may never have sent it. A reclaim sends none: its record may be behind what a
 //!    takeover copy sent (ADR-0055 §8), and a later copy of the 2xx draws the
 //!    rules' re-ACK (RFC 3261 §13.2.2.4);
 //! 8. **seed** — the in-flight transactions the record names, the answered

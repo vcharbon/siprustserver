@@ -1,6 +1,7 @@
 //! **An ACK sent again within 64·T1**: R1's exception 4 (`docs/guide/ha.md`).
 //! A worker that takes a call over may send the ACK of a 2xx again within 64·T1
-//! of that 2xx, and the dead node may have sent it already; the callee absorbs
+//! of the turn that composed it, and the dead node may have sent it already; the
+//! callee absorbs
 //! the repeat (RFC 3261 §13.3.1.4). A body reading what reaches the callee steps
 //! over such a repeat and nothing else: an ACK is a repeat when an earlier copy
 //! reached the same address, byte-identical apart from the relay stamps

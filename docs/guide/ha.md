@@ -55,7 +55,7 @@ list.
 4. A request whose answer died with the worker, sent again, once. This holds for SIP peers and
    for outside services (the decision backend, the limiter): they must accept a repeat
    (ADR-0039). The ACK of a 2xx may be sent again by a worker that takes the call over, within
-   64·T1 of the 2xx; the callee absorbs it (RFC 3261 §13.3.1.4).
+   64·T1 of the turn that composed it; the callee absorbs it (RFC 3261 §13.3.1.4).
 5. One CDR, or two with the same `incarnation`. A CDR that the dead worker had not published is
    lost.
 6. The B2BUA's own keepalive OPTIONS may shift when the call changes serving worker. After a

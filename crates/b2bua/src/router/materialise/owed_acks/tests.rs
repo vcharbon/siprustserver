@@ -140,23 +140,23 @@ fn an_ack_with_no_ack_branch_is_not_owed() {
     assert!(at_takeover(&call, ACKED_AT).is_empty());
 }
 
-/// A dialog this side's BYE ends, or a late fork let go, still owes its ACK:
-/// it leaves before that BYE's resend. One a CANCEL ends took no 2xx; one
-/// whose BYE completed acknowledges nothing more.
+/// Only a confirmed dialog owes its ACK. One a BYE ends or ended, or a late
+/// fork let go, owes none: that BYE may have left, and an ACK after it
+/// acknowledges nothing; a copy of its 2xx draws the rules' re-ACK.
 #[test]
-fn a_dialog_ending_on_a_bye_or_retired_owes_its_ack() {
-    for (state, owed) in [
-        (DialogState::Ending(EndingBy::Bye), 1),
-        (DialogState::Retired, 1),
-        (DialogState::Ending(EndingBy::Cancel), 0),
-        (DialogState::Ended(call::DialogEnd::OurBye { final_status: Some(200) }), 0),
-        (DialogState::Ended(call::DialogEnd::PeerBye), 0),
+fn only_a_confirmed_dialog_owes_its_ack() {
+    for state in [
+        DialogState::Ending(call::EndingBy::Bye),
+        DialogState::Retired,
+        DialogState::Ending(call::EndingBy::Cancel),
+        DialogState::Ended(call::DialogEnd::OurBye { final_status: Some(200) }),
+        DialogState::Ended(call::DialogEnd::PeerBye),
     ] {
         let mut call = acked_call();
         for d in call.b_legs[0].dialogs.iter_mut() {
             d.state = state.clone();
         }
-        assert_eq!(at_takeover(&call, ACKED_AT).len(), owed, "{state:?}");
+        assert!(at_takeover(&call, ACKED_AT).is_empty(), "{state:?}");
     }
 }
 
