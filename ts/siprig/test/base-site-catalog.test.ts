@@ -145,6 +145,22 @@ describe("the lanes the base's site lists", () => {
     })
   })
 
+  it("refuse a replay the site starts on a lane whose file states a site_refusal, with it, and on no other", async () => {
+    const why = "its cells run only through the pack's own verbs, which prepare each run"
+    const workspace = dir({
+      "lanes/of-the-workspace.toml": lane("192.0.2.20:5272"),
+      "lanes/verbs-only.toml": `site_refusal = "${why}"\n${lane("192.0.2.30:5274")}`
+    })
+    const refusals = await Effect.runPromise(
+      Effect.gen(function*() {
+        const pack = yield* sitePackOf({ SIPRIG_PACK: PACK, SIPRIG_WORKSPACE: workspace })
+        const each = pack.lanes.lanes.map((one) => Effect.map(pack.laneRefusal(one, {}), (refused) => [one.id, refused] as const))
+        return Object.fromEntries(yield* Effect.all(each))
+      }).pipe(Effect.provide(NodeServices.layer))
+    )
+    expect(refusals).toEqual({ simulated: null, "of-the-workspace": null, "verbs-only": why })
+  })
+
   it("refuse the site where the pack's manifest does not read", async () => {
     const broken = dir({ "pack.toml": `schema = "pack.v1"\n` })
     expect(await listed({ SIPRIG_PACK: broken })).toMatchObject({ refused: expect.stringContaining("pack.toml") })

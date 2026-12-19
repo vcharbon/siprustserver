@@ -12,7 +12,8 @@
  * system is stated to have (`[differences]`, `lane-differences.ts`), how its
  * media is judged (`[media]`, `lane-media.ts`), the checks it does not make
  * (`[not_checked]`, never the call's nor the base's own lines,
- * `Verification.ALWAYS_CHECKED`), its order, its tags;
+ * `Verification.ALWAYS_CHECKED`), why the site starts no replay on it
+ * (`site_refusal`), its order, its tags;
  * the parts it names by kind (`[parts]`, `part.ts`); its collectors' wiring
  * (`[collectors]`, `collection.ts`) and the operations bound to the names a
  * case asks for (`[operations]`). Every other property is a part.
@@ -241,6 +242,11 @@ const LaneShape = Schema.Struct({
   media: Schema.optionalKey(LaneMedia.Table),
   /** The verification lines this lane does not make, each with its reason: each reads `not-checked` and decides no cell. */
   not_checked: Schema.optionalKey(Schema.Record(Name, Text)),
+  /**
+   * Why the site starts no replay on this lane, where its cells need what only
+   * the pack's own verbs prepare for a run; absent where the site replays on it.
+   */
+  site_refusal: Schema.optionalKey(Text),
   /** Per part kind, the name of the part file (`targets/<kind>/<name>.toml`). */
   parts: Schema.optionalKey(Schema.Record(Name, Name)),
   tags: Schema.optionalKey(Tags),

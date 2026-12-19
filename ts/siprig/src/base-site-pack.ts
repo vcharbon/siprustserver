@@ -5,8 +5,10 @@
  * its first lane the default, the campaigns its manifest declares
  * (`base-campaigns.ts`), each startable on every lane, no rule, and the base's corpus
  * commands (`siprig-job`, `siprig-cut`, `siprig-source add` for a drop outside
- * a workspace). Every other refusal hook answers none: a pack with tags,
- * levels or rules states them in its own site.
+ * a workspace). A replay the site starts on a lane whose file states a
+ * `site_refusal` is refused with it (a capture's, a triage row's); every other
+ * refusal hook answers none: a pack with tags, levels or rules states them in
+ * its own site.
  */
 import type { LabPack } from "@sip/lab-host"
 import type { LaneCatalog } from "@sip/rig"
@@ -76,7 +78,7 @@ export const packOf = (title: string, lanes: LaneCatalog.Catalog, campaigns: Rea
   linkBase: { variable: "SIPRIG_LINK_BASE", of: (stated) => Result.succeed(stated?.replace(/\/+$/, "")) },
   lanes,
   simulatedSut: "the plain replay binary's B2BUA worker, routing every call to the cell's egress",
-  laneRefusal: () => Effect.succeed(null),
+  laneRefusal: (lane) => Effect.succeed(lane.loaded.lane.site_refusal ?? null),
   levelRefusal: () => Effect.succeed(null),
   censusRefusal: () => Effect.succeed(null),
   triage: {

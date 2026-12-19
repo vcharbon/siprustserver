@@ -566,6 +566,8 @@ judged_by = "packets"          # packets | audio
 # playout_depth_ms = 120        # under audio alone: the listener's playout buffer
 [not_checked]                  # the checks this lane does not make, each with its reason
 call-records = "this lab keeps no call record"
+# site_refusal = "…"            # top level: why the site starts no replay on this lane (a capture's,
+                               # a triage row's), its cells needing what only the pack's verbs prepare
 [parts]
 records-store = "lab-a"        # targets/records-store/lab-a.toml
 [tags]
