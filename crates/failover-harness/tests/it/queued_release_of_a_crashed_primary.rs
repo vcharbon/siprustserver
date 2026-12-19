@@ -1,18 +1,20 @@
 //! **A release a primary queued for a call it removed, then lost with its crash,
 //! leaves from the call's backup once the primary reads dead or departed
-//! there.** The primary ends the call, writes the CDR and removes the call, its
-//! removal replicated, and queues the release of the call's limiter key; the
-//! queue is not replicated, so a crash before the release leaves loses it. The
-//! backup holds no copy of the call but buries its removal under the call's
-//! incarnation, which is the limiter key: it releases the key once a confirmed
-//! dead verdict or the departure tells it the primary is gone. The release is
-//! keyed by the call, so it frees the call's set once and nothing of a
-//! neighbour's: each id carries a witness hold that a surplus release would
-//! take.
+//! there, or its next process speaks.** The primary ends the call, writes the
+//! CDR and removes the call, its removal replicated, and queues the release of
+//! the call's limiter key; the queue is not replicated, so a crash before the
+//! release leaves loses it. The backup holds no copy of the call but buries its
+//! removal under the call's incarnation, which is the limiter key: it releases
+//! the key once a confirmed dead verdict, the departure, or the first frame of
+//! the primary's next generation tells it the process that queued the release
+//! is gone. The release is keyed by the call, so it frees the call's set once
+//! and nothing of a neighbour's: each id carries a witness hold that a surplus
+//! release would take.
 //!
 //! ```text
 //!   the limiter stalls · alice ──BYE──▶ P   (CDR, removal replicated, release queued)
-//!   P crashes with its queue · the proxy reads it dead, or it departs
+//!   P crashes with its queue · the proxy reads it dead, it departs,
+//!     or it restarts in place with no verdict
 //!   B releases the buried call's key: the set is freed then, not at the lease
 //! ```
 //!
@@ -41,13 +43,30 @@ const LEASE_SEC: i64 = 60;
 /// dead verdict on a primary whose stream fell silent is confirmed within it.
 const CONFIRMED_WITHIN: Duration = Duration::from_secs(3);
 
+/// Past the Backup puller's backoff ceiling (2 s) and one connect bound (2 s):
+/// the backup's stream reaches a primary restarted in place within it.
+const RECONNECTED_WITHIN: Duration = Duration::from_secs(5);
+
 /// How the backup learns the crashed primary is gone.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Gone {
     /// The proxy reads it dead; the backup's stream confirms the verdict.
     ReadDead,
     /// Its endpoint leaves the slice.
     Departed,
+    /// It restarts in place at the same address, with no verdict and no
+    /// departure: the backup's stream reaches its next generation.
+    RestartedInPlace,
+}
+
+impl Gone {
+    /// How long after the crash the backup has learnt the primary is gone.
+    fn learnt_within(self) -> Duration {
+        match self {
+            Gone::ReadDead | Gone::Departed => CONFIRMED_WITHIN,
+            Gone::RestartedInPlace => RECONNECTED_WITHIN,
+        }
+    }
 }
 
 /// The primary crashes while the release of a call it ended waits in its
@@ -64,17 +83,26 @@ async fn a_release_queued_on_a_crashed_primary_leaves_from_the_backup_at_its_dep
     the_backup_sends_the_lost_release(Gone::Departed).await;
 }
 
+/// The primary crashes while the release of a call it ended waits in its
+/// release queue, then restarts in place before any proxy reads it dead.
+#[tokio::test(start_paused = true)]
+async fn a_release_queued_on_a_crashed_primary_leaves_from_the_backup_when_it_restarts_in_place() {
+    the_backup_sends_the_lost_release(Gone::RestartedInPlace).await;
+}
+
 /// The call holds `[x, y]` under a short lease; the limiter stalls, the caller
 /// hangs up on the primary, which writes the CDR, removes the call and
 /// replicates the removal, its release queued. The primary crashes with the
 /// queue, the limiter resumes, and the backup reads the primary `gone`: the
-/// call's set is freed within the verdict's confirmation, by one release.
-/// Past the lease no set lapsed and nothing was released again.
+/// call's set is freed within the verdict's confirmation, or the reconnect to
+/// the restarted process, by one release. Past the lease no set lapsed and
+/// nothing was released again.
 ///
 /// Timing axes: the delete is applied on the backup before the crash (read
 /// there), the release still queued (the limiter stalled); the limiter answers
-/// again at the crash; the verdict or the departure comes after the crash,
-/// with no copy of the call anywhere to take over.
+/// again at the crash; the verdict, the departure or the restart comes after
+/// the crash, with no copy of the call anywhere to take over. The restart
+/// comes with no verdict taken on the backup.
 async fn the_backup_sends_the_lost_release(gone: Gone) {
     let mut fh = failover_harness::FailoverHarness::new(
         "queued-release-of-a-crashed-primary",
@@ -114,8 +142,14 @@ async fn the_backup_sends_the_lost_release(gone: Gone) {
     match gone {
         Gone::ReadDead => proxy.set_health(&primary_ord, WorkerHealth::Dead),
         Gone::Departed => fh.depart(&primary_ord),
+        Gone::RestartedInPlace => {
+            primary.restart_in_place().await;
+        }
     }
-    fh.advance(CONFIRMED_WITHIN).await;
+    fh.advance(gone.learnt_within()).await;
+    if gone == Gone::RestartedInPlace {
+        assert_eq!(backup.metrics().dead_verdicts_taken_total(), 0, "no verdict on the primary");
+    }
     assert_eq!(
         rig.holds(),
         [0, 0, 0],
