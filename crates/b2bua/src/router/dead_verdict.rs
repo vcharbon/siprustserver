@@ -174,6 +174,12 @@ impl VerdictBook {
         locked(&self.acted, DEAD_VERDICTS).get(ordinal).copied()
     }
 
+    /// Whether a verdict on some worker acted and is not forgotten yet: no
+    /// worker reads dead here otherwise ([`peer_read_dead`]).
+    pub(super) fn any_acted(&self) -> bool {
+        !locked(&self.acted, DEAD_VERDICTS).is_empty()
+    }
+
     /// Forget `verdict` on `ordinal`; a later one stays.
     fn forget(&self, ordinal: &str, verdict: Acted) {
         let mut acted = locked(&self.acted, DEAD_VERDICTS);

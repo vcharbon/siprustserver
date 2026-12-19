@@ -1,14 +1,15 @@
 //! The survivor's refresh of a gone primary's calls (ADR-0040 decision 7):
 //! while a call's primary reads departed or dead here, this node serves the
 //! call, and the call's limiter set stays counted whether a copy of it is
-//! resident here or not. A resident copy refreshes itself on its turns (one
-//! its refresh timer sheds instead is marked by the next pass); every other
+//! resident here or not. A resident copy refreshes itself on its turns, and a
+//! copy shed with its refresh timer is marked by the next pass; every other
 //! counted Active body of the primary's backup partition is marked due on the
-//! worker's refresh batch once per refresh period, read from the body as it
+//! worker's refresh batch once per walk period, read from the body as it
 //! stands, with no set: the refresh extends a set the limiter holds and never
 //! re-creates one released or lapsed. So a call that ended here, or whose body
 //! is gone, is never refreshed after its release, and one the primary ended
-//! unseen here stays released.
+//! unseen here stays released. With no peer departed and no dead verdict
+//! standing, a pass reads no replica metadata.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,14 +27,15 @@ use crate::store::PartitionRole;
 /// How many bodies the pass reads between two pauses.
 const CHUNK: usize = 256;
 
-/// One pass per refresh period, each starting one period after the previous
-/// one started (at once when that pass ran longer), the period read anew
-/// before each (the learnt lease moves it), until the task is aborted with
-/// the worker. A pass that panics is logged, and the next runs as scheduled.
+/// One pass per walk period (the refresh period, never shorter than the
+/// refresh tick), each starting one period after the previous one started
+/// (at once when that pass ran longer), the period read anew before each
+/// (the learnt lease moves it), until the task is aborted with the worker. A
+/// pass that panics is logged, and the next runs as scheduled.
 pub(crate) async fn run(ctx: Arc<RouterCtx>) {
     let mut started = Instant::now();
     loop {
-        let period = ctx.limiter.refresh_period();
+        let period = ctx.limiter.walk_period();
         tokio::time::sleep_until(started + period).await;
         started = Instant::now();
         let mut running = AbortOnDrop(observe::spawn_keeping_node(pass(ctx.clone(), period)));
@@ -52,6 +54,9 @@ pub(crate) async fn run(ctx: Arc<RouterCtx>) {
 /// primary that has no copy resident here, the marks spread over a quarter of
 /// `period`: a dead peer's whole partition never lands on the batch at once.
 async fn pass(ctx: Arc<RouterCtx>, period: Duration) {
+    if !any_peer_gone(&ctx) {
+        return;
+    }
     let gone = |primary: &String| peer_departed(&ctx, primary) || peer_read_dead(&ctx, primary);
     let refs: Vec<String> = ctx
         .state
@@ -70,6 +75,13 @@ async fn pass(ctx: Arc<RouterCtx>, period: Duration) {
             refresh_unless_resident(&ctx, call_ref).await;
         }
     }
+}
+
+/// Whether some peer may read departed or dead here, read without a lock on
+/// the replica metadata: a departed peer is counted, and a dead verdict acted.
+fn any_peer_gone(ctx: &RouterCtx) -> bool {
+    ctx.peer_streams.as_ref().is_some_and(|s| s.departed_count().any())
+        || ctx.dead_verdicts.any_acted()
 }
 
 /// Mark `call_ref`'s key due, with no set, when no copy of it is resident

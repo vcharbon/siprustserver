@@ -140,6 +140,12 @@ impl LimiterWorker {
         self.0.lease.refresh_period()
     }
 
+    /// How often the survivor walks a gone primary's calls
+    /// ([`LimiterLease::walk_period`]).
+    pub(crate) fn walk_period(&self) -> Duration {
+        self.0.lease.walk_period()
+    }
+
     /// The limiter's admit budget.
     pub(crate) fn admit_budget(&self) -> Duration {
         self.0.admits.admit_budget()

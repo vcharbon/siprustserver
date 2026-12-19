@@ -117,6 +117,14 @@ impl LimiterLease {
         refresh_period(self.pace, self.current())
     }
 
+    /// How often the survivor walks a gone primary's calls: the refresh
+    /// period, never shorter than the configured refresh tick, so a lease
+    /// learnt as short as zero never runs the walks back to back.
+    pub(crate) fn walk_period(&self) -> Duration {
+        let floor = self.pace.map_or(MIN_TICK, |pace| pace.tick).max(MIN_TICK);
+        self.refresh_period().max(floor)
+    }
+
     /// How long the refresh batch collects under the current lease: the
     /// `configured` tick, or a sixth of the lease when shorter.
     pub(crate) fn refresh_tick(&self, configured: Duration) -> Duration {
@@ -254,6 +262,15 @@ mod tests {
         assert_eq!(l.refresh_tick(tick), Duration::from_secs(1) / 6);
         let worst = 2 * l.refresh_period() + l.refresh_tick(tick);
         assert!(worst < l.current(), "one refresh may be missed: {worst:?}");
+    }
+
+    #[test]
+    fn the_walk_period_is_never_shorter_than_the_configured_tick() {
+        let l = lease(&B2buaMetrics::new());
+        assert_eq!(l.walk_period(), Duration::from_secs(40), "the refresh period");
+        l.learn(Duration::ZERO);
+        assert_eq!(l.refresh_period(), Duration::ZERO);
+        assert_eq!(l.walk_period(), Duration::from_secs(1), "the configured tick");
     }
 
     #[test]
