@@ -67,13 +67,15 @@ def test_an_impact_on_a_call_the_struck_worker_did_not_own_is_a_finding(tmp_path
     assert "  - theirs `setup_failed` owned by w-0/w-2" in render(v)
 
 
-def test_a_call_without_a_cookie_is_unknown_and_a_window_without_capture_unread(tmp_path: Path) -> None:
+def test_a_call_without_a_cookie_is_unknown_and_a_window_without_capture_unread_and_a_finding(tmp_path: Path) -> None:
     v = judged(tmp_path / "a", {"mine": ("w-1", "w-2")})
     (w,) = jv.objs(v, "windows")
     assert (jv.obj(w, "owners")["unknown"], v["status"]) == (1, "pass")
     v = judged(tmp_path / "b", {}, capture=False)
     (w,) = jv.objs(v, "windows")
     assert jv.obj(w, "owners")["unread"] is True
+    assert {"class": "owner", "reason": "unread", "count": 2, "allowed": 0, "finding": True} in jv.objs(w, "impacts")
+    assert v["status"] == "fail"
 
 
 def test_the_pair_is_read_off_an_invite_alone() -> None:

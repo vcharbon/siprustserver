@@ -79,7 +79,7 @@
       }
     },
     "owner_check": {
-      "description": "The incidents that crash workers, whose windows are checked against the HA guarantee's R4 (owners.py): every impacted call of such a window must have named a struck pod as its primary or backup in the proxy's cookie (`w_pri`, `w_bak`) on its INVITE in the window's capture. A call that did not is an `owner` impact, a finding.",
+      "description": "The incidents that crash workers, whose windows are checked against the HA guarantee's R4 (owners.py): every impacted call of such a window must have named a struck pod as its primary or backup in the proxy's cookie (`w_pri`, `w_bak`) on its INVITE in the window's capture. A call that did not is an `owner` impact, a finding; so is a window with impacted calls and no capture or no target.",
       "type": "object",
       "additionalProperties": false,
       "required": ["incidents"],

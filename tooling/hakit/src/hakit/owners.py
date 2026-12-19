@@ -9,8 +9,9 @@ left pending at its close, is matched by Call-ID to the cookie of an INVITE
 of the window's capture (`pcap/windows/<event>/`). A call whose pair names no
 struck worker (the pods the incidents targeted) was not the crash's to touch:
 an `owner` impact, a finding. A call whose INVITE carries no cookie in the
-capture is counted `unknown`; a window with no capture or no target is `unread`. Both are
-reported, not judged: the capture proves R4 only where it saw the cookie.
+capture (its INVITE sent before the window's capture began) is counted
+`unknown`, reported only. A window with impacted calls but no capture or no
+target is `unread`, an `owner` finding too: nothing proved R4 there.
 """
 
 from __future__ import annotations
@@ -109,7 +110,10 @@ def owner_check(
     pairs = owners(run_dir / "pcap" / "windows" / w.event)
     mine = sorted({i.call_id: i for i in impacts if _in(w, windows, i)}.values(), key=lambda i: i.at_ms)
     if pairs is None or not struck:
-        return {"struck": sorted(struck), "unread": True, "impacted": len(mine), "unknown": len(mine), "foreign": []}, None
+        reading: Json = {"struck": sorted(struck), "unread": True, "impacted": len(mine), "unknown": len(mine), "foreign": []}
+        if not mine:
+            return reading, None
+        return reading, {"class": "owner", "reason": "unread", "count": len(mine), "allowed": 0, "finding": True}
     foreign = [i for i in mine if i.call_id in pairs and not pairs[i.call_id].names(struck)]
     reading: Json = {
         "struck": sorted(struck),

@@ -1,7 +1,8 @@
 schema: budget.v1
 name: worker-crash-loop
 description: >-
-  A worker crashing again and again on its live node, five rounds at most before
+  A worker crashing again and again on its live node, each death judged as
+  worker-kill's by the HA guarantee's R1 and R6, five rounds at most before
   the kubelet's backoff is long: INVITEs placed on it before each death hear
   nothing and end their setup without a final, about 0.5 s of the offered rate per
   death when it read ready between them, so about 3 s over a loop for a stream of

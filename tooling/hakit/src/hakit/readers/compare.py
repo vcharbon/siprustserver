@@ -4,7 +4,8 @@ A replicated deployment loses no more to a worker's crash than an
 unreplicated one (docs/guide/ha.md, what HA buys). The reader takes the
 verdicts of two runs, an HA run and its baseline, and for the windows of the
 incident named in each sums every impact row per class (allowed or not),
-in seconds of the run's offered rate (the count over the summed `cps` of its
+and every in-dialog impact no budget took whose candidate windows name one
+of them, in seconds of the run's offered rate (the count over the summed `cps` of its
 `run` streams) per window, so runs of different rates and window counts
 compare. A class where the HA run loses more than the baseline is a finding;
 a run with no window of the incident is unread. A reading for a person, never
@@ -44,6 +45,10 @@ def side(verdict: Json, incident: str) -> Side:
             cls = jv.string(r, "class")
             if cls not in NOT_LOSS:
                 counts[cls] += jv.number(r, "count")
+    events = {jv.string(w, "event") for w in windows}
+    for i in jv.objs(verdict, "in_dialog"):
+        if events & set(jv.strings(i, "candidate_windows")):
+            counts[jv.string(i, "class")] += 1
     per = {c: n / cps / len(windows) for c, n in counts.items()} if windows and cps > 0 else {}
     return Side(jv.string(verdict, "run"), len(windows), cps, per)
 

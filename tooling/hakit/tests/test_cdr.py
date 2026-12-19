@@ -559,6 +559,7 @@ def test_a_new_call_refused_before_any_provisional_owes_no_cdr_where_the_budget_
     Trying was accepted and owes its CDR."""
     unaccepted = record("bare", T0 + 101_000, "rejected", answered=None, provisional=None, code=503, reason="503", ended=200)
     accepted = rejected("tried", T0 + 101_000, 503, "503")
+    accepted["first_provisional_at_ms"], accepted["trying_at_ms"] = None, T0 + 101_020
     got = missing_rows(tmp_path / "both", [unaccepted, accepted], {"unaccepted": True})
     assert got == [(2, 1.0, True, ["bare", "tried"])]
     assert missing_rows(tmp_path / "bare", [unaccepted], {"unaccepted": True}) == [(1, 1.0, False, ["bare"])]

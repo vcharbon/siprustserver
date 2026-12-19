@@ -36,7 +36,7 @@ MISSING, EXTRA, DUPLICATE, DIFFERS = "missing", "extra", "duplicate", "differs"
 KINDS = (MISSING, EXTRA, DUPLICATE, DIFFERS)
 NO_CDR = "answered call without a CDR"
 NO_REQUIRED_CDR = "a call that must have a CDR without one"
-NO_UNACCEPTED_CDR = "a call refused before any provisional, that must have a CDR, without one"
+NO_UNACCEPTED_CDR = "a call refused before any provisional or 100, that must have a CDR, without one"
 
 
 def impact(
@@ -144,7 +144,9 @@ def join(
             if charge_missing and jv.opt_number(r, "answered_at_ms") is not None:
                 out.append(impact(stream, call_id, ended, MISSING, NO_CDR, started_ms=started))
             elif charge_missing and required(r):
-                heard = jv.opt_number(r, "first_provisional_at_ms") is not None
+                # A 100 Trying is enough: past it the caller retransmits nothing, so a
+                # refusal it then hears is the worker's own, which owes its CDR.
+                heard = any(jv.opt_number(r, k) is not None for k in ("trying_at_ms", "first_provisional_at_ms"))
                 detail = NO_REQUIRED_CDR if heard else NO_UNACCEPTED_CDR
                 out.append(impact(stream, call_id, ended, MISSING, detail, started_ms=started))
             continue

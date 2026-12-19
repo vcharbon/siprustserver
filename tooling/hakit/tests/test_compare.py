@@ -19,8 +19,10 @@ def verdict(run: str, cps: float, windows: list[tuple[str, list[tuple[str, float
         "streams": [{"stream": "a", "start": "run", "cps": cps / 2}, {"stream": "b", "start": "run", "cps": cps / 2},
                     {"stream": "x", "start": "incident", "cps": 100}],
         "windows": [
-            {"incidents": [inc], "impacts": [{"class": c, "count": n} for c, n in rows]} for inc, rows in windows
+            {"event": f"{k:03d}-{inc}", "incidents": [inc], "impacts": [{"class": c, "count": n} for c, n in rows]}
+            for k, (inc, rows) in enumerate(windows, 1)
         ],
+        "in_dialog": [],
     }  # fmt: skip
 
 
@@ -37,6 +39,14 @@ def test_each_class_is_read_per_window_in_seconds_of_the_offered_rate() -> None:
     assert (ha.windows, ha.cps) == (2, 200)
     assert ha.seconds == {"setup_failed": 1.0, "cdr_mismatch": 0.05}
     assert side(BASE, "kill_worker").seconds == {"setup_failed": 2.0, "call_cut": 3.0}
+
+
+def test_an_in_dialog_impact_no_budget_took_counts_for_the_window_it_may_belong_to() -> None:
+    v = {**HA, "in_dialog": [
+        {"class": "call_cut", "candidate_windows": ["002-kill_worker", "003-pod_kill"]},
+        {"class": "call_cut", "candidate_windows": ["003-pod_kill"]},
+    ]}  # fmt: skip
+    assert side(v, "kill_worker").seconds["call_cut"] == 1 / 200 / 2
 
 
 def test_a_class_the_ha_run_loses_more_of_is_a_finding() -> None:
