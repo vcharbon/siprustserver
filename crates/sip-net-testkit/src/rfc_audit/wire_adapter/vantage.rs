@@ -48,7 +48,6 @@ impl Live {
     ) -> Vec<PositionedFinding> {
         let recorded = pass.recorded().scoped(scoped_out);
         let (view, obs) = pass.whole_call();
-        let positions = pass.positions();
         let explained = |f: &rfc_rules::Finding| match self.vantage {
             Vantage::EmitterUnlessLost(explained) => {
                 explained(pass.loss_facts(), view, f).excuses()
@@ -69,7 +68,7 @@ impl Live {
             out.push((
                 lane.clone(),
                 format!("{}: {}", f.emitter, (self.detail)(&f, cid)),
-                positions.get(seq).copied(),
+                pass.positions().get(seq).copied(),
                 Some(f.emitter.clone()),
                 Some(f.taker.clone()),
             ));
