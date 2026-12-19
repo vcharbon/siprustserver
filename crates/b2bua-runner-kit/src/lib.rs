@@ -249,6 +249,10 @@ impl RunnerEnv {
         b2bua::trace::install_process_traces(std::sync::Arc::new(
             b2bua::trace::CallTraces::from_env(0),
         ));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the worker process's one clock, anchored on the system's at its bind"
+        )]
         let clock = Clock::checked_system().map_err(|e| e.to_string())?;
 
         let listen_sa = resolve(&self.listen)?;
