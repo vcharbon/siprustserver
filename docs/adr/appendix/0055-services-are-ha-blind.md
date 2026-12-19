@@ -510,7 +510,8 @@ primary restarted in its pod is ADR-0047's residual. A takeover copy that sheds 
 cleared leaves the call to that reap the same way; a copy that holds the end
 of a call whose primary departed (the call ending, or a 2xx awaiting its ACK)
 never sheds, as no other node runs those deadlines, and it writes the CDR once
-the call ends.
+the call ends. Nor does one whose primary reads dead: it releases the call's
+limiter key once the call ends and leaves the CDR to the primary's departure.
 
 ### 6. One author per ordinal: identity, compared for equality
 
