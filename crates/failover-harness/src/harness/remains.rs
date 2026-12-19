@@ -118,7 +118,8 @@ impl FailoverHarness {
     /// (reboot budget and one replica reap), no living worker holds anything
     /// of any call: no call, copy, SIP transaction or call timer. Panics on
     /// the first clause broken, naming the worker and what it holds. The
-    /// run's report, when still owed, is written once its calls are over.
+    /// run's report, when still owed, and its RFC audit are taken once its
+    /// calls are over: they cover the calls, not the quiet lifetime after.
     pub async fn tear_down(&self) {
         let remains = &self.harness.remains;
         remains.torn_down.store(true, Ordering::SeqCst);
@@ -139,8 +140,6 @@ impl FailoverHarness {
         );
         let limited = remains.limited();
         assert_eq!(limited, 0, "[{}] R3: the limiter holds {limited} set(s) at the end", self.name);
-        // The run's report and RFC audit cover its calls, not the quiet copy
-        // lifetime after.
         if self.report_on_drop.get() {
             self.write_report_on_drop();
             self.disarm_report_on_drop();

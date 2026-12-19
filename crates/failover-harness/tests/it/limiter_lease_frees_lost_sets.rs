@@ -36,10 +36,8 @@ async fn a_fold_set_of_an_uncounted_call_lost_with_the_primary_lapses_with_its_l
     let backup_sut = if primary_ord == "b1" { &w_b2 } else { &w_b1 };
     let call_ref = replicated_call_ref(&fh, backup_sut, &primary_ord).await;
 
-    // ── the fold's flush will never land: cut the replication fabric ─────
     fh.partition(&primary_ord, backup_ord);
 
-    // ── the duration cap retargets the uncounted call: the fold admits [y, z]
     let mut waited = 0;
     while media.try_receive_tolerating("INVITE", &[]).await.is_none() {
         assert!(waited < 61, "the new route dials the new target");
@@ -49,14 +47,12 @@ async fn a_fold_set_of_an_uncounted_call_lost_with_the_primary_lapses_with_its_l
     }
     assert_eq!(rig.holds(), [0, 1, 1], "the fold's set is on the limiter");
 
-    // ── the primary crashes with the fold's flush unlanded ───────────────
     let (primary, backup): (&mut ReplicatedB2buaSut, &mut ReplicatedB2buaSut) =
         if primary_ord == "b1" { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
     primary.crash();
     proxy.set_health(&primary_ord, WorkerHealth::Dead);
     fh.advance(Duration::from_millis(300)).await;
 
-    // ── the BYE fails over to a copy that says uncounted ─────────────────
     let creations_before = backup.metrics().creations_total();
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     let lapsed = fh
@@ -90,7 +86,6 @@ async fn a_release_queued_on_a_crashed_primary_is_freed_by_the_lease() {
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "y"])).await;
 
-    // ── establish A↔B on the primary; replicate ──────────────────────────
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
     let mut uas = bob.receive("INVITE").await;
     let primary_ord = cookie_field(uas.request(), "w_pri").unwrap_or_default();
@@ -103,7 +98,6 @@ async fn a_release_queued_on_a_crashed_primary_is_freed_by_the_lease() {
     let backup_sut = if primary_ord == "b1" { &w_b2 } else { &w_b1 };
     let call_ref = replicated_call_ref(&fh, backup_sut, &primary_ord).await;
 
-    // ── the limiter stalls; the call ends on the primary ─────────────────
     rig.http.apply_fault(http_net_testkit::Fault::Stall { dst: laddr() });
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     fh.advance(Duration::from_millis(500)).await;
@@ -114,7 +108,6 @@ async fn a_release_queued_on_a_crashed_primary_is_freed_by_the_lease() {
     assert_eq!(primary.metrics().limiter().release_queue_depth(), 1, "its release waits");
     assert_eq!(rig.holds(), [1, 1, 0], "the stalled limiter applied nothing");
 
-    // ── the primary crashes with its release queue ───────────────────────
     primary.crash();
     proxy.set_health(&primary_ord, WorkerHealth::Dead);
     rig.http.apply_fault(http_net_testkit::Fault::Resume { dst: laddr() });

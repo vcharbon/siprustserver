@@ -45,16 +45,10 @@ async fn c12_bye_on_primary__then_reboot__no_resurrection() {
         bob_dialog: _bd,
     } = establish("cterm-c12-bye-primary-then-reboot").await;
 
-    // alice BYEs → routed to the (healthy) primary → bob 200 → alice 200. The
-    // primary discharges (CDR + limiter release + RemoveCall) and replicates the
-    // delete to the backup over the live stream.
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     let _ = &alice;
     fh.advance(Duration::from_millis(500)).await;
 
-    // NON-VACUITY GUARD: the delete reached the backup, so the reboot has nothing
-    // stale to reclaim. (If this ever flips to "still holds", the buggy-variant
-    // resurrection is now reachable here and the rest of the cell must catch it.)
     {
         let backup = if primary_ord == "b1" { &w_b2 } else { &w_b1 };
         assert!(
@@ -76,8 +70,6 @@ async fn c12_bye_on_primary__then_reboot__no_resurrection() {
         reboot_and_reclaim(&mut fh, primary, backup, &primary_ord, &proxy).await;
     }
 
-    // The rebooted primary must reclaim nothing for this call and emit no in-dialog
-    // OPTIONS for it. Settle past keepalive_interval + timeout and assert.
     let _ = fh
         .settle_terminal(async || {
             store.stats().current_total == 0
@@ -87,11 +79,6 @@ async fn c12_bye_on_primary__then_reboot__no_resurrection() {
                 && !w_b2.holds_any_trace(&call_ref).await
         })
         .await;
-    // Keep alice/bob reading their sockets for a few seconds past the terminal so
-    // any SIP still in flight at teardown (a relayed final response, a redundant
-    // in-dialog BYE the owner 481s, a retransmit toward a silent peer) is delivered
-    // and consumed — never dropped into an about-to-close endpoint ("lost in
-    // transit") or left unread (a queueLeak at bind close).
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
     fh.tear_down().await;

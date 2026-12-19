@@ -5,9 +5,10 @@ use crate::failover::*;
 use failover_harness::FailoverHarness;
 use std::time::Duration;
 
-// ===========================================================================
-// REPORT — assert the combined artifact carries BOTH planes
-// ===========================================================================
+/// A call set up and hung up, its replication streamed, and a crash marker:
+/// the one unified timeline (the seq-report `global.txt`) carries SIP rows
+/// (`[SIP ]`), replication rows (`[REPL]`, in the `->` arrow form) and the
+/// crash band, on one time axis whose b1 column holds all three planes.
 #[tokio::test(start_paused = true)]
 async fn combined_report_carries_sip_and_replication() {
     let mut fh = FailoverHarness::new("s10b-report", &["b1", "b2"]);
@@ -21,8 +22,6 @@ async fn combined_report_carries_sip_and_replication() {
         fh.spawn_worker("b2", "b2", B2, &["b1"], ("127.0.0.1", 5070), ("127.0.0.1", 5080)).await;
     fh.advance(Duration::from_millis(500)).await;
 
-    // A full establish + teardown so the SIP plane has INVITE/200/ACK/BYE and
-    // the repl plane has at least a PullRequest + Data (the replicated call).
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
     let mut uas = bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(ANSWER).await;
@@ -32,11 +31,9 @@ async fn combined_report_carries_sip_and_replication() {
     fh.advance(Duration::from_millis(500)).await;
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
 
-    // A crash marker so the report shows a crash/reboot event band.
     fh.mark("b1", None, "crash", "report demo");
     fh.advance(Duration::from_millis(300)).await;
 
-    // Repl plane has frames (PullRequest + Data) before we consume the harness.
     let repl = fh.repl_report();
     assert!(repl.frame_count() > 0, "replication recording captured frames");
     assert!(
@@ -48,10 +45,6 @@ async fn combined_report_carries_sip_and_replication() {
     drop((w_b1, w_b2, proxy));
     let combined = fh.report().await;
 
-    // ALL THREE planes present in the ONE unified timeline (the shared
-    // seq-report global.txt): SIP rows tagged `[SIP ]`, replication rows tagged
-    // `[REPL]`, and the lifecycle crash marker as a band. Assert on actual rows
-    // (the `->` arrow form), not just the legend.
     assert!(
         combined.contains("[SIP ]") && combined.contains("[SIP ]"),
         "unified report has SIP rows"
@@ -67,10 +60,7 @@ async fn combined_report_carries_sip_and_replication() {
         "replication exchange shows a repl frame",
     );
     assert!(combined.contains("=== crash"), "report shows the crash lifecycle band");
-    // The crux: the three planes share ONE time-ordered axis — the b1 column
-    // carries SIP, repl, AND lifecycle. Assert the b1 column header is present.
     assert!(combined.contains("b1"), "the b1 column collapses SIP + repl + lifecycle");
 
-    // Quote a snippet to stderr for inspection.
     eprintln!("\n──── combined report snippet ────\n{}", &combined[..combined.len().min(1400)]);
 }
