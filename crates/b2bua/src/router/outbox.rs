@@ -12,8 +12,9 @@
 //! releases or outside requests once the call's backup wrote the call since it
 //! was queued (item 12), nor when a discharge by the backup releases it
 //! ([`Released::Superseded`]). Under `applied` every release is counted by its reason
-//! (`b2bua_repl_outbox_released_total`), and an entry's wait that ends on its
-//! backup's report or at the cap is timed per backup
+//! (`b2bua_repl_outbox_released_total`), and the wait of an entry queued
+//! before its write was applied is timed per backup when its drainer sends it
+//! after the report or the cap, never past the cap
 //! (`b2bua_repl_round_trip_seconds`). No turn waits on the outbox: an entry that cannot leave at once is
 //! sent by the call's drainer task, which a fence aborts with the worker's
 //! in-flight turns. The entries of one call are queued under its per-call
@@ -71,6 +72,13 @@ struct CallOutbox {
     done: watch::Sender<bool>,
 }
 
+/// How an entry's wait ended: why it leaves and, when its backup's report or
+/// the cap ended the wait, how long it waited, never past the cap.
+struct WaitEnd {
+    released: Released,
+    waited: Option<Duration>,
+}
+
 struct Entry {
     id: u64,
     wait: Option<HoldTarget>,
@@ -78,6 +86,9 @@ struct Entry {
     /// queued, on a node with a thaw fence that is the call's primary.
     read: Option<i64>,
     enqueued: Instant,
+    /// Its wait is observed once it leaves: false when its write was applied
+    /// before it was queued, so it waits for no report.
+    timed: bool,
     effects: Effects,
 }
 
@@ -140,48 +151,52 @@ impl Outboxes {
     ) {
         let wait = wait.filter(|_| self.level == SyncLevel::Applied);
         if self.thaw.as_ref().is_some_and(|fence| fence.holds_effects(call_ref)) {
-            self.queue(call_ref, wait, effects);
+            let timed = wait.as_ref().is_some_and(|target| !self.applied(target));
+            self.queue(call_ref, wait, timed, effects);
             return;
         }
         let ready = match &wait {
             None => Released::AtOnce,
             Some(target) if self.applied(target) => Released::Applied,
             Some(_) => {
-                self.queue(call_ref, wait, effects);
+                self.queue(call_ref, wait, true, effects);
                 return;
             }
         };
         // A call with entries queued keeps its order: this entry goes behind.
-        let Err((wait, effects)) = self.queue_behind(call_ref, wait, effects) else { return };
-        if let Some(target) = &wait {
-            self.metrics.observe_repl_round_trip(&target.peer, Duration::ZERO);
-        }
+        let Err(effects) = self.queue_behind(call_ref, wait, effects) else { return };
         self.publish_depth(1, 0);
         self.count(ready);
         effects(ready).await;
         self.publish_depth(0, 1);
     }
 
-    /// Queue `effects` behind `call_ref`'s queued entries, when it has any;
-    /// `Err` hands `wait` and `effects` back when it has none.
+    /// Queue `effects`, which wait for no report, behind `call_ref`'s queued
+    /// entries, when it has any.
     fn queue_behind(
         &self,
         call_ref: &str,
         wait: Option<HoldTarget>,
         effects: Effects,
-    ) -> Result<(), (Option<HoldTarget>, Effects)> {
+    ) -> Result<(), Effects> {
         let calls = self.calls();
-        let Some(outbox) = calls.get(call_ref) else { return Err((wait, effects)) };
-        outbox.queue(wait, self.backup_gen(call_ref), effects);
+        let Some(outbox) = calls.get(call_ref) else { return Err(effects) };
+        outbox.queue(wait, self.backup_gen(call_ref), false, effects);
         self.publish_depth(1, 0);
         Ok(())
     }
 
-    /// Queue `effects` on `call_ref`'s outbox, starting its drainer when the
-    /// outbox is new. An outbox in the map has its drainer running: the
-    /// drainer leaves the map, under the lock held here, only once the outbox
-    /// is empty.
-    fn queue(self: &Arc<Self>, call_ref: &str, wait: Option<HoldTarget>, effects: Effects) {
+    /// Queue `effects` on `call_ref`'s outbox, their wait observed when
+    /// `timed`, starting its drainer when the outbox is new. An outbox in the
+    /// map has its drainer running: the drainer leaves the map, under the
+    /// lock held here, only once the outbox is empty.
+    fn queue(
+        self: &Arc<Self>,
+        call_ref: &str,
+        wait: Option<HoldTarget>,
+        timed: bool,
+        effects: Effects,
+    ) {
         let mut calls = self.calls();
         let (outbox, created) = match calls.get(call_ref) {
             Some(outbox) => (outbox.clone(), false),
@@ -191,7 +206,7 @@ impl Outboxes {
                 (outbox, true)
             }
         };
-        outbox.queue(wait, self.backup_gen(call_ref), effects);
+        outbox.queue(wait, self.backup_gen(call_ref), timed, effects);
         self.publish_depth(1, 0);
         drop(calls);
         if created {
@@ -247,11 +262,11 @@ impl Outboxes {
                 }
                 continue;
             };
-            let released = match &wait {
-                None => Some(Released::AtOnce),
+            let ended = match &wait {
+                None => Some(WaitEnd { released: Released::AtOnce, waited: None }),
                 Some(target) => self.wait(&call_ref, target, enqueued, &outbox.kick).await,
             };
-            let Some(mut released) = released else { continue };
+            let Some(WaitEnd { mut released, waited }) = ended else { continue };
             if let Some(fence) = &self.thaw {
                 released = past_the_fence(fence, &call_ref, read, released).await;
             }
@@ -265,6 +280,9 @@ impl Outboxes {
             };
             let Some(entry) = entry else { continue };
             self.count(released);
+            if let (Some(target), Some(waited), true) = (&wait, waited, entry.timed) {
+                self.metrics.observe_repl_round_trip(&target.peer, waited);
+            }
             (entry.effects)(released).await;
             self.publish_depth(0, 1);
         }
@@ -299,8 +317,10 @@ impl Outboxes {
         target: &HoldTarget,
         enqueued: Instant,
         kick: &Notify,
-    ) -> Option<Released> {
-        let Some(log) = &self.changelog else { return Some(Released::AtOnce) };
+    ) -> Option<WaitEnd> {
+        let Some(log) = &self.changelog else {
+            return Some(WaitEnd { released: Released::AtOnce, waited: None });
+        };
         let capped = self.awake.ran_for(enqueued, self.cap);
         tokio::pin!(capped);
         let current = |at| {
@@ -312,28 +332,24 @@ impl Outboxes {
             tokio::select! {
                 biased;
                 reach = log.applied_reaches(&target.peer, target.partition, at) => match reach {
-                    Reach::Lost => return Some(Released::BackupLost),
+                    Reach::Lost => {
+                        return Some(WaitEnd { released: Released::BackupLost, waited: None })
+                    }
                     Reach::Applied => {
                         let moved = current(at);
                         if moved == at {
-                            let waited = self.awake.ran_since(enqueued);
-                            return Some(self.waited(target, waited, Released::Applied));
+                            let waited = self.awake.ran_since(enqueued).min(self.cap);
+                            return Some(WaitEnd { released: Released::Applied, waited: Some(waited) });
                         }
                         at = moved;
                     }
                 },
-                () = &mut capped => return Some(self.waited(target, self.cap, Released::Capped)),
+                () = &mut capped => {
+                    return Some(WaitEnd { released: Released::Capped, waited: Some(self.cap) })
+                }
                 () = kick.notified() => return None,
             }
         }
-    }
-
-    /// `released`, once an entry's wait of `waited` for `target`'s peer is
-    /// observed (`b2bua_repl_round_trip_seconds`): the running time the cap
-    /// counts, or the cap itself when it released the entry.
-    fn waited(&self, target: &HoldTarget, waited: Duration, released: Released) -> Released {
-        self.metrics.observe_repl_round_trip(&target.peer, waited);
-        released
     }
 
     /// Whether `target` is applied already.
@@ -414,11 +430,12 @@ impl CallOutbox {
     }
 
     /// Queue `effects` behind every entry queued before, waiting for `wait`,
-    /// the call's live copy at backup generation `read`.
-    fn queue(&self, wait: Option<HoldTarget>, read: Option<i64>, effects: Effects) {
+    /// the call's live copy at backup generation `read`, the wait observed
+    /// when `timed`.
+    fn queue(&self, wait: Option<HoldTarget>, read: Option<i64>, timed: bool, effects: Effects) {
         let mut entries = self.entries();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        entries.push_back(Entry { id, wait, read, enqueued: Instant::now(), effects });
+        entries.push_back(Entry { id, wait, read, enqueued: Instant::now(), timed, effects });
     }
 
     fn pop_front(&self) -> Option<Entry> {

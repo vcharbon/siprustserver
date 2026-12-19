@@ -283,10 +283,10 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   backup lost, no live backup, call released), so a stalled backup shows as
   releases with no live backup rather than a quiet cap count; a gauge counts
   the queued entries, and another the flows the node serves by state (live,
-  stale, down: `b2bua_repl_serving_flows`). A histogram per backup times each
-  entry's wait that ends on the report or at the cap, from its enqueue, in
-  the running time the cap counts (`b2bua_repl_round_trip_seconds{peer}`; the
-  cap observes the cap, an entry applied before its enqueue 0), so a backup
+  stale, down: `b2bua_repl_serving_flows`). A histogram per backup times the
+  wait of each entry queued before its write was applied and sent after the
+  report or the cap, from its enqueue, in the running time the cap counts,
+  never past the cap (`b2bua_repl_round_trip_seconds{peer}`), so a backup
   slowing toward the cap shows before the cap counter moves. No wait is bounded on a stale
   flow: a backup with no position report for the claim TTL is waited on for
   nothing. `no_live_backup` also counts the calls left unbacked by design
