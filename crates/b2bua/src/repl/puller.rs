@@ -495,16 +495,16 @@ impl Puller {
                         // arrived (Reclaim flow), then KEEP streaming on the same
                         // socket — the real Noop will complete it for real. No
                         // apply-gate collision exists to force a disconnect.
-                        self.bootstrap_timer_fired(
-                            Some(applied_in_bootstrap),
-                            "hard timeout awaiting the first catch-up Noop",
-                        );
-                        *deadline = None;
                         if self.is_reclaim() {
                             self.metrics.set_repl_bootstrap_last_applied(applied_in_bootstrap);
                             self.carried.reclaimed_early();
                             self.signal_reclaim_all();
                         }
+                        self.bootstrap_timer_fired(
+                            Some(applied_in_bootstrap),
+                            "hard timeout awaiting the first catch-up Noop",
+                        );
+                        *deadline = None;
                         continue;
                     }
                     () = self.asked_past(opened) => break self.reopened(),
@@ -611,8 +611,6 @@ impl Puller {
                         // tail advances W and (Reclaim) applies the Reverse rule.
                         bootstrapped = true;
                         self.scan_applied.store(0, std::sync::atomic::Ordering::Relaxed);
-                        self.mark_bootstrap_complete(applied_in_bootstrap, "first catch-up Noop");
-                        *deadline = None;
                         // Reclaim flow: bulk-materialise everything the bootstrap
                         // scan imported into the live serving map (smoothed).
                         if self.is_reclaim() {
@@ -620,6 +618,8 @@ impl Puller {
                             self.metrics.set_repl_bootstrap_last_applied(applied_in_bootstrap);
                             self.signal_reclaim_all();
                         }
+                        self.mark_bootstrap_complete(applied_in_bootstrap, "first catch-up Noop");
+                        *deadline = None;
                     }
                     self.release_meetings();
                     if let Some(asked) = opened.filter(|_| !answered) {

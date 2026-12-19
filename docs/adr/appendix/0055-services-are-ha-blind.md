@@ -633,7 +633,9 @@ and parks it: no timer armed, no transaction seeded, nothing sent. A call with
 an INVITE to serve, or one the backup wrote, is written once (ADR-0047 D7), so
 the backup's takeover copy stands down on that write when it covers the copy
 (an INVITE the copy dialled awaiting its final or not), and the burst of those
-writes drains, before the proxy routes anything to the worker. A copy the
+writes drains, before the proxy routes anything to the worker: the worker
+answers the proxy's probes NotReady until that park pass ends (ADR-0050 §2),
+though its loop answers them between the pass's batches. A copy the
 write does not cover, one that wrote after the worker's pull, or holds a
 non-INVITE request of its own open, plays on until a later write of the
 worker covers it. A message the proxy routes to the backup

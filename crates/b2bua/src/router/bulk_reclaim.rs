@@ -18,8 +18,11 @@
 //! request whose Request-URI names no call of ours rides the unattributed lane,
 //! which the loop takes after every batch is run (ADR-0050 §13).
 //!
-//! While a pass runs, the readmission gate holds the reclaim commands and
-//! releases nothing. A `ReclaimAll` taken while a pass runs starts another
+//! A park pass that ends counts the `ReclaimAll`s it covers in the node's
+//! readiness (`repl::BulkReclaims`): a restarted node reads NotReady, and the
+//! proxy routes it nothing, until its first park pass ends, though its router
+//! answers between batches. While a pass runs, the readmission gate holds the
+//! reclaim commands and releases nothing. A `ReclaimAll` taken while a pass runs starts another
 //! park pass on the batch turn after that one ends, once the commands
 //! released behind its arming ran.
 
@@ -41,11 +44,14 @@ pub(super) struct BulkReclaim {
     pass: Option<Pass>,
     /// A `ReclaimAll` was taken while a pass ran, or a pass is due to start.
     again: bool,
+    /// The `ReclaimAll`s taken so far.
+    taken: u64,
 }
 
 enum Pass {
-    /// The calls of the partition not parked yet, in `callRef` order.
-    Park { pending: BTreeSet<String>, tally: ParkTally },
+    /// The calls of the partition not parked yet, in `callRef` order, and the
+    /// `ReclaimAll`s taken as the pass started, which it covers.
+    Park { pending: BTreeSet<String>, tally: ParkTally, covers: u64 },
     /// The arming, and the commands the gate released behind it.
     Arm { arming: Arming, then: Vec<ReplCommand> },
 }
@@ -59,6 +65,7 @@ impl BulkReclaim {
     /// Start the park pass of a `ReclaimAll`, or another on the batch turn
     /// after the pass in progress ends.
     pub(super) fn reclaim_all(&mut self, ctx: &RouterCtx, readmission: &mut ReadmissionGate) {
+        self.taken += 1;
         if self.due() {
             self.again = true;
             return;
@@ -69,7 +76,8 @@ impl BulkReclaim {
     fn start_park(&mut self, ctx: &RouterCtx, readmission: &mut ReadmissionGate) {
         readmission.pass_starts();
         let pending = reclaim::own_partition(ctx);
-        self.pass = Some(Pass::Park { pending, tally: ParkTally::start(ctx) });
+        let covers = self.taken;
+        self.pass = Some(Pass::Park { pending, tally: ParkTally::start(ctx), covers });
     }
 
     /// Start the arming pass the gate released: the parked calls and the
@@ -102,7 +110,7 @@ impl BulkReclaim {
         }
         let then = match self.pass.take() {
             None => Vec::new(),
-            Some(Pass::Park { mut pending, mut tally }) => {
+            Some(Pass::Park { mut pending, mut tally, covers }) => {
                 for _ in 0..BATCH {
                     let Some(call_ref) = pending.pop_first() else { break };
                     if let Some(deferral) = reclaim::park_one(ctx, &call_ref, &mut tally).await {
@@ -111,9 +119,10 @@ impl BulkReclaim {
                 }
                 if pending.is_empty() {
                     tally.report(ctx);
+                    ctx.readiness.bulk_reclaims().parked(covers);
                     self.parked(ctx, readmission, parks);
                 } else {
-                    self.pass = Some(Pass::Park { pending, tally });
+                    self.pass = Some(Pass::Park { pending, tally, covers });
                 }
                 Vec::new()
             }
@@ -146,7 +155,7 @@ impl BulkReclaim {
         readmission: &mut ReadmissionGate,
         parks: &mut DeferredParks,
     ) {
-        let Some(Pass::Park { pending, tally }) = &mut self.pass else { return };
+        let Some(Pass::Park { pending, tally, .. }) = &mut self.pass else { return };
         let Some(call_ref) = super::resolve::initial_invite_named(ctx, event) else { return };
         if !pending.remove(&call_ref) {
             return;

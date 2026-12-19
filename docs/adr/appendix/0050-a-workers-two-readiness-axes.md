@@ -200,7 +200,8 @@ unchanged.
 
 ### 9. The worker's states
 
-- **NotReady**: not yet bootstrapped; OPTIONS `503`.
+- **NotReady**: not yet bootstrapped, or its bulk reclaim's first park pass
+  not ended (ADR-0055 §8); OPTIONS `503`.
 - **Ready**: accepting, unless a gating backend's breaker is open, which
   reports `new=refuse; cause=backend` and refuses new calls (ADR-0043 §10),
   or else the event-queue gate refuses, which reports `new=refuse;

@@ -18,6 +18,7 @@
 
 mod awake;
 mod backend_gate;
+mod bulk_reclaims;
 mod changelog;
 mod departed;
 mod discharged;
@@ -39,6 +40,7 @@ mod verdict_bounds;
 mod write_path;
 
 pub use awake::Awake;
+pub use bulk_reclaims::BulkReclaims;
 pub use changelog::{
     BacklogMarks, BodySource, Changelog, DeleteStated, FlowLiveness, Reach, RefMeta,
     DEFAULT_DEAD_PEER_TTL_MS,

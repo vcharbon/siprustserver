@@ -15,7 +15,10 @@
 //! [`ReplicationSupervisor`](super::ReplicationSupervisor): `all_bootstrapped`
 //! (every reachable peer's Reclaim flow re-hydrated) AND `all_current` (both
 //! flows of every reachable peer caught up: this node's own calls back, and
-//! the peer's calls it backs up). Both true ⇒ the node may serve.
+//! the peer's calls it backs up). Both true ⇒ the node may serve, once every
+//! bulk reclaim asked of its router has its park pass ended ([`BulkReclaims`]):
+//! until then it answers NotReady, so the proxy routes it nothing while its
+//! partition is parked and its reclaim writes reach the backup (ADR-0055 §8).
 //!
 //! ## Latch + Draining precedence
 //! Once the gate has *ever* opened, [`Readiness::state`] latches `Ready`
@@ -54,7 +57,7 @@ use tokio::sync::watch;
 use drain_window::DrainWindow;
 
 use super::backend_gate::BackendGate;
-use super::ReplicationSupervisor;
+use super::{BulkReclaims, ReplicationSupervisor};
 use crate::overload::EventQueueGate;
 
 /// The readiness states the OPTIONS responder self-reports.
@@ -242,6 +245,8 @@ pub struct Readiness {
     /// The process's boot generation the OPTIONS answer states
     /// (`X-Incarnation`, ADR-0050 §2).
     incarnation: u64,
+    /// The bulk reclaims asked of this node's router, and those parked.
+    reclaims: BulkReclaims,
 }
 
 impl Readiness {
@@ -262,6 +267,7 @@ impl Readiness {
                 node: observe::NodeScope::current(),
             }),
             incarnation: 0,
+            reclaims: BulkReclaims::default(),
         }
     }
 
@@ -279,6 +285,19 @@ impl Readiness {
     /// The process's boot generation.
     pub fn incarnation(&self) -> u64 {
         self.incarnation
+    }
+
+    /// This readiness, latching Ready only once every bulk reclaim
+    /// `reclaims` counts as asked has its park pass ended.
+    pub fn with_bulk_reclaims(mut self, reclaims: BulkReclaims) -> Self {
+        self.reclaims = reclaims;
+        self
+    }
+
+    /// The bulk reclaims this readiness waits on: the router counts there
+    /// each park pass that ends.
+    pub(crate) fn bulk_reclaims(&self) -> &BulkReclaims {
+        &self.reclaims
     }
 
     /// Mark the node Draining (SIGTERM). Terminal — never reverts.
@@ -456,14 +475,16 @@ impl Readiness {
         let settled = self.inner.source.membership_settled();
         let bootstrapped = self.inner.source.all_bootstrapped();
         let current = self.inner.source.all_current();
-        if settled && bootstrapped && current {
+        let parked = self.reclaims.all_parked();
+        if settled && bootstrapped && current && parked {
             // `swap`, not `store`: two probes racing the opening gate must
             // produce ONE transition line.
             if !self.inner.ready_latched.swap(true, Ordering::SeqCst) {
                 tracing::info!(
                     node = %self.inner.node,
                     state = "Ready",
-                    reason = "membership settled, every peer bootstrapped and current",
+                    reason = "membership settled, every peer bootstrapped and current, \
+                              every bulk reclaim parked",
                     "readiness transition"
                 );
             }
@@ -476,6 +497,7 @@ impl Readiness {
                 membership_settled = settled,
                 all_bootstrapped = bootstrapped,
                 all_current = current,
+                reclaims_parked = parked,
                 "readiness transition"
             );
         }

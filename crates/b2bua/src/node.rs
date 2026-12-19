@@ -222,7 +222,10 @@ impl B2buaCore {
                 );
                 // Pullers forward X11 fail-back commands to the router; wire the
                 // sink BEFORE `start` so the initial pullers carry it.
-                supervisor.set_repl_sink(RouterSink::new(repl_tx.clone(), state.takeover_probe()));
+                let reclaims = crate::repl::BulkReclaims::default();
+                let sink = RouterSink::new(repl_tx.clone(), state.takeover_probe())
+                    .with_bulk_reclaims(reclaims.clone());
+                supervisor.set_repl_sink(sink);
                 supervisor.set_capacity(capacity.clone());
                 supervisor.set_turn_probe(turn_probe.clone());
                 supervisor.set_peer_sip(setup.peer_sip.clone());
@@ -266,7 +269,8 @@ impl B2buaCore {
                 // rebooting node rebuilds from what it has pulled and keeps pulling.
 
                 let readiness = Readiness::new(Arc::new(supervisor.clone()))
-                    .with_incarnation(setup.incarnation_gen);
+                    .with_incarnation(setup.incarnation_gen)
+                    .with_bulk_reclaims(reclaims);
                 // The worker's own withdrawal from routing latches Draining
                 // whether or not SIGTERM has arrived (ADR-0031 D6). A watch, not
                 // a handle held by the supervisor: readiness already owns the
