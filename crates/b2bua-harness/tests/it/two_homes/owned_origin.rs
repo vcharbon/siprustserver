@@ -1,5 +1,5 @@
 //! The SDP origin this stack owns states each leg's home (RFC 4566 §5.2,
-//! ADR-0077 §2): with no relay anchoring the call, the `o=` address of a
+//! ADR-0080 §2): with no relay anchoring the call, the `o=` address of a
 //! description leaving on a leg is the host of that leg's Contact, so bob's
 //! offer names the south home and alice's answer the north one.
 

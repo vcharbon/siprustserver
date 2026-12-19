@@ -1,5 +1,5 @@
 //! A relay that keeps a packet it owes enters the media measure of the
-//! anchored call's run (ADR-0079 §11): the packet reached the relay with
+//! anchored call's run (ADR-0082 §11): the packet reached the relay with
 //! both legs settled and open toward the far party, and never left it.
 //! Under the product's measure one packet passes, its 20 ms shown, ten in
 //! a row pass, eleven fail by their ratio, and a whole stream kept fails

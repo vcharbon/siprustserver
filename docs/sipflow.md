@@ -94,7 +94,7 @@ their packets before the first exchange the capture shows answered there are not
 judged against the signalling, and they have no `after_answer_us`. Instants are
 microseconds after the group's `t0_us`. The
 payload is never in the document, nor its hash. The decisions are in
-[ADR-0074](adr/0074-a-captures-media-plane-is-decided-by-its-signalling.md).
+[ADR-0077](adr/0077-a-captures-media-plane-is-decided-by-its-signalling.md).
 
 The site's capture ladder draws each stream among the messages, on their time: a row per
 event (start, a later payload type, an RFC 4733 event, a gap, stop) from the sender's SIP

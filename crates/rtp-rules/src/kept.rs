@@ -1,5 +1,5 @@
 //! What became of the packets one flow brought to an element, in the order
-//! they reached it, as the measure reads it (ADR-0079 §11): the packets the
+//! they reached it, as the measure reads it (ADR-0082 §11): the packets the
 //! element owed and kept before the first it forwarded, a cut at the start;
 //! those after it, a loss in the middle; what reached it from the first it
 //! forwarded on; and the longest run of packets it kept with none forwarded

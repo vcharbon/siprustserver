@@ -100,8 +100,8 @@ impl Recording {
     }
 
     /// Record one datagram the caller knows REPEATS an earlier one, resolving
-    /// its `repeat_of` back-reference: the earliest datagram on `leg` with the
-    /// same bytes in the same direction.
+    /// its `repeat_of` back-reference: the earliest datagram on `leg` carrying
+    /// the same message in the same direction ([`Recording::first_seq_of`]).
     ///
     /// The caller decides that this is a repeat — the §17.2 seam classified an
     /// arrival, or the step emitted the ladder itself. Resolving WHICH datagram
@@ -120,11 +120,17 @@ impl Recording {
         self.push_entry(leg, Entry { dir, at_us, wire, step, note, repeat_of });
     }
 
-    /// The `seq` of the earliest datagram on `leg` with these bytes, in this
-    /// direction.
+    /// The `seq` of the earliest datagram on `leg`, in this direction, that is
+    /// the same message as `wire` ([`sip_message::sniff::same_message`]): a
+    /// copy whose sender reordered header fields of different names repeats
+    /// it all the same (RFC 3261 §7.3.1).
     pub fn first_seq_of(&self, leg: &str, dir: Dir, wire: &[u8]) -> Option<u64> {
         let log = self.log.lock().expect("the recording lock outlives its critical sections");
-        log.by_leg.get(leg)?.iter().find(|m| m.dir == dir && m.wire() == wire).map(|m| m.seq)
+        log.by_leg
+            .get(leg)?
+            .iter()
+            .find(|m| m.dir == dir && sip_message::sniff::same_message(m.wire(), wire))
+            .map(|m| m.seq)
     }
 
     fn push_entry(&self, leg: &str, entry: Entry<'_>) {

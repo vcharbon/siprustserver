@@ -1,8 +1,10 @@
 /**
  * What each leg's scripted actor received, and what it sent, one summary per
- * datagram, read off the run's recording: which step claimed it, its start line
- * and CSeq number and method, its instant, its From and Record-Route, and the subscription state,
- * sipfrag status and session origin it carries; and the one order across both
+ * datagram, read off the run's recording: which step claimed it, when it went
+ * on the wire, its start line and CSeq number and method, its From, To-tag,
+ * Contact and Record-Route, the Reason items, subscription state, sipfrag
+ * status and session origin it carries, a reliable provisional's RSeq and a
+ * PRACK's RAck (`./reliability.ts`); and the one order across both
  * directions a rule reads, a BYE ahead of the INVITE's final. The run-side
  * facts a rule reads beside a confrontation row, which states only the one
  * message it compares.
@@ -10,7 +12,8 @@
 import type { Bundle } from "@sip/contracts"
 import type { Reception } from "./classifier.js"
 import { items } from "./fold.js"
-import { bodyBytesOf, headersInOrderRaw, headerValuesOf, headText, startLineOf } from "./wire.js"
+import { rackOf, requiresReliability, responseNumberOf } from "./reliability.js"
+import { bodyBytesOf, headersInOrderRaw, headerValuesOf, headText, startLineOf, tagOf } from "./wire.js"
 
 const ORIGIN_LINE = /^o=[^\r\n]*/m
 const FRAG_STATUS = /^SIP\/2\.0\s+(\d{3})/
@@ -39,17 +42,30 @@ export const receptionOf = (message: Bundle.RecordedMessage): Reception | undefi
   const mediaType = (message.body?.content_type ?? "").split(";")[0]!.trim().toLowerCase()
   const frag = mediaType === "message/sipfrag" ? FRAG_STATUS.exec(text.trim()) : null
   const origin = ORIGIN_LINE.exec(text)?.[0]
+  const to = headerValuesOf(headers, "To")[0]
+  const toTag = to === undefined ? undefined : tagOf(to)
+  const contact = headerValuesOf(headers, "Contact")[0]?.trim()
+  const reason = items("reason", headerValuesOf(headers, "Reason"))
+  const reliable = start.kind === "response" && start.status > 100 && start.status < 200 &&
+    requiresReliability(headerValuesOf(headers, "Require"))
+  const rseq = reliable ? responseNumberOf(headerValuesOf(headers, "RSeq")[0] ?? "") : undefined
+  const rack = start.kind === "request" && start.method === "PRACK" ? rackOf(headerValuesOf(headers, "RAck")[0] ?? "") : undefined
   return {
+    atUs: message.at_us,
     ...(message.step === undefined ? {} : { step: message.step }),
     ...(start.kind === "request" ? { method: start.method } : { status: start.status }),
     cseqMethod,
     ...(cseq === undefined ? {} : { cseq }),
-    atUs: message.at_us,
     ...(state === undefined || state === "" ? {} : { subscriptionState: state }),
     ...(frag === null ? {} : { fragStatus: Number(frag[1]) }),
     ...(origin === undefined ? {} : { origin }),
     ...(from === undefined || from === "" ? {} : { from }),
-    ...(recordRoute.length === 0 ? {} : { recordRoute })
+    ...(recordRoute.length === 0 ? {} : { recordRoute }),
+    ...(toTag === undefined ? {} : { toTag }),
+    ...(contact === undefined || contact === "" ? {} : { contact }),
+    ...(reason.length === 0 ? {} : { reason }),
+    ...(rseq === undefined ? {} : { rseq }),
+    ...(rack === undefined ? {} : { rack })
   }
 }
 

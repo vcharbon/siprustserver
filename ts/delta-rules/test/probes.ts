@@ -17,6 +17,7 @@ export const headerProbe = (over: Partial<Probe.HeaderProbe>): Probe.Probe => ({
   inbound: false,
   inboundValues: [],
   driven: undefined,
+  inRelayInput: [],
   bodiless: false,
   inReplayedParts: [],
   inAnsweredRequest: [],

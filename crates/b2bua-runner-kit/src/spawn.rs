@@ -1,7 +1,7 @@
 //! [`RunnerBase::spawn`]: the core started on a configuration checked whole,
 //! under the process's poll watchdog (ADR-0057 §6), on the first home's
 //! endpoint, or on one endpoint per home where further homes are bound
-//! (ADR-0077); with the `media` feature, `RunnerBase::spawn_anchored` gives it
+//! (ADR-0080); with the `media` feature, `RunnerBase::spawn_anchored` gives it
 //! the runner's media relay.
 
 use std::sync::Arc;

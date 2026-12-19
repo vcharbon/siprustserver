@@ -196,6 +196,15 @@
       "relayed": 0,
       "buckets": {}
     },
+    "mid-dialog-remote-target": {
+      "hits": 0,
+      "documents": 0,
+      "occasions": 2,
+      "decided": 2,
+      "by_role": {},
+      "relayed": 0,
+      "buckets": {}
+    },
     "mid-dialog-tags": {
       "hits": 0,
       "documents": 0,

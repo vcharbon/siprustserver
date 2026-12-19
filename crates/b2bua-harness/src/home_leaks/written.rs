@@ -1,4 +1,4 @@
-//! What the parties of a call wrote to the node (ADR-0077 §2): the header
+//! What the parties of a call wrote to the node (ADR-0080 §2): the header
 //! lines each party originated in what it sent a home, and the Request-URIs
 //! and Refer-To URIs it stated, each kept with the call it belongs to and the
 //! place in the trace it was sent at. No Via line is a party's, nor what a

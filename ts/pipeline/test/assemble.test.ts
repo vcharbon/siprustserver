@@ -49,11 +49,10 @@ describe("a document assembled under the neutral policy", () => {
     expect(Pivot.decodePivotSync(JSON.parse(Pivot.emitPivot(pivot)) as unknown)).toEqual(pivot)
   })
 
-  it("states nothing it was not told: no family, no lanes, no declared failure", () => {
+  it("states nothing it was not told: no family, no lanes, no cause", () => {
     const { pivot } = built(neutralPolicy)
     expect(pivot.case.family).toBe(UNCLASSIFIED)
     expect(pivot.case.lanes).toEqual({})
-    expect(pivot.must_fail).toBeUndefined()
     expect(pivot.calls[0]!.relay18x).toBeUndefined()
     expect(pivot.calls[0]!.attempts.every((a) => a.cause === undefined)).toBe(true)
   })
@@ -180,26 +179,19 @@ describe("deciding a whole capture", () => {
   const rulesOf = (refusals: ReadonlyArray<Refusal>): ReadonlyArray<CaseRule> =>
     refusals.map((r) => ({
       id: r.reason,
-      subject: r.reason.startsWith("sut-") ? "sut" : "scope",
+      subject: "scope",
       disposition: r.disposition,
       why: `${r.reason} as the canned case states it`,
-      refuses: () => ({
-        line: r.line,
-        ...(r.charged === undefined ? {} : { charged: r.charged })
-      })
+      refuses: () => ({ line: r.line })
     }))
 
-  const decide = (
-    refusals: ReadonlyArray<Refusal>,
-    declare = neutralPolicy.declare,
-    quarantine = false
-  ) =>
+  const decide = (refusals: ReadonlyArray<Refusal>, quarantine = false) =>
     decideCases({
       ...raceCapture(),
       capture: CAPTURE,
       specs: [SPEC],
       sut: sutSet(),
-      policy: policyWith({ derives: derivesOnePrefix, refuse: rulesOf(refusals), declare }),
+      policy: policyWith({ derives: derivesOnePrefix, refuse: rulesOf(refusals) }),
       quarantine
     })
 
@@ -209,7 +201,7 @@ describe("deciding a whole capture", () => {
     expect(out.outcomes[0]!.built).toBeDefined()
   })
 
-  it("never assembles a case refused on a rule no declaration can answer", () => {
+  it("never assembles a case refused before assembly", () => {
     const refusal: Refusal = {
       caseId: SPEC.id,
       capture: CAPTURE,
@@ -220,36 +212,6 @@ describe("deciding a whole capture", () => {
     const out = decide([refusal])
     expect(out.outcomes[0]!.built).toBeUndefined()
     expect(out.refused).toEqual([refusal])
-  })
-
-  it("withdraws a deferred refusal where the document declares every charged hit", () => {
-    const charged = {
-      rule: "no-ack-to-dialog-creating-2xx",
-      callId: "1-caller-leg-call-id",
-      emitter: "10.0.0.1:5060",
-      leg: 1
-    }
-    const out = decide(
-      [
-        {
-          caseId: SPEC.id,
-          capture: CAPTURE,
-          reason: "sut-violates:no-ack-to-dialog-creating-2xx",
-          line: "refused unless declared",
-          disposition: "defers",
-          charged: [charged]
-        }
-      ],
-      () => ({
-        entries: [
-          { failure: "unexpected-ack", step: "s1", derived_from: "no-ack-to-dialog-creating-2xx" }
-        ],
-        flags: [],
-        coverage: [{ ...charged, anchor: "s1" }]
-      })
-    )
-    expect(out.refused).toEqual([])
-    expect(out.outcomes[0]!.built?.pivot.must_fail).toHaveLength(1)
   })
 
   it("carries no quarantined document unless the caller asked for one", () => {
@@ -273,7 +235,7 @@ describe("deciding a whole capture", () => {
       disposition: "refuses",
       line: "refused: the mechanism is out of scope"
     }
-    const out = decide([refusal], neutralPolicy.declare, true)
+    const out = decide([refusal], true)
     // The refusal STANDS: quarantine falsifies a rule, it never moves the corpus.
     expect(out.refused).toEqual([refusal])
     expect(out.outcomes[0]!.built).toBeUndefined()
@@ -281,23 +243,22 @@ describe("deciding a whole capture", () => {
   })
 
   it("quarantines the document a POST-document refusal was decided on", () => {
-    const refusal: Refusal = {
-      caseId: SPEC.id,
-      capture: CAPTURE,
-      reason: "sut-violates:no-ack-to-dialog-creating-2xx",
-      line: "refused unless declared",
-      disposition: "defers",
-      charged: [
-        {
-          rule: "no-ack-to-dialog-creating-2xx",
-          callId: "1-caller-leg-call-id",
-          emitter: "10.0.0.1:5060",
-          leg: 1
-        }
-      ]
+    const partial: DocumentRule = {
+      id: "scope-partial-exchange",
+      subject: "scope",
+      disposition: "refuses",
+      why: "the vantage holds part of an exchange",
+      refuses: (input) => ({ line: `${input.caseId}: part of an exchange` })
     }
-    const out = decide([refusal], neutralPolicy.declare, true)
-    expect(out.refused).toHaveLength(1)
+    const out = decideCases({
+      ...raceCapture(),
+      capture: CAPTURE,
+      specs: [SPEC],
+      sut: sutSet(),
+      policy: policyWith({ derives: derivesOnePrefix, refuseOnDocument: [partial] }),
+      quarantine: true
+    })
+    expect(out.refused.map((r) => r.reason)).toEqual(["scope-partial-exchange"])
     expect(out.outcomes[0]!.built).toBeUndefined()
     // The same bytes the generated case would have carried, not a second build.
     expect(out.outcomes[0]!.quarantined?.pivot).toEqual(built().pivot)
@@ -366,7 +327,7 @@ describe("deciding a whole capture", () => {
       disposition: "untrusted",
       line: "refused: the capture's order of the call cannot be trusted"
     }
-    const out = decide([refusal], neutralPolicy.declare, true)
+    const out = decide([refusal], true)
     expect(out.refused).toEqual([refusal])
     expect(out.outcomes[0]!.built).toBeUndefined()
     expect(out.outcomes[0]!.quarantined).toBeUndefined()
@@ -374,112 +335,9 @@ describe("deciding a whole capture", () => {
   })
 
   it("quarantines nothing for a case nothing refused", () => {
-    const out = decide([], neutralPolicy.declare, true)
+    const out = decide([], true)
     expect(out.outcomes[0]!.built).toBeDefined()
     expect(out.outcomes[0]!.quarantined).toBeUndefined()
-  })
-
-  it("keeps the refusal standing where a charged hit anchors on nothing", () => {
-    const charged = {
-      rule: "no-ack-to-dialog-creating-2xx",
-      callId: "1-caller-leg-call-id",
-      emitter: "10.0.0.1:5060",
-      leg: 1
-    }
-    const out = decide(
-      [
-        {
-          caseId: SPEC.id,
-          capture: CAPTURE,
-          reason: "sut-violates:no-ack-to-dialog-creating-2xx",
-          line: "refused unless declared",
-          disposition: "defers",
-          charged: [charged]
-        }
-      ],
-      () => ({
-        entries: [],
-        flags: [],
-        coverage: [{ ...charged, refusal: "no step carries that 2xx at this vantage" }]
-      })
-    )
-    expect(out.refused).toHaveLength(1)
-    expect(out.outcomes[0]!.built).toBeUndefined()
-  })
-
-  /** A deferral no declaration anchors: it stands wherever it is the only refusal. */
-  const unanchored = {
-    rule: "no-ack-to-dialog-creating-2xx",
-    callId: "1-caller-leg-call-id",
-    emitter: "10.0.0.1:5060",
-    leg: 1
-  }
-  const deferral: Refusal = {
-    caseId: SPEC.id,
-    capture: CAPTURE,
-    reason: "sut-violates:no-ack-to-dialog-creating-2xx",
-    line: "refused unless declared",
-    disposition: "defers",
-    charged: [unanchored]
-  }
-  const declaresNothing = () => ({
-    entries: [],
-    flags: [],
-    coverage: [{ ...unanchored, refusal: "no step carries that 2xx at this vantage" }]
-  })
-
-  it("records no deferred refusal beside a refusal no declaration can answer", () => {
-    const refusal: Refusal = {
-      caseId: SPEC.id,
-      capture: CAPTURE,
-      reason: "scope-mechanism-not-statable",
-      disposition: "refuses",
-      line: "refused: the mechanism is out of scope"
-    }
-    const out = decide([deferral, refusal], declaresNothing)
-    expect(out.outcomes[0]!.built).toBeUndefined()
-    expect(out.refused.map((r) => r.reason)).toEqual(["scope-mechanism-not-statable"])
-  })
-
-  it("records no deferred refusal beside an untrusted one, and quarantines nothing", () => {
-    const refusal: Refusal = {
-      caseId: SPEC.id,
-      capture: CAPTURE,
-      reason: "scope-order-untrusted",
-      disposition: "untrusted",
-      line: "refused: the capture's order of the call cannot be trusted"
-    }
-    const out = decide([deferral, refusal], declaresNothing, true)
-    expect(out.refused.map((r) => r.reason)).toEqual(["scope-order-untrusted"])
-    expect(out.outcomes[0]!.quarantined).toBeUndefined()
-    expect(out.outcomes[0]!.quarantineError).toBe(refusal.line)
-  })
-
-  it("keeps a deferral the document evaluated beside a refusal the document states", () => {
-    const partial: DocumentRule = {
-      id: "scope-partial-exchange",
-      subject: "scope",
-      disposition: "refuses",
-      why: "the vantage holds part of an exchange",
-      refuses: (input) => ({ line: `${input.caseId}: part of an exchange` })
-    }
-    const out = decideCases({
-      ...raceCapture(),
-      capture: CAPTURE,
-      specs: [SPEC],
-      sut: sutSet(),
-      policy: policyWith({
-        derives: derivesOnePrefix,
-        refuse: rulesOf([deferral]),
-        declare: declaresNothing,
-        refuseOnDocument: [partial]
-      })
-    })
-    expect(out.outcomes[0]!.built).toBeUndefined()
-    expect(out.refused.map((r) => r.reason)).toEqual([
-      "sut-violates:no-ack-to-dialog-creating-2xx",
-      "scope-partial-exchange"
-    ])
   })
 })
 

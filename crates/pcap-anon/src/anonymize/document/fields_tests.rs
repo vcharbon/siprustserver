@@ -77,6 +77,7 @@ const FIELDS: &[(&str, Treatment)] = &[
     ("legs[].msgs[].body.parts[].content_type", Stripped),
     ("legs[].msgs[].body.parts[].headers[].name", Stripped),
     ("legs[].msgs[].body.parts[].headers[].value", Stripped),
+    ("legs[].msgs[].body_unreadable", Stripped),
     ("legs[].msgs[].headers[].name", Stripped),
     ("legs[].msgs[].headers[].value", Stripped),
     ("legs[].msgs[].headers[].wire", Stripped),

@@ -114,3 +114,34 @@ async fn any_final_to_the_ping_starts_the_hold() {
     assert!(bye_opens(&call, Some(405)), "a non-2xx final opens the hold too");
     h.finish().await;
 }
+
+/// A callee whose `options` answer is a refusal refuses the ping with it: a
+/// `405` names the methods it takes in `Allow`, `OPTIONS` not among them
+/// (RFC 3261 §21.4.6), and the call still ends on the caller's BYE.
+#[tokio::test(start_paused = true)]
+async fn a_callee_refusing_options_answers_the_ping_with_its_refusal() {
+    let h = Harness::new("actor-long-call-ping-refused");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Corr", "t");
+    env.long_hold = Duration::from_millis(100);
+    let mut call = LongCall.build(&env).expect("built");
+    let callee = call.actors.iter_mut().find(|a| a.role == "bob").expect("bob");
+    callee.answers.options = answers::OptionsReply::Refused(405);
+
+    let verdict = run_built_actor_call(call, &env, &CallCtx::new()).await;
+    assert_eq!(verdict.branch(), Some("answered"), "{verdict:?}");
+    let entries = h.wire_entries();
+    let refusal = entries.iter().find_map(|e| match CustomParser::new().parse(&e.raw).ok()? {
+        SipMessage::Response(r) if r.cseq().method() == "OPTIONS" => Some(e.raw.clone()),
+        _ => None,
+    });
+    let refusal = String::from_utf8_lossy(&refusal.expect("bob answered the ping")).to_string();
+    assert!(refusal.starts_with("SIP/2.0 405 "), "{refusal}");
+    let allow = refusal.lines().find(|l| l.starts_with("Allow:")).expect("a 405 states Allow");
+    assert!(!allow.contains("OPTIONS"), "{allow}");
+    for answered in ["NOTIFY", "MESSAGE"] {
+        assert!(allow.contains(answered), "{answered}, which it answers 200: {allow}");
+    }
+    h.finish().await;
+}

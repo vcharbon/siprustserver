@@ -1,6 +1,6 @@
 //! A call's media as the flows document carries it: its streams with their
 //! figures, read with a gap past [`DOCUMENT_GAP_MS`], and the media rules'
-//! screening of each (ADR-0074 §7).
+//! screening of each (ADR-0077 §7).
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,5 +1,5 @@
 //! The leg a teardown carries forward (`OutboundSipEffect::from_leg`,
-//! ADR-0075): the leg whose BYE or failure the minted message carries to
+//! ADR-0078): the leg whose BYE or failure the minted message carries to
 //! another leg, a BYE held behind an ACK included.
 
 use super::fixtures::*;

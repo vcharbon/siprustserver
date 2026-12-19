@@ -44,6 +44,7 @@ fn reject_drift_plan(
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],

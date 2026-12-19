@@ -145,13 +145,13 @@ fn a_reliable_provisional_the_uac_never_pracked_is_flagged() {
         recv(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), BOB, 1),
         sent(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), BOB, 2),
     ];
-    assert!(live(RuleId::UnackedReliableProvisional).check(&pracked).is_empty());
+    assert!(live_arm(RuleId::UnackedReliableProvisional, false).check(&pracked).is_empty());
 
     let unpracked = vec![
         sent(SUT, invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false), BOB, 0),
         recv(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), BOB, 1),
     ];
-    let out = live(RuleId::UnackedReliableProvisional).check(&unpracked);
+    let out = live_arm(RuleId::UnackedReliableProvisional, false).check(&unpracked);
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(out[0].1.contains("MUST-021"), "{}", out[0].1);
 
@@ -159,14 +159,12 @@ fn a_reliable_provisional_the_uac_never_pracked_is_flagged() {
     // whose INVITE this vantage never carried settles nothing.
     let unwitnessed =
         vec![recv(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), BOB, 0)];
-    assert!(live(RuleId::UnackedReliableProvisional).check(&unwitnessed).is_empty());
+    assert!(live_arm(RuleId::UnackedReliableProvisional, false).check(&unwitnessed).is_empty());
 }
 
-/// RFC 3262 §4 live: a reliable 180 the SUT takes after its own CANCEL,
-/// the 487 two seconds later, is owed its PRACK — the CANCEL ends nothing.
-#[test]
-fn a_reliable_provisional_after_the_cancel_still_owes_its_prack() {
-    let cancel = format!(
+/// The CANCEL of the INVITE `invite_3262` opens.
+fn cancel_3262() -> Vec<u8> {
+    format!(
         "CANCEL {B} SIP/2.0\r\n\
              Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-i\r\n\
              From: <{A}>;tag=at\r\n\
@@ -175,16 +173,63 @@ fn a_reliable_provisional_after_the_cancel_still_owes_its_prack() {
              CSeq: 1 CANCEL\r\n\
              Max-Forwards: 70\r\nContent-Length: 0\r\n\r\n"
     )
-    .into_bytes();
-    let events = vec![
+    .into_bytes()
+}
+
+/// Whether each `unacked-reliable-provisional` finding over `events` is
+/// advisory, in report order.
+fn unacked_advisory(events: &[Stamped<SignalingNetworkEvent>]) -> Vec<bool> {
+    evaluate_rfc_findings(events)
+        .into_iter()
+        .filter(|f| f.rule == "unacked-reliable-provisional")
+        .map(|f| f.advisory)
+        .collect()
+}
+
+/// The SUT's INVITE and CANCEL toward bob at 0 and 50 ms, then bob's reliable
+/// 180 at `provisional_ms` and its final `status` at `final_ms`, at the
+/// SUT's own lane.
+fn cancelled_ringing(
+    provisional_ms: u64,
+    status: u16,
+    final_ms: u64,
+) -> Vec<Stamped<SignalingNetworkEvent>> {
+    let mut events = vec![
         sent(SUT, invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false), BOB, 0),
-        sent(SUT, cancel, BOB, 50),
-        recv(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), BOB, 100),
-        recv(SUT, inv_resp_3262(487, "z9hG4bK-i", "", false), BOB, 2_100),
+        sent(SUT, cancel_3262(), BOB, 50),
+        recv(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), BOB, provisional_ms),
+        recv(SUT, inv_resp_3262(status, "z9hG4bK-i", "", false), BOB, final_ms),
     ];
-    let out = live(RuleId::UnackedReliableProvisional).check(&events);
-    assert_eq!(out.len(), 1, "{out:?}");
-    assert!(out[0].1.contains("MUST-021"), "{}", out[0].1);
+    events.sort_by_key(|e| e.seq);
+    events
+}
+
+/// RFC 3262 §4 asks the PRACK of a reliable provisional the SUT took after its
+/// own CANCEL left; RFC 3261 §9.1 has that CANCEL end the INVITE, and a
+/// non-2xx final within 64·T1 of it shows it did. The charge is advisory, read
+/// at the SUT's lane and at the callee's alone (the CANCEL timed at its
+/// arrival there, the provisional at its departure).
+#[test]
+fn a_reliable_provisional_after_the_own_cancel_is_advisory_when_a_non_2xx_follows() {
+    let at_bob = vec![
+        recv(BOB, invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false), SUT, 0),
+        recv(BOB, cancel_3262(), SUT, 50),
+        sent(BOB, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), SUT, 100),
+        sent(BOB, inv_resp_3262(487, "z9hG4bK-i", "", false), SUT, 2_100),
+    ];
+    assert_eq!(
+        (unacked_advisory(&cancelled_ringing(100, 487, 2_100)), unacked_advisory(&at_bob)),
+        (vec![true], vec![true])
+    );
+}
+
+/// The neighbours that still gate: the provisional before the CANCEL, a 2xx
+/// winning over it, a final later than 64·T1 after it.
+#[test]
+fn a_reliable_provisional_owed_its_prack_beside_a_cancel_still_gates() {
+    assert_eq!(unacked_advisory(&cancelled_ringing(20, 487, 2_100)), [false]);
+    assert_eq!(unacked_advisory(&cancelled_ringing(100, 200, 300)), [false]);
+    assert_eq!(unacked_advisory(&cancelled_ringing(100, 487, 32_100)), [false]);
 }
 
 #[test]

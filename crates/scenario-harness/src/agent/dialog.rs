@@ -26,8 +26,10 @@ use super::Agent;
 
 mod fallible;
 mod in_dialog_txn;
+mod stray;
 
 pub use in_dialog_txn::InDialogTxn;
+pub use stray::{StrayAim, StrayMethod};
 
 /// A confirmed dialog. In-dialog requests auto-increment CSeq and route to the
 /// remote target. `Clone` so the load driver can snapshot it into its teardown

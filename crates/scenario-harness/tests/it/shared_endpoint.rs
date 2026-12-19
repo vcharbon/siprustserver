@@ -49,6 +49,7 @@ fn loopback_actors(peer: &Agent, as_ua: &Agent, teardown: impl Fn() -> Barrier) 
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         },
         // The AS's receiving half: owns the leg addressed to the AS user-part.
@@ -64,6 +65,7 @@ fn loopback_actors(peer: &Agent, as_ua: &Agent, teardown: impl Fn() -> Barrier) 
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: Some(ClaimRule::RuriUser("as".into())),
         },
         // The AS's re-originating half: once the inbound leg rings, it places
@@ -88,6 +90,7 @@ fn loopback_actors(peer: &Agent, as_ua: &Agent, teardown: impl Fn() -> Barrier) 
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         },
         // The peer's receiving half: owns the loopback leg by its R-URI user.
@@ -103,6 +106,7 @@ fn loopback_actors(peer: &Agent, as_ua: &Agent, teardown: impl Fn() -> Barrier) 
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: Some(ClaimRule::RuriUser("peer".into())),
         },
     ]

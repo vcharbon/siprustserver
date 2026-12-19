@@ -1,6 +1,6 @@
 /**
  * A call's media in the flows document, mirroring `sip_pcap::doc::media`
- * (ADR-0074 §7): one entry per RTP stream, its figures and its screening by
+ * (ADR-0077 §7): one entry per RTP stream, its figures and its screening by
  * the media rules, never the payload and no payload hash. Every instant is in
  * microseconds after the group's `t0_us`, negative before it.
  *

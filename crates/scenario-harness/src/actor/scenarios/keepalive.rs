@@ -70,6 +70,7 @@ impl ActorScenario for OptionsHold {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -88,6 +89,7 @@ impl ActorScenario for OptionsHold {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ];
@@ -100,7 +102,6 @@ impl ActorScenario for OptionsHold {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -156,6 +157,7 @@ impl ActorScenario for LongCall {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -174,6 +176,7 @@ impl ActorScenario for LongCall {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ];
@@ -186,7 +189,6 @@ impl ActorScenario for LongCall {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,

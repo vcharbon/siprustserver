@@ -68,6 +68,9 @@ const migrate = Command.make("migrate", {}, () =>
     )
     if (outcome === undefined) return
     if (outcome.created) yield* Console.log(`[store] created database ${outcome.database}`)
+    for (const { earlier, now } of outcome.renumbered) {
+      yield* Console.log(`[store] ${earlier} is ${now} now: recorded under ${earlier}, applied again under ${now}`)
+    }
     yield* Console.log(appliedLine(outcome.applied))
     const stated = yield* populationStated(process.env[LAB.variables.environment] || "siprig").pipe(Effect.provide(Client.layerFromUrl(url)))
     if (stated !== undefined) yield* Console.log(`[store] current population: env ${stated.env}, every branch`)

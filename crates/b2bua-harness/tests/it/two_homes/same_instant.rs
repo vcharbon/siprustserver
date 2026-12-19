@@ -4,7 +4,7 @@
 //! resident, and is then judged on its home as the gate judges it once the
 //! call is resident: refused 500 as an identity in use from the south home,
 //! bare, whether it states her CSeq or the next (RFC 3261 §8.2.2.2,
-//! ADR-0077 §4).
+//! ADR-0080 §4).
 
 use std::net::SocketAddr;
 use std::time::Duration;

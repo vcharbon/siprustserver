@@ -403,9 +403,20 @@ is a difference the lane's `[differences]` states its system has, §11; its deta
 difference and its reason). An expected failure a case declares is a `pass` of the line that
 expected it.
 
+An answer `not-checked` is a check the cell's lane states it does not make (its `[not_checked]`,
+§11): the line's message is the lane's reason, whatever its source answered, and the base adds
+the line, source `lane`, where no source wrote it, in each scope the check's lines stand in (a
+cell, and a batch or a job where a collector of that scope answers it, a pre-check and a
+scope-only collector on their scope alone), so the details list every check left out. A job
+line is `not-checked` where every lane of its collector's instance states it. It never decides
+the cell nor refuses a scope: a cell whose other lines pass is `pass`, JUnit passed. A
+collector or judge whose every line the lane does not check is not planned there, a `required`
+one included, and a claim of it is answered by that line, never *not requested*. Only the
+declaration does this: a source the lane names that cannot be read stays `not checkable`.
+
 A cell that ran:
 
-| Its lines, informative, waived and stated ones aside | Final status | JUnit |
+| Its lines, informative, waived, stated and not-checked ones aside | Final status | JUnit |
 |---|---|---|
 | all `pass`, a `stated` failure beside them | `pass, with stated differences` | passed |
 | all `pass` | `pass` | passed |
@@ -553,6 +564,8 @@ reason = "…"
 [media]                        # a hosted lane whose target carries media: how its media is judged
 judged_by = "packets"          # packets | audio
 # playout_depth_ms = 120        # under audio alone: the listener's playout buffer
+[not_checked]                  # the checks this lane does not make, each with its reason
+call-records = "this lab keeps no call record"
 [parts]
 records-store = "lab-a"        # targets/records-store/lab-a.toml
 [tags]
@@ -706,13 +719,13 @@ base's hosted lane:
   there by its own configuration: the cell's lane block states `routes_itself`, and no dial
   carries `X-Api-Call`. With ports the OS places, every dial carries it, the one routing datum
   such a system can read; so does every dial of a lane naming the `b2bua-runner` part, the
-  base's runner started by hand, which routes on the header. Where the pack's `call-records`
-  collector is not wired on it, no cell's call records are judged: each judged cell holds an
-  informative `call-records` line, not checkable, saying why (`not requested: the lane states
-  no record source` where it names no record file, `… the lane states a record source and
-  excludes the call-records collector` where it names one, `… the rig path defines no
-  call-records collector`), which decides nothing, and a pack marking that collector
-  `required` does not refuse the lane's batch for it.
+  base's runner started by hand, which routes on the header. A system whose call records or
+  gauges the rig does not read is stated in the lane's `[not_checked]` as any lane states the
+  checks it does not make (§8): `call-records = "<reason>"`, `cleanup = "<reason>"`. Each
+  cell's line of such a check reads `not-checked` with that reason and decides nothing, and a
+  pack marking the `call-records` collector `required` does not refuse the lane's batch for it;
+  a standing lane that leaves the collector unwired and states nothing is refused as a managed
+  one is.
 - **Probes** its system before any call: where its ingress, or its called side where apart, is
   an address of this host and nothing is bound there, the batch is refused naming the address
   and the lane's `up`. An address is this host's as the loopback preflight decides it: a
@@ -818,6 +831,15 @@ serves the backend or the lane is simulated, `routing-visible` where it also rel
 `real-clock` or `paused-clock`), from its parts, and `operation:<name>` for each name its
 `[operations]` binds. A binding to an operation the path does not define, or whose `needs` the
 lane's parts lack, refuses the lane.
+
+`[not_checked]` names verification lines, each with a non-empty reason, that read `not-checked`
+on the lane's cells and batches (§8). A name is one a collector or judge of the path answers,
+or one the pack's lanes answer in process that its replay neither runs nor charges on such a
+lane (the pack's lane reading states them; the plain replay binary runs its `cleanup` on every
+lane and states none). The lane is refused, naming the file and `not_checked.<name>`,
+for any other name and for `call`, `rfc-audit` and the base's own lines (`run`,
+`reclassifier`, `end-gate`, `input`). Unlike `[collectors] exclude`, it may name a `required`
+collector or pre-check: the lane says so, and the details show it.
 
 ## 13. The registration seam
 

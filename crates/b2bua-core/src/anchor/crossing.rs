@@ -2,48 +2,44 @@
 //! facing the leg it leaves on, and what its author states noted for that
 //! author's side ([`sip_message::anchored_stream`], [`super::exchange`]).
 
-use std::ops::Range;
-
 use call::{Call, DialogId, Leg};
 use sip_message::{anchor_description, anchored_stream, Bytes};
 
 use super::{anchor_of, facing, session_owed, set_anchor, EarlyKey, Statement};
 use crate::effects::{OutboundBody, OutboundSipEffect};
-use crate::rules::relay::{Author, Carried};
+use crate::rules::relay::{description_in, Author, Carried, Leaving};
 
-/// `body`, holding a description at `description` written by `author`, as it
-/// leaves on `leg_id` of an anchored `call` inside its dialog `dialog`, with
-/// where `body` then holds the description: moved onto the side facing
-/// `leg_id`, the author's side noting what a peer author states. A
-/// description outside any exchange, a body holding none, and a call
-/// carrying no anchor leave as they are.
+/// `leaving`, its session description written by `author`, as it leaves on
+/// `leg_id` of an anchored `call` inside its dialog `dialog`: that
+/// description moved onto the side facing `leg_id`, in the body's place for
+/// it ([`sip_message::DescriptionAt::restated`]), the author's side noting
+/// what a peer author states. A description outside any exchange, a body
+/// holding none, a body the restatement refuses and a call carrying no
+/// anchor leave as they are.
 pub fn anchor_on_leg(
     call: &mut Call,
     leg_id: &str,
     dialog: Option<&DialogId>,
     author: Author<'_>,
     carried: Carried,
-    body: Vec<u8>,
-    description: Option<Range<usize>>,
-) -> (Vec<u8>, Option<Range<usize>>) {
-    let Some(range) = description.clone().filter(|_| carried != Carried::Outside) else {
-        return (body, description);
+    leaving: Leaving,
+) -> Leaving {
+    let at = description_in(&leaving.body, leaving.content_type.as_ref(), &leaving.headers);
+    let Some(at) = at.filter(|_| carried != Carried::Outside) else {
+        return leaving;
     };
     let early = match author {
         Author::Leg(from) => spoken_in(call, from, leg_id, dialog),
         Author::Stack => None,
     };
-    let moved =
-        body.get(range.clone()).and_then(|sdp| anchored(call, leg_id, author, early, carried, sdp));
-    let Some(moved) = moved else {
-        return (body, description);
-    };
-    let mut joined = Vec::with_capacity(body.len().saturating_sub(range.len()) + moved.len());
-    joined.extend(body.iter().take(range.start));
-    joined.extend_from_slice(&moved);
-    joined.extend(body.iter().skip(range.end));
-    let at = range.start..range.start.saturating_add(moved.len());
-    (joined, Some(at))
+    let moved = leaving
+        .body
+        .get(at.range())
+        .and_then(|sdp| anchored(call, leg_id, author, early, carried, sdp));
+    match moved.map(|moved| at.restated(&leaving.body, &moved)) {
+        Some(Ok(body)) => Leaving { body, ..leaving },
+        _ => leaving,
+    }
 }
 
 /// The INVITE `effect` dials on `leg` of an anchored `call`, its

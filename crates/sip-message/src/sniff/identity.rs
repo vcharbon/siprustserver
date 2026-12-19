@@ -5,9 +5,9 @@
 //! bytes need be UTF-8 (a field the datagram lacks, or holds in bytes that
 //! are not UTF-8, is `None`), so a start line that is not UTF-8 leaves the
 //! method and status `None` and the headers still read. Every reader of a
-//! datagram's transaction and dialog keys (Call-ID, CSeq, top Via branch, To
-//! tag, RSeq/RAck) can share one identity instead of scanning the datagram
-//! again.
+//! datagram's transaction and dialog keys (Call-ID, CSeq, top Via branch,
+//! From and To tags, RSeq/RAck) can share one identity instead of scanning the
+//! datagram again.
 
 /// The identity fields of one datagram.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,6 +31,8 @@ pub struct Identity<'a> {
     /// The RAck CSeq-num of a PRACK: the CSeq of the request whose
     /// provisional it acknowledges (RFC 3262 §7.2).
     pub rack_cseq: Option<u32>,
+    /// The From `tag` parameter.
+    pub from_tag: Option<&'a str>,
     /// The To `tag` parameter.
     pub to_tag: Option<&'a str>,
     /// The `branch` parameter of the top Via (RFC 3261 §17 transaction key),
@@ -40,11 +42,13 @@ pub struct Identity<'a> {
 
 /// The identity of `raw`. The header block ends at its first empty line;
 /// header names match case-insensitively, compact forms included (`i`, `t`,
-/// `v`).
+/// `v`), and a row folded onto further lines reads whole (RFC 3261 §7.3.1).
 pub fn identity(raw: &[u8]) -> Identity<'_> {
-    let mut lines = raw.split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l));
+    let start_end = raw.iter().position(|&b| b == b'\n').unwrap_or(raw.len());
+    let start = raw.get(..start_end).unwrap_or_default();
+    let start = start.strip_suffix(b"\r").unwrap_or(start);
+    let head = raw.get(start_end + 1..).unwrap_or_default();
     let mut id = Identity::default();
-    let Some(start) = lines.next() else { return id };
     if let Ok(start) = std::str::from_utf8(start) {
         let mut words = start.split_ascii_whitespace();
         let first = words.next();
@@ -57,12 +61,10 @@ pub fn identity(raw: &[u8]) -> Identity<'_> {
     }
     let provisional = id.status.is_some_and(|s| (101..200).contains(&s));
     let prack = id.method == Some("PRACK");
-    let (mut cseq, mut rseq, mut rack, mut to, mut via) = (false, false, false, false, false);
-    for line in lines {
-        if line.is_empty() {
-            break;
-        }
-        let Some(colon) = line.iter().position(|&b| b == b':') else { continue };
+    let (mut cseq, mut rseq, mut rack) = (false, false, false);
+    let (mut from, mut to, mut via) = (false, false, false);
+    each_row(head, |line| {
+        let Some(colon) = line.iter().position(|&b| b == b':') else { return };
         let name = trim(line.get(..colon).unwrap_or_default());
         let value = trim(line.get(colon + 1..).unwrap_or_default());
         let is = |names: &[&[u8]]| names.iter().any(|n| name.eq_ignore_ascii_case(n));
@@ -84,6 +86,9 @@ pub fn identity(raw: &[u8]) -> Identity<'_> {
             let mut words = words(value);
             id.rack_rseq = words.next().and_then(number);
             id.rack_cseq = words.next().and_then(number);
+        } else if !from && is(&[b"from", b"f"]) {
+            from = true;
+            id.from_tag = tag(value);
         } else if !to && is(&[b"to", b"t"]) {
             to = true;
             id.to_tag = tag(value);
@@ -91,8 +96,38 @@ pub fn identity(raw: &[u8]) -> Identity<'_> {
             via = true;
             id.branch = branch_of(value);
         }
-    }
+    });
     id
+}
+
+/// Each header row of `head` to `f`, up to its first empty line: a row is the
+/// slice of `head` from its line to the end of the last line folded onto it
+/// (a line starting with SP or HTAB), its final line end left out.
+fn each_row<'a>(head: &'a [u8], mut f: impl FnMut(&'a [u8])) {
+    let mut row: Option<std::ops::Range<usize>> = None;
+    let mut at = 0;
+    for line in head.split(|&b| b == b'\n') {
+        let start = at;
+        at += line.len() + 1;
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let end = start + line.len();
+        if line.first().is_some_and(|&b| b == b' ' || b == b'\t') {
+            if let Some(r) = row.as_mut() {
+                r.end = end;
+            }
+            continue;
+        }
+        if let Some(r) = row.take() {
+            f(head.get(r).unwrap_or_default());
+        }
+        if line.is_empty() {
+            return;
+        }
+        row = Some(start..end);
+    }
+    if let Some(r) = row {
+        f(head.get(r).unwrap_or_default());
+    }
 }
 
 /// `b` as text, when it is UTF-8.
@@ -110,14 +145,24 @@ fn words(b: &[u8]) -> impl Iterator<Item = &[u8]> {
     b.split(u8::is_ascii_whitespace).filter(|w| !w.is_empty())
 }
 
-/// The `branch` parameter of one Via row's value, `None` when empty or absent:
-/// the bytes after the first `branch=` up to `;`, `,`, a space or a tab.
+/// The `branch` parameter of the first Via of one Via row's value, `None`
+/// when empty or absent: whitespace around its `;` and `=` read as `SEMI`
+/// and `EQUAL` do (RFC 3261 §25.1), its value up to `,` or whitespace.
 pub(super) fn branch_of(value: &[u8]) -> Option<&str> {
-    let at = value.windows(b"branch=".len()).position(|w| w == b"branch=")?;
-    let rest = value.get(at + b"branch=".len()..)?;
-    let end = rest.iter().position(|b| matches!(b, b';' | b',' | b' ' | b'\t'));
-    let b = trim(rest.get(..end.unwrap_or(rest.len()))?);
-    text(b).filter(|b| !b.is_empty())
+    let first = value.split(|&b| b == b',').next()?;
+    let b = param(first, b"branch")?;
+    let end = b.iter().position(|c| c.is_ascii_whitespace()).unwrap_or(b.len());
+    text(b.get(..end)?).filter(|b| !b.is_empty())
+}
+
+/// The value of parameter `name` (case aside) among the `;` parameters of
+/// `params`, trimmed: the first segment, before any `;`, is no parameter.
+fn param<'a>(params: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    params.split(|&b| b == b';').skip(1).find_map(|p| {
+        let eq = p.iter().position(|&b| b == b'=')?;
+        let (k, v) = (p.get(..eq)?, p.get(eq + 1..)?);
+        trim(k).eq_ignore_ascii_case(name).then(|| trim(v))
+    })
 }
 
 fn trim(b: &[u8]) -> &[u8] {
@@ -126,17 +171,13 @@ fn trim(b: &[u8]) -> &[u8] {
     b.get(start..end).unwrap_or(&[])
 }
 
-/// The `tag` parameter of a To value, outside its angle brackets.
-fn tag(value: &[u8]) -> Option<&str> {
+/// The `tag` parameter of a From or To value, outside its angle brackets.
+pub(super) fn tag(value: &[u8]) -> Option<&str> {
     let params = match value.iter().rposition(|&b| b == b'>') {
         Some(gt) => value.get(gt + 1..)?,
         None => value,
     };
-    params.split(|&b| b == b';').skip(1).find_map(|p| {
-        let eq = p.iter().position(|&b| b == b'=')?;
-        let (k, v) = (p.get(..eq)?, p.get(eq + 1..)?);
-        trim(k).eq_ignore_ascii_case(b"tag").then(|| text(trim(v))).flatten()
-    })
+    param(params, b"tag").and_then(text)
 }
 
 #[cfg(test)]
@@ -160,6 +201,7 @@ mod tests {
                 reliable: false,
                 rack_rseq: None,
                 rack_cseq: None,
+                from_tag: Some("a1"),
                 to_tag: Some("b1"),
                 branch: Some("z9hG4bK1"),
             }

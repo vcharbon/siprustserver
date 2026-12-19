@@ -4,7 +4,7 @@
 use crate::header::{HeaderValue, ParamValue, Rport, SentBy, Via};
 use crate::sip_str::SipStr;
 
-use super::{as_str, header_rows_compact};
+use super::{head_text, header_rows_compact};
 
 /// What the TOP-most Via says about `rport` (RFC 3581): the four states a
 /// server's echo can be in, kept apart because the obligation differs — a bare
@@ -24,7 +24,7 @@ pub enum ViaRport {
 /// The `rport` parameter of the TOP-most Via (RFC 3581 §4). Only the first Via
 /// matters: it is the hop whose response routing `rport` fixes.
 pub fn via_rport(raw: &[u8]) -> ViaRport {
-    for line in as_str(raw).lines() {
+    for line in head_text(raw).lines() {
         if line.is_empty() {
             break; // end of headers
         }

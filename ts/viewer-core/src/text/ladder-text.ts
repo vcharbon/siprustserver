@@ -72,9 +72,11 @@ export interface LadderText {
 /**
  * A ladder layout rendered line by line, so a caller that puts something
  * BETWEEN two lines — a message body, an HTTP exchange — keeps the one line
- * shape every ladder text uses.
+ * shape every ladder text uses. With `shown`, only those event ids get a
+ * line, each keeping the index and the time offset it has in the whole ladder.
  */
-export const ladderLines = (layout: LadderLayout): LadderText => {
+export const ladderLines = (layout: LadderLayout, shown?: ReadonlySet<string>): LadderText => {
+  const events = shown === undefined ? layout.events : layout.events.filter((event) => shown.has(event.id))
   const labels = new Map(layout.lifelines.map((lifeline) => [lifeline.id, lifeline.label]))
   const label = (id: string): string => labels.get(id) ?? id
   const observed = layout.events.map(observedUs).filter((us): us is number => us !== undefined)
@@ -91,7 +93,7 @@ export const ladderLines = (layout: LadderLayout): LadderText => {
     return us === undefined ? " +-.------" : ` ${microsecondOffset(us - t0)}`
   }
   const header =
-    `ladder (${layout.events.length} events; m<idx>${columns.time ? " +t" : ""} from -> to | ` +
+    `ladder (${events.length} events; m<idx>${columns.time ? " +t" : ""} from -> to | ` +
     `message${columns.detail ? " | detail" : ""}${columns.dialog ? " | dialog" : ""}` +
     `${columns.step ? " | step" : ""}):`
   return {
@@ -102,7 +104,7 @@ export const ladderLines = (layout: LadderLayout): LadderText => {
       "",
       header
     ],
-    lines: layout.events.map((event) => ({
+    lines: events.map((event) => ({
       event,
       line: isMessageEvent(event)
         ? messageLine(event, label, timeOf(event), columns)
@@ -118,12 +120,12 @@ const mediaLine = (row: FlowsMediaRow, lane: (x: number) => string, t0: number |
 }
 
 /**
- * Renders a ladder layout: title, subtitle, one line per event, and where it
- * draws streams one line per stream row, each among the events where the
- * ladder draws it.
+ * Renders a ladder layout: title, subtitle, one line per event (per `shown`
+ * event), and where it draws streams one line per stream row, each among the
+ * events where the ladder draws it.
  */
-export const ladderToText = (layout: LadderLayout): string => {
-  const rendered = ladderLines(layout)
+export const ladderToText = (layout: LadderLayout, shown?: ReadonlySet<string>): string => {
+  const rendered = ladderLines(layout, shown)
   const rows = layout.media?.rows ?? []
   if (rows.length === 0) return [...rendered.head, ...rendered.lines.map((one) => one.line), ""].join("\n")
   const observed = layout.events.map(observedUs).filter((us): us is number => us !== undefined)

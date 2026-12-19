@@ -695,6 +695,7 @@ async fn a_release_decision_ends_the_call_under_the_decision() {
         ReleaseOutcome::Respond(CallReleaseResponse::Release {
             label: Some("hangup".into()),
             service_ext: Default::default(),
+            headers: Vec::new(),
         })
     });
     let sut = Sut::spawn_tuned(&h, decision, |_| {}).await;

@@ -1,198 +1,178 @@
-//! The parts of a framed body as they lie in it (RFC 2046 §5.1.1): located,
-//! not copied.
+//! The delimiter lines of a multipart body (RFC 2046 §5.1.1), read strictly:
+//! where its parts lie, its preamble and what follows its close.
 //!
-//! A delimiter is a line: `--boundary` at the body's start or right after a
-//! CRLF, then either `--` (the close delimiter) or optional transport padding
-//! (SP / HTAB) and a CRLF or the body's end. The CRLF before a delimiter
-//! belongs to it, never to the part it ends. Line ends are CRLF only. Reading
-//! stops at the close delimiter, and a body that never closes keeps its last
-//! part, up to the body's end.
+//! A line starts at the body's start or right after a CRLF; line ends are
+//! CRLF only. Every line up to the close that starts with `--boundary` is a
+//! delimiter line, or the body is refused:
+//!
+//! - a delimiter is `--boundary`, transport padding (SP / HTAB), then a CRLF
+//!   or the body's end;
+//! - the close delimiter is `--boundary--`, transport padding, then a CRLF or
+//!   the body's end;
+//! - a `--boundary` right after a bare LF or a bare CR is refused, since a
+//!   reader that takes either for a line end reads a delimiter there;
+//! - a line starting with the boundary in another case is refused, since a
+//!   reader comparing case aside reads a delimiter there.
+//!
+//! The first delimiter line opens a part, and the close delimiter ends the
+//! body. The CRLF before a delimiter line belongs to it, never to the part it
+//! ends, so two delimiter lines never share one. What follows the close is
+//! the epilogue: it holds no line starting with `--boundary` in any case and
+//! no `--boundary` after a bare line break, so a reader that does not stop at
+//! the close reads no further part. The preamble and the epilogue hold no
+//! control byte but HTAB, CR and LF.
 
-use std::ops::ControlFlow::{Break, Continue};
+use std::ops::Range;
 
-use super::entity::PartHead;
-use crate::cursor::{walk, NoProgress};
+use super::{Boundary, DelimiterFault, MultipartRefusal};
+use crate::control_bytes::is_control;
+use crate::whitespace::is_wsp;
 
-/// One part of a framed body as [`framed_parts`] finds it: its head read, and
-/// where its content lies.
-pub(super) struct FramedPart {
-    pub(super) head: PartHead,
-    /// Where the content starts in the body.
-    pub(super) offset: usize,
-    /// The content's length in bytes.
-    pub(super) len: usize,
+/// Where the pieces of a framed body lie, each as a range of the text
+/// [`framing`] read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Framing {
+    /// What precedes the CRLF before the first delimiter line.
+    pub(super) preamble: Range<usize>,
+    /// Each part's block: from the end of its delimiter line to the CRLF of
+    /// the next one.
+    pub(super) blocks: Vec<Range<usize>>,
+    /// What follows the close delimiter's `--`: its transport padding, its
+    /// CRLF and the epilogue.
+    pub(super) epilogue: Range<usize>,
 }
 
-/// The parts of `body` framed under `boundary`, in order: the preamble and
-/// the epilogue dropped, each block split into its head and its content
-/// ([`PartHead::split`]). An empty boundary frames nothing.
-pub(super) fn framed_parts(body: &[u8], boundary: &str) -> Vec<FramedPart> {
-    let blocks = blocks(body, boundary.as_bytes());
-    blocks
-        .into_iter()
-        .filter_map(|block| {
-            let (head, content) = PartHead::split(body, block)?;
-            Some(FramedPart { head, offset: content.start, len: content.len() })
-        })
-        .collect()
-}
-
-/// What follows `--boundary` on its line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Delimiter {
-    /// An encapsulation boundary; the next part starts at this offset.
+/// What a line starting with `--boundary` is.
+enum Line {
+    /// A delimiter; the next part starts at this offset.
     Open { next: usize },
-    /// The close delimiter.
-    Close,
+    /// The close delimiter; what follows its `--` starts at this offset.
+    Close { after: usize },
 }
 
-/// The delimiter `--boundary` at `at` of `body` would be, `None` when the
-/// rest of its line makes it none.
-fn delimiter_at(body: &[u8], at: usize, dash_boundary_len: usize) -> Option<Delimiter> {
-    let rest = body.get(at + dash_boundary_len..)?;
-    if rest.starts_with(b"--") {
-        return Some(Delimiter::Close);
-    }
-    let padding = rest.iter().take_while(|&&b| b == b' ' || b == b'\t').count();
-    let after = rest.get(padding..)?;
-    let end = at + dash_boundary_len + padding;
-    if after.is_empty() {
-        Some(Delimiter::Open { next: end })
-    } else if after.starts_with(b"\r\n") {
-        Some(Delimiter::Open { next: end + 2 })
-    } else {
-        None
-    }
-}
-
-/// The next delimiter of `body` at or after `from`: where its line starts and
-/// what it is. A line counts when it starts at the body's start or right after
-/// a CRLF at or after `crlf_from`, so a CRLF ends one line only.
-fn next_delimiter(
-    body: &[u8],
-    dash_boundary: &[u8],
-    from: usize,
-    crlf_from: usize,
-) -> Option<(usize, Delimiter)> {
-    let found = walk(body, from, |search| {
-        let next = body.get(search..).and_then(|rest| memchr::memmem::find(rest, dash_boundary));
-        let Some(at) = next.map(|offset| search + offset) else { return Break(None) };
-        let starts_a_line =
-            at == 0 || (at >= crlf_from + 2 && body.get(at - 2..at) == Some(b"\r\n".as_slice()));
-        match delimiter_at(body, at, dash_boundary.len()).filter(|_| starts_a_line) {
-            Some(delimiter) => Break(Some((at, delimiter))),
-            None => Continue(at + 1),
-        }
-    });
-    found.ok().flatten()
-}
-
-/// The delimiters of `body` under `boundary`: where each line starts, the
-/// close delimiter last when the body has one.
-fn delimiters(body: &[u8], dash_boundary: &[u8]) -> Result<Vec<(usize, Delimiter)>, NoProgress> {
-    let mut out = Vec::new();
-    walk(body, 0, |from| {
-        let Some(found) = next_delimiter(body, dash_boundary, from, from) else { return Break(()) };
-        out.push(found);
-        match found.1 {
-            Delimiter::Open { next } => Continue(next),
-            Delimiter::Close => Break(()),
-        }
-    })?;
-    Ok(out)
-}
-
-/// The byte range of every part's block: from the end of its delimiter line
-/// to the CRLF of the next delimiter, or to the body's end when none follows.
-fn blocks(body: &[u8], boundary: &[u8]) -> Vec<std::ops::Range<usize>> {
-    if boundary.is_empty() {
-        return Vec::new();
-    }
-    let dash_boundary = [b"--".as_slice(), boundary].concat();
-    let Ok(found) = delimiters(body, &dash_boundary) else { return Vec::new() };
-    let starts = found.iter().filter_map(|(_, d)| match d {
-        Delimiter::Open { next } => Some(*next),
-        Delimiter::Close => None,
-    });
-    let ends = found.iter().skip(1).map(|(at, _)| at - 2).chain(std::iter::once(body.len()));
-    starts.zip(ends).map(|(start, end)| start..end).collect()
-}
-
-/// The ranges of `body` outside every delimiter line and every block under
-/// `boundary` ([`blocks`]): the preamble, what follows the close delimiter's
-/// `--`, and the whole body when it holds no delimiter.
-pub(super) fn outside_parts(body: &[u8], boundary: &str) -> Vec<std::ops::Range<usize>> {
-    let dash_boundary = [b"--".as_slice(), boundary.as_bytes()].concat();
-    let found = if boundary.is_empty() {
-        Vec::new()
-    } else {
-        delimiters(body, &dash_boundary).unwrap_or_default()
-    };
-    let mut covered = 0;
-    let mut out = Vec::new();
-    for (i, (at, delimiter)) in found.iter().enumerate() {
-        let line = at.saturating_sub(2);
-        if line > covered {
-            out.push(covered..line);
-        }
-        covered = match delimiter {
-            Delimiter::Open { .. } => found.get(i + 1).map_or(body.len(), |(next, _)| next - 2),
-            Delimiter::Close => at + dash_boundary.len() + 2,
-        };
-    }
-    if covered < body.len() {
-        out.push(covered..body.len());
-    }
-    out
-}
-
-/// Whether `body` frames cleanly under `boundary`: its first delimiter opens a
-/// part, and every line up to the close delimiter that starts with
-/// `--boundary` is a delimiter. RFC 2046 §5.1.1 recognises a delimiter by the
-/// start of its line, so a line that starts with one and is none (`--bb` under
-/// `b`, a delimiter ended by LF alone, two delimiters sharing one CRLF) leaves
-/// the body with no one reading, and so does a body that closes first.
-pub(crate) fn frames_cleanly(body: &[u8], boundary: &str) -> bool {
-    frames_cleanly_counting(body, boundary, &mut 0)
-}
-
-/// [`frames_cleanly`], one walk over the line starts and the delimiters
-/// together, both ascending: each line start and each delimiter passed adds
-/// one to `steps`.
-fn frames_cleanly_counting(body: &[u8], boundary: &str, steps: &mut usize) -> bool {
-    let dash_boundary = [b"--".as_slice(), boundary.as_bytes()].concat();
-    let Ok(found) = delimiters(body, &dash_boundary) else { return false };
-    if found.first().is_some_and(|(_, d)| *d == Delimiter::Close) {
-        return false;
-    }
-    let close =
-        found.last().filter(|(_, d)| *d == Delimiter::Close).map_or(body.len(), |(at, _)| *at);
-    let line_starts = std::iter::once(0)
-        .chain(memchr::memmem::find_iter(body, b"\r\n").map(|at| at + 2))
-        .take_while(|&at| at <= close);
-    let mut known = 0;
-    for at in line_starts {
-        *steps += 1;
-        if !body.get(at..).is_some_and(|rest| rest.starts_with(&dash_boundary)) {
+/// The framing of `text` under `boundary`, or the refusal of the first rule
+/// it breaks.
+pub(super) fn framing(text: &[u8], boundary: &Boundary) -> Result<Framing, MultipartRefusal> {
+    let dash = boundary.dash();
+    let mut preamble = None;
+    let mut blocks = Vec::new();
+    let mut open = None;
+    let mut epilogue = None;
+    let after_breaks = memchr::memchr2_iter(b'\r', b'\n', text).map(|at| at.saturating_add(1));
+    for start in std::iter::once(0).chain(after_breaks) {
+        let starts_dash = text.get(start..).and_then(|rest| rest.get(..dash.len()));
+        if !starts_dash.is_some_and(|head| head.eq_ignore_ascii_case(&dash)) {
             continue;
         }
-        let ahead = found.get(known..).unwrap_or_default();
-        let passed = ahead.iter().take_while(|(line, _)| *line < at).count();
-        *steps += passed;
-        known += passed;
-        if found.get(known).map(|(line, _)| *line) != Some(at) {
-            return false;
+        let refused = |fault| MultipartRefusal::Delimiter { at: start, fault };
+        let before = preceded_by(text, start);
+        match (before, &epilogue) {
+            (Before::Text, _) => continue,
+            (_, Some(_)) => return Err(refused(DelimiterFault::PastClose)),
+            (Before::BareLineBreak, None) => return Err(refused(DelimiterFault::BareLineBreak)),
+            (Before::LineStart, None) => {}
+        }
+        if !text.get(start..).is_some_and(|line| line.starts_with(&dash)) {
+            return Err(refused(DelimiterFault::OtherCase));
+        }
+        let line = line_at(text, start, dash.len())?;
+        let Some(block_start) = open else {
+            let Line::Open { next } = line else { return Err(MultipartRefusal::NoPart) };
+            preamble = Some(0..start.saturating_sub(2));
+            open = Some(next);
+            continue;
+        };
+        let block_end = start
+            .checked_sub(2)
+            .filter(|&end| end >= block_start)
+            .ok_or(refused(DelimiterFault::SharedLineBreak))?;
+        blocks.push(block_start..block_end);
+        match line {
+            Line::Open { next } => open = Some(next),
+            Line::Close { after } => epilogue = Some(after..text.len()),
         }
     }
-    true
+    let Some(epilogue) = epilogue else {
+        return Err(if open.is_some() {
+            MultipartRefusal::NoClose
+        } else {
+            MultipartRefusal::NoPart
+        });
+    };
+    let framed = Framing { preamble: preamble.unwrap_or_default(), blocks, epilogue };
+    discard_text(text, &framed.preamble)?;
+    discard_text(text, &framed.epilogue)?;
+    Ok(framed)
+}
+
+/// Whether the preamble or the epilogue lying at `range` of `text` holds no
+/// control byte but HTAB, CR and LF.
+fn discard_text(text: &[u8], range: &Range<usize>) -> Result<(), MultipartRefusal> {
+    let bytes = text.get(range.clone()).unwrap_or_default();
+    match bytes.iter().position(|&b| is_control(b) && b != b'\r' && b != b'\n') {
+        Some(at) => Err(MultipartRefusal::DiscardText { at: range.start.saturating_add(at) }),
+        None => Ok(()),
+    }
+}
+
+/// What precedes an occurrence of `--boundary` in a body.
+#[derive(Clone, Copy)]
+enum Before {
+    /// The body's start or a CRLF: the occurrence starts a line.
+    LineStart,
+    /// A LF with no CR before it, or a CR with no LF after it.
+    BareLineBreak,
+    /// Any other byte: the occurrence lies inside a line.
+    Text,
+}
+
+/// What precedes the byte at `at` of `text`.
+fn preceded_by(text: &[u8], at: usize) -> Before {
+    let Some(last) = at.checked_sub(1) else { return Before::LineStart };
+    let before_last = last.checked_sub(1).and_then(|i| text.get(i));
+    match (before_last, text.get(last)) {
+        (Some(b'\r'), Some(b'\n')) => Before::LineStart,
+        (_, Some(b'\n' | b'\r')) => Before::BareLineBreak,
+        _ => Before::Text,
+    }
+}
+
+/// What the line at `start` of `text`, which starts with the `dash_len`
+/// bytes of `--boundary`, is: a delimiter, the close delimiter, or refused.
+fn line_at(text: &[u8], start: usize, dash_len: usize) -> Result<Line, MultipartRefusal> {
+    let refused = MultipartRefusal::Delimiter { at: start, fault: DelimiterFault::NotWhole };
+    let after_dash = start.saturating_add(dash_len);
+    let rest = text.get(after_dash..).unwrap_or_default();
+    let (closes, rest) = match rest.strip_prefix(b"--") {
+        Some(after_close) => (true, after_close),
+        None => (false, rest),
+    };
+    let padding = rest.iter().take_while(|&&b| is_wsp(b)).count();
+    let tail = rest.get(padding..).unwrap_or_default();
+    let line_end = if tail.is_empty() {
+        0
+    } else if tail.starts_with(b"\r\n") {
+        2
+    } else {
+        return Err(refused);
+    };
+    if closes {
+        return Ok(Line::Close { after: after_dash.saturating_add(2) });
+    }
+    Ok(Line::Open { next: after_dash.saturating_add(padding).saturating_add(line_end) })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn read(body: &str) -> Result<Framing, MultipartRefusal> {
+        framing(body.as_bytes(), &Boundary::parse("b").unwrap())
+    }
+
     fn block_texts(body: &str) -> Vec<&str> {
-        blocks(body.as_bytes(), b"b").into_iter().map(|r| &body[r]).collect()
+        let framed = read(body).unwrap_or_else(|refused| panic!("{body:?}: {refused}"));
+        framed.blocks.into_iter().map(|r| &body[r]).collect()
     }
 
     #[test]
@@ -200,72 +180,115 @@ mod tests {
         assert_eq!(block_texts("--b\r\none\r\n--b\r\ntwo\r\n--b--\r\n"), ["one", "two"]);
         assert_eq!(block_texts("pre\r\n--b\r\none\r\n--b--"), ["one"], "a preamble");
         assert_eq!(block_texts("\r\n--b\r\none\r\n--b--"), ["one"], "a blank preamble");
-        assert_eq!(block_texts("--b \t\r\none\r\n--b--"), ["one"], "transport padding");
+        assert_eq!(block_texts("--b \t\r\none\r\n--b-- \t\r\n"), ["one"], "transport padding");
         assert_eq!(block_texts("--b\r\nx--b\r\n--b--"), ["x--b"], "mid-line text");
-        assert_eq!(block_texts("--b\r\n--bb\r\n--b--"), ["--bb"], "a longer boundary");
-        assert_eq!(block_texts("--b\r\n--b x\r\n--b--"), ["--b x"], "text after it");
-        assert!(block_texts("--b\none\n--b--\n").is_empty(), "LF is no line end");
+        assert_eq!(block_texts("pre --b\r\n--b\r\none\r\n--b--\r\nepi --b\r\n"), ["one"]);
+        assert_eq!(block_texts("--b\r\n\r\n--b--"), [""], "an empty part");
+    }
+
+    fn at(at: usize, fault: DelimiterFault) -> Result<Framing, MultipartRefusal> {
+        Err(MultipartRefusal::Delimiter { at, fault })
     }
 
     #[test]
-    fn reading_stops_at_the_close_delimiter() {
-        assert_eq!(block_texts("--b\r\none\r\n--b--\r\n--b\r\ntwo"), ["one"]);
-        assert_eq!(block_texts("--b\r\none\r\n--b-- trailing"), ["one"]);
+    fn the_preamble_and_what_follows_the_close() {
+        let body = "pre\r\n--b\r\none\r\n--b\r\ntwo\r\n--b--\r\nepi\r\n";
+        let framed = read(body).unwrap();
+        assert_eq!(&body[framed.preamble], "pre");
+        assert_eq!(&body[framed.epilogue], "\r\nepi\r\n");
+        let framed = read("--b\r\none\r\n--b--").unwrap();
+        assert!(framed.preamble.is_empty() && framed.epilogue.is_empty());
     }
 
-    #[test]
-    fn a_body_that_never_closes_keeps_its_last_part() {
-        assert_eq!(block_texts("--b\r\none\r\n--b\r\ntwo\r\n"), ["one", "two\r\n"]);
-        assert_eq!(block_texts("--b\r\none\r\n--b"), ["one", ""]);
-    }
-
+    /// RFC 2046 §5.1.1: a delimiter is recognised by the start of its line, so
+    /// a line that starts with one and is none leaves the body with no one
+    /// reading.
     #[test]
     fn a_line_starting_with_the_delimiter_is_one() {
-        assert!(frames_cleanly(b"pre --b\r\n--b\r\none\r\n--b--\r\nepi\r\n--bb", "b"));
-        assert!(frames_cleanly(b"--b \r\none\r\n--b--", "b"), "transport padding");
-        assert!(!frames_cleanly(b"--b\r\none\r\n--bb\r\n--b--", "b"), "a longer line");
-        assert!(!frames_cleanly(b"--bb\r\n--b\r\none\r\n--b--", "b"), "in the preamble");
-        assert!(!frames_cleanly(b"--b\none\n--b--\n", "b"), "LF alone");
-        assert!(!frames_cleanly(b"--b\r\n--b--\r\n", "b"), "one CRLF for two lines");
-        assert!(!frames_cleanly(b"--b--\r\n--b\r\none\r\n--b--", "b"), "it closes first");
+        use DelimiterFault::{NotWhole, SharedLineBreak};
+        assert_eq!(read("--b\r\none\r\n--bb\r\n--b--"), at(10, NotWhole), "a longer line");
+        assert_eq!(read("--b\r\none\r\n--b x\r\n--b--"), at(10, NotWhole), "text after it");
+        assert_eq!(read("--b\r\none\r\n--b--x\r\n--b--"), at(10, NotWhole), "after the close");
+        assert_eq!(read("--b\r\none\r\n--b-- trailing"), at(10, NotWhole), "after the padding");
+        assert_eq!(read("--bb\r\n--b\r\none\r\n--b--"), at(0, NotWhole), "in the preamble");
+        assert_eq!(read("--b\r\n--b--\r\n"), at(5, SharedLineBreak), "one CRLF for two lines");
+        assert_eq!(read("--b\none\n--b--\n"), at(0, NotWhole), "LF alone");
     }
 
-    /// The walk is linear in the lines: a datagram's worth of delimiter lines,
-    /// and twice that, cost one step per line start and per delimiter.
+    /// A `--boundary` after a line break that is no CRLF is refused, preamble
+    /// and epilogue included; mid-line it is text.
     #[test]
-    fn framing_a_body_of_delimiter_lines_is_linear() {
-        let steps = |lines: usize| {
-            let body = "--b\r\n\r\n".repeat(lines);
-            let mut steps = 0;
-            assert!(frames_cleanly_counting(body.as_bytes(), "b", &mut steps));
-            steps
-        };
-        let most = 65_535 / "--b\r\n\r\n".len();
-        let (one, two) = (steps(most), steps(2 * most));
-        assert!(one <= 3 * most + 1, "{one} steps for {most} lines");
-        assert!(two <= 2 * one + 1, "{two} steps for twice {one}");
+    fn a_delimiter_after_a_bare_line_break_is_refused() {
+        use DelimiterFault::{BareLineBreak, PastClose};
+        assert_eq!(read("--b\r\none\n--b\r\ntwo\r\n--b--"), at(9, BareLineBreak), "a bare LF");
+        assert_eq!(read("--b\r\none\r--b\r\ntwo\r\n--b--"), at(9, BareLineBreak), "a bare CR");
+        assert_eq!(read("--b\r\none\n--b--"), at(9, BareLineBreak), "a bare LF before the close");
+        assert_eq!(read("pre\n--b\r\none\r\n--b--"), at(4, BareLineBreak), "in the preamble");
+        assert_eq!(read("\n--b\r\none\r\n--b--"), at(1, BareLineBreak), "a bare LF opening it");
+        assert_eq!(
+            read("--b\r\none\r\n--b--\r\nepi\n--b\r\n"),
+            at(21, PastClose),
+            "past the close"
+        );
+        assert_eq!(block_texts("--b\r\none \n x--b\r\n--b--"), ["one \n x--b"], "mid-line");
     }
 
-    fn outside_texts(body: &str) -> Vec<&str> {
-        outside_parts(body.as_bytes(), "b").into_iter().map(|r| &body[r]).collect()
+    /// A reader that does not stop at the close reads no further part: the
+    /// epilogue holds no line starting with the delimiter, a whole delimiter
+    /// line included.
+    #[test]
+    fn nothing_past_the_close_reads_as_a_delimiter() {
+        use DelimiterFault::PastClose;
+        let extra =
+            "--b\r\none\r\n--b--\r\n--b\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n--b--\r\n";
+        assert_eq!(read(extra), at(17, PastClose), "a part framed past the close");
+        assert_eq!(read("--b\r\none\r\n--b--\r\n--b--\r\n"), at(17, PastClose), "a second close");
+        assert_eq!(read("--b\r\none\r\n--b--\r\n--bb\r\n"), at(17, PastClose), "a longer line");
+        assert_eq!(read("--b\r\none\r\n--b--\r\n--B\r\n"), at(17, PastClose), "in another case");
+    }
+
+    /// A reader comparing the boundary case aside reads a delimiter wherever
+    /// a line starts with it in another case, so such a line is refused.
+    #[test]
+    fn a_line_starting_with_the_boundary_in_another_case_is_refused() {
+        use DelimiterFault::OtherCase;
+        let upper = |body: &str| framing(body.as_bytes(), &Boundary::parse("Ab").unwrap());
+        assert_eq!(upper("--Ab\r\none\r\n--AB\r\n--Ab--"), at(11, OtherCase), "inside a part");
+        assert_eq!(upper("--ab\r\n--Ab\r\none\r\n--Ab--"), at(0, OtherCase), "in the preamble");
+        assert_eq!(upper("--Ab\r\none\r\n--aB--"), at(11, OtherCase), "the close");
+        let framed = upper("--Ab\r\nx--aB\r\n--Ab--").map(|framed| framed.blocks.len());
+        assert_eq!(framed, Ok(1), "mid-line, in any case, it is text");
+    }
+
+    /// The preamble and the epilogue hold text: no control byte but HTAB, CR
+    /// and LF, so no reader stops at a NUL there.
+    #[test]
+    fn the_preamble_and_the_epilogue_hold_no_control_byte() {
+        let text = |at| Err(MultipartRefusal::DiscardText { at });
+        assert_eq!(read("p\0\r\n--b\r\none\r\n--b--"), text(1), "in the preamble");
+        assert_eq!(read("--b\r\none\r\n--b--\r\nepi\x7f"), text(20), "in the epilogue");
+        assert_eq!(read("--b\r\none\r\n--b-- \t\r\n\x01"), text(19), "after the padding");
+        assert!(read("p\tre\r\n--b\r\none\0\r\n--b--\r\ne\tpi\r\n").is_ok(), "content is not text");
     }
 
     #[test]
-    fn outside_the_parts_lie_the_preamble_the_epilogue_and_an_unframed_body() {
-        let body = "pre\r\n--b\r\none\r\n--b\r\ntwo\r\n--b--\r\nepi\r\n";
-        assert_eq!(outside_texts(body), ["pre", "\r\nepi\r\n"]);
-        assert!(outside_texts("--b\r\none\r\n--b--").is_empty(), "framed whole");
-        assert!(outside_texts("--b\r\none\r\n").is_empty(), "never closed");
-        assert_eq!(outside_texts("--zz\r\none\r\n--zz--\r\n"), ["--zz\r\none\r\n--zz--\r\n"]);
-        assert_eq!(outside_texts("pre\r\n--b-- epi"), ["pre", " epi"], "it closes first");
-        let unbounded: Vec<_> =
-            outside_parts(b"--\r\nx", "").into_iter().map(|r| r.len()).collect();
-        assert_eq!(unbounded, [5], "an empty boundary frames nothing");
+    fn a_body_opens_a_part_and_closes() {
+        assert_eq!(
+            read("--b--\r\n--b\r\none\r\n--b--"),
+            Err(MultipartRefusal::NoPart),
+            "closes first"
+        );
+        assert_eq!(read("no delimiter"), Err(MultipartRefusal::NoPart));
+        assert_eq!(read(""), Err(MultipartRefusal::NoPart));
+        assert_eq!(read("--b\r\none\r\n--b\r\ntwo\r\n"), Err(MultipartRefusal::NoClose));
+        assert_eq!(read("--b\r\none\r\n--b"), Err(MultipartRefusal::NoClose));
     }
 
+    /// A datagram's worth of delimiter lines frames one part per line.
     #[test]
-    fn an_empty_part_and_an_empty_boundary() {
-        assert_eq!(block_texts("--b\r\n\r\n--b--"), [""]);
-        assert!(blocks(b"--\r\nx\r\n----", b"").is_empty());
+    fn framing_a_body_of_delimiter_lines_reads_every_part() {
+        let lines = 65_535 / "--b\r\n\r\n".len();
+        let body = format!("{}--b--", "--b\r\n\r\n".repeat(lines));
+        assert_eq!(read(&body).map(|framed| framed.blocks.len()), Ok(lines));
     }
 }

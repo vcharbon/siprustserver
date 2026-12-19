@@ -1,7 +1,7 @@
 //! The source of config generations an embedder gives a node
 //! ([`B2buaDeps::generations`](crate::B2buaDeps::generations)), the pin a
 //! call takes from it at its creation write, and the configurations the node
-//! keeps of the generations its calls pin (ADR-0073). A node given no source
+//! keeps of the generations its calls pin (ADR-0076). A node given no source
 //! pins no call and writes no slot.
 
 mod kept;
@@ -22,7 +22,7 @@ pub(crate) use kept::KeptGenerations;
 /// From the moment it is given to the engine, the source answers the values
 /// of every generation a live call of the cluster may pin, its current one
 /// included: a generation is installed on every node before it is current
-/// on any, and kept while a call may pin it (ADR-0073 §6). Both are asked on
+/// on any, and kept while a call may pin it (ADR-0076 §6). Both are asked on
 /// a call's turn, under that call's lock, and answer at once.
 pub trait ConfigGenerationSource: Send + Sync {
     /// The generation a call created now pins: the node's current one. Asked

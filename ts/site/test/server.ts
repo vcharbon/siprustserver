@@ -15,7 +15,6 @@ import {
   Calls,
   CaseDocuments,
   Cuts,
-  Declared,
   Jobs,
   Population,
   Refusals,
@@ -109,7 +108,6 @@ export interface Members {
   readonly campaignRuns?: Partial<ShapeOf<typeof CampaignRuns.Service>>
   readonly caseDocuments?: Partial<ShapeOf<typeof CaseDocuments.Service>>
   readonly cuts?: Partial<ShapeOf<typeof Cuts.Service>>
-  readonly declared?: Partial<ShapeOf<typeof Declared.Service>>
   readonly jobs?: Partial<ShapeOf<typeof Jobs.Service>>
   readonly population?: Partial<ShapeOf<typeof Population.Service>>
   readonly refusals?: Partial<ShapeOf<typeof Refusals.Service>>
@@ -136,7 +134,6 @@ const storeOf = (members: Members) =>
     stub(CampaignRuns.Service, members.campaignRuns, ["captures"]),
     stub(CaseDocuments.Service, members.caseDocuments),
     stub(Cuts.Service, members.cuts, ["standingPrep", "latest"]),
-    stub(Declared.Service, members.declared, ["declared", "population"]),
     stub(Jobs.Service, members.jobs, ["running"]),
     stub(Population.Service, members.population, ["list", "captures", "size"]),
     stub(Refusals.Service, members.refusals, ["standing"]),
@@ -198,7 +195,7 @@ const Site = Layer.provideMerge(
   Links.layer,
   Layer.mergeAll(
     Catalog.layer,
-    RunText.layer.pipe(Layer.provide(Layer.mergeAll(TriageCatalog.layer, RunTrace.layer))),
+    RunText.layer.pipe(Layer.provide(Layer.mergeAll(TriageCatalog.layer, RunTrace.layer, Reports.layer))),
     RunTrace.layer,
     TriageCatalog.layer,
     Deltas.layer,

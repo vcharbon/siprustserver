@@ -40,8 +40,8 @@ Definitions: [retransmission.md](docs/glossary/retransmission.md).
 - **Decision log**: every decision the decision layer returned and this stack applied, one mark each; the ordinal stamps messages.
 - **Termination record**: who ended the call and why (cause, by leg, cut), written once by the first termination. Avoid: reason.
 - **Message budget**: a Call-ID's datagram cap, then a mute. ADR-0063.
-- **Home**: one local address a transaction layer serves; a transaction sends from its home and takes responses on it alone. ADR-0076.
-- **Leg's home**: the home a call's leg lives on, the caller's arrival home, the one its route or transfer decision names, else its caller's or its REFER's leg's; every Via, Contact and send of the leg states and leaves from it, for the whole life of the leg's record. ADR-0077.
+- **Home**: one local address a transaction layer serves; a transaction sends from its home and takes responses on it alone. ADR-0079.
+- **Leg's home**: the home a call's leg lives on, the caller's arrival home, the one its route or transfer decision names, else its caller's or its REFER's leg's; every Via, Contact and send of the leg states and leaves from it, for the whole life of the leg's record. ADR-0080.
 - **Snooze**: a timer fire a rule puts off by one short step (`RuleAction::SnoozeTimer`), counted per key. Avoid: defer, hold.
 - **Admission ladder**: the ordered rungs that may refuse a new INVITE, ending at the CPS bucket; a refusal draws one 503. ADR-0037.
 - **Copy** (of a new INVITE): an initial INVITE matching a live call's Call-ID, From-tag and CSeq on another branch; answered 482.
@@ -117,8 +117,8 @@ Definitions: [http-call-decision.md](docs/glossary/http-call-decision.md).
 - **Reroute plan**: the ordered failover destinations and on-exhausted treatment, carried in the opaque callback context. ADR-0008.
 - **Sequential attempt reading**: why each attempt of a captured sequential chain handed over to the next; no unstated cause is minted.
 - **Message kind**: the messages a decision's statement or advertisement names: a request of a method (dialog-creating INVITE apart from re-INVITE), or its responses by class, code or every final. Avoid: message class.
-- **Rewrite point**: the embedder's pure function each message a call sends passes as it leaves; its header edits apply all or none. ADR-0075. Avoid: hook.
-- **Carried line**: a line of the rewrite point's copy paired one to one with a line of the message as built of the same header, by its key, with the same value; only a carried line may pass the line bound. ADR-0075.
+- **Rewrite point**: the embedder's pure function each message a call sends passes as it leaves; its header edits apply all or none. ADR-0078. Avoid: hook.
+- **Carried line**: a line of the rewrite point's copy paired one to one with a line of the message as built of the same header, by its key, with the same value; only a carried line may pass the line bound. ADR-0078.
 
 ## Outbound backend vocabulary
 
@@ -179,10 +179,10 @@ Definitions: [call-model.md](docs/glossary/call-model.md).
 - **Media leg**: a leg dialled toward a media server to broker SDP and control bodies; unadopted. Avoid: MRF leg.
 - **Adopted leg** / **Unadopted leg**: owned by the generic relay rules, or reached only by the service that made it.
 - **Active peer**: the one pair of legs the call bridges, or none; merge and split re-point it, never a set.
-- **Config generation**: one whole, immutable configuration a node holds beside others, named by an opaque `ConfigGenerationId` its embedder gives (`ConfigGenerationSource`). ADR-0073. Avoid: version, gen (a boot's epoch).
-- **Pin** (of a config generation): the generation current when a call was created, held in the core slot `@generation` of its record to its end, on any node; none without a source. ADR-0073.
-- **Generation values** / **Node values**: the fields of `B2buaConfig` a call reads under its pin (`GenerationValues`), and every other one, the node's own and never pinned. ADR-0073 §5.
-- **Missing generation**: a call's pinned generation the node serving it cannot get from its source; the node ends the call cleanly and counts it. ADR-0073 §6. Avoid: unheld (an unheld response is another thing).
+- **Config generation**: one whole, immutable configuration a node holds beside others, named by an opaque `ConfigGenerationId` its embedder gives (`ConfigGenerationSource`). ADR-0076. Avoid: version, gen (a boot's epoch).
+- **Pin** (of a config generation): the generation current when a call was created, held in the core slot `@generation` of its record to its end, on any node; none without a source. ADR-0076.
+- **Generation values** / **Node values**: the fields of `B2buaConfig` a call reads under its pin (`GenerationValues`), and every other one, the node's own and never pinned. ADR-0076 §5.
+- **Missing generation**: a call's pinned generation the node serving it cannot get from its source; the node ends the call cleanly and counts it. ADR-0076 §6. Avoid: unheld (an unheld response is another thing).
 
 ## Dialog model vocabulary
 
@@ -301,7 +301,7 @@ Definitions: [rig.md](docs/glossary/rig.md).
 - **Setup**: the operations a named campaign injects after provisioning and heals in reverse when its job ends, however it ends.
 - **Job event**: an operation's phase on a job (`inject`, `heal`, `recovered`, …), on the runner's and wall clock; a `job_events` row.
 - **Verification**: one named line of a cell, a batch or a job, with a source and an answer. Avoid: check (the RFC audit's), finding.
-- **Answer**: `pass`, `fail`, `not checkable` or `pending`.
+- **Answer**: `pass`, `fail`, `not checkable`, `pending`, `not checked` (the lane does not make it).
 - **Not requested**: a verification the collection level or the lane did not ask for. It is no line.
 - **Final status**: what a cell's verifications come to: `pass`, `pass, with stated differences`, `fail`, `fail, still verifying`, `ok so far`, `unverified`.
 - **Stated difference**: a failed header check the lane's `[differences]` states as its system's difference from the reference; a `stated` line, deciding nothing. Avoid: accepted delta, waiver.
@@ -389,8 +389,8 @@ Definitions: [agent-media.md](docs/glossary/agent-media.md).
 - **Own clip**: the reference clip an agent's media says unless told otherwise: the clip of its name, else the first no other agent of the run says.
 - **Media variant**: the canonical call with media (`callflow::Call::with_media`): both parties say their own clips from the answer to the BYE, and `finish` judges what each heard. Avoid: media call.
 - **Listener judgement**: the run's end check of what a listener heard of its speaker (`AgentMedia::hears`): no window of another clip, and the milliseconds lost measured against the listener quality.
-- **Listener quality**: what the listener judgement or the media measure accepts (`ListenerQuality`), three judgements, the worst the verdict: the cut at the start within its 500 ms window, the longest silence in the middle (one span whatever its causes) within 500 ms, the total in the middle by its ratio alone, within 5 % of what was owed once past 200 ms; past 200 ms or 1 % degraded; `Harness::listener_quality` and `Harness::measure_quality` set another, `Harness::simulated_relay` the strict pair (ADR-0079 §12).
-- **Media measure**: what the media rules count rather than gate, per flow (an element's kept owed packets, a sender's early media), at the flow's own packet time, judged against the listener quality whether or not a party listens; a flow's `cut-at-start` and `lost-in-middle` are two findings (ADR-0079 §11).
+- **Listener quality**: what the listener judgement or the media measure accepts (`ListenerQuality`), three judgements, the worst the verdict: the cut at the start within its 500 ms window, the longest silence in the middle (one span whatever its causes) within 500 ms, the total in the middle by its ratio alone, within 5 % of what was owed once past 200 ms; past 200 ms or 1 % degraded; `Harness::listener_quality` and `Harness::measure_quality` set another, `Harness::simulated_relay` the strict pair (ADR-0082 §12).
+- **Media measure**: what the media rules count rather than gate, per flow (an element's kept owed packets, a sender's early media), at the flow's own packet time, judged against the listener quality whether or not a party listens; a flow's `cut-at-start` and `lost-in-middle` are two findings (ADR-0082 §11).
 
 ## Media trace vocabulary
 
@@ -403,10 +403,10 @@ Definitions: [rtp-trace.md](docs/glossary/rtp-trace.md).
 - **Flow**: one direction of media for one source: source, destination, SSRC; what a trace is queried by.
 - **Stream**: the RTP packets of one flow, viewed as one span with its counts, payload types and events (`StreamView`); a ladder draws it as one bar. Avoid: call leg.
 - **Stream event**: what happened in a stream at one packet: start, an SSRC change (the stream takes over a path every earlier stream left), a marker, an RFC 4733 event, a gap (a silence of the sender), stop.
-- **Media statement**: one description's first audio stream as one message of a capture's leg carried it, at its hop, by its author; the addresses it states make a capture's datagrams media (`sip_pcap::media::Statement`). ADR-0074.
-- **Attachment**: the statement a capture's flow belongs to, the one of its destination in force at its first packet, else of its source, and which ends were stated (`Attachment`, `AnnouncedBy`). ADR-0074.
-- **Start unseen**: a hop of a captured call with no initial INVITE in the capture; its session's media is judged against the signalling only from its first answered exchange the capture shows (`Session::opening_unseen`, `Signalled::StartUnseen`). ADR-0074.
-- **Capture copy**: one packet a capture wrote twice, identical and within the dedup window by any probe once aligned; counted on its flow, not kept. ADR-0074.
+- **Media statement**: one description's first audio stream as one message of a capture's leg carried it, at its hop, by its author; the addresses it states make a capture's datagrams media (`sip_pcap::media::Statement`). ADR-0077.
+- **Attachment**: the statement a capture's flow belongs to, the one of its destination in force at its first packet, else of its source, and which ends were stated (`Attachment`, `AnnouncedBy`). ADR-0077.
+- **Start unseen**: a hop of a captured call with no initial INVITE in the capture; its session's media is judged against the signalling only from its first answered exchange the capture shows (`Session::opening_unseen`, `Signalled::StartUnseen`). ADR-0077.
+- **Capture copy**: one packet a capture wrote twice, identical and within the dedup window by any probe once aligned; counted on its flow, not kept. ADR-0077.
 
 ## Media rules vocabulary
 

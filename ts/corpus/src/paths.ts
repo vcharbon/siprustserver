@@ -19,7 +19,7 @@ export interface Paths {
   readonly corpus: string
   /** The session tree: run bundles, cut logs, the content cache. */
   readonly sessions: string
-  /** The census runs a cut declares its must-fail steps from. */
+  /** The census runs a cut states its source violations from. */
   readonly census: string
   /** The verdict registry. */
   readonly registry: string

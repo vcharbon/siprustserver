@@ -139,6 +139,21 @@
         "additionalProperties": { "$ref": "#/$defs/message_counts" }
       }
     },
+    "faults": {
+      "description": "The copies of the call's datagrams the generator's simulated network faulted: `lost`, those its loss model dropped; `held`, those it held back so later ones overtook them. Absent from a generator that injects no faults.",
+      "type": "object",
+      "properties": {
+        "lost": { "type": "integer", "minimum": 0 },
+        "held": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["lost", "held"],
+      "additionalProperties": false
+    },
+    "unsent": {
+      "description": "The acts the generator's parties drew and never sent, as `<role> <act>` (a stray, a late copy, a re-attempt the call gave nothing to send beside). Absent from a generator that draws none.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "producer_verdict": {
       "description": "The generator's own class of the call (a SIPp exit label, a loadgen result class or accepted branch), kept for analysis. The classifier never reads it.",
       "type": ["string", "null"]
@@ -239,6 +254,11 @@
           "type": ["integer", "null"],
           "minimum": 100,
           "maximum": 699
+        },
+        "body": {
+          "description": "For `dialog_request`: the 64-bit FNV-1a digest of the request's body, 16 lowercase hex digits; absent for a request with no body.",
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{16}$"
         },
         "leg": {
           "description": "The callee leg (its catalog role) whose own in-dialog request failed; null or absent for the caller's.",

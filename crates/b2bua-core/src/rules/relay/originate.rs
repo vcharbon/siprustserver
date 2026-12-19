@@ -239,7 +239,7 @@ pub fn build_b_leg(
 
 /// [`build_b_leg`] for a leg on the home `home` names, which its record
 /// states: its Via, its Contact, the host of a Call-ID it mints and the
-/// default charging host name that home's address (ADR-0077).
+/// default charging host name that home's address (ADR-0080).
 #[allow(clippy::too_many_arguments)]
 pub fn build_b_leg_on(
     // The call's marks, stamped on the originated b-leg INVITE's Via + Contact.
@@ -521,6 +521,7 @@ pub fn build_b_leg_on(
         ring: call::Ring::Silent,
         messages: Default::default(),
         sdp_session: Default::default(),
+        sdp_facts: Default::default(),
         home: home.map(str::to_string),
     };
 

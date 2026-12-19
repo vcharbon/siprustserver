@@ -111,7 +111,13 @@ async fn a_481_after_the_setup_s_non_2xx_final_is_no_failure() {
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn a_481_before_the_setup_s_final_stays_a_failure() {
-    let failed = WireFailure { at_ms: 0, method: "UPDATE".into(), code: Some(481), placed: None };
+    let failed = WireFailure {
+        at_ms: 0,
+        method: "UPDATE".into(),
+        code: Some(481),
+        placed: None,
+        body: None,
+    };
     for side in [Side::Caller, LEG] {
         let mut events = an_early_update(side);
         events.push(the_update_s_481(side));
@@ -138,6 +144,38 @@ async fn a_481_after_the_teardown_s_487_is_no_failure() {
         events.push(the_update_s_481(side));
         let f = play(&events, Some(3));
         assert_eq!(failures_of(&f, side), vec![], "{side:?}");
+    }
+}
+
+/// A UAS that ends the early dialog with a non-2xx final to the INVITE
+/// answers the request still pending on it 487, just before or after that
+/// final (RFC 3261 §21.4.25): no failure, the caller's or a leg's. With no
+/// such final, the 487 stays one.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_487_as_the_setup_s_non_2xx_final_ends_the_early_dialog_is_no_failure() {
+    let the_update_s_487 = |side: Side<'static>| -> Event {
+        let (call, cseq, tag) = match side {
+            Side::Caller => ("c40", "2 UPDATE", "t1"),
+            Side::Leg(_) => ("b40", "7 UPDATE", "q1"),
+        };
+        (side, Dir::In, msg("SIP/2.0 487 Request Terminated", call, cseq, tag, ""))
+    };
+    for side in [Side::Caller, LEG] {
+        for final_first in [false, true] {
+            let mut events = an_early_update(side);
+            let ending = [the_update_s_487(side), the_setup_final(side, "SIP/2.0 480 Unavail")];
+            events.extend(if final_first {
+                ending.into_iter().rev().collect()
+            } else {
+                ending.to_vec()
+            });
+            let failures = failures_of(&play(&events, None), side);
+            assert_eq!(failures, vec![], "{side:?}, final first: {final_first}");
+        }
+        let mut events = an_early_update(side);
+        events.push(the_update_s_487(side));
+        assert_eq!(failures_of(&play(&events, None), side).len(), 1, "{side:?}, no final");
     }
 }
 
@@ -179,7 +217,13 @@ async fn a_481_on_the_retried_setup_s_early_dialog_stays_a_failure() {
     );
     assert_eq!(
         f.failures,
-        vec![WireFailure { at_ms: 0, method: "UPDATE".into(), code: Some(481), placed: None }]
+        vec![WireFailure {
+            at_ms: 0,
+            method: "UPDATE".into(),
+            code: Some(481),
+            placed: None,
+            body: None
+        }]
     );
     assert!(f.saw_481);
 }
@@ -205,6 +249,12 @@ async fn a_481_on_a_leg_s_dialog_after_its_own_refusal_stays_a_failure() {
     );
     assert_eq!(
         f.legs[0].failures,
-        vec![WireFailure { at_ms: 0, method: "UPDATE".into(), code: Some(481), placed: None }]
+        vec![WireFailure {
+            at_ms: 0,
+            method: "UPDATE".into(),
+            code: Some(481),
+            placed: None,
+            body: None
+        }]
     );
 }

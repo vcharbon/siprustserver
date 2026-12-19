@@ -82,7 +82,7 @@ pub struct SipDestination {
     pub port: Option<u16>,
     pub transport: Option<String>,
     /// The name of the node's home the leg dialled toward this peer lives on
-    /// (ADR-0077): its Via and Contact state that home's address and its
+    /// (ADR-0080): its Via and Contact state that home's address and its
     /// messages leave from it. `None` is the caller's leg's home on a route,
     /// and on a REFER decision the home of the leg the REFER arrived on. A
     /// name no home of the node bears refuses the route or the transfer.
@@ -343,7 +343,7 @@ pub struct CallSnapshot {
     pub features: Option<FeatureActivations>,
     /// The ids of the limiter set the call holds.
     pub limiter_ids: Vec<String>,
-    /// The config generation the call pinned at its creation (ADR-0073): the
+    /// The config generation the call pinned at its creation (ADR-0076): the
     /// decision reads its own values of that generation. `None`, and absent
     /// from the serialized request, for a call that pins none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -421,9 +421,21 @@ pub enum CallReleaseResponse {
         /// Service slices merged into the call before the teardown, exactly
         /// as a route's `service_ext` (a core-reserved key is skipped).
         service_ext: BTreeMap<String, serde_json::Value>,
+        /// Header lines, `(name, value)`, the decision states on the BYE of
+        /// each confirmed leg it releases (a `Reason`, RFC 3326, among them);
+        /// a stated `Reason` replaces the deployment's own release cause. No
+        /// line reaches a media leg.
+        headers: Vec<(String, String)>,
     },
     /// Reroute the established call to `RouteDecision::destination`.
     Route(RouteDecision),
+}
+
+impl CallReleaseResponse {
+    /// The plain release: no label, no service slice, no stated line.
+    pub fn plain() -> Self {
+        Self::Release { label: None, service_ext: BTreeMap::new(), headers: Vec::new() }
+    }
 }
 
 /// The REFER authorization request POSTed to `/call/refer`. Built by

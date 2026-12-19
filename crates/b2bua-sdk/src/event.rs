@@ -16,7 +16,7 @@ pub enum CallEvent {
     /// request's `message` carries the top Via the server transport stamped
     /// on receipt (RFC 3261 §18.2.1); `datagram` is the message as it arrived,
     /// byte for byte, what a trace records (ADR-0026); `home` the place among
-    /// the node's homes of the one it arrived on, 0 the first (ADR-0076).
+    /// the node's homes of the one it arrived on, 0 the first (ADR-0079).
     Sip { message: Box<SipMessage>, src: SocketAddr, datagram: Bytes, home: u8 },
     /// A B2BUA timer fired (keepalive, no-answer, max-duration, …): its key
     /// and the generation it was armed under. The router delivers it only

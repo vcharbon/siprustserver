@@ -88,15 +88,16 @@ impl ActionExecutor<'_> {
     /// originator holds over a snapshot still live would let the target's own
     /// final be relayed as a second final on a completed transaction (RFC 3261
     /// §17.2.1). A snapshot already `cancelled` has its originator's final, so
-    /// nothing is owed twice.
+    /// nothing is owed twice. The final is the leg `originator`'s, when the
+    /// caller knows which leg sent the re-INVITE; `None` takes the relay peer
+    /// of the target's dialog.
     pub(super) fn reject_pending_reinvite(
         &mut self,
         call: &mut Call,
         fx: &mut HandlerEffects,
-        leg_id: &str,
-        outbound_cseq: i64,
-        status: u16,
-        reason: &str,
+        (leg_id, outbound_cseq): (&str, i64),
+        (status, reason): (u16, &str),
+        originator: Option<&str>,
     ) {
         let Some((t_id, dialog)) = find_pending_dialog(call, leg_id, outbound_cseq) else {
             return;
@@ -141,7 +142,10 @@ impl ActionExecutor<'_> {
             refused("the originator's request lines make no response");
             return;
         };
-        let originator = super::settle::relay_originator(call, leg_id, &dialog.id());
+        let originator = originator.map_or_else(
+            || super::settle::relay_originator(call, leg_id, &dialog.id()),
+            str::to_string,
+        );
         fx.outbound.push(OutboundSipEffect {
             body: OutboundBody::Response(reject),
             mode: OutboundTxnMode::ServerResponse,

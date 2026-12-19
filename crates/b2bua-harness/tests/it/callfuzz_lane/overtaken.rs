@@ -167,6 +167,7 @@ fn ident(lane: &LaneKey, to: SocketAddr, raw: &[u8]) -> Option<Ident> {
         branch: id.branch.map(str::to_string),
         from_tag: Some(sniff::from_tag(raw)).filter(|t| !t.is_empty()),
         to_tag: id.to_tag.map(str::to_string),
+        rseq: id.rseq,
     })
 }
 

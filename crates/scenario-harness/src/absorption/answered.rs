@@ -10,14 +10,12 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
-use std::time::Duration;
 
 use sip_message::header::SentBy;
 use sip_message::{SipRequest, SipResponse};
 use tokio::time::Instant;
 
-/// Timer J over UDP: 64·T1 (RFC 3261 §17.2.2).
-const TIMER_J: Duration = Duration::from_millis(64 * 500);
+use crate::rfc_timers::SIXTY_FOUR_T1 as TIMER_J;
 
 /// A non-INVITE server transaction's identity (§17.2.3).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

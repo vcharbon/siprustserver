@@ -32,7 +32,7 @@ pub use retry_after::RetryAfterRange;
 /// short strings); share one instance across the stack. The fields
 /// [`GenerationValues`] names are generation values, which a call pinned to a
 /// config generation reads under its pin; every other field is a node value
-/// (ADR-0073 §5).
+/// (ADR-0076 §5).
 #[derive(Clone, Debug)]
 pub struct B2buaConfig {
     /// What the process reads the wire under: stated once at startup, held by
@@ -53,7 +53,7 @@ pub struct B2buaConfig {
     /// Local signaling port stamped into Via, and into Contact standalone.
     pub sip_local_port: u16,
     /// The node's local signalling addresses, each a home a leg lives on
-    /// (ADR-0077), in the order the transaction layer serves them: the first
+    /// (ADR-0080), in the order the transaction layer serves them: the first
     /// is [`Self::sip_local_ip`] / [`Self::sip_local_port`]. Empty: the node's
     /// own address is its one home.
     pub homes: Vec<Home>,
@@ -341,12 +341,24 @@ pub struct B2buaConfig {
     /// [`RelayPolicy`]: sip_message::generators::RelayPolicy
     pub relay_policy: sip_message::generators::RelayPolicy,
     /// How a CANCEL this stack mints toward a pending leg restates the
-    /// canceller's `Reason` (RFC 3326 §2): verbatim by default.
+    /// canceller's `Reason` (RFC 3326 §2): verbatim by default. A BYE ending
+    /// a dialog whose 2xx crossed that CANCEL, each fork's, states the
+    /// `Reason` lines it carried.
     pub relayed_cancel_reason: crate::release_reason::CancelReason,
     /// The `Reason` (RFC 3326) on every BYE of a release the stack makes on
     /// its own, never one a peer's BYE or CANCEL asked for, where no other
-    /// `Reason` is stated. `None` (the default) states none.
+    /// `Reason` is stated, a fork straggler's BYE included: a BYE ending a
+    /// dialog whose 2xx crossed this stack's CANCEL states it only where that
+    /// CANCEL carried none. `None` (the default) states none. On the BYEs of
+    /// the call's termination, where it ended under a cause
+    /// [`Self::own_release_reason_by_cause`] names, that entry's value is
+    /// stated instead; a leg ended alone and a straggler state this one.
     pub own_release_reason: Option<String>,
+    /// The `Reason` a BYE of the stack's own release states when the call
+    /// ended under the paired cause, in place of
+    /// [`Self::own_release_reason`]; the first entry naming the cause wins.
+    /// Empty (the default): one value for every cause.
+    pub own_release_reason_by_cause: Vec<(call::TerminationCause, String)>,
     /// **Default SDP source** (a service parameter). A canned SDP body a service
     /// rule can source (via `ctx.config`) to originate a deliberate *fake-offer*
     /// INVITE — e.g. a delayed-offer flow where the service sends `INVITE(SDP)` it
@@ -402,7 +414,7 @@ pub struct B2buaConfig {
     /// one turn may do; a crossing fails the turn. The upstream defaults are
     /// [`CallCaps::DEFAULT`].
     pub caps: CallCaps,
-    /// **The rewrite point** (ADR-0075): the embedder's function every
+    /// **The rewrite point** (ADR-0078): the embedder's function every
     /// message a call sends passes just before it leaves, a node value.
     /// `None` by default: nothing is handed it and every message leaves as
     /// the stack built it.

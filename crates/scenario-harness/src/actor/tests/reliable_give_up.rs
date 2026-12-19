@@ -11,6 +11,7 @@ use tokio::time::Instant;
 use crate::actor::*;
 use crate::agent::Inbound;
 use crate::realcall::{CallCtx, CallScope};
+use crate::rfc_timers::T1;
 use crate::{Harness, StepError, ANSWER_SDP, OFFER_SDP};
 
 /// The caller's PRACK to bob's reliable 183 is lost on the wire, and every
@@ -51,6 +52,7 @@ async fn a_callee_rejects_5xx_when_its_reliable_183_is_never_pracked() {
             cseq: None,
             delayed: vec![],
             answers: Default::default(),
+            side_acts: Default::default(),
             claim: None,
         },
         obs.clone(),

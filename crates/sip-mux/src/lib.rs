@@ -97,6 +97,7 @@ pub use demux::{RELEASED_FINAL, RELEASED_REQUEST};
 mod endpoint;
 mod late_answer;
 mod late_final;
+mod late_request;
 mod loss;
 mod registry;
 mod retransmit;
@@ -108,6 +109,8 @@ mod stats;
 mod strays;
 mod tally;
 mod taps;
+mod tee;
+pub mod timers;
 
 pub use correlation::Correlation;
 pub use datagram::Datagram;
@@ -117,12 +120,14 @@ pub use routing::CallRouting;
 // (like the LegPicker below); the mux consumes them as its claim demux tier.
 pub use loss::{DropDir, NetFaults, TargetedDrop};
 pub use retransmit::RELEASE_HOLD;
+pub use rfc_rules::loss::Fate;
 pub use rtt::{Exchange, RttSink};
 pub use scenario_harness::claim::ClaimRule;
 pub use stats::MuxStats;
 pub(crate) use stats::OrphanReason;
 pub use tally::{ArrowKey, ArrowStat, CallMessages, CallTally, LateSink, SUT_LANE};
 pub use taps::{CopyTap, Dir, Lane, Side, WireTap};
+pub use tee::TeeTap;
 
 use late_answer::SentAnswers;
 use late_final::SentInvites;
@@ -195,10 +200,9 @@ pub(crate) struct Delivery {
     pub(crate) drop: Arc<DropModel>,
     pub(crate) txns: Option<Arc<CallTxns>>,
     pub(crate) taps: Option<Arc<Taps>>,
-    /// The INVITE holds of the endpoint the dialog reaches, told of each
-    /// final it takes: set with the dialog when a caller opened it, with the
-    /// endpoint's first INVITE on it otherwise (a dialog a called endpoint
-    /// opened or the leg it took), `None` until then.
+    /// The INVITE holds of the endpoint the dialog reaches, made with its
+    /// bind and told of each final it takes: every INVITE it sends, on a
+    /// dialog it opened or on a leg it took.
     pub(crate) invites: Option<Arc<SentInvites>>,
     /// The finals the endpoint's agent sent, told of each ACK delivered.
     pub(crate) answers: Arc<SentAnswers>,
@@ -218,6 +222,8 @@ pub(crate) struct ReceiverEntry {
     pub(crate) txns: Option<Arc<CallTxns>>,
     pub(crate) taps: Option<Arc<Taps>>,
     pub(crate) answers: Arc<SentAnswers>,
+    /// The INVITEs its endpoint sent on the dialogs it took.
+    pub(crate) invites: Arc<SentInvites>,
     /// The scenario-declared claim this receiver holds over its inbound
     /// initial INVITE (claim-mode slots only — all receivers of a slot either
     /// carry a claim or none do, enforced at bind).

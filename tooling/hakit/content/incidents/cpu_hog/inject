@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Start the busy workers on the node of each target pod: one node loop
+# (node-loop.sh) per node, outside every pod's cgroup, its workers each under
+# their own `timeout` so none outlives the event even when the loop is killed.
+# The target's evidence is read first (cpu-evidence.sh) and kept in `pods`
+# for heal. Facts: the workers per node, the node's CPUs, the applied instant.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+# shellcheck source=node-loop.sh
+source "$HAKIT_LIB/node-loop.sh"
+# shellcheck source=cpu-evidence.sh
+source "$HAKIT_LIB/cpu-evidence.sh"
+share="$HAKIT_PARAM_SHARE" workers="$HAKIT_PARAM_WORKERS" nice="$HAKIT_PARAM_NICE"
+awk -v s="$share" 'BEGIN { exit !(s > 0 && s <= 2) }' || hk_die "share $share is not above 0 and at most 2"
+[ "$workers" -ge 0 ] || hk_die "workers $workers is below 0"
+[ "$nice" -ge 0 ] && [ "$nice" -le 19 ] || hk_die "nice $nice is not within 0..19"
+max=$((HAKIT_DURATION_S + 120))
+# The node's busy workers: each a `while :` under its own timeout, all killed
+# when the loop is stopped.
+read -r -d '' HOG <<'SH' || true
+n="$1"; nice="$2"; max="$3"; pids=""
+trap 'kill $pids 2>/dev/null; exit 0' TERM INT
+i=0
+while [ "$i" -lt "$n" ]; do
+  nice -n "$nice" timeout "$max" sh -c 'while :; do :; done' &
+  pids="$pids $!"
+  i=$((i + 1))
+done
+wait
+SH
+hk_pick_targets
+: > "$HAKIT_EVENT_DIR/pods"
+nodes=""
+while read -r pod _ _; do
+  [ -n "$pod" ] || continue
+  sb="$(pf_pod_sandbox "$pod")" || hk_die "no sandbox for $pod"
+  cg="$(pf_pod_cgroup "$pod")" || hk_die "no cgroup for $pod"
+  node="${sb% *}" pid="${sb#* }" dir="${cg#* }"
+  before="$(ce_read "$node" "$dir" "$pid")" || hk_die "the evidence of $pod cannot be read on $node"
+  echo "$pod $node $dir $pid $before" >> "$HAKIT_EVENT_DIR/pods"
+  case " $nodes " in *" $node "*) ;; *) nodes="$nodes $node" ;; esac
+done <<<"$(hk_targets)"
+facts="{}"
+for node in $nodes; do
+  cpus="$(docker exec "$node" nproc)" || hk_die "the CPUs of $node cannot be read"
+  n="$workers"
+  [ "$n" -gt 0 ] || n="$(awk -v s="$share" -v c="$cpus" 'BEGIN { n = s * c; print (n == int(n)) ? n : int(n) + 1 }')"
+  hk_loop_start "$node" cpu "$max" "$HOG" "$n" "$nice" "$max" || hk_die "the workers did not start on $node"
+  facts="$(jq -c --arg n "$node" --argjson w "$n" --argjson c "$cpus" '. + {($n): {workers: $w, cpus: $c}}' <<<"$facts")"
+done
+jq -cn --argjson f "$facts" --argjson p "$(hk_target_pods_json)" --argjson nice "$nice" --argjson at "$(hk_now_ms)" \
+  '{nodes: $f, pods: $p, nice: $nice, applied_at_ms: $at}'

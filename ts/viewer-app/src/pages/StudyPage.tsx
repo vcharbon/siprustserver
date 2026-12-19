@@ -31,6 +31,7 @@ import {
   buildRecordingLayout,
   buildScenarioLayout,
   flowsToText,
+  focusedEventIds,
   ladderToText,
   NO_HTTP_EXCHANGES,
   parseFlowsDocument,
@@ -59,6 +60,7 @@ import { FlowsPane } from "../components/FlowsPane.tsx"
 import { IgnoreRecord } from "../components/IgnoreRecord.tsx"
 import { JsonView } from "../components/JsonView.tsx"
 import { LadderPane } from "../components/LadderPane.tsx"
+import { useCallFocus } from "../components/call-focus.ts"
 import { Profile } from "../components/Profile.tsx"
 import { Link } from "../components/Link.tsx"
 import { ReplayButton } from "../components/ReplayButton.tsx"
@@ -306,6 +308,8 @@ const CellStudy = (
     () => (pivotRead.ok ? buildScenarioLayout(pivotRead.document) : undefined),
     [pivotRead]
   )
+  const caseCalls = useCallFocus(caseLayout, focus.scenario)
+  const replayCalls = useCallFocus(runLayout, focus.replay)
 
   const indexes = useMemo(() => ({
     capture: captureSteps(flowsLayout),
@@ -488,7 +492,9 @@ const CellStudy = (
                 <Pane
                   title="case"
                   path={`${cell.dir}/pivot.json`}
-                  text={caseLayout === undefined ? undefined : () => ladderToText(caseLayout)}
+                  text={caseLayout === undefined
+                    ? undefined
+                    : () => ladderToText(caseLayout, focusedEventIds(caseLayout, caseCalls.focus))}
                   onHide={() => toggle("case")}
                 >
                   {evidence.state === "loading" && pivotRaw === undefined
@@ -500,6 +506,7 @@ const CellStudy = (
                         layout={caseLayout}
                         selectedId={focus.scenario}
                         onSelect={pickCase}
+                        callFocus={caseCalls}
                         marksById={caseMarks}
                         legend={false}
                         copy={false}
@@ -532,7 +539,7 @@ const CellStudy = (
                 <Pane
                   title="replay"
                   path={cell.dir}
-                  text={() => ladderToText(runLayout)}
+                  text={() => ladderToText(runLayout, focusedEventIds(runLayout, replayCalls.focus))}
                   onHide={() => toggle("replay")}
                 >
                   {evidence.state === "loading"
@@ -542,6 +549,7 @@ const CellStudy = (
                         layout={runLayout}
                         selectedId={focus.replay}
                         onSelect={pickReplay}
+                        callFocus={replayCalls}
                         marksById={replayMarks}
                         legend={false}
                         copy={false}

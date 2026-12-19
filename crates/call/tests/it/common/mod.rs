@@ -69,6 +69,12 @@ fn dialog(
         source_call_id: source_call_id.to_string(),
         source_from: "<sip:alice@example.com>;tag=alice-001".into(),
         source_to: "<sip:bob@example.com>;tag=b2bua-aleg".into(),
+        offered: true,
+        offer_crossed: Some(Box::new(PeerDescribed {
+            origin: "alice 101 5 IN IP4 198.51.100.7".into(),
+            media: vec!["audio 10000 RTP/AVP 8".into()],
+            order: vec![Some(0)],
+        })),
         ..RequestRecord::relayed("INVITE", cseq + 9, cseq + 9)
     });
     d.cached_sdp = cached_sdp.then(|| SDP_BODY.to_vec());
@@ -155,24 +161,41 @@ fn representative_a_leg() -> Leg {
         ring: Ring::Silent,
         in_session_timer: None,
         messages: Default::default(),
-        sdp_session: LegSdpSession {
+        sdp_session: DialogSdpSession {
             sent_origin: Some("bob 202 3 IN IP4 203.0.113.42".into()),
             sent_media: vec!["audio 20000 RTP/AVP 8".into(), "video 0 RTP/AVP 96".into()],
             sent_digest: Some(0x5eed_d16e_5700_0001),
             sent_canonical: true,
-            absorbed_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
+            sent_description: Some(Box::new(SentDescription {
+                bytes: b"v=0\r\no=bob 202 3 IN IP4 203.0.113.42\r\n".to_vec(),
+                author: Some("b-3".into()),
+            })),
+            held_description: Some(Box::new(SentDescription {
+                bytes: b"v=0\r\no=bob 202 2 IN IP4 203.0.113.42\r\n".to_vec(),
+                author: None,
+            })),
             sent_slots: vec![Some(0), None],
             sent_slots_author: Some("b-3".into()),
             restated_from: Some("1 carol 303 1 IN IP4 192.0.2.3".into()),
-            exchanges_opened: 1,
             session_author: Some("b-2".into()),
             session_id: Some("202".into()),
             restated: true,
-            has_restated: true,
+            restated_in_place: true,
+            author_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
             owned: Some(call::OwnedSent {
                 origin: "- 4242 3 IN IP4 203.0.113.1".into(),
                 digest: 0x5eed_d16e_5700_0002,
             }),
+        },
+        sdp_facts: LegSdpFacts {
+            exchanges_opened: 1,
+            peer_described: Some(Box::new(PeerDescribed {
+                origin: "alice 101 4 IN IP4 198.51.100.7".into(),
+                media: vec!["audio 10000 RTP/AVP 8".into(), "video 10002 RTP/AVP 96".into()],
+                order: vec![Some(0), None],
+            })),
+            absorbed_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
+            has_restated: true,
         },
         home: None,
     };
@@ -225,7 +248,8 @@ fn representative_b_leg() -> Leg {
         ring: Ring::Silent,
         in_session_timer: None,
         messages: Default::default(),
-        sdp_session: LegSdpSession::default(),
+        sdp_session: DialogSdpSession::default(),
+        sdp_facts: LegSdpFacts::default(),
         home: None,
     };
     let b_dialog = b_leg.dialogs.confirmed_mut().expect("the confirmed dialog");
@@ -447,6 +471,7 @@ fn arb_timer_type() -> impl Strategy<Value = TimerType> {
         Just(TimerType::ReferOverallSafety),
         Just(TimerType::NotifyAnswerCap),
         Just(TimerType::HeldAnswer),
+        Just(TimerType::ReinviteRetry),
         // Service-owned timer: arbitrary (service_id, key) — both deserialise
         // into owned strings on the decoding side (Cow::Owned), so the codec
         // P1 round-trip property covers the HA replication path for it.

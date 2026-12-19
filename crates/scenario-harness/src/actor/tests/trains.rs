@@ -39,6 +39,7 @@ fn caller(alice: &Agent, bob: &Agent, bye: bool) -> ActorSpec {
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }
@@ -56,6 +57,7 @@ fn held(bob: &Agent, goals: Vec<Goal>) -> ActorSpec {
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }

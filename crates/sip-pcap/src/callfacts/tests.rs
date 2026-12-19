@@ -40,6 +40,7 @@ fn msg_of(ts_us: u64, src: &str, dst: &str, summary: Summary, branch: &str) -> M
         replaces: None,
         refer_to: None,
         body: None,
+        body_unreadable: None,
     }
 }
 

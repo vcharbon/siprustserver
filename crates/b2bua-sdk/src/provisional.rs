@@ -1,5 +1,9 @@
 //! A callee leg's INVITE provisional that this stack does not show the
-//! originator: when that is so, and what the ringing leg is still owed.
+//! originator: when that is so, and what the ringing leg is still owed. How
+//! one shown to her is relayed: [`relay_transform`].
+
+mod relay_transform;
+pub use relay_transform::relay_transform;
 
 use call::CdrEventType;
 use sip_message::header;

@@ -37,6 +37,7 @@ pub mod header_errors;
 pub mod media;
 mod msgfacts;
 mod pcapng;
+pub mod pcapngout;
 pub mod pcapout;
 pub mod query;
 mod reassembly;

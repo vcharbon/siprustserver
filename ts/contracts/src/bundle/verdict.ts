@@ -12,12 +12,11 @@
  */
 import * as Schema from "effect/Schema"
 import { CheckClass, KnownBug } from "../check.js"
-import { DeclaredFailure } from "../must-fail.js"
 import { nullable } from "../serde.js"
 import { RfcRule } from "../violation.js"
 
-/** The run's outcome. `ok-negative` is spelled apart so nothing reads a case that passed BY FAILING as a case that passed. */
-export const VerdictStatus = Schema.Literals(["ok", "ok-negative", "failed"])
+/** The run's outcome. */
+export const VerdictStatus = Schema.Literals(["ok", "failed"])
 export type VerdictStatus = typeof VerdictStatus.Type
 
 const failure = <const K extends string, F extends Schema.Struct.Fields>(kind: K, fields: F) =>
@@ -254,12 +253,6 @@ export const RetransmitLadderRefused = failure("retransmit-ladder-refused", {
   leg: Schema.String,
   detail: Schema.String
 })
-/** A `must_fail` declaration (§11.2) the run did NOT produce. */
-export const DeclaredFailureNotProduced = failure("declared-failure-not-produced", {
-  declared: DeclaredFailure,
-  step: Schema.String,
-  detail: Schema.String
-})
 
 /**
  * A leg claimed by arrival order in place of its position claim took an INVITE
@@ -334,7 +327,6 @@ export const Failure = Schema.Union([
   TimingOutOfTolerance,
   CallDirectiveUnplaced,
   RetransmitLadderRefused,
-  DeclaredFailureNotProduced,
   DialledUserDiffers,
   MediaLost,
   MediaUnaccounted
@@ -351,7 +343,6 @@ export const failureStep = (value: Failure): string | undefined => {
     case "retransmit-count-mismatch":
     case "timing-out-of-tolerance":
     case "retransmit-ladder-refused":
-    case "declared-failure-not-produced":
     case "lane-event-unsupported":
     case "lane-event-missing":
       return value.step
@@ -374,20 +365,6 @@ export const ViolationNote = Schema.Struct({
 })
 export interface ViolationNote extends Schema.Schema.Type<typeof ViolationNote> {}
 
-/** One `must_fail` declaration, against what the run produced (§11.2). */
-export const DeclaredNote = Schema.Struct({
-  failure: DeclaredFailure,
-  step: Schema.String,
-  derived_from: RfcRule,
-  observed: Schema.optionalKey(Failure),
-  /**
-   * The declared datagram as the RECORDING holds it, where it arrived after the
-   * script had ended. A declaration is satisfied by either field.
-   */
-  recorded: Schema.optionalKey(Schema.String)
-})
-export interface DeclaredNote extends Schema.Schema.Type<typeof DeclaredNote> {}
-
 /** What the generic close put on the wire for one leg (§11.2). */
 export const CloseOwed = Schema.Literals(["answer", "ack", "bye", "cancel"])
 export type CloseOwed = typeof CloseOwed.Type
@@ -402,8 +379,7 @@ export interface CloseAct extends Schema.Schema.Type<typeof CloseAct> {}
 
 /**
  * A script a run that COULD NOT GO ON ended, and the generic close that
- * terminated its call instead (§11.2). Polarity-free: a positive run that cannot
- * go on is abandoned and closed exactly like a negative one.
+ * terminated its call instead (§11.2).
  */
 export const Abandoned = Schema.Struct({
   leg: Schema.optionalKey(Schema.String),
@@ -508,8 +484,6 @@ export const RunVerdict = Schema.Struct({
   released_optional: Schema.optionalKey(Schema.Array(Schema.String)),
   retired: Schema.optionalKey(Schema.Array(Schema.String)),
   rfc_violations: Schema.optionalKey(Schema.Array(ViolationNote)),
-  must_fail: Schema.optionalKey(Schema.Array(DeclaredNote)),
-  tolerated: Schema.optionalKey(Schema.Array(Failure)),
   abandoned: Schema.optionalKey(Abandoned),
   informative: Schema.optionalKey(Schema.Array(Informative)),
   waived: Schema.optionalKey(Schema.Array(Waived)),
@@ -522,9 +496,6 @@ export const RunVerdict = Schema.Struct({
 })
 export interface RunVerdict extends Schema.Schema.Type<typeof RunVerdict> {}
 
-/**
- * Whether the run PASSED — green, or green-as-negative (§11.2). Both are
- * outcomes a case can be built on; neither carries an open failure.
- */
+/** Whether the run PASSED: green, with no open failure. */
 export const verdictPassed = (verdict: RunVerdict): boolean =>
-  (verdict.status === "ok" || verdict.status === "ok-negative") && (verdict.failures ?? []).length === 0
+  verdict.status === "ok" && (verdict.failures ?? []).length === 0

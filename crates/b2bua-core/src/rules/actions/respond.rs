@@ -76,19 +76,22 @@ impl ActionExecutor<'_> {
                         .map(str::to_string)
                 })
                 .flatten();
-            let content_type = content_type.and_then(relay::media_type);
             let dialog = relay::received_on(req);
-            let body = relay::continue_on_leg(
-                call,
-                ctx.source_leg_id,
-                dialog.as_ref(),
-                relay::Author::Stack,
-                relay::Carried::of(req.method(), Some(status), req.to().tag().is_some()),
-                body.to_vec(),
-                relay::description_in(body, content_type.as_ref(), &extra_headers),
-                self.config.sdp_form.as_ref(),
-            );
-            relay::note_answered_here(call, ctx.source_leg_id, req);
+            let leaving = relay::Leaving {
+                body: body.to_vec(),
+                content_type: content_type.and_then(relay::media_type),
+                headers: extra_headers,
+            };
+            let relay::Leaving { body, content_type, headers: extra_headers } =
+                relay::continue_on_leg(
+                    call,
+                    ctx.source_leg_id,
+                    dialog.as_ref(),
+                    relay::Author::Stack,
+                    relay::Rides::OwnResponse { request: req, status },
+                    leaving,
+                    self.config.sdp_form.as_ref(),
+                );
             // A 2xx or 1xx to a target refresh or a subscription-creating
             // request names this face as the dialog's remote target
             // (`response_states_own_contact`); anything else states none. The

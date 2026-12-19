@@ -83,8 +83,9 @@ impl ProxyCore {
         self.reply_reject(req, arrival, 400, "Bad Request", &[], "malformed_request_uri").await
     }
 
-    /// A Request-URI whose scheme names no host this hop can forward to: 416,
-    /// counted `unsupported_uri_scheme`.
+    /// A Request-URI, or the loose Route that is the next hop, whose scheme
+    /// names no host this hop can forward to: 416, counted
+    /// `unsupported_uri_scheme`.
     pub(super) async fn reply_unsupported_scheme(
         &self,
         req: &SipRequest,

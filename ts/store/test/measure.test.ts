@@ -127,6 +127,16 @@ describe.skipIf(!served)("Measure", () => {
       expect((yield* measure.unmeasured(LANE)).map((one) => one.id)).not.toContain(opened.id)
     })))
 
+  it("names a run already measured by id, with its bundle, and none the store lacks", () =>
+    withStore(Effect.gen(function*() {
+      const measure = yield* Measure.Service
+      const capture = "capture_named.pcap.gz"
+      const opened = yield* run(capture, [caseOf(`${capture}-case1`, { failedStep: "s14", mainError: DIED })])
+      expect((yield* measure.unmeasured(LANE)).map((one) => one.id)).not.toContain(opened.id)
+      expect(yield* measure.ofRun(opened.id)).toEqual({ id: opened.id, bundlePath: `/w/${capture}/run${opened.id}` })
+      expect(yield* measure.ofRun(opened.id + 1_000_000)).toBeNull()
+    })))
+
   it("keeps a stored source fault a re-measure reads none of", () =>
     withStore(Effect.gen(function*() {
       const measure = yield* Measure.Service

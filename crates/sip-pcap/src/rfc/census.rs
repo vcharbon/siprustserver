@@ -16,6 +16,14 @@ use crate::doc::FlowsDoc;
 use rfc_rules::rules::retransmit::Class as RungClass;
 
 use super::{scan_sut, Evidence, Hit, RfcRule, SutSet};
+use rfc_rules::verdict::{
+    AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
+    AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
+    DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams, NoAck,
+    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
+    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
+    UnknownDialogRequest,
+};
 
 /// What one rule found across the whole sweep.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -338,17 +346,19 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
             1_000..=9_999 => "gap <10ms",
             _ => "gap >=10ms",
         },
-        Evidence::Unacked { window_us, .. } => match window_us {
+        Evidence::Unacked(rfc_rules::Unacked { window_us, .. }) => match window_us {
             0..=1_999_999 => "window <2s",
             2_000_000..=9_999_999 => "window <10s",
             _ => "window >=10s",
         },
         // What the leg did NEXT, which is what a reader weighs an absence by.
-        Evidence::NoAck { retransmits, bye_after_us, .. } => match (retransmits, bye_after_us) {
-            (1.., _) => "the UAS reran its 2xx ladder",
-            (0, Some(_)) => "torn down un-ACKed",
-            (0, None) => "the dialog went silent",
-        },
+        Evidence::NoAck(NoAck { retransmits, bye_after_us, .. }) => {
+            match (retransmits, bye_after_us) {
+                (1.., _) => "the UAS reran its 2xx ladder",
+                (0, Some(_)) => "torn down un-ACKed",
+                (0, None) => "the dialog went silent",
+            }
+        }
         // What the emitter had already done with the transaction it cancelled.
         Evidence::LateCancel { since_final_us, .. } => match since_final_us {
             0..=99_999 => "cancel <100ms after the final",
@@ -358,7 +368,9 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         // WHAT about the plan changed, which is what a reader weighs the
         // divergence by: the stream table, where the media goes, or what rides
         // it.
-        Evidence::SecondAnswerDiverged { first_plan, second_plan, .. } => {
+        Evidence::SecondAnswerDiverged(SecondAnswerDiverged {
+            first_plan, second_plan, ..
+        }) => {
             if first_plan.len() != second_plan.len() {
                 "the stream count changed"
             } else if first_plan.first() != second_plan.first() {
@@ -367,7 +379,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
                 "a stream's port or formats changed"
             }
         }
-        Evidence::UnackedReject { .. } => "non-2xx final never acked",
+        Evidence::UnackedReject(UnackedReject { .. }) => "non-2xx final never acked",
         // Not census rules (RuleId::WIRE) — no capture hit carries these yet,
         // so each names its own measure and no bucket of theirs is counted.
         Evidence::Uncleared { .. } => "uncleared",
@@ -381,22 +393,30 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::CseqReused { .. } => "in-dialog cseq reused",
         Evidence::CseqNotContiguous { .. } => "in-dialog cseq not contiguous",
         Evidence::ResponseCseqUnmatched { .. } => "response cseq off its transaction",
-        Evidence::AckCseqUnmatched { .. } => "ack cseq names no invite",
+        Evidence::AckCseqUnmatched(AckCseqUnmatched { .. }) => "ack cseq names no invite",
         Evidence::MidDialogUriChanged { .. } => "in-dialog uri rewritten",
         Evidence::MidDialogRouteDiverged { .. } => "in-dialog route set not reproduced",
         Evidence::MidDialogWireTargetDiverged { .. } => "sent past the derived destination",
+        Evidence::MidDialogRemoteTargetDiverged { .. } => "request-uri off the remote target",
         Evidence::RecordRouteMisplaced { .. } => "record-route off a dialog-creating response",
         Evidence::RportNotEchoed { echoed_port: Some(_), .. } => "rport names another port",
         Evidence::RportNotEchoed { .. } => "rport not echoed",
         Evidence::ResponseDestinationDiverged { .. } => "sent past the Via target",
         Evidence::CapabilitiesNotAdvertised { .. } => "allow/supported not advertised",
         Evidence::ExtraTryingForwarded { .. } => "downstream 100 forwarded",
-        Evidence::UnknownDialogRequest { .. } => "in-dialog request for an unknown dialog",
+        Evidence::UnknownDialogRequest(UnknownDialogRequest { method, to_tag, .. })
+            if method.eq_ignore_ascii_case("BYE") && to_tag.is_empty() =>
+        {
+            "bye without a to tag served"
+        }
+        Evidence::UnknownDialogRequest(_) => "in-dialog request for an unknown dialog",
         Evidence::RejectionNotIssued { .. } => "unrecognised method or extension served",
         Evidence::ResponseHeadersMissing { .. } => "response carries none of the headers it owes",
         Evidence::NoTargetFinal { .. } => "error final without forwarding",
-        Evidence::AckRequireNotSubset { .. } => "ack requires more than its invite",
-        Evidence::AckRouteDiverged { .. } => "ack route diverged",
+        Evidence::AckRequireNotSubset(AckRequireNotSubset { .. }) => {
+            "ack requires more than its invite"
+        }
+        Evidence::AckRouteDiverged(AckRouteDiverged { .. }) => "ack route diverged",
         Evidence::StrictRouteNotRewritten { .. } => "strict route not rewritten on forward",
         Evidence::RegisterCarriesRoute { .. } => "register carries a route set",
         Evidence::ConcurrentRegister { .. } => "register raced an unanswered one",
@@ -416,25 +436,44 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::Reliable1xxAfterFinal { .. } => "new reliable provisional after the final",
         Evidence::PrackedTrying { .. } => "prack of a 100 trying",
         Evidence::PrackWithoutAnswer { .. } => "prack of an offer carries no answer",
-        Evidence::AckBodyOnClosedRound { .. } => "ack body on a completed round",
-        Evidence::OfferLeftUnanswered { .. } => "offer left unanswered",
-        Evidence::DelayedOfferUnanswered { .. } => "delayed offer left unanswered in the ack",
-        Evidence::AnswerStreamRetyped { .. } => "answer re-typed an offered stream",
-        Evidence::SdpOriginDiverged { same_session: false, .. } => {
+        Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound { .. }) => {
+            "ack body on a completed round"
+        }
+        Evidence::OfferLeftUnanswered(OfferLeftUnanswered { .. }) => "offer left unanswered",
+        Evidence::DelayedOfferUnanswered(DelayedOfferUnanswered { .. }) => {
+            "delayed offer left unanswered in the ack"
+        }
+        Evidence::AnswerStreamRetyped(AnswerStreamRetyped { .. }) => {
+            "answer re-typed an offered stream"
+        }
+        Evidence::SdpOriginDiverged(SdpOriginDiverged { same_session: false, .. }) => {
             "sdp origin names another session"
         }
-        Evidence::SdpOriginDiverged { same_session: true, .. } => {
+        Evidence::SdpOriginDiverged(SdpOriginDiverged { same_session: true, .. }) => {
             "sdp sess-version off its changes"
         }
-        Evidence::OfferWhilePending { .. } => "offer over an unanswered one",
-        Evidence::AnswerMLineCountDiffers { .. } => "answer stream count off the offer's",
-        Evidence::AnswerTLineDiffers { .. } => "answer t= line off the offer's",
-        Evidence::AnswerMediaTypeMismatched { .. } => "answer media type off the offer's",
-        Evidence::DirectionPairInvalid { .. } => "answer direction the offer's does not admit",
-        Evidence::RejectedStreamWithoutFormat { .. } => "rejected stream lists no format",
-        Evidence::ReOfferStreamsDropped { .. } => "re-offer dropped a stream slot",
+        Evidence::OfferWhilePending(OfferWhilePending { .. }) => "offer over an unanswered one",
+        Evidence::AnswerMLineCountDiffers(AnswerMLineCountDiffers { .. }) => {
+            "answer stream count off the offer's"
+        }
+        Evidence::AnswerTLineDiffers(AnswerTLineDiffers { .. }) => "answer t= line off the offer's",
+        Evidence::AnswerMediaTypeMismatched(AnswerMediaTypeMismatched { .. }) => {
+            "answer media type off the offer's"
+        }
+        Evidence::DirectionPairInvalid(DirectionPairInvalid { .. }) => {
+            "answer direction the offer's does not admit"
+        }
+        Evidence::RejectedStreamWithoutFormat(RejectedStreamWithoutFormat { .. }) => {
+            "rejected stream lists no format"
+        }
+        Evidence::ReOfferStreamsDropped(ReOfferStreamsDropped { .. }) => {
+            "re-offer dropped a stream slot"
+        }
         Evidence::ZeroPortResurrected { .. } => "answer revived a disabled stream",
-        Evidence::PayloadTypeRemapped { .. } => "payload type rebound mid-call",
+        Evidence::PayloadTypeRemapped(PayloadTypeRemapped { .. }) => {
+            "payload type rebound mid-call"
+        }
+        Evidence::RelayedPlanDiverged { .. } => "relay legs at rest on different session plans",
         Evidence::RequiredHeaderAbsent { .. } => "a header the message owed is absent",
         Evidence::ForbiddenHeaderPresent { .. } => "a header the message may not state",
         Evidence::HeaderValueRejected { .. } => "a header value no reader accepts",
@@ -449,7 +488,9 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::UasTagFlipped { .. } => "uas to-tag flipped on its transaction",
         Evidence::Reliable1xx { .. } => "1xx reliability markers do not add up",
         Evidence::SdpBodyRejected { .. } => "sdp body no reader accepts",
-        Evidence::HeldAndRejectedStreams { .. } => "stream held and rejected at once",
+        Evidence::HeldAndRejectedStreams(HeldAndRejectedStreams { .. }) => {
+            "stream held and rejected at once"
+        }
         // Which retransmitting class re-composed its rung — the measure a reader
         // weighs a divergence by, since each class is one emitter code path.
         Evidence::RungDiverged { class, .. } => {

@@ -5,8 +5,7 @@
  *
  * The one refinement it makes: a run the interpreter failed only within what
  * the lane's lists accept — every refused datagram and every absence answered
- * by a named rule, and any `must_fail` declaration the run abandoned before
- * reaching (`./premise.ts` `blessing`) — is restated as passed, and the reason
+ * by a named rule (`./premise.ts` `blessing`) — is restated as passed, and the reason
  * names the rules. Anything else (an unclassified record, a failure the
  * confrontation does not cover, a missing record file) leaves the verdict
  * exactly as the interpreter said it.
@@ -21,9 +20,10 @@
  * A PASSING run is read too and audited (`./audit.ts`): what the audit finds
  * is filed against the RULE, into the sweep's `BlessAudit.Sink`, and the
  * verdict is never touched by it — nor by a sink that cannot be written, which
- * is logged. The one reading that fails a passing run is the body gate
+ * is logged. The two readings that fail a passing run are the body gate
  * (`./bad-body.ts`): a body row no rule accepts, the session description's
- * included.
+ * included; and the header gate (`./bad-header.ts`): a header row no rule
+ * accepts and no declaration answers.
  *
  * The same reading yields the cell's per-rule counts (`./hits.ts`), returned on
  * `Reclassified.hits` for the driver to write beside the cell.
@@ -36,6 +36,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as BlessAudit from "./audit.js"
 import { badBody, failingBody, GATE_HIT, withoutFailingBody } from "./bad-body.js"
+import { badHeader, GATE_HIT as HEADER_GATE_HIT, withoutFailingHeaders } from "./bad-header.js"
 import { recordingOf, recordsOf, rfcAuditOf, stepsOf } from "./cell-files.js"
 import { cellHits } from "./hits.js"
 import { auditFindings, blessing } from "./premise.js"
@@ -74,7 +75,7 @@ const restate = (
   const failures = outcome.verdict.failures ?? []
   const rules = failures.length === 0
     ? (Confrontation.recordsPass(records) ? [] : undefined)
-    : blessing(failures, records, outcome.verdict.abandoned)
+    : blessing(failures, records)
   if (rules === undefined) return { passed: false }
   const said: Array<string> = []
   if (failures.length > 0) {
@@ -82,7 +83,7 @@ const restate = (
   }
   if (rfc.inherited.length > 0) {
     said.push(
-      `${rfc.inherited.length} RFC charge(s) are a peer's own, relayed unchanged ` +
+      `${rfc.inherited.length} RFC charge(s) are a peer's own, carried from its leg ` +
         `(${RfcInherit.RFC_INHERITED}: ${RfcInherit.rulesOf(rfc.inherited).join(", ")})`
     )
   }
@@ -124,14 +125,18 @@ const refine = (
       )
     }
     const body = failingBody(records).length > 0
-    if (outcome.passed && !body) return { passed: true, hits }
+    const header = Confrontation.failingHeaders(records).length > 0
+    if (outcome.passed && !body && !header) return { passed: true, hits }
     if (!outcome.passed) {
       const restated = restate(outcome, records, rfc)
-      if (restated.passed || !body || !passesWithout(outcome, withoutFailingBody(records), rfc)) {
+      const gated = body || header
+      if (restated.passed || !gated || !passesWithout(outcome, withoutFailingHeaders(withoutFailingBody(records)), rfc)) {
         return { ...restated, hits }
       }
     }
-    return { passed: false, reason: badBody(records, yield* stepsOf(outcome.dir)), hits: [...hits, GATE_HIT] }
+    const steps = yield* stepsOf(outcome.dir)
+    const gates = [...(body ? [GATE_HIT] : []), ...(header ? [HEADER_GATE_HIT] : [])]
+    return { passed: false, reason: badBody(records, steps) ?? badHeader(records, steps), hits: [...hits, ...gates] }
   })
 
 /**

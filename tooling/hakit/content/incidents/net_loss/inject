@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # netem loss on the target pods' eth0 (egress; at 100 % the pod is cut off,
-# the kubelet's probes included). A host-network pod's netns is its node's:
-# refused unless allow_host_network. Facts as pod_freeze's.
+# the kubelet's probes included): every packet, or one port's (pf_netem_port).
+# A host-network pod's netns is its node's: refused unless allow_host_network.
+# Facts as pod_freeze's.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=timed.sh
 source "$HAKIT_LIB/timed.sh"
+spec=(loss "${HAKIT_PARAM_LOSS_PCT}%")
+if [ "$HAKIT_PARAM_CORRELATION_PCT" != 0 ]; then spec+=("${HAKIT_PARAM_CORRELATION_PCT}%"); fi
 hk_pick_targets
 hk_refuse_host_network "$HAKIT_PARAM_ALLOW_HOST_NETWORK"
-hk_timed_inject netem pf_loss "$HAKIT_PARAM_LOSS_PCT"
+hk_timed_inject netem hk_netem_apply "$HAKIT_PARAM_PORT" "$HAKIT_PARAM_PROTOCOL" "${spec[@]}"

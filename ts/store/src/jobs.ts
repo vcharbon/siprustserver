@@ -570,7 +570,7 @@ export const layer = Layer.effect(
       >`
         SELECT r.capture, r.lane, r.id AS run_id, cr.case_id,
                cr.error_kind, cr.error_rule, cr.error_rfc, cr.error_step, cr.error_expected, cr.error_detail,
-               cr.error_source, cr.body_failing,
+               cr.error_source, cr.body_failing, cr.error_headers,
                cl.campaign_run_id AS campaign_run, c.env AS campaign_env,
                count(*) OVER () AS count
         FROM runs r JOIN case_results cr ON cr.run_id = r.id

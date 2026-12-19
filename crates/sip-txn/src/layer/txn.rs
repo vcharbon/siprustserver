@@ -33,8 +33,9 @@ pub(super) enum TxnState {
     Trying,
     Proceeding,
     /// A final sent or received; held for Timer D/H/J. An INVITE client txn
-    /// here took a non-2xx; a re-INVITE's absorbs a later 2xx (RFC 6026
-    /// §8.4), a dialling INVITE's hands it up.
+    /// here took a non-2xx: it re-ACKs each copy of that final and absorbs
+    /// every 1xx (RFC 3261 §17.1.1.2); a re-INVITE's absorbs a later 2xx (RFC
+    /// 6026 §8.4), a dialling INVITE's hands it up.
     Completed,
     /// INVITE server txn whose non-2xx final is ACKed (RFC 3261 §17.2.1):
     /// held for Timer I, absorbing ACK retransmissions and any further final
@@ -202,11 +203,11 @@ pub(super) const MAX_DIALOGS: usize = 16;
 
 /// A dialog of an INVITE client txn, by its To-tag (one per fork, RFC 3261
 /// §12.1.2): the highest CSeq this layer sent on it, so a BYE it sends there
-/// numbers above it (§12.2.1.1); whether a BYE already left on it; and the
-/// ACK of its 2xx once one left, with where it went — the TU's, seen leaving
-/// through the layer, or the one the layer built for an orphan (§13.2.2.4).
-/// A dialog whose ACK left was held by the TU, or already released by the
-/// layer; one a BYE left on is ended.
+/// numbers above it (§12.2.1.1); whether a BYE ended it, this side's sent or
+/// the peer's answered 2xx (§15.1.2); and the ACK of its 2xx once one left,
+/// with where it went — the TU's, seen leaving through the layer, or the one
+/// the layer built for an orphan (§13.2.2.4). A dialog whose ACK left was held
+/// by the TU, or already released by the layer; one a BYE ended draws none.
 pub(super) struct InviteDialog {
     pub(super) to_tag: Option<String>,
     pub(super) cseq: u32,
@@ -241,6 +242,7 @@ impl Transaction {
     /// once. `lifetime` comes from `layer::lifetime`, which arms it.
     pub(super) fn new(head: NewTransaction, lifetime: Lifetime) -> Self {
         Self {
+            hands_up_refusal_ack: false,
             id: head.id,
             kind: head.kind,
             method: head.method,
@@ -370,8 +372,11 @@ pub(super) struct Transaction {
     pub(super) call_id: String,
     pub(super) from_tag: String,
     /// The INVITE an INVITE transaction is for; an Accepted client one keeps
-    /// its image instead ([`retransmit_buf`](Self::retransmit_buf)). Boxed: a
-    /// parsed request is most of a record's size, and a non-INVITE has none.
+    /// its image instead ([`retransmit_buf`](Self::retransmit_buf)). The
+    /// CANCEL a stray CANCEL's own server transaction is for, whose To binds
+    /// its answer (`layer::bind`), until that transaction takes its final.
+    /// Boxed: a parsed request is most of a record's size, and any other
+    /// non-INVITE has none.
     pub(super) original_request: Option<Box<SipRequest>>,
     /// The datagram replayed on a request retransmit. Refcounted, so caching a
     /// freshly built message keeps its rendered image instead of copying it, and
@@ -390,7 +395,7 @@ pub(super) struct Transaction {
     pub(super) destination: Option<SocketAddr>,
     /// The home everything it sends leaves from: a server transaction's, the
     /// one its request arrived on; a client transaction's, the one its request
-    /// was sent on (ADR-0076). It does not key the transaction.
+    /// was sent on (ADR-0079). It does not key the transaction.
     pub(super) home: HomeId,
     /// The instant this transaction entered the map — its first send, its
     /// admission or its seed: the origin the client INVITE bound is measured
@@ -503,4 +508,8 @@ pub(super) struct Transaction {
     /// not left this node, so the first copy of the INVITE draws it (RFC
     /// 6026 §7.1 has an Accepted transaction absorb every other copy).
     pub(super) unsent_2xx: bool,
+    /// On a server INVITE: its consumer sent its non-2xx final awaiting the
+    /// ACK that confirms it (RFC 3261 §14.1 rule 2), so that ACK is handed up
+    /// ([`TransactionLayer::send_refusal_awaiting_ack`](crate::TransactionLayer::send_refusal_awaiting_ack)).
+    pub(super) hands_up_refusal_ack: bool,
 }

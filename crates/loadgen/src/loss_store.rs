@@ -144,8 +144,8 @@ impl LossStore {
         *self.departures.lock().unwrap() = Departures::default();
     }
 
-    /// Keep one copy, and tell the actors and the outcome facts of it when
-    /// the actors read it as lost; returns the place it took.
+    /// Keep one copy, tell the actors of it when they read it as lost, and
+    /// the outcome facts when it was lost or held; returns the place it took.
     fn told(
         &self,
         lane: &Lane,
@@ -174,9 +174,13 @@ impl LossStore {
             }
         }
         drop(g);
-        if fate == Fate::Lost {
-            let dir = if record == Record::Sender { Dir::Out } else { Dir::In };
-            self.wire.iter().for_each(|w| w.lost(lane.side(), dir, d));
+        match fate {
+            Fate::Lost => {
+                let dir = if record == Record::Sender { Dir::Out } else { Dir::In };
+                self.wire.iter().for_each(|w| w.lost(lane.side(), dir, d));
+            }
+            Fate::Held => self.wire.iter().for_each(CallWire::held),
+            Fate::Delivered => {}
         }
         at
     }

@@ -21,6 +21,9 @@ media = ["b2bua/media"]
 # The cluster key every harness worker signs its via-extension with.
 sip-ids = { path = "../sip-ids" }
 b2bua = { path = "../b2bua", features = ["testkit"] }
+# The call-shape catalog driven through the SUT, and the keepalive interval
+# its talks are timed past, which a harness B2BUA runs with.
+callshapes = { path = "../callshapes" }
 call = { path = "../call" }
 sip-message = { path = "../sip-message", features = ["sniff"] }
 sip-net = { path = "../sip-net" }
@@ -57,8 +60,6 @@ observe-testkit = { path = "../observe-testkit" }
 # The closed rule-token list the coverage doc's rows are checked against,
 # and the loss explanations the callfuzz lane asks of a 500.
 rfc-rules = { path = "../rfc-rules" }
-# The call-shape catalog (forked establishments) driven through the SUT.
-callshapes = { path = "../callshapes" }
 # The seeded call-flow fuzzer, driven through the SUT when asked.
 callfuzz = { path = "../callfuzz" }
 # `catch_unwind` on a future: a cell's failure is collected, the next cell runs.

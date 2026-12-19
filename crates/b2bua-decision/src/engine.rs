@@ -9,7 +9,7 @@ use b2bua_core::decision::{
 
 /// The backend that decides how to handle a call. In production it is an HTTP
 /// client; in tests it is the scripted adapter. A consult on a call that
-/// pinned a config generation names it (ADR-0073): `new_call_under` is handed
+/// pinned a config generation names it (ADR-0076): `new_call_under` is handed
 /// it, and every other request carries it in its snapshot
 /// ([`CallSnapshot::generation`](b2bua_core::decision::CallSnapshot::generation)).
 #[async_trait]
@@ -67,6 +67,6 @@ pub trait CallDecisionEngine: Send + Sync {
         &self,
         _req: CallReleaseRequest,
     ) -> Result<CallReleaseResponse, CallDecisionError> {
-        Ok(CallReleaseResponse::Release { label: None, service_ext: Default::default() })
+        Ok(CallReleaseResponse::plain())
     }
 }

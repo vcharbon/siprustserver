@@ -1,7 +1,7 @@
 /**
  * A call's media as a flows document states it: a group's `media`, read
  * tolerantly into the fields a viewer draws (`@sip/contracts` `flows-media.ts`
- * holds the contract, ADR-0074 §7 the decision). Instants stay microseconds
+ * holds the contract, ADR-0077 §7 the decision). Instants stay microseconds
  * after the group's `t0_us`.
  *
  * Nothing of a payload is in the section, so nothing of one is read: an RFC
@@ -277,7 +277,7 @@ export const readCallMedia = (value: unknown, where: string, warnings: string[])
   }
 }
 
-/** Which end of the dialog a stream flows from and to: toward its description's author unless that description states its source alone (ADR-0074 §4). */
+/** Which end of the dialog a stream flows from and to: toward its description's author unless that description states its source alone (ADR-0077 §4). */
 export const streamEnds = (
   stream: Pick<FlowsMediaStream, "author" | "announcedBy">
 ): { readonly sender: MediaEnd; readonly receiver: MediaEnd } | undefined => {

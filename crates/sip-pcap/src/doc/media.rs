@@ -1,6 +1,6 @@
 //! A call's media in the flows document: one entry per stream, its
 //! figures and its screening by the media rules, never the payload and no
-//! payload hash (ADR-0074 §7). Every instant is in microseconds after the
+//! payload hash (ADR-0077 §7). Every instant is in microseconds after the
 //! group's `t0_us`, negative before it. A capture fact, not enrichment: it
 //! is read from the capture's media, not derived from the message bytes,
 //! and a transformed document keeps it.

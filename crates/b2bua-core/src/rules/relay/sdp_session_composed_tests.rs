@@ -10,7 +10,7 @@ const COMPOSED: &str = "b2bua 7 7 IN IP4 192.0.2.9";
 /// [`forked`] whose INVITE carried no description: `b-1` holds no session.
 fn offerless() -> Call {
     let mut c = forked();
-    c.b_legs[0].sdp_session = call::LegSdpSession::default();
+    c.b_legs[0].sdp_session = call::DialogSdpSession::default();
     c
 }
 
@@ -18,7 +18,8 @@ fn offerless() -> Call {
 /// under [`COMPOSED`], every stream rejected.
 fn composed(c: &mut Call, tag: &str) -> String {
     let id = call::DialogId { our_tag: "as".into(), peer_tag: tag.into() };
-    let out = composed_on_dialog(c, "b-1", &id, sdp(COMPOSED, 0).into_bytes(), &AsWritten);
+    let body = sdp(COMPOSED, 0).into_bytes();
+    let out = composed_on_dialog(c, "b-1", &id, body, &Method::Invite, None, &AsWritten);
     String::from_utf8(out).unwrap()
 }
 

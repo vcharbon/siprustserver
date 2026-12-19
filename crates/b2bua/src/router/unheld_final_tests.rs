@@ -205,7 +205,7 @@ async fn a_2xx_naming_no_dialog_of_the_held_leg_is_acked_and_byed_from_its_exten
 
 /// The same 2xx, its Via naming this node's own address in its IPv4-mapped
 /// IPv6 spelling: a response to a request this node sent, owed nothing here
-/// (ADR-0077 §1), so neither ACK nor BYE reaches the callee.
+/// (ADR-0080 §1), so neither ACK nor BYE reaches the callee.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_whose_via_names_this_node_in_another_spelling_draws_nothing() {
     let (_node, proxy, callee, call_ref, mark) = holding_a_call().await;

@@ -16,8 +16,6 @@ const Evidence = ({ record }: { record: ExclusionRecord }): JSX.Element | null =
     <table className="listing exclusion-evidence">
       <thead>
         <tr>
-          <th>rule</th>
-          <th>charged</th>
           <th>where</th>
           <th>call-id</th>
           <th>what was seen</th>
@@ -26,8 +24,6 @@ const Evidence = ({ record }: { record: ExclusionRecord }): JSX.Element | null =
       <tbody>
         {record.evidence.map((entry, index) => (
           <tr key={`${record.reason}-${index}`}>
-            <td className="mono">{entry.rule ?? "—"}</td>
-            <td className="mono">{entry.emitter ?? "—"}</td>
             <td className="mono">
               {[
                 entry.group === undefined ? undefined : `group ${entry.group}`,

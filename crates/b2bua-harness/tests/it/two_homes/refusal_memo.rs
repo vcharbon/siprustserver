@@ -1,4 +1,4 @@
-//! The refusal memo across homes (ADR-0076 appendix, ADR-0077 Limits): one
+//! The refusal memo across homes (ADR-0079 appendix, ADR-0080 Limits): one
 //! memo serves every home, keyed by the INVITE's branch, Call-ID and
 //! From-tag. The ingress brake on the north home refuses alice's INVITE;
 //! carol then sends the south home an INVITE under the same branch, Call-ID

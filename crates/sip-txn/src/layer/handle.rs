@@ -93,7 +93,7 @@ impl TransactionLayer {
     }
 
     /// [`spawn`](Self::spawn) over one or several local addresses, each a
-    /// home (ADR-0076): the `i`-th of `homes` is [`HomeId::new`]`(i)`, the
+    /// home (ADR-0079): the `i`-th of `homes` is [`HomeId::new`]`(i)`, the
     /// first [`HomeId::FIRST`], each advertised as its own
     /// [`Home::advertised`] says, the one source of that name. Every datagram
     /// is handed up with the home it arrived on; a server transaction answers
@@ -258,7 +258,33 @@ impl TransactionLayer {
         msg: SipResponse,
         dest: SocketAddr,
     ) -> Result<Bytes, TransactionLayerClosed> {
-        self.response_from(msg, dest, HomeId::FIRST).await
+        self.response_from(msg, dest, HomeId::FIRST, false).await
+    }
+
+    /// Send `msg`, a non-2xx final to an INVITE, as
+    /// [`send_response`](Self::send_response) sends it, its transaction
+    /// handing up the ACK that confirms it, once: the consumer may initiate
+    /// its own INVITE on the dialog only from then on (RFC 3261 §14.1 rule
+    /// 2). The ACK of a final sent otherwise ends at its transaction.
+    pub async fn send_refusal_awaiting_ack(
+        &self,
+        msg: SipResponse,
+        dest: SocketAddr,
+    ) -> Result<Bytes, TransactionLayerClosed> {
+        self.response_from(msg, dest, HomeId::FIRST, true).await
+    }
+
+    /// [`send_refusal_awaiting_ack`](Self::send_refusal_awaiting_ack), a
+    /// response no server transaction here holds leaving from `home`; a home
+    /// the layer does not serve is refused ([`HomeSendError::Unserved`]).
+    pub async fn send_refusal_awaiting_ack_on(
+        &self,
+        msg: SipResponse,
+        dest: SocketAddr,
+        home: HomeId,
+    ) -> Result<Bytes, HomeSendError> {
+        self.serving(home)?;
+        Ok(self.response_from(msg, dest, home, true).await?)
     }
 
     /// [`send_response`](Self::send_response), a response no server
@@ -271,7 +297,7 @@ impl TransactionLayer {
         home: HomeId,
     ) -> Result<Bytes, HomeSendError> {
         self.serving(home)?;
-        Ok(self.response_from(msg, dest, home).await?)
+        Ok(self.response_from(msg, dest, home, false).await?)
     }
 
     async fn response_from(
@@ -279,9 +305,10 @@ impl TransactionLayer {
         msg: SipResponse,
         dest: SocketAddr,
         home: HomeId,
+        awaits_ack: bool,
     ) -> Result<Bytes, TransactionLayerClosed> {
         let msg = Box::new(msg);
-        self.roundtrip(|reply| Command::SendResponse { msg, dest, home, reply }).await
+        self.roundtrip(|reply| Command::SendResponse { msg, dest, home, awaits_ack, reply }).await
     }
 
     /// Send `msg`, the final to a request the consumer found no call for, as
@@ -500,9 +527,10 @@ impl TransactionLayer {
         self.cmd_tx.send(attach).await.map_err(|_| TransactionLayerClosed)
     }
 
-    /// The consumer released `call_ref` for good: nothing will answer a request
-    /// of it any more. Every non-INVITE server transaction attributed to it
-    /// that has sent no final is forgotten, so the UAC's retransmission
+    /// The consumer released `call_ref` for good. Every non-INVITE server
+    /// transaction attributed to it that has sent no final is forgotten: an
+    /// answer to one of them has no transaction to ride unless a copy of its
+    /// request reopened it. The UAC's retransmission
     /// (RFC 3261 §17.1.2.2) is admitted afresh — and meets no call — instead
     /// of being absorbed until its Timer F. INVITE transactions are kept.
     /// Returns how many were forgotten.

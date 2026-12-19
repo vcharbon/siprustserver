@@ -75,3 +75,27 @@ export const document = (flow: readonly FlowNode[], overrides: Partial<PivotV3> 
   timing: { expect_budget_ms: 32000, settle_budget_ms: 32000 },
   ...overrides
 })
+
+/** Two calls side by side: c1 is A -> B, c2 is C -> D, one actor per leg. */
+export const twoCalls: Partial<PivotV3> = {
+  identities: [
+    { name: "c1-called", kind: "site", observed: "+15550100004" },
+    { name: "c2-called", kind: "site", observed: "+15550100005" }
+  ],
+  calls: [
+    { id: "c1", caller_leg: "A", attempts: [{ branch: 0, position: 0, leg: "B", callee: { identity: "c1-called" } }] },
+    { id: "c2", caller_leg: "C", attempts: [{ branch: 0, position: 0, leg: "D", callee: { identity: "c2-called" } }] }
+  ],
+  actors: [
+    { id: "uac1", kind: "uac", endpoint: "ep0" },
+    { id: "uac2", kind: "uac", endpoint: "ep0" },
+    { id: "uas1", kind: "uas", endpoint: "ep1" },
+    { id: "uas2", kind: "uas", endpoint: "ep1" }
+  ],
+  legs: [
+    { id: "A", actor: "uac1", dir: "out" },
+    { id: "C", actor: "uac2", dir: "out" },
+    { id: "B", actor: "uas1", dir: "in" },
+    { id: "D", actor: "uas2", dir: "in" }
+  ]
+}

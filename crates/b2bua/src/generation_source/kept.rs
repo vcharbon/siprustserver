@@ -1,5 +1,5 @@
 //! The whole configurations one node keeps of the config generations its
-//! calls pin (ADR-0073 §5): each composed once from the node's own values and
+//! calls pin (ADR-0076 §5): each composed once from the node's own values and
 //! the generation's ([`B2buaConfig::with_generation`]), then shared by every
 //! turn of every call that pins it. An entry goes once the source no longer
 //! holds its generation: each time the node resolves a generation it does not

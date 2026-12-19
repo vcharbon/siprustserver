@@ -35,8 +35,8 @@ impl ProxyCore {
     /// The Request-URI as the target, past §16.4 ([`Classified`]), its `maddr`
     /// where it has one (RFC 3261 §16.5). An out-of-range port is malformed
     /// (400), not truncated: `sip:host:70596` must not be forwarded to port 5060.
-    /// A URI of a scheme that names no host (`urn:`, `http:` …) is no target this
-    /// hop resolves (416, RFC 3261 §16.3).
+    /// A URI of a scheme that names no host (`tel:`, `urn:`, `http:` …) is no
+    /// target this hop resolves (416, RFC 3261 §16.3 item 2).
     pub(super) async fn request_uri_target(
         &self,
         req: &SipRequest,
@@ -47,7 +47,7 @@ impl ProxyCore {
         if uri.is_opaque() {
             return Err(self.reply_malformed_uri(req, arrival).await);
         }
-        if uri.opaque_part().is_some() {
+        if !uri.is_sip_or_sips() {
             return Err(self.reply_unsupported_scheme(req, arrival).await);
         }
         let (host, port) = uri.next_hop();
@@ -105,8 +105,10 @@ impl ProxyCore {
         }
         let Some(found) = invite.cloned() else {
             self.metrics.record_cancel_lookup(CancelLookup::Miss);
-            if let Some(next) = &c.loose_route_next_hop {
-                return Ok(next.clone());
+            match &c.loose_route_next_hop {
+                Some(Some(next)) => return Ok(next.clone()),
+                Some(None) => return Err(self.reply_unsupported_scheme(req, arrival).await),
+                None => {}
             }
             if c.worker_outbound {
                 return self.request_uri_target(req, arrival, c).await;

@@ -8,7 +8,7 @@ use crate::anchor::{
     Statement,
 };
 use crate::effects::{BufferedObservabilityEffect, HandlerEffects};
-use crate::rules::relay::{Author, Carried};
+use crate::rules::relay::{Author, Carried, Leaving};
 
 const CALLEE: &str = "b-1";
 const ALICE: &str = "192.0.2.10:49170";
@@ -33,9 +33,8 @@ fn cross(call: &mut Call, from: &str, carried: Carried, sdp: &str) -> Vec<Anchor
 fn crossed(call: &mut Call, from: &str, carried: Carried, sdp: &str) -> HandlerEffects {
     let caller = call.a_leg.leg_id.clone();
     let to = if from == caller { CALLEE.to_string() } else { caller };
-    let range = Some(0..sdp.len());
-    let body = sdp.as_bytes().to_vec();
-    let _ = anchor_on_leg(call, &to, None, Author::Leg(from), carried, body, range);
+    let body = Leaving::description(sdp.as_bytes().to_vec());
+    let _ = anchor_on_leg(call, &to, None, Author::Leg(from), carried, body);
     let mut effects = HandlerEffects::new();
     state_far_addresses(call, &mut effects);
     effects

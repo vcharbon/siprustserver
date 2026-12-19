@@ -365,7 +365,7 @@
       ]
     },
     "BodyMode": {
-      "description": "How the registry handles a stored body or part: `frozen` replays and\ncompares byte-exact whatever the payload holds, except that an MSCML\n`<response>` a send emits takes the client-defined id of the request it\nanswers (RFC 5022 §10.2, §8.3). Whether the payload is text or bytes is a\nfact of the bytes, never a declared mode (ADR-0035).",
+      "description": "How the registry handles a stored body or part: `frozen` replays and\ncompares byte-exact whatever the payload holds, except that an MSCML\n`<response>` a send emits takes the client-defined id and the command name\nof the request it answers (RFC 5022 §10.2, §8.3). Whether the payload is\ntext or bytes is a fact of the bytes, never a declared mode (ADR-0035).",
       "enum": [
         "frozen"
       ],
@@ -872,26 +872,6 @@
         }
       ],
       "description": "A `cseq-override`'s value."
-    },
-    "DeclaredFailure": {
-      "description": "The failures this format can declare. Closed: each member names a failure\nthe generator can predict from a detector's hit plus this lane's behaviour.",
-      "oneOf": [
-        {
-          "const": "unexpected-ack",
-          "description": "This platform ACKs a dialog-creating 2xx locally (RFC 3261 §13.2.2.4)\nwhere the source platform relayed an ACK that never came. The capture\nholds no such datagram, so the document holds no step for it, and the\nACK arrives where nothing expects it.",
-          "type": "string"
-        },
-        {
-          "const": "unexpected-prack",
-          "description": "This platform PRACKs a reliable provisional it receives (RFC 3262 §4)\nwhere the source platform never did. The capture holds no PRACK, so the\ndocument holds no step for it, and the PRACK arrives where nothing\nexpects it.",
-          "type": "string"
-        },
-        {
-          "const": "unexpected-cancel",
-          "description": "This platform CANCELs an INVITE client transaction while it is still in\nflight (RFC 3261 §9.1) where the source platform sent its CANCEL only\nafter that transaction had taken — and ACKed — a final response. The\ncapture places the CANCEL behind the final, so the document's own CANCEL\nstep sits behind it too, and this platform's CANCEL arrives ahead of\nwhere anything expects it.",
-          "type": "string"
-        }
-      ]
     },
     "Defect": {
       "additionalProperties": false,
@@ -1439,8 +1419,15 @@
           "type": "array"
         },
         "observed": {
-          "$ref": "#/$defs/ObservedStream",
-          "description": "The stream in the flows document the case was cut from."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObservedStream"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The stream in the flows document the case was cut from; absent on\nan authored case, which has none."
         },
         "packets": {
           "description": "Its RTP packets, the capture's copies of one counted once.",
@@ -1521,7 +1508,6 @@
       "required": [
         "leg",
         "sender",
-        "observed",
         "ssrc",
         "start",
         "span_us",
@@ -1689,30 +1675,6 @@
       },
       "required": [
         "multipart"
-      ],
-      "type": "object"
-    },
-    "MustFail": {
-      "additionalProperties": false,
-      "description": "One failure this run must produce, at or immediately after one step.",
-      "properties": {
-        "derived_from": {
-          "$ref": "#/$defs/RfcRule",
-          "description": "The rule the SOURCE broke, whose violation predicts this failure. A\ndeclaration is DERIVED from a detector's hit, never hand-guessed."
-        },
-        "failure": {
-          "$ref": "#/$defs/DeclaredFailure",
-          "description": "What the run must produce."
-        },
-        "step": {
-          "description": "The flow step the failure happens at or immediately after — the anchor,\nso a reader lands on the datagram the divergence turns on.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "failure",
-        "step",
-        "derived_from"
       ],
       "type": "object"
     },
@@ -2070,6 +2032,7 @@
         "cancel-request-uri",
         "cancel-route-echoes-invite",
         "cancel-via-branch",
+        "challenge-carries-authenticate",
         "concurrent-re-invite-500-or-491",
         "contact-presence",
         "content-length",
@@ -2085,6 +2048,7 @@
         "in-dialog-from-tag",
         "in-dialog-to-tag",
         "max-forwards",
+        "mid-dialog-remote-target",
         "mid-dialog-route",
         "mid-dialog-tags",
         "mid-dialog-uri",
@@ -2093,6 +2057,7 @@
         "no-1xx-after-final",
         "no-200-after-cancel",
         "no-ack-to-dialog-creating-2xx",
+        "no-ack-to-reinvite-2xx",
         "no-bye-outside-or-early-dialog",
         "no-cancel-after-final",
         "no-contact-on-bye",
@@ -2120,6 +2085,7 @@
         "record-route-placement",
         "register-no-route-set",
         "rejected-stream-minimal-answer",
+        "relayed-session-plan-agrees",
         "reliable-1xx-headers",
         "reliable-needs-client-opt-in",
         "require-reliable-1xx-on-require",
@@ -2658,13 +2624,6 @@
         }
       ],
       "description": "The shape of each RTP stream the capture showed on a leg (§12).\nOmitted where none was seen; nothing reads it yet."
-    },
-    "must_fail": {
-      "description": "The failures this run MUST produce. A document that declares any is a\nNEGATIVE case: it replays a source whose non-compliance this platform\ndoes not share, so the run cannot pass by behaving well, and the\ndocument says in advance exactly how it fails.",
-      "items": {
-        "$ref": "#/$defs/MustFail"
-      },
-      "type": "array"
     },
     "pivot_version": {
       "const": 3,

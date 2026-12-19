@@ -262,7 +262,7 @@ export const outcomeOf = (cell: Outcome): string => {
   if (cell.skipped !== null) return `skipped ${cell.skipped}`
   const at = cell.failedStep === null ? "" : ` at ${cell.failedStep}`
   if (!cell.passed) return `failed${at}`
-  return cell.verdict === "ok" || cell.verdict === "ok-negative" ? "passed" : `passed · verdict ${cell.verdict}${at}`
+  return cell.verdict === "ok" ? "passed" : `passed · verdict ${cell.verdict}${at}`
 }
 
 /** Repeats that are more than the cell itself, as ` · repeats P/N passed`. */

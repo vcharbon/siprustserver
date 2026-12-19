@@ -54,7 +54,7 @@ impl HeaderProjection {
 
     /// The option tags every row of the set-like header `name` lists
     /// (`Supported`, `Require`, …), in wire order, read as
-    /// [`crate::sniff::option_tags`] reads them: one case-insensitive set, a
+    /// `sniff::option_tags` reads them: one case-insensitive set, a
     /// value that is no `token` dropped.
     pub fn option_tags(&self, name: &str) -> Vec<String> {
         let sep = HeaderName::item_separator_of(name);

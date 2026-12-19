@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# netem delay on the target pods' packets to or from port 53 (UDP and TCP),
+# a prio tree (pf_netem_port). A host-network pod's netns is its node's:
+# refused unless allow_host_network. Facts as pod_freeze's.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+# shellcheck source=timed.sh
+source "$HAKIT_LIB/timed.sh"
+mapfile -t spec < <(hk_delay_spec "$HAKIT_PARAM_DELAY_MS" "$HAKIT_PARAM_JITTER_MS" 0 "")
+[ "${#spec[@]}" -gt 0 ] || hk_die "no delay spec"
+hk_pick_targets
+hk_refuse_host_network "$HAKIT_PARAM_ALLOW_HOST_NETWORK"
+hk_timed_inject netem pf_netem_port 53 any "${spec[@]}"

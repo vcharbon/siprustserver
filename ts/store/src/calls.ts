@@ -130,6 +130,7 @@ interface GroupRow {
   readonly reasons: ReadonlyArray<string>
   readonly features: ReadonlyArray<string>
   readonly source: string | null
+  readonly headers: ReadonlyArray<string>
   readonly bad_body: boolean
   readonly count: number
 }
@@ -193,7 +194,10 @@ export const layer = Layer.effect(
         exclude.feature === undefined || exclude.feature.length === 0
           ? sql`true`
           : sql`NOT (features && ${textArray(exclude.feature)})`,
-        notIn(sql`source`, exclude.source)
+        notIn(sql`source`, exclude.source),
+        exclude.header === undefined || exclude.header.length === 0
+          ? sql`true`
+          : sql`NOT (headers && ${textArray(exclude.header)})`
       ])
       const included = sql.and([
         blank(query.rule)
@@ -205,7 +209,8 @@ export const layer = Layer.effect(
         blank(query.refusal) ? sql`true` : sql`${query.refusal} = ANY(reasons)`,
         blank(query.outcome) ? sql`true` : sql`outcome = ${query.outcome}`,
         blank(query.feature) ? sql`true` : sql`${query.feature} = ANY(features)`,
-        blank(query.source) ? sql`true` : sql`source = ${query.source}`
+        blank(query.source) ? sql`true` : sql`source = ${query.source}`,
+        blank(query.header) ? sql`true` : sql`${query.header} = ANY(headers)`
       ])
       return sql<QueueRow>`
         WITH known AS (
@@ -229,7 +234,7 @@ export const layer = Layer.effect(
           SELECT c.capture, c.case_id, c.run_id, c.set_kind, c.bundle_path, c.finished_at,
                  c.document_hash, c.passed, c.skipped, c.failed_step, c.rfc_gating,
                  c.error_kind, c.error_rule, c.error_rfc, c.error_step, c.error_expected, c.error_detail,
-                 c.error_source, c.body_failing
+                 c.error_source, c.body_failing, c.error_headers
           FROM current_cells c
           WHERE c.lane = ${lane} AND ${captures}
             AND NOT EXISTS (SELECT 1 FROM refused x WHERE x.capture = c.capture AND x.case_id = c.case_id)
@@ -246,7 +251,8 @@ export const layer = Layer.effect(
                    c.run_id, c.set_kind, NULL::bigint AS prep_id, c.bundle_path, c.finished_at, c.document_hash,
                    c.passed, c.skipped, c.failed_step, c.rfc_gating, c.error_step, c.error_detail,
                    c.error_source, c.error_source->>'rule' AS source, c.body_failing,
-                   c.body_failing > 0 AS bad_body
+                   c.body_failing > 0 AS bad_body, c.error_headers,
+                   coalesce(c.error_headers, '{}'::text[]) AS headers
             FROM cases c
             LEFT JOIN case_documents d ON d.hash = c.document_hash
             UNION ALL
@@ -256,7 +262,7 @@ export const layer = Layer.effect(
                    NULL, NULL, prep_id, NULL, cut_at, NULL,
                    false, NULL, NULL, NULL, NULL, detail,
                    NULL::jsonb, NULL::text, 0,
-                   false
+                   false, NULL::text[], '{}'::text[]
             FROM refused
           ) u
           WHERE ${inScope}
@@ -286,13 +292,14 @@ export const layer = Layer.effect(
           (SELECT coalesce(jsonb_agg(jsonb_build_object(
              'kind', g.kind, 'outcome', g.outcome, 'error_kind', g.error_kind, 'rule', g.rule,
              'rfc', g.rfc, 'expected', g.expected, 'reasons', to_jsonb(g.reasons),
-             'features', to_jsonb(g.features), 'source', g.source, 'bad_body', g.bad_body, 'count', g.count
+             'features', to_jsonb(g.features), 'source', g.source, 'headers', to_jsonb(g.headers),
+             'bad_body', g.bad_body, 'count', g.count
            )), '[]'::jsonb)
            FROM (
-             SELECT kind, outcome, error_kind, rule, rfc, expected, reasons, features, source, bad_body,
+             SELECT kind, outcome, error_kind, rule, rfc, expected, reasons, features, source, headers, bad_body,
                     count(*)::int AS count
              FROM pool
-             GROUP BY kind, outcome, error_kind, rule, rfc, expected, reasons, features, source, bad_body
+             GROUP BY kind, outcome, error_kind, rule, rfc, expected, reasons, features, source, headers, bad_body
            ) g) AS groups,
           (SELECT coalesce(jsonb_agg(jsonb_build_object(
              'kind', s.kind, 'capture', s.capture, 'case_id', s.case_id, 'call_key', s.key,
@@ -301,7 +308,8 @@ export const layer = Layer.effect(
              'skipped', s.skipped, 'failed_step', s.failed_step, 'rfc_gating', s.rfc_gating,
              'reasons', to_jsonb(s.reasons), 'features', to_jsonb(s.features), 'error_kind', s.error_kind, 'error_rule', s.rule,
              'error_rfc', s.rfc, 'error_step', s.error_step, 'error_expected', s.expected,
-             'error_detail', s.error_detail, 'error_source', s.error_source, 'body_failing', s.body_failing
+             'error_detail', s.error_detail, 'error_source', s.error_source, 'body_failing', s.body_failing,
+             'error_headers', to_jsonb(s.error_headers)
            ) ORDER BY s.kind, s.capture COLLATE "C", s.case_id COLLATE "C"), '[]'::jsonb)
            FROM served s) AS rows
       `
@@ -339,6 +347,7 @@ export const layer = Layer.effect(
       reasons: row.reasons,
       features: row.features,
       ...(row.source === null ? {} : { source: row.source }),
+      ...(row.headers.length === 0 ? {} : { headers: row.headers }),
       ...(row.bad_body ? { badBody: true as const } : {}),
       count: Number(row.count)
     })

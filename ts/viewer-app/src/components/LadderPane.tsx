@@ -6,9 +6,12 @@
  * controls), `.pane-detail` (the selected message) and `.ladder-scroll`, where
  * a host's layer (a player's controls and cursor) stands over the ladder; under
  * them the line reading the run's streams, where the ladder draws any.
+ * The call strip's chips focus the ladder, and its copy, on the calls picked.
  */
 import {
   CallLegend,
+  focusCalls,
+  focusedEventIds,
   Ladder,
   ladderToText,
   LadderLegend,
@@ -17,7 +20,8 @@ import {
   type LadderMark,
   RunMediaLegend
 } from "@sip/viewer-core"
-import type { JSX, ReactNode } from "react"
+import { useMemo, type JSX, type ReactNode } from "react"
+import { type CallFocus, useCallFocus } from "./call-focus.ts"
 import { CopyText } from "./CopyText.tsx"
 import { useScrollToRow } from "./scroll.ts"
 
@@ -33,6 +37,8 @@ export interface LadderPaneProps {
   readonly legend?: boolean | undefined
   /** The copy-as-text button; on by default, off where the host puts its own. */
   readonly copy?: boolean | undefined
+  /** The call focus, held by a host that copies the ladder itself; absent, the pane holds its own. */
+  readonly callFocus?: CallFocus | undefined
   /** The warnings folded behind a summary; open by default. */
   readonly compact?: boolean | undefined
   /** The host's own controls, after the legends. */
@@ -48,9 +54,12 @@ export interface LadderPaneProps {
 }
 
 export const LadderPane = (
-  { layout, heading, selectedId, onSelect, statusById, marksById, legend, copy, compact, controls, detail, overlay }:
+  { layout: whole, heading, selectedId, onSelect, statusById, marksById, legend, copy, callFocus, compact, controls, detail, overlay }:
     LadderPaneProps
 ): JSX.Element => {
+  const own = useCallFocus(whole, selectedId)
+  const { focus, onFocus } = callFocus ?? own
+  const layout = useMemo(() => focusCalls(whole, focus), [whole, focus])
   const selected = layout.events.find((event) => event.id === selectedId)
   const scroll = useScrollToRow(
     selected?.y,
@@ -79,11 +88,11 @@ export const LadderPane = (
       <div className="pane-controls">
         {(copy ?? true) && (
           <div className="ladder-actions">
-            <CopyText text={() => ladderToText(layout)} />
+            <CopyText text={() => ladderToText(whole, focusedEventIds(whole, focus))} />
           </div>
         )}
-        <CallLegend layout={layout} />
-        {(legend ?? true) && <LadderLegend layout={layout} />}
+        <CallLegend layout={whole} focus={focus} onFocus={onFocus} />
+        {(legend ?? true) && <LadderLegend layout={whole} />}
         {layout.warnings.length > 0 && (compact === true
           ? (
             <details className="pane-fold">
@@ -109,7 +118,7 @@ export const LadderPane = (
           </div>
         )}
       </div>
-      <RunMediaLegend layout={layout} />
+      <RunMediaLegend layout={whole} />
     </section>
   )
 }

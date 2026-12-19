@@ -11,7 +11,7 @@ b2bua_sdk::service::CORE_SLOT_PREFIX
 # compile time.
 b2bua_sdk::service::service_id_check
 
-# A call pins the config generation it was created under (ADR-0073), in both
+# A call pins the config generation it was created under (ADR-0076), in both
 # builds: its identity, its slot and reading, the source a node is given and
 # the seams that carry it.
 b2bua_core::config_generation

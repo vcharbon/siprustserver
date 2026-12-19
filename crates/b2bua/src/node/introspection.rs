@@ -182,6 +182,12 @@ impl B2buaCore {
         self.ctx.state.setup_cancelled_count()
     }
 
+    /// Every per-call index of this worker's state still holding an entry,
+    /// with its size: empty once every call is reaped.
+    pub fn state_residue(&self) -> Vec<(&'static str, usize)> {
+        self.ctx.state.residue()
+    }
+
     /// Live watches turns hold on their INVITE's setup-CANCEL mark while
     /// their decision runs; none outlives its turn.
     pub fn setup_cancel_watch_count(&self) -> usize {

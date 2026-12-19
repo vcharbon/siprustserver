@@ -11,7 +11,7 @@ use crate::config_generation::{pinned, ConfigGenerationId};
 /// Where a new call came from, as the router knows it beside the request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewCallOrigin {
-    /// The config generation the call pinned (ADR-0073), `None` for a call
+    /// The config generation the call pinned (ADR-0076), `None` for a call
     /// that pins none.
     pub generation: Option<ConfigGenerationId>,
     /// The address the caller's INVITE arrived from, as the transport
@@ -20,7 +20,7 @@ pub struct NewCallOrigin {
     /// Via, Contact or header is read. `None` only for a record whose a-leg
     /// source is no IP address, which no call this stack builds holds.
     pub source: Option<SocketAddr>,
-    /// The name of the node's home the caller's INVITE arrived on (ADR-0077),
+    /// The name of the node's home the caller's INVITE arrived on (ADR-0080),
     /// `None` for the first.
     pub home: Option<String>,
 }

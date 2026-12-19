@@ -1,5 +1,5 @@
 //! The measure purpose's levels against the assert purpose's: every kind
-//! keeps its level but the two the measure counts (ADR-0079 §11).
+//! keeps its level but the two the measure counts (ADR-0082 §11).
 
 use std::collections::BTreeSet;
 

@@ -12,11 +12,13 @@ import * as Option from "effect/Option"
 import type { PlatformError } from "effect/PlatformError"
 import * as Schema from "effect/Schema"
 import * as path from "node:path"
+import type { LegMessage } from "./rfc-inherit.js"
 
 const CONFRONTATION_FILE = "confrontation.ndjson"
 const PIVOT_FILE = "pivot.json"
 const RFC_FILE = "rfc.json"
 const RECORDING_DIR = "recording"
+const LEG_SUFFIX = ".jsonl"
 
 /** A cell file that is not there. */
 class CellFileMissing extends Schema.TaggedError<CellFileMissing>()("Bless.CellFileMissing", {
@@ -90,19 +92,23 @@ const legFilesOf = (at: string): Effect.Effect<Option.Option<ReadonlyArray<strin
     return yield* fs.readDirectory(at).pipe(Effect.mapError(readFailure(at)))
   }).pipe(orAbsent("recording directory"))
 
-/** The cell's per-leg recordings as one list; none where any leg will not read, or the cell recorded nothing. */
+/**
+ * The cell's per-leg recordings as one list, each message with its leg; none
+ * where any leg will not read, or the cell recorded nothing.
+ */
 export const recordingOf = (
   dir: string
-): Effect.Effect<ReadonlyArray<Bundle.RecordedMessage>, never, FileSystem.FileSystem> =>
+): Effect.Effect<ReadonlyArray<LegMessage>, never, FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const at = path.join(dir, RECORDING_DIR)
     const legs = yield* legFilesOf(at)
     if (Option.isNone(legs)) return []
-    const messages: Array<Bundle.RecordedMessage> = []
-    for (const leg of legs.value.filter((f) => f.endsWith(".jsonl"))) {
-      const read = yield* legOf(path.join(at, leg)).pipe(orAbsent(`recording ${leg}`))
+    const messages: Array<LegMessage> = []
+    for (const file of legs.value.filter((f) => f.endsWith(LEG_SUFFIX))) {
+      const read = yield* legOf(path.join(at, file)).pipe(orAbsent(`recording ${file}`))
       if (Option.isNone(read)) return []
-      messages.push(...read.value)
+      const leg = path.basename(file, LEG_SUFFIX)
+      messages.push(...read.value.map((m) => ({ ...m, leg })))
     }
     return messages
   })

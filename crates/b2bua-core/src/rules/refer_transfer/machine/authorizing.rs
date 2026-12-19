@@ -142,7 +142,7 @@ pub(super) fn http_reject() -> RuleDefinition {
 }
 
 /// transfer-http-allow — `/call/refer` authorized → create C leg, on the home
-/// the destination names, else the REFER's leg's (ADR-0077 §1). An
+/// the destination names, else the REFER's leg's (ADR-0080 §1). An
 /// authorization naming a target no reader accepts (unreadable Refer-To,
 /// out-of-range port) or a home no home of the node bears (NOTIFY 503) takes
 /// the same terminal path as a denial rather than dialing a fabricated
@@ -220,8 +220,6 @@ pub(super) fn http_allow() -> RuleDefinition {
                     },
                 )
             });
-            // `Some(bytes)` set / `Some(empty)` drop. The C INVITE never
-            // carries A's real SDP until the c-realign re-INVITE.
             let body_override = Some(Body::own(held.unwrap_or_default(), None));
 
             let effective = match new_refer_to

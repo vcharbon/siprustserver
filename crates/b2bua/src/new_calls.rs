@@ -94,7 +94,7 @@ pub enum Refusal {
     /// answered the bare 503 before any decision, and no call is born.
     Discharged,
     /// The node's source does not hold the generation it names current, the
-    /// one the call pinned (ADR-0073 §6): answered the bare 503 before any
+    /// one the call pinned (ADR-0076 §6): answered the bare 503 before any
     /// decision. Its call is born only to write its record.
     GenerationMissing,
     /// The worker drains and its accept window has ended

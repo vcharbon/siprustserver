@@ -8,7 +8,7 @@
 //! stay). A call's media keeps its figures, SSRCs and instants, its
 //! addresses rewritten as the messages' are, so each still names the
 //! address its description states; the document carries no payload hash,
-//! which would name the payload (ADR-0074 §8).
+//! which would name the payload (ADR-0077 §8).
 
 use crate::identities::BodyTypes;
 use crate::model::{self, Evidence, Flows, Invite, Summary};

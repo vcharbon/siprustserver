@@ -36,6 +36,7 @@ fn cancel_crossing_plan(
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -61,6 +62,7 @@ fn cancel_crossing_plan(
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],
@@ -207,6 +209,7 @@ async fn ring_then_silent_487s_on_cancel_and_settles() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -222,6 +225,7 @@ async fn ring_then_silent_487s_on_cancel_and_settles() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],
@@ -468,4 +472,53 @@ async fn a_lost_early_media_provisional_still_makes_the_early_media_refusal() {
     let no_sdp = caller_saw(&[(603, "INVITE")], Some(603));
     lost_to_alice(&no_sdp, 180, false, &[]);
     assert!(!verdict(expect, CallVerdict::Ok, &no_sdp, "alice").is_success());
+}
+
+/// The start line of each datagram `from` sent, in send order.
+fn lines_from(h: &Harness, from: std::net::SocketAddr) -> Vec<String> {
+    h.wire_entries()
+        .iter()
+        .filter(|e| e.from == from)
+        .map(|e| String::from_utf8_lossy(&e.raw).lines().next().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// A callee whose `ring_on_cancel` states 180 answers the CANCEL of its
+/// ringing INVITE 200, then rings once more, then 487s the INVITE; the call
+/// still ends abandoned.
+#[tokio::test(start_paused = true)]
+async fn a_callee_ringing_on_cancel_sends_its_provisional_between_the_200_and_the_487() {
+    let h = Harness::new("actor-ring-on-cancel").describe(
+        "alice CANCELs at 2ms, bob (answer at 500ms) states ring_on_cancel 180: \
+         bob sends 200 (CANCEL), 180, 487 in that order",
+    );
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let mut call =
+        cancel_crossing_plan(&alice, &bob, Duration::from_millis(500), Duration::from_millis(2));
+    call.actors[1].answers.ring_on_cancel = Some(180);
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "the call must reach a clean terminal, got {verdict:?}");
+    let sent = lines_from(&h, bob.addr());
+    let at = |prefix: &str| sent.iter().rposition(|l| l.starts_with(prefix));
+    let (ok, ring, refused) = (at("SIP/2.0 200"), at("SIP/2.0 180"), at("SIP/2.0 487"));
+    assert!(ok.is_some() && ok < ring && ring < refused, "bob sent {sent:?}");
+    h.finish().await;
+}
+
+/// Without `ring_on_cancel` the CANCEL's 487 follows its 200 with nothing
+/// between them.
+#[tokio::test(start_paused = true)]
+async fn a_callee_without_ring_on_cancel_sends_no_provisional_after_the_cancel() {
+    let h = Harness::new("actor-no-ring-on-cancel");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let call =
+        cancel_crossing_plan(&alice, &bob, Duration::from_millis(500), Duration::from_millis(2));
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "got {verdict:?}");
+    let sent = lines_from(&h, bob.addr());
+    let ok = sent.iter().position(|l| l.starts_with("SIP/2.0 200")).expect("bob 200s the CANCEL");
+    assert_eq!(sent[ok + 1], "SIP/2.0 487 Request Terminated", "bob sent {sent:?}");
+    h.finish().await;
 }

@@ -64,12 +64,23 @@ pub struct ReliableProvisional {
     pub cseq_method: Method,
     /// The early dialog it rang under, as its To-tag names it.
     pub to_tag: Option<String>,
+    /// The datagram it arrived as.
+    image: Vec<u8>,
 }
 
 impl ReliableProvisional {
     /// The `RAck` header value that acknowledges it.
     pub fn rack(&self) -> String {
         format!("{} {} {}", self.rseq, self.cseq, self.cseq_method)
+    }
+
+    /// Whether `other` is a copy of it: the same early dialog, RSeq and CSeq
+    /// of the request it answers (RFC 3262 §3, §7.2), and the same message
+    /// ([`sip_message::sniff::same_message`]). An RSeq reused on changed
+    /// content is another response.
+    fn copied_by(&self, other: &ReliableProvisional) -> bool {
+        (&self.to_tag, self.rseq, self.cseq) == (&other.to_tag, other.rseq, other.cseq)
+            && sip_message::sniff::same_message(&self.image, &other.image)
     }
 }
 
@@ -131,8 +142,12 @@ pub struct LegStack {
     /// discards (§17.1.3) while the transaction it was owed stays open.
     finalled: BTreeSet<u32>,
     /// Reliable provisionals this leg RECEIVED and has not PRACKed, oldest
-    /// first: what an `RAck` is built out of (RFC 3262 §7.2).
+    /// first: what an `RAck` is built out of (RFC 3262 §7.2). Each one once,
+    /// however many copies of it arrive.
     unacknowledged: Vec<ReliableProvisional>,
+    /// The reliable provisionals this leg has PRACKed: a copy of one arriving
+    /// later is owed no second PRACK.
+    acknowledged: Vec<ReliableProvisional>,
     /// The RSeq of the last reliable provisional this leg SIGHTED, sent or
     /// received — what `${leg:<id>.rseq}` publishes. It is one number per leg,
     /// so a leg ringing several forks at once reads the newest.
@@ -210,6 +225,7 @@ impl LegStack {
             received: Vec::new(),
             finalled: BTreeSet::new(),
             unacknowledged: Vec::new(),
+            acknowledged: Vec::new(),
             last_rseq: None,
             early: Vec::new(),
             ids: 0,

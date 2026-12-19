@@ -44,17 +44,26 @@ pub(super) fn handle_reinvite_cancel() -> RuleDefinition {
 
 /// `resolve-cancelled-reinvite-response` — the target's response to a relayed
 /// re-INVITE whose originator already holds this stack's final (its snapshot
-/// `cancelled`: the call's teardown answered it 487, §15.1.2, or a service
-/// rejected it), CANCELled toward the target. Never relayed: a 1xx is
-/// absorbed, a non-2xx drops the snapshot (§14.1: the session stays as it
-/// was), and a 2xx crossing the CANCEL is ACKed and absorbed (§13.2.2.4), an
-/// offer it made answered rejecting every stream. Outranks
-/// `relay-reinvite-response` (whose filter skips cancelled snapshots) and the
+/// `cancelled`: the call's teardown, the target leg's end or the originator
+/// leg's end answered it 487, §15.1.2, or a service rejected it), CANCELled
+/// toward the target. Never
+/// relayed: a 1xx is absorbed, a non-2xx drops the snapshot (§14.1: the
+/// session stays as it was), and a 2xx crossing the CANCEL is ACKed and
+/// absorbed (§13.2.2.4), an offer it made answered rejecting every stream;
+/// either final leaves no relay pending, the target's leg ended or not.
+/// Outranks `relay-reinvite-response` (whose filter skips cancelled
+/// snapshots), `absorb-stale-failure` (an ended leg's failure) and the
 /// INVITE-response fallbacks that would otherwise claim the final.
 pub(super) fn resolve_cancelled_reinvite_response() -> RuleDefinition {
     rule(
         "resolve-cancelled-reinvite-response",
-        &["relay-reinvite-response", "relay-provisional", "confirm-dialog", "route-failure"],
+        &[
+            "relay-reinvite-response",
+            "relay-provisional",
+            "confirm-dialog",
+            "route-failure",
+            "absorb-stale-failure",
+        ],
         Match::response()
             .method("INVITE")
             .filter(|ctx| ctx.relayed_pending().is_some_and(|p| p.cancelled)),

@@ -4,80 +4,24 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use rfc_rules::loss::{Datagram, Explanation, Fate, Ident, LossFacts, Marks, Side};
-use rfc_rules::Kind;
+use rfc_rules::loss::Explanation;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
 
 use super::*;
 
 mod crossing;
+mod lane;
 mod lossy;
 mod stamped;
+
+use lane::Lane;
 
 const CALL: &str = "c1@host";
 /// The address every request a test feeds the table is read from.
 const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 5060);
 /// The UA the table belongs to.
 const UA: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2)), 5060);
-
-/// A lane's loss facts as a table test states them.
-#[derive(Default)]
-struct Lane {
-    /// The requests [`request`] builds (CSeq, method, From-tag, To-tag) of
-    /// which a copy was lost on its way from [`PEER`] to the UA, at places
-    /// 0, 1, … in order.
-    lost: Vec<(u32, &'static str, &'static str, &'static str)>,
-    /// The end the peer's record shows it learned of at place 100, after
-    /// every loss.
-    learned: Option<DialogEnd>,
-    /// The lane's place now, on a lane whose places the table stamps; on any
-    /// other, its record shows the first request above any arrive at place
-    /// 100, after every loss.
-    now: Option<Arc<AtomicU64>>,
-}
-
-impl LaneLosses for Lane {
-    fn facts(&self) -> LossFacts {
-        let copy = |(at, &(cseq, method, from, to)): (usize, &(u32, &str, &str, &str))| Datagram {
-            ident: Ident {
-                src: PEER.to_string(),
-                dst: UA.to_string(),
-                kind: Kind::Request { method: method.to_string() },
-                call_id: CALL.to_string(),
-                cseq,
-                cseq_method: method.to_string(),
-                branch: Some(format!("z9hG4bK-{cseq}{method}")),
-                from_tag: Some(from.to_string()),
-                to_tag: Some(to.to_string()),
-            },
-            marks: Marks::default(),
-            fate: Fate::Lost,
-            side: Side::Taker,
-            at: at as u64,
-        };
-        LossFacts { datagrams: self.lost.iter().enumerate().map(copy).collect() }
-    }
-
-    fn stamp(&self) -> Option<u64> {
-        self.now.as_ref().map(|now| now.load(Ordering::SeqCst))
-    }
-
-    fn end_known_at(&self, _: &SipRequest, end: DialogEnd) -> Option<u64> {
-        (self.now.is_none() && self.learned == Some(end)).then_some(100)
-    }
-
-    fn higher_arrival(&self, _: SocketAddr, _: &SipRequest) -> Option<u64> {
-        self.now.is_none().then_some(100)
-    }
-}
-
-impl Lane {
-    /// The UA's vantage on this lane.
-    fn vantage(self) -> LossVantage {
-        LossVantage::new(UA, Arc::new(self))
-    }
-}
 
 fn parse(text: String) -> SipMessage {
     CustomParser::new().parse(text.as_bytes()).expect("a well-formed test message")

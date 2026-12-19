@@ -363,7 +363,7 @@ fn panicking(_: &Outbound<'_>) -> Rewrite {
     panic!("the embedder's point panics");
 }
 
-/// A point that panics is a discard (ADR-0075): every message leaves as
+/// A point that panics is a discard (ADR-0078): every message leaves as
 /// built, each noted, and the turn's result goes on.
 #[test]
 fn a_point_that_panics_leaves_each_message_as_built() {

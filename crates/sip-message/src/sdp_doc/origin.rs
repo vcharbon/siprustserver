@@ -66,6 +66,12 @@ pub fn parse_origin(body: &[u8]) -> Option<SdpOrigin> {
     })
 }
 
+/// The origin an `o=` line's value states (everything after `o=`), read as
+/// [`parse_origin`] reads the line in a description.
+pub fn parse_origin_value(value: &str) -> Option<SdpOrigin> {
+    parse_origin(format!("v=0\r\no={value}\r\n").as_bytes())
+}
+
 #[deny(clippy::arithmetic_side_effects)]
 impl SdpOrigin {
     /// The five-field identity `o=` states about the SESSION — everything but

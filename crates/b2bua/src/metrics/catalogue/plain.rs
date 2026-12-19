@@ -54,11 +54,11 @@ plain_counters! {
     ) => late_2xx_dropped, bump_late_2xx_dropped, late_2xx_dropped_total;
     WRONG_HOME_REQUESTS = (
         "b2bua_wrong_home_requests_total",
-        "requests of a call held here, other than its initial INVITE, that name no leg of the call on the home they arrived on (ADR-0077): their leg lives on another home, or their call mark names no leg of the call. Each answered 481 from the home it reached, an ACK dropped, its call untouched. Zero on a node of one home; a party writing in a dialog of another network otherwise",
+        "requests of a call held here, other than its initial INVITE, that name no leg of the call on the home they arrived on (ADR-0080): their leg lives on another home, or their call mark names no leg of the call. Each answered 481 from the home it reached, an ACK dropped, its call untouched. Zero on a node of one home; a party writing in a dialog of another network otherwise",
     ) => wrong_home_requests, bump_wrong_home_request, wrong_home_requests_total;
     WRONG_HOME_RESPONSES = (
         "b2bua_wrong_home_responses_total",
-        "responses of a call held here that no client transaction of the home they arrived on owned and that name no leg of the call on that home (ADR-0077): their leg lives on another home, or their call mark names no leg of the call. Each dropped unread, its call untouched; a 2xx among them answers an INVITE no transaction of that home holds, owed no ACK there (RFC 6026 section 7.2). Zero on a node of one home; a party of one network sending the node a response of a dialog of another network otherwise",
+        "responses of a call held here that no client transaction of the home they arrived on owned and that name no leg of the call on that home (ADR-0080): their leg lives on another home, or their call mark names no leg of the call. Each dropped unread, its call untouched; a 2xx among them answers an INVITE no transaction of that home holds, owed no ACK there (RFC 6026 section 7.2). Zero on a node of one home; a party of one network sending the node a response of a dialog of another network otherwise",
     ) => wrong_home_responses, bump_wrong_home_response, wrong_home_responses_total;
     MESSAGE_CAP_LIFETIME_CROSSED = (
         "b2bua_message_cap_lifetime_crossed_total",
@@ -168,7 +168,7 @@ plain_counters! {
     ) => anchor_sides_closed, bump_anchor_sides_closed, anchor_sides_closed_total;
     LATE_PRACK_ANSWERED = (
         "b2bua_late_prack_answered_total",
-        "PRACKs that reached this node after their call's release and named a reliable provisional it showed, answered 200 (RFC 3262 §3); the caller's PRACK crossing the final",
+        "PRACKs that reached this node after their call's release and named a reliable provisional it showed, answered 200 (RFC 3262 §3), each PRACK transaction once, its copies not counted; the caller's PRACK crossing the final",
     ) => late_prack_answered, bump_late_prack_answered, late_prack_answered_total;
     // An initial INVITE the front proxy placed here as another primary's
     // backup (its cookie names that primary) that is no copy of a replica
@@ -385,6 +385,6 @@ plain_counters! {
     ) => repl_bootstrap_stalled, bump_repl_bootstrap_stalled, repl_bootstrap_stalled_total;
     CONFIG_GENERATION_MISSING = (
         "b2bua_config_generation_missing_total",
-        "calls this node ended because it does not hold the config generation they pinned at their creation (ADR-0073 section 6): an established call BYEd on both legs under the termination cause supervisor, a call in setup refused or CANCELled under the cause admission, each with a CDR event of reason generation-missing. This counter alone tells these endings from the other endings of either cause. A backstop: every node holds each generation a live call may pin, so any increment is a generation installed late or retired early",
+        "calls this node ended because it does not hold the config generation they pinned at their creation (ADR-0076 section 6): an established call BYEd on both legs under the termination cause supervisor, a call in setup refused or CANCELled under the cause admission, each with a CDR event of reason generation-missing. This counter alone tells these endings from the other endings of either cause. A backstop: every node holds each generation a live call may pin, so any increment is a generation installed late or retired early",
     ) => config_generation_missing, bump_config_generation_missing, config_generation_missing_total;
 }

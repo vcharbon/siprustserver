@@ -180,7 +180,7 @@ fn turn_on_the_outer_home(sender: (&str, u16)) -> HandlerResult {
 }
 
 /// On a node of two homes, a non-2xx whose Via names the second home is this
-/// node's own transaction's: the turn sends it no ACK (ADR-0077).
+/// node's own transaction's: the turn sends it no ACK (ADR-0080).
 #[test]
 fn a_non_2xx_whose_via_names_another_home_of_this_node_draws_no_ack() {
     let result = turn_on_the_outer_home(OUTER);

@@ -143,9 +143,11 @@ fn relaying(mut copy: Enveloped, by: RelayOwner) -> Enveloped {
         cancel_image: None,
         offered_100rel: false,
         offered: false,
+        offer_crossed: None,
         source_timestamp: None,
         relayed_by: by,
         author: None,
+        resend_barred: false,
         invite: None,
     });
     copy

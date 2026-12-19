@@ -82,6 +82,8 @@ export interface Interface {
   readonly standingTotals: (lane?: string) => Effect.Effect<ReadonlyArray<Total>, SqlError>
   /** How many standing runs the totals were taken over, and how many were measured. */
   readonly standingCoverage: (lane?: string) => Effect.Effect<Coverage, SqlError>
+  /** The totals over the runs named, as {@link standingTotals} sums them; none named, none. */
+  readonly totalsOf: (runIds: ReadonlyArray<number>) => Effect.Effect<ReadonlyArray<Total>, SqlError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/store/RuleHits") {}
@@ -94,6 +96,15 @@ interface TotalRow {
   readonly cells: string
   readonly samples: ReadonlyArray<string>
 }
+
+const totalOf = (row: TotalRow): Total => ({
+  family: row.family,
+  rule: row.rule,
+  bucket: row.bucket,
+  hits: Number(row.hits),
+  cells: Number(row.cells),
+  samples: row.samples
+})
 
 export const layer = Layer.effect(
   Service,
@@ -151,14 +162,21 @@ export const layer = Layer.effect(
         FROM run_rule_hits h JOIN standing s ON s.id = h.run_id
         GROUP BY h.family, h.rule, h.bucket
       `
-      return rows.map((row) => ({
-        family: row.family,
-        rule: row.rule,
-        bucket: row.bucket,
-        hits: Number(row.hits),
-        cells: Number(row.cells),
-        samples: row.samples
-      } satisfies Total))
+      return rows.map(totalOf)
+    })
+
+    const totalsOf = Effect.fn("RuleHits.totalsOf")(function*(runIds: ReadonlyArray<number>) {
+      if (runIds.length === 0) return []
+      const rows = yield* sql<TotalRow>`
+        SELECT h.family, h.rule, h.bucket,
+               sum(h.hits)::bigint  AS hits,
+               sum(h.cells)::bigint AS cells,
+               (array_remove(array_agg(DISTINCT h.sample), ''))[1:5] AS samples
+        FROM run_rule_hits h
+        WHERE h.run_id IN ${sql.in([...new Set(runIds)])}
+        GROUP BY h.family, h.rule, h.bucket
+      `
+      return rows.map(totalOf)
     })
 
     const standingCoverage = Effect.fn("RuleHits.standingCoverage")(function*(lane?: string) {
@@ -180,6 +198,6 @@ export const layer = Layer.effect(
       } satisfies Coverage
     })
 
-    return Service.of({ record, unmeasured, standingTotals, standingCoverage })
+    return Service.of({ record, unmeasured, standingTotals, standingCoverage, totalsOf })
   })
 )

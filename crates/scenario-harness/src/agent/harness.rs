@@ -28,18 +28,20 @@ use super::party::Party;
 use super::rr_fold::decide_rr_fold;
 use super::rule_coverage::{self, WaivedFindings};
 use super::run_guards::{
-    render_rfc_panic, rfc_hard_gate_findings, sut_addrs, waived_sut_line, CseqGate, HardGate,
+    render_rfc_panic, rfc_hard_gate_findings, waived_sut_line, CseqGate, HardGate,
 };
 use super::run_shared::RunShared;
 use super::step::StepCounter;
-use super::waiver::{unused_waivers, WaiverScope, WaiverState};
+use super::waiver::{unused_waivers, WaiverState};
 use super::weak_agent::WeakAgent;
 use super::{Agent, Proxy};
 use crate::absorption::Absorption;
 use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
+use echo_parties::EchoParties;
 mod collecting;
 mod dialog_judges;
+mod echo_parties;
 pub(in crate::agent) mod element_binds;
 pub use element_binds::MediaElement;
 mod loss_notes;
@@ -48,6 +50,7 @@ mod peer_binds;
 mod serve;
 mod shared_lanes;
 mod sut_binds;
+mod waivers;
 
 /// Fake-fabric per-`recv` silent-wait bound (virtual time — a paused clock
 /// auto-advances to it, so it costs no wall time). Sits above the longest
@@ -133,6 +136,8 @@ pub struct Harness {
     /// Whether the fabric runs a loss model: its datagrams may be lost or
     /// held ([`with_transit_delay_and_send_fate`](Self::with_transit_delay_and_send_fate)).
     lossy: bool,
+    /// The parties [`echo_party`](Self::echo_party) made echo peers.
+    echoes: EchoParties,
 }
 
 impl Harness {
@@ -255,6 +260,7 @@ impl Harness {
             dialog_opt_ins: DialogOptIns::default(),
             addrs: AddrAlloc::default(),
             lossy: false,
+            echoes: EchoParties::default(),
         }
     }
 
@@ -321,57 +327,10 @@ impl Harness {
         self
     }
 
-    /// Allow a single RFC rule to be violated on this run WITHOUT failing the
-    /// hard gate — the **only** sanctioned way to deactivate a rule in a test.
-    ///
-    /// Reserve this for a deliberate non-compliance fixture, where Alice/Bob
-    /// intentionally emit non-conforming SIP to exercise the SUT's reject /
-    /// error path (e.g. an out-of-dialog BYE to drive a 481). The `justification`
-    /// is mandatory and logged.
-    ///
-    /// `rule` is the rule's `name()` (e.g. `"no-bye-outside-or-early-dialog"`). The
-    /// finding is still recorded (advisory) so the report shows what was waived.
-    ///
-    /// This is the COARSE form, reimplemented over the scoped machinery: it
-    /// waives the rule for any SIMULATED party and message and does not error
-    /// if it happens to filter nothing (a conditional waiver). It never covers a
-    /// finding charged to the SUT: an accepted SUT deviation is waived with
-    /// [`waive`](Self::waive) and `.on_party(<the SUT's lane name>)`, and is
-    /// counted on the report ([`RunReport::waived_sut_findings`]).
-    pub fn allow_violation(&self, rule: impl Into<String>, justification: impl Into<String>) {
-        self.waive(WaiverScope::rule(rule, justification).conditional());
-    }
-
-    /// Register a scoped RFC-audit [`WaiverScope`] — waive exactly this named
-    /// violation on the chosen emitting party / message position; every other
-    /// finding (and the SAME rule on any other party) stays gated. A declared
-    /// waiver that filters nothing is an error at [`finish`](Self::finish)
-    /// unless it is [`conditional`](WaiverScope::conditional). The `justification`
-    /// is logged. A cut waiver's bound is derived here from the transaction it
-    /// names ([`WaiverScope::cut_until_answered`]).
-    pub fn waive(&self, scope: WaiverScope) {
-        let scope = match scope.opened_by {
-            Some(_) => scope.bounded(&self.wire_entries(), &sut_addrs(&self.recorder)),
-            None => scope,
-        };
-        eprintln!(
-            "[harness] waive '{}'{}{} on '{}': {}",
-            scope.rule,
-            scope.party.as_ref().map(|p| format!(" party={p}")).unwrap_or_default(),
-            scope.position.map(|p| format!(" @{p}")).unwrap_or_default(),
-            self.name,
-            scope.justification,
-        );
-        if scope.rule.starts_with("dialog-") {
-            self.dialog_opt_ins.lock().unwrap().push(scope.clone());
-        }
-        self.waivers.borrow_mut().push(WaiverState::new(scope));
-    }
-
     /// The recorded wire messages the AUDIT sees, one per message, so a test can
     /// locate the 1-based index of an offending message to scope a
-    /// [`WaiverScope::at_position`] before `finish` — the SAME index a finding's
-    /// `offending` field carries.
+    /// [`WaiverScope::at_position`](super::waiver::WaiverScope::at_position)
+    /// before `finish` — the SAME index a finding's `offending` field carries.
     pub fn wire_entries(&self) -> Vec<sip_net_testkit::RecordedSipEntry> {
         sip_net_testkit::audit_wire_entries(&self.recording.channel().snapshot())
     }
@@ -410,6 +369,13 @@ impl Harness {
     /// [`dialog_gate_failure`](Self::dialog_gate_failure).
     pub fn disarm_cseq_gate(&self) {
         self.cseq_gate.disarm();
+    }
+
+    /// Write no failure dump to stderr when the run unwinds: for a caller
+    /// that writes each failing run's wire and verdict itself (the fuzz
+    /// lanes' output files). The gates still fail the run.
+    pub fn quiet_failure_dump(&self) {
+        self.dump.disarm();
     }
 
     /// A fresh loopback address on this harness's simulated network: unique
@@ -501,7 +467,7 @@ impl Harness {
             name: name.clone(),
             addr,
             uri: format!("sip:{name}@{}", addr.ip()),
-            ep: Arc::from(ep),
+            ep: self.echoing(&name, Arc::from(ep)),
             ids: self.ids.clone(),
             rr_fold,
             recv_timeout: self.recv_timeout,
@@ -511,9 +477,11 @@ impl Harness {
             dialogs,
             steps: self.steps(),
             answers_as: Party::Callee,
-            advertised: None,
+            advertised: Arc::default(),
             arrivals: Some(arrivals),
             voice: self.agent_voice(),
+            decoration: Default::default(),
+            contact_form: Default::default(),
         };
         self.keep_bound(&agent);
         agent
@@ -587,7 +555,7 @@ impl Harness {
     /// tagged `unconsumed` on the ladder), so the audit sees them without any
     /// explicit read. A call's last media packets toward a media bind
     /// released within the grace are settled on the media plane then, so the
-    /// snapshot shows their fate (ADR-0078).
+    /// snapshot shows their fate (ADR-0081).
     async fn settle_network(&self) {
         self.network.await_in_flight(Duration::from_millis(200)).await;
         for _ in 0..8 {

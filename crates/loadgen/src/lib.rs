@@ -73,13 +73,16 @@ pub mod report;
 pub mod scenarios;
 pub mod scope;
 mod settlement;
+use mux::timers;
 pub mod waiver;
 
 pub use case::{DwellOverrides, LoadCase, ResolvedCall};
 pub use catalogue::CATALOGUE;
-pub use class::{CallOutcome, ResultClass};
+pub use class::{CallOutcome, Panicked, ResultClass};
 pub use ctx::{CallCtx, CallEnv, CoreIdentity, CorrelationStamp};
-pub use driver::{CallConfig, CallTuning, Driver, DriverCfg, LossViews, MuxTransport, OneCall};
+pub use driver::{
+    CallConfig, CallTuning, Driver, DriverCfg, FaultSeed, LossViews, MuxTransport, OneCall,
+};
 pub use loss_store::loss_fact_store;
 pub use metrics_server::{serve_metrics, serve_metrics_on, LiveReport, MetricsSurface};
 pub use mix_entry::MixEntry;

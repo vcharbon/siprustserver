@@ -157,8 +157,17 @@ pub fn for_leg(call: &Call, leg_id: &str, sent: SentMessage<'_>) -> CapabilitySe
 /// `Accept` (RFC 3261 §20.1) is the declared half, else the one the dialling
 /// INVITE stated on a leg the stack dialled, so that peer reads one statement
 /// of acceptable bodies over the dialog's life; toward the originator, none.
-pub fn for_reinvite(call: &Call, leg_id: &str, creating: Option<&SipRequest>) -> CapabilitySet {
+/// A re-INVITE that makes no offer (`offers` false) states no `100rel`, so
+/// its peer offers in the 2xx, whose ACK carries the answer, never in a
+/// reliable provisional (RFC 3262 §3).
+pub fn for_reinvite(
+    call: &Call,
+    leg_id: &str,
+    creating: Option<&SipRequest>,
+    offers: bool,
+) -> CapabilitySet {
     let own = for_leg(call, leg_id, REINVITE);
+    let own = if offers { own } else { own.without_option_tag("100rel") };
     let carried = creating.map(|invite| CapabilitySet::relayed(invite.headers()));
     let allow = own.allow().cloned().or_else(|| carried.as_ref()?.allow().cloned());
     let accept = own.accept().map(<[_]>::to_vec).or_else(|| match Face::of_leg(leg_id) {
@@ -291,10 +300,21 @@ pub fn withheld_by_strategy_in(
 /// `kind`: the call-scoped declaration (`features.withhold_option_tags`), the
 /// armed strategy's own ([`withheld_by_strategy_in`]) and, toward a media leg,
 /// `100rel` — a media leg's provisionals are shown to no one, so none is
-/// invited reliably (RFC 3262 §3) — as one set: what `build_b_leg` narrows the
-/// assembled `Supported`/`Require` lines by.
+/// invited reliably (RFC 3262 §3) — and `100rel` toward any leg an INVITE
+/// offering nothing dials once the originator holds this stack's final: an
+/// offer a reliable provisional made would be owed its answer in the PRACK
+/// (RFC 3262 §5), which the answered originator has no transaction to give,
+/// so the offer comes in the 2xx (§3), answered in its ACK. That covers a
+/// release reroute's replacement leg and a transfer target's first INVITE
+/// alike. One set: what `build_b_leg` narrows the assembled
+/// `Supported`/`Require` lines by.
 pub fn withheld_option_tags(call: &Call, kind: Option<LegKind>, offers_sdp: bool) -> Vec<String> {
-    withheld_option_tags_in(call.features.as_ref(), kind, offers_sdp)
+    let mut withheld = withheld_option_tags_in(call.features.as_ref(), kind, offers_sdp);
+    let answered = call.a_leg.invite_final_sent().is_some();
+    if !offers_sdp && answered && !withheld.iter().any(|t| t.eq_ignore_ascii_case("100rel")) {
+        withheld.push("100rel".to_string());
+    }
+    withheld
 }
 
 /// [`withheld_option_tags`] for the call-scoped `features`.

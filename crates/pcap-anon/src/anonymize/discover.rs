@@ -1,7 +1,7 @@
 //! Discovery: one walk over a raw document collecting what the passes map —
 //! every number key under the plan's classification, the display names, the
 //! payloads, the trunk ids, the separated and composed spellings, the names
-//! and the identifier words.
+//! the identifier words and the message ids.
 
 use std::collections::{HashMap, HashSet};
 
@@ -61,6 +61,7 @@ pub(super) fn discover<'a>(
     let mut names = names::Found::default();
     let mut identifier_words = HashSet::new();
     let mut short_identifier_words = HashSet::new();
+    let mut message_ids = HashSet::new();
     let mut zero_numbers = Vec::new();
     let datagrams = flows.legs.iter().flat_map(|leg| &leg.msgs).map(crate::model::wire);
     for written in datagrams {
@@ -71,6 +72,8 @@ pub(super) fn discover<'a>(
             identifier_words.extend(words.into_iter().map(|r| raw[r].to_vec()));
             let short = crate::rewrite::identifiers::short_words(raw);
             short_identifier_words.extend(short.into_iter().map(|r| raw[r].to_vec()));
+            let ids = crate::rewrite::message_ids::sites(raw);
+            message_ids.extend(ids.iter().map(|site| site.decoded_left(raw)));
             let h = identities::harvest(raw, types);
             names.absorb(&h.names);
             separated.extend(h.separated.iter().cloned());
@@ -184,6 +187,7 @@ pub(super) fn discover<'a>(
         names,
         identifier_words,
         short_identifier_words,
+        message_ids,
         zero_numbers,
         cx,
     }
@@ -212,6 +216,8 @@ pub(super) struct Discovered<'a> {
     pub(super) identifier_words: HashSet<Vec<u8>>,
     /// Every word of an identifier too short to map, which stays as found.
     pub(super) short_identifier_words: HashSet<Vec<u8>>,
+    /// The left side of every message and content id, decoded.
+    pub(super) message_ids: HashSet<Vec<u8>>,
     /// The leading digit run of every number whose key is zeros only, kept.
     pub(super) zero_numbers: Vec<String>,
     /// What the readers of base64 text know of the document.

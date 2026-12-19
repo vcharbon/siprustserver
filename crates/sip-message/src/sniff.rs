@@ -3,14 +3,15 @@
 //! malformed input by returning `None`/empty rather than erroring. This module is the ONLY
 //! sanctioned home for raw SIP header extraction: never re-implement these scanners in another
 //! crate; add a missing one here. For anything richer, use the real parser ([`crate::parser`]).
-//! Strict, allocation-free pre-parse *classifiers* (overload brake, dispatcher fast-path) live
-//! in [`crate::preparse`] and its sibling modules.
+//! Strict, allocation-free pre-parse *classifiers* live in [`crate::preparse`] and its sibling
+//! modules.
 
 mod description;
 mod except;
 mod identity;
 mod refusal;
 mod reliability;
+mod same_message;
 mod tags;
 mod uri_facts;
 mod via_hops;
@@ -20,6 +21,7 @@ pub use except::{equal_except, header_row_spans, line_at, Except};
 pub use identity::{identity, Identity};
 pub use refusal::{refusal, response_to};
 pub use reliability::{rack_cseq, rack_rseq, require_has_100rel, rseq_of};
+pub use same_message::{aligned_rows, same_message};
 use std::borrow::Cow;
 use std::ops::ControlFlow;
 pub use tags::{from_tag, to_tag};
@@ -34,6 +36,36 @@ fn as_str(raw: &[u8]) -> Cow<'_, str> {
     String::from_utf8_lossy(raw)
 }
 
+/// `raw` as text with its header block unfolded: each CRLF followed by SP or
+/// HTAB before the blank line reads as one SP (RFC 3261 §7.3.1), so a header
+/// reads as one line. The body follows unchanged.
+fn head_text(raw: &[u8]) -> Cow<'_, str> {
+    let end = memchr::memmem::find(raw, b"\r\n\r\n").unwrap_or(raw.len());
+    let head = raw.get(..end).unwrap_or_default();
+    let fold_at = |i: usize| {
+        head.get(i..i + 2) == Some(b"\r\n".as_slice())
+            && head.get(i + 2).is_some_and(|&b| b == b' ' || b == b'\t')
+    };
+    if !memchr::memmem::find_iter(head, b"\r\n").any(fold_at) {
+        return as_str(raw);
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    let mut skip = 0;
+    for (i, &b) in head.iter().enumerate() {
+        if skip > 0 {
+            skip -= 1;
+        } else if fold_at(i) {
+            out.push(b' ');
+            let wsp = head.get(i + 2..).unwrap_or_default();
+            skip = 1 + wsp.iter().take_while(|&&b| b == b' ' || b == b'\t').count();
+        } else {
+            out.push(b);
+        }
+    }
+    out.extend_from_slice(raw.get(end..).unwrap_or_default());
+    Cow::Owned(String::from_utf8_lossy(&out).into_owned())
+}
+
 /// The (trimmed) request/status line, empty if the datagram has none.
 pub fn first_line(raw: &[u8]) -> String {
     as_str(raw).lines().next().unwrap_or("").trim().to_string()
@@ -41,7 +73,7 @@ pub fn first_line(raw: &[u8]) -> String {
 
 /// Value of header `name` (case-insensitive), scanning the header block only.
 pub fn header_value(raw: &[u8], name: &str) -> Option<String> {
-    let s = as_str(raw);
+    let s = head_text(raw);
     for line in s.lines() {
         if line.is_empty() {
             break; // end of headers
@@ -70,11 +102,6 @@ pub fn header_values(raw: &[u8], name: &str) -> Vec<String> {
 /// The Call-ID (full or compact `i` form).
 pub fn call_id(raw: &[u8]) -> Option<String> {
     header_value(raw, "call-id").or_else(|| header_value(raw, "i"))
-}
-
-/// `text` up to the first of `delims`, or all of it.
-pub(crate) fn up_to_delimiter<'a>(text: &'a str, delims: &[char]) -> &'a str {
-    text.split(delims).next().unwrap_or(text)
 }
 
 /// One header line split at its first colon into name and value; `None` for a
@@ -167,67 +194,17 @@ pub fn cseq_method_label(raw: &[u8]) -> &'static str {
 
 /// The trimmed CSeq header value (`<num> <METHOD>`), or `None`.
 fn cseq_line(raw: &[u8]) -> Option<String> {
-    let s = as_str(raw);
+    let s = head_text(raw);
     for line in s.lines() {
-        let l = line.trim();
-        let value = l.get(..5).filter(|p| p.eq_ignore_ascii_case("cseq:")).and_then(|_| l.get(5..));
-        if let Some(value) = value {
-            return Some(value.trim().to_string());
+        if line.is_empty() {
+            break;
+        }
+        let Some((h, v)) = line.split_once(':') else { continue };
+        if h.trim().eq_ignore_ascii_case("cseq") {
+            return Some(v.trim().to_string());
         }
     }
     None
-}
-
-/// Selective intake-shed classifier: whether a raw datagram is a NEW-DIALOG,
-/// NON-EMERGENCY INVITE — the only class a depth-watermarked pre-ingress hook
-/// may drop under overload. Called per-datagram at the socket pump, zero
-/// allocation; `false` = admit.
-///
-/// `true` requires ALL of: the canonical `INVITE ` request line
-/// ([`crate::preparse::is_invite_request_buffer`]), a To header (full or
-/// compact `t` form, like [`to_tag`]) WITHOUT a `tag=` parameter (new
-/// dialog), and no emergency Resource-Priority — any `Resource-Priority`
-/// header (case-insensitive name, comma-separated r-values) carrying an
-/// emergency r-value classifies exactly as [`crate::emergency`]'s
-/// parsed-side check. Everything else — in-dialog requests, responses,
-/// other methods, emergency INVITEs, truncated/garbage datagrams — is
-/// admitted (garbage is cheap to admit; the parse layer discards it).
-pub fn is_sheddable_new_invite(raw: &[u8]) -> bool {
-    if !crate::preparse::is_invite_request_buffer(raw) {
-        return false;
-    }
-    let mut lines = raw.split(|&b| b == b'\n');
-    lines.next(); // request line
-    let mut tagless_to_seen = false;
-    for line in lines {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.is_empty() {
-            break; // end of headers
-        }
-        let Some((name, value)) = field(line) else { continue };
-        let name = name.trim_ascii();
-        if name.eq_ignore_ascii_case(b"to") || name.eq_ignore_ascii_case(b"t") {
-            if contains_ignore_ascii_case(value, b"tag=") {
-                return false; // in-dialog
-            }
-            tagless_to_seen = true;
-        } else if name.eq_ignore_ascii_case(b"resource-priority")
-            && value.split(|&b| b == b',').any(|rv| {
-                crate::emergency::EMERGENCY_RPH_TOKENS
-                    .iter()
-                    .any(|tok| rv.trim_ascii().eq_ignore_ascii_case(tok.as_bytes()))
-            })
-        {
-            return false; // emergency
-        }
-    }
-    tagless_to_seen
-}
-
-/// ASCII-case-insensitive substring search, allocation-free. `needle` must be
-/// non-empty.
-fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
 }
 
 /// The longest `X-Trace-Sample` value [`trace_sample_rate`] reads. A rate is a
@@ -278,7 +255,7 @@ pub fn trace_sample_rate(raw: &[u8]) -> TraceSample {
 /// key), or `None` if absent. Only the first Via matters — on a request we sent
 /// it is OUR Via, echoed by the UAS onto the matching response.
 pub fn via_branch(raw: &[u8]) -> Option<String> {
-    for line in as_str(raw).lines() {
+    for line in head_text(raw).lines() {
         if line.is_empty() {
             break; // end of headers
         }
@@ -299,20 +276,14 @@ pub fn via_branches(raw: &[u8]) -> Vec<String> {
     header_rows_compact(raw, "via")
         .iter()
         .flat_map(|row| row.split(',').map(str::to_string).collect::<Vec<_>>())
-        .map(|via| {
-            let Some(rest) = via.find("branch=").and_then(|pos| via.get(pos + "branch=".len()..))
-            else {
-                return String::new();
-            };
-            up_to_delimiter(rest, &[';', ' ', '\t']).trim().to_string()
-        })
+        .map(|via| identity::branch_of(via.as_bytes()).unwrap_or_default().to_string())
         .collect()
 }
 
 /// Every row of `name`, resolving the RFC 3261 §7.3.3 compact spelling: a
 /// scanner asked for `Supported` also reads the `k` rows the wire may carry.
 pub(super) fn header_rows_compact(raw: &[u8], name: &str) -> Vec<String> {
-    let s = as_str(raw);
+    let s = head_text(raw);
     let mut out = Vec::new();
     for line in s.lines() {
         if line.is_empty() {
@@ -323,6 +294,24 @@ pub(super) fn header_rows_compact(raw: &[u8], name: &str) -> Vec<String> {
         {
             out.push(v.trim().to_string());
         }
+    }
+    out
+}
+
+/// Every header row of the head, past the start line, in wire order: its name
+/// as the sender spelled it, a compact form expanded (RFC 3261 §7.3.3), and
+/// its trimmed value, a folded row unfolded into one (§7.3.1). A line holding
+/// no colon is no row and is skipped.
+pub fn header_rows(raw: &[u8]) -> Vec<(String, String)> {
+    let s = head_text(raw);
+    let mut out = Vec::new();
+    for line in s.lines().skip(1) {
+        if line.is_empty() {
+            break;
+        }
+        let Some((h, v)) = line.split_once(':') else { continue };
+        let name = crate::parser::custom::compact_forms::expanded_name(h.trim());
+        out.push((name.to_string(), v.trim().to_string()));
     }
     out
 }

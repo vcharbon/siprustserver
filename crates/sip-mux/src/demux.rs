@@ -49,12 +49,16 @@ pub(super) async fn dispatch_loop(mux: std::sync::Weak<MuxSocket>, endpoint: Arc
 /// no token or R-URI cooperation, except a new INVITE on a caller's own
 /// Call-ID (`call_id_reuse` orphan); (2) a retransmitted request a released
 /// dialog's agent answered, answered again with the held final (its ACK
-/// absorbed for an INVITE's non-2xx); (3) correlation token — an initial
+/// absorbed for an INVITE's non-2xx), and after it any other in-dialog
+/// OPTIONS on a released dialog whose agent keeps answering it after
+/// release, a 200 to its source (RFC 3261 §12.2.2 asks for 481);
+/// (3) correlation token — an initial
 /// INVITE spawning a new leg of a known call, unless its Call-ID was released
 /// by a finished call (`released`) or the call's caller has not sent its
 /// INVITE yet (`early`); (4) a final to the INVITE an endpoint last sent on a
 /// released dialog, answered with the datagrams this returns (its ACK, and for a 2xx
-/// the BYE ending the dialog); (5) the answer to a copy the simulated network
+/// the BYE ending the dialog), and a final to a non-INVITE request the
+/// released dialog's agent sent absorbed; (5) the answer to a copy the simulated network
 /// delivered after the call ended, or the ACK of an echoed final, counted
 /// and dropped; (6) where the mux routes by key ([`MuxCore::route_by_key`]),
 /// a request outside any dialog, not an ACK and on no released Call-ID,
@@ -220,7 +224,7 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
                 drop: recv.drop.clone(),
                 txns: recv.txns.clone(),
                 taps: recv.taps.clone(),
-                invites: None,
+                invites: Some(recv.invites.clone()),
                 answers: recv.answers.clone(),
             }
         };
@@ -249,6 +253,10 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
             return datagrams;
         }
         Reply::NotHeld => {}
+    }
+    if cid.is_some_and(|c| g.answers_released_request(c, &dg, Instant::now())) {
+        mux.stats.late_final_absorbed.fetch_add(1, Ordering::Relaxed);
+        return Vec::new();
     }
     if mux.stats.answers_a_copy(dg.id()) {
         mux.stats.copy_answered.fetch_add(1, Ordering::Relaxed);
@@ -292,7 +300,7 @@ fn keyed(
         drop: receiver.drop.clone(),
         txns: receiver.txns.clone(),
         taps: receiver.taps.clone(),
-        invites: None,
+        invites: Some(receiver.invites.clone()),
         answers: receiver.answers.clone(),
     };
     if let Some(cid) = cid {
@@ -326,6 +334,7 @@ fn uncorrelated(
 /// app is handed the received bytes themselves, not a copy, with the place the
 /// call's copy tap gave their arrival.
 fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPacket) {
+    let _gate = d.txns.as_ref().map(|txns| txns.inbound_gate());
     if d.drop.drops_inbound(dg.id()) {
         mux.stats.dropped_in.fetch_add(1, Ordering::Relaxed);
         // A recorded (sampled) call still shows the arrival on its ladder,

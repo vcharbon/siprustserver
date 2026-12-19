@@ -48,7 +48,7 @@ mod verdict;
 use std::sync::Arc;
 
 use e2e_model::model::Input;
-use scenario_harness::actor::ScenarioVerdict;
+use scenario_harness::actor::{ScenarioVerdict, UNSENT};
 use scenario_harness::{Agent, AgentBinder, WaiverScope};
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -68,7 +68,7 @@ use verdict::Audit;
 pub(crate) struct Finished {
     pub(crate) id: ScenarioId,
     /// What the body returned, or the panic it raised.
-    pub(crate) result: std::thread::Result<ScenarioVerdict>,
+    pub(crate) result: Result<ScenarioVerdict, crate::class::Panicked>,
     /// The scopes the body declared it waives (ADR-0024 §6).
     pub(crate) plan_waivers: Vec<WaiverScope>,
     pub(crate) case: Option<CallCase>,
@@ -124,15 +124,14 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let e2e = ctx.elapsed();
     let failed = !matches!(result, Ok(ScenarioVerdict::Success { .. }));
     let awaits = wire.as_ref().is_some_and(CallWire::awaits);
-    let end =
-        hold::CallEnd { failed, open: net.client_txn_open(), recorded: binder.is_recording() };
+    let end = hold::CallEnd { failed, open: net.awaits_peer(), recorded: binder.is_recording() };
     let agents = (&caller, &callees[..]);
     let quiesce = run.call.teardown_quiesce;
     let (tail, held) = hold::hold(end, permit, run.tails.clone(), net, agents, quiesce).await;
 
     let a = Audit { id, binder: &binder, ctx: &ctx, reporter: &run.reporter };
     let waivers = verdict::merged_waivers(case.as_ref(), plan_waivers);
-    let (outcome, accepted) = verdict::audited(result, &waivers, &a);
+    let (outcome, accepted, beside) = verdict::audited(result, &waivers, &a);
     let (outcome, checks) = verdict::checked(outcome, case.as_ref(), &a, run.call.via);
     let accepted_ok = matches!(outcome, CallOutcome::Ok { .. });
     let deferred = accepted_ok && awaits && tail.is_held();
@@ -166,7 +165,9 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let judged =
         after::Judged { reporter: run.reporter.clone(), state, losses, wire: wire.clone(), views };
     let sinks = (run.outcomes.clone(), wire);
-    let produced = after::Producing { tally: tally.clone(), case };
+    let notes = ctx.notes();
+    let unsent = notes.iter().filter_map(|n| n.strip_prefix(UNSENT)).map(str::to_string).collect();
+    let produced = after::Producing { tally: tally.clone(), case, beside, unsent };
     let recorded = binder.is_recording();
     let reporter = run.reporter.clone();
     let settled = run.settled.clone();

@@ -29,7 +29,7 @@ pub enum HomesRefused {
     /// The transaction layer refused the homes, nothing spawned.
     Layer(sip_txn::SpawnError),
     /// Several homes on a worker whose replication is wired: a seed names no
-    /// home (ADR-0077), so homes serve a standalone node.
+    /// home (ADR-0080), so homes serve a standalone node.
     Replicated {
         /// The homes the configuration states.
         stated: usize,

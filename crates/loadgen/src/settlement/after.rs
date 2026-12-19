@@ -22,10 +22,13 @@ use crate::report::{message_page, CallEvidence, JudgeBytes, RenderedSample, Repo
 use crate::scenarios::ScenarioId;
 
 /// What the record states beside the call's wire facts: the case of its
-/// class, and the messages its tally holds when the record is written.
+/// class, the messages its tally holds when the record is written, the RFC
+/// findings of a failed call's audit, and the acts drawn and never sent.
 pub(super) struct Producing {
     pub(super) tally: Arc<CallTally>,
     pub(super) case: String,
+    pub(super) beside: Vec<sip_net_testkit::RfcFinding>,
+    pub(super) unsent: Vec<String>,
 }
 
 /// What the record write tells the reporter of the `id` call: whether it ran
@@ -84,7 +87,12 @@ pub(super) fn outcome_write(
         let messages = producing.tally.snapshot();
         let record = match (sink, &facts) {
             (Some(sink), Some(facts)) => {
-                let produced = Produced { case: &case, messages: &messages };
+                let produced = Produced {
+                    case: &case,
+                    messages: &messages,
+                    beside: &producing.beside,
+                    unsent: &producing.unsent,
+                };
                 crate::outcome::write_call(&sink, id, facts, &outcome, ended_at_ms, &produced)
             }
             _ => None,

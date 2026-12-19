@@ -84,7 +84,7 @@ export interface SettledLine extends Schema.Schema.Type<typeof SettledLine> {}
  */
 export const Gate = Schema.Struct({
   name: Schema.String,
-  answer: Schema.Literals(["pass", "fail", "not-checkable"]),
+  answer: Schema.Literals(["pass", "fail", "not-checkable", "not-checked"]),
   message: Schema.optional(Schema.String)
 })
 export interface Gate extends Schema.Schema.Type<typeof Gate> {}

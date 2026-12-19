@@ -1,8 +1,8 @@
 /**
- * The case-document tier's own decision: which of the charges its rules compute
- * survive the declarations the document already carries.
+ * The case-document tier's own decision: which charges its rules compute on an
+ * assembled document.
  */
-import { Tokens, type Call, type Flow, type MustFail } from "@sip/contracts"
+import { Tokens, type Call, type Flow } from "@sip/contracts"
 import { describe, expect, it } from "vitest"
 import { ofDocument } from "../src/document-facts.js"
 import { DOCUMENT_RULES, type DocumentInput } from "../src/document-rules.js"
@@ -32,17 +32,16 @@ const unackedOnA: ReadonlyArray<Flow.FlowNode> = [
 const refusalOf = (id: string, input: DocumentInput): string | undefined =>
   DOCUMENT_RULES.find((rule) => rule.id === id)!.refuses(input)?.line
 
-const input = (declared: ReadonlyArray<MustFail.MustFail>): DocumentInput => ({
+const input: DocumentInput = {
   capture: "capture_x.pcap.gz",
   caseId: "capture_x.pcap.gz-auto",
   flow: unackedOnA,
   calls: [],
-  document: ofDocument({ flow: unackedOnA, calls: [] }),
-  declared
-})
+  document: ofDocument({ flow: unackedOnA, calls: [] })
+}
 
 describe("a call that dials nobody for no stated reason", () => {
-  const withCalls = (calls: ReadonlyArray<Call.Call>): DocumentInput => ({ ...input([]), calls })
+  const withCalls = (calls: ReadonlyArray<Call.Call>): DocumentInput => ({ ...input, calls })
   const attempt: Call.Attempt = { branch: 0, position: 0, leg: "B", callee: { identity: "called-0-0" } }
   const rule = DOCUMENT_RULES.find((r) => r.id === "source-dial-not-captured")
 
@@ -65,41 +64,8 @@ describe("a call that dials nobody for no stated reason", () => {
   })
 })
 
-describe("a hole the declaration lane already names", () => {
-  it("is refused where nothing declares it", () => {
-    expect(refusalOf("source-ack-not-captured", input([]))).toContain("captured no ACK for it")
-  })
-
-  it("is not refused where the document owes that failure at that step", () => {
-    expect(
-      refusalOf(
-        "source-ack-not-captured",
-        input([
-          { failure: "unexpected-ack", step: "s2", derived_from: "no-ack-to-dialog-creating-2xx" }
-        ])
-      )
-    ).toBeUndefined()
-  })
-
-  it("is still refused where the declaration names a DIFFERENT step", () => {
-    expect(
-      refusalOf(
-        "source-ack-not-captured",
-        input([
-          { failure: "unexpected-ack", step: "s9", derived_from: "no-ack-to-dialog-creating-2xx" }
-        ])
-      )
-    ).toContain("captured no ACK for it")
-  })
-
-  it("is still refused where the declaration names a different FAILURE", () => {
-    expect(
-      refusalOf(
-        "source-ack-not-captured",
-        input([
-          { failure: "unexpected-prack", step: "s2", derived_from: "unacked-reliable-provisional" }
-        ])
-      )
-    ).toContain("captured no ACK for it")
+describe("a 2xx the system under test took with no captured ACK", () => {
+  it("is refused, naming the 2xx", () => {
+    expect(refusalOf("source-ack-not-captured", input)).toContain("captured no ACK for it")
   })
 })

@@ -4,7 +4,7 @@
 //! the call and every node that serves the call reads the same one; no
 //! service, rule or decision writes it (the core slots, ADR-0016). A
 //! call created on a node given no source carries no slot, and its record's
-//! bytes are those of a call with no pin (ADR-0073).
+//! bytes are those of a call with no pin (ADR-0076).
 
 use call::Call;
 
@@ -28,7 +28,7 @@ pub enum Pin {
     /// The generation the slot names.
     Generation(ConfigGenerationId),
     /// A slot that names no identity: the call pinned a generation no node
-    /// can name, so no node holds it (ADR-0073 §6).
+    /// can name, so no node holds it (ADR-0076 §6).
     Unreadable,
 }
 

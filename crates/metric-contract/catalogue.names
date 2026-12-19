@@ -482,6 +482,7 @@ loadgen loadgen_calls_offered_total counter semi_open {stream,shape}
 loadgen loadgen_generator_failures_total counter semi_open {stream,shape,reason}
 loadgen loadgen_outcome_records_push_failed_total counter semi_open {stream}
 loadgen loadgen_outcome_records_dropped_total counter semi_open {stream,stage}
+loadgen loadgen_message_records_dropped_total counter semi_open {stream}
 cdr-consumer-runner cdr_consumed_total counter fixed {}
 cdr-consumer-runner cdr_call_duration_ms_total counter fixed {}
 cdr-consumer-runner cdr_parse_errors_total counter fixed {}

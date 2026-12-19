@@ -1,4 +1,4 @@
-//! The entry of each Call-ID each home carries (ADR-0063 §1, §3, §4; ADR-0076): how
+//! The entry of each Call-ID each home carries (ADR-0063 §1, §3, §4; ADR-0079): how
 //! many datagrams it received and sent under it, the mute a Call-ID past its
 //! budget is under, what its trip reports, and the copy records its server
 //! transactions left behind. The map is bounded: a Call-ID new to a full map
@@ -35,7 +35,7 @@ pub struct CallIdBudget {
     /// one past it trips the budget. At least 1.
     pub messages: u64,
     /// The Call-IDs counted at once on each home: a layer of several homes
-    /// counts up to this many on each (ADR-0076). A datagram of a Call-ID new to a full
+    /// counts up to this many on each (ADR-0079). A datagram of a Call-ID new to a full
     /// map takes the place of an idle entry (no resident transaction, not
     /// muted), the one whose last message is oldest among those idle before
     /// it, and goes uncounted when none is idle. A
@@ -84,7 +84,15 @@ struct Entry {
     /// The copy records of the Call-ID's server transactions that left the
     /// layer, by their identity, each kept until 64·T1 after its last copy
     /// ([`Copies::lapsed`]).
-    retired: HashMap<ServerTxnKey, Copies>,
+    retired: HashMap<ServerTxnKey, Record>,
+}
+
+/// The copy record a server transaction left in its Call-ID's entry.
+struct Record {
+    copies: Copies,
+    /// On the record of a CANCEL its INVITE answered 200 (RFC 3261 §9.2):
+    /// that 200's To-tag, which each copy owed its answer draws again.
+    cancel_ok: Option<String>,
 }
 
 impl Entry {
@@ -118,7 +126,7 @@ impl Entry {
     /// Drop the copy records lapsed at `now`; `true` when one was dropped.
     fn forget_lapsed_copies(&mut self, now: Instant) -> bool {
         let before = self.retired.len();
-        self.retired.retain(|_, copies| !copies.lapsed(now));
+        self.retired.retain(|_, record| !record.copies.lapsed(now));
         self.retired.len() < before
     }
 }
@@ -133,6 +141,10 @@ pub(super) enum Retired {
     /// A copy owed its answer: the transaction it re-opens continues the
     /// record.
     Reopens(Copies),
+    /// A copy of a CANCEL its INVITE answered 200, owed that 200 again
+    /// under this To-tag (RFC 3261 §17.2.2): answered from the record, which
+    /// stays.
+    Answered(String),
 }
 
 /// Record `item` in `list` unless it holds it already or is full.
@@ -346,26 +358,28 @@ impl Budgets {
     /// Keep `copies`, the record of the server transaction `key` of
     /// `call_id` leaving the layer at `now`, unless it lapsed: the entry
     /// holds it until 64·T1 after its last copy, made past the bound when
-    /// the map is full.
+    /// the map is full. `cancel_ok` is the To-tag of the 200 a CANCEL's
+    /// record was answered with.
     pub(super) fn retire(
         &mut self,
         call_id: &str,
         key: ServerTxnKey,
         copies: Copies,
+        cancel_ok: Option<String>,
         now: Instant,
     ) {
         if copies.lapsed(now) {
             return;
         }
         let entry = self.entries.entry(call_id.to_string()).or_insert_with(|| Entry::new(now));
-        entry.retired.insert(key, copies);
+        entry.retired.insert(key, Record { copies, cancel_ok });
         entry.queued = None;
     }
 
     /// The copy of the request `id` names, of `call_id`, arriving at `now`
     /// with no transaction to hold it, met against the record its retired
     /// transaction left, unless that record lapsed. A record the copy
-    /// re-opens leaves the entry with it.
+    /// re-opens leaves the entry with it; one that answers it stays.
     pub(super) fn copy_retired(
         &mut self,
         call_id: &str,
@@ -374,13 +388,15 @@ impl Budgets {
     ) -> Retired {
         let Some(entry) = self.entries.get_mut(call_id) else { return Retired::Unknown };
         let key = &id as &dyn ServerTxnIdentity;
-        let Some(copies) = entry.retired.get_mut(key) else { return Retired::Unknown };
-        let retired = if copies.lapsed(now) {
+        let Some(record) = entry.retired.get_mut(key) else { return Retired::Unknown };
+        let retired = if record.copies.lapsed(now) {
             Retired::Unknown
-        } else if copies.copy(now) {
-            Retired::Reopens(*copies)
-        } else {
+        } else if !record.copies.copy(now) {
             return Retired::Absorbed;
+        } else if let Some(to_tag) = &record.cancel_ok {
+            return Retired::Answered(to_tag.clone());
+        } else {
+            Retired::Reopens(record.copies)
         };
         entry.retired.remove(key);
         self.idle.enqueue(call_id, entry);
@@ -429,7 +445,7 @@ fn open(entry: &mut Entry, call_ref: Option<&str>, caller_tag: Option<&str>) {
 }
 
 /// The entries of each home the layer serves, each its own [`Budgets`]
-/// under the one budget (ADR-0076): a Call-ID counts, trips, is muted and
+/// under the one budget (ADR-0079): a Call-ID counts, trips, is muted and
 /// keeps its copy records per home, so nothing a party of one network sends
 /// spends anything of another's. The bound on entries holds per home.
 pub(super) struct HomeBudgets {

@@ -266,7 +266,7 @@ impl<'d> Session<'d> {
     }
 
     /// Every later SIP step reaches the call as arrived on the node's home at
-    /// place `home` (ADR-0076 §2); the first home's, 0, until then.
+    /// place `home` (ADR-0079 §2); the first home's, 0, until then.
     pub fn arriving_on(&mut self, home: u8) -> &mut Self {
         self.home = home;
         self

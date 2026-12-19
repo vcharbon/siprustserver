@@ -1,14 +1,17 @@
 //! The RFC 3261 §13.2 round: an offer is answered once, in the right message,
 //! and no new offer overtakes a pending one.
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
-use crate::wire::WireView;
+use crate::wire::{Msg, WireView};
 
 use crate::rules::Obligation;
 
 use super::doc::{media_plan, Doc};
 use super::reading::Reading;
-use super::records::AckRound;
+use super::records::{AckRound, ReAnswer};
+use crate::verdict::{
+    AckBodyOnClosedRound, Decision, DelayedOfferUnanswered, Evidence, Finding, OfferLeftUnanswered,
+    OfferWhilePending, RuleId, SecondAnswerDiverged,
+};
 
 /// Why a round resting on a description the reading cannot parse decides
 /// nothing: the description is present, its facts are not.
@@ -57,7 +60,7 @@ impl Obligation for AckBodyAfterCompleteOfferAnswer {
                     Decision::Undecidable(UNREADABLE)
                 }
                 AckRound::Closed { offer, answer } => {
-                    Decision::Violated(Evidence::AckBodyOnClosedRound {
+                    Decision::Violated(Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound {
                         ack_body_msg: ack.msg,
                         ack_body_hop: wire.msgs[ack.msg].hop,
                         ack_body_ts_us: wire.msgs[ack.msg].at_us,
@@ -67,7 +70,7 @@ impl Obligation for AckBodyAfterCompleteOfferAnswer {
                             .as_ref()
                             .map(Doc::stream_table)
                             .unwrap_or_default(),
-                    })
+                    }))
                 }
             }));
         }
@@ -117,17 +120,19 @@ impl Obligation for Final2xxAnswersTheOffer {
                     None => {
                         Decision::Undecidable("the vantage carried no body bytes for this final")
                     }
-                    Some([]) => Decision::Violated(Evidence::OfferLeftUnanswered {
-                        unanswered_final_msg: due.msg,
-                        unanswered_final_hop: wire.msgs[due.msg].hop,
-                        unanswered_final_ts_us: wire.msgs[due.msg].at_us,
-                        status: due.status,
-                        offer_msg: due.offer,
-                        offered_streams: seen.docs[due.offer]
-                            .as_ref()
-                            .map(Doc::stream_table)
-                            .unwrap_or_default(),
-                    }),
+                    Some([]) => {
+                        Decision::Violated(Evidence::OfferLeftUnanswered(OfferLeftUnanswered {
+                            unanswered_final_msg: due.msg,
+                            unanswered_final_hop: wire.msgs[due.msg].hop,
+                            unanswered_final_ts_us: wire.msgs[due.msg].at_us,
+                            status: due.status,
+                            offer_msg: due.offer,
+                            offered_streams: seen.docs[due.offer]
+                                .as_ref()
+                                .map(Doc::stream_table)
+                                .unwrap_or_default(),
+                        }))
+                    }
                     Some(_) => Decision::Undecidable(
                         "the final carried bytes this reading does not read as a description",
                     ),
@@ -174,12 +179,12 @@ impl Obligation for DelayedOfferAnsweredInAck {
                 } else if !ack.body_known {
                     Decision::Undecidable("the vantage carried no body bytes for this ACK")
                 } else {
-                    Decision::Violated(Evidence::DelayedOfferUnanswered {
+                    Decision::Violated(Evidence::DelayedOfferUnanswered(DelayedOfferUnanswered {
                         unanswering_ack_msg: ack.msg,
                         unanswering_ack_hop: wire.msgs[ack.msg].hop,
                         unanswering_ack_ts_us: wire.msgs[ack.msg].at_us,
                         delayed_offer_msg: ack.offer,
-                    })
+                    }))
                 };
                 Finding {
                     rule: RuleId::DelayedOfferAnsweredInAck,
@@ -209,6 +214,12 @@ impl Obligation for DelayedOfferAnsweredInAck {
 /// re-latch on before the callee answers is RFC 3960's shape, not this
 /// obligation's.
 ///
+/// Where the INVITE carried no offer and a reliable provisional did, answered
+/// in a PRACK (RFC 3262 §5), the exchange is that provisional's and its
+/// PRACK's: "the UAS MUST NOT generate subsequent offers in any responses to
+/// the initial INVITE" (§13.2.1). A 2xx description on that dialog is then a
+/// second description after the provisional, judged the same way against it.
+///
 /// Two forks of one INVITE are two dialogs and two answers to one offer: this
 /// obligation is per dialog and never charges that. A B2BUA that COLLAPSES a
 /// fork onto one To tag is what it charges.
@@ -217,6 +228,12 @@ impl Obligation for DelayedOfferAnsweredInAck {
 /// the transport plan rather than byte for byte — a plan re-stated under
 /// another origin is [`SdpOriginContinuity`](super::SdpOriginContinuity)'s occasion, and a second
 /// description an ACK carries is [`AckBodyAfterCompleteOfferAnswer`]'s.
+///
+/// An UPDATE or PRACK exchange after the first answer moves the session the
+/// peer holds (RFC 3311, RFC 3262): a second description byte-identical to the
+/// latest one its sender stated there, under the same version, repeats that
+/// session, a no-op (RFC 3264 §8), and meets the obligation. An offer its peer
+/// refused moved nothing and is no such description.
 pub struct SecondAnswerRepeatsTheFirst;
 
 impl Obligation for SecondAnswerRepeatsTheFirst {
@@ -230,19 +247,20 @@ impl Obligation for SecondAnswerRepeatsTheFirst {
                 continue;
             };
             let (first_plan, second_plan) = (media_plan(first), media_plan(second));
-            let decision = if first_plan == second_plan {
-                Decision::Compliant
-            } else {
-                Decision::Violated(Evidence::SecondAnswerDiverged {
-                    second_answer_msg: r.msg,
-                    second_answer_hop: wire.msgs[r.msg].hop,
-                    second_answer_ts_us: wire.msgs[r.msg].at_us,
-                    offer_msg: r.offer,
-                    first_answer_msg: r.first,
-                    first_plan,
-                    second_plan,
-                })
-            };
+            let decision =
+                if first_plan == second_plan || repeats_an_early_exchange(&seen, wire.msgs, r) {
+                    Decision::Compliant
+                } else {
+                    Decision::Violated(Evidence::SecondAnswerDiverged(SecondAnswerDiverged {
+                        second_answer_msg: r.msg,
+                        second_answer_hop: wire.msgs[r.msg].hop,
+                        second_answer_ts_us: wire.msgs[r.msg].at_us,
+                        offer_msg: r.offer,
+                        first_answer_msg: r.first,
+                        first_plan,
+                        second_plan,
+                    }))
+                };
             out.push(Finding {
                 rule: RuleId::SecondAnswerRepeatsTheFirst,
                 emitter: r.src.to_string(),
@@ -258,6 +276,22 @@ impl Obligation for SecondAnswerRepeatsTheFirst {
     }
 }
 
+/// Whether `r`'s description is byte-identical to the latest description its
+/// sender stated on that dialog's session stream in an UPDATE or PRACK
+/// transaction after the first answer. An offer its peer refused moved no
+/// session (RFC 3264 §8) and is passed over.
+fn repeats_an_early_exchange(seen: &Reading<'_>, msgs: &[Msg], r: &ReAnswer<'_>) -> bool {
+    let early_exchange =
+        |i: usize| ["UPDATE", "PRACK"].iter().any(|m| msgs[i].cseq_method.eq_ignore_ascii_case(m));
+    let Some(stream) = seen.sent_streams.iter().find(|s| s.msgs.contains(&r.msg)) else {
+        return false;
+    };
+    let latest = stream.msgs.iter().copied().rev().find(|&i| {
+        i > r.first && i < r.msg && early_exchange(i) && !seen.refused_offers.contains(&i)
+    });
+    latest.is_some_and(|i| msgs[i].sdp().is_some() && msgs[i].sdp() == msgs[r.msg].sdp())
+}
+
 /// **RFC 3264 §5 — an agent holds ONE offer of its own outstanding at a time on
 /// a call.** An offer is answered before the next one goes out: the two ends
 /// agree on the media by walking rounds one at a time, and a second offer over
@@ -266,7 +300,8 @@ impl Obligation for SecondAnswerRepeatsTheFirst {
 ///
 /// Charges the offer's SENDER, on every offer it sends. What discharges the
 /// prior offer is its answer — the first non-failure response on that
-/// transaction carrying a description, or (delayed offer, §13.2.1) the ACK.
+/// transaction carrying a description, or (delayed offer, §13.2.1) the ACK;
+/// a failure final to it rejects it, and it awaits nothing.
 /// A round the agent merely TOOK is the peer's to answer and never blocks: the
 /// peer's own overtaking offer is the peer's occasion, on the peer's slot.
 /// An offer this vantage carried no body for opens no round and is no occasion;
@@ -284,13 +319,15 @@ impl Obligation for NoNewOfferWhileOfferPending {
                 Some(pending) if seen.unreadable(pending) || seen.unreadable(s.msg) => {
                     Decision::Undecidable(UNREADABLE)
                 }
-                Some(pending) => Decision::Violated(Evidence::OfferWhilePending {
-                    new_offer_msg: s.msg,
-                    new_offer_hop: wire.msgs[s.msg].hop,
-                    new_offer_ts_us: wire.msgs[s.msg].at_us,
-                    pending_offer_msg: pending,
-                    pending_offer_cseq: s.pending_cseq,
-                }),
+                Some(pending) => {
+                    Decision::Violated(Evidence::OfferWhilePending(OfferWhilePending {
+                        new_offer_msg: s.msg,
+                        new_offer_hop: wire.msgs[s.msg].hop,
+                        new_offer_ts_us: wire.msgs[s.msg].at_us,
+                        pending_offer_msg: pending,
+                        pending_offer_cseq: s.pending_cseq,
+                    }))
+                }
             };
             out.push(Finding {
                 rule: RuleId::NoNewOfferWhileOfferPending,

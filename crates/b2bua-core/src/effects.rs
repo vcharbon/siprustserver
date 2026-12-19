@@ -156,7 +156,7 @@ pub enum BufferedObservabilityEffect {
         detail: String,
     },
     /// The rewrite point noted this on a message the turn sends, or the
-    /// engine discarded that message's edits (ADR-0075). The router hands it
+    /// engine discarded that message's edits (ADR-0078). The router hands it
     /// to the embedder's sink, which counts it; nothing is logged.
     RewriteNoted(Noted),
 }

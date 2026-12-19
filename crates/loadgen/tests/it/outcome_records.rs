@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
-use loadgen::outcome::OutcomeSink;
+use loadgen::outcome::{MessageLog, OutcomeSink};
 use loadgen::{
     CallTuning, Driver, DriverCfg, DropDir, MuxCore, MuxTransport, Reporter, ReporterCfg,
     TargetedDrop,
@@ -343,5 +343,67 @@ async fn a_refused_send_fails_the_call() {
             let fin = (r["final_code"].clone(), r["reason"].as_str());
             assert_eq!(fin, (Value::Null, Some("transport")), "{r}");
         }
+    }
+}
+
+/// A sink with a message log logs every datagram its recorded calls crossed,
+/// flushed as the sink closes:
+/// the caller's INVITE out with its offer's `o=` line, the callee's INVITE in
+/// carrying the same session, and the answer back, on each record's Call-ID.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_message_log_states_each_datagram_of_each_recorded_call() {
+    let (h, b2bua, core, transport) = setup_fake(7860).await;
+    let reporter =
+        Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 0 }));
+    let dir = std::env::temp_dir().join(format!("loadgen-messages-{}", std::process::id()));
+    let (records_file, messages_file) = (dir.join("records.jsonl"), dir.join("messages.jsonl"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let log = MessageLog::open(&messages_file).unwrap();
+    let sink = OutcomeSink::new("run-1", "loadgen", "main", &records_file, None).unwrap();
+    let sink = Arc::new(sink.with_message_log(log));
+    let mut c = cfg(b2bua.addr, 1.0, 1, 4, 0x3E5);
+    c.duration = Duration::from_secs(2);
+    Driver::new(c, vec![mix("basic_call", 1.0)], reporter, transport)
+        .with_outcomes(sink.clone())
+        .run()
+        .await;
+    sink.close();
+    let read = |f: &std::path::Path| -> Vec<Value> {
+        let text = std::fs::read_to_string(f).unwrap();
+        text.lines().map(|l| serde_json::from_str(l).expect("one JSON line")).collect()
+    };
+    let (records, lines) = (read(&records_file), read(&messages_file));
+    let _ = std::fs::remove_dir_all(&dir);
+    settle_until(|| core.registry_size() == 0).await;
+    h.advance(Duration::from_secs(40)).await;
+    settle_until(|| b2bua.is_reaped()).await;
+
+    assert!(!records.is_empty(), "no call recorded");
+    for r in &records {
+        let call_id = r["call_id"].as_str().unwrap();
+        let of = |side: &str, dir: &str, method: &str| -> Vec<&Value> {
+            let named = |l: &&Value| {
+                l["side"] == side
+                    && l["dir"] == dir
+                    && l["cseq"].as_str().unwrap().ends_with(method)
+            };
+            lines
+                .iter()
+                .filter(|l| l["call_id"] == call_id || l["side"] != "caller")
+                .filter(named)
+                .collect()
+        };
+        let sent = of("caller", "out", " INVITE");
+        let offer =
+            sent.first().unwrap_or_else(|| panic!("no INVITE out for {call_id}: {lines:?}"));
+        assert_eq!(offer["method"], "INVITE");
+        let origin = offer["sdp_o"].as_str().expect("the offer's o= line");
+        assert!(origin.starts_with("o="), "{offer}");
+        assert!(offer["body_digest"].as_str().is_some(), "{offer}");
+        let taken = of("caller", "in", " INVITE");
+        assert!(taken.iter().any(|l| l["status"] == 200 && l["sdp_o"].is_string()), "{taken:?}");
+        let relayed = lines.iter().filter(|l| l["side"] != "caller" && l["method"] == "INVITE");
+        assert!(relayed.clone().any(|l| l["dir"] == "in" && l["sdp_o"].is_string()), "{lines:?}");
     }
 }

@@ -1,8 +1,8 @@
 //! The echo peer: its message goes out again on every reaction to it, and an
 //! answerer that answers every echo is an overrun at the cap.
 
-use super::echo::ECHO_CAP;
 use super::*;
+use scenario_harness::echo::ECHO_CAP;
 use sip_net::{BindUdpOpts, RealSignalingNetwork, SignalingNetwork};
 use tokio::net::UdpSocket as TokioUdp;
 use tokio::time::{timeout, Duration as TokioDuration};

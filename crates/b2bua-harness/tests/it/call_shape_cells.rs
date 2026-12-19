@@ -15,7 +15,7 @@ use callshapes::generator::{self, Cell, Ending, Winner};
 use callshapes::shapes::default_binder;
 use callshapes::CancelAt;
 use futures::FutureExt;
-use scenario_harness::actor::ScenarioVerdict;
+use scenario_harness::actor::{ActorScenario as _, ScenarioVerdict};
 use scenario_harness::realcall::{run_actor_collecting, CallEnv};
 
 /// The port the transfer target, charlie, answers on.
@@ -61,6 +61,8 @@ async fn run_cell(cell: Cell) {
         "cell-tok",
     );
     let plan = generator::plan(&cell, default_binder());
+    let waivers = plan.build(&env).map(|call| call.waivers()).unwrap_or_default();
+    waivers.into_iter().for_each(|w| scene.h.waive(w));
     if let ScenarioVerdict::Failure { at, cause } = run_actor_collecting(&plan, &env).await {
         match model_gate::first_violation(since) {
             Some(broken) => {
@@ -104,10 +106,10 @@ async fn run_cells(cells: Vec<Cell>) {
 
 /// The compatible cells ending with `ending` and won by `winner`.
 fn cells_of(ending: Ending, winner: Option<Winner>) -> Vec<Cell> {
-    generator::cells()
-        .into_iter()
+    generator::compatible_cells()
+        .iter()
         .filter(|c| c.ending == ending && winner.is_none_or(|w| c.winner == w))
-        .filter(|c| generator::compatible(c).is_ok())
+        .copied()
         .collect()
 }
 
@@ -172,20 +174,74 @@ macro_rules! slow_slice {
     };
 }
 
-slow_slice!(caller_bye_sole, Ending::CallerBye, Some(Winner::Sole));
-slow_slice!(caller_bye_first_fork, Ending::CallerBye, Some(Winner::First));
-slow_slice!(caller_bye_later_fork, Ending::CallerBye, Some(Winner::Later));
-slow_slice!(caller_bye_unrung_fork, Ending::CallerBye, Some(Winner::Unrung));
-slow_slice!(callee_bye_sole, Ending::CalleeBye, Some(Winner::Sole));
-slow_slice!(callee_bye_first_fork, Ending::CalleeBye, Some(Winner::First));
-slow_slice!(callee_bye_later_fork, Ending::CalleeBye, Some(Winner::Later));
-slow_slice!(callee_bye_unrung_fork, Ending::CalleeBye, Some(Winner::Unrung));
+/// A slice too large for one slow-lane test, as [`SLOW_PARTS`] tests: part
+/// `p` holds the cells from `len * p / SLOW_PARTS` up to the next part's.
+macro_rules! slow_parts {
+    ($name:ident, $ending:expr, $winner:expr) => {
+        mod $name {
+            use super::*;
+
+            fn part(p: usize) -> Vec<Cell> {
+                let all = cells_of($ending, $winner);
+                let len = all.len();
+                all.into_iter()
+                    .skip(len * p / SLOW_PARTS)
+                    .take(len * (p + 1) / SLOW_PARTS - len * p / SLOW_PARTS)
+                    .collect()
+            }
+
+            slow_part!(part_0, 0);
+            slow_part!(part_1, 1);
+            slow_part!(part_2, 2);
+            slow_part!(part_3, 3);
+            slow_part!(part_4, 4);
+            slow_part!(part_5, 5);
+            slow_part!(part_6, 6);
+            slow_part!(part_7, 7);
+            slow_part!(part_8, 8);
+            slow_part!(part_9, 9);
+            slow_part!(part_10, 10);
+            slow_part!(part_11, 11);
+        }
+    };
+}
+
+/// One part of a [`slow_parts`] slice.
+macro_rules! slow_part {
+    ($name:ident, $p:expr) => {
+        #[tokio::test(start_paused = true)]
+        #[ignore = "slow lane: every generated call shape"]
+        async fn $name() {
+            run_cells(part($p)).await;
+        }
+    };
+}
+
+/// The parts a [`slow_parts`] slice is cut into, each well inside the slow
+/// lane's per-test limit.
+const SLOW_PARTS: usize = 12;
+
+slow_parts!(caller_bye_sole, Ending::CallerBye, Some(Winner::Sole));
+slow_parts!(caller_bye_first_fork, Ending::CallerBye, Some(Winner::First));
+slow_parts!(caller_bye_later_fork, Ending::CallerBye, Some(Winner::Later));
+slow_parts!(caller_bye_unrung_fork, Ending::CallerBye, Some(Winner::Unrung));
+slow_parts!(callee_bye_sole, Ending::CalleeBye, Some(Winner::Sole));
+slow_parts!(callee_bye_first_fork, Ending::CalleeBye, Some(Winner::First));
+slow_parts!(callee_bye_later_fork, Ending::CalleeBye, Some(Winner::Later));
+slow_parts!(callee_bye_unrung_fork, Ending::CalleeBye, Some(Winner::Unrung));
 slow_slice!(cancel_before_1xx, Ending::Cancel(CancelAt::BeforeProvisional), None);
 slow_slice!(cancel_crossing_1xx, Ending::Cancel(CancelAt::CrossingProvisional), None);
 slow_slice!(cancel_after_1xx, Ending::Cancel(CancelAt::AfterProvisional), None);
 slow_slice!(cancel_then_early_bye, Ending::Cancel(CancelAt::AfterProvisionalThenEarlyBye), None);
 slow_slice!(cancel_crossing_final, Ending::Cancel(CancelAt::CrossingFinal), None);
 slow_slice!(cancel_after_final, Ending::Cancel(CancelAt::AfterFinal), None);
+slow_slice!(ack_withheld, Ending::AckWithheld, None);
+slow_slice!(bye_before_ack, Ending::ByeBeforeAck, None);
+slow_slice!(keepalive_unanswered, Ending::KeepaliveUnanswered, None);
+slow_slice!(prack_withheld, Ending::PrackWithheld, None);
+slow_slice!(prack_unanswered, Ending::PrackUnanswered, None);
+slow_slice!(notify_unanswered, Ending::NotifyUnanswered, None);
+slow_slice!(bye_crossing_ack, Ending::ByeCrossingAck, None);
 
 /// The one cell `SHAPE_CELL` names by its label (`by=… … xfer=…`), when set:
 /// a failing cell of the lanes above, run alone.

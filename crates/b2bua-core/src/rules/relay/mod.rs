@@ -20,6 +20,8 @@
 //! - `failure_ext` — the relayed-failure-headers `Call.ext` slot
 //! - `sdp_session` — each dialog's one session across description authors
 //! - `owned_origin` — the origin this stack owns on a leg, where it owns one
+//! - `sdp_role` — a description's role in its exchange, from the message it
+//!   rides
 //! - `session_timer` — which minted requests carry the RFC 4028 negotiation
 //! - `provisional_withhold` — the call's own withhold on relayed provisionals
 //! - `unbuilt` — the record of a message this stack could not build
@@ -38,9 +40,11 @@ mod dialled_head;
 mod dialog;
 mod egress;
 mod failure_ext;
+mod held_description;
 mod home;
 mod identity;
 mod identity_line;
+mod leaving;
 mod option_tags;
 mod originate;
 mod owed_answer;
@@ -50,6 +54,7 @@ mod past_bound;
 mod provisional_withhold;
 mod repeat;
 mod sdp_dialogs;
+mod sdp_role;
 mod sdp_session;
 mod session_timer;
 mod stated_text;
@@ -76,7 +81,9 @@ mod originate_typing_tests;
 pub use a_leg_invite::{caller_invite, note_unrebuilt, rebuild_a_leg_invite};
 pub use a_leg_response::{provisional_after_final, response_to_a_leg};
 pub use ack::{ack_b_leg, ack_lost_non_2xx};
-pub(crate) use ack::{acked_invite, acked_invite_carries_offer, acked_invite_cseq};
+pub(crate) use ack::{
+    acked_invite, acked_invite_carries_offer, acked_invite_cseq, dialled_invite_carries_offer,
+};
 pub use cancelled_final::cancelled_final;
 pub(crate) use dialled_head::{head_bound, held_to_first_ingress};
 pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel};
@@ -84,13 +91,15 @@ pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel};
 pub use originate::build_b_leg;
 pub use originate::build_b_leg_on;
 pub(crate) use originate::{decided_sets, dialling_invite};
+pub use owed_answer::owe_ack_of_untaken_2xx;
 pub(crate) use owed_answer::{
     ack_answer_on_leg, bare_ack_owed, invite_carried_offer, offer_deferred_to_ack, offer_of_2xx,
     offer_owed_in_ack, offered_reliably, owe_answer_in_ack, owe_answer_in_own_ack, owes_bare_ack,
 };
 pub(crate) use repeat::{
-    copy_of_2xx_ahead, copy_of_acked_failure, copy_of_earlier_2xx, copy_of_taken_2xx, count_copy,
-    re_ack, re_ack_ahead_owed, re_ack_owed, retransmitted_2xx, CountedCopy,
+    copy_of_acked_failure, copy_of_earlier_2xx, copy_of_kept_earlier_2xx, copy_of_taken_2xx,
+    count_copy, kept_earlier_ack, re_ack, re_ack_earlier_owed, re_ack_owed, retransmitted_2xx,
+    CountedCopy,
 };
 pub(crate) use session_timer::{settle_session_timer, TIMER};
 pub(crate) use stated_text::{
@@ -107,8 +116,10 @@ pub use sdp_dialogs::{
     adopt_answered_caller_dialog, adopt_confirmed_dialog, composed_on_dialog, in_dialog_session,
     next_origin_in_dialog, next_origin_on, sent_reinvite_origins,
 };
+pub(crate) use sdp_role::offers_in;
+pub use sdp_role::{Carried, Rides};
 pub use sdp_session::{
-    continue_on_leg, note_absorbed_offer, note_answered_here, note_request, opened, Author, Carried,
+    continue_on_leg, note_absorbed_offer, note_request, offer_crossed, opened, Author, Leaving,
 };
 
 // Wire routing for what those emit.
@@ -126,7 +137,9 @@ pub use provisional_withhold::withhold_from_relayed_provisional;
 pub use address::{redirect_contact, UnreadableAddress};
 pub use body::{
     carries_sdp, describe_body, description_in, description_of, media_type, mints_offer, sdp,
+    without_description, without_description_in,
 };
+pub(crate) use dialog::shown_tag_of;
 pub use dialog::{received_on, target_dest, to_gen_dialog, uas_addresses, wire_cseq};
 pub use identity_line::{dialled_from_line, dialled_to_line};
 pub use past_bound::PastBound;

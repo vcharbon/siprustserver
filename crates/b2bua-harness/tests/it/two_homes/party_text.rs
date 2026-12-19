@@ -1,4 +1,4 @@
-//! What a party wrote is the party's, and crosses as written (ADR-0077 §2):
+//! What a party wrote is the party's, and crosses as written (ADR-0080 §2):
 //! a home's address a caller wrote in her To, her From, an asserted
 //! identity or a diversion, her Request-URI a route keeps, a callee's
 //! asserted identity in his answer, a Refer-To URI that becomes a transfer

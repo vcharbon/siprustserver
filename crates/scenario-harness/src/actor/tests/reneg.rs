@@ -45,6 +45,7 @@ async fn reinvite_glare_491_both_ways_then_retry_resolves() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -61,6 +62,7 @@ async fn reinvite_glare_491_both_ways_then_retry_resolves() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],
@@ -126,6 +128,7 @@ async fn update_vs_reinvite_collision_491_then_retry_resolves() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -142,6 +145,7 @@ async fn update_vs_reinvite_collision_491_then_retry_resolves() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],
@@ -221,6 +225,7 @@ async fn early_update_on_the_reliable_early_dialog() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -236,6 +241,7 @@ async fn early_update_on_the_reliable_early_dialog() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],
@@ -302,6 +308,7 @@ async fn actor_originates_in_dialog_info() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -317,6 +324,7 @@ async fn actor_originates_in_dialog_info() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],
@@ -378,6 +386,7 @@ async fn a_goal_whose_unless_branch_holds_is_not_owed() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -393,6 +402,7 @@ async fn a_goal_whose_unless_branch_holds_is_not_owed() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],
@@ -463,6 +473,7 @@ async fn a_barrier_reads_what_an_in_dialog_request_said() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             ActorSpec {
@@ -478,6 +489,7 @@ async fn a_barrier_reads_what_an_in_dialog_request_said() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ],
@@ -526,6 +538,7 @@ async fn a_refused_reinvite_not_retried_finishes_its_renegotiation() {
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     };
     let call = CallPlan {

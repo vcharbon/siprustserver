@@ -26,7 +26,7 @@
 //! ADR-0063 §1) · `copy_gate` (where a copy's record is read and kept) ·
 //! `via_marks` (the call attribution a sent request's Via carries) ·
 //! `home` (the local addresses the layer serves: each datagram tagged with
-//! the one it arrived on, each send leaving from one, ADR-0076) ·
+//! the one it arrived on, each send leaving from one, ADR-0079) ·
 //! `ingress` (an inbound datagram parsed, a parser panic contained to it) · `client` (RFC 3261 §17.1 UAC FSM) ·
 //! `client_cancel` (a client INVITE's CANCEL: held to the first provisional,
 //! then its Timer-E ladder) ·

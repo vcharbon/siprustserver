@@ -21,7 +21,7 @@ use super::RouterCtx;
 use crate::effects::{OutboundBody, OutboundTxnMode};
 
 /// Send what `resp`, received from `src` on the home at place `home`, is owed
-/// with no call to hold it, from that home (ADR-0077). `ids` draws the
+/// with no call to hold it, from that home (ADR-0080). `ids` draws the
 /// branches.
 pub(super) async fn answer(
     ctx: &RouterCtx,

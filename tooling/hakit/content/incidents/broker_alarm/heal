@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Put back each target's prior limit, every broker's before any wait, then
+# prove each alarm cleared; a broker replaced since inject starts with its
+# configured limit. A broker that cannot be read or restored fails the heal
+# once the others are done. Idempotent. Facts: per pod `healed`, `replaced` or
+# `gone`.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+# shellcheck source=broker.sh
+source "$HAKIT_LIB/broker.sh"
+facts="{}" restored="" failures=""
+while read -r pod c was; do
+  [ -n "$pod" ] || continue
+  uid="$(awk -v p="$pod" '$1 == p { print $2; exit }' <<<"$(hk_targets)")"
+  if ! now="$(hk_uid "$pod")"; then
+    failures+="$pod cannot be read; "
+    continue
+  fi
+  if [ -z "$now" ]; then
+    state=gone
+  elif [ "$now" != "$uid" ]; then
+    state=replaced
+  elif br_restore "$pod" "$c" "$HAKIT_PARAM_ALARM" "$was" >&2; then
+    state=healed
+    restored+="$pod $c"$'\n'
+  else
+    failures+="the $HAKIT_PARAM_ALARM limit of $pod cannot be put back; "
+    continue
+  fi
+  facts="$(jq -c --arg p "$pod" --arg s "$state" '. + {($p): $s}' <<<"$facts")"
+done < <(hk_state limits)
+while read -r pod c; do
+  [ -n "$pod" ] || continue
+  br_wait_alarm "$pod" "$c" "$HAKIT_PARAM_ALARM" no "$HAKIT_PARAM_WAIT_S" \
+    || failures+="$pod still reports its $HAKIT_PARAM_ALARM alarm; "
+done <<<"$restored"
+[ -z "$failures" ] || hk_die "${failures%; }"
+jq -cn --argjson f "$facts" --argjson at "$(hk_now_ms)" '{pods: $f, healed_at_ms: $at}'

@@ -107,7 +107,7 @@ export const gatesOf = (detail: TriageCatalog.StudyCellDetail): ReadonlyArray<Ga
   return [
     {
       gate: "verdict",
-      passed: status === "ok" || status === "ok-negative",
+      passed: status === "ok",
       line: `status ${status ?? "none"}${typeof failedStep === "string" ? ` at ${failedStep}` : ""}` +
         (failures.length === 0 ? "" : ` · ${failures.length} failures`)
     },
@@ -124,7 +124,8 @@ export const gatesOf = (detail: TriageCatalog.StudyCellDetail): ReadonlyArray<Ga
         gate: "deltas",
         passed: classification["passed"] !== false,
         line: `classification passed: ${text(classification["passed"])} · ${count("accepted")} accepted · ` +
-          `${count("known_bug")} known-bug · ${count("unknown")} unknown · ${count("unlisted")} unlisted`
+          `${count("known_bug")} known-bug · ${count("declared")} declared · ${count("unknown")} unknown · ` +
+          `${count("unlisted")} unlisted`
       }
   ]
 }

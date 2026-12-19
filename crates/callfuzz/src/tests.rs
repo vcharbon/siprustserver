@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use callshapes::shapes::{basic_call, default_binder};
 use scenario_harness::actor::{
-    run_built_actor_call, ActorCall, ActorScenario, Disposition, GoalStep, ScenarioVerdict,
+    run_built_actor_call, ActorCall, ActorScenario, Barrier, Branch, Disposition, Goal, GoalStep,
+    ScenarioVerdict,
 };
 use scenario_harness::realcall::{CallCtx, CallEnv, InvitePlan};
 use scenario_harness::{Agent, Harness};
@@ -23,8 +24,21 @@ fn basic(env: &CallEnv<'_>) -> ActorCall {
     basic_call(default_binder()).build(env).expect("the basic call builds")
 }
 
+/// The defaults on a call with no stack between the parties: each answers at
+/// the Via's sent-by, implementing no RFC 3581, so no party sits behind a NAT;
+/// and these calls register no drawn waiver, so no party breaks its `o=` or
+/// sends a stray; their URIs stay sip, as the identity reads assert ([`tel`]
+/// draws tel).
+fn direct() -> FuzzConfig {
+    [Dim::Nat, Dim::OriginBreak, Dim::Tel, Dim::Stray, Dim::StrayLate]
+        .into_iter()
+        .fold(FuzzConfig::default(), |c, d| c.with(d, 0))
+}
+
 fn payloads_always() -> FuzzConfig {
-    FuzzConfig { payload_pct: 100, jitter_pct: 100, ..FuzzConfig::default() }
+    [Dim::Payload, Dim::Info, Dim::Decor, Dim::Jitter]
+        .into_iter()
+        .fold(direct(), |c, d| c.with(d, 100))
 }
 
 /// The plan of the call's INVITE.
@@ -102,28 +116,37 @@ async fn a_seed_fixes_the_whole_perturbation() {
 async fn the_header_budget_bounds_every_invite() {
     let (h, alice, bob) = agents("callfuzz-budget").await;
     let env = env(&alice, &bob, "t");
-    let budget = 700;
-    let bytes = |header_budget| {
+    let drawn = |header_budget| {
         (0..400)
             .map(|seed| {
                 let mut call = basic(&env);
-                let config = FuzzConfig { header_budget, ..payloads_always() };
+                let config = FuzzConfig { header_budget, ..payloads_always().with(Dim::Tel, 100) };
                 perturb(&mut Rng::new(seed), &mut call, &config, &mut Vec::new());
                 let plan = invite_plan(&call);
                 let p = &plan.presentation;
-                plan.headers.iter().map(|(n, v)| n.len() + v.len() + 4).sum::<usize>()
+                let run = p.head_quirks.run_bytes();
+                let bytes = plan.headers.iter().map(|(n, v)| n.len() + v.len() + 4).sum::<usize>()
                     + [&p.from_display, &p.to_display]
                         .into_iter()
                         .flatten()
                         .map(|d| written(d))
                         .sum::<usize>()
+                    + run;
+                (bytes, run)
             })
             .collect::<Vec<_>>()
     };
-    let bounded = bytes(budget);
-    assert!(bounded.iter().all(|&b| b <= budget), "{bounded:?}");
-    assert!(bounded.iter().any(|&b| b > budget / 2), "the budget is used: {bounded:?}");
-    assert!(bytes(usize::MAX).iter().any(|&b| b > budget), "the draws pass it unbounded");
+    let wide = scenario_harness::head_quirks::WIDE_RUN;
+    for budget in [700, wide + 476] {
+        let bounded = drawn(budget);
+        assert!(bounded.iter().all(|&(b, _)| b <= budget), "{budget}: {bounded:?}");
+        assert!(bounded.iter().any(|&(b, _)| b > budget / 2), "{budget} is used: {bounded:?}");
+        let unbounded = drawn(usize::MAX);
+        assert!(unbounded.iter().any(|&(b, _)| b > budget), "the draws pass {budget} unbounded");
+        if budget > wide {
+            assert!(bounded.iter().any(|&(_, run)| run > 0), "{budget} holds the long run");
+        }
+    }
     h.finish().await;
 }
 
@@ -174,6 +197,40 @@ async fn a_quiet_party_sends_no_odd_info() {
     h.finish().await;
 }
 
+/// A party whose goals send an in-dialog request ahead of its BYE sends no
+/// odd INFO beside it: the network holding that request would let the INFO
+/// overtake it.
+#[tokio::test(start_paused = true)]
+async fn a_party_sending_its_own_request_sends_its_odd_info_once_answered() {
+    let (h, alice, bob) = agents("callfuzz-own-request").await;
+    let env = env(&alice, &bob, "t");
+    let options = || Goal::new(Barrier::None, GoalStep::Options);
+    let infos = (0..200)
+        .map(|seed| {
+            let mut call = basic(&env);
+            let caller = call.actors.iter_mut().find(|a| a.role == "alice").unwrap();
+            caller.goals.insert(0, options());
+            perturb(&mut Rng::new(seed), &mut call, &payloads_always(), &mut Vec::new());
+            let caller = call.actors.iter().find(|a| a.role == "alice").unwrap();
+            let info = caller.goals.iter().find(|g| {
+                matches!(
+                    g.step,
+                    GoalStep::InDialog {
+                        method: sip_message::generators::InDialogMethod::Info,
+                        ..
+                    }
+                )
+            });
+            if let Some(info) = info {
+                assert_eq!(info.guard.name(), "fz_confirmed_quiet", "seed {seed}");
+            }
+            usize::from(info.is_some())
+        })
+        .sum::<usize>();
+    assert!(infos > 50, "a party with its own request still draws odd INFO: {infos}");
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_held_callee_rings_reliably_only_where_100rel_is_offered() {
     let (h, alice, bob) = agents("callfuzz-held").await;
@@ -201,6 +258,35 @@ async fn a_held_callee_rings_reliably_only_where_100rel_is_offered() {
     h.finish().await;
 }
 
+/// A held callee's late loser is a rung fork other than its winner.
+#[tokio::test(start_paused = true)]
+async fn a_held_callee_s_late_loser_is_a_rung_losing_fork() {
+    let (h, alice, bob) = agents("callfuzz-late-loser").await;
+    let env = env(&alice, &bob, "l");
+    let mut drawn = 0;
+    for seed in 0..300 {
+        let mut call = basic(&env);
+        hold_callees(&mut Rng::new(seed), &mut call, &["bob"], false, &mut Vec::new());
+        let bob = call.actors.iter().find(|a| a.role == "bob").expect("bob");
+        let forks = bob.goals.iter().find_map(|g| match g.step {
+            GoalStep::Ring { forks, .. } => Some(forks),
+            _ => None,
+        });
+        for g in &bob.goals {
+            let GoalStep::Answer { winner, loser_late_200: Some(loser) } = g.step else { continue };
+            assert!(forks.is_some_and(|f| f.contains(&loser)), "seed {seed}: {loser} never rang");
+            assert_ne!(
+                winner,
+                Some(scenario_harness::actor::ForkWinner::Tag(loser)),
+                "seed {seed}: the loser won"
+            );
+            drawn += 1;
+        }
+    }
+    assert!(drawn > 0, "no late loser drawn");
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_train_replaces_the_ring_and_a_reliable_one_offers_100rel() {
     let (h, alice, bob) = agents("callfuzz-train").await;
@@ -212,7 +298,7 @@ async fn a_train_replaces_the_ring_and_a_reliable_one_offers_100rel() {
         if call.actors.iter().all(|a| !matches!(a.disposition, Disposition::Held)) {
             continue;
         }
-        draw_trains(seed, &mut call, 30, true, &mut Vec::new());
+        draw_trains(seed, &mut call, 30, &|_| true, &mut Vec::new());
         let bob = call.actors.iter().find(|a| a.role == "bob").expect("bob");
         assert!(!bob.goals.iter().any(|g| matches!(g.step, GoalStep::Ring { .. })));
         let reliable =
@@ -232,7 +318,7 @@ fn wrap(config: FuzzConfig) -> FuzzWrap {
         id: "fz_basic_call",
         inner: Arc::new(basic_call(default_binder())),
         policy: Policy {
-            cancel_endings: Some(CANCEL_ENDINGS),
+            cancel_endings: Some(Branch::CANCEL_RACES),
             callee_reliable: true,
             callee_roles: &["bob"],
         },
@@ -243,7 +329,7 @@ fn wrap(config: FuzzConfig) -> FuzzWrap {
 #[tokio::test(start_paused = true)]
 async fn a_wrapped_call_is_stamped_with_its_seed_and_recorded() {
     let (h, alice, bob) = agents("callfuzz-stamp").await;
-    let config = FuzzConfig { run_seed: 77, ..FuzzConfig::default() };
+    let config = FuzzConfig { run_seed: 77, ..direct() };
     let call = wrap(config).build(&env(&alice, &bob, "tok-1")).expect("built");
     let call_id = call
         .actors
@@ -274,11 +360,11 @@ fn accepted(call: &ActorCall) -> Vec<&'static str> {
 async fn only_a_drawn_cancel_widens_the_accepted_endings() {
     let (h, alice, bob) = agents("callfuzz-endings").await;
     let own = accepted(&basic(&env(&alice, &bob, "t")));
-    let races: Vec<&str> = CANCEL_ENDINGS.iter().map(|b| b.name).collect();
+    let races: Vec<&str> = Branch::CANCEL_RACES.iter().map(|b| b.name).collect();
     let (mut cancelled, mut kept) = (0, 0);
     for seed in 0..200u64 {
         let token = format!("endings-{seed}");
-        let config = FuzzConfig { run_seed: seed, ..FuzzConfig::default() };
+        let config = FuzzConfig { run_seed: seed, ..direct() };
         let call = wrap(config).build(&env(&alice, &bob, &token)).expect("built");
         let desc = drawn().lock().expect("registry")[&token].desc.clone();
         if desc.contains("cancel+") {
@@ -290,6 +376,29 @@ async fn only_a_drawn_cancel_widens_the_accepted_endings() {
         }
     }
     assert!(cancelled > 20 && kept > 100, "cancelled {cancelled}, kept {kept}");
+    h.finish().await;
+}
+
+/// On a lossy network no CANCEL is drawn before [`CANCEL_AFTER_LOSS`]; on a
+/// clean one some are.
+#[tokio::test(start_paused = true)]
+async fn a_lossy_network_draws_no_cancel_before_the_invite_recovers() {
+    let (h, alice, bob) = agents("callfuzz-cancel-loss").await;
+    let floor = CANCEL_AFTER_LOSS.as_millis() as u64;
+    let cancels = |lossy: bool| {
+        (0..200u64)
+            .filter_map(|seed| {
+                let token = format!("cancel-loss-{lossy}-{seed}");
+                let config = FuzzConfig { run_seed: seed, lossy, ..direct() };
+                wrap(config).build(&env(&alice, &bob, &token)).expect("built");
+                let desc = drawn().lock().expect("registry")[&token].desc.clone();
+                desc.split("cancel+").nth(1)?.split("ms").next()?.parse::<u64>().ok()
+            })
+            .collect::<Vec<_>>()
+    };
+    let lossy = cancels(true);
+    assert!(!lossy.is_empty() && lossy.iter().all(|&at| at >= floor), "{lossy:?}");
+    assert!(cancels(false).iter().any(|&at| at < floor));
     h.finish().await;
 }
 
@@ -317,7 +426,7 @@ async fn fuzzed_calls_run_to_a_legal_ending() {
 /// is read, and the RFC audit charges nothing.
 #[tokio::test(start_paused = true)]
 async fn every_offer_mode_runs_to_a_legal_ending() {
-    let config = FuzzConfig { train: true, offer_pct: 100, ..payloads_always() };
+    let config = FuzzConfig { train: true, ..payloads_always().with(Dim::Offer, 100) };
     let mut delayed = 0;
     for seed in 0..48u64 {
         let name = format!("callfuzz-offer-{seed}");
@@ -338,7 +447,8 @@ async fn every_offer_mode_runs_to_a_legal_ending() {
 
 /// A call whose party holds an ACK or an answer may leave a renegotiation
 /// refused 491 once its retries ran out (RFC 3261 §14.1); one holding nothing
-/// may not, and an INFO requiring an unknown extension draws its 420.
+/// may not; an INFO requiring an unknown extension draws its 420, and one
+/// whose body its UAS cannot process its 415, each on that INFO's body alone.
 #[tokio::test(start_paused = true)]
 async fn the_finals_a_draw_accepts_follow_its_holds_and_requirements() {
     let h = Harness::new("callfuzz-refusals");
@@ -350,27 +460,53 @@ async fn the_finals_a_draw_accepts_follow_its_holds_and_requirements() {
     let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("alice");
     caller.delayed.push(sip_message::DelayedAutomatic::ack_after(1000));
     let bye = caller.goals.iter().position(|g| matches!(g.step, GoalStep::Bye)).expect("a BYE");
-    caller.goals.insert(
-        bye,
+    let info = |content_type: &str, body: &[u8], headers: Vec<(String, String)>| {
         scenario_harness::actor::Goal::new(
             scenario_harness::actor::Barrier::None,
             GoalStep::InDialog {
                 method: sip_message::generators::InDialogMethod::Info,
-                content_type: None,
-                body: None,
-                headers: vec![("Require".into(), crate::payload::UNKNOWN_EXTENSION.into())],
+                content_type: Some(content_type.to_string()),
+                body: Some(body.to_vec()),
+                headers,
             },
-        ),
-    );
+        )
+    };
+    let unprocessable = scenario_harness::actor::media_types::UNSUPPORTED_TYPE;
+    let require = vec![("Require".into(), crate::payload::UNKNOWN_EXTENSION.into())];
+    let goals = [
+        info("text/plain", b"required", require),
+        info("text/plain", b"plain", vec![]),
+        info(unprocessable, b"\x00", vec![]),
+    ];
+    for goal in goals {
+        caller.goals.insert(bye, goal);
+    }
     let held = crate::stamp::refusals(&call);
     let owed = [
-        (Requester::Either, "INVITE", 491),
-        (Requester::Either, "UPDATE", 491),
-        (Requester::Caller, "INFO", 420),
+        (Requester::Either, "INVITE", 491, None),
+        (Requester::Either, "UPDATE", 491, None),
+        (Requester::Caller, "INFO", 415, sip_message::body_digest(b"\x00")),
+        (Requester::Caller, "INFO", 420, sip_message::body_digest(b"required")),
     ];
+    assert_eq!(held.iter().filter(|r| r.1 == "INFO").count(), 2, "{held:?}");
     for owed in owed {
         assert!(held.contains(&owed), "{owed:?} accepted: {held:?}");
     }
+    h.finish().await;
+}
+
+/// The caller's INFO sent before the answer may be refused 500, that INFO's
+/// body alone.
+#[tokio::test(start_paused = true)]
+async fn an_info_before_the_answer_may_draw_a_500() {
+    let (h, alice, bob) = agents("callfuzz-early-info").await;
+    let mut call = basic(&env(&alice, &bob, "early-info"));
+    let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("alice");
+    let digit = GoalStep::EarlyInfo { content_type: "application/dtmf-relay", body: b"Signal=5" };
+    let rang = scenario_harness::actor::Barrier::pred("rang", |s| s.leg_rang("alice"));
+    caller.goals.insert(1, scenario_harness::actor::Goal::new(rang, digit));
+    let owed = (Requester::Caller, "INFO", 500, sip_message::body_digest(b"Signal=5"));
+    assert_eq!(crate::stamp::refusals(&call), [owed]);
     h.finish().await;
 }
 
@@ -387,13 +523,13 @@ async fn a_drawn_refusal_is_owed_to_the_refusing_partys_peer() {
     let callee = call.actors.iter_mut().find(|a| a.role == "bob").expect("bob");
     callee.answers.reinvite = refuse;
     let owed = crate::stamp::refusals(&call);
-    assert!(owed.contains(&(Requester::Caller, "INVITE", 488)), "{owed:?}");
-    assert!(owed.contains(&(Requester::Caller, "INVITE", 487)), "{owed:?}");
-    assert!(!owed.contains(&(Requester::Callee, "INVITE", 488)), "{owed:?}");
+    assert!(owed.contains(&(Requester::Caller, "INVITE", 488, None)), "{owed:?}");
+    assert!(owed.contains(&(Requester::Caller, "INVITE", 487, None)), "{owed:?}");
+    assert!(!owed.contains(&(Requester::Callee, "INVITE", 488, None)), "{owed:?}");
     let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("alice");
     caller.answers.update = refuse;
     let owed = crate::stamp::refusals(&call);
-    assert!(owed.contains(&(Requester::Callee, "UPDATE", 488)), "{owed:?}");
+    assert!(owed.contains(&(Requester::Callee, "UPDATE", 488, None)), "{owed:?}");
     h.finish().await;
 }
 
@@ -422,3 +558,98 @@ async fn proxy_require_is_drawn_only_on_a_proxied_path() {
 }
 
 mod identity;
+mod tel;
+
+/// A caller withholding its ACK draws no CANCEL, no odd INFO and no ACK hold:
+/// the system's give-up alone ends its call (RFC 3261 §13.3.1.4).
+#[tokio::test(start_paused = true)]
+async fn a_caller_withholding_its_ack_draws_nothing_that_ends_or_uses_its_dialog() {
+    let (h, alice, bob) = agents("callfuzz-withheld").await;
+    let env = env(&alice, &bob, "t");
+    let config = holding_and_cancelling();
+    for seed in 0..200u64 {
+        let mut call = basic(&env);
+        let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("the caller");
+        caller.delayed.push(sip_message::DelayedAutomatic::establishing_ack_withheld());
+        let notes = cancelled_then_perturbed(seed, &mut call, &config);
+        let drawn = |p: &str| notes.iter().any(|n| n.starts_with(p));
+        assert!(!drawn("cancel") && !drawn("ack-hold"), "seed {seed}: {notes:?}");
+        assert!(info_types(&call).is_empty(), "seed {seed}: {notes:?}");
+    }
+    h.finish().await;
+}
+
+/// Only the establishing ACK withheld is waived: a re-INVITE's, or every
+/// ACK, withheld leaves the audit to charge it.
+#[tokio::test(start_paused = true)]
+async fn only_the_establishing_ack_withheld_is_waived() {
+    use sip_message::{AutomaticHold, DelayedAutomatic};
+    let (h, alice, bob) = agents("callfuzz-withheld-waiver").await;
+    let env = env(&alice, &bob, "t");
+    let waived = |hold: DelayedAutomatic| {
+        let mut call = basic(&env);
+        call.actors.iter_mut().find(|a| a.role == "alice").expect("alice").delayed.push(hold);
+        call.waivers().iter().any(|w| w.rule_id() == "no-ack-to-dialog-creating-2xx")
+    };
+    let establishing = DelayedAutomatic::establishing_ack_withheld();
+    assert!(waived(establishing));
+    assert!(!waived(establishing.on_invite(1)), "a re-INVITE's ACK");
+    let every =
+        DelayedAutomatic { hold: AutomaticHold::Withheld, ..DelayedAutomatic::ack_after(0) };
+    assert!(!waived(every), "every ACK");
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_withholding_its_prack_draws_no_cancel_and_no_prack_hold() {
+    let (h, alice, bob) = agents("callfuzz-prack-withheld").await;
+    let env = env(&alice, &bob, "t");
+    let config = holding_and_cancelling();
+    for seed in 0..200u64 {
+        let mut call = basic(&env);
+        let caller = call.actors.iter_mut().find(|a| a.role == "alice").expect("the caller");
+        caller.answers.own_prack = scenario_harness::actor::answers::Hold::UntilFinal;
+        let notes = cancelled_then_perturbed(seed, &mut call, &config);
+        let drawn = |p: &str| notes.iter().any(|n| n.starts_with(p));
+        assert!(!drawn("cancel") && !drawn("prack-hold"), "seed {seed}: {notes:?}");
+    }
+    h.finish().await;
+}
+
+fn holding_and_cancelling() -> FuzzConfig {
+    [Dim::Cancel, Dim::AckHold, Dim::Answers, Dim::PrackHold]
+        .into_iter()
+        .fold(payloads_always(), |c, d| c.with(d, 100))
+}
+
+/// The notes of `call`'s CANCEL then its perturbation, drawn from `seed`.
+fn cancelled_then_perturbed(seed: u64, call: &mut ActorCall, config: &FuzzConfig) -> Vec<String> {
+    let (rng, mut notes) = (&mut Rng::new(seed), Vec::new());
+    crate::dims::draw(rng, call, config, &mut notes, &[Dim::Cancel]);
+    perturb(rng, call, config, &mut notes);
+    notes
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_origin_break_waives_its_own_party_alone_and_only_where_drawn() {
+    let (h, alice, bob) = agents("callfuzz-origin-break").await;
+    let env = env(&alice, &bob, "t");
+    let drawn = |pct, seed| {
+        let mut call = basic(&env);
+        let mut notes = Vec::new();
+        let config = direct().with(Dim::OriginBreak, pct);
+        crate::dims::draw(&Rng::new(seed), &mut call, &config, &mut notes, &[Dim::OriginBreak]);
+        let breaks: Vec<String> = notes.into_iter().filter(|n| n.starts_with("o-break(")).collect();
+        (breaks, call.waivers())
+    };
+    for seed in 0..32 {
+        let (breaks, waivers) = drawn(100, seed);
+        assert_eq!(breaks.len(), 1, "seed {seed}: {breaks:?}");
+        let [w] = waivers.as_slice() else { panic!("seed {seed}: {waivers:?}") };
+        let party = w.party().expect("a party-scoped waiver");
+        assert!(breaks[0].starts_with(&format!("o-break({party}):")), "seed {seed}: {breaks:?}");
+        assert_eq!((w.rule_id(), w.is_conditional()), ("sdp-origin-continuity", true));
+        assert_eq!(drawn(0, seed), (Vec::new(), Vec::new()), "seed {seed}");
+    }
+    h.finish().await;
+}

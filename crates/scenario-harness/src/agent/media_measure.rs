@@ -1,4 +1,4 @@
-//! The media measure of what the rules count rather than gate (ADR-0079
+//! The media measure of what the rules count rather than gate (ADR-0082
 //! §11): per flow, the packets an element owed and kept, and a sender's
 //! media before its description, each a time of a stream its taker did not
 //! get, the stream's own packet time each, judged against the run's

@@ -3,10 +3,11 @@
 //! primitives. What it mints on what it sends lives in `super::identity`, the
 //! tolerant / absorbing receive policies in [`super::tolerant_recv`].
 
+use crate::decoration::Decoration;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use sip_clock::Clock;
@@ -114,8 +115,8 @@ pub struct Agent {
     /// sequence in that dialog starts at [`Party::first_cseq`].
     pub(crate) answers_as: Party,
     /// The sent-by this UA's requests name in their Via when it is not
-    /// its socket ([`behind_nat`](Agent::behind_nat)).
-    pub(crate) advertised: Option<SocketAddr>,
+    /// its socket ([`behind_nat`](Agent::behind_nat)). Shared across clones.
+    pub(crate) advertised: Arc<Mutex<Option<SocketAddr>>>,
     /// The timeline this UA's endpoint stamps arrivals on, when the UA chose
     /// it at its bind: the receive view judges a datagram at its arrival.
     /// `None` where the network keeps its own (a load mux): a datagram is
@@ -124,6 +125,12 @@ pub struct Agent {
     /// This UA's media ([`Agent::media`]), unbound until it asks. Shared
     /// across clones.
     pub(crate) voice: super::voice::AgentVoice,
+    /// What this UA adds to every message it sends on a dialog
+    /// ([`Decoration`]). Shared across clones.
+    pub(crate) decoration: Arc<Mutex<Decoration>>,
+    /// The form its Contact takes ([`ContactForm`](crate::contact_form::ContactForm)).
+    /// Shared across clones.
+    pub(crate) contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
 }
 
 impl Agent {
@@ -251,6 +258,25 @@ impl Agent {
         unwrap_step(self.try_recv().await)
     }
 
+    /// Once this UA's endpoint is released, it keeps answering an in-dialog
+    /// `OPTIONS` on its dialogs `200` for `hold`, where RFC 3261 §12.2.2 asks
+    /// for a `481`. `false` where the endpoint holds nothing past its release
+    /// ([`UdpEndpoint::answer_options_after_release`]).
+    pub fn answer_options_after_release(&self, hold: Duration) -> bool {
+        self.ep.answer_options_after_release(hold)
+    }
+
+    /// Add `decoration` to every message this UA sends on a dialog from now
+    /// on, in place of the one it had ([`Decoration::apply`]).
+    pub fn decorate(&self, decoration: Decoration) {
+        *self.decoration.lock().unwrap_or_else(PoisonError::into_inner) = decoration;
+    }
+
+    /// `wire` under this UA's decoration.
+    fn decorated(&self, wire: Vec<u8>) -> Vec<u8> {
+        self.decoration.lock().unwrap_or_else(PoisonError::into_inner).apply(wire)
+    }
+
     /// THE send core: one datagram out, a transport error returned as
     /// [`StepError::Transport`]. The functional lane panics on it via
     /// [`send`](Agent::send); the best-effort teardown helpers
@@ -267,7 +293,7 @@ impl Agent {
         // to a non-2xx is cached too and never read — its final is absorbed as a
         // transaction-layer duplicate before the cache is ever consulted.
         self.note_sent(msg);
-        let wire = serialize(msg);
+        let wire = self.decorated(serialize(msg));
         if let SipMessage::Request(r) = msg {
             self.two_xx_acks.remember(r, &wire, dst);
         }
@@ -275,7 +301,8 @@ impl Agent {
     }
 
     /// Send `wire`, the emitted form of `msg` (its header names and layout as
-    /// the test wrote them), feeding `msg` to the dialog table.
+    /// the test wrote them) under this UA's decoration, feeding `msg` to the
+    /// dialog table.
     pub(crate) async fn try_send_emitted(
         &self,
         msg: &SipMessage,
@@ -283,7 +310,7 @@ impl Agent {
         dst: SocketAddr,
     ) -> Result<(), StepError> {
         self.note_sent(msg);
-        self.send_bytes(wire, dst).await
+        self.send_bytes(&self.decorated(wire.to_vec()), dst).await
     }
 
     /// **The datagram seam**, for a driver that owns its own dialog state and

@@ -37,9 +37,8 @@ export interface Decision {
     | "duplicate"
     | "needs-ruling"
     | "outside-cut"
-    | "excluded-sut-invalid"
-    | "declared-negative"
     | "case-refused"
+    | "accepted-on-replay"
   /** Which side the cut's SUT set put the charged emitter on. */
   readonly side: ChargedSide
   /** Why, in the words a human reads on stderr. */
@@ -53,19 +52,24 @@ export interface Merged {
   readonly duplicates: ReadonlyArray<Decision>
   readonly needsRuling: ReadonlyArray<Decision>
   readonly outsideCut: ReadonlyArray<Decision>
-  readonly sutInvalid: ReadonlyArray<Decision>
-  readonly declaredNegative: ReadonlyArray<Decision>
   /**
    * Hits on a call the cut cases but the generator REFUSES: no case will ever
    * carry them, so no entry can anchor. Settled, not asked — the next census
    * re-takes the cut, so a case that later materializes re-surfaces its hits.
    */
   readonly caseRefused: ReadonlyArray<Decision>
+  /**
+   * Hits charging the platform under a rule whose every answer a replaying
+   * platform can give is accepted by a delta rule every lane shares: the
+   * replay is ruled by that rule, so neither the document nor an entry answers
+   * the hit.
+   */
+  readonly acceptedOnReplay: ReadonlyArray<Decision>
 }
 
 /** What the cut says about the call a hit sits on, where that settles the hit. */
 export interface CutVerdict {
-  readonly outcome: "outside-cut" | "excluded-sut-invalid" | "declared-negative" | "case-refused"
+  readonly outcome: "outside-cut" | "case-refused" | "accepted-on-replay"
   readonly reason: string
 }
 
@@ -169,9 +173,8 @@ export const mergeCensus = (
     duplicates: of("duplicate"),
     needsRuling: of("needs-ruling"),
     outsideCut: of("outside-cut"),
-    sutInvalid: of("excluded-sut-invalid"),
-    declaredNegative: of("declared-negative"),
-    caseRefused: of("case-refused")
+    caseRefused: of("case-refused"),
+    acceptedOnReplay: of("accepted-on-replay")
   }
 }
 
@@ -249,9 +252,9 @@ export const describeHit = (hit: Census.CensusHit): string => {
       )
     case "second-answer-repeats-the-first":
       return (
-        `answered the offer on CSeq ${hit.cseq} toward ${hit.taker} a second time on the same ` +
+        `described the session on CSeq ${hit.cseq} toward ${hit.taker} a second time on the same ` +
         `dialog with another transport plan — first [${hit.first_plan.join(", ")}], then ` +
-        `[${hit.second_plan.join(", ")}], which the peer takes as no answer at all`
+        `[${hit.second_plan.join(", ")}], which the peer ignores`
       )
     case "unacked-invite-non-2xx-final":
       return (

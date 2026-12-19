@@ -1,4 +1,4 @@
-//! The home a leg lives on (ADR-0077): the caller's leg on the one its INVITE
+//! The home a leg lives on (ADR-0080): the caller's leg on the one its INVITE
 //! arrived on, a dialled leg on the one its route names.
 
 use call::Call;

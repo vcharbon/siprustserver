@@ -6,8 +6,9 @@
 //!   stateless UAS sends it (RFC 3261 §8.2.7, [`send_no_call_answer`]): no
 //!   transaction absorbs a copy, so each copy reaches the router, draws the
 //!   same answer and counts again.
-//! - A PRACK a released call still answers draws 200 instead
-//!   ([`super::late_prack`], `b2bua_late_prack_answered_total`).
+//! - A PRACK a released call still answers draws 200 instead, and so does
+//!   each copy of it ([`super::late_prack`]); `b2bua_late_prack_answered_total`
+//!   counts each PRACK transaction once, its copies not.
 //! - An ACK or a response is owed nothing and is dropped
 //!   (`b2bua_unroutable_dropped_total{kind}`).
 //! - This node's own event — a client transaction released from its call
@@ -154,8 +155,9 @@ pub(super) async fn answer_vanished(ctx: &RouterCtx, event: &CallEvent, ids: &mu
 }
 
 /// A request whose `callRef` names no call here, or an earlier incarnation of
-/// the one it names, every read having answered: the 200 of a PRACK its released call still answers, through its
-/// transaction ([`super::late_prack::answer`]), else the answer a request
+/// the one it names, every read having answered: the 200 of a PRACK its
+/// released call still answers, through its transaction while one holds it
+/// ([`super::late_prack::answer`]), else the answer a request
 /// naming no call is owed ([`refusal`]), sent by [`send_no_call_answer`]; a
 /// final to an INVITE draws what an unknown dialog owes it
 /// ([`super::unheld::answer`]), its ACK drawn from the turn's `ids`; an ACK or
@@ -265,8 +267,9 @@ fn wave_label(method: &Method) -> &str {
 ///
 /// - A To-tag names a dialog this node does not hold: 481 whatever the method
 ///   (§12.2.2), the answer that ends the peer's dialog (§12.2.1.2).
-/// - A CANCEL matching no INVITE: 481 (§9.2), under the tag the transaction
-///   layer binds from the INVITE's final, so none is chosen here.
+/// - A CANCEL matching no INVITE: 481 (§9.2), its To echoed when tagged
+///   (§8.2.6.2), else under the tag the transaction layer binds from the
+///   INVITE's final, so none is chosen here.
 /// - Any other untagged request, under a To-tag minted here (§8.2.6.2): 481
 ///   for a method in the node's `Allow` (a BYE, §15.1.2), else 405 with
 ///   `Allow` (§8.2.1, extension methods included, as the stack's

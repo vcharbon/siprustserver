@@ -7,9 +7,11 @@
  * then the binding's migration. No migration runs without its backup: a dump
  * that fails stops the step, only a finished dump carries the name, and a
  * step naming no `<backups>` migrates a missing, empty or current store alone,
- * refusing one that needs its dump ({@link Undumped}). A store that skipped a
- * migration (`schema-state.ts`) is refused before anything is dumped or
- * applied.
+ * refusing one that needs its dump ({@link Undumped}). A store recording a
+ * renumbered migration under its earlier key is dumped, the key forgotten,
+ * and the migration applied under its key now with the rest. A store that
+ * skipped a migration (`schema-state.ts`) is refused before anything is
+ * dumped or applied.
  *
  * One step at a time per database: the pending read, the dump and the
  * migrations run under a session advisory lock, so a second step started
@@ -77,6 +79,8 @@ export interface Outcome {
   readonly created: boolean
   /** The dump written before the migrations ran; undefined where none was needed. */
   readonly backup: string | undefined
+  /** The migrations the store recorded under an earlier key, forgotten there and applied under their key now. */
+  readonly renumbered: ReadonlyArray<SchemaState.Renumbering>
   readonly applied: Applied
 }
 
@@ -189,19 +193,26 @@ export const run = (
     const database = yield* databaseOf(url)
     const created = yield* ensureDatabase(url, database)
     return yield* exclusively(Effect.gen(function*() {
+      const backupBefore = (last: string) =>
+        Effect.gen(function*() {
+          if (backups === undefined) return yield* Effect.fail(new Undumped({ database, last }))
+          const file = yield* dump(url, path.join(backups, `${stampOf(yield* Clock.currentTimeMillis)}-before-${last}.dump`))
+          yield* written(file)
+          return file
+        })
+      const renumbered = yield* SchemaState.renumberingOf(binding.sets)
+      const renumberedBackup = renumbered.length === 0 ? undefined : yield* backupBefore(renumbered[0]!.now)
+      yield* SchemaState.forgetEarlierKeys(renumbered)
       yield* SchemaState.refuseSkipped(binding).pipe(
         Effect.catchTag("StoreSchema.SkippedMigrations", (skipped) => Effect.fail(new Refused({ reason: skipped.message })))
       )
       const pending = yield* SchemaState.pendingOf(binding.sets)
-      if (pending.length === 0) return { database, created, backup: undefined, applied: [] } satisfies Outcome
+      if (pending.length === 0) {
+        return { database, created, backup: renumberedBackup, renumbered, applied: [] } satisfies Outcome
+      }
       const last = SchemaState.keyOf(pending[pending.length - 1]!)
-      const backup = (yield* SchemaState.isEmpty)
-        ? undefined
-        : backups === undefined
-        ? yield* Effect.fail(new Undumped({ database, last }))
-        : yield* dump(url, path.join(backups, `${stampOf(yield* Clock.currentTimeMillis)}-before-${last}.dump`))
-      if (backup !== undefined) yield* written(backup)
+      const backup = renumberedBackup ?? ((yield* SchemaState.isEmpty) ? undefined : yield* backupBefore(last))
       const applied = yield* binding.migrate
-      return { database, created, backup, applied } satisfies Outcome
+      return { database, created, backup, renumbered, applied } satisfies Outcome
     })).pipe(Effect.provide(layerFromUrl(url)))
   })

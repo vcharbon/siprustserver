@@ -6,20 +6,19 @@
 //! when the call is created, so every node that serves the call owns the
 //! origin alike; a call created under the author's origin carries no slot.
 //! The origin a dialog last stated and the digest of the description it left
-//! with live in the dialog's session state ([`call::LegSdpSession::owned`]),
+//! with live in the dialog's session state ([`call::DialogSdpSession::owned`]),
 //! replicated with the call: a node that takes the call over continues the
 //! version, never restarts it.
 
-use call::{Call, Dialog, DialogId, Leg, LegSdpSession, LegState, OwnedSent};
+use call::{Call, Dialog, DialogId, DialogSdpSession, Leg, LegState, OwnedSent};
 use serde::{Deserialize, Serialize};
-use sip_message::header::Uri;
+use sip_message::header::{HeaderName, Uri};
 use sip_message::origin_text::{apart_from_origin, under_origin_as_text};
-use sip_message::{owned_origin, Bytes, SipStr};
+use sip_message::{owned_origin, parse_origin_value, Bytes, DescriptionAt, SipRequest, SipStr};
 
-use std::ops::Range;
-
+use super::body::{description_in, media_type};
 use super::sdp_dialogs::early_dialog_mut;
-use super::sdp_session::{digest, leg_mut, leg_ref, origin_of};
+use super::sdp_session::{digest, leg_mut, leg_ref};
 use crate::config::{LegOrigin, OriginAddress};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 
@@ -122,7 +121,7 @@ fn contact_host(contact: &str) -> Option<String> {
 /// no reader accepts is replaced too, and a later session-level `o=` line is
 /// removed. `state` records what leaves. `None` where `sdp` has no
 /// session-level `o=` line.
-pub(super) fn own(state: &mut LegSdpSession, owner: &Owner, sdp: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn own(state: &mut DialogSdpSession, owner: &Owner, sdp: &[u8]) -> Option<Vec<u8>> {
     let digest = digest(&apart_from_origin(sdp)?);
     let origin = match &state.owned {
         Some(held) if held.digest == digest => held.origin.clone(),
@@ -139,29 +138,33 @@ pub(super) fn own(state: &mut LegSdpSession, owner: &Owner, sdp: &[u8]) -> Optio
 /// dialog whose session state is `state`: under the origin the dialog last
 /// stated, else `owner`'s first, its version as it stands. It is no step of
 /// the session: `state` records nothing.
-pub(super) fn current(state: &LegSdpSession, owner: &Owner, sdp: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn current(state: &DialogSdpSession, owner: &Owner, sdp: &[u8]) -> Option<Vec<u8>> {
     let origin = state.owned.as_ref().map_or_else(|| owner.first(), |held| held.origin.clone());
     under_origin_as_text(sdp, &origin)
 }
 
-/// `body` with `rewrite` of its range `range` in that range's place; `body`
-/// as it is where `rewrite` gives nothing.
+/// `body` with `rewrite` of the description `at` names in its place
+/// ([`DescriptionAt::restated`]); `body` as it is where `rewrite` gives
+/// nothing or the restatement is refused.
 pub(super) fn spliced(
     body: Vec<u8>,
-    range: Range<usize>,
+    at: &DescriptionAt,
     rewrite: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
 ) -> Vec<u8> {
-    let Some(owned) = body.get(range.clone()).and_then(rewrite) else { return body };
-    let mut joined = Vec::with_capacity(body.len().saturating_sub(range.len()) + owned.len());
-    joined.extend(body.iter().take(range.start));
-    joined.extend_from_slice(&owned);
-    joined.extend(body.iter().skip(range.end));
-    joined
+    let Some(owned) = body.get(at.range()).and_then(rewrite) else { return body };
+    at.restated(&body, &owned).unwrap_or(body)
+}
+
+/// Where `req` holds its session description, as its `Content-Type` and
+/// `Content-Disposition` state ([`description_in`]).
+fn request_description(req: &SipRequest) -> Option<DescriptionAt> {
+    let content_type = req.raw(HeaderName::ContentType).next().and_then(media_type);
+    description_in(req.body(), content_type.as_ref(), req.headers())
 }
 
 /// The `o=` value one version above `value`; `None` at the top version.
 fn next_value(value: &str) -> Option<String> {
-    let line = origin_of(value)?.next_version_line()?;
+    let line = parse_origin_value(value)?.next_version_line()?;
     Some(line.strip_prefix("o=")?.to_string())
 }
 
@@ -172,12 +175,12 @@ fn next_value(value: &str) -> Option<String> {
 /// states no owned origin or the INVITE carries no description.
 pub fn own_dialled_invite(call: &Call, leg: &mut Leg, effect: &mut OutboundSipEffect) {
     let OutboundBody::Request(req) = &effect.body else { return };
-    let (Some(owner), Some(range)) = (Owner::of(call, leg, None), req.sdp_range()) else {
+    let (Some(owner), Some(at)) = (Owner::of(call, leg, None), request_description(req)) else {
         return;
     };
     let mut state = leg.sdp_session.clone();
     let mut owned = false;
-    let joined = spliced(req.body().to_vec(), range, |sdp| {
+    let joined = spliced(req.body().to_vec(), &at, |sdp| {
         let out = own(&mut state, &owner, sdp);
         owned = out.is_some();
         out
@@ -206,9 +209,9 @@ pub fn own_on_dialog(
     leg_id: &str,
     dialog: &DialogId,
     body: Vec<u8>,
-    description: Option<Range<usize>>,
+    description: Option<DescriptionAt>,
 ) -> Vec<u8> {
-    let Some(range) = description else { return body };
+    let Some(at) = description else { return body };
     let caller = call.a_leg.leg_id == leg_id;
     let owner = leg_ref(call, leg_id).and_then(|leg| Owner::of(call, leg, Some(dialog)));
     let (Some(owner), Some(leg)) = (owner, leg_mut(call, leg_id)) else { return body };
@@ -220,7 +223,7 @@ pub fn own_on_dialog(
         let Some(held) = early_dialog_mut(leg, caller, dialog) else { return body };
         held.sdp_session.get_or_insert(opening)
     };
-    spliced(body, range, |sdp| own(state, &owner, sdp))
+    spliced(body, &at, |sdp| own(state, &owner, sdp))
 }
 
 /// `body`, a description this stack composes on `leg`'s dialog `dialog`, a
@@ -236,8 +239,8 @@ pub fn own_on_released_dialog(
 ) -> Vec<u8> {
     let Some(owner) = Owner::of(call, leg, Some(&dialog.id())) else { return body };
     let state = dialog.sdp_session.get_or_insert_with(|| leg.sdp_session.clone());
-    let whole = 0..body.len();
-    spliced(body, whole, |sdp| own(state, &owner, sdp))
+    let whole = DescriptionAt::whole(body.len());
+    spliced(body, &whole, |sdp| own(state, &owner, sdp))
 }
 
 /// The `o=` value a description this stack composes once `call` is released

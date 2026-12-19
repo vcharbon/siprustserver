@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::testkit::caller_spec;
-use crate::actor::answers::{Answer, Answers};
+use crate::actor::answers::{Answer, Answers, Hold};
 use crate::actor::*;
 use crate::realcall::InvitePlan;
 use crate::{Harness, ANSWER_SDP, OFFER_SDP};
@@ -38,6 +38,7 @@ fn reinvite_plan(
         cseq: None,
         delayed: vec![],
         answers,
+        side_acts: Default::default(),
         claim: None,
     };
     CallPlan {
@@ -83,6 +84,34 @@ async fn a_refused_reinvite_leaves_the_call_up_to_its_bye() {
     let verdict =
         run_call(reinvite_plan(&alice, &bob, answers, refused), Duration::from_secs(10)).await;
     assert!(verdict.is_ok(), "the refused renegotiation ends the round, got {verdict:?}");
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_bounded_by_its_count_answers_the_next_renegotiation() {
+    let h = Harness::new("actor-refusals-bounded").describe(
+        "bob refuses alice's first re-INVITE 491 and answers her next one 200; the call ends",
+    );
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let refuse = Answer { hold: Duration::ZERO, refuse: Some(491) };
+    let answers = Answers { reinvite: refuse, refusals: Some(1), ..Default::default() };
+    let finals = |s: &StateInner, status: u16| {
+        let leg = s.leg("alice");
+        let r = leg.responses();
+        r.iter().filter(|r| r.cseq_method == "INVITE" && r.status == status).count()
+    };
+    let refused = move |s: &StateInner| finals(s, 491) == 1 && !s.leg_awaits_own_final("alice");
+    let goals = vec![
+        Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: None }),
+        Goal::new(Barrier::AllConfirmed(&["alice", "bob"]), GoalStep::Reinvite),
+        Goal::new(Barrier::pred("refused", refused), GoalStep::Reinvite),
+        Goal::new(Barrier::pred("answered", move |s| finals(s, 200) >= 2), GoalStep::Bye),
+    ];
+    let mut call = reinvite_plan(&alice, &bob, answers, |_| true);
+    call.actors[0].goals = goals;
+    let verdict = run_call(call, Duration::from_secs(10)).await;
+    assert!(verdict.is_ok(), "the second re-INVITE is answered, got {verdict:?}");
     h.finish().await;
 }
 
@@ -161,7 +190,8 @@ async fn a_held_prack_is_sent_before_the_final_it_would_overtake() {
     ];
     let mut alice_spec = caller_spec("alice", &alice, ("bob", bob.clone()), goals);
     alice_spec.media = MediaState::offer(OFFER_SDP);
-    alice_spec.answers = Answers { prack: Duration::from_secs(2), ..Default::default() };
+    alice_spec.answers =
+        Answers { own_prack: Hold::For(Duration::from_secs(2)), ..Default::default() };
     let call = CallPlan {
         actors: vec![alice_spec],
         plan: vec![phase("established", |s| s.leg_at_least("alice", LegPhase::Confirmed))],
@@ -173,6 +203,67 @@ async fn a_held_prack_is_sent_before_the_final_it_would_overtake() {
     let verdict = run_call(call, Duration::from_secs(10)).await;
     assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
     bob_task.await.expect("bob took the PRACK before the ACK");
+    h.finish().await;
+}
+
+/// Bob answers alice's PRACK only once her UPDATE is in: awaiting the PRACK's
+/// 2xx, as a caller does without `early_offer_eager`, she would never send it.
+#[tokio::test(start_paused = true)]
+async fn an_eager_caller_offers_in_her_early_update_before_her_prack_is_answered() {
+    let h = Harness::new("actor-eager-early-update").describe(
+        "bob's reliable 183 answers alice's offer; she PRACKs it and offers anew in an UPDATE at \
+         once; bob answers the PRACK, then the UPDATE, then her INVITE; she hangs up",
+    );
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let bob_task = {
+        let bob = bob.clone();
+        tokio::spawn(async move {
+            let mut invite = bob.receive("INVITE").await;
+            invite.respond(183, "Session Progress").reliable(1).with_sdp(ANSWER_SDP).await;
+            let mut prack = bob.receive("PRACK").await;
+            let mut update = bob.receive("UPDATE").await;
+            let offered = update.request().sdp().is_some();
+            prack.respond(200, "OK").await;
+            update.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+            invite.respond(200, "OK").await;
+            bob.receive("ACK").await;
+            bob.receive("BYE").await.respond(200, "OK").await;
+            offered
+        })
+    };
+    let plan = InvitePlan {
+        via: bob.addr,
+        from: None,
+        to: None,
+        ruri: None,
+        call_id: None,
+        headers: vec![("Supported".into(), "100rel".into())],
+        rewrite: Default::default(),
+        presentation: Default::default(),
+    };
+    let update = GoalStep::EarlyRequest {
+        method: sip_message::generators::InDialogMethod::Update,
+        fork: None,
+    };
+    let goals = vec![
+        Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: Some(plan) }),
+        Goal::new(Barrier::pred("rang", |s| s.leg_rang("alice")), update),
+        Goal::new(Barrier::AllConfirmed(&["alice"]), GoalStep::Bye),
+    ];
+    let mut alice_spec = caller_spec("alice", &alice, ("bob", bob.clone()), goals);
+    alice_spec.answers = Answers { early_offer_eager: true, ..Default::default() };
+    let call = CallPlan {
+        actors: vec![alice_spec],
+        plan: vec![phase("established", |s| s.leg_at_least("alice", LegPhase::Confirmed))],
+        settle: SettleBarrier::default_ceiling(),
+        automatics: Automatics::default(),
+        delta_policy: None,
+        reception_observer: None,
+    };
+    let verdict = run_call(call, Duration::from_secs(10)).await;
+    assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
+    assert!(bob_task.await.expect("the UPDATE came before the PRACK's 200"), "it made an offer");
     h.finish().await;
 }
 
@@ -209,6 +300,7 @@ async fn no_renegotiation_of_its_own_starts_while_the_peers_is_held() {
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     };
     let call = CallPlan {

@@ -1,8 +1,9 @@
 /**
  * What a case checks, as the case details list it: every check the newest run
  * that judged the case states for it, in its order, each marked per lane of
- * that run: failed where a failed check of the lane is its own, passed where
- * the lane judged the case otherwise, none where it did not. A gate every
+ * that run: failed where a failed check of the lane is its own, not checked
+ * where the lane's line answering a gate check reads `not-checked`, passed
+ * where the lane judged the case otherwise, none where it did not. A gate every
  * cell runs (the post-run cleanup, the RFC audit) is not requested, never
  * passed, where the lane's result states its lines and holds none of the
  * gate's: its lane reads no source for it.
@@ -17,7 +18,7 @@
 import type { Campaign, CampaignCheck, CampaignChecked, CampaignResult } from "./api.ts"
 import { failedChecks, judgedIn, resultOf } from "./campaign-facets.ts"
 
-export type Mark = "pass" | "failure" | "none" | "not-requested"
+export type Mark = "pass" | "failure" | "not-checked" | "none" | "not-requested"
 
 export interface CheckRow extends CampaignChecked {
   readonly marks: Readonly<Record<string, Mark>>
@@ -61,6 +62,7 @@ export const checkList = (view: Campaign, caseId: string, lanes: readonly string
   const run = view.runs.find((r) => judgedIn(r, lanes, caseId))
   const listed = run?.checked[caseId] ?? []
   const judged = new Set<string>()
+  const unchecked = new Map<string, ReadonlySet<string>>()
   const failedAt = new Map<number, Set<string>>()
   const extra: Array<{ readonly check: CampaignChecked; readonly lanes: Set<string> }> = []
   const addExtra = (check: CampaignChecked, lane: string) => {
@@ -72,6 +74,7 @@ export const checkList = (view: Campaign, caseId: string, lanes: readonly string
     const result = resultOf(run, lane, caseId)
     if (result === undefined || result.outcome === "error") continue
     judged.add(lane)
+    unchecked.set(lane, new Set((result.lines ?? []).filter((line) => line.answer === "not-checked").map((line) => line.name)))
     const failed = failedChecks(result)
     if (result.outcome === "failure" && failed.length === 0) addExtra(UNNAMED, lane)
     for (const check of failed) {
@@ -80,10 +83,16 @@ export const checkList = (view: Campaign, caseId: string, lanes: readonly string
       else addExtra({ step: check.step ?? null, anchor: check.anchor, field: check.field, op: "", expected: check.expected }, lane)
     }
   }
-  const markOf = (lane: string, failed: ReadonlySet<string> | undefined): Mark =>
-    !judged.has(lane) ? "none" : failed?.has(lane) === true ? "failure" : "pass"
+  const markOf = (lane: string, failed: ReadonlySet<string> | undefined, line?: string): Mark =>
+    !judged.has(lane)
+      ? "none"
+      : failed?.has(lane) === true
+      ? "failure"
+      : line !== undefined && unchecked.get(lane)?.has(line) === true
+      ? "not-checked"
+      : "pass"
   const gateMarkOf = (row: CampaignChecked, lane: string, failed: ReadonlySet<string> | undefined): Mark => {
-    const mark = markOf(lane, failed)
+    const mark = markOf(lane, failed, row.line)
     return mark === "pass" && unrequested(row, resultOf(run, lane, caseId)) ? "not-requested" : mark
   }
   return {

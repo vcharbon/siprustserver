@@ -20,7 +20,8 @@
 //! **A transaction ends with its timers, and a new one needs a request.** A
 //! non-INVITE transaction ends at Timer J, 64·T1 after its first final
 //! (§17.2.2); an INVITE one answered non-2xx at Timer H then Timer I, 64·T1 +
-//! T4 at the latest (§17.2.1); one answered 2xx when its 2xx is no longer
+//! T4 at the latest (§17.2.1), or T4 after the first ACK reached it, which
+//! moved it to Confirmed; one answered 2xx when its 2xx is no longer
 //! retransmitted, 64·T1 (§13.3.1.4). Each bound is the latest end over UDP. A
 //! request on the key arriving at the emitter after that end opens a new
 //! transaction (§17.2.3 matches no ended one), and the next final is that
@@ -61,10 +62,7 @@ use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Msg, WireView};
 
 use super::sides::Sides;
-use super::{Obligation, T1_64_US};
-
-/// T4 over UDP (RFC 3261 §17.2.1): Timer I.
-const T4_US: u64 = 5_000_000;
+use super::{Obligation, T1_64_US, T4_US};
 
 crate::registry::rules! {
     /// RFC 3261 §17.2.1: a server transaction emits exactly one final response — after the first,
@@ -97,7 +95,9 @@ impl Obligation for SingleFinalPerServerTxn {
         for (key, finals) in &seen.txns {
             let taken_at = TxnKey { emitter: finals[0].taken_at, ..key.clone() };
             let arrivals = seen.arrivals.get(&taken_at).map_or(&[][..], Vec::as_slice);
-            let txns = transactions(&key.method, finals, arrivals);
+            let acked_at = TxnKey { method: "ACK".to_string(), ..taken_at.clone() };
+            let acks = seen.arrivals.get(&acked_at).map_or(&[][..], Vec::as_slice);
+            let txns = transactions(&key.method, finals, arrivals, acks);
             out.extend(txns.filter_map(|txn| judge(key, txn)));
         }
         // Observation order, so a ladder and the report read the same way.
@@ -109,16 +109,18 @@ impl Obligation for SingleFinalPerServerTxn {
 /// The finals on one key split into the transactions they answered: a final
 /// opens the next transaction when a request on the key, one of `arrivals`,
 /// reached the emitter between the end of the transaction the run's first
-/// final completed and that final.
+/// final completed and that final. `acks` are the ACKs that reached it on the
+/// key's branch.
 fn transactions<'a>(
     method: &'a str,
     finals: &'a [Final<'a>],
     arrivals: &'a [u64],
+    acks: &'a [u64],
 ) -> impl Iterator<Item = &'a [Final<'a>]> {
     let mut rest = finals;
     std::iter::from_fn(move || {
         let first = rest.first()?;
-        let ends_us = first.ts_us.saturating_add(lifetime_us(method, first.status));
+        let ends_us = ends_us(method, first, acks);
         let opens = |f: &Final<'_>| arrivals.iter().any(|at| (ends_us..=f.ts_us).contains(at));
         let len = rest.iter().position(opens).unwrap_or(rest.len());
         let (txn, next) = rest.split_at(len);
@@ -128,12 +130,25 @@ fn transactions<'a>(
 }
 
 /// How long a server transaction of `method` lives after its first final,
-/// `status`, at the latest over UDP (see the module doc).
+/// `status`, at the latest over UDP whatever reached it (see the module doc).
 fn lifetime_us(method: &str, status: u16) -> u64 {
     match method {
         "INVITE" if status >= 300 => T1_64_US + T4_US,
         _ => T1_64_US,
     }
+}
+
+/// When a server transaction of `method` whose first final is `first` ends:
+/// an INVITE one answered non-2xx at Timer I, T4 after the first of `acks` to
+/// reach it in Completed (§17.2.1), else at its [`lifetime_us`].
+fn ends_us(method: &str, first: &Final<'_>, acks: &[u64]) -> u64 {
+    let latest = first.ts_us.saturating_add(lifetime_us(method, first.status));
+    if method != "INVITE" || first.status < 300 {
+        return latest;
+    }
+    let timer_h = first.ts_us.saturating_add(T1_64_US);
+    let confirmed = acks.iter().copied().filter(|at| (first.ts_us..timer_h).contains(at)).min();
+    confirmed.map_or(latest, |at| at.saturating_add(T4_US))
 }
 
 /// The finding on one transaction's finals, `None` when it has only one.

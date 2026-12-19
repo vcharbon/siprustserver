@@ -90,6 +90,10 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         }
         self.sync_leg_state(&leg);
+        if self.unscripted_prack(&leg, &message) {
+            self.take_unexpected(&leg, &inbound, &message).await;
+            return true;
+        }
 
         // A charge that retires the 100 a final stood in for offers the final
         // again, to the frontier that retirement opened (`progress`).
@@ -107,15 +111,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 .cloned()
                 .collect();
             if gated.is_empty() {
-                // Nothing on this leg was waiting for anything, so nothing about it
-                // became unreachable: the failure stands and the flow goes on
-                // (§11.2).
-                self.instance.fail(Failure::UnexpectedDatagram {
-                    leg: leg.clone(),
-                    arrived: inbound.arrived(),
-                    detail: None,
-                });
-                self.answer_unscripted(&leg, &message).await;
+                self.take_unexpected(&leg, &inbound, &message).await;
                 return true;
             }
             let scope = self.instance.scope();
@@ -222,6 +218,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         }
         self.instance.record_step(&step.id, outcome_of(&inbound));
+        self.instance.leg_mut(&leg).mscml.bind(&inbound, &step.id);
         // Every header the step declared is READ, and each one that did not hold
         // is recorded by name (§9.1) — the frozen values the match was scoped
         // out of, and the ones it took the datagram in spite of.
@@ -252,6 +249,9 @@ impl<'a, 'p> Runner<'a, 'p> {
         self.complete(&step);
         if self.unscripted_final_ack(&leg, &step.id, &message) {
             self.answer_unscripted(&leg, &message).await;
+        }
+        if self.unscripted_cancel_final(&leg, &step.id, &message) {
+            self.answer_taken_cancel(&leg, &message).await;
         }
         true
     }

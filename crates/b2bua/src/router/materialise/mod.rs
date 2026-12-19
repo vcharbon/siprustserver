@@ -344,7 +344,7 @@ pub(super) async fn arm(
 
 /// Re-offer `event` — a datagram the layer emitted with no transaction to
 /// match it — against the transactions `call`'s materialisation seeded, as
-/// arrived on the home it arrived on: it meets that home's alone (ADR-0076
+/// arrived on the home it arrived on: it meets that home's alone (ADR-0079
 /// §4). A
 /// response no client transaction matched and a CANCEL are always re-offered:
 /// a seeded client INVITE ACKs the final it was waiting for, a seeded server

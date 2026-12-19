@@ -48,20 +48,25 @@ pub enum SignalingNetworkEvent {
         packet: UdpPacket,
     },
     /// An outbound datagram the endpoint's retransmit engine re-emitted below
-    /// the recording layer (loadgen `--auto-retransmit`). Projection-only — it
-    /// renders on the ladder as a tagged outbound frame but is invisible to the
-    /// RFC audit (a re-emit is a byte-identical retransmission the rules dedup).
+    /// the recording layer (loadgen `--auto-retransmit`). It renders on the
+    /// ladder as a tagged outbound frame and no rule judges it (a re-emit is a
+    /// byte-identical retransmission the rules dedup); a re-emitted request
+    /// states only when that copy reached its taker, which the one-final rule
+    /// reads to tell a server transaction from the next.
     ReEmit {
         bind_key: LaneKey,
         to: SocketAddr,
         msg: Vec<u8>,
         kind: crate::types::ReEmitKind,
     },
-    /// The `SendCalled` of these bytes, from `bind_key` to `to`, that the
-    /// endpoint's loss model then dropped (loadgen `--drop-rate`, the
-    /// simulated fabric's [`Fate::Lose`](crate::Fate::Lose)): it never
-    /// reached its taker. Rules never judge it; the projection renders its
-    /// send lost and the cross pass reads it as loss evidence.
+    /// A copy of these bytes, from `bind_key` to `to`, that the endpoint's
+    /// loss model dropped (loadgen `--drop-rate`, the simulated fabric's
+    /// [`Fate::Lose`](crate::Fate::Lose)): it never reached its taker.
+    /// Recorded inside a send's own call (before its lane's next
+    /// `SendResult`), it is that `SendCalled`'s copy; anywhere else, a re-send
+    /// below the recording. Rules never judge it; the projection renders the
+    /// send it belongs to lost, or the re-send as an entry of its own, and the
+    /// cross pass reads it as loss evidence.
     SendLost {
         bind_key: LaneKey,
         to: SocketAddr,

@@ -21,7 +21,6 @@ mod deviation_rules;
 mod event_rules;
 mod flow_rules;
 mod media_rules;
-mod must_fail_rules;
 mod postcondition_rules;
 mod references;
 mod routing_rules;
@@ -147,7 +146,6 @@ pub fn lint(pivot: &PivotV3) -> Report {
     deviation_rules::check(&index, &mut report);
     event_rules::check(&index, &mut report);
     violation_rules::check(&index, &mut report);
-    must_fail_rules::check(&index, &mut report);
     scoping_rules::check(&index, &mut report);
     accessors::check(&index, &mut report);
     annotation_rules::check(&index, &mut report);

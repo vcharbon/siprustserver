@@ -56,7 +56,8 @@ export const RFC_SECTIONS: ReadonlyArray<{ readonly name: RfcSection; readonly r
       StackOwned.responseIdentityCopiedFromRequest,
       StackOwned.sdpOriginStackOwned,
       StackOwned.sdpSessionIdRestated,
-      StackOwned.sdpVersionStepOne
+      StackOwned.sdpVersionStepOne,
+      StackOwned.sdpOriginBreakMended
     ]
   },
   {
@@ -77,6 +78,7 @@ export const RFC_SECTIONS: ReadonlyArray<{ readonly name: RfcSection; readonly r
       Capability.capabilitySetRelayedPastRelease,
       Capability.methodNotAllowedStatesAllow,
       Capability.failureFinalAllowEventsRelayed,
+      Capability.inDialogSupportedRelayed,
       Capability.capabilitySetAddedByStack,
       Capability.locallyAnsweredNonInviteAdvertisement,
       Capability.capabilitySetInertOnTransactionDerived,
@@ -109,8 +111,11 @@ export const RFC_SECTIONS: ReadonlyArray<{ readonly name: RfcSection; readonly r
       Shape.ackCopyRelayedOnce,
       Shape.tryingOnNonInviteNotReproduced,
       Shape.byeNotRelayedOntoCancelledEarlyDialog,
+      Shape.byeAfterOwnCancelAnswered200Or481,
+      Shape.earlyDialogByeRelayedAsBye,
       Shape.cancelledCallNotDialled,
       Shape.cancelPastAnswerNotRelayed,
+      Shape.prackSkippedAfterOwnCancel,
       Shape.answerRelayedAheadOfCrossingCancel,
       Shape.referProgressNotifyReport,
       Shape.referProgressTerminalNotify,

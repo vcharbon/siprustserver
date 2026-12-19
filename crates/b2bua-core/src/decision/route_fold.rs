@@ -59,7 +59,7 @@ pub struct AdmittingRoute {
     /// initial one).
     pub depth: u32,
     /// The home the leg the route dials lives on, as its record states it
-    /// (ADR-0077).
+    /// (ADR-0080).
     pub home: Option<String>,
 }
 
@@ -73,7 +73,7 @@ pub struct AdmittingRoute {
 /// `503`, To-tag, terminate effects and a Reject CDR before any b-leg state or
 /// limiter hold exists: the send path would otherwise block on name
 /// resolution, and a refused target never acquires a hold. A route naming a
-/// home the node does not serve is refused alike (ADR-0077).
+/// home the node does not serve is refused alike (ADR-0080).
 pub fn up_to_admit(
     mut call: Call,
     mut route: RouteDecision,

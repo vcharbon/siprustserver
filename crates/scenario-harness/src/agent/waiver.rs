@@ -58,8 +58,9 @@ pub struct WaiverScope {
     /// When `true`, a waiver that filters nothing is NOT an error at `finish()`
     /// (a legitimately conditional shape). Default `false` (unused ⇒ loud).
     pub(crate) conditional: bool,
-    /// A dialog-verdict waiver's method: only verdicts on requests of it are
-    /// covered. `None` = any method.
+    /// The waiver's method: only the dialog verdicts on requests of it, and
+    /// the audit findings whose offending message is a request of it or a
+    /// response to one, are covered. `None` = any method.
     pub(crate) method: Option<String>,
     /// A dialog-verdict waiver's start: only verdicts recorded from this
     /// instant on are covered. Set by a live run, never by a scenario file.
@@ -127,6 +128,18 @@ impl WaiverScope {
     /// ([`conditional`](Self::conditional)).
     pub fn is_conditional(&self) -> bool {
         self.conditional
+    }
+
+    /// The party it is scoped to ([`on_party`](Self::on_party)); `None`
+    /// covers any simulated party.
+    pub fn party(&self) -> Option<&str> {
+        self.party.as_deref()
+    }
+
+    /// The method it is narrowed to ([`on_method`](Self::on_method)); `None`
+    /// covers any.
+    pub fn method(&self) -> Option<&str> {
+        self.method.as_deref()
     }
 
     /// Narrow a media waiver to the findings of `kind`, its name in the
@@ -197,7 +210,8 @@ impl WaiverScope {
         self
     }
 
-    /// Narrow a dialog-verdict waiver to the verdicts on `method` requests.
+    /// Narrow to `method`: the dialog verdicts on its requests, the audit
+    /// findings on its requests and their responses.
     pub fn on_method(mut self, method: impl Into<String>) -> Self {
         self.method = Some(method.into());
         self
@@ -267,9 +281,15 @@ pub(crate) enum Attribution<'a> {
     /// Load lane: the `from_lane` sub-lane suffix (`ip:port#name` → `name`). Mux
     /// sockets carry SEVERAL logical legs, so the addr→first-name map would
     /// mis-attribute every co-socketed leg to the first bind — the sub-lane key
-    /// is the leg's true identity. Every sub-lane is a simulated party.
+    /// is the leg's true identity. Every sub-lane is a simulated party; a peer
+    /// the recording never bound is the system under test ([`UNRECORDED`]).
     SubLane,
 }
+
+/// The party a load-lane finding names when its charged address, or its
+/// offending entry's sender, is an end of that entry with no recorded lane:
+/// the system under test, the far end of every mux leg.
+const UNRECORDED: &str = "(unrecorded)";
 
 impl Attribution<'_> {
     /// Whether `party` is a simulated party: named, and not a SUT lane. An
@@ -278,7 +298,7 @@ impl Attribution<'_> {
         match (party, self) {
             (None, _) => false,
             (Some(p), Attribution::AddrNames { sut, .. }) => !sut.contains(p),
-            (Some(_), Attribution::SubLane) => true,
+            (Some(p), Attribution::SubLane) => p != UNRECORDED,
         }
     }
 
@@ -286,6 +306,7 @@ impl Attribution<'_> {
     fn is_sut(&self, party: Option<&str>) -> bool {
         match (party, self) {
             (Some(p), Attribution::AddrNames { sut, .. }) => sut.contains(p),
+            (Some(p), Attribution::SubLane) => p == UNRECORDED,
             _ => false,
         }
     }
@@ -305,6 +326,14 @@ fn party_of(from_lane: &Option<String>, attr: &Attribution) -> Option<String> {
     }
 }
 
+/// The wire entry of `f`'s offending message, when it names one.
+fn offending_entry<'e>(
+    f: &RfcFinding,
+    entries: &'e [RecordedSipEntry],
+) -> Option<&'e RecordedSipEntry> {
+    f.offending.and_then(|idx| entries.get(idx.checked_sub(1)?))
+}
+
 /// The party a finding holds responsible: its `charged` bind where the rule
 /// names one — the emitter of the offending message, or for an omission the
 /// party that owed the message never sent — else the `from_lane` party of its
@@ -314,11 +343,29 @@ fn finding_party(
     entries: &[RecordedSipEntry],
     attr: &Attribution,
 ) -> Option<String> {
-    let entry = f.offending.and_then(|idx| entries.get(idx.checked_sub(1)?));
+    let entry = offending_entry(f, entries);
     if let Some(charged) = &f.charged {
-        return party_of(&Some(charged_lane(charged, entry)?), attr);
+        return bind_party(charged, entry, attr);
     }
-    party_of(&entry?.from_lane, attr)
+    let entry = entry?;
+    match (&entry.from_lane, attr) {
+        (None, Attribution::SubLane) => Some(UNRECORDED.to_string()),
+        (lane, _) => party_of(lane, attr),
+    }
+}
+
+/// The party a charged bind names at the offending `entry`: its lane's
+/// party, or on the load lane [`UNRECORDED`] when it is an end of the entry
+/// the recording never bound.
+fn bind_party(bind: &str, entry: Option<&RecordedSipEntry>, attr: &Attribution) -> Option<String> {
+    let unrecorded = entry.is_some_and(|e| {
+        (e.from_lane.is_none() && e.from.to_string() == bind)
+            || (e.to_lane.is_none() && e.to.to_string() == bind)
+    });
+    match attr {
+        Attribution::SubLane if unrecorded => Some(UNRECORDED.to_string()),
+        _ => party_of(&Some(charged_lane(bind, entry)?), attr),
+    }
 }
 
 /// The bind key a `charged` value names. A rule judged at the taker charges
@@ -347,11 +394,8 @@ fn charged_lane(charged: &str, entry: Option<&RecordedSipEntry>) -> Option<Strin
 /// informative there and both its charged bind and the other end of its hop
 /// resolve to lanes bound as SUT.
 fn inside_sut(f: &RfcFinding, entries: &[RecordedSipEntry], attr: &Attribution) -> bool {
-    let entry = f.offending.and_then(|idx| entries.get(idx.checked_sub(1)?));
-    f.inside_sut(|bind| {
-        let party = charged_lane(bind, entry).and_then(|lane| party_of(&Some(lane), attr));
-        attr.is_sut(party.as_deref())
-    })
+    let entry = offending_entry(f, entries);
+    f.inside_sut(|bind| attr.is_sut(bind_party(bind, entry, attr).as_deref()))
 }
 
 /// The media measure's shape of a cut at the start.
@@ -394,15 +438,17 @@ fn admits(w: &WaiverScope, shape: Option<MediaShape>) -> bool {
     }
 }
 
-/// Whether `w` covers `finding`, charged to `party`, of `shape` when it is a
-/// media finding: the rule matches, the kind and stream (when scoped) are
-/// the finding's, the position (when scoped) is the offending entry, and the
-/// party is the one the waiver names — or, for a party-less waiver, a
-/// simulated party.
+/// Whether `w` covers `finding`, charged to `party`, whose offending message
+/// is `offending`, of `shape` when it is a media finding: the rule matches,
+/// the kind and stream (when scoped) are the finding's, the position (when
+/// scoped) is the offending entry, the method (when scoped) is the one the
+/// offending message's CSeq names, and the party is the one the waiver names
+/// — or, for a party-less waiver, a simulated party.
 fn covers(
     w: &WaiverScope,
     finding: &RfcFinding,
     party: Option<&str>,
+    offending: Option<&RecordedSipEntry>,
     attr: &Attribution,
     shape: Option<MediaShape>,
 ) -> bool {
@@ -411,6 +457,11 @@ fn covers(
     }
     if let Some(pos) = w.position {
         if finding.offending != Some(pos) {
+            return false;
+        }
+    }
+    if let Some(method) = &w.method {
+        if offending.and_then(RecordedSipEntry::cseq_method).as_ref() != Some(method) {
             return false;
         }
     }
@@ -467,9 +518,10 @@ fn waive(
             continue;
         }
         let shape = shapes.get(i).copied();
+        let offending = offending_entry(f, entries);
         let mut waived = false;
         for w in waivers {
-            if covers(&w.scope, f, party.as_deref(), attr, shape) {
+            if covers(&w.scope, f, party.as_deref(), offending, attr, shape) {
                 w.used.set(true);
                 waived = true;
             }

@@ -105,6 +105,9 @@ const BASELINE_CELL_COLUMNS = [
 /** The case-result columns every cell view carries, read off `cr`: the source fault beside a main error included. */
 const CELL_COLUMNS = [...BASELINE_CELL_COLUMNS, "error_source"] as const
 
+/** The cell columns with the headers a main error groups under: what a migration restating the views from `26_error_headers` on carries. */
+const HEADER_CELL_COLUMNS = [...CELL_COLUMNS, "error_headers"] as const
+
 const listed = (alias: string, columns: ReadonlyArray<string>): string =>
   columns.map((column) => `${alias}.${column}`).join(", ")
 
@@ -1087,15 +1090,80 @@ const ingestFailureKind = Effect.gen(function*() {
 export const INGEST_FAILURE_KIND = "23_ingest_failure_kind"
 
 /**
+ * A verification line may answer `not-checked`: its lane declares it does
+ * not make the check. Such a line never decides its cell, in `cell_statuses`
+ * as in `Verification.finalStatusOf`.
+ */
+const notChecked = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  yield* sql`ALTER TABLE verifications DROP CONSTRAINT verifications_answer_check`
+  yield* sql`
+    ALTER TABLE verifications ADD CONSTRAINT verifications_answer_check
+      CHECK (answer IN ('pass', 'fail', 'not-checkable', 'pending', 'not-checked'))
+  `
+  yield* sql`
+    CREATE OR REPLACE VIEW cell_statuses AS
+    SELECT run_id, case_id,
+           CASE
+             WHEN bool_or(answer = 'fail') FILTER (WHERE deciding) THEN
+               CASE WHEN bool_or(answer = 'pending') FILTER (WHERE deciding) THEN 'fail, still verifying' ELSE 'fail' END
+             WHEN bool_or(answer = 'pending') FILTER (WHERE deciding) THEN 'ok so far'
+             WHEN bool_or(answer = 'not-checkable') FILTER (WHERE deciding) THEN 'unverified'
+             WHEN bool_and(NOT deciding) THEN 'unverified'
+             ELSE 'pass'
+           END AS status
+    FROM (SELECT run_id, case_id, answer, NOT informative AND NOT waived AND answer <> 'not-checked' AS deciding
+          FROM verifications WHERE scope = 'cell') lines
+    GROUP BY run_id, case_id
+  `
+})
+
+/** The key of the migration that admits the `not-checked` answer. */
+export const NOT_CHECKED = "24_not_checked"
+
+/**
+ * Each foreign key of `verifications` and `attachments` leads a plain index: a
+ * cascade's lookup names no `scope`, so the partial `*_cell/batch/job_idx`
+ * indexes cannot serve it.
+ */
+const partialForeignKeyIndexes = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  yield* sql`CREATE INDEX IF NOT EXISTS verifications_fk_case_idx ON verifications (run_id, case_id)`
+  yield* sql`CREATE INDEX IF NOT EXISTS attachments_fk_case_idx ON attachments (run_id, case_id)`
+  yield* sql`CREATE INDEX IF NOT EXISTS verifications_fk_job_idx ON verifications (job_id)`
+  yield* sql`CREATE INDEX IF NOT EXISTS verifications_fk_batch_idx ON verifications (batch_id)`
+  yield* sql`CREATE INDEX IF NOT EXISTS attachments_fk_batch_idx ON attachments (batch_id)`
+})
+
+/** The key of the migration that leads each foreign key of `verifications` and `attachments` with a plain index. */
+export const PARTIAL_FOREIGN_KEY_INDEXES = "25_partial_foreign_key_indexes"
+
+/**
+ * A case result names the headers its main error groups under
+ * (`MainError.headers`); null where the main error names none.
+ */
+const errorHeaders = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  yield* sql`ALTER TABLE case_results ADD COLUMN IF NOT EXISTS error_headers text[]`
+  yield* viewsOf(HEADER_CELL_COLUMNS)
+})
+
+/** The key of the migration that stores the headers a main error groups under. */
+export const ERROR_HEADERS = "26_error_headers"
+
+/**
  * A verification line's third mark, `stated` (`@sip/contracts`
  * `Verification`): a failure the lane states as a difference of its system,
- * which decides nothing; `cell_statuses` reads a cell whose deciding lines
- * all pass beside one as `pass, with stated differences`.
+ * which decides nothing, as a `not-checked` line decides nothing;
+ * `cell_statuses` reads a cell whose deciding lines all pass beside a stated
+ * one as `pass, with stated differences`. The column is added where it is
+ * missing: a store that ran this migration under its earlier number
+ * ({@link RENUMBERED}) holds it already, with its lines.
  */
 const statedLines = Effect.gen(function*() {
   const sql = yield* SqlClient
   yield* sql`
-    ALTER TABLE verifications ADD COLUMN stated boolean NOT NULL DEFAULT false
+    ALTER TABLE verifications ADD COLUMN IF NOT EXISTS stated boolean NOT NULL DEFAULT false
       CHECK (NOT stated OR answer = 'fail')
   `
   yield* sql`
@@ -1110,14 +1178,24 @@ const statedLines = Effect.gen(function*() {
              WHEN bool_or(stated) THEN 'pass, with stated differences'
              ELSE 'pass'
            END AS status
-    FROM (SELECT run_id, case_id, answer, stated, NOT informative AND NOT waived AND NOT stated AS deciding
+    FROM (SELECT run_id, case_id, answer, stated,
+                 NOT informative AND NOT waived AND NOT stated AND answer <> 'not-checked' AS deciding
           FROM verifications WHERE scope = 'cell') lines
     GROUP BY run_id, case_id
   `
 })
 
 /** The key of the migration that marks a line a stated difference. */
-export const STATED_LINES = "24_stated_lines"
+export const STATED_LINES = "27_stated_lines"
+
+/**
+ * The migrations a branch of the store numbered otherwise before they took
+ * their number here, by the key a store that ran them records: their earlier
+ * key to their key here (`schema-state.ts` `renumberingOf`).
+ */
+export const RENUMBERED: Readonly<Record<string, string>> = {
+  "24_stated_lines": STATED_LINES
+}
 
 /**
  * The migration record, static so `tsx` and a bundler both resolve it: the
@@ -1147,6 +1225,9 @@ export const record: Record<string, Effect.Effect<void, unknown, SqlClient>> = {
   [DIRTY_RUNS_CURRENT]: dirtyRunsCurrent,
   [FOREIGN_KEY_INDEXES]: foreignKeyIndexes,
   [INGEST_FAILURE_KIND]: ingestFailureKind,
+  [NOT_CHECKED]: notChecked,
+  [PARTIAL_FOREIGN_KEY_INDEXES]: partialForeignKeyIndexes,
+  [ERROR_HEADERS]: errorHeaders,
   [STATED_LINES]: statedLines
 }
 

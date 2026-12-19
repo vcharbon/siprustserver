@@ -9,13 +9,14 @@ use std::net::SocketAddr;
 use rfc_rules::loss::Explanation;
 use sip_message::SipRequest;
 
-use super::{DialogId, DialogTable, StampedBye};
+use super::{DialogId, DialogTable, StampedEnd};
 use crate::dialogs::dialog_end::DialogEnd;
 use crate::dialogs::verdict::VerdictKind;
 
 impl DialogTable {
     /// The loss explanation of `request`, taken from `sender`, on a dialog
-    /// `end` ended, with the BYE that ended it where the table stamped it
+    /// `end` ended, with the BYE or the final that ended it where the table
+    /// stamped it
     /// ([`LossVantage::ended_dialog`]); `None` with no vantage.
     ///
     /// [`LossVantage::ended_dialog`]: crate::dialogs::LossVantage::ended_dialog
@@ -23,7 +24,7 @@ impl DialogTable {
         &self,
         request: &SipRequest,
         sender: SocketAddr,
-        end: Option<(DialogEnd, Option<StampedBye>)>,
+        end: Option<(DialogEnd, Option<StampedEnd>)>,
     ) -> Option<Explanation> {
         let (losses, end) = (self.losses.as_ref()?, end?);
         Some(losses.ended_dialog(request, sender, end))

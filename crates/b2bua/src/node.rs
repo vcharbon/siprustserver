@@ -170,7 +170,7 @@ impl B2buaCore {
 
     /// Like [`spawn_with_overload`](Self::spawn_with_overload), the worker
     /// serving each of `config.homes` on the endpoint `endpoints` holds at its
-    /// place (ADR-0077). Refused, nothing spawned, when the homes fail
+    /// place (ADR-0080). Refused, nothing spawned, when the homes fail
     /// [`B2buaConfig::validate_homes`](crate::config::B2buaConfig::validate_homes),
     /// when `deps` wires replication to a worker of several homes, when
     /// `endpoints` does not hold one endpoint per home, or, with several

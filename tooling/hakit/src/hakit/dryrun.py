@@ -69,6 +69,8 @@ class SimulatedLab:
             return ProcResult(0, NODES, "")
         if "create" in a and "-f" in a and "--raw" not in a:
             doc = as_obj(json.loads(Path(a[a.index("-f") + 1]).read_text()))
+            if doc.get("kind") != "Pod":
+                return ProcResult(0, "", "")
             meta = as_obj(doc["metadata"])
             name = str(meta["name"])
             self.pods[name] = str(as_obj(meta["labels"])["hakit-stream"])

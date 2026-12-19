@@ -5,8 +5,8 @@
  * page counts here.
  *
  * A query has a SCOPE (which rows are on the queue at all), a capture
- * substring, and six CHIP GROUPS — the rule, the expected message, the
- * refusal, the outcome, the feature, the source fault. The source fault is
+ * substring, and seven CHIP GROUPS — the rule, the expected message, the
+ * refusal, the outcome, the feature, the source fault, the failing header. The source fault is
  * information beside the outcome: a call answers to its rule passed or failed,
  * and it moves no outcome count. Each takes one INCLUDE (the row must answer to the
  * value) and any number of EXCLUDES (a row answering to any of them is
@@ -16,7 +16,7 @@
  * one include never zeroes the others. An excluded value's own chip answers
  * "how many calls does this exclusion hide": its count is taken with that one
  * exclusion lifted, the others still applied. A call refused under several
- * reasons, or carrying several features, counts under, answers to, and is
+ * reasons, or carrying several features or failing headers, counts under, answers to, and is
  * hidden by, each; so does a case whose main error is another than `bad-body`
  * while it carries a failing body row, under its rule and
  * under `bad-body`.
@@ -35,7 +35,7 @@ export const OUTCOMES = ["refused", "failed", "passed", "skipped"] as const
 export type Outcome = (typeof OUTCOMES)[number]
 
 /** The chip groups: the key an include is named by and an exclusion set is kept under. */
-export const GROUPS = ["rule", "expected", "refusal", "outcome", "feature", "source"] as const
+export const GROUPS = ["rule", "expected", "refusal", "outcome", "feature", "source", "header"] as const
 export type ChipGroup = (typeof GROUPS)[number]
 
 /** Per chip group, the values whose rows are hidden. */
@@ -57,6 +57,8 @@ export interface Query {
   readonly feature?: string | undefined
   /** The rule of the source fault a case carries (`CallRow.sourceFault`), passed or failed. */
   readonly source?: string | undefined
+  /** One header the case's main error lists a failure of (`MainError.headers`), canonical. */
+  readonly header?: string | undefined
   /** The values hidden per chip group; a row answering to any of them is off the queue and out of every count. */
   readonly exclude?: Excludes | undefined
 }
@@ -79,6 +81,8 @@ export interface Group {
   readonly features: ReadonlyArray<string>
   /** The rule of the source fault the case carries; absent where it carries none. */
   readonly source?: string
+  /** The headers the case's main error lists a failure of; absent where it lists none. */
+  readonly headers?: ReadonlyArray<string>
   /** Set where the case carries a body row no rule accepts. */
   readonly badBody?: true
   readonly count: number
@@ -107,6 +111,8 @@ export interface Facets {
   readonly features: ReadonlyArray<Count>
   /** The source faults' rules, passed or failed: information, which no outcome count reads. */
   readonly sources: ReadonlyArray<Count>
+  /** The failing headers; a call counts once under each header its main error lists. */
+  readonly headers: ReadonlyArray<Count>
   /** Distinct captures among the rows the scope, the capture filter and the excludes keep. */
   readonly captures: number
 }
@@ -142,7 +148,8 @@ const valuesOf: Readonly<Record<ChipGroup, (group: Group) => ReadonlyArray<strin
   refusal: (group) => group.reasons,
   outcome: (group) => [group.outcome],
   feature: (group) => group.features,
-  source: (group) => (group.source === undefined ? [] : [group.source])
+  source: (group) => (group.source === undefined ? [] : [group.source]),
+  header: (group) => group.headers ?? []
 }
 
 /** Whether any chip group hides the group: one of its values of that chip group is excluded. */
@@ -228,6 +235,7 @@ export const facets = (groups: ReadonlyArray<Group>, query: Query): Chips => {
     refusals: chip("refusal", valuesOf.refusal),
     outcomes: chip("outcome", valuesOf.outcome, byOutcome),
     features: chip("feature", valuesOf.feature),
-    sources: chip("source", valuesOf.source)
+    sources: chip("source", valuesOf.source),
+    headers: chip("header", valuesOf.header)
   }
 }

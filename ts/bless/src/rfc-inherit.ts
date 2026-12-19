@@ -15,14 +15,22 @@
  *    already wrote that finding, with `actor` naming the endpoint;
  * 2. the two findings state the same offending CONTENT, once the transaction
  *    identity the two legs necessarily differ in is erased ({@link contentOf});
- * 3. the SUT's datagram the charge pins (Call-ID, and the CSeq, top-Via branch
- *    and status where the detail states them) is what an actor put on the wire
- *    first — one of two arms: it carries a body BYTE FOR BYTE as an actor
- *    handed it over ({@link carriesAPeersBody}), or it is a bodiless response
- *    restating the one the actor's own finding pins, emitted no later than the
- *    SUT's on the run clock ({@link relaysAPeersResponse}).
+ * 3. the SUT's datagram the charge names as its offending message (the
+ *    finding's `offending_message`: leg and `seq`) is what an actor put on the
+ *    wire first, within the SUT's own transaction — one of two arms: it carries
+ *    a body BYTE FOR BYTE as an actor handed it over, but for an `o=` line the
+ *    SUT re-originates on its own leg (RFC 3264 §8) and the order of the `a=`
+ *    lines within one section ({@link carriesAPeersBody}), or it is a bodiless
+ *    response relaying the offending message of the actor's own finding
+ *    ({@link relaysAPeersResponse}). A charge that names no offending message
+ *    the recording holds stays charged on both arms.
  *
- * A rule that fires on the SUT and nowhere on an actor stays gating, and so
+ * A charge whose cause sits on the other leg with no finding of the same words
+ * is inherited on the recording alone, rule by rule (`./rfc-inherit-legs.ts`):
+ * an unPRACKed reliable provisional whose relay the caller never PRACKed, a
+ * failure final under the tag mapped from the callee's final.
+ *
+ * Any other rule that fires on the SUT and nowhere on an actor stays gating, and so
  * does one whose offending content the SUT composed itself — which is what
  * keeps a relay answerable for the bodies and responses it does author. The
  * severity drops from gating to recorded; nothing is waived and no finding is
@@ -35,10 +43,13 @@
  * (`crates/pivot-replay/src/cancellation.rs`): wherever the capture shows the reference
  * carrying the violation too, whatever bytes ours sends. Such a finding arrives here
  * non-gating, in {@link Ruling.relayed}. This ruling answers what no document states,
- * and only on bytes ours carried unchanged: a re-serialized or rebooked body stays charged.
+ * and only on lines ours carried unchanged ({@link carriedBodyOf}): a body with any line
+ * other than `o=` re-serialized or rebooked, or moved across sections, stays charged.
  */
 import type { Bundle } from "@sip/contracts"
 import { Wire } from "@sip/contracts"
+import { type RecordedSip, recordedSipsOf } from "./recorded-sip.js"
+import { carriedFromTheOtherLeg } from "./rfc-inherit-legs.js"
 
 /** The token a cell whose charges are all a peer's own carries. */
 export const RFC_INHERITED = "rfc-violation-inherited-from-a-peer"
@@ -112,6 +123,29 @@ const bodyOf = (m: Bundle.RecordedMessage): string => {
   return body.length === 0 ? "" : Wire.base64Of(body)
 }
 
+/**
+ * The body as the carried-body arm compares it, each line byte for byte (one
+ * character per byte, its terminator included), section by section: the
+ * session level, then each `m=` section in its order. An SDP `o=` line, which
+ * a B2BUA re-originates on its own leg (RFC 3264 §8), is left out; a
+ * section's `a=` lines compare in any order, every other line in its order.
+ */
+const carriedBodyOf = (m: Bundle.RecordedMessage): string => {
+  const sections: Array<{ readonly lines: Array<string>; readonly attributes: Array<string> }> = []
+  let section = { lines: new Array<string>(), attributes: new Array<string>() }
+  sections.push(section)
+  for (const line of Wire.latin1Of(Wire.headBodyOf(m).body).split(/(?<=\n)/)) {
+    if (line.startsWith("o=")) continue
+    if (line.startsWith("m=")) {
+      section = { lines: [], attributes: [] }
+      sections.push(section)
+    }
+    const into = line.startsWith("a=") ? section.attributes : section.lines
+    into.push(line)
+  }
+  return sections.map((s) => [...s.lines, ...s.attributes.sort()].join("")).join("")
+}
+
 /** The datagram's head as text; an opaque line's reads one character per byte. */
 const headOf = (m: Bundle.RecordedMessage): string => Wire.headBodyOf(m).head
 
@@ -131,117 +165,128 @@ const statusOf = (m: Bundle.RecordedMessage): string | undefined => /^SIP\/2\.0 
 /** The method a datagram's CSeq names, or `undefined` where it has none. */
 const methodOf = (m: Bundle.RecordedMessage): string | undefined => headerOf(m, "CSeq")?.split(/\s+/)[1]
 
-/** The branch parameter of a datagram's top Via, or `undefined` where it has none. */
-const branchOf = (m: Bundle.RecordedMessage): string | undefined =>
-  /(?:^|;)branch=([^;\s,]+)/.exec(headerOf(m, "Via") ?? "")?.[1]
+/** A recorded datagram with the leg whose recording holds it (`recording/<leg>.jsonl`). */
+export type LegMessage = Bundle.RecordedMessage & { readonly leg: string }
 
 /**
- * The datagram a finding pins: its Call-ID always, and the CSeq number, top-Via
- * branch and status code where the rule's detail states them.
+ * The datagram a finding names as its offending message, read as its first
+ * emission: a retransmission (`repeat_of`) stands for the original it repeats,
+ * so the SUT's original is never ordered by its own repeat. `undefined` where
+ * the finding names none the recording holds.
  */
-interface Pin {
-  readonly callId: string
-  readonly cseq?: string
-  readonly branch?: string
-  readonly status?: string
+const offendingOf = (finding: Bundle.RfcFinding, recording: ReadonlyArray<LegMessage>): LegMessage | undefined => {
+  const at = finding.offending_message
+  if (at === undefined) return undefined
+  const on = (seq: number) => recording.find((m) => m.leg === at.leg && m.seq === seq)
+  const named = on(at.seq)
+  return named?.repeat_of === undefined ? named : on(named.repeat_of)
 }
 
-/** The datagram a finding pins, or `undefined` where the rule names no call. */
-const pinOf = (detail: string): Pin | undefined => {
-  const callId = /callId ([^\s,)]+)/.exec(detail)?.[1]
-  if (callId === undefined) return undefined
-  return {
-    callId,
-    cseq: /CSeq (\d+)/.exec(detail)?.[1],
-    branch: BRANCH.exec(detail)?.[1],
-    status: /\bsent (\d{3}) response/i.exec(detail)?.[1]
-  }
-}
-
-/** Whether a recorded datagram is the one a pin names: every stated part equal. */
-const pinned = (m: Bundle.RecordedMessage, pin: Pin): boolean =>
-  headerOf(m, "Call-ID") === pin.callId &&
-  (pin.cseq === undefined || headerOf(m, "CSeq")?.split(/\s+/)[0] === pin.cseq) &&
-  (pin.branch === undefined || branchOf(m) === pin.branch) &&
-  (pin.status === undefined || statusOf(m) === pin.status)
+/** A datagram's CSeq, number and method, its whitespace collapsed; `undefined` where it has none. */
+const cseqOf = (m: Bundle.RecordedMessage): string | undefined => headerOf(m, "CSeq")?.split(/\s+/).join(" ")
 
 /**
- * Whether the SUT's datagram this charge pins carries a body an actor had
- * already put on the wire unchanged.
+ * The request a response answers: the first emission on the response's own
+ * leg, sent the other way, of the same Call-ID and CSeq, no later than the
+ * response. `undefined` where `m` is a request or its leg holds no such request.
+ */
+const requestOf = (m: LegMessage, recording: ReadonlyArray<LegMessage>): LegMessage | undefined => {
+  if (statusOf(m) === undefined) return undefined
+  const callId = headerOf(m, "Call-ID")
+  const cseq = cseqOf(m)
+  return recording.find((r) =>
+    r.leg === m.leg &&
+    r.dir !== m.dir &&
+    r.repeat_of === undefined &&
+    r.at_us <= m.at_us &&
+    statusOf(r) === undefined &&
+    headerOf(r, "Call-ID") === callId &&
+    cseqOf(r) === cseq
+  )
+}
+
+/**
+ * Whether the SUT's datagram this charge names carries a body an actor had
+ * already put on the wire unchanged but for its `o=` line and the order of its
+ * `a=` lines within a section ({@link carriedBodyOf}), within the SUT's
+ * transaction: emitted no earlier than the request the SUT's response answers
+ * on its own leg, and no later than the SUT's datagram. A body an actor sent
+ * before that request is one the SUT kept, not one it relayed; a response
+ * whose request its leg does not hold carries nothing inherited.
  *
  * `dir` is the leg actor's vantage: `out` is what the actor emitted, `in` what
  * reached it — the SUT's own output. An empty body evidences nothing and is
  * never a match.
  */
-const carriesAPeersBody = (
-  finding: Bundle.RfcFinding,
-  recording: ReadonlyArray<Bundle.RecordedMessage>
-): boolean => {
-  const pin = pinOf(finding.detail)
-  if (pin === undefined) return false
-  const peers = new Set(
-    recording.filter((m) => m.dir === "out").map((m) => bodyOf(m)).filter((b) => b !== "")
+const carriesAPeersBody = (finding: Bundle.RfcFinding, recording: ReadonlyArray<LegMessage>): boolean => {
+  const sut = offendingOf(finding, recording)
+  if (sut === undefined || sut.dir !== "in" || bodyOf(sut) === "") return false
+  const answers = statusOf(sut) !== undefined
+  const asked = answers ? requestOf(sut, recording) : undefined
+  if (answers && asked === undefined) return false
+  const since = asked?.at_us ?? -Infinity
+  const body = carriedBodyOf(sut)
+  return recording.some((m) =>
+    m.dir === "out" && m.at_us >= since && m.at_us <= sut.at_us && bodyOf(m) !== "" && carriedBodyOf(m) === body
   )
-  return recording.some((m) => {
-    if (m.dir !== "in" || !pinned(m, pin)) return false
-    const body = bodyOf(m)
-    return body !== "" && peers.has(body)
-  })
 }
 
 /**
- * Whether the SUT's datagram this charge pins is a bodiless RESPONSE restating
- * one an actor emitted before it: the datagram one of the actor's same-content
- * findings (`committed`) pins, `out`, bodiless, same status code and CSeq
- * method, on another Call-ID, and no later on the run clock. Both datagrams
- * are read as first emissions: a retransmission (`repeat_of`) never stands for
- * either side, or the SUT's original would be ordered against its own repeat.
+ * Whether the SUT's datagram this charge names is a bodiless RESPONSE
+ * relaying one an actor emitted: the offending message of one of the actor's
+ * same-content findings (`committed`), `out`, bodiless, same status code and
+ * CSeq method, on another Call-ID, answering a request the SUT sent no earlier
+ * than the request its own response answers, and emitted no later than the
+ * SUT's response. A 100 (Trying) is hop by hop (RFC 3261 §16.7) and never
+ * relayed.
  *
- * The order is the guard: a response the SUT composes itself has no earlier
- * peer response to inherit from, and a peer response after the SUT's proves
- * nothing about what the SUT relayed. Equal clocks read as relayed — `at_us`
- * is coarser than a relay, and with both sides pinned to their own transaction
- * the same tick is the relay, not a coincidence.
+ * The order is the guard: a response the SUT composes itself has no peer
+ * response inside its transaction to inherit from, and a peer response after
+ * the SUT's proves nothing about what the SUT relayed. Equal clocks read as
+ * relayed — `at_us` is coarser than a relay, and with both sides named by
+ * their own finding the same tick is the relay, not a coincidence.
  */
 const relaysAPeersResponse = (
   finding: Bundle.RfcFinding,
   committed: ReadonlyArray<Bundle.RfcFinding>,
-  recording: ReadonlyArray<Bundle.RecordedMessage>
+  recording: ReadonlyArray<LegMessage>
 ): boolean => {
-  const pin = pinOf(finding.detail)
-  if (pin === undefined) return false
-  const peerPins = committed.map((f) => pinOf(f.detail)).filter((p): p is Pin => p !== undefined)
-  const first = recording.filter((m) => m.repeat_of === undefined)
-  return first.some((sut) => {
-    if (sut.dir !== "in" || !pinned(sut, pin) || bodyOf(sut) !== "") return false
-    const status = statusOf(sut)
-    const method = methodOf(sut)
-    if (status === undefined || method === undefined) return false
-    return first.some(
-      (peer) =>
-        peer.dir === "out" &&
-        peer.at_us <= sut.at_us &&
-        bodyOf(peer) === "" &&
-        statusOf(peer) === status &&
-        methodOf(peer) === method &&
-        headerOf(peer, "Call-ID") !== pin.callId &&
-        peerPins.some((p) => pinned(peer, p))
-    )
+  const sut = offendingOf(finding, recording)
+  if (sut === undefined || sut.dir !== "in" || bodyOf(sut) !== "") return false
+  const status = statusOf(sut)
+  const method = methodOf(sut)
+  if (status === undefined || status === "100" || method === undefined) return false
+  const asked = requestOf(sut, recording)
+  if (asked === undefined) return false
+  const callId = headerOf(sut, "Call-ID")
+  return committed.some((f) => {
+    const peer = offendingOf(f, recording)
+    if (peer === undefined) return false
+    const relayed = requestOf(peer, recording)
+    return relayed !== undefined &&
+      relayed.at_us >= asked.at_us &&
+      peer.dir === "out" &&
+      peer.at_us <= sut.at_us &&
+      bodyOf(peer) === "" &&
+      statusOf(peer) === status &&
+      methodOf(peer) === method &&
+      headerOf(peer, "Call-ID") !== callId
   })
 }
 
 /**
  * The run's own reading of its gating charges. `findings` is the WHOLE audit —
- * the peer findings it holds are the evidence — and `recording` the run's
- * merged per-leg messages.
+ * the peer findings it holds are the evidence — and `recording` every leg's
+ * messages, each with its leg.
  */
 export const ruling = (
   findings: ReadonlyArray<Bundle.RfcFinding>,
-  recording: ReadonlyArray<Bundle.RecordedMessage>
+  recording: ReadonlyArray<LegMessage>
 ): Ruling => {
   const peers = findings.filter((f) => f.actor !== undefined)
   const inherited: Array<Bundle.RfcFinding> = []
   const charged: Array<Bundle.RfcFinding> = []
+  let sips: ReadonlyArray<RecordedSip> | undefined
   for (const finding of findings.filter((f) => f.gating)) {
     if (finding.actor !== undefined) {
       charged.push(finding)
@@ -251,8 +296,9 @@ export const ruling = (
     const committed = peers.filter(
       (f) => f.rule === finding.rule && contentOf(f.detail, f.charged) === content
     )
-    const relayed = committed.length > 0 &&
-      (carriesAPeersBody(finding, recording) || relaysAPeersResponse(finding, committed, recording))
+    const relayed = (committed.length > 0 &&
+      (carriesAPeersBody(finding, recording) || relaysAPeersResponse(finding, committed, recording))) ||
+      carriedFromTheOtherLeg(finding, sips ??= recordedSipsOf(recording))
     if (relayed) inherited.push(finding)
     else charged.push(finding)
   }

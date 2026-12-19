@@ -11,7 +11,7 @@
 //! the node cannot tell whether her 100 left, and a caller that heard none
 //! may have been failed over already; one inside it sends her a 100 before it
 //! asks. A re-ask on a node that does not hold the generation the call pinned
-//! asks nothing either: the bare 503, counted (ADR-0073 §6). The
+//! asks nothing either: the bare 503, counted (ADR-0076 §6). The
 //! route's admit is numbered above every change the call reserved before, the
 //! counter having moved to its next epoch on the restore, so the limiter
 //! checks it net of what the key holds and counts the call once. A call whose

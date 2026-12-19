@@ -1,4 +1,4 @@
-//! Calls through one node of two homes (ADR-0077), each home facing a
+//! Calls through one node of two homes (ADR-0080), each home facing a
 //! network of its own: north (192.0.2.0/24) and south (198.51.100.0/24).
 //! Every scenario ends on the leak check ([`b2bua_harness::home_leaks`]).
 

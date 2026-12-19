@@ -1,6 +1,6 @@
 //! **The notes of a takeover copy's end deferred to its primary reach the
 //! node's sink.** The rewrite point of the workers' configuration notes every
-//! message it is handed (ADR-0075). The callee rings; behind a two-plane
+//! message it is handed (ADR-0078). The callee rings; behind a two-plane
 //! partition (ADR-0014) the primary is cut off the signalling plane and its
 //! replication streams, and the proxy reads it dead, while it runs on, a
 //! member of the set. The callee refuses the call: the backup's takeover copy

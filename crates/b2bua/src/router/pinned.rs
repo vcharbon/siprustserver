@@ -1,11 +1,11 @@
-//! The configuration a turn of a call reads (ADR-0073 §5): the whole
+//! The configuration a turn of a call reads (ADR-0076 §5): the whole
 //! configuration of the generation the call pinned at its creation, as this
 //! node keeps it, on whichever node serves the call; the node's own for a
 //! call that pins none. Its node values are the node's own either way. The
 //! rules read it as `ctx.config` and see nothing of the pin (ADR-0055 §1).
 //!
 //! A call whose pin this node cannot serve it under, [`Missing`], is ended
-//! by the turn that meets it (ADR-0073 §6): this node holds no source, its
+//! by the turn that meets it (ADR-0076 §6): this node holds no source, its
 //! source does not hold the generation, or the slot names none. A call
 //! already terminating reads the generation this node keeps and never has
 //! the source asked again: its ending runs on, under the node's own values
@@ -83,7 +83,7 @@ impl RouterCtx {
 
     /// The configuration a turn's landing pass reads: where the node has a
     /// rewrite point, the one a turn that ends `call` reads, which the point
-    /// is handed (ADR-0075); else the node's, since the pass reads no
+    /// is handed (ADR-0078); else the node's, since the pass reads no
     /// generation value besides.
     pub(crate) fn landing_config_of(&self, call: &Call) -> TurnConfig<'_> {
         if self.config.outbound_rewrite.is_none() {

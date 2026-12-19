@@ -114,6 +114,7 @@ fn b_leg(state: LegState, handle: Option<call::SentRequest>) -> Leg {
         in_session_timer: None,
         messages: Default::default(),
         sdp_session: Default::default(),
+        sdp_facts: Default::default(),
         home: None,
     };
     let dialog_state = match state {
@@ -164,9 +165,11 @@ fn relayed_reinvite(outbound_cseq: i64, cancelled: bool) -> RequestRecord {
         cancel_image: None,
         offered_100rel: false,
         offered: false,
+        offer_crossed: None,
         source_timestamp: None,
         relayed_by: Default::default(),
         author: None,
+        resend_barred: false,
         invite: Some(Default::default()),
     }
 }
@@ -404,6 +407,7 @@ fn a_reinvite_seed_carries_the_ack_of_the_2xx_before_it() {
         call::Repeated::request("ACK"),
     );
     call::helpers::retain_emitted_ack(&mut call, "b-1", retained, 1);
+    call::helpers::retain_ack_branch(&mut call, "b-1", "z9hG4bKack-1", 1);
     let id = call.b_legs[0].dialogs.confirmed().expect("the confirmed dialog").id();
     let reinvite = own_reinvite(2, b_handle(REINVITE_BRANCH, 2));
     call::helpers::open_sent_invite(&mut call, "b-1", &id, reinvite);

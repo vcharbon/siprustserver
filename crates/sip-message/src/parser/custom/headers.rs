@@ -376,29 +376,35 @@ fn gate_refusal(
     None
 }
 
-/// Why the ingress of a next hop would refuse the line `name: value`, if it
+/// Why the ingress of a next hop would refuse the line `name: value`, its
+/// name read as the header `known` (`None`: an extension header), if it
 /// would: longer than `max_length` (the line bound the message meets there)
 /// by the parser's own measure ([`header_line_length`]), or held by a value
-/// gate or the vouched reading of a known header (ADR-0001), each judging the
-/// value as the parser reads it, its SP and HTAB edges trimmed. The check a
-/// writer runs on caller text (`write_check`); the control-byte rule is the
-/// writer's own.
+/// gate or the vouched reading of `known` (ADR-0001), each judging the value
+/// as the parser reads it, its SP and HTAB edges trimmed. The check a writer
+/// runs on caller text (`write_check`); the control-byte rule is the writer's
+/// own.
 ///
 /// [`header_line_length`]: crate::parser::header_line_length
-pub(crate) fn line_refusal(name: &str, value: &str, max_length: usize) -> Option<SipParseError> {
+pub(crate) fn line_refusal(
+    name: &str,
+    known: Option<&HeaderName>,
+    value: &str,
+    max_length: usize,
+) -> Option<SipParseError> {
     let value = crate::whitespace::trim(value);
     let header_len = crate::parser::header_line_length(name, value);
     if header_len > max_length {
-        let header = HeaderName::of(&SipStr::owned(name));
+        let header = known.cloned().unwrap_or_else(|| HeaderName::Other(SipStr::owned(name)));
         let shown = crate::error::reason_text::header(&header);
         return Some(SipParseError::new(format!(
             "Header {shown} length {header_len} exceeds the bound {max_length}"
         )));
     }
-    let known = HeaderName::known(name)?;
+    let known = known?;
     let value = SipStr::owned(value);
-    gate_refusal(&known, &value, &mut Singletons::default(), true)
-        .or_else(|| vouched_reading(&known, &value)?.err())
+    gate_refusal(known, &value, &mut Singletons::default(), true)
+        .or_else(|| vouched_reading(known, &value)?.err())
 }
 
 /// Headers whose RFC 3261 grammar can carry a quoted-string.

@@ -86,7 +86,7 @@ pub fn leg_via(
 }
 
 /// The B2BUA's Via for a message of the leg `leg_id`, sent from the leg's home
-/// `home` and naming its address (ADR-0077); a request that states its facts
+/// `home` and naming its address (ADR-0080); a request that states its facts
 /// carries them, signed, in the via-extension (ADR-0055 §12).
 pub fn leg_via_on(
     (config, home): (&B2buaConfig, Option<&str>),
@@ -134,7 +134,7 @@ pub fn allocate_leg_contact(config: &B2buaConfig, marks: ContactMarks, leg_id: &
 /// The Contact URI of the leg `leg_id` of the call `marks` name, on the
 /// home `home` names, allocated when the leg is created and stored on it
 /// ([`call::Leg::contact`]): it names [`B2buaConfig::contact_address`] behind
-/// the proxy, the home's address standalone (ADR-0077), so every copy of the
+/// the proxy, the home's address standalone (ADR-0080), so every copy of the
 /// call states the same Contact (ADR-0055 §14).
 pub fn allocate_leg_contact_on(
     (config, home): (&B2buaConfig, Option<&str>),

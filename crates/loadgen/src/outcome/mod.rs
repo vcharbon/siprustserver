@@ -6,11 +6,14 @@
 //! - `wire` — the facts, from the call's mux wire tap.
 //! - `record` — the record, from the facts and loadgen's own result.
 //! - `sink` — the file, the VictoriaLogs push and the counters.
+//! - `messages` — the optional per-datagram log beside the records.
 
+pub mod messages;
 pub mod record;
 pub mod sink;
 pub mod wire;
 
+pub use messages::MessageLog;
 pub use record::{build, Produced, RecordMeta};
 pub use sink::{LogsTarget, OutcomeSink};
 pub use wire::{CallWire, WireFacts};

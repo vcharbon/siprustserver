@@ -34,7 +34,7 @@ pub fn parse_header_updates(payload: &serde_json::Value) -> Vec<(String, Option<
 /// The decoded fields of a route-shaped payload.
 pub struct RouteFold {
     pub destination: (String, u16),
-    /// The home `destination.home` names (ADR-0077); `None`, the caller's
+    /// The home `destination.home` names (ADR-0080); `None`, the caller's
     /// leg's.
     pub home: Option<String>,
     pub new_ruri: Option<String>,

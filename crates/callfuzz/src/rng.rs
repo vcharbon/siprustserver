@@ -34,6 +34,17 @@ impl Rng {
     pub fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
         &xs[self.below(xs.len() as u64) as usize]
     }
+
+    /// The stream `word` draws from, forked off this one's state without
+    /// advancing it: each word's draws are independent of every other's.
+    pub fn fork(&self, word: &str) -> Rng {
+        Rng(self.0 ^ stable_hash(word))
+    }
+}
+
+/// FNV-1a of `s`: the same on every platform and run.
+pub fn stable_hash(s: &str) -> u64 {
+    fnv(0, s)
 }
 
 /// FNV-1a of `s`, its offset basis mixed with `seed`.

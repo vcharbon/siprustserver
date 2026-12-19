@@ -89,21 +89,23 @@ impl MuxNetwork {
         self
     }
 
-    /// Whether a client transaction is still open on this call's endpoints
-    /// (final not arrived, Timer B/F not expired). Never without the engine.
-    pub fn client_txn_open(&self) -> bool {
-        self.engines.lock().unwrap().iter().any(|txns| txns.client_open())
+    /// Whether an exchange of this call's endpoints still awaits the SUT: a
+    /// client transaction its final, or a 2xx of theirs its ACK. Never
+    /// without the engine.
+    pub fn awaits_peer(&self) -> bool {
+        self.engines.lock().unwrap().iter().any(|txns| txns.awaits_peer())
     }
 
-    /// Park until every client transaction this call's endpoints have open
-    /// has ended (final received, or Timer B/F), retransmitting meanwhile:
+    /// Park until every exchange of this call's endpoints awaiting the SUT
+    /// has ended (a client transaction's final or Timer B/F, a 2xx's ACK or
+    /// its give-up), retransmitting meanwhile:
     /// what a failed call waits for before its endpoints drop, so its
     /// teardown CANCEL or BYE survives a loss, and what a call whose in-dialog
     /// request awaits its final waits for. Immediate without the engine.
-    pub async fn client_txns_ended(&self) {
+    pub async fn peer_settled(&self) {
         let engines: Vec<Arc<CallTxns>> = self.engines.lock().unwrap().clone();
         for txns in engines {
-            txns.clients_ended().await;
+            txns.peer_settled().await;
         }
     }
 

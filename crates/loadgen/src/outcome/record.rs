@@ -24,12 +24,23 @@ pub struct RecordMeta<'a> {
 
 /// What loadgen states of a call beside its wire facts: the case of its
 /// class ([`CallOutcome::case`], empty for none) and the messages its sides
-/// crossed ([`crate::mux::CallTally::snapshot`]).
+/// crossed ([`crate::mux::CallTally::snapshot`]), the RFC findings of a
+/// failed call's audit, which explain its failure and never change its class,
+/// and the acts its parties drew and never sent
+/// ([`scenario_harness::actor::UNSENT`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Produced<'a> {
     pub case: &'a str,
     pub messages: &'a [(ArrowKey, ArrowStat)],
+    pub beside: &'a [sip_net_testkit::RfcFinding],
+    pub unsent: &'a [String],
 }
+
+/// The `rule` of a step of an answered call that waited in vain.
+pub const STEP_TIMEOUT: &str = "step-timeout";
+
+/// The `rule` of an answered call that failed with its dialog unreleased.
+pub const NEVER_RELEASED: &str = "never-released";
 
 /// The bound on a failure's `detail` text.
 const DETAIL_MAX: usize = 160;
@@ -93,19 +104,12 @@ fn stop_of(outcome: &CallOutcome) -> Stop {
 /// The failures loadgen's result adds to the wire's, at `at_ms`.
 fn result_failures(outcome: &CallOutcome, at_ms: i64, stop: Stop) -> Vec<Value> {
     match outcome {
-        CallOutcome::Panic(m) => vec![failure(at_ms, "generator", Some(format!("panic: {m}")))],
-        CallOutcome::RfcAuditFail(findings) => findings
-            .iter()
-            .take(8)
-            .map(|f| {
-                let charged = f.charged.as_deref().unwrap_or("?");
-                let detail =
-                    format!("{} charged={charged} lane={} :: {}", f.rule, f.lane, f.detail);
-                let mut v = failure(at_ms, "protocol", Some(detail));
-                v["rule"] = json!(f.rule);
-                v
-            })
-            .collect(),
+        CallOutcome::Panic(p) => {
+            let mut v = failure(at_ms, "generator", Some(format!("panic: {}", p.message)));
+            v["rule"] = json!(p.site);
+            vec![v]
+        }
+        CallOutcome::RfcAuditFail(findings) => audit_failures(findings, at_ms, ""),
         CallOutcome::CheckFail(failed) => failed
             .iter()
             .take(8)
@@ -125,6 +129,23 @@ fn result_failures(outcome: &CallOutcome, at_ms: i64, stop: Stop) -> Vec<Value> 
         }
         _ => Vec::new(),
     }
+}
+
+/// At most 8 RFC findings as `protocol` failures naming their rule, each
+/// detail led by `lead`.
+fn audit_failures(findings: &[sip_net_testkit::RfcFinding], at_ms: i64, lead: &str) -> Vec<Value> {
+    findings
+        .iter()
+        .take(8)
+        .map(|f| {
+            let charged = f.charged.as_deref().unwrap_or("?");
+            let detail =
+                format!("{lead}{} charged={charged} lane={} :: {}", f.rule, f.lane, f.detail);
+            let mut v = failure(at_ms, "protocol", Some(detail));
+            v["rule"] = json!(f.rule);
+            v
+        })
+        .collect()
 }
 
 /// A failure of the step `outcome` failed at: the step, the code a wrong
@@ -178,14 +199,19 @@ pub fn build(
             (stop, outcome, failures.is_empty())
         {
             let detail = format!("step {at} timed out: {cause}");
-            failures.push(step_failure(ended_at_ms, "protocol", Some(detail), outcome));
+            let mut v = step_failure(ended_at_ms, "protocol", Some(detail), outcome);
+            v["rule"] = json!(STEP_TIMEOUT);
+            failures.push(v);
         }
         if ending == "failed" && matches!(stop, Stop::Timeout | Stop::WrongStatus) {
             let never = Some("never released".into());
-            failures.push(step_failure(ended_at_ms, "protocol", never, outcome));
+            let mut v = step_failure(ended_at_ms, "protocol", never, outcome);
+            v["rule"] = json!(NEVER_RELEASED);
+            failures.push(v);
         }
         (ending, None, if released { "released" } else { "answered" })
     };
+    failures.extend(audit_failures(produced.beside, ended_at_ms, "audit of the failed call: "));
     let verdict = match outcome {
         CallOutcome::Ok { branch } => format!("ok:{branch}"),
         CallOutcome::Degraded { branch, .. } => format!("degraded:{branch}"),
@@ -216,6 +242,8 @@ pub fn build(
         "received": wire.received.iter().map(received).collect::<Vec<_>>(),
         "legs": legs(wire),
         "messages": messages(produced.messages),
+        "faults": {"lost": wire.lost_copies, "held": wire.held_copies},
+        "unsent": produced.unsent,
         "producer_verdict": verdict,
         "producer_case": case,
     }))
@@ -343,6 +371,9 @@ fn request_failures(
             let mut v = failure(at_ms, "dialog_request", None);
             v["method"] = json!(f.method);
             v["code"] = json!(f.code);
+            if let Some(body) = f.body {
+                v["body"] = json!(format!("{body:016x}"));
+            }
             v
         })
         .collect()

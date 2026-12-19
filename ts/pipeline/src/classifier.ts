@@ -18,6 +18,7 @@ import type { Confrontation, Pivot } from "@sip/contracts"
 import * as Context from "effect/Context"
 import * as Layer from "effect/Layer"
 import type { Probe } from "./probe.js"
+import type { RAck } from "./reliability.js"
 
 /** Case-wide facts a rule may gate on, read once off the pivot. */
 export interface CaseContext {
@@ -155,12 +156,6 @@ export interface RunShape {
   /** Legs carrying a BYE the SYSTEM sent — legs it tore down itself. */
   readonly legsTornDownBySystem: number
   /**
-   * By leg, the `RSeq` of every reliable provisional the leg's scripted actor
-   * sent, in run order (RFC 3262 §7.1): the numbers a PRACK on that leg can
-   * acknowledge. A leg that sent none has no entry.
-   */
-  readonly sentRSeqs: ReadonlyMap<string, ReadonlyArray<number>>
-  /**
    * By leg, the headers of the dialog-creating INVITE the recording holds on
    * that leg, either direction, as it crossed the wire: the address a dialog's
    * later requests restate (RFC 3261 §12.2.1.1) and the set its re-INVITEs
@@ -199,11 +194,7 @@ export interface Reception {
   readonly cseqMethod: string
   /** The CSeq number as the run's wire carried it; absent where the datagram states none readable. */
   readonly cseq?: number
-  /**
-   * The instant the leg's actor recorded it, in µs from the start of the run:
-   * one clock across every leg of the run (`at_us`); absent where a reader
-   * states none.
-   */
+  /** When the recording put it on the wire, in microseconds from the run's start: orders it against the other direction. */
   readonly atUs?: number
   /** The Subscription-State's state token, lowercased (RFC 6665 §8.2.3), where it carries one. */
   readonly subscriptionState?: string
@@ -215,6 +206,16 @@ export interface Reception {
   readonly from?: string
   /** Every Record-Route value it carries, in header order (RFC 3261 §20.30); absent where it carries none. */
   readonly recordRoute?: ReadonlyArray<string>
+  /** The To header's `tag` parameter (RFC 3261 §19.3), which names the dialog it rides; absent where the To carries none. */
+  readonly toTag?: string
+  /** The first Contact value, as written (RFC 3261 §20.10); absent where it carries none. */
+  readonly contact?: string
+  /** Every Reason item it carries, as written, in header order (RFC 3326 §2); absent where it carries none. */
+  readonly reason?: ReadonlyArray<string>
+  /** A reliable provisional's RSeq: on a 101-199 whose Require lists `100rel` (RFC 3262 §3, §7.1); absent on any other datagram. */
+  readonly rseq?: number
+  /** A PRACK's RAck (RFC 3262 §7.2), its method as written; absent on any other datagram and where unreadable. */
+  readonly rack?: RAck
 }
 
 /** What one lane's rule lists say about one probe. */

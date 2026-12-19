@@ -1,7 +1,7 @@
 //! Orphaned client transactions (ADR-0034): a released call's transactions
 //! detached from it, and the obligations they then close on their own — the
-//! ACK of each 2xx, the BYE of a dialog nothing holds, the re-ACK of repeats
-//! on the RFC schedule, counted per dialog (ADR-0063 §1).
+//! ACK of each 2xx, the BYE of a dialog nothing holds and no BYE ended, the
+//! re-ACK of repeats on the RFC schedule, counted per dialog (ADR-0063 §1).
 
 use bytes::Bytes;
 use sip_message::generators::{
@@ -16,6 +16,7 @@ use sip_message::{BuildHeldSdpOptions, Method, SipRequest, SipResponse};
 use call::TxnKind;
 
 use super::home::Homes;
+use super::key::ServerTxnId;
 use super::owner::Owner;
 use super::txn::TxnRef;
 
@@ -49,9 +50,9 @@ impl Owner {
     /// already left — the TU's, or one built here — draws that ACK again, where
     /// it went, and nothing else. A dialog no ACK left for draws one built from
     /// the INVITE ([`Owner::orphan_ack`]), kept for its repeats, and its BYE
-    /// when an initial INVITE opened it and no BYE left on it yet
-    /// ([`Owner::bye_unheld_dialog`]). A new dialog past the remembered ones
-    /// draws a built ACK and no BYE.
+    /// when an initial INVITE opened it and no BYE ended it yet, this side's or
+    /// the peer's ([`Owner::bye_unheld_dialog`]). A new dialog past the
+    /// remembered ones draws a built ACK and no BYE.
     pub(super) async fn release_2xx(&mut self, homes: &Homes, branch: &str, resp: &SipResponse) {
         let Some(t) = self.clients.get_mut(branch) else { return };
         let home = t.home;
@@ -152,6 +153,32 @@ impl Owner {
             if let Some(dialog) = t.dialog(Some(to_tag)) {
                 dialog.cseq = dialog.cseq.max(seq);
                 dialog.byed |= *req.method() == Method::Bye;
+            }
+        }
+    }
+
+    /// When `resp`, the response the server txn `id` sends, is a 2xx to the
+    /// peer's BYE, mark the dialog it ends (§15.1.2) ended on every INVITE
+    /// client txn of the txn's call that opened it: the same Call-ID, this
+    /// side's From-tag `resp`'s To-tag, the peer's To-tag `resp`'s From-tag.
+    /// A 2xx of that dialog repeated after the call's release then draws its
+    /// ACK and no BYE of this side.
+    pub(super) fn note_peer_bye(&mut self, id: ServerTxnId<'_>, resp: &SipResponse) {
+        if !(200..300).contains(&resp.status()) || *resp.cseq().method() != Method::Bye {
+            return;
+        }
+        let (Some(ours), Some(peers)) = (resp.to().tag(), resp.from().tag()) else { return };
+        let call_ref = self.server(id).and_then(|t| t.call_ref.clone());
+        let Some(txns) = call_ref.and_then(|cr| self.txn_index.get(&cr)) else { return };
+        let call_id = resp.call_id().as_str();
+        for branch in txns.every_client() {
+            let Some(t) = self.clients.get_mut(branch).filter(|t| {
+                t.kind == TxnKind::Invite && t.call_id == call_id && t.from_tag == ours
+            }) else {
+                continue;
+            };
+            if let Some(dialog) = t.dialog(Some(peers)) {
+                dialog.byed = true;
             }
         }
     }

@@ -10,13 +10,35 @@ use crate::plan::CompiledStep;
 impl<'a, 'p> Runner<'a, 'p> {
     /// The fork gate for `step`, under whichever §6.1 reading the plan gave its
     /// id: an ANSWERED fork gates on the tag this run minted, an OBSERVED one
-    /// on what the leg has learned so far. Pure either way — binding is
-    /// `deliver`'s, on consumption.
+    /// on what the leg has learned so far, or on any To-tag for a final to an
+    /// INVITE the leg sent ([`Self::settles_a_sent_invite`]). Pure either way —
+    /// binding is `deliver`'s, on consumption.
     pub(super) fn rides_fork(&self, step: &CompiledStep, inbound: &Inbound) -> GateVerdict {
         match self.early.tag_of(step) {
             Some(tag) => gate::rides_early_dialog(step, inbound, Some(tag)),
-            None => gate::rides_observed_fork(step, inbound, &self.learned),
+            None => match gate::rides_observed_fork(step, inbound, &self.learned) {
+                GateVerdict::Rejects(_) if self.settles_a_sent_invite(step, inbound) => {
+                    GateVerdict::Matches
+                }
+                verdict => verdict,
+            },
         }
+    }
+
+    /// Whether `inbound`, the tagged final `step` waits on, answers an INVITE
+    /// `step`'s leg sent: then it rides whatever To-tag it carries. The UAS
+    /// picks the dialog its final settles (RFC 3261 §12.1.1): a 2xx confirms an
+    /// early dialog it rang or opens one under a new tag (§13.2.2.4), and a
+    /// non-2xx ends every early dialog of the INVITE whatever tag it rides
+    /// (§13.2.2.3). A final on a CSeq the leg never sent answers no transaction
+    /// of its own (§17.1.3).
+    fn settles_a_sent_invite(&self, step: &CompiledStep, inbound: &Inbound) -> bool {
+        gate::settles_the_invite(step)
+            && inbound.to_tag.is_some()
+            && self
+                .stacks
+                .get(&step.leg)
+                .is_some_and(|stack| stack.sent_invite_cseqs().any(|cseq| cseq == inbound.cseq))
     }
 
     /// The To-tag of the fork a step names, under whichever §6.1 reading the

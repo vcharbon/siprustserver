@@ -39,7 +39,6 @@ const crossedTeardown: Classifier.CaseContext = {
     messages: 8,
     legs: 2,
     legsTornDownBySystem: 1,
-    sentRSeqs: new Map(),
     openers: new Map(),
     receptions: new Map([["B", [{ status: 200, cseqMethod: "BYE", cseq: 2, atUs: 2_000 }]]]),
     sent: new Map([

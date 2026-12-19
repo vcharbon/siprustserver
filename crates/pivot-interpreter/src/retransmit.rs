@@ -19,33 +19,37 @@
 //!   receives (RFC 3261 §13.2.2.4), so the count is measured against the
 //!   repeats of the final that transaction drew, and [`DrawnAcks`] holds the
 //!   pairing on [`scenario_harness::absorption`]'s own key.
-//! - **Counting.** A repeat's UNIT is the datagram byte-identical to the one the
-//!   step already claimed, on the same leg. Whether a repeat ever reaches the
-//!   transaction user is [`scenario_harness::absorption`]'s call and never
-//!   re-derived here; this module only asks whether a step claimed those bytes
-//!   and how many times they came back.
+//! - **Counting.** A repeat's UNIT is the datagram that is the same message as
+//!   the one the step already claimed, on the same leg: byte for byte but for
+//!   the order between header fields of different names, which RFC 3261
+//!   §7.3.1 makes insignificant ([`sniff::same_message`]). Whether a repeat
+//!   ever reaches the transaction user is [`scenario_harness::absorption`]'s
+//!   call and never re-derived here; this module only asks whether a step
+//!   claimed that message and how many times it came back.
 //! - **Asserting.** A count states how long a ladder is, and WHO says so is the
 //!   pacer's, not the document's. Where our own peer paced it the document is
 //!   the instruction and holds by construction; where the SUT paced it the
 //!   document holds a foreign platform's T1, so the oracle is the RFC —
 //!   [`Repeats::owed`] states the four regimes and the assertion is the same on
-//!   every lane. A lane whose SUT paces differently is a FINDING; where the
-//!   difference is one the project accepts, that is a tolerance and it lives in
-//!   the rule registry, never in here.
+//!   every lane. What the RFC itself leaves open around a ladder's ends (a rung
+//!   racing its closer, a timer firing late, a CANCEL's own transaction) is
+//!   forgiven here, the same on every lane ([`Repeats::mismatches`]). Any other
+//!   difference in how a SUT paces is a FINDING; where the project accepts it,
+//!   that is a tolerance and it lives in the rule registry, never in here.
 
-use std::collections::BTreeMap;
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use pivot_schema::bundle::{Failure, LadderSide, RetransmitNote};
-use scenario_harness::absorption::AckKey;
 use sip_message::sniff;
-use sip_retransmit::{Class, Schedule};
+use sip_retransmit::Schedule;
 
-/// 64·T1 (§17.2.1 Timer H): the transaction envelope, past which no rung is
-/// owed. What the audit COUNTS to — a bound on the walk, distinct from the
-/// give-up a class's schedule carries, which is what a SUT SENDS to.
-const ENVELOPE: Duration = Duration::from_millis(32_000);
+mod drawn;
+mod pacing;
+
+pub use drawn::{DrawnAck, DrawnAcks};
+pub use pacing::schedule_of;
+use pacing::{pacing_of, rungs_within};
+
 /// The two hops between the ladder the emitter RAN and the one this side
 /// measured: `claimed_us` is when our side received the head and `closed_us`
 /// when it sent the closer, so the emitter's own window is one hop wider at each
@@ -55,126 +59,20 @@ const ENVELOPE: Duration = Duration::from_millis(32_000);
 /// one, so 30 ms covers both and nothing else — it forgives ONE rung, and only
 /// one the wire already timestamped.
 const TWO_HOPS: Duration = Duration::from_millis(30);
-/// The rung [`rungs_within`] stops counting at. The envelope is 64·T1 = 32 s
-/// (§6.9) and the slowest ladder inside it caps at T2, so no ladder anyone
-/// counts reaches here; it bounds the walk, it does not shape it.
-const MAX_RUNGS: u32 = 64;
+/// How late an emitter's retransmission timer may fire on a loaded host: a
+/// rung due within this much before the closer we sent may never leave,
+/// because the closer reached the emitter first. One constant for every lane;
+/// the fake clock fires rungs on time, so it changes nothing there.
+const LATE_RUNG_SLACK: Duration = Duration::from_millis(250);
 
-/// The schedule a scripted `send` step paces its ladder by, or why it has
-/// none.
-///
-/// The document's own gaps where it states them (§6.9), one per rung: a
-/// captured platform's ladder need not be the RFC's — an implementation may
-/// configure any T1 (RFC 3261 §17.1.1.1) — and a fraction of T1 of error is
-/// enough to put a reliable provisional's rung on the far side of the PRACK
-/// that ends it, which is a sequence the capture never held. A count longer than the
-/// stated gaps repeats the last one ([`Schedule::exact`]), so a malformed
-/// document paces steadily rather than falling back onto a class it never
-/// chose.
-///
-/// Otherwise the RFC's own schedule for the class the datagram rides
-/// ([`class_of`]). A class that rides no timer of its own is REFUSED by name
-/// rather than paced by a default nobody wrote down (§14): an ACK is re-sent
-/// once per 2xx received, an unreliable provisional at the transaction user's
-/// discretion, a non-INVITE final only on a repeat of its request — except on
-/// an auto ACK step, whose count [`DrawnAcks`] draws from the wire instead of
-/// pacing (§6.3). A document that stated the gaps has answered the objection,
-/// whatever the class.
-pub fn schedule_of(wire: &[u8], measured: &[u64]) -> Result<Schedule, String> {
-    if !measured.is_empty() {
-        let gaps: Vec<Duration> = measured.iter().map(|ms| Duration::from_millis(*ms)).collect();
-        return Ok(Schedule::exact(&gaps, None));
-    }
-    match class_of(wire) {
-        Some(class) => Ok(Schedule::rfc(class)),
-        None => Err(no_timer_of_its_own(wire)),
-    }
-}
-
-/// The retransmission class the RFC puts on whoever emitted `raw`, read off the
-/// datagram alone — the obligation a ladder the SUT paced and this side only
-/// counted is held to. `None` where the class rides no timer of its own and its
-/// repeats are DRAWN by the wire instead: an ACK, an unreliable provisional,
-/// and a non-INVITE final — §17.2.2 re-sends that one only when a
-/// retransmission of the request arrives, so its count is the request's, not a
-/// timer's.
-pub fn class_of(raw: &[u8]) -> Option<Class> {
-    if sniff::is_response(raw) {
-        let status = sniff::resp_status(raw)?;
-        if status < 200 {
-            return sniff::rseq_of(raw).map(|_| Class::ReliableProvisional);
-        }
-        if sniff::cseq_method_label(raw) != "INVITE" {
-            return None;
-        }
-        return Some(if status < 300 { Class::Final2xx } else { Class::InviteServerFinal });
-    }
-    match sniff::req_method(raw)?.as_str() {
-        "ACK" => None,
-        "INVITE" => Some(Class::InviteClient),
-        "CANCEL" => Some(Class::CancelClient),
-        _ => Some(Class::NonInviteClient),
-    }
-}
-
-/// The schedule an EXPECT-side ladder is counted against: the RFC's for the
-/// class the SUT owes, or [`Schedule::once`] where the class rides no timer of
-/// its own — an emitter that owes no rung is not one paced by a default.
-fn pacing_of(raw: &[u8]) -> Schedule {
-    class_of(raw).map_or_else(Schedule::once, Schedule::rfc)
-}
-
-/// Why `raw` has no ladder of its own, in the RFC's words.
-fn no_timer_of_its_own(raw: &[u8]) -> String {
-    if sniff::is_response(raw) {
-        return match sniff::resp_status(raw) {
-            Some(status) if status >= 200 => format!(
-                "a {status} final to a {} retransmits on no timer of its own — RFC 3261 \
-                 §17.2.2 re-sends it only when a retransmission of the request arrives, so \
-                 its count is the request's, never paced; state `retransmit_intervals_ms` \
-                 to pace it as the capture did, or drop `retransmits`",
-                sniff::cseq_method_label(raw)
-            ),
-            Some(status) => format!(
-                "an unreliable {status} provisional retransmits on no timer of its own; \
-                 RFC 3262 §3 paces a RELIABLE one, and this response carries no RSeq"
-            ),
-            None => "a response with no status line rides no ladder".into(),
-        };
-    }
-    match sniff::req_method(raw).as_deref() {
-        Some("ACK") => "an ACK retransmits on no timer of its own — the core sends one per 2xx \
-                        received (RFC 3261 §13.2.2.4), so its count is drawn by an `auto` step \
-                        marking its transaction with `cseq`, never paced"
-            .into(),
-        _ => "a request with no request line rides no ladder".into(),
-    }
-}
-
-/// How many rungs `schedule` puts on the wire inside `dwell`, rung 1 being the
-/// first repeat: every rung whose cumulative wait falls strictly before the
-/// closer that ends the ladder.
-///
-/// Bounded by the transaction envelope: past 64·T1 the transaction is gone
-/// (§17.2.1 Timer H), so a ladder nothing closed inside it stops there rather
-/// than counting rungs nobody owes. A schedule with no such rung — [`Schedule::once`]
-/// — counts none.
-pub fn rungs_within(schedule: &Schedule, dwell: Duration) -> u32 {
-    let bound = dwell.min(ENVELOPE);
-    let mut cumulative = Duration::ZERO;
-    for n in 1..=MAX_RUNGS {
-        let Some(wait) = schedule.interval(n) else {
-            return n - 1;
-        };
-        if wait.is_zero() {
-            return n - 1;
-        }
-        cumulative += wait;
-        if cumulative >= bound {
-            return n - 1;
-        }
-    }
-    MAX_RUNGS
+/// Whether a rung that arrived `gap_us` after the one before it (or the
+/// claim) fired on `wait`: no earlier than [`TWO_HOPS`] before it, what the
+/// two vantages may disagree by, and no later than [`LATE_RUNG_SLACK`] after
+/// it, a timer firing late on a loaded host.
+fn on_its_interval(gap_us: u64, wait: Duration) -> bool {
+    let wait_us = wait.as_micros() as u64;
+    gap_us.saturating_add(TWO_HOPS.as_micros() as u64) >= wait_us
+        && gap_us <= wait_us.saturating_add(LATE_RUNG_SLACK.as_micros() as u64)
 }
 
 /// What ends a ladder, by the class of the datagram that opened it.
@@ -200,8 +98,10 @@ enum Closer {
     /// it does not stop it.
     Final,
     /// A CANCEL: its own final, or the final to the INVITE it names. Once that
-    /// INVITE has its final the CANCEL is moot (§9.1) and its ladder stops
-    /// (ADR-0058 X4), whether or not the CANCEL itself was ever answered.
+    /// INVITE has its final the CANCEL is moot (§9.1) and its ladder may stop
+    /// (ADR-0058 X4), whether or not the CANCEL itself was ever answered. The
+    /// rungs its own Timer E still runs until its final are accepted, never
+    /// owed ([`StepLadder::copies_of_its_own_transaction`]).
     Cancel,
     /// A class whose repeats are drawn by the wire, so nothing this vantage
     /// sees ends a ladder it never paced.
@@ -232,7 +132,7 @@ impl Closer {
 }
 
 /// One step's ladder as the run holds it: what the document declared, what the
-/// run saw, and the bytes a repeat has to match.
+/// run saw, and the message a repeat has to be.
 #[derive(Debug, Clone)]
 struct StepLadder {
     step: String,
@@ -267,6 +167,10 @@ struct StepLadder {
     /// When our side sent the ACK to a 2xx the emitter's BYE had already
     /// closed: the ACK still ends the ladder (RFC 3261 §13.3.1.4).
     acked_us: Option<u64>,
+    /// On a CANCEL ladder, when our side sent the CANCEL's own final: what
+    /// ends its Timer E rungs (RFC 3261 §17.1.2.2), however early the
+    /// INVITE's final closed the window.
+    cancel_final_us: Option<u64>,
     /// The schedule the RFC puts on `claimed`'s emitter ([`pacing_of`]):
     /// its class's, or [`Schedule::once`] where the class rides no timer of its
     /// own and its repeats are drawn.
@@ -375,6 +279,94 @@ impl StepLadder {
         last <= closed.saturating_add(TWO_HOPS.as_micros() as u64)
     }
 
+    /// Whether the only rungs missing from a paced expect-side ladder are those
+    /// due within [`LATE_RUNG_SLACK`] before the closer we sent: the PRACK of
+    /// a reliable provisional, or the final of a non-INVITE request or a
+    /// CANCEL. Copy k is rung k: it arrived no later than [`LATE_RUNG_SLACK`]
+    /// past its due time, which counts from the copy before it (the claim for
+    /// the first), as a timer re-armed at each firing does. A rung missing is
+    /// due from the one before it on the schedule, and only one due inside the
+    /// slack before the closer may be. No copy beyond `owed`.
+    fn missed_only_late_rungs(&self, owed: u32) -> bool {
+        let stopper = matches!(self.closer, Closer::Prack { .. } | Closer::Final | Closer::Cancel);
+        if self.side != LadderSide::Expect
+            || !stopper
+            || !self.paced()
+            || self.closed_by_emitters_bye
+            || self.observed >= owed
+        {
+            return false;
+        }
+        let Some(closed_us) = self.closed_us else { return false };
+        let slack_us = LATE_RUNG_SLACK.as_micros() as u64;
+        let mut previous_us = self.claimed_us;
+        let mut copies = self.repeats_us.iter();
+        for rung in 1..=owed {
+            let Some(wait) = self.pacing.interval(rung) else { return false };
+            let due_us = previous_us.saturating_add(wait.as_micros() as u64);
+            previous_us = match copies.next() {
+                Some(&at_us) if at_us <= due_us.saturating_add(slack_us) => at_us,
+                None if due_us.saturating_add(slack_us) >= closed_us => due_us,
+                Some(_) | None => return false,
+            };
+        }
+        true
+    }
+
+    /// Note our final to a CANCEL ladder's own CANCEL: what ends its Timer E.
+    fn note_our_response(&mut self, status: Option<u16>, cseq_method: &str, at_us: u64) {
+        if status.is_some_and(|status| status >= 200) && cseq_method == "CANCEL" {
+            self.cancel_final_us.get_or_insert(at_us);
+        }
+    }
+
+    /// Whether every copy of an expect-side CANCEL, once more came than
+    /// `owed`, is one its own transaction accounts for, read off when it
+    /// arrived:
+    ///
+    /// - a copy one of our provisionals to the INVITE drew, inside
+    ///   [`TWO_HOPS`] after it, one copy each (`provisionals_us`, those sent
+    ///   from [`TWO_HOPS`] before the claim on, so one crossing the CANCEL
+    ///   counts) — a system may re-send its CANCEL on each, a 100 included;
+    /// - otherwise a Timer E rung (RFC 3261 §17.1.2.2) on its interval from
+    ///   the rung before it, or the claim ([`on_its_interval`]), arriving no
+    ///   later than [`TWO_HOPS`] after the CANCEL's own final (the run's end
+    ///   where none was sent).
+    ///
+    /// A CANCEL on another branch is another message and never counts here.
+    fn copies_of_its_own_transaction(
+        &self,
+        owed: u32,
+        run_end_us: u64,
+        provisionals_us: &[u64],
+    ) -> bool {
+        if self.side != LadderSide::Expect || self.closer != Closer::Cancel || self.observed <= owed
+        {
+            return false;
+        }
+        let hops_us = TWO_HOPS.as_micros() as u64;
+        let end_us = self.cancel_final_us.map_or(run_end_us, |at| at.saturating_add(hops_us));
+        let mut drew = vec![false; provisionals_us.len()];
+        let mut rung = 0;
+        let mut previous_us = self.claimed_us;
+        for &at_us in &self.repeats_us {
+            let drawn_by = provisionals_us.iter().zip(drew.iter_mut()).find(|(&sent_us, used)| {
+                !**used && sent_us < at_us && at_us <= sent_us.saturating_add(hops_us)
+            });
+            if let Some((_, used)) = drawn_by {
+                *used = true;
+                continue;
+            }
+            rung += 1;
+            let Some(wait) = self.pacing.interval(rung) else { return false };
+            if at_us > end_us || !on_its_interval(at_us.saturating_sub(previous_us), wait) {
+                return false;
+            }
+            previous_us = at_us;
+        }
+        true
+    }
+
     /// Whether a 2xx ladder its emitter's own BYE closed ran on past that BYE
     /// on the RFC's ladder. RFC 3261 §13.3.1.4 ends that ladder at the ACK or
     /// 64·T1, never at a BYE, so the emitter may keep it running until our ACK
@@ -408,14 +400,28 @@ impl StepLadder {
 
 /// Every step's retransmission ladder, declared against observed (§6.9).
 ///
-/// A step CLAIMS the datagram it emitted or matched; every later datagram with
-/// those bytes on that leg is a repeat of it. Only a step that DECLARES a count
+/// A step CLAIMS the datagram it emitted or matched; every later datagram on
+/// that leg that is the same message ([`sniff::same_message`]) is a repeat of
+/// it. Only a step that DECLARES a count
 /// counts them: an undeclared repeat stays what it was — recorded evidence the
 /// transaction layer absorbed or the gate refused — because a count nobody
 /// stated is not a count this run may invent.
 #[derive(Debug, Default)]
 pub struct Repeats {
     ladders: Vec<StepLadder>,
+    /// Every provisional to an INVITE our side sent, claimed by a ladder or
+    /// not: each may draw one copy of a CANCEL the system sent for that
+    /// INVITE ([`StepLadder::copies_of_its_own_transaction`]).
+    provisionals: Vec<SentProvisional>,
+}
+
+/// A provisional to an INVITE our side sent, and when.
+#[derive(Debug)]
+struct SentProvisional {
+    leg: String,
+    call_id: Option<String>,
+    cseq: Option<u32>,
+    at_us: u64,
 }
 
 impl Repeats {
@@ -484,6 +490,7 @@ impl Repeats {
             closed_us: None,
             closed_by_emitters_bye: false,
             acked_us: None,
+            cancel_final_us: None,
             pacing: pacing_of(raw),
             repeats_us: Vec::new(),
         });
@@ -492,15 +499,15 @@ impl Repeats {
     /// The step whose declared ladder `raw` belongs to, counting it.
     ///
     /// The most recently claimed match wins, so a leg that carries the same
-    /// bytes twice credits the ladder still running. `None` when no step
-    /// declared a ladder for these bytes — the datagram is then whatever it
+    /// message twice credits the ladder still running. `None` when no step
+    /// declared a ladder for this message — the datagram is then whatever it
     /// already was, and this module says nothing about it.
     pub fn note(&mut self, leg: &str, raw: &[u8], at_us: u64) -> Option<String> {
         let ladder = self
             .ladders
             .iter_mut()
             .rev()
-            .find(|l| l.leg == leg && l.counts() && l.claimed == raw)?;
+            .find(|l| l.leg == leg && l.counts() && sniff::same_message(&l.claimed, raw))?;
         ladder.observed += 1;
         ladder.repeats_us.push(at_us);
         Some(ladder.step.clone())
@@ -519,15 +526,23 @@ impl Repeats {
         let status = sip_message::sniff::resp_status(raw);
         let method = sip_message::sniff::cseq_method_label(raw);
         let req_method = sip_message::sniff::req_method(raw);
+        if status.is_some_and(|s| s < 200) && method == "INVITE" {
+            self.provisionals.push(SentProvisional {
+                leg: leg.to_string(),
+                call_id: sip_message::sniff::call_id(raw),
+                cseq,
+                at_us,
+            });
+        }
         for ladder in self.ladders.iter_mut() {
-            let bye_closed_unacked = ladder.closed_by_emitters_bye && ladder.acked_us.is_none();
-            if ladder.leg != leg
-                || !ladder.counts()
-                || (ladder.closed_us.is_some() && !bye_closed_unacked)
-            {
+            if ladder.leg != leg || !ladder.counts() || !ladder.same_dialog(raw) {
                 continue;
             }
-            if !ladder.same_dialog(raw) {
+            if ladder.closer == Closer::Cancel && is_response && ladder.cseq == cseq {
+                ladder.note_our_response(status, method, at_us);
+            }
+            let bye_closed_unacked = ladder.closed_by_emitters_bye && ladder.acked_us.is_none();
+            if ladder.closed_us.is_some() && !bye_closed_unacked {
                 continue;
             }
             let same_transaction = ladder.cseq == cseq && ladder.cseq_method == method;
@@ -646,6 +661,19 @@ impl Repeats {
             && ack.observed <= ack.declared
     }
 
+    /// When our side sent each provisional to the INVITE the CANCEL ladder
+    /// `cancel` names, from [`TWO_HOPS`] before its claim on: those the system
+    /// received after its CANCEL left, each of which may draw a copy of it.
+    fn provisionals_drawing(&self, cancel: &StepLadder) -> Vec<u64> {
+        let from_us = cancel.claimed_us.saturating_sub(TWO_HOPS.as_micros() as u64);
+        self.provisionals
+            .iter()
+            .filter(|p| p.leg == cancel.leg && p.call_id == cancel.call_id && p.cseq == cancel.cseq)
+            .map(|p| p.at_us)
+            .filter(|&at_us| at_us >= from_us)
+            .collect()
+    }
+
     /// The INVITE final an ACK ladder acknowledges — ours or the SUT's: same
     /// dialog, same transaction, on the same leg. `None` where no step claimed
     /// it, in which case the wire drew nothing this side can count.
@@ -695,14 +723,20 @@ impl Repeats {
     /// What each ladder owes is [`Repeats::owed`]'s call and never a margin:
     /// where the SUT paced it, the oracle is the RFC on every lane, because an
     /// interpreter that knew which stack was behind the socket could no longer
-    /// report that the stack differs. Three things are forgiven, each read off
-    /// the arrivals the wire timestamped: the closer's own boundary
-    /// ([`StepLadder::raced_the_closer`]), a 2xx ladder run on past the
-    /// emitter's own BYE on the RFC's cadence ([`StepLadder::ran_on_past_its_bye`]),
-    /// and the re-ACK of a 2xx copy that crossed the SUT's first ACK
-    /// ([`Repeats::acked_crossing_copies`]). A fourth is the capture's own: a
-    /// re-ACK beyond our copies up to the count the document declares
-    /// ([`Repeats::reproduced_captured_reacks`]).
+    /// report that the stack differs. What is forgiven is read off the
+    /// arrivals the wire timestamped:
+    ///
+    /// - the closer's own boundary ([`StepLadder::raced_the_closer`]);
+    /// - the rungs a late timer had not sent when the closer arrived
+    ///   ([`StepLadder::missed_only_late_rungs`]);
+    /// - a 2xx ladder run on past the emitter's own BYE on the RFC's cadence
+    ///   ([`StepLadder::ran_on_past_its_bye`]);
+    /// - a CANCEL's copies on its own transaction, past the INVITE's final
+    ///   ([`StepLadder::copies_of_its_own_transaction`]);
+    /// - the re-ACK of a 2xx copy that crossed the SUT's first ACK
+    ///   ([`Repeats::acked_crossing_copies`]);
+    /// - the capture's own re-ACKs beyond our copies, up to the count the
+    ///   document declares ([`Repeats::reproduced_captured_reacks`]).
     pub fn mismatches(&self, run_end_us: u64) -> Vec<Failure> {
         (0..self.ladders.len())
             .filter_map(|i| {
@@ -713,7 +747,13 @@ impl Repeats {
                 let expected = self.owed(i, run_end_us)?;
                 if ladder.observed == expected
                     || ladder.raced_the_closer(expected)
+                    || ladder.missed_only_late_rungs(expected)
                     || ladder.ran_on_past_its_bye(expected, run_end_us)
+                    || ladder.copies_of_its_own_transaction(
+                        expected,
+                        run_end_us,
+                        &self.provisionals_drawing(ladder),
+                    )
                     || self.acked_crossing_copies(ladder, expected)
                     || self.reproduced_captured_reacks(ladder, expected)
                 {
@@ -728,62 +768,6 @@ impl Repeats {
                 })
             })
             .collect()
-    }
-}
-
-/// One auto ACK step's emission, held so a later repeat of the final can be
-/// answered with the SAME datagram: one ACK, re-sent, by the UAC core for a
-/// 2xx (RFC 3261 §13.2.2.4) and by the client transaction for a non-2xx
-/// (§17.1.1.2).
-#[derive(Debug, Clone)]
-pub struct DrawnAck {
-    pub step: String,
-    pub leg: String,
-    pub wire: Vec<u8>,
-    pub dst: SocketAddr,
-}
-
-/// The ACK ladders the WIRE draws (§6.3): one ACK per repeat of the 2xx the
-/// step's transaction drew, keyed on the dialog
-/// [`scenario_harness::absorption`]'s own core keys its ACK cache by.
-///
-/// A repeat that arrives while the ACK is still HELD is not lost — the core
-/// owes an ACK for every 2xx it received, so the copies pile up and go out with
-/// the ACK when the hold ends. A repeat that arrives after it copies the
-/// datagram already sent.
-#[derive(Debug, Default)]
-pub struct DrawnAcks {
-    /// Repeats of a final sighted before its ACK went out.
-    owed: BTreeMap<AckKey, u32>,
-    /// The ACK already sent for a confirmed dialog.
-    sent: BTreeMap<AckKey, DrawnAck>,
-}
-
-impl DrawnAcks {
-    pub fn new() -> DrawnAcks {
-        DrawnAcks::default()
-    }
-
-    /// Note the ACK `step` put on the wire for `key`, and answer with the
-    /// number of CATCH-UP copies it owes: one per repeat of the final that
-    /// arrived while the step was held.
-    pub fn sent(&mut self, key: AckKey, ack: DrawnAck) -> u32 {
-        let owed = self.owed.remove(&key).unwrap_or(0);
-        self.sent.insert(key, ack);
-        owed
-    }
-
-    /// A repeat of a 2xx was sighted: the ACK to copy NOW, or `None` when the
-    /// step that owes it has not run yet — in which case the repeat is
-    /// remembered and drawn when it does.
-    pub fn repeat_sighted(&mut self, key: AckKey) -> Option<DrawnAck> {
-        match self.sent.get(&key) {
-            Some(ack) => Some(ack.clone()),
-            None => {
-                *self.owed.entry(key).or_insert(0) += 1;
-                None
-            }
-        }
     }
 }
 

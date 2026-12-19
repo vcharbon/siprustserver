@@ -1,5 +1,5 @@
 //! The message budget of a Call-ID on a node of two homes (ADR-0063 §3,
-//! ADR-0076 §4): each home counts a Call-ID on its own, and a trip on one
+//! ADR-0079 §4): each home counts a Call-ID on its own, and a trip on one
 //! home ends a call only through a leg of that home holding the Call-ID. A
 //! party of one network flooding the node's home on its own network with the
 //! Call-ID or the call mark of a leg of the other network trips that home's

@@ -1,4 +1,4 @@
-//! The homes a host states for its node (ADR-0077), checked whole at
+//! The homes a host states for its node (ADR-0080), checked whole at
 //! [`bind`](crate::RunnerEnv::bind) before any socket is bound: the first is
 //! the one `B2BUA_LISTEN` binds and `B2BUA_ADVERTISE` states, named by
 //! [`RunnerEnv::first_home`]; each further one binds the one address its legs

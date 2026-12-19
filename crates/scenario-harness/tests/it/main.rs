@@ -14,6 +14,7 @@ mod any_method_prack_update;
 mod bind_at_port_zero;
 mod callee_group;
 mod client_txn_match;
+mod decoration;
 mod deviations;
 mod dialog_table;
 mod early_dialogs;

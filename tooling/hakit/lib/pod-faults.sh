@@ -11,6 +11,9 @@
 #   pf_reject_tcp / pf_unreject  TCP RST to new connections on a port, in the
 #                                pod's netns; the kubelet's probes still pass
 #   pf_delay / pf_loss / pf_undelay  netem on the pod's eth0 (egress)
+#   pf_netem / pf_netem_port     any netem spec on the pod's eth0, on every
+#                                packet or on one port's packets only
+#   pf_container_cgroup          the cgroup v2 directory of one container
 #   pf_node_stop / pf_node_start / pf_node_wait_ready  the kind node, a machine loss
 #   pf_node_flag_ip / pf_node_keep_ip / pf_node_pin_ip  its kubelet address across it
 #   pf_pod_residue               every pod fault still applied, one word each
@@ -80,9 +83,10 @@ pf_set_freeze() { # pod 0|1
 pf_freeze() { pf_set_freeze "$1" 1; }
 pf_thaw() { pf_set_freeze "$1" 0; }
 
-# Freeze the cgroup of the pod's container named `container` and prove it.
-pf_freeze_container() { # pod container
-  local node uid id pid rel dir now
+# "<node> <dir>": the cgroup v2 directory of the pod's running container
+# named `container`, on its node.
+pf_container_cgroup() { # pod container
+  local node uid id pid rel
   node="$(pf_pod_node "$1")" || return 1
   uid="$(kubectl -n "$NS" get pod "$1" -o jsonpath='{.metadata.uid}')" || return 1
   id="$(docker exec "$node" crictl ps --label "io.kubernetes.pod.uid=$uid" --name "^$2\$" --state running -q)" || return 1
@@ -93,7 +97,14 @@ pf_freeze_container() { # pod container
   rel="$(docker exec "$node" cat "/proc/$pid/cgroup")" || return 1
   rel="$(awk -F: '$1 == "0" { print $3; exit }' <<<"$rel")"
   [ -n "$rel" ] || { pf_err "no cgroup v2 path for $2 of $1"; return 1; }
-  dir="/sys/fs/cgroup$rel"
+  echo "$node /sys/fs/cgroup$rel"
+}
+
+# Freeze the cgroup of the pod's container named `container` and prove it.
+pf_freeze_container() { # pod container
+  local cg node dir now
+  cg="$(pf_container_cgroup "$1" "$2")" || return 1
+  node="${cg% *}" dir="${cg#* }"
   docker exec "$node" sh -c "echo 1 > '$dir/cgroup.freeze'" || return 1
   now="$(docker exec "$node" cat "$dir/cgroup.freeze")" || return 1
   [ "$now" = 1 ] || { pf_err "cgroup.freeze of $2 in $1 reads '$now' after writing 1"; return 1; }
@@ -144,6 +155,36 @@ pf_drop_from() { # pod ip…
 
 pf_delay() { pf_netns "$1" tc qdisc replace dev eth0 root netem delay "${2}ms"; } # pod ms
 pf_loss() { pf_netns "$1" tc qdisc replace dev eth0 root netem loss "${2}%"; }    # pod pct
+# A netem of any spec (`delay 50ms 20ms distribution normal`, `loss 2%`, …)
+# on every packet the pod sends.
+pf_netem() { # pod netem-args…
+  local pod="$1"
+  shift
+  pf_netns "$pod" tc qdisc replace dev eth0 root netem "$@"
+}
+# The same on the packets of one port only, from or to it (`tcp`, `udp` or
+# `any` of both), every other packet untouched: a prio qdisc whose fourth band
+# carries the netem, and u32 filters steering the port's packets to it. On a
+# client, its requests to a server port; on a server, its answers.
+pf_netem_port() { # pod port proto netem-args…
+  local pod="$1" port="$2" protos dir p prio=1
+  case "$3" in
+    tcp) protos=(6) ;;
+    udp) protos=(17) ;;
+    any) protos=(6 17) ;;
+    *) pf_err "protocol '$3' is none of tcp, udp, any"; return 1 ;;
+  esac
+  shift 3
+  pf_netns "$pod" tc qdisc replace dev eth0 root handle 1: prio bands 4 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 || return 1
+  pf_netns "$pod" tc qdisc replace dev eth0 parent 1:4 handle 40: netem "$@" || return 1
+  for p in "${protos[@]}"; do
+    for dir in sport dport; do
+      pf_netns "$pod" tc filter add dev eth0 parent 1: protocol ip prio "$prio" u32 \
+        match ip protocol "$p" 0xff match ip "$dir" "$port" 0xffff flowid 1:4 || return 1
+      prio=$((prio + 1))
+    done
+  done
+}
 # Remove the root qdisc when it carries a netem anywhere (a netem root or a
 # prio tree holding one), then prove no netem is left.
 pf_undelay() { # pod

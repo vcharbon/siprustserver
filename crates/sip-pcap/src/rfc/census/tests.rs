@@ -217,3 +217,24 @@ fn legs_judged_on_one_message_are_counted() {
     let clean = serde_json::to_value(Census::new()).unwrap();
     assert!(clean.get("one_message_legs").is_none());
 }
+
+/// A served BYE with no To tag (RFC 3261 §15.1.2) is its own bucket of the
+/// unknown-dialog rule, apart from a request naming a dialog by both tags.
+#[test]
+fn a_bye_without_a_to_tag_is_bucketed_apart() {
+    let served = |method: &str, to_tag: &str| {
+        Evidence::UnknownDialogRequest(UnknownDialogRequest {
+            unknown_dialog_msg: 0,
+            unknown_dialog_hop: 0,
+            unknown_dialog_ts_us: 0,
+            method: method.to_string(),
+            from_tag: "fa".to_string(),
+            to_tag: to_tag.to_string(),
+            answered_status: 200,
+            own_cancel_msg: None,
+        })
+    };
+    assert_eq!(bucket_of(&served("BYE", "")), "bye without a to tag served");
+    assert_eq!(bucket_of(&served("BYE", "tb")), "in-dialog request for an unknown dialog");
+    assert_eq!(bucket_of(&served("INFO", "")), "in-dialog request for an unknown dialog");
+}

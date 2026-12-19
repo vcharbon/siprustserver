@@ -1,10 +1,11 @@
 //! The landing pass a turn's result takes before the shell persists it
 //! (ADR-0052 §6): the answer deadlines of the requests the turn sent off its
 //! turn and the requests themselves, the refresh arming, the stated headers on every outbound message, the
-//! rewrite point's edits of every outbound message (ADR-0075), the
-//! non-INVITE finals it sends, the message ring's record of what the turn
-//! sends and the turn's seal. `config` is the configuration the turn's call
-//! reads, the one of the generation it pinned where the node holds it.
+//! rewrite point's edits of every outbound message (ADR-0078), the
+//! non-INVITE finals it sends, the target refreshes it answers, the message
+//! ring's record of what the turn sends and the turn's seal. `config` is the
+//! configuration the turn's call reads, the one of the generation it pinned
+//! where the node holds it.
 
 use std::time::Duration;
 
@@ -43,11 +44,12 @@ pub fn land(result: HandlerResult, landing: &Landing<'_>, now_ms: i64) -> Handle
         result,
         &landing.config.parser_limits.first_ingress,
     );
-    // ADR-0075
+    // ADR-0078
     let result = crate::rewrite::rewrite_outbound(result, landing.config);
     // Every non-INVITE final the turn sends is on the record as it leaves, so
     // a copy of its request draws it again wherever the call is served.
     let result = crate::answered_finals::retain(result, now_ms);
+    let result = crate::rules::actions::target_refresh::settle_answered(result);
     // What the turn sends is on the record before the record lands, and a
     // termination this turn began is cut after it: every ring entry with
     // `seq <= termination.last_seq` was received or sent as part of

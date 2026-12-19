@@ -62,7 +62,7 @@ The first audio stream of one description, as one message of a capture's leg car
 caller when its own tag is the From tag of the initial INVITE seen at its hop, else the callee) and what the
 stream states (its RTP and RTCP addresses, direction, payload types and `rtpmap`s). A datagram of
 a capture that is not SIP is media when a statement states its source or its destination
-(ADR-0074).
+(ADR-0077).
 
 **Attachment**:
 The statement a capture's flow belongs to (`Attachment`): the statement of its destination in

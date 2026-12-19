@@ -52,9 +52,10 @@ with a workspace, through one contract. Every seam is cut for a product the base
    rules of ADR-0049 §2 and its own runner. A named campaign lists operations as its `setup`. A
    case names one as a step of its call. A lane file binds the name a case asks for.
 8. **Verifications decide a cell.** A verification is a named line with a source and an
-   answer: `pass`, `fail`, `not checkable` or `pending`. The call assertions, the RFC audit,
-   the backend double, the in-process seam and every collector or judge answer their own. A
-   collector or judge that fails or times out answers `not checkable`. The final status is
+   answer: `pass`, `fail`, `not checkable`, `pending` or `not checked`. The call assertions, the
+   RFC audit, the backend double, the in-process seam and every collector or judge answer their
+   own. A collector or judge that fails or times out answers `not checkable`. A check the lane
+   file states it does not make is `not checked` and decides nothing. The final status is
    derived from the lines. A `stated` line, a difference the lane states, decides nothing: a
    cell passing beside one passes with stated differences. A failure a delta rule its lane's
    list accepts names is stated too.

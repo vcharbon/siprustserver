@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
+use crate::verdict::{Decision, Evidence, Finding, RuleId, Unacked};
 use crate::wire::WireView;
 
 use crate::rules::Obligation;
@@ -39,7 +39,10 @@ pub const PRACK_WINDOW_US: u64 = 1_000_000;
 /// final in flight still discharges it. What differs is the END of an
 /// observation with no final: a CLOSED one (the harness drained, nothing in
 /// flight) decides the absence at once, an OPEN one only after
-/// [`PRACK_WINDOW_US`], before which the stop is truncation.
+/// [`PRACK_WINDOW_US`], before which the stop is truncation. The evidence
+/// states the UAC's own CANCEL where it left before the provisional arrived,
+/// and the INVITE's final: a consumer weighs a provisional that met a
+/// cancelled INVITE (RFC 3261 §9.1) on them.
 ///
 /// A provisional out of its dialog's `RSeq` order is owed nothing: §4 forbids
 /// PRACKing it. Nor is one whose early dialog its responder then ended with a
@@ -120,14 +123,18 @@ impl Obligation for UnackedReliableProvisional {
                 out.push(head(Decision::Undecidable(reason)));
                 continue;
             }
-            out.push(head(Decision::Violated(Evidence::Unacked {
+            let invite = (uac, call, cseq);
+            out.push(head(Decision::Violated(Evidence::Unacked(Unacked {
                 provisional_msg: p.msg,
                 provisional_hop: p.hop,
                 provisional_ts_us: p.ts_us,
                 rseq,
                 status: p.status,
                 window_us,
-            })));
+                cancel_ts_us: seen.cancelled_at.get(&invite).copied().filter(|at| *at < p.ts_us),
+                final_status: seen.final_status.get(&invite).copied(),
+                final_ts_us: final_us,
+            }))));
         }
         out.sort_by_key(|f| f.anchor);
         out

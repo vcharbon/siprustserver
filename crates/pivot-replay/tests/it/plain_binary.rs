@@ -103,11 +103,7 @@ fn a_basic_call_passes_on_the_plain_system() {
 fn a_call_the_callee_refuses_passes_on_the_plain_system() {
     let out = out_dir("busy");
     assert_eq!(replay("bob-is-busy", "callee", &out), 0);
-    assert!(
-        matches!(verdict(&out).status, VerdictStatus::Ok | VerdictStatus::OkNegative),
-        "{:?}",
-        verdict(&out).status
-    );
+    assert_eq!(verdict(&out).status, VerdictStatus::Ok);
     assert_eq!(terminated(&out).len(), 1);
 }
 

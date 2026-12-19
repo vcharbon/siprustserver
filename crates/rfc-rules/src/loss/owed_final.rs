@@ -25,22 +25,31 @@ impl Owed {
 /// **RFC 3261 §8.2.1, §8.2.2.3, §17.2.2: the UAS answers the request it
 /// cannot serve with the rejection that names why, and re-sends it to each
 /// copy.** `request`, as its requester sent it, owed a `status` final carrying
-/// the `owed` row, and the requester's record holds no final. Explained where
-/// a copy of that final to the request's CSeq and method, from the UAS toward
-/// the requester, was lost: the UAS issued it, and its re-sent copy fell
-/// outside the record.
+/// the `owed` row, and the requester's record holds no final. The UAS owes one
+/// copy of that final, and one more for each copy of the request it takes
+/// after the final's first copy: a copy taken before it, the transaction
+/// absorbs. Explained where the copies of that final to the request's CSeq and
+/// method lost from the UAS toward the requester outnumber the copies of the
+/// request taken after the final's first copy.
 pub fn owed_final_lost(
     facts: &LossFacts,
     request: &Ident,
     (status, owed): (u16, Owed),
 ) -> Explanation {
-    Explanation::told(facts.lost(&request.dst, &request.src, |d| {
+    let the_final = |d: &Datagram| {
         d.ident.status() == Some(status)
             && d.ident.call_id == request.call_id
             && d.ident.cseq == request.cseq
             && d.ident.cseq_method.eq_ignore_ascii_case(&request.cseq_method)
             && owed.carried_by(d)
-    }))
+    };
+    let lost = facts.lost_count(&request.dst, &request.src, the_final);
+    let first = facts.first_at(&request.dst, &request.src, the_final);
+    let again = match (first, facts.taken(request)) {
+        (Some(first), Some(copies)) => copies.into_iter().filter(|&at| at > first).count(),
+        _ => 0,
+    };
+    Explanation::told(lost > again)
 }
 
 /// **RFC 3261 §12.2.2, §15.1.1: a request taken on a dialog its UAS holds

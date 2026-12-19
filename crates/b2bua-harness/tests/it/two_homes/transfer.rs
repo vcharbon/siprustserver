@@ -1,6 +1,6 @@
 //! A transfer across two homes (RFC 3515): the callee REFERs the caller to a
 //! target the decision names, which the stack dials on the home the decision
-//! names, else on the home of the leg the REFER arrived on (ADR-0077 §1). A
+//! names, else on the home of the leg the REFER arrived on (ADR-0080 §1). A
 //! name no home bears refuses the transfer: nothing is dialled. Every request
 //! the stack originates for it leaves from, and states, the home of the leg
 //! it goes out on: the NOTIFYs to the referrer, the target's INVITE with the
@@ -204,7 +204,7 @@ async fn a_transfer_target_no_decision_places_is_dialled_on_the_referrers_home()
 /// bob, on the south home, REFERs alice to a URI naming that home, and the
 /// decision puts the target, dave, on the north home with no Request-URI of
 /// its own: dave's INVITE is addressed to the Refer-To URI as bob wrote it
-/// (RFC 3515 §2.4.2), what a party wrote crossing as written (ADR-0077 §2).
+/// (RFC 3515 §2.4.2), what a party wrote crossing as written (ADR-0080 §2).
 #[tokio::test(start_paused = true)]
 async fn a_refer_to_naming_the_referrers_home_addresses_the_target_as_written() {
     let run = alice_to_bob("two-homes-transfer-refer-to-as-written").await;

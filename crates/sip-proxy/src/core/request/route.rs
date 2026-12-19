@@ -231,7 +231,12 @@ impl ProxyCore {
         } else if let Some(found) = placed_ack {
             found.map(|t| (t, RoutingDecisionKind::AckHop, None))
         } else if let Some(next) = c.loose_route_next_hop.clone() {
-            Ok((repeat_hop(next, rtx_hit.as_ref()), RoutingDecisionKind::LooseRoute, None))
+            match next {
+                Some(next) => {
+                    Ok((repeat_hop(next, rtx_hit.as_ref()), RoutingDecisionKind::LooseRoute, None))
+                }
+                None => Err(self.reply_unsupported_scheme(req, arrival).await),
+            }
         } else if c.worker_outbound {
             let target = self.request_uri_target(req, arrival, &c).await;
             let target = target.map(|t| repeat_hop(t, rtx_hit.as_ref()));

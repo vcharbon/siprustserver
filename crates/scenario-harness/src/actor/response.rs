@@ -15,8 +15,10 @@ use sip_message::SipResponse;
 use super::endpoint::{SUBFLOW_EARLY, SUBFLOW_REFER, SUBFLOW_RENEG};
 use super::held_acks::HeldAck;
 use super::ledger::{ObligationKey, ObligationKind};
+use super::offer_rounds::Round;
 use super::reneg_done::{complete_originated_reinvite, refused_reneg};
 use super::runner::ActorState;
+use super::session::DialogKey;
 use super::state::{Observation, SubflowState};
 use super::{Dwell, GoalStep};
 use crate::agent::InviteResponseFate;
@@ -52,15 +54,22 @@ async fn absorb_establishing_provisional(
     if let Some(rseq) = reliable_rseq(resp) {
         let fork = resp.to().tag().map(str::to_owned).unwrap_or_default();
         if st.pracked_rseqs.insert((fork.to_string(), rseq)) {
-            let answer = st.offers.prack_answers(resp).then(|| delayed_answer(st));
-            if !st.holds.answers.prack.is_zero() {
+            st.offers.reliable_heard(resp);
+            let answer = st.offers.prack_answers(resp).then(|| delayed_answer(st, resp));
+            if st.holds.answers.own_prack != super::answers::Hold::Now {
                 super::held_pracks::hold(st, resp.clone(), answer);
                 return Ok(());
             }
             let (_txn, req) = inv.try_prack_carrying(resp, answer).await?;
+            st.offers.prack_sent(resp, req.cseq().seq());
             st.obs.record(
                 Observation::RequestSent {
-                    key: ObligationKey::new(st.role, ObligationKind::Prack, req.cseq().seq()),
+                    key: ObligationKey::on_dialog(
+                        st.role,
+                        ObligationKind::Prack,
+                        req.cseq().seq(),
+                        req.to().tag().unwrap_or_default(),
+                    ),
                     detail: "prack awaiting 200".to_string(),
                 },
                 now,
@@ -142,6 +151,102 @@ async fn absorb_establishing_failure(
     Ok(false)
 }
 
+/// Record `resp` when it repeats a final this leg already took: a 2xx re-sent
+/// while this leg holds its ACK (RFC 3261 §13.3.1.4: the answerer re-passes
+/// its 2xx until the ACK arrives), or a withheld final's repeat. Absorbed
+/// above the response log: the held ACK is the one answer (§13.2.2.4), and a
+/// duplicate fact in the log would be consumed by a later expectation on the
+/// same transaction.
+fn held_final_retransmitted(st: &ActorState<'_>, resp: &SipResponse, now: Instant) -> bool {
+    let held_ack = (200..300).contains(&resp.status())
+        && resp.cseq().method() == "INVITE"
+        && st.held_acks.iter().any(|h| h.cseq == resp.cseq().seq());
+    if !held_ack && !withheld_final_retransmitted(st, resp) {
+        return false;
+    }
+    st.obs.record(
+        Observation::HeldFinalRetransmitted {
+            leg: st.role,
+            status: resp.status(),
+            cseq_method: resp.cseq().method().as_str().to_string(),
+            cseq: resp.cseq().seq(),
+        },
+        now,
+    );
+    true
+}
+
+/// Take `resp` when it is a late 2xx from a losing fork (RFC 3261 §13.2.2.4):
+/// it echoes the establishing INVITE's CSeq under a To tag other than the
+/// confirmed dialog's, a dialog this caller never chose. It is ACKed on its
+/// own fork dialog, then that fork is ended by a BYE whose `ForkBye`
+/// obligation its 200 closes without ending this leg. A re-INVITE's 2xx
+/// always carries the confirmed tag, so this is checked before it.
+async fn losing_fork_2xx(
+    st: &mut ActorState<'_>,
+    resp: &SipResponse,
+    now: Instant,
+) -> Result<bool, StepError> {
+    let is_losing_fork = (200..300).contains(&resp.status())
+        && st.dialogs.won_invite.as_ref().is_some_and(|inv| inv.invite_cseq() == resp.cseq().seq())
+        && st
+            .dialogs
+            .confirmed
+            .as_ref()
+            .zip(resp.to().tag().as_ref())
+            .is_some_and(|(d, t)| d.remote_tag() != *t);
+    if !is_losing_fork {
+        return Ok(false);
+    }
+    if let Some(inv) = st.dialogs.won_invite.as_ref() {
+        let mut fork = inv.fork_dialog(&st.agent, resp);
+        let answer = st.offers.ack_answers(resp).then(|| delayed_answer(st, resp));
+        let body = answer.as_ref().map(|(ct, b)| (ct.as_str(), b.clone()));
+        fork.try_ack_carrying(resp.cseq().seq(), body, &[]).await?;
+        let _bye = fork.send_request(InDialogMethod::Bye).try_send().await?;
+        st.obs.record(
+            Observation::RequestSent {
+                key: ObligationKey::new(st.role, ObligationKind::ForkBye, fork.local_cseq()),
+                detail: "losing-fork hangup awaiting 200".to_string(),
+            },
+            now,
+        );
+    }
+    Ok(true)
+}
+
+/// Take `resp` when it is a 491 to an UPDATE this leg originated (RFC 3311
+/// §5.2): its `Update` obligation closes, as an UPDATE takes no ACK, and the
+/// UPDATE is retried after the back-off, the dialog owner's longer (§14.1),
+/// unless the leg's automatics suppress the retry.
+fn update_491(st: &mut ActorState<'_>, resp: &SipResponse, now: Instant) -> bool {
+    if resp.cseq().method() != "UPDATE"
+        || resp.status() != 491
+        || !st.rounds.close(&rode(resp), Round::Update, resp.cseq().seq())
+    {
+        return false;
+    }
+    st.obs.record(
+        Observation::ResponseObserved {
+            key: ObligationKey::on_dialog(
+                st.role,
+                ObligationKind::Update,
+                resp.cseq().seq(),
+                resp.to().tag().unwrap_or_default(),
+            ),
+        },
+        now,
+    );
+    if st.automatics.suppress_491_retry {
+        refused_reneg(st, resp, now);
+    } else {
+        let dwell =
+            if st.originates { Duration::from_millis(2500) } else { Duration::from_millis(1000) };
+        st.update_retry = Some(st.dwell(Dwell::Retry, dwell));
+    }
+    true
+}
+
 /// Folds one inbound response into the caller's state. Under the ringing gate,
 /// an INVITE answered without ever ringing is a lost non-PRACK 18x: best-effort,
 /// counted into the cross-call gate (`mark_ringing(false)`), never a per-call
@@ -151,24 +256,10 @@ pub(super) async fn react_response(
     resp: SipResponse,
 ) -> Result<(), StepError> {
     let now = Instant::now();
-    // A 2xx RETRANSMITTED while this leg holds its ACK (RFC 3261 §13.3.1.4: the
-    // answerer re-passes its 2xx to the transport until the ACK arrives).
-    // Absorbed ABOVE the response log — the held ACK is the one answer
-    // (idempotent, §13.2.2.4), and a duplicate fact in the log would be consumed
-    // by a later expectation on the same transaction. Recorded, never silent.
-    if (200..300).contains(&resp.status())
-        && resp.cseq().method() == "INVITE"
-        && st.held_acks.iter().any(|h| h.cseq == resp.cseq().seq())
-    {
-        st.obs.record(
-            Observation::HeldFinalRetransmitted {
-                leg: st.role,
-                status: resp.status(),
-                cseq_method: resp.cseq().method().as_str().to_string(),
-                cseq: resp.cseq().seq(),
-            },
-            now,
-        );
+    if super::side_acts::answered(st, &resp).await? {
+        return Ok(());
+    }
+    if held_final_retransmitted(st, &resp, now) {
         return Ok(());
     }
     super::facts::record_response_fact(st, &resp, now);
@@ -196,11 +287,14 @@ pub(super) async fn react_response(
                     st.feed.on_answer_rx.stamp(st.ctx);
                     // ACK the 2xx and register the confirmed dialog with NO await
                     // between (the drop-safety rule).
-                    let answer = st.offers.ack_answers(&resp).then(|| delayed_answer(st));
-                    let (ct, body) = answer.unzip();
-                    let (mut dialog, ack_sent) = inv
-                        .ack_typed_reporting(ct.as_deref(), &body.unwrap_or_default(), &[])
-                        .await;
+                    let (mut dialog, ack_sent) = if st.ack_withheld_for(0) {
+                        (inv.confirmed_unacked(), Ok(()))
+                    } else {
+                        let answer =
+                            st.offers.ack_answers(&resp).then(|| delayed_answer(st, &resp));
+                        let (ct, body) = answer.unzip();
+                        inv.ack_typed_reporting(ct.as_deref(), &body.unwrap_or_default(), &[]).await
+                    };
                     // Dialog-formation point: attach this leg's shared CSeq counter
                     // BEFORE the scope-refresh clone, so both share ONE step counter
                     // (ADR-0024 §6 — the teardown BYE never re-consumes an op).
@@ -232,16 +326,20 @@ pub(super) async fn react_response(
         // retries no longer collide).
         if resp.cseq().method() == "INVITE"
             && (300..700).contains(&resp.status())
-            && st.sent_reinvites.contains(&resp.cseq().seq())
+            && st.rounds.close(&rode(&resp), Round::Reinvite, resp.cseq().seq())
         {
             if let Some(txn) = st.sent_reinvite_txns.remove(&resp.cseq().seq()) {
                 txn.ack_non_2xx(&resp).await?;
             }
-            st.sent_reinvites.remove(&resp.cseq().seq());
             st.reinvite_ordinals.remove(&resp.cseq().seq());
             st.obs.record(
                 Observation::ResponseObserved {
-                    key: ObligationKey::new(st.role, ObligationKind::ReInvite, resp.cseq().seq()),
+                    key: ObligationKey::on_dialog(
+                        st.role,
+                        ObligationKind::ReInvite,
+                        resp.cseq().seq(),
+                        resp.to().tag().unwrap_or_default(),
+                    ),
                 },
                 now,
             );
@@ -252,47 +350,8 @@ pub(super) async fn react_response(
             }
             return Ok(());
         }
-        // A LATE 2xx from a LOSING fork (C1/E3, RFC 3261 §13.2.2.4): it echoes
-        // the ESTABLISHING INVITE's CSeq but carries a DIFFERENT To-tag than the
-        // confirmed (winner) dialog — a separate dialog this caller never chose.
-        // ACK it on ITS OWN fork dialog (the ACK carries the fork's tag) then
-        // terminate that fork with an immediate BYE. The BYE opens a `ForkBye`
-        // obligation (closed by its tag-mismatched 200 below — NEVER terminating
-        // this leg; the winning dialog lives on). Checked BEFORE the re-INVITE
-        // 2xx path: a re-INVITE's 2xx always carries the confirmed tag.
-        if (200..300).contains(&resp.status()) {
-            let is_losing_fork = st
-                .dialogs
-                .won_invite
-                .as_ref()
-                .is_some_and(|inv| inv.invite_cseq() == resp.cseq().seq())
-                && st
-                    .dialogs
-                    .confirmed
-                    .as_ref()
-                    .zip(resp.to().tag().as_ref())
-                    .is_some_and(|(d, t)| d.remote_tag() != *t);
-            if is_losing_fork {
-                if let Some(inv) = st.dialogs.won_invite.as_ref() {
-                    let mut fork = inv.fork_dialog(&st.agent, &resp);
-                    let answer = st.offers.ack_answers(&resp).then(|| delayed_answer(st));
-                    let body = answer.as_ref().map(|(ct, b)| (ct.as_str(), b.clone()));
-                    fork.try_ack_carrying(resp.cseq().seq(), body, &[]).await?;
-                    let _bye = fork.send_request(InDialogMethod::Bye).try_send().await?;
-                    st.obs.record(
-                        Observation::RequestSent {
-                            key: ObligationKey::new(
-                                st.role,
-                                ObligationKind::ForkBye,
-                                fork.local_cseq(),
-                            ),
-                            detail: "losing-fork hangup awaiting 200".to_string(),
-                        },
-                        now,
-                    );
-                }
-                return Ok(());
-            }
+        if losing_fork_2xx(st, &resp, now).await? {
+            return Ok(());
         }
         // A 2xx to an in-dialog INVITE with NO pending initial INVITE: this
         // caller's own re-INVITE. ACK it IDEMPOTENTLY, re-derived from the
@@ -305,14 +364,22 @@ pub(super) async fn react_response(
         // CSeq of a re-INVITE THIS leg originated.
         if (200..300).contains(&resp.status()) && st.dialogs.confirmed.is_some() {
             let cseq = resp.cseq().seq();
-            let default = delayed_offer_answer(st, &resp);
-            let sdp =
-                resolve_ack_body(&mut st.reinvite_ack_bodies, st.goals.next_step(), default, cseq);
+            let default = if st.reinvite_ack_bodies.contains_key(&cseq) {
+                None
+            } else {
+                delayed_offer_answer(st, &resp)
+            };
+            let sdp = resolve_ack_body(
+                &mut st.reinvite_ack_bodies,
+                st.goals.next_step(),
+                default.as_deref(),
+                cseq,
+            );
             // A declared delayed automatic scoped to THIS transaction holds the
             // ACK: schedule it on the reactor's own arm — the goal cursor keeps
             // running, so the actor's traffic DURING the hold (the deviation's
             // point) is not serialized behind it.
-            if st.sent_reinvites.contains(&cseq) {
+            if st.rounds.is_open(&rode(&resp), Round::Reinvite, cseq) {
                 if let Some(delay) =
                     st.reinvite_ordinals.get(&cseq).copied().and_then(|o| st.ack_hold_for(o))
                 {
@@ -328,30 +395,7 @@ pub(super) async fn react_response(
         }
     }
 
-    // A 491 to an UPDATE WE originated (C4/S6 collision): close its Update
-    // obligation and RETRY after the back-off. UPDATE has NO ACK, so the 491
-    // alone completes the transaction — nothing to hop-ACK. (The owner/non-owner
-    // dwell mirrors §14.1 for a deterministic, glare-breaking retry order.)
-    if resp.cseq().method() == "UPDATE"
-        && resp.status() == 491
-        && st.sent_updates.remove(&resp.cseq().seq())
-    {
-        st.obs.record(
-            Observation::ResponseObserved {
-                key: ObligationKey::new(st.role, ObligationKind::Update, resp.cseq().seq()),
-            },
-            now,
-        );
-        if st.automatics.suppress_491_retry {
-            refused_reneg(st, &resp, now);
-        } else {
-            let dwell = if st.originates {
-                Duration::from_millis(2500)
-            } else {
-                Duration::from_millis(1000)
-            };
-            st.update_retry = Some(st.dwell(Dwell::Retry, dwell));
-        }
+    if update_491(st, &resp, now) {
         return Ok(());
     }
 
@@ -372,13 +416,15 @@ pub(super) async fn react_response(
                 .zip(resp.to().tag().as_ref())
                 .is_some_and(|(d, t)| d.remote_tag() != *t);
         let kind = if fork_teardown { ObligationKind::ForkBye } else { kind };
-        let key = ObligationKey::new(st.role, kind, resp.cseq().seq());
+        let tag = resp.to().tag().unwrap_or_default();
+        let key = ObligationKey::on_dialog(st.role, kind, resp.cseq().seq(), tag);
         st.obs.record(Observation::ResponseObserved { key }, now);
+        super::side_acts::probe_answered(st, &resp)?;
         if kind != ObligationKind::ForkBye {
             super::refused_dialog::end_refused_dialog(st, &resp, now);
         }
         if kind == ObligationKind::Update && resp.status() >= 300 {
-            st.sent_updates.remove(&resp.cseq().seq());
+            st.rounds.close(&rode(&resp), Round::Update, resp.cseq().seq());
             refused_reneg(st, &resp, now);
         }
         if (200..300).contains(&resp.status()) {
@@ -401,13 +447,16 @@ pub(super) async fn react_response(
                 }
                 // The 200 to our PRACK — the 100rel flows' `pracked` /
                 // `time_to_prack_200` (the reliable provisional is acknowledged).
-                ObligationKind::Prack => st.feed.on_prack_ok.stamp(st.ctx),
+                ObligationKind::Prack => {
+                    st.offers.prack_answered(tag, resp.cseq().seq());
+                    st.feed.on_prack_ok.stamp(st.ctx);
+                }
                 // The 200 to our in-dialog UPDATE — the `prack_update` flow's
                 // `updated` / `time_to_update_200` (no ACK; the 200 completes it).
                 // Advance the caller's `reneg` sub-flow so the teardown barrier
                 // holds before the BYE.
                 ObligationKind::Update => {
-                    st.sent_updates.remove(&resp.cseq().seq());
+                    st.rounds.close(&rode(&resp), Round::Update, resp.cseq().seq());
                     st.obs.record(
                         Observation::Subflow {
                             leg: st.role,
@@ -453,13 +502,14 @@ pub(super) async fn react_response(
 /// offered (§13.2.1). An INVITE whose transaction is no longer retained (a
 /// re-surfaced 2xx) reads as the offer-in-INVITE form; the per-CSeq cache
 /// re-emits the first ACK's body.
-fn delayed_offer_answer(st: &ActorState<'_>, resp: &SipResponse) -> Option<&'static str> {
+fn delayed_offer_answer(st: &mut ActorState<'_>, resp: &SipResponse) -> Option<String> {
     let we_offered = st
         .sent_reinvite_txns
         .get(&resp.cseq().seq())
         .and_then(crate::InDialogTxn::sent_invite)
         .is_none_or(|req| req.sdp().is_some());
-    (!we_offered && resp.sdp().is_some()).then(|| st.answer_body())
+    let offer = resp.sdp().filter(|_| !we_offered)?;
+    Some(st.answer_to(DialogKey::of_message(resp.from().tag(), resp.to().tag()), Some(offer)))
 }
 
 /// The body of the ACK to an in-dialog INVITE 2xx: the pending
@@ -489,12 +539,35 @@ pub(super) fn resolve_ack_body(
 /// The answer this caller's PRACK or ACK carries to the offer a callee made
 /// on its INVITE with none (RFC 3262 §5, RFC 3261 §13.2.2.4): its own
 /// description, framed as it frames every one.
-fn delayed_answer(st: &ActorState<'_>) -> (String, Vec<u8>) {
-    st.media.framing().frame(st.answer_body()).into_body()
+fn delayed_answer(st: &mut ActorState<'_>, resp: &SipResponse) -> (String, Vec<u8>) {
+    let dialog = DialogKey::of_message(resp.from().tag(), resp.to().tag());
+    let sdp = st.answer_to(dialog, resp.sdp());
+    st.media.framing().frame(&sdp).into_body()
+}
+
+/// The dialog `resp` rode: its From and To tags.
+fn rode(resp: &SipResponse) -> DialogKey {
+    DialogKey::of_message(resp.from().tag(), resp.to().tag())
 }
 
 /// The `RSeq` of a reliable provisional (RFC 3262) — `Some(rseq)` iff `resp`
 /// carries a parseable `RSeq` header (marking it PRACK-required), else `None`.
 fn reliable_rseq(resp: &SipResponse) -> Option<u32> {
     Some(resp.header::<sip_message::header::RSeq>()?.ok()?.value())
+}
+
+/// Whether `resp` re-sends the 2xx that confirmed this leg's dialog while a
+/// declared automatic withholds its ACK (RFC 3261 §13.3.1.4): absorbed, never
+/// ACKed, so the answerer's own give-up ends the dialog.
+fn withheld_final_retransmitted(st: &ActorState<'_>, resp: &SipResponse) -> bool {
+    (200..300).contains(&resp.status())
+        && resp.cseq().method() == "INVITE"
+        && st.ack_withheld_for(0)
+        && st.dialogs.won_invite.as_ref().is_some_and(|w| w.invite_cseq() == resp.cseq().seq())
+        && st
+            .dialogs
+            .confirmed
+            .as_ref()
+            .zip(resp.to().tag().as_ref())
+            .is_some_and(|(d, t)| d.remote_tag() == *t)
 }

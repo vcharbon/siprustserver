@@ -14,7 +14,7 @@
  * generic over the input would let a rule reach data its tier does not hold —
  * which is the whole boundary those three files exist to draw.
  */
-import type { ChargedHit, Disposition, Refusal, RefusalEvidence } from "./policy.js"
+import type { Disposition, Refusal, RefusalEvidence } from "./policy.js"
 
 /**
  * Whose behaviour the token names, made declarable so a roster cannot claim one
@@ -62,8 +62,6 @@ export interface Finding {
   readonly callIds?: ReadonlyArray<string>
   /** What it rests on, down to the datagram. */
   readonly evidence?: ReadonlyArray<RefusalEvidence>
-  /** The coordinates a declaration must anchor to withdraw it. */
-  readonly charged?: ReadonlyArray<ChargedHit>
 }
 
 /** The legs an evidence set names, ascending. */
@@ -108,6 +106,5 @@ export const refusalOf = (rule: RuleIdentity, site: RefusalSite, finding: Findin
   ...(finding.legs === undefined ? {} : { legs: finding.legs }),
   ...(finding.groups === undefined ? {} : { groups: finding.groups }),
   ...(finding.callIds === undefined ? {} : { callIds: finding.callIds }),
-  ...(finding.evidence === undefined ? {} : { evidence: finding.evidence }),
-  ...(finding.charged === undefined ? {} : { charged: finding.charged })
+  ...(finding.evidence === undefined ? {} : { evidence: finding.evidence })
 })

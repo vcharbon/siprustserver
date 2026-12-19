@@ -1,4 +1,4 @@
-//! A message naming no leg of its call on the home it arrived on (ADR-0077
+//! A message naming no leg of its call on the home it arrived on (ADR-0080
 //! §4): on a node of several homes, an in-dialog request whose leg lives on
 //! another home, or whose call mark names no leg of the call, acts on nothing
 //! of its call, and neither does such a response no client transaction of

@@ -246,7 +246,7 @@ pub struct RunnerEnv {
     /// `None` when replication is off.
     pub replication: Option<ReplicationSettings>,
     /// The name of the node's first home, the one `listen` binds and
-    /// `addresses.advertise` states (ADR-0077): what a route states to dial a
+    /// `addresses.advertise` states (ADR-0080): what a route states to dial a
     /// leg on it. Named, it is a home the configuration states, alone or
     /// with further ones. The host states it, no variable;
     /// [`from_env`](Self::from_env) leaves it unset, a node stating no home.

@@ -60,11 +60,11 @@ impl<'a> LegInfo<'a> {
     pub fn method(&self) -> Option<String> {
         sniff::req_method(self.raw)
     }
-    /// The Request-URI user-part (e.g. `dave` from `sip:dave@host`).
+    /// The Request-URI user (`named_user`: `dave` from `sip:dave@host`,
+    /// `+15550100` from `tel:+15550100;phone-context=+1`).
     pub fn ruri_user(&self) -> Option<String> {
         let ruri = self.ruri()?;
-        let uri = Uri::parse(&SipStr::owned(&ruri)).ok()?;
-        uri.user().filter(|user| !user.is_empty()).map(str::to_string)
+        named_user(&Uri::parse(&SipStr::owned(&ruri)).ok()?)
     }
     /// Whether this leg is a dialog-CREATING (out-of-dialog) INVITE — method
     /// INVITE with a tag-less To (RFC 3261 §12.1). The test every dispatcher
@@ -79,12 +79,19 @@ impl<'a> LegInfo<'a> {
         is_invite && !tagged
     }
 
-    /// The To header user-part.
+    /// The To header's user (`named_user`).
     pub fn to_user(&self) -> Option<String> {
         let to = self.header("to").or_else(|| self.header("t"))?;
-        let addr = NameAddr::parse(&SipStr::owned(&to)).ok()?;
-        addr.uri().user().filter(|user| !user.is_empty()).map(str::to_string)
+        named_user(NameAddr::parse(&SipStr::owned(&to)).ok()?.uri())
     }
+}
+
+/// The user `uri` names: a sip URI's user part, or a tel URI's
+/// telephone-subscriber without its parameters (RFC 3966 §3); `None` where
+/// it names none.
+fn named_user(uri: &Uri) -> Option<String> {
+    let user = uri.tel_subscriber().or_else(|| uri.user())?;
+    (!user.is_empty()).then(|| user.to_string())
 }
 
 /// A scenario-owned callback that picks which receiver (by its label) should own
@@ -296,5 +303,17 @@ mod tests {
         assert_eq!(leg.to_user().as_deref(), Some("charlie"));
         assert_eq!(leg.ruri_user().as_deref(), Some("charlie"));
         assert_eq!(leg.header("call-id").as_deref(), Some("c1@h"));
+    }
+
+    /// A tel Request-URI and To name their subscriber, so a tel leg is
+    /// picked by its number as a sip one is.
+    #[test]
+    fn a_tel_leg_names_its_subscriber_to_the_picker() {
+        let raw = invite_ruri("tel:5550100;phone-context=+1");
+        let leg = LegInfo::new(raw.as_slice());
+        assert_eq!(leg.ruri_user().as_deref(), Some("5550100"));
+        assert_eq!(leg.to_user().as_deref(), Some("5550100"));
+        let pick = prefix_leg_picker(["555", "5550"]);
+        assert_eq!(pick(&leg), "5550");
     }
 }

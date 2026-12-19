@@ -101,7 +101,7 @@ impl Checker {
 
     /// The trace's next record, at a stamp after the last one fed. An
     /// element's faithful copy of a packet in raises none of the facts that
-    /// packet raised: the element did nothing (ADR-0079 §7).
+    /// packet raised: the element did nothing (ADR-0082 §7).
     pub fn feed(&mut self, record: &MediaRecord) {
         let inherited = match &mut self.pass_through {
             Some(pass_through) => pass_through.leaving(record, &mut self.findings),

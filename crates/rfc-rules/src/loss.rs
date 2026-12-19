@@ -13,16 +13,22 @@ mod owed_final;
 mod own_request;
 mod peer_charged;
 mod relayed;
+mod resent;
+mod stepped;
 
-pub use facts::{Datagram, Fate, Ident, LossFacts, Marks, Side};
+pub use facts::{Datagram, Fate, Ident, LossFacts, Marks, Origin, Side};
 pub use owed_at_taker::{ack_missing, prack_missing};
 pub use owed_final::{owed_final_answered_481, owed_final_lost, Owed};
 pub use own_request::{refused_on_an_ended_dialog, refused_out_of_order};
 pub use peer_charged::{
     cseq_backwards, cseq_gap, final_tag_of_a_lost_provisional, re_invite_over_a_lost_ack,
-    request_on_an_ended_dialog, DialogEnd,
+    reliable_1xx_retransmitted_over_a_loss, request_on_an_ended_dialog, DialogEnd,
 };
-pub use relayed::relayed_refusal;
+pub use relayed::{
+    other_leg_answer_unseen_over_a_loss, other_leg_released_over_a_loss, relayed_refusal,
+};
+pub use resent::sent_before_over_a_loss;
+pub use stepped::stepped_over_lost_descriptions;
 
 /// What a vantage's loss facts say of a finding that may rest on a lost copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

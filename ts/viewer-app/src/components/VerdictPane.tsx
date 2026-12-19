@@ -1,17 +1,12 @@
 /**
- * A run verdict, read as six lists rather than one blob: the failures the
- * document DECLARED (§11.2), the divergences a negative case CARRIED beside
- * them, the script a run that could not GO ON ended and the close that ended its
- * call (§14 — it appears on failed positive runs too), what failed anyway, the
- * RFC violations the document declares, and the classified checks that were
- * evaluated on a lane they do not gate on.
+ * A run verdict, read as four lists rather than one blob: the script a run that
+ * could not GO ON ended and the close that ended its call (§14), what failed,
+ * the RFC violations the document declares, and the classified checks that
+ * were evaluated on a lane they do not gate on.
  *
- * The five that are not `failures` are the point of this pane. A declared
- * failure is a negative case succeeding — `ok-negative`, a run that passed BY
- * FAILING — and it reads as neither a pass nor a failure; a carried divergence
- * is a real wire difference the negative case did not turn red for, so it is
- * shown rather than swallowed; an abandoned script is steps that never ran, so
- * it is stated rather than left to be inferred from a short step list; a
+ * The three that are not `failures` are the point of this pane. An abandoned
+ * script is steps that never ran, so it is stated rather than left to be
+ * inferred from a short step list; a
  * violation a scripted peer emits is what the case exists to reproduce, so it is
  * stated loudly and never buried in a JSON dump; an informative finding is a
  * real miss the run did not turn red for, so it must never read like a failure
@@ -22,7 +17,7 @@
  * rather than rendering something invented.
  */
 import type { JSX } from "react"
-import { type Finding, type FindingChip, FindingList, FindingSection, StepLink } from "./FindingList.tsx"
+import { type Finding, FindingList, FindingSection, StepLink } from "./FindingList.tsx"
 import { auditLineOf } from "./RfcAuditPane.tsx"
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -48,26 +43,6 @@ const readViolation = (value: unknown): Violation | undefined => {
   const emitter = str(value.emitter)
   if (rule === undefined || step === undefined || emitter === undefined) return undefined
   return { rule, step, emitter, gating: value.gating === true }
-}
-
-/** One `must_fail` declaration, against what the run produced for it. */
-interface Declared {
-  readonly failure: string
-  readonly step: string
-  readonly derivedFrom: string
-  /** The failure the gate raised. Absent where no expect was armed for it. */
-  readonly observed: unknown
-  /** The arrival as the recording holds it, where the gate raised none. */
-  readonly recorded: string | undefined
-}
-
-const readDeclared = (value: unknown): Declared | undefined => {
-  if (!isRecord(value)) return undefined
-  const failure = str(value.failure)
-  const step = str(value.step)
-  const derivedFrom = str(value.derived_from)
-  if (failure === undefined || step === undefined || derivedFrom === undefined) return undefined
-  return { failure, step, derivedFrom, observed: value.observed, recorded: str(value.recorded) }
 }
 
 /** One act of the generic close: what a scripted leg emitted, and why. */
@@ -105,14 +80,6 @@ const readAbandoned = (value: unknown): Abandoned | undefined => {
   return { leg, step: str(value.step), pending, closed }
 }
 
-/**
- * What a status means where the word alone does not say it. `ok-negative` is
- * the one that must never be read as plain green: the run FAILED, and failing
- * is what the document asked of it.
- */
-const statusNote = (status: string): string | undefined =>
-  status === "ok-negative" ? "negative case, failed as declared" : undefined
-
 /** One classified check that did not hold and did not gate. */
 interface Informative {
   readonly checkClass: string
@@ -149,27 +116,6 @@ const Head = ({ title, count }: { title: string; count: number }): JSX.Element =
   <h4>{title} <span className="count">{count}</span></h4>
 )
 
-const DECLARED: FindingChip = { label: "must fail", tone: "bound", title: "the failure the document declares its run must produce" }
-
-const declaredLine = (d: Declared): Finding => {
-  const seen = d.observed !== undefined
-    ? failureLine(d.observed)
-    : undefined
-  const text = seen !== undefined
-    ? `${seen.rule}${seen.text === "" ? "" : ` · ${seen.text}`}`
-    : d.recorded !== undefined
-    ? `recorded, no expect armed: ${d.recorded}`
-    : "✗ not produced"
-  return {
-    rule: d.failure,
-    chip: DECLARED,
-    step: d.step,
-    links: seen?.step === undefined ? undefined : [seen.step],
-    text,
-    full: `derived from ${d.derivedFrom}\n${text}${seen?.full === undefined ? "" : `\n${seen.full}`}`
-  }
-}
-
 export const VerdictPane = (
   { verdict, rfc, onPickStep }: {
     verdict: unknown
@@ -184,32 +130,14 @@ export const VerdictPane = (
   const failures = list(verdict.failures)
   const violations = list(verdict.rfc_violations).map(readViolation).filter((v) => v !== undefined)
   const informative = list(verdict.informative).map(readInformative).filter((i) => i !== undefined)
-  const declared = list(verdict.must_fail).map(readDeclared).filter((d) => d !== undefined)
-  const tolerated = list(verdict.tolerated)
   const abandoned = readAbandoned(verdict.abandoned)
-  const note = statusNote(status)
 
   return (
     <div className="verdict-pane">
       <p className={`verdict-status verdict-${status}`}>
         {status}
         <span className="muted"> · {str(verdict.lane) ?? "?"}</span>
-        {note !== undefined && <span className="muted"> · {note}</span>}
       </p>
-
-      {declared.length > 0 && (
-        <section className="verdict-section verdict-declared">
-          <Head title="must fail" count={declared.length} />
-          <FindingList findings={declared.map(declaredLine)} onPickStep={onPickStep} />
-        </section>
-      )}
-
-      {tolerated.length > 0 && (
-        <section className="verdict-section verdict-tolerated">
-          <Head title="tolerated" count={tolerated.length} />
-          <FindingList findings={tolerated.map(failureLine)} onPickStep={onPickStep} />
-        </section>
-      )}
 
       {abandoned !== undefined && (
         <section className="verdict-section verdict-abandoned">

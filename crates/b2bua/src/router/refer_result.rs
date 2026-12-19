@@ -16,7 +16,7 @@ struct ReferDestinationPayload {
     // but the wire shape is pinned by the e2e refer tests.
     port: Option<u16>,
     transport: Option<String>,
-    /// The home the decision names for the target (ADR-0077 §1).
+    /// The home the decision names for the target (ADR-0080 §1).
     #[serde(skip_serializing_if = "Option::is_none")]
     home: Option<String>,
 }

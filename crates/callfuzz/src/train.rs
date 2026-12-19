@@ -18,10 +18,6 @@ use crate::Rng;
 /// Provisionals on one early dialog, at most.
 pub const PER_DIALOG: usize = 15;
 
-/// The salt of the train stream: a call's trains draw from their own
-/// generator, so the rest of its draw is the same with trains on or off.
-const TRAIN_SALT: u64 = 0x7EA1_5EED_7EA1_5EED;
-
 /// One drawn element of a train.
 #[derive(Debug, Clone)]
 pub struct Elem {
@@ -116,13 +112,13 @@ fn label(e: &Elem) -> String {
 
 /// Rewrite every held callee's `Ring` into a drawn train, and, with 50 %
 /// chance, its next final into one sent as soon as RFC 3262 §3 allows (racing
-/// the PRACKs). `allow_reliable`: the leg is offered 100rel. Returns whether
-/// any element was drawn reliable.
+/// the PRACKs). `allow_reliable` of a callee's role: its leg is offered
+/// 100rel. Returns whether any element was drawn reliable.
 pub fn apply(
     rng: &mut Rng,
     call: &mut ActorCall,
     max: usize,
-    allow_reliable: bool,
+    allow_reliable: &dyn Fn(&str) -> bool,
     notes: &mut Vec<String>,
 ) -> bool {
     let mut any_reliable = false;
@@ -138,7 +134,7 @@ pub fn apply(
         let GoalStep::Ring { forks, reliable } = ring.step else { continue };
         let tags: Vec<Option<&'static str>> =
             if forks.is_empty() { vec![None] } else { forks.iter().copied().map(Some).collect() };
-        let train = draw(rng, &tags, max, allow_reliable || reliable, reliable);
+        let train = draw(rng, &tags, max, allow_reliable(actor.role) || reliable, reliable);
         any_reliable |= train.iter().any(|e| e.p.reliable);
         let line = train.iter().map(label).collect::<Vec<_>>().join(" ");
         let goals = train_goals(train, &ring);
@@ -176,23 +172,24 @@ fn train_goals(train: Vec<Elem>, ring: &Goal) -> Vec<Goal> {
 /// Turn the held final `g` into one sent without waiting for the PRACKs.
 fn race(g: &mut Goal) -> bool {
     g.step = match g.step {
-        GoalStep::Answer { winner } => GoalStep::Final(HeldFinal { status: 200, winner }),
-        GoalStep::Reject { status } => GoalStep::Final(HeldFinal { status, winner: None }),
+        GoalStep::Answer { winner, .. } => GoalStep::Final(HeldFinal { status: 200, winner }),
+        GoalStep::Reject { status, .. } => GoalStep::Final(HeldFinal { status, winner: None }),
         _ => return false,
     };
     true
 }
 
 /// Trains on `call`'s held callees, drawn from the call's train stream of
-/// `seed`, with the caller offering 100rel when one element is reliable.
+/// `seed`, an element reliable only on a callee `allow_reliable` names
+/// ([`apply`]), with the caller offering 100rel when one element is reliable.
 pub fn draw_trains(
     seed: u64,
     call: &mut ActorCall,
     max: usize,
-    allow_reliable: bool,
+    allow_reliable: &dyn Fn(&str) -> bool,
     notes: &mut Vec<String>,
 ) {
-    let mut rng = Rng::new(seed ^ TRAIN_SALT);
+    let mut rng = Rng::new(seed).fork("train");
     if apply(&mut rng, call, max, allow_reliable, notes) {
         offer_100rel(call);
     }

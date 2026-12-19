@@ -51,7 +51,13 @@ property_lane := "test(/(^|::)no_panic_lane::/)"
 test-slow *filter:
     scripts/check-test-layout.sh
     cargo nextest run --workspace --release -P slow --run-ignored only --no-tests=warn -E {{ quote("(not " + property_lane + ")" + if filter == "" { "" } else { " & (" + filter + ")" }) }}
-    cargo nextest run --workspace -P slow --run-ignored only --no-tests=warn -E {{ quote(property_lane + if filter == "" { "" } else { " & (" + filter + ")" }) }}
+    @{{ just_executable() }} --justfile {{ quote(justfile()) }} property-lanes {{ quote(filter) }}
+
+# The property lanes alone, in the test profile `test` builds, under the same
+# optional filterset: `just property-lanes 'package(=sip-message)'`. A
+# filterset that holds no property-lane test passes.
+property-lanes *filter:
+    cargo nextest run --workspace -P slow --run-ignored only --no-tests=pass --no-fail-fast -E {{ quote(property_lane + if filter == "" { "" } else { " & (" + filter + ")" }) }}
 
 # The failover sweep (ADR-0055 §11): every shape of the catalogue cut at every
 # turn point by every incident at both sync levels, one test per shape,

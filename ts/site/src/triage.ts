@@ -94,6 +94,8 @@ export interface QueueRequest {
   readonly feature?: string | undefined
   /** The rule of the source fault a case carries, passed or failed: information, never an outcome. */
   readonly source?: string | undefined
+  /** One header the case's main error lists a failure of, canonical. */
+  readonly header?: string | undefined
   /** The values hidden per group, each key repeated per value in the query string. */
   readonly "not-rule"?: ReadonlyArray<string> | undefined
   readonly "not-expected"?: ReadonlyArray<string> | undefined
@@ -101,6 +103,7 @@ export interface QueueRequest {
   readonly "not-outcome"?: ReadonlyArray<Facets.Outcome> | undefined
   readonly "not-feature"?: ReadonlyArray<string> | undefined
   readonly "not-source"?: ReadonlyArray<string> | undefined
+  readonly "not-header"?: ReadonlyArray<string> | undefined
   /** Rows to serve after filtering; the rest are counted, not sent. */
   readonly limit?: number | undefined
 }
@@ -474,13 +477,15 @@ export const queryOf = (request: QueueRequest, opening: Facets.Scope = Facets.DE
   outcome: request.outcome,
   feature: request.feature,
   source: request.source,
+  header: request.header,
   exclude: {
     rule: request["not-rule"],
     expected: request["not-expected"],
     refusal: request["not-refusal"],
     outcome: request["not-outcome"],
     feature: request["not-feature"],
-    source: request["not-source"]
+    source: request["not-source"],
+    header: request["not-header"]
   }
 })
 
@@ -618,6 +623,7 @@ export const layer = Layer.effect(
         outcomes: [],
         features: [],
         sources: [],
+        headers: [],
         captures: 0
       } satisfies Facets.Facets
       if (triage === undefined) {

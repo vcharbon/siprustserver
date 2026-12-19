@@ -2,6 +2,7 @@
 //! the versions a peer receives (RFC 3264 §8).
 
 use super::*;
+use sip_message::DescriptionAt;
 
 /// A caller leg `a` still in setup, holding the caller-facing early dialogs
 /// `x` and `y`, and legs `b-1`, `b-2`, `b-3` of its own.
@@ -29,16 +30,16 @@ pub(super) fn face(c: &Call, tag: &str) -> call::DialogId {
 /// What reaches the caller of `body`, written by `author`, in her dialog `tag`.
 fn to_caller(c: &mut Call, tag: &str, author: Author<'_>, carried: Carried, body: &str) -> String {
     let id = face(c, tag);
-    let out = continue_on_leg(
-        c,
-        "a",
-        Some(&id),
+    let crossing = Crossing {
+        dialog: Some(&id),
         author,
+        authored_on: None,
         carried,
-        body.as_bytes().to_vec(),
-        Some(0..body.len()),
-        policy(SdpForm::AsWritten),
-    );
+        answers: Answers::Nothing,
+    };
+    let at = Some(DescriptionAt::whole(body.len()));
+    let bytes = body.as_bytes().to_vec();
+    let out = continue_crossing(c, "a", crossing, bytes, at, policy(SdpForm::AsWritten));
     String::from_utf8(out).unwrap()
 }
 
@@ -74,6 +75,21 @@ fn another_authors_opening_description_continues_the_early_dialogs_session() {
         &sdp("mrf 2 2 IN IP4 192.0.2.4", 40002),
     );
     assert_eq!(o_line(&second), "o=mrf 1 2 IN IP4 192.0.2.4");
+}
+
+/// The callee's provisional at the version its first stated, over another
+/// description, reaches the caller one version up; its next one, describing
+/// that again, keeps the version she holds (RFC 3264 §8).
+#[test]
+fn the_callees_unchanged_provisional_after_a_mended_break_keeps_the_held_version() {
+    let mut c = early_caller();
+    let first = sdp("bob 1 1 IN IP4 192.0.2.2", 20000);
+    assert_eq!(to_caller(&mut c, "x", Author::Leg("b-1"), Carried::Opening, &first), first);
+    let changed = sdp("bob 1 1 IN IP4 192.0.2.2", 20002);
+    let mended = to_caller(&mut c, "x", Author::Leg("b-1"), Carried::Opening, &changed);
+    assert_eq!(mended, sdp("bob 1 2 IN IP4 192.0.2.2", 20002));
+    let again = to_caller(&mut c, "x", Author::Leg("b-1"), Carried::Opening, &changed);
+    assert_eq!(again, mended, "the held version");
 }
 
 /// The stack answers `offer` from `b-1`'s peer itself (a glare 491): its
@@ -118,6 +134,24 @@ fn a_skipped_version_on_a_confirmed_dialog_is_restated_above_the_held_one() {
     assert_eq!(o_line(&out), "o=bob 1 3 IN IP4 192.0.2.2");
 }
 
+/// Once a skipped version is restated in place, the author's answer to a new
+/// offer of the far party, describing what that party holds, is restated at
+/// the version it holds (RFC 3264 §8), whatever exchange it answers.
+#[test]
+fn the_authors_unchanged_answer_after_a_restated_skip_keeps_the_held_version() {
+    let mut c = call();
+    let opening = sdp("bob 1 1 IN IP4 192.0.2.2", 20000);
+    send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &opening);
+    refused_from_b1(&mut c, &sdp("bob 1 2 IN IP4 192.0.2.2", 20004));
+    let after = sdp("bob 1 3 IN IP4 192.0.2.2", 20002);
+    let restated = send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &after);
+    assert_eq!(restated, sdp("bob 1 2 IN IP4 192.0.2.2", 20002));
+    peer_offers(&mut c, "a", Method::Invite);
+    let answering = Carried::answering(&Method::Invite, 200);
+    let unchanged = send(&mut c, "a", Author::Leg("b-1"), answering, &after);
+    assert_eq!(unchanged, restated, "the held version");
+}
+
 /// A version the author skipped on its own account — no offer of its was
 /// answered here — is the author's: its description leaves byte for byte, and
 /// the leg records no restatement.
@@ -133,5 +167,5 @@ fn an_authors_own_skip_leaves_as_written() {
     );
     let skipped = sdp("bob 1 4 IN IP4 192.0.2.2", 20004);
     assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &skipped), skipped);
-    assert!(!c.a_leg.sdp_session.restated && !c.a_leg.sdp_session.has_restated);
+    assert!(!c.a_leg.sdp_session.restated && !c.a_leg.sdp_facts.has_restated);
 }

@@ -6,9 +6,10 @@ use std::net::SocketAddr;
 
 use scenario_harness::actor::ScenarioVerdict;
 use scenario_harness::{AgentBinder, CheckNote, WaiverScope};
+use sip_net_testkit::RfcFinding;
 
 use super::CallCase;
-use crate::class::CallOutcome;
+use crate::class::{CallOutcome, Panicked};
 use crate::ctx::CallCtx;
 use crate::report::Reporter;
 use crate::scenarios::ScenarioId;
@@ -23,36 +24,44 @@ pub(super) struct Audit<'a> {
 }
 
 /// The waivers a call's audit applies: its attached case's lowered
-/// `allowViolations`, then the scopes its body declared. Stable per
-/// scenario, so the run's unused-waiver tally aligns.
+/// `allowViolations`, then the scopes its body declared, the run's
+/// unused-waiver tally folding each by its scope.
 pub(super) fn merged_waivers(case: Option<&CallCase>, plan: Vec<WaiverScope>) -> Vec<WaiverScope> {
     let mut merged: Vec<WaiverScope> = case.map(|c| c.case.waivers().to_vec()).unwrap_or_default();
     merged.extend(plan);
     merged
 }
 
-/// The body's `result` as an outcome (a panic its message), and whether it
+/// The body's `result` as an outcome, and whether it
 /// ended on an accepted branch; an accepted one is audited (ADR-0024 §6):
 /// the call's RFC findings, less those its caller's loss notes explain and
 /// those `waivers` cover (the attached case's `allowViolations`, then the
-/// body's declared scopes), make it [`CallOutcome::RfcAuditFail`]. The
-/// waivers it used fold into the run's tally.
+/// body's declared scopes), make it [`CallOutcome::RfcAuditFail`]. A failed
+/// call is audited too, and its findings come back beside it: they explain
+/// the failure and never change its class. The waivers an audit used, on an
+/// accepted or a failed call, fold into the run's tally.
 pub(super) fn audited(
-    result: std::thread::Result<ScenarioVerdict>,
+    result: Result<ScenarioVerdict, Panicked>,
     waivers: &[WaiverScope],
     a: &Audit<'_>,
-) -> (CallOutcome, bool) {
+) -> (CallOutcome, bool, Vec<RfcFinding>) {
     let outcome = match result {
         Ok(verdict) => CallOutcome::from(verdict),
-        Err(payload) => CallOutcome::Panic(panic_msg(payload)),
+        Err(panicked) => CallOutcome::Panic(panicked),
     };
     let accepted = outcome.is_checkable();
-    let outcome = outcome.audited(|| {
-        let wo = a.binder.rfc_findings(waivers);
-        a.reporter.record_waiver_use(a.id, waivers, &wo.used);
-        wo.findings
-    });
-    (outcome, accepted)
+    let findings = match outcome {
+        CallOutcome::Rejected(_) => Vec::new(),
+        _ => {
+            let wo = a.binder.rfc_findings(waivers);
+            a.reporter.record_waiver_use(a.id, waivers, &wo.used);
+            wo.findings
+        }
+    };
+    match accepted {
+        true => (outcome.audited(|| findings), true, Vec::new()),
+        false => (outcome, false, findings),
+    }
 }
 
 /// `outcome` after `case`'s checks, with each check's note for the sample
@@ -91,12 +100,6 @@ pub(super) fn checked(
 }
 
 /// A caught panic's message, best-effort.
-fn panic_msg(payload: Box<dyn std::any::Any + Send>) -> String {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_string()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "non-string panic payload".to_string()
-    }
-}
+#[cfg(test)]
+#[path = "verdict_tests.rs"]
+mod tests;

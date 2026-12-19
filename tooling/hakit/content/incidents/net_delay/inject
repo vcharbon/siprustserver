@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # netem delay on the target pods' eth0 (egress), applied in the pod netns from
-# its node. A host-network pod's netns is its node's: refused unless
-# allow_host_network. Facts as pod_freeze's.
+# its node: every packet, or one port's (a prio tree, pf_netem_port), with an
+# optional jitter and its distribution. A host-network pod's netns is its
+# node's: refused unless allow_host_network. Facts as pod_freeze's.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=timed.sh
 source "$HAKIT_LIB/timed.sh"
+mapfile -t spec < <(hk_delay_spec "$HAKIT_PARAM_DELAY_MS" "$HAKIT_PARAM_JITTER_MS" "$HAKIT_PARAM_CORRELATION_PCT" "$HAKIT_PARAM_DISTRIBUTION")
+[ "${#spec[@]}" -gt 0 ] || hk_die "no delay spec"
 hk_pick_targets
 hk_refuse_host_network "$HAKIT_PARAM_ALLOW_HOST_NETWORK"
-hk_timed_inject netem pf_delay "$HAKIT_PARAM_DELAY_MS"
+hk_timed_inject netem hk_netem_apply "$HAKIT_PARAM_PORT" "$HAKIT_PARAM_PROTOCOL" "${spec[@]}"

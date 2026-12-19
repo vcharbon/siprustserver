@@ -2,12 +2,12 @@
 
 use sip_message::sdp;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::WireView;
 
 use crate::rules::Obligation;
 
 use super::doc::{stream_row, Doc};
+use crate::verdict::{Decision, Evidence, Finding, HeldAndRejectedStreams, RuleId};
 
 /// **RFC 3264 §5-6 / RFC 4566 §5 — a body sent as SDP satisfies the
 /// offer/answer grammar.** A real peer 488s a malformed description: no `v=0`
@@ -102,14 +102,14 @@ impl Obligation for C0PortNonZero {
             let decision = if indexes.is_empty() {
                 Decision::Compliant
             } else {
-                Decision::Violated(Evidence::HeldAndRejectedStreams {
+                Decision::Violated(Evidence::HeldAndRejectedStreams(HeldAndRejectedStreams {
                     held_stream_msg: mi,
                     held_stream_hop: msg.hop,
                     held_stream_ts_us: msg.at_us,
                     held_stream_indexes: indexes,
                     held_streams: streams,
                     held_c_lines: c_lines,
-                })
+                }))
             };
             out.push(Finding {
                 rule: RuleId::C0PortNonZero,

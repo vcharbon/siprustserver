@@ -2,8 +2,7 @@
 
 **Status:** accepted.
 
-**Owner:** `crates/rfc-rules/src/loss.rs` and `loss/` (the loss-fact view, the explanations),
-the providers and the unless-lost rows; the full list is in the
+**Owner:** `rfc_rules::loss`, its providers and the unless-lost rows; the full list is in the
 [appendix](appendix/0071-loss-is-explained-in-rfc-rules-beside-the-rules.md#owner).
 
 Amends ADR-0049 §4.1.
@@ -22,7 +21,9 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
    per question: a side's own request refused (500 behind a higher CSeq, 481 on an ended
    dialog); an owed final lost, or answered 481; a peer's message charged at its taker (a CSeq
    gap, a CSeq gone backwards, a request on an ended dialog, a re-INVITE over an accepted
-   INVITE, a final's To tag); an owed ACK or PRACK missing at the taker; a relayed refusal.
+   INVITE, a final's To tag, a reliable provisional after the final); an owed ACK or PRACK
+   missing at the taker; a message taken behind a later one it was sent before; a relayed
+   refusal; a relay's two session plans disagreeing over the other leg's lost BYE or answer.
    Whether a loss explains a finding is not observation policy. The adapter keeps its policy
    (closed views, vantages, relay skips) and the condition that hands a finding to an
    explanation: its emitter is no recorded bind, or the row is a taker's. A scenario's accepted
@@ -31,10 +32,13 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
    reads as lost to its sender, who rings again.
 2. **The loss-fact view.** Beside the message view, a provider states, per message any copy of
    which its record shows lost or held, every copy that record shows: the message's identity
-   (its ends, kind, Call-ID, CSeq, branch, tags), the header marks the explanations read
-   (`Allow`, `Unsupported`, `RSeq`, `RAck`, via `sip-message`), the copy's fate (delivered,
-   lost, held), its record (sender's or taker's) and its place in that record's total order.
-   `Msg` and its repeat mark are unchanged. No rule reads the view. The capture census
+   (its ends, kind, Call-ID, CSeq, branch, tags, `RSeq`), the marks the explanations read
+   (`Allow`, `Unsupported`, `RAck`, the `o=` line, via `sip-message`), the copy's fate
+   (delivered, lost, held), its record (sender's or taker's) and its place in that record's
+   total order.
+   The recording also states apart the copies of a message re-sent with no loss: a missing ACK
+   or owed final is explained only where the lost answers cover every trigger copy that owed
+   one. `Msg` and its repeat mark are unchanged. No rule reads the view. The capture census
    supplies none: its output cannot move.
 3. **Three answers.** Explained, not explained, or can't tell from this vantage. Can't tell is
    returned only where a recorded loss of the message the finding rests on stands and the
@@ -52,12 +56,9 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
    call's recording feeds its rules and report, never its outcome record. The store keeps a
    held copy apart from a lost one, and chains a call's copies as the recording does, by
    record, ends and bytes; a delivered copy older than a transaction's lifetime (64·T1) is not
-   in a later lost copy's chain. It keeps a UA's departures only while one of the UA's own
-   early dialogs is open, plus the departure of any request with a lost copy sent under a tag
-   that opened an early dialog. On the same call, run on one thread with no copy held or
-   duplicated and every copy of a message within 64·T1 of the one before, the two providers
-   state the same copies in the same order, so every explanation answers alike (`loadgen`
-   `tests/it/loss_views.rs`).
+   in a later lost copy's chain. What it keeps of a UA's departures, and where the two
+   providers agree: the
+   [appendix](appendix/0071-loss-is-explained-in-rfc-rules-beside-the-rules.md#providers-agree).
 5. **Rules stay batch.** A rule judges a call's whole stream after its traffic, an explanation
    reads the whole call's facts; an in-run judge (§7) reads them as they stand when it judges.
    An unsampled load call runs no rules.
@@ -80,7 +81,7 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
   excuses no missing ACK, unacked reliable provisional or re-INVITE overlap: the owed message,
   or every copy of what owed it, must be lost. A 500 to a PRACK, or a 481 to a request behind
   a lost copy, is excused only where the copy the peer took left after the higher CSeq or the
-  BYE. A CSeq gap is excused only where every number in it was lost.
+  BYE. A CSeq gap, or a `sess-version` step, is excused only where all it skips was lost.
 - On functional and fuzz runs one row loosens: a copy is keyed by its two ends, whichever
   record shows it, so a CSeq gap over requests a recorded emitter's loss model dropped on send
   is explained, as it is at a load generator's arrival.
@@ -89,9 +90,9 @@ and disagreed: one lost number explained a CSeq gap at one site, every lost numb
   order, which no hold explains (§3).
 - On a load call a verdict a loss explains is no finding to the table, so a scripted receive
   does not fail on it; one it can't tell of fails the receive, a failure the call's end
-  excuses. The store keeps no record of the peer: a request on a dialog a final ended is never
-  explained there; the peer's BYE ends the dialog at its first copy, lost or not, the UA's own
-  at its first copy delivered. A request crossing a BYE is judged on the dialog before it, a
+  excuses. The store keeps no record of the peer: the peer's BYE or non-2xx final ends the dialog
+  at its first copy the UA met, lost or not, the UA's own at its first copy delivered, where it
+  left when none is recorded. A request crossing a BYE is judged on the dialog before it, a
   rule it broke there a finding. A 481 that left before the peer's lost BYE copy is a failure,
   as on a lossless call.
 - Failover windows, ADR-0055 §11 promises, waivers and `allowViolations` stay rule-id filters

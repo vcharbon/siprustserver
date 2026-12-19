@@ -184,7 +184,7 @@ zero. Node-local and never replicated: an ownership move counts from zero.
 _Avoid_: "message cap" (the per-call caps the call layer counts); "rate limit"
 (it counts one window of activity, however long, with no refill).
 
-**Home** (ADR-0076, `sip_txn::HomeId`):
+**Home** (ADR-0079, `sip_txn::HomeId`):
 One local address a transaction layer serves, among the endpoints it was
 spawned on. A server transaction's home is the one its request arrived on, a
 client transaction's the one its request was sent from; everything the

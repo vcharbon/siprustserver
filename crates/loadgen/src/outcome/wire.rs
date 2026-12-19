@@ -28,6 +28,7 @@ mod finals;
 mod held;
 mod losses;
 mod received;
+mod stray;
 
 use finals::{mark_setup_refused, pending_key, settle_pending, unanswered, Request};
 pub(crate) use finals::{Awaiting, Finals, Pending};
@@ -46,6 +47,9 @@ pub struct WireFailure {
     /// and its final took in the store's order: what a refusal another side
     /// gave is read against ([`LossRefusal`]).
     pub(crate) placed: Option<(u64, u64)>,
+    /// The digest of the request's body ([`sip_message::body_digest`]), `None`
+    /// for none: which of the side's requests a refusal met.
+    pub body: Option<u64>,
 }
 
 /// The longest header value the facts keep ([`LegFacts::headers`], the
@@ -67,6 +71,11 @@ fn note_sent_final(sent: &mut Vec<(String, u16)>, method: &str, code: u16) {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LegFacts {
     pub role: String,
+    /// The tags its setup named: each initial INVITE's From, the To of each
+    /// response the leg sent the one that opened it.
+    pub(crate) setup_tags: Vec<String>,
+    /// The Call-ID of each initial INVITE the leg took.
+    pub(crate) setup_call_ids: Vec<String>,
     /// The Call-ID of the INVITE that opened the leg.
     pub call_id: Option<String>,
     /// The first value of each header the record names
@@ -110,6 +119,9 @@ impl LegFacts {
 pub struct WireFacts {
     /// The Call-ID of the caller's first INVITE.
     pub call_id: Option<String>,
+    /// The tags the responses to the caller's setup named in their To: the
+    /// peer's on each of its dialogs.
+    pub(crate) setup_tags: Vec<String>,
     pub(crate) invite_cseq: Option<u32>,
     pub started_at_ms: Option<i64>,
     /// The first 100 Trying to the INVITE.
@@ -161,6 +173,10 @@ pub struct WireFacts {
     pub(crate) leg_headers: Arc<[String]>,
     /// The facts were excused ([`CallWire::excuse`]).
     pub(crate) excused: bool,
+    /// The copies of the call's datagrams the loss model dropped.
+    pub lost_copies: u64,
+    /// The copies of the call's datagrams the network held back.
+    pub held_copies: u64,
 }
 
 impl WireFacts {
@@ -214,11 +230,19 @@ impl CallWire {
         let (clock, facts, view) = (self.clock.clone(), self.facts.clone(), self.losses.clone());
         Arc::new(move |lane, peer, dir, d| {
             let now = clock.now_ms();
-            let crossed = Crossed { lane, peer, at: view.place(), view: &view };
+            let crossed = Crossed { lane, peer, at: view.place(), view: &view, raw: d.raw() };
             let mut f = facts.lock().unwrap();
             match lane.side() {
-                Side::Caller => f.on_caller(dir, d, now, &crossed),
-                Side::Leg(role) => f.on_leg(role, dir, d, now, &crossed),
+                Side::Caller if f.caller_stray(dir, d.id()) => {}
+                Side::Caller => {
+                    f.on_caller(dir, d, now, &crossed);
+                    f.caller_setup(dir, d);
+                }
+                Side::Leg(role) if f.leg_stray(role, dir, d.id()) => {}
+                Side::Leg(role) => {
+                    f.on_leg(role, dir, d, now, &crossed);
+                    f.leg_setup(role, dir, d);
+                }
             }
         })
     }
@@ -238,11 +262,13 @@ impl CallWire {
         self.facts.lock().unwrap().awaits_finals()
     }
 
-    /// The loss model dropped the copy `d` on its way to `side`: an in-dialog
-    /// request the side was still sent, which a 487 may answer as relayed
-    /// toward it. The call's loss-fact store tells each lost copy as it is
-    /// lost.
+    /// The loss model dropped the copy `d` on its way to `side`: one more
+    /// lost copy, and an in-dialog request the side was still sent, which a
+    /// 487 may answer as relayed toward it. The call's loss-fact store tells
+    /// each lost copy as it is lost.
     pub(crate) fn lost(&self, side: Side<'_>, dir: Dir, d: &Datagram<'_>) {
+        let mut f = self.facts.lock().unwrap();
+        f.lost_copies += 1;
         let id = d.id();
         let (Dir::In, None, Some(method), Some(cseq)) = (dir, id.status, id.method, id.cseq) else {
             return;
@@ -250,7 +276,6 @@ impl CallWire {
         if !in_dialog(method, id) {
             return;
         }
-        let mut f = self.facts.lock().unwrap();
         let finals = match side {
             Side::Caller => Some(&mut f.finals),
             Side::Leg(role) => f.legs.iter_mut().find(|l| l.role == role).map(|l| &mut l.finals),
@@ -258,6 +283,12 @@ impl CallWire {
         if let Some(finals) = finals {
             finals.took(method, cseq, self.clock.now_ms());
         }
+    }
+
+    /// The network held back a copy of one of the call's datagrams. The
+    /// call's loss-fact store tells each held copy as it is held.
+    pub(crate) fn held(&self) {
+        self.facts.lock().unwrap().held_copies += 1;
     }
 
     /// Forget the in-dialog failures the `refusals` explain, relayed: a UA
@@ -298,19 +329,20 @@ impl CallWire {
 }
 
 /// One datagram as an endpoint of the call crossed it: the endpoint's lane,
-/// the peer at the other end, and the place its copy takes in the call's
-/// loss-fact store.
+/// the peer at the other end, the place its copy takes in the call's
+/// loss-fact store, and its bytes.
 struct Crossed<'a> {
     lane: &'a Lane,
     peer: SocketAddr,
     at: u64,
     view: &'a StoreView,
+    raw: &'a [u8],
 }
 
 impl<'a> Crossed<'a> {
     /// `d`, the final `code` this crossing took.
     fn answer(&'a self, code: u16, d: &'a Datagram<'a>) -> Answer<'a> {
-        let Crossed { lane, peer, at, view } = *self;
+        let Crossed { lane, peer, at, view, raw: _ } = *self;
         Answer { code, d, lane, peer, at, view }
     }
 
@@ -334,7 +366,9 @@ impl<'a> Crossed<'a> {
 
     /// The request `method` this crossing sent first, awaiting its final.
     fn awaiting(&self, method: &str, now: i64) -> Awaiting {
-        Awaiting { method: method.to_string(), sent_at: now, placed: self.at, setup_refused: false }
+        let (method, placed) = (method.to_string(), self.at);
+        let body = sip_message::sniff::body(self.raw).and_then(sip_message::body_digest);
+        Awaiting { method, sent_at: now, placed, setup_refused: false, body }
     }
 }
 
@@ -431,6 +465,7 @@ impl WireFacts {
         let (Dir::In, Some(code)) = (dir, id.status) else { return };
         if code >= 300 && self.setup_ended_at_ms.is_none() && self.answers_setup(id) {
             mark_setup_refused(&mut self.pending);
+            self.finals.setup_refused(&mut self.failures, now);
         }
         let side = (&mut self.pending, &mut self.failures, &mut self.finals);
         if let Some(key) = pending_key(id) {
@@ -514,6 +549,7 @@ impl WireFacts {
             self.answered_at_ms = Some(now);
         } else {
             mark_setup_refused(&mut self.pending);
+            self.finals.setup_refused(&mut self.failures, now);
             self.final_cause =
                 cause_key(header_values(raw, "Reason").into_iter().map(SipStr::from));
             self.final_retry_after_s = retry_after_seconds(
@@ -602,6 +638,7 @@ impl WireFacts {
                     leg.final_at_ms = Some(now);
                     if code >= 300 {
                         mark_setup_refused(&mut leg.pending);
+                        leg.finals.setup_refused(&mut leg.failures, now);
                     }
                 } else {
                     leg.early_media |= code > 100 && has_sdp(d.raw());
@@ -648,6 +685,7 @@ impl LegFacts {
         match dir {
             Dir::Out if code >= 300 && to_invite && self.final_code.is_none() => {
                 mark_setup_refused(&mut self.pending);
+                self.finals.setup_refused(&mut self.failures, now);
             }
             Dir::Out => {}
             Dir::In => {

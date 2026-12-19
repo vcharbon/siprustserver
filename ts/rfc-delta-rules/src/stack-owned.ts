@@ -7,7 +7,7 @@
  */
 import { bothSides, canon, itemsOf, lengthStatesBody, onlyReplayed, single, singles } from "@sip/delta-rules/header-items"
 import { addrPair, paramsButTag, sameAddressButTag, sameParams, uriReplaced, urisEqual } from "@sip/delta-rules/identity"
-import { openedBefore, openerValue, sentBefore } from "@sip/delta-rules/run-facts"
+import { legRunFacts, openedBefore, openerValue, type RunFacts, sentBefore } from "@sip/delta-rules/run-facts"
 import { inDialogRequest, isRequest, onLeg, statusOf } from "@sip/delta-rules/scope"
 import { inStatuses } from "@sip/delta-rules/shapes"
 import {
@@ -144,19 +144,37 @@ export const contactHostIsReplaySocket: RfcRow = {
   }
 }
 
+/**
+ * Whether the one Contact `h` states on a 2xx to PRACK is the one the SUT
+ * stated on the last 18x of the early dialog that 2xx rides before it: its
+ * To-tag, on the leg the step rides, in the wire order the run received both.
+ */
+const restatesEarlyDialogContact = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
+  const stated = single(h, "replayed")
+  const received = legRunFacts(facts, h.step)?.received ?? []
+  const at = received.findIndex((r) => r.step === h.step && r.cseqMethod === "PRACK" && inStatuses(r.status, "2xx"))
+  const tag = received[at]?.toTag
+  const ringing = tag === undefined ? undefined : received.slice(0, at).findLast((r) =>
+    r.cseqMethod === "INVITE" && r.status !== undefined && r.status > 100 && r.status < 200 && r.toTag === tag
+  )
+  return stated !== undefined && ringing?.contact === stated
+}
+
 export const contactAdvertisedOnLocallyAnswered: RfcRow = {
   id: "contact-advertised-on-locally-answered",
-  on: { kind: "header", family: ["contact"], scope: ["BYE", "CANCEL", "INVITE", "ACK"] },
+  on: { kind: "header", family: ["contact"], scope: ["BYE", "CANCEL", "PRACK", "INVITE", "ACK"] },
   rfc: "RFC 3261 §20.10",
   why:
-    "A Contact the stack states, and the capture did not, on a message it answers in its own " +
-    "right: a 2xx to BYE or CANCEL, a 4xx-6xx INVITE final, an ACK. RFC 3261 §20.10 neither " +
-    "requires nor forbids it there; a 3xx names redirect targets and stays out.",
-  header: (h) => {
+    "A Contact only the stack states on a 2xx to BYE or CANCEL, a 4xx-6xx INVITE final, an ACK, " +
+    "or a 2xx to PRACK restating its early dialog's 18x Contact: RFC 3261 §20.10 neither requires " +
+    "nor forbids it. A 3xx's redirect targets and a 2xx to INVITE or UPDATE (§12.2) stay out.",
+  header: (h, facts) => {
     if (!onlyReplayed(h)) return false
     if (h.scope.kind !== "response") return isRequest(h.scope, "ACK")
     const { cseqMethod, status } = h.scope
-    if (inStatuses(status, "2xx")) return cseqMethod === "BYE" || cseqMethod === "CANCEL"
+    if (inStatuses(status, "2xx")) {
+      return cseqMethod === "BYE" || cseqMethod === "CANCEL" || (cseqMethod === "PRACK" && restatesEarlyDialogContact(h, facts.facts))
+    }
     return status >= 400 && cseqMethod === "INVITE"
   }
 }
@@ -186,10 +204,12 @@ export const dialogDisplayNameDropped: RfcRow = {
   why:
     "On an in-dialog request, a From/To whose display name differs from the one the capture " +
     "shows: RFC 3261 §12.2.1.1 builds both from the dialog's own addresses, which carry the " +
-    "display name its creating INVITE stated, on every leg role.",
-  header: (h) => {
+    "display name its creating INVITE stated, on every leg role. A replay stating that address " +
+    "is not this row's.",
+  header: (h, { facts }) => {
     const pair = addrPair(h)
-    return inDialogRequest(h.scope) && pair !== undefined && pair[0].display !== pair[1].display
+    return inDialogRequest(h.scope) && pair !== undefined && pair[0].display !== pair[1].display &&
+      !restatesDialogAddress(h, facts)
   }
 }
 
@@ -210,20 +230,45 @@ export const callerDialogAddressKept: RfcRow = {
   }
 }
 
+/**
+ * The address the dialog's own From/To states on `h`'s message: on a response,
+ * the request it answers as the run sent it, else (a response to the caller's
+ * INVITE) her INVITE; on an in-dialog request toward the caller, her INVITE's
+ * address swapped (RFC 3261 §12.2.1.1). Undefined elsewhere.
+ */
+const dialogOwnAddress = (h: Probe.HeaderProbe, facts: RunFacts): string | undefined => {
+  const name = canon(h.name)
+  if (h.scope.kind === "response") {
+    const answered = h.inAnsweredRequest.length === 1 ? h.inAnsweredRequest[0] : undefined
+    if (answered !== undefined) return answered
+    return onLeg(h, ["caller"]) && statusOf(h.scope, "INVITE") !== undefined ? openerValue(facts, h.step, name) : undefined
+  }
+  return onLeg(h, ["caller"]) && inDialogRequest(h.scope)
+    ? openerValue(facts, h.step, name === "to" ? "from" : "to")
+    : undefined
+}
+
+/**
+ * Whether the replay states {@link dialogOwnAddress} on `h`, every part but the
+ * tag, and the capture differs from it in the URI or the display name alone.
+ */
+const restatesDialogAddress = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
+  const replayed = single(h, "replayed")
+  const asked = dialogOwnAddress(h, facts)
+  const pair = addrPair(h)
+  return replayed !== undefined && asked !== undefined && pair !== undefined &&
+    sameAddressButTag(asked, replayed) && sameParams(paramsButTag(pair[0].params), paramsButTag(pair[1].params))
+}
+
 export const responseIdentityCopiedFromRequest: RfcRow = {
   id: "response-identity-copied-from-request",
   on: { kind: "header", family: ["from", "to"] },
-  rfc: "RFC 3261 §8.2.6.2",
+  rfc: "RFC 3261 §8.2.6.2, §12.2.1.1",
   why:
-    "On a response to the caller's INVITE, a From/To the replay copied from her request, every " +
-    "part but the tag, where the capture's differs: RFC 3261 §8.2.6.2 makes the response's From " +
-    "and To the request's, which the captured side rewrote.",
-  header: (h, { facts }) => {
-    const replayed = single(h, "replayed")
-    const asked = openerValue(facts, h.step, canon(h.name))
-    return onLeg(h, ["caller"]) && statusOf(h.scope, "INVITE") !== undefined &&
-      replayed !== undefined && asked !== undefined && sameAddressButTag(asked, replayed)
-  }
+    "A From/To the replay states as the dialog's own, every part but the tag, the capture's " +
+    "differing in URI or display name alone: a response's is its request's (RFC 3261 §8.2.6.2), " +
+    "an in-dialog request's toward the caller her INVITE's swapped (§12.2.1.1).",
+  header: (h, { facts }) => restatesDialogAddress(h, facts)
 }
 
 export const sdpOriginStackOwned: RfcRow = {
@@ -264,4 +309,16 @@ export const sdpVersionStepOne: RfcRow = {
     "where the replay's steps by one or repeats over an unchanged description, every later one " +
     "as far from the capture's. A replay that jumps, or exceeds the capture's, stays visible.",
   body: (b) => b.sdp?.versionStepOne === true && b.sdp.line === "o="
+}
+
+export const sdpOriginBreakMended: RfcRow = {
+  id: "sdp-origin-break-mended",
+  on: { kind: "body" },
+  rfc: "RFC 3264 §8",
+  why:
+    "RFC 3264 §8: the captured party broke its origin in this dialog (another identity, a lower " +
+    "version, or its version over a changed description) and the capture relayed it; the replay " +
+    "keeps the far party's session: +1 over a changed description, else equal, or +1 as the " +
+    "captured origin relayed.",
+  body: (b) => b.sdp?.originBreakMended === true && b.sdp.line === "o="
 }

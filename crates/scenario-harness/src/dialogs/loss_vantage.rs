@@ -13,7 +13,7 @@ use rfc_rules::Kind;
 use sip_message::SipRequest;
 
 use super::dialog_end::{DialogEnd, Ending};
-use super::table::StampedBye;
+use super::table::{StampedBye, StampedEnd, StampedFinal};
 use crate::agent::top_via_branch;
 
 /// A lane's provider of the loss facts its UAs' dialog tables read.
@@ -102,31 +102,40 @@ impl LossVantage {
         let datagrams = self.lane.facts().datagrams.into_iter().filter(on_dialog).collect();
         let ends = (ident.src.as_str(), ident.dst.as_str());
         let numbers = (last, ident.cseq);
-        loss::cseq_gap(&LossFacts { datagrams }, ends, &ident.call_id, numbers)
+        loss::cseq_gap(
+            &LossFacts { datagrams, ..LossFacts::default() },
+            ends,
+            &ident.call_id,
+            numbers,
+        )
     }
 
-    /// **RFC 3261 §15.1.1, §12.2.2.** `request`, taken from `sender`, on a
-    /// dialog `end` ended: explained where its first copy was lost and left
-    /// before its sender learned of the end ([`loss::request_on_an_ended_dialog`]):
-    /// where the sender's record states when it learned, read there; else,
-    /// for a BYE, from `stamped`, the table's stamp of the BYE
-    /// ([`loss::DialogEnd::of_bye`]): the peer's own BYE from its first copy,
+    /// **RFC 3261 §15.1.1, §12.3, §12.2.2.** `request`, taken from `sender`,
+    /// on a dialog `end` ended: explained where its first copy was lost and
+    /// left before its sender learned of the end
+    /// ([`loss::request_on_an_ended_dialog`]): where the sender's record
+    /// states when it learned, read there; else from `stamped`, the table's
+    /// stamp of the BYE or the non-2xx final that ended it
+    /// ([`loss::DialogEnd::of_end`]): the peer's own from its first copy,
     /// lost or not, so a first copy lost after it is not explained; the UA's
-    /// own from its first copy delivered, after which it can't tell. A
-    /// final's end is read at the sender only.
+    /// own from its first copy delivered, after which it can't tell.
     pub(super) fn ended_dialog(
         &self,
         request: &SipRequest,
         sender: SocketAddr,
-        (end, stamped): (DialogEnd, Option<StampedBye>),
+        (end, stamped): (DialogEnd, Option<StampedEnd>),
     ) -> Explanation {
         let facts = self.lane.facts();
         let ident = self.ident(request, sender);
         let at = match (self.lane.end_known_at(request, end), stamped, end.ending) {
             (Some(at), _, _) => loss::DialogEnd::AtSender(at),
-            (None, Some(bye), Ending::Bye { .. }) => {
+            (None, Some(StampedEnd::Bye(bye)), Ending::Bye { .. }) => {
                 let bye_ident = bye_of(&ident, &bye, end.by_peer);
-                loss::DialogEnd::of_bye(&facts, &bye_ident, end.by_peer, bye.at)
+                loss::DialogEnd::of_end(&facts, &bye_ident, end.by_peer, bye.at)
+            }
+            (None, Some(StampedEnd::Final(f)), Ending::Final { invite_cseq, .. }) => {
+                let final_ident = final_of(&ident, &f, invite_cseq, end.by_peer);
+                loss::DialogEnd::of_end(&facts, &final_ident, end.by_peer, f.at)
             }
             _ => return Explanation::NotExplained,
         };
@@ -146,6 +155,7 @@ impl LossVantage {
             branch: top_via_branch(request),
             from_tag: tag(request.from().tag()),
             to_tag: tag(request.to().tag()),
+            rseq: None,
         }
     }
 }
@@ -170,5 +180,28 @@ fn bye_of(request: &Ident, bye: &StampedBye, by_peer: bool) -> Ident {
             to_tag: ident.from_tag,
             ..ident
         },
+    }
+}
+
+/// The identity of `ended`, the non-2xx final to the initial INVITE numbered
+/// `invite_cseq` that ended the dialog of `request` (as the UA took it): sent
+/// by the request's sender when `by_peer`, the UA its UAC, else by the UA,
+/// the request's sender its UAC. Its To tag is its own fork's.
+fn final_of(request: &Ident, ended: &StampedFinal, invite_cseq: u32, by_peer: bool) -> Ident {
+    let (src, dst, uac_tag) = match by_peer {
+        true => (&request.src, &request.dst, &request.to_tag),
+        false => (&request.dst, &request.src, &request.from_tag),
+    };
+    Ident {
+        src: src.clone(),
+        dst: dst.clone(),
+        kind: Kind::Response { status: ended.status },
+        call_id: request.call_id.clone(),
+        cseq: invite_cseq,
+        cseq_method: "INVITE".to_string(),
+        branch: ended.branch.clone(),
+        from_tag: uac_tag.clone(),
+        to_tag: ended.to_tag.clone(),
+        rseq: None,
     }
 }

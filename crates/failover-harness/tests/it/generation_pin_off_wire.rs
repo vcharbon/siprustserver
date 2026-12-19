@@ -1,5 +1,5 @@
 //! **An ending made off the wire reads the config generation its call
-//! pinned** (ADR-0073 §5). Both workers hold generation 1, whose release
+//! pinned** (ADR-0076 §5). Both workers hold generation 1, whose release
 //! reason the BYEs a node sends on its own account state (RFC 3326 §2); the
 //! node's own values state none. The replication between the workers is
 //! cut, the proxy misroutes the callee's INFO to the backup while the

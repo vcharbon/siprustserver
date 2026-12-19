@@ -78,5 +78,5 @@ about to leave, after the stated headers, with the call, the pinned
 configuration, the leg and face, the kind, the provenance and the leg whose
 message it carries forward (`from_leg`). It answers header edits and notes; the
 edits are applied all or none under the stack's own write checks, and a
-discarded set leaves the message as built, noted `rewrite_discarded`. ADR-0075.
+discarded set leaves the message as built, noted `rewrite_discarded`. ADR-0078.
 _Avoid_: hook, filter, manipulation.

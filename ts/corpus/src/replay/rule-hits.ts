@@ -25,26 +25,33 @@ import * as Option from "effect/Option"
 import * as path from "node:path"
 import { CellHost } from "../deployment/index.js"
 
-/** One key of the tally: the family, the rule and the subdivision counted. */
-const keyOf = (family: string, rule: string, bucket: string): string => `${family} ${rule} ${bucket}`
+/** One key of the tally: the family, the rule and the subdivision counted; a rule may hold spaces. */
+const keyOf = (family: string, rule: string, bucket: string): string => JSON.stringify([family, rule, bucket])
 
 /** A tally that counts records, the cells they landed on, and one cell by name. */
 class Tally {
-  private readonly at = new Map<string, { hits: number; cells: Set<string>; sample: string }>()
+  private readonly at = new Map<
+    string,
+    { family: string; rule: string; bucket: string; hits: number; cells: Set<string>; sample: string }
+  >()
 
   add(family: string, rule: string, bucket: string, cell: string, hits = 1): void {
     const key = keyOf(family, rule, bucket)
-    const held = this.at.get(key) ?? { hits: 0, cells: new Set<string>(), sample: cell }
+    const held = this.at.get(key) ?? { family, rule, bucket, hits: 0, cells: new Set<string>(), sample: cell }
     held.hits += hits
     held.cells.add(cell)
     this.at.set(key, held)
   }
 
   rows(): ReadonlyArray<RuleHits.Hit> {
-    return [...this.at.entries()].map(([key, held]) => {
-      const [family = "", rule = "", bucket = ""] = key.split(" ")
-      return { family, rule, bucket, hits: held.hits, cells: held.cells.size, sample: held.sample } satisfies RuleHits.Hit
-    })
+    return [...this.at.values()].map((held) => ({
+      family: held.family,
+      rule: held.rule,
+      bucket: held.bucket,
+      hits: held.hits,
+      cells: held.cells.size,
+      sample: held.sample
+    }) satisfies RuleHits.Hit)
   }
 }
 

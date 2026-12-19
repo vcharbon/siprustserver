@@ -1,4 +1,4 @@
-//! The rewrite point of the messages a call sends (ADR-0075): a pure function
+//! The rewrite point of the messages a call sends (ADR-0078): a pure function
 //! an embedder gives the node's configuration, handed each message the call
 //! sends as it is about to leave, with what the call holds, and answering
 //! the header edits it makes and the notes it counts. The engine applies the

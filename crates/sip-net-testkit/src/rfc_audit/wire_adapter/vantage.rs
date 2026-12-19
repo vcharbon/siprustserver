@@ -39,11 +39,50 @@ fn at_vantage(
 }
 
 impl Live {
+    /// The row's findings over the whole call's view, each reported at its
+    /// taker's lane when the taker is a recorded bind, else at its emitter's.
+    fn found_on_whole_call(
+        &self,
+        pass: &AuditPass<'_>,
+        scoped_out: &HashSet<LaneKey>,
+    ) -> Vec<PositionedFinding> {
+        let recorded = pass.recorded().scoped(scoped_out);
+        let (view, obs) = pass.whole_call();
+        let positions = pass.positions();
+        let explained = |f: &rfc_rules::Finding| match self.vantage {
+            Vantage::EmitterUnlessLost(explained) => {
+                explained(pass.loss_facts(), view, f).excuses()
+            }
+            _ => false,
+        };
+        let mut out = Vec::new();
+        for f in self.id.rule().body.eval(&WireView { msgs: &view.msgs, obs }) {
+            if f.relayed || !(self.admits)(&f) || (f.violated() && explained(&f)) {
+                continue;
+            }
+            let lane = if recorded.holds(&f.taker) { &f.taker } else { &f.emitter };
+            crate::rfc_audit::occasions::note(lane, &f);
+            if !f.violated() {
+                continue;
+            }
+            let (seq, cid) = &view.meta[f.anchor];
+            out.push((
+                lane.clone(),
+                format!("{}: {}", f.emitter, (self.detail)(&f, cid)),
+                positions.get(seq).copied(),
+                Some(f.emitter.clone()),
+                Some(f.taker.clone()),
+            ));
+        }
+        out
+    }
+
     /// The row's findings over `pass`, with the binds of `scoped_out` held as
     /// recorded parties: a consumer took their traffic out of the events, so
     /// what they sent is never judged at the lane that took it. The rules
     /// judge the audit-visible events; the loss facts are read only by the
-    /// `…UnlessLost` vantages' explanations.
+    /// `…UnlessLost` vantages' explanations, and the requests re-sent below
+    /// the recording only by a row [`with_resent_requests`](Live::with_resent_requests).
     pub(super) fn found(
         &self,
         pass: &AuditPass<'_>,
@@ -51,8 +90,13 @@ impl Live {
     ) -> Vec<PositionedFinding> {
         let body = self.id.rule().body;
         let admits = self.admits;
+        if self.whole_call {
+            return self.found_on_whole_call(pass, scoped_out);
+        }
         let views = if self.per_party {
             pass.party_views()
+        } else if self.resent {
+            pass.resent_views()
         } else {
             pass.views().iter().map(|(v, o)| (v, o)).collect()
         };

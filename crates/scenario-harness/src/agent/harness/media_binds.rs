@@ -1,5 +1,5 @@
 //! The media endpoints of a run: binds on the recording's media view, so
-//! what two of them exchange is the run's media plane (ADR-0078 §1), how
+//! what two of them exchange is the run's media plane (ADR-0081 §1), how
 //! the run's artifacts read its RTP streams, and how its media rules check
 //! them at `finish`.
 
@@ -27,7 +27,7 @@ impl Harness {
     /// media binds is a media record (a bind made anywhere else is a SIP
     /// bind), and its [`pair`](MediaElement::pair)s state which ports
     /// forward to each other. At `finish`, every packet out of one port must
-    /// equal a packet that reached its pair (ADR-0079 §7).
+    /// equal a packet that reached its pair (ADR-0082 §7).
     pub fn media_element(&self, name: impl Into<String>) -> MediaElement {
         let ports = self.media.elements.clone();
         MediaElement::new(name.into(), ports, self.media_view_network(), self.recorder.clone())

@@ -1,7 +1,7 @@
 //! **A BYE the survivor sends again carries what its first copy carried.** A
 //! line is put on every BYE sent toward the callee: stated by the decision
 //! (`X-Stated`), or written by the rewrite point of the workers'
-//! configuration (`X-Rewritten`, ADR-0075). The caller hangs up on the
+//! configuration (`X-Rewritten`, ADR-0078). The caller hangs up on the
 //! primary, which answers her and sends its BYE to the callee carrying the
 //! line; the callee holds it unanswered. The primary dies, announced
 //! (`Incident::PrimaryKilled`), with that BYE's write applied at the backup.

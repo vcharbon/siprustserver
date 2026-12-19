@@ -4,13 +4,16 @@
 
 use std::collections::BTreeMap;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, Msg, Observation, WireView};
 
 use super::super::Obligation;
 use super::{
     AckPreservesInviteRoute, AckRequireSubsetOfInvite, NoAckToDialogCreating2xx,
     Unacked2xxNotCleared, UnackedInviteNon2xxFinal,
+};
+use crate::verdict::{
+    AckRequireNotSubset, AckRouteDiverged, Decision, Evidence, Finding, NoAck, RuleId,
+    UnackedReject,
 };
 
 const UAC: &str = "10.0.0.1:5060";
@@ -284,7 +287,8 @@ fn a_byed_but_unacked_2xx_charges_the_uac_and_clears_the_uas() {
     assert_eq!(uac_half.len(), 1);
     assert!(uac_half[0].violated(), "{:?}", uac_half[0].decision);
     assert_eq!(uac_half[0].emitter, UAC);
-    let Decision::Violated(Evidence::NoAck { bye_after_us, bye_by, .. }) = &uac_half[0].decision
+    let Decision::Violated(Evidence::NoAck(NoAck { bye_after_us, bye_by, .. })) =
+        &uac_half[0].decision
     else {
         panic!("ack evidence: {:?}", uac_half[0].decision)
     };
@@ -409,8 +413,11 @@ fn an_ack_requiring_more_than_its_invite_is_violated() {
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].rule, RuleId::AckRequireSubsetOfInvite);
     assert_eq!(f[0].anchor, 1, "the occasion rests on the ACK");
-    let Decision::Violated(Evidence::AckRequireNotSubset { extra_tags, branch, .. }) =
-        &f[0].decision
+    let Decision::Violated(Evidence::AckRequireNotSubset(AckRequireNotSubset {
+        extra_tags,
+        branch,
+        ..
+    })) = &f[0].decision
     else {
         panic!("require evidence: {:?}", f[0].decision)
     };
@@ -505,9 +512,12 @@ fn an_ack_dropping_the_invites_route_is_violated() {
     ]);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].rule, RuleId::AckPreservesInviteRoute);
-    let Decision::Violated(Evidence::AckRouteDiverged {
-        ack_routes, invite_routes, branch, ..
-    }) = &f[0].decision
+    let Decision::Violated(Evidence::AckRouteDiverged(AckRouteDiverged {
+        ack_routes,
+        invite_routes,
+        branch,
+        ..
+    })) = &f[0].decision
     else {
         panic!("ack-route evidence: {:?}", f[0].decision)
     };
@@ -578,8 +588,12 @@ fn an_ack_on_the_invite_branch_discharges_the_reject() {
 fn a_reject_that_is_never_acked_is_violated() {
     let f = unacked(&[took(1_000, "INVITE", "z9hG4bK-i"), reject(2_000, 486, "z9hG4bK-i")]);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::UnackedReject { status, branch, invite_msg, .. }) =
-        &f[0].decision
+    let Decision::Violated(Evidence::UnackedReject(UnackedReject {
+        status,
+        branch,
+        invite_msg,
+        ..
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision)
     };
@@ -622,7 +636,9 @@ fn an_ack_to_the_reject_s_sender_instead_of_the_invite_s_destination_is_violated
         stray,
     ]);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::UnackedReject { ack_sent_to, .. }) = &f[0].decision else {
+    let Decision::Violated(Evidence::UnackedReject(UnackedReject { ack_sent_to, .. })) =
+        &f[0].decision
+    else {
         panic!("{:?}", f[0].decision)
     };
     assert_eq!(ack_sent_to.as_deref(), Some(UAS_SENDS));
@@ -664,7 +680,9 @@ fn an_ack_another_endpoint_sent_elsewhere_names_no_stray() {
     let f =
         unacked(&[took(1_000, "INVITE", "z9hG4bK-i"), reject(2_000, 486, "z9hG4bK-i"), foreign]);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::UnackedReject { ack_sent_to, .. }) = &f[0].decision else {
+    let Decision::Violated(Evidence::UnackedReject(UnackedReject { ack_sent_to, .. })) =
+        &f[0].decision
+    else {
         panic!("{:?}", f[0].decision)
     };
     assert_eq!(*ack_sent_to, None);
@@ -723,3 +741,4 @@ fn a_closed_observation_collapses_the_reject_window() {
 }
 
 mod agent;
+mod reinvite;

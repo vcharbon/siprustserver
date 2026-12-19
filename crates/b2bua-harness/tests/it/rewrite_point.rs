@@ -1,4 +1,4 @@
-//! The rewrite point (ADR-0075): every message a call sends passes the
+//! The rewrite point (ADR-0078): every message a call sends passes the
 //! configuration's function just before it leaves. A marking point writes,
 //! on each message, one `X-Outbound` line naming what it was handed: the
 //! message's kind, its provenance, the leg it carries forward and the face

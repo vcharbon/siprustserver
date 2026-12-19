@@ -6,8 +6,9 @@
 //! INVITE record keeps the ACK's branch and bytes, and the BYE, continuing its own
 //! sequence, is a request record of its own until it settles (ADR-0055 §2).
 
-use call::{Call, Dialog, DialogState, InviteExchange, RetainedEmission};
+use call::{Call, Dialog, DialogState, InviteExchange, Leg, RetainedEmission};
 use sip_message::generators::{self, GenerateAckFor2xxOpts};
+use sip_message::SipHeader;
 
 use crate::effects::{
     HandlerEffects, OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance,
@@ -16,13 +17,13 @@ use crate::rules::relay;
 use b2bua_sdk::model::RuleContext;
 
 use super::dialog_track::{contact_uri, uac_route_set};
-use super::teardown::Relayed;
+use super::teardown::{is_media, own_release_reason, Relayed};
 use super::ActionExecutor;
 
 impl ActionExecutor<'_> {
     /// ACK the straggler 2xx the current event carries on `leg_id` and BYE its
-    /// dialog the first time it arrives; re-ACK a later copy while one is owed
-    /// ([`re_ack_released`]).
+    /// dialog the first time it arrives, stating [`straggler_release_reason`];
+    /// re-ACK a later copy while one is owed ([`re_ack_released`]).
     ///
     /// A delayed offer (§13.2.1: the leg's INVITE carried none) puts the offer
     /// in the 2xx, and the ACK MUST answer it (§13.2.2.4): the answer rejects
@@ -129,8 +130,8 @@ impl ActionExecutor<'_> {
         if released.is_some() {
             return;
         }
-        let Some(bye) = self.bye_on_dialog(marks, leg, &straggler, None, Relayed::none(), None)
-        else {
+        let (reason, relayed) = straggler_release_reason(ctx, leg, leg_id);
+        let Some(bye) = self.bye_on_dialog(marks, leg, &straggler, reason, relayed, None) else {
             return;
         };
         straggler.our_cseq += 1;
@@ -149,6 +150,33 @@ impl ActionExecutor<'_> {
         call::helpers::update_leg(call, leg_id, |l| l.dialogs.insert(straggler));
         self.record_own_effect(call, leg_id, &id, &bye);
         fx.outbound.push(bye);
+    }
+}
+
+/// The `Reason` (RFC 3326 §2) on the BYE ending a straggler dialog of `leg`
+/// (`leg_id`): the lines the CANCEL this stack sent its INVITE carried, that
+/// BYE ending the dialog in the CANCEL's place; where it sent none or it
+/// stated none, the deployment's default own cause, whatever ended the call
+/// (the straggler's dialog stands in for a CANCEL, which states no cause of
+/// its own); none toward a media leg.
+fn straggler_release_reason<'a>(
+    ctx: &RuleContext<'a>,
+    leg: &Leg,
+    leg_id: &str,
+) -> (Option<&'a str>, Relayed) {
+    if is_media(leg) {
+        return (None, Relayed::none());
+    }
+    let cancelled: Vec<SipHeader> = ctx
+        .call
+        .cancel_reason_sent(leg_id)
+        .into_iter()
+        .map(|(name, value)| SipHeader { name: name.into(), value: value.into() })
+        .collect();
+    if cancelled.is_empty() {
+        (own_release_reason(ctx, None), Relayed::none())
+    } else {
+        (None, Relayed::headers(cancelled))
     }
 }
 

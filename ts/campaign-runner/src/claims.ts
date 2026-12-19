@@ -6,7 +6,9 @@
  * simulated cell's exports, and over the records the `call-records`
  * collector gathers on a hosted lane); any other claim is answered on a
  * lane by the collector of its name the lane wires ({@link requestedOn}), a
- * pack's own on a lane with the part it needs. Where a claim's collector is
+ * pack's own on a lane with the part it needs. A claim whose every check the
+ * lane does not make (`[not_checked]`) is answered by its `not-checked`
+ * lines, never refused nor skipped. Where a claim's collector is
  * `required` on the rig path and the lane does not wire it, the lane's batch
  * is refused before any call ({@link requiredUnansweredOf}); otherwise the
  * claim is not requested, and a cell whose every check passed is skipped
@@ -15,13 +17,12 @@
  * Every cell's call records are judged, whatever its document claims, so a
  * hosted lane on which the required `call-records` collector is not wired
  * refuses its batch before any call ({@link callRecordsUnwiredOf}), but a
- * standing lane whose records the rig reads none of: there each judged cell
- * holds an informative `call-records` line saying why ({@link recordsLineOf}),
- * which decides nothing.
+ * lane stating `call-records` among the checks it does not make: there each
+ * cell's `call-records` line reads `not-checked` for the lane's reason.
  */
-import { type Pivot, Postcondition, Verification } from "@sip/contracts"
+import { type Pivot, Postcondition } from "@sip/contracts"
 import { Collector, CollectorPlan, type LaneView, type RigPath } from "@sip/rig"
-import { type Cell, type CellResult, withCollected } from "./cell.js"
+import type { Cell } from "./cell.js"
 import * as Results from "@sip/store/campaign-results"
 
 /**
@@ -75,71 +76,16 @@ export const requiredUnansweredOf = (rig: RigPath.RigPath, lane: string, cells: 
 }
 
 /**
- * Whether the rig reads no call records of `lane`, a standing lane: hosted,
- * its system one the base neither starts nor stops, and the `call-records`
- * collector `rig` defines, where it defines one, not wired on it. Such a
- * system's records are out of the rig's reach, so no cell's call records are
- * judged there, and none is refused for it.
- */
-export const readsNoRecordsOf = (rig: RigPath.RigPath, lane: LaneView.View): boolean => {
-  if (lane.kind !== "hosted" || lane.sip.lifecycle !== "standing") return false
-  const defined = rig.collectors.get(Postcondition.CALL_RECORDS)
-  return defined === undefined || !CollectorPlan.isWiredOn(defined, lane.loaded)
-}
-
-/** What a cell's `call-records` line says where the lane lacks a part the `call-records` collector needs. */
-export const NO_RECORD_SOURCE = "not requested: the lane states no record source"
-
-/** What a cell's `call-records` line says where the lane has every part the `call-records` collector needs and excludes it. */
-export const RECORDS_EXCLUDED = "not requested: the lane states a record source and excludes the call-records collector"
-
-/** What a cell's `call-records` line says where the rig path defines no `call-records` collector. */
-export const NO_RECORDS_COLLECTOR = "not requested: the rig path defines no call-records collector"
-
-/** Why the rig reads no call records of `lane`, where {@link readsNoRecordsOf} holds. */
-const unreadRecordsMessageOf = (rig: RigPath.RigPath, lane: LaneView.View): string => {
-  const defined = rig.collectors.get(Postcondition.CALL_RECORDS)
-  if (defined === undefined) return NO_RECORDS_COLLECTOR
-  return CollectorPlan.hasPartsFor(defined, lane.loaded) ? RECORDS_EXCLUDED : NO_RECORD_SOURCE
-}
-
-/**
- * The informative `call-records` line of every judged cell on `lane` where
- * the rig reads no call records of it ({@link readsNoRecordsOf}), saying
- * why, `undefined` elsewhere: not checkable, it decides nothing.
- */
-export const recordsLineOf = (rig: RigPath.RigPath, lane: LaneView.View): Verification.Verification | undefined =>
-  readsNoRecordsOf(rig, lane)
-    ? {
-      name: Postcondition.CALL_RECORDS,
-      source: Verification.BASE_SOURCES.rig,
-      answer: "not-checkable",
-      informative: true,
-      message: unreadRecordsMessageOf(rig, lane)
-    }
-    : undefined
-
-/**
- * `result` with `line`, where it is stated and the cell was judged (a pass
- * or a failure) holding no line of its name.
- */
-export const withRecordsLine = <C extends Cell>(result: CellResult<C>, line: Verification.Verification | undefined): CellResult<C> => {
-  if (line === undefined || (result.status !== "pass" && result.status !== "failure")) return result
-  const held = [...(result.answered ?? []), ...(result.collected ?? [])].some((own) => own.name === line.name)
-  return held ? result : withCollected(result, [line])
-}
-
-/**
  * Why a batch on `lane` is refused before any call, or `undefined`: `lane` is
  * hosted and the `call-records` collector `rig` defines as `required` is not
  * wired on it (a part it needs is missing, or the lane excludes it), so no
- * cell's call records would be judged. A standing lane whose records the
- * rig reads none of is not refused ({@link readsNoRecordsOf}).
+ * cell's call records would be judged. A lane stating its checks among those
+ * it does not make (`[not_checked]`) is never refused for it.
  */
 export const callRecordsUnwiredOf = (rig: RigPath.RigPath, lane: LaneView.View): string | undefined => {
   const defined = rig.collectors.get(Postcondition.CALL_RECORDS)
   if (lane.kind !== "hosted" || defined === undefined || !Collector.isRequired(defined.manifest)) return undefined
-  if (CollectorPlan.isWiredOn(defined, lane.loaded) || readsNoRecordsOf(rig, lane)) return undefined
+  if (CollectorPlan.isWiredOn(defined, lane.loaded) || CollectorPlan.isNotCheckedOn(defined, lane.loaded)) return undefined
   const needs = (defined.manifest.needs ?? []).join(", ")
   return `the required collector ${Postcondition.CALL_RECORDS} is not wired on ${lane.id} (it needs the part(s) ${needs}): ` +
     "every cell's call records are judged, so the batch is refused before any call"

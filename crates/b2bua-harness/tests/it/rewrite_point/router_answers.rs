@@ -46,7 +46,7 @@ impl ConfigGenerationSource for Retiring {
 
 /// The caller hangs up a call whose generation the node no longer holds,
 /// retired as a call of the next one was created: the router ends it off the
-/// turn (ADR-0073) and answers her BYE itself.
+/// turn (ADR-0076) and answers her BYE itself.
 #[tokio::test(start_paused = true)]
 async fn the_answer_to_a_bye_on_a_call_of_a_generation_not_held_passes_the_point() {
     let source = Arc::new(Retiring { held: Mutex::new((1, vec![1])) });

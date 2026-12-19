@@ -17,7 +17,7 @@
 //!   with further homes stated ([`RunnerEnv::further_homes`]; both set by the
 //!   host, no variable), one socket per home, each bound at the one address
 //!   it states, so a node of several homes never binds a private address
-//!   behind a public one (ADR-0077). [`RunnerBase::endpoint`] and
+//!   behind a public one (ADR-0080). [`RunnerBase::endpoint`] and
 //!   [`RunnerBase::local`] are the first home's, [`RunnerBase::further_homes`]
 //!   the others'. The queue bound and the brake are each socket's; the UDP
 //!   metrics, no label added, read the configured bound of one socket, the
@@ -236,7 +236,7 @@ impl RunnerEnv {
     /// address it states as the first home is: the same queue bound and
     /// socket buffers, a brake of its own over the one refusal memo, so a
     /// refusal leaves from the socket its INVITE reached. With the first home
-    /// named, the configuration lists every home (ADR-0077). Before any
+    /// named, the configuration lists every home (ADR-0080). Before any
     /// socket is bound the boot is refused for a home behind the front proxy,
     /// homes the core's check of homes refuses, a further home stating a
     /// wildcard or group address, and, with a further home, an unnamed first

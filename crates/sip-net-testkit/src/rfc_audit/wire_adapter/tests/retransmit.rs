@@ -2,13 +2,11 @@
 
 use super::*;
 
-/// The same datagram with its From and To rows swapped: every header the
-/// first copy carried, and not the same response.
+/// The same datagram with its From value re-spelled: every header the first
+/// copy carried, and not the same response.
 fn recomposed(raw: Vec<u8>) -> Vec<u8> {
     let text = String::from_utf8(raw).unwrap();
-    let mut rows: Vec<&str> = text.split("\r\n").collect();
-    rows.swap(2, 3);
-    rows.join("\r\n").into_bytes()
+    text.replace(">;tag=at", ">; tag=at").into_bytes()
 }
 
 /// The violation, at its wire position: the SUT answered 200 and its
@@ -30,7 +28,7 @@ fn a_re_composed_2xx_rung_is_charged_to_the_lane_that_sent_it() {
     assert!(detail.contains("z9hG4bK-i") && detail.contains("cid-1@127.0.0.1"), "{detail}");
     assert!(detail.contains("copy 1 of 2") && detail.contains("in the head at byte"), "{detail}");
     assert!(detail.contains("first `From: <sip:alice@127.0.0.1>;tag=at`"), "{detail}");
-    assert!(detail.contains("this copy `To: <sip:bob@127.0.0.1>;tag=bt`"), "{detail}");
+    assert!(detail.contains("this copy `From: <sip:alice@127.0.0.1>; tag=at`"), "{detail}");
     assert!(detail.contains("§13.3.1.4"), "{detail}");
     assert_eq!(out[0].2, Some(3), "offending points at the divergent copy");
     assert!(!live(RuleId::RungByteIdentical).force_advisory(), "a divergent rung gates");

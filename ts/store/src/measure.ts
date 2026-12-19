@@ -1,6 +1,7 @@
 /**
  * The MEASUREMENT of a case row's main error after the fact: which runs the
- * queue reads still carry a failing row nobody measured, and the re-measure
+ * queue reads still carry a failing row nobody measured, or the run an id
+ * names, and the re-measure
  * that fills a run's error columns from a fresh reading of its bundle and
  * touches nothing else the run said. The one writer of the error columns
  * outside the run's own write (`Runs.writeCases`); `Calls` only reads them.
@@ -26,6 +27,12 @@ export interface Interface {
    * measured, newest first.
    */
   readonly unmeasured: (lane?: string) => Effect.Effect<ReadonlyArray<Unmeasured>, SqlError>
+  /**
+   * Run `runId` and its bundle, whatever its rows hold, so a reading that
+   * changed what a main error says can measure a run again; null where the
+   * store holds no such run or no bundle path for it.
+   */
+  readonly ofRun: (runId: number) => Effect.Effect<Unmeasured | null, SqlError>
   /**
    * Writes the error columns of a run's cases from a fresh reading of its
    * bundle, and nothing else: `passed` and the verdict are what the run said
@@ -58,6 +65,16 @@ export const layer = Layer.effect(
       } satisfies Unmeasured))
     })
 
+    const ofRun = Effect.fn("Measure.ofRun")(function*(runId: number) {
+      const rows = yield* sql<{ bundle_path: string }>`
+        SELECT bundle_path FROM runs WHERE id = ${runId} AND bundle_path <> ''
+      `
+      const row = rows[0]
+      return row === undefined
+        ? null
+        : { id: runId, bundlePath: Sessions.fromStored(root, row.bundle_path) } satisfies Unmeasured
+    })
+
     const remeasure = Effect.fn("Measure.remeasure")(function*(runId: number, cases: ReadonlyArray<CaseResult>) {
       let updated = 0
       yield* sql.withTransaction(Effect.gen(function*() {
@@ -75,7 +92,8 @@ export const layer = Layer.effect(
                   ${entry.sourceFault === undefined ? null : JSON.stringify(entry.sourceFault)}::jsonb,
                   error_source
                 ),
-                body_failing = ${entry.bodyFailing ?? 0}
+                body_failing = ${entry.bodyFailing ?? 0},
+                error_headers = ${error?.headers === undefined ? null : [...error.headers]}::text[]
             WHERE run_id = ${runId} AND case_id = ${entry.caseId}
             RETURNING case_id
           `
@@ -85,6 +103,6 @@ export const layer = Layer.effect(
       return updated
     })
 
-    return Service.of({ unmeasured, remeasure })
+    return Service.of({ unmeasured, ofRun, remeasure })
   })
 )

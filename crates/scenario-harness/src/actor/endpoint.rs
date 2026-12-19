@@ -86,8 +86,8 @@ pub enum Disposition {
     /// 18x is a reliable `183` (`Require:100rel`, `RSeq:1`, the answer SDP) and
     /// the `200` waits for the WINNER fork's PRACK (`ring` is unused).
     /// `loser_late_200: Some(tag)` additionally emits a LATE `200` under that
-    /// losing tag right after the winner's — the §13.2.2.4 loser the caller
-    /// must ACK then BYE. A [`ForkWinner::Tag`] winner (and the late-200 loser,
+    /// losing tag once the winner's ACK arrives — the §13.2.2.4 loser the
+    /// caller must ACK then BYE. A [`ForkWinner::Tag`] winner (and the late-200 loser,
     /// distinct from the winner) must be members of `tags` — enforced at INVITE
     /// time. A [`ForkWinner::Unrung`] winner answers under a fresh To-tag after
     /// every declared fork rang; reliable, its `200` waits for every fork's
@@ -148,6 +148,15 @@ pub struct MediaState {
     framing: super::framing::Framing,
     /// What an originated INVITE with no offer carries instead.
     no_offer: Option<super::framing::NoOffer>,
+    /// The endpoint's video stream.
+    video: super::session::Video,
+    /// The endpoint's audio codecs.
+    codecs: super::session::Codecs,
+    /// A callee's 2xx states no description where its reliable provisional
+    /// answered the INVITE's offer.
+    bare_final: bool,
+    /// The break of its own `o=` continuity the endpoint makes once.
+    origin_break: Option<super::session::OriginBreak>,
 }
 
 impl MediaState {
@@ -199,6 +208,54 @@ impl MediaState {
     /// delayed-offer answer and a scripted policy 2xx go as bare SDP.
     pub fn framed(self, framing: super::framing::Framing) -> Self {
         Self { framing, ..self }
+    }
+
+    /// The same endpoint with `video` as its video stream.
+    pub fn with_video(self, video: super::session::Video) -> Self {
+        Self { video, ..self }
+    }
+
+    /// The endpoint's video stream.
+    pub(super) fn video(&self) -> super::session::Video {
+        self.video
+    }
+
+    /// The same endpoint stating `codecs` as its audio codecs.
+    pub fn with_codecs(self, codecs: super::session::Codecs) -> Self {
+        Self { codecs, ..self }
+    }
+
+    /// The endpoint's audio codecs.
+    pub(super) fn codecs(&self) -> super::session::Codecs {
+        self.codecs
+    }
+
+    /// The same endpoint stating no description in a 2xx whose answer its
+    /// reliable provisional gave (RFC 3261 §13.2.1).
+    pub fn with_bare_final(self) -> Self {
+        Self { bare_final: true, ..self }
+    }
+
+    /// Whether the endpoint's 2xx omits an answer its reliable provisional gave.
+    pub(super) fn bare_final(&self) -> bool {
+        self.bare_final
+    }
+
+    /// The same endpoint breaking its own `o=` continuity once, by
+    /// `origin_break`, on the first description of a new exchange it can make
+    /// it on (RFC 3264 §8): a non-compliance of its own.
+    pub fn with_origin_break(self, origin_break: super::session::OriginBreak) -> Self {
+        Self { origin_break: Some(origin_break), ..self }
+    }
+
+    /// The break of its own `o=` continuity the endpoint makes once.
+    pub(super) fn origin_break(&self) -> Option<super::session::OriginBreak> {
+        self.origin_break
+    }
+
+    /// Whether this endpoint negotiates a session: it has an offer or an answer.
+    pub fn has_media(&self) -> bool {
+        self.offer.is_some() || self.answer.is_some()
     }
 
     /// Whether this endpoint's originated INVITEs carry an offer.
@@ -329,13 +386,25 @@ pub struct ActorSpec {
     /// its originated INVITE transactions, or unscoped (every ACK-to-2xx).
     /// Empty = every automatic fires immediately.
     pub delayed: Vec<DelayedAutomatic>,
-    /// How the endpoint answers the renegotiations it takes: at once by
-    /// default, or held or refused ([`super::answers`]).
+    /// How the endpoint answers the requests it takes on a dialog and holds
+    /// the PRACKs it sends: at once by default ([`super::answers`]).
     pub answers: super::answers::Answers,
+    /// What the endpoint sends beside its call's own exchanges: none by
+    /// default ([`super::SideActs`]).
+    pub side_acts: super::SideActs,
     /// The rule by which an inbound INITIAL INVITE arriving on this actor's
     /// endpoint is THIS actor's, when several actors share the endpoint (see
     /// [`crate::actor::shared_endpoint`]). `None` = the actor claims no inbound
     /// leg: it receives only the dialogs it originates. Ignored on an unshared
     /// endpoint, where every inbound is the sole actor's.
     pub claim: Option<crate::claim::ClaimRule>,
+}
+
+impl ActorSpec {
+    /// Whether the endpoint withholds its ACK (RFC 3261 §13.3.1.4) or its
+    /// PRACK (RFC 3262 §3) until the far end gives up.
+    pub fn silent(&self) -> bool {
+        self.answers.withholds_prack()
+            || self.delayed.iter().any(|d| d.hold == sip_message::AutomaticHold::Withheld)
+    }
 }

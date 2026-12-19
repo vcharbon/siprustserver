@@ -15,7 +15,7 @@ import { MediaRows } from "./MediaRows.tsx"
 export type EventStatus = "matched" | "missing" | "extra"
 
 /** What a ruling says about ONE row, in the weight it says it with. */
-export type MarkTone = "failure" | "declared" | "abandoned" | "violation" | "tolerated" | "informative"
+export type MarkTone = "failure" | "abandoned" | "violation" | "informative"
 
 /**
  * A ruling drawn ON the row it was made at. The renderer knows nothing of

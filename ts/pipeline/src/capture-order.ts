@@ -37,6 +37,7 @@ import type { Flows } from "@sip/contracts"
 import type { CaseRule, RefusalInput } from "./case-rules.js"
 import type { RefusalEvidence } from "./policy.js"
 import { findingOf, type Finding } from "./refusal-rule.js"
+import { rackOf, responseNumberOf } from "./reliability.js"
 import { headerValue } from "./wire.js"
 
 /** The reason token for a case one of whose scripted legs the capture misordered. */
@@ -106,28 +107,17 @@ const acksFirst = (msgs: ReadonlyArray<Flows.Msg>): ReadonlyArray<Inversion> =>
     return [{ first: i, then, detail: `the ACK (msg ${i}) is captured before the final to the INVITE it acknowledges (msg ${then})` }]
   })
 
-/** RAck's three fields (RFC 3262 §7.2): the RSeq acknowledged, and the CSeq number and method it answered. */
-const rackOf = (m: Flows.Msg): { readonly rseq: number; readonly seq: number; readonly method: string } | undefined => {
-  const parts = /^\s*(\d+)\s+(\d+)\s+(\S+)/.exec(headerValue(m, "RAck") ?? "")
-  return parts === null ? undefined : { rseq: Number(parts[1]), seq: Number(parts[2]), method: parts[3]! }
-}
-
-const rseqOf = (m: Flows.Msg): number | undefined => {
-  const value = /^\s*(\d+)/.exec(headerValue(m, "RSeq") ?? "")
-  return value === null ? undefined : Number(value[1])
-}
-
 /** Every PRACK captured before the earliest reliable provisional its RAck names. */
 const pracksFirst = (msgs: ReadonlyArray<Flows.Msg>): ReadonlyArray<Inversion> =>
   msgs.flatMap((m, i) => {
     if (methodOf(m) !== "PRACK") return []
-    const rack = rackOf(m)
+    const rack = rackOf(headerValue(m, "RAck") ?? "")
     if (rack === undefined) return []
     const then = firstWhere(msgs, (r) => {
       const status = statusOf(r)
-      return !isRequest(r) && status > 100 && status < 200 && r.summary.cseq.seq === rack.seq &&
+      return !isRequest(r) && status > 100 && status < 200 && r.summary.cseq.seq === rack.cseq &&
         r.summary.cseq.method === rack.method && r.summary.from.tag === m.summary.from.tag &&
-        rseqOf(r) === rack.rseq
+        responseNumberOf(headerValue(r, "RSeq") ?? "") === rack.rseq
     })
     if (then === undefined || then < i) return []
     return [{ first: i, then, detail: `the PRACK (msg ${i}) is captured before the reliable provisional its RAck names (msg ${then})` }]

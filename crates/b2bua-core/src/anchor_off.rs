@@ -3,25 +3,22 @@
 //! Each function stands in for its namesake of the feature's `anchor` module,
 //! so the engine reaches either through one path.
 
-use std::ops::Range;
-
 use call::{Call, DialogId};
 use sip_message::{SipRequest, SipResponse};
 
 use crate::effects::{HandlerEffects, OutboundSipEffect};
-use crate::rules::relay::{Author, Carried};
+use crate::rules::relay::{Author, Carried, Leaving};
 
-/// `body` and where it holds its description, as handed.
+/// `leaving`, as handed.
 pub(crate) fn anchor_on_leg(
     _call: &mut Call,
     _leg_id: &str,
     _dialog: Option<&DialogId>,
     _author: Author<'_>,
     _carried: Carried,
-    body: Vec<u8>,
-    description: Option<Range<usize>>,
-) -> (Vec<u8>, Option<Range<usize>>) {
-    (body, description)
+    leaving: Leaving,
+) -> Leaving {
+    leaving
 }
 
 /// Leaves the dialled INVITE, its leg and the call as they are.

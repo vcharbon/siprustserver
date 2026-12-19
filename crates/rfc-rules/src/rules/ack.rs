@@ -28,8 +28,9 @@
 //!
 //! **Dialog-creating, and nothing else** (UAC rule). The 2xx must answer an
 //! INVITE the view carried WITHOUT a To tag, and must carry a To tag itself.
-//! A re-INVITE's 2xx is answered inside a dialog that already exists — its
-//! absence is the UAS rule's business, not this one's.
+//! A re-INVITE's 2xx is answered inside a dialog that already exists: its UAC
+//! half is [`NoAckToReinvite2xx`], whose occasion is a re-INVITE the view saw
+//! its UAC send.
 //!
 //! **A side of a transaction is named by the socket its INVITE used**
 //! (`Sides`): the UAC by the socket the INVITE left from, wherever its sent-by
@@ -58,14 +59,16 @@
 
 use sip_message::sniff;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::WireView;
 
 use super::branch::BranchReading;
-use super::Obligation;
+use super::{Obligation, T1_64_US};
 
 mod non_2xx;
 mod reading;
+use crate::verdict::{
+    AckRequireNotSubset, AckRouteDiverged, Decision, Evidence, Finding, NoAck, RuleId,
+};
 pub use non_2xx::{UnackedInviteNon2xxFinal, REJECT_ACK_WINDOW_US};
 use reading::{ObligationKey, Reading};
 
@@ -74,6 +77,10 @@ crate::registry::rules! {
     /// an ACK on that dialog. Charges the UAC; a BYE is corroboration that the dialog died
     /// unconfirmed, never a discharge.
     NoAckToDialogCreating2xx = "no-ack-to-dialog-creating-2xx";
+    /// RFC 3261 §13.2.2.4, §14.1: a UAC that took a 2xx to its own re-INVITE answers it with an
+    /// ACK on that dialog. Charges the UAC; a BYE either party sent is corroboration, never a
+    /// discharge.
+    NoAckToReinvite2xx = "no-ack-to-reinvite-2xx";
     /// RFC 3261 §13.3.1.4: a UAS whose 2xx to an INVITE is never ACKed clears the dialog with a
     /// BYE. Charges the UAS; the ACK or any BYE on the dialog discharges it.
     Unacked2xxNotCleared = "unacked-2xx-not-cleared";
@@ -162,7 +169,7 @@ impl Obligation for NoAckToDialogCreating2xx {
                 continue;
             }
             let bye = seen.byes.iter().find(|b| b.ts_us > f.ts_us && b.on_dialog(call, dialog));
-            out.push(head(Decision::Violated(Evidence::NoAck {
+            out.push(head(Decision::Violated(Evidence::NoAck(NoAck {
                 final_msg: f.msg,
                 final_hop: f.hop,
                 final_ts_us: f.ts_us,
@@ -173,7 +180,90 @@ impl Obligation for NoAckToDialogCreating2xx {
                 emitter_window_us: wire.obs.last_seen(uac).saturating_sub(f.ts_us),
                 bye_after_us: bye.map(|b| b.ts_us - f.ts_us),
                 bye_by: bye.map(|b| b.src.to_string()),
-            })));
+            }))));
+        }
+        out.sort_by_key(|f| f.anchor);
+        out
+    }
+}
+
+/// §13.2.2.4 for a re-INVITE (§14.1): the UAC half of a 2xx answered inside a
+/// dialog. The occasion is a 2xx the view saw its UAC take to a re-INVITE the
+/// view saw that UAC send; the gates are the dialog-creating rule's, a B2BUA's
+/// ACK waiting on its caller's ACK of the 2xx it relayed included. A re-INVITE
+/// that drew no response by Timer B (64·T1, §17.1.1.2) gave up: a 2xx after
+/// that meets no transaction and is owed no ACK (RFC 6026 §7.2).
+pub struct NoAckToReinvite2xx;
+
+impl Obligation for NoAckToReinvite2xx {
+    fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
+        let seen = Reading::of(wire.msgs);
+        let mut out = Vec::new();
+        for (key, f) in &seen.owed {
+            let ObligationKey { party: uac, call, cseq, dialog } = *key;
+            if seen.invite_first_us.contains_key(&(call, cseq)) {
+                continue;
+            }
+            let Some(sent_us) = seen.reinvite.get(&(uac, call, cseq)).copied() else { continue };
+            let answered_us = seen.invite_first_response_us.get(&(uac, call, cseq)).copied();
+            if answered_us.is_some_and(|at| at >= sent_us + T1_64_US) {
+                continue;
+            }
+            let head = |decision| Finding {
+                rule: RuleId::NoAckToReinvite2xx,
+                emitter: uac.to_string(),
+                taker: f.peer.to_string(),
+                cseq,
+                relayed: false,
+                anchor: f.msg,
+                decision,
+            };
+            if seen.acked.contains(&(call, cseq, dialog)) {
+                out.push(head(Decision::Compliant));
+                continue;
+            }
+            let forwarded_it =
+                seen.propagated.get(&(call, cseq, dialog)).is_some_and(|last| f.ts_us < *last);
+            let relayed_unacked = seen
+                .relayed_upstream([uac, f.took_at], call, f.ts_us)
+                .is_some_and(|up| !seen.acked.contains(&(up.call, up.cseq, up.dialog)));
+            let bye = seen.byes.iter().find(|b| b.ts_us > f.ts_us && b.on_dialog(call, dialog));
+            let answer_unasked = seen.reinvite_offerless.contains(&(uac, call, cseq))
+                && seen.asked_elsewhere_unanswered(
+                    [uac, f.took_at],
+                    call,
+                    f.ts_us,
+                    bye.map(|b| b.ts_us),
+                );
+            let undecidable = if forwarded_it {
+                Some("the endpoint passed the 2xx on (a hop is not a UAC)")
+            } else if answer_unasked {
+                Some("the ACK carries an answer the endpoint asked another party for, which none gave before the dialog ended")
+            } else if relayed_unacked {
+                Some("the endpoint relayed the 2xx to a party that never ACKed it (a B2BUA's ACK waits on its caller's)")
+            } else if seen.untagged_ack.contains(&(f.uac_agent, call)) {
+                Some("an ACK the emitter sent names no dialog — it may be the one")
+            } else if !wire.obs.absence_decidable(f.ts_us, ACK_WINDOW_US) {
+                Some("the observation stopped inside the window — truncation, not absence")
+            } else {
+                None
+            };
+            if let Some(reason) = undecidable {
+                out.push(head(Decision::Undecidable(reason)));
+                continue;
+            }
+            out.push(head(Decision::Violated(Evidence::NoAck(NoAck {
+                final_msg: f.msg,
+                final_hop: f.hop,
+                final_ts_us: f.ts_us,
+                to_tag: dialog.to_string(),
+                status: f.status,
+                retransmits: f.retransmits,
+                window_us: wire.obs.last_us.saturating_sub(f.ts_us),
+                emitter_window_us: wire.obs.last_seen(uac).saturating_sub(f.ts_us),
+                bye_after_us: bye.map(|b| b.ts_us - f.ts_us),
+                bye_by: bye.map(|b| b.src.to_string()),
+            }))));
         }
         out.sort_by_key(|f| f.anchor);
         out
@@ -296,16 +386,18 @@ impl Obligation for AckRequireSubsetOfInvite {
                     out.push(finding(Decision::Compliant));
                     continue;
                 }
-                out.push(finding(Decision::Violated(Evidence::AckRequireNotSubset {
-                    ack_require_msg: ack.msg,
-                    ack_require_hop: ack.hop,
-                    ack_require_ts_us: ack.ts_us,
-                    invite_msg: invite.msg,
-                    ack_tags,
-                    invite_tags,
-                    extra_tags,
-                    branch: key.branch.to_string(),
-                })));
+                out.push(finding(Decision::Violated(Evidence::AckRequireNotSubset(
+                    AckRequireNotSubset {
+                        ack_require_msg: ack.msg,
+                        ack_require_hop: ack.hop,
+                        ack_require_ts_us: ack.ts_us,
+                        invite_msg: invite.msg,
+                        ack_tags,
+                        invite_tags,
+                        extra_tags,
+                        branch: key.branch.to_string(),
+                    },
+                ))));
             }
         }
         out.sort_by_key(|f| f.anchor);
@@ -360,17 +452,19 @@ impl Obligation for AckPreservesInviteRoute {
                     out.push(finding(Decision::Compliant));
                     continue;
                 }
-                out.push(finding(Decision::Violated(Evidence::AckRouteDiverged {
-                    ack_route_msg: ack.msg,
-                    ack_route_hop: ack.hop,
-                    ack_route_ts_us: ack.ts_us,
-                    invite_msg: invite.msg,
-                    invite_hop: invite.hop,
-                    invite_ts_us: invite.ts_us,
-                    ack_routes,
-                    invite_routes,
-                    branch: key.branch.to_string(),
-                })));
+                out.push(finding(Decision::Violated(Evidence::AckRouteDiverged(
+                    AckRouteDiverged {
+                        ack_route_msg: ack.msg,
+                        ack_route_hop: ack.hop,
+                        ack_route_ts_us: ack.ts_us,
+                        invite_msg: invite.msg,
+                        invite_hop: invite.hop,
+                        invite_ts_us: invite.ts_us,
+                        ack_routes,
+                        invite_routes,
+                        branch: key.branch.to_string(),
+                    },
+                ))));
             }
         }
         out.sort_by_key(|f| f.anchor);

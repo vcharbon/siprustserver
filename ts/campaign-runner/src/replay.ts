@@ -5,9 +5,8 @@
  * `<cell id>/` under the lane's
  * run row's bundle (`record.ts`), the cells run under the lane's pacing and
  * their locks (`schedule.ts`), each judged once its lane ended (`judge.ts`),
- * with the planes it exercised there (`planes.ts`) and, on a standing lane
- * stating no record source, an informative `call-records` line saying so
- * (`claims.ts`), and handed to `landed`.
+ * with the planes it exercised there (`planes.ts`), the lines of the checks
+ * the lane does not make reading `not-checked`, and handed to `landed`.
  * A lane whose target is a chain of several elements is the phase's failure:
  * the runner runs a chain of one (`lanes.ts` `unbuiltOf`).
  *
@@ -44,6 +43,7 @@
  * Each attempt of the lane's cells (`run.ts`) is a batch of its own, under
  * its own directory, each cell's bundle its own (`attempts.ts`).
  */
+import { Verification } from "@sip/contracts"
 import { type CellCollectors, CollectorPlan, type LaneCatalog, type LaneView } from "@sip/rig"
 import { ReplayCli } from "@sip/toolchain"
 import { CollectedCells, CollectorIo, Collectors } from "@sip/corpus"
@@ -57,9 +57,7 @@ import * as path from "node:path"
 import type { BatchHost, SutHandle } from "@sip/corpus/replay/batch-protocol"
 import { batchDirOf, batchHolderOf, batchNameOf, bundleNameOf } from "./attempts.js"
 import { inBatch, unjudgedOf } from "./batch.js"
-import type { Verification } from "@sip/contracts"
 import { type Cell, type CellResult, type Lane, withCollected } from "./cell.js"
-import { recordsLineOf, withRecordsLine } from "./claims.js"
 import * as PlanesLine from "./planes.js"
 import { leftChangedOf as stepsLeftChangedOf, stepsOf } from "./cell-steps.js"
 import { exec } from "./exec.js"
@@ -347,10 +345,10 @@ const withPlanes = <C extends Cell>(result: CellResult<C>, found: Pick<LaneView.
  * lane (`judge.ts`), the pack's
  * additions to its bundle written first (`LaneHosting.bundled`), what the
  * rig's collectors answered of it joined (`cell.ts` `withCollected`), then the
- * planes it exercised on `found`, then `records`, the informative line of a
- * lane whose call records the rig reads none of, where it is stated (`claims.ts`
- * `recordsLineOf`), and handed to `landed`; every one an error where the
- * batch's end did not run to its end (`batch.ts` `unjudgedOf`).
+ * planes it exercised on `found`, and handed to `landed`; every one an error
+ * where the batch's end did not run to its end (`batch.ts` `unjudgedOf`).
+ * Each line of a check the lane does not make whose lines stand on a cell
+ * (`notChecked`, `CollectorPlan.notCheckedIn`) reads `not-checked`.
  */
 export const judgeAll = <C extends Cell>(
   pack: Pick<CampaignPack<C>, "typer" | "deltasOf">,
@@ -360,22 +358,20 @@ export const judgeAll = <C extends Cell>(
   placed: ReadonlyArray<Placed<C>>,
   batch: LaneBatch.Ended<ReadonlyArray<Ended>>,
   context: Pick<Context<C>, "landed">,
-  records?: Verification.Verification
+  notChecked: Verification.NotChecked = Verification.CHECKS_ALL
 ) => {
   const unjudged = unjudgedOf(batch)
   return Effect.forEach(placed, (p, i) => {
     const { code, summary, startedAt } = batch.value[i]!
-    const judged = Effect.flatMap(judge(pack.typer, lane, p.cell, code, summary, p.bundle, found.differences, pack.deltasOf?.(lane)), (result) =>
-      Effect.map(
-        withPlanes(
-          withCollected(
-            unjudged !== undefined ? unjudgedAtEnd(result, unjudged) : result,
-            batch.collected.flatMap((one) => one.cells.get(p.cell.id)?.verifications ?? [])
-          ),
-          found,
-          p.bundle
+    const judgedAs = judge(pack.typer, lane, p.cell, code, summary, p.bundle, found.differences, pack.deltasOf?.(lane), notChecked)
+    const judged = Effect.flatMap(judgedAs, (result) =>
+      withPlanes(
+        withCollected(
+          unjudged !== undefined ? unjudgedAtEnd(result, unjudged) : result,
+          batch.collected.flatMap((one) => one.cells.get(p.cell.id)?.verifications ?? [])
         ),
-        (planed) => withRecordsLine(planed, records)
+        found,
+        p.bundle
       ))
     return Effect.tap(Effect.andThen(hosting.bundled(p.cell, p.bundle), judged), (result) => context.landed(result, startedAt))
   })
@@ -407,6 +403,7 @@ const simulated = <C extends Cell, L extends LaneView.View, R>(
     const batch = yield* inBatch(context, placed.map((p) => p.cell), {
       lane: found.id,
       stand: undefined,
+      notChecked: CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "batch"),
       ...(yield* rigCollectorsOf(pack, lane, found, placed, context, (ended: ReadonlyArray<Ended>) => ended)),
       drive: () =>
         Effect.map(
@@ -420,7 +417,8 @@ const simulated = <C extends Cell, L extends LaneView.View, R>(
           (ended) => ({ value: ended, interrupted: 0 })
         )
     }).pipe(Effect.mapError(driverFailed(lane)))
-    const results = yield* judgeAll(pack, hosting, lane, found, placed, batch, context)
+    const notChecked = CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "cell")
+    const results = yield* judgeAll(pack, hosting, lane, found, placed, batch, context, notChecked)
     return { results, ...dirtyOf(batch) } satisfies LaneOutcome<C>
   })
 
@@ -478,6 +476,7 @@ const replayed = <C extends Cell, L extends LaneView.View, R>(
       })
     const batch = yield* inBatch(context, placed.map((p) => p.cell), {
       lane: name,
+      notChecked: CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "batch"),
       stand: {
         under: batchDirOf(context.root, lane, context.attempt),
         memoryMax: CELL_MEMORY_MAX,
@@ -526,7 +525,7 @@ const hosted = <C extends Cell, L extends LaneView.View, R>(
     const left: Array<string> = []
     return Effect.flatMap(Effect.scoped(replayed(pack, hosting, lane, found, placed, context, left)), (batch) =>
       Effect.map(
-        judgeAll(pack, hosting, lane, found, placed, batch, context, recordsLineOf(context.catalog.rig, found)),
+        judgeAll(pack, hosting, lane, found, placed, batch, context, CollectorPlan.notCheckedIn(context.catalog.rig, [found.loaded], "cell")),
         (results) => ({ results, ...dirtyOf(batch, stepsLeftChangedOf(left)) } satisfies LaneOutcome<C>)
       ))
   })

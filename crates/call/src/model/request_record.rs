@@ -16,6 +16,7 @@ use sip_retransmit::timers::{T2, TIMER_F};
 use super::invite_exchange::InviteExchange;
 use super::outbound_invite::OutboundInvite;
 use super::relay_owner::RelayOwner;
+use super::sdp_session::PeerDescribed;
 
 /// Host/port destination a request left toward.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,11 +129,19 @@ pub struct RequestRecord {
     /// provisional relays unreliably and this stack acknowledges the responder
     /// itself.
     pub offered_100rel: bool,
-    /// The originator's request carried a description (RFC 3264): an offer,
-    /// on an INVITE or an UPDATE, or on a PRACK whose provisional carried no
-    /// offer of its own (RFC 3262 §5). An offerless INVITE has its offer made
-    /// by the answerer; a PRACK answering its provisional's offer is `false`.
+    /// The request carried a description (RFC 3264): for a relay, the
+    /// originator's; for an own record, this stack's re-INVITE or UPDATE. An
+    /// offer on an INVITE or an UPDATE, or on a PRACK whose provisional carried
+    /// no offer of its own (RFC 3262 §5). An offerless INVITE has its offer
+    /// made by the answerer; a PRACK answering its provisional's offer is
+    /// `false`. On a relay of another method it records a body only, never
+    /// read as an offer (RFC 3264 §4).
     pub offered: bool,
+    /// The originator's offer this request carried, as it left on the target
+    /// leg: the description the relayed answer is laid on (RFC 3264 §6).
+    /// `None` where it carried no offer, or one this stack could not read.
+    #[serde(default)]
+    pub offer_crossed: Option<Box<PeerDescribed>>,
     /// The originator's request's `Timestamp` value, which the response
     /// relayed back to it echoes (RFC 3261 §8.2.6.1); `None` where it stated
     /// none.
@@ -146,6 +155,11 @@ pub struct RequestRecord {
     /// for a request no rule's action sent (a relay, a held request, the
     /// engine's own PRACK).
     pub author: Option<String>,
+    /// This stack's own request a 500 answers for good (ADR-0073): it is
+    /// itself the resend of one a 500 refused behind a later request of its
+    /// dialog (RFC 3261 §12.2.2), or a later own request of its method and
+    /// usage left on that dialog after it.
+    pub resend_barred: bool,
     /// An INVITE's exchange beyond its final; `None` on any other method.
     pub invite: Option<InviteExchange>,
 }
@@ -183,9 +197,11 @@ impl RequestRecord {
             cancel_image: None,
             offered_100rel: false,
             offered: false,
+            offer_crossed: None,
             source_timestamp: None,
             relayed_by: RelayOwner::default(),
             author: None,
+            resend_barred: false,
             invite: (method == "INVITE").then(InviteExchange::default),
         }
     }
@@ -271,6 +287,13 @@ impl RequestRecord {
     /// Whether the record is an INVITE's.
     pub fn is_invite(&self) -> bool {
         self.invite.is_some()
+    }
+
+    /// The CSeq the record's request first left under: its own, or for a
+    /// re-INVITE sent again after a refusal for now, that of the first of its
+    /// line ([`InviteExchange::retry_of`]).
+    pub fn first_cseq(&self) -> i64 {
+        self.invite.as_ref().and_then(|x| x.retry_of).unwrap_or(self.outbound_cseq)
     }
 
     /// Whether a final this side receives still settles the record: a sent

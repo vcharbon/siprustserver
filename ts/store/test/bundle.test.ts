@@ -40,7 +40,8 @@ describe("Bundle.read", () => {
       "case12",
       "case13",
       "case14",
-      "case15"
+      "case15",
+      "case16"
     ])
 
     expect(cells.get("case1")!.mainError).toEqual({
@@ -173,14 +174,15 @@ describe("Bundle.read", () => {
     expect(cells.get("case13")!.sourceFault).toEqual(source)
 
     // A death the accepted shape record at its step answers, on a cell a
-    // header record no rule accepts refused: that record is the main error.
+    // header record no rule accepts refused: that record, in the header form, is the main error.
     expect(cells.get("case14")!.mainError).toEqual({
       kind: "failure",
-      rule: "unlisted",
+      rule: "header changed: allow on 200 to OPTIONS",
       rfc: null,
       step: "s22",
       expected: null,
-      detail: "an-unlisted-rule: header:allow:response:200:OPTIONS"
+      detail: "header changed: allow on 200 to OPTIONS (INVITE, ACK → INVITE, ACK, BYE)",
+      headers: ["allow"]
     })
     expect(cells.get("case14")!.sourceFault).toBeUndefined()
 
@@ -189,6 +191,18 @@ describe("Bundle.read", () => {
     expect(cells.get("case15")!.mainError?.source).toEqual(source)
     expect(cells.get("case15")!.sourceFault).toEqual(source)
     expect(cells.get("case15")!.rfcGating).toEqual(0)
+
+    // A clean verdict the header gate refused reads every header row no rule
+    // accepts in the header form, past the declared one, each header named.
+    expect(cells.get("case16")!.mainError).toEqual({
+      kind: "failure",
+      rule: "header lost: x-route-tag on 404 to INVITE",
+      rfc: null,
+      step: "s5",
+      expected: null,
+      detail: "header lost: x-route-tag on 404 to INVITE; header changed: organization on BYE (Organization: a → Organization: b)",
+      headers: ["x-route-tag", "organization"]
+    })
   })
 
   it("honours the caller's ruling on the charges, and hands it the cell and the whole audit", async () => {
@@ -251,6 +265,24 @@ describe("Bundle.read", () => {
       waived: true,
       message: expect.stringContaining("known bug provisional-rewrite-not-applied")
     }))
+    expect(Verification.finalStatusOf(waived)).toBe("pass")
+  })
+
+  it("states each check the lane does not make not-checked for its reason, one no line holds added, deciding nothing", async () => {
+    const notChecked = new Map([["cleanup", "no contexts view on this lane"], ["lab-log", "no lab log here"]])
+    const reading = await readOf(path.join(import.meta.dirname, "fixtures", "run-lines"), { notChecked })
+    const cells = new Map(reading.cases.map((entry) => [entry.caseId.split("-").at(-1), entry]))
+    const answered = cells.get("answered")!.verifications!
+    expect(answered.map((line) => [line.name, line.source, line.answer, line.message ?? null])).toEqual([
+      ["call", "interpreter", "pass", null],
+      ["cleanup", "lane gate", "not-checked", "no contexts view on this lane"],
+      ["call-records", "judge", "fail", "call records: count eq 1, observed 2"],
+      ["rfc-audit", "rfc audit", "pass", null],
+      ["lab-log", "lane", "not-checked", "no lab log here"]
+    ])
+    expect(Verification.finalStatusOf(answered)).toBe("fail")
+    const waived = cells.get("waived")!.verifications!
+    expect(waived.filter((line) => line.answer === "not-checked").map((line) => line.name)).toEqual(["cleanup", "lab-log"])
     expect(Verification.finalStatusOf(waived)).toBe("pass")
   })
 

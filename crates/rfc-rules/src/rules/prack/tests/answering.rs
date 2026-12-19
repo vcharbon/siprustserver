@@ -266,9 +266,9 @@ fn a_sibling_forks_rseq_pracked_in_this_dialog_matches_nothing() {
     assert!(matches!(decide(&Prack2xxOr481, &own_fork)[0].decision, Decision::Compliant));
 }
 
-/// A PRACK after the final is answered by its match (RFC 3262 §3-§4): no
-/// registered rule charges a 481 to one naming nothing, and
-/// a non-2xx to one naming a provisional sent is still charged.
+/// A PRACK after the final: no registered rule charges a 481 to one naming
+/// nothing; one naming a provisional sent names an INVITE that is over and
+/// may draw its 481 or 487, while any other non-2xx is still charged.
 #[test]
 fn a_prack_after_the_final_draws_what_its_match_decides() {
     let unmatched = vec![
@@ -284,16 +284,22 @@ fn a_prack_after_the_final_draws_what_its_match_decides() {
         assert!(charged.is_empty(), "a 481 to a late PRACK naming nothing: {charged:?}");
     }
 
-    let matched = vec![
-        inv_resp(1_000_000, 180, &reliable_rows(1), false),
-        inv_resp(1_100_000, 486, "", false),
-        prack_on(1_200_000, "1 1 INVITE", false),
-        prack_answer(1_250_000, 481),
-    ];
-    let f = decide(&Prack2xxOr481, &matched);
+    let matched = |status: u16| {
+        vec![
+            inv_resp(1_000_000, 180, &reliable_rows(1), false),
+            inv_resp(1_100_000, 486, "", false),
+            prack_on(1_200_000, "1 1 INVITE", false),
+            prack_answer(1_250_000, status),
+        ]
+    };
+    for status in [481, 487] {
+        let f = decide(&Prack2xxOr481, &matched(status));
+        assert!(f.iter().all(|f| !f.violated()), "{status} to a PRACK of an ended INVITE: {f:?}");
+    }
+    let f = decide(&Prack2xxOr481, &matched(500));
     assert!(
         f.iter().any(|f| f.violated()),
-        "a late PRACK naming a provisional sent owes a 2xx: {f:?}"
+        "a 500 to a late PRACK naming a provisional sent: {f:?}"
     );
 }
 
@@ -333,6 +339,53 @@ fn a_prack_after_a_bye_on_its_dialog_may_draw_481() {
         bye(1_300_000),
     ];
     assert!(decide(&Prack2xxOr481, &before)[0].violated());
+}
+
+/// `prack-2xx-or-481`: a CANCEL crossing the UAS's 2xx ends nothing (RFC
+/// 3261 §9.2), so a matched PRACK after both still owes its 2xx.
+#[test]
+fn a_cancel_crossing_the_2xx_ends_no_invite_for_the_prack() {
+    let crossed = vec![
+        inv_resp(1_100_000, 180, &reliable_rows(1), false),
+        inv_resp(1_150_000, 200, "", false),
+        cancel(1_160_000, 1),
+        prack_on(1_200_000, "1 1 INVITE", false),
+        prack_answer(1_250_000, 481),
+    ];
+    assert!(
+        decide(&Prack2xxOr481, &crossed)[0].violated(),
+        "a 481 after a CANCEL crossing the 2xx"
+    );
+}
+
+/// `prack-2xx-or-481`: another UAS's failure final on the same INVITE (a
+/// failed-over branch) ends nothing for the UAS judged, whose matched PRACK
+/// still owes its 2xx.
+#[test]
+fn another_uas_final_ends_no_invite_for_the_prack() {
+    let mut failed_over = inv_resp(1_050_000, 503, "", false);
+    failed_over.src = "10.0.0.5:5060".to_string();
+    let flow = vec![
+        failed_over,
+        inv_resp(1_100_000, 180, &reliable_rows(1), false),
+        prack_on(1_200_000, "1 1 INVITE", false),
+        prack_answer(1_250_000, 481),
+    ];
+    let f = decide(&Prack2xxOr481, &flow);
+    assert!(f.iter().any(|f| f.emitter == UAS && f.violated()), "{f:?}");
+}
+
+/// `prack-2xx-or-481`: a PRACK naming nothing owes its 481 (RFC 3262 §3),
+/// never a 487, even after the INVITE ended.
+#[test]
+fn an_unmatched_prack_owes_481_not_487() {
+    let flow = vec![
+        inv_resp(1_100_000, 180, &reliable_rows(1), false),
+        inv_resp(1_150_000, 486, "", false),
+        prack_on(1_200_000, "9 1 INVITE", false),
+        prack_answer(1_250_000, 487),
+    ];
+    assert!(decide(&Prack2xxOr481, &flow)[0].violated(), "a 487 to an unmatched PRACK");
 }
 
 /// `prack-2xx-or-481`: a PRACK reaching the UAS after a request of a higher

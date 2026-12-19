@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use rfc_rules::loss::{Datagram as Copied, Fate, Ident, LossFacts, Marks, Side as Record};
+use rfc_rules::loss::{Datagram as Copied, Fate, Ident, LossFacts, Marks, Origin, Side as Record};
 use rfc_rules::Kind;
 use scenario_harness::held::HeldBytes;
 use sip_message::sniff;
@@ -20,7 +20,7 @@ use crate::mux::Datagram;
 
 /// How long the copies of one message keep coming: a transaction's timeout,
 /// 64·T1 (RFC 3261 §17.1.1.2, §17.1.2.2, §17.2.1).
-const COPY_SPAN: Duration = Duration::from_secs(32);
+const COPY_SPAN: Duration = crate::timers::T1_64;
 
 /// One copy as the store is told of it: the record it stands in, the lane of
 /// the call's endpoint that sent or took it, the peer at the other end, its
@@ -164,7 +164,7 @@ impl Copies {
             })
             .collect();
         datagrams.sort_by_key(|d| d.at);
-        LossFacts { datagrams }
+        LossFacts { datagrams, ..LossFacts::default() }
     }
 }
 
@@ -206,17 +206,18 @@ pub(super) fn ident(
         branch: id.branch.map(str::to_string),
         from_tag,
         to_tag: id.to_tag.map(str::to_string),
+        rseq: id.rseq,
     })
 }
 
-/// The header facts the explanations read off `d`.
+/// The header and description facts the explanations read off `d`.
 fn marks(d: &Datagram<'_>) -> Marks {
     let id = d.id();
     Marks {
         allow: !sniff::header_values(d.raw(), "Allow").is_empty(),
         unsupported: !sniff::header_values(d.raw(), "Unsupported").is_empty(),
-        rseq: id.rseq,
         rack: id.rack_rseq.zip(id.rack_cseq),
+        origin: Origin::read(d.raw()),
     }
 }
 
@@ -229,10 +230,22 @@ impl HeldBytes for Copies {
 
 impl HeldBytes for Touched {
     fn held_bytes(&self) -> usize {
-        let Touched { key: _, lane: _, record: _, ident, marks: _, sdp: _, reliable: _, copies } =
+        let Touched { key: _, lane: _, record: _, ident, marks, sdp: _, reliable: _, copies } =
             self;
-        let Ident { src, dst, kind, call_id, cseq: _, cseq_method, branch, from_tag, to_tag } =
-            ident;
+        let Marks { allow: _, unsupported: _, rack: _, origin } = marks;
+        let origin = origin.as_ref().map_or(0, |o| o.session.held_bytes());
+        let Ident {
+            src,
+            dst,
+            kind,
+            call_id,
+            cseq: _,
+            cseq_method,
+            branch,
+            from_tag,
+            to_tag,
+            rseq: _,
+        } = ident;
         let kind = match kind {
             Kind::Request { method } => method.held_bytes(),
             Kind::Response { .. } => 0,
@@ -245,6 +258,7 @@ impl HeldBytes for Touched {
             + branch.held_bytes()
             + from_tag.held_bytes()
             + to_tag.held_bytes()
+            + origin
             + copies.capacity() * std::mem::size_of::<Copy>()
     }
 }

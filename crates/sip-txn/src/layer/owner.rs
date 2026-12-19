@@ -158,7 +158,7 @@ pub(super) struct Owner {
     pub(super) stateless_options: bool,
     /// [`TransactionConfig::keepalive_key`](crate::TransactionConfig).
     pub(super) keepalive_key: Option<SigningKey>,
-    /// The cap and the To-tags of the 400s answering refused requests.
+    /// The cap and the To-tags of the answers to refused requests.
     pub(super) parse_refusals: ParseRefusals,
     /// The entry of each Call-ID: its count against
     /// [`TransactionConfig::call_id_budget`](crate::TransactionConfig) when
@@ -258,7 +258,7 @@ impl Owner {
     }
 
     /// The server transaction a CANCEL or an ACK naming `id` that arrived on
-    /// `home` changes: one of that home alone (ADR-0076 §4).
+    /// `home` changes: one of that home alone (ADR-0079 §4).
     pub(super) fn server_on(&self, id: ServerTxnId<'_>, home: HomeId) -> Option<&Transaction> {
         self.server(id).filter(|t| t.home == home)
     }

@@ -179,10 +179,9 @@ async fn a_held_send_departs_when_its_hold_ends() {
     .await
     .unwrap();
     let held = crate::NetFaults {
-        dup_rate: 0.0,
         late_rate: 1.0,
         late_max: Duration::from_millis(300),
-        echo_rate: 0.0,
+        ..Default::default()
     };
     let tuned = core.network_tuned(CallRouting::new("lgLOSS"), 0.0, false, 7, None);
     let (lossy, log) = departures(tuned.with_faults(held));
@@ -192,6 +191,52 @@ async fn a_held_send_departs_when_its_hold_ends() {
     assert_eq!(log.left(), ["INVITE"], "the held ACK has not left yet");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(log.left(), ["INVITE", "ACK"], "the ACK left when its hold ended");
+}
+
+/// The request `method` alice sends on `call_id` under tags of no dialog, and
+/// the peer's 481 to it.
+fn stray_and_481(method: &str, call_id: &str) -> (Vec<u8>, Vec<u8>) {
+    let heads = format!(
+        "Via: SIP/2.0/UDP {CALLER};branch=z9hG4bK-s1\r\nCall-ID: {call_id}\r\n\
+         From: <sip:alice@h>;tag=s1\r\nTo: <sip:bob@h>;tag=s2\r\nCSeq: 2 {method}\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
+    let request = format!("{method} sip:bob@{PEER} SIP/2.0\r\nMax-Forwards: 70\r\n{heads}");
+    let refusal = format!("SIP/2.0 481 Call/Transaction Does Not Exist\r\n{heads}");
+    (request.into_bytes(), refusal.into_bytes())
+}
+
+/// A request a caller sends past its INVITE on a Call-ID no endpoint holds
+/// draws its answer back to that caller, never to the orphans; a request on a
+/// Call-ID it holds changes nothing.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_stray_on_a_fresh_call_id_draws_its_answer_back() {
+    let (caller, peer): (SocketAddr, SocketAddr) = (CALLER.parse().unwrap(), PEER.parse().unwrap());
+    let sim = SimulatedSignalingNetwork::new(1);
+    let core = MuxCore::bind_on(
+        &sim,
+        vec![EndpointSpec { addr: caller, role: Role::Caller }],
+        Correlation::header("X-Loadgen-Id"),
+        64,
+        4,
+        Duration::from_secs(5),
+        Clock::test_at(0),
+    )
+    .await
+    .unwrap();
+    let network = core.network_tuned(CallRouting::new("lgLOSS"), 0.0, false, 7, None);
+    let bob = sim.bind_udp(BindUdpOpts::new(peer, 64)).await.unwrap();
+    let alice = network.bind_udp(BindUdpOpts::new(caller, 64)).await.unwrap();
+    alice.send_to(&invite(), peer).await.unwrap();
+    for call_id in ["stray-1@h", "loss-1@h"] {
+        let (stray, refusal) = stray_and_481("BYE", call_id);
+        alice.send_to(&stray, peer).await.unwrap();
+        bob.send_to(&refusal, caller).await.unwrap();
+        let read = tokio::time::timeout(Duration::from_secs(1), alice.recv()).await;
+        let read = read.ok().flatten().expect("the stray's 481");
+        assert_eq!(read.raw[..], refusal[..], "{call_id}");
+    }
 }
 
 /// A simulated UA's 2xx to an INVITE may be held: on a mux that holds every
@@ -212,10 +257,9 @@ async fn a_uas_2xx_to_an_invite_is_held() {
     .await
     .unwrap();
     let held = crate::NetFaults {
-        dup_rate: 0.0,
         late_rate: 1.0,
         late_max: Duration::from_millis(300),
-        echo_rate: 0.0,
+        ..Default::default()
     };
     let tuned = core.network_tuned(CallRouting::new("lgLOSS"), 0.0, false, 7, None);
     let (lossy, log) = departures(tuned.with_faults(held));

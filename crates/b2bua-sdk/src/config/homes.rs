@@ -1,6 +1,6 @@
-//! The node's local signalling addresses, each a home (ADR-0076): where a leg
+//! The node's local signalling addresses, each a home (ADR-0079): where a leg
 //! lives, what it states of the node and where its messages leave from
-//! (ADR-0077).
+//! (ADR-0080).
 
 use std::net::IpAddr;
 use std::str::FromStr;

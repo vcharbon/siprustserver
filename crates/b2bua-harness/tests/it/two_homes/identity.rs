@@ -3,7 +3,7 @@
 //! home holds: each is refused 500 as an identity in use, from the south
 //! home, and acts on nothing of the call. It refreshes no liveness the reaper
 //! reads, spends nothing of the call's lifetime cap and passes no rewrite
-//! point (RFC 3261 §8.2.2.2, ADR-0077).
+//! point (RFC 3261 §8.2.2.2, ADR-0080).
 
 use std::time::Duration;
 

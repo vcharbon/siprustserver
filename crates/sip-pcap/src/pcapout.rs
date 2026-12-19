@@ -97,7 +97,7 @@ fn socket(text: &str) -> Option<SocketAddr> {
 /// placeholders — a capture consumer reads nothing from them. The UDP
 /// checksum is computed over the pseudo-header of either family (RFC 768,
 /// RFC 8200 §8.1), so an IPv6 datagram is one a strict stack accepts.
-fn frame(src: SocketAddr, dst: SocketAddr, payload: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn frame(src: SocketAddr, dst: SocketAddr, payload: &[u8]) -> Result<Vec<u8>, String> {
     let udp_len = 8 + payload.len();
     if udp_len > u16::MAX as usize {
         return Err(format!("payload of {} bytes does not fit one UDP datagram", payload.len()));

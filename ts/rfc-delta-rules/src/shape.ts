@@ -5,32 +5,92 @@
  * rather than a header; and the report a REFER's NOTIFY carries where the RFC
  * lets the stack report progress first.
  */
-import { strays, substitution } from "@sip/delta-rules/families"
-import type { Classifier, Probe } from "@sip/pipeline"
+import { substitution } from "@sip/delta-rules/families"
+import { byeMayEndDialog, legRunFacts, type RunFacts } from "@sip/delta-rules/run-facts"
 import { statusOf } from "@sip/delta-rules/scope"
 import { autoAnswered, message, statusSubstitution, stray, substituted, TRYING_DEADLINE_MS } from "@sip/delta-rules/shapes"
+import type { Classifier, Probe } from "@sip/pipeline"
 import { type RfcFacts, referTerminalNotifyAt, type TeardownRelay } from "./facts.js"
 import type { RfcRow } from "./row.js"
 
-export const [prackAutomaticStray]: ReadonlyArray<RfcRow> = strays<RfcFacts>({
-  PRACK: {
-    id: "prack-automatic-stray",
-    rfc: "RFC 3262 §4",
-    why:
-      "RFC 3262 §4 obliges the stack to emit and answer PRACK; it is a stack automatic of every " +
-      "replay (ADR-0024) and never part of the captured choreography."
-  }
-})
+export const prackAutomaticStray: RfcRow = {
+  id: "prack-automatic-stray",
+  on: { kind: "shape", family: ["serviced-stray", "extra-message", "method-substitution"] },
+  rfc: "RFC 3262 §4, §7.2",
+  why:
+    "RFC 3262 §4 obliges the stack to emit and answer PRACK; it is a stack automatic of every " +
+    "replay (ADR-0024) and never part of the captured choreography. The PRACK acknowledges a reliable 1xx " +
+    "the leg sent; where the flow awaited another request, that request still arrives after it.",
+  shape: (s, facts) => strayPrack(s, facts.facts) || prackAheadOfAwaited(s, facts.facts)
+}
+
+/**
+ * A PRACK no step claimed, as a stray: the one its leg received under the
+ * stray's CSeq number, or for a stray its step names, every unclaimed PRACK of
+ * that step's leg; each acknowledges a reliable provisional the leg sent.
+ */
+const strayPrack = (s: Probe.ShapeProbe, facts: RunFacts): boolean => {
+  if (!stray(s, "PRACK")) return false
+  const leg = s.stray?.leg ?? facts.legOfStep.get(s.step)
+  const received = leg === undefined ? [] : facts.run.receptions.get(leg) ?? []
+  const pracks = received.filter((r) => unclaimedPrack(r) && (s.stray === undefined || r.cseq === s.stray.cseq))
+  return leg !== undefined && acknowledgeSentReliables(pracks, received, facts.run.sent.get(leg) ?? [])
+}
+
+/**
+ * A PRACK received where the flow awaited another request, which is only
+ * delayed by it: every PRACK no step claimed ahead of that request on the leg
+ * acknowledges a reliable provisional the leg sent, and the awaited request
+ * still arrives, claimed by the probe's step.
+ */
+const prackAheadOfAwaited = (s: Probe.ShapeProbe, facts: RunFacts): boolean => {
+  const kind = s.shapeKind
+  if (kind.shape !== "method-substitution" || kind.observed !== "PRACK") return false
+  const leg = legRunFacts(facts, s.step)
+  if (leg === undefined) return false
+  const awaited = leg.received.findIndex((r) => r.step === s.step && r.method === kind.expected)
+  const pracks = awaited < 0 ? [] : leg.received.slice(0, awaited).filter(unclaimedPrack)
+  return acknowledgeSentReliables(pracks, leg.received, leg.sent)
+}
+
+const unclaimedPrack = (r: Classifier.Reception): boolean => r.step === undefined && r.method === "PRACK"
+
+/**
+ * Whether `pracks`, received on a leg whose actor received `received` and
+ * sent `sent`, are some PRACKs and each acknowledges a reliable provisional of
+ * that leg (RFC 3262 §4, §7.2): its RAck names the RSeq and CSeq of a reliable
+ * provisional to the INVITE the actor sent before it on its To-tag, and no PRACK
+ * a step claimed before it acknowledged that provisional.
+ */
+const acknowledgeSentReliables = (
+  pracks: ReadonlyArray<Classifier.Reception>,
+  received: ReadonlyArray<Classifier.Reception>,
+  sent: ReadonlyArray<Classifier.Reception>
+): boolean =>
+  pracks.length > 0 && pracks.every((prack) => {
+    const rack = prack.rack
+    const at = prack.atUs
+    if (rack === undefined || rack.method !== "INVITE" || at === undefined || prack.toTag === undefined) return false
+    const provisional = sent.some((r) =>
+      r.cseqMethod === "INVITE" && r.cseq === rack.cseq && r.rseq === rack.rseq && r.toTag === prack.toTag &&
+      r.atUs !== undefined && r.atUs < at
+    )
+    const acknowledged = received.slice(0, received.indexOf(prack)).some((r) =>
+      r.step !== undefined && r.method === "PRACK" && r.toTag === prack.toTag && r.rack?.rseq === rack.rseq &&
+      r.rack.cseq === rack.cseq && r.rack.method === rack.method
+    )
+    return provisional && !acknowledged
+  })
 
 export const byeTeardownCrossStray: RfcRow = {
   id: "bye-teardown-cross-stray",
   on: { kind: "shape", family: ["serviced-stray"] },
-  rfc: "RFC 3261 §15.1.2",
+  rfc: "RFC 3261 §15, §15.1.2",
   why:
     "The relayed teardown BYE reaches an endpoint whose script never expected it and is " +
-    "auto-answered 200 (RFC 3261 §15.1.2): both ends released at once and the captured side " +
-    "absorbed the cross, or the capture missed the datagram. Every leg ends and the CDR is written.",
-  shape: (s) => autoAnswered(s, "BYE")
+    "auto-answered 200 (RFC 3261 §15.1.2): both ends released at once, or the capture missed the " +
+    "datagram. Only where §15 lets its sender BYE; one on the early dialog of the INVITE it owes a final stays visible.",
+  shape: (s, facts) => autoAnswered(s, "BYE") && byeMayEndDialog(facts.facts, s)
 }
 
 export const ackCopyRelayedOnce: RfcRow = {
@@ -91,6 +151,32 @@ export const byeNotRelayedOntoCancelledEarlyDialog: RfcRow = {
   shape: (s, facts) => message(s, "missing-message", "BYE") && facts.byeBesideCancelSteps.has(s.step)
 }
 
+export const byeAfterOwnCancelAnswered200Or481: RfcRow = substitution<RfcFacts>({
+  id: "bye-after-own-cancel-answered-200-or-481",
+  gate: "byeAfterOwnCancelSteps",
+  rfc: "RFC 3261 §9.1, §12.2.2, §15",
+  why:
+    "A BYE the party sent on its early dialog after CANCELling its dialog-creating INVITE, which " +
+    "ended non-2xx, no 2xx before: 481 where the final ended that dialog (RFC 3261 §12.2.2), 200 " +
+    "where the BYE came first (§15). Only 200 and 481, within 64·T1; a 487 or 5xx stays visible."
+}, { captured: [200, 481], observed: [200, 481], cseq: "BYE", at: "response" })
+
+export const earlyDialogByeRelayedAsBye: RfcRow = {
+  id: "early-dialog-bye-relayed-as-bye",
+  on: { kind: "shape", family: ["method-substitution", "missing-message"] },
+  gate: "earlyByeRelayedAsByeSteps",
+  rfc: "RFC 3261 §9.1, §15",
+  why:
+    "A caller's early BYE, no CANCEL of hers before it, ended toward the callee's one early dialog " +
+    "by a later BYE with her Reason whole, not a CANCEL (RFC 3261 §9.1, §15); its final within " +
+    "64·T1 ACKed, a 2xx BYE'd. A fork that sent no 1xx is unseen and rings to Timer C: a residual.",
+  shape: (s, facts) => {
+    const kind = s.shapeKind
+    const instead = kind.shape === "method-substitution" && kind.expected === "CANCEL" && ["BYE", "ACK"].includes(kind.observed)
+    return facts.earlyByeRelayedAsByeSteps.has(s.step) && (instead || message(s, "missing-message", "CANCEL"))
+  }
+}
+
 export const cancelledCallNotDialled: RfcRow = {
   id: "cancelled-call-not-dialled",
   on: { kind: "shape", family: ["missing-message"] },
@@ -117,6 +203,23 @@ export const cancelPastAnswerNotRelayed: RfcRow = {
     const substitutedForCancel = kind.shape === "method-substitution" && kind.expected === "CANCEL" &&
       ["ACK", "BYE"].includes(kind.observed)
     return facts.cancelPastAnswerSteps.has(s.step) && (message(s, "missing-message", "CANCEL") || substitutedForCancel)
+  }
+}
+
+export const prackSkippedAfterOwnCancel: RfcRow = {
+  id: "prack-skipped-after-own-cancel",
+  on: { kind: "shape", family: ["missing-message", "method-substitution"] },
+  gate: "prackAfterOwnCancelSteps",
+  rfc: "RFC 3262 §4, RFC 3261 §9.1",
+  why:
+    "The PRACK the capture sent for a reliable provisional that came after its own CANCEL, the " +
+    "INVITE then failing: the CANCEL asked the UAS to end the INVITE (RFC 3261 §9.1), so the " +
+    "replay may leave the RFC 3262 §4 PRACK out and ACK the failure. A provisional before the " +
+    "CANCEL, or a 2xx, stays visible.",
+  shape: (s, facts) => {
+    const kind = s.shapeKind
+    const acked = kind.shape === "method-substitution" && kind.expected === "PRACK" && kind.observed === "ACK"
+    return facts.prackAfterOwnCancelSteps.has(s.step) && (message(s, "missing-message", "PRACK") || acked)
   }
 }
 

@@ -63,7 +63,7 @@ const view: Campaign = {
 }
 
 const drawer = (read: Campaign): string =>
-  renderToStaticMarkup(<CaseHistory view={read} caseId={CASE} lanes={["real"]} onClose={() => undefined} onDelta={() => undefined} />)
+  renderToStaticMarkup(<CaseHistory view={read} total={read.runs.length} caseId={CASE} lanes={["real"]} onClose={() => undefined} onDelta={() => undefined} />)
 
 describe("the drawer of a case a tag left out", () => {
   it("offers its replay and shows what its tag warns of", () => {

@@ -1,4 +1,4 @@
-//! The leak check of a SUT of several homes (ADR-0077): each home faces a
+//! The leak check of a SUT of several homes (ADR-0080): each home faces a
 //! network of its own, and nothing the SUT exchanges with one network leaves
 //! from, reaches, or names another network's home, nor carries a caller's
 //! identifiers to another network.
@@ -12,7 +12,7 @@
 //!   leg of that home states), or name, each matched case-sensitive and in
 //!   that spelling alone, at a token boundary, in any header or body, read
 //!   with every percent-escape decoded (RFC 3261 §25.1), but what a party of
-//!   the call wrote, relayed as written (ADR-0077 §2), by its provenance
+//!   the call wrote, relayed as written (ADR-0080 §2), by its provenance
 //!   alone (the `written` module): a header line's value up to its
 //!   parameters where a party of the same call sent the node a line of that
 //!   name with that value that it originated (no Via line, nor a line a

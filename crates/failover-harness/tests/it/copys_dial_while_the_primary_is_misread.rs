@@ -198,10 +198,10 @@ async fn realigned(m: &Misread) {
     m.charlie.receive("ACK").await;
     let mut c_realign = m.charlie.receive("INVITE").await;
     c_realign.respond(200, "OK").with_sdp(ANSWER).await;
-    m.charlie.receive("ACK").await;
     let mut a_realign = m.alice.receive("INVITE").await;
     a_realign.respond(200, "OK").with_sdp(OFFER).await;
     m.alice.receive("ACK").await;
+    m.charlie.receive("ACK").await;
     m.bob.receive("NOTIFY").await.respond(200, "OK").await;
     m.bob.receive_tolerating("BYE", &["NOTIFY"]).await.respond(200, "OK").await;
 }

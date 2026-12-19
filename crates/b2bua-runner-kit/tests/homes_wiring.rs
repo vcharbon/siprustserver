@@ -1,5 +1,5 @@
 //! A node of several homes through the runner kit's own wiring, on real
-//! loopback sockets (ADR-0077): each home answers from its own socket, a
+//! loopback sockets (ADR-0080): each home answers from its own socket, a
 //! call in on one home goes out on the other stating that home's address,
 //! each home's brake refuses from its socket, a copy of an INVITE refused on
 //! one home is refused as a copy from the other's, the UDP metrics read
@@ -70,7 +70,11 @@ impl CallDecisionEngine for RouteOn {
         &self,
         _req: CallReleaseRequest,
     ) -> Result<CallReleaseResponse, CallDecisionError> {
-        Ok(CallReleaseResponse::Release { label: None, service_ext: Default::default() })
+        Ok(CallReleaseResponse::Release {
+            label: None,
+            service_ext: Default::default(),
+            headers: Vec::new(),
+        })
     }
 }
 

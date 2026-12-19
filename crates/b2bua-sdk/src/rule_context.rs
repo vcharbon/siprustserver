@@ -140,15 +140,17 @@ impl<'a> RuleContext<'a> {
 
     /// Whether the current INVITE meets glare (RFC 3261 §14.1), by the same
     /// predicate the exchange count reads ([`call::helpers::invite_glare`]):
-    /// an INVITE transaction open on the source dialog or its relay's, or
-    /// the sender's dialog-creating INVITE still without a final.
+    /// an INVITE transaction open on the source dialog or its relay's, an
+    /// UPDATE or PRACK offer of this stack's unanswered on the source dialog,
+    /// or the sender's dialog-creating INVITE still without a final.
     pub fn invite_glare(&self) -> bool {
         call::helpers::invite_glare(self.call.0, self.source_leg_id, self.request_dialog_id())
     }
 
     /// The refusal the current UPDATE draws (RFC 3311 §5.2), if any: 500 over
     /// its sender's UPDATE still awaiting its final, whatever its body; with an
-    /// offer, 500 over the sender's open INVITE offer and 491 over this stack's
+    /// offer, 500 over the sender's open INVITE offer and 491 over this
+    /// stack's, relayed or its own, on either dialog
     /// ([`crate::open_offer::open_offer`]).
     pub fn update_refusal(&self) -> Option<GlareRefusal> {
         let req = self.request().filter(|r| *r.method() == Method::Update)?;

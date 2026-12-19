@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 
 use layer_harness::Stamped;
-use rfc_rules::loss::{Datagram, Fate, Ident, LossFacts, Marks, Side};
+use rfc_rules::loss::{Datagram, Fate, Ident, LossFacts, Marks, Origin, Side};
 use rfc_rules::Kind;
 use sip_message::{sniff, SipMessage, SipParser};
 
@@ -31,7 +31,8 @@ struct Recorded<'e> {
 }
 
 /// The loss facts of `events`: every copy of every message one record shows a
-/// copy of lost, in event order. A send whose own call recorded its loss is one
+/// copy of lost, in event order, and apart every copy of each message one
+/// record shows more than once and none lost. A send whose own call recorded its loss is one
 /// lost copy; a `SendLost` no send claims is a lost re-send; a `ReEmit` a
 /// delivered one.
 pub(crate) fn of(events: &[Stamped<SignalingNetworkEvent>]) -> LossFacts {
@@ -86,10 +87,19 @@ pub(crate) fn of(events: &[Stamped<SignalingNetworkEvent>]) -> LossFacts {
             chain.push(copy);
         }
     }
+    let (touched, repeated): (Vec<_>, Vec<_>) = chains
+        .into_iter()
+        .filter(|chain| chain.len() > 1 || chain.iter().any(|c| c.fate != Fate::Delivered))
+        .partition(|chain| chain.iter().any(|c| c.fate != Fate::Delivered));
+    LossFacts { datagrams: stated(touched), repeated: stated(repeated) }
+}
+
+/// Every copy of `chains`, each with its message's identity and marks, in
+/// event order.
+fn stated(chains: Vec<Vec<Recorded<'_>>>) -> Vec<Datagram> {
     let parser = crate::rfc_audit::lenient_parser();
     let mut datagrams: Vec<Datagram> = chains
         .into_iter()
-        .filter(|chain| chain.iter().any(|c| c.fate != Fate::Delivered))
         .filter_map(|chain| {
             let first = chain.first()?;
             let parsed = parser.parse(first.raw).ok()?;
@@ -105,7 +115,7 @@ pub(crate) fn of(events: &[Stamped<SignalingNetworkEvent>]) -> LossFacts {
         .flatten()
         .collect();
     datagrams.sort_by_key(|d| d.at);
-    LossFacts { datagrams }
+    datagrams
 }
 
 /// The identity of `copy`, read off its parsed bytes as the message view
@@ -125,15 +135,16 @@ fn ident(copy: &Recorded<'_>, m: &SipMessage) -> Ident {
         branch: top_via_branch(m),
         from_tag: from_tag(m).map(str::to_string),
         to_tag: to_tag(m).map(str::to_string),
+        rseq: rseq(m).map(u64::from),
     }
 }
 
-/// The header facts the explanations read off one copy.
+/// The header and description facts the explanations read off one copy.
 fn marks(raw: &[u8], m: &SipMessage) -> Marks {
     Marks {
         allow: !sniff::header_values(raw, "Allow").is_empty(),
         unsupported: !sniff::header_values(raw, "Unsupported").is_empty(),
-        rseq: rseq(m).map(u64::from),
         rack: rack(m).map(|(rseq, cseq)| (u64::from(rseq), cseq)),
+        origin: Origin::read(raw),
     }
 }

@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use crate::model::{Call, Dialog, DialogId, Leg};
+use crate::model::{Call, Dialog, DialogId, Leg, RequestRecord};
 
 use super::invite_records::{invite_awaits_final, relayed_invite_pending, sent_exchange};
 use super::leg::find_leg;
@@ -37,15 +37,18 @@ pub fn advance_peer_cseq(call: &mut Call, leg_id: &str, id: &DialogId, cseq: i64
 /// awaiting its final (rule 1; [`invite_awaits_final`]: one ended at Timer B
 /// does not), or a 2xx un-ACKed on either face — one this side
 /// sent (a re-INVITE's or the call's own answer) or one taken here whose ACK
-/// has not left yet (rule 2; RFC 6026 names the interval *Accepted*). While
-/// any holds, a new INVITE on the dialog is glare and is refused, 491 or 500
-/// by which INVITE is open (RFC 3261 §14.2). A non-2xx final closes a
-/// re-INVITE ([`super::close_rejected_invite_round`]); on a leg holding no
-/// confirmed dialog the dialling INVITE stays, and its early dialogs end.
+/// has not left yet (rule 2; RFC 6026 names the interval *Accepted*), or an
+/// own re-INVITE its target refused for now, waiting for its retry
+/// ([`Dialog::retry_waits`]). While any holds, a new INVITE on the dialog is
+/// glare and is refused, 491 or 500 by which INVITE is open (RFC 3261 §14.2).
+/// A non-2xx final closes a re-INVITE
+/// ([`super::close_rejected_invite_round`]); on a leg holding no confirmed
+/// dialog the dialling INVITE stays, and its early dialogs end.
 pub fn invite_transaction_open(dialog: &Dialog) -> bool {
     invite_awaits_final(dialog)
         || dialog.answered_invite.is_some()
         || sent_exchange(dialog).is_some_and(|x| x.awaited_ack_cseq.is_some())
+        || dialog.retry_waits.is_some()
 }
 
 /// What holds an INVITE transaction in progress on a dialog (RFC 3261 §14.1),
@@ -66,6 +69,9 @@ pub enum InviteInProgress {
     /// An INVITE the peer sent on the dialog that this side has sent no final
     /// to.
     PeerUnanswered,
+    /// This side's own re-INVITE numbered `cseq`, refused for now by its
+    /// target, waits for its retry ([`Dialog::retry_waits`]).
+    RetryWaits { cseq: i64 },
 }
 
 impl fmt::Display for InviteInProgress {
@@ -84,6 +90,9 @@ impl fmt::Display for InviteInProgress {
                 write!(f, "2xx to the peer's INVITE CSeq {cseq} sent, its ACK not received")
             }
             InviteInProgress::PeerUnanswered => write!(f, "the peer's INVITE has no final"),
+            InviteInProgress::RetryWaits { cseq } => {
+                write!(f, "own re-INVITE CSeq {cseq} refused for now waits for its retry")
+            }
         }
     }
 }
@@ -91,10 +100,14 @@ impl fmt::Display for InviteInProgress {
 /// What holds an INVITE transaction in progress on `leg_id`'s dialog `id`,
 /// in either direction (RFC 3261 §14.1): one open on the dialog
 /// ([`invite_transaction_open`]), else the peer's INVITE this side has sent
-/// no final to ([`sender_invite_unanswered`]). `None`: this side may
-/// initiate an INVITE on the dialog.
+/// no final to ([`sender_invite_unanswered`]). `None`: this side may initiate
+/// an INVITE on the dialog, once no refusal of the peer's INVITE awaits its
+/// ACK there ([`refusal_unacknowledged`]).
 pub fn invite_in_progress(call: &Call, leg_id: &str, id: &DialogId) -> Option<InviteInProgress> {
     let d = named_dialog(call, leg_id, Some(id))?;
+    if let Some(waiting) = d.retry_waits.as_ref() {
+        return Some(InviteInProgress::RetryWaits { cseq: waiting.outbound_cseq });
+    }
     if let Some(sent) = d.sent_invite.as_ref() {
         if invite_awaits_final(d) {
             return Some(InviteInProgress::Sent {
@@ -112,18 +125,33 @@ pub fn invite_in_progress(call: &Call, leg_id: &str, id: &DialogId) -> Option<In
     sender_invite_unanswered(call, leg_id, Some(id)).then_some(InviteInProgress::PeerUnanswered)
 }
 
+/// The CSeq of the peer's INVITE on `leg_id`'s dialog `id` that this side
+/// refused with a final of 300 or more and whose ACK has not arrived
+/// ([`Dialog::refused_invite`]): its server transaction is not Confirmed,
+/// so this side's own INVITE there waits (RFC 3261 §14.1 rule 2). A service
+/// that parks its re-INVITE reads it beside [`invite_in_progress`]; it holds
+/// nothing of the peer's next INVITE.
+pub fn refusal_unacknowledged(call: &Call, leg_id: &str, id: &DialogId) -> Option<i64> {
+    named_dialog(call, leg_id, Some(id))?.refused_invite.map(|r| r.cseq)
+}
+
 /// Whether an INVITE from `source_leg_id`'s peer, on its dialog `source`,
 /// meets glare (RFC 3261 §14.1): an INVITE transaction still open
 /// ([`invite_transaction_open`]) on that dialog or on the dialog its relay
 /// would be regenerated on ([`relay_peer_dialog`]), or the dialog-creating
 /// INVITE of either leg still without a final: the sender's own, or the relay
-/// target's, whose early dialog the relay would ride.
+/// target's, whose early dialog the relay would ride. An offer this side made
+/// in an UPDATE or a PRACK, still unanswered, holds a dialog as well (RFC 3264
+/// §4): on the sender's, relayed or its own ([`request_offer_unanswered`]); on
+/// the relay target's, its own ([`own_request_offer_unanswered`]).
 pub fn invite_glare(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
     let named = named_dialog(call, source_leg_id, source);
-    named.is_some_and(invite_transaction_open)
+    named.is_some_and(|d| invite_transaction_open(d) || request_offer_unanswered(d))
         || (named.is_some() && source_initial_invite_unanswered(call, source_leg_id))
         || relay_peer_dialog(call, source_leg_id, source).is_some_and(|(leg, d)| {
-            invite_transaction_open(d) || initial_invite_unanswered(call, leg)
+            invite_transaction_open(d)
+                || initial_invite_unanswered(call, leg)
+                || own_request_offer_unanswered(d)
         })
 }
 
@@ -180,6 +208,29 @@ pub fn sender_invite_unacknowledged(
 pub fn peer_update_pending(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
     relay_peer_dialog(call, source_leg_id, source)
         .is_some_and(|(_, d)| d.requests.iter().any(|p| p.is_relay() && p.method == "UPDATE"))
+}
+
+/// Whether an UPDATE or a PRACK this side sent on `dialog`, relayed or its
+/// own, carried an offer and awaits its final: an offer of this side's that
+/// the peer has not answered (RFC 3311 §5.2).
+pub fn request_offer_unanswered(dialog: &Dialog) -> bool {
+    unanswered_request_offers(dialog).next().is_some()
+}
+
+/// [`request_offer_unanswered`] for this stack's own requests only: what the
+/// glare guards read on the dialog a peer's request would be relayed onto.
+pub fn own_request_offer_unanswered(dialog: &Dialog) -> bool {
+    unanswered_request_offers(dialog).any(RequestRecord::is_own)
+}
+
+/// The UPDATEs and PRACKs this side sent on `dialog` that carried an offer
+/// and await their finals; another method's description offers nothing
+/// (RFC 3264 §4).
+fn unanswered_request_offers(dialog: &Dialog) -> impl Iterator<Item = &RequestRecord> {
+    dialog
+        .requests
+        .iter()
+        .filter(|r| r.is_sent() && r.offered && matches!(r.method.as_str(), "UPDATE" | "PRACK"))
 }
 
 // ── Per-dialog SDP cache ────────────────────────────────────────────────────

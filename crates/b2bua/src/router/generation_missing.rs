@@ -1,5 +1,5 @@
 //! The end of a live call pinned to a config generation this node does not
-//! hold (ADR-0073 §6), by the turn that meets it: no rule of the call runs
+//! hold (ADR-0076 §6), by the turn that meets it: no rule of the call runs
 //! under values it was not created under. The event the turn holds is
 //! settled as a discarded turn settles it: a peer's BYE on its confirmed
 //! dialog is answered 200 and that dialog ends, any other request but an ACK

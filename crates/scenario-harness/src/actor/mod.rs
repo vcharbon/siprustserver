@@ -64,16 +64,20 @@ mod held_acks;
 mod held_pracks;
 mod ledger;
 mod lost_provisional;
+pub mod media_types;
 mod observation;
 mod observe;
+mod offer_rounds;
 mod offers;
 mod originate;
 mod pacing;
 mod prack_hold;
 mod prack_rx;
+mod probe;
 mod provisional;
 mod re_ring;
 mod react;
+mod refusal;
 mod refused_dialog;
 mod reneg_done;
 mod replay_record;
@@ -82,11 +86,14 @@ mod runner;
 pub mod scenarios;
 mod script;
 mod select;
+mod session;
 mod settle;
 pub mod shared_endpoint;
+mod side_acts;
 mod spec;
 mod state;
 mod verdict;
+mod waivers;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -112,14 +119,20 @@ pub use delta::{
 };
 pub use ending::{Branch, Ending, Expect};
 pub use goals::{
-    Barrier, BodyExpect, EarlyId, FinalAssert, Goal, GoalCursor, GoalStep, HeldFinal, Provisional,
-    RequestKind,
+    Barrier, BodyExpect, BodyFn, BodyFrom, EarlyId, FinalAssert, Goal, GoalCursor, GoalStep,
+    HeldFinal, Provisional, RequestKind,
 };
 pub use ledger::{CseqStreamKey, ObligationKey, ObligationKind, ObligationLedger};
 pub use lost_provisional::provisional_lost;
 pub use observe::{ReceivedMessage, ReceptionContext, ReceptionObserver};
 pub use pacing::{Dwell, Pacing};
-pub use settle::{SettleBarrier, SettleVerdict, T1};
+pub use probe::{probe_mark, PROBE_HEADER};
+pub use session::{CodecChange, Codecs, OriginBreak, Reoffer, SessionChange, Stance, Video};
+pub use settle::{SettleBarrier, SettleVerdict};
+pub use side_acts::{
+    CseqShift, LateCopy, LateStray, NewCall, NewCallAnswer, Reattempt, Side as CopySide, SideActs,
+    Stray, UNSENT,
+};
 pub use spec::{
     originating_role, run_actor_scenario, run_actor_scenario_observed, run_built_actor_call,
     ActorCall, ActorScenario, STEP_TIMEOUT,

@@ -204,18 +204,19 @@ judges. It is a `stated` line of the cell, and decides nothing.
 _Avoid_: "accepted delta" (a delta rule's class, ADR-0062), "waiver".
 
 **Answer**:
-`pass`, `fail`, `not checkable` or `pending`. A collector or a judge that fails or times out
-answers `not checkable`; a verification its manifest names and nobody answered is `not
-checkable`.
-_Avoid_: "missing": whoever looked states `fail` or `not checkable`.
+`pass`, `fail`, `not checkable`, `pending` or `not checked`. A collector or a judge that fails or
+times out answers `not checkable`; a verification its manifest names and nobody answered is `not
+checkable`. A verification the lane file states it does not make (`[not_checked]`) is `not
+checked`, with the lane's reason, and never decides the cell.
+_Avoid_: "missing": whoever looked states `fail` or `not checkable`; "skipped" for `not checked`.
 
 **Not requested**:
 A verification the job's collection level or the lane did not ask for. It is no line and does not
 affect the final status; the job says why.
 
 **Final status**:
-What the verifications of a cell that ran come to, informative, waived and stated ones aside:
-`pass` (all pass), `pass, with stated differences` (all pass, a stated difference beside them),
+What the verifications of a cell that ran come to, informative, waived, stated and not checked
+ones aside: `pass` (all pass), `pass, with stated differences` (all pass, a stated difference beside them),
 `fail` (one fails, none pending), `fail, still verifying`, `ok so far` (none fails,
 some pending) or `unverified` (none fails or is pending, one is not checkable, or no line decides
 the cell).

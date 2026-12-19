@@ -8,7 +8,9 @@
 //! parts optional to handle.
 
 use scenario_harness::actor::framing::{Extra, Framing, NoOffer};
-use scenario_harness::actor::{originating_role, ActorCall};
+use scenario_harness::actor::{originating_role, ActorCall, ActorSpec, Codecs, OriginBreak, Video};
+use scenario_harness::quirk_set::Quirk as _;
+use scenario_harness::ugly_framing::{Quirk, Quirks};
 
 use crate::{FuzzConfig, Rng};
 
@@ -38,8 +40,14 @@ pub fn offer_mode(rng: &mut Rng) -> OfferMode {
     }
 }
 
-/// One drawn framing: bare four times in ten, else a multipart variant.
-pub fn framing(rng: &mut Rng) -> Framing {
+/// One drawn framing: bare four times in ten, else a multipart variant; with
+/// `ugly`, two in ten of the multipart ones are framed by hand under a drawn
+/// set of quirks.
+pub fn framing(rng: &mut Rng, ugly: bool) -> Framing {
+    if ugly && rng.chance(12) {
+        let quirks = Quirks::from_bits(rng.below(1 << Quirk::ALL.len()) as u16);
+        return Framing::Ugly { extra: extra(rng), quirks };
+    }
     match rng.below(10) {
         0..=3 => Framing::Bare,
         4..=5 => Framing::Mixed { extra: extra(rng), sdp_first: rng.chance(50) },
@@ -48,18 +56,45 @@ pub fn framing(rng: &mut Rng) -> Framing {
     }
 }
 
-/// With `config.offer_pct` percent, draw the caller's offer mode and each
-/// party's framing on `call`, each change named in `notes`. Only a caller
-/// whose INVITE offers is given another offer mode.
-pub fn draw_media(
+/// `actor`, with media, has a video stream it offers or accepts.
+pub(crate) fn video(rng: &mut Rng, actor: &mut ActorSpec, _: &FuzzConfig, notes: &mut Vec<String>) {
+    if actor.media.has_media() {
+        let video = Video { offers: rng.chance(50), accepts: rng.chance(70) };
+        actor.media = actor.media.with_video(video);
+        notes.push(format!("video({}):{}", actor.role, video_label(video)));
+    }
+}
+
+/// `actor`, with media, states PCMU, PCMA and telephone-event.
+pub(crate) fn codecs(_: &mut Rng, actor: &mut ActorSpec, _: &FuzzConfig, notes: &mut Vec<String>) {
+    if actor.media.has_media() {
+        actor.media = actor.media.with_codecs(Codecs::Wide { te: 101 });
+        notes.push(format!("codecs({}):wide", actor.role));
+    }
+}
+
+/// `actor`, with media, states no description in a 2xx where its reliable
+/// provisional answered the offer.
+pub(crate) fn bare_final(
+    _: &mut Rng,
+    actor: &mut ActorSpec,
+    _: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
+    if actor.media.has_media() {
+        actor.media = actor.media.with_bare_final();
+        notes.push(format!("bare-final({})", actor.role));
+    }
+}
+
+/// The caller's offer mode and each party's framing, each change named in
+/// `notes`. Only a caller whose INVITE offers is given another offer mode.
+pub(crate) fn offer(
     rng: &mut Rng,
     call: &mut ActorCall,
     config: &FuzzConfig,
     notes: &mut Vec<String>,
 ) {
-    if !rng.chance(config.offer_pct) {
-        return;
-    }
     let caller = originating_role(&call.actors);
     for actor in &mut call.actors {
         if actor.role == caller && actor.media.makes_offer() {
@@ -71,11 +106,45 @@ pub fn draw_media(
             }
             notes.push(format!("offer:{}", label(mode)));
         }
-        let f = framing(rng);
+        let f = framing(rng, config.ugly_bodies);
         if f != Framing::Bare {
             actor.media = actor.media.framed(f);
             notes.push(format!("frame({}):{}", actor.role, f.label()));
         }
+    }
+}
+
+/// One party of `call` with media, drawn, breaks its own `o=` continuity once
+/// by a drawn [`OriginBreak`] (RFC 3264 §8), named in `notes`; its spec waives
+/// its own finding alone ([`ActorSpec::waivers`]), and what the far party
+/// receives stays judged.
+///
+/// [`ActorSpec::waivers`]: scenario_harness::actor::ActorSpec::waivers
+pub(crate) fn origin_break(
+    rng: &mut Rng,
+    call: &mut ActorCall,
+    _: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
+    let parties = call.actors.iter().filter(|a| a.media.has_media()).count() as u64;
+    if parties == 0 {
+        return;
+    }
+    let pick = rng.below(parties) as usize;
+    let origin_break = *rng.pick(&OriginBreak::ALL);
+    let Some(actor) = call.actors.iter_mut().filter(|a| a.media.has_media()).nth(pick) else {
+        return;
+    };
+    actor.media = actor.media.with_origin_break(origin_break);
+    notes.push(format!("o-break({}):{}", actor.role, origin_break.label()));
+}
+
+fn video_label(video: Video) -> &'static str {
+    match (video.offers, video.accepts) {
+        (true, true) => "offers+accepts",
+        (true, false) => "offers",
+        (false, true) => "accepts",
+        (false, false) => "refuses",
     }
 }
 

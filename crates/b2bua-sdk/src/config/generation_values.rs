@@ -1,6 +1,6 @@
 //! The values of one config generation: the part of [`B2buaConfig`] a call
 //! reads under the generation it pinned at its creation, on whichever node
-//! serves it (ADR-0073 §5). Every other field of [`B2buaConfig`] is a node
+//! serves it (ADR-0076 §5). Every other field of [`B2buaConfig`] is a node
 //! value, the node's own and never pinned.
 
 use super::B2buaConfig;

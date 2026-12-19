@@ -50,6 +50,20 @@ impl Uri {
             && params_equivalent(&self.params, &other.params)
             && headers_equivalent(&self.headers, &other.headers)
     }
+
+    /// Whether `other` reproduces `self`: the two are
+    /// [`equivalent`](Self::equivalent) and carry the same uri-parameters by
+    /// name, so §19.1.4 compares every part of each and ignores none. The test
+    /// of a URI one message must carry back as another stated it (RFC 3261
+    /// §12.2.1.1 places the remote target URI in the Request-URI): order, case
+    /// and escaping are free, a parameter dropped or added is not.
+    pub fn reproduces(&self, other: &Uri) -> bool {
+        let named_in =
+            |from: &Params, to: &Params| from.iter().all(|(name, _)| lookup(to, name).is_some());
+        self.equivalent(other)
+            && named_in(&self.params, &other.params)
+            && named_in(&other.params, &self.params)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

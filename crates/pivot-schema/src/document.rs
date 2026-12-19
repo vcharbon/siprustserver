@@ -21,7 +21,6 @@ use crate::deviation::Deviation;
 use crate::flow::FlowNode;
 use crate::identity::Identity;
 use crate::media::CaseMedia;
-use crate::must_fail::MustFail;
 use crate::placement::{Actor, Endpoint, Leg};
 use crate::postcondition::Postconditions;
 use crate::violation::RfcViolation;
@@ -64,12 +63,6 @@ pub struct PivotV3 {
     /// covers the ones that change an emission.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rfc_violations: Vec<RfcViolation>,
-    /// The failures this run MUST produce. A document that declares any is a
-    /// NEGATIVE case: it replays a source whose non-compliance this platform
-    /// does not share, so the run cannot pass by behaving well, and the
-    /// document says in advance exactly how it fails.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub must_fail: Vec<MustFail>,
     /// What must hold once the flow has run and everything has settled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub postconditions: Option<Postconditions>,

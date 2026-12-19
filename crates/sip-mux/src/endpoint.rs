@@ -24,7 +24,9 @@ use tokio::time::Instant;
 use super::datagram::Datagram;
 use super::late_answer::SentAnswers;
 use super::late_final::SentInvites;
+use super::late_request::SentRequests;
 use super::loss::{DropDir, DropModel, TargetedDrop};
+use super::registry::Released;
 use super::registry::SocketRegistry;
 use super::retransmit::CallTxns;
 use super::routing::BindDecl;
@@ -171,6 +173,7 @@ impl SignalingNetwork for MuxNetwork {
             self.engines.lock().unwrap().push(txns.clone());
         }
         let answers = Arc::new(SentAnswers::default());
+        let invites = Arc::new(SentInvites::default());
 
         if let Some((label, claim)) = uas {
             let claim_mode = claim.is_some();
@@ -261,6 +264,7 @@ impl SignalingNetwork for MuxNetwork {
                 txns: txns.clone(),
                 taps: taps.clone(),
                 answers: answers.clone(),
+                invites: invites.clone(),
                 claim,
                 claimed: false,
             });
@@ -283,9 +287,11 @@ impl SignalingNetwork for MuxNetwork {
             drop,
             txns,
             taps,
-            invites: OnceLock::new(),
+            invites: Some(invites),
             answers,
+            requests: SentRequests::default(),
             sendtap: OnceLock::new(),
+            options_after_release: OnceLock::new(),
         }))
     }
 
@@ -365,15 +371,20 @@ struct MuxEndpoint {
     taps: Option<Arc<Taps>>,
     /// The INVITEs this endpoint sent, on the dialogs it opened and on the
     /// legs it took, each still owed a final or the ACK of a non-2xx one;
-    /// made with a caller's first dialog, with a called endpoint's first
-    /// INVITE, handed to the registry on `Drop` so a late final is still
-    /// answered (RFC 3261 §17.1.1.3).
-    invites: OnceLock<Arc<SentInvites>>,
+    /// made with the bind, handed to the registry on `Drop` so a late final
+    /// is still answered (RFC 3261 §17.1.1.3).
+    invites: Option<Arc<SentInvites>>,
     /// The finals this endpoint's agent sent; handed to the registry on
     /// `Drop` so a retransmitted request still draws its answer.
     answers: Arc<SentAnswers>,
+    /// The non-INVITE requests this endpoint's agent sent; handed to the
+    /// registry on `Drop` so a late final to one is still absorbed.
+    requests: SentRequests,
     /// The recording's send tap, told of each send the loss model drops.
     sendtap: OnceLock<SendTap>,
+    /// How long, once released, an in-dialog `OPTIONS` on this endpoint's
+    /// dialogs still draws a `200` ([`UdpEndpoint::answer_options_after_release`]).
+    options_after_release: OnceLock<Duration>,
 }
 
 impl MuxEndpoint {
@@ -406,26 +417,7 @@ impl MuxEndpoint {
             }
         }
         if let Some(cid) = d.id().call_id {
-            // Lock order: registry, then keyset (as the demux and `Drop`).
-            let mut g = self.mux.reg.lock().unwrap();
-            let mut keys = self.keyset.lock().unwrap();
-            if !keys.iter().any(|k| matches!(k, Key::CallId(c) if **c == *cid)) {
-                let cid: Arc<str> = cid.into();
-                g.by_call_id.insert(
-                    cid.clone(),
-                    Delivery {
-                        caller: true,
-                        queue: self.queue.clone(),
-                        drop: self.drop.clone(),
-                        txns: self.txns.clone(),
-                        taps: self.taps.clone(),
-                        invites: (self.role == Role::Caller)
-                            .then(|| self.invites.get_or_init(Default::default).clone()),
-                        answers: self.answers.clone(),
-                    },
-                );
-                keys.push(Key::CallId(cid));
-            }
+            self.own_call_id(cid);
         }
         if invite {
             self.invite_sent.store(true, Ordering::Relaxed);
@@ -436,28 +428,27 @@ impl MuxEndpoint {
         Ok(())
     }
 
-    /// The holds `d` goes in when it is an INVITE: every INVITE this endpoint
-    /// sends, on a dialog it opened or on a leg it took. A caller's holds are
-    /// made with its first dialog and handed to each dialog it opens. A
-    /// called endpoint's are made with its first INVITE, and the delivery of
-    /// the dialog the INVITE is sent on, the endpoint's own (one it opened or
-    /// the leg it took), is handed them when it holds none yet, so the live
-    /// finals of the dialog reach them.
-    fn invite_holds(&self, d: &Datagram<'_>) -> Option<&SentInvites> {
-        if self.role == Role::Caller {
-            return self.invites.get().map(Arc::as_ref);
+    /// Demux what arrives on `cid` to this endpoint, which minted it. Locks
+    /// the registry, then the keyset, in the order the demux and `Drop` take.
+    fn own_call_id(&self, cid: &str) {
+        let mut g = self.mux.reg.lock().unwrap();
+        let mut keys = self.keyset.lock().unwrap();
+        if !keys.iter().any(|k| matches!(k, Key::CallId(c) if **c == *cid)) {
+            let cid: Arc<str> = cid.into();
+            g.by_call_id.insert(
+                cid.clone(),
+                Delivery {
+                    caller: true,
+                    queue: self.queue.clone(),
+                    drop: self.drop.clone(),
+                    txns: self.txns.clone(),
+                    taps: self.taps.clone(),
+                    invites: self.invites.clone(),
+                    answers: self.answers.clone(),
+                },
+            );
+            keys.push(Key::CallId(cid));
         }
-        if d.id().method != Some("INVITE") {
-            return None;
-        }
-        let invites = self.invites.get_or_init(Default::default);
-        if let Some(cid) = d.id().call_id {
-            let mut g = self.mux.reg.lock().unwrap();
-            if let Some(dialog) = g.by_call_id.get_mut(cid) {
-                dialog.invites.get_or_insert_with(|| invites.clone());
-            }
-        }
-        Some(invites)
     }
 }
 
@@ -473,6 +464,7 @@ impl UdpEndpoint for MuxEndpoint {
         let d = Datagram::sniff(buf);
         let dropped = {
             self.register_dialog(&d)?;
+            self.register_stray(&d);
             // Record the outbound message in the retransmit engine BEFORE the
             // loss check: a dropped request is exactly what the resender must
             // recover, and the resender re-applies the same loss model on every
@@ -480,10 +472,11 @@ impl UdpEndpoint for MuxEndpoint {
             if let Some(txns) = &self.txns {
                 txns.on_outbound(&d, dst);
             }
-            if let Some(invites) = self.invite_holds(&d) {
+            if let Some(invites) = &self.invites {
                 invites.on_outbound(&d, dst);
             }
             self.answers.on_outbound(&d, self.taps.as_deref());
+            self.requests.on_outbound(&d);
             // A round trip runs from the first transmission attempt, lost or not.
             if let Some(taps) = &self.taps {
                 taps.on_outbound(&d, dst, Instant::now());
@@ -493,7 +486,7 @@ impl UdpEndpoint for MuxEndpoint {
             // auto-retransmit recovers the call. The targeted OUTBOUND drop fires
             // here too (a deterministic single-shot the engine's Timer-E resend
             // then heals).
-            self.drop.drops() || self.drop.targeted_hit(d.id(), DropDir::Outbound)
+            self.drop.drops(d.id()) || self.drop.targeted_hit(d.id(), DropDir::Outbound)
         };
         if dropped {
             self.mux.stats.dropped_out.fetch_add(1, Ordering::Relaxed);
@@ -516,7 +509,7 @@ impl UdpEndpoint for MuxEndpoint {
             later(after);
         }
         let holdable = sip_net_testkit::holdable(d.id(), false);
-        if let Some(after) = self.drop.held_for().filter(|_| holdable) {
+        if let Some(after) = self.drop.held_for(d.id(), holdable) {
             self.mux.stats.note_copy(d.id());
             self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Held));
             later(after);
@@ -556,6 +549,12 @@ impl UdpEndpoint for MuxEndpoint {
         let _ = self.sendtap.set(tap);
         true
     }
+
+    /// The first hold asked for is kept.
+    fn answer_options_after_release(&self, hold: Duration) -> bool {
+        let _ = self.options_after_release.set(hold);
+        true
+    }
 }
 
 impl Drop for MuxEndpoint {
@@ -564,8 +563,15 @@ impl Drop for MuxEndpoint {
         // leg's Call-ID into its keyset under the registry lock).
         let mut g = self.mux.reg.lock().unwrap();
         let keys: Vec<Key> = self.keyset.lock().unwrap().drain(..).collect();
-        let held = |c: &str| (self.invites.get().and_then(|i| i.take(c)), self.answers.take(c));
-        g.release_keys(keys, held, Instant::now() + RELEASE_HOLD, &self.mux.stats);
+        let now = Instant::now();
+        let options_until = self.options_after_release.get().map(|hold| now + *hold);
+        let held = |c: &str| Released {
+            invite: self.invites.as_ref().and_then(|i| i.take(c)),
+            answers: self.answers.take(c),
+            requests: self.requests.take(c),
+            options_until,
+        };
+        g.release_keys(keys, held, now + RELEASE_HOLD, &self.mux.stats);
         drop(g);
         self.queue.close();
         // Stop this call's resender tasks now (call ended) rather than letting them
@@ -577,5 +583,6 @@ impl Drop for MuxEndpoint {
 }
 
 mod network;
+mod stray;
 #[cfg(test)]
 mod tests;

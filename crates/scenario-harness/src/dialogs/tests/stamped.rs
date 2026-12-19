@@ -59,19 +59,55 @@ fn a_request_on_a_dialog_the_uas_own_bye_ended_is_read_against_the_stamp() {
     }
 }
 
-/// On a lane the table stamps, no record says when the peer learned of a
-/// final: a request on a dialog the UAS's own 487 ended, the peer shown to
-/// have seen it, is a finding whatever copy of it was lost.
+/// RFC 3261 §12.3, §12.2.2, §17.1.2.2, on a lane the table stamps: the
+/// caller's UPDATE numbered 2 on a dialog the UAS's own 487 ended, the caller
+/// shown to have seen it. A first copy lost before the 487 left was sent on
+/// the live dialog: explained. One lost after it can't tell, since the caller
+/// may have sent it before the 487 reached her, and is still excused. With no
+/// copy lost it is a finding.
 #[test]
-fn a_request_on_a_dialog_a_final_ended_is_never_explained_on_a_stamping_lane() {
-    let now = Arc::new(AtomicU64::new(5));
-    let mut t = ringing_uas(BackwardsCseq::Verdict);
-    let lost = vec![(2, "UPDATE", "A1", "B1")];
-    t.set_losses(Lane { lost, learned: None, now: Some(now) }.vantage());
-    t.note_sent_response(&response(487, "INVITE", 1, "A1", "B1"), 0);
-    assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER), None);
-    let v = t.judge_received(&request("UPDATE", 2, "A1", Some("B1")), 0, PEER).expect("a verdict");
-    assert_eq!((v.kind, v.explained), (VerdictKind::Ended { by: Some(487) }, None));
+fn a_request_on_a_dialog_the_uas_own_final_ended_is_read_against_the_stamp() {
+    let crossed = VerdictKind::Crossed { by: Some(487), broke: None };
+    for (lost, final_at, verdict) in [
+        (&[(2, "UPDATE")][..], 5, (crossed.clone(), Some(Explanation::Explained))),
+        (&[(2, "UPDATE")][..], 0, (crossed, Some(Explanation::CannotTell))),
+        (&[][..], 5, (VerdictKind::Ended { by: Some(487) }, None)),
+    ] {
+        let now = Arc::new(AtomicU64::new(final_at));
+        let mut t = ringing_uas(BackwardsCseq::Verdict);
+        let lost = lost.iter().map(|&(c, m)| (c, m, "A1", "B1")).collect();
+        t.set_losses(Lane { lost, learned: None, now: Some(now.clone()) }.vantage());
+        t.note_sent_response(&response(487, "INVITE", 1, "A1", "B1"), 0);
+        assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER), None);
+        now.store(9, Ordering::SeqCst);
+        let v =
+            t.judge_received(&request("UPDATE", 2, "A1", Some("B1")), 0, PEER).expect("refused");
+        assert_eq!((v.kind, v.explained), verdict, "487 at {final_at}");
+    }
+}
+
+/// The same on the UAC's early dialog the peer's 480 ended, the peer's INFO
+/// numbered 1: a first copy lost before the 480 arrived was sent before it,
+/// explained; one lost no earlier than the 480 arrived may have been sent
+/// after it, a finding; with no copy lost it is a finding too.
+#[test]
+fn a_request_on_a_dialog_the_peers_final_ended_is_read_against_the_stamp() {
+    let crossed = VerdictKind::Crossed { by: Some(480), broke: None };
+    let ended = (VerdictKind::Ended { by: Some(480) }, None);
+    for (lost, final_at, verdict) in [
+        (&[(1, "INFO")][..], 5, (crossed, Some(Explanation::Explained))),
+        (&[(1, "INFO")][..], 0, ended.clone()),
+        (&[][..], 5, ended),
+    ] {
+        let now = Arc::new(AtomicU64::new(final_at));
+        let mut t = ringing_uac();
+        let lost = lost.iter().map(|&(c, m)| (c, m, "B1", "A1")).collect();
+        t.set_losses(Lane { lost, learned: None, now: Some(now.clone()) }.vantage());
+        assert_eq!(t.note_received_response(&response(480, "INVITE", 1, "A1", "B1"), 0), None);
+        now.store(9, Ordering::SeqCst);
+        let v = t.judge_received(&request("INFO", 1, "B1", Some("A1")), 0, PEER).expect("refused");
+        assert_eq!((v.kind, v.explained), verdict, "480 at {final_at}");
+    }
 }
 
 /// RFC 3261 §12.2.2, §17.1.2.2, on a lane the table stamps: the caller's

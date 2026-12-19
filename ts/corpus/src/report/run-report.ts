@@ -10,7 +10,7 @@
  * bless class. No ladder is read: a report says how calls ended, and its links
  * lead to each call's evidence.
  */
-import { CompareReport, RunReport } from "@sip/contracts"
+import { CompareReport, HeaderFailure, RunReport } from "@sip/contracts"
 import { commitLabel } from "@sip/contracts/commit-label"
 import { Compare, type Model, type RunSets, type RunSummaries } from "@sip/store"
 import * as Report from "./compare-report.js"
@@ -153,7 +153,27 @@ const runLine = (run: RunReport.Run): string =>
   (run.sweepId === null ? "" : `; sweep ${run.sweepId}`) +
   (run.jobId === null ? "" : `; job ${run.jobId}`)
 
-/** The document as text: the headline, where it was read from, each run, then each call, at most `limit`. */
+/**
+ * The calls' header failures, one group per header with its messages counted
+ * (`HeaderFailure.groups`), each group's calls with their text links; none
+ * where no call's main error is a header failure.
+ */
+export const headerLines = (calls: ReadonlyArray<RunReport.Call>): ReadonlyArray<string> => {
+  const grouped = HeaderFailure.groups(calls, (call) => call.cell.mainError)
+  if (grouped.length === 0) return []
+  return [
+    "header failures:",
+    ...grouped.flatMap((group) => [
+      `  ${HeaderFailure.groupLine(group)}`,
+      ...group.cells.map((call) => `    ${call.caseId}  ${call.cell.links.text}`)
+    ])
+  ]
+}
+
+/**
+ * The document as text: the headline, where it was read from, each run, the
+ * header failures of every call, then each call, at most `limit`.
+ */
 export const render = (doc: RunReport.RunReport, limit: number): string => {
   const source = doc.source === "runs"
     ? []
@@ -173,6 +193,7 @@ export const render = (doc: RunReport.RunReport, limit: number): string => {
     ...source,
     ...doc.runs.map(runLine),
     ...(doc.total > doc.runs.length ? [`  … ${doc.total - doc.runs.length} more run(s)`] : []),
+    ...headerLines(doc.calls),
     ...calls,
     ...(doc.calls.length > limit ? ["", `… ${doc.calls.length - limit} more call(s) in the JSON`] : [])
   ].join("\n")

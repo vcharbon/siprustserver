@@ -58,6 +58,8 @@ pub(super) struct Trains {
     /// The early dialogs whose outstanding reliable provisional carried a
     /// session description.
     pub(super) offered: HashSet<String>,
+    /// The early dialogs a PRACK reached: the caller holds each (RFC 3262 §3).
+    pub(super) pracked: HashSet<String>,
     /// How long after its arrival the PRACK of `(tag, RSeq)` is answered.
     pub(super) prack_holds: HashMap<(String, u32), Duration>,
     /// PRACKs taken whose `200` is held, with when it is due and the
@@ -72,6 +74,7 @@ impl Trains {
     pub(super) fn reset(&mut self) {
         self.rseq.clear();
         self.offered.clear();
+        self.pracked.clear();
         self.prack_holds.clear();
     }
 
@@ -137,7 +140,6 @@ pub(super) async fn send_provisional(
     st: &mut ActorState<'_>,
     p: Provisional,
 ) -> Result<(), StepError> {
-    let sdp = st.answer_body();
     let framing = st.media.framing();
     let first_on_txn = st.early_provisionals.is_empty();
     let known = st.held.as_deref().and_then(|txn| known_tag(st, txn, p.fork));
@@ -157,12 +159,14 @@ pub(super) async fn send_provisional(
     let key = p.fork.unwrap_or_default();
     let wanted = p.sdp || (reliable && next.is_none());
     let body = st.offers.provisional_carries(offered, key, reliable, wanted);
+    let sdp = if body { st.held_answer(p.fork) } else { None };
+    let Some(txn) = st.held.as_deref_mut() else { return Ok(()) };
     let reason = if p.status == 180 { "Ringing" } else { "Session Progress" };
     let mut r = txn.respond(p.status, reason);
     if let Some(tag) = p.fork {
         r = r.with_to_tag(tag);
     }
-    if body {
+    if let Some(sdp) = &sdp {
         r = r.framed(framing, sdp);
     }
     if let Some(rseq) = rseq {
@@ -208,8 +212,8 @@ pub(super) fn final_ready(st: &ActorState<'_>, f: &HeldFinal) -> bool {
 /// `GoalStep::Final`: the 2xx under the winner, or the non-2xx final.
 pub(super) async fn send_final(st: &mut ActorState<'_>, f: HeldFinal) -> Result<(), StepError> {
     if (200..300).contains(&f.status) {
-        answer_held(st, f.winner).await
+        answer_held(st, f.winner, None).await
     } else {
-        reject_held(st, f.status).await
+        reject_held(st, f.status, None).await
     }
 }

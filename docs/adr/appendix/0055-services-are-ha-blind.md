@@ -935,7 +935,7 @@ the re-anchor deadband of each other.
     no ACK.
 
   One deviation is outside the table, since no incident alone causes it: a
-  call pinned to a config generation its other owner does not hold (ADR-0073
+  call pinned to a config generation its other owner does not hold (ADR-0076
   §6) is ended cleanly, not continued, in every tier, Guaranteed included, as
   `W-clean-end` ends a call, and counted
   (`b2bua_config_generation_missing_total`). It opens only where the embedder

@@ -1,4 +1,4 @@
-//! A SUT of several homes (ADR-0076): each home a recorded endpoint of its
+//! A SUT of several homes (ADR-0079): each home a recorded endpoint of its
 //! own, on a lane of its own, the core serving every one of them.
 
 use std::net::SocketAddr;

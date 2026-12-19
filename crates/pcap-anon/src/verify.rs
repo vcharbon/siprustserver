@@ -46,6 +46,7 @@ use std::collections::{HashMap, HashSet};
 pub mod dialogs;
 pub mod leaks;
 pub mod names;
+pub mod references;
 pub mod verdict;
 
 mod haystack;
@@ -66,6 +67,17 @@ use crate::rewrite::{origin_field, protocol_counter_run_at};
 pub(crate) fn without_protocol_text(raw: &[u8], types: &BodyTypes) -> Vec<u8> {
     let mut out = raw.to_vec();
     for span in crate::rewrite::protocol_spans::protocol_spans(raw, types) {
+        out[span].fill(b' ');
+    }
+    out
+}
+
+/// [`without_protocol_text`] with the media types blanked too
+/// ([`crate::rewrite::media_types`]): vocabulary the rewrite never reaches,
+/// read by no check that names a name or a digit run, whatever it spells.
+pub(crate) fn without_vocabulary(raw: &[u8], types: &BodyTypes) -> Vec<u8> {
+    let mut out = without_protocol_text(raw, types);
+    for span in crate::rewrite::media_types::media_types(raw) {
         out[span].fill(b' ');
     }
     out

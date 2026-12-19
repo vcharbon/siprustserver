@@ -30,7 +30,7 @@ import { joinsOf } from "./join-rules.js"
 import type { PartsIndex } from "./parts.js"
 import { backgroundOf } from "./platform.js"
 import type { Plan } from "./plan.js"
-import type { CasePolicy, HitCoverage } from "./policy.js"
+import type { CasePolicy } from "./policy.js"
 import type { SutSet } from "./sut.js"
 import { build } from "./topology.js"
 import { stampRfcViolations, unanchoredFlag } from "./violations.js"
@@ -40,11 +40,6 @@ export interface Assembled {
   readonly resources: ReadonlyArray<ResourceFile>
   /** Registry entries this case matched but could not anchor — never silent. */
   readonly warnings: ReadonlyArray<string>
-  /**
-   * Every charged coordinate on this case's calls, answered: the ledger
-   * `./caseset.ts` reads to decide whether a deferred refusal still stands.
-   */
-  readonly coverage: ReadonlyArray<HitCoverage>
 }
 
 /**
@@ -217,19 +212,6 @@ export const assemble = (input: AssembleInput): Assembled => {
     )
   ]
 
-  // What this case's replay CANNOT do compliantly. A negative case is generated,
-  // never excused: the declaration rides the document and the run owes exactly
-  // that failure (§11.2).
-  const declared = policy.declare({
-    capture,
-    callIds,
-    flows,
-    layout,
-    sources: flow.sources,
-    steps: flow.steps
-  })
-  flags.push(...declared.flags)
-
   const endpoints: Array<Placement.Endpoint> = layout.endpoints.map((e) => ({
     id: e.id,
     observed: e.observed,
@@ -281,7 +263,6 @@ export const assemble = (input: AssembleInput): Assembled => {
     flow: flow.steps,
     ...(deviations.length > 0 ? { deviations } : {}),
     ...(violations.length > 0 ? { rfc_violations: violations } : {}),
-    ...(declared.entries.length > 0 ? { must_fail: declared.entries } : {}),
     postconditions: { cdr: { absent: NO_CDR_ORACLE } },
     ...(media.media ? { media: media.media } : {}),
     timing: {
@@ -301,8 +282,7 @@ export const assemble = (input: AssembleInput): Assembled => {
   return {
     pivot,
     resources: flow.resources,
-    warnings: stamped.warnings,
-    coverage: declared.coverage
+    warnings: stamped.warnings
   }
 }
 

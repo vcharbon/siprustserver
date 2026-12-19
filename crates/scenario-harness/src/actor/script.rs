@@ -9,17 +9,20 @@ use tokio::time::Instant;
 use super::accept_delta::try_accept_response_delta;
 use super::answer::{
     answer_initial_invite, arm_reject_final, discharge_on_teardown, note_uas_answered,
-    provisional_reason, reject_reason,
+    provisional_reason,
 };
 use super::endpoint::SUBFLOW_REALIGN;
 use super::goals::{BodyExpect, EarlyId, GoalStep, RequestKind};
 use super::ledger::{ObligationKey, ObligationKind};
 use super::observe::{observe_reception, ReceivedMessage};
+use super::offer_rounds::Round;
 use super::react::{cancel_pending_initial, react_in_dialog_request};
 use super::runner::ActorState;
 use super::select::{body_facts, parked_matches, select_parked};
+use super::session::DialogKey;
 use super::state::{Observation, ResponseFact, SubflowState};
 use crate::{EmitOpts, MatchOpts, MessageTemplate, StepError};
+use sip_message::generators::InDialogMethod;
 use sip_message::{SipMessage, SipRequest};
 
 /// Whether the goal arm may fire the NEXT pending goal: a reception (or
@@ -47,6 +50,9 @@ pub(super) fn goal_arm_enabled(st: &ActorState<'_>) -> bool {
         Some(GoalStep::EarlyRequest { fork, .. }) if st.dialogs.pending_invite.is_none() => {
             super::held::early_request_ready(st, *fork)
         }
+        Some(
+            GoalStep::EarlyRequest { method: InDialogMethod::Update, .. } | GoalStep::UpdateEarly,
+        ) => early_update_ready(st),
         Some(
             GoalStep::ObserveFinal { cseq_method, .. } | GoalStep::ExpectFinal { cseq_method, .. },
         ) => {
@@ -241,6 +247,14 @@ pub(super) async fn drive_respond(
     let is_initial = req_method == "INVITE" && txn.request().to().tag().is_none();
     let cseq = txn.request().cseq().seq();
 
+    let carries_description = match &template {
+        Some((tmpl, _)) => !tmpl.body().is_empty(),
+        None => (200..300).contains(&status) && (req_method == "INVITE" || req_method == "UPDATE"),
+    };
+    let policy_answer = (template.is_none()
+        && (200..300).contains(&status)
+        && (req_method == "INVITE" || req_method == "UPDATE"))
+        .then(|| st.uas_answer(&mut txn, None));
     {
         // `respond_template` derives status from the template; an early winner
         // tag was adopted above, so no per-response tag is needed here.
@@ -251,25 +265,40 @@ pub(super) async fn drive_respond(
             {
                 // A policy 2xx to an offer is never bodyless (RFC 3264 §5).
                 txn.respond(status, "OK")
-                    .with_sdp(st.media.answer_sdp().unwrap_or(crate::ANSWER_SDP))
+                    .with_sdp(policy_answer.as_deref().unwrap_or(crate::ANSWER_SDP))
             }
             None if (200..300).contains(&status) => txn.respond(status, "OK"),
-            None => txn.respond(status, reject_reason(status)),
+            None => txn.respond(status, super::refusal::reason(status)),
         };
         r.try_send().await?;
     }
 
     if (200..300).contains(&status) {
         if is_initial {
+            if txn.request().body().is_empty()
+                && carries_description
+                && st.offers.final_carries(false, early.unwrap_or(""))
+            {
+                st.rounds.open(DialogKey::of_uas(&mut txn, None), Round::OfferIn2xx, cseq);
+            }
             note_uas_answered(st, &txn);
             st.feed.on_answer_sent.stamp(st.ctx);
         } else if req_method == "INVITE" {
             // A scripted 200 to a re-INVITE — same realign bookkeeping as the
             // reactive answer (the ACK confirms the sub-flow).
-            st.answered_reinvites.insert(cseq);
+            let rode = DialogKey::of_message(txn.request().from().tag(), txn.request().to().tag());
+            if txn.request().body().is_empty() && carries_description {
+                st.rounds.open(rode.clone(), Round::OfferIn2xx, cseq);
+            }
+            st.rounds.open(rode, Round::Answered, cseq);
             st.obs.record(
                 Observation::RequestSent {
-                    key: ObligationKey::new(st.role, ObligationKind::ReInvite, cseq),
+                    key: ObligationKey::on_dialog(
+                        st.role,
+                        ObligationKind::ReInvite,
+                        cseq,
+                        txn.request().to().tag().unwrap_or_default(),
+                    ),
                     detail: "realign 200 awaiting ACK".to_string(),
                 },
                 now,
@@ -527,4 +556,20 @@ pub(super) fn confront_body_expect(
         },
         Instant::now(),
     );
+}
+
+/// Whether the caller's early UPDATE may fire: the early dialog it names, the
+/// one her first provisional opened, settled its offer and answer (RFC 3311
+/// §5.1), its PRACK's 2xx awaited unless the caller is
+/// [`early_offer_eager`](super::answers::Answers::early_offer_eager).
+fn early_update_ready(st: &ActorState<'_>) -> bool {
+    let tag = st.dialogs.pending_invite.as_ref().map(|inv| inv.early_remote_tag());
+    let eager = st.holds.answers.early_offer_eager;
+    tag.is_some_and(|t| {
+        if eager {
+            st.offers.early_update_may_offer_eagerly(t)
+        } else {
+            st.offers.early_update_may_offer(t)
+        }
+    })
 }

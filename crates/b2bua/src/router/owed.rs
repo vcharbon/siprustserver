@@ -34,7 +34,7 @@ pub(super) struct OwedAnswer<'a> {
     pub(super) retry_after_base_sec: u32,
     pub(super) retry_after_jitter_sec: u32,
     /// The record of the call the request resolved to, resident on the node,
-    /// where its answer is handed to the rewrite point (ADR-0075).
+    /// where its answer is handed to the rewrite point (ADR-0078).
     pub(super) on_call: Option<(&'a RouterCtx, Arc<Call>)>,
 }
 

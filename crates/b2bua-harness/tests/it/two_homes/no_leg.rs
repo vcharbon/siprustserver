@@ -1,5 +1,5 @@
 //! Messages to the south home of a call on the north home alone, reached
-//! through its call mark naming a leg it does not hold (ADR-0077 §4). Each
+//! through its call mark naming a leg it does not hold (ADR-0080 §4). Each
 //! request is answered 481 from the south home, each response dropped, and
 //! none ends, refreshes or spends anything of the call: its lifetime cap and
 //! its idle window are what they are without them.

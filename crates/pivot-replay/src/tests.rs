@@ -70,3 +70,28 @@ fn a_case_that_dials_takes_the_endpoint_it_names_and_refuses_any_other() {
     );
     assert!(egress_target(&addrs(), "ep1", None).is_err());
 }
+
+/// A run's summary line states how its cleanup stands: clean where it was
+/// checked, not checked with the lane's reason, DIRTY with what was held; a
+/// run whose cleanup was not checked still passes.
+#[test]
+fn a_summary_line_states_a_cleanup_not_checked_with_its_reason() {
+    let summary = |cleanup| RunSummary {
+        verdict: pivot_schema::bundle::VerdictStatus::Ok,
+        failures: 0,
+        cleanup,
+        rfc: RunRfcAudit::NotAudited { reason: "none".into() },
+        bundle: PathBuf::from("/b"),
+    };
+    let sut = |cleanup| {
+        let line = summary_line("c", &summary(cleanup));
+        line.split(", ").nth(1).expect("a sut field").to_string()
+    };
+    assert_eq!(sut(Ok(Cleaned::Checked)), "sut clean");
+    assert_eq!(
+        sut(Ok(Cleaned::NotChecked("no call state".into()))),
+        "sut not checked (no call state)"
+    );
+    assert_eq!(sut(Err("1 call held".into())), "sut DIRTY (1 call held)");
+    assert!(summary(Ok(Cleaned::NotChecked("no call state".into()))).passed());
+}

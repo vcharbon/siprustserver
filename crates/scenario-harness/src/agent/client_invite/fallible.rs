@@ -47,10 +47,11 @@ impl ClientInvite {
     /// fires immediately, so an undeclared call is unchanged.
     async fn honour_delayed_automatic(&self) {
         if let Some(dev) = self.delayed_automatic {
-            match dev.which {
-                Automatic::AckTo2xx => {
-                    tokio::time::sleep(std::time::Duration::from_millis(dev.delay_ms)).await;
+            match (dev.which, dev.delay_ms()) {
+                (Automatic::AckTo2xx, Some(ms)) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
                 }
+                (Automatic::AckTo2xx, None) => {}
             }
         }
     }
@@ -88,15 +89,27 @@ impl ClientInvite {
             generate_ack_for_2xx(Some(&handle), &self.dialog, &opts).expect("an ACK of the 2xx");
         let dst = next_hop(&self.dialog, self.fallback_addr);
         let sent = self.agent.try_send(&SipMessage::Request(ack), dst).await;
-        // If this dialog confirmed to a fork that carried its own PRACK sequence,
-        // continue from THAT fork's CSeq so the post-confirm BYE/re-INVITE is
-        // contiguous within the winning dialog (RFC 3261 §12.2.1.1), not a reuse
-        // of a CSeq the fork already spent.
+        (self.confirmed_dialog(), sent)
+    }
+
+    /// The dialog the 2xx confirmed, with no ACK sent: a caller withholding
+    /// its ACK (RFC 3261 §13.3.1.4) still answers the requests the dialog
+    /// carries, its answerer's give-up BYE among them.
+    pub fn confirmed_unacked(&self) -> Dialog {
+        self.confirmed_dialog()
+    }
+
+    /// The confirmed dialog, addressed at its next hop. Where it confirmed to
+    /// a fork that carried its own PRACK sequence, its CSeq continues from
+    /// that fork's, so the post-confirm BYE/re-INVITE is contiguous within the
+    /// winning dialog (RFC 3261 §12.2.1.1), not a reuse of a CSeq the fork spent.
+    fn confirmed_dialog(&self) -> Dialog {
+        let dst = next_hop(&self.dialog, self.fallback_addr);
         let mut confirmed = self.dialog.clone();
         if let Some(&fork) = self.fork_cseq.get(&confirmed.remote_tag) {
             confirmed.local_cseq = confirmed.local_cseq.max(fork);
         }
-        (Dialog::new(self.agent.clone(), dst, confirmed), sent)
+        Dialog::new(self.agent.clone(), dst, confirmed)
     }
 
     /// Fallible [`cancel_stating`](Self::cancel_stating).

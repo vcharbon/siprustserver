@@ -1,6 +1,6 @@
 //! **A call reads the config generation it was created under, on whichever
 //! node serves it, and a node that does not hold it ends the call cleanly**
-//! (ADR-0073). Both workers hold generation 1; a call is created under it,
+//! (ADR-0076). Both workers hold generation 1; a call is created under it,
 //! then generation 2 is installed on both and a second call is created under
 //! that one. The two generations differ by one value a service reads after
 //! the setup: the stamp it writes on the answer to every INFO it relays. Each

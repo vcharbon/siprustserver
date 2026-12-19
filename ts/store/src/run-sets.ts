@@ -334,7 +334,7 @@ export const layer = Layer.effect(
         SELECT p.side, p.capture, p.case_id, r.id AS run_id, r.lane, r.env, r.branch, r.lane_hash, r.prep_id,
                r.bundle_path, cr.passed, cr.verdict, cr.skipped, cr.failed_step, cr.document_hash,
                cr.error_kind, cr.error_rule, cr.error_rfc, cr.error_step, cr.error_expected, cr.error_detail,
-               cr.error_source, cr.classification,
+               cr.error_source, cr.error_headers, cr.classification,
                r.components,
                rp.runs AS repeat_runs, rp.passed AS repeat_passed
         FROM picked p

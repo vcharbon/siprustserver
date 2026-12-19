@@ -1,4 +1,4 @@
-//! What a turn writes of the node for a leg of the second home (ADR-0077):
+//! What a turn writes of the node for a leg of the second home (ADR-0080):
 //! bob's leg dialled on the node's outer home, each description this stack
 //! answers on that leg's account states the outer home's address, and an
 //! answer drawn by a 2xx no leg of the record holds states the address of

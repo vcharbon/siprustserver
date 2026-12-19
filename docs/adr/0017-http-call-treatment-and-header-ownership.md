@@ -60,7 +60,7 @@ or the core engine. For a normal service:
 
 Structural rewrites (From/To URI) go through typed identity fields (`new_from`, `new_to`), never
 the flat map. The map only appends and removes headers neither structural nor bound. Tags are
-never HTTP-settable. An embedder's rewrite point (ADR-0075) edits after both, only headers a
+never HTTP-settable. An embedder's rewrite point (ADR-0078) edits after both, only headers a
 built message takes (`Restatement::Free`).
 
 A non-structural header neither party states has a third source, at the bottom of the precedence

@@ -233,7 +233,11 @@ message (a reliable provisional, its PRACK, an UPDATE before the final) takes no
 fork's own 2xx and the ACK for it.
 
 **An `early` id names one fork.** A response `send` answers under it, minting the fork's To-tag;
-an `expect` gates on it, so only the named fork's tag satisfies the step. A request a leg sends
+an `expect` gates on it, so only the named fork's tag satisfies the step. A final to the INVITE
+is the exception: its expect takes it under any To-tag, because the UAS picks the dialog the final
+settles (RFC 3261 §12.1.1). A 2xx confirms an early dialog the leg rang or opens one under a new
+tag (§13.2.2.4), and a non-2xx ends every early dialog whatever tag it rides (§13.2.2.3), a
+forking proxy forwarding it under the tag of the branch it came from (§16.7). A request a leg sends
 before any 2xx rides the fork `early` names, else the leg's one ringing early dialog, else its
 one early dialog a non-2xx final ended (the far side answers 481, §12.2.2). Several ringing forks
 and no name is a refusal. Readings and refusals: `crates/pivot-interpreter/src/early.rs`,
@@ -273,6 +277,11 @@ obliged it, not from dialog state (`crates/pivot-interpreter/src/stack/request.r
 - A leg that took a non-2xx INVITE final and whose flow states no ACK for it sends that ACK
   itself (`crates/pivot-interpreter/src/exec/unscripted.rs`).
 - An auto PRACK acknowledges the reliable provisionals outstanding on its leg oldest first.
+- A PRACK arriving on a leg where no pending `expect` scripts one, and which the leg answers 2xx
+  (its RAck names an unacknowledged reliable provisional the leg sent, RFC 3262 §3), is the sending
+  stack's own (§4): an unexpected arrival charged to no step, answered by the leg, whatever method
+  the leg's armed expects wait for. One the leg answers 481 gates as any arrival does
+  (`crates/pivot-interpreter/src/exec/unscripted.rs`).
 
 ### 6.4 check: assert or record
 
@@ -341,7 +350,13 @@ front of it; RFC 3261 §17 orders no two answers on two open transactions. Bound
 
 The `200` to a received CANCEL and the INVITE's non-2xx final go out past whatever stands in
 front of them (`crates/pivot-interpreter/src/cursor/transaction.rs`; an unscripted CANCEL and the
-reject ACK: `scripted_final.rs`, `exec/unscripted.rs`).
+reject ACK: `scripted_final.rs`, `exec/unscripted.rs`). A CANCEL an `expect` takes, with no
+`send` answering it behind that step, draws its final from the leg at once (RFC 3261 §9.2); the
+INVITE's final stays the flow's. The leg's own answer to a CANCEL is `200` while the INVITE it
+names holds its server transaction (no final yet, or a non-2xx final not yet ACKed), `481`
+otherwise, under the tag of the last response the leg sent that INVITE (`close.rs`), or, for a
+CANCEL an `expect` takes, the early dialog the flow's pending reject of that INVITE rides
+(`exec/unscripted.rs`).
 
 ### 6.7f A request naming no dialog the leg holds
 
@@ -393,6 +408,10 @@ A captured retransmission collapses onto the step it repeats as a count. Run-tim
 - **A repeat is the SAME DATAGRAM, byte for byte, inside its transaction's 64·T1 envelope.**
   Matching bytes past the envelope are a re-emission with a step of its own. The extractor's
   ingest dedup window removes capture-stack duplicates and nothing else.
+- **At run time a repeat is the same message up to the order between header fields of
+  different names** (RFC 3261 §7.3.1, `sip_message::sniff::same_message`): the start line, the
+  order of one header's rows, every row (its name's spelling included) and the body still
+  compare byte for byte.
 - **An unreliable provisional** (1xx above 100, no `RSeq`) rides no timer and states no repeat:
   a platform that rings twice has sent twice.
 - On an `expect`, `retransmits` is recorded evidence of what the capture held; the ladder the run
@@ -491,10 +510,15 @@ Shapes: `crates/pivot-schema/src/body.rs`. The contracts between components:
 - **A body is emitted as the document holds it.** Every part's payload, `content-id` and entity
   headers ride byte-exact and in order. Two contents are rewritten: SDP (`c=addr`, `m=port`, from
   the lane's media booking, `crates/pivot-interpreter/src/media.rs`) and an MSCML `<response>`'s
-  `id`, which echoes the oldest unanswered request of its type
-  (`crates/pivot-interpreter/src/mscml.rs`). The one regenerated item is the multipart
-  `boundary`. A `content-type` is stored verbatim with its parameters; the only value left
-  unstated is bare `application/sdp` on a rewritten body.
+  `id`, which echoes the live request a step took for the recorded request the response
+  answered in the capture. The capture's own order pairs them: where several requests of its
+  type are open, a `stopped` response answers the oldest; the k other responses sent before
+  the type's next request answer the newest k, oldest first, closing the older ones. A `play` or `playcollect` response answering a live request of the other of the
+  two names it in its `request`. A response paired with no live request echoes the oldest
+  unanswered request of its type, else of the other clip command
+  (`crates/pivot-interpreter/src/mscml.rs`). The
+  one regenerated item is the multipart `boundary`. A `content-type` is stored verbatim with
+  its parameters; the only value left unstated is bare `application/sdp` on a rewritten body.
 - **The rewrite tokens name what the lane MAY rewrite.** A lane without media runs a verbatim
   booking, and its run configuration says so (`"media": "verbatim"`; absent reads `rebooked`).
 - **The interpreter holds the body TYPE on every expect**, under both `check` modes: presence,
@@ -614,37 +638,17 @@ party's violation unchanged, and with the party's entry cancels the SUT's relaye
 (`caused_by`). A census hit on a hop the case does not carry is stated on the carried hop's copy
 of that message (`ts/pipeline/src/captured.ts`). Lint: `ref/violation-*`.
 
-### 11.2 must_fail
+### 11.2 Going on past a failure
 
-`crates/pivot-schema/src/must_fail.rs` (vocabulary), `crates/pivot-interpreter/src/must_fail.rs`
-(verdict). Some source non-compliance cannot be reproduced because the source PLATFORM answered
-it: where a peer never ACKed a 2xx, this platform ACKs it locally and emits a datagram the capture
-never carried. A `must_fail` declaration states the failure the run owes.
-
-- **A document declaring one is a NEGATIVE case.** It passes only by failing as declared, and
-  reports `ok-negative`, never `ok`. A declaration the run did not produce is
-  `declared-failure-not-produced`.
-- **A declaration is an inclusion, not an exhaustive prediction.** Past the divergence, WIRE-class
-  failures are carried to the verdict's `tolerated` list; every STRUCTURAL failure (settle, CDR,
-  postconditions, gating checks, emission, the SUT breaking a rule) still fails the run. A wire
-  failure before the anchor fails it, and carrying is all or nothing.
-- **Derived, never hand-guessed.** A declaration is read off the census hit of the detector its
-  `derived_from` names; a capture that merely stopped looks identical from inside the document.
-  The rule charges the endpoint that owed the answer, so a declaration exists only where the
-  scripted peer SENDS the message and this platform answers on replay.
-- **The inversion is the verdict's.** No gate, lint rule or recording softens for it; a
-  declaration is matched against the recording, never against a failure's wording.
-- Where the census charges the capture's own SUT, the generator writes a negative case wherever a
-  declaration anchors every charged hit; the `sut-violates:<rule>` refusal stands only on the
-  residue (`ts/pipeline/src/caseset.ts`). Lint holds placement (`must-fail/*`).
-
-**A failure does not end a run; being unable to go on does** (§14). This is polarity-free: a
-declaration changes nothing about when a script ends.
+**A failure does not end a run; being unable to go on does**, and the generic close then ends what
+the scripted legs still hold (§14). Where a replaying SUT answers a source's non-compliance
+differently from the source's own platform, the run fails on that difference and a lane's delta
+rule may accept it; the document states only what the capture holds.
 
 ## 12. media
 
 Fields: `crates/pivot-schema/src/media.rs`; generated by `ts/pipeline/src/case-media.ts` from
-the flows document's `groups[].media` (ADR-0074 §7); lint: `crates/pivot-schema/src/lint/media_rules.rs`.
+the flows document's `groups[].media` (ADR-0077 §7); lint: `crates/pivot-schema/src/lint/media_rules.rs`.
 Read by the hosted lane in shape mode (`crates/pivot-replay/src/media/`, §12.1). Distinct
 from `legs[].media`, the per-leg RTP source token. Omitted when no stream sits on a leg.
 
@@ -742,7 +746,7 @@ for it plays one PCMU stream each way.
   the payload type its own endpoint plays, the one its leg negotiated. Both stand on the
   recording's clock. The listener is the peer leg whose audio holds the most frames of the
   stream; a frame is heard where its copy plays, at or after the instant it was sent
-  (ADR-0079 appendix, the measure). The figures are the ones above, counted over the audio
+  (ADR-0082 appendix, the measure). The figures are the ones above, counted over the audio
   frames sent up to the listener's dialog end (telephone events left out), the first and last
   heard instants the instants the listener played those frames; the thresholds, the lines
   and the failures are the same. Telephone events are paired in order on the leg: the n-th
@@ -831,9 +835,7 @@ flagged surplus), `after`, `awaits`, inline and postcondition `checks`, any run-
 `timing.capture_span_ms`, `observed` on every step.
 
 Readings OF the capture are not inferences and pass: the identity registry, `case.origin_lane`, a
-check class, an `rfc_violations` entry and a `must_fail` declaration (the one construct that lets a
-captured document state something the capture does not hold, because it pairs a detector's hit
-with lane knowledge).
+check class and an `rfc_violations` entry.
 
 ### 13.2 Lane adaptation the generator applies
 
@@ -899,8 +901,8 @@ Its whole job:
 
 **A failure does not end a run; being unable to GO ON does.** The run records every failure and
 keeps following its flow. The SCRIPT ends on a required `expect` whose budget ran out, or on an
-arrival that leaves the tail uncomposable (`crates/pivot-interpreter/src/progress.rs`). The rule
-is polarity-free. **The script ends; the call is closed generically**: every scripted endpoint ends
+arrival that leaves the tail uncomposable (`crates/pivot-interpreter/src/progress.rs`).
+**The script ends; the call is closed generically**: every scripted endpoint ends
 what it holds by the RFC's own rules, read off its recording and composed by its own stack, inside
 the settle budget (`crates/pivot-interpreter/src/close.rs`). Abandoned steps raise no
 `flow-incomplete`; the verdict's `abandoned` section names them.
@@ -919,7 +921,6 @@ Everything in this document is frozen except the following.
 
 | item | status | reason |
 |---|---|---|
-| `must_fail` vocabulary | **MINIMAL** | §11.2. `unexpected-ack`, `unexpected-prack`, `unexpected-cancel`. It grows one prediction at a time, each with the derivation that decides it |
 | `media` | **UNREAD** | §12. Generated and linted; no interpreter reads it until replay with media |
 | match-less retry chains | **UNEXERCISED** | `calls[].attempts` expresses a retry chain ordered by a match-less rule; nothing has produced one |
 | body-registry deployment overlay | **NOT MODELLED** | §8.2. A deployment handler that REWRITES a body has no field on a `body` or part to name itself with |

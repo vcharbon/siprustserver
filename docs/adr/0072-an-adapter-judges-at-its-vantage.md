@@ -88,7 +88,10 @@ document: `ts/pipeline` states the pair as a `sut` entry that `relays` the party
   same bytes at another hop are the forwarded copy, not a repeat. A 100 Trying and a reliable
   1xx are marked; an unreliable 1xx rides no timer and is never marked.
 - **`rung-byte-identical`** reads neither mark. It keys an identity (ends, hop, transaction,
-  status, To tag, `RSeq`) within 64·T1 of its first copy and compares the bytes itself.
+  status, To tag, `RSeq`) within 64·T1 of its first copy and compares the copies itself, byte
+  for byte but for the order between header names (`sip_message::sniff::same_message`).
+- **Loss facts** (`Ident`) **and the offer/answer reading** (`ProvisionalId`) tell a
+  reliable 1xx's copies apart by `RSeq`: two `RSeq` on one transaction are two messages.
 
 So one call reads differently where:
 

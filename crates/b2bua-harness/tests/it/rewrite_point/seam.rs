@@ -218,7 +218,7 @@ fn panicking_on_the_callees_bye(out: &Outbound<'_>) -> Rewrite {
     super::marking(out)
 }
 
-/// A point that panics on a message is a discard (ADR-0075): the BYE leaves
+/// A point that panics on a message is a discard (ADR-0078): the BYE leaves
 /// as built, noted, and the call ends as it would, both parties told.
 #[tokio::test(start_paused = true)]
 async fn a_point_that_panics_leaves_the_message_as_built_and_the_call_goes_on() {

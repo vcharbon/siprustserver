@@ -123,7 +123,9 @@ const markedOf = (checks: ReadonlyArray<Check>, stated: ReadonlyMap<number, Stat
  * failure is stated passes, its stated checks kept, where nothing else fails
  * it: its `rfc.json` read with no gating finding, a `call` line among the
  * lines its lane answered (`verifications.json`), and every failing one of
- * them charged with stated failures alone.
+ * them charged with stated failures alone. Each line of a check the lane
+ * does not make (`notChecked`) reads `not-checked` for its reason, deciding
+ * nothing, the result holding them for its lines to come.
  */
 export const judge = <C extends Cell>(
   typer: Typer,
@@ -133,7 +135,8 @@ export const judge = <C extends Cell>(
   summary: string,
   bundle: string,
   differences: LaneDifferences.Differences = LaneDifferences.NONE,
-  deltas?: Deltas
+  deltas?: Deltas,
+  notChecked: Verification.NotChecked = Verification.CHECKS_ALL
 ) =>
   Effect.gen(function*() {
     const base = { ...errored(lane, cell, ""), bundle }
@@ -157,7 +160,8 @@ export const judge = <C extends Cell>(
     const stated: ReadonlyMap<number, Stated> = new Map([...tabled, ...byRule])
     const unaccepted = deltas === undefined || classified === undefined ? undefined : unacceptedLineOf(classified, deltas.list)
     const deltaList = byRule.size === 0 ? undefined : deltas?.list
-    const answered = answeredOf(yield* readAny(path.join(bundle, VERIFICATIONS_FILE), null))
+    const read = answeredOf(yield* readAny(path.join(bundle, VERIFICATIONS_FILE), null))
+    const answered = read === null ? null : Verification.notCheckedOf(read, notChecked)
     const lines = failures.flatMap((failure, at) => (stated.has(at) ? [] : [failureLine(failure)]))
     for (const f of findings) if (f.gating) lines.push(`rfc ${f.rule}: ${f.detail}`)
     const explained = stated.size > 0 && stated.size === failures.length && rfc._tag === "Some" &&
@@ -177,6 +181,7 @@ export const judge = <C extends Cell>(
     const result = {
       ...base,
       ...(answered === null ? {} : { answered }),
+      ...(notChecked.size === 0 ? {} : { notChecked }),
       ...(audit === undefined ? {} : { audit }),
       ...(deltaList === undefined ? {} : { deltaList }),
       ...(unaccepted === undefined ? {} : { deltas: unaccepted }),

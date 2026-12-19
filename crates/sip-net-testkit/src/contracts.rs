@@ -133,7 +133,7 @@ type LossWatch = Arc<dyn Fn(&SignalingNetworkEvent) + Send + Sync>;
 
 /// Which plane a bind of the recording is on: what a media bind exchanges
 /// with another media bind is media, and everything an outside media bind
-/// exchanges; everything else is SIP (ADR-0078 §1).
+/// exchanges; everything else is SIP (ADR-0081 §1).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BindPlane {
     Sip,
@@ -215,7 +215,9 @@ impl RecordingSignalingNetwork {
     }
 
     /// Hand `watch` each `SendLost` recorded from now on, right after it is
-    /// recorded, inside the send its endpoint's loss model dropped; replaces
+    /// recorded: inside the send its endpoint's loss model dropped, or, for a
+    /// re-send made below the recording, outside any recorded send
+    /// ([`crate::report::lost_in_their_call`] tells the two apart); replaces
     /// an earlier watch. `watch` must not send.
     pub fn watch_losses(&self, watch: impl Fn(&SignalingNetworkEvent) + Send + Sync + 'static) {
         *self.0.loss_watch.lock().unwrap() = Some(Arc::new(watch));
@@ -223,7 +225,7 @@ impl RecordingSignalingNetwork {
 
     /// The send-side twin of the bind `bind_key`'s delivery tap: what its
     /// endpoint does below this decorator goes on the channel, a re-emitted
-    /// recovery frame as `ReEmit` (on the ladder, invisible to the audit), a
+    /// recovery frame as `ReEmit` (on the ladder, judged by no rule), a
     /// datagram its loss model dropped as `SendLost`, then handed to the loss
     /// watch. A datagram from the media bind at `from` to another media
     /// bind goes to the bind's `media` plane instead, as a send or as the
@@ -632,6 +634,9 @@ impl UdpEndpoint for RecordedEndpoint {
     }
     fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
         self.inner.socket_buffers()
+    }
+    fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
+        self.inner.answer_options_after_release(hold)
     }
 }
 

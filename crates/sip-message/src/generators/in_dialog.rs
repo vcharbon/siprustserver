@@ -43,6 +43,14 @@ pub(super) fn route_for_in_dialog(remote_target: Uri, route_set: &[String]) -> (
     }
 }
 
+/// The Request-URI an in-dialog request carries on a dialog whose remote
+/// target is the text `remote_target` and whose route set is `route_set` (RFC
+/// 3261 §12.2.1.1): the remote target, without the escaped headers its Contact
+/// may carry, or the first route's URI where that route is strict.
+pub fn in_dialog_request_uri(remote_target: &str, route_set: &[String]) -> Uri {
+    route_for_in_dialog(emit::uri(remote_target), route_set).0
+}
+
 /// Put a route set on the request, one Route line per entry, in order. The
 /// dialog stores its route set as text (it learned it from the wire), so each
 /// line rides verbatim.

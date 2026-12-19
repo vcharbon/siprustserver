@@ -14,9 +14,10 @@ use std::time::{Duration, Instant};
 use metric_values::OpenRows;
 use serde_json::Value;
 
+use super::MessageLog;
 use crate::catalogue::{
-    CALLS_OFFERED, GENERATOR_FAILURES, NOT_PLACED, OUTCOME_RECORDS, RECORDS_DROPPED,
-    RECORDS_PUSH_FAILED,
+    CALLS_OFFERED, GENERATOR_FAILURES, MESSAGE_RECORDS_DROPPED, NOT_PLACED, OUTCOME_RECORDS,
+    RECORDS_DROPPED, RECORDS_PUSH_FAILED,
 };
 
 /// The bound on each step of a push (connect, write, read the answer).
@@ -54,6 +55,9 @@ pub struct OutcomeSink {
     /// The headers whose first value each record's legs state from the
     /// INVITE that opened them.
     pub leg_headers: Arc<[String]>,
+    /// Where each datagram a recorded call crosses is logged, closed with
+    /// the sink; `None`: no message log.
+    pub messages: Option<Arc<MessageLog>>,
     records: Records,
     writers: Mutex<Vec<JoinHandle<()>>>,
     counts: Arc<Counts>,
@@ -180,6 +184,7 @@ impl OutcomeSink {
             stream: stream.to_string(),
             call_id_nonce: run.to_string(),
             leg_headers: Arc::from([]),
+            messages: None,
             records,
             writers: Mutex::new(writers),
             counts,
@@ -190,6 +195,12 @@ impl OutcomeSink {
     /// header in `names` its opening INVITE carried.
     pub fn with_leg_headers(mut self, names: Vec<String>) -> Self {
         self.leg_headers = names.into();
+        self
+    }
+
+    /// The sink that also logs each datagram its calls cross into `log`.
+    pub fn with_message_log(mut self, log: MessageLog) -> Self {
+        self.messages = Some(Arc::new(log));
         self
     }
 
@@ -281,11 +292,17 @@ impl OutcomeSink {
         self.counts.generator_failures.render(out);
         self.counts.push_failed.render(out);
         self.counts.dropped.render(out);
+        if let Some(log) = &self.messages {
+            let dropped = OpenRows::new(&MESSAGE_RECORDS_DROPPED);
+            dropped.add(&[&self.stream], log.dropped());
+            dropped.render(out);
+        }
     }
 
     /// Write every queued record to the file, give the pusher 3 s
     /// for its backlog (plus one push attempt), and stop. Later writes are counted
-    /// dropped. An in-memory sink keeps holding what it is written.
+    /// dropped. An in-memory sink keeps holding what it is written. The
+    /// message log, if any, is flushed and closed too.
     pub fn close(&self) {
         self.counts.close_deadline.lock().unwrap().get_or_insert(Instant::now() + CLOSE_BUDGET);
         if let Records::Queued(tx) = &self.records {
@@ -293,6 +310,9 @@ impl OutcomeSink {
         }
         for writer in std::mem::take(&mut *self.writers.lock().unwrap()) {
             let _ = writer.join();
+        }
+        if let Some(log) = &self.messages {
+            log.close();
         }
     }
 }

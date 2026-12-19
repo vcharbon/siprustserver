@@ -1,7 +1,7 @@
 //! A call pinned to a config generation its node does not hold is ended
 //! cleanly by the turn that meets it, under the cause `admission` while it
 //! is being set up and `supervisor` once established, a CDR event of it
-//! naming the missing generation, and counted once (ADR-0073 §6).
+//! naming the missing generation, and counted once (ADR-0076 §6).
 //!
 //!   alice ──▶ b2bua (w0) ──▶ bob
 //!

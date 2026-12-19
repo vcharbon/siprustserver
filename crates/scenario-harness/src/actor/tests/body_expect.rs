@@ -44,6 +44,7 @@ async fn absent_consumes_the_bodyless_reinvite() {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             scripted_spec(

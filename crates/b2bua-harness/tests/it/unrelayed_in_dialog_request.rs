@@ -37,7 +37,13 @@ async fn answered_in_dialog(name: &str, method: OutOfDialogMethod) -> SipRespons
     let call_id = call.call_id();
     let mut uas = bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
-    call.expect(200).await;
+    let answer = call.expect(200).await;
+    let remote_target = answer
+        .contacts()
+        .as_slice()
+        .first()
+        .map(|c| c.uri().to_string())
+        .expect("the 2xx carries a Contact");
     let mut dialog = call.ack().await;
     bob.receive("ACK").await;
 
@@ -45,7 +51,7 @@ async fn answered_in_dialog(name: &str, method: OutOfDialogMethod) -> SipRespons
     let request = generate_out_of_dialog_request(
         method,
         &GenerateOutOfDialogRequestOpts {
-            request_uri: Some(uri(&format!("sip:{}", b2bua.addr))),
+            request_uri: Some(uri(&remote_target)),
             call_id,
             from: Some(
                 header::From::from_uri(uri(&format!("sip:alice@{}", alice.addr().ip())))

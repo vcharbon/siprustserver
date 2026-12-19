@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use call::{Call, TxnKind};
 use sip_message::header::Via;
-use sip_message::{Method, SipRequest};
+use sip_message::{Method, SipRequest, SipResponse};
 use sip_txn::{HomeId, HomeSendError, ServerTxnKey};
 
 use super::held::HeldCancel;
@@ -284,7 +284,12 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
             // The layer holds the To-tag to the bound one; a rule that
             // retained this image for a repeat must have composed it
             // right, or the repeat and the wire disagree.
-            match ctx.txn.send_response_on(resp.clone(), dest, home).await {
+            let sent = if refusal_awaiting_ack(call, eff, resp) {
+                ctx.txn.send_refusal_awaiting_ack_on(resp.clone(), dest, home).await
+            } else {
+                ctx.txn.send_response_on(resp.clone(), dest, home).await
+            };
+            match sent {
                 Ok(sent) => debug_assert!(
                     sent == *resp.image(),
                     "{}: the response left re-rendered under the bound To-tag",
@@ -335,6 +340,21 @@ async fn send_raw_request(
     home: HomeId,
 ) -> Result<(), HomeSendError> {
     ctx.txn.send_raw_on(req.call_id().as_str(), req.image().to_vec(), dest, home).await
+}
+
+/// Whether `resp`, sent on `eff`'s leg, refuses the peer's INVITE whose
+/// refusal the landed `call` awaits the ACK of (ADR-0064 §5): its server
+/// transaction then hands that ACK up.
+fn refusal_awaiting_ack(call: &Call, eff: &OutboundSipEffect, resp: &SipResponse) -> bool {
+    let refuses_invite = resp.status() >= 300 && *resp.cseq().method() == Method::Invite;
+    let (Some(leg_id), Some(our_tag), Some(peer_tag)) =
+        (eff.leg_id.as_deref(), resp.to().tag(), resp.from().tag())
+    else {
+        return false;
+    };
+    let id = call::DialogId { our_tag: our_tag.to_string(), peer_tag: peer_tag.to_string() };
+    let awaited = call::helpers::refusal_unacknowledged(call, leg_id, &id);
+    refuses_invite && awaited == Some(i64::from(resp.cseq().seq()))
 }
 
 /// The Call-ID the repeat `eff` of a retained emission counts under: its

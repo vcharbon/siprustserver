@@ -1,0 +1,32 @@
+schema: incident.v1
+name: dns_delay
+description: >-
+  Delay the DNS traffic of the target pods (their packets to or from port 53,
+  UDP and TCP, netem on eth0) by delay_ms for duration_s: a slow resolver
+  as its clients see it, every other packet untouched. A process that
+  resolves synchronously stalls for the delay on each lookup its cache
+  misses; one that resolves nothing is not affected. On a host-network pod
+  the fault hits its whole node: such a target is refused unless
+  allow_host_network.
+kind: fault
+target:
+  selector: app=b2bua-worker
+  pick: one
+params:
+  allow_host_network:
+    type: boolean
+    default: false
+    description: Allow a host-network target, whose netns is its node's; the fault then hits every pod and the kubelet of that node.
+  delay_ms:
+    type: integer
+    default: 2000
+    description: The added delay of each DNS query in milliseconds.
+  jitter_ms:
+    type: integer
+    default: 0
+    description: The spread of the delay around delay_ms in milliseconds; 0 is a fixed delay.
+duration_s: 60
+timeouts:
+  inject_s: 60
+  heal_s: 60
+requires: [kind, docker]

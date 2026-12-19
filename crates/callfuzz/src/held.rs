@@ -8,7 +8,7 @@ use scenario_harness::actor::{
     ActorCall, Barrier, Disposition, ForkWinner, Goal, GoalStep, LegPhase, StateInner,
 };
 
-use crate::Rng;
+use crate::{FuzzConfig, Rng};
 
 const FORKS2: &[&str] = &["fk1", "fk2"];
 const FORKS3: &[&str] = &["fk1", "fk2", "fk3"];
@@ -26,8 +26,9 @@ fn plain_answer(d: &Disposition) -> Option<bool> {
 /// own, each with 60 % chance: it rings (unforked, two or three forks) within
 /// 400 ms, reliably when it answered reliably or, `reliable_ok` (the leg is
 /// offered 100rel), with 40 % chance, then answers within 1.2 s on a drawn
-/// fork or on one that never rang. Returns whether any held callee rings
-/// reliably.
+/// fork or on one that never rang; with two or more forks, a losing rung fork
+/// answers once the winner is ACKed a fifth of the time (RFC 3261 §13.2.2.4). Returns
+/// whether any held callee rings reliably.
 pub fn hold_callees(
     rng: &mut Rng,
     call: &mut ActorCall,
@@ -53,15 +54,18 @@ pub fn hold_callees(
             _ if rng.chance(25) => Some(ForkWinner::Unrung),
             _ => Some(ForkWinner::Tag(rng.pick(tags))),
         };
+        let losers: Vec<&'static str> =
+            tags.iter().copied().filter(|t| winner != Some(ForkWinner::Tag(t))).collect();
+        let loser_late_200 = (tags.len() >= 2 && rng.chance(20)).then(|| *rng.pick(&losers));
         actor.disposition = Disposition::Held;
         actor.goals = vec![
             Goal::new(Barrier::None, GoalStep::Ring { forks: tags, reliable })
                 .after(Duration::from_millis(rng.below(400))),
-            Goal::new(Barrier::None, GoalStep::Answer { winner })
+            Goal::new(Barrier::None, GoalStep::Answer { winner, loser_late_200 })
                 .after(Duration::from_millis(rng.below(1200))),
         ];
         notes.push(format!(
-            "held({}):forks={} reliable={reliable} winner={winner:?}",
+            "held({}):forks={} reliable={reliable} winner={winner:?} late200={loser_late_200:?}",
             actor.role,
             tags.len()
         ));
@@ -69,16 +73,25 @@ pub fn hold_callees(
     any_reliable
 }
 
-/// With 25 % chance, the caller CANCELs within 3 s of its first provisional,
-/// unless the call is confirmed by then (RFC 3261 §9.1). Returns whether the
-/// CANCEL was drawn: the call's accepted endings are then the CANCEL races.
-pub fn inject_cancel(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) -> bool {
-    if !rng.chance(25) {
-        return false;
-    }
+/// The earliest a caller CANCELs on a lossy network: two lost copies of the
+/// INVITE recovered (T1 then 2·T1, RFC 3261 §17.1.1.2) and a 300 ms margin, so
+/// every callee the relay dials was reached first. Sooner, a callee the
+/// relay never reached is released while its INVITE is still resent.
+pub const CANCEL_AFTER_LOSS: Duration = Duration::from_millis(1800);
+
+/// The caller CANCELs within 3 s of its first provisional (from
+/// [`CANCEL_AFTER_LOSS`] on a lossy network), unless the call is confirmed by
+/// then (RFC 3261 §9.1), named in `notes`.
+pub(crate) fn cancel(
+    rng: &mut Rng,
+    call: &mut ActorCall,
+    config: &FuzzConfig,
+    notes: &mut Vec<String>,
+) {
     let caller = scenario_harness::actor::originating_role(&call.actors);
-    let Some(actor) = call.actors.iter_mut().find(|a| a.role == caller) else { return false };
-    let at = Duration::from_millis(rng.below(3000));
+    let Some(actor) = call.actors.iter_mut().find(|a| a.role == caller) else { return };
+    let earliest = if config.lossy { CANCEL_AFTER_LOSS.as_millis() as u64 } else { 0 };
+    let at = Duration::from_millis(earliest + rng.below(3000 - earliest));
     let provisional = move |s: &StateInner| s.leg(caller).heard_provisional();
     let confirmed = move |s: &StateInner| s.leg_at_least(caller, LegPhase::Confirmed);
     let cancel = Goal::new(
@@ -89,7 +102,6 @@ pub fn inject_cancel(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String
     .unless(Barrier::pred("fz_confirmed", confirmed));
     actor.goals.insert(1.min(actor.goals.len()), cancel);
     notes.push(format!("cancel+{}ms", at.as_millis()));
-    true
 }
 
 /// Every INVITE of `call` offers `100rel` (RFC 3262 §3), so a reliable

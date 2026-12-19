@@ -58,37 +58,40 @@ pub fn cseq_backwards(facts: &LossFacts, request: &Ident, higher_at: u64) -> Exp
 /// reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogEnd {
-    /// The request's sender learned of the end there: it sent the BYE, or
-    /// took it. Its own record states it.
+    /// The request's sender learned of the end there: it sent the BYE or the
+    /// final, or took it. Its own record states it.
     AtSender(u64),
-    /// The taker sent the BYE that ended the dialog, or took its peer's, there.
+    /// The taker sent the BYE or the final that ended the dialog, or took its
+    /// peer's, there.
     AtTaker(u64),
 }
 
 impl DialogEnd {
-    /// Where the end the BYE `bye` states stands, read at the taker of a
-    /// request on its dialog, `seen_at` the place of the copy of `bye` the
-    /// taker met first where the record states none. The request's sender
-    /// sent `bye` (`by_sender`): it knew of the end from the first copy it
-    /// sent, lost or not. The taker sent it: the sender learned of the end
-    /// at the first copy that reached it, at `seen_at` where the record
-    /// states none that did.
-    pub fn of_bye(facts: &LossFacts, bye: &Ident, by_sender: bool, seen_at: u64) -> DialogEnd {
+    /// Where the end `end` states stands, a BYE or a non-2xx final to the
+    /// initial INVITE (RFC 3261 §12.3), read at the taker of a request on its
+    /// dialog, `seen_at` the place of the copy of `end` the taker met first
+    /// where the record states none. The request's sender sent `end`
+    /// (`by_sender`): it knew of the end from the first copy it sent, lost or
+    /// not. The taker sent it: the sender learned of the end at the first
+    /// copy that reached it, at `seen_at` where the record states none that
+    /// did.
+    pub fn of_end(facts: &LossFacts, end: &Ident, by_sender: bool, seen_at: u64) -> DialogEnd {
         if by_sender {
-            let first = facts.copies_of(bye).first().map_or(seen_at, |d| d.at.min(seen_at));
+            let first = facts.copies_of(end).first().map_or(seen_at, |d| d.at.min(seen_at));
             DialogEnd::AtSender(first)
         } else {
-            DialogEnd::AtTaker(facts.first_taken_or(bye, seen_at).unwrap_or(seen_at))
+            DialogEnd::AtTaker(facts.first_taken_or(end, seen_at).unwrap_or(seen_at))
         }
     }
 }
 
-/// **RFC 3261 §15.1.1, §12.2.2: once a BYE ends a dialog, no request is sent
-/// on it.** The taker took `request` on a dialog a BYE had ended at `end`.
+/// **RFC 3261 §15.1.1, §12.3, §12.2.2: once a BYE or a non-2xx final ends a
+/// dialog, no request is sent on it.** The taker took `request` on a dialog a
+/// BYE or a final had ended at `end`.
 /// Explained where the first copy of `request` was lost and left before its
 /// sender learned of the end: the copy taken is a re-send of a request sent in
 /// time. Read at the taker, a first copy lost after `end` can't tell: the
-/// sender may have sent it before the BYE reached it.
+/// sender may have sent it before the end reached it.
 pub fn request_on_an_ended_dialog(
     facts: &LossFacts,
     request: &Ident,
@@ -136,5 +139,23 @@ pub fn final_tag_of_a_lost_provisional(
         d.ident.call_id == call_id
             && d.ident.status().is_some_and(|s| (101..200).contains(&s))
             && d.ident.to_tag.as_deref() == Some(final_tag)
+    }))
+}
+
+/// **RFC 3262 §3: no new reliable provisional after the final; its
+/// retransmission is not a new one.** The taker first holds `stray`, a
+/// reliable provisional of RSeq `rseq`, after the final. Explained where a
+/// copy of that RSeq on the same early dialog was lost toward the taker: the
+/// copy it took is a retransmission of one sent before.
+pub fn reliable_1xx_retransmitted_over_a_loss(
+    facts: &LossFacts,
+    stray: &Ident,
+    rseq: u64,
+) -> Explanation {
+    Explanation::told(facts.lost(&stray.src, &stray.dst, |d| {
+        d.ident.call_id == stray.call_id
+            && d.ident.cseq == stray.cseq
+            && d.ident.to_tag == stray.to_tag
+            && d.ident.rseq == Some(rseq)
     }))
 }

@@ -121,8 +121,10 @@ describe("a cell's media chip", () => {
         vs={undefined}
         lanes={VIEW.lanes}
         selected={NO_SELECTION}
+        replays={new Map()}
         onToggle={() => {}}
         onCase={() => {}}
+        onRun={() => {}}
       />
     )
     expect(html.match(/cp-media/g)).toHaveLength(1)
@@ -148,8 +150,10 @@ describe("a cell's media chip", () => {
         vs={undefined}
         lanes={before.lanes}
         selected={NO_SELECTION}
+        replays={new Map()}
         onToggle={() => {}}
         onCase={() => {}}
+        onRun={() => {}}
       />
     )
     expect(html).not.toContain("media-band")
@@ -158,7 +162,7 @@ describe("a cell's media chip", () => {
 
   it("stands beside each run's verdict on a case's history", () => {
     const html = renderToStaticMarkup(
-      <CaseHistory view={VIEW} caseId="fam/one" lanes={VIEW.lanes} onClose={() => {}} onDelta={() => {}} />
+      <CaseHistory view={VIEW} total={VIEW.runs.length} caseId="fam/one" lanes={VIEW.lanes} onClose={() => {}} onDelta={() => {}} />
     )
     expect(html.match(/cp-media/g)).toHaveLength(1)
     expect(html).toContain(">cut 40 · lost 240</span>")

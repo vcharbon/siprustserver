@@ -96,9 +96,9 @@ The generation current when a call was created, written into the core slot
 `@generation` of its record before the creation write. It replicates with the
 call, so every node that serves the call reads the same one, and no service,
 rule or decision writes it. A node given no source pins nothing and its
-records carry no slot (ADR-0073). A node that does not hold a call's pinned
+records carry no slot (ADR-0076). A node that does not hold a call's pinned
 generation ends the call cleanly, a CDR event naming `generation-missing`,
-and counts it (ADR-0073 §6).
+and counts it (ADR-0076 §6).
 
 **Generation values** (`b2bua::config::GenerationValues`):
 The fields of `B2buaConfig` a call reads under its pin, on whichever node
@@ -108,4 +108,4 @@ whole configuration once, from its own node values and these.
 
 **Node values**:
 Every other field of `B2buaConfig`: what a node binds, bounds and times. Never
-pinned; a field whose kind is in doubt is one (ADR-0073 §5).
+pinned; a field whose kind is in doubt is one (ADR-0076 §5).

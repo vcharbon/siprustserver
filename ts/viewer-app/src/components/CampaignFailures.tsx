@@ -2,10 +2,11 @@
  * The failures of the run read as facets: checks, statuses, media bands,
  * lines, groups and families to pick, the calls they narrow to, one check's
  * shapes; each call's dot per lane, its media chip beside it where its cell
- * sums its media up.
+ * sums its media up; a cell a later partial run replayed shows that replay's
+ * outcome, which opens that run.
  */
 import type { JSX } from "react"
-import type { Campaign } from "../api.ts"
+import type { Campaign, CampaignReplay } from "../api.ts"
 import { type FacetKind, type Facets, resultOf, type Selection } from "../campaign-facets.ts"
 import { bandChip } from "../replay-media.ts"
 import { statusTone } from "../verification-lines.ts"
@@ -14,15 +15,18 @@ import { MediaChip } from "./MediaChip.tsx"
 
 const MARK: Readonly<Record<string, string>> = { pass: "✓", failure: "✗", error: "!", none: "—" }
 
-export const CampaignFailures = ({ view, facets, run, vs, lanes, selected, onToggle, onCase }: {
+export const CampaignFailures = ({ view, facets, run, vs, lanes, selected, replays, onToggle, onCase, onRun }: {
   readonly view: Campaign
   readonly facets: Facets
   readonly run: number
   readonly vs: number | undefined
   readonly lanes: readonly string[]
   readonly selected: Selection
+  /** The newest later partial run's replay of each cell, by lane then case id. */
+  readonly replays: ReadonlyMap<string, ReadonlyMap<string, CampaignReplay>>
   readonly onToggle: (kind: FacetKind, key: string) => void
   readonly onCase: (caseId: string) => void
+  readonly onRun: (run: number) => void
 }): JSX.Element => {
   const single = selected.checks.length === 1 ? selected.checks[0] : undefined
   return (
@@ -186,12 +190,28 @@ export const CampaignFailures = ({ view, facets, run, vs, lanes, selected, onTog
                   {m.title ?? m.caseId}
                   <div className="muted mono">{[...m.groups, m.family].join(" · ")}</div>
                 </td>
-                {lanes.map((lane) => (
-                  <td key={lane}>
-                    <span className={`cp-dot ${m.outcomes[lane]}`} title={m.statuses[lane]}>{MARK[m.outcomes[lane] ?? "none"]}</span>
-                    <MediaChip lines={resultOf(view.runs.find((r) => r.id === run), lane, m.caseId)?.lines} />
-                  </td>
-                ))}
+                {lanes.map((lane) => {
+                  const replay = replays.get(lane)?.get(m.caseId)
+                  return (
+                    <td key={lane}>
+                      <span className={`cp-dot ${m.outcomes[lane]}`} title={m.statuses[lane]}>{MARK[m.outcomes[lane] ?? "none"]}</span>
+                      <MediaChip lines={resultOf(view.runs.find((r) => r.id === run), lane, m.caseId)?.lines} />
+                      {replay !== undefined && (
+                        <button
+                          type="button"
+                          className="cp-chip mono"
+                          title={`replayed by partial run #${replay.run}: ${replay.status}`}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onRun(replay.run)
+                          }}
+                        >
+                          ↻ #{replay.run} <span className={`cp-dot ${replay.outcome}`}>{MARK[replay.outcome]}</span>
+                        </button>
+                      )}
+                    </td>
+                  )
+                })}
                 <td className="mono">
                   {m.failed.map((f) => (
                     <div key={f.key} className={selected.checks.includes(f.key) ? "cp-nok" : ""}>

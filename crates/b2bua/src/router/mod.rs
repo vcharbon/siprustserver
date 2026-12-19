@@ -293,7 +293,7 @@ pub struct RouterCtx {
     /// configurations it keeps of them ([`crate::generation_source`]);
     /// `None`: no call is pinned.
     pub(crate) generations: Option<crate::generation_source::KeptGenerations>,
-    /// The embedder's sink of the rewrite point's notes (ADR-0075); `None`:
+    /// The embedder's sink of the rewrite point's notes (ADR-0078); `None`:
     /// they are dropped.
     pub(crate) rewrite_notes: Option<crate::node::RewriteNotes>,
     /// The media relay the host gave the worker ([`crate::anchor`]); `None`:
@@ -345,7 +345,7 @@ impl RouterCtx {
     /// on a leg of `call`, sent with the call's record in hand outside a
     /// turn's landing pass, to the rewrite point of the configuration `call`
     /// reads, as the landing pass hands it a message, toward where the answer
-    /// goes (ADR-0075); its notes to the sink.
+    /// goes (ADR-0078); its notes to the sink.
     pub(crate) fn rewrite_answer(
         &self,
         call: &call::Call,

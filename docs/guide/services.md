@@ -84,7 +84,7 @@ it adds. The call engine owns the tags, Via, CSeq, Call-ID and Max-Forwards. An 
 change them (ADR-0017).
 
 **The home of a leg.** A worker can have more than one local SIP address. Each address is a
-home, and each home faces one network (ADR-0077). Each leg of a call lives on one home. All the
+home, and each home faces one network (ADR-0080). Each leg of a call lives on one home. All the
 messages of a leg go out from that home, and its Via and Contact show the address of that home.
 The leg of the caller lives on the home that her INVITE came in on: `new_call` gets that home.
 A route can name the home of the leg that it dials, in `destination.home`. If the route names

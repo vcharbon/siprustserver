@@ -1,4 +1,4 @@
-//! The home an outbound emission of a call leaves from (ADR-0077): a request
+//! The home an outbound emission of a call leaves from (ADR-0080): a request
 //! from the home its top Via states, the address its responses come back to
 //! (RFC 3261 §18.1.1); any other emission, and a request whose top Via no home
 //! has, from the home its leg lives on.

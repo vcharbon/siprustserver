@@ -18,7 +18,7 @@ use std::time::Duration;
 use b2bua::store::{StoreFaultPoint, StoreFaults};
 use b2bua_harness::{establish, settle_until, B2buaScene, B2buaSut};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
-use scenario_harness::{Agent, Harness};
+use scenario_harness::{Agent, Harness, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::{SipMessage, SipResponse};
 
@@ -135,6 +135,14 @@ async fn an_unkeyed_in_dialog_request_for_an_ended_dialog_draws_481() {
     s.h.allow_violation(
         "mid-dialog-tags",
         "requests in a dialog the B2BUA no longer holds are the deviation under test",
+    );
+    s.h.waive(
+        WaiverScope::rule(
+            "mid-dialog-remote-target",
+            "the request addressed to the bare host, not the remote target, is the deviation \
+             under test (RFC 3261 §12.2.1.1)",
+        )
+        .on_party("alice"),
     );
 
     let ruri = bare_uri(s.b2bua.addr);
@@ -319,6 +327,14 @@ async fn a_restarted_worker_answers_the_dead_processes_dialogs_481() {
         "mid-dialog-tags",
         "the dialogs' requests reaching a process that never held them are under test",
     );
+    s.h.waive(
+        WaiverScope::rule(
+            "mid-dialog-remote-target",
+            "the request addressed to the bare host, not the remote target, is the deviation \
+             under test (RFC 3261 §12.2.1.1)",
+        )
+        .on_party("bob"),
+    );
 
     let mut keyed = alice_dialog.send_request(InDialogMethod::Bye).send().await;
     keyed.expect(481).await;
@@ -402,7 +418,7 @@ async fn a_released_transactions_timeout_is_not_a_wire_drop() {
 async fn a_late_cancel_draws_481_under_the_rejected_invites_tag() {
     let s = B2buaScene::new("b2bua-unroutable-late-cancel").await;
     s.h.waive(
-        scenario_harness::WaiverScope::rule(
+        WaiverScope::rule(
             "no-cancel-after-final",
             "a CANCEL after the INVITE's final is the deviation under test",
         )
@@ -442,6 +458,14 @@ async fn a_tagged_request_of_any_method_naming_no_dialog_draws_481() {
         "mid-dialog-tags",
         "requests in a dialog the B2BUA no longer holds are the deviation under test",
     );
+    s.h.waive(
+        WaiverScope::rule(
+            "mid-dialog-remote-target",
+            "the request addressed to the bare host, not the remote target, is the deviation \
+             under test (RFC 3261 §12.2.1.1)",
+        )
+        .on_party("alice"),
+    );
 
     let next = dialog.local_cseq() + 1;
     let keyed = ids.remote_target.clone();
@@ -480,6 +504,14 @@ async fn a_store_fault_on_an_unkeyed_lookup_draws_500_not_481() {
     s.h.allow_violation(
         "mid-dialog-tags",
         "a request in a dialog the B2BUA no longer holds is the deviation under test",
+    );
+    s.h.waive(
+        WaiverScope::rule(
+            "mid-dialog-remote-target",
+            "the request addressed to the bare host, not the remote target, is the deviation \
+             under test (RFC 3261 §12.2.1.1)",
+        )
+        .on_party("alice"),
     );
 
     faults.arm(StoreFaultPoint::LiveInDialog);

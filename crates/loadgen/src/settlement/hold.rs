@@ -1,10 +1,10 @@
 //! What a call owes the SUT before its endpoints drop. A failed call: its
 //! teardown transactions run to their end, and its callee legs answer what
 //! the SUT still sends them; then what the call leaves once its traffic is
-//! over. A call that did not fail, with a client transaction still open at
-//! its end, is held the same way with no quiesce; a recorded one settles in
-//! place instead: that transaction runs to its end before the call is
-//! audited and recorded.
+//! over. A call that did not fail, with an exchange still awaiting the SUT
+//! at its end (a client transaction its final, a 2xx its ACK), is held the
+//! same way with no quiesce; a recorded one settles in place instead: that
+//! exchange runs to its end before the call is audited and recorded.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -72,17 +72,18 @@ pub(crate) enum Held {
 pub(crate) struct CallEnd {
     /// The call's scenario failed.
     pub(crate) failed: bool,
-    /// A client transaction of its endpoints is still open (RFC 3261 §17.1.2).
+    /// An exchange of its endpoints still awaits the SUT: a client transaction
+    /// its final (RFC 3261 §17.1.2), a 2xx its ACK (§13.3.1.4).
     pub(crate) open: bool,
     /// The call records, so its RFC audit reads the recording.
     pub(crate) recorded: bool,
 }
 
-/// Hold the call when it failed, or did not fail with a client transaction
-/// still open, releasing it in the background ([`release`]); a recorded call
-/// of the latter settles in place instead: every client transaction of its
-/// endpoints runs to its end, retransmitted until its final, so the audit
-/// that follows reads the final a retransmission draws after the verdict.
+/// Hold the call when it failed, or did not fail with an exchange still
+/// awaiting the SUT, releasing it in the background ([`release`]); a recorded
+/// call of the latter settles in place instead: every such exchange runs to
+/// its end, retransmitted until answered, so the audit that follows reads the
+/// final or the ACK a retransmission draws after the verdict.
 /// Any other call ends at once.
 pub(crate) async fn hold(
     end: CallEnd,
@@ -98,7 +99,7 @@ pub(crate) async fn hold(
         (false, true, true) => {
             let held = tails.read_owned().await;
             drop(permit);
-            net.client_txns_ended().await;
+            net.peer_settled().await;
             return (Tail(None), Held::Tails { _tails: held });
         }
         (true, ..) => quiesce,
@@ -110,8 +111,9 @@ pub(crate) async fn hold(
 
 /// Release a held call in the background, holding its endpoints until done
 /// and `tails` read-locked meanwhile (the driver's drain write-locks it):
-/// every client transaction open on its endpoints runs to its end, its
+/// every exchange of its endpoints awaiting the SUT runs to its end, its
 /// teardown CANCEL or BYE retransmitted until its final (RFC 3261 §17.1.2),
+/// a 2xx until its ACK,
 /// while for `quiesce` its callee legs answer what the SUT still sends them;
 /// then it runs what the returned [`Tail`] is handed.
 async fn release(
@@ -133,7 +135,7 @@ async fn release(
                 }
             }
         };
-        tokio::join!(net.client_txns_ended(), answer);
+        tokio::join!(net.peer_settled(), answer);
         if let Ok(then) = then.await {
             then();
         }

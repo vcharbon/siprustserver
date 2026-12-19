@@ -12,9 +12,10 @@ use tokio::time::Instant;
 use super::barrier::await_pred;
 use super::framing::CarriesBody;
 use super::runner::ActorState;
-use super::settle::T1;
+use super::session::DialogKey;
 use super::state::{ObservedState, StateInner};
 use crate::realcall::LostMessage;
+use crate::rfc_timers::T1;
 use crate::{ServerTxn, StepError};
 
 /// What names an INVITE request: its Call-ID, From tag and CSeq number.
@@ -54,6 +55,19 @@ fn held_invite<'s>(st: &'s ActorState<'_>) -> Option<&'s ServerTxn> {
         .as_deref()
         .or(st.pending_answer.as_deref().map(|ta| &ta.uas))
         .or(st.held.as_deref())
+}
+
+/// The description a ring sent again under `tag` carries on the held INVITE,
+/// its own tag where `tag` is empty: the one the lost ring carried.
+fn ring_description(st: &mut ActorState<'_>, tag: &str) -> Option<String> {
+    let txn = st
+        .held_silent
+        .as_deref_mut()
+        .or(st.pending_answer.as_deref_mut().map(|ta| &mut ta.uas))
+        .or(st.held.as_deref_mut())?;
+    let dialog = DialogKey::of_uas(txn, (!tag.is_empty()).then_some(tag));
+    let offer = txn.request().sdp().map(<[u8]>::to_vec);
+    Some(st.answer_to(dialog, offer.as_deref()))
 }
 
 /// The next round on the held INVITE; `None` while the actor holds none.
@@ -106,9 +120,9 @@ pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
     let lost: Vec<LostMessage> = st
         .obs
         .with_snapshot(|s| lost_rings(s, st.role, &invite).into_iter().skip(st.rerung).collect());
-    let sdp = st.answer_body();
     let framing = st.media.framing();
     for ring in one_per_dialog(&lost) {
+        let sdp = ring.sdp.then(|| ring_description(st, &ring.to_tag)).flatten();
         let txn = st
             .held_silent
             .as_deref_mut()
@@ -119,7 +133,7 @@ pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
         if !ring.to_tag.is_empty() {
             r = r.with_to_tag(&ring.to_tag);
         }
-        if ring.sdp {
+        if let Some(sdp) = &sdp {
             r = r.framed(framing, sdp);
         }
         r.try_send().await?;

@@ -15,6 +15,7 @@ use b2bua::metrics::B2buaMetrics;
 use b2bua::store::{CallStore, StoreFaults};
 use b2bua::wire_faults::WireFaults;
 use b2bua::B2buaCore;
+use callshapes::timers::HARNESS_KEEPALIVE;
 use scenario_harness::Harness;
 
 // The canonical INVITE/180/200/ACK choreography lives in
@@ -461,7 +462,7 @@ impl B2buaSutBuilder {
             homes::configure(config, &homes);
             // Production default is 300 s; the paused-clock keepalive tests advance
             // in 30 s steps, so the baseline is 30 s. A scenario overrides via `tune`.
-            config.keepalive_interval_sec = 30;
+            config.keepalive_interval_sec = HARNESS_KEEPALIVE.as_secs().cast_signed();
             // Panic-ELU rung: off in the harness baseline. The live
             // sampler reads a paused-clock `Harness::advance` as a saturated loop
             // (ELU ≈ 1.0) and would panic-503 the next new INVITE; the backstop is
@@ -751,10 +752,11 @@ impl B2buaSut {
     ///   8. the store's sweep corrected nothing, and no lock was poisoned
     ///      nor supervised task restarted since the SUT started, unless the
     ///      test declared it ([`expect_shell_faults`](Self::expect_shell_faults)).
+    ///   9. every per-call index of the worker's state is empty.
+    ///  10. the timer service holds no live timer and no tombstone.
     ///
-    /// A new leak dimension (e.g. the `b2bua_timer_queue_len − b2bua_timer_live`
-    /// tombstone gap from the CLAUDE.md timer hazard) is added here once and is
-    /// then checked by every reap test — the locality this oracle exists for.
+    /// A new leak dimension is added here once and is then checked by every
+    /// reap test — the locality this oracle exists for.
     ///
     /// Call it *after* the teardown has drained: settle on
     /// [`is_reaped`](Self::is_reaped) (see [`settle_until`]), which waits for

@@ -65,6 +65,7 @@ impl Default for B2buaConfig {
             relay_policy: sip_message::generators::RelayPolicy::transparent(),
             relayed_cancel_reason: crate::release_reason::CancelReason::Verbatim,
             own_release_reason: None,
+            own_release_reason_by_cause: Vec::new(),
             default_sdp: None,
             sdp_form: std::sync::Arc::new(AsWritten),
             leg_origin: super::LegOrigin::Authored,

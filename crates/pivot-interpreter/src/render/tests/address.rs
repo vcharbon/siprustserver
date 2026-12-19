@@ -42,6 +42,7 @@ fn a_send_carries_its_frozen_headers_its_tier_two_uris_their_params_and_the_lane
             media: &Booking::new("127.0.0.1", 40000),
             leg: "A",
             mscml: &MscmlRequests::default(),
+            mscml_counterparts: &[],
             call_headers: &BTreeMap::new(),
         },
     )
@@ -76,6 +77,7 @@ fn a_stated_contact_resolves_its_accessors() {
             media: &Booking::new("127.0.0.1", 40000),
             leg: "A",
             mscml: &MscmlRequests::default(),
+            mscml_counterparts: &[],
             call_headers: &BTreeMap::new(),
         },
     )

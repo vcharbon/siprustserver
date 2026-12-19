@@ -29,12 +29,13 @@ use super::unattributed_lane::Lane;
 impl Owner {
     /// RFC 3261 §9.2 at this layer: a CANCEL matching an active INVITE server
     /// transaction of the home it arrived on, never one of another home
-    /// (ADR-0076 §4), is answered 200 and its INVITE 487, the 487 of a re-INVITE
+    /// (ADR-0079 §4), is answered 200 and its INVITE 487, the 487 of a re-INVITE
     /// left to the consumer instead (`consumer_ends_cancelled_reinvite`), and
     /// `Cancelled` is emitted; `true`. Its copies, once the INVITE took its
     /// final or while a re-INVITE left open awaits it, draw the 200 again on
     /// the RFC schedule ([`cancel_copy_owed`](Self::cancel_copy_owed)), never
-    /// handed up. One matching nothing
+    /// handed up; past that INVITE's transaction, from the record it left,
+    /// until 64·T1 after the CANCEL. One matching nothing
     /// here is the TU's to answer — a call it holds for a peer may hold the
     /// INVITE the CANCEL names, and only the TU can rebuild that transaction
     /// and re-offer the CANCEL — so it is handed up unanswered as a `Message`
@@ -235,11 +236,24 @@ impl Owner {
             return true;
         }
         let to_tag = self.uas_to_tag_of(id);
+        self.send_cancel_ok(homed, req, to_tag, dest).await;
+        true
+    }
+
+    /// Send the CANCEL `req` the layer's own 200 under `to_tag` to `dest`,
+    /// its response target, from the home `homed` names; a request whose
+    /// lines no response can echo draws none.
+    async fn send_cancel_ok(
+        &mut self,
+        homed: (&Homes, HomeId),
+        req: &SipRequest,
+        to_tag: Option<String>,
+        dest: SocketAddr,
+    ) {
         let opts = GenerateResponseOpts { to_tag, ..Default::default() };
         if let Ok(ok) = generate_response(req, 200, "OK", &opts) {
             self.send_buffer(homed, req.call_id().as_str(), ok.image(), dest).await;
         }
-        true
     }
 
     /// The INVITE server transaction `id` takes `terminated`, the layer's 487,
@@ -257,10 +271,14 @@ impl Owner {
     /// is answered through a non-INVITE server transaction of its own (RFC
     /// 3261 §9.2, ADR-0063 §1): handed up once, for the TU's 481 or its
     /// re-offer, its copies answered from that transaction on the RFC
-    /// schedule. A copy whose transaction left meets the record it left: past
-    /// the schedule it is absorbed. A CANCEL the event queue drops, or one the
-    /// TU answers statelessly (`layer::stateless_answer`), leaves no
-    /// transaction behind.
+    /// schedule. That transaction keeps the CANCEL, so its answer carries the
+    /// To-tag the CANCEL named (§8.2.6.2, `layer::bind`). A copy whose
+    /// transaction left meets the record it left: past the schedule it is
+    /// absorbed. A copy of a CANCEL its INVITE answered 200 meets the record
+    /// that INVITE's transaction left: it draws that 200 again on the
+    /// schedule (§17.2.2), never handed up. A CANCEL the event queue drops,
+    /// or one the TU answers statelessly (`layer::stateless_answer`), leaves
+    /// no transaction behind.
     async fn take_stray_cancel(
         &mut self,
         homes: &Homes,
@@ -272,8 +290,14 @@ impl Owner {
             return;
         }
         let retired = self.retired_copy(&req, home);
-        if matches!(retired, Retired::Absorbed) {
-            return;
+        match retired {
+            Retired::Absorbed => return,
+            Retired::Answered(to_tag) => {
+                let dest = stamped_destination(req.top_via(), src);
+                self.send_cancel_ok((homes, home), &req, Some(to_tag), dest).await;
+                return;
+            }
+            Retired::Unknown | Retired::Reopens(_) => {}
         }
         let Some(key) = ServerTxnKey::of(&req) else { return };
         let head = NewTransaction {
@@ -283,7 +307,7 @@ impl Owner {
             cseq: req.cseq().seq(),
             call_id: req.call_id().as_str().to_string(),
             from_tag: req.from().tag().unwrap_or_default().to_string(),
-            original_request: None,
+            original_request: Some(req.clone()),
             call_ref: None,
             leg_id: None,
             incarnation_mark: None,
@@ -330,7 +354,8 @@ impl Owner {
     /// The CANCEL `req`'s own server transaction on `home`, still unanswered,
     /// takes `ok`, the 200 this layer answers the CANCEL with, as its final:
     /// Completed under Timer J (RFC 3261 §17.2.2), so a later copy draws `ok`
-    /// from it and the TU's own answer to the CANCEL is dropped.
+    /// from it and the TU's own answer to the CANCEL is dropped. The CANCEL
+    /// it kept goes: no answer is bound to its To-tag any more.
     fn settle_cancel_txn(&mut self, req: &SipRequest, home: HomeId, ok: &Bytes) {
         let Some(id) = ServerTxnId::of_request(req) else { return };
         let unanswered = |t: &&mut Transaction| t.home == home && t.state.is_active();
@@ -338,6 +363,7 @@ impl Owner {
         txn.state = TxnState::Completed;
         txn.last_response = Some(ok.clone());
         txn.last_response_status = Some(200);
+        txn.original_request = None;
         self.arm_final_hold(id, TxnKind::NonInvite, 200);
     }
 

@@ -1,5 +1,9 @@
 //! The knobs of a fuzz run, as the caller states them.
 
+use std::time::Duration;
+
+use crate::dims::{Dim, Rates};
+
 /// What a fuzz run draws and how far it may push a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FuzzConfig {
@@ -7,21 +11,17 @@ pub struct FuzzConfig {
     pub run_seed: u64,
     /// Replay one call: every call draws this seed instead of its own.
     pub call_seed: Option<u64>,
-    /// Percent of calls carrying hostile headers and odd INFO bodies.
-    pub payload_pct: u64,
+    /// The rate of each dimension of the draw ([`crate::dims`]).
+    pub rates: Rates,
     /// Percent of odd INFOs requiring an extension no party implements: of
     /// their UAS (`Require`), or, on a path through a proxy, of the proxy
     /// (`Proxy-Require`), which a UAS ignores.
     pub unknown_require_pct: u64,
+    /// Percent of odd INFOs whose body the peer's UA cannot process, so
+    /// refuses 415 ([`scenario_harness::actor::media_types`]).
+    pub unprocessable_pct: u64,
     /// The calls cross a proxy that Record-Routes.
     pub proxied: bool,
-    /// Percent of calls whose goal dwells are jittered.
-    pub jitter_pct: u64,
-    /// Percent of calls whose offer mode and body framings are drawn.
-    pub offer_pct: u64,
-    /// Percent of calls whose caller holds an ACK to a 2xx, and, drawn apart,
-    /// whose parties hold or refuse the renegotiations they take.
-    pub hold_pct: u64,
     /// A party drawn to answer renegotiations late may refuse them too.
     pub refuse: bool,
     /// The longest drawn PRACK hold. The default, 3000 ms, is past the
@@ -43,6 +43,9 @@ pub struct FuzzConfig {
     pub log_draws: bool,
     /// The roles that send no odd INFO: a call that refuses a party's INFO.
     pub quiet: &'static [&'static str],
+    /// The callee roles that may send a stray; the caller sends one too when
+    /// its call may answer.
+    pub callees: &'static [&'static str],
     /// The fields of an initial INVITE a payload call may draw into
     /// ([`crate::identity`]).
     pub targets: Targets,
@@ -56,6 +59,23 @@ pub struct FuzzConfig {
     /// The drawn names and values may hold every character their grammar
     /// slot allows ([`crate::chars`]).
     pub all_chars: bool,
+    /// A drawn framing may be a hand-framed multipart body under lawful
+    /// oddities ([`scenario_harness::ugly_framing`]).
+    pub ugly_bodies: bool,
+    /// A payload call's INVITE may spell its header block under lawful
+    /// oddities ([`scenario_harness::head_quirks`]).
+    pub odd_heads: bool,
+    /// The network loses copies: a drawn instant that must follow a delivery
+    /// waits past its recovery (a CANCEL past [`crate::CANCEL_AFTER_LOSS`]).
+    pub lossy: bool,
+    /// Some parties are echo peers, sending a message again on each reaction
+    /// to it: on such a run, as on a lossy one, a stray goes at most 2 s past
+    /// the call's end (`crate::stray`).
+    pub echoes: bool,
+    /// The longest the system under test remembers an ended call's identity:
+    /// a late re-attempt goes twice this past the call's end, a new call to it
+    /// (`crate::reattempt`).
+    pub identity_memory: Duration,
 }
 
 /// The fields of an initial INVITE the fuzzer may draw into, beyond its
@@ -105,22 +125,22 @@ impl Targets {
 }
 
 impl Default for FuzzConfig {
-    /// Run seed 1, payloads on half the calls, jitter on 70 %, offer modes and
-    /// framings on half, a held ACK on a fifth, a 6000-byte
-    /// header budget, legal messages only, no trains unless asked (30 at most),
-    /// every target, `P-Asserted-Identity` as the name-addr header, no
-    /// free-text header, no all-chars values,
-    /// every party free to send an odd INFO.
+    /// Run seed 1, each dimension at its table default ([`crate::dims::TABLE`]),
+    /// a 6000-byte header budget, legal messages only, no trains unless asked
+    /// (30 at most), every target, `P-Asserted-Identity` as the name-addr
+    /// header, no free-text header, no all-chars values, hand-framed multipart
+    /// bodies, odd header blocks, every party free to send an odd INFO, strays
+    /// from the callees `bob` and `bob2`, a
+    /// network that loses nothing, and a system that remembers an ended call
+    /// for 300 s.
     fn default() -> Self {
         FuzzConfig {
             run_seed: 1,
             call_seed: None,
-            payload_pct: 50,
-            jitter_pct: 70,
+            rates: Rates::DEFAULT,
             unknown_require_pct: 25,
+            unprocessable_pct: 20,
             proxied: false,
-            offer_pct: 50,
-            hold_pct: 20,
             refuse: true,
             prack_hold_max_ms: 3000,
             header_budget: 6000,
@@ -129,10 +149,16 @@ impl Default for FuzzConfig {
             train_max: 30,
             log_draws: false,
             quiet: &[],
+            callees: &["bob", "bob2"],
             targets: Targets::ALL,
             addr_headers: &["P-Asserted-Identity"],
             text_headers: &[],
             all_chars: false,
+            ugly_bodies: true,
+            odd_heads: true,
+            lossy: false,
+            echoes: false,
+            identity_memory: Duration::from_secs(300),
         }
     }
 }
@@ -141,5 +167,16 @@ impl FuzzConfig {
     /// The seed the call of `token` draws from.
     pub fn seed_of(&self, token: &str) -> u64 {
         crate::call_seed(self.run_seed, self.call_seed, token)
+    }
+
+    /// The rate of `dim`, in percent.
+    pub fn pct(&self, dim: Dim) -> u64 {
+        self.rates.get(dim)
+    }
+
+    /// This config with `dim` at `pct` percent.
+    pub fn with(mut self, dim: Dim, pct: u64) -> Self {
+        self.rates.set(dim, pct);
+        self
     }
 }

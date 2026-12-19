@@ -1,5 +1,5 @@
 //! A home is a boundary for a request that changes a transaction's state
-//! (ADR-0076 §4): a CANCEL or an ACK matches a server transaction only on
+//! (ADR-0079 §4): a CANCEL or an ACK matches a server transaction only on
 //! the home its request arrived on. In each scenario a party of the other
 //! network states the identity of the peer's INVITE (its Request-URI, top
 //! Via branch and sent-by, Call-ID and From-tag) on the other home: its

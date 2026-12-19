@@ -4,9 +4,13 @@ use crate::verdict::{Decision, Evidence, Finding};
 use crate::wire::{Kind, Msg, Observation, WireView};
 
 mod answer;
+mod cross_leg;
 mod description;
+mod final_after_reliable_offer;
+mod reliable_offer;
 mod revision;
 mod round;
+mod second_answer;
 mod stream;
 
 const ALICE: &str = "10.0.0.1:5060";

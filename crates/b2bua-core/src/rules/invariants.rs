@@ -205,7 +205,8 @@ pub(crate) fn answer_unanswered_caller(
     effect.label = "503 (terminated unanswered) → a-leg".to_string();
     effects.outbound.push(effect);
     let caller = super::actions::Legs::One(&a_leg_id);
-    super::actions::settle(call, effects, caller, super::actions::Cause::LegEnd, now_ms);
+    let cause = super::actions::Cause::UnansweredCallerEnd;
+    super::actions::settle(call, effects, caller, cause, now_ms);
     // Before `obligations.settle` reads the snapshot, so the CDR carries it.
     call.cdr_events.push(CdrEvent {
         event_type: CdrEventType::Reject,

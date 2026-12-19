@@ -76,8 +76,20 @@ describe("a status substitution", () => {
 })
 
 describe("a final's class bucket", () => {
-  it("puts 2xx and 3xx apart and 4xx with 5xx, nothing outside 200 to 599", () => {
-    expect([200, 299, 302, 404, 503, 180, 603].map(finalClassBucket)).toEqual([2, 2, 3, 4, 4, undefined, undefined])
+  it("is its RFC 3261 §7.2 class, each of 2xx to 6xx apart, nothing outside 200 to 699", () => {
+    expect([200, 299, 302, 404, 480, 500, 503, 603, 699, 180, 700].map(finalClassBucket)).toEqual([
+      2,
+      2,
+      3,
+      4,
+      4,
+      5,
+      5,
+      6,
+      6,
+      undefined,
+      undefined
+    ])
   })
 })
 

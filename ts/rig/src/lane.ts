@@ -9,7 +9,9 @@
  * addresses (`[correlation]`), its
  * system's timers a case names, the failures it waives, the differences its
  * system is stated to have (`[differences]`, `lane-differences.ts`), how its
- * media is judged (`[media]`, `lane-media.ts`), its order, its tags;
+ * media is judged (`[media]`, `lane-media.ts`), the checks it does not make
+ * (`[not_checked]`, never the call's nor the base's own lines,
+ * `Verification.ALWAYS_CHECKED`), its order, its tags;
  * the parts it names by kind (`[parts]`, `part.ts`); its collectors' wiring
  * (`[collectors]`, `collection.ts`) and the operations bound to the names a
  * case asks for (`[operations]`). Every other property is a part.
@@ -18,6 +20,7 @@
  * ({@link NO_SCHEMA}); then a key the schema does not name, or a value of the
  * wrong shape, is refused naming the file and the dotted key.
  */
+import { Verification } from "@sip/contracts"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { isIPv4, isIPv6 } from "node:net"
@@ -235,6 +238,8 @@ const LaneShape = Schema.Struct({
   differences: Schema.optionalKey(LaneDifferences.Table),
   /** How its shape-mode media is judged (`lane-media.ts`). */
   media: Schema.optionalKey(LaneMedia.Table),
+  /** The verification lines this lane does not make, each with its reason: each reads `not-checked` and decides no cell. */
+  not_checked: Schema.optionalKey(Schema.Record(Name, Text)),
   /** Per part kind, the name of the part file (`targets/<kind>/<name>.toml`). */
   parts: Schema.optionalKey(Schema.Record(Name, Name)),
   tags: Schema.optionalKey(Tags),
@@ -364,7 +369,11 @@ const meaningOf = (lane: LaneFile): string | undefined => {
   const carriesMedia = lane.clock === "real" && (lane.target?.chain.some((element) => element.media) ?? false)
   const media = lane.media === undefined ? undefined : LaneMedia.meaningOf(lane.media, carriesMedia)
   if (media !== undefined) return media
-  return lane.differences === undefined ? undefined : LaneDifferences.meaningOf(lane.differences)
+  const differences = lane.differences === undefined ? undefined : LaneDifferences.meaningOf(lane.differences)
+  if (differences !== undefined) return differences
+  const always = Object.keys(lane.not_checked ?? {}).find((name) => Verification.ALWAYS_CHECKED.includes(name))
+  if (always !== undefined) return `not_checked.${always}: every lane checks ${always}`
+  return undefined
 }
 
 /** `raw` with its `[collectors]` table read, or why the table does not hold (`collectors.<key>: …`). */

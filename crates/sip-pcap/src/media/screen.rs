@@ -59,7 +59,7 @@ pub struct CallScreening {
 
 impl CaptureMedia {
     /// The media rules over `call`, the media of `group`, whose legs are
-    /// among `legs` (ADR-0074 §6).
+    /// among `legs` (ADR-0077 §6).
     pub fn screen(&self, legs: &[FlowLeg], group: &CallGroup, call: &CallMedia) -> CallScreening {
         let links = chain(legs, group);
         let mut options = Options::screen_capture();

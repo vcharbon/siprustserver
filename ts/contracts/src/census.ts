@@ -82,7 +82,12 @@ export const UnackedHit = Schema.Struct({
   provisional_ts_us: Schema.Int,
   rseq: Schema.Int,
   status: Schema.Int,
-  window_us: Schema.Int
+  window_us: Schema.Int,
+  /** When the UAC's own CANCEL of the INVITE left, where before the provisional arrived. */
+  cancel_ts_us: Schema.optionalKey(Schema.Int),
+  /** The status of the INVITE's first final at the UAC, and when it arrived. */
+  final_status: Schema.optionalKey(Schema.Int),
+  final_ts_us: Schema.optionalKey(Schema.Int)
 })
 export interface UnackedHit extends Schema.Schema.Type<typeof UnackedHit> {}
 
@@ -126,8 +131,9 @@ export const LateCancelHit = Schema.Struct({
 export interface LateCancelHit extends Schema.Schema.Type<typeof LateCancelHit> {}
 
 /**
- * `second-answer-repeats-the-first`: the binding answer the dialog already
- * carried, and the second one that states another transport plan.
+ * `second-answer-repeats-the-first`: the binding description the dialog
+ * already carried from its sender (an answer, or a reliable provisional's
+ * PRACKed offer), and the second one that states another transport plan.
  */
 export const SecondAnswerHit = Schema.Struct({
   ...HitHead,

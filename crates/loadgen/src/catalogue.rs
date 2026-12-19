@@ -220,6 +220,13 @@ pub const RECORDS_DROPPED: Family = Family::counter(
 )
 .semi_open();
 
+pub const MESSAGE_RECORDS_DROPPED: Family = Family::counter(
+    "loadgen_message_records_dropped_total",
+    Labels::Product(&[STREAM]),
+    "Message-log lines lost, by stream: the log's queue full or closed, or the file refusing the write.",
+)
+.semi_open();
+
 /// The load generator's `/metrics` catalogue.
 pub const CATALOGUE: Catalogue = Catalogue {
     binary: "loadgen",
@@ -259,6 +266,7 @@ pub const CATALOGUE: Catalogue = Catalogue {
         GENERATOR_FAILURES,
         RECORDS_PUSH_FAILED,
         RECORDS_DROPPED,
+        MESSAGE_RECORDS_DROPPED,
     ]],
 };
 

@@ -16,7 +16,9 @@
 //! max-datagram = 65535
 //! ```
 
-use super::custom::CustomParser;
+use bytes::Bytes;
+
+use super::custom::{BodyReading, CustomParser};
 use super::{Exemptions, SipParser, SipParserLimits, DATAGRAM_BYTES};
 use crate::error::SipParseError;
 use crate::types::SipMessage;
@@ -93,6 +95,32 @@ impl ToolReading {
     pub fn limits(&self) -> &SipParserLimits {
         &self.limits
     }
+
+    /// The message `payload` holds and, where its body alone does not read as
+    /// its type says (a coding the stack does not decode, a `multipart/…`
+    /// body that does not read: RFC 2045, RFC 2046 §5.1), that refusal: the
+    /// message then holds its body as bytes. Any other refusal is the
+    /// parse's own, a body with no Content-Type (RFC 3261 §20.15) and a
+    /// payload past [`max_datagram`](ToolReading::max_datagram) included.
+    pub fn parse_body_aside(
+        &self,
+        payload: &[u8],
+    ) -> Result<(SipMessage, Option<SipParseError>), SipParseError> {
+        self.within_bound(payload)?;
+        self.parser.read(Bytes::copy_from_slice(payload), BodyReading::Aside)
+    }
+
+    /// Refuses a payload past [`max_datagram`](ToolReading::max_datagram).
+    fn within_bound(&self, payload: &[u8]) -> Result<(), SipParseError> {
+        if payload.len() > self.max_datagram {
+            return Err(SipParseError::new(format!(
+                "datagram of {} bytes exceeds the reading's bound {}",
+                payload.len(),
+                self.max_datagram
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// A payload past [`max_datagram`](ToolReading::max_datagram) is refused
@@ -103,13 +131,7 @@ impl SipParser for ToolReading {
     }
 
     fn parse(&self, payload: &[u8]) -> Result<SipMessage, SipParseError> {
-        if payload.len() > self.max_datagram {
-            return Err(SipParseError::new(format!(
-                "datagram of {} bytes exceeds the reading's bound {}",
-                payload.len(),
-                self.max_datagram
-            )));
-        }
+        self.within_bound(payload)?;
         self.parser.parse(payload)
     }
 }
@@ -134,6 +156,58 @@ Call-ID: reading@192.0.2.5\r\n\
 CSeq: 1 INVITE\r\n\
 Contact: <sip:alice@192.0.2.5>\r\n\
 Content-Length: 0\r\n\r\n";
+
+    /// A 200 whose `multipart/mixed` body has a part stating a Content-Length
+    /// that is no number (RFC 2046 §5.1).
+    const OK_PART_NOT_A_LENGTH: &str = "SIP/2.0 200 OK\r\n\
+Via: SIP/2.0/UDP 192.0.2.5:5060;branch=z9hG4bK-reading\r\n\
+From: <sip:alice@example.com>;tag=a\r\n\
+To: <sip:bob@example.com>;tag=b\r\n\
+Call-ID: reading@192.0.2.5\r\n\
+CSeq: 1 INVITE\r\n\
+Contact: <sip:bob@192.0.2.6>\r\n\
+Content-Type: multipart/mixed;boundary=b1\r\n\
+Content-Length: 66\r\n\r\n\
+--b1\r\nContent-Type: text/plain\r\nContent-Length: xx\r\n\r\nab\r\n--b1--\r\n";
+
+    /// A `multipart/mixed;boundary=b1` body whose part states a Content-Length
+    /// that is no number.
+    const PARTS_NOT_A_LENGTH: &str =
+        "--b1\r\nContent-Type: text/plain\r\nContent-Length: xx\r\n\r\nab\r\n--b1--\r\n";
+
+    /// An INVITE whose head adds `fields` over `body`.
+    fn invite_carrying(fields: &str, body: &str) -> String {
+        let head = format!("Max-Forwards: 70\r\n{fields}Content-Length: {}\r\n\r\n", body.len());
+        INVITE_NO_MAX_FORWARDS.replace("Content-Length: 0\r\n\r\n", &head) + body
+    }
+
+    #[test]
+    fn a_request_sets_aside_only_a_typed_body_refusal() {
+        let reading = ToolReading::plain_rfc();
+        let typed =
+            invite_carrying("Content-Type: multipart/mixed;boundary=b1\r\n", PARTS_NOT_A_LENGTH);
+        assert!(reading.parse(typed.as_bytes()).is_err(), "the plain parse refuses the body");
+        let (_, aside) = reading.parse_body_aside(typed.as_bytes()).expect("the head reads");
+        let aside = aside.expect("the body is set aside");
+        assert!(aside.reason.contains("Content-Length"), "{}", aside.reason);
+        let untyped = invite_carrying("", PARTS_NOT_A_LENGTH);
+        let refused = reading.parse_body_aside(untyped.as_bytes()).expect_err("RFC 3261 §20.15");
+        assert!(refused.reason.contains("no Content-Type"), "{}", refused.reason);
+    }
+
+    #[test]
+    fn a_message_past_the_datagram_bound_is_refused_whatever_its_body_reads() {
+        let raw = OK_PART_NOT_A_LENGTH.as_bytes();
+        let at_bound =
+            ToolReading::stated(&format!("max-datagram = {}\n", raw.len())).expect("reads");
+        let (_, aside) = at_bound.parse_body_aside(raw).expect("within the bound the head reads");
+        let aside = aside.expect("the body is set aside");
+        assert!(aside.reason.contains("Content-Length"), "{}", aside.reason);
+        let below =
+            ToolReading::stated(&format!("max-datagram = {}\n", raw.len() - 1)).expect("reads");
+        let refused = below.parse_body_aside(raw).expect_err("past the bound");
+        assert!(refused.reason.contains("exceeds the reading's bound"), "{}", refused.reason);
+    }
 
     #[test]
     fn an_exemption_the_reading_states_is_read_and_the_rfc_reading_refuses_it() {

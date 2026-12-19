@@ -69,13 +69,13 @@ pub const LATE_2XX_DROPPED: Family = Family::counter(
 pub const RESPONSES_OFF_HOME: Family = Family::counter(
     "b2bua_txn_responses_off_home_total",
     Labels::None,
-    "Responses dropped because they arrived on another home than the one their client transaction lives on (ADR-0076 section 4): their request left from the address its top Via names, so a response arriving elsewhere matches it not (RFC 3261 section 18.1.2). Zero on a layer of one home.",
+    "Responses dropped because they arrived on another home than the one their client transaction lives on (ADR-0079 section 4): their request left from the address its top Via names, so a response arriving elsewhere matches it not (RFC 3261 section 18.1.2). Zero on a layer of one home.",
 );
 
 pub const COPIES_OFF_HOME: Family = Family::counter(
     "b2bua_txn_copies_off_home_total",
     Labels::None,
-    "Copies of a request dropped because they arrived on another home than the one their server transaction lives on (ADR-0076 section 4): no replay, nothing of the copy schedule spent. Zero on a layer of one home.",
+    "Copies of a request dropped because they arrived on another home than the one their server transaction lives on (ADR-0079 section 4): no replay, nothing of the copy schedule spent. Zero on a layer of one home.",
 );
 
 pub const VIA_STAMPS_UNWRITTEN: Family = Family::counter(
@@ -93,13 +93,13 @@ pub const PARSE_ERRORS: Family = Family::counter(
 pub const PARSE_REFUSALS_ANSWERED: Family = Family::counter(
     "b2bua_txn_parse_refusals_answered_total",
     Labels::None,
-    "Inbound requests the SIP parser refused and the transaction layer answered with a stateless 400 (RFC 3261 section 8.2.6).",
+    "Inbound requests the SIP parser refused and the transaction layer answered with a stateless 400, or a 415 for a body coding it does not decode (RFC 3261 sections 8.2.3, 8.2.6).",
 );
 
 pub const PARSE_REFUSALS_CAPPED: Family = Family::counter(
     "b2bua_txn_parse_refusals_capped_total",
     Labels::None,
-    "Inbound requests the SIP parser refused that a 400 could answer, dropped because the token bucket capping those 400s was empty.",
+    "Inbound requests the SIP parser refused that a 400 or 415 could answer, dropped because the token bucket capping those answers was empty.",
 );
 
 pub const PARSE_PANICS: Family = Family::counter(

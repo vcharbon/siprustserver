@@ -1,6 +1,6 @@
 //! Every datagram the owner receives or sends, held to its Call-ID's message
 //! budget on the home it arrives on or leaves from (ADR-0063 §3, §4;
-//! ADR-0076): counted, or dropped under a mute. The trip that
+//! ADR-0079): counted, or dropped under a mute. The trip that
 //! mutes a Call-ID is counted, logged and told to the consumer on the
 //! lossless path. A probe on the keepalive lane, the answer of any
 //! out-of-dialog OPTIONS and the stateless 400 of a refused parse are outside

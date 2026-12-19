@@ -15,6 +15,7 @@ pub mod docgen;
 pub mod ended_dialog_2xx;
 pub mod evidence;
 pub mod executor;
+mod held_ack;
 pub mod invariants;
 pub mod kind_methods;
 pub mod kinds_held;

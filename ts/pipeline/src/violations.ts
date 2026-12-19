@@ -76,7 +76,7 @@ const MESSAGE_OF: Partial<Record<Violation.RfcRule, string>> = {
   "unacked-reliable-provisional": "that reliable provisional",
   "no-ack-to-dialog-creating-2xx": "that dialog-creating 2xx",
   "no-cancel-after-final": "that late CANCEL",
-  "second-answer-repeats-the-first": "that second answer",
+  "second-answer-repeats-the-first": "that second description",
   "unacked-invite-non-2xx-final": "that non-2xx INVITE final"
 }
 
@@ -93,7 +93,7 @@ const MESSAGE_OF: Partial<Record<Violation.RfcRule, string>> = {
  * | `unacked-reliable-provisional` | the first reliable provisional the originator TOOK | its receiver |
  * | `no-ack-to-dialog-creating-2xx` | the first dialog-creating 2xx the originator TOOK | its receiver |
  * | `no-cancel-after-final` | the CANCEL the originator EMITTED past its own final | its sender |
- * | `second-answer-repeats-the-first` | the SECOND binding answer the originator EMITTED on one dialog | its sender |
+ * | `second-answer-repeats-the-first` | the SECOND binding description the originator EMITTED on one dialog | its sender |
  * | `unacked-invite-non-2xx-final` | the first non-2xx INVITE final the originator TOOK | its receiver |
  *
  * The last one is the only rule whose anchor is not the first message its
@@ -141,14 +141,15 @@ const anchorOf = (
 }
 
 /**
- * Every message on `callId` that `originator` sent stating a BINDING answer on
- * a dialog it had already stated one on, as `<leg>:<index>` keys — the second
- * and every later one, never the first, which is the answer the peer acts on.
+ * Every message on `callId` that `originator` sent stating a BINDING description
+ * on a dialog it had already stated one on, as `<leg>:<index>` keys — the second
+ * and every later one, never the first, which is the answer or the reliable
+ * offer the peer acts on.
  *
- * A binding answer is a non-failure response to INVITE carrying a session
+ * A binding description is a non-failure response to INVITE carrying a session
  * description, in a final or a reliable provisional (RFC 3261 §13.2.1,
  * RFC 3262 §5) — the reading `rfc_rules`'s own rule takes. A retransmission
- * states no new answer (§17) and is passed over.
+ * states nothing new (§17) and is passed over.
  */
 const secondAnswers = (
   flows: Flows.FlowsDoc,
@@ -162,7 +163,7 @@ const secondAnswers = (
     leg.msgs.forEach((msg, msgIdx) => {
       if (msg.repeat_of !== undefined) return
       if (msg.src !== originator) return
-      if (!bindsAnAnswer(msg)) return
+      if (!bindsADescription(msg)) return
       const dialog = msg.summary.kind === "response" ? (msg.summary.to.tag ?? "") : ""
       if (stated.has(dialog)) out.add(`${legIdx}:${msgIdx}`)
       else stated.add(dialog)
@@ -171,8 +172,8 @@ const secondAnswers = (
   return out
 }
 
-/** Whether `msg` states an answer the peer is bound to act on. */
-const bindsAnAnswer = (msg: Flows.Msg): boolean => {
+/** Whether `msg` states a description the peer is bound to act on. */
+const bindsADescription = (msg: Flows.Msg): boolean => {
   if (msg.summary.kind !== "response") return false
   if (msg.summary.cseq.method.toUpperCase() !== "INVITE") return false
   const status = msg.summary.status

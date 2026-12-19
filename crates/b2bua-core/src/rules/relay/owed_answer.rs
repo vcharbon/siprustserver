@@ -5,10 +5,11 @@
 //! the ACK that answers an offer the 2xx left to it.
 
 use call::{Call, Leg, OwedAnswer};
-use sip_message::{SipRequest, SipResponse};
+use sip_message::{Method, SipRequest, SipResponse};
 
 use super::ack::{acked_invite_carries_offer, parse_request};
-use super::sdp_session::{continue_on_leg, Author, Carried};
+use super::sdp_role::Rides;
+use super::sdp_session::{continue_on_leg, Author, Leaving};
 use crate::config::SdpFormPolicy;
 
 /// Whether the INVITE of CSeq `invite_cseq` this stack sent on `leg_id` — the
@@ -66,7 +67,9 @@ fn offer_waits_for_ack(leg: &Leg) -> bool {
 
 /// The answer the caller's `ack` gives, as it leaves on `leg_id`'s confirmed
 /// dialog inside the PRACK of the offer deferred to it, its session state
-/// continued there; `None` when the ACK carries no description.
+/// continued there, laid on that offer (RFC 3264 §6); `None` when the ACK
+/// carries no description or the dialog defers no offer to it
+/// ([`offer_deferred_to_ack`]).
 pub(crate) fn ack_answer_on_leg(
     call: &mut Call,
     leg_id: &str,
@@ -75,19 +78,15 @@ pub(crate) fn ack_answer_on_leg(
     policy: &dyn SdpFormPolicy,
 ) -> Option<Vec<u8>> {
     let sdp = ack.sdp()?;
-    let dialog = call::helpers::find_leg(call, leg_id)
-        .and_then(|l| l.dialogs.confirmed())
-        .map(call::Dialog::id);
-    Some(continue_on_leg(
-        call,
-        leg_id,
-        dialog.as_ref(),
-        author,
-        Carried::InDialog,
-        sdp.to_vec(),
-        Some(0..sdp.len()),
-        policy,
-    ))
+    let confirmed = call::helpers::find_leg(call, leg_id).and_then(|l| l.dialogs.confirmed());
+    let dialog = confirmed.map(call::Dialog::id);
+    let deferred = confirmed.and_then(|d| match &d.owed_answer {
+        Some(OwedAnswer::DeferredToAck { offer, .. }) => Some(offer.clone()),
+        _ => None,
+    })?;
+    let rides = Rides::Request { method: &Method::Prack, answers: Some(&deferred), from: None };
+    let leaving = Leaving::description(sdp.to_vec());
+    Some(continue_on_leg(call, leg_id, dialog.as_ref(), author, rides, leaving, policy).body)
 }
 
 /// Whether `leg`'s confirmed dialog holds a 2xx whose ACK this stack composes
@@ -151,15 +150,30 @@ pub(crate) fn owe_answer_in_own_ack(call: &mut Call, leg_id: &str, resp: &SipRes
     owe_answer_in_ack(call, leg_id, resp, cseq);
 }
 
-/// The offer `leg`'s confirmed dialog left to the ACK its 2xx still awaits
-/// ([`OwedAnswer::InAck`]): the ACK owes its answer (RFC 3264 §4).
-pub(crate) fn offer_owed_in_ack(leg: &Leg) -> Option<&[u8]> {
-    let d = leg.dialogs.confirmed()?;
-    call::helpers::sent_exchange(d)?.awaited_ack_cseq?;
-    match d.owed_answer.as_ref()? {
-        OwedAnswer::InAck { offer, .. } => Some(offer),
-        _ => None,
+/// Note on `leg_id`'s confirmed dialog that `resp`, a 2xx to the INVITE
+/// this stack last sent there and no rule took, awaits this stack's ACK,
+/// owing the answer to the offer it made where that INVITE delayed it: the
+/// BYE that ends the dialog then leaves behind that ACK (RFC 3261
+/// §13.2.2.4, §15). Nothing where `resp` answers another INVITE, or a 2xx
+/// to that INVITE was taken already.
+pub fn owe_ack_of_untaken_2xx(call: &mut Call, leg_id: &str, resp: &SipResponse) {
+    let cseq = i64::from(resp.cseq().seq());
+    let Some(d) = call::helpers::find_leg(call, leg_id).and_then(|l| l.dialogs.confirmed()) else {
+        return;
+    };
+    let last_sent = d.sent_invite.as_ref().map(|r| r.outbound_cseq);
+    if last_sent != Some(cseq) || call::helpers::invite_taken(d) {
+        return;
     }
+    call::helpers::set_awaited_ack_cseq(call, leg_id, Some(cseq));
+    owe_answer_in_ack(call, leg_id, resp, cseq);
+}
+
+/// The offer `leg`'s confirmed dialog left to the ACK its 2xx still awaits
+/// ([`call::helpers::offer_owed_in_ack`]): the ACK owes its answer (RFC 3264
+/// §4).
+pub(crate) fn offer_owed_in_ack(leg: &Leg) -> Option<&[u8]> {
+    call::helpers::offer_owed_in_ack(leg.dialogs.confirmed()?)
 }
 
 /// [`bare_ack_owed`] for `leg_id` of `call`.

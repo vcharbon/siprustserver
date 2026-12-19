@@ -509,7 +509,7 @@ fn a_fork_not_in_force_that_the_relay_drops_charges_the_relay_nothing() {
 
 /// Fork B, displaced, still sends, and the relay forwards it to alice in
 /// place of fork A, silent: an element's copies are judged by their
-/// addresses (ADR-0079 §7), and side A toward alice is in force, so no one
+/// addresses (ADR-0082 §7), and side A toward alice is in force, so no one
 /// is charged.
 #[test]
 fn a_fork_not_in_force_that_the_relay_forwards_charges_no_one() {
@@ -735,7 +735,7 @@ fn fork_a_moved_in_force() -> Signalling {
 /// Fork A, in force for side B again, sends from 1000; the relay keeps all
 /// of it. The dialog attached toward alice is read from her leg alone,
 /// where relay-a2's `inactive` stays in force: the relay is charged
-/// nothing (ADR-0079's appendix, Limits).
+/// nothing (ADR-0082's appendix, Limits).
 #[test]
 fn on_the_callers_side_the_dialog_attached_is_read_from_that_leg_alone() {
     let report =

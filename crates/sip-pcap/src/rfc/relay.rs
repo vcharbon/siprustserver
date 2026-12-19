@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::doc::{FlowsDoc, MsgJson, Summary};
 
 use super::{endpoint_ip, Evidence, Hit, RfcRule};
+use rfc_rules::verdict::{AckBodyOnClosedRound, OfferLeftUnanswered, PayloadTypeRemapped};
 
 /// The rules a copy can relay onward ([`RfcRule::RELAYABLE`]).
 pub const RELAYABLE: &[RfcRule] = RfcRule::RELAYABLE;
@@ -220,16 +221,24 @@ fn same_description(a: &MsgJson, b: &MsgJson, judged_a: &Evidence, judged_b: &Ev
 fn same_judgement(a: &Evidence, b: &Evidence) -> bool {
     match (a, b) {
         (
-            Evidence::PayloadTypeRemapped { payload_types: pa, encodings: ea, .. },
-            Evidence::PayloadTypeRemapped { payload_types: pb, encodings: eb, .. },
+            Evidence::PayloadTypeRemapped(PayloadTypeRemapped {
+                payload_types: pa,
+                encodings: ea,
+                ..
+            }),
+            Evidence::PayloadTypeRemapped(PayloadTypeRemapped {
+                payload_types: pb,
+                encodings: eb,
+                ..
+            }),
         ) => pa == pb && ea == eb,
         (
-            Evidence::AckBodyOnClosedRound { streams: sa, .. },
-            Evidence::AckBodyOnClosedRound { streams: sb, .. },
+            Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound { streams: sa, .. }),
+            Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound { streams: sb, .. }),
         ) => sa == sb,
         (
-            Evidence::OfferLeftUnanswered { status: sa, .. },
-            Evidence::OfferLeftUnanswered { status: sb, .. },
+            Evidence::OfferLeftUnanswered(OfferLeftUnanswered { status: sa, .. }),
+            Evidence::OfferLeftUnanswered(OfferLeftUnanswered { status: sb, .. }),
         ) => sa == sb,
         _ => false,
     }

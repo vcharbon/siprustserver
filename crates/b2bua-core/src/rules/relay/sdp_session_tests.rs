@@ -2,13 +2,16 @@
 //! each named by the leg its author spoke on.
 
 use call::{Call, LegState};
+use sip_message::header::{HeaderValue, MediaType};
 use sip_message::parser::custom::CustomParser;
-use sip_message::{Method, SipMessage, SipParser};
+use sip_message::{
+    description_at, DescriptionAt, Method, SipMessage, SipParser, SipRequest, SipStr,
+};
 
-use super::{continue_on_leg, Author, Carried};
+use super::{continue_crossing, continue_on_leg, Answers, Author, Carried, Crossing, Leaving};
 use crate::config::{AsWritten, B2buaConfig, SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::initial_invite::build_initial_call;
-use crate::rules::relay::{adopt_confirmed_dialog, next_origin_in_dialog};
+use crate::rules::relay::{adopt_confirmed_dialog, next_origin_in_dialog, Rides};
 use crate::test_call::{invite, src};
 
 /// A service policy that re-serializes a peer's description once the call has
@@ -68,16 +71,10 @@ fn send_in(
     body: &str,
     form: SdpForm,
 ) -> String {
-    let out = continue_on_leg(
-        call,
-        to,
-        None,
-        author,
-        carried,
-        body.as_bytes().to_vec(),
-        Some(0..body.len()),
-        policy(form),
-    );
+    let crossing =
+        Crossing { dialog: None, author, authored_on: None, carried, answers: Answers::Nothing };
+    let at = Some(DescriptionAt::whole(body.len()));
+    let out = continue_crossing(call, to, crossing, body.as_bytes().to_vec(), at, policy(form));
     String::from_utf8(out).unwrap()
 }
 
@@ -86,8 +83,15 @@ fn send_in(
 fn in_f1(c: &mut Call, author: Author<'_>, carried: Carried, body: &str) -> String {
     let f1 = call::DialogId { our_tag: String::new(), peer_tag: "f1".into() };
     let body = body.as_bytes().to_vec();
-    let whole = Some(0..body.len());
-    let out = continue_on_leg(c, "b-1", Some(&f1), author, carried, body, whole, &AsWritten);
+    let whole = Some(DescriptionAt::whole(body.len()));
+    let crossing = Crossing {
+        dialog: Some(&f1),
+        author,
+        authored_on: None,
+        carried,
+        answers: Answers::Nothing,
+    };
+    let out = continue_crossing(c, "b-1", crossing, body, whole, &AsWritten);
     String::from_utf8(out).unwrap()
 }
 
@@ -142,9 +146,9 @@ fn another_leg_is_restated_whatever_its_session_id() {
     assert_eq!(o_line(&spliced), "o=- 0 1 IN IP4 192.0.2.2");
 }
 
-/// A plain relay stays byte-transparent: the dialog's author under its own
-/// identity leaves as written, a version that did not rise included (the
-/// author's own account of its session).
+/// A plain relay stays byte-transparent: the dialog's author continuing its
+/// own origin leaves as written, an unchanged description under the version
+/// it already stated included (RFC 3264 §8).
 #[test]
 fn the_dialogs_own_author_leaves_as_written() {
     let mut c = call();
@@ -157,11 +161,12 @@ fn the_dialogs_own_author_leaves_as_written() {
     );
     for body in [
         sdp("bob 202 2 IN IP4 192.0.2.2", 20002),
-        sdp("bob 202 2 IN IP4 192.0.2.2", 20004),
-        sdp("bob 202 3 IN IP4 192.0.2.2", 20006),
+        sdp("bob 202 2 IN IP4 192.0.2.2", 20002),
+        sdp("bob 202 3 IN IP4 192.0.2.2", 20004),
     ] {
         assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &body), body);
     }
+    assert!(!c.a_leg.sdp_session.restated);
 }
 
 /// The dialog's author under another identity (RFC 4566 §5.2: its username
@@ -228,28 +233,6 @@ fn a_failure_response_body_stays_outside_the_session() {
     assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &next), next);
 }
 
-/// With three parties sharing one sess-id, the far party's answer goes back
-/// in the order of the author restated toward the leg it came from — named by
-/// that leg, not guessed from the sess-id.
-#[test]
-fn the_answer_goes_back_through_the_leg_it_came_from() {
-    let mut c = call();
-    let av = "v=0\r\no=- 0 0 IN IP4 192.0.2.2\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\nm=video 20002 RTP/AVP 96\r\n";
-    send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, av);
-    send(&mut c, "b-3", Author::Leg("a"), Carried::Opening, &sdp("- 0 0 IN IP4 192.0.2.1", 10000));
-    let spliced = send(
-        &mut c,
-        "a",
-        Author::Leg("b-2"),
-        Carried::InDialog,
-        &sdp("- 0 0 IN IP4 192.0.2.3", 30000),
-    );
-    assert!(spliced.ends_with("m=audio 30000 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\n"), "{spliced}");
-    let answer = "v=0\r\no=- 0 0 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\n";
-    let to_author = send(&mut c, "b-2", Author::Leg("a"), Carried::InDialog, answer);
-    assert!(to_author.ends_with("m=audio 10002 RTP/AVP 0\r\n"), "{to_author}");
-}
-
 /// A stated version at the top of its range has no next one: the description
 /// leaves as written — opening the session anew where the stack had stated no
 /// version of its own, keeping the dialog's session where it had.
@@ -267,40 +250,20 @@ fn a_version_with_no_next_one_leaves_the_description_as_written() {
     }
 }
 
-/// The slot map of a restatement only reorders what goes back to the author
-/// it was made from: during a hold on a media server, the caller's own
-/// re-offer relayed to another leg leaves in the caller's order.
-#[test]
-fn the_slot_map_only_serves_the_restated_author() {
-    let mut c = call();
-    let av = "v=0\r\no=bob 202 1 IN IP4 192.0.2.2\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\nm=video 20002 RTP/AVP 96\r\n";
-    send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, av);
-    send(
-        &mut c,
-        "a",
-        Author::Leg("b-2"),
-        Carried::InDialog,
-        &sdp("media 404 1 IN IP4 192.0.2.4", 40000),
-    );
-    let alice = "v=0\r\no=alice 101 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\n";
-    send(&mut c, "b-1", Author::Leg("a"), Carried::Opening, alice);
-    assert_eq!(
-        send(&mut c, "b-1", Author::Leg("a"), Carried::InDialog, alice),
-        alice,
-        "to Bob: as written"
-    );
-    assert!(
-        send(&mut c, "b-2", Author::Leg("a"), Carried::InDialog, alice)
-            .ends_with("m=audio 10002 RTP/AVP 0\r\n"),
-        "to the media server: its one stream"
-    );
-}
-
 /// The peer of `leg` sends a `method` request, with or without a
-/// description, as the router receives it.
+/// description, as the router receives it on the dialog the gate resolves it
+/// to: our tag `b`, the peer's `a`.
 fn peer_sends(call: &mut Call, leg: &str, method: &str, with_sdp: bool) {
     let body = if with_sdp { sdp("x 1 1 IN IP4 192.0.2.9", 1) } else { String::new() };
-    let content_type = if with_sdp { "Content-Type: application/sdp\r\n" } else { "" };
+    let req = peer_request(method, &body);
+    let source = call::DialogId { our_tag: "b".into(), peer_tag: "a".into() };
+    super::note_request(call, leg, &req, Some(&source));
+}
+
+/// A `method` request of the peer's inside its dialog, carrying `body` as its
+/// session description where it is not empty.
+fn peer_request(method: &str, body: &str) -> SipRequest {
+    let content_type = if body.is_empty() { "" } else { "Content-Type: application/sdp\r\n" };
     let raw = format!(
         "{method} sip:b2bua@192.0.2.100 SIP/2.0\r\nContact: <sip:fixture@192.0.2.99>\r\n\
          Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-{method}\r\n\
@@ -312,9 +275,7 @@ fn peer_sends(call: &mut Call, leg: &str, method: &str, with_sdp: bool) {
     let SipMessage::Request(req) = CustomParser::new().parse(raw.as_bytes()).unwrap() else {
         panic!("a request")
     };
-    // The dialog the gate resolves the request to: our tag `b`, the peer's `a`.
-    let source = call::DialogId { our_tag: "b".into(), peer_tag: "a".into() };
-    super::note_request(call, leg, &req, Some(&source));
+    req
 }
 
 /// The peer of `leg` sends a `method` request this stack relays: received as
@@ -352,6 +313,52 @@ fn peer_relays(call: &mut Call, leg: &str, method: &str, with_sdp: bool) {
 /// description.
 fn peer_offers(call: &mut Call, leg: &str, method: Method) {
     peer_sends(call, leg, method.as_str(), true);
+}
+
+/// The offer version that no other leg received after this stack gave its
+/// own 200, `leaving` as its body, to the `method` request carrying
+/// `alice 1 5`, sent by the peer of `a`.
+fn absorbed_by_own_response(method: &str, leaving: Leaving) -> Option<String> {
+    let mut c = call();
+    let request = peer_request(method, &sdp("alice 1 5 IN IP4 192.0.2.1", 10000));
+    let rides = Rides::OwnResponse { request: &request, status: 200 };
+    continue_on_leg(&mut c, "a", None, Author::Stack, rides, leaving, &AsWritten);
+    c.a_leg.sdp_facts.absorbed_origin
+}
+
+/// This stack's own 200 to the peer's UPDATE describing its answer, or to a
+/// PRACK naming no provisional that carried an offer of this stack's,
+/// describing nothing, answers the request's offer, which then reaches no
+/// other leg (RFC 3311 §5.2, RFC 3262 §5).
+#[test]
+fn an_own_response_absorbs_an_update_or_prack_offer() {
+    let answer = Leaving::description(sdp("b2bua 7 7 IN IP4 192.0.2.9", 0).into_bytes());
+    let bare = Leaving { body: Vec::new(), content_type: None, headers: Vec::new() };
+    for (method, leaving) in [("UPDATE", answer), ("PRACK", bare)] {
+        let absorbed = absorbed_by_own_response(method, leaving);
+        assert_eq!(absorbed.as_deref(), Some("alice 1 5 IN IP4 192.0.2.1"), "{method}");
+    }
+}
+
+/// This stack's own 200 to the peer's PRACK offering audio and video, its
+/// answer describing audio alone, answers that offer: it leaves with the
+/// offer's two m-lines, the video rejected at port 0 (RFC 3262 §5, RFC 3264
+/// §6).
+#[test]
+fn an_own_answer_to_a_prack_offer_is_laid_on_that_offer() {
+    let mut c = call();
+    let offer = sdp("alice 1 5 IN IP4 192.0.2.1", 10000) + "m=video 10002 RTP/AVP 96\r\n";
+    let request = peer_request("PRACK", &offer);
+    let answer = Leaving::description(sdp("b2bua 7 7 IN IP4 192.0.2.9", 20000).into_bytes());
+    let rides = Rides::OwnResponse { request: &request, status: 200 };
+    let out = continue_on_leg(&mut c, "a", None, Author::Stack, rides, answer, &AsWritten);
+    let m_lines: Vec<_> = std::str::from_utf8(&out.body)
+        .unwrap()
+        .split("\r\n")
+        .filter(|l| l.starts_with("m="))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(m_lines, ["m=audio 20000 RTP/AVP 0", "m=video 0 RTP/AVP 96"]);
 }
 
 /// A splice of `b-2` onto `a`, the dialog carrying `b-1`'s session.
@@ -530,9 +537,9 @@ fn an_update_before_the_prack_opens_an_exchange() {
 fn an_update_inside_the_peers_open_offer_invite_opens_no_exchange() {
     let mut c = spliced();
     peer_relays(&mut c, "a", "INVITE", true);
-    let opened = c.a_leg.sdp_session.exchanges_opened;
+    let opened = c.a_leg.sdp_facts.exchanges_opened;
     peer_sends(&mut c, "a", "UPDATE", true);
-    assert_eq!(c.a_leg.sdp_session.exchanges_opened, opened);
+    assert_eq!(c.a_leg.sdp_facts.exchanges_opened, opened);
 }
 
 /// Once a reliable provisional shown on the peer's face carried the answer to
@@ -548,9 +555,9 @@ fn an_update_after_a_reliable_answer_to_the_peers_invite_opens_an_exchange() {
     shown.responder_sdp = true;
     shown.shown.as_mut().expect("shown").carried_sdp = true;
     c.provisionals.push(shown);
-    let opened = c.a_leg.sdp_session.exchanges_opened;
+    let opened = c.a_leg.sdp_facts.exchanges_opened;
     peer_sends(&mut c, "a", "UPDATE", true);
-    assert_eq!(c.a_leg.sdp_session.exchanges_opened, opened + 1);
+    assert_eq!(c.a_leg.sdp_facts.exchanges_opened, opened + 1);
 }
 
 /// A second UPDATE offer of the peer while its first is pending (RFC 3311
@@ -559,9 +566,9 @@ fn an_update_after_a_reliable_answer_to_the_peers_invite_opens_an_exchange() {
 fn an_update_inside_the_peers_open_update_opens_no_exchange() {
     let mut c = spliced();
     peer_relays(&mut c, "a", "UPDATE", true);
-    let opened = c.a_leg.sdp_session.exchanges_opened;
+    let opened = c.a_leg.sdp_facts.exchanges_opened;
     peer_sends(&mut c, "a", "UPDATE", true);
-    assert_eq!(c.a_leg.sdp_session.exchanges_opened, opened);
+    assert_eq!(c.a_leg.sdp_facts.exchanges_opened, opened);
 }
 
 /// The final to the peer's re-INVITE repeating the description the author
@@ -708,6 +715,9 @@ fn a_confirmed_dialog_restates_a_stack_description_at_the_next_version() {
     assert!(out.ends_with("m=audio 10000 RTP/AVP 0\r\nm=video 0 RTP/AVP 96\r\n"), "{out}");
 }
 
+#[path = "sdp_session_break_tests.rs"]
+mod breaks;
+
 #[path = "sdp_session_caller_tests.rs"]
 mod caller;
 
@@ -716,3 +726,9 @@ mod composed;
 
 #[path = "sdp_session_form_tests.rs"]
 mod form;
+
+#[path = "sdp_session_order_tests.rs"]
+mod order;
+
+#[path = "sdp_session_framed_tests.rs"]
+mod framed;

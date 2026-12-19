@@ -64,6 +64,16 @@ impl MediaType {
         self.type_name().eq_ignore_ascii_case("multipart")
     }
 
+    /// Whether the Content-Type value `text` names a `multipart/…` type, its
+    /// `m-type` read without reading the rest ([`is_multipart`](Self::is_multipart)
+    /// of what [`HeaderValue::parse`] reads).
+    pub(crate) fn states_multipart(text: &str) -> bool {
+        let bytes = text.as_bytes();
+        let start = skip_ws(bytes, 0);
+        let end = token_end(bytes, start);
+        text.get(start..end).is_some_and(|m_type| m_type.eq_ignore_ascii_case("multipart"))
+    }
+
     pub fn params(&self) -> &Params {
         &self.params
     }
@@ -154,6 +164,17 @@ mod tests {
         assert!(parse("Multipart/Related").unwrap().is_multipart());
         assert!(!parse("application/sdp").unwrap().is_multipart());
         assert!(!parse("multipartx/mixed").unwrap().is_multipart());
+    }
+
+    /// The peek reads the `m-type` as the reader does, SWS and case aside.
+    #[test]
+    fn the_multipart_peek_reads_the_m_type_alone() {
+        for multipart in ["multipart/mixed", " Multipart / alternative;boundary=b", "multipart"] {
+            assert!(MediaType::states_multipart(multipart), "{multipart}");
+        }
+        for other in ["multipartx/mixed", "application/sdp", "", "/multipart", "x multipart/a"] {
+            assert!(!MediaType::states_multipart(other), "{other}");
+        }
     }
 
     /// RFC 3261 §25.1: `SLASH = SWS "/" SWS`, so the spaces are no part of

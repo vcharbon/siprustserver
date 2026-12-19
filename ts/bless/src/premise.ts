@@ -5,8 +5,7 @@
  * `blessing`: a run the interpreter failed ONLY on datagrams the flow did not
  * claim (`unmatched-datagram`, `unexpected-datagram`, `datagram-after-flow` —
  * one shape under three failure kinds), on a 100 an INVITE final stood in for
- * (`trying-omitted`), on expects that timed out, on a header check, or on a
- * `must_fail` declaration the run never reached ({@link neverReached}), every
+ * (`trying-omitted`), on expects that timed out, or on a header check, every
  * refusal answered by a shape record at its own step, every absence by the
  * confrontation's own `missing-message` shape at that step, every omission
  * by its own `trying-omitted` shape there and every failed header check by
@@ -35,36 +34,16 @@ const MISSING_SHAPE = "missing-message"
 const OMITTED_SHAPE = "trying-omitted"
 
 /**
- * A `must_fail` declaration the run could not have produced: its anchor is a
- * step the run ABANDONED before reaching, so the declaration was never testable
- * and the divergence that stopped the run is what decides the cell.
+ * The named rules covering every refused datagram and every absence, or
+ * `undefined` where the run is not within what the lane's lists accept.
  *
- * The ANCHOR is the whole of it. A declaration whose anchor ran and drew nothing
- * states this platform's wire behaviour, and no reading of the other failures
- * forgives that; only the verdict's own `abandoned.pending` — the steps the run
- * never reached — tells the two apart.
- */
-const neverReached = (
-  failure: Bundle.Failure,
-  abandoned: Bundle.Abandoned | undefined
-): boolean =>
-  failure.failure === "declared-failure-not-produced" &&
-  (abandoned?.pending ?? []).includes(failure.step)
-
-/**
- * The named rules covering every refused datagram and every absence, beside any
- * declaration the run never reached, or `undefined` where the run is not within
- * what the lane's lists accept.
- *
- * An untestable declaration is forgiven BESIDE a divergence a rule names, never
- * on its own: a bless with nothing to name answers nothing. An absence is
- * answered by the missing message ITSELF at its own step, and an omitted 100 by
- * the omission record at its own step, never by whatever else that step recorded.
+ * A bless with nothing to name answers nothing. An absence is answered by the
+ * missing message ITSELF at its own step, and an omitted 100 by the omission
+ * record at its own step, never by whatever else that step recorded.
  */
 export const blessing = (
   failures: ReadonlyArray<Bundle.Failure>,
-  records: ReadonlyArray<Confrontation.ConfrontationRecord>,
-  abandoned?: Bundle.Abandoned
+  records: ReadonlyArray<Confrontation.ConfrontationRecord>
 ): ReadonlyArray<string> | undefined => {
   const refusals = failures.filter(
     (f) =>
@@ -75,9 +54,8 @@ export const blessing = (
   const absences = failures.filter((f) => f.failure === "expect-timed-out")
   const omissions = failures.filter((f) => f.failure === "trying-omitted")
   const checks = failures.flatMap((f) => (f.failure === "check-failed" ? [checkedHeaderOf(f)] : []))
-  const untestable = failures.filter((f) => neverReached(f, abandoned))
-  if (untestable.length === failures.length) return undefined
-  if (refusals.length + absences.length + omissions.length + checks.length + untestable.length !== failures.length) {
+  if (failures.length === 0) return undefined
+  if (refusals.length + absences.length + omissions.length + checks.length !== failures.length) {
     return undefined
   }
   const checkRecords = checks.map((check) =>
@@ -127,7 +105,7 @@ export const auditFindings = (
   rfc: RfcInherit.Ruling = RfcInherit.NOTHING
 ): ReadonlyArray<BlessAudit.AuditRecord> => {
   const findings: Array<BlessAudit.AuditRecord> = []
-  const rules = blessing(outcome.verdict.failures ?? [], records, outcome.verdict.abandoned)
+  const rules = blessing(outcome.verdict.failures ?? [], records)
   if (rules !== undefined) {
     findings.push({
       finding: "bless-fires-on-a-green-cell",

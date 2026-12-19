@@ -21,6 +21,7 @@ mod prack;
 mod proxy;
 mod register;
 mod reinvite;
+mod relayed_plan;
 mod retransmit;
 mod via;
 mod wellformed;

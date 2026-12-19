@@ -17,6 +17,8 @@
 //! - `request_record` — the non-INVITE request records: written as a request
 //!   leaves or is held, settled by its final, timeout, deadline or a
 //!   service's answer (ADR-0055 §2)
+//! - `resend_overtaken` — this stack's own request refused 500 behind a later
+//!   request of its dialog, sent once more (ADR-0073)
 //! - `settle` — the one settle entry: what a leg's end, the call's release
 //!   or its termination answers, at its listed triggers (ADR-0055 §2)
 //! - `dialog_track` — early-dialog tracking, 2xx confirmation, the a-dialog
@@ -41,6 +43,8 @@
 //! - `reinvite_cancel` — the transaction-scoped CANCEL of a relayed re-INVITE
 //! - `select` — shared leg/dialog selection views
 //! - `straggler` — the ACK and BYE a fork straggler's 2xx draws
+//! - `target_refresh` — the remote target a re-INVITE or an UPDATE moves,
+//!   taken as its answer arrives or leaves
 
 mod ack_leg;
 mod authored_final;
@@ -59,12 +63,14 @@ mod prack;
 mod provisional_arrival;
 mod record_write;
 mod reinvite_cancel;
+mod reinvite_retry;
 mod relay_pending_response;
 mod relay_request;
 mod relay_response;
 mod relayed_teardown;
 mod request_record;
 mod request_to_leg_method;
+mod resend_overtaken;
 mod respond;
 mod retire;
 mod select;
@@ -73,6 +79,7 @@ mod show_provisional;
 mod snapshot_answer;
 mod straggler;
 mod subscription;
+pub(crate) mod target_refresh;
 mod teardown;
 mod unrelayed;
 

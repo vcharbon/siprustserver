@@ -99,98 +99,17 @@ fn request_uri_reads_the_second_request_line_token() {
 }
 
 /// Assemble a request with the given request-line method token and extra
-/// header lines (fixture only — the classifier under test never allocates).
+/// header lines.
 fn req(method: &str, headers: &str) -> Vec<u8> {
     format!(
         "{method} sip:bob@10.0.0.2:5070 SIP/2.0\r\n\
-Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-shed\r\n\
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-req\r\n\
 From: <sip:alice@example.com>;tag=a1\r\n\
-{headers}Call-ID: shed@10.0.0.1\r\n\
+{headers}Call-ID: req@10.0.0.1\r\n\
 CSeq: 1 {method}\r\n\
 Content-Length: 0\r\n\r\n"
     )
     .into_bytes()
-}
-
-#[test]
-fn new_invite_is_sheddable() {
-    assert!(is_sheddable_new_invite(&req("INVITE", "To: <sip:bob@example.com>\r\n")));
-}
-
-#[test]
-fn to_tag_marks_in_dialog_and_admits() {
-    assert!(!is_sheddable_new_invite(&req("INVITE", "To: <sip:bob@example.com>;tag=b2\r\n")));
-}
-
-#[test]
-fn to_header_name_casing_and_compact_form_are_recognised() {
-    for tagless in ["TO: <sip:bob@h>\r\n", "to: <sip:bob@h>\r\n", "t: <sip:bob@h>\r\n"] {
-        assert!(is_sheddable_new_invite(&req("INVITE", tagless)), "{tagless:?}");
-    }
-    for tagged in ["TO: <sip:bob@h>;TAG=B2\r\n", "t: <sip:bob@h>;tag=b2\r\n"] {
-        assert!(!is_sheddable_new_invite(&req("INVITE", tagged)), "{tagged:?}");
-    }
-}
-
-#[test]
-fn non_invite_methods_are_admitted() {
-    for m in ["ACK", "BYE", "CANCEL", "OPTIONS", "REGISTER"] {
-        assert!(
-            !is_sheddable_new_invite(&req(m, "To: <sip:bob@example.com>\r\n")),
-            "{m} must be admitted"
-        );
-    }
-}
-
-#[test]
-fn responses_are_admitted() {
-    assert!(!is_sheddable_new_invite(
-        b"SIP/2.0 200 OK\r\nTo: <sip:bob@h>\r\nCSeq: 1 INVITE\r\n\r\n"
-    ));
-    assert!(!is_sheddable_new_invite(b"SIP/2.0 180 Ringing\r\nTo: <sip:bob@h>\r\n\r\n"));
-}
-
-#[test]
-fn emergency_invites_are_admitted() {
-    // Each canonical r-value, mixed case, and a comma-separated list.
-    for rph in ["esnet.0", "wps.0", "q735.0", "ESNET.0", "Wps.0", "dsn.flash, q735.0"] {
-        let raw = req("INVITE", &format!("To: <sip:bob@h>\r\nResource-Priority: {rph}\r\n"));
-        assert!(!is_sheddable_new_invite(&raw), "{rph:?} must be admitted");
-    }
-    // Case-insensitive header name.
-    assert!(!is_sheddable_new_invite(&req(
-        "INVITE",
-        "To: <sip:bob@h>\r\nRESOURCE-PRIORITY: esnet.0\r\n"
-    )));
-    // Any of multiple Resource-Priority headers flags.
-    assert!(!is_sheddable_new_invite(&req(
-        "INVITE",
-        "To: <sip:bob@h>\r\nResource-Priority: dsn.flash\r\nResource-Priority: wps.0\r\n"
-    )));
-}
-
-#[test]
-fn non_emergency_resource_priority_stays_sheddable() {
-    // r-values compare whole (comma-split, trimmed) — mirrors
-    // `crate::emergency`: `dsn.flash` and the embedded `esnet.01` are not
-    // emergency, so the new INVITE remains sheddable.
-    for rph in ["dsn.flash", "esnet.01"] {
-        let raw = req("INVITE", &format!("To: <sip:bob@h>\r\nResource-Priority: {rph}\r\n"));
-        assert!(is_sheddable_new_invite(&raw), "{rph:?} is not emergency");
-    }
-}
-
-#[test]
-fn truncated_and_garbage_datagrams_are_admitted() {
-    for raw in [
-        &b""[..],
-        &b"INVITE"[..],
-        &b"INVITE sip:bob@h SIP/2.0\r\nVia: SIP/2.0/UDP x\r\n\r\n"[..], // no To at all
-        &b"invite sip:bob@h SIP/2.0\r\nTo: <sip:bob@h>\r\n\r\n"[..],    // method case-sensitive
-        &b"\x00\x01\x02 garbage \xff\xfe"[..],
-    ] {
-        assert!(!is_sheddable_new_invite(raw), "{raw:?} must be admitted");
-    }
 }
 
 #[test]
@@ -268,6 +187,20 @@ fn header_values_reads_the_compact_spelling_too() {
         header_values(raw, "contact"),
         vec!["<sip:a@1>".to_string(), "<sip:a@2>".to_string()],
     );
+}
+
+/// Every row past the start line, in wire order: a compact name expanded, a
+/// sender's spelling kept, a folded row read as one, the body never scanned.
+#[test]
+fn header_rows_reads_every_row_past_the_start_line() {
+    let raw = b"INVITE sip:bob@h SIP/2.0\r\n\
+                    CALL-ID: c1\r\n\
+                    m: <sip:a@2>\r\n\
+                    Subject: one\r\n two\r\n\
+                    no colon here\r\n\r\nX-Body: b\r\n";
+    let rows = header_rows(raw);
+    let rows: Vec<(&str, &str)> = rows.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    assert_eq!(rows, [("CALL-ID", "c1"), ("Contact", "<sip:a@2>"), ("Subject", "one two")]);
 }
 
 #[test]
@@ -575,4 +508,44 @@ From: <sip:b@h>;tag=fb\r\nTo: <sip:a@h>;tag=ta\r\nCall-ID: c1\r\nCSeq: 5 CANCEL\
     let r = response_to(in_dialog, 200, "OK", "t9").unwrap();
     assert_eq!(identity(&r).to_tag, Some("ta"), "the dialog's tag stands");
     assert!(response_to(&r, 200, "OK", "t9").is_none(), "a response draws none");
+}
+
+/// A header block folded and spaced as RFC 3261 §7.3.1 and §25.1 allow reads
+/// as its tidy form: the fold is one SP, and `SEMI` and `EQUAL` take
+/// whitespace around them.
+#[test]
+fn a_folded_and_spaced_head_reads_as_its_tidy_form() {
+    let raw = b"INVITE sip:bob@h SIP/2.0\r\n\
+Via \t:  SIP/2.0/UDP h:5060 \r\n\t; branch = z9hG4bK-1 \r\n\t; rport\r\n\
+From:  \"a;tag=no\" <sip:alice@h;transport=udp> \r\n\t; tag = t1\r\n\
+To: <sip:bob@h>\r\n\
+Call-ID: c1@h\r\n\
+CSeq :\t1 INVITE\r\n\
+Supported: 100rel\r\n\
+Supported: timer\r\n\r\nv=0\r\n";
+    assert_eq!(via_branch(raw).as_deref(), Some("z9hG4bK-1"));
+    assert_eq!(via_branches(raw), vec!["z9hG4bK-1".to_string()]);
+    assert_eq!(from_tag(raw), "t1");
+    assert_eq!(to_tag(raw), "");
+    assert_eq!(call_id(raw).as_deref(), Some("c1@h"));
+    assert_eq!(cseq_number(raw), Some(1));
+    assert_eq!(cseq_method_token(raw).as_deref(), Some("INVITE"));
+    assert_eq!(header_values(raw, "supported"), vec!["100rel".to_string(), "timer".to_string()]);
+}
+
+/// A datagram's identity reads through folded rows: the top Via's branch on
+/// its continuation line, the From and To tags past spaced parameters.
+#[test]
+fn an_identity_reads_through_folded_rows() {
+    let raw = b"SIP/2.0 180 Ringing\r\n\
+Via \t:  SIP/2.0/UDP h:5060 \r\n\t; branch = z9hG4bK-1 \r\n\t; rport\r\n\
+To: <sip:bob@h> \r\n\t; tag = b1\r\n\
+Call-ID:\r\n c1@h\r\n\
+CSeq :\t7\r\n INVITE\r\n\r\nv=0\r\n";
+    let id = identity(raw);
+    assert_eq!(id.status, Some(180));
+    assert_eq!(id.branch, Some("z9hG4bK-1"));
+    assert_eq!(id.to_tag, Some("b1"));
+    assert_eq!(id.call_id, Some("c1@h"));
+    assert_eq!((id.cseq, id.cseq_method), (Some(7), Some("INVITE")));
 }

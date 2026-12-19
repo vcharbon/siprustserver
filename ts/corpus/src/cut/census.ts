@@ -3,7 +3,7 @@
  * (`<YYYY-MM-DD>[a-z].census.json`) in the census root (`Roots`).
  *
  * The census is working data the host holds, not a file a tree commits, and it
- * decides documents: every census-charged capture's must-fail steps come from
+ * decides documents: every census-charged capture's `rfc_violations` come from
  * it. A cut that read none would state a different document for each of those
  * captures, and the store would book the moves as the code's — so a cut with
  * no run to read is refused, never shrugged. A run that swept only some of the
@@ -131,7 +131,7 @@ export const refusal = Effect.fn("Census.refusal")(function*(paths: Paths) {
   const fs = yield* FileSystem.FileSystem
   const file = yield* latest(paths.census)
   if (file === undefined) {
-    return `no census run at ${paths.census} — the cut declares its must-fail steps from the latest ` +
+    return `no census run at ${paths.census} — the cut states its source violations from the latest ` +
       "dated <date>.census.json there, and without one it would state a different document for " +
       "every census-charged capture"
   }

@@ -1,4 +1,4 @@
-//! A layer spawned on two homes, two local addresses (ADR-0076), over the
+//! A layer spawned on two homes, two local addresses (ADR-0079), over the
 //! recorded fabric and its RFC gate. A server transaction answers from the
 //! home its request arrived on; a client transaction sends, retransmits,
 //! cancels and ACKs from the home its request was sent on; a response that

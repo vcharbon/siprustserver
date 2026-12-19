@@ -6,9 +6,9 @@
 # loopback at ports the OS places. The dialplan keeps the dialled number in
 # the request it sends the called endpoint, so the lane ties each arrival to
 # its cell by that number and the two calls run at once. The lane names no
-# runner part: the rig
-# reads no gauge and no call record of the system, and each call is judged
-# by what its endpoints saw and heard. FreeSWITCH sends the RTP it relays
+# runner part: the rig reads no gauge and no call record of the system, which
+# the lane states as the checks it does not make (`[not_checked]`), and each
+# call is judged by what its endpoints saw and heard. FreeSWITCH sends the RTP it relays
 # under numbering of its own, so the lane has its media judged by the audio
 # each listener plays out. The `container` part names the
 # container whose log the `container-log` collector attaches to each cell.
@@ -52,6 +52,10 @@ transit_ms = 1
 concurrency = 2
 starts_per_second = 5
 timing_tolerance_ms = 250
+
+[not_checked]
+call-records = "the rig reads no call record of this system"
+cleanup = "the rig reads no gauge of this system"
 
 [parts]
 container = "freeswitch"

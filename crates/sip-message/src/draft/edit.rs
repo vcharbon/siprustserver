@@ -16,6 +16,8 @@ use crate::header::{
     SingleHeader, Via,
 };
 use crate::header_table::HeaderTable;
+use crate::multipart::coding;
+use crate::parser::custom::body_type::typed_body_refusal;
 use crate::sip_str::{SharedText, SipStr};
 use crate::types::SipHeader;
 use crate::write_check::WriteRefusal;
@@ -41,6 +43,10 @@ pub enum IncompleteDraft {
     /// A single-valued header (`header::SINGLE_VALUED`) is on two lines
     /// (RFC 3261 §7.3.1).
     Repeated(HeaderName),
+    /// The body does not read as the lines describing it say: a coding the
+    /// stack does not decode, or a `multipart/…` body that does not read
+    /// (RFC 2045, RFC 2046 §5.1, RFC 3261 §8.2.3).
+    UnreadableBody(SipParseError),
 }
 
 impl std::fmt::Display for IncompleteDraft {
@@ -57,6 +63,9 @@ impl std::fmt::Display for IncompleteDraft {
             IncompleteDraft::Unwritable(e) => write!(f, "draft line is unwritable: {e}"),
             IncompleteDraft::Repeated(name) => {
                 write!(f, "draft carries {name} twice (RFC 3261 §7.3.1 — one value)")
+            }
+            IncompleteDraft::UnreadableBody(e) => {
+                write!(f, "draft body is unreadable: {}", e.reason)
             }
         }
     }
@@ -328,7 +337,8 @@ impl<S: StartKind> Draft<S> {
 
     /// The message. Fails only when a mandatory header is absent, when a
     /// header present on the draft cannot be read as the value its name
-    /// promises, or when a line cannot be written whole.
+    /// promises, when a line cannot be written whole, or when the body does
+    /// not read as its type says.
     pub fn freeze(self) -> Result<S::Message, IncompleteDraft> {
         self.complete()?.rendered()
     }
@@ -337,14 +347,15 @@ impl<S: StartKind> Draft<S> {
     /// keeps the header lines the peer sent, so the mandatory set of a message
     /// this stack mints is not asked of it, and its body is the one received.
     /// Fails, as [`freeze`](Self::freeze), on a header that cannot be read
-    /// as its name promises or a line that cannot be written whole.
+    /// as its name promises, a line that cannot be written whole or a body
+    /// that does not read as its type says.
     pub(crate) fn refreeze_received(self) -> Result<S::Message, IncompleteDraft> {
         self.rendered()
     }
 
     /// The single render of a draft and the typed message read back from it.
     fn rendered(self) -> Result<S::Message, IncompleteDraft> {
-        let draft = self.one_line_each()?;
+        let draft = self.one_line_each()?.readable_body()?;
         let rendered = render::<S>(&draft.start, &draft.entries, &draft.body);
         if let Some(refusal) = rendered.refusal {
             return Err(IncompleteDraft::Unwritable(refusal));
@@ -376,7 +387,7 @@ impl<S: StartKind> Draft<S> {
     /// [`freeze`](Self::freeze), without assembling the typed message a relay
     /// never reads. Byte-identical to `freeze()?.raw`.
     pub fn freeze_bytes(self) -> Result<Bytes, IncompleteDraft> {
-        let draft = self.complete()?.one_line_each()?;
+        let draft = self.complete()?.one_line_each()?.readable_body()?;
         render_bytes::<S>(&draft.start, &draft.entries, &draft.body)
             .map(Bytes::from)
             .map_err(IncompleteDraft::Unwritable)
@@ -399,6 +410,43 @@ impl<S: StartKind> Draft<S> {
     fn one_line_each(self) -> Result<Self, IncompleteDraft> {
         match repeated_single(&self.entries) {
             Some(name) => Err(IncompleteDraft::Repeated(name)),
+            None => Ok(self),
+        }
+    }
+
+    /// This draft, refused when its body does not read as the lines
+    /// describing it say: the reading the ingress of a next hop runs
+    /// ([`typed_body_refusal`]). A type that does not read is the header
+    /// check's to refuse. A body stating no coding and no `multipart/…` type
+    /// has nothing that reading refuses, and is passed unread.
+    fn readable_body(self) -> Result<Self, IncompleteDraft> {
+        let coded = |e: &Entry| {
+            e.is(&HeaderName::ContentEncoding) || e.is(&HeaderName::ContentTransferEncoding)
+        };
+        let Some(typed) = self.entries.iter().find(|e| e.is(&HeaderName::ContentType)) else {
+            return Ok(self);
+        };
+        let multipart = match typed.typed_as::<MediaType>() {
+            Some(media) => media.is_multipart(),
+            None => MediaType::states_multipart(&typed.text()),
+        };
+        if self.body.is_empty() || !(multipart || self.entries.iter().any(coded)) {
+            return Ok(self);
+        }
+        let Some(Ok(media)) = self.header::<MediaType>() else { return Ok(self) };
+        let first = |name: &HeaderName| self.entries.iter().find(|e| e.is(name)).map(Entry::text);
+        let codings: Vec<SipStr> = (self.entries.iter())
+            .filter(|entry| entry.is(&HeaderName::ContentEncoding))
+            .map(Entry::text)
+            .collect();
+        let coded = coding::body_coding(
+            &media,
+            first(&HeaderName::ContentDisposition).as_deref(),
+            codings.iter().map(SipStr::as_str),
+            first(&HeaderName::ContentTransferEncoding).as_deref(),
+        );
+        match typed_body_refusal(&media, coded, &self.body) {
+            Some(refusal) => Err(IncompleteDraft::UnreadableBody(refusal)),
             None => Ok(self),
         }
     }

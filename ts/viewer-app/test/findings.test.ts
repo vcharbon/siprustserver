@@ -1,8 +1,9 @@
 /**
  * The ladder marks: a verdict's rulings by step, and the body rows no rule
  * accepts, the session description's included, as a `bad-body` failure on their own step, the row's
- * signature and its first differing line in the hover. An accepted row and a
- * row of another kind mark nothing.
+ * signature and its first differing line in the hover; the header rows no
+ * rule accepts and no declaration answers as a `bad-header` one. An accepted
+ * or declared row and a shape row mark nothing.
  */
 import { describe, expect, it } from "vitest"
 import { findingsByStep } from "../src/findings.ts"
@@ -64,10 +65,18 @@ describe("findingsByStep", () => {
       .toBe("body:text/plain:initial-invite: line endings differ (CRLF → LF)")
   })
 
-  it("marks nothing for an accepted row, a row of another kind, or a row with no step", () => {
+  it("marks a header row no rule accepts and no declaration answers on its step as bad-header", () => {
+    const lost = row({ step: "s5", kind: "header", signature: "header:x-route-tag:response:404:INVITE", captured: ["a"], replayed: [] })
+    expect(findingsByStep(ok, [lost]).get("s5")).toEqual([
+      { tone: "failure", tag: "bad-header", detail: "header:x-route-tag:response:404:INVITE: a → (none)" }
+    ])
+  })
+
+  it("marks nothing for an accepted or declared row, a shape row, or a row with no step", () => {
     const found = findingsByStep(ok, [
       row({ class: "accepted", rule: "sdp-origin-stack-owned" }),
-      row({ kind: "header", signature: "header:allow:initial-invite" }),
+      row({ kind: "header", signature: "header:allow:initial-invite", class: "declared" }),
+      row({ kind: "shape", signature: "shape:x" }),
       row({ step: "" })
     ])
     expect(found.size).toBe(0)

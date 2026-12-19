@@ -6,6 +6,21 @@ import { describe, expect, it } from "vitest"
 import { Wire } from "@sip/contracts"
 import { bodyBytesOf, canonicalName, headersInOrder, identityNameAddr, sameHeader } from "../src/wire.js"
 
+describe("a header name's compact form", () => {
+  it("resolves to the name its RFC defines it for", () => {
+    const forms: ReadonlyArray<readonly [string, string]> = [
+      ["k", "supported"],
+      ["u", "allow-events"],
+      ["y", "identity"],
+      ["a", "accept-contact"],
+      ["j", "reject-contact"],
+      ["d", "request-disposition"],
+      ["U ", "allow-events"]
+    ]
+    for (const [compact, name] of forms) expect(canonicalName(compact), compact).toBe(name)
+  })
+})
+
 describe("a From/To value as a dialog identity", () => {
   it("drops the tag and keeps every other header parameter in order", () => {
     expect(identityNameAddr("\"A\" <sip:+15556000001@h;user=phone>;x-param=1;tag=t1;x=y")).toBe(

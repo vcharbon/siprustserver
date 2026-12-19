@@ -299,7 +299,7 @@ backups serve too.
    it current on any worker. Keep it on each worker while a call can pin it. A worker that
    serves a call whose generation it does not hold ends the call cleanly, in every tier. It
    does not continue the call. The counter `b2bua_config_generation_missing_total` counts these
-   calls (ADR-0073 §6).
+   calls (ADR-0076 §6).
 
 ## Settings
 

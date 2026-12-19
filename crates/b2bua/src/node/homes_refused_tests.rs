@@ -1,5 +1,5 @@
 //! A worker of several homes is refused before anything is spawned: with
-//! replication wired, since a seed names no home (ADR-0077), with an endpoint
+//! replication wired, since a seed names no home (ADR-0080), with an endpoint
 //! bound elsewhere than its home, and on one endpoint.
 
 use std::net::SocketAddr;

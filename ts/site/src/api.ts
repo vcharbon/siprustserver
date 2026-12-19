@@ -194,7 +194,9 @@ const TriageMainError = Schema.Struct({
   expected: Schema.NullOr(Schema.String),
   detail: Schema.String,
   /** The call's source fault, beside the SUT's failure; absent where it has none. */
-  source: Schema.optionalKey(TriageSourceFault)
+  source: Schema.optionalKey(TriageSourceFault),
+  /** Every header the detail lists a failure of, canonical; absent where it lists none. */
+  headers: Schema.optionalKey(Schema.Array(Schema.String))
 })
 
 /**
@@ -266,6 +268,8 @@ const TriageFacets = Schema.Struct({
   features: Schema.Array(TriageFacetCount),
   /** The source faults' rules, whatever the outcome: information, which no outcome count reads. */
   sources: Schema.Array(TriageFacetCount),
+  /** The failing headers; a call counts once under each header its main error lists. */
+  headers: Schema.Array(TriageFacetCount),
   /** Distinct captures among the rows the scope, the capture filter and the excludes keep. */
   captures: Schema.Number
 })
@@ -415,13 +419,23 @@ export const TriageStudyCellDetail = Schema.Struct({
   verifications: Schema.NullOr(Schema.Struct({ status: Verification.FinalStatus, lines: Schema.Array(VerificationLineView) }))
 })
 
-/** One recorded trace of a cell: a file of its bundle holding what went over the wire. */
+/**
+ * One recorded trace of a cell: a file of its bundle holding what went over
+ * the wire, or `recording.pcapng`, the capture generated from its recording.
+ */
 export const TriageTrace = Schema.Struct({
-  /** The file's path inside the cell directory. */
+  /** The file's path inside the cell directory, or the generated capture's name. */
   file: Schema.String,
+  /** Its size; the generated capture's as generated, 0 where it cannot be. */
   bytes: Schema.Number,
   kind: Schema.Literals(["sip", "http", "pcap", "log"])
 })
+
+/** A generated trace its cell's bundle does not make: the reason, naming the bundle file (and recording line or datagram) at fault. */
+export class TraceUnreadable extends Schema.TaggedError<TraceUnreadable>()("Site.TraceUnreadable", {
+  id: Schema.String,
+  reason: Schema.String
+}) {}
 
 const TriageStudySession = Schema.Struct({
   name: Schema.String,
@@ -530,7 +544,7 @@ const RuleOffTier = Schema.Struct({
 })
 
 export const RuleRow = Schema.Struct({
-  /** refusal | delta | bless | declaration. */
+  /** refusal | delta | bless. */
   family: Schema.String,
   id: Schema.String,
   /** pre-run | post-run — whether the rule speaks before a run or about one. */
@@ -558,9 +572,7 @@ const RulePopulation = Schema.Struct({
   refusalCaptures: Schema.Number,
   refusalRecords: Schema.Number,
   standingRuns: Schema.Number,
-  measuredRuns: Schema.Number,
-  cutCaptures: Schema.Number,
-  cutCases: Schema.Number
+  measuredRuns: Schema.Number
 })
 
 const RuleOffTierPass = Schema.Struct({
@@ -794,6 +806,8 @@ export class TriageGroup extends HttpApiGroup.make("triage")
       feature: Schema.optional(Schema.String),
       /** The rule of the source fault a case carries, passed or failed: information, never an outcome. */
       source: Schema.optional(Schema.String),
+      /** One header the case's main error lists a failure of, canonical. */
+      header: Schema.optional(Schema.String),
       /** The values hidden per group; the key repeats per value (`not-refusal=a&not-refusal=b`). */
       "not-rule": Schema.optional(Schema.Array(Schema.String)),
       "not-expected": Schema.optional(Schema.Array(Schema.String)),
@@ -801,6 +815,7 @@ export class TriageGroup extends HttpApiGroup.make("triage")
       "not-outcome": Schema.optional(Schema.Array(Schema.Literals(Facets.OUTCOMES))),
       "not-feature": Schema.optional(Schema.Array(Schema.String)),
       "not-source": Schema.optional(Schema.Array(Schema.String)),
+      "not-header": Schema.optional(Schema.Array(Schema.String)),
       /** Rows to serve after filtering; the rest are counted, not sent. */
       limit: Schema.optional(Schema.FiniteFromString)
     },
@@ -908,15 +923,23 @@ export class TriageGroup extends HttpApiGroup.make("triage")
     success: Schema.Array(TriageTrace),
     error: NotFound.pipe(HttpApiSchema.status(404))
   })
-    .annotate(OpenApi.Description, "The recorded traces of one cell: per-leg SIP, HTTP exchanges, pcaps, kept logs."))
+    .annotate(
+      OpenApi.Description,
+      "The recorded traces of one cell: per-leg SIP, HTTP exchanges, pcaps, kept logs; " +
+        "a cell with a recording and no lane pcap also lists `recording.pcapng`, generated from the recording on read."
+    ))
   .add(HttpApiEndpoint.get("triageCellTrace", "/triage/:capture/runs/:run/cells/:cell/trace", {
     params: { capture: Schema.String, run: Schema.String, cell: Schema.String },
     /** The trace's own name, as the listing states it; a name it does not hold is a 404. */
     query: { file: Schema.String },
     success: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
-    error: NotFound.pipe(HttpApiSchema.status(404))
+    error: [NotFound.pipe(HttpApiSchema.status(404)), TraceUnreadable.pipe(HttpApiSchema.status(422))]
   })
-    .annotate(OpenApi.Description, "One recorded trace's bytes, by the name the listing gave it (`file`)."))
+    .annotate(
+      OpenApi.Description,
+      "One recorded trace's bytes, by the name the listing gave it (`file`); " +
+        "`recording.pcapng` downloads as `<cell>.pcapng`, a 422 where the recording does not make one."
+    ))
   .prefix("/api")
 {}
 
@@ -934,12 +957,14 @@ export class DeltasGroup extends HttpApiGroup.make("deltas")
       outcome: Schema.optional(Schema.Literals(Facets.OUTCOMES)),
       feature: Schema.optional(Schema.String),
       source: Schema.optional(Schema.String),
+      header: Schema.optional(Schema.String),
       "not-rule": Schema.optional(Schema.Array(Schema.String)),
       "not-expected": Schema.optional(Schema.Array(Schema.String)),
       "not-refusal": Schema.optional(Schema.Array(Schema.String)),
       "not-outcome": Schema.optional(Schema.Array(Schema.Literals(Facets.OUTCOMES))),
       "not-feature": Schema.optional(Schema.Array(Schema.String)),
-      "not-source": Schema.optional(Schema.Array(Schema.String))
+      "not-source": Schema.optional(Schema.Array(Schema.String)),
+      "not-header": Schema.optional(Schema.Array(Schema.String))
     },
     success: DeltaSheetView
   })
@@ -997,12 +1022,14 @@ export const RequestSelection = Schema.Union([
     outcome: Schema.optional(Schema.String),
     feature: Schema.optional(Schema.String),
     source: Schema.optional(Schema.String),
+    header: Schema.optional(Schema.String),
     "not-rule": Schema.optional(Schema.Array(Schema.String)),
     "not-expected": Schema.optional(Schema.Array(Schema.String)),
     "not-refusal": Schema.optional(Schema.Array(Schema.String)),
     "not-outcome": Schema.optional(Schema.Array(Schema.String)),
     "not-feature": Schema.optional(Schema.Array(Schema.String)),
-    "not-source": Schema.optional(Schema.Array(Schema.String))
+    "not-source": Schema.optional(Schema.Array(Schema.String)),
+    "not-header": Schema.optional(Schema.Array(Schema.String))
   }),
   Schema.Struct({ kind: Schema.Literal("captures"), captures: Schema.Array(Schema.String) }),
   Schema.Struct({
@@ -1598,7 +1625,8 @@ export const CampaignChecked = Schema.Struct({
   anchor: Schema.String,
   field: Schema.String,
   op: Schema.String,
-  expected: Schema.NullOr(Schema.String)
+  expected: Schema.NullOr(Schema.String),
+  line: Schema.optionalKey(Schema.String)
 })
 
 /** One attachment a holder lists: its id, its name, its kind, what heads it, who attached it. */
@@ -1637,7 +1665,8 @@ export const CampaignAttempt = Schema.Struct({
   kept: Schema.Boolean
 })
 
-export const CampaignResult = Schema.Struct({
+/** What a case result states beside its lines. */
+const resultFields = {
   caseId: Schema.String,
   outcome: Schema.Literals(["pass", "failure", "error"]),
   /** The cell's bundle directory under its lane's session; null where none was written. */
@@ -1649,32 +1678,58 @@ export const CampaignResult = Schema.Struct({
   detail: Schema.NullOr(Schema.String),
   /** The cell's status: its lines' final status, or `error` where no call was judged. */
   status: Verification.CellStatus,
-  /** Its verification lines in their order; empty where no call was judged. */
-  lines: Schema.Array(VerificationLineView),
   /** What its lane could not check though the cell ran (a claim not requested, a verification not checkable there); absent where it checked everything. */
   unchecked: Schema.optionalKey(Schema.String),
   checks: Schema.Array(CampaignCheck),
   /** Every attempt, in order, of a cell replayed more than once on its lane; absent for one attempt. */
   attempts: Schema.optionalKey(Schema.Array(CampaignAttempt))
+}
+
+export const CampaignResult = Schema.Struct({
+  ...resultFields,
+  /** Its verification lines in their order; empty where no call was judged. */
+  lines: Schema.Array(VerificationLineView)
 })
 
-export const CampaignLane = Schema.Struct({
+/** A verification line as a line key reads it (`name answer [waived|informative]`): no source, message or detail. */
+export const CampaignLineKey = Schema.Struct({
+  name: Schema.String,
+  answer: Verification.Answer,
+  informative: Schema.Boolean,
+  waived: Schema.Boolean
+})
+
+/** A case result as a page's landing carries it: its lines in their order, each an index into the view's `lineTable`. */
+export const CampaignKeyedResult = Schema.Struct({
+  ...resultFields,
+  lines: Schema.Array(Schema.Number)
+})
+
+/** What a lane of a run states beside its results. */
+const laneHeadFields = {
   lane: Schema.String,
   runId: Schema.Number,
   /** The run's bundle directory under the capture's session tree (`run<id>`). */
   session: Schema.String,
   status: Schema.String,
-  detail: Schema.NullOr(Schema.String),
+  detail: Schema.NullOr(Schema.String)
+}
+
+/** What a lane of a run states of the cases it ran and did not run. */
+const laneFields = {
+  ...laneHeadFields,
   /** Cases the lane did not run (not ported, excluded). */
   skipped: Schema.Number,
   /** The cases a campaign tag left out on the lane, each with why. */
   excluded: Schema.Array(Schema.Struct({ caseId: Schema.String, reason: Schema.String })),
   /** Per status a cell that did not run holds (`excluded`, `not runnable`, `not ported`), how many. */
-  notRun: Schema.Record(Schema.String, Schema.Number),
-  results: Schema.Array(CampaignResult)
-})
+  notRun: Schema.Record(Schema.String, Schema.Number)
+}
 
-export const CampaignRun = Schema.Struct({
+export const CampaignLane = Schema.Struct({ ...laneFields, results: Schema.Array(CampaignResult) })
+
+/** What a campaign run states of itself. */
+const runFields = {
   id: Schema.Number,
   /** The environment that made the run. */
   env: Schema.NullOr(Schema.String),
@@ -1682,16 +1737,32 @@ export const CampaignRun = Schema.Struct({
   finishedAt: Schema.NullOr(Schema.String),
   /** What the run states it ran on (environment, seed, versions), in the deployment's order. */
   labels: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
-  lanes: Schema.Array(CampaignLane),
   /** What the run covered where it was not the whole campaign (one case, a sub-case, a glob); null for a full run. */
   scope: Schema.NullOr(Schema.String),
   /** The campaign tags the run opted into and those each lane left out; null where the run states none. */
   selection: Schema.NullOr(Schema.Struct({
     allow: Schema.Array(Schema.String),
     lanes: Schema.Record(Schema.String, Schema.Array(Schema.String))
-  })),
+  }))
+}
+
+export const CampaignRun = Schema.Struct({
+  ...runFields,
+  lanes: Schema.Array(CampaignLane),
   /** Every check each case the run compiled makes, by case id. */
   checked: Schema.Record(Schema.String, Schema.Array(CampaignChecked))
+})
+
+/** A campaign run as a page's picker lists it: each lane's row and how many case results it holds. */
+export const CampaignHeader = Schema.Struct({
+  ...runFields,
+  lanes: Schema.Array(Schema.Struct({ ...laneHeadFields, results: Schema.Number }))
+})
+
+/** A campaign run as a page's landing carries it: its results' lines keyed (`CampaignKeyedResult`), no checks declared. */
+export const CampaignKeyedRun = Schema.Struct({
+  ...runFields,
+  lanes: Schema.Array(Schema.Struct({ ...laneFields, results: Schema.Array(CampaignKeyedResult) }))
 })
 
 export const CampaignCase = Schema.Struct({
@@ -1734,8 +1805,22 @@ export const CampaignListed = Schema.Struct({
   title: Schema.NullOr(Schema.String)
 })
 
-/** One environment's latest runs of a campaign, newest first, with every case any of them ran or a tag left out. */
-export const CampaignView = Schema.Struct({
+/**
+ * Every lane a run started from the page names, in the catalog's order: the
+ * lanes of one group run together, a refused one does not run here; the
+ * lanes the campaign states, picked when a start opens, null where it states
+ * none.
+ */
+export const CampaignLaunch = Schema.Struct({
+  lanes: Schema.Array(CampaignLaunchLane),
+  tags: Schema.Array(CampaignLaunchTag),
+  defaultLanes: Schema.NullOr(Schema.Array(Schema.String)),
+  /** The collection levels a start may name, and the one a start naming none takes. */
+  collection: Schema.Struct({ default: Schema.String, levels: Schema.Array(Schema.String) })
+})
+
+/** What a campaign page states of the campaign and the environment it reads. */
+const campaignFields = {
   capture: Schema.String,
   /** The title its definition states; null where it states none. */
   title: Schema.NullOr(Schema.String),
@@ -1750,23 +1835,76 @@ export const CampaignView = Schema.Struct({
   /** The side vocabulary, in the order the pages list it. */
   sides: Schema.Array(Schema.String),
   lanes: Schema.Array(Schema.String),
-  runs: Schema.Array(CampaignRun),
-  cases: Schema.Array(CampaignCase),
-  /**
-   * Every lane a run started from the page names, in the catalog's order: the
-   * lanes of one group run together, a refused one does not run here; the
-   * lanes the campaign states, picked when a start opens, null where it states
-   * none. Null where the page reads another environment than the server's.
-   */
-  launch: Schema.NullOr(Schema.Struct({
-    lanes: Schema.Array(CampaignLaunchLane),
-    tags: Schema.Array(CampaignLaunchTag),
-    defaultLanes: Schema.NullOr(Schema.Array(Schema.String)),
-    /** The collection levels a start may name, and the one a start naming none takes. */
-    collection: Schema.Struct({ default: Schema.String, levels: Schema.Array(Schema.String) })
-  })),
+  /** The page's start of a run; null where the page reads another environment than the server's. */
+  launch: Schema.NullOr(CampaignLaunch),
   /** The environment the server starts this campaign's runs in; null where it starts none. */
   own: Schema.NullOr(Schema.String)
+}
+
+/** The newest replay of a cell of the run read by a later partial run, older than the next full run. */
+export const CampaignReplay = Schema.Struct({
+  lane: Schema.String,
+  caseId: Schema.String,
+  /** The partial run that replayed it. */
+  run: Schema.Number,
+  outcome: Schema.Literals(["pass", "failure", "error"]),
+  status: Verification.CellStatus
+})
+
+/**
+ * A campaign page's landing: the full runs its picker lists (and the run asked),
+ * the run read and the run it is compared to, each lane's results with their
+ * lines keyed into `lineTable`, the replays of the run read's cells, and the
+ * cases the run read ran or a tag left out.
+ */
+export const CampaignOverview = Schema.Struct({
+  ...campaignFields,
+  runs: Schema.Array(CampaignHeader),
+  /** The run read; null where the environment holds no run. */
+  run: Schema.NullOr(CampaignKeyedRun),
+  /** The run compared, each result brief (no cell, log, attempt or check value); null where none is earlier. */
+  vs: Schema.NullOr(CampaignKeyedRun),
+  lineTable: Schema.Array(CampaignLineKey),
+  replays: Schema.Array(CampaignReplay),
+  /** The cases listed, each without its source. */
+  cases: Schema.Array(CampaignCase)
+})
+
+/**
+ * The full runs before the run read, newest first, at most the limit, each
+ * with the brief results of every case the run read failed: what a failing
+ * check's streak is read over.
+ */
+export const CampaignStreaks = Schema.Struct({
+  runs: Schema.Array(CampaignKeyedRun),
+  lineTable: Schema.Array(CampaignLineKey)
+})
+
+/**
+ * A page of the run grid: full runs oldest first (the run asked among them)
+ * and, per run and lane, one code per case of `cases` in its order (`p` pass,
+ * `s` pass with stated differences, `f` failure, `e` error, `-` not run); `earlier` the run the next older page
+ * reads before, null where no older full run exists.
+ */
+export const CampaignGrid = Schema.Struct({
+  runs: Schema.Array(Schema.Number),
+  earlier: Schema.NullOr(Schema.Number),
+  lanes: Schema.Array(Schema.String),
+  cases: Schema.Array(CampaignCase),
+  cells: Schema.Array(Schema.Struct({ run: Schema.Number, lane: Schema.String, outcomes: Schema.String }))
+})
+
+/**
+ * One case ref's runs in an environment, newest first, at most the limit (the
+ * run asked among them): each lane's results of the ref and its sub-cases in
+ * full, the checks each run declares of them, the cases with the source the
+ * newest run that compiled them kept; `total` counts every run holding one.
+ */
+export const CampaignCaseView = Schema.Struct({
+  ...campaignFields,
+  runs: Schema.Array(CampaignRun),
+  cases: Schema.Array(CampaignCase),
+  total: Schema.Number
 })
 
 /** One replay of a case the campaign store holds: where it ran, what its lines said, and its bundle's media as written. */
@@ -1860,14 +1998,56 @@ export class CampaignGroup extends HttpApiGroup.make("campaign")
   .add(HttpApiEndpoint.get("campaignView", "/campaign/:capture", {
     params: { capture: Schema.String },
     query: {
+      /** How many full runs the picker lists. */
       limit: Schema.optional(Schema.FiniteFromString),
       env: Schema.optional(Schema.String),
-      /** A run to read whatever its age: the one a report's link names. */
+      /** The run read, whatever its age or scope: the one a report's link names. */
+      run: Schema.optional(Schema.FiniteFromString),
+      /** The run compared. */
+      vs: Schema.optional(Schema.FiniteFromString)
+    },
+    success: CampaignOverview
+  })
+    .annotate(
+      OpenApi.Description,
+      "One campaign in an environment: the full runs listed, the run read and the run compared with each lane's results and failed checks, the replays of the run read's cells."
+    ))
+  .add(HttpApiEndpoint.get("campaignStreaks", "/campaign/:capture/streaks", {
+    params: { capture: Schema.String },
+    query: {
+      limit: Schema.optional(Schema.FiniteFromString),
+      env: Schema.optional(Schema.String),
       run: Schema.optional(Schema.FiniteFromString)
     },
-    success: CampaignView
+    success: CampaignStreaks
   })
-    .annotate(OpenApi.Description, "One campaign's latest runs in an environment: each lane's results and failed checks."))
+    .annotate(OpenApi.Description, "The full runs before the run read, with the results of every case one of them or the run read failed."))
+  .add(HttpApiEndpoint.get("campaignGrid", "/campaign/:capture/grid", {
+    params: { capture: Schema.String },
+    query: {
+      limit: Schema.optional(Schema.FiniteFromString),
+      env: Schema.optional(Schema.String),
+      /** The page's runs are those before this one. */
+      before: Schema.optional(Schema.FiniteFromString),
+      /** A run the page holds whatever its age or scope. */
+      run: Schema.optional(Schema.FiniteFromString)
+    },
+    success: CampaignGrid
+  })
+    .annotate(OpenApi.Description, "A page of the run grid: each full run's outcome per lane and case."))
+  .add(HttpApiEndpoint.get("campaignCase", "/campaign/:capture/case", {
+    params: { capture: Schema.String },
+    query: {
+      /** The case ref; its sub-cases come with it. */
+      ref: Schema.String,
+      limit: Schema.optional(Schema.FiniteFromString),
+      env: Schema.optional(Schema.String),
+      /** A run the read holds whatever its age. */
+      run: Schema.optional(Schema.FiniteFromString)
+    },
+    success: CampaignCaseView
+  })
+    .annotate(OpenApi.Description, "One case ref's runs in an environment: each lane's results of it and its sub-cases in full."))
   .add(HttpApiEndpoint.get("caseReplays", "/campaign-replays", {
     /** The case's key: the name of the bundle directory each of its cells is written under. */
     query: { case: Schema.String },

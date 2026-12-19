@@ -151,4 +151,7 @@ impl UdpEndpoint for FloodedEndpoint {
     fn counters(&self) -> UdpEndpointCounters {
         self.inner.counters()
     }
+    fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
+        self.inner.answer_options_after_release(hold)
+    }
 }

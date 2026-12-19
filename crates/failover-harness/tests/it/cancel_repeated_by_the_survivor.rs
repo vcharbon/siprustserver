@@ -1,6 +1,6 @@
 //! **A CANCEL the survivor sends again carries what its first copy carried.**
 //! A line is put on every CANCEL sent toward the callee: written by the
-//! rewrite point of the workers' configuration (`X-Rewritten`, ADR-0075), or
+//! rewrite point of the workers' configuration (`X-Rewritten`, ADR-0078), or
 //! stated by the decision (`X-Stated`). The caller CANCELs a ringing call on
 //! the primary, which answers her CANCEL and sends its own to the callee
 //! carrying the line; the callee holds it unanswered. The primary dies,

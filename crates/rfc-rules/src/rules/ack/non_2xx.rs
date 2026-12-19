@@ -3,11 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, Msg, WireView};
 
 use super::super::sides::Sides;
 use super::super::Obligation;
+use crate::verdict::{Decision, Evidence, Finding, RuleId, UnackedReject};
 
 /// How long an open observation must run past a NON-2xx INVITE final before
 /// "its ACK never arrived" is charged to the UAC that owed it.
@@ -114,7 +114,7 @@ impl Obligation for UnackedInviteNon2xxFinal {
                     "the observation stopped before the §17.2.1 Timer-H give-up point",
                 )));
             } else {
-                out.push(finding(Decision::Violated(Evidence::UnackedReject {
+                out.push(finding(Decision::Violated(Evidence::UnackedReject(UnackedReject {
                     reject_msg: reject.msg,
                     reject_hop: reject.hop,
                     reject_ts_us: reject.ts_us,
@@ -123,7 +123,7 @@ impl Obligation for UnackedInviteNon2xxFinal {
                     branch: key.2.to_string(),
                     window_us: wire.obs.last_us.saturating_sub(reject.ts_us),
                     ack_sent_to: reject.ack_sent_to.map(str::to_string),
-                })));
+                }))));
             }
         }
         out.sort_by_key(|f| f.anchor);

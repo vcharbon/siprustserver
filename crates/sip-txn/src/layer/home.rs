@@ -1,6 +1,6 @@
 //! The local addresses a layer serves, each a home: the endpoints it receives
 //! on, each datagram tagged with the home it arrived on, and the endpoint a
-//! send leaves from (ADR-0076).
+//! send leaves from (ADR-0079).
 
 use std::future::Future;
 use std::pin::Pin;

@@ -1,6 +1,6 @@
 //! What a call does when an emission of it names no leg of its record on a
 //! worker of several homes, the arm of `CannotLeave::UnservedHome` a worker a
-//! spawn accepts is not shown never to reach (ADR-0077): nothing leaves on
+//! spawn accepts is not shown never to reach (ADR-0080): nothing leaves on
 //! any home, the emission is counted, and a request that would open a client
 //! transaction fails at once, as a dead hop's does; the call goes on and ends
 //! as it would have.

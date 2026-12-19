@@ -1,5 +1,6 @@
 use super::super::testkit::*;
 use super::super::{Evidence, FlowsDoc, Hit, RfcRule, Scan};
+use rfc_rules::Unacked;
 
 /// The rules this module pins: the census runs every rule, and the pins
 /// read only these.
@@ -68,7 +69,9 @@ fn a_uac_that_never_pracks_a_reliable_provisional_is_a_violation() {
     assert_eq!(hit.taker, B, "the UAS was owed it");
     assert_eq!(hit.cseq, 1);
     assert!(!hit.relayed);
-    let Evidence::Unacked { rseq, status, window_us, provisional_ts_us, .. } = hit.evidence else {
+    let Evidence::Unacked(Unacked { rseq, status, window_us, provisional_ts_us, .. }) =
+        hit.evidence
+    else {
         panic!("the prack rule carries its own evidence: {hit:?}")
     };
     assert_eq!((rseq, status), (1, 180));
@@ -289,7 +292,7 @@ fn each_rseq_is_its_own_obligation() {
         dg(10_100_000, A, B, request("ACK", 1, "m1", "fa", Some("tb"))),
     ]));
     assert_eq!(hits.len(), 1, "only RSeq 2 went unanswered: {hits:?}");
-    let Evidence::Unacked { rseq, status, .. } = hits[0].evidence else { panic!("prack") };
+    let Evidence::Unacked(Unacked { rseq, status, .. }) = hits[0].evidence else { panic!("prack") };
     assert_eq!((rseq, status), (2, 183));
 }
 
@@ -393,7 +396,9 @@ fn the_uac_behind_a_relaying_hop_is_the_one_charged() {
     assert_eq!(hits[0].emitter, A, "the UAC opened the INVITE");
     assert_eq!(hits[0].taker, P, "it took the provisional from the hop in front of it");
     assert!(!hits[0].relayed);
-    let Evidence::Unacked { window_us, rseq, .. } = hits[0].evidence else { panic!("prack") };
+    let Evidence::Unacked(Unacked { window_us, rseq, .. }) = hits[0].evidence else {
+        panic!("prack")
+    };
     assert_eq!((rseq, window_us), (887_672_120, 7_362_000));
 }
 
@@ -479,6 +484,6 @@ fn two_forks_that_chose_the_same_rseq_are_two_obligations() {
     ]));
     assert_eq!(hits.len(), 1, "the second fork's RSeq 1 went unanswered: {hits:?}");
     assert_eq!(hits[0].taker, FORK);
-    let Evidence::Unacked { rseq, .. } = hits[0].evidence else { panic!("prack") };
+    let Evidence::Unacked(Unacked { rseq, .. }) = hits[0].evidence else { panic!("prack") };
     assert_eq!(rseq, 1, "same number, different dialog, different obligation");
 }

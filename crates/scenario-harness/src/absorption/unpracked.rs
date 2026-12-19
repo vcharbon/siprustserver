@@ -14,8 +14,7 @@ use sip_message::header::{RAck, RSeq};
 use sip_message::{SipRequest, SipResponse};
 use tokio::time::Instant;
 
-/// RFC 3261 T1.
-const T1: Duration = Duration::from_millis(500);
+use crate::rfc_timers::{SIXTY_FOUR_T1, T1};
 
 /// A reliable provisional's identity as its PRACK names it: Call-ID, the
 /// UAS's To-tag, the INVITE's CSeq number and the provisional's RSeq.
@@ -59,7 +58,7 @@ impl Unpracked {
             dst,
             next: now + T1,
             interval: T1,
-            until: now + 64 * T1,
+            until: now + SIXTY_FOUR_T1,
         });
     }
 

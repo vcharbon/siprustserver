@@ -31,7 +31,7 @@
 //!   exchanges show relaying the media, a verdict per stream; what the
 //!   capture does not show of a call's start is not judged.
 //!
-//! ADR-0074 holds the decisions.
+//! ADR-0077 holds the decisions.
 
 mod attach;
 mod call;

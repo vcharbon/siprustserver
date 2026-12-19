@@ -6,13 +6,16 @@ use sip_message::sdp_doc;
 
 use sip_message::sdp_doc::SdpOrigin;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, WireView};
 
 use crate::rules::Obligation;
 
 use super::reading::Reading;
 use super::records::OriginStep;
+use crate::verdict::{
+    Decision, Evidence, Finding, PayloadTypeRemapped, ReOfferStreamsDropped, RuleId,
+    SdpOriginDiverged,
+};
 
 /// **RFC 4566 §5.2 / RFC 3264 §8 — every session description an agent sends on
 /// one dialog describes the SAME session, and its `sess-version` counts the
@@ -20,9 +23,10 @@ use super::records::OriginStep;
 /// `o=<username> <sess-id> <sess-version> <nettype> <addrtype> <address>`
 /// identifies it: a later description repeats all five identity
 /// fields and raises `sess-version` by exactly one when the rest of the
-/// description changed. A byte-identical description may keep its version or
+/// description changed. An identical description may keep its version or
 /// raise it by one: §8 only has an unchanged version promise an identical
-/// description. A changed identity makes the description a different session
+/// description. Two descriptions are identical when their lines are
+/// (`same_lines`). A changed identity makes the description a different session
 /// the peer must treat as unrelated; a version that does not track the changes
 /// leaves the peer unable to tell a re-offer from a repeat.
 ///
@@ -63,14 +67,14 @@ impl Obligation for SdpOriginContinuity {
                 continue;
             };
             let same_session = before.identifies_same_session(now);
-            let body_changed = before.body_excluding_origin != now.body_excluding_origin;
+            let body_changed = !same_lines(before, now);
             let delta = i128::from(now.session_version) - i128::from(before.session_version);
             let ok = same_session && (delta == 1 || (delta == 0 && !body_changed));
             let relayed = !ok && same_session && inherited_gap(wire, &seen, s, now, before);
             let decision = if ok {
                 Decision::Compliant
             } else {
-                Decision::Violated(Evidence::SdpOriginDiverged {
+                Decision::Violated(Evidence::SdpOriginDiverged(SdpOriginDiverged {
                     origin_msg: s.msg,
                     origin_hop: wire.msgs[s.msg].hop,
                     origin_ts_us: wire.msgs[s.msg].at_us,
@@ -81,7 +85,7 @@ impl Obligation for SdpOriginContinuity {
                     body_changed,
                     session_version: now.session_version,
                     prior_session_version: before.session_version,
-                })
+                }))
             };
             out.push(Finding { relayed, ..head(s, decision) });
         }
@@ -127,8 +131,21 @@ fn inherited_gap(
         first.is_some_and(|&(i, _)| refused(i)) && carriers.all(|&(i, _)| refused(i))
     };
     now.session_version > before.session_version.saturating_add(1)
-        && taken.iter().any(|(_, origin)| *origin == now)
+        && taken.iter().any(|(_, origin)| {
+            origin.raw_origin_line == now.raw_origin_line && same_lines(origin, now)
+        })
         && (before.session_version + 1..now.session_version).all(only_refused)
+}
+
+/// Whether two descriptions state the same lines besides their `o=` lines. A
+/// final line terminator ends the last line and states nothing: a description
+/// framed as a multipart part reaches the reader without it, since the CRLF
+/// before a boundary delimiter belongs to the delimiter (RFC 2046 §5.1.1).
+fn same_lines(one: &SdpOrigin, other: &SdpOrigin) -> bool {
+    fn lines(o: &SdpOrigin) -> &str {
+        o.body_excluding_origin.strip_suffix('\n').unwrap_or(&o.body_excluding_origin)
+    }
+    lines(one) == lines(other)
 }
 
 /// **RFC 3264 §8 — an agent's later description carries at least as many `m=`
@@ -139,34 +156,45 @@ fn inherited_gap(
 ///
 /// Charges the description's SENDER, against its own previous description on
 /// that dialog's session stream — answers included, since the table is the
-/// agent's whatever message carries it. A description this vantage carried no
-/// body for, or could not read, is no step of the stream at all.
+/// agent's whatever message carries it. An answer holding exactly its offer's
+/// m-lines (§6) follows a shorter table the offerer chose: that decrease is
+/// the offerer's, charged on its offer. A description this vantage carried
+/// no body for, or could not read, is no step of the stream at all, and
+/// neither is an offer its peer refused with a non-2xx final: the session
+/// stays as it was (§8).
 pub struct ReOfferMLineCountMonotonic;
 
 impl Obligation for ReOfferMLineCountMonotonic {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let seen = Reading::of(wire.msgs);
+        let follows_its_offer = |msg: usize, m_lines: usize| {
+            seen.answers.iter().filter(|a| a.msg == msg).any(|a| {
+                seen.round_docs(a).is_some_and(|(offer, _)| offer.doc.media.len() == m_lines)
+            })
+        };
         let mut out = Vec::new();
         for stream in &seen.sent_streams {
             let mut prior: Option<usize> = None;
             for (i, &msg) in stream.msgs.iter().enumerate() {
                 let Some(now) = seen.docs[msg].as_ref() else { continue };
                 let step = prior.filter(|_| i >= stream.own_from);
-                prior = Some(msg);
+                if !seen.refused_offers.contains(&msg) {
+                    prior = Some(msg);
+                }
                 let Some(prior) = step else { continue };
                 let Some(before) = seen.docs[prior].as_ref() else { continue };
                 let (prior_m_lines, m_lines) = (before.doc.media.len(), now.doc.media.len());
-                let decision = if m_lines >= prior_m_lines {
+                let decision = if m_lines >= prior_m_lines || follows_its_offer(msg, m_lines) {
                     Decision::Compliant
                 } else {
-                    Decision::Violated(Evidence::ReOfferStreamsDropped {
+                    Decision::Violated(Evidence::ReOfferStreamsDropped(ReOfferStreamsDropped {
                         re_offer_msg: msg,
                         re_offer_hop: wire.msgs[msg].hop,
                         re_offer_ts_us: wire.msgs[msg].at_us,
                         prior_offer_msg: prior,
                         m_lines,
                         prior_m_lines,
-                    })
+                    }))
                 };
                 out.push(Finding {
                     rule: RuleId::ReOfferMLineCountMonotonic,
@@ -242,14 +270,14 @@ impl Obligation for PayloadTypeMappingStable {
                 let decision = if payload_types.is_empty() {
                     Decision::Compliant
                 } else {
-                    Decision::Violated(Evidence::PayloadTypeRemapped {
+                    Decision::Violated(Evidence::PayloadTypeRemapped(PayloadTypeRemapped {
                         payload_type_msg: mi,
                         payload_type_hop: wire.msgs[mi].hop,
                         payload_type_ts_us: wire.msgs[mi].at_us,
                         payload_types,
                         prior_encodings,
                         encodings,
-                    })
+                    }))
                 };
                 out.push(Finding {
                     rule: RuleId::PayloadTypeMappingStable,

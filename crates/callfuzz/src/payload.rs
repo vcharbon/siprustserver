@@ -27,6 +27,7 @@ const INJECTIONS: &[(&str, &str)] = &[
     ("\\\"\\\\\\' \\x00 \\u0000", "backslashes"),
     ("Zoë Ñandú — 東京 مرحبا שלום 😀", "utf8"),
     ("\u{202E}gnp.exe\u{202C} \u{200B}a\u{200D}b\u{FEFF}", "bidi-zero-width"),
+    ("x;tag=fz1 tag=fz2", "tag-text"),
 ];
 
 /// One injection-shaped text: (value, label).

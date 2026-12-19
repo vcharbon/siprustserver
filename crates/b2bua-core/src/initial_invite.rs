@@ -48,7 +48,7 @@ pub fn build_initial_call(
 /// and its caller-facing tag seed drawn from `ids`, created and received at
 /// `now_ms`; a turn that holds the INVITE's earlier receipt states it in
 /// [`Call::received_at`]. The caller's leg lives on that home and its Contact
-/// names it (ADR-0077). Pure.
+/// names it (ADR-0080). Pure.
 pub fn build_initial_call_on(
     invite: &SipRequest,
     src: SocketAddr,
@@ -98,6 +98,7 @@ pub fn build_initial_call_on(
         in_session_timer: None,
         messages: Default::default(),
         sdp_session: Default::default(),
+        sdp_facts: Default::default(),
         home: home.map(str::to_string),
     };
     let a_leg_invite = ALegInviteSnapshot {

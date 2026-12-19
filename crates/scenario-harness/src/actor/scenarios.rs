@@ -16,8 +16,10 @@ use super::{phase, ActorSpec, SettleBarrier};
 use crate::realcall::{CallEnv, ScenarioId};
 use crate::{StepError, ANSWER_SDP, OFFER_SDP};
 
+mod basic;
 mod keepalive;
 
+pub use basic::BasicCall;
 pub use keepalive::{LongCall, OptionsHold};
 
 /// The caller's in-dialog renegotiation (a re-INVITE's answered-and-ACKed 2xx,
@@ -124,6 +126,7 @@ impl ActorScenario for Refer {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             // Bob rings then answers, then — established + a realistic talk
@@ -136,7 +139,7 @@ impl ActorScenario for Refer {
                 media: MediaState::answer(ANSWER_SDP),
                 goals: vec![Goal::new(
                     Barrier::AllConfirmed(&["alice", "bob"]),
-                    GoalStep::Refer { refer_to, authorization },
+                    GoalStep::Refer { refer_to, authorization, referred_by: None },
                 )
                 .after(env.reinvite_gap)],
                 invite_targets: vec![],
@@ -149,6 +152,7 @@ impl ActorScenario for Refer {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             // Charlie answers the transfer INVITE (180 then an immediate 200,
@@ -169,6 +173,7 @@ impl ActorScenario for Refer {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ];
@@ -191,7 +196,6 @@ impl ActorScenario for Refer {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -269,6 +273,7 @@ impl ActorScenario for ReferCharlieReject {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             // Bob rings then answers, then REFERs the call to charlie; his
@@ -281,7 +286,7 @@ impl ActorScenario for ReferCharlieReject {
                 media: MediaState::answer(ANSWER_SDP),
                 goals: vec![Goal::new(
                     Barrier::AllConfirmed(&["alice", "bob"]),
-                    GoalStep::Refer { refer_to, authorization },
+                    GoalStep::Refer { refer_to, authorization, referred_by: None },
                 )
                 .after(env.reinvite_gap)],
                 invite_targets: vec![],
@@ -291,6 +296,7 @@ impl ActorScenario for ReferCharlieReject {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             // Charlie DECLINES the transfer INVITE with 603 (the contract's
@@ -308,6 +314,7 @@ impl ActorScenario for ReferCharlieReject {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ];
@@ -329,7 +336,6 @@ impl ActorScenario for ReferCharlieReject {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::one(TRANSFER_DECLINED),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -396,6 +402,7 @@ impl ActorScenario for ReroutingPrack {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             // The primary callee REJECTS its b-leg (486), triggering the SUT's
@@ -413,6 +420,7 @@ impl ActorScenario for ReroutingPrack {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             // The rerouted winning leg answers RELIABLY (183/PRACK/200/ACK).
@@ -435,6 +443,7 @@ impl ActorScenario for ReroutingPrack {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ];
@@ -452,7 +461,6 @@ impl ActorScenario for ReroutingPrack {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -513,6 +521,7 @@ impl ActorScenario for PrackUpdate {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             // Bob answers RELIABLY (183/PRACK/200/ACK) and reacts to the UPDATE
@@ -533,6 +542,7 @@ impl ActorScenario for PrackUpdate {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ];
@@ -547,7 +557,6 @@ impl ActorScenario for PrackUpdate {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -603,6 +612,7 @@ impl ActorScenario for Reinvite {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             // Bob rings then answers, then answers alice's re-INVITE (200 + SDP)
@@ -624,6 +634,7 @@ impl ActorScenario for Reinvite {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ];
@@ -636,7 +647,6 @@ impl ActorScenario for Reinvite {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::answered(),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -677,6 +687,7 @@ impl ActorScenario for InviteReject {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             // Bob rejects the initial INVITE with 486; its reject-ACK is absorbed
@@ -694,6 +705,7 @@ impl ActorScenario for InviteReject {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ];
@@ -707,7 +719,6 @@ impl ActorScenario for InviteReject {
             settle: SettleBarrier::default_ceiling(),
             expect: Expect::one(Branch::rejected(486)),
 
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
@@ -725,11 +736,6 @@ impl ActorScenario for InviteReject {
 /// Downstream contract: NO phases, NO anchors, checkpoint `time_to_180` (on the
 /// first provisional) only, NO `mark_ringing`.
 pub struct AbandonRinging;
-
-/// The abandon's accepted endings: the CANCEL won (487), the 200 crossed it,
-/// or the 200 reached alice before her CANCEL left.
-const ABANDON_ENDINGS: &[Branch] =
-    &[Branch::ABANDONED, Branch::ANSWERED_DESPITE_CANCEL, Branch::ANSWERED_BEFORE_CANCEL];
 
 /// Alice's call confirmed (a 2xx answered her INVITE).
 fn alice_confirmed(s: &StateInner) -> bool {
@@ -773,6 +779,7 @@ impl ActorScenario for AbandonRinging {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
             // Bob rings (180) then would answer — but the CANCEL arrives first, so
@@ -790,6 +797,7 @@ impl ActorScenario for AbandonRinging {
                 cseq: None,
                 delayed: vec![],
                 answers: Default::default(),
+                side_acts: Default::default(),
                 claim: None,
             },
         ];
@@ -801,89 +809,8 @@ impl ActorScenario for AbandonRinging {
             actors,
             plan,
             settle: SettleBarrier::default_ceiling(),
-            expect: Expect::of(ABANDON_ENDINGS),
+            expect: Expect::of(Branch::CANCEL_RACES),
 
-            waivers: Vec::new(),
-            automatics: Default::default(),
-            ceiling: None,
-            delta_policy: None,
-            reception_observer: None,
-        })
-    }
-}
-
-/// The happy call (INVITE, 180, 200, ACK, a short talk, BYE), actor-declared. Bob rings then
-/// answers; alice talks for `talk_time`, then BYEs. The emergency variant `basic_call_em`
-/// reuses this body (the marker rides the INVITE plan).
-///
-/// Downstream contract: phases `connected` → `bye_200`; checkpoints `time_to_200` /
-/// `time_to_bye_200`; `mark_ringing` on the 180; anchors `LOAD_CALL_ANCHORS`.
-pub struct BasicCall;
-
-impl ActorScenario for BasicCall {
-    fn id(&self) -> ScenarioId {
-        "basic_call"
-    }
-
-    fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
-        let actors = vec![
-            ActorSpec {
-                role: "alice",
-                agent: env.alice.clone(),
-                disposition: Disposition::Caller,
-                media: MediaState::offer(OFFER_SDP),
-                goals: vec![
-                    Goal::new(
-                        Barrier::None,
-                        GoalStep::Invite { callee: "bob", plan: Some(env.invite_plan(&["bob"])) },
-                    ),
-                    // Realistic post-connect talk time before teardown.
-                    Goal::new(Barrier::pred("established", established), GoalStep::Bye)
-                        .after(env.talk_time),
-                ],
-                invite_targets: vec![("bob", env.bob.clone())],
-                via: None,
-                feed: CtxFeed {
-                    ringing_gate: true,
-                    on_answer_rx: Feed::new(Some("time_to_200"), None),
-                    on_bye_ok: Feed::new(Some("time_to_bye_200"), Some("bye_200")),
-                    ..CtxFeed::default()
-                },
-
-                cseq: None,
-                delayed: vec![],
-                answers: Default::default(),
-                claim: None,
-            },
-            ActorSpec {
-                role: "bob",
-                agent: env.bob.clone(),
-                disposition: Disposition::RingThenAnswer { ring: env.ring_delay },
-                media: MediaState::answer(ANSWER_SDP),
-                goals: vec![],
-                invite_targets: vec![],
-                via: None,
-                feed: CtxFeed {
-                    on_ack_rx: Feed::new(None, Some("connected")),
-                    ..CtxFeed::default()
-                },
-
-                cseq: None,
-                delayed: vec![],
-                answers: Default::default(),
-                claim: None,
-            },
-        ];
-
-        let plan = vec![phase("established", established)];
-
-        Ok(ActorCall {
-            actors,
-            plan,
-            settle: SettleBarrier::default_ceiling(),
-            expect: Expect::answered(),
-
-            waivers: Vec::new(),
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,

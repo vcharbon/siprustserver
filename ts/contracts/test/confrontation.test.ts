@@ -29,6 +29,13 @@ describe("the confrontation record", () => {
     expect(back).toEqual([record])
   })
 
+  it("a row the system's header-delta file declares reads back as declared, and passes", () => {
+    const declared = { ...record, class: "declared", rule: "some-rule", ticket: "T-1" }
+    const [back] = Confrontation.parseConfrontationLines(`${JSON.stringify(declared)}\n`)
+    expect(back?.class).toEqual("declared")
+    expect(back !== undefined && Confrontation.recordPasses(back)).toBe(true)
+  })
+
   it("every key is present on the emitted line — the jq contract", () => {
     const line = JSON.parse(Confrontation.emitConfrontationRecord(record)) as Record<string, unknown>
     for (

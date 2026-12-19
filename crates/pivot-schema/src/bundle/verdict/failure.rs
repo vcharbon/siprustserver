@@ -5,7 +5,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::must_fail::DeclaredFailure;
 use crate::violation::RfcRule;
 
 /// The structural identity of one datagram a failure names. Fields, never
@@ -194,10 +193,6 @@ pub enum Failure {
     /// timer of its own. Emitting the repeats at an invented pacing would replay
     /// a ladder the document does not state, so the run refuses before the wire.
     RetransmitLadderRefused { step: String, leg: String, detail: String },
-    /// A `must_fail` declaration (§11.2) the run did NOT produce. A negative
-    /// case passes only by failing exactly as declared, so reality that stopped
-    /// failing is this case failing — which is the whole point of declaring it.
-    DeclaredFailureNotProduced { declared: DeclaredFailure, step: String, detail: String },
     /// A leg claimed by arrival order in place of its position claim took an
     /// INVITE whose Request-URI user is not the user the document holds for
     /// its callee identity: the system dialled another party than the capture
@@ -234,8 +229,7 @@ impl Failure {
             | Failure::SendFailed { step, .. }
             | Failure::RetransmitCountMismatch { step, .. }
             | Failure::TimingOutOfTolerance { step, .. }
-            | Failure::RetransmitLadderRefused { step, .. }
-            | Failure::DeclaredFailureNotProduced { step, .. } => Some(step),
+            | Failure::RetransmitLadderRefused { step, .. } => Some(step),
             Failure::DeviationUnimplemented { step, .. } => step.as_deref(),
             _ => None,
         }
@@ -365,10 +359,6 @@ impl std::fmt::Display for Failure {
             Failure::RetransmitLadderRefused { step, leg, detail } => {
                 write!(f, "send {step:?} on leg {leg} cannot pace its retransmits: {detail}")
             }
-            Failure::DeclaredFailureNotProduced { declared, step, detail } => write!(
-                f,
-                "this document declares {declared} at step {step:?} and the run did not produce it: {detail}"
-            ),
             Failure::DialledUserDiffers { leg, identity, captured, dialled } => write!(
                 f,
                 "leg {leg}, claimed by arrival order for identity {identity:?}: the system dialled \

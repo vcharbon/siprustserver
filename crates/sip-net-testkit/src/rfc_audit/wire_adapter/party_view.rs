@@ -56,3 +56,12 @@ pub(super) fn merged(own: &BindView, members: &BTreeSet<LaneKey>, views: &[&Bind
     }
     view
 }
+
+/// Every bind's view merged into one, in event order, under `bind`: the whole
+/// call as its recorded parties saw it, each datagram once as its sender
+/// recorded it when the sender is recorded, else as its taker did.
+pub(super) fn whole(bind: LaneKey, views: &[&BindView]) -> BindView {
+    let members: BTreeSet<LaneKey> = views.iter().map(|v| v.bind.clone()).collect();
+    let empty = BindView { bind, msgs: Vec::new(), meta: Vec::new() };
+    merged(&empty, &members, views)
+}

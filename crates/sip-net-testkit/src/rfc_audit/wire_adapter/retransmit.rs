@@ -46,7 +46,8 @@ fn rung_byte_identical(f: &rfc_rules::Finding, cid: &str) -> String {
         "Sent copy {rung} of {copies} of the {class} {what} (callId {cid}, branch {branch}) \
          with other bytes than the first: the two diverge in the {region} at byte {offset} \
          — first {}, this copy {}{also} — a retransmission is the same message, byte for \
-         byte ({clause})",
+         byte but for the order between header fields of different names ({clause}, RFC 3261 \
+         §7.3.1)",
         line(first_line),
         line(rung_line),
     )

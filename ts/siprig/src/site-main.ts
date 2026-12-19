@@ -23,7 +23,6 @@ import {
   CaseDocuments,
   Client,
   Cuts,
-  Declared,
   Jobs,
   Population,
   Refusals,
@@ -135,14 +134,13 @@ const StoreLayer = Layer.provideMerge(
     CallHistory.layer,
     Refusals.layer,
     RuleHits.layer,
-    Declared.layer,
     Cuts.layer
   )
 ).pipe(Layer.provideMerge(StoreBinding.layer))
 
 const ViewerLayer = Layer.provideMerge(Links.layer, Layer.mergeAll(
   Catalog.layer,
-  RunText.layer.pipe(Layer.provide(Layer.mergeAll(TriageCatalog.layer, RunTrace.layer, RunWindow.layer))),
+  RunText.layer.pipe(Layer.provide(Layer.mergeAll(TriageCatalog.layer, RunTrace.layer, RunWindow.layer, Reports.layer))),
   RunTrace.layer,
   TriageCatalog.layer,
   Deltas.layer,

@@ -2,6 +2,7 @@ use scenario_harness::actor::FailedAt;
 use serde_json::json;
 
 use super::*;
+use crate::class::Panicked;
 use crate::outcome::wire::{Awaiting, LegFacts, LegRequest, WireFailure};
 
 /// `stated`, a `failures` entry, with every key it does not state null.
@@ -15,7 +16,7 @@ fn entry(stated: Value) -> Value {
 
 /// A `method` request first sent at `sent_at`, awaiting its final.
 fn awaiting(method: &str, sent_at: i64) -> Awaiting {
-    Awaiting { method: method.into(), sent_at, placed: 0, setup_refused: false }
+    Awaiting { method: method.into(), sent_at, placed: 0, setup_refused: false, body: None }
 }
 
 const META: RecordMeta<'static> =
@@ -130,7 +131,12 @@ fn without_a_final_the_result_names_the_ending() {
     let r = record(&placed(), &CallOutcome::Panic("boom".into()));
     assert_eq!(r["ending"], "failed");
     assert_eq!(r["failures"][0]["kind"], "generator");
+    assert_eq!(r["failures"][0]["rule"], Value::Null);
     assert_eq!(r["producer_verdict"], "panic");
+    let sited = Panicked { message: "boom".into(), site: Some("x/src/y.rs:3".into()) };
+    let r = record(&placed(), &CallOutcome::Panic(sited));
+    assert_eq!(r["failures"][0]["rule"], "x/src/y.rs:3");
+    assert_eq!(r["failures"][0]["detail"], "panic: boom");
 }
 
 /// After answer: a 481 cuts the call, a BYE with no final strands it, and an
@@ -138,8 +144,13 @@ fn without_a_final_the_result_names_the_ending() {
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn after_answer_the_dialog_facts_name_the_ending() {
-    let failed =
-        WireFailure { at_ms: 2_000, method: "INVITE".into(), code: Some(481), placed: None };
+    let failed = WireFailure {
+        at_ms: 2_000,
+        method: "INVITE".into(),
+        code: Some(481),
+        placed: None,
+        body: None,
+    };
     let cut =
         WireFacts { saw_481: true, failures: vec![failed], bye: Some(Some(200)), ..answered() };
     let wrong = step(StepError::WrongStatus {
@@ -205,6 +216,7 @@ fn a_step_timeout_after_answer_is_a_failure_whatever_the_teardown() {
             json!([entry(json!({
                 "at_ms": 9_000,
                 "kind": "protocol",
+                "rule": "step-timeout",
                 "step": "established",
                 "detail": format!("step established timed out: {}", step_cause(&outcome)),
             }))])
@@ -317,7 +329,8 @@ fn an_unanswered_in_dialog_request_is_a_failure_without_a_code() {
 
 /// After answer, `stranded` is a BYE without a final and nothing else: a
 /// released dialog after a timed-out request is `answered`, one never
-/// released `failed`.
+/// released `failed`, its failures the step timeout and the unreleased
+/// dialog, each under its own rule.
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn stranded_is_only_a_bye_without_a_final() {
@@ -330,6 +343,8 @@ fn stranded_is_only_a_bye_without_a_final() {
     );
     let r = record(&answered(), &timeout());
     assert_eq!(r["ending"], "failed");
+    let rules: Vec<&Value> = r["failures"].as_array().unwrap().iter().map(|f| &f["rule"]).collect();
+    assert_eq!(rules, [&json!("step-timeout"), &json!("never-released")]);
 }
 
 /// A protocol or transport stop after answer is `failed`, even when the
@@ -357,7 +372,8 @@ fn a_protocol_stop_after_answer_is_failed_whatever_the_teardown() {
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn a_leg_s_failed_request_is_a_failure_naming_the_leg() {
-    let refer = WireFailure { at_ms: 7, method: "REFER".into(), code: Some(503), placed: None };
+    let refer =
+        WireFailure { at_ms: 7, method: "REFER".into(), code: Some(503), placed: None, body: None };
     let mut callee =
         LegFacts { role: "callee".into(), final_code: Some(200), ..LegFacts::default() };
     callee.failures.push(refer);
@@ -448,7 +464,8 @@ fn the_record_states_its_case_and_each_side_s_messages() {
         arrow("alice", "SUT", "PRACK", 2, (1, 0, 1)),
         arrow("SUT", "bob", "INVITE", 1, (1, 3, 0)),
     ];
-    let produced = Produced { case: "alice-ack-0@established", messages: &arrows };
+    let produced =
+        Produced { case: "alice-ack-0@established", messages: &arrows, ..Produced::default() };
     let r = build(&META, &answered(), &timeout(), 9_000, &produced).unwrap();
     assert_eq!(r["producer_case"], "alice-ack-0@established");
     let counts = |sent, resent, received, duplicates| json!({ "sent": sent, "resent": resent, "received": received, "duplicates": duplicates });
@@ -505,6 +522,7 @@ fn a_failed_exchange_degrades_an_accepted_call() {
         method: method.into(),
         code,
         placed: None,
+        body: None,
     };
     let mut wire = WireFacts { bye: Some(Some(200)), ..answered() };
     wire.failures.push(fail("PRACK", Some(500)));
@@ -520,7 +538,8 @@ fn a_failed_exchange_degrades_an_accepted_call() {
     assert_eq!(failed, &["caller.PRACK.500", "caller.INFO.unanswered", "bob.UPDATE.491"]);
     assert_eq!(ResultClass::from(&outcome).label(), "degraded");
     assert_eq!(outcome.case(None), "bob.UPDATE.491+caller.INFO.unanswered+caller.PRACK.500");
-    let r = build(&META, &wire, &outcome, 9_000, &Produced { case: "c", messages: &[] }).unwrap();
+    let r = build(&META, &wire, &outcome, 9_000, &Produced { case: "c", ..Produced::default() })
+        .unwrap();
     assert_eq!(
         (r["producer_verdict"].clone(), r["ending"].clone()),
         (json!("degraded:answered"), json!("answered"))
@@ -529,4 +548,35 @@ fn a_failed_exchange_degrades_an_accepted_call() {
     let clean = WireFacts { bye: Some(Some(200)), ..answered() };
     assert!(matches!(degraded(ok(), &clean), CallOutcome::Ok { branch: "answered" }));
     assert!(matches!(degraded(timeout(), &wire), CallOutcome::Step { .. }));
+}
+
+/// A failed call's own audit rides its record after its failure: each
+/// finding a `protocol` failure naming its rule, its detail led by "audit of
+/// the failed call", and the call stays failed.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_failed_calls_audit_rides_its_record_after_the_failure() {
+    let finding = sip_net_testkit::RfcFinding {
+        rule: "unacked-2xx-not-cleared".into(),
+        lane: "10.0.0.1:5060".into(),
+        detail: "2xx retransmitted past 64*T1".into(),
+        advisory: false,
+        offending: None,
+        charged: Some("SUT".into()),
+        counterpart: None,
+    };
+    let beside = [finding];
+    let produced = Produced { beside: &beside, ..Produced::default() };
+    let r = build(&META, &answered(), &timeout(), 9_000, &produced).unwrap();
+    assert_eq!(r["producer_verdict"], ResultClass::from(&timeout()).label());
+    let failures = r["failures"].as_array().expect("failures is an array");
+    let last = failures.last().expect("the audit's entry");
+    assert_eq!(last["kind"], "protocol");
+    assert_eq!(last["rule"], "unacked-2xx-not-cleared");
+    assert_eq!(
+        last["detail"],
+        "audit of the failed call: unacked-2xx-not-cleared charged=SUT lane=10.0.0.1:5060 :: \
+         2xx retransmitted past 64*T1"
+    );
+    assert!(failures.len() >= 2, "the step's own failure comes first: {failures:?}");
 }

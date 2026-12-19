@@ -116,7 +116,8 @@ impl Owner {
     }
 
     /// Retire the copy records of `txn`, a server transaction leaving the
-    /// layer, to its Call-ID's entry: its request's, and a CANCEL's of it.
+    /// layer, to its Call-ID's entry: its request's, and a CANCEL's of it,
+    /// which keeps the To-tag `txn` bound, the one its 200 carried.
     pub(super) fn retire_copies(&mut self, txn: &mut Transaction) {
         let now = Instant::now();
         let request = txn.copies.take().filter(|c| !c.lapsed(now));
@@ -127,10 +128,12 @@ impl Owner {
         let Some(key) = txn.server_key() else { return };
         let budgets = self.budgets.of(txn.home);
         if let Some(copies) = cancel {
-            budgets.retire(&txn.call_id, key.under(&Method::Cancel), copies, now);
+            let cancel_ok = txn.bound_to_tag().map(str::to_string);
+            let cancel_key = key.under(&Method::Cancel);
+            budgets.retire(&txn.call_id, cancel_key, copies, cancel_ok, now);
         }
         if let Some(copies) = request {
-            budgets.retire(&txn.call_id, key, copies, now);
+            budgets.retire(&txn.call_id, key, copies, None, now);
         }
     }
 
@@ -156,7 +159,7 @@ fn copy_kind(method: &Method) -> CopyKind {
 pub(super) fn opening_copies(method: &Method, retired: Retired) -> Copies {
     match retired {
         Retired::Reopens(copies) => copies,
-        Retired::Unknown | Retired::Absorbed => {
+        Retired::Unknown | Retired::Absorbed | Retired::Answered(_) => {
             Copies::first(request_class(method), Instant::now())
         }
     }

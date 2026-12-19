@@ -1,7 +1,8 @@
 //! The one walk over the wire every round-reading rule of the family reads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use sip_message::exchange::{DialogSide, ProvisionalId};
 use sip_message::sniff;
 
 use crate::rules::correlation::Parties;
@@ -9,10 +10,10 @@ use crate::wire::{Kind, Msg};
 
 use super::doc::Doc;
 use super::records::{
-    AckRound, AckSighting, AgentKey, AgentState, AnswerDue, Answered, DelayedAck, OfferStep,
-    OriginStep, ReAnswer, Round, RoundKey,
+    AckRound, AckSighting, AgentKey, AgentState, AnswerDue, Answered, DelayedAck, Dialog,
+    OfferStep, OriginStep, ReAnswer, ReliableOffer, Round, RoundKey,
 };
-use super::stream::{steps_the_session, SessionStream};
+use super::stream::{dialog_of, steps_the_session, SessionStream};
 
 /// Whether the description a response carries BINDS as the round's answer on
 /// its dialog: a final does (§13.2.1), and so does a reliable provisional — one
@@ -28,12 +29,12 @@ fn binds(status: u16, msg: &Msg) -> bool {
     msg.head.as_deref().is_some_and(|h| sniff::require_has_100rel(h) && sniff::rseq_of(h).is_some())
 }
 
-/// Whether a method's description is an OFFER whose answer rides the 2xx to
-/// that same transaction: `INVITE` (§13.2.1) and `UPDATE` (RFC 3311 §5.1). A
-/// description on any other method states no round the response owes an answer
-/// to — `OPTIONS` carries a capability set (§11.2), and a `PRACK` body is the
-/// ANSWER to the reliable provisional's offer as often as an offer of its own
-/// (RFC 3262 §5), which this reading cannot tell apart.
+/// Whether a method's description is an OFFER whose answer the 2xx to that
+/// same transaction owes ([`Final2xxAnswersTheOffer`](super::Final2xxAnswersTheOffer)):
+/// `INVITE` (§13.2.1) and `UPDATE` (RFC 3311 §5.1). An `OPTIONS` body is a
+/// capability set (§11.2), owed no answer. A `PRACK` description that answers
+/// a reliable provisional's offer opens no round; one that offers is answered
+/// in the PRACK's 2xx (RFC 3262 §5), which that rule does not judge.
 fn offer_answer_method(method: &str) -> bool {
     ["INVITE", "UPDATE"].iter().any(|m| method.eq_ignore_ascii_case(m))
 }
@@ -83,7 +84,9 @@ pub(super) struct Reading<'a> {
     /// in send order. Read by [`Final2xxAnswersTheOffer`](super::Final2xxAnswersTheOffer).
     pub(super) answers_due: Vec<AnswerDue<'a>>,
     /// Every binding description an agent sent onto a dialog whose answer it
-    /// had already stated, in send order. Read by
+    /// had already stated, and every 2xx description it sent on an early
+    /// dialog whose offer its reliable provisional made and a PRACK answered,
+    /// in send order. Read by
     /// [`SecondAnswerRepeatsTheFirst`](super::SecondAnswerRepeatsTheFirst).
     pub(super) re_answers: Vec<ReAnswer<'a>>,
     /// Every ACK an agent sent acknowledging a delayed-offer 2xx — the round's
@@ -97,6 +100,10 @@ pub(super) struct Reading<'a> {
     /// [`PayloadTypeMappingStable`](super::PayloadTypeMappingStable) (the
     /// payload-type bindings the whole stream states).
     pub(super) sent_streams: Vec<SessionStream>,
+    /// The view index of every offer an agent sent that was refused
+    /// ([`Round::refused`]): the session stays as it was (RFC 3264 §8). Read by
+    /// [`ReOfferMLineCountMonotonic`](super::ReOfferMLineCountMonotonic).
+    pub(super) refused_offers: BTreeSet<usize>,
 }
 
 impl<'a> Reading<'a> {
@@ -108,16 +115,24 @@ impl<'a> Reading<'a> {
         };
         let parties = Parties::of(msgs);
         let mut agents: BTreeMap<AgentKey<'a>, AgentState<'a>> = BTreeMap::new();
+        let mut reliables = BTreeSet::new();
         for (mi, msg) in msgs.iter().enumerate() {
+            if !first_copy_of_reliable(&mut reliables, msg) {
+                continue;
+            }
             let (sender, taker) = (parties.sent_by(msg), parties.took(msg));
             seen.absorb(&mut agents, mi, msg, sender, true);
             if taker != sender {
                 seen.absorb(&mut agents, mi, msg, taker, false);
             }
         }
-        for stream in agents.into_values().flat_map(|s| s.streams.into_streams()) {
-            seen.note_origins(msgs, &stream);
-            seen.sent_streams.push(stream);
+        for state in agents.into_values() {
+            let refused = state.rounds.iter().filter(|r| r.offer_sent && r.refused());
+            seen.refused_offers.extend(refused.map(|r| r.offer));
+            for stream in state.streams.into_streams() {
+                seen.note_origins(msgs, &stream);
+                seen.sent_streams.push(stream);
+            }
         }
         seen
     }
@@ -152,7 +167,7 @@ impl<'a> Reading<'a> {
     /// The agent's own most recent offer still awaiting an answer, as of the
     /// point the walk has reached — `None` where none is outstanding.
     fn pending_offer<'s>(state: &'s AgentState<'a>) -> Option<&'s Round<'a>> {
-        state.rounds.iter().rev().find(|r| r.offer_sent && r.answered.is_empty())
+        state.rounds.iter().rev().find(|r| r.offer_sent && r.answered.is_empty() && !r.rejected)
     }
 
     /// Whether the message at `mi` declared a description the reading cannot
@@ -208,7 +223,7 @@ impl<'a> Reading<'a> {
         }
         let key = AgentKey { agent, call_id: msg.call_id.as_str() };
         let state = agents.entry(key).or_default();
-        let dialog = msg.to_tag.as_deref().unwrap_or_default();
+        let dialog = dialog_of(msg);
         let readable = self.docs[mi].is_some();
         let has_doc = readable
             || (self.described[mi] && msg.status().is_none_or(|status| binds(status, msg)));
@@ -223,12 +238,21 @@ impl<'a> Reading<'a> {
             }
             Kind::Request { method } => {
                 if !has_doc {
+                    if method.eq_ignore_ascii_case("INVITE") && msg.body.is_some() {
+                        state.offerless_invites.insert((msg.cseq, sent, dialog));
+                    }
+                    return;
+                }
+                if method.eq_ignore_ascii_case("PRACK")
+                    && self.answer_in_prack(state, mi, msg, sent, dialog)
+                {
                     return;
                 }
                 let round_key = RoundKey {
                     cseq: msg.cseq,
                     method: method.to_ascii_uppercase(),
                     request_sent_by_agent: sent,
+                    dialog,
                 };
                 if state.round_at.contains_key(&round_key) {
                     return;
@@ -242,24 +266,29 @@ impl<'a> Reading<'a> {
                     offer_dialog: dialog,
                     answered: BTreeMap::new(),
                     bound: BTreeMap::new(),
+                    rejected: false,
                 });
             }
             Kind::Response { status } => {
+                if *status >= 300 && !sent {
+                    if let Some(ri) =
+                        RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, true, dialog)
+                    {
+                        state.rounds[ri].rejected = true;
+                    }
+                }
                 if !(101..300).contains(status) {
-                    // A 100 opens nothing and a failure final closes nothing.
                     return;
                 }
                 // A response travels opposite to the request it answers.
                 let request_sent_by_agent = !sent;
-                let round_key = RoundKey {
-                    cseq: msg.cseq,
-                    method: msg.cseq_method.to_ascii_uppercase(),
-                    request_sent_by_agent,
-                };
-                match state.round_at.get(&round_key).copied() {
+                let round =
+                    RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, !sent, dialog);
+                match round {
                     Some(ri) => {
-                        let same_dialog = state.rounds[ri].offer_dialog.is_empty()
-                            || state.rounds[ri].offer_dialog == dialog;
+                        let offer_dialog = state.rounds[ri].offer_dialog;
+                        let same_dialog =
+                            offer_dialog == Dialog::default() || offer_dialog == dialog;
                         if sent
                             && same_dialog
                             && *status >= 200
@@ -272,14 +301,14 @@ impl<'a> Reading<'a> {
                                 status: *status,
                                 offer: state.rounds[ri].offer,
                                 offer_cseq: state.rounds[ri].offer_cseq,
-                                bound: state.rounds[ri].bound.get(dialog).copied(),
+                                bound: state.rounds[ri].bound.get(&dialog).copied(),
                             });
                         }
                         if !has_doc {
                             return;
                         }
                         if binds(*status, msg) {
-                            match state.rounds[ri].bound.get(dialog).copied() {
+                            match state.rounds[ri].bound.get(&dialog).copied() {
                                 // The dialog's answer is stated; a second
                                 // binding description on it is its own occasion.
                                 Some(first) if sent => {
@@ -300,7 +329,7 @@ impl<'a> Reading<'a> {
                                 }
                             }
                         }
-                        if state.rounds[ri].answered.contains_key(dialog) {
+                        if state.rounds[ri].answered.contains_key(&dialog) {
                             return;
                         }
                         state.rounds[ri].answered.insert(dialog, mi);
@@ -327,6 +356,20 @@ impl<'a> Reading<'a> {
                         if *status < 200 {
                             if binds(*status, msg) {
                                 state.offered_reliably.insert(slot);
+                                Reading::note_reliable_offer(state, mi, msg, slot);
+                            }
+                            return;
+                        }
+                        if let Some(offer) = Reading::answered_reliable_offer(state, &slot) {
+                            if sent {
+                                self.re_answers.push(ReAnswer {
+                                    msg: mi,
+                                    src: msg.src.as_str(),
+                                    dst: msg.dst.as_str(),
+                                    offer,
+                                    offer_cseq: msg.cseq,
+                                    first: offer,
+                                });
                             }
                             return;
                         }
@@ -342,11 +385,90 @@ impl<'a> Reading<'a> {
                             offer_dialog: dialog,
                             answered: BTreeMap::new(),
                             bound: BTreeMap::new(),
+                            rejected: false,
                         });
                     }
                 }
             }
         }
+    }
+
+    /// Record a reliable provisional's offer (RFC 3262 §5): the first reliable
+    /// provisional carrying a description on `slot`'s early dialog, to an
+    /// INVITE this agent saw carry none. Where the vantage never carried the
+    /// INVITE, or carried no body bytes for it, the provisional's description
+    /// may be an answer, and it is recorded as no offer.
+    fn note_reliable_offer(
+        state: &mut AgentState<'a>,
+        mi: usize,
+        msg: &Msg,
+        slot: (u32, bool, Dialog<'a>),
+    ) {
+        let (cseq, invite_sent, dialog) = slot;
+        let offerless = [dialog, Dialog::default()]
+            .iter()
+            .any(|&d| state.offerless_invites.contains(&(cseq, invite_sent, d)));
+        if !offerless || state.reliable_offer_at.contains_key(&slot) {
+            return;
+        }
+        let Some(rseq) = msg.head.as_deref().and_then(sniff::rseq_of) else { return };
+        state.reliable_offer_at.insert(slot, ReliableOffer { rseq, offer: mi, answered_by: None });
+    }
+
+    /// The view index of the reliable provisional whose offer a PRACK answered
+    /// on `slot`'s early dialog, `None` where no PRACK did. A later response to
+    /// that INVITE offers nothing (RFC 3261 §13.2.1): its 2xx's description
+    /// opens no delayed offer, and it is a second description on that dialog
+    /// after the sender's first, the provisional's.
+    fn answered_reliable_offer(
+        state: &AgentState<'a>,
+        slot: &(u32, bool, Dialog<'a>),
+    ) -> Option<usize> {
+        state
+            .reliable_offer_at
+            .get(slot)
+            .filter(|offer| offer.answered_by.is_some())
+            .map(|o| o.offer)
+    }
+
+    /// Answer a reliable provisional's offer with the PRACK `msg` (RFC 3262
+    /// §5): its `RAck` names that provisional's `RSeq` and the INVITE's CSeq,
+    /// on the provisional's dialog, and the offer awaits its answer. The
+    /// PRACK's sender answers. A copy of the answering PRACK the view left
+    /// unmarked answers nothing again. `false` where `msg` answers no such
+    /// offer, and its description is an offer of its own.
+    fn answer_in_prack(
+        &mut self,
+        state: &mut AgentState<'a>,
+        mi: usize,
+        msg: &'a Msg,
+        sent: bool,
+        dialog: Dialog<'a>,
+    ) -> bool {
+        let Some(head) = msg.head.as_deref() else { return false };
+        let (Some(rseq), Some(cseq)) = (sniff::rack_rseq(head), sniff::rack_cseq(head)) else {
+            return false;
+        };
+        let Some(offer) = state.reliable_offer_at.get_mut(&(cseq, sent, dialog)) else {
+            return false;
+        };
+        if offer.rseq != rseq {
+            return false;
+        }
+        match offer.answered_by {
+            Some(prack) => return prack == msg.cseq,
+            None => offer.answered_by = Some(msg.cseq),
+        }
+        if sent {
+            self.answers.push(Answered {
+                msg: mi,
+                src: msg.src.as_str(),
+                dst: msg.dst.as_str(),
+                offer: offer.offer,
+                offer_cseq: cseq,
+            });
+        }
+        true
     }
 
     /// The ACK half of [`Self::absorb`]: the delayed-offer answer it carries,
@@ -357,14 +479,13 @@ impl<'a> Reading<'a> {
         mi: usize,
         msg: &'a Msg,
         sent: bool,
-        dialog: &'a str,
+        dialog: Dialog<'a>,
         has_doc: bool,
     ) {
         // An ACK rides the INVITE transaction, and the agent that sent
         // the ACK is the one that sent that INVITE.
-        let round_key =
-            RoundKey { cseq: msg.cseq, method: "INVITE".to_string(), request_sent_by_agent: sent };
-        let round = state.round_at.get(&round_key).map(|i| &state.rounds[*i]);
+        let round = RoundKey::lookup(&state.round_at, msg.cseq, "INVITE", sent, dialog)
+            .map(|i| &state.rounds[i]);
         let slot = (msg.cseq, sent, dialog);
         if sent && !state.offered_reliably.contains(&slot) {
             if let Some(ri) = state.delayed_at.get(&slot) {
@@ -382,7 +503,7 @@ impl<'a> Reading<'a> {
         let outcome = match (round, msg.body.is_some(), has_doc) {
             (_, false, _) => AckRound::BodyUnknown,
             (_, true, false) => AckRound::NoDescription,
-            (Some(r), true, true) => match r.answered.get(dialog) {
+            (Some(r), true, true) => match r.answered.get(&dialog) {
                 Some(answer) => AckRound::Closed { offer: r.offer, answer: *answer },
                 None => AckRound::Open,
             },
@@ -421,4 +542,25 @@ impl<'a> Reading<'a> {
             round: outcome,
         });
     }
+}
+
+/// The copies of reliable provisionals a reading has taken: sender, the
+/// provisional and its body.
+type ReliableCopies<'a> = BTreeSet<(&'a str, ProvisionalId<'a>, &'a [u8])>;
+
+/// Whether `msg` is anything but a reliable provisional whose `RSeq` and body
+/// its sender already sent on that transaction and dialog. Such a copy is that
+/// provisional re-sent, which its taker discards (RFC 3262 §4): it states no
+/// new act, even where the live view leaves it unmarked (ADR-0072).
+fn first_copy_of_reliable<'a>(sent: &mut ReliableCopies<'a>, msg: &'a Msg) -> bool {
+    let Kind::Response { status } = msg.kind else { return true };
+    let rseq = (101..200)
+        .contains(&status)
+        .then(|| msg.head.as_deref().and_then(sniff::rseq_of))
+        .flatten();
+    let Some(rseq) = rseq else { return true };
+    let tag = |t: &'a Option<String>| t.as_deref().unwrap_or_default();
+    let side = DialogSide::new(&msg.call_id, tag(&msg.from_tag), tag(&msg.to_tag));
+    let provisional = ProvisionalId { side, cseq: msg.cseq, rseq };
+    sent.insert((msg.src.as_str(), provisional, msg.body.as_deref().unwrap_or_default()))
 }

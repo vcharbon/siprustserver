@@ -16,6 +16,8 @@
 //! here, at projection — the send-side twin of that stamp. A copy is a repeat
 //! only when the audit view holds an earlier copy: the first copy the view
 //! holds of a chain whose first sighting it does not (modeled loss) is new.
+//! A row that reads when each copy of a request arrived also reads the
+//! requests a bind re-sent below the recording, as that bind's sends.
 //!
 //! Each rule is surfaced by its `Live` row: vantage, skipped lanes, roles,
 //! severity and detail line, the detail a fn named after the rule's token. A
@@ -137,6 +139,13 @@ struct Live {
     /// Judged on each bind's party view ([`AuditPass::party_views`]) rather
     /// than its own.
     per_party: bool,
+    /// Judged on the whole call's view ([`AuditPass::whole_call`]) and
+    /// reported at the finding's taker.
+    whole_call: bool,
+    /// Judged on each bind's view with the requests it re-sent below the
+    /// recording ([`AuditPass::resent_views`]): a rule that reads when each
+    /// copy of a request arrived.
+    resent: bool,
     /// An advisory row that gates a finding charged to a system under test.
     gates_sut: bool,
     /// A gating row whose finding is informative when both ends of its hop
@@ -191,6 +200,8 @@ impl Live {
             subject: &[],
             advisory: false,
             per_party: false,
+            whole_call: false,
+            resent: false,
             gates_sut: false,
             informative_inside_sut: false,
             admits: |_| true,
@@ -207,6 +218,20 @@ impl Live {
     /// Judged on each bind's party view: a rule keyed by user agent, not socket.
     const fn per_party(mut self) -> Live {
         self.per_party = true;
+        self
+    }
+
+    /// Judged on the whole call's view: a rule that ties a party's dialogs on
+    /// different calls, which no one bind's view holds.
+    const fn whole_call(mut self) -> Live {
+        self.whole_call = true;
+        self
+    }
+
+    /// Judged on each bind's view with the requests it re-sent below the
+    /// recording: a rule a request copy's arrival time decides.
+    const fn with_resent_requests(mut self) -> Live {
+        self.resent = true;
         self
     }
 

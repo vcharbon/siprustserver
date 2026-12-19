@@ -28,7 +28,8 @@ pub fn audit_visible_event(event: &SignalingNetworkEvent) -> bool {
 /// and which says only that its taker never got it), an arrival the loss
 /// model dropped, which says only that its sender sent it, or a re-send below
 /// the recording, which says only when a copy that reached its taker left.
-/// The last two are loss facts, never judged.
+/// The last two are loss facts, never judged; a re-sent request's time also
+/// tells the one-final rule a server transaction from the next.
 pub fn cross_audit_event(event: &SignalingNetworkEvent) -> bool {
     audit_visible_event(event)
         || matches!(

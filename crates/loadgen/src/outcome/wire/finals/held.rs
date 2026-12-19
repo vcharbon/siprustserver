@@ -28,7 +28,7 @@ impl HeldBytes for SentRequest {
 
 impl HeldBytes for Awaiting {
     fn held_bytes(&self) -> usize {
-        let Awaiting { method, sent_at: _, placed: _, setup_refused: _ } = self;
+        let Awaiting { method, sent_at: _, placed: _, setup_refused: _, body: _ } = self;
         method.held_bytes()
     }
 }

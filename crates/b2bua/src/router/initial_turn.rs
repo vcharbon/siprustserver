@@ -49,7 +49,7 @@ pub(super) enum Turn {
 /// store-fault probe, the identity guard, then build + rule the new call. An
 /// INVITE that queued before the call on its identity was resident and falls
 /// on it from another home is refused bare as the gate refuses it
-/// ([`super::wrong_home::is_initial_invite_off_home`], ADR-0077 §4). The probe runs before the
+/// ([`super::wrong_home::is_initial_invite_off_home`], ADR-0080 §4). The probe runs before the
 /// guard's store read, which a faulted store cannot answer: it refuses the
 /// INVITE 500, its first response, and no call is born (ADR-0023). A setup its caller
 /// CANCELed before this turn ran is born and ruled by no one: no decision, no
@@ -67,7 +67,7 @@ pub(super) enum Turn {
 /// copy, whose budget only ends its wait for its permits: it asks nothing and
 /// answers at once. Every identifier the turn mints is drawn from `turn`; `datagram` is
 /// the INVITE as it arrived on the home at place `home`, where the caller's
-/// leg lives (ADR-0077), what a trace activation backfills its `sip.in`
+/// leg lives (ADR-0080), what a trace activation backfills its `sip.in`
 /// from. The turn closes at the clock's reading after its consult, so a
 /// lifecycle handler's deadline runs from the attempt the consult opened.
 #[allow(clippy::too_many_arguments)]

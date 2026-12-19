@@ -138,7 +138,7 @@ describe("second-answer-repeats-the-first", () => {
     const out = stamp(secondAnswerFlows(false), [{ leg: 0, hop: 0 }], registryOf(entry))
     expect(out.violations).toEqual([])
     expect(out.warnings).toHaveLength(1)
-    expect(out.warnings[0]).toContain("that second answer")
+    expect(out.warnings[0]).toContain("that second description")
   })
 })
 

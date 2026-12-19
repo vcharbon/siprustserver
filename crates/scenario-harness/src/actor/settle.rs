@@ -6,7 +6,8 @@
 //!
 //! The ceiling is `64·T1 = 32 s` — RFC 3261 Timer B/F/H — the protocol's own
 //! bound on re-emission, so ALL recovery (the peer's and the SUT's own
-//! Timer-E/G retransmits) has completed in every case. It is not a knob.
+//! Timer-E/G retransmits) has completed in every case. It is not a knob; a
+//! party that states a dwell past its leg's end (a late copy) moves its start.
 //!
 //! **No settle-driver abstraction.** Both lanes use plain `tokio::time`.
 //! Under `#[tokio::test(start_paused)]` tokio auto-advances to the earliest
@@ -22,9 +23,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::state::ObservedState;
-
-/// RFC 3261 T1 (500 ms) — the settle poll cadence; `64·T1` is the ceiling.
-pub const T1: Duration = Duration::from_millis(500);
+use crate::rfc_timers::{SIXTY_FOUR_T1, T1};
 
 /// The verdict of the settle barrier.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,19 +42,21 @@ pub struct SettleBarrier {
 impl SettleBarrier {
     /// The default `64·T1 = 32 s` ceiling.
     pub fn default_ceiling() -> Self {
-        Self { ceiling: 64 * T1 }
+        Self { ceiling: SIXTY_FOUR_T1 }
     }
 
     /// Wait for the ledger to close, re-checking every `T1`. Returns `Ok` the
     /// instant it closes (immediately in the no-loss case), or `Fail` naming the
-    /// still-open obligations once the ceiling elapses.
+    /// still-open obligations once the ceiling elapses, counted from the later
+    /// of the wait's start and the end of the last dwell a party still owes
+    /// past its leg's end ([`super::Pacing`]).
     pub async fn wait(&self, obs: &ObservedState) -> SettleVerdict {
-        let deadline = Instant::now() + self.ceiling;
+        let start = Instant::now();
         loop {
             if obs.ledger_closed() {
                 return SettleVerdict::Ok;
             }
-            if Instant::now() >= deadline {
+            if Instant::now() >= obs.pacing.deadline(start, self.ceiling) {
                 return SettleVerdict::Fail(obs.describe_open());
             }
             // One T1 step (real on the load lane; auto-advanced under a paused

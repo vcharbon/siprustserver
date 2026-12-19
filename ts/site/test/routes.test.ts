@@ -12,6 +12,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
+import type { CampaignRuns } from "../src/campaign-runs.ts"
 import { PACK, values } from "./fixture-pack.ts"
 import { ask, get } from "./server.ts"
 
@@ -127,8 +128,7 @@ describe("the rules page", () => {
         ruleHits: {
           standingTotals: () => Effect.succeed([]),
           standingCoverage: () => Effect.succeed({ runs: 2, measured: 0 })
-        },
-        declared: { declared: Effect.succeed([]), population: Effect.succeed({ captures: 0, cases: 0 }) }
+        }
       },
       "/api/rules"
     )
@@ -324,6 +324,29 @@ const campaignRun = (
   }))
 })
 
+type StoredRun = ReturnType<typeof campaignRun>
+
+/**
+ * The campaign store's reads the replays make: the full runs `fullOf` lists
+ * for a campaign and environment as headers, no partial run, and the runs
+ * an id read names among `everyOf`'s; `asked` gets each header read's
+ * environment.
+ */
+const replayStore = (
+  fullOf: (capture: string, env: string | undefined) => ReadonlyArray<StoredRun>,
+  everyOf: (capture: string) => ReadonlyArray<StoredRun> = (capture) => fullOf(capture, undefined),
+  asked: Array<string | undefined> = []
+) => ({
+  headers: (capture: string, options: CampaignRuns.HeaderOptions) => {
+    const env = "env" in options ? options.env : undefined
+    asked.push(env)
+    const runs = "partial" in options && options.partial === true ? [] : fullOf(capture, env)
+    return Effect.succeed(runs.map((run) => ({ ...run, target: {}, lanes: run.lanes.map((lane) => ({ ...lane, results: lane.results.length })) })))
+  },
+  read: (capture: string, options: CampaignRuns.ReadOptions) =>
+    Effect.succeed(everyOf(capture).filter((run) => "ids" in options && options.ids !== undefined && options.ids.includes(run.id)))
+})
+
 describe("a case's replays", () => {
   it("lists each cell of the case the campaign runs hold, newest first, with its lines and its bundle's media as written", async () => {
     const sessions = scratch()
@@ -351,7 +374,7 @@ describe("a case's replays", () => {
         campaignRuns: {
           captures: Effect.succeed(["smoke", "elsewhere"]),
           envs: () => Effect.succeed([]),
-          read: (_capture, options) => Effect.succeed(options.partial === true ? [] : runs)
+          ...replayStore(() => runs)
         }
       },
       "/api/campaign-replays?case=alice-calls-bob",
@@ -389,10 +412,7 @@ describe("a case's replays", () => {
         campaignRuns: {
           captures: Effect.succeed(["smoke"]),
           envs: () => Effect.succeed(["here", "there"]),
-          read: (_capture, options) => {
-            asked.push(options.env)
-            return Effect.succeed(options.partial === true ? [] : options.env === "here" ? here : there)
-          }
+          ...replayStore((_capture, env) => (env === "here" ? here : there), () => [...here, ...there], asked)
         }
       },
       "/api/campaign-replays?case=alice-calls-bob",
@@ -419,7 +439,7 @@ describe("a case's replays", () => {
         campaignRuns: {
           captures: Effect.succeed(["smoke", "kept"]),
           envs: () => Effect.succeed([]),
-          read: (capture, options) => Effect.succeed(options.partial === true ? [] : byCampaign[capture] ?? [])
+          ...replayStore((capture) => byCampaign[capture] ?? [])
         }
       },
       "/api/campaign-replays?case=alice-calls-bob",
@@ -442,7 +462,7 @@ describe("a case's replays", () => {
       campaignRuns: {
         captures: Effect.succeed(["smoke"]),
         envs: () => Effect.succeed([]),
-        read: (_capture: string, options: { readonly partial?: boolean }) => Effect.succeed(options.partial === true ? [] : runs)
+        ...replayStore(() => runs)
       }
     }
     const run = await get(config, members, "/api/runs/replays~alice-calls-bob-hosted", sessions)

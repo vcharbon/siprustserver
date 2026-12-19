@@ -14,11 +14,7 @@
 
 /** One datagram, leg or group an exclusion rests on. */
 export interface ExclusionEvidence {
-  /** The census rule, where the exclusion came from a census hit. */
-  readonly rule: string | undefined
   readonly callId: string | undefined
-  /** The charged socket, `ip:port`, as the census names it. */
-  readonly emitter: string | undefined
   /** Coordinates into the flows document the finding was made on. */
   readonly group: number | undefined
   readonly leg: number | undefined
@@ -74,9 +70,7 @@ const readEvidence = (value: unknown): ExclusionEvidence | undefined => {
   const entry = record(value)
   if (entry === undefined) return undefined
   return {
-    rule: str(entry["rule"]),
     callId: str(entry["callId"]),
-    emitter: str(entry["emitter"]),
     group: num(entry["group"]),
     leg: num(entry["leg"]),
     msg: num(entry["msg"]),

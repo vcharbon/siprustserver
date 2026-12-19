@@ -57,7 +57,6 @@
 //!   counters.
 //! - `checks` — the one check vocabulary, evaluated over a matched message.
 //! - `scope` — lane scoping: what a classified check costs on THIS run.
-//! - `must_fail` — the verdict inversion a negative document earns (§11.2).
 //! - `progress` — whether a recorded failure leaves the run able to go on.
 //! - `close` — what a scripted leg owes when its script ends before its call.
 //! - `settle` — the settle contract and the postcondition evaluation.
@@ -68,7 +67,8 @@
 //!   the repeats an `expect` counts (§6.9).
 //! - `bundle` — WRITING the run bundle, on the way out of a run.
 //! - `render` — a `send` step's message, composed for the wire.
-//! - `mscml` — the MSCML request id a replayed response echoes (RFC 5022).
+//! - `mscml` — the MSCML request a replayed response answers: its id, and its
+//!   command where a clip response answers the other clip command (RFC 5022).
 //! - `stack` — the per-leg UA: tier-1 regeneration and the automatics.
 //! - `exec` — the run loop that drives a plan over the scenario harness.
 //! - `tap` — what the lane is told of each leg's recording as it is made.
@@ -94,7 +94,6 @@ pub(crate) mod injector;
 pub(crate) mod instance;
 pub(crate) mod media;
 pub(crate) mod mscml;
-pub(crate) mod must_fail;
 pub mod plan;
 pub(crate) mod preserve;
 pub(crate) mod program;
@@ -130,7 +129,7 @@ pub use window::Window;
 
 /// The run bundle's wire contracts, owned by [`pivot_schema::bundle`].
 pub use pivot_schema::bundle::{
-    Abandoned, BindingError, CheckDisposition, ClockMode, CloseAct, CloseOwed, DeclaredNote, Dir,
-    Failure, IdentityBindings, Informative, RecordedMessage, RetransmitNote, RunConfig, RunTiming,
+    Abandoned, BindingError, CheckDisposition, ClockMode, CloseAct, CloseOwed, Dir, Failure,
+    IdentityBindings, Informative, RecordedMessage, RetransmitNote, RunConfig, RunTiming,
     RunVerdict, TimingNote, VerdictStatus, ViolationNote,
 };

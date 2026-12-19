@@ -1,4 +1,4 @@
-//! What the copy carries (ADR-0075 §3): a line of the copy is carried where
+//! What the copy carries (ADR-0078 §3): a line of the copy is carried where
 //! the message as built holds a line of the same header, whatever name form
 //! wrote it, with the same value, paired one to one. A carried line may pass
 //! the line bound whether an edit names its header or not, and an edit

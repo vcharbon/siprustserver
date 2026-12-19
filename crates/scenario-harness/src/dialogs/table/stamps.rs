@@ -1,15 +1,18 @@
 //! The places a dialog table stamps on a dialog where its lane's provider
 //! keeps no record to search them in ([`LossVantage::stamp`], a load call's
 //! loss-fact store): the UA's own BYE as it left, the peer's where its copy
-//! the UA took arrived, the BYE end that followed, and each raise of the
+//! the UA took arrived, the BYE end that followed, the non-2xx final that
+//! ended the dialog where it left or arrived, and each raise of the
 //! remote CSeq where the request that raised it arrived. Boxed apart, made on
 //! the first place stamped, so a dialog on a lane that stamps nothing holds
 //! an empty pointer only.
 //!
 //! [`LossVantage::stamp`]: crate::dialogs::LossVantage::stamp
 
-use crate::actor::T1;
+use sip_message::SipResponse;
+
 use crate::held::HeldBytes;
+use crate::rfc_timers::T1;
 
 /// A BYE the table stamped: its CSeq, its top-Via branch, and its place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +22,40 @@ pub(in crate::dialogs) struct StampedBye {
     pub(in crate::dialogs) at: u64,
 }
 
+/// The non-2xx final to the initial INVITE that ended a dialog, as the table
+/// stamped it: its status, top-Via branch and To tag (one fork's, ending
+/// every early dialog of the INVITE, RFC 3261 §12.3), and its place, where
+/// the UA's own left or the peer's arrived.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::dialogs) struct StampedFinal {
+    pub(in crate::dialogs) status: u16,
+    pub(in crate::dialogs) branch: Option<String>,
+    pub(in crate::dialogs) to_tag: Option<String>,
+    pub(in crate::dialogs) at: u64,
+}
+
+impl StampedFinal {
+    /// The stamp of `response`, a final to the initial INVITE, at the lane's
+    /// place `at`: `None` for a 1xx or a 2xx, or where the lane stamps
+    /// nothing.
+    pub(super) fn of(response: &SipResponse, at: Option<u64>) -> Option<StampedFinal> {
+        let at = at.filter(|_| response.status() >= 300)?;
+        Some(StampedFinal {
+            status: response.status(),
+            branch: response.top_via().branch().map(str::to_string),
+            to_tag: super::tag_of(response.to().tag()),
+            at,
+        })
+    }
+}
+
+/// What ended a dialog, as the table stamped it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::dialogs) enum StampedEnd {
+    Bye(StampedBye),
+    Final(StampedFinal),
+}
+
 /// One dialog's stamped places, each in its lane's order.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Stamps {
@@ -26,8 +63,8 @@ pub(super) struct Stamps {
     sent_bye: Option<StampedBye>,
     /// The last BYE the UA took on the dialog, at its copy's arrival.
     taken_bye: Option<StampedBye>,
-    /// The BYE that ended the dialog, the first of them.
-    end: Option<StampedBye>,
+    /// The BYE or the final that ended the dialog, the first of them.
+    end: Option<StampedEnd>,
     /// Each raise of the remote CSeq within the last 64·T1: the CSeq, the
     /// place the request that raised it arrived at, and when, on the table's
     /// clock (µs).
@@ -65,11 +102,16 @@ impl Stamps {
     /// The BYE numbered `cseq`, the peer's when `by_peer`, ended the dialog.
     pub(super) fn bye_ended(&mut self, cseq: u32, by_peer: bool) {
         let bye = if by_peer { &self.taken_bye } else { &self.sent_bye };
-        self.end = bye.as_ref().filter(|b| b.cseq == cseq).cloned();
+        self.end = bye.as_ref().filter(|b| b.cseq == cseq).cloned().map(StampedEnd::Bye);
     }
 
-    /// The BYE that ended the dialog, as the table stamped it.
-    pub(super) fn end(&self) -> Option<&StampedBye> {
+    /// The non-2xx final `ended` ended the early dialog.
+    pub(super) fn final_ended(&mut self, ended: StampedFinal) {
+        self.end.get_or_insert(StampedEnd::Final(ended));
+    }
+
+    /// The BYE or the final that ended the dialog, as the table stamped it.
+    pub(super) fn end(&self) -> Option<&StampedEnd> {
         self.end.as_ref()
     }
 
@@ -99,9 +141,13 @@ impl Stamps {
 impl HeldBytes for Stamps {
     fn held_bytes(&self) -> usize {
         let Stamps { sent_bye, taken_bye, end, raised, expired: _ } = self;
-        let bye = |b: &Option<StampedBye>| {
-            b.as_ref().and_then(|b| b.branch.as_ref()).map_or(0, HeldBytes::held_bytes)
+        let text = |t: &Option<String>| t.as_ref().map_or(0, HeldBytes::held_bytes);
+        let bye = |b: &Option<StampedBye>| b.as_ref().map_or(0, |b| text(&b.branch));
+        let end = match end {
+            Some(StampedEnd::Bye(b)) => text(&b.branch),
+            Some(StampedEnd::Final(f)) => text(&f.branch) + text(&f.to_tag),
+            None => 0,
         };
-        bye(sent_bye) + bye(taken_bye) + bye(end) + raised.held_bytes()
+        bye(sent_bye) + bye(taken_bye) + end + raised.held_bytes()
     }
 }

@@ -1,6 +1,6 @@
 /**
  * A case's `media` (`PCAP2TEST_PIVOT_V3.md` §12), read off the flows
- * document's media of the case's call groups (ADR-0074 §7): each stream on a
+ * document's media of the case's call groups (ADR-0077 §7): each stream on a
  * vantage of the case, placed on that vantage's leg, its sender told from the
  * end that stated it, timed from its leg's signalling, every instant inside it
  * after its own first packet.

@@ -49,6 +49,7 @@ pub(super) fn caller_spec(
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }
@@ -72,6 +73,7 @@ pub(super) fn scripted_spec(
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     }
 }

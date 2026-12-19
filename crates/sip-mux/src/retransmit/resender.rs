@@ -7,11 +7,11 @@ use std::sync::{Arc, OnceLock};
 
 use sip_net::{ReEmitKind, SendNote, SendTap, UdpEndpoint};
 
-use super::{T1, T2, TXN_TIMEOUT};
 use crate::datagram::Datagram;
 use crate::loss::DropModel;
 use crate::stats::MuxStats;
 use crate::taps::{ResendCount, Taps};
+use crate::timers::{T1, T1_64, T2};
 use rfc_rules::loss::Fate;
 
 /// Where the engine reports a re-send: the recording's send tap and the
@@ -72,7 +72,7 @@ impl ResendCtl {
         Arc::new(Self {
             stop: AtomicBool::new(false),
             notify: tokio::sync::Notify::new(),
-            deadline: tokio::time::Instant::now() + TXN_TIMEOUT,
+            deadline: tokio::time::Instant::now() + T1_64,
         })
     }
     pub(super) fn stop(&self) {
@@ -136,7 +136,7 @@ pub(super) fn spawn_resender(
             if let Some(count) = &count {
                 count.record();
             }
-            if drop.drops() {
+            if drop.drops(&sip_message::sniff::identity(&bytes)) {
                 stats.dropped_out.fetch_add(1, Ordering::Relaxed);
                 reports.lost(&bytes, dst);
             } else {

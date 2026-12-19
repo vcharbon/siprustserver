@@ -20,7 +20,7 @@ pub enum TransactionEvent {
         src: SocketAddr,
         /// The home the message arrived on: the local address a request's
         /// answers leave from, the one a response's request left from
-        /// (ADR-0076). A datagram handed back keeps the home its re-offer
+        /// (ADR-0079). A datagram handed back keeps the home its re-offer
         /// names ([`TransactionLayer::reoffer_on`](crate::TransactionLayer::reoffer_on)),
         /// [`HomeId::FIRST`] when re-offered with none
         /// ([`TransactionLayer::reoffer`](crate::TransactionLayer::reoffer)).
@@ -122,7 +122,7 @@ pub enum TransactionEvent {
     /// takeover copy without polling.
     CallQuiesced { call_ref: String },
     /// A Call-ID passed its message budget on a home (ADR-0063 §4,
-    /// ADR-0076, [`TransactionConfig::call_id_budget`](crate::TransactionConfig)):
+    /// ADR-0079, [`TransactionConfig::call_id_budget`](crate::TransactionConfig)):
     /// the layer sends nothing under it from that home and drops what arrives
     /// under it there, until no transaction of it on that home lives and
     /// 64·T1 passed since the last message it dropped. Told once per trip;
@@ -136,7 +136,7 @@ pub enum TransactionEvent {
 pub struct CallIdBudgetTrip {
     /// The Call-ID muted.
     pub call_id: String,
-    /// The home whose budget of the Call-ID tripped (ADR-0076): the Call-ID
+    /// The home whose budget of the Call-ID tripped (ADR-0079): the Call-ID
     /// is muted there alone, its calls of another home untouched.
     pub home: HomeId,
     /// The From-tags of the tagless INVITEs that opened a server transaction

@@ -117,6 +117,7 @@ const charge = (over: Partial<Bundle.RfcFinding> = {}): Bundle.RfcFinding => ({
   detail: `m=[0] offered 'audio', answered 'image' (callId b-1@203.0.113.1, CSeq 1)`,
   advisory: false,
   gating: true,
+  offending_message: { leg: "A", seq: 2 },
   charged: "203.0.113.1:5080",
   ...over
 })
@@ -124,12 +125,13 @@ const charge = (over: Partial<Bundle.RfcFinding> = {}): Bundle.RfcFinding => ({
 const committed: Bundle.RfcFinding = charge({
   detail: `m=[0] offered 'audio', answered 'image' (callId A-9@pivot.invalid, CSeq 6)`,
   gating: false,
+  offending_message: { leg: "A", seq: 1 },
   charged: "203.0.113.1:5060",
   actor: "ep0"
 })
 
-const message = (dir: Bundle.Dir, callId: string, body: string): Bundle.RecordedMessage => ({
-  seq: 1,
+const message = (seq: number, dir: Bundle.Dir, callId: string, body: string): Bundle.RecordedMessage => ({
+  seq,
   dir,
   at_us: 0,
   raw: `SIP/2.0 200 OK\r\nCall-ID: ${callId}\r\nCSeq: 1 INVITE\r\nContent-Length: ${body.length}\r\n\r\n${body}`
@@ -154,9 +156,18 @@ const audited = (
   return dir
 }
 
+/** The INVITE the SUT's 200 answers, sent to it on its own call. */
+const asked: Bundle.RecordedMessage = {
+  seq: 3,
+  dir: "out",
+  at_us: 0,
+  raw: `INVITE sip:b@203.0.113.1 SIP/2.0\r\nCall-ID: b-1@203.0.113.1\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n`
+}
+
 const relayed = [
-  message("out", "A-9@pivot.invalid", OFFENDING),
-  message("in", "b-1@203.0.113.1", OFFENDING)
+  message(1, "out", "A-9@pivot.invalid", OFFENDING),
+  message(2, "in", "b-1@203.0.113.1", OFFENDING),
+  asked
 ]
 
 /** A cell dir whose one gating charge reads back to a peer: the RFC ruling inherits it. */
@@ -184,12 +195,12 @@ describe("the reclassifier", () => {
     ])
   })
 
-  it("counts a record no rule names as a hole, and a green cell's stray shape against the audit", async () => {
+  it("counts a record no rule names as a hole, and a green cell's stray shape against the audit, the header gate aside", async () => {
     const dir = cellDir([record({}), record({ kind: "header", signature: "header:Allow", rule: "", class: "unknown" })])
     const got = await reclassify(
       outcome({ dir, passed: true, verdict: { case: "cap-case1", lane: "lab", status: "ok" } })
     )
-    expect(got.passed).toBe(true)
+    expect(got.passed).toBe(false)
     expect(got.hits).toContainEqual({ family: "delta", rule: "(unnamed)", bucket: "unknown", hits: 1 })
     expect(got.hits).toContainEqual({
       family: "bless",
@@ -251,9 +262,9 @@ describe("the reclassifier", () => {
       expect(got.passed).toBe(true)
     })
 
-    it("an unknown row of another kind leaves a passed cell as the interpreter said", async () => {
-      const header = record({ kind: "header", signature: "header:Allow", rule: "", class: "unknown" })
-      expect((await reclassify(outcome({ dir: cellDir([header]), passed: true, verdict: ok }))).passed).toBe(true)
+    it("an unknown shape row leaves a passed cell as the interpreter said", async () => {
+      const shape = record({ class: "unknown", rule: "" })
+      expect((await reclassify(outcome({ dir: cellDir([shape]), passed: true, verdict: ok }))).passed).toBe(true)
     })
 
     const gate = { family: "bless", rule: "bad-body", bucket: "fired", hits: 1 }
@@ -279,8 +290,9 @@ describe("the reclassifier", () => {
     })
 
     it("does not name the gate where the cell stays red without the body row", async () => {
-      const header = record({ kind: "header", signature: "header:Allow", rule: "", class: "unknown" })
-      const got = await reclassify(outcome({ dir: cellDir([record({}), bodyRow, header]) }))
+      const unanswered = { failure: "cdr-mismatch" as const, expected: "1 record", observed: "0 records" }
+      const verdict = { case: "cap-case1", lane: "lab", status: "failed" as const, failures: [unmatched, unanswered] }
+      const got = await reclassify(outcome({ dir: cellDir([record({}), bodyRow]), verdict }))
       expect(got.passed).toBe(false)
       expect(got.reason).toBeUndefined()
       expect(got.hits).not.toContainEqual(gate)
@@ -356,6 +368,71 @@ describe("the reclassifier", () => {
         rule: "some-rule"
       })
       expect((await reclassify(outcome({ dir: cellDir([accepted]), passed: true, verdict: ok }))).passed).toBe(true)
+    })
+  })
+
+  describe("a header row no rule accepts fails its cell", () => {
+    const ok = { case: "cap-case1", lane: "lab", status: "ok" as const }
+    const headerRow = record({
+      kind: "header",
+      step: "s9",
+      name: "X-Route-Tag",
+      signature: "header:x-route-tag:response:404:INVITE",
+      scope: "response:404:INVITE",
+      captured: ["a1"],
+      replayed: [],
+      inbound: true,
+      class: "unlisted",
+      rule: "some-rule"
+    })
+    const bodyRow = record({
+      kind: "body",
+      step: "s3",
+      name: "application/sdp",
+      signature: "body:sdp:m0:a=rtpmap:response:200:INVITE",
+      scope: "response:200:INVITE",
+      captured: ["a=rtpmap:8 PCMA/8000"],
+      replayed: ["a=rtpmap:0 PCMU/8000"],
+      class: "unknown",
+      rule: ""
+    })
+    const gate = { family: "bless", rule: "bad-header", bucket: "fired", hits: 1 }
+    const bodyGate = { family: "bless", rule: "bad-body", bucket: "fired", hits: 1 }
+    /** A cell dir whose records are written as plain JSON lines, a class the encoder may not know included. */
+    const plainDir = (records: ReadonlyArray<Record<string, unknown>>): string => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reclassify-"))
+      fs.writeFileSync(path.join(dir, "confrontation.ndjson"), records.map((r) => `${JSON.stringify(r)}\n`).join(""))
+      return dir
+    }
+
+    it("a cell the interpreter passed is failed by it, the row named and the gate counted", async () => {
+      const got = await reclassify(outcome({ dir: cellDir([headerRow]), passed: true, verdict: ok }))
+      expect(got.passed).toBe(false)
+      expect(got.reason).toContain("bad-header")
+      expect(got.reason).toContain("header:x-route-tag:response:404:INVITE")
+      expect(got.hits).toContainEqual(gate)
+    })
+
+    it("names the gate where the header row alone kept the bless from a failed cell", async () => {
+      const got = await reclassify(outcome({ dir: cellDir([record({}), headerRow]) }))
+      expect(got.passed).toBe(false)
+      expect(got.hits).toContainEqual(gate)
+    })
+
+    it("a cell failing on a body row and a header row names both gates, the body's reason ahead", async () => {
+      const got = await reclassify(outcome({ dir: cellDir([headerRow, bodyRow]), passed: true, verdict: ok }))
+      expect(got.passed).toBe(false)
+      expect(got.reason).toContain("bad-body")
+      expect(got.hits).toContainEqual(gate)
+      expect(got.hits).toContainEqual(bodyGate)
+    })
+
+    it("a declared row passes the cell and counts the declaration it matched", async () => {
+      const declared = { ...headerRow, class: "declared", ticket: "" }
+      const got = await reclassify(outcome({ dir: plainDir([declared]), passed: true, verdict: ok }))
+      expect(got.passed).toBe(true)
+      expect(got.hits ?? []).toContainEqual({ family: "declared", rule: "x-route-tag|4xx to INVITE|lost", bucket: "matched", hits: 1 })
+      expect(got.hits ?? []).not.toContainEqual(gate)
     })
   })
 
@@ -791,6 +868,7 @@ describe("the RFC gate's charges, read back to their author", () => {
     expect(got.passed).toBe(true)
     expect(got.reason).toContain("answer-media-type-matches-offer")
     expect(got.reason).toContain("rfc-violation-inherited-from-a-peer")
+    expect(got.hits).toContainEqual({ family: "rfc", rule: "answer-media-type-matches-offer", bucket: "inherited", hits: 1 })
   })
 
   it("leaves a cell red on a charge no peer committed", async () => {
@@ -859,74 +937,5 @@ describe("the RFC gate's charges, read back to their author", () => {
     const sink = collecting()
     await reclassifyInto(sink.layer, outcome({ dir, passed: true, verdict: settled }))
     expect(sink.filed.map((f) => f.finding)).toEqual(["rfc-inheritance-on-a-green-cell"])
-  })
-})
-
-/**
- * A `must_fail` declaration the run abandoned before reaching is untestable, so
- * the cell follows the divergence that actually stopped it. Both clauses gate:
- * the anchor must be PENDING, and the rest of the run must already be accepted.
- */
-describe("an unreachable must_fail anchor", () => {
-  const declared = (step: string) => ({
-    failure: "declared-failure-not-produced" as const,
-    declared: "unexpected-ack" as const,
-    step,
-    detail: `step "${step}" put no datagram on leg "A" this run`
-  })
-
-  const abandonedAt = (pending: ReadonlyArray<string>) => ({
-    leg: "B",
-    step: "s7",
-    pending
-  })
-
-  const verdict = (
-    failures: ReadonlyArray<Bundle.Failure>,
-    abandoned?: Bundle.Abandoned
-  ): Bundle.RunVerdict => ({
-    case: "cap-case1",
-    lane: "lab",
-    status: "failed",
-    failures,
-    ...(abandoned === undefined ? {} : { abandoned })
-  })
-
-  it("is forgiven beside a divergence a rule names, and the reason names that rule", async () => {
-    const dir = cellDir([record({})])
-    const got = await reclassify(
-      outcome({ dir, verdict: verdict([unmatched, declared("s99")], abandonedAt(["s98", "s99"])) })
-    )
-    expect(got.passed).toBe(true)
-    expect(got.reason).toContain("final-class-kept")
-  })
-
-  it("gates where the anchor RAN, whatever the rest of the run is classified as", async () => {
-    const dir = cellDir([record({})])
-    const ran = await reclassify(outcome({ dir, verdict: verdict([unmatched, declared("s99")]) }))
-    expect(ran.passed, "an anchor that ran states the system's wire behaviour").toBe(false)
-    const elsewhere = await reclassify(
-      outcome({ dir, verdict: verdict([unmatched, declared("s99")], abandonedAt(["s98"])) })
-    )
-    expect(elsewhere.passed, "a pending list without the anchor says the run reached it").toBe(false)
-  })
-
-  it("gates where a failure beside it is not accepted", async () => {
-    const unknown = cellDir([record({ class: "unknown", rule: "" })])
-    const got = await reclassify(
-      outcome({
-        dir: unknown,
-        verdict: verdict([unmatched, declared("s99")], abandonedAt(["s99"]))
-      })
-    )
-    expect(got.passed).toBe(false)
-  })
-
-  it("gates where it is the ONLY failure, since the bless would name nothing", async () => {
-    const dir = cellDir([record({})])
-    const got = await reclassify(
-      outcome({ dir, verdict: verdict([declared("s99")], abandonedAt(["s99"])) })
-    )
-    expect(got.passed).toBe(false)
   })
 })

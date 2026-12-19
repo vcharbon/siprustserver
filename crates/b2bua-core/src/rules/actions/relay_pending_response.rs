@@ -14,10 +14,9 @@ use crate::effects::{
     HandlerEffects, OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance,
 };
 use crate::rules::capabilities;
-use crate::rules::relay;
+use crate::rules::relay::{self, shown_tag_of};
 
 use super::relay_response::Relaying;
-use super::show_provisional::shown_tag_of;
 use super::snapshot_answer::{snapshot_response_opts, via_response_target};
 use super::{ActionExecutor, Owed, Settle};
 
@@ -27,8 +26,10 @@ impl ActionExecutor<'_> {
     /// this stack's own `RSeq` where RFC 3262 admits one at all. A 2xx to a
     /// re-INVITE advertises this face's capability set (RFC 3261 §13.2.1); a
     /// 2xx to OPTIONS advertises what `relayed_options_advertisement` names
-    /// (§11.2). With the `media` feature, a non-2xx final to an INVITE or an
-    /// UPDATE refuses the offer an anchored call holds of the originator
+    /// (§11.2). A 401 or 407 whose challenge the relay withholds leaves as 403
+    /// ([`generators::challenge_less_as_forbidden`]). With the `media`
+    /// feature, a non-2xx final to an INVITE or an UPDATE refuses the offer
+    /// an anchored call holds of the originator
     /// ([`crate::anchor::offer_refused`]);
     /// a provisional that leaves toward the originator unreliable, however it
     /// arrived, previews the answer and settles none
@@ -108,6 +109,8 @@ impl ActionExecutor<'_> {
                 &self.config.node_capabilities,
             );
         }
+        let (status, reason) =
+            generators::challenge_less_as_forbidden(status, &r.reason, &transparent_headers);
         // A reliable provisional leaves toward the originator under
         // THIS stack's number — it is the UAS of that face, and RFC
         // 3262 §3 makes the sequence the sender's, per transaction —
@@ -148,30 +151,39 @@ impl ActionExecutor<'_> {
                 peer_tag,
             });
         let previews = (101..200).contains(&status) && ladder.is_none();
-        let relay_body = match &holder {
+        let leaving = relay::Leaving {
+            body: r.body.clone(),
+            content_type: r.content_type.clone(),
+            headers: transparent_headers,
+        };
+        let leaving = match &holder {
             RecordHolder::Retired(_) => match dialog.as_ref() {
                 Some(id) => {
                     let description = relay::description_in(
-                        &r.body,
-                        r.content_type.as_ref(),
-                        &transparent_headers,
+                        &leaving.body,
+                        leaving.content_type.as_ref(),
+                        &leaving.headers,
                     );
-                    relay::own_on_dialog(call, target_leg, id, r.body.clone(), description)
+                    let body = relay::own_on_dialog(
+                        call,
+                        target_leg,
+                        id,
+                        leaving.body.clone(),
+                        description,
+                    );
+                    relay::Leaving { body, ..leaving }
                 }
-                None => r.body.clone(),
+                None => leaving,
             },
-            RecordHolder::Dialog(_) => {
-                let description =
-                    relay::description_in(&r.body, r.content_type.as_ref(), &transparent_headers);
+            RecordHolder::Dialog(answered_on) => {
                 let cross = |call: &mut Call| {
                     relay::continue_on_leg(
                         call,
                         target_leg,
                         dialog.as_ref(),
                         relay::Author::Leg(source_leg_id),
-                        relay::Carried::answering(&Method::from_wire(&r.cseq_method), status),
-                        r.body.clone(),
-                        description,
+                        relay::Rides::RelayedResponse { record: &pending, status, answered_on },
+                        leaving,
                         self.config.sdp_form.as_ref(),
                     )
                 };
@@ -185,13 +197,12 @@ impl ActionExecutor<'_> {
         let opts = snapshot_response_opts(
             &pending,
             &r.cseq_method,
-            relay_body,
-            r.content_type.clone(),
-            transparent_headers,
+            leaving.body,
+            leaving.content_type,
+            leaving.headers,
             contact,
         );
-        let Ok(mut relayed) = generators::generate_relayed_response(status, &r.reason, &opts)
-        else {
+        let Ok(mut relayed) = generators::generate_relayed_response(status, reason, &opts) else {
             tracing::warn!(
                 call_ref = %call.call_ref,
                 leg_id = %source_leg_id,

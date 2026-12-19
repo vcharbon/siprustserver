@@ -1,5 +1,5 @@
 //! A message the stack built past the lines a head holds still takes the
-//! rewrite point's edits that make it no worse (ADR-0075 §3): the caller's
+//! rewrite point's edits that make it no worse (ADR-0078 §3): the caller's
 //! INVITE carries forty Via lines, the callee's 200 ninety lines more, so the
 //! 200 relayed to the caller has 140 lines, past the 132 a head holds under
 //! the default parser limits. A point removing one header from it has the

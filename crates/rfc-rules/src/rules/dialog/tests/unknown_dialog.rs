@@ -29,12 +29,12 @@ fn a_request_for_an_unknown_peer_tag_is_violated() {
     ];
     let f = hits(&UnknownDialog481, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::UnknownDialogRequest {
+    let Decision::Violated(Evidence::UnknownDialogRequest(crate::UnknownDialogRequest {
         method,
         from_tag,
         answered_status,
         ..
-    }) = &f[0].decision
+    })) = &f[0].decision
     else {
         panic!("{:?}", f[0].decision)
     };
@@ -106,7 +106,7 @@ fn ack_and_cancel_are_not_occasions() {
 }
 
 /// One relay face carries BOTH directions of a call, so it knows both of
-/// its peers: the peer-tag key is what keeps it uncharged.
+/// its peers: the dialog key, read from the agent's side, keeps it uncharged.
 #[test]
 fn a_face_that_carried_both_directions_knows_both_peers() {
     const PROXY: &str = "127.0.0.1:5080";
@@ -304,4 +304,44 @@ fn a_two_socket_uas_owes_the_481_where_it_takes_the_request() {
     let f = hits(&UnknownDialog481, &msgs);
     assert_eq!(f.len(), 1, "{:?}", eval(&UnknownDialog481, &msgs));
     assert_eq!(f[0].emitter, BOB, "the socket that took the request is charged");
+}
+
+/// Bob's BYE carries the tags reversed; read from alice's side they are the
+/// two halves her 200 showed, and a To tag of another dialog is unknown.
+#[test]
+fn a_callee_bye_names_the_confirmed_dialog_from_the_callers_side() {
+    for (to_tag, known) in [("at", true), ("zz", false)] {
+        let mut answered = rsp_tagged(4_000, 200, 2, "BYE", "z9hG4bK-b", Some(to_tag), "");
+        answered.src = ALICE.to_string();
+        answered.dst = BOB.to_string();
+        answered.from_tag = Some("bt".to_string());
+        let msgs = [
+            invite(1_000, "z9hG4bK-i", ""),
+            rsp(2_000, 200, 1, "INVITE", "z9hG4bK-i", ""),
+            from_bob(3_000, "BYE", "z9hG4bK-b", 2, "bt", to_tag),
+            answered,
+        ];
+        let f = eval(&UnknownDialog481, &msgs);
+        assert_eq!(f.len(), 1, "{to_tag}: {f:?}");
+        assert_eq!(f[0].emitter, ALICE, "{to_tag}: the caller took it");
+        assert_eq!(matches!(f[0].decision, Decision::Compliant), known, "{to_tag}: {f:?}");
+    }
+}
+
+/// Each fork's tagged 1xx shows its own early dialog (§12.1.2): a BYE on
+/// either To tag rides a known dialog.
+#[test]
+fn each_forked_early_dialog_is_known_by_its_own_tag() {
+    for tag in ["bt", "bt2"] {
+        let msgs = [
+            invite(1_000, "z9hG4bK-i", ""),
+            rsp_tagged(2_000, 180, 1, "INVITE", "z9hG4bK-i", Some("bt"), ""),
+            rsp_tagged(2_500, 180, 1, "INVITE", "z9hG4bK-i", Some("bt2"), ""),
+            in_dialog(3_000, "BYE", "z9hG4bK-b", 2, "at", tag),
+            rsp_tagged(4_000, 200, 2, "BYE", "z9hG4bK-b", Some(tag), ""),
+        ];
+        let f = eval(&UnknownDialog481, &msgs);
+        assert_eq!(f.len(), 1, "{tag}: {f:?}");
+        assert!(matches!(f[0].decision, Decision::Compliant), "{tag}: {f:?}");
+    }
 }

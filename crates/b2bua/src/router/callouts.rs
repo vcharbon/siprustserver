@@ -23,6 +23,7 @@ use crate::decision_log::STACK_AUTHORED;
 use crate::limiter::report::{admit_report_of, LimiterAdmitResult};
 use crate::limiter::{LimiterEntry, LimiterHeld, LimiterWorker};
 use crate::metrics::AdmitSite;
+use crate::rules::release_reroute::RELEASE_HEADERS;
 use crate::{failure_terminate, failure_unavailable};
 use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::failure_image::WITHHOLDS_FAILURE_IMAGE;
@@ -470,10 +471,13 @@ pub(super) fn spawn_release_callout(
             }
             // Release, engine error, or deadline expiry → the local teardown
             // (the fail-safe the request demands).
-            Ok(CallReleaseResponse::Release { label, service_ext }) => {
+            Ok(CallReleaseResponse::Release { label, service_ext, headers }) => {
                 let mut payload = json!({ "label": label, "event": event });
                 if !service_ext.is_empty() {
                     put(&mut payload, "service_ext", json!(service_ext));
+                }
+                if !headers.is_empty() {
+                    put(&mut payload, RELEASE_HEADERS, json!(headers));
                 }
                 ("release", payload)
             }

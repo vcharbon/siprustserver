@@ -1,4 +1,4 @@
-//! The rewrite point in the landing pass (ADR-0075): each message a turn
+//! The rewrite point in the landing pass (ADR-0078): each message a turn
 //! sends to a leg of its call, its stated headers stamped, is handed to the
 //! configuration's [`OutboundRewrite`], and the edits it answers are applied
 //! to the message all or none (the module `apply`). The point is handed no retained
@@ -101,7 +101,7 @@ fn applied_response(
 /// What `point` answers for `outbound`; `None` where it panics. The catch
 /// is sound as ADR-0051 §5's backstops are: the point reads only its input,
 /// borrowed and unchanged, so its unwinding leaves no partial state, and the
-/// message it was handed leaves as built (ADR-0075).
+/// message it was handed leaves as built (ADR-0078).
 fn answered(point: OutboundRewrite, outbound: &Outbound<'_>) -> Option<Rewrite> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| point(outbound))).ok()
 }

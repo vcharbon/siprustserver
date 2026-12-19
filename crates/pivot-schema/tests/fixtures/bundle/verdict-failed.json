@@ -273,12 +273,6 @@
       "step": "s3"
     },
     {
-      "declared": "unexpected-ack",
-      "detail": "no ACK arrived on leg B after the 200",
-      "failure": "declared-failure-not-produced",
-      "step": "s14"
-    },
-    {
       "captured": "15550100",
       "dialled": "15559999",
       "failure": "dialled-user-differs",

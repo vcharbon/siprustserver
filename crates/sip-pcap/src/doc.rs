@@ -228,6 +228,11 @@ pub struct MsgJson {
     /// Present iff the message carries a body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<BodyJson>,
+    /// Why the body does not read as its type says (a `multipart/…` body that
+    /// does not read, a coding the stack does not decode: RFC 2045, RFC 2046
+    /// §5.1); absent where it reads. Such a body locates no part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_unreadable: Option<String>,
 }
 
 /// The datagram's lossless three-arm form and its body layout are the shared
@@ -271,6 +276,7 @@ impl MsgJson {
             replaces: None,
             refer_to: None,
             body: None,
+            body_unreadable: None,
         }
     }
 }

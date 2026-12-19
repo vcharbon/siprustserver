@@ -342,9 +342,11 @@ impl AgentBinder {
             holdback: Arc::default(),
             steps: crate::agent::StepCounter::default(),
             answers_as: crate::Party::Callee,
-            advertised: None,
+            advertised: Arc::default(),
             arrivals: None,
             voice: crate::agent::AgentVoice::NONE,
+            decoration: Default::default(),
+            contact_form: Default::default(),
         })
     }
 

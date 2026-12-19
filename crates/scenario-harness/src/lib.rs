@@ -15,20 +15,28 @@
 pub mod absorption;
 pub mod actor;
 pub mod agent;
+pub use agent::echo;
 pub mod anchors;
 pub mod callee_group;
 pub mod callflow;
 pub mod claim;
+pub mod contact_form;
+pub mod decoration;
 pub mod dialogs;
 pub mod dsl;
 pub mod egress;
 pub mod faulty_relay;
+pub mod head_quirks;
 pub mod held;
 pub mod legpick;
 pub mod loadbind;
+pub mod panic_site;
+pub mod quirk_set;
 pub mod realcall;
 pub mod report;
+pub mod rfc_timers;
 pub mod run;
+pub mod ugly_framing;
 
 /// Default one-hop transit delay (ms) the harness gives the simulated fabric.
 /// A non-zero delay makes the fake network behave like a real one: a sent
@@ -47,7 +55,7 @@ pub use agent::{
     request_next_hop, response_next_hop, Agent, AgentMedia, CancelHandle, ClientInvite,
     ClientReinvite, Dialog, DumpSection, FailedRun, FailureView, Harness, InDialogRequest,
     InDialogTxn, Inbound, Invite, ListenerQuality, MediaElement, OutOfDialogRequest, Party, Proxy,
-    Respond, ServerTxn, StepError, Transaction, WaiverScope,
+    Respond, ServerTxn, StepError, StrayAim, StrayMethod, Transaction, WaiverScope,
 };
 // Captured-message replay vocabulary (`sip_template` + matching), re-exported
 // so a `send_template`/`expect_template` caller reaches the harness and its

@@ -1,5 +1,5 @@
 //! A decision engine that routes each call by the home its caller's INVITE
-//! arrived on (ADR-0077): a plan of destinations per arrival home, each on a
+//! arrived on (ADR-0080): a plan of destinations per arrival home, each on a
 //! home of the node, the first dialled at the new-call consult and each next
 //! one at a failure consult.
 
@@ -164,6 +164,10 @@ impl CallDecisionEngine for HomeRoutes {
         &self,
         _req: CallReleaseRequest,
     ) -> Result<CallReleaseResponse, CallDecisionError> {
-        Ok(CallReleaseResponse::Release { label: None, service_ext: Default::default() })
+        Ok(CallReleaseResponse::Release {
+            label: None,
+            service_ext: Default::default(),
+            headers: Vec::new(),
+        })
     }
 }

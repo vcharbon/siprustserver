@@ -280,13 +280,6 @@ const runShape = (
     messages: legs.reduce((total, leg) => total + leg.length, 0),
     legs: legs.length,
     legsTornDownBySystem: legs.filter((leg) => leg.some((m) => m.dir === "in" && isBye(m))).length,
-    sentRSeqs: new Map(
-      [...recordings]
-        .map(([leg, recording]) =>
-          [leg, recording.flatMap((m) => (m.dir === "out" && m.repeat_of === undefined ? sentRSeqOf(m) : []))] as const
-        )
-        .filter(([, numbers]) => numbers.length > 0)
-    ),
     openers: new Map(
       [...recordings].flatMap(([leg, recording]) => {
         const opener = recording.find((m) => m.repeat_of === undefined && scopeOf(m)?.kind === "initial-invite")
@@ -297,15 +290,6 @@ const runShape = (
     sent: sentOf(recordings),
     byeAheadOfInviteFinal: byeAheadOfInviteFinal(recordings)
   }
-}
-
-/** The `RSeq` a recorded provisional states, read as a number; none on any other datagram. */
-const sentRSeqOf = (message: Bundle.RecordedMessage): ReadonlyArray<number> => {
-  const head = headText(message)
-  const start = startLineOf(head)
-  if (start === undefined || start.kind !== "response" || start.status <= 100 || start.status >= 200) return []
-  const value = headerValuesOf(headersInOrderRaw(head), "RSeq")[0]?.trim() ?? ""
-  return /^[0-9]+$/.test(value) ? [Number(value)] : []
 }
 
 /** One classified row, ready for `confrontation.ndjson`. */
@@ -344,20 +328,38 @@ export const recordOf = (
 }
 
 /**
- * Every header a capture-side `send` step carries, keyed canonically: the
- * evidence that a header REACHED the replayed system. Case-wide and
- * direction-blind, exactly as broad as the capture's own sends.
+ * The body descriptors a send's body puts on the wire where its headers state
+ * none: the body's Content-Type as rendered (a resource rewritten as a session
+ * description defaults to `application/sdp`, a multipart its stated type, the
+ * boundary aside) and a Content-Length, whose value the document leaves to the
+ * render (RFC 3261 §20.14, §20.15).
+ */
+const bodyDescriptors = (msg: Flow.Step["msg"]): ReadonlyArray<readonly [string, ReadonlyArray<string>]> => {
+  const body = msg.body
+  if (body === undefined || Body.isShapeBody(body)) return []
+  const stated = new Set((msg.headers ?? []).map((h) => canonicalName(h.name)))
+  const type = Body.isMultipartBody(body)
+    ? body.multipart["content-type"]
+    : body["content-type"] ?? ((body.rewrite ?? []).length > 0 ? "application/sdp" : undefined)
+  const out: Array<readonly [string, ReadonlyArray<string>]> = []
+  if (type !== undefined && !stated.has("content-type")) out.push(["content-type", [type]])
+  if (!stated.has("content-length")) out.push(["content-length", []])
+  return out
+}
+
+/**
+ * Every header a capture-side `send` step carries, keyed canonically, and the
+ * descriptors of the body it carries ({@link bodyDescriptors}): the evidence
+ * that a header REACHED the replayed system. Case-wide and direction-blind,
+ * exactly as broad as the capture's own sends.
  */
 const inboundEvidence = (pivot: Pivot.PivotV3): ReadonlyMap<string, ReadonlyArray<string>> => {
   const out = new Map<string, Array<string>>()
+  const add = (key: string, values: ReadonlyArray<string>) => out.set(key, [...(out.get(key) ?? []), ...values])
   for (const step of Pivot.pivotSteps(pivot)) {
     if (step.op !== "send") continue
-    for (const header of step.msg.headers ?? []) {
-      const key = canonicalName(header.name)
-      const list = out.get(key) ?? []
-      list.push(header.value)
-      out.set(key, list)
-    }
+    for (const header of step.msg.headers ?? []) add(canonicalName(header.name), [header.value])
+    for (const [key, values] of bodyDescriptors(step.msg)) add(key, values)
   }
   return out
 }
@@ -384,7 +386,7 @@ const headerProbes = (
       compared += 1
       const scope = scopeOf(message)
       if (scope === undefined) continue
-      const driven = drivenNames(driving, leg, message.at_us, scope)
+      const driven = drivenHeaders(driving, leg, message.at_us, scope)
       const bodiless = !carriesBody(reference) && recordedBodiless(message)
       const around: ReceptionFacts = {
         replayedParts: partHeaders(message.body),
@@ -468,7 +470,15 @@ export const bodyProbes = (
     const found = new Map<Bundle.RecordedMessage, ReadonlyArray<ProbeAt>>()
     wire.forEach(({ leg, message }, replayedAt) => {
       const capturedAt = message.step === undefined ? Number.MAX_SAFE_INTEGER : flowAt.get(message.step) ?? Number.MAX_SAFE_INTEGER
-      const place = { capturedAt, replayedAt, leg, opens: scopeOf(message)?.kind === "initial-invite", legDialogs: dialogs.get(leg) ?? [] }
+      const early = message.step === undefined ? undefined : steps.get(message.step)?.early
+      const place = {
+        capturedAt,
+        replayedAt,
+        leg,
+        opens: scopeOf(message)?.kind === "initial-invite",
+        legDialogs: dialogs.get(leg) ?? [],
+        ...(early === undefined ? {} : { early })
+      }
       found.set(message, messageBodyProbes(input, steps, message, media, origins?.at(place)))
     })
     return found
@@ -727,7 +737,8 @@ const bodyProbe = (
         line: d.line,
         ...(d.mintedOrigin === true ? { mintedOrigin: true as const } : {}),
         ...(d.originNotContinued === true ? { originNotContinued: true as const } : {}),
-        ...(d.versionStepOne === true ? { versionStepOne: true as const } : {})
+        ...(d.versionStepOne === true ? { versionStepOne: true as const } : {}),
+        ...(d.originBreakMended === true ? { originBreakMended: true as const } : {})
       }
     }))
   }
@@ -793,7 +804,18 @@ interface Driving {
   readonly leg: string
   readonly at_us: number
   readonly scope: MsgScope | undefined
-  readonly names: ReadonlySet<string>
+  /** Its header values by canonical name, wire order. */
+  readonly headers: ReadonlyMap<string, ReadonlyArray<string>>
+}
+
+/** `headers`' values by canonical name, wire order. */
+const valuesByName = (headers: ReadonlyArray<WireHeader>): ReadonlyMap<string, ReadonlyArray<string>> => {
+  const out = new Map<string, Array<string>>()
+  for (const header of headers) {
+    const key = canonicalName(header.name)
+    out.set(key, [...(out.get(key) ?? []), header.value])
+  }
+  return out
 }
 
 /** Every outbound datagram of the run, oldest first — the inputs the system saw. */
@@ -808,7 +830,7 @@ const drivenIndex = (
         leg,
         at_us: message.at_us,
         scope: scopeOf(message),
-        names: new Set(headersInOrder(message).map((h) => canonicalName(h.name)))
+        headers: valuesByName(headersInOrder(message))
       })
     }
   }
@@ -816,8 +838,8 @@ const drivenIndex = (
 }
 
 /**
- * The header names the run drove into the system as this reception's relay
- * input, or `undefined` when it drove none.
+ * The header values, by canonical name, the run drove into the system as this
+ * reception's relay input, or `undefined` when it drove none.
  *
  * A relay is PROMPT — the system emits what it was just handed — so the input
  * is the last datagram the run sent on any OTHER leg before the reception, and
@@ -825,12 +847,12 @@ const drivenIndex = (
  * means the system minted this message rather than relaying one, and the run
  * states no relay input at all.
  */
-const drivenNames = (
+const drivenHeaders = (
   driving: ReadonlyArray<Driving>,
   leg: string,
   at_us: number,
   scope: MsgScope
-): ReadonlySet<string> | undefined => {
+): ReadonlyMap<string, ReadonlyArray<string>> | undefined => {
   let last: Driving | undefined
   for (const candidate of driving) {
     if (candidate.at_us > at_us) break
@@ -838,7 +860,7 @@ const drivenNames = (
     last = candidate
   }
   if (last === undefined || last.scope === undefined) return undefined
-  return sameScope(last.scope, scope) ? last.names : undefined
+  return sameScope(last.scope, scope) ? last.headers : undefined
 }
 
 const sameScope = (a: MsgScope, b: MsgScope): boolean => {
@@ -915,12 +937,7 @@ const answeredRequestHeaders = (
   const request = recording.find(
     (m) => m.dir === "out" && m.repeat_of === undefined && startLineOf(headText(m))?.kind === "request" && cseqOf(m) === cseq
   )
-  const out = new Map<string, Array<string>>()
-  for (const header of request === undefined ? [] : headersInOrder(request)) {
-    const key = canonicalName(header.name)
-    out.set(key, [...(out.get(key) ?? []), header.value])
-  }
-  return out
+  return valuesByName(request === undefined ? [] : headersInOrder(request))
 }
 
 /** What the recording states around one reception, beside its own headers. */
@@ -945,7 +962,7 @@ export const diffHeaders = (
   replayed: ReadonlyArray<WireHeader>,
   scope: MsgScope,
   inbound: ReadonlyMap<string, ReadonlyArray<string>>,
-  driven?: ReadonlySet<string>,
+  driven?: ReadonlyMap<string, ReadonlyArray<string>>,
   step = "",
   bodiless = false,
   around: ReceptionFacts = {}
@@ -988,6 +1005,7 @@ export const diffHeaders = (
       inbound: inbound.has(key),
       inboundValues: inbound.get(key) ?? [],
       driven: driven === undefined ? undefined : driven.has(key),
+      inRelayInput: driven?.get(key) ?? [],
       bodiless,
       inReplayedParts: around.replayedParts?.get(key) ?? [],
       inAnsweredRequest: around.answeredRequest?.get(key) ?? [],

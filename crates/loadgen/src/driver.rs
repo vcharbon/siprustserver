@@ -23,11 +23,11 @@ use scenario_harness::WaiverScope;
 use sip_clock::Clock;
 use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 
-use crate::class::CallOutcome;
+use crate::class::{CallOutcome, Panicked};
 use crate::ctx::{CallCtx, CallEnv};
 use crate::loss_store::LossStore;
 use crate::mix_entry::{LoadBody, MixEntry};
-use crate::mux::{CallTally, Correlation, MuxCore};
+use crate::mux::{CallTally, CopyTap, Correlation, MuxCore, TeeTap};
 use crate::outcome::{CallWire, OutcomeSink};
 use crate::rate::{Governor, RateHandle};
 use crate::report::Reporter;
@@ -106,7 +106,16 @@ pub(crate) struct Run {
     /// Where a one-call run is handed its call's final outcome, as its record
     /// write settles it; `None` on a run.
     pub(crate) settled: Option<SettledSlot>,
+    /// The seed of a call's network faults, from its correlation token;
+    /// `None`: the call's id-seed window.
+    pub(crate) fault_seed: Option<FaultSeed>,
+    /// Told every copy of every call beside the call's own loss store.
+    pub(crate) copy_tap: Option<Arc<dyn CopyTap>>,
 }
+
+/// A call's network-fault seed from its correlation token: what makes a call
+/// replay with the faults it met in a run.
+pub type FaultSeed = Arc<dyn Fn(&str) -> u64 + Send + Sync>;
 
 /// Offers calls at the live CPS target, one task per call picked from the
 /// weighted mix, shedding a call when `max_in_flight` calls are running.
@@ -157,8 +166,26 @@ impl Driver {
                 tails: Arc::default(),
                 loss_views: None,
                 settled: None,
+                fault_seed: None,
+                copy_tap: None,
             },
         }
+    }
+
+    /// Tell `tap` every copy each call's endpoints send or take, with the
+    /// fate the network gave it ([`CopyTap`]), beside the call's own loss
+    /// store, whose place a received copy takes.
+    pub fn with_copy_tap(mut self, tap: Arc<dyn CopyTap>) -> Self {
+        self.run.copy_tap = Some(tap);
+        self
+    }
+
+    /// Seed each call's network faults (loss, duplication, late delivery,
+    /// echo) with `seed` of its correlation token rather than the call's
+    /// place in the run, so the call replays alone with the faults it met.
+    pub fn with_fault_seed(mut self, seed: FaultSeed) -> Self {
+        self.run.fault_seed = Some(seed);
+        self
     }
 
     /// Resolve the [`CallTuning`] for a scenario: its per-id override if any, else
@@ -260,7 +287,17 @@ pub(crate) async fn run_one(
     tuning: CallTuning,
     permit: OwnedSemaphorePermit,
 ) -> CallOutcome {
-    let Run { reporter, transport, call, seed, overload_reject, outcomes, .. } = &*run;
+    let Run {
+        reporter,
+        transport,
+        call,
+        seed,
+        overload_reject,
+        outcomes,
+        fault_seed,
+        copy_tap,
+        ..
+    } = &*run;
     let seed_base = *seed;
     let wire = outcomes.as_ref().map(|sink| {
         CallWire::new(transport.clock.clone()).with_leg_headers(sink.leg_headers.clone())
@@ -273,6 +310,10 @@ pub(crate) async fn run_one(
     let draws = if from_user && case.is_some() { KEY_DRAWS } else { 1 };
     let mut draw = 0;
     let losses = LossStore::new(tuning.loses_copies(), wire.clone());
+    let copies: Arc<dyn CopyTap> = match copy_tap {
+        Some(tap) => Arc::new(TeeTap::new(losses.clone(), tap.clone())),
+        None => losses.clone(),
+    };
     let ctx = CallCtx::new().with_loss_notes(losses.notes());
     let rtts = CallRtts::new(reporter.clone(), id);
     let tally = Arc::new(CallTally::new(CALLER).with_late_sink(reporter.late_sink(id)));
@@ -295,16 +336,20 @@ pub(crate) async fn run_one(
                 call_routing(transport, legs, &token),
                 tuning.drop_rate,
                 tuning.retransmit,
-                next_seed(seed_base),
+                fault_seed.as_ref().map_or_else(|| next_seed(seed_base), |f| f(&token)),
                 tuning.drop_nth,
             )
             .with_faults(tuning.faults)
             .with_rtt_sink(rtts.sink())
             .with_tally(tally.clone())
-            .with_copy_tap(losses.clone());
-        let net = Arc::new(match &wire {
-            Some(w) => mux_net.with_wire_tap(w.tap()),
-            None => mux_net,
+            .with_copy_tap(copies.clone());
+        let messages = outcomes.as_ref().and_then(|sink| sink.messages.as_ref());
+        let net = Arc::new(match (&wire, messages) {
+            (Some(w), Some(log)) => {
+                mux_net.with_wire_tap(log.tap(transport.clock.clone(), w.tap()))
+            }
+            (Some(w), None) => mux_net.with_wire_tap(w.tap()),
+            (None, _) => mux_net,
         });
         let timing = (transport.clock.clone(), transport.recv_timeout);
         let binder = call_binder(net.clone(), timing, record, &losses);
@@ -375,22 +420,25 @@ pub(crate) async fn run_one(
 /// verdict, or the panic of its build or its run, and the waivers the built
 /// body declares (ADR-0024 §6). A build guard error is the call's `build`
 /// failure. An actor scenario rides the per-endpoint reactor runner, which
-/// owns the per-actor teardown scopes.
+/// owns the per-actor teardown scopes. A panic is read where it is caught,
+/// its site with it ([`Panicked::caught`]).
 async fn run_body(
     body: &LoadBody,
     env: &CallEnv<'_>,
     ctx: &CallCtx,
-) -> (std::thread::Result<ScenarioVerdict>, Vec<WaiverScope>) {
+) -> (Result<ScenarioVerdict, Panicked>, Vec<WaiverScope>) {
+    scenario_harness::panic_site::install();
     match body {
         LoadBody::Actor(scenario) => {
             match std::panic::catch_unwind(AssertUnwindSafe(|| scenario.build(env))) {
                 Ok(Ok(call)) => {
-                    let waivers = call.waivers.clone();
+                    let waivers = call.waivers();
                     let run = scenario_harness::actor::run_built_actor_call(call, env, ctx);
-                    (AssertUnwindSafe(run).catch_unwind().await, waivers)
+                    let result = AssertUnwindSafe(run).catch_unwind().await;
+                    (result.map_err(Panicked::caught), waivers)
                 }
                 Ok(Err(e)) => (Ok(ScenarioVerdict::build_failure(e)), Vec::new()),
-                Err(payload) => (Err(payload), Vec::new()),
+                Err(payload) => (Err(Panicked::caught(payload)), Vec::new()),
             }
         }
     }

@@ -9,21 +9,26 @@
  * guard refuses a store with a pending migration, naming the binding's store and
  * remedy, and lets a current one through. A store that skipped a migration
  * (another migration took its number, or a later one ran first) is refused by
- * the guard and by the step, which then dumps and applies nothing.
+ * the guard and by the step, which then dumps and applies nothing. A store
+ * recording a renumbered migration under its earlier key is dumped, and the
+ * migration applied again under its key now, after the ones it ran ahead of,
+ * its rows kept.
  */
 import { NodeServices } from "@effect/platform-node"
-import type * as StoreBinding from "../src/binding.js"
+import * as StoreBinding from "../src/binding.js"
 import { layerFromUrl } from "../src/client.js"
 import { drop, fresh, on, scratch, served, urlFor } from "./server.js"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
+import * as Migrator from "effect/unstable/sql/Migrator"
 import { SqlClient } from "effect/unstable/sql/SqlClient"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest"
 import * as AutoMigrate from "../src/auto-migrate.js"
+import * as Migrations from "../src/migrations.js"
 import * as SchemaState from "../src/schema-state.js"
 import { A, apply, B, BINDING, Binding, migrate, REMEDY } from "./schema-plan.js"
 
@@ -32,6 +37,7 @@ const EMPTY = await scratch("store_schema_empty")
 const CURRENT = await scratch("store_schema_current")
 const BEHIND = await scratch("store_schema_behind")
 const SKIPPED = await scratch("store_schema_skipped")
+const RENUMBERED = await scratch("store_schema_renumbered")
 
 let backups: string
 beforeEach(() => {
@@ -43,7 +49,7 @@ afterEach(() => {
 
 afterAll(async () => {
   if (!served) return
-  for (const database of [MISSING, EMPTY, CURRENT, BEHIND, SKIPPED]) await drop(database)
+  for (const database of [MISSING, EMPTY, CURRENT, BEHIND, SKIPPED, RENUMBERED]) await drop(database)
 })
 
 /** `step` over the test binding and the node services. */
@@ -80,6 +86,42 @@ const numberTaken = async () => {
   await fresh(SKIPPED)
   await on(SKIPPED, apply(A_OF_ANOTHER_BRANCH))
 }
+
+/** A migration creating `table` where it is missing. */
+const keeping = (table: string) =>
+  Effect.flatMap(SqlClient, (sql) => sql.unsafe(`CREATE TABLE IF NOT EXISTS ${table} (id int PRIMARY KEY)`))
+
+/** Set `a` as an earlier branch numbered it: its own migration took number 2. */
+const A_EARLIER: StoreBinding.MigrationSet = {
+  table: A.table,
+  record: { "1_first_a": A.record["1_first_a"], "2_kept_a": keeping("kept_a") }
+}
+
+/** Set `a` as it is numbered now: that migration after `2_second_a`, as `3_kept_a`. */
+const A_RENUMBERED: StoreBinding.MigrationSet = {
+  table: A.table,
+  record: { ...A.record, "3_kept_a": keeping("kept_a") },
+  renumbered: { "2_kept_a": "3_kept_a" }
+}
+
+/** The test binding over {@link A_RENUMBERED} then `b`. */
+const Renumbered = StoreBinding.layerWith({
+  ...BINDING,
+  sets: [A_RENUMBERED, B],
+  migrate: Effect.gen(function*() {
+    const a = yield* apply(A_RENUMBERED)
+    const b = yield* apply(B)
+    return [...a, ...b]
+  })
+})
+
+/** The keys `table` records, oldest first. */
+const recorded = (database: string, table: string) =>
+  on(
+    database,
+    Effect.flatMap(SqlClient, (sql) =>
+      sql<{ readonly key: string }>`SELECT migration_id || '_' || name AS key FROM ${sql(table)} ORDER BY migration_id`)
+  ).then((rows) => rows.map((row) => row.key))
 
 const tables = (database: string) =>
   on(
@@ -130,7 +172,7 @@ describe.skipIf(!served)("the unattended step", () => {
     await fresh(CURRENT)
     await on(CURRENT, migrate)
     const outcome = await auto(CURRENT)
-    expect(outcome).toEqual({ database: CURRENT, created: false, backup: undefined, applied: [] })
+    expect(outcome).toEqual({ database: CURRENT, created: false, backup: undefined, renumbered: [], applied: [] })
     expect(dumps()).toEqual([])
   })
 
@@ -160,6 +202,54 @@ describe.skipIf(!served)("the unattended step", () => {
     expect([a.backup, b.backup].filter((x) => x !== undefined)).toHaveLength(1)
     expect(dumps()).toHaveLength(1)
     expect(await pending(BEHIND)).toEqual([])
+  })
+
+  it("dumps a store recording a renumbered migration under its earlier key, then applies it under its key now, its rows kept", async () => {
+    await fresh(RENUMBERED)
+    await on(RENUMBERED, apply(A_EARLIER))
+    await on(RENUMBERED, Effect.flatMap(SqlClient, (sql) => sql`INSERT INTO kept_a (id) VALUES (7)`))
+    const step = AutoMigrate.run(urlFor(RENUMBERED), backups).pipe(
+      Effect.provide(Renumbered),
+      Effect.provide(NodeServices.layer)
+    )
+    const outcome = await Effect.runPromise(step)
+    expect(outcome.renumbered).toEqual([{ table: A.table, earlier: "2_kept_a", now: "3_kept_a" }])
+    expect(outcome.applied.map(([id, name]) => `${id}_${name}`)).toEqual(
+      ["2_second_a", "3_kept_a", "1_first_b", "2_second_b"]
+    )
+    expect(dumps()).toEqual([path.basename(outcome.backup!)])
+    expect(outcome.backup).toMatch(/-before-3_kept_a\.dump$/)
+    expect(await recorded(RENUMBERED, A.table)).toEqual(["1_first_a", "2_second_a", "3_kept_a"])
+    const kept = await on(RENUMBERED, Effect.flatMap(SqlClient, (sql) => sql<{ readonly id: number }>`SELECT id FROM kept_a`))
+    expect(kept.map((row) => row.id)).toEqual([7])
+    const again = await Effect.runPromise(step)
+    expect([again.renumbered, again.applied, again.backup]).toEqual([[], [], undefined])
+  })
+
+  it("brings a store that ran stated_lines as 24 through 24 to 26, then stated_lines as 27", async () => {
+    await fresh(RENUMBERED)
+    const earlier = Object.fromEntries([
+      ...Object.entries(Migrations.record).filter(([key]) => Number(key.split("_")[0]) <= 23),
+      ["24_stated_lines", Migrations.record[Migrations.STATED_LINES]!]
+    ])
+    await on(RENUMBERED, Migrator.make({})({ loader: Migrator.fromRecord(earlier), table: Migrations.TABLE }))
+    const outcome = await Effect.runPromise(
+      AutoMigrate.run(urlFor(RENUMBERED), backups).pipe(
+        Effect.provide(StoreBinding.layer),
+        Effect.provide(NodeServices.layer)
+      )
+    )
+    expect(outcome.renumbered).toEqual([{ table: Migrations.TABLE, earlier: "24_stated_lines", now: "27_stated_lines" }])
+    expect(outcome.applied.map(([id, name]) => `${id}_${name}`)).toEqual(
+      ["24_not_checked", "25_partial_foreign_key_indexes", "26_error_headers", "27_stated_lines"]
+    )
+    expect(await on(RENUMBERED, SchemaState.pendingOf(StoreBinding.STORE.sets))).toEqual([])
+    const [view] = await on(
+      RENUMBERED,
+      Effect.flatMap(SqlClient, (sql) => sql<{ readonly text: string }>`SELECT pg_get_viewdef('cell_statuses') AS text`)
+    )
+    expect(view!.text).toContain("not-checked")
+    expect(view!.text).toContain("pass, with stated differences")
   })
 
   it("creates a missing database once when two steps race for it", async () => {

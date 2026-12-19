@@ -8,21 +8,9 @@
  *    (the family alone) ahead of the CASE tier (the family plus the cut's
  *    vantages, the pipeline's own rules ahead of the policy's), so a rule never
  *    sees more than its decision needs — and such a case is never assembled;
- * 2. what is left is a DEFERRED refusal — the case is assembled, and the refusal
- *    is withdrawn exactly where the document DECLARES every charged coordinate
- *    it names;
- * 3. the assembled document is read for the refusals only a document can state —
+ * 2. the assembled document is read for the refusals only a document can state —
  *    the pipeline's own (`./document-rules.ts`) ahead of the deployment's, and
  *    every rule that fires is recorded, because refusals are all-that-apply.
- *    What the document already DECLARES rides along, so a hole the declaration
- *    lane names is stated as a negative case rather than refused twice.
- *
- * Only a coordinate nothing anchors keeps the refusal, because a case that
- * cannot state its own divergence would replay one it never declared. A
- * deferral is a claim about the case's document, so a case refused before
- * assembly records none: no document was built to evaluate it against. One
- * evaluated on the document and still standing is recorded beside the
- * document's own refusals, all-that-apply.
  *
  * Deciding is separated from writing on purpose: a generator writes the cases
  * and a registry sync only READS what the generator would do with each hit, and
@@ -44,7 +32,7 @@ import type { CaseSpec } from "./case-spec.js"
 import { caseCallIds } from "./cut.js"
 import type { PartsIndex } from "./parts.js"
 import type { Plan } from "./plan.js"
-import { withdrawnBy, type CasePolicy, type Refusal } from "./policy.js"
+import type { CasePolicy, Refusal } from "./policy.js"
 import { CAPTURE_RULES, type CaptureInput, type CaptureRule } from "./capture-rules.js"
 import { CASE_RULES, type CaseRule, type RefusalInput } from "./case-rules.js"
 import { ofDocument } from "./document-facts.js"
@@ -159,8 +147,7 @@ const documentInput = (input: CaseSetInput, spec: CaseSpec, built: Assembled): D
   caseId: spec.id,
   flow: built.pivot.flow,
   calls: built.pivot.calls,
-  document: ofDocument(built.pivot),
-  declared: built.pivot.must_fail ?? []
+  document: ofDocument(built.pivot)
 })
 
 /**
@@ -232,22 +219,18 @@ export const decideCases = (input: CaseSetInput): CaptureCases => {
       ...atCase([...CASE_RULES, ...input.policy.refuse], site, { ...captured, spec })
     ]
 
-    // A case refused on a rule no declaration can answer is never assembled,
-    // so its deferrals, claims about a document, are not recorded.
-    if (refusals.some((r) => r.disposition !== "defers")) {
-      const refused = refusals.filter((r) => r.disposition !== "defers")
-      outcomes.push({ spec, legs, callIds, refused, ...quarantineOf(input, spec, refused) })
+    // A case refused before assembly is never assembled.
+    if (refusals.length > 0) {
+      outcomes.push({ spec, legs, callIds, refused: refusals, ...quarantineOf(input, spec, refusals) })
       continue
     }
     const attempt = build(input, spec)
     if ("error" in attempt) {
-      // A case only deferrals refuse, with no document: nothing is declared,
-      // so every deferral stands.
       outcomes.push({
         spec,
         legs,
         callIds,
-        refused: refusals,
+        refused: [],
         error: attempt.error,
         ...(input.quarantine === true ? { quarantineError: attempt.error } : {})
       })
@@ -256,10 +239,11 @@ export const decideCases = (input: CaseSetInput): CaptureCases => {
     const built = attempt.built
     // The pipeline's own document rules first, then the deployment's: the
     // ORDER is the on-disk order, and every rule that fires is recorded.
-    const standing = [
-      ...refusals.filter((r) => !withdrawnBy(r, built.coverage)),
-      ...onDocument([...DOCUMENT_RULES, ...input.policy.refuseOnDocument], site, documentInput(input, spec, built))
-    ]
+    const standing = onDocument(
+      [...DOCUMENT_RULES, ...input.policy.refuseOnDocument],
+      site,
+      documentInput(input, spec, built)
+    )
     outcomes.push(
       standing.length > 0
         ? { spec, legs, callIds, refused: standing, ...quarantineOf(input, spec, standing, built) }

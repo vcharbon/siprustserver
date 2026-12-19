@@ -82,6 +82,7 @@ async fn a_lost_reliable_183_is_retransmitted_and_the_call_goes_on() {
         cseq: None,
         delayed: vec![],
         answers: Default::default(),
+        side_acts: Default::default(),
         claim: None,
     };
     let call = CallPlan {

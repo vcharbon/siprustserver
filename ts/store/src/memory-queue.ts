@@ -43,13 +43,16 @@ const badBodyOf = (row: CallRow): boolean => row.kind === "case" && (row.bodyFai
 
 const sourceOf = (row: CallRow): string | null => (row.kind === "case" ? row.sourceFault?.rule ?? null : null)
 
+const headersOf = (row: CallRow): ReadonlyArray<string> => (row.kind === "case" ? row.mainError?.headers ?? [] : [])
+
 const valuesOf = {
   rule: (row: CallRow): ReadonlyArray<string> => rulesOf(ruleOf(row), badBodyOf(row)),
   expected: one(expectedOf),
   refusal: refusalsOf,
   outcome: one(outcomeOf),
   feature: (row: CallRow): ReadonlyArray<string> => row.features,
-  source: one(sourceOf)
+  source: one(sourceOf),
+  header: headersOf
 } as const
 
 const excluded = (row: CallRow, exclude: Excludes): boolean =>
@@ -76,7 +79,10 @@ export const pool = (rows: ReadonlyArray<CallRow>, query: Query): ReadonlyArray<
   )
 }
 
-/** The group a row answers under: its outcome, its main error's facets and its source fault, a refused row's reasons. */
+/**
+ * The group a row answers under: its outcome, its main error's facets (the
+ * failing headers among them) and its source fault, a refused row's reasons.
+ */
 export const groupOf = (row: CallRow): Omit<Group, "count"> => ({
   kind: row.kind,
   outcome: outcomeOf(row),
@@ -86,6 +92,7 @@ export const groupOf = (row: CallRow): Omit<Group, "count"> => ({
   expected: expectedOf(row),
   reasons: refusalsOf(row),
   features: row.features,
+  ...(headersOf(row).length === 0 ? {} : { headers: headersOf(row) }),
   ...(row.kind === "case" && row.sourceFault !== undefined ? { source: row.sourceFault.rule } : {}),
   ...(badBodyOf(row) ? { badBody: true as const } : {})
 })

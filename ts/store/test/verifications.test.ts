@@ -6,6 +6,7 @@
  * cuts, the population and the sequences stand. The suite builds and drops
  * its own database.
  */
+import { Verification } from "@sip/contracts"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import { SqlClient } from "effect/unstable/sql/SqlClient"
@@ -158,6 +159,27 @@ describe.skipIf(!Server.served)("verification lines", () => {
         { case_id: "e", status: "unverified" },
         { case_id: "f", status: "unverified" }
       ])
+    })))
+
+  it("give a cell the status Verification.finalStatusOf gives it, a not-checked line deciding nothing", () =>
+    withStore(Effect.gen(function*() {
+      const runs = yield* Runs.Service
+      const runId = yield* openRun
+      const NOT_CHECKED = { name: "call-records", source: "lane", answer: "not-checked", message: "no record source" } as const
+      const cells: ReadonlyArray<readonly [string, ReadonlyArray<Verifications.Line>]> = [
+        ["a", [{ name: "call", source: "interpreter", answer: "pass" }, NOT_CHECKED]],
+        ["b", [NOT_CHECKED]],
+        ["c", [{ name: "call", source: "interpreter", answer: "pass" }, NOT_CHECKED, {
+          name: "rfc-audit",
+          source: "rfc audit",
+          answer: "not-checkable"
+        }]],
+        ["d", [{ name: "call", source: "interpreter", answer: "pass", informative: true }, NOT_CHECKED]]
+      ]
+      yield* runs.finish({ id: runId, status: "done", cases: cells.map(([id, lines]) => cell(id, lines)) })
+      const expected = cells.map(([id, lines]) => ({ case_id: id, status: Verification.finalStatusOf(lines) }))
+      expect(expected.map((one) => one.status)).toEqual(["pass", "unverified", "unverified", "unverified"])
+      expect(yield* statusesOf(runId)).toEqual(expected)
     })))
 
   it("are replaced whole when the cell is written again, by none where it states none", () =>

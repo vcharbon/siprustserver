@@ -1,4 +1,4 @@
-//! A leg's own messages on its own home, whatever the leg's state (ADR-0077
+//! A leg's own messages on its own home, whatever the leg's state (ADR-0080
 //! §4): a node of two homes judges them as a node of one home does. A
 //! caller's PRACK after her CANCEL, her challenged INVITE's authenticated
 //! retry, and a merged copy of her cancelled INVITE get what they get on one

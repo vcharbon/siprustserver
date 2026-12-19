@@ -69,7 +69,13 @@ async fn a_resent_request_to_a_leg_is_no_relay_of_a_later_one() {
         wire.excuse(&[]);
         assert_eq!(
             wire.facts().failures,
-            vec![WireFailure { at_ms, method: "INFO".into(), code: Some(487), placed: None }],
+            vec![WireFailure {
+                at_ms,
+                method: "INFO".into(),
+                code: Some(487),
+                placed: None,
+                body: None
+            }],
             "resent after {resent_after_ms} ms"
         );
     }

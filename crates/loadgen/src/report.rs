@@ -173,9 +173,9 @@ impl Reporter {
     }
 
     /// Fold one sampled call's per-waiver used mask into its scenario's CAMPAIGN
-    /// tally (ADR-0024 §6). `waivers` is the call's stable merged waiver list
-    /// (case + plan); `used` is aligned to it. Idempotent to call on an
-    /// unsampled call (its mask is all-false → a no-op).
+    /// tally (ADR-0024 §6). `waivers` is the call's merged waiver list (case +
+    /// plan, the plan's drawn ones included); `used` is aligned to it. An
+    /// unsampled call's all-false mask marks nothing used.
     pub fn record_waiver_use(
         &self,
         scenario: ScenarioId,
@@ -186,10 +186,7 @@ impl Reporter {
             return;
         }
         let mut g = self.inner.lock().unwrap();
-        g.waivers
-            .entry(scenario)
-            .or_insert_with(|| crate::waiver::CampaignWaivers::new(waivers.to_vec()))
-            .record(used);
+        g.waivers.entry(scenario).or_default().record(waivers, used);
     }
 
     /// The stale non-conditional waivers per scenario at campaign end (unused all
