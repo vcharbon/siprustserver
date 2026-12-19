@@ -59,6 +59,16 @@ fn ids_are_unique_and_no_row_opens_in_the_guaranteed_tier() {
 }
 
 #[test]
+fn no_row_opens_on_an_incident_that_spares_the_call() {
+    for row in TABLE {
+        if let Opens::Incidents { always, in_window } = row.opens {
+            let spared = always.iter().chain(in_window).find(|i| i.spares_the_call());
+            assert!(spared.is_none(), "{} opens on {spared:?}", row.id);
+        }
+    }
+}
+
+#[test]
 fn every_witness_is_a_shape_of_the_upstream_catalogue() {
     let sweep = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/it/sweep.rs");
     let sweep = std::fs::read_to_string(sweep).expect("the sweep's test file reads");

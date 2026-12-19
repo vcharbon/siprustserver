@@ -55,11 +55,21 @@ fn bound() -> Duration {
     copy_lifetime() - KEEPALIVE
 }
 
-/// A quiet call holding no limiter set: alice calls bob through the proxy
-/// onto [`PRIMARY`], and the call holds through two keepalive rounds.
-/// Returns once the second round is answered, with the instant in ms of the
-/// round's last answer the primary was sent: the copy's last write.
-async fn quiet_call(name: &str) -> (Cluster, Agent, Agent, Dialog, u64) {
+/// A quiet call holding no limiter set, its parties and their dialogs.
+struct QuietCall {
+    cluster: Cluster,
+    alice: Agent,
+    bob: Agent,
+    caller: Dialog,
+    callee: Dialog,
+    /// When the copy was last written, in ms: the last answer of the second
+    /// keepalive round the primary was sent.
+    last_write: u64,
+}
+
+/// Alice calls bob through the proxy onto [`PRIMARY`], and the call holds
+/// through two keepalive rounds; returns once the second round is answered.
+async fn quiet_call(name: &str) -> QuietCall {
     let bob_at: SocketAddr = BOB.parse().expect("bob's address");
     let recipe = ClusterRecipe::deciding(move |_| {
         Arc::new(ScriptedDecisionEngine::route_all_to(bob_at.ip().to_string(), bob_at.port()))
@@ -71,14 +81,15 @@ async fn quiet_call(name: &str) -> (Cluster, Agent, Agent, Dialog, u64) {
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
     let mut uas = bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(ANSWER).await;
+    let callee = uas.dialog();
     call.expect(200).await;
-    let dialog = call.ack().await;
+    let caller = call.ack().await;
     bob.receive("ACK").await;
     hold(&cluster, &alice, &bob, KEEPALIVE * 2 + Duration::from_secs(1)).await;
     let primary = cluster.node(PRIMARY).sip_addr();
     let last_write = last_keepalive_answer(&cluster, primary);
     assert!(last_write > KEEPALIVE.as_millis() as u64, "two keepalive rounds answered");
-    (cluster, alice, bob, dialog, last_write)
+    QuietCall { cluster, alice, bob, caller, callee, last_write }
 }
 
 /// Advance exactly `span`, in steps of at most 1 s, alice and bob answering
@@ -160,7 +171,7 @@ fn first_call(cluster: &Cluster) -> String {
 /// with its one CDR.
 #[tokio::test(start_paused = true)]
 async fn a_restart_inside_the_bound_takes_the_quiet_call_back() {
-    let (mut cluster, alice, bob, mut dialog, last_write) =
+    let QuietCall { mut cluster, alice, bob, mut caller, last_write, .. } =
         quiet_call("restart-bound-inside").await;
     let restart_after = bound() - MARGIN;
     let age = lose_and_restart(&mut cluster, &alice, &bob, last_write, restart_after).await;
@@ -169,25 +180,30 @@ async fn a_restart_inside_the_bound_takes_the_quiet_call_back() {
     let call_ref = first_call(&cluster);
     assert_eq!(total_cdrs_for(&cluster.nodes(), &call_ref), 0, "no reap ended the call");
 
-    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
+    scenario_harness::callflow::hangup(&mut caller, &bob).await;
     hold(&cluster, &alice, &bob, Duration::from_secs(40)).await;
     assert_eq!(total_cdrs_for(&cluster.nodes(), &call_ref), 1, "the call's one CDR");
     cluster.fh.tear_down().await;
 }
 
 /// Restarted 5 s past the bound, 3 s after the copy expired, the primary
-/// finds nothing to take back: the call is lost, and the caller's BYE draws
-/// 481 (RFC 3261 §12.2.2). Nothing of it is left on any node.
+/// finds nothing to take back: the call is lost, and each party's BYE draws
+/// 481 (RFC 3261 §12.2.2). Nothing of it is left on any node, and it leaves
+/// at most one CDR.
 #[tokio::test(start_paused = true)]
 async fn a_restart_past_the_bound_finds_the_copy_gone() {
-    let (mut cluster, alice, bob, mut dialog, last_write) = quiet_call("restart-bound-past").await;
+    let QuietCall { mut cluster, alice, bob, mut caller, mut callee, last_write } =
+        quiet_call("restart-bound-past").await;
     let restart_after = bound() + MARGIN;
     let age = lose_and_restart(&mut cluster, &alice, &bob, last_write, restart_after).await;
     assert_age(age);
     assert!(age + restart_after > copy_lifetime(), "the restart falls past the copy's life");
 
-    let mut bye = dialog.bye().await;
-    bye.expect(481).await;
+    let call_ref = first_call(&cluster);
+
+    caller.bye().await.expect(481).await;
+    callee.bye().await.expect(481).await;
     hold(&cluster, &alice, &bob, Duration::from_secs(40)).await;
+    assert!(total_cdrs_for(&cluster.nodes(), &call_ref) <= 1, "never a second CDR");
     cluster.fh.tear_down().await;
 }
