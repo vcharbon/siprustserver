@@ -249,6 +249,33 @@ async fn a_refresh_carrying_no_set_hands_no_answer_back() {
     assert_eq!(r.metrics.limiter().refresh_answers_total(RefreshOutcome::Released), 1);
 }
 
+/// A mark carrying no set onto a key waiting with its call's set keeps that
+/// set: the refresh still re-registers what the call holds.
+#[tokio::test(start_paused = true)]
+async fn a_mark_carrying_no_set_keeps_the_set_a_waiting_key_carries() {
+    let r = rig(Vec::new(), 100, 100);
+    mark(&r.batch, "a");
+    r.batch.mark("a", "c-a", &LimiterHeld::default());
+    advance(TICK).await;
+    let sent = r.limiter.sent.lock().unwrap().clone();
+    assert_eq!(sent, [vec![RefreshCall { key: "a".into(), held: held_of(&ids(&["x"])) }]]);
+}
+
+/// A mark carrying no set onto a key in flight with its call's set keeps
+/// that set when the request fails: the retry carries it.
+#[tokio::test(start_paused = true)]
+async fn a_mark_carrying_no_set_keeps_the_set_of_a_failed_request() {
+    let r = rig(vec![Script::Wait { fail: true }], 100, 100);
+    mark(&r.batch, "a");
+    advance(TICK).await;
+    r.batch.mark("a", "c-a", &LimiterHeld::default());
+    r.limiter.go.notify_one();
+    settle().await;
+    advance(TICK).await;
+    let sent = r.limiter.sent.lock().unwrap().clone();
+    assert_eq!(sent[1], [RefreshCall { key: "a".into(), held: held_of(&ids(&["x"])) }]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_answer_travels_to_its_call_as_an_internal_event() {
     let answer = RefreshAnswered {
