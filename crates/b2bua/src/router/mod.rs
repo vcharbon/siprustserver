@@ -7,7 +7,8 @@
 //! lane first), `resolve` keys events to calls, `ingress` is
 //! the pre-dispatch pipeline, `admit` a new INVITE's router rungs of the
 //! admission ladder, `discharged` the refusal of the identity of a call a
-//! peer discharged, `process` the per-call handler body,
+//! peer discharged, `foreign_copy` another worker's initial INVITE re-placed
+//! here, `process` the per-call handler body,
 //! `commit` the tail of a turn, `record_cap` the record-size cap its write is
 //! held to, `turn_mark` a turn's marks at the turn-point
 //! seam, `callouts` the fire-and-forget
@@ -55,6 +56,7 @@ mod ended_body;
 mod evidence_gate_tests;
 mod flush_turn;
 mod fold_payload;
+mod foreign_copy;
 mod inbox;
 mod incarnation_gate;
 mod ingress;

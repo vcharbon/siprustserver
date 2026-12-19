@@ -43,7 +43,8 @@
 //! message waits with it, held off its call's queue, up to [`HELD_MAX`] per
 //! worker: once confirmed it is taken in again, and the worker read dead
 //! serves it here; refuted, it is left to the worker
-//! ([`super::one_owner::leave`]).
+//! ([`super::one_owner::leave`]), and another worker's initial INVITE copy
+//! dropped ([`super::foreign_copy`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -377,7 +378,11 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
                 return;
             }
             for event in &held {
-                super::one_owner::leave(&task_ctx, event, &ordinal).await;
+                if super::foreign_copy::is_initial_invite(event) {
+                    super::foreign_copy::drop_copy(&task_ctx, event).await;
+                } else {
+                    super::one_owner::leave(&task_ctx, event, &ordinal).await;
+                }
             }
             if !noticed {
                 tracing::debug!(

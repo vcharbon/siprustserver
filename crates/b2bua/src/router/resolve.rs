@@ -274,12 +274,11 @@ pub(super) enum InitialInvite {
     /// the caller's unanswered initial INVITE, whose transaction the record
     /// rebuilds whole, so the layer's transaction for the copy gives way to it.
     CopyOf { hit: IndexHit, unanswered: bool },
-    /// Another primary's INVITE that copies no transaction of a record this
-    /// node holds: the primary owns its transaction, and placing it would
-    /// dial a second call. It gets no final, its transaction relinquished
-    /// with nothing sent, unless a peer discharged a call on its identity:
-    /// then it gets the bare 503 ([`super::discharged`]).
-    Foreign,
+    /// The INVITE of `primary`, another worker, that copies no transaction of
+    /// a record this node holds: placing it would dial a second call. It is
+    /// dropped while that worker lives, and answered the bare 503 once it
+    /// reads dead here ([`super::foreign_copy`]).
+    Foreign { primary: String },
     /// A copy of the initial INVITE of this node's own call whose park a bulk
     /// reclaim deferred, until its deferred arming ran
     /// ([`DeferredParks::copies`]): it queues on that call's queue, unjudged,
@@ -327,7 +326,7 @@ pub(super) async fn initial_invite_copy(
         return InitialInvite::CopyOf { hit, unanswered };
     }
     match foreign_primary(req, &ctx.config.self_ordinal) {
-        Some(_) => InitialInvite::Foreign,
+        Some(primary) => InitialInvite::Foreign { primary },
         None => InitialInvite::Own,
     }
 }

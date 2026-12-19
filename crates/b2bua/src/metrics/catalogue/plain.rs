@@ -149,11 +149,13 @@ plain_counters! {
     ) => late_prack_answered, bump_late_prack_answered, late_prack_answered_total;
     // An initial INVITE the front proxy placed here as another primary's
     // backup (its cookie names that primary) that is no copy of a replica
-    // this node holds: the primary owns its transaction, so it is dropped
-    // with no final rather than placed as a second call.
+    // this node holds, while that primary is heard or a record of its
+    // identity is here: dropped with no final rather than placed as a second
+    // call. One whose primary reads dead is refused instead
+    // (`b2bua_new_calls_total{reason="primary_dead"}`).
     FOREIGN_INVITE_COPY_DROPPED = (
         "b2bua_foreign_invite_copies_dropped_total",
-        "initial INVITEs whose stickiness cookie names another worker as primary and that copy no replica this node holds, dropped with no final, their transaction relinquished with nothing sent: the primary owns the transaction, so placing them would dial a second call",
+        "initial INVITEs whose stickiness cookie names another worker as primary and that copy no replica this node holds, dropped with no final, their transaction relinquished with nothing sent, while that worker is heard on its replication stream or a record of the INVITE's identity is here: the primary or the record's takeover owns the transaction, so placing them would dial a second call. One whose primary reads dead here is answered the bare 503 and counted in b2bua_new_calls_total{reason=\"primary_dead\"}",
     ) => foreign_invite_copy_dropped, bump_foreign_invite_copy_dropped, foreign_invite_copies_dropped_total;
     // Another incarnation's event: a timer fire, transaction timeout,
     // callout result or late message of an earlier call on the same

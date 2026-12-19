@@ -93,6 +93,10 @@ pub enum Refusal {
     /// never having returned (ADR-0057 §6):
     /// answered the bare 503 before any decision, and no call is born.
     Discharged,
+    /// Another worker's copy of an initial INVITE that copies no record here,
+    /// its primary read dead here (the router's `foreign_copy`): answered the
+    /// bare 503 before any decision, and no call is born.
+    PrimaryDead,
     /// The worker drains and its accept window has ended
     /// ([`DrainBounds::accept`](crate::drain::DrainBounds::accept)): answered
     /// the bare 503 before any decision. Its call is born only to write its
@@ -102,7 +106,7 @@ pub enum Refusal {
 
 impl Refusal {
     /// Every reason, in exposition order.
-    pub const ALL: [Refusal; 19] = [
+    pub const ALL: [Refusal; 20] = [
         Refusal::BucketEmpty,
         Refusal::PanicElu,
         Refusal::CapacityCalls,
@@ -121,6 +125,7 @@ impl Refusal {
         Refusal::StartBound,
         Refusal::OnSight,
         Refusal::Discharged,
+        Refusal::PrimaryDead,
         Refusal::Draining,
     ];
 
@@ -145,6 +150,7 @@ impl Refusal {
             Refusal::StartBound => "start_bound",
             Refusal::OnSight => "on_sight",
             Refusal::Discharged => "discharged",
+            Refusal::PrimaryDead => "primary_dead",
             Refusal::Draining => "draining",
         }
     }

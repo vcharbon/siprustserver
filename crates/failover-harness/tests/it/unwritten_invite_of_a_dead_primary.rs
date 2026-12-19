@@ -108,9 +108,10 @@ async fn unwritten_invite_of_a_dead_primary(name: &str, kill: Kill) {
     assert_eq!(status, 503, "[{name}] the backup refuses the copy");
     let waited = Duration::from_millis(answered_at.saturating_sub(first_copy));
     assert!(waited <= FAST, "[{name}] the 503 came {waited:?} after the copy reached the backup");
-    let responses = responses_to(&cluster, &alice);
-    assert_eq!(responses.len(), 1, "[{name}] no provisional, one final: {responses:?}");
     assert_bare(&call.expect(503).await);
+    let responses = responses_to(&cluster, &alice);
+    let only_the_503 = responses.iter().all(|(status, _)| *status == 503);
+    assert!(only_the_503, "[{name}] no provisional, the 503 alone, until ACKed: {responses:?}");
     assert!(!cluster.fh.sip_entries().iter().any(|e| e.to == bob.addr()), "no callee dialled");
 
     cluster.fh.advance(Duration::from_secs(5)).await;
