@@ -101,6 +101,4 @@ guaranteed update/applied/proxies-disagree 24
 # applied: the Guaranteed cells that fire a row.
 
 # applied: the Guaranteed cells that depart from the uncut run.
-media-leg/applied/primary-killed-unannounced/t2-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
-reinvite/applied/primary-killed-unannounced/t7-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
 

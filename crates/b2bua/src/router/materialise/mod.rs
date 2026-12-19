@@ -36,18 +36,23 @@
 //! 5. the residency insert through the store; a parking reclaim stops here,
 //!    the call parked unarmed until [`arm`] runs the rest;
 //! 6. `timers.restore`;
-//! 7. **seed** — the in-flight transactions the record names, the answered
+//! 7. takeover only: each confirmed dialog's ACK of the 2xx its last INVITE
+//!    took, sent once ([`owed_acks`]): the dead node may never have sent it.
+//!    A reclaim sends none: a takeover copy that served the call sent them,
+//!    and a later copy of the 2xx draws the rules' re-ACK (RFC 3261
+//!    §13.2.2.4);
+//! 8. **seed** — the in-flight transactions the record names, the answered
 //!    INVITEs whose 2xx it retains, every non-INVITE request record's client
 //!    and server halves ([`seeds::seeds_for`]) and every answered non-INVITE
 //!    request still Completed ([`seeds::answered_seeds`]), are rebuilt in the
 //!    transaction layer, on every origin, so the layer owns their ACKs, their
 //!    Timer D / E / G / L and the copies of their requests; the requests the
 //!    call awaits answers to are queued to be sent again ([`super::resend`]);
-//! 8. takeover only: `mark_takeover` + `watch_self_release`, so the copy is
+//! 9. takeover only: `mark_takeover` + `watch_self_release`, so the copy is
 //!    shed once the transactions it serves — the seeds among them — clear
 //!    (ADR-0014); the watch is armed after the seeds so it cannot fire on a
 //!    copy that is about to hold one;
-//! 9. metrics and the takeover episode line.
+//! 10. metrics and the takeover episode line.
 //!
 //! The caller that holds a datagram then re-offers it ([`reoffer_trigger`]): a
 //! response no client transaction matched, a CANCEL, or an INVITE the record
@@ -63,6 +68,7 @@
 
 mod met_seeds;
 mod named_requests;
+mod owed_acks;
 mod received_request;
 mod rejected_dialled;
 mod seed_images;
@@ -287,7 +293,8 @@ pub(super) async fn materialise_after(
 }
 
 /// Arm the resident `call` this node now serves: its ledger re-armed in the
-/// timer service, its transactions seeded, a sent request past its deadline
+/// timer service, a takeover's owed ACKs sent ahead of anything it seeds
+/// ([`owed_acks`]), its transactions seeded, a sent request past its deadline
 /// settled as the timeout it drew, the requests it awaits answers to sent
 /// again on a turn of its own ([`super::resend`]). A reclaim's seeds, and a
 /// takeover's whose trigger shows the caller `answered`, re-send no
@@ -311,6 +318,11 @@ async fn serve(
         .cloned()
         .collect();
     ctx.timers.restore(timers, call_ref.to_string(), call.incarnation()).await;
+    if let Origin::Takeover = origin {
+        for ack in owed_acks::owed_acks(call) {
+            let _ = ctx.txn.send_raw(&ack.call_id, ack.datagram, ack.dest).await;
+        }
+    }
     let mut seeds = seeds::seeds_for(call, now_ms);
     seeds.extend(seeds::answered_seeds(call, now_ms));
     seeds.extend(rejected_dialled::rejected_dialled_seeds(call, now_ms));

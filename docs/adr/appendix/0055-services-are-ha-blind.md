@@ -170,7 +170,11 @@ final its record keeps, sent on Timer G from the seed until her ACK
 the latest provisional its record keeps, which a copy of her INVITE draws
 again (§13.3.1.1); a reliable one is left to its own ladder (RFC 3262 §3). A
 reclaim re-sends none: its record may be behind what the takeover copy sent
-her (§8). The final of a received non-INVITE request is kept on the record
+her (§8). On a takeover each confirmed dialog's ACK of the 2xx its last INVITE
+took leaves once, ahead of every seed: the answerer may await it still, its
+2xx copies lost with the dead node until the proxy reads it dead, and a later
+request would reach it first (§13.2.2.4); a repeat is the answerer's to
+discard, and a reclaim sends none. The final of a received non-INVITE request is kept on the record
 while its server transaction is Completed, Timer J from the final
 (§17.2.2), and seeded Completed on it, the final sent once at the seed: the
 record may hold it before the wire saw it, and a copy of the request that
