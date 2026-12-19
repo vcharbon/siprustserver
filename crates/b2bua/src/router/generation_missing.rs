@@ -5,9 +5,9 @@
 //! dialog is answered 200 and that dialog ends, any other request but an ACK
 //! takes the bare 500, and what the transaction layer made true of a
 //! response or of the caller's CANCEL is written on the call
-//! ([`super::tripped_event`]). A 2xx to an INVITE this stack sent is taken
-//! ([`taking_2xx`]), so the teardown ACKs it before its BYE (RFC 3261
-//! §13.2.2.4, §15). The call then ends as a clean teardown ends it: a 503 to
+//! ([`super::tripped_event`]), but a 2xx the turn takes itself
+//! ([`taking_2xx`]): either way the 2xx to an INVITE this stack sent is ACKed
+//! before its dialog's BYE (RFC 3261 §13.2.2.4, §15). The call then ends as a clean teardown ends it: a 503 to
 //! a caller still unanswered, a BYE to each confirmed leg, a CANCEL to each
 //! ringing one, under the node's own values, the only ones it holds. A call
 //! whose caller holds a 2xx ends under the cause
@@ -62,9 +62,11 @@ pub(super) async fn end_missing(
 ) {
     let off_wire::InHand { event, source_leg_id, direction } = in_hand;
     ctx.metrics.bump_config_generation_missing();
-    super::tripped_event::record(&mut call, event, now_ms);
-    let peer_bye = peer_bye_on_confirmed_leg(&call, event, source_leg_id);
     let taken = taking_2xx(&call, event, source_leg_id);
+    if taken.is_empty() {
+        super::tripped_event::record(&mut call, event, now_ms);
+    }
+    let peer_bye = peer_bye_on_confirmed_leg(&call, event, source_leg_id);
     let mut list = Vec::with_capacity(5);
     if peer_bye {
         let end = LegEnd::PeerByeAnswered;
@@ -109,12 +111,13 @@ pub(super) async fn end_missing(
 /// on `source_leg_id`, a leg of `call`, ahead of the teardown, so its ACK
 /// leaves before its dialog's BYE: the 2xx to the INVITE that dialled a leg
 /// still ringing confirms its dialog, arming the ACK the BYE follows; the
-/// first 2xx to the last INVITE a confirmed dialog sent, under that dialog's
-/// tag, is ACKed, answering an offer it makes rejecting every stream (RFC
-/// 3264 §6), and the originator of the re-INVITE it answers, when this stack
-/// relayed it, is answered 487 (RFC 3261 §15.1.2). They run after the
-/// caller's final, so a confirmation answers her nothing. Empty for any
-/// other event.
+/// first 2xx to a re-INVITE this stack relayed on a confirmed dialog, under
+/// that dialog's tag, is ACKed, answering an offer it makes rejecting every
+/// stream (RFC 3264 §6), and the re-INVITE's originator is answered 487 (RFC
+/// 3261 §15.1.2). They run after the caller's final, so a confirmation
+/// answers her nothing. Empty for any other event, the 2xx to this stack's
+/// own re-INVITE included: the recorded event owes its ACK
+/// ([`super::tripped_event`]).
 fn taking_2xx(call: &Call, event: &CallEvent, source_leg_id: &str) -> Vec<RuleAction> {
     let CallEvent::Sip { message, .. } = event else { return vec![] };
     let SipMessage::Response(resp) = message.as_ref() else { return vec![] };
@@ -134,11 +137,8 @@ fn taking_2xx(call: &Call, event: &CallEvent, source_leg_id: &str) -> Vec<RuleAc
         return vec![];
     };
     let on_dialog = resp.to().tag() == Some(dialog.peer_tag.as_str());
-    if !on_dialog || !call::helpers::invite_untaken(dialog) {
+    if !on_dialog || !call::helpers::invite_untaken(dialog) || !last.is_relay() {
         return vec![];
-    }
-    if !last.is_relay() {
-        return vec![RuleAction::AckLegAnswering { leg_id, answer: None }];
     }
     let (status, reason) = (487, "Request Terminated".to_string());
     vec![
