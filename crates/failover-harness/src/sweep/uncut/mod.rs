@@ -79,6 +79,14 @@ pub fn differences(uncut: &Observed, cut: &Observed, incident: Incident) -> Vec<
     found
 }
 
+/// How `cut`, a call neither of whose owners an incident struck, departs
+/// from `uncut`: such a call sees nothing of the incident, no 100 Trying
+/// added and no keepalive shifted (R4).
+pub fn differences_of_a_bystander(uncut: &Observed, cut: &Observed) -> Vec<String> {
+    let allowed = Allowed { trying: 0, shift: Shift::Unmoved };
+    compare(&transcripts(uncut), &uncut.cdrs, cut, allowed)
+}
+
 /// What the incident lets a party see beyond the uncut run: `trying` more
 /// 100 Trying, the keepalives read under `shift`.
 #[derive(Clone, Copy)]

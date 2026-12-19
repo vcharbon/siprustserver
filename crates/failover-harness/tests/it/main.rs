@@ -24,6 +24,7 @@ mod backed_up_worker_refuses_new_calls;
 mod backup_capacity;
 mod backup_spread_during_a_rollout;
 mod bye_on_primary_then_reboot;
+mod bystander_of_a_lost_worker;
 mod call_admitted_during_a_long_backup_absence;
 mod call_admitted_during_the_backups_bootstrap;
 mod call_admitted_while_its_backup_restarts;

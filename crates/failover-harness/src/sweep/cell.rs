@@ -220,12 +220,7 @@ pub async fn run_cell(
     let (verdict, obs) = verdict.expect("the parties finished");
     eprintln!("[{name}] the parties ended: {verdict:?}");
     let turns = turn_points.turns(&call_ref);
-    let cdrs: Vec<_> = cluster
-        .nodes()
-        .iter()
-        .flat_map(|n| n.cdr_records())
-        .filter(|r| r.call_ref == call_ref)
-        .collect();
+    let cdrs = cdrs_of(&cluster, &call_ref);
 
     let observed = Observed::of(
         cluster.fh.sip_entries(),
@@ -275,14 +270,9 @@ pub async fn run_cell(
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
             let facts = cut_facts(&cluster, &placement, cut, &turns, dead);
-            let survival = Survival {
-                incident: cut.incident,
-                tier: cell.tier,
-                dead,
-                a_survivor_saw_the_end: a_survivor_saw_the_end(&cluster, primary_addr, struck_ms),
-                lapsed_while_up: lease_freed_while_up > 0,
-            };
-            if end_known::no_copy_knows_the_end(&survival) {
+            let (lapsed, struck_at) = (lease_freed_while_up > 0, (primary_addr, struck_ms));
+            let unknown = no_copy_knows_the_end(&cluster, cut, cell.tier, dead, struck_at, lapsed);
+            if unknown {
                 cluster.fh.lost_a_call_no_copy_knows_ended();
             }
             if !verdict.is_success() {
@@ -409,6 +399,36 @@ fn cut_facts(
             cluster.node(&placement.primary).sip_addr(),
         ),
     }
+}
+
+/// The CDRs every node wrote for `call_ref`.
+fn cdrs_of(cluster: &Cluster, call_ref: &str) -> Vec<CdrRecord> {
+    cluster
+        .nodes()
+        .iter()
+        .flat_map(|n| n.cdr_records())
+        .filter(|r| r.call_ref == call_ref)
+        .collect()
+}
+
+/// Whether no surviving copy knows the call `cut` struck ended
+/// ([`end_known::no_copy_knows_the_end`]), its dead primary's turns `dead`, the
+/// primary at `struck.0` struck after the datagram sent at `struck.1`.
+fn no_copy_knows_the_end(
+    cluster: &Cluster,
+    cut: Cut,
+    tier: Option<Tier>,
+    dead: &[Turn],
+    struck: (SocketAddr, u64),
+    lapsed_while_up: bool,
+) -> bool {
+    end_known::no_copy_knows_the_end(&Survival {
+        incident: cut.incident,
+        tier,
+        dead,
+        a_survivor_saw_the_end: a_survivor_saw_the_end(cluster, struck.0, struck.1),
+        lapsed_while_up,
+    })
 }
 
 /// Whether a worker other than the primary at `primary_addr`, a rebooted
