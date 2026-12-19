@@ -242,3 +242,87 @@ async fn a_held_caller_of_a_departed_primary_is_byed_by_the_backup() {
     let kept = store.get_call(bak, "w0", &call_ref).await.unwrap();
     assert!(kept.is_none(), "the ended call is deleted");
 }
+
+/// The cluster key the backup and the proxy share.
+fn cluster_key() -> sip_ids::SigningKey {
+    sip_ids::SigningKey::new(&[7u8; 32]).expect("a 32-byte key")
+}
+
+/// The proxy's out-of-dialog OPTIONS telling the workers that `dead` reads
+/// dead, signed under [`cluster_key`] (ADR-0050 §3).
+fn dead_notice_options(dead: &str) -> Vec<u8> {
+    let notice = sip_message::dead_notice::DeadNotice { ordinal: dead.into(), proxy: 9, seq: 1 };
+    let fields = notice.signed_fields();
+    let signature = cluster_key().sign(&fields.each_ref().map(Vec::as_slice));
+    let value = notice.header_value(&signature).expect("a notice header");
+    format!(
+        "OPTIONS sip:127.0.0.2:5080 SIP/2.0\r\n\
+         Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-dead-notice-1\r\n\
+         Max-Forwards: 70\r\n\
+         From: <sip:proxy@10.0.0.1>;tag=proxy-tag\r\n\
+         To: <sip:worker@127.0.0.2:5080>\r\n\
+         Call-ID: dead-notice-1@10.0.0.1\r\n\
+         CSeq: 1 OPTIONS\r\n\
+         X-Worker-Dead: {value}\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// A held caller whose call's primary a proxy reads dead, its endpoint still
+/// in the set: the backup takes the call over at the verdict, and its copy is
+/// the only node left to run the hold's deadline. It is not shed once its
+/// transactions clear: the held dialog is BYEd at 64·T1, and the copy ends
+/// the call, its CDR left to the primary's departure (ADR-0055 §4, §5).
+#[tokio::test(start_paused = true)]
+async fn a_held_caller_of_a_primary_read_dead_is_byed_by_the_backup() {
+    use std::time::Duration;
+
+    use sip_message::generators::{generate_response, GenerateResponseOpts};
+    use sip_net::{BindUdpOpts, SignalingNetwork};
+
+    use crate::store::{CallStore, PartitionRole, PutOpts};
+
+    let first = bob_hangs_up_at(&node("w1").await);
+    let hold_ends = tokio::time::Instant::now() + Duration::from_secs(32);
+    let (tag, _) = held(&first).expect("the caller dialog is held");
+    let call_ref = first.call.call_ref.clone();
+    let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
+    let backup =
+        super::test_support::node_on(&net, "w1", |c| c.cluster_key = Some(cluster_key()), vec![])
+            .await;
+    let proxy = net.bind_udp(BindUdpOpts::new("10.0.0.1:5060".parse().unwrap(), 64)).await.unwrap();
+    let _caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.unwrap();
+    let body = crate::store::envelope::placed_body(&first.call).unwrap();
+    let opts = PutOpts::default();
+    let store = backup.store.as_ref();
+    let bak = PartitionRole::Backup;
+    store.put_call(bak, "w0", &call_ref, body, &[], 120_000, 1, 0, &opts).await.unwrap();
+    backup.membership.add(topology::Peer::new("w0", "w0"));
+    let ctx = backup.core.router_ctx();
+    let streams = ctx.peer_streams.as_ref().expect("replication streams");
+    let flow_from_w0 = async {
+        while streams.backup_run("w0").unwrap_or(0) == 0 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), flow_from_w0).await.expect("a Backup flow");
+
+    let node_addr = std::net::SocketAddr::from(super::test_support::NODE_SIP_ADDR);
+    proxy.send_to(&dead_notice_options("w0"), node_addr).await.unwrap();
+
+    let until_hold_ends = hold_ends - Duration::from_secs(2) - tokio::time::Instant::now();
+    let before = requests_heard(proxy.as_ref(), until_hold_ends).await;
+    assert!(before.is_empty(), "nothing before 64·T1: {} requests", before.len());
+    assert_eq!(backup.metrics.repl_takeover_hydrated_total(), 1, "taken over at the verdict");
+    assert!(super::dead_verdict::primary_read_dead(ctx, &call_ref), "its primary reads dead");
+    let at_hold = requests_heard(proxy.as_ref(), Duration::from_secs(5)).await;
+    let bye = at_hold.first().expect("the held dialog is BYEd at 64·T1");
+    assert_eq!((bye.method().as_str(), bye.from().tag()), ("BYE", Some(tag.as_str())));
+    let ok = generate_response(bye, 200, "OK", &GenerateResponseOpts::default()).unwrap();
+    proxy.send_to(ok.image(), node_addr).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(40)).await;
+
+    assert!(backup.core.router_ctx().state.peek(&call_ref).is_none(), "no copy is left");
+    assert!(backup.cdr.snapshot().is_empty(), "the CDR waits for the primary's departure");
+}
