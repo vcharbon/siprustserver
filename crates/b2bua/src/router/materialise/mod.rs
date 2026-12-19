@@ -28,8 +28,9 @@
 //! 4. `reanchor` — every instant of the copy moved into this node's clock
 //!    frame by the persisted skew offset (ADR-0055 §9), right after the read;
 //!    an undecided copy owes its limiter key's release
-//!    (`undecided::owe_unrecorded_admit`); then `forget_keepalive_probes` (again at a parked call's arming) and
-//!    `sanitize_restored_timers` bound the keepalive, and
+//!    (`undecided::owe_unrecorded_admit`); then `forget_keepalive_probes`
+//!    (again at a parked call's arming) and `sanitize_restored_timers` bound
+//!    the keepalive, and
 //!    `ring_deadline::arm_unrung_after_restore` arms the ring deadline of an
 //!    unanswered leg with no ring on record from its INVITE;
 //! 5. the residency insert through the store; a parking reclaim stops here,

@@ -197,7 +197,7 @@ impl CallLimiterState {
 
     /// The key whose release the call owes at its end: an admit request left
     /// for it, or may have ([`owe_release`](Self::owe_release)). `None` for a
-    /// call that can have sent none.
+    /// call that cannot have sent one.
     pub fn owed_release(&self) -> Option<&str> {
         self.release_owed.then_some(self.key.as_str())
     }
