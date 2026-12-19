@@ -140,4 +140,5 @@ async fn a_restarted_worker_reads_not_ready_until_its_park_pass_ends() {
     assert!(drained, "the call drains cleanly, no trace of it left");
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "the call's one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

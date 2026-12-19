@@ -155,6 +155,7 @@ async fn an_undecided_copy_ended_on_the_departure_releases_the_admit_its_primary
     rig.release_witnesses();
     assert_call_fully_over(&[&backup], &call_ref, &rig.store).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((primary, proxy));
 }
 
@@ -203,6 +204,7 @@ async fn an_undecided_copy_ended_on_the_dead_verdict_releases_once_and_the_depar
     rig.release_witnesses();
     assert_call_fully_over(&[&backup], &call_ref, &rig.store).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((primary, proxy));
 }
 
@@ -269,5 +271,6 @@ async fn an_undecided_call_reclaimed_by_its_rebooted_primary_releases_the_admit_
     rig.release_witnesses();
     assert_call_fully_over(&[&primary, &backup], &call_ref, &rig.store).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
