@@ -404,7 +404,8 @@ relation and the effect of a higher or lower value.
 
 | Metric | Read it as |
 |---|---|
-| `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap: each one is a call outside R1's preconditions. There is no round-trip metric yet: the alert at 90 % of the cap waits for one. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
+| `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap: each one is a call outside R1's preconditions. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
+| `b2bua_repl_round_trip_seconds{peer}` | The replication round trip under `applied`, per backup: how long each held effect waited for its backup to apply the write, the span the sync cap bounds. An effect released at the cap counts as the cap. Alert when the p99 passes 90 % of the sync cap, 90 ms at the default: `histogram_quantile(0.99, sum by (instance, peer, le) (rate(b2bua_repl_round_trip_seconds_bucket[5m]))) > 0.09`. |
 | `b2bua_repl_calls_unbacked` | Live calls with no backup. Zero in normal operation. |
 | `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. Alert on `stale`. |
 | `b2bua_repl_backup_shed_total{bound}` | Copies that a backup refused at its ceiling: `calls` or `rss`. |

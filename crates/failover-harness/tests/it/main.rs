@@ -141,6 +141,7 @@ mod released_copy;
 mod reoffer_on_the_backup;
 mod replica_of_a_lost_member;
 mod replication_hold;
+mod replication_round_trip;
 mod response_across_two_proxies;
 mod restart_bound_of_a_quiet_call;
 mod restarted_worker_not_ready_through_its_park_pass;
