@@ -42,12 +42,13 @@ fn line(name: &'static str, value: &'static str) -> SipHeader {
 }
 
 /// The caller's request of `method`, one the stack carries in no dialog, sent
-/// in her `dialog` of `call_id` (RFC 3261 §12.2.1.1) numbered next in it; the
-/// final it draws.
+/// in her `dialog` of `call_id` to its `remote_target` (RFC 3261 §12.2.1.1)
+/// numbered next in it; the final it draws.
 async fn refused(
     alice: &Agent,
     dialog: &mut Dialog,
     call_id: &str,
+    remote_target: &str,
     b2bua: std::net::SocketAddr,
     method: OutOfDialogMethod,
 ) -> SipResponse {
@@ -56,7 +57,7 @@ async fn refused(
     let request = generate_out_of_dialog_request(
         method,
         &GenerateOutOfDialogRequestOpts {
-            request_uri: Some(uri(&format!("sip:{b2bua}"))),
+            request_uri: Some(uri(remote_target)),
             call_id: call_id.to_string(),
             from: Some(
                 header::From::from_uri(uri(&format!("sip:alice@{}", alice.addr().ip())))
@@ -101,16 +102,24 @@ async fn a_statement_for_the_finals_to_a_method_rides_the_stacks_own_refusal() {
     let mut call = s.alice.invite(&s.bob).with_sdp(super::OFFER).through(s.b2bua.addr).send().await;
     let call_id = call.call_id();
     s.bob.receive("INVITE").await.respond(200, "OK").with_sdp(super::ANSWER).await;
-    call.expect(200).await;
+    let answer = call.expect(200).await;
+    let remote_target = answer
+        .contacts()
+        .as_slice()
+        .first()
+        .map(|c| c.uri().to_string())
+        .expect("the 2xx carries a Contact");
     let mut dialog = call.ack().await;
     s.bob.receive("ACK").await;
 
     let b2bua = s.b2bua.addr;
+    let target = remote_target.as_str();
     let subscribe =
-        refused(&s.alice, &mut dialog, &call_id, b2bua, OutOfDialogMethod::Subscribe).await;
+        refused(&s.alice, &mut dialog, &call_id, target, b2bua, OutOfDialogMethod::Subscribe).await;
     assert_eq!(subscribe.status(), 489);
     assert_eq!(refusal_of(&subscribe), ["subscribe"]);
-    let publish = refused(&s.alice, &mut dialog, &call_id, b2bua, OutOfDialogMethod::Publish).await;
+    let publish =
+        refused(&s.alice, &mut dialog, &call_id, target, b2bua, OutOfDialogMethod::Publish).await;
     assert_eq!(publish.status(), 405);
     assert_eq!(refusal_of(&publish), ["publish"]);
     s.hangup(&mut dialog).await;

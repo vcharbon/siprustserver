@@ -128,11 +128,11 @@ async fn transfer_as(
     let mut target_realign = t.target.receive("INVITE").await;
     assert_eq!(via_at(target_realign.request().top_via()), target_home, "the target's re-INVITE");
     target_realign.respond(200, "OK").with_sdp(TARGET_ACTIVE).await;
-    t.target.receive("ACK").await;
     let mut caller_realign = t.caller.receive("INVITE").await;
     assert_eq!(via_at(caller_realign.request().top_via()), caller_home, "the caller's re-INVITE");
     caller_realign.respond(200, "OK").with_sdp(CALLER_REALIGNED).await;
     t.caller.receive("ACK").await;
+    t.target.receive("ACK").await;
 
     let mut released = t.referrer.receive("BYE").await;
     assert_eq!(via_at(released.request().top_via()), referrer_home, "the referrer's release");
