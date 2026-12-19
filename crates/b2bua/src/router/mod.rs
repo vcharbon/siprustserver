@@ -57,6 +57,8 @@ mod evidence_gate_tests;
 mod flush_turn;
 mod fold_payload;
 mod foreign_copy;
+#[cfg(test)]
+mod foreign_copy_tests;
 mod inbox;
 mod incarnation_gate;
 mod ingress;

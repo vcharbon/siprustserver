@@ -180,6 +180,13 @@ Accepted residuals:
   its membership yet) is dropped: a live primary misread dead may still
   serve it, and a dead one leaves the caller to her Timer B; both
   conditions are short and need the primary's death or misreading besides;
+- a primary whose whole process froze, its socket included, reads the
+  INVITE from its receive backlog at the thaw and stamps its receipt then:
+  the INVITE's age is unknowable to it, so its start bound does not cover
+  the time it spent frozen. A freeze longer than the backup's confirmation
+  plus the start bound (about 6 s at the defaults) can let it start a call
+  whose caller the backup already refused, and ring the callee; only the
+  INVITEs read from the backlog at the thaw are exposed;
 - a discovered pool whose watch never delivers a listing never has a first
   view, so every request is dropped: an initial INVITE ends on the caller's
   Timer B instead of a fast `503`; the drop counter and `/readyz` show it.
