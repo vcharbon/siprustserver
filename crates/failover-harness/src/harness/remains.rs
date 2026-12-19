@@ -1,6 +1,7 @@
 //! The end of a run, R3: once its calls are over, the limiter holds none of
-//! their sets, and within the copy lifetime no worker holds a call, copy,
-//! SIP transaction or call timer. [`FailoverHarness::tear_down`] asserts it;
+//! their sets, each released at its call's end rather than freed by its
+//! lease, and within the copy lifetime no worker holds a call, copy, SIP
+//! transaction or call timer. [`FailoverHarness::tear_down`] asserts it;
 //! the harness's drop fails a run whose workers never met it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +11,7 @@ use std::time::Duration;
 use b2bua::node::holdings::{Holdings, HoldingsProbe};
 use call_limiter::CallStore;
 
+use super::lapses::Lapses;
 use super::FailoverHarness;
 use crate::TRANSACTION_LINGER;
 
@@ -19,6 +21,7 @@ use crate::TRANSACTION_LINGER;
 pub(crate) struct Remains {
     incarnations: Mutex<Vec<Watched>>,
     limiters: Mutex<Vec<Arc<CallStore>>>,
+    pub(super) lapses: Lapses,
     torn_down: AtomicBool,
     /// The RFC audit of the run's trace as its calls ended, which the drop
     /// gates on.
@@ -99,6 +102,12 @@ impl Remains {
         limiters.iter().map(|l| l.stats().current_total).sum()
     }
 
+    /// The calls whose sets the watched limiters' leases freed.
+    fn lapsed(&self) -> u64 {
+        let limiters = self.limiters.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        limiters.iter().map(|l| l.stats().lease_expired_calls).sum()
+    }
+
     /// The living incarnations that hold a call, by key.
     fn calling(&self) -> Vec<String> {
         self.held().into_iter().filter(|(_, h)| h.holds_a_call()).map(|(key, _)| key).collect()
@@ -114,7 +123,10 @@ impl FailoverHarness {
 
     /// **R3 at the end of a run**, called once its calls are over. Within
     /// [`TRANSACTION_LINGER`] no living worker holds a call and every
-    /// watched limiter is back at zero; then, past the longest copy lifetime
+    /// watched limiter is back at zero, no set freed by its lease unless the
+    /// run [lost a call with no copy](Self::lost_a_call_with_no_copy) or
+    /// [declared a known defect's lapses](Self::lapses_owned_by); then,
+    /// past the longest copy lifetime
     /// (reboot budget and one replica reap), no living worker holds anything
     /// of any call: no call, copy, SIP transaction or call timer. Panics on
     /// the first clause broken, naming the worker and what it holds. The
@@ -140,6 +152,9 @@ impl FailoverHarness {
         );
         let limited = remains.limited();
         assert_eq!(limited, 0, "[{}] R3: the limiter holds {limited} set(s) at the end", self.name);
+        if let Some(why) = remains.lapses.breach(remains.lapsed()) {
+            panic!("[{}] {why}", self.name);
+        }
         if self.report_on_drop.get() {
             let write = std::panic::AssertUnwindSafe(|| self.write_report_on_drop());
             let _ = std::panic::catch_unwind(write);

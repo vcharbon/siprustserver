@@ -24,7 +24,7 @@ use b2bua::repl::SyncLevel;
 use call::{CdrEventType, TerminationCause};
 use failover_harness::cluster::{limited_route_to, Cluster, ClusterRecipe};
 use failover_harness::sweep::{ALICE, BOB};
-use failover_harness::{Incident, Tier, TurnAt, TurnPoint, WorkerHealth};
+use failover_harness::{Incident, OwnedLapses, Tier, TurnAt, TurnPoint, WorkerHealth};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipMessage, SipParser};
 
@@ -38,6 +38,14 @@ const DECISION_DELAY: Duration = Duration::from_secs(3);
 /// The CDR events of a setup the caller CANCELed during its decision, whoever
 /// ends it.
 const CANCELLED_EVENTS: &[CdrEventType] = &[CdrEventType::InviteReceived, CdrEventType::Cancel];
+
+/// The lapse of a known defect once the call's end reached the backup before
+/// the kill: the limiter release the primary queued at the end dies with it,
+/// and the ended copy owes none.
+const ENDED_COPY_LAPSE: OwnedLapses = OwnedLapses {
+    calls: 1,
+    owner: "ADR-0055 §2 (the limiter release a primary queued at its call's end dies with it)",
+};
 
 /// How the primary dies.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,6 +63,7 @@ async fn a_kill_as_the_cancel_is_logged_dials_nobody() {
         "cancel-in-decision-t1-logged",
         1,
         TurnPoint::Logged,
+        None,
     )
     .await;
 }
@@ -66,6 +75,7 @@ async fn a_kill_as_the_cancel_is_applied_dials_nobody() {
         "cancel-in-decision-t1-applied",
         1,
         TurnPoint::Applied,
+        None,
     )
     .await;
 }
@@ -77,6 +87,7 @@ async fn a_kill_as_the_cancels_answers_left_dials_nobody() {
         "cancel-in-decision-t1-left",
         1,
         TurnPoint::Left,
+        None,
     )
     .await;
 }
@@ -88,6 +99,7 @@ async fn a_kill_as_the_recorded_decision_is_logged_dials_nobody() {
         "cancel-in-decision-t2-logged",
         2,
         TurnPoint::Logged,
+        None,
     )
     .await;
 }
@@ -99,6 +111,7 @@ async fn a_kill_as_the_recorded_decision_is_applied_dials_nobody() {
         "cancel-in-decision-t2-applied",
         2,
         TurnPoint::Applied,
+        Some(ENDED_COPY_LAPSE),
     )
     .await;
 }
@@ -110,6 +123,7 @@ async fn a_kill_as_the_recorded_decision_left_dials_nobody() {
         "cancel-in-decision-t2-left",
         2,
         TurnPoint::Left,
+        Some(ENDED_COPY_LAPSE),
     )
     .await;
 }
@@ -121,6 +135,7 @@ async fn a_kill_as_the_end_is_logged_dials_nobody() {
         "cancel-in-decision-t3-logged",
         3,
         TurnPoint::Logged,
+        None,
     )
     .await;
 }
@@ -132,6 +147,7 @@ async fn a_kill_as_the_end_is_applied_dials_nobody() {
         "cancel-in-decision-t3-applied",
         3,
         TurnPoint::Applied,
+        Some(ENDED_COPY_LAPSE),
     )
     .await;
 }
@@ -143,6 +159,7 @@ async fn a_kill_as_the_end_left_dials_nobody() {
         "cancel-in-decision-t3-left",
         3,
         TurnPoint::Left,
+        Some(ENDED_COPY_LAPSE),
     )
     .await;
 }
@@ -153,7 +170,8 @@ async fn a_kill_as_the_end_left_dials_nobody() {
 #[tokio::test(start_paused = true)]
 async fn a_primary_rebooted_after_the_cancel_is_applied_reclaims_it_and_dials_nobody() {
     let name = "cancel-in-decision-rebooted-t1-applied";
-    cancelled_during_its_decision(Kill::UnannouncedThenRebooted, name, 1, TurnPoint::Applied).await;
+    let point = TurnPoint::Applied;
+    cancelled_during_its_decision(Kill::UnannouncedThenRebooted, name, 1, point, None).await;
 }
 
 /// With no kill, the CANCEL's answers leave once the backup applied its
@@ -210,14 +228,24 @@ async fn with_no_kill_the_answers_leave_before_their_bound_and_the_cdr_records_t
 }
 
 /// The caller CANCELs 100 ms into a 3 s decision; the primary dies at
-/// sub-point `point` of turn `turn` as `kill` says.
-async fn cancelled_during_its_decision(kill: Kill, name: &str, turn: usize, point: TurnPoint) {
+/// sub-point `point` of turn `turn` as `kill` says. `owned` holds the run's
+/// limiter lease to a known defect's lapses.
+async fn cancelled_during_its_decision(
+    kill: Kill,
+    name: &str,
+    turn: usize,
+    point: TurnPoint,
+    owned: Option<OwnedLapses>,
+) {
     let (decision, consults) = CountedDecision::counting(
         limited_route_to(BOB.parse().expect("bob's address")),
         DECISION_DELAY,
     );
     let recipe = ClusterRecipe::deciding(move |_| decision.clone());
     let mut cluster = Cluster::start_at(name, &recipe, SyncLevel::Applied).await;
+    if let Some(owned) = owned {
+        cluster.fh.lapses_owned_by(owned);
+    }
     let alice = cluster.fh.agent("alice", ALICE).await;
     let bob = cluster.fh.agent("bob", BOB).await;
     let placement = cluster.place_next_call(&alice, "b1");

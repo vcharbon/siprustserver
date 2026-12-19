@@ -5,8 +5,9 @@
 //! model invariants and the tier gate when the harness drops; here, the
 //! parties' verdict, every party's request answered, no node holding
 //! anything of the call (no copy, call timer or SIP transaction:
-//! [`crate::assert_call_fully_released`]), no limiter set left, nothing of
-//! any call on any worker past the copy lifetime
+//! [`crate::assert_call_fully_released`]), no limiter set left, none freed
+//! by its lease while a copy of the call survived, nothing of any call on any
+//! worker past the copy lifetime
 //! ([`crate::FailoverHarness::tear_down`]), its CDR count
 //! and the shape's check of every CDR. A Guaranteed cell
 //! fires no row, and the evidence rule ends none of its calls. A call whose
@@ -36,6 +37,7 @@ use crate::incident::Incident;
 use crate::roles::Placement;
 use crate::turn_points::{HeldTurn, Released, Turn, TurnAt, TurnPoint};
 use crate::windows::{self, CutFacts, Kind, Row, Strike, Tier};
+use crate::OwnedLapses;
 
 /// The worker every cell places its call on; the other is its backup.
 pub const PRIMARY: &str = "b1";
@@ -85,6 +87,11 @@ pub struct CellReport {
     /// with the uncut run, and its parties' clean goal drop is owed. The
     /// strike's instant is the last datagram sent before it.
     pub deadline_in_the_takeover: bool,
+    /// The calls whose set the limiter's lease freed in the run, and those
+    /// of them it freed before the parties ended: an ended call's set
+    /// unreleased, or a live call's uncounted.
+    pub lease_freed: u64,
+    pub lease_freed_while_up: u64,
 }
 
 impl CellReport {
@@ -97,7 +104,8 @@ impl CellReport {
 
 /// Run one cell named `name` at the sync `level`; `None` runs the shape uncut.
 /// `report` keeps the cell's unified report under `target/seq-reports/`, and
-/// its capture in what it measured.
+/// its capture in what it measured. `owned` holds the cell's lease to a
+/// known defect's lapses ([`crate::FailoverHarness::lapses_owned_by`]).
 /// What it measured lands in `measured` before any check. Returns the turns
 /// the call took at its primary. Panics on any finding. The run ends once
 /// the cluster stays clear for a whole step: what a party sent as the
@@ -109,6 +117,7 @@ pub async fn run_cell(
     cut: Option<Cut>,
     level: SyncLevel,
     report: bool,
+    owned: Option<OwnedLapses>,
     measured: &Mutex<CellReport>,
 ) -> Vec<Turn> {
     let mut recipe = shape.recipe();
@@ -119,6 +128,9 @@ pub async fn run_cell(
     let mut cluster = Cluster::start_at(name, &recipe, level).await;
     if !report {
         cluster.fh.disarm_report_on_drop();
+    }
+    if let Some(owned) = owned {
+        cluster.fh.lapses_owned_by(owned);
     }
     let parties = Parties::bind(&cluster.fh, &shape.shared_callees()).await;
     let placement = cluster.place_next_call(&parties.alice, PRIMARY);
@@ -146,6 +158,7 @@ pub async fn run_cell(
     let mut call_ref: Option<String> = None;
     let mut settled = Duration::ZERO;
     let mut was_clear = false;
+    let mut lease_freed_while_up = 0;
     loop {
         tokio::select! {
             biased;
@@ -172,6 +185,7 @@ pub async fn run_cell(
             }
             v = &mut run, if verdict.is_none() => {
                 verdict = Some(v);
+                lease_freed_while_up = cluster.limiter.stats().lease_expired_calls;
             }
             () = tokio::time::sleep(SETTLE_STEP), if verdict.is_some() => {
                 let answered = parties.answer_strays().await;
@@ -215,8 +229,14 @@ pub async fn run_cell(
         &shape.shared_callees(),
         &cdrs,
     );
-    let mut cell =
-        CellReport { tier: cluster.fh.tier(), observed, unaccepted, ..CellReport::default() };
+    let mut cell = CellReport {
+        tier: cluster.fh.tier(),
+        observed,
+        unaccepted,
+        lease_freed: cluster.limiter.stats().lease_expired_calls,
+        lease_freed_while_up,
+        ..CellReport::default()
+    };
     if unaccepted {
         let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
         let silence =
@@ -251,6 +271,9 @@ pub async fn run_cell(
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
             let facts = cut_facts(&cluster, &placement, cut, &turns, dead);
+            if !a_copy_survived(cut.incident, dead) {
+                cluster.fh.lost_a_call_with_no_copy();
+            }
             if !verdict.is_success() {
                 match outcome_row(strike, level, &facts, &verdict, &obs) {
                     Some(row) => cell.fire(row),
@@ -296,7 +319,6 @@ pub async fn run_cell(
     crate::assert_call_fully_released(&cluster.nodes(), &call_ref).await;
     let held = cluster.limiter.stats().current_total;
     assert_eq!(held, 0, "[{name}] the limiter still holds {held} set(s) of the call");
-    cluster.fh.tear_down().await;
     for cdr in &cdrs {
         if let Err(why) = shape.check_cdr(cdr) {
             panic!("[{name}] a CDR is wrong: {why}");
@@ -311,6 +333,7 @@ pub async fn run_cell(
         let evidence = if cell.evidence { "; the evidence rule ended a call" } else { "" };
         panic!("[{name}] guaranteed tier: rows fired: {}{evidence}", fired.join(", "));
     }
+    cluster.fh.tear_down().await;
     turns
 }
 
@@ -355,6 +378,15 @@ fn cut_facts(
             cluster.node(&placement.primary).sip_addr(),
         ),
     }
+}
+
+/// Whether a copy of the call outlived the owner `incident` killed: no
+/// primary died, or a backup applied a write of the dead primary's `dead`
+/// turns. Where none did, the limiter's lease alone frees the call's set
+/// (R3).
+fn a_copy_survived(incident: Incident, dead: &[Turn]) -> bool {
+    let primary_died = incident.kills_the_primary() || incident.loses_the_call();
+    !primary_died || dead.iter().any(|t| t.applied)
 }
 
 /// What a party gave up at 64·T1 (R3: every request reaching a live worker

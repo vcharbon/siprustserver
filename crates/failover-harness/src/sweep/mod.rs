@@ -59,6 +59,7 @@ use crate::cluster::ClusterRecipe;
 pub use crate::incident::Incident;
 use crate::turn_points::{TurnAt, TurnPoint};
 use crate::windows::Tier;
+use crate::OwnedLapses;
 
 /// A call shape the sweep cuts.
 pub trait SweepShape: Send + Sync {
@@ -147,7 +148,7 @@ pub struct Baseline {
 pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
     let name = format!("{}/{}/baseline", shape.id(), level_label(level));
     let sink: Mutex<CellReport> = Mutex::default();
-    let turns = in_cell(&name, || run_cell(shape, &name, None, level, false, &sink))
+    let turns = in_cell(&name, || run_cell(shape, &name, None, level, false, None, &sink))
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
     assert!(!turns.is_empty(), "[{name}] the call took no turn at its primary");
     let report = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -219,7 +220,8 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
                 let name = cell_name(shape.id(), level, incident, at);
                 let cut = Some(Cut { at, incident });
                 let sink = Mutex::default();
-                let outcome = in_cell(&name, || run_cell(shape, &name, cut, level, false, &sink));
+                let outcome =
+                    in_cell(&name, || run_cell(shape, &name, cut, level, false, None, &sink));
                 let measured = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let failure = match outcome {
                     Err(payload) => Some(panic_text(payload.as_ref())),
@@ -246,21 +248,24 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
 /// unified report kept under `target/seq-reports/`: the reproduction of a
 /// failing cell. Panics on any finding.
 pub fn replay(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, at: TurnAt) {
-    replay_capture(shape, incident, level, at);
+    replay_capture(shape, incident, level, at, None);
 }
 
-/// [`replay`], returning every SIP datagram of the cell's run.
+/// [`replay`], returning every SIP datagram of the cell's run; `owned` holds
+/// the cell's lease to a known defect's lapses, as the ratchet holds a listed
+/// cell.
 pub fn replay_capture(
     shape: &dyn SweepShape,
     incident: Incident,
     level: SyncLevel,
     at: TurnAt,
+    owned: Option<OwnedLapses>,
 ) -> Vec<RecordedSipEntry> {
     let uncut = baseline(shape, level).observed;
     let name = cell_name(shape.id(), level, incident, at);
     let sink = Mutex::default();
     let cut = Some(Cut { at, incident });
-    in_cell(&name, || run_cell(shape, &name, cut, level, true, &sink))
+    in_cell(&name, || run_cell(shape, &name, cut, level, true, owned, &sink))
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
     let measured: CellReport = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(finding) = uncut_finding(&name, incident, &uncut, &measured) {

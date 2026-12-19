@@ -2,7 +2,9 @@
 //! `target/sweep-report/<test>.json`: each cell's tier, the rows that fired
 //! in it, whether the evidence rule ended its call, its cut point's window
 //! (`window_ms`, `null` when the primary sent nothing after the cut point),
-//! the nodes whose transaction layer sent held messages at their bound, and
+//! the nodes whose transaction layer sent held messages at their bound, the
+//! calls whose set the limiter's lease freed, in all and before the parties
+//! ended (`lease_freed`, `lease_freed_while_up`), and
 //! whether it passed, with the first line of its failure; and the count of
 //! the test's cut points in a narrow window, which it does not cut
 //! (`narrow_not_cut`).
@@ -38,6 +40,8 @@ pub fn write(prefix: &str, ran: &[Ran], narrow: usize) {
                 "evidence": r.measured.evidence,
                 "window_ms": r.window.width.map(|w| w.as_millis()),
                 "bound_passed_on": r.measured.bound_passed_on,
+                "lease_freed": r.measured.lease_freed,
+                "lease_freed_while_up": r.measured.lease_freed_while_up,
                 "passed": r.failure.is_none(),
                 "failure": r.failure.as_deref().and_then(|f| f.lines().find(|l| !l.trim().is_empty())),
             })

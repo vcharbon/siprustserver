@@ -336,7 +336,8 @@ relation and the effect of a higher or lower value.
   passes the RFC audit, the correct CDR count and no leaked resource. No party gives up a
   request or an INVITE final at 64·T1, except the INVITE of a new call that fails fast.
 - **A teardown that ends every failover run**, each sweep cell and each hand-written test
-  alike. Once the calls are over the limiter holds no set, and past the copy lifetime (reboot
+  alike. Once the calls are over the limiter holds no set, none freed by its lease unless no
+  copy of the call survived the lost worker, and past the copy lifetime (reboot
   budget plus one replica reap) no worker holds a call, copy, transaction or timer.
 - **A count that cannot fall.** 1 488 cells are in the Guaranteed tier today, in 60 tests.
   The list of failing cells is empty. A change that lowers a count fails the build.

@@ -12,9 +12,11 @@
 # fires a row, and a Guaranteed cell that departs from the uncut run for a
 # race no exception of losing one worker covers, and a call never accepted at
 # the strike that does not fail fast, §11; a PRACK, an owed ACK
-# or an in-dialog request left unanswered §2; a 2xx repeat routed through the
+# or an in-dialog request left unanswered, and a limiter set the lease frees
+# while a copy of its call survived (R3), §2; a 2xx repeat routed through the
 # other owner §8; and any other finding of a split cell §7. The cause of a
-# Guaranteed cell's departure from the uncut run opens with `uncut`.
+# Guaranteed cell's departure from the uncut run opens with `uncut`, that of
+# a lapsed limiter set with `lease`.
 
 # The Guaranteed cells of each test.
 guaranteed basic/applied/backup-killed 18
@@ -111,3 +113,302 @@ basic-45ms/applied/primary-killed-unannounced/t1-logged ADR-0055 §11  # new cal
 basic-45ms/applied/primary-killed/t1-logged ADR-0055 §11  # new call: the INVITE's write, in flight when the primary dies, never reaches the backup; the caller's retransmissions reach the backup, which holds no copy and answers none of them, no 100 and no 5xx, until the caller's Timer B
 basic-60ms/applied/primary-killed-unannounced/t1-logged ADR-0055 §11  # new call: the INVITE's write, in flight when the primary dies, never reaches the backup; the caller's retransmissions reach the backup, which holds no copy and answers none of them, no 100 and no 5xx, until the caller's Timer B
 basic-60ms/applied/primary-killed/t1-logged ADR-0055 §11  # new call: the INVITE's write, in flight when the primary dies, never reaches the backup; the caller's retransmissions reach the backup, which holds no copy and answers none of them, no 100 and no 5xx, until the caller's Timer B
+
+basic-45ms/applied/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-45ms/applied/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-45ms/applied/primary-killed/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-45ms/applied/primary-killed/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-45ms/applied/primary-rebooted/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-45ms/applied/primary-rebooted/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-60ms/applied/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-60ms/applied/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-60ms/applied/primary-killed/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-60ms/applied/primary-killed/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-60ms/applied/primary-rebooted/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic-60ms/applied/primary-rebooted/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic/applied/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic/applied/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic/applied/primary-killed/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic/applied/primary-killed/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic/applied/primary-rebooted/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+basic/applied/primary-rebooted/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-killed-unannounced/t4-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-killed-unannounced/t4-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-killed-unannounced/t5-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-killed-unannounced/t5-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-killed/t4-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-killed/t4-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-killed/t5-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-killed/t5-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-rebooted/t4-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-rebooted/t4-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-rebooted/t5-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+cancel/applied/primary-rebooted/t5-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+forked/applied/primary-killed-unannounced/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+forked/applied/primary-killed-unannounced/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+forked/applied/primary-killed/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+forked/applied/primary-killed/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+forked/applied/primary-rebooted/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+forked/applied/primary-rebooted/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info-x-bye/applied/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info-x-bye/applied/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info-x-bye/applied/primary-killed/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info-x-bye/applied/primary-killed/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info-x-bye/applied/primary-rebooted/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info-x-bye/applied/primary-rebooted/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info/applied/primary-killed-unannounced/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info/applied/primary-killed-unannounced/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info/applied/primary-killed/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info/applied/primary-killed/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info/applied/primary-rebooted/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+info/applied/primary-rebooted/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+keepalive/applied/primary-killed-unannounced/t19-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+keepalive/applied/primary-killed-unannounced/t19-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+keepalive/applied/primary-killed/t19-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+keepalive/applied/primary-killed/t19-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+keepalive/applied/primary-rebooted/t19-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+keepalive/applied/primary-rebooted/t19-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+media-leg/applied/primary-killed-unannounced/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+media-leg/applied/primary-killed-unannounced/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+media-leg/applied/primary-killed/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+media-leg/applied/primary-killed/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+media-leg/applied/primary-rebooted/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+media-leg/applied/primary-rebooted/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+prack/applied/primary-killed-unannounced/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+prack/applied/primary-killed-unannounced/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+prack/applied/primary-killed/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+prack/applied/primary-killed/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+prack/applied/primary-rebooted/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+prack/applied/primary-rebooted/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-killed-unannounced/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-killed-unannounced/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-killed/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-killed/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-rebooted/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer-x-bye/applied/primary-rebooted/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer/applied/primary-killed-unannounced/t15-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer/applied/primary-killed-unannounced/t15-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer/applied/primary-killed/t15-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer/applied/primary-killed/t15-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer/applied/primary-rebooted/t15-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+refer/applied/primary-rebooted/t15-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite-x-bye/applied/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite-x-bye/applied/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite-x-bye/applied/primary-killed/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite-x-bye/applied/primary-killed/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite-x-bye/applied/primary-rebooted/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite-x-bye/applied/primary-rebooted/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite/applied/primary-killed-unannounced/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite/applied/primary-killed-unannounced/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite/applied/primary-killed/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite/applied/primary-killed/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite/applied/primary-rebooted/t9-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+reinvite/applied/primary-rebooted/t9-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update-x-bye/applied/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update-x-bye/applied/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update-x-bye/applied/primary-killed/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update-x-bye/applied/primary-killed/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update-x-bye/applied/primary-rebooted/t6-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update-x-bye/applied/primary-rebooted/t6-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update/applied/primary-killed-unannounced/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update/applied/primary-killed-unannounced/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update/applied/primary-killed/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update/applied/primary-killed/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update/applied/primary-rebooted/t8-applied ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+update/applied/primary-rebooted/t8-left ADR-0055 §2  # lease: the limiter release the primary queued at the call's end dies with it; the backup holds the call ended, or deleted, and owes none
+
+keepalive/applied/primary-killed-unannounced/t1-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t1-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t10-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t11-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t12-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t2-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t3-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t3-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t3-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t4-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t5-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t5-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t7-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t8-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t9-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed-unannounced/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t1-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t1-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t10-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t11-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t12-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t2-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t3-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t3-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t3-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t4-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t5-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t5-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t6-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t7-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t8-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t9-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/primary-killed/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t1-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t3-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t5-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/applied/stalled-killed/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t1-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t10-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t11-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t12-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t2-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t3-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t3-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t3-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t4-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t5-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t5-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t6-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t7-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t8-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t9-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed-unannounced/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t1-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t10-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t11-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t12-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t2-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t3-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t3-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t4-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t5-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t6-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t7-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t8-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t9-applied ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/primary-killed/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t10-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t10-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t11-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t11-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t12-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t12-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t2-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t2-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t4-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t4-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t5-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t5-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t6-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t6-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t7-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t7-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t8-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t8-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t9-left ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+keepalive/off/stalled-killed/t9-logged ADR-0055 §2  # lease: a takeover copy of a quiet live call never refreshes its limiter set, which lapses while the call is up
+
+basic/off/primary-killed-unannounced/t5-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+info/applied/stalled-killed/t5-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+info/applied/stalled-killed/t6-logged ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+info/off/primary-killed-unannounced/t7-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+keepalive/off/primary-killed-unannounced/t18-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+media-leg/off/primary-killed-unannounced/t8-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+media-leg/off/stalled-killed/t4-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+media-leg/off/stalled-killed/t4-logged ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+prack/off/primary-killed-unannounced/t7-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+refer-x-bye/applied/stalled-killed/t5-logged ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+refer-x-bye/applied/stalled-killed/t6-logged ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+refer/off/primary-killed-unannounced/t14-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+reinvite/off/primary-killed-unannounced/t8-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+update/applied/stalled-killed/t5-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+update/applied/stalled-killed/t6-logged ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse
+update/off/primary-killed-unannounced/t7-left ADR-0055 §2  # lease: the call ends through its primary while the end's write never reaches the backup (stalled, or under `off` lost to the kill); the release the primary queued dies with it, and the stale copy, live to itself, lets the set lapse

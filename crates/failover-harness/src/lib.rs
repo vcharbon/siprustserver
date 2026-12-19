@@ -57,8 +57,8 @@ pub use combine::{combine_doc, WorkerAxis};
 pub use cookie::{cookie_field, worker_ordinals};
 pub use harness::proxy_pair::{Instance, ProxyPair};
 pub use harness::{
-    FailoverHarness, Fired, PendingDrain, ProxySut, ReplicatedB2buaSut, RULE_CSEQ_IN_DIALOG_ORDER,
-    RULE_NO_CANCEL_AFTER_FINAL,
+    FailoverHarness, Fired, OwnedLapses, PendingDrain, ProxySut, ReplicatedB2buaSut,
+    RULE_CSEQ_IN_DIALOG_ORDER, RULE_NO_CANCEL_AFTER_FINAL,
 };
 pub use incident::Incident;
 pub use roles::{Cause, Placement, Role};

@@ -1,5 +1,6 @@
 //! The R3 teardown every run ends with fails a run that leaves something of
-//! a call behind: a call still up, a limiter set still held, or no teardown.
+//! a call behind: a call still up, a limiter set still held or freed by its
+//! lease while a copy of its call survived, or no teardown.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -7,6 +8,7 @@ use std::time::Duration;
 use call_limiter::wire::AdmitEntry;
 use failover_harness::cluster::{Cluster, ClusterRecipe};
 use failover_harness::sweep::{ALICE, BOB};
+use failover_harness::OwnedLapses;
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
@@ -71,6 +73,56 @@ async fn a_set_the_limiter_still_holds_fails_the_teardown() {
     let cluster = Cluster::start("r3-set-held", &recipe).await;
     let entry = AdmitEntry { id: "trunk-a".to_string(), limit: 10 };
     cluster.limiter.admit("a-call-gone-elsewhere", 1, &[entry], false);
+    cluster.fh.tear_down().await;
+}
+
+/// A set no call released, held past the limiter's lease.
+async fn lapsed_set(name: &str) -> Cluster {
+    let recipe = ClusterRecipe::routing_to(BOB.parse().unwrap());
+    let cluster = Cluster::start(name, &recipe).await;
+    let entry = AdmitEntry { id: "trunk-a".to_string(), limit: 10 };
+    cluster.limiter.admit("a-call-never-released", 1, &[entry], false);
+    let lease = call_limiter::LimiterConfig::default().lease_sec;
+    cluster.fh.advance(Duration::from_secs(lease.unsigned_abs() + 1)).await;
+    assert_eq!(cluster.limiter.stats().current_total, 0, "the lease freed the set");
+    cluster
+}
+
+/// A set the lease freed, where a copy of its call survived to release it.
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "R3: the limiter's lease freed the set(s) of 1 call(s)")]
+async fn a_set_freed_by_its_lease_fails_the_teardown() {
+    let cluster = lapsed_set("r3-set-lapsed").await;
+    cluster.fh.tear_down().await;
+}
+
+/// A set the lease freed, its call lost with no copy: the lease is its only
+/// release.
+#[tokio::test(start_paused = true)]
+async fn a_set_freed_by_its_lease_passes_when_no_copy_of_its_call_survived() {
+    let cluster = lapsed_set("r3-set-lapsed-no-copy").await;
+    cluster.fh.lost_a_call_with_no_copy();
+    cluster.fh.tear_down().await;
+}
+
+/// A known defect's declared lapse: the teardown holds the run to its count,
+/// so one lapse fewer, the defect's correction, fails it as a listed cell
+/// that passes fails the sweep's ratchet.
+const OWNED: OwnedLapses = OwnedLapses { calls: 1, owner: "the correction's decision" };
+
+#[tokio::test(start_paused = true)]
+async fn a_lapse_a_known_defect_owns_passes_the_teardown() {
+    let cluster = lapsed_set("r3-set-lapsed-owned").await;
+    cluster.fh.lapses_owned_by(OWNED);
+    cluster.fh.tear_down().await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "the correction's decision leaves 1: fewer is its correction landed")]
+async fn a_known_defect_that_no_longer_lapses_fails_the_teardown() {
+    let recipe = ClusterRecipe::routing_to(BOB.parse().unwrap());
+    let cluster = Cluster::start("r3-owned-no-lapse", &recipe).await;
+    cluster.fh.lapses_owned_by(OWNED);
     cluster.fh.tear_down().await;
 }
 
