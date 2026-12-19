@@ -366,7 +366,9 @@ fn check_every_cdr(name: &str, shape: &dyn SweepShape, cdrs: &[CdrRecord]) {
 
 /// A Guaranteed cell fires no row but the goal drop a service deadline in
 /// the takeover owes, and the evidence rule ends none of its calls. Panics
-/// on either.
+/// on either. A call never accepted at the strike that failed fast
+/// ([`new_call`]) is judged by that rule alone: the rows its fast failure
+/// fires are not failures.
 fn hold_the_guaranteed_tier(
     name: &str,
     cell: &CellReport,
@@ -376,11 +378,13 @@ fn hold_the_guaranteed_tier(
     if cell.tier != Some(Tier::Guaranteed) {
         return;
     }
+    let failed_fast = cell.unaccepted && cell.new_call_departure.is_none();
     let owed_end = struck
         .filter(|_| cell.deadline_in_the_takeover.is_some())
         .and_then(|strike| goal_drop_row(strike, level))
         .map(|row| row.id);
-    let fired: Vec<_> = cell.fired.iter().copied().filter(|id| Some(*id) != owed_end).collect();
+    let owed = |id: &&str| failed_fast || Some(*id) == owed_end;
+    let fired: Vec<_> = cell.fired.iter().copied().filter(|id| !owed(id)).collect();
     if !fired.is_empty() || cell.evidence {
         let evidence = if cell.evidence { "; the evidence rule ended a call" } else { "" };
         panic!("[{name}] guaranteed tier: rows fired: {}{evidence}", fired.join(", "));

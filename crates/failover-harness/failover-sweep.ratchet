@@ -99,8 +99,6 @@ guaranteed update/applied/primary-rebooted 24
 guaranteed update/applied/proxies-disagree 24
 
 # applied: the Guaranteed cells that fire a row.
-basic-45ms/applied/primary-killed-unannounced/t1-logged ADR-0055 §11  # new call: the INVITE's write, in flight when the primary dies, never reaches the backup; the backup answers the caller's copy the bare 503 once the start bound from its receipt passed, and the caller's clean end drops her goals (W-clean-end, Degraded)
-basic-45ms/applied/primary-killed/t1-logged ADR-0055 §11  # new call: the INVITE's write, in flight when the primary dies, never reaches the backup; the backup answers the caller's copy the bare 503 once the start bound from its receipt passed, and the caller's clean end drops her goals (W-clean-end, Degraded)
 
 # applied: the Guaranteed cells that depart from the uncut run.
 media-leg/applied/primary-killed-unannounced/t2-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
