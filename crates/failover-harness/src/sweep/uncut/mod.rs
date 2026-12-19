@@ -1,9 +1,11 @@
 //! What the parties of a cell observed, and its comparison with the uncut run
 //! of the same shape: a Guaranteed cell's parties see what they would have
 //! seen with no loss (ADR-0055 §11), and so do those of an incident that
-//! loses no worker in every tier, no serving node changed
-//! ([`Incident::spares_the_call`]), but for the closed list of what losing
-//! one worker may add:
+//! loses no worker: one that spares the call in every tier
+//! ([`Incident::spares_the_call`]), proxies that disagree on a live primary
+//! when Guaranteed. A call that lost a worker may see beyond the uncut run
+//! the closed list of what losing one worker adds; a call that lost none sees
+//! none of it:
 //!
 //! - one more 100 Trying per change of serving node;
 //! - an unreliable provisional the cut run never delivered, a 100 included;
@@ -68,7 +70,11 @@ pub fn keepalive_shift(incident: Incident) -> Shift {
 /// one worker may add; one line per difference, empty when none.
 pub fn differences(uncut: &Observed, cut: &Observed, incident: Incident) -> Vec<String> {
     let expected = transcripts(uncut);
-    let allowed = Allowed { trying: serving_changes(incident), shift: keepalive_shift(incident) };
+    let allowed = Allowed {
+        trying: serving_changes(incident),
+        lost: incident.kills_the_primary(),
+        shift: keepalive_shift(incident),
+    };
     let found = compare(&expected, &uncut.cdrs, cut, allowed);
     if found.is_empty() || incident != Incident::PrimaryKilledUnannounced {
         return found;
@@ -81,18 +87,20 @@ pub fn differences(uncut: &Observed, cut: &Observed, incident: Incident) -> Vec<
 }
 
 /// How `cut`, a call neither of whose owners an incident struck, departs
-/// from `uncut`: such a call sees nothing of the incident, no 100 Trying
-/// added and no keepalive shifted (R4).
+/// from `uncut`: such a call sees nothing of the incident, nothing of what
+/// losing a worker adds (R4).
 pub fn differences_of_a_bystander(uncut: &Observed, cut: &Observed) -> Vec<String> {
-    let allowed = Allowed { trying: 0, shift: Shift::Unmoved };
+    let allowed = Allowed { trying: 0, lost: false, shift: Shift::Unmoved };
     compare(&transcripts(uncut), &uncut.cdrs, cut, allowed)
 }
 
 /// What the incident lets a party see beyond the uncut run: `trying` more
-/// 100 Trying, the keepalives read under `shift`.
+/// 100 Trying, what a call that `lost` a worker may see, the keepalives read
+/// under `shift`.
 #[derive(Clone, Copy)]
 struct Allowed {
     trying: usize,
+    lost: bool,
     shift: Shift,
 }
 
@@ -115,7 +123,9 @@ fn compare(
     for party in names {
         let u = expected.get(party).unwrap_or(&none);
         let c = cut_parties.get(party).unwrap_or(&none);
-        if let Some(why) = align::party_difference(u, c, allowed.trying, allowed.shift) {
+        if let Some(why) =
+            align::party_difference(u, c, allowed.trying, allowed.lost, allowed.shift)
+        {
             found.push(format!("{party}: {why}"));
         }
     }

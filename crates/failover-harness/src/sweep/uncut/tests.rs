@@ -135,6 +135,36 @@ fn a_lost_unreliable_provisional_folds_and_a_reliable_one_does_not() {
     assert_eq!(lost(2, false).len(), 1, "a final is never lost");
 }
 
+/// What only losing the serving worker adds, a request sent again, an ACK
+/// delivered late and an unreliable provisional missing, a call that kept its
+/// serving worker never sees.
+#[test]
+fn a_call_that_kept_its_serving_worker_sees_nothing_of_its_loss() {
+    let mut again = callee("x", 1);
+    again.insert(1, req("INVITE", 1, "x", ""));
+    let uncut_bob = || {
+        let mut bob = callee("x", 1);
+        bob.insert(2, req("INFO", 2, "x", "b"));
+        bob[3].cseq = 3;
+        bob
+    };
+    let mut late = uncut_bob();
+    late.swap(1, 2);
+    let mut no_180 = uncut();
+    no_180.parties.get_mut("alice").unwrap().remove(1);
+    for kept in [
+        Incident::BackupKilled,
+        Incident::ReplicationCut,
+        Incident::ReplicationCutHealed,
+        Incident::ProxiesDisagree,
+    ] {
+        assert_eq!(differs(&with_bob(again.clone()), kept).len(), 1, "{kept:?}: sent again");
+        let late_ack = differences(&with_bob(uncut_bob()), &with_bob(late.clone()), kept);
+        assert_eq!(late_ack.len(), 1, "{kept:?}: a late ACK");
+        assert_eq!(differs(&no_180, kept).len(), 1, "{kept:?}: a lost 180");
+    }
+}
+
 /// The answers of two transactions in either order compare equal; a
 /// transaction's own answers keep their order.
 #[test]

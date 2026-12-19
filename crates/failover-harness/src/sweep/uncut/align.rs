@@ -9,16 +9,18 @@ use crate::keepalive_shift::{count_difference, Shift};
 /// How `cut` departs from `uncut`, `trying` extra 100 Trying granted and the
 /// keepalives read under `shift`; `None` when it does not. A call that
 /// changes serving node (`trying` above zero) may answer a request crossing
-/// its BYE with 481.
+/// its BYE with 481. Only a call that `lost` a worker may see a request sent
+/// again, an ACK delivered late or an unreliable provisional missing.
 pub(super) fn party_difference(
     uncut: &Transcript,
     cut: &Transcript,
     trying: usize,
+    lost: bool,
     shift: Shift,
 ) -> Option<String> {
     let crossed = if trying > 0 { ended_calls(&cut.requests) } else { HashSet::new() };
-    requests_difference(&uncut.requests, &cut.requests)
-        .or_else(|| responses_difference(&uncut.responses, &cut.responses, trying, &crossed))
+    requests_difference(&uncut.requests, &cut.requests, lost)
+        .or_else(|| responses_difference(&uncut.responses, &cut.responses, trying, lost, &crossed))
         .or_else(|| keepalive_difference(&uncut.keepalives, &cut.keepalives, shift))
 }
 
@@ -27,13 +29,13 @@ fn ended_calls(requests: &[Token]) -> HashSet<&str> {
     requests.iter().filter(|r| r.is_request("BYE")).map(|r| r.call.as_str()).collect()
 }
 
-/// The requests compare in order, but for:
+/// The requests compare in order, but for an expectation's optional request
+/// missing and, when the call `lost` a worker:
 /// - a request sent again, once, before its call's BYE unless it is that
 ///   BYE: the request whose answer died with the worker;
 /// - an ACK delivered later than in the uncut run, the answer of the 2xx's
-///   retransmission;
-/// - an expectation's optional request missing.
-fn requests_difference(uncut: &[Token], cut: &[Token]) -> Option<String> {
+///   retransmission.
+fn requests_difference(uncut: &[Token], cut: &[Token], lost: bool) -> Option<String> {
     let (mut i, mut j) = (0, 0);
     let mut late_acks: Vec<&Token> = Vec::new();
     let mut again: HashSet<String> = HashSet::new();
@@ -47,10 +49,10 @@ fn requests_difference(uncut: &[Token], cut: &[Token]) -> Option<String> {
             j += 1;
         } else if u.is_some_and(|u| u.optional) {
             i += 1;
-        } else if let Some(c) = c.filter(|c| sent_again(c, &cut[..j], &again)) {
+        } else if let Some(c) = c.filter(|c| lost && sent_again(c, &cut[..j], &again)) {
             again.insert(c.text());
             j += 1;
-        } else if let Some(u) = u.filter(|u| u.is_request("ACK")) {
+        } else if let Some(u) = u.filter(|u| lost && u.is_request("ACK")) {
             late_acks.push(u);
             i += 1;
         } else {
@@ -74,12 +76,13 @@ fn sent_again(c: &Token, earlier: &[Token], again: &HashSet<String>) -> bool {
 /// The responses compare transaction by transaction, but for an extra 100
 /// Trying, up to `trying`; a final 481 in place of the uncut final of a
 /// request, BYE aside, of a call in `crossed`, once per transaction; an
-/// unreliable provisional missing; and an expectation's optional response
-/// missing.
+/// unreliable provisional missing when the call `lost` a worker; and an
+/// expectation's optional response missing.
 fn responses_difference(
     uncut: &[Token],
     cut: &[Token],
     mut trying: usize,
+    lost: bool,
     crossed: &HashSet<&str>,
 ) -> Option<String> {
     let (mut i, mut j) = (0, 0);
@@ -91,7 +94,7 @@ fn responses_difference(
         } else if trying > 0 && c.is_some_and(|c| c.status() == Some(100)) {
             trying -= 1;
             j += 1;
-        } else if u.is_some_and(|u| u.is_unreliable_provisional() || u.optional) {
+        } else if u.is_some_and(|u| (lost && u.is_unreliable_provisional()) || u.optional) {
             i += 1;
         } else {
             return Some(departure("responses", j, u, c, uncut, cut));
