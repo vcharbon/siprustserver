@@ -120,6 +120,16 @@ impl Player {
         self.shared.set_far(Far::of(to));
     }
 
+    /// Let go of the far party: the play going on ends, and with no far
+    /// address a report due is neither sent nor counted, until a play or a
+    /// [`retarget`](Self::retarget) names a far party again.
+    pub fn release(&self) {
+        let now = self.shared.now();
+        self.shared.stream().play(Script::new(), now);
+        self.shared.clear_far();
+        self.shared.wake();
+    }
+
     /// Withhold every RTP packet due from now on, or send them again: the
     /// play's timeline goes on, a withheld packet takes no sequence number,
     /// and its play counts it ([`Sent::withheld`]). RTCP goes on either way

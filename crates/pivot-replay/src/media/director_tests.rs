@@ -247,6 +247,22 @@ async fn an_endpoint_sends_no_report_once_a_failure_final_ended_its_early_sessio
     assert_eq!(reached, 0, "the report due after the 486");
 }
 
+/// RFC 3261 §22.2: the INVITE again after a challenge to the initial one,
+/// answered, starts a session the endpoint reports on.
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_reports_again_on_the_session_the_invite_again_after_a_refusal_started() {
+    let reached = system_rtcp_after(vec![
+        Event::Out(0, invite(1, false, &sdp(ENDPOINT_RTP, "0", ""))),
+        Event::In(0, answer(183, "1 INVITE", &sdp(SYSTEM_RTP, "0", ""))),
+        Event::Step(0, "s5"),
+        Event::In(1000, answer(407, "1 INVITE", "")),
+        Event::Out(1100, invite(2, false, &sdp(ENDPOINT_RTP, "0", ""))),
+        Event::In(1200, answer(200, "2 INVITE", &sdp(SYSTEM_RTP, "0", ""))),
+    ])
+    .await;
+    assert_eq!(reached, 1, "the report due in the session the 200 started");
+}
+
 /// RFC 3550 §6: an endpoint reports on a session while it is in it, and the
 /// session of a leg ends with its dialog (RFC 3261 §15).
 #[tokio::test(start_paused = true)]

@@ -62,6 +62,10 @@ impl Shared {
         *LOCKS.mutex(&self.far, "rtp_player_far") = Some(far);
     }
 
+    pub(crate) fn clear_far(&self) {
+        *LOCKS.mutex(&self.far, "rtp_player_far") = None;
+    }
+
     /// Wake every play waiting on a hold: the stream changed under it.
     pub(crate) fn wake(&self) {
         self.wake.send_modify(|generation| *generation = generation.wrapping_add(1));

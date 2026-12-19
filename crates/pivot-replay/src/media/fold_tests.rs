@@ -276,6 +276,32 @@ fn a_failure_final_to_the_initial_invite_no_invite_follows_ends_the_media_at_it(
 }
 
 #[test]
+fn a_refusal_after_an_early_answer_lets_the_far_party_go_and_the_answer_again_names_it() {
+    let mut fold = fold(10);
+    let acts = told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+            Event::In(100, answer(183, "1 INVITE", &sdp(RELAY_A, "0", ""))),
+            Event::Step(100, "s5"),
+            Event::In(400, answer(407, "1 INVITE", "")),
+            Event::Out(401, ack(1)),
+            Event::Out(500, invite(2, false, &sdp(OFFER, "0", ""))),
+            Event::In(600, answer(200, "2 INVITE", &sdp(RELAY_A, "0", ""))),
+        ],
+    );
+    assert_eq!(
+        acts,
+        [
+            Act::Play { index: 0, to: addr(RELAY_A), restart: false },
+            Act::Release,
+            Act::Retarget(addr(RELAY_A)),
+        ]
+    );
+    assert_eq!(fold.stated().len(), 1, "the address stated again is the one stated before");
+}
+
+#[test]
 fn a_stream_whose_step_was_never_met_is_not_played_and_says_why() {
     let mut fold = fold(10);
     told(&mut fold, vec![Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "0", "")))]);

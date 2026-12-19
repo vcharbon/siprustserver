@@ -92,6 +92,9 @@ pub enum Act {
     Retarget(SocketAddr),
     /// End the play going on, its far party at `to`.
     Silence(SocketAddr),
+    /// End the play going on and let go of the far party: nothing is sent,
+    /// RTCP included, until an act names one again.
+    Release,
     /// Withhold every packet due from now on, or send them again.
     Withhold(bool),
 }
@@ -106,6 +109,9 @@ pub struct LegFold {
     ended_ms: Option<u64>,
     /// The instant of the refusal standing on the initial INVITE.
     refused_ms: Option<u64>,
+    /// Whether a refusal let go of the far party: the first address the
+    /// system states once it is lifted names it again.
+    released: bool,
     /// The streams whose step was met and that have not fallen due yet, and
     /// the instant each falls due.
     scheduled: BTreeMap<usize, u64>,
@@ -158,6 +164,7 @@ impl LegFold {
             dialog: Dialog::default(),
             ended_ms: None,
             refused_ms: None,
+            released: false,
             scheduled: BTreeMap::new(),
             waiting: BTreeMap::new(),
             starts: Vec::new(),
@@ -197,7 +204,7 @@ impl LegFold {
             Change::Ended => return self.end(now_ms),
             Change::Refused => {
                 self.refused_ms = Some(now_ms);
-                self.silence()
+                self.release()
             }
             Change::Asked => {
                 self.refused_ms = None;
@@ -299,6 +306,18 @@ impl LegFold {
         silenced.map(|far| Act::Silence(far.rtp)).into_iter().collect()
     }
 
+    /// A refusal of the initial INVITE ended the session its early answer
+    /// started: the play going on ends and the far party, which the first
+    /// play named, is let go.
+    fn release(&mut self) -> Vec<Act> {
+        self.playing = None;
+        if !self.starts.iter().any(|s| matches!(s, Start::Played { .. })) {
+            return Vec::new();
+        }
+        self.released = true;
+        vec![Act::Release]
+    }
+
     /// A final response in `wire` to the pending offer's request settles
     /// it: a refusal puts the leg's descriptions back as they were before
     /// it, the system's address with them.
@@ -356,15 +375,23 @@ impl LegFold {
 
     /// The system's description `stream`, where it states an RTP address:
     /// the leg's media goes there from now, its RTCP on the RTP address when
-    /// it states `a=rtcp-mux` (RFC 5761).
+    /// it states `a=rtcp-mux` (RFC 5761); the far party a lifted refusal let
+    /// go is named again, at that address.
     fn on_stated(&mut self, stream: &StatedStream, now_ms: u64) -> Vec<Act> {
         let Some(rtp) = stream.rtp else { return Vec::new() };
         let rtcp = if stream.rtcp_mux { Some(rtp) } else { stream.rtcp };
-        if self.stated.last().is_some_and(|s| s.rtp == rtp && s.rtcp == rtcp) {
+        let renamed = self.released && self.refused_ms.is_none();
+        self.released &= !renamed;
+        if !self.stated.last().is_some_and(|s| s.rtp == rtp && s.rtcp == rtcp) {
+            self.stated.push(Stated { rtp, rtcp, at_ms: now_ms });
+        } else if !renamed {
             return Vec::new();
         }
-        self.stated.push(Stated { rtp, rtcp, at_ms: now_ms });
-        self.playing.map(|_| Act::Retarget(rtp)).into_iter().collect()
+        if self.playing.is_some() || renamed {
+            vec![Act::Retarget(rtp)]
+        } else {
+            Vec::new()
+        }
     }
 
     /// The stream `due` names plays to `to` from `now_ms`.
