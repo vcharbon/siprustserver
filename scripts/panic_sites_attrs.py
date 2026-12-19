@@ -16,6 +16,7 @@ OPEN = re.compile(r"#\s*(!)?\s*\[")
 META = re.compile(r"([A-Za-z_][\w:\s]*?)\s*(?:\((.*)\))?\s*$", re.S)
 RAW = re.compile(r"[bc]?r(#*)\"")
 CHAR = re.compile(r"'(\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]{1,6}\}|.)|[^\\'\n])'")
+REASON = re.compile(r'reason\s*=\s*"((?:[^"\\]|\\.)*)"', re.S)
 QUALIFIERS = re.compile(r"\s*(?:#\s*\[|pub\s*\(|pub\b|unsafe\b|auto\b|default\b)")
 CONTAINERS = ("mod", "impl", "trait")
 ZERO = {f"clippy::{lint}" for lint in DENIED}
@@ -209,6 +210,18 @@ def expects(text):
                 continue
             stop = item_end(code, end + 1)
             found.append((counted, code.count("\n", 0, end) + 1, code.count("\n", 0, stop) + 1))
+    return found
+
+
+def reasons(text, lint):
+    """`(line, reason)` of each `#[expect(…, reason = "…")]` of `lint` on an
+    item or statement of `text`, at the attribute's first line."""
+    code, found = blank(text), []
+    for _, bracket, end, inner, line in attributes(code):
+        for kind, lints, has_reason, in_cfg in metas(code[bracket + 1:end]):
+            if kind == "expect" and lint in lints and has_reason and not in_cfg and not inner:
+                said = REASON.search(text, bracket, end)
+                found.append((line, said.group(1) if said else ""))
     return found
 
 

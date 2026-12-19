@@ -251,7 +251,8 @@ panic-sites:
 panic-sites-update:
     scripts/panic-sites.py --update
 
-# The counts per crate, then every file with a site in allowlist form.
+# The counts per crate, then every file with a site in allowlist form, then
+# each reasoned expect of a listed method in a tiered or paused-clock crate.
 panic-sites-report:
     @scripts/panic-sites.py --report
 

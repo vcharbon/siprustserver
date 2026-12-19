@@ -93,7 +93,9 @@ pass, are refused in a tiered crate (panic_sites_attrs).
              or adds an entry by the file's sites on moved lines and its
              revealed sites
   --report   the counts per crate, then one `path count` line per file with a
-             site, in allowlist form; exits 0
+             site, in allowlist form, then one `# expect path:line lint:
+             reason` line per reasoned expect of a listed method in a tiered
+             or paused-clock crate, the sites the gate lets stand; exits 0
 
 Exit 1 on a violation, 2 on a usage or setup error.
 """
@@ -105,7 +107,7 @@ import sys
 
 sys.dont_write_bytecode = True  # the helper modules beside it leave no __pycache__
 
-from panic_sites_attrs import expects, refusals, zero_lints, zero_of, zero_text
+from panic_sites_attrs import expects, reasons, refusals, zero_lints, zero_of, zero_text
 from panic_sites_base import Base as BaseRules, revealed
 from panic_sites_diff import lines as diff_lines, renames
 from panic_sites_lints import COUNTED, PURE_COUNTED, SITES
@@ -576,10 +578,9 @@ def zero_attrs(root, crates, found):
 TEST_DIRS = ("tests", "benches", "examples")
 
 
-def lint_attrs(root, crates):
-    """The refused attributes of the tiered crates' sources the pass reads
-    (their tests, benches and examples aside)."""
-    bad = []
+def sources(root, crates):
+    """The Rust sources of `crates` the pass reads (their tests, benches and
+    examples aside)."""
     for c in crates:
         listed = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
                      "--", c.dir)
@@ -587,8 +588,23 @@ def lint_attrs(root, crates):
             if os.path.relpath(rel, c.dir).split(os.sep)[0] in TEST_DIRS:
                 continue
             if rel.endswith(".rs") and os.path.isfile(os.path.join(root, rel)):
-                bad += [f"{rel}:{line}: {why}" for line, why in refusals(read(root, rel))]
+                yield rel
+
+
+def lint_attrs(root, crates):
+    """The refused attributes of the tiered crates' sources the pass reads."""
+    bad = []
+    for rel in sources(root, crates):
+        bad += [f"{rel}:{line}: {why}" for line, why in refusals(read(root, rel))]
     return bad
+
+
+def exempted(root, crates):
+    """`# expect <file>:<line> <lint>: <reason>` of each reasoned expect of a
+    listed method in the sources of `crates`: the sites the gate lets stand."""
+    lint = "clippy::disallowed_methods"
+    return [f"# expect {rel}:{line} {lint}: {why}"
+            for rel in sources(root, crates) for line, why in reasons(read(root, rel), lint)]
 
 
 def lists_against_base(root, base, staged):
@@ -803,7 +819,7 @@ def cmd_update(root, allow, allow_file, base, crates, members, json_file, record
     return report(against_base(allow, base_list, renamed, moved_sites, shown), BASE_HINT) or rc
 
 
-def cmd_report(root, allow, crates, members, json_file, record):
+def cmd_report(root, allow, crates, members, json_file, record, paused=()):
     found, _, _ = run_pass(root, crates, members, json_file, record)
     counts = counts_of(found)
     for c in sorted(crates, key=lambda c: c.name):
@@ -812,6 +828,8 @@ def cmd_report(root, allow, crates, members, json_file, record):
         print(f"# {c.name} ({c.tier}): {state}")
     for rel, n in sorted(counts.items()):
         print(f"{rel} {n}")
+    for line in exempted(root, sorted([*crates, *paused], key=lambda c: c.dir)):
+        print(line)
     print(f"panic-sites: {sum(counts.values())} sites in {len(counts)} files; "
           f"{len(allow.entries)} allowlist entries", file=sys.stderr)
     return 0
@@ -856,10 +874,11 @@ def main():
     if a.update:
         return cmd_update(root, allow, os.path.join(root, a.allow), base, crates, members,
                           a.json_file, a.record)
-    if a.report:
-        return cmd_report(root, allow, crates, members, a.json_file, a.record)
     if a.crates:
         untiered = [c for c in untiered if c.name in a.crates]
+    if a.report:
+        paused = [c for c in untiered if c.clock == PAUSED]
+        return cmd_report(root, allow, crates, members, a.json_file, a.record, paused)
     return cmd_check(root, allow, base, crates, every, members, a.json_file, a.record, untiered)
 
 
