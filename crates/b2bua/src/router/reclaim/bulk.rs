@@ -358,6 +358,8 @@ mod deferral_tests;
 #[cfg(test)]
 mod deferred_copy_tests;
 #[cfg(test)]
+mod gate_tests;
+#[cfg(test)]
 mod park_ahead_tests;
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,7 @@
 //! The bulk reclaim of a large partition runs in bounded batches, each its own
-//! turn of the router loop: no single task poll parks more than a slice of the
-//! partition, and work the loop takes between two batches is served at once.
+//! turn of the router loop: no single task poll parks or arms more than a
+//! slice of the partition, and work the loop takes between two batches is
+//! served at once.
 //! A request reaching a call whose batch has not run yet finds the call
 //! parked ahead of its batch, and the whole partition still ends parked, then
 //! armed.
@@ -23,15 +24,15 @@ use crate::store::PartitionRole;
 use crate::turn_probe::{Hold, TurnMark, TurnProbe, TurnProbes};
 
 /// The calls of the partition the restarted node reclaims.
-const PARTITION: usize = 1024;
+pub(super) const PARTITION: usize = 1024;
 
-fn send(n: &Node, cmd: ReplCommand) {
+pub(super) fn send(n: &Node, cmd: ReplCommand) {
     n.core.fail_back_sender().expect("a wired node").send(cmd).unwrap();
 }
 
 /// Store `PARTITION` answered calls of `w0`'s own in its `pri:` partition, not
 /// live: what a reboot reclaims.
-async fn stored_partition(n: &Node) -> Vec<call::Call> {
+pub(super) async fn stored_partition(n: &Node) -> Vec<call::Call> {
     let mut calls = Vec::with_capacity(PARTITION);
     for i in 0..PARTITION {
         let call = answered("w0", "w1", &format!("bulk-{i}"));
@@ -41,25 +42,25 @@ async fn stored_partition(n: &Node) -> Vec<call::Call> {
     calls
 }
 
-/// Whether every call of the partition but `ended` is live here and armed.
-fn whole_and_armed(n: &Node, ended: usize) -> bool {
+/// Whether `live` calls are live here and none is parked.
+fn all_armed(n: &Node, live: usize) -> bool {
     let state = &n.core.router_ctx().state;
-    state.active_count() == PARTITION - ended && state.parked().is_empty()
+    state.active_count() == live && state.parked().is_empty()
 }
 
-/// Let the node run until the partition is whole and armed.
-async fn until_armed(n: &Node, ended: usize) {
+/// Let the node run until `live` calls are live here and armed.
+pub(super) async fn until_armed(n: &Node, live: usize) {
     for _ in 0..10_000 {
-        if whole_and_armed(n, ended) {
+        if all_armed(n, live) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    panic!("the partition is never whole and armed");
+    panic!("{live} calls are never live and armed");
 }
 
 /// The operator releases every call; nothing of the reclaim is left.
-async fn release_all_and_nothing_left(n: &Node) {
+pub(super) async fn release_all_and_nothing_left(n: &Node) {
     n.core.release_all();
     tokio::time::sleep(Duration::from_secs(1)).await;
     let ctx = n.core.router_ctx();
@@ -68,14 +69,16 @@ async fn release_all_and_nothing_left(n: &Node) {
     assert_eq!(n.metrics.timer_live(), 0, "no timer is left behind");
 }
 
-/// The most calls one task poll made live, read by the runtime's poll hooks:
-/// the stuck-poll watchdog's reading of a poll, in calls parked instead of
-/// CPU time.
+/// The most calls one task poll made live, and the most it armed, read by the
+/// runtime's poll hooks: the stuck-poll watchdog's reading of a poll, in calls
+/// parked or armed instead of CPU time.
 #[derive(Clone, Default)]
 struct WidestPoll {
     ctx: Arc<OnceLock<Arc<RouterCtx>>>,
-    at_entry: Arc<AtomicUsize>,
-    widest: Arc<AtomicUsize>,
+    live_at_entry: Arc<AtomicUsize>,
+    parked_at_entry: Arc<AtomicUsize>,
+    widest_park: Arc<AtomicUsize>,
+    widest_arming: Arc<AtomicUsize>,
 }
 
 impl WidestPoll {
@@ -83,15 +86,25 @@ impl WidestPoll {
         self.ctx.get().map_or(0, |ctx| ctx.state.active_count())
     }
 
+    fn parked(&self) -> usize {
+        self.ctx.get().map_or(0, |ctx| ctx.state.parked().len())
+    }
+
     fn runtime(&self) -> tokio::runtime::Runtime {
         let (before, after) = (self.clone(), self.clone());
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .start_paused(true)
-            .on_before_task_poll(move |_| before.at_entry.store(before.live(), Ordering::SeqCst))
+            .on_before_task_poll(move |_| {
+                before.live_at_entry.store(before.live(), Ordering::SeqCst);
+                before.parked_at_entry.store(before.parked(), Ordering::SeqCst);
+            })
             .on_after_task_poll(move |_| {
-                let made = after.live().saturating_sub(after.at_entry.load(Ordering::SeqCst));
-                after.widest.fetch_max(made, Ordering::SeqCst);
+                let made = after.live().saturating_sub(after.live_at_entry.load(Ordering::SeqCst));
+                after.widest_park.fetch_max(made, Ordering::SeqCst);
+                let armed =
+                    after.parked_at_entry.load(Ordering::SeqCst).saturating_sub(after.parked());
+                after.widest_arming.fetch_max(armed, Ordering::SeqCst);
             })
             .build()
             .expect("the runtime builds")
@@ -99,7 +112,7 @@ impl WidestPoll {
 }
 
 #[test]
-fn a_large_partition_is_parked_a_bounded_batch_per_poll() {
+fn a_large_partition_is_parked_then_armed_a_bounded_batch_per_poll() {
     let widest = WidestPoll::default();
     widest.runtime().block_on(async {
         let n = node_on(&SimulatedSignalingNetwork::new(1), "w0", |_| {}, Vec::new()).await;
@@ -107,11 +120,16 @@ fn a_large_partition_is_parked_a_bounded_batch_per_poll() {
         let _ = widest.ctx.set(n.core.router_ctx().clone());
 
         send(&n, ReplCommand::ReclaimAll);
-        until_armed(&n, 0).await;
-        let most = widest.widest.load(Ordering::SeqCst);
+        until_armed(&n, PARTITION).await;
+        let parked = widest.widest_park.load(Ordering::SeqCst);
         assert!(
-            most <= PARTITION / 4,
-            "one poll parked {most} of {PARTITION} calls: the pass must yield between batches"
+            parked <= PARTITION / 4,
+            "one poll parked {parked} of {PARTITION} calls: the pass must yield between batches"
+        );
+        let armed = widest.widest_arming.load(Ordering::SeqCst);
+        assert!(
+            armed <= PARTITION / 4,
+            "one poll armed {armed} of {PARTITION} calls: the pass must yield between batches"
         );
         release_all_and_nothing_left(&n).await;
     });
@@ -179,7 +197,7 @@ async fn a_request_to_a_call_not_parked_yet_is_served_between_batches() {
         "the BYE is served before the rest of the partition is parked: {live} calls live"
     );
 
-    until_armed(&n, 1).await;
+    until_armed(&n, PARTITION - 1).await;
     let lines = heard(caller.as_ref(), Duration::from_millis(100)).await;
     assert_eq!(lines, ["SIP/2.0 200 OK"], "the BYE is answered once");
     let cdrs = n.cdr.snapshot().into_iter().filter(|c| c.call_ref == last.call_ref).count();
