@@ -180,5 +180,13 @@ async fn an_own_reinvites_2xx_meeting_a_missing_generation_is_acked_once_then_by
     assert_eq!(endings(&s).await, ended_missing_then_hung_up(TerminationCause::Supervisor));
     let sent = sent_to_bob_under(&s, &call_id);
     assert_eq!(sent, ["INVITE", "ACK", "INVITE", "ACK", "BYE"], "one ACK of the own 200");
+    let acks_of_own =
+        s.h.wire_entries()
+            .into_iter()
+            .filter(|e| e.from == s.b2bua.addr && e.to == s.bob.addr())
+            .filter(|e| sniff::req_method(&e.raw).as_deref() == Some("ACK"))
+            .filter(|e| sniff::cseq_number(&e.raw) == Some(own))
+            .count();
+    assert_eq!(acks_of_own, 1, "exactly one ACK datagram under the own re-INVITE's CSeq");
     let _report = s.finish().await;
 }

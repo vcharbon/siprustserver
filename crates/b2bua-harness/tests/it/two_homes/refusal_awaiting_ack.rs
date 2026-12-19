@@ -2,10 +2,10 @@
 //! §17.2.1). bob, on the south home, re-INVITEs while the node holds an
 //! offer toward him, alice's re-INVITE relayed: the node refuses his 491. A
 //! service then asks a re-INVITE of its own toward bob, which waits unsent
-//! while that 491 awaits his ACK (ADR-0075). The ACK arrives on the south
-//! home and the re-INVITE leaves after it, its Via on the south home; bob
-//! refuses it 488, its answer. A copy of the ACK dave, on the north network,
-//! sends the north home changes nothing.
+//! while that 491 awaits his ACK (ADR-0075). A copy of that ACK dave, on the
+//! north network, sends the north home while the ACK is in flight releases
+//! nothing; the ACK arrives on the south home and the re-INVITE leaves after
+//! it, once, its Via on the south home; bob refuses it 488, its answer.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -125,14 +125,6 @@ async fn a_refusal_awaiting_its_ack_on_the_second_home_holds_the_nodes_reinvite_
     bob.receive("ACK").await;
 
     alices.request(InDialogMethod::Message, None).await.expect(200).await;
-    run.h.advance(CHECKED).await;
-    assert!(
-        bob.try_receive_tolerating("INVITE", &[]).await.is_none(),
-        "no re-INVITE of the node's reaches bob while his ACK to its 491 is in flight",
-    );
-
-    let mut resync = bob.receive("INVITE").await;
-    assert_eq!(via_at(resync.request().top_via()), HOME_SOUTH, "it leaves the south home");
     let acks: Vec<Vec<u8>> = run
         .h
         .wire_entries()
@@ -140,16 +132,27 @@ async fn a_refusal_awaiting_its_ack_on_the_second_home_holds_the_nodes_reinvite_
         .filter(|e| e.from == bob.addr() && sniff::req_method(&e.raw).as_deref() == Some("ACK"))
         .map(|e| e.raw)
         .collect();
-    assert!(!acks.is_empty(), "bob's ACK to the 491 left before the re-INVITE reached him");
+    let [ack_of_491] = acks.as_slice() else { panic!("bob's ACK to the 491 is in flight") };
+    waive_writing(&run, "dave");
+    run.dave.try_send_datagram(ack_of_491, run.sut.addr).await.expect("the copy leaves");
+    run.h.advance(CHECKED).await;
+    assert!(
+        bob.try_receive_tolerating("INVITE", &[]).await.is_none(),
+        "no re-INVITE of the node's reaches bob while his ACK is in flight, its copy on the \
+         north home taken for nothing",
+    );
+    assert!(run.dave.take_queued().await.is_none(), "the copy on the north home draws nothing");
+
+    let mut resync = bob.receive("INVITE").await;
+    assert_eq!(via_at(resync.request().top_via()), HOME_SOUTH, "it leaves the south home");
     resync.respond(488, "Not Acceptable Here").await;
     bob.receive("ACK").await;
-
-    waive_writing(&run, "dave");
-    run.dave.try_send_datagram(&acks[0], run.sut.addr).await.expect("the copy leaves");
-    run.h.advance(Duration::from_millis(500)).await;
-    assert!(run.dave.take_queued().await.is_none(), "the copy on the north home draws nothing");
-    assert!(bob.take_queued().await.is_none(), "nor anything toward bob");
-    assert!(alice.take_queued().await.is_none(), "nor toward alice");
+    run.h.advance(ACK_HELD * 2).await;
+    assert!(
+        bob.take_queued().await.is_none(),
+        "one re-INVITE: the repeats of bob's ACK to the 491's repeats send nothing more",
+    );
+    assert!(alice.take_queued().await.is_none(), "nor anything toward alice");
 
     let mut bye = alices.bye().await;
     bob.receive("BYE").await.respond(200, "OK").await;
