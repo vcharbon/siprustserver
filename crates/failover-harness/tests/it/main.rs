@@ -76,6 +76,7 @@ mod held_cancel_takeover;
 mod held_request_takeover;
 mod inflight_resend;
 mod instants_across_takeovers;
+mod late_park_pass_of_a_worker_ready_on_its_hard_timer;
 mod limiter_ha;
 mod limiter_refresh_batch;
 mod limiter_release_at_the_verdict;
