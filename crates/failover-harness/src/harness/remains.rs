@@ -141,7 +141,8 @@ impl FailoverHarness {
         let limited = remains.limited();
         assert_eq!(limited, 0, "[{}] R3: the limiter holds {limited} set(s) at the end", self.name);
         if self.report_on_drop.get() {
-            self.write_report_on_drop();
+            let write = std::panic::AssertUnwindSafe(|| self.write_report_on_drop());
+            let _ = std::panic::catch_unwind(write);
             self.disarm_report_on_drop();
         }
         let audit = self.rfc_audit_findings();
