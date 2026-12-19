@@ -8,7 +8,8 @@ use call::Call;
 use super::RouterCtx;
 
 /// Release the cluster-wide limiter set `call` still owns
-/// (`CallLimiterState::owed_release`: a call that sent no admit owes nothing);
+/// (`CallLimiterState::owed_release`: a call that can have sent no admit owes
+/// nothing);
 /// whether a release left. The release is keyed by the call, so one another
 /// node sent too frees nothing more.
 pub(super) fn release(ctx: &RouterCtx, call: &Call) -> bool {

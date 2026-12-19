@@ -43,8 +43,8 @@ pub fn arm_refresh(
 /// exactly once at termination (the strong admit↔release invariant), with one
 /// `release(key)` under the call's own key
 /// (`CallLimiterState::owed_release`), which the server applies idempotently
-/// and as a no-op for a key it holds nothing for. A call that sent none (no
-/// limiter stated, none configured) owes nothing. A `ReleaseLimiter` of the
+/// and as a no-op for a key it holds nothing for. A call that can have sent
+/// none (no limiter stated, none configured) owes nothing. A `ReleaseLimiter` of the
 /// call's key a rule already emitted discharges it; one of another key does
 /// not.
 pub struct LimiterObligations;

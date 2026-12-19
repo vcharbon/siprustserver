@@ -27,7 +27,8 @@
 //!    re-serving a dead dialog, `Terminating` forced terminal (ADR-0020 X3);
 //! 4. `reanchor` — every instant of the copy moved into this node's clock
 //!    frame by the persisted skew offset (ADR-0055 §9), right after the read;
-//!    then `forget_keepalive_probes` (again at a parked call's arming) and
+//!    an undecided copy owes its limiter key's release
+//!    (`undecided::owe_unrecorded_admit`); then `forget_keepalive_probes` (again at a parked call's arming) and
 //!    `sanitize_restored_timers` bound the keepalive, and
 //!    `ring_deadline::arm_unrung_after_restore` arms the ring deadline of an
 //!    unanswered leg with no ring on record from its INVITE;
@@ -204,6 +205,7 @@ pub(super) async fn materialise_after(
         }
         _ => {}
     }
+    super::undecided::owe_unrecorded_admit(&mut call);
     let copy = Enveloped::new(call, topology);
     if !super::unrecoverable::copy_recoverable(ctx, call_ref, &copy, origin.into(), now_ms).await {
         return Materialised::Refused(Reason::Unrecoverable);

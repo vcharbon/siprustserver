@@ -103,7 +103,10 @@ no request (no limiter configured, a local guard refusing to send, an
 open breaker, decision 10) owes nothing by itself; an admit sent off the
 call's turn (a failure or release consult's, a service's) is owed from the
 turn that dispatches it, whatever becomes of it (decision 8), and a
-release of a key the server holds nothing for is a no-op. Refresh stays reserved to a set the
+release of a key the server holds nothing for is a no-op. A copy of a call
+that applied no routing decision, materialised on any node, owes the release
+from its materialisation: its creator may have sent the initial admit after
+the creation write and died before a write recorded it. Refresh stays reserved to a set the
 server confirmed: a failed **initial** admit leaves the call uncounted (no
 refresh), so a set its late admit created lives until the call's release
 or its lease, whichever comes first. A counted call whose later admit (a

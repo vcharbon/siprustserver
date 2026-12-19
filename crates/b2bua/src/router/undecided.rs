@@ -23,7 +23,10 @@
 //! (ADR-0047 D7): a takeover copy whose call's primary wrote the call since
 //! the copy was made — a restarted primary's reclaim, which asks the decision
 //! itself — applies nothing and stands down on that write. A re-ask past a
-//! per-call cap fails as the initial INVITE's turn does (ADR-0057 §4).
+//! per-call cap fails as the initial INVITE's turn does (ADR-0057 §4). Every
+//! restored copy of an undecided call owes its limiter key's release
+//! ([`owe_unrecorded_admit`]), so each of these ends frees what the first
+//! owner's admit may have counted.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -60,6 +63,17 @@ pub(crate) fn is_undecided(call: &Call) -> bool {
         && (call.decision_ordinal == 0 || call.setup_cancelled)
         && call.attempts.is_empty()
         && call.b_legs.is_empty()
+}
+
+/// Make the restored copy `call` owe its limiter key's release when it is
+/// undecided ([`is_undecided`]): the node that created it may have sent the
+/// initial route's admit after the creation write, and died before a write
+/// recorded it. The release is keyed by the call and frees nothing the
+/// limiter does not hold for it (ADR-0040 decision 6).
+pub(super) fn owe_unrecorded_admit(call: &mut Call) {
+    if is_undecided(call) {
+        call.limiter.owe_release();
+    }
 }
 
 /// Settle the undecided `call` this node just materialised with no message,

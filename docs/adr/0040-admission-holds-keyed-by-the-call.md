@@ -37,7 +37,8 @@ and a lost release cannot be retried.
 5. **A set whose lease lapses is dropped and counted.** The lease is the backstop for every
    release the server never received.
 6. **A call that sent an admit request releases its key at its end**, whatever the answer. An
-   admit that sent no request owes nothing by itself. Refresh is reserved to a set the server
+   admit that sent no request owes nothing by itself; a copy of an undecided call owes it.
+   Refresh is reserved to a set the server
    confirmed. [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-6).
 7. **Only a counted Active call refreshes**, never waiting on the limiter in its turn. Every
    turn re-arms a missing or past-due `LimiterRefresh`. A Terminating call stops refreshing.
