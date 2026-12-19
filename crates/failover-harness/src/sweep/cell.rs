@@ -96,6 +96,9 @@ pub struct CellReport {
     /// unreleased, or a live call's uncounted.
     pub lease_freed: u64,
     pub lease_freed_while_up: u64,
+    /// The primary died and its last write never reached the backup: the
+    /// survivor's record lacks that turn.
+    pub end_lost: bool,
 }
 
 impl CellReport {
@@ -265,6 +268,8 @@ pub async fn run_cell(
     match (cut, struck) {
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
+            cell.end_lost =
+                cut.incident.kills_the_primary() && end_known::last_write_unapplied(dead);
             let facts = cut_facts(&cluster, &placement, cut, &turns, dead);
             let (lapsed, struck_at) = (lease_freed_while_up > 0, (primary_addr, struck_ms));
             let unknown = no_copy_knows_the_end(&cluster, cut, cell.tier, dead, struck_at, lapsed);

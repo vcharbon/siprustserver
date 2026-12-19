@@ -62,7 +62,9 @@ list.
    back. The reclaim restores the schedule, its first probe possibly brought earlier.
 7. A CANCEL that crosses the answer (RFC 3261 §9.1), seen from either side, in a window that an
    unannounced kill widens by its detection time.
-8. A request that crosses the BYE, answered 481 on its retransmission.
+8. A request that crosses the BYE may be answered 481, by the B2BUA or by the party that sent
+   the BYE (RFC 5407 §3.2.2), and that party may receive the crossing request once. The second
+   case needs the BYE's turn lost with the worker before the backup applied it.
 9. During an unannounced kill, a service deadline shorter than the takeover time may expire. The
    call then ends or continues cleanly.
 
@@ -402,7 +404,7 @@ relation and the effect of a higher or lower value.
 
 | Metric | Read it as |
 |---|---|
-| `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap: each one is a call outside R1's preconditions. No metric reads the round trip itself. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
+| `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap: each one is a call outside R1's preconditions. There is no round-trip metric yet: the alert at 90 % of the cap waits for one. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
 | `b2bua_repl_calls_unbacked` | Live calls with no backup. Zero in normal operation. |
 | `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. Alert on `stale`. |
 | `b2bua_repl_backup_shed_total{bound}` | Copies that a backup refused at its ceiling: `calls` or `rss`. |

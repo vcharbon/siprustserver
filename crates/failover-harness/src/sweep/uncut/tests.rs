@@ -77,7 +77,7 @@ fn with_bob(bob: Vec<Seen>) -> Observed {
 }
 
 fn differs(cut: &Observed, incident: Incident) -> Vec<String> {
-    differences(&uncut(), cut, incident)
+    differences(&uncut(), cut, incident, false)
 }
 
 const KILLED: Incident = Incident::PrimaryKilled;
@@ -127,7 +127,7 @@ fn a_lost_unreliable_provisional_folds_and_a_reliable_one_does_not() {
         uncut.parties.get_mut("alice").unwrap()[i].reliable = reliable;
         let mut cut = uncut.clone();
         cut.parties.get_mut("alice").unwrap().remove(i);
-        differences(&uncut, &cut, KILLED)
+        differences(&uncut, &cut, KILLED, false)
     };
     assert!(lost(0, false).is_empty(), "a lost 100");
     assert!(lost(1, false).is_empty(), "a lost 180");
@@ -159,7 +159,7 @@ fn a_call_that_kept_its_serving_worker_sees_nothing_of_its_loss() {
         Incident::ProxiesDisagree,
     ] {
         assert_eq!(differs(&with_bob(again.clone()), kept).len(), 1, "{kept:?}: sent again");
-        let late_ack = differences(&with_bob(uncut_bob()), &with_bob(late.clone()), kept);
+        let late_ack = differences(&with_bob(uncut_bob()), &with_bob(late.clone()), kept, false);
         assert_eq!(late_ack.len(), 1, "{kept:?}: a late ACK");
         assert_eq!(differs(&no_180, kept).len(), 1, "{kept:?}: a lost 180");
     }
@@ -204,14 +204,21 @@ fn an_ack_may_come_late_but_must_come() {
     let uncut = with_bob(uncut_bob.clone());
     let mut late = uncut_bob.clone();
     late.swap(1, 2);
-    assert!(differences(&uncut, &with_bob(late), KILLED).is_empty(), "the ACK after the INFO");
+    assert!(
+        differences(&uncut, &with_bob(late), KILLED, false).is_empty(),
+        "the ACK after the INFO"
+    );
     let mut never = uncut_bob.clone();
     never.remove(1);
-    let found = differences(&uncut, &with_bob(never), KILLED);
+    let found = differences(&uncut, &with_bob(never), KILLED, false);
     assert!(found[0].contains("never delivered"), "{found:?}");
     let mut moved = uncut_bob;
     moved.swap(2, 3);
-    assert_eq!(differences(&uncut, &with_bob(moved), KILLED).len(), 1, "the BYE before the INFO");
+    assert_eq!(
+        differences(&uncut, &with_bob(moved), KILLED, false).len(),
+        1,
+        "the BYE before the INFO"
+    );
 }
 
 /// A dialog's keepalive OPTIONS after a takeover go out only with the call's
@@ -228,14 +235,25 @@ fn keepalives_shift_with_the_serving_node() {
         with_bob(bob)
     };
     let uncut = options(&[2, 3]);
-    assert!(differences(&uncut, &options(&[2]), KILLED).is_empty(), "one fewer");
-    assert!(differences(&uncut, &options(&[]), KILLED).is_empty(), "none after a takeover");
-    assert_eq!(differences(&uncut, &options(&[2, 3, 4]), KILLED).len(), 1, "one more");
-    assert!(differences(&uncut, &options(&[2, 3, 4]), REBOOTED).is_empty(), "a reclaim's earlier");
-    assert_eq!(differences(&uncut, &options(&[]), REBOOTED).len(), 1, "two fewer, reclaimed");
-    assert_eq!(differences(&uncut, &options(&[]), SPLIT).len(), 1, "two fewer, unmoved");
-    assert!(differences(&uncut, &options(&[2, 3, 3]), KILLED).is_empty(), "one sent again");
-    assert_eq!(differences(&uncut, &options(&[2, 3, 3, 3]), KILLED).len(), 1, "three copies");
+    assert!(differences(&uncut, &options(&[2]), KILLED, false).is_empty(), "one fewer");
+    assert!(differences(&uncut, &options(&[]), KILLED, false).is_empty(), "none after a takeover");
+    assert_eq!(differences(&uncut, &options(&[2, 3, 4]), KILLED, false).len(), 1, "one more");
+    assert!(
+        differences(&uncut, &options(&[2, 3, 4]), REBOOTED, false).is_empty(),
+        "a reclaim's earlier"
+    );
+    assert_eq!(
+        differences(&uncut, &options(&[]), REBOOTED, false).len(),
+        1,
+        "two fewer, reclaimed"
+    );
+    assert_eq!(differences(&uncut, &options(&[]), SPLIT, false).len(), 1, "two fewer, unmoved");
+    assert!(differences(&uncut, &options(&[2, 3, 3]), KILLED, false).is_empty(), "one sent again");
+    assert_eq!(
+        differences(&uncut, &options(&[2, 3, 3, 3]), KILLED, false).len(),
+        1,
+        "three copies"
+    );
 }
 
 /// A request crossing its call's BYE may draw 481 on its retransmission in
@@ -252,20 +270,53 @@ fn a_request_crossing_the_bye_may_draw_481() {
         observed(alice, callee("x", 1), &[("i1", bye_ended())])
     };
     let uncut = crossing(200, true);
-    assert!(differences(&uncut, &crossing(481, true), KILLED).is_empty());
-    assert!(differences(&uncut, &crossing(481, true), REBOOTED).is_empty());
-    assert_eq!(differences(&uncut, &crossing(481, true), Incident::BackupKilled).len(), 1);
-    assert_eq!(differences(&uncut, &crossing(481, true), Incident::ProxiesDisagree).len(), 1);
-    assert_eq!(differences(&crossing(200, false), &crossing(481, false), KILLED).len(), 1);
-    assert_eq!(differences(&crossing(487, true), &crossing(403, true), KILLED).len(), 1);
+    assert!(differences(&uncut, &crossing(481, true), KILLED, false).is_empty());
+    assert!(differences(&uncut, &crossing(481, true), REBOOTED, false).is_empty());
+    assert_eq!(differences(&uncut, &crossing(481, true), Incident::BackupKilled, false).len(), 1);
+    assert_eq!(
+        differences(&uncut, &crossing(481, true), Incident::ProxiesDisagree, false).len(),
+        1
+    );
+    assert_eq!(differences(&crossing(200, false), &crossing(481, false), KILLED, false).len(), 1);
+    assert_eq!(differences(&crossing(487, true), &crossing(403, true), KILLED, false).len(), 1);
     let mut twice = crossing(481, true);
     twice.parties.get_mut("alice").unwrap().insert(2, resp(481, 8, "INFO"));
-    assert_eq!(differences(&uncut, &twice, KILLED).len(), 1, "two 481 for one request");
+    assert_eq!(differences(&uncut, &twice, KILLED, false).len(), 1, "two 481 for one request");
     let bye_481 = |status: u16| {
         let alice = vec![resp(200, 7, "INVITE"), resp(status, 8, "BYE"), req("BYE", 1, "b", "a")];
         observed(alice, callee("x", 1), &[("i1", bye_ended())])
     };
-    assert_eq!(differences(&bye_481(200), &bye_481(481), KILLED).len(), 1, "a BYE's final");
+    assert_eq!(differences(&bye_481(200), &bye_481(481), KILLED, false).len(), 1, "a BYE's final");
+}
+
+/// Where the BYE's turn died unapplied with the primary, the survivor may
+/// relay the request crossing the BYE to the BYE's sender, once, with the
+/// hop ACK of an INVITE's 481; never where the survivor holds the end, with
+/// no change of serving node, twice, nor to a party that sent no BYE.
+#[test]
+fn the_request_crossing_a_lost_bye_may_reach_the_bye_sender_once() {
+    let bob = |relayed: &[Seen], bye_final: bool| {
+        let mut bob = vec![req("INVITE", 1, "x", ""), req("ACK", 1, "x", "b")];
+        bob.extend(relayed.iter().cloned());
+        if bye_final {
+            bob.push(resp(200, 2, "BYE"));
+        }
+        bob
+    };
+    let uncut = with_bob(bob(&[], true));
+    let reinvite = [req("INVITE", 2, "x", "b"), req("ACK", 2, "x", "b")];
+    let relayed = with_bob(bob(&reinvite, true));
+    assert!(differences(&uncut, &relayed, KILLED, true).is_empty());
+    assert!(differences(&uncut, &relayed, REBOOTED, true).is_empty());
+    assert_eq!(differences(&uncut, &relayed, KILLED, false).len(), 1, "the survivor knew the end");
+    assert_eq!(differences(&uncut, &relayed, Incident::BackupKilled, true).len(), 1, "unmoved");
+    let no_bye =
+        differences(&with_bob(bob(&[], false)), &with_bob(bob(&reinvite, false)), KILLED, true);
+    assert_eq!(no_bye.len(), 1, "a party that sent no BYE");
+    let twice = with_bob(bob(&[req("INFO", 2, "x", "b"), req("INFO", 3, "x", "b")], true));
+    assert_eq!(differences(&uncut, &twice, KILLED, true).len(), 1, "two crossing requests");
+    let stray_ack = with_bob(bob(&[req("INFO", 2, "x", "b"), req("ACK", 2, "x", "b")], true));
+    assert_eq!(differences(&uncut, &stray_ack, KILLED, true).len(), 1, "an ACK of no INVITE");
 }
 
 /// The caller's CANCEL crossing the callee's answer on an unannounced kill,
@@ -294,19 +345,28 @@ fn a_cancel_crossing_the_answer_on_an_unannounced_kill() {
         ],
         &[("i1", bye_ended())],
     );
-    assert!(differences(&cancelled, &answered, UNANNOUNCED).is_empty());
-    assert!(!differences(&cancelled, &answered, KILLED).is_empty(), "an announced kill");
+    assert!(differences(&cancelled, &answered, UNANNOUNCED, false).is_empty());
+    assert!(!differences(&cancelled, &answered, KILLED, false).is_empty(), "an announced kill");
     let mut cdr_unchanged = answered.clone();
     cdr_unchanged.cdrs = cancelled.cdrs.clone();
-    assert!(!differences(&cancelled, &cdr_unchanged, UNANNOUNCED).is_empty(), "the CDR");
+    assert!(!differences(&cancelled, &cdr_unchanged, UNANNOUNCED, false).is_empty(), "the CDR");
     let mut caller_keeps_487 = answered;
     caller_keeps_487.parties.insert("alice".into(), cancelled.parties["alice"].clone());
-    assert!(!differences(&cancelled, &caller_keeps_487, UNANNOUNCED).is_empty(), "the CDR's end");
+    assert!(
+        !differences(&cancelled, &caller_keeps_487, UNANNOUNCED, false).is_empty(),
+        "the CDR's end"
+    );
     caller_keeps_487.cdrs.clear();
     let callee_answered = ended(TerminationCause::RemoteCancel, LegDisposition::Bridged);
     caller_keeps_487.cdrs.insert("i1".into(), vec![callee_answered]);
-    assert!(differences(&cancelled, &caller_keeps_487, UNANNOUNCED).is_empty(), "the 487 kept");
-    assert!(!differences(&cancelled, &caller_keeps_487, KILLED).is_empty(), "announced, 487 kept");
+    assert!(
+        differences(&cancelled, &caller_keeps_487, UNANNOUNCED, false).is_empty(),
+        "the 487 kept"
+    );
+    assert!(
+        !differences(&cancelled, &caller_keeps_487, KILLED, false).is_empty(),
+        "announced, 487 kept"
+    );
 }
 
 #[test]

@@ -266,6 +266,17 @@ pub static TABLE: &[Row] = &[
         witness: witness("refer", SyncLevel::Off, PrimaryKilled, 13, TurnPoint::Left),
     },
     Row {
+        id: "W-off-crossing-relayed",
+        tier: Tier::Off,
+        opens: Opens::any(PRIMARY_KILLS),
+        covers: "a copy that never learnt the end the dead primary sent relays a request crossing \
+                 the BYE into the dialog that BYE ended, closed by the 481 it draws, once per \
+                 dialog",
+        kind: Kind::Dialog { rule: DIALOG_ENDED, methods: &[], once_per_dialog: true },
+        closes_when_over: false,
+        witness: witness("info-x-bye", SyncLevel::Off, PrimaryKilled, 5, TurnPoint::Left),
+    },
+    Row {
         id: "W-kill-teardown-lost",
         tier: Tier::Degraded,
         opens: Opens::any(PRIMARY_KILLS),

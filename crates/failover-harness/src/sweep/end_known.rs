@@ -32,12 +32,17 @@ pub(super) fn no_copy_knows_the_end(s: &Survival<'_>) -> bool {
         return false;
     }
     let no_copy = !s.dead.iter().any(|t| t.applied);
-    let end_unapplied = s.dead.iter().rev().find(|t| t.wrote).is_some_and(|t| !t.applied);
     let end_lost = s.tier != Some(Tier::Guaranteed)
-        && end_unapplied
+        && last_write_unapplied(s.dead)
         && !s.a_survivor_saw_the_end
         && !s.lapsed_while_up;
     no_copy || end_lost
+}
+
+/// Whether the last of the dead primary's turns `dead` that wrote never
+/// reached the backup: the survivor's record lacks it.
+pub(super) fn last_write_unapplied(dead: &[Turn]) -> bool {
+    dead.iter().rev().find(|t| t.wrote).is_some_and(|t| !t.applied)
 }
 
 #[cfg(test)]

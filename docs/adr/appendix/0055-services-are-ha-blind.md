@@ -811,7 +811,9 @@ the re-anchor deadband of each other.
   - a CANCEL crossing the answer (RFC 3261 §9.1), seen from either side,
     widened by the detection time of an unannounced kill;
   - a request crossing its call's BYE, answered 481 on its retransmission,
-    once per request;
+    once per request; and, where the BYE's turn died unapplied with the
+    worker, relayed once to the BYE's sender, who answers it 481 from its
+    Mortal state (RFC 5407 §3.2.2);
   - during an unannounced kill, a service deadline shorter than the takeover
     time may expire; the call ends or continues cleanly.
 
@@ -888,6 +890,10 @@ the re-anchor deadband of each other.
     ended, closed by its 481, once per dialog. A kill at an applied sub-point
     past which the primary wrote nothing opens no such window; a healed
     split's is `W-split-ended-dialog`;
+  - `W-off-crossing-relayed`, off only, a kill of the primary once a BYE's
+    turn left it: the request crossing that BYE reaches the copy, which never
+    learnt the end, and is relayed into the dialog the BYE ended, closed by
+    the 481 it draws, once per dialog;
   - `W-kill-teardown-lost`, a kill of the primary before the backup holds the
     turn's write with its effects left, a logged or left sub-point under
     `off` or past the cap, a logged or applied one under `applied` (user

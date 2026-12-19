@@ -116,32 +116,13 @@ forked/applied/primary-rebooted/t6-logged ADR-0055 §4  # uncut: a takeover copy
 forked/applied/primary-rebooted/t7-applied ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 forked/applied/primary-rebooted/t7-left ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
 forked/applied/primary-rebooted/t8-logged ADR-0055 §4  # uncut: a takeover copy of a forked call sends the answered INVITE again, after its ACK or after the call's BYE, a third copy on a reboot
-info-x-bye/applied/primary-killed/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
-info-x-bye/applied/primary-rebooted/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
 media-leg/applied/primary-killed-unannounced/t2-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
-refer-x-bye/applied/primary-killed/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is served: the copy carries the transfer out; uncut, the primary refuses it
-refer-x-bye/applied/primary-rebooted/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is served: the copy carries the transfer out; uncut, the primary refuses it
-reinvite-x-bye/applied/primary-killed/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
-reinvite-x-bye/applied/primary-rebooted/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
+refer-x-bye/applied/primary-killed/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is served: the copy accepts the REFER, dials the transfer target and re-INVITEs the BYE's sender, who refuses it 481 from its Mortal state, then ends every leg; uncut, the primary answers the REFER 487
+refer-x-bye/applied/primary-rebooted/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is served: the copy accepts the REFER, dials the transfer target and re-INVITEs the BYE's sender, who refuses it 481 from its Mortal state, then ends every leg; uncut, the primary answers the REFER 487
 reinvite/applied/primary-killed-unannounced/t7-applied ADR-0055 §2  # uncut: the copy never sends the ACK of a 2xx the dead primary applied; the callee's 2xx retransmissions reached the dead primary until the dead verdict, and the dialog ends unacknowledged
-update-x-bye/applied/primary-killed/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
-update-x-bye/applied/primary-rebooted/t5-logged ADR-0055 §11  # uncut: the primary dies with the BYE's turn written and not applied; the request crossing the BYE reaches the copy, which holds the call live, ahead of the BYE's retransmission, and is relayed to the BYE's sender; uncut, the primary refuses it
 
 # The cells that fail outright, at either level, with no row to take the
 # finding.
-
-# off: the primary dies once the BYE's turn left it; the request crossing
-# the BYE, sent before the BYE reached its sender, reaches the copy, which
-# never learnt the end, and is relayed into the dialog the BYE ended.
-info-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
-info-x-bye/off/primary-killed/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
-info-x-bye/off/primary-rebooted/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
-reinvite-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
-reinvite-x-bye/off/primary-killed/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
-reinvite-x-bye/off/primary-rebooted/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
-update-x-bye/off/primary-killed-unannounced/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
-update-x-bye/off/primary-killed/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
-update-x-bye/off/primary-rebooted/t5-left ADR-0055 §4  # a request into a dialog the dead primary ended, relayed by a copy that never learnt the end
 
 # applied, a replication link delayed each way: a call never accepted at the
 # strike that does not fail fast.

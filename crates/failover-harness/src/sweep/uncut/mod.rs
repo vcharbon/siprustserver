@@ -12,7 +12,10 @@
 //! - a request whose answer died with the worker sent again, once, before
 //!   its call's BYE unless it is that BYE; a third copy differs;
 //! - a request crossing its call's BYE answered 481 on its retransmission,
-//!   the record of its answer lost with the worker, once per request;
+//!   the record of its answer lost with the worker, once per request; and,
+//!   where the dead worker's last write, the BYE's turn, never reached the
+//!   survivor, that request relayed once to the BYE's sender, who answers it
+//!   481 (RFC 5407 §3.2.2), the hop ACK of an INVITE's 481 with it;
 //! - the B2BUA's keepalive OPTIONS of a dialog shifted by a change of serving
 //!   node ([`keepalive_shift`](crate::keepalive_shift));
 //! - a CANCEL crossing the answer (RFC 3261 §9.1), widened by the detection
@@ -65,12 +68,19 @@ pub fn keepalive_shift(incident: Incident) -> Shift {
 }
 
 /// How `cut`, struck by `incident`, departs from `uncut` beyond what losing
-/// one worker may add; one line per difference, empty when none.
-pub fn differences(uncut: &Observed, cut: &Observed, incident: Incident) -> Vec<String> {
+/// one worker may add; one line per difference, empty when none. `end_lost`:
+/// the dead primary's last write never reached the survivor.
+pub fn differences(
+    uncut: &Observed,
+    cut: &Observed,
+    incident: Incident,
+    end_lost: bool,
+) -> Vec<String> {
     let expected = transcripts(uncut);
     let allowed = Allowed {
         trying: serving_changes(incident),
         lost: incident.kills_the_primary(),
+        end_lost,
         shift: keepalive_shift(incident),
     };
     let found = compare(&expected, &uncut.cdrs, cut, allowed);
@@ -88,17 +98,19 @@ pub fn differences(uncut: &Observed, cut: &Observed, incident: Incident) -> Vec<
 /// from `uncut`: such a call sees nothing of the incident, nothing of what
 /// losing a worker adds (R4).
 pub fn differences_of_a_bystander(uncut: &Observed, cut: &Observed) -> Vec<String> {
-    let allowed = Allowed { trying: 0, lost: false, shift: Shift::Unmoved };
+    let allowed = Allowed { trying: 0, lost: false, end_lost: false, shift: Shift::Unmoved };
     compare(&transcripts(uncut), &uncut.cdrs, cut, allowed)
 }
 
 /// What the incident lets a party see beyond the uncut run: `trying` more
-/// 100 Trying, what a call that `lost` a worker may see, the keepalives read
-/// under `shift`.
+/// 100 Trying, what a call that `lost` a worker may see, the request crossing
+/// a BYE relayed to its sender when the worker's last write was lost with it
+/// (`end_lost`), the keepalives read under `shift`.
 #[derive(Clone, Copy)]
 struct Allowed {
     trying: usize,
     lost: bool,
+    end_lost: bool,
     shift: Shift,
 }
 
@@ -121,9 +133,8 @@ fn compare(
     for party in names {
         let u = expected.get(party).unwrap_or(&none);
         let c = cut_parties.get(party).unwrap_or(&none);
-        if let Some(why) =
-            align::party_difference(u, c, allowed.trying, allowed.lost, allowed.shift)
-        {
+        let losses = (allowed.trying, allowed.lost, allowed.end_lost);
+        if let Some(why) = align::party_difference(u, c, losses, allowed.shift) {
             found.push(format!("{party}: {why}"));
         }
     }
