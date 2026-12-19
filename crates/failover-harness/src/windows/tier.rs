@@ -1,5 +1,6 @@
 //! A cell's tier, measured (ADR-0055 §11): `Off` at level `off`; at level
-//! `applied`, `Guaranteed` when a kill struck a cluster every call of which
+//! `applied`, `Guaranteed` when a kill, or proxies that disagree on a live
+//! primary, struck a cluster every call of which
 //! was backed and bootstrapped at every turn up to the strike, no entry of
 //! any of them hit the cap, the transaction layer of the node the kill struck
 //! sent at its bound, before the strike, nothing it held for a turn of any
@@ -98,16 +99,23 @@ pub fn measure(m: &Measured<'_>) -> Tier {
     if m.level == SyncLevel::Off {
         return Tier::Off;
     }
-    let killed = m.strike.incident().is_some_and(|i| i.kills());
+    let eligible = m.strike.incident().is_some_and(may_stand_guaranteed);
     let backed = m.at_strike.iter().all(|(_, turns)| turns.iter().all(|t| t.backed));
     let placed = m.at_strike.first().and_then(|(c, _)| call::call_ref_primary(c));
     let bound_passed = m.bound_passes.iter().any(|p| struck(m.strike, placed, &p.node));
     let capped = bound_passed || m.at_end.iter().any(|(_, turns)| turns.iter().any(Turn::cap_hit));
-    if killed && backed && !capped && !m.tampered {
+    if eligible && backed && !capped && !m.tampered {
         Tier::Guaranteed
     } else {
         Tier::Degraded
     }
+}
+
+/// Whether a cell `incident` struck may stand in the Guaranteed tier: a kill
+/// of a node of a backed call, or proxies that disagree on a live primary,
+/// which loses no worker and routes part of the call through its backup.
+fn may_stand_guaranteed(incident: Incident) -> bool {
+    incident.kills() || incident == Incident::ProxiesDisagree
 }
 
 /// Whether `node` is one `strike` kills: the primary of the call the test
@@ -247,11 +255,15 @@ mod tests {
     }
 
     #[test]
-    fn only_a_kill_is_guaranteed_and_off_is_off() {
+    fn only_a_kill_or_disagreeing_proxies_is_guaranteed_and_off_is_off() {
         let fine = calls(vec![turn(true, Some(Released::Applied), false)]);
         for incident in [Incident::Split, Incident::SplitHealed, Incident::StalledKilled] {
             assert_eq!(tier(SyncLevel::Applied, incident, &fine, false), Tier::Degraded);
         }
+        let disagree = Incident::ProxiesDisagree;
+        assert_eq!(tier(SyncLevel::Applied, disagree, &fine, false), Tier::Guaranteed);
+        let unbacked = calls(vec![turn(false, Some(Released::AtOnce), false)]);
+        assert_eq!(tier(SyncLevel::Applied, disagree, &unbacked, false), Tier::Degraded);
         assert_eq!(tier(SyncLevel::Off, Incident::PrimaryKilled, &fine, false), Tier::Off);
     }
 }

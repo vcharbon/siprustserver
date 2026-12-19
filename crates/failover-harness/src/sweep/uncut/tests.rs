@@ -109,7 +109,9 @@ fn one_more_trying_per_change_of_serving_node() {
     let cut = observed(alice.clone(), callee("x", 1), &[("i1", bye_ended())]);
     assert!(differs(&cut, KILLED).is_empty());
     assert_eq!(differs(&cut, Incident::BackupKilled).len(), 1, "no change of serving node");
-    for spared in [Incident::ReplicationCut, Incident::ReplicationCutHealed] {
+    let unmoved =
+        [Incident::ReplicationCut, Incident::ReplicationCutHealed, Incident::ProxiesDisagree];
+    for spared in unmoved {
         assert_eq!(differs(&cut, spared).len(), 1, "{spared:?} moves no serving node");
     }
     alice.insert(2, resp(100, 7, "INVITE"));
@@ -223,6 +225,7 @@ fn a_request_crossing_the_bye_may_draw_481() {
     assert!(differences(&uncut, &crossing(481, true), KILLED).is_empty());
     assert!(differences(&uncut, &crossing(481, true), REBOOTED).is_empty());
     assert_eq!(differences(&uncut, &crossing(481, true), Incident::BackupKilled).len(), 1);
+    assert_eq!(differences(&uncut, &crossing(481, true), Incident::ProxiesDisagree).len(), 1);
     assert_eq!(differences(&crossing(200, false), &crossing(481, false), KILLED).len(), 1);
     assert_eq!(differences(&crossing(487, true), &crossing(403, true), KILLED).len(), 1);
     let mut twice = crossing(481, true);

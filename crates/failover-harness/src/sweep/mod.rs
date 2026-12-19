@@ -423,6 +423,11 @@ macro_rules! failover_sweep {
             fn replication_cut_healed() {
                 run(Incident::ReplicationCutHealed);
             }
+
+            #[test]
+            fn proxies_disagree() {
+                run(Incident::ProxiesDisagree);
+            }
         }
     };
 }

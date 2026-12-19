@@ -38,6 +38,11 @@ pub fn addresses() -> [(&'static str, SocketAddr); 5] {
     ]
 }
 
+/// Every party's address but the caller's.
+pub fn callee_side() -> Vec<SocketAddr> {
+    addresses().into_iter().filter(|(name, _)| *name != "alice").map(|(_, at)| at).collect()
+}
+
 /// Every party of a cell.
 pub struct Parties {
     pub alice: Agent,

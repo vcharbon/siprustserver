@@ -24,7 +24,10 @@
 //! once, the copy's BYE into the callee's dialog its own BYE ended, closed by
 //! the `481` it draws.
 //!
-//! Beyond the failover sweep: two front proxy instances with split worker views.
+//! Beyond the failover sweep: two proxy instances disagreeing on the primary
+//! while the replication between the workers is cut. The sweep's
+//! `proxies-disagree` keeps the replication flowing, and its `split` misreads
+//! the primary on its one proxy.
 
 use std::net::SocketAddr;
 use std::sync::Arc;

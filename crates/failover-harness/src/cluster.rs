@@ -19,7 +19,7 @@ use http_net::{HttpServerHandle, HttpService, HttpTransport};
 use http_net_testkit::SimulatedHttpNetwork;
 use sip_clock::Clock;
 
-use crate::{FailoverHarness, ProxySut, ReplicatedB2buaSut};
+use crate::{FailoverHarness, Instance, ProxyPair, ProxySut, ReplicatedB2buaSut};
 
 /// The proxy every party dials and every worker's legs egress through.
 pub const PROXY: &str = "127.0.0.1:5080";
@@ -104,7 +104,12 @@ pub fn limited_route_to(dest: SocketAddr) -> Arc<dyn CallDecisionEngine> {
 /// The running cluster: the harness, the proxy, both workers and the limiter.
 pub struct Cluster {
     pub fh: FailoverHarness,
+    /// The proxy at [`PROXY`]; behind two proxy instances, the one every
+    /// sender's flow reaches but the ones assigned to the other.
     pub proxy: ProxySut,
+    /// The second proxy instance serving [`PROXY`], when the cluster stands
+    /// behind two ([`start_behind_two_proxies`](Self::start_behind_two_proxies)).
+    pub second_proxy: Option<ProxySut>,
     /// The workers, in [`WORKERS`] order.
     pub(crate) workers: Vec<ReplicatedB2buaSut>,
     /// The limiter's store: its total is the sets every live call holds.
@@ -124,6 +129,29 @@ impl Cluster {
     /// [`start`](Self::start), every worker at the replication sync `level`
     /// rather than the one `B2BUA_REPL_SYNC` names.
     pub async fn start_at(name: &str, recipe: &ClusterRecipe, level: SyncLevel) -> Cluster {
+        Self::start_with(name, recipe, level, None).await
+    }
+
+    /// [`start_at`](Self::start_at) behind two proxy instances serving
+    /// [`PROXY`], as an ECMP next hop spreads flows
+    /// ([`FailoverHarness::spawn_proxy_pair`]): the flow of each sender in
+    /// `second` reaches [`second_proxy`](Self::second_proxy), every other one
+    /// [`proxy`](Self::proxy). Both read every worker alive.
+    pub async fn start_behind_two_proxies(
+        name: &str,
+        recipe: &ClusterRecipe,
+        level: SyncLevel,
+        second: &[SocketAddr],
+    ) -> Cluster {
+        Self::start_with(name, recipe, level, Some(second)).await
+    }
+
+    async fn start_with(
+        name: &str,
+        recipe: &ClusterRecipe,
+        level: SyncLevel,
+        second: Option<&[SocketAddr]>,
+    ) -> Cluster {
         let http = SimulatedHttpNetwork::new();
         // The production lease: a set no owner refreshes any more is freed by
         // its lease (ADR-0040).
@@ -148,7 +176,17 @@ impl Cluster {
         }
         fh.watch_limiter(limiter.clone());
         let pool: Vec<(&str, SocketAddr)> = WORKERS.iter().map(|(o, a)| (*o, addr(a))).collect();
-        let proxy = fh.spawn_proxy(PROXY, &pool).await;
+        let (proxy, second_proxy) = match second {
+            None => (fh.spawn_proxy(PROXY, &pool).await, None),
+            Some(senders) => {
+                let pair = fh.spawn_proxy_pair(PROXY, &pool).await;
+                for sender in senders {
+                    pair.assign(*sender, Instance::B);
+                }
+                let ProxyPair { a, b, .. } = pair;
+                (a, Some(b))
+            }
+        };
         let px = addr(PROXY);
         let mut workers = Vec::new();
         for (ordinal, sip) in WORKERS {
@@ -178,7 +216,7 @@ impl Cluster {
         }
         fh.advance(Duration::from_millis(500)).await;
         assert!(workers.iter().all(|w| w.is_ready()), "[{name}] both workers ready");
-        Cluster { fh, proxy, workers, limiter, http, _servers: servers }
+        Cluster { fh, proxy, second_proxy, workers, limiter, http, _servers: servers }
     }
 
     /// The worker `ordinal`.

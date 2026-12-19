@@ -175,6 +175,15 @@ impl Cluster {
         self.proxy.set_health(&placement.primary, WorkerHealth::Dead);
     }
 
+    /// The [`second_proxy`](Cluster::second_proxy) reads the live `ordinal`
+    /// dead and tells its peers; the first proxy still reads it alive. Panics
+    /// on a cluster behind one proxy.
+    pub fn misread(&mut self, ordinal: &str) {
+        let second = self.second_proxy.as_ref().expect("a cluster behind two proxies");
+        self.fh.mark(ordinal, None, "health", "the second proxy reads it dead");
+        second.set_health(ordinal, WorkerHealth::Dead);
+    }
+
     /// Heal a [`split`](Self::split): the replication flows again and the
     /// proxy reads the primary alive. Both copies act until they meet, and
     /// both may end the call there.

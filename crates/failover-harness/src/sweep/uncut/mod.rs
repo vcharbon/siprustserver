@@ -44,7 +44,8 @@ use crate::keepalive_shift::Shift;
 
 /// The changes of serving node `incident` makes in a call it leaves
 /// Guaranteed: the backup serves after a killed primary, and a rebooted one
-/// takes the call back; a killed backup changes none.
+/// takes the call back; a killed backup changes none, nor do proxies that
+/// disagree on a live primary, whose backup relays to it what it is routed.
 pub fn serving_changes(incident: Incident) -> usize {
     match incident {
         Incident::PrimaryKilled | Incident::PrimaryKilledUnannounced => 1,

@@ -48,6 +48,7 @@ mod dead_notice_from_a_skewed_proxy;
 mod deferred_end_of_a_departed_primary;
 mod departure_confirmed_on_the_stream;
 mod departure_support;
+mod disagreeing_proxies_in_the_sweep;
 mod discharged_call_dropped_by_its_primary;
 mod discharged_identity_refused;
 mod diverged_end;

@@ -96,7 +96,8 @@ impl Aftermath {
             | Incident::BackupKilled
             | Incident::Split
             | Incident::UnbackedKilled
-            | Incident::ReplicationCut => vec![],
+            | Incident::ReplicationCut
+            | Incident::ProxiesDisagree => vec![],
         };
         Self {
             steps: steps.into_iter().map(|(after, s)| (now + after, s)).collect(),

@@ -129,7 +129,11 @@ pub async fn run_cell(
         // Every backup refuses every replica: each call has no backup.
         recipe.replica.backup.calls = Some(0);
     }
-    let mut cluster = Cluster::start_at(name, &recipe, level).await;
+    let mut cluster = if cut.is_some_and(|c| c.incident == Incident::ProxiesDisagree) {
+        Cluster::start_behind_two_proxies(name, &recipe, level, &parties::callee_side()).await
+    } else {
+        Cluster::start_at(name, &recipe, level).await
+    };
     if !report {
         cluster.fh.disarm_report_on_drop();
     }
@@ -173,7 +177,8 @@ pub async fn run_cell(
                 let alice = ALICE.parse().expect("alice's address");
                 let entries = cluster.fh.sip_entries();
                 struck_ms = entries.iter().map(|e| e.sent_ms).max().unwrap_or(0);
-                unaccepted = !new_call::accepted(entries, alice);
+                unaccepted =
+                    !cut.incident.serves_new_calls() && !new_call::accepted(entries, alice);
                 let strike = strike(&mut cluster, &placement, cut, held);
                 if goal_drop_row(strike, level).is_some() {
                     ctx.accept_clean_ends();
@@ -509,6 +514,10 @@ fn strike(cluster: &mut Cluster, placement: &Placement, cut: Cut, held: HeldTurn
         }
         Incident::ReplicationCut | Incident::ReplicationCutHealed => {
             cluster.fh.partition(&placement.primary, &placement.backup);
+            None
+        }
+        Incident::ProxiesDisagree => {
+            cluster.misread(&placement.primary);
             None
         }
     };

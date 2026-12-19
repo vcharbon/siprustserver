@@ -40,11 +40,17 @@ pub enum Incident {
     /// A [`ReplicationCut`](Self::ReplicationCut) healed one second later:
     /// what the cut held flows in order.
     ReplicationCutHealed,
+    /// Two proxy instances serve the front address: the caller's flow reaches
+    /// one, which reads both workers alive; every other party's reaches the
+    /// other, which reads the live primary dead and tells the backup, whose
+    /// replication stream still hears the primary. No worker is lost and
+    /// nothing heals.
+    ProxiesDisagree,
 }
 
 impl Incident {
     /// Every incident, in lane order.
-    pub const ALL: [Incident; 10] = [
+    pub const ALL: [Incident; 11] = [
         Incident::PrimaryKilled,
         Incident::PrimaryKilledUnannounced,
         Incident::PrimaryRebooted,
@@ -55,6 +61,7 @@ impl Incident {
         Incident::UnbackedKilled,
         Incident::ReplicationCut,
         Incident::ReplicationCutHealed,
+        Incident::ProxiesDisagree,
     ];
 
     /// The incident's name in a cell's name.
@@ -70,6 +77,7 @@ impl Incident {
             Incident::UnbackedKilled => "unbacked-killed",
             Incident::ReplicationCut => "replication-cut",
             Incident::ReplicationCutHealed => "replication-cut-healed",
+            Incident::ProxiesDisagree => "proxies-disagree",
         }
     }
 
@@ -84,8 +92,7 @@ impl Incident {
         matches!(self, Incident::StalledKilled | Incident::UnbackedKilled)
     }
 
-    /// Whether the incident kills a node of a backed call outright: the only
-    /// incidents whose cells may stand in the Guaranteed tier.
+    /// Whether the incident kills a node of a backed call outright.
     pub fn kills(self) -> bool {
         self.kills_the_primary() || self == Incident::BackupKilled
     }
@@ -118,6 +125,14 @@ impl Incident {
     /// where no-HA behaviour is the uncut run).
     pub fn spares_the_call(self) -> bool {
         matches!(self, Incident::ReplicationCut | Incident::ReplicationCutHealed)
+    }
+
+    /// Whether the incident loses no worker and leaves the caller's proxy
+    /// reading every worker alive: a call it strikes before its caller heard
+    /// anything is served as an accepted one, never held to failing fast
+    /// (R6).
+    pub fn serves_new_calls(self) -> bool {
+        self.spares_the_call() || self == Incident::ProxiesDisagree
     }
 
     /// Whether the incident splits the call's two owners, healed or not: its

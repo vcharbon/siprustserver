@@ -32,8 +32,9 @@ use crate::turn_points::TurnPoint;
 /// How much a cell may deviate from a perfect call, strongest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Tier {
-    /// Level `applied`, a kill of a call backed and bootstrapped at every
-    /// turn up to the strike, no entry hitting the cap: no row opens.
+    /// Level `applied`, a kill, or proxies that disagree on a live primary,
+    /// striking a call backed and bootstrapped at every turn up to the
+    /// strike, no entry hitting the cap: no row opens.
     Guaranteed,
     /// Level `applied`, any other case.
     Degraded,
