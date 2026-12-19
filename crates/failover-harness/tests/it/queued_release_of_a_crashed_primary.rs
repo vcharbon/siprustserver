@@ -81,7 +81,6 @@ async fn the_backup_sends_the_lost_release(gone: Gone) {
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "y"])).await;
 
-    // ── establish A↔B on the primary; replicate ──────────────────────────
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
     let mut uas = bob.receive("INVITE").await;
     let primary_ord = cookie_field(uas.request(), "w_pri").unwrap_or_default();
@@ -94,7 +93,6 @@ async fn the_backup_sends_the_lost_release(gone: Gone) {
     let backup_sut = if primary_ord == "b1" { &w_b2 } else { &w_b1 };
     let call_ref = replicated_call_ref(&fh, backup_sut, &primary_ord).await;
 
-    // ── the limiter stalls; the call ends on the primary ─────────────────
     rig.stall();
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     fh.advance(Duration::from_millis(500)).await;
@@ -106,7 +104,6 @@ async fn the_backup_sends_the_lost_release(gone: Gone) {
     assert_eq!(primary.cdr_records().len(), 1, "the primary wrote the CDR");
     assert_eq!(rig.holds(), [1, 1, 0], "the stalled limiter applied nothing");
 
-    // ── the primary crashes with its release queue; the backup reads it gone
     primary.crash();
     rig.resume();
     match gone {
@@ -121,7 +118,6 @@ async fn the_backup_sends_the_lost_release(gone: Gone) {
     );
     assert_eq!(rig.store.stats().releases_total, 1, "one release, the backup's");
 
-    // ── past the lease: nothing lapsed, nothing released again ───────────
     for _ in 0..LEASE_SEC + 5 {
         fh.advance(Duration::from_secs(1)).await;
         rig.refresh_witnesses();
