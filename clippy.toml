@@ -67,6 +67,14 @@ disallowed-methods = [
   { path = "tokio::sync::Semaphore::new", reason = "panics above `Semaphore::MAX_PERMITS`; bound the count first (`#[expect]` with the bound)" },
   { path = "tokio::time::interval", reason = "panics on a zero period; bound it below first (`#[expect]` with the bound)" },
   { path = "tokio::time::interval_at", reason = "panics on a zero period; bound it below first (`#[expect]` with the bound)" },
+  # Reads of the system clock, which a paused runtime does not move: counted
+  # in both tiers and in an untiered member that declares `clock = "paused"`.
+  # The one read a process needs (its start, handed down) stands under its
+  # `#[expect]`.
+  { path = "std::time::Instant::now", reason = "system clock: a paused runtime does not move it; read tokio's clock or the clock crate's, or take the time as a parameter" },
+  { path = "std::time::Instant::elapsed", reason = "system clock: a paused runtime does not move it; read tokio's clock or the clock crate's, or take the time as a parameter" },
+  { path = "std::time::SystemTime::now", reason = "system clock: a paused runtime does not move it; read tokio's clock or the clock crate's, or take the time as a parameter" },
+  { path = "std::time::SystemTime::elapsed", reason = "system clock: a paused runtime does not move it; read tokio's clock or the clock crate's, or take the time as a parameter" },
   # Effects a pure crate does not do: time and identifiers enter as parameters.
   { path = "std::env::var", reason = "pure tier: reads the environment; take the value as a parameter" },
   { path = "std::env::var_os", reason = "pure tier: reads the environment; take the value as a parameter" },

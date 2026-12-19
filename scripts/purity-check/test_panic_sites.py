@@ -827,8 +827,9 @@ class RealPass(Case):
         ws.commit()
         rc, out = ws.run(SCRIPT, "--report")
         self.assertEqual(rc, 0, out)
-        # The `HashMap` the signature names is a site of its own.
-        self.assertIn("crates/a/src/lib.rs 9\n", out)
+        # The `HashMap` the signature names is a site of its own, and so is
+        # `Instant`, the type the clock read names, beside the read.
+        self.assertIn("crates/a/src/lib.rs 10\n", out)
         self.assertNotIn("does not refer to", out)
 
     HIDDEN = (

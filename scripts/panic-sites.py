@@ -26,7 +26,11 @@ A list entry whose reason starts with `pure tier` counts in pure crates only;
 every other entry counts in both tiers. An entry whose reason starts with
 `reading role` names a parser built with no reading role (ADR-0053 §6); one
 starting `reading role, every crate` also counts in every untiered member,
-where no site is allowed. A disallowed `assert!` expanded from
+where no site is allowed. An entry whose reason starts with `system clock`
+names a read of the system clock, which a paused runtime does not move
+(ADR-0051 §1); it also counts in an untiered member that declares
+`[package.metadata.purity] clock = "paused"`, where no site is allowed but
+under its reasoned `#[expect]`. A disallowed `assert!` expanded from
 `debug_assert!` does not count: release compiles it out. A disallowed
 `unwrap`/`expect` call an `unwrap_used`/`expect_used` site holds is that
 one site. A site is exempt when one `#[expect(lint, reason = "…")]` on an
@@ -111,6 +115,8 @@ from panic_sites_lists import entries as list_entries, loosened
 PURE_ONLY = "pure tier"
 ROLE = "reading role"
 EVERY_CRATE = "reading role, every crate"
+CLOCK = "system clock"
+PAUSED = "paused"
 DEBUG_ASSERTS = ("debug_assert!", "debug_assert_eq!", "debug_assert_ne!")
 
 
@@ -222,7 +228,9 @@ class Crate:
     def __init__(self, pkg, root):
         self.name = pkg["name"]
         self.id = pkg["id"]
-        self.tier = ((pkg.get("metadata") or {}).get("purity") or {}).get("tier")
+        purity = (pkg.get("metadata") or {}).get("purity") or {}
+        self.tier = purity.get("tier")
+        self.clock = purity.get("clock")
         self.dir = os.path.relpath(os.path.dirname(pkg["manifest_path"]), root)
         self.deps = {d["name"] for d in pkg.get("dependencies", []) if d.get("kind") is None}
         self.roots = sorted(
@@ -244,6 +252,9 @@ def tiered_crates(root):
     for c in crates:
         if c.tier not in (None, "pure", "shell"):
             fail_setup(f"{c.name} declares tier `{c.tier}`; a tier is `pure` or `shell`")
+        if c.clock not in (None, PAUSED):
+            fail_setup(f"{c.name} declares clock `{c.clock}`; the one clock declared is "
+                       f"`{PAUSED}`")
     return root, [c for c in crates if c.tier], {c.name for c in crates}, \
         [c for c in crates if not c.tier]
 
@@ -296,9 +307,9 @@ def pure_only(msg):
 class Finding:
     """A counted site: its file and the lines its span covers."""
 
-    def __init__(self, crate, site, code, level, message, rendered, role=False):
+    def __init__(self, crate, site, code, level, message, rendered, role=False, clock=False):
         self.crate, self.code, self.level, self.rendered = crate, code, level, rendered
-        self.role = role
+        self.role, self.clock = role, clock
         self.message = message
         self.file, self.line, self.end = (
             site["file_name"], site["line_start"], site.get("line_end", site["line_start"]))
@@ -363,7 +374,8 @@ def findings_of(text, crates):
             continue
         seen.add(key)
         found.append(Finding(crate, site, code, msg.get("level"), msg["message"],
-                             msg.get("rendered") or msg["message"], noted(msg, ROLE)))
+                             msg.get("rendered") or msg["message"], noted(msg, ROLE),
+                             noted(msg, CLOCK)))
     return deduplicated(found), errors
 
 
@@ -394,6 +406,34 @@ def unnamed_roles(text, untiered):
         if line not in bad:
             bad.append(line)
     return bad
+
+
+def paused_reads(root, text, untiered):
+    """The reads of the system clock in an untiered member that runs on a
+    paused clock (`clock = "paused"`): the `system clock` entries' sites,
+    but each one its reasoned `#[expect]` covers alone."""
+    by_id = {c.id: c for c in untiered if c.clock == PAUSED}
+    found, seen = [], set()
+    for raw in text.splitlines():
+        if not raw.startswith("{"):
+            continue
+        rec = json.loads(raw)
+        crate = by_id.get(rec.get("package_id"))
+        if rec.get("reason") != "compiler-message" or crate is None:
+            continue
+        msg = rec["message"]
+        code = (msg.get("code") or {}).get("code")
+        primary = next((s for s in msg.get("spans", []) if s.get("is_primary")), None)
+        if code != "clippy::disallowed_methods" or primary is None or not noted(msg, CLOCK):
+            continue
+        site = call_site(primary)
+        key = (site["file_name"], site["line_start"], site["column_start"])
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(Finding(crate, site, code, msg.get("level"), msg["message"],
+                             msg.get("rendered") or msg["message"], clock=True))
+    return [f"{f.file}:{f.line}: {f.message}" for f in expected(root, found)]
 
 
 def expected(root, found):
@@ -451,11 +491,12 @@ def over_budget(found, counts, allow):
             listed = "" if rel in allow.entries else " (unlisted)"
             mine = [f for f in found if f.file == rel]
             role = sum(1 for f in mine if f.role)
+            clock = sum(1 for f in mine if f.clock)
             loops = sum(1 for f in mine if f.code == scan.LOOP)
             cycles = sum(1 for f in mine if f.code == scan.RECURSION)
             classes = ", ".join(f"{k} {name}" for k, name in (
-                (n - role - loops - cycles, "panic-class"), (role, "reading-role"),
-                (loops, "loop"), (cycles, "recursion")) if k)
+                (n - role - clock - loops - cycles, "panic-class"), (role, "reading-role"),
+                (clock, "system-clock"), (loops, "loop"), (cycles, "recursion")) if k)
             bad.append(f"{rel} has {n} sites ({classes}), budget {budget}{listed}")
             if rel not in allow.entries:
                 bad.extend(f"  {f.file}:{f.line} {f.code}" + (" (reading role)" if f.role else "")
@@ -473,10 +514,12 @@ def hint_for(sites):
     """The hint `sites` take: the panic one for a panic-class site, the
     reading-role one for a parser built with no reading role."""
     hints = []
-    if any(not f.role and f.code not in SITES for f in sites):
+    if any(not f.role and not f.clock and f.code not in SITES for f in sites):
         hints.append(GROW_HINT)
     if any(f.role for f in sites):
         hints.append(ROLE_HINT)
+    if any(f.clock for f in sites):
+        hints.append(CLOCK_HINT)
     if any(f.code in SITES for f in sites):
         hints.append(scan.HINT)
     return "\npanic-sites: ".join(hints) or GROW_HINT
@@ -585,6 +628,12 @@ LIST_HINT = "the lists only tighten: a pass that sees fewer sites lowers every c
 ROLE_HINT = ("a parser names the reading it is for (ADR-0053 §6): `ingress` at the composition "
              "root alone, under `#[expect(clippy::disallowed_methods, reason = …)]`, `built`, "
              "`tool` or `read_stored` elsewhere; `new` and `with_limits` are test support")
+CLOCK_HINT = ("a read of the system clock is rewritten (ADR-0051 §1): tokio's clock "
+              "(`tokio::time::Instant`) and the clock crate's (`sip_clock::Clock`) move with a "
+              "paused runtime, or the time enters as a parameter; the one read a process needs "
+              "stands under `#[expect(clippy::disallowed_methods, reason = …)]`")
+PAUSED_HINT = (f"an untiered member that runs on a paused clock (`clock = \"{PAUSED}\"`) reads "
+               f"no system clock either: {CLOCK_HINT}")
 
 
 def run_pass(root, crates, members, json_file, record=None, untiered=()):
@@ -606,7 +655,7 @@ def run_pass(root, crates, members, json_file, record=None, untiered=()):
     if json_file and not scan.complete(text):
         scan_errors.append(f"{json_file} holds no complete site scan (no `{scan.DONE}` line)")
     errors += scan_errors
-    roles = unnamed_roles(text, untiered)
+    roles = (unnamed_roles(text, untiered), paused_reads(root, text, untiered))
     denied = [f for f in found if f.level == "error"]
     if errors or denied or rc != 0:
         for e in errors + [f.rendered for f in denied]:
@@ -649,7 +698,7 @@ def now_lints():
 
 
 def cmd_check(root, allow, base, crates, every, members, json_file, record, untiered):
-    found, ok, roles = run_pass(root, crates, members, json_file, record, untiered)
+    found, ok, (roles, paused) = run_pass(root, crates, members, json_file, record, untiered)
     counts = counts_of(found)
     (touched, moved, moved_from), renamed = diff_of(root, base)
     base_list = base_allow(root, base, allow.path)
@@ -660,6 +709,7 @@ def cmd_check(root, allow, base, crates, every, members, json_file, record, unti
                 hint_for(over_budget_sites(found, counts, allow))) or rc
     rc = report(roles, f"an untiered member, test support included, builds its parser through "
                        f"a reading role too: {ROLE_HINT}") or rc
+    rc = report(paused, PAUSED_HINT) or rc
     hunk_sites = touched_sites(found, touched)
     rc = report(in_hunks(hunk_sites), hint_for(hunk_sites)) or rc
     rc = report(against_base(allow, base_list, renamed, moved_sites, shown), BASE_HINT) or rc
