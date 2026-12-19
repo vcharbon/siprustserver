@@ -4,14 +4,17 @@
 //! of the call's own queue, so the turns of the messages that cleared those
 //! transactions run first (ADR-0010 X2): a response still queued is served by
 //! the copy, never by a second takeover after the shed. A copy that holds the
-//! end of a call whose primary departed — the call ending, or a 2xx awaiting
-//! its ACK — is never shed: no other node runs those deadlines (ADR-0055 §5),
-//! and the copy discharges the call once it ends. Nor is a copy that awaits
-//! the answer to a request it sent off the call's turn: the answer comes back
-//! to it alone.
+//! end of a call whose primary departed or reads dead — the call ending, or a
+//! 2xx awaiting its ACK — is never shed: no other node runs those deadlines
+//! (ADR-0055 §5). The copy discharges the call once it ends; under a primary
+//! read dead it releases the call's limiter key at its end and leaves the CDR
+//! to the primary's departure ([`super::dead_verdict`]). Nor is a copy that
+//! awaits the answer to a request it sent off the call's turn: the answer
+//! comes back to it alone.
 
 use std::sync::Arc;
 
+use super::dead_verdict::primary_read_dead;
 use super::departure::primary_departed;
 use super::release::{release_call, ReleaseKind};
 use super::RouterCtx;
@@ -59,7 +62,7 @@ pub(super) async fn self_release_turn(ctx: &Arc<RouterCtx>, call_ref: &str) {
         }
         return;
     }
-    if ends_for_departed_primary(ctx, call_ref) || awaits_an_answer(ctx, call_ref) {
+    if ends_for_absent_primary(ctx, call_ref) || awaits_an_answer(ctx, call_ref) {
         return;
     }
     if serving_txns(ctx, call_ref).await != 0 {
@@ -83,7 +86,7 @@ pub(super) async fn shed_if_quiesced(ctx: &Arc<RouterCtx>, call_ref: &str) -> bo
     }
     let _guard = ctx.state.lock(call_ref).await;
     if !ctx.state.is_takeover(call_ref)
-        || ends_for_departed_primary(ctx, call_ref)
+        || ends_for_absent_primary(ctx, call_ref)
         || awaits_an_answer(ctx, call_ref)
         || serving_txns(ctx, call_ref).await != 0
     {
@@ -118,14 +121,15 @@ fn legs_call_ids(ctx: &RouterCtx, call_ref: &str) -> Vec<String> {
 }
 
 /// Whether the copy of `call_ref` here holds the end of a call whose primary
-/// departed: the call is ending, or a 2xx it sent awaits the ACK whose
-/// absence ends the call (RFC 3261 §13.3.1.4).
-fn ends_for_departed_primary(ctx: &RouterCtx, call_ref: &str) -> bool {
+/// departed or reads dead: the call is ending, or a 2xx it sent awaits the
+/// ACK whose absence ends the call (RFC 3261 §13.3.1.4).
+fn ends_for_absent_primary(ctx: &RouterCtx, call_ref: &str) -> bool {
     let ends = |c: &call::Call| {
         c.state == call::CallModelState::Terminating
             || c.timers.iter().any(|t| *t.timer_type() == call::TimerType::RepeatGiveUp)
     };
-    ctx.state.resident(call_ref).is_some_and(|c| ends(&c)) && primary_departed(ctx, call_ref)
+    ctx.state.resident(call_ref).is_some_and(|c| ends(&c))
+        && (primary_departed(ctx, call_ref) || primary_read_dead(ctx, call_ref))
 }
 
 /// Whether the copy of `call_ref` here awaits the answer to a request it sent
