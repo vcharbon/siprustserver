@@ -132,7 +132,7 @@ async fn a_refusal_awaiting_its_ack_on_the_second_home_holds_the_nodes_reinvite_
     );
 
     let mut resync = bob.receive("INVITE").await;
-    assert_eq!(via_at(&resync.request().top_via()), HOME_SOUTH, "it leaves the south home");
+    assert_eq!(via_at(resync.request().top_via()), HOME_SOUTH, "it leaves the south home");
     let acks: Vec<Vec<u8>> = run
         .h
         .wire_entries()
