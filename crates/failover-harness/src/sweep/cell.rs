@@ -319,22 +319,42 @@ pub async fn run_cell(
     crate::assert_call_fully_released(&cluster.nodes(), &call_ref).await;
     let held = cluster.limiter.stats().current_total;
     assert_eq!(held, 0, "[{name}] the limiter still holds {held} set(s) of the call");
-    for cdr in &cdrs {
+    check_every_cdr(name, shape, &cdrs);
+    hold_the_guaranteed_tier(name, &cell, struck, level);
+    cluster.fh.tear_down().await;
+    turns
+}
+
+/// The shape's check of each CDR the call left. Panics on the first wrong.
+fn check_every_cdr(name: &str, shape: &dyn SweepShape, cdrs: &[CdrRecord]) {
+    for cdr in cdrs {
         if let Err(why) = shape.check_cdr(cdr) {
             panic!("[{name}] a CDR is wrong: {why}");
         }
+    }
+}
+
+/// A Guaranteed cell fires no row but the goal drop a service deadline in
+/// the takeover owes, and the evidence rule ends none of its calls. Panics
+/// on either.
+fn hold_the_guaranteed_tier(
+    name: &str,
+    cell: &CellReport,
+    struck: Option<Strike>,
+    level: SyncLevel,
+) {
+    if cell.tier != Some(Tier::Guaranteed) {
+        return;
     }
     let owed_end = struck
         .filter(|_| cell.deadline_in_the_takeover)
         .and_then(|strike| goal_drop_row(strike, level))
         .map(|row| row.id);
     let fired: Vec<_> = cell.fired.iter().copied().filter(|id| Some(*id) != owed_end).collect();
-    if cell.tier == Some(Tier::Guaranteed) && (!fired.is_empty() || cell.evidence) {
+    if !fired.is_empty() || cell.evidence {
         let evidence = if cell.evidence { "; the evidence rule ended a call" } else { "" };
         panic!("[{name}] guaranteed tier: rows fired: {}{evidence}", fired.join(", "));
     }
-    cluster.fh.tear_down().await;
-    turns
 }
 
 /// What the cell measured of its cut turn, read by the outcome rows. `dead`
