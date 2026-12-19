@@ -30,6 +30,7 @@ mod drain;
 #[cfg(test)]
 mod drain_tests;
 mod fence;
+pub mod holdings;
 mod introspection;
 #[cfg(test)]
 mod loops_tests;
