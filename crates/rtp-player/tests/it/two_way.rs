@@ -40,8 +40,14 @@ async fn two_players_hear_each_others_clip_event_reports_and_goodbye() {
     let tone = ToneEvent::new(5, ms(100), 10).unwrap();
     alice.play(Script::new().then(Verb::Event(tone)), addr(BOB)).await.unwrap();
     advance(HOP).await;
-    let five =
-        HeardEvent { ssrc: from_alice.ssrc, event: 5, volume: 10, duration: 800, ended: true };
+    let five = HeardEvent {
+        ssrc: from_alice.ssrc,
+        event: 5,
+        volume: 10,
+        at: bob.heard_events()[0].at,
+        duration: 800,
+        ended: true,
+    };
     assert_eq!(bob.heard().events, [five]);
     assert_eq!(bob.heard_events(), [five]);
 

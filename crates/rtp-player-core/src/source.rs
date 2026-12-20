@@ -106,10 +106,11 @@ impl Source {
     }
 
     /// The event blocks of one packet of this source, timestamp
-    /// `timestamp`, entered in `events`, at most `cap` of them.
+    /// `timestamp`, arrived at `at`, entered in `events`, at most `cap` of
+    /// them.
     pub(crate) fn events(
         &mut self,
-        ssrc: Ssrc,
+        (ssrc, at): (Ssrc, Duration),
         timestamp: Timestamp,
         blocks: impl Iterator<Item = TelephoneEvent>,
         events: &mut Vec<HeardEvent>,
@@ -118,7 +119,7 @@ impl Source {
         let mut counts = EventCounts::default();
         let mut start = timestamp;
         for block in blocks {
-            match self.enter(ssrc, start, block, events, cap) {
+            match self.enter((ssrc, at), start, block, events, cap) {
                 Entry::Kept => {}
                 Entry::Stale => counts.stale = counts.stale.saturating_add(1),
                 Entry::Dropped => counts.dropped = counts.dropped.saturating_add(1),
@@ -131,7 +132,7 @@ impl Source {
     /// `block`, starting at `start`, entered in the event it reports.
     fn enter(
         &mut self,
-        ssrc: Ssrc,
+        from: (Ssrc, Duration),
         start: Timestamp,
         block: TelephoneEvent,
         events: &mut Vec<HeardEvent>,
@@ -143,7 +144,7 @@ impl Source {
         match self.update_earlier(start, block, events) {
             Some(true) => Entry::Kept,
             Some(false) => Entry::Stale,
-            None if self.open(ssrc, start, block, events, cap) => Entry::Kept,
+            None if self.open(from, start, block, events, cap) => Entry::Kept,
             None => Entry::Dropped,
         }
     }
@@ -215,7 +216,7 @@ impl Source {
     /// latest, unless `events` holds `cap` already.
     fn open(
         &mut self,
-        ssrc: Ssrc,
+        (ssrc, at): (Ssrc, Duration),
         start: Timestamp,
         block: TelephoneEvent,
         events: &mut Vec<HeardEvent>,
@@ -237,6 +238,7 @@ impl Source {
             ssrc,
             event: block.event,
             volume: block.volume,
+            at,
             duration: u32::from(block.duration),
             ended: block.end,
         });

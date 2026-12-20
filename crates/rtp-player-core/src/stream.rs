@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use rtp_wire::rtcp::ReportBlock;
-use rtp_wire::{PayloadType, RtpHeader, Ssrc, WriteError, FIXED_HEADER_LEN};
+use rtp_wire::{PayloadType, RtpHeader, Ssrc, Timestamp, WriteError, FIXED_HEADER_LEN};
 
 use crate::clock::{instant_of, ticks_ceil, ticks_floor};
 use crate::config::{ConfigError, Settings, StreamConfig};
@@ -150,6 +150,11 @@ impl Stream {
     /// Its current numbering, as it stands.
     pub const fn numbering(&self) -> &Numbering {
         &self.numbering
+    }
+
+    /// The timestamp of the next packet due, in its current numbering.
+    pub fn next_timestamp(&self) -> Timestamp {
+        self.numbering.timestamp_at(self.next_tick)
     }
 
     /// [`play`](Self::play), but where `now` passed the end of the last

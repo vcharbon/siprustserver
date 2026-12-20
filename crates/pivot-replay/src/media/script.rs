@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use media_harness::player::{Script, ToneEvent, Verb};
 use pivot_schema::media::{MediaStream, StreamEvent};
+use rtp_player_core::{RtpStep, Stream, StreamConfig};
+use rtp_trace::Seen;
 
 /// The digit an event plays where its case states none (RFC 4733 §3.2).
 pub const EVENT_DIGIT: u8 = 1;
@@ -47,17 +49,63 @@ pub fn script(stream: &MediaStream, ptime_ms: u16, voice: &[i16]) -> Script {
     writer.script
 }
 
-/// The digit of each event the script of `stream` at `ptime_ms` plays, in
-/// the order it plays them: what the rig generated, never read off a packet.
-pub fn digits(stream: &MediaStream, ptime_ms: u16) -> Vec<u8> {
-    script(stream, ptime_ms, &[])
+/// An event a script plays: its start in ticks after the script's first
+/// packet, and its digit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Planned {
+    pub after: u32,
+    pub digit: u8,
+}
+
+impl Planned {
+    /// Its start in ms after the script's first packet.
+    pub fn after_ms(self) -> u64 {
+        u64::from(self.after) / SAMPLES_PER_MS
+    }
+}
+
+/// Each event the script of `stream` at `ptime_ms` plays, in the order it
+/// plays them, as a player of its own plays them: what the rig generated,
+/// never read off a packet.
+pub fn events(stream: &MediaStream, ptime_ms: u16) -> Vec<Planned> {
+    let script = script(stream, ptime_ms, &[0]);
+    let digits: Vec<u8> = script
         .verbs()
         .iter()
         .filter_map(|verb| match verb {
             Verb::Event(tone) => Some(tone.event()),
             _ => None,
         })
-        .collect()
+        .collect();
+    let config = StreamConfig { ptime_ms, ..StreamConfig::default() };
+    let Some(mut player) =
+        (!digits.is_empty()).then(|| Stream::new(config, 0, Duration::ZERO).ok()).flatten()
+    else {
+        return Vec::new();
+    };
+    let play = player.play(script, Duration::ZERO);
+    let first = player.next_timestamp();
+    let mut now = Duration::ZERO;
+    let mut starts = Vec::new();
+    loop {
+        match player.next_rtp(now, play) {
+            RtpStep::Wait(until) => now = until,
+            RtpStep::Send(packet) => starts.extend(event_start(&packet.bytes)),
+            RtpStep::Withheld | RtpStep::Unwritable(_) => {}
+            RtpStep::Held | RtpStep::Done => break,
+        }
+    }
+    let after = starts.into_iter().map(|start| start.wrapping_sub(first.get()));
+    after.zip(digits).map(|(after, digit)| Planned { after, digit }).collect()
+}
+
+/// The timestamp of `packet`, where it is the first of an event: the only
+/// one marked (RFC 4733 §2.3).
+fn event_start(packet: &[u8]) -> Option<u32> {
+    let seen = Seen::read(packet)?;
+    let rtp = seen.rtp()?;
+    let first = rtp.marker && rtp.payload_type.get() == EVENT_PAYLOAD_TYPE;
+    first.then(|| rtp.timestamp.get())
 }
 
 /// The script as it is written, up to its instant `at_us` after the

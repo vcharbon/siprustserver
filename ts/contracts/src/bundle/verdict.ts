@@ -328,6 +328,12 @@ export const MediaEventLost = failure("media-event-lost", {
   heard: Schema.optionalKey(Schema.Int)
 })
 
+/** Leg `leg` heard the telephone event `digit`, one more than its case states were sent toward it. */
+export const MediaEventExtra = failure("media-event-extra", {
+  leg: Schema.String,
+  digit: Schema.Int
+})
+
 /** One thing that went wrong: the site and the evidence, under its own tag. */
 export const Failure = Schema.Union([
   PlanRefused,
@@ -369,7 +375,8 @@ export const Failure = Schema.Union([
   MediaHeard,
   MediaDiverted,
   MediaLeapt,
-  MediaEventLost
+  MediaEventLost,
+  MediaEventExtra
 ])
 export type Failure = typeof Failure.Type
 

@@ -52,6 +52,16 @@ fn played(run: &str, case: &Path, judge: &str) -> (Vec<Value>, Value) {
     played_from(40_000, run, case, judge)
 }
 
+/// `case`, its resource `sdp` ending with the line `line`, the one naming
+/// `without` left out where one is.
+fn restating(case: &Path, sdp: &str, line: &str, without: Option<&str>) {
+    let at = case.join("resources").join(sdp);
+    let text = std::fs::read_to_string(&at).expect("a description");
+    let kept = text.lines().filter(|line| without.is_none_or(|w| !line.contains(w)));
+    let stated: Vec<&str> = kept.chain([line]).filter(|line| !line.is_empty()).collect();
+    std::fs::write(&at, stated.join("\r\n") + "\r\n").expect("the description written");
+}
+
 /// [`played`], the endpoints' ports counted from `rtp_base`.
 fn played_from(rtp_base: u16, run: &str, case: &Path, judge: &str) -> (Vec<Value>, Value) {
     let out = scratch(&format!("timeline-{run}-{judge}"));
@@ -323,4 +333,194 @@ fn two_parties_behind_one_translator_leave_from_one_address_and_move_with_it() {
             .collect();
         assert_eq!(ips, ["192.0.2.61", "192.0.2.61"]);
     }
+}
+
+/// What a description the system sent kept from being said was owed all the
+/// same; what the party's own description closed is owed to no one.
+#[test]
+fn a_talk_the_system_s_description_keeps_silent_is_lost() {
+    let media = json!({ "streams": [
+        talk("A", ("s7", 20), 1000, 1, json!({})),
+        talk("B", ("s9", 20), 1000, 2, json!({})),
+    ] });
+    for judge in ["packets", "audio"] {
+        let dir = case(&format!("shut-{judge}"), &media, None, 1300);
+        restating(&dir, "answer.sdp", "a=inactive", None);
+        let (failures, media) = played("shut", &dir, judge);
+        assert_eq!(tags(&failures), ["media-lost"], "{failures:#?}");
+        assert_eq!(failures[0]["from_leg"], json!("A"));
+        assert_eq!(failures[0]["lost_ms"], json!(1000));
+        assert_eq!(counts(&media), [(0, 0); 2]);
+    }
+}
+
+#[test]
+fn a_talk_whose_payload_type_the_system_s_answer_leaves_out_is_lost() {
+    let media = json!({ "streams": [talk("A", ("s7", 20), 1000, 1, json!({}))] });
+    let dir = case("left-out", &media, None, 1300);
+    let answer = dir.join("resources/answer.sdp");
+    let text = std::fs::read_to_string(&answer).expect("the answer");
+    let left: Vec<String> = text
+        .lines()
+        .map(|line| match line.split_once(" RTP/AVP ") {
+            Some((port, _)) => format!("{port} RTP/AVP 8"),
+            None => line.to_string(),
+        })
+        .collect();
+    std::fs::write(&answer, left.join("\r\n") + "\r\n").expect("the answer written");
+    let (failures, _) = played("left-out", &dir, "packets");
+    assert_eq!(tags(&failures), ["media-lost"], "{failures:#?}");
+    assert_eq!(failures[0]["lost_ms"], json!(1000));
+}
+
+/// The first packets of a talk that goes on in a numbering are its own,
+/// lost on its path or overtaken there: none is the talk's before.
+#[test]
+fn a_talk_that_goes_on_owns_its_packets_whatever_its_path_did_to_the_first() {
+    let cell = |on: &Value, hops: Value| {
+        json!({
+            "streams": [
+                talk("B", ("s9", 20), 600, 2, json!({})),
+                talk("B", ("s9", 620), 600, 2, json!({ "continues": {}, "expect": on })),
+            ],
+            "legs": [{ "leg": "A", "sockets": [{ "name": "spare" }] }],
+            "paths": [{ "legs": ["B"], "hops": hops }]
+        })
+    };
+    let outage = json!([{
+        "kind": "outage", "start": { "step": "s9", "after_us": 600_000 }, "lasts_us": 60_000
+    }]);
+    let elsewhere = cell(&json!({ "heard": "all", "on": "spare" }), outage);
+    for (failures, media) in both("goes-on-lost", &elsewhere, None, 1500) {
+        assert_eq!(tags(&failures), ["media-lost"], "{failures:#?}");
+        assert_eq!(failures[0]["stream"], json!(1));
+        assert!(counts(&media)[1].0 >= 27, "{media:#}");
+    }
+    let jitter = json!([{ "kind": "delay", "by_us": 40_000, "jitter_us": 40_000 }]);
+    for (failures, media) in
+        both("goes-on-late", &cell(&json!({ "heard": "all" }), jitter), None, 1500)
+    {
+        assert_eq!(tags(&failures), [""; 0], "{failures:#?}");
+        assert_eq!(counts(&media), [(30, 30); 2]);
+    }
+}
+
+/// One numbering from the leg's own socket, to a further one and back: each
+/// talk goes on where the one before ended, wherever it left from.
+#[test]
+fn a_numbering_goes_on_across_the_sockets_it_leaves_from() {
+    let on = |socket: Option<&str>| match socket {
+        Some(socket) => json!({ "continues": {}, "socket": socket }),
+        None => json!({ "continues": {} }),
+    };
+    let mut streams = vec![talk("A", ("s7", 20), 800, 1, json!({}))];
+    for (nth, socket) in [Some("new"), None, Some("new")].into_iter().enumerate() {
+        let after_ms = 820 + 800 * u64::try_from(nth).expect("a count");
+        streams.push(talk("A", ("s7", after_ms), 800, 1, on(socket)));
+    }
+    let media = json!({
+        "streams": streams,
+        "legs": [
+            { "leg": "A", "sockets": [{ "name": "new" }] },
+            { "leg": "B", "clean_numbering": true }
+        ]
+    });
+    for (failures, media) in both("across", &media, None, 3600) {
+        assert_eq!(tags(&failures), [""; 0], "{failures:#?}");
+        assert_eq!(counts(&media), [(40, 40); 4]);
+    }
+}
+
+/// A clean numbering is told of a sequence number worth more than 500 ms of
+/// packets off its time, and of a leap made as the sender moved.
+#[test]
+fn a_clean_numbering_is_broken_by_a_short_leap_and_by_one_at_a_move() {
+    let cell = |play: &Value| {
+        json!({
+            "streams": [talk("A", ("s7", 20), 600, 1, json!({})), talk("A", ("s7", 620), 600, 1, play.clone())],
+            "legs": [
+                { "leg": "A", "sockets": [{ "name": "new" }] },
+                { "leg": "B", "clean_numbering": true }
+            ]
+        })
+    };
+    let moved = json!({ "socket": "new", "continues": { "timestamp_leap_us": 60_000_000 } });
+    for (nth, (play, leapt)) in [
+        (json!({ "continues": { "sequence_leap": 2000 } }), vec!["sequence"]),
+        (json!({ "continues": { "sequence_leap": -50 } }), vec!["sequence"]),
+        (json!({ "continues": { "sequence_leap": 20 } }), vec![]),
+        (moved, vec!["timestamp"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = case(&format!("short-{nth}"), &cell(&play), None, 1500);
+        let (failures, _) = played(&format!("short-{nth}"), &dir, "packets");
+        let fields: Vec<&str> = failures.iter().filter_map(|f| f["field"].as_str()).collect();
+        assert_eq!(fields, leapt, "{play}: {failures:#?}");
+        assert_eq!(failures.len(), leapt.len(), "{play}: {failures:#?}");
+    }
+}
+
+/// `talk` pressing each `(at_ms, digit)`.
+fn pressing(mut talk: Value, digits: &[(u64, u8)]) -> Value {
+    let event =
+        |(at_ms, digit): &(u64, u8)| json!({ "at_us": at_ms * 1000, "packets": 8, "digit": digit });
+    talk["telephone_events"] = digits.iter().map(event).collect();
+    talk
+}
+
+/// A digit its party's own path lost whole was never owed, and the next is
+/// held to the one heard.
+#[test]
+fn a_digit_lost_on_the_path_is_not_the_system_s() {
+    let pressed = pressing(talk("A", ("s7", 20), 1000, 1, json!({})), &[(200, 1), (600, 5)]);
+    let outage = json!([{
+        "kind": "outage", "start": { "step": "s7", "after_us": 150_000 }, "lasts_us": 300_000
+    }]);
+    let media = json!({ "streams": [pressed], "paths": [{ "legs": ["A"], "hops": outage }] });
+    for (failures, media) in both("digit-path", &media, None, 1300) {
+        assert_eq!(tags(&failures), [""; 0], "{failures:#?}");
+        assert_eq!(media["figures"]["streams"][0]["events"][0]["digit"], json!(5));
+    }
+}
+
+/// Digits pressed across two sockets are heard in the order pressed, and one
+/// the case says arrives elsewhere than it does is lost.
+#[test]
+fn digits_are_held_to_the_order_pressed_and_to_the_socket_stated() {
+    let pressed = |on: Option<&str>| {
+        let expect = on.map_or(json!({}), |on| json!({ "expect": { "heard": "all", "on": on } }));
+        json!({
+            "streams": [pressing(talk("B", ("s9", 20), 600, 2, expect), &[(200, 7)])],
+            "legs": [{ "leg": "A", "sockets": [{ "name": "spare" }] }]
+        })
+    };
+    let failed = |run: &str, media: &Value| {
+        let dir = case(run, media, None, 900);
+        played(run, &dir, "packets").0
+    };
+    assert_eq!(tags(&failed("digit-here", &pressed(None))), [""; 0]);
+    assert_eq!(
+        tags(&failed("digit-elsewhere", &pressed(Some("spare")))),
+        ["media-lost", "media-event-lost"]
+    );
+}
+
+/// A digit the system's description kept from being sent is lost, and so is
+/// one the talk after cut off.
+#[test]
+fn a_digit_stated_and_never_sent_is_lost() {
+    let one = pressing(talk("A", ("s7", 20), 1000, 1, json!({})), &[(200, 1)]);
+    let dir = case("digit-shut", &json!({ "streams": [one] }), None, 1300);
+    restating(&dir, "answer.sdp", "a=inactive", None);
+    let (failures, _) = played("digit-shut", &dir, "packets");
+    assert_eq!(tags(&failures), ["media-lost", "media-event-lost"], "{failures:#?}");
+    let cut = json!({ "streams": [
+        pressing(talk("A", ("s7", 20), 1000, 1, json!({})), &[(800, 1)]),
+        talk("A", ("s7", 420), 600, 2, json!({})),
+    ] });
+    let dir = case("digit-cut", &cut, None, 1300);
+    let (failures, _) = played("digit-cut", &dir, "packets");
+    assert_eq!(tags(&failures), ["media-event-lost"], "{failures:#?}");
 }

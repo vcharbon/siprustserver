@@ -1,25 +1,18 @@
 //! What an authored case expects of its media (§12.2), judged: how much of
-//! each stream its listener heard against what it may hear, each telephone
-//! event whose digit it states, the numbering of what a leg hears, and what
-//! reached a stranger. Each judges what a listener gets; none reads how the
-//! system made it. Pure.
-
-use std::collections::BTreeMap;
-use std::time::Duration;
+//! each stream its listener heard against what it may hear, the streams that
+//! never played, and what reached a stranger; its digits are in `digits`, the
+//! numbering of what a leg hears in `leaps`. Each judges what a listener
+//! gets; none reads how the system made it. Pure.
 
 use pivot_schema::bundle::Failure;
 use pivot_schema::media::Hears;
 use pivot_schema::PivotV3;
-use rtp_rules::{check, Formats, Kind, Options, Tolerance};
 use rtp_trace::MediaTrace;
 use scenario_harness::ListenerQuality;
 
 use super::director::LegRun;
 use super::figures::{Band, Figures, Peers, StreamFigures};
-
-/// How far a timestamp may stand from the time before it is a leap: what a
-/// receiver's buffer does not absorb.
-const LEAP: Duration = Duration::from_secs(1);
+use super::plan::Played;
 
 /// The bands of `s` where not all of it is to be heard: what its listener
 /// missed is no shortfall.
@@ -59,91 +52,54 @@ pub(super) fn diverted(
     runs: &[LegRun],
     quality: ListenerQuality,
 ) -> Vec<Failure> {
-    let strangers = runs.iter().flat_map(|run| {
-        run.further.iter().filter(|socket| socket.stranger).map(move |socket| (run, socket))
-    });
-    strangers
-        .filter_map(|(run, socket)| {
-            let taken =
-                |r: &&rtp_trace::MediaRecord| r.to == socket.local && r.seen.rtp().is_some();
-            let packets = trace.records().iter().filter(taken).count();
-            let packets = u64::try_from(packets).unwrap_or(u64::MAX);
-            let sent_ms = packets.saturating_mul(u64::from(run.plan.ptime_ms()));
-            (Band::of(sent_ms, quality) != Band::Normal).then(|| Failure::MediaDiverted {
+    let sent = |run: &LegRun| {
+        let ptime_ms = u64::from(run.plan.ptime_ms());
+        let failing =
+            move |packets: u64| Band::of(packets.saturating_mul(ptime_ms), quality) != Band::Normal;
+        let strangers = run.sent_strangers(trace).into_iter();
+        strangers
+            .filter(|(_, packets)| failing(*packets))
+            .map(|(socket, packets)| Failure::MediaDiverted {
                 leg: run.plan.leg.clone(),
-                socket: socket.name.clone(),
+                socket,
                 packets,
             })
-        })
-        .collect()
-}
-
-/// A failure for each field in which what the system sent a leg of `runs`
-/// that states clean numbering leapt under one SSRC: the media rules'
-/// timestamp and sequence rules, at the tolerance of a leap.
-pub(super) fn leapt(trace: &MediaTrace, runs: &[LegRun], formats: &Formats) -> Vec<Failure> {
-    if !runs.iter().any(|run| run.plan.clean_numbering) {
-        return Vec::new();
-    }
-    let interval_ms = u64::try_from(LEAP.as_millis()).unwrap_or(u64::MAX);
-    let tolerance = Tolerance { interval_ms, ..Tolerance::CAPTURE };
-    let options = Options { tolerance, formats: formats.clone(), ..Options::screen_capture() };
-    let report = check(trace, options);
-    let mut leaps: BTreeMap<(String, &str), (u64, String)> = BTreeMap::new();
-    for finding in report.findings() {
-        let field = match finding.kind {
-            Kind::TimestampStep => "timestamp",
-            Kind::SequenceJump => "sequence",
-            _ => continue,
-        };
-        let hears = |run: &&LegRun| run.hears_at(None).iter().any(|(_, at)| *at == finding.to);
-        let Some(run) = runs.iter().filter(|run| run.plan.clean_numbering).find(hears) else {
-            continue;
-        };
-        let leap =
-            leaps.entry((run.plan.leg.clone(), field)).or_insert_with(|| (0, finding.fact.clone()));
-        leap.0 = leap.0.saturating_add(finding.count);
-    }
-    let failure = |((leg, field), (count, first)): ((String, &str), (u64, String))| {
-        Failure::MediaLeapt { leg, field: field.to_string(), count, first }
+            .collect::<Vec<_>>()
     };
-    leaps.into_iter().map(failure).collect()
+    runs.iter().flat_map(sent).collect()
 }
 
-/// A failure for each telephone event whose digit `document` states and the
-/// stream's listener did not hear: the events sent toward a leg and those
-/// it heard are paired in order, whatever their source.
-pub(super) fn digits_lost(
+/// A failure for each stream an authored case states is to be heard that its
+/// leg's endpoint never played, whatever the reason, where it would have
+/// lasted past `quality`'s failing threshold.
+pub(super) fn unplayed(
     figures: &Figures,
     runs: &[LegRun],
     peers: &Peers,
     document: &PivotV3,
+    quality: ListenerQuality,
 ) -> Vec<Failure> {
     let streams = document.media.as_ref().map(|m| m.streams.as_slice()).unwrap_or_default();
-    let mut ranks: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut lost = Vec::new();
-    for s in figures.streams.iter().filter(|s| s.expected == Hears::All) {
-        let only_peer = || peers.get(&s.from_leg).and_then(|legs| legs.first().cloned());
-        let Some(to) = s.to_leg.clone().or_else(only_peer) else { continue };
-        let Some(listener) = runs.iter().find(|run| run.plan.leg == to) else { continue };
-        let heard = listener.events_heard();
-        let stated = streams.get(s.stream).map(|m| m.telephone_events.as_slice());
-        let rank = ranks.entry(listener.plan.leg.as_str()).or_default();
-        for event in 0..s.events.len() {
-            let heard_as = heard.get(*rank).map(|e| e.event);
-            *rank = rank.saturating_add(1);
-            let digit = stated.and_then(|events| events.get(event)).and_then(|e| e.digit);
-            let Some(digit) = digit.filter(|digit| heard_as != Some(*digit)) else { continue };
-            lost.push(Failure::MediaEventLost {
-                stream: s.stream,
-                from_leg: s.from_leg.clone(),
-                event,
-                digit,
-                heard: heard_as,
-            });
-        }
-    }
-    lost
+    let listened = |leg: &str| peers.get(leg).is_some_and(|legs| !legs.is_empty());
+    let legs = figures.legs.iter().filter(|leg| listened(&leg.leg));
+    let unplayed = legs.flat_map(|leg| leg.unplayed.iter().map(move |(index, _)| (leg, *index)));
+    unplayed
+        .filter_map(|(leg, index)| {
+            let stream = streams.get(index)?;
+            let expect = stream.play.as_ref()?.expect.as_ref();
+            let played = runs.iter().flat_map(|run| &run.plan.plays).find(|p| p.index == index);
+            let lost_ms = played.map_or(stream.span_us / 1000, Played::lasts_ms);
+            let owed = expect.is_none_or(|expect| expect.heard == Hears::All);
+            (owed && Band::of(lost_ms, quality) == Band::Failing).then(|| Failure::MediaLost {
+                stream: index,
+                from_leg: leg.leg.clone(),
+                to_leg: None,
+                at_start: true,
+                lost_ms,
+                fails_past_ms: u64::try_from(quality.fails_past.as_millis()).unwrap_or(u64::MAX),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

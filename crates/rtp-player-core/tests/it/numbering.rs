@@ -36,6 +36,17 @@ fn a_leap_moves_the_timestamp_and_the_sequence_under_the_same_ssrc() {
 }
 
 #[test]
+fn the_next_timestamp_is_the_one_the_script_s_first_packet_carries() {
+    let mut s = stream();
+    on(&mut s, Script::new().then(frames(2)), Duration::ZERO);
+    let leap = Verb::Leap { ticks: 480_000, numbers: 0 };
+    let play = s.play_on(Script::new().then(leap).then(frames(1)), ms(47));
+    let next = s.next_timestamp().get();
+    let packets: Vec<Rtp> = run(&mut s, play, ms(47)).iter().map(Rtp::of).collect();
+    assert_eq!(packets[0].timestamp, next);
+}
+
+#[test]
 fn a_leap_goes_backwards() {
     let script = Script::new()
         .then(frames(1))

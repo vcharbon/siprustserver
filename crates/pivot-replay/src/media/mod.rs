@@ -18,7 +18,8 @@
 //!   heard, the cut at the start and the loss after it, banded, the
 //!   longest run lost and the payload types sent; `events`: the telephone
 //!   events each stream sent and each leg heard; pure.
-//! - `expected`: what an authored case expects of them; pure.
+//! - `expected`: what an authored case expects of them; `digits` the digits
+//!   it states, `leaps` the numbering a leg hears; pure.
 //! - `path`: the network between a party and the system, around its sockets.
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
 //!   and the cell's media lines; `said` puts its figures in words, and
@@ -40,12 +41,14 @@ mod audio;
 mod bind;
 mod book;
 pub mod dialog;
+mod digits;
 pub mod director;
 pub mod events;
 mod expected;
 pub mod figures;
 pub mod fold;
 pub mod keep;
+mod leaps;
 mod listening;
 mod outcome;
 pub mod path;

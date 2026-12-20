@@ -14,7 +14,7 @@ use super::fold::Start;
 /// The RTP packets `run`'s endpoint sent for each of its starts, in the
 /// starts' order: for a play, the records of its socket and of the source its packets carry
 /// ([`play_sources`]), in the order sent; a source given to several plays is
-/// the first's, but from the packet each that goes on in it began with.
+/// the first's, but for what each that goes on in it sent ([`owner_of`]).
 /// None for any other start.
 pub(crate) fn sent_records<'t>(trace: &'t MediaTrace, run: &LegRun) -> Vec<Vec<&'t MediaRecord>> {
     let mut of_start: Vec<Vec<&MediaRecord>> = run.starts.iter().map(|_| Vec::new()).collect();
@@ -40,21 +40,20 @@ pub(crate) fn sent_records<'t>(trace: &'t MediaTrace, run: &LegRun) -> Vec<Vec<&
         for (record, ssrc) in &sent {
             by_source.entry(*ssrc).or_default().push(record);
         }
-        let mut owner: BTreeMap<u32, usize> = BTreeMap::new();
+        let mut playing: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
         for ((nth, start), ssrc) in here.iter().zip(&starts).zip(sources) {
             let Some(ssrc) = ssrc else { continue };
-            let took = match owner.get(&ssrc) {
-                None => by_source.remove(&ssrc).unwrap_or_default(),
-                Some(before) => {
-                    let held = of_start.get_mut(*before);
-                    held.map(|held| gone_on(held, run, start.index())).unwrap_or_default()
-                }
-            };
-            if !took.is_empty() {
-                owner.insert(ssrc, *nth);
+            let plays = playing.entry(ssrc).or_default();
+            if plays.is_empty() || goes_on(start.index()) {
+                plays.push(*nth);
             }
-            if let Some(slot) = of_start.get_mut(*nth) {
-                *slot = took;
+        }
+        for (ssrc, plays) in playing {
+            for record in by_source.remove(&ssrc).unwrap_or_default() {
+                let owner = owner_of(record, &plays, run);
+                if let Some(slot) = owner.and_then(|nth| of_start.get_mut(nth)) {
+                    slot.push(record);
+                }
             }
         }
     }
@@ -79,20 +78,24 @@ fn in_sequence(sent: Vec<&MediaRecord>) -> Vec<&MediaRecord> {
     by_place.into_values().collect()
 }
 
-/// The packets of `held`, an earlier play's, that stream `index` of `run`
-/// sent, which goes on in its numbering: from the one it began with. None
-/// where it does not go on.
-fn gone_on<'t>(
-    held: &mut Vec<&'t MediaRecord>,
-    run: &LegRun,
-    index: usize,
-) -> Vec<&'t MediaRecord> {
-    let goes_on = run.plan.plays.iter().any(|p| p.index == index && p.continues());
-    let Some(begun) = run.begun.get(&index).filter(|_| goes_on) else { return Vec::new() };
-    let began = |record: &&MediaRecord| {
-        record.at_ms >= begun.at_ms && numbered(record).is_some_and(|n| n.1 == begun.seq)
+/// Which of `plays`, the starts of `run` that share `record`'s numbering one
+/// after another, sent it: of those it counts on from, the one that had it
+/// due nearest the instant it left, the latest of two as near. A path may
+/// have lost the packet a play began with, or let its packets overtake one
+/// another.
+fn owner_of(record: &MediaRecord, plays: &[usize], run: &LegRun) -> Option<usize> {
+    let first = plays.first().copied();
+    let Some((_, seq, _)) = numbered(record).filter(|_| plays.len() > 1) else { return first };
+    let off_ms = |nth: &usize| {
+        let index = run.starts.get(*nth)?.index();
+        let begun = run.begun.get(&index)?;
+        let ptime_ms = run.plan.plays.iter().find(|p| p.index == index)?.ptime_ms;
+        let after = u64::try_from(seq.wrapping_sub(begun.seq).cast_signed()).ok()?;
+        let due_ms = begun.at_ms.saturating_add(after.saturating_mul(u64::from(ptime_ms)));
+        Some((record.at_ms.abs_diff(due_ms), *nth))
     };
-    held.iter().position(began).map(|at| held.split_off(at)).unwrap_or_default()
+    let nearest = plays.iter().rev().filter_map(off_ms).min_by_key(|(off_ms, _)| *off_ms);
+    nearest.map(|(_, nth)| nth).or(first)
 }
 
 /// The source each of `starts`, one socket's, sent from, off the socket's

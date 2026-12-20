@@ -104,9 +104,15 @@ pub(super) fn stream(s: &StreamFigures) -> String {
         )
     };
     let unheard = if s.unheard { ", unheard: its listener heard none of it" } else { "" };
-    let withheld = match s.withheld {
-        0 => String::new(),
-        n => format!("; {n} packet(s) withheld while its leg's direction was closed, owed to none"),
+    let withheld = match (s.withheld, s.shut_ms) {
+        (0, _) => String::new(),
+        (n, 0) => {
+            format!("; {n} packet(s) withheld while its leg's direction was closed, owed to none")
+        }
+        (n, shut_ms) => format!(
+            "; {n} packet(s) withheld while its leg's direction was closed, {shut_ms} ms of them \
+             missed: the system's description alone closed it"
+        ),
     };
     format!(
         "stream {}{payload}, {route}: {} sent, {} counted, {} heard; missed at the start {} ms \
@@ -142,6 +148,9 @@ pub(super) fn leg(leg: &LegFigures) -> String {
             "; its address translator kept out {} datagram(s) the system sent it",
             leg.kept_out
         ));
+    }
+    for (socket, packets) in &leg.strangers {
+        said.push_str(&format!("; the system sent its stranger {socket:?} {packets} packet(s)"));
     }
     for (index, why) in &leg.unplayed {
         said.push_str(&format!("; stream {index} not played: {why}"));
@@ -186,7 +195,7 @@ pub(super) fn passed(figures: &Figures) -> String {
     } else {
         let owed = || streams.iter().filter(|s| s.expected == Hears::All);
         let worst_start = owed().map(StreamFigures::start_ms).max().unwrap_or(0);
-        let worst_loss = owed().map(|s| s.lost_ms).max().unwrap_or(0);
+        let worst_loss = owed().map(StreamFigures::missed_ms).max().unwrap_or(0);
         format!(
             "{} stream(s) judged; the most missed at a start {worst_start} ms, the worst loss \
              after it {worst_loss} ms",
@@ -200,7 +209,7 @@ pub(super) fn passed(figures: &Figures) -> String {
             unplayed.len()
         ));
     }
-    let withheld: u64 = streams.iter().map(|s| s.withheld).sum();
+    let withheld: u64 = streams.iter().filter(|s| s.shut_ms == 0).map(|s| s.withheld).sum();
     if withheld > 0 {
         said.push_str(&format!(
             "; {withheld} packet(s) withheld while a direction was closed, owed to no one"
@@ -215,7 +224,7 @@ pub(super) fn passed(figures: &Figures) -> String {
             ));
         }
         if s.lost == Band::Degraded {
-            said.push_str(&format!("; degraded: stream {} lost {} ms", s.stream, s.lost_ms));
+            said.push_str(&format!("; degraded: stream {} lost {} ms", s.stream, s.missed_ms()));
         }
     }
     said

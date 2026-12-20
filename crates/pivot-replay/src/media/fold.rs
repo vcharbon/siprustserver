@@ -69,6 +69,9 @@ pub struct LegFold {
     remote: Option<StatedStream>,
     /// Whether the leg's descriptions let the endpoint send.
     sending: bool,
+    /// Each time the system's description alone kept the endpoint from
+    /// sending, the last going on where it has no end.
+    shut: Vec<(u64, Option<u64>)>,
     /// The offer a request on the leg made, not answered with a final yet.
     offer: Option<Offer>,
 }
@@ -114,6 +117,7 @@ impl LegFold {
             local: None,
             remote: None,
             sending: true,
+            shut: Vec::new(),
             offer: None,
         }
     }
@@ -130,6 +134,12 @@ impl LegFold {
     /// Its streams, in the order they started or ended.
     pub fn starts(&self) -> &[Start] {
         &self.starts
+    }
+
+    /// Each time the system's description alone kept the endpoint from
+    /// sending: from when, and until when where it ended.
+    pub fn shut(&self) -> &[(u64, Option<u64>)] {
+        &self.shut
     }
 
     /// The instant the leg's dialog ended at, `None` while it goes on.
@@ -174,7 +184,7 @@ impl LegFold {
                 Dir::Out => self.local = Some(stream),
             }
         }
-        self.redirect(&mut acts);
+        self.redirect(now_ms, &mut acts);
         if self.refused_ms.is_none() {
             acts.extend(self.start_waiting(now_ms));
         }
@@ -284,7 +294,14 @@ impl LegFold {
 
     /// The direction the leg's descriptions now state, the player told
     /// where it changed.
-    fn redirect(&mut self, acts: &mut Vec<Act>) {
+    fn redirect(&mut self, now_ms: u64, acts: &mut Vec<Act>) {
+        let shut = self.shut_by_system();
+        match self.shut.last_mut() {
+            Some((_, until @ None)) if !shut => *until = Some(now_ms),
+            Some((_, None)) => {}
+            _ if shut => self.shut.push((now_ms, None)),
+            _ => {}
+        }
         let sending = self.direction_open();
         if sending != self.sending {
             self.sending = sending;
@@ -297,17 +314,26 @@ impl LegFold {
     /// received an offer and sent no answer yet does not send (RFC 3264
     /// §6).
     fn direction_open(&self) -> bool {
-        if self.local.is_none() && self.remote.is_some() {
-            return false;
-        }
+        self.party_sends() && self.system_receives()
+    }
+
+    /// Whether the system's description alone closes the direction.
+    fn shut_by_system(&self) -> bool {
+        self.party_sends() && !self.system_receives()
+    }
+
+    fn party_sends(&self) -> bool {
         let sends = |s: &StatedStream| {
             matches!(s.direction, SdpDirection::SendRecv | SdpDirection::SendOnly)
         };
-        let receives = |s: &StatedStream| {
+        self.local.as_ref().map_or(self.remote.is_none(), sends)
+    }
+
+    fn system_receives(&self) -> bool {
+        self.remote.as_ref().is_none_or(|s| {
             s.rtp.is_some()
                 && matches!(s.direction, SdpDirection::SendRecv | SdpDirection::RecvOnly)
-        };
-        self.local.as_ref().is_none_or(sends) && self.remote.as_ref().is_none_or(receives)
+        })
     }
 
     /// Whether the leg's latest descriptions, the system's and, where it

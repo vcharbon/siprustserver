@@ -244,6 +244,9 @@ pub enum Failure {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         heard: Option<u8>,
     },
+    /// Leg `leg` heard the telephone event `digit`, one more than its case
+    /// states were sent toward it.
+    MediaEventExtra { leg: String, digit: u8 },
 }
 
 impl Failure {
@@ -434,6 +437,9 @@ impl std::fmt::Display for Failure {
                     Some(other) => format!("was heard as digit {other}"),
                 }
             ),
+            Failure::MediaEventExtra { leg, digit } => {
+                write!(f, "leg {leg} heard the digit {digit}, which no one sent it")
+            }
         }
     }
 }

@@ -178,7 +178,7 @@ fn judged_stream(
     let played_ms: Vec<u64> = counted.iter().filter_map(|(_, at)| at.map(ms_of)).collect();
     let cut_ms = ms(cut);
     let start_ms = s.waited_ms.saturating_add(cut_ms);
-    let unheard = s.listened && heard_count == 0 && start_ms > 0;
+    let unheard = s.listened && heard_count == 0 && start_ms.saturating_add(s.shut_ms) > 0;
     let cut_band = Band::of(start_ms, quality);
     let lost_ms = ms(lost);
     StreamFigures {
@@ -189,7 +189,7 @@ fn judged_stream(
         cut: if unheard { cut_band.max(Band::Degraded) } else { cut_band },
         unheard,
         lost_ms,
-        lost: Band::of(lost_ms, quality),
+        lost: Band::of(lost_ms.saturating_add(s.shut_ms), quality),
         longest_lost_ms: ms(longest_lost),
         first_heard_ms: played_ms.iter().min().map(|at| at.saturating_sub(due_ms)),
         last_heard_ms: played_ms.iter().max().map(|at| at.saturating_sub(due_ms)),
@@ -227,7 +227,7 @@ fn paired_in_order(figures: &mut Figures, runs: &[LegRun]) {
     let mut toward: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for stream in &mut figures.streams {
         let Some(to) = stream.to_leg.clone() else { continue };
-        let heard = reported(&to).map_or(0, |run| run.events_heard().len());
+        let heard = reported(&to).map_or(0, |run| run.events_heard(None).len());
         let rank = ranks.entry(to.clone()).or_default();
         for event in &mut stream.events {
             event.heard_packets = if *rank < heard { event.packets } else { 0 };
@@ -238,7 +238,7 @@ fn paired_in_order(figures: &mut Figures, runs: &[LegRun]) {
     for leg in &mut figures.legs {
         let Some(run) = reported(&leg.leg) else { continue };
         let sent = toward.get(&leg.leg).map(Vec::as_slice).unwrap_or_default();
-        leg.heard_events = events::heard_in_order(&run.events_heard(), sent);
+        leg.heard_events = events::heard_in_order(&run.events_heard(None), sent);
     }
 }
 

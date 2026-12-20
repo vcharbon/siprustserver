@@ -321,6 +321,11 @@
       "from_leg": "A",
       "heard": 1,
       "stream": 0
+    },
+    {
+      "digit": 5,
+      "failure": "media-event-extra",
+      "leg": "B"
     }
   ],
   "lane": "upstream-fake",

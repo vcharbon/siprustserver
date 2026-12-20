@@ -70,6 +70,9 @@ pub struct LegRun {
     pub heard_events: Vec<HeardEvent>,
     /// The sockets its party holds beside `local`.
     pub further: Vec<SocketRun>,
+    /// Each time the system's description alone kept its endpoint from
+    /// sending ([`LegFold::shut`]).
+    pub shut: Vec<(u64, Option<u64>)>,
     /// Where each stream that played began, by index.
     pub begun: BTreeMap<usize, Begun>,
     /// The public addresses its path moved `local` to.
@@ -196,7 +199,11 @@ impl Leg {
         } else {
             player.play(whole, to)
         };
-        let begun = Begun { at_ms: now_ms, seq: player.numbering().next_seq().get() };
+        let begun = Begun {
+            at_ms: now_ms,
+            seq: player.numbering().next_seq().get(),
+            timestamp: player.next_timestamp(),
+        };
         fold.played(index, player.ssrc());
         self.begun.lock().unwrap_or_else(PoisonError::into_inner).insert(index, begun);
         self.plays.lock().unwrap_or_else(PoisonError::into_inner).push((index, play));
@@ -407,6 +414,7 @@ impl Director {
                 local: leg.local,
                 stated: fold.stated().to_vec(),
                 starts,
+                shut: fold.shut().to_vec(),
                 ended_ms,
                 tape,
                 heard_events,

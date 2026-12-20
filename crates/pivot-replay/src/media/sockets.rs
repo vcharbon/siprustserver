@@ -4,11 +4,14 @@
 //! on. A stranger's socket is no party's: what reaches it, its party never
 //! heard.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use media_harness::player::{HeardEvent, Tape};
+use rtp_trace::{MediaRecord, MediaTrace};
 
 use super::director::LegRun;
+use super::fold::Start;
 use super::path::Rebound;
 use super::plan::{LegPlan, Played};
 
@@ -24,12 +27,13 @@ pub struct SocketRun {
     pub rebound: Vec<Rebound>,
 }
 
-/// Where a play began: the recording's instant, and the sequence number its
-/// player was to send next.
+/// Where a play began: the recording's instant, and the sequence number and
+/// the timestamp its player was to send next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Begun {
     pub at_ms: u64,
     pub seq: u16,
+    pub timestamp: u32,
 }
 
 impl LegPlan {
@@ -129,6 +133,29 @@ impl LegRun {
         self.places().filter(|place| !place.stranger).flat_map(of).collect()
     }
 
+    /// The RTP packets the system sent each stranger's socket it sent any.
+    pub(crate) fn sent_strangers(&self, trace: &MediaTrace) -> BTreeMap<String, u64> {
+        let strangers = self.further.iter().filter(|socket| socket.stranger);
+        let taken = |socket: &SocketRun| {
+            let to = |r: &&MediaRecord| r.to == socket.local && r.seen.rtp().is_some();
+            u64::try_from(trace.records().iter().filter(to).count()).unwrap_or(u64::MAX)
+        };
+        let counted = strangers.map(|socket| (socket.name.clone(), taken(socket)));
+        counted.filter(|(_, packets)| *packets > 0).collect()
+    }
+
+    /// The recording's instant the play of stream `index` was over at: where
+    /// a later stream replaced it, or its leg's media ended.
+    pub(crate) fn play_ended_ms(&self, index: usize) -> u64 {
+        let replaced = self.starts.iter().find_map(|start| match start {
+            Start::Played { replaced: Some(before), due_ms, waited_ms, .. } if *before == index => {
+                Some(due_ms.saturating_add(*waited_ms))
+            }
+            _ => None,
+        });
+        replaced.map_or(self.ended_ms, |at_ms| at_ms.min(self.ended_ms))
+    }
+
     /// The name of the socket stream `index` leaves from.
     pub(crate) fn socket_of(&self, index: usize) -> Option<&str> {
         self.plan.plays.iter().find(|played| played.index == index).and_then(Played::socket)
@@ -150,9 +177,15 @@ impl LegRun {
         merged
     }
 
-    /// The telephone events its party heard, the own socket's first.
-    pub(crate) fn events_heard(&self) -> Vec<HeardEvent> {
-        let further = self.parties().flat_map(|socket| &socket.heard_events);
-        self.heard_events.iter().chain(further).cloned().collect()
+    /// The telephone events its party heard on the sockets
+    /// [`hears_at`](Self::hears_at) names for `on`, in the order they came:
+    /// every player of a cell counts from one instant.
+    pub(crate) fn events_heard(&self, on: Option<&str>) -> Vec<HeardEvent> {
+        let own = on.is_none().then_some(&self.heard_events).into_iter().flatten();
+        let parties = self.parties().filter(|s| on.is_none_or(|on| s.name == on));
+        let further = parties.flat_map(|socket| &socket.heard_events);
+        let mut heard: Vec<HeardEvent> = own.chain(further).copied().collect();
+        heard.sort_by_key(|event| event.at);
+        heard
     }
 }

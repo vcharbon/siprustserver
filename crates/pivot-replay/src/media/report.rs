@@ -30,10 +30,12 @@ use scenario_harness::ListenerQuality;
 use serde::{Deserialize, Serialize};
 
 use super::audio::{self, Heard};
+use super::digits;
 use super::director::LegRun;
 use super::expected;
 use super::figures::{figures, peers, Band, Figures, StreamFigures};
 use super::keep::AudioKept;
+use super::leaps;
 use super::said;
 use super::summary::{summary, MediaSummary};
 use super::voice::Voice;
@@ -165,8 +167,9 @@ pub fn judge(
         .chain(unaccounted)
         .chain(against)
         .chain(expected::diverted(trace, runs, quality))
-        .chain(expected::leapt(trace, runs, &formats))
-        .chain(expected::digits_lost(&figures, runs, &peers, document))
+        .chain(expected::unplayed(&figures, runs, &peers, document, quality))
+        .chain(leaps::leapt(trace, runs, &formats, quality))
+        .chain(digits::misheard(&figures, runs, &peers, document))
         .collect();
     let media = MediaReport {
         mode,
@@ -198,7 +201,7 @@ pub fn judge(
 /// and none where its model could not verify it.
 fn failures_of(stream: &StreamFigures, quality: ListenerQuality) -> Vec<Finding> {
     let fails_past_ms = u64::try_from(quality.fails_past.as_millis()).unwrap_or(u64::MAX);
-    [(true, stream.start_ms(), stream.cut), (false, stream.lost_ms, stream.lost)]
+    [(true, stream.start_ms(), stream.cut), (false, stream.missed_ms(), stream.lost)]
         .into_iter()
         .filter(|_| stream.listened && stream.unverified.is_none())
         .filter(|(_, _, band)| *band == Band::Failing)
@@ -366,6 +369,7 @@ pub fn is_media(failure: &Finding) -> bool {
             | Finding::MediaDiverted { .. }
             | Finding::MediaLeapt { .. }
             | Finding::MediaEventLost { .. }
+            | Finding::MediaEventExtra { .. }
     )
 }
 

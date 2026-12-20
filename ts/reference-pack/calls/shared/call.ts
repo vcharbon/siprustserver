@@ -141,13 +141,13 @@ const literal = (text: string): string => text.replace(/[\\^$.|?*+()[\]{}]/g, "\
 const holdsLine = (line: string): Check => ({ field: "body", op: "regex", value: `(?m)^${literal(line)}\\r?$` })
 
 /** The checks that a relayed description states what `relayed` names (RFC 3264 §5.1, RFC 4733 §7.1.1). */
-const checksOf = (relayed: Relayed): ReadonlyArray<Check> => [
+export const checksOf = (relayed: Relayed): ReadonlyArray<Check> => [
   ...(relayed.direction === undefined ? [] : [holdsLine(`a=${relayed.direction}`)]),
   ...(relayed.events === true ? [holdsLine(EVENTS_BOUND)] : [])
 ]
 
 /** `checks` as an expect's option, none where empty. */
-const checking = (checks: ReadonlyArray<Check>): { checks?: ReadonlyArray<Check> } => (checks.length === 0 ? {} : { checks })
+export const checking = (checks: ReadonlyArray<Check>): { checks?: ReadonlyArray<Check> } => (checks.length === 0 ? {} : { checks })
 
 /** The steps a call opens with: the caller's INVITE with its offer, the system's 100 recorded, the INVITE reaching the called party. */
 export interface Dialled {

@@ -849,11 +849,12 @@ Each of these is judged whatever the model and fails the cell on its `media` lin
 
 | failure | when |
 |---|---|
-| `media-lost` | a stream to be heard was not, in the bands of §12.1; what arrived on another socket than `on` is lost |
+| `media-lost` | a stream to be heard was not, in the bands of §12.1; what arrived on another socket than `on` is lost, and so is what the system's description alone kept from being sent, and a stream never played |
 | `media-heard` | a stream to be heard by no one was, for more than 500 ms |
 | `media-diverted` | the system sent a stranger's socket more than 200 ms of audio |
-| `media-leapt` | under `clean_numbering`, a timestamp leapt by more than 1 s, or a sequence number, under one SSRC |
-| `media-event-lost` | a digit sent was not heard as that digit |
+| `media-leapt` | under `clean_numbering`, a timestamp stands more than 1 s off the time, or a sequence number more than 500 ms of packets off it, under one SSRC, whatever addresses it came from and went to |
+| `media-event-lost` | a digit stated was not heard as that digit, in the order pressed and on the socket `on` names; one its path lost whole is not owed, one never sent is lost |
+| `media-event-extra` | a leg heard a digit beyond those stated toward it, in a case whose every event states its digit |
 
 The kit that writes these from a call's story is `ts/reference-pack/calls/shared/media/kit.ts`.
 Limits: one codec a leg, so no case changes payload type in mid call; a telephone event is cut

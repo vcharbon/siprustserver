@@ -21,6 +21,8 @@ import {
   type CaseMedia,
   type CasePath,
   cellOf,
+  checking,
+  checksOf,
   Descriptions,
   type Direction,
   dial,
@@ -30,6 +32,7 @@ import {
   type Party,
   type Placed,
   provisional,
+  type Relayed,
   reoffer,
   streamOf
 } from "../call.ts"
@@ -146,6 +149,13 @@ export interface Stated {
   readonly socket?: string
 }
 
+/**
+ * The direction a description carrying `stated` on must state: one that is not `sendrecv`, which a
+ * description need not write (RFC 4566 §6). One that closes a direction the parties left open shows
+ * in what is not heard.
+ */
+const closed = ({ direction }: Stated): Relayed => (direction === undefined || direction === "sendrecv" ? {} : { direction })
+
 /** What a cell states beside its call. */
 export interface MediaCell {
   readonly title: string
@@ -207,11 +217,14 @@ export class MediaCall {
     const cseq = this.invites[by]
     const offer = this.describe(by, offers)
     if (this.system.reinvites === "relayed") {
-      return reoffer(this.flow, at, cseq, offer, this.describe(by === "A" ? "B" : "A", answers), { offer: {}, answer: {} }, by).answered
+      return reoffer(this.flow, at, cseq, offer, this.describe(by === "A" ? "B" : "A", answers), { offer: closed(offers), answer: closed(answers) }, by).answered
     }
     const reinvite = this.flow.send(by, { method: "INVITE", headers: [...CAPABILITIES], body: offer }, { from: at.from, ms: at.ms })
     this.flow.expect(by, { status: 100, reason: "Trying", "cseq-method": "INVITE", cseq }, { from: reinvite, auto: true })
-    const answered = this.flow.expect(by, { status: 200, reason: "OK", "cseq-method": "INVITE", body: { mode: "sdp-present" } }, { from: reinvite })
+    const answered = this.flow.expect(by, { status: 200, reason: "OK", "cseq-method": "INVITE", body: { mode: "sdp-present" } }, {
+      from: reinvite,
+      ...checking(checksOf(closed(answers)))
+    })
     this.flow.send(by, { method: "ACK", cseq }, { from: answered, auto: true })
     return answered
   }

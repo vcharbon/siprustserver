@@ -1,5 +1,7 @@
 use super::*;
 
+use std::time::Duration;
+
 use media_harness::player::{Codec, HeardEvent};
 use rtp_trace::{Fate, Seen};
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
@@ -105,6 +107,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             heard_events: Vec::new(),
             further: Vec::new(),
             begun: Default::default(),
+            shut: Vec::new(),
             rebound: Vec::new(),
         },
         LegRun {
@@ -118,6 +121,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             heard_events: Vec::new(),
             further: Vec::new(),
             begun: Default::default(),
+            shut: Vec::new(),
             rebound: Vec::new(),
         },
     ]
@@ -410,7 +414,13 @@ fn an_event_sent_in_eight_packets_states_the_five_heard_and_the_digit_its_script
     let s = &figures.streams[0];
     assert_eq!(
         s.events,
-        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 5, digit: Some(1) }]
+        [SentEvent {
+            after_due_ms: 200,
+            packets: 8,
+            heard_packets: 5,
+            nth: Some(0),
+            digit: Some(1)
+        }]
     );
     assert_eq!(s.payload_types, [0, 101], "PCMU, then the event's");
     assert_eq!((s.sent, s.heard, s.lost_ms, s.longest_lost_ms), (20, 17, 60, 20));
@@ -424,7 +434,13 @@ fn an_event_s_packets_heard_are_those_sent_before_its_listener_s_media_ended() {
     let s = &figures.streams[0];
     assert_eq!(
         s.events,
-        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 4, digit: Some(1) }],
+        [SentEvent {
+            after_due_ms: 200,
+            packets: 8,
+            heard_packets: 4,
+            nth: Some(0),
+            digit: Some(1)
+        }],
         "sent at 200 to 340 ms, all relayed; Bob's media ended at 260 ms"
     );
     assert_eq!((s.counted, s.heard), (14, 14));
@@ -436,14 +452,21 @@ fn an_event_the_script_did_not_play_states_no_digit() {
     let s = &figures.streams[0];
     assert_eq!(
         s.events,
-        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 8, digit: None }]
+        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 8, nth: None, digit: None }]
     );
 }
 
 /// The event of code `event` that a listener heard from source `ssrc`, its
 /// end arrived where `ended`.
 pub(crate) fn heard_code(ssrc: u32, event: u8, ended: bool) -> HeardEvent {
-    HeardEvent { ssrc: rtp_wire::Ssrc::new(ssrc), event, volume: 10, duration: 800, ended }
+    HeardEvent {
+        ssrc: rtp_wire::Ssrc::new(ssrc),
+        event,
+        volume: 10,
+        at: Duration::ZERO,
+        duration: 800,
+        ended,
+    }
 }
 
 /// `runs` with leg `leg`'s endpoint having heard `heard`, as the director
@@ -571,7 +594,13 @@ fn a_play_is_the_source_its_packets_carry_where_it_cut_the_play_before_mid_event
     assert_eq!((second.sent, second.heard), (15, 15), "0xB's packets are stream 1's");
     assert_eq!(
         second.events,
-        [SentEvent { after_due_ms: 170, packets: 8, heard_packets: 8, digit: Some(1) }]
+        [SentEvent {
+            after_due_ms: 170,
+            packets: 8,
+            heard_packets: 8,
+            nth: Some(0),
+            digit: Some(1)
+        }]
     );
     assert_eq!((figures.streams[0].sent, figures.streams[0].events.len()), (17, 1));
     assert_eq!(

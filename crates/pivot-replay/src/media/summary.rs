@@ -42,7 +42,7 @@ pub fn summary(figures: &Figures) -> Option<MediaSummary> {
     let worst = |of: fn(&StreamFigures) -> u64| listened.iter().copied().map(of).max();
     Some(MediaSummary {
         worst_start_ms: worst(StreamFigures::start_ms)?,
-        worst_lost_ms: worst(|s| s.lost_ms)?,
+        worst_lost_ms: worst(StreamFigures::missed_ms)?,
         band: listened.iter().map(|s| s.cut.max(s.lost)).max()?,
         streams: u64::try_from(listened.len()).unwrap_or(u64::MAX),
         unheard: u64::try_from(listened.iter().filter(|s| s.unheard).count()).unwrap_or(u64::MAX),
