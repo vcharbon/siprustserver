@@ -16,5 +16,11 @@ title   = "two calls through FreeSWITCH"
 sources = ["./cases.ts"]
 lanes   = ["freeswitch"]
 
+# The media matrix (media-matrix.ts): four of its cells fail on FreeSWITCH, as README.md states.
+[campaign.foreign-system-media]
+title   = "the media matrix through FreeSWITCH"
+sources = ["./media-matrix.ts"]
+lanes   = ["freeswitch"]
+
 [modules]
 lanes = "./lanes"

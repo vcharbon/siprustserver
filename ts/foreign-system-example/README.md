@@ -11,6 +11,7 @@ it.
 |---|---|---|
 | the lane | `lanes/freeswitch.toml` | a lane in the short form (ADR-0060 appendix §11): FreeSWITCH at `127.0.0.1:5380` for both sides, media through it, the callers on loopback at ports the OS places, the called endpoint at the fixed `127.0.0.1:5382`, the cells at once by the dialled number, its media judged by audio, no runner part |
 | the cases | `cases.ts` | two basic calls written with the reference pack's call kit (`../reference-pack/calls/shared/call.ts`): INVITE with an offer, 180 with no description, 200 with the answer, ACK, 600 ms of synthetic PCMU each way, BYE; Alice hangs up the call to `5550101`, the called party the call to `5550102` |
+| the media matrix | `media-matrix.ts` | the reference pack's 36 media cases for a system that answers a re-INVITE itself, on `5550201` to `5550299`, the campaign `foreign-system-media`; [four of them fail](#the-media-matrix) |
 | the collector | `collectors/container-log/`, `parts/container.schema.json`, `targets/container/freeswitch.toml` | a batch collector of the pack's own: what docker logged of the container over each call's time window, attached to the cell as a `log`; informative, it adds no verdict line |
 | the system | `freeswitch/conf/freeswitch.xml`, `freeswitch/container` | FreeSWITCH's whole configuration, hand-written, and the script that brings its container up and down |
 
@@ -27,18 +28,18 @@ check off (it asks an event socket this configuration does not load).
 The configuration loads four modules (the log, SIP, the XML dialplan, the bridge) and one SIP
 profile, `example`:
 
-- SIP and RTP on `127.0.0.1`, SIP at port 5380 (UDP and TCP), RTP on ports 30000 to 30039,
+- SIP and RTP on `127.0.0.1`, SIP at port 5380 (UDP and TCP), RTP on ports 30000 to 30199,
   below the range the OS places ports in;
 - no authentication, no registration, no presence: any caller reaching the address is served;
-- PCMU alone, both ways, with telephone events (`dtmf-type` `none`) and comfort noise
-  (`suppress-cng`) set off: its descriptions offer payload type 0 alone, as the cases' do;
-- session timers and reliable provisionals (`enable-timer`, `enable-100rel`) set off: its
-  INVITE supports neither (`Supported: path, replaces`), so it asks for no refresh and no PRACK
-  the cases would have to answer;
+- PCMU alone, both ways, with telephone events as RFC 4733 states them (`dtmf-type` `rfc2833`)
+  and comfort noise set off (`suppress-cng`);
+- session timers set off (`enable-timer`), so it asks for no refresh the cases would have to
+  answer, and reliable provisionals on (`enable-100rel`), which only a case whose endpoints use
+  them sees;
 - every SIP message it sends and receives in its log (`sip-trace`, which logs at the `console`
   level, so the log's map takes `console` beside the others), which goes to standard output, so
   to `docker logs` and to each cell's log;
-- a dialplan with one extension: the dialled number `5550101` or `5550102` is bridged to
+- a dialplan with one extension: a dialled number `55501xx` or `55502xx` is bridged to
   `sip:<number>@127.0.0.1:5382`, the lane's called address. No other number matches it.
 
 What it sends that a case handles: a 100 Trying to each INVITE, which the kit records on the
@@ -131,3 +132,17 @@ appendix §11): each listener's packets go through a playout receiver, and the a
 the audio played out. On this lane each direction is heard from its first frame, with 28 of its
 30 frames played out: 40 ms lost, inside the 200 ms the judgement takes as normal, and each cell
 passes its `media` line.
+
+## The media matrix
+
+`siprig-campaign run --campaign foreign-system-media` plays `media-matrix.ts`: sources and
+numberings that change, ports that move, digits, early media, strangers, lossy and translated
+paths, each stated as a timeline (`docs/PCAP2TEST_PIVOT_V3.md` §12.2, §12.3). Four cells fail, and stay failed: each
+names a behaviour of FreeSWITCH, in this configuration, that its case rules out.
+
+| cell | what fails it | what FreeSWITCH does |
+|---|---|---|
+| a new source in mid call, clean numbering | `media-leapt` | it sends under one SSRC of its own for the whole call and lets the new source's timestamps through under it, where RFC 3550 §5.1 has one SSRC's timestamp follow one clock |
+| a stranger before the party | `media-lost`, `media-heard`, `media-diverted` | it takes the first source that reaches its port as the party: the stranger is heard, and is sent the other party's audio |
+| behind a filtering translator that rebinds | `media-lost` both ways | it learns a party's address at the start of the call only, so a public port that changes later is not followed |
+| two reliable early dialogs talking at once | `expect-timed-out` | it relays the first fork's 183 and not the second's |

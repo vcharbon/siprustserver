@@ -823,6 +823,63 @@ for it plays one PCMU stream each way.
   callee on the right, a control on each stream's start row plays it alone, a cursor follows
   the playback, and a row clicked while it plays moves it there.
 
+### 12.2 A party's media stated by hand — AUTHORED ONLY
+
+A case written by hand states each talk of a party as one stream of `media.streams`, in order, and
+under `play` what no capture shows (`crates/pivot-schema/src/media/authored.rs`, refused on a
+captured case: `media/authored-only`). What is played, what it crosses (§12.3) and what must be
+heard are stated apart.
+
+| field of `play` | what it states |
+|---|---|
+| `socket` | the socket it leaves from, one `legs[].sockets` names; the leg's own where absent |
+| `beside` | it plays beside what the leg's other sockets play, where it would replace it |
+| `continues` | it goes on in the numbering of the leg's latest stream of the same `ssrc`, the timestamp following the time, less `timestamp_leap_us` and `sequence_leap`; a numbering of its own where absent |
+| `marker` | its first packet's marker bit, whatever its talkspurt asks |
+| `expect` | `heard`: `all` (the default), `nothing`, or `any` (shown, never judged); `on`: the socket of its listener it must arrive on |
+
+`media.legs[]` states what belongs to a leg: `sockets`, each with a name and, for a `stranger`, no
+place in the call (no description states it, it ignores what the leg negotiated, and it must be
+sent nothing); and `clean_numbering`, that what the system sends the leg never leaps under one
+SSRC. A telephone event states its `digit`. A description names a further socket by its body
+resource's `socket`: the interpreter writes that socket's port into `m=`, which is how a
+re-INVITE moves a party.
+
+Each of these is judged whatever the model, in the bands of §12.1, and fails the cell on its
+`media` line:
+
+| failure | when |
+|---|---|
+| `media-lost` | a stream to be heard was not, its socket's `on` counted: what arrived elsewhere is lost |
+| `media-heard` | a stream to be heard by no one was, past the band |
+| `media-diverted` | the system sent packets to a stranger's socket, past the band |
+| `media-leapt` | under `clean_numbering`, a timestamp or a sequence number leapt under one SSRC |
+| `media-event-lost` | a digit sent was not heard as that digit |
+
+The kit that writes these from a call's story is `ts/reference-pack/calls/shared/media/kit.ts`.
+Limits: one codec a leg, so no case changes payload type in mid call; a telephone event is cut
+where the stream after it goes on in its numbering; in the packets model two sockets saying one
+SSRC at once are not told apart.
+
+### 12.3 The network between a party and the system — AUTHORED ONLY
+
+`paths[]` (`crates/pivot-schema/src/path.rs`) puts an ordered chain of `hops` between the parties
+of `legs` and the system, for their RTP and RTCP; their signalling crosses none of it.
+
+| hop | what it does |
+|---|---|
+| `nat` | an address translator: each party's descriptions state its `private` address, where nothing listens, and its media leaves from one public address, the same for every leg of the path. `filtered` lets in only whom the party sent to; each of `rebinds` moves every socket to a new public port |
+| `loss` | `percent` of the packets lost, in runs of `burst` |
+| `outage` | every packet lost from `start` for `lasts_us` |
+| `delay` | each packet held for `by_us` and up to `jitter_us` more, so one may overtake another |
+| `duplicate` | `percent` of the packets sent twice |
+
+- All but `nat` act on what the party sends. The draws are seeded by the case: a run repeats.
+- The recording stands between the path and the system. What a path lost was never owed, so only
+  what the system loses fails a cell. What it sent that the translator kept out is counted apart
+  (`kept_out` in `media.json`) and is not heard.
+- A new impairment is one more kind of hop: neither the streams nor the judgement know of it.
+
 ## 13. Validation
 
 Three layers: the formatter (`pivot-schema fmt --check`, §2.1), the exported schema the TS mirror
