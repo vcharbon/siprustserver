@@ -182,9 +182,10 @@ async fn an_unkeyed_in_dialog_request_for_an_ended_dialog_draws_481() {
     let _ = s.finish().await;
 }
 
-/// An untagged request naming no call: a BYE draws 481 (RFC 3261 §15.1.2),
-/// a method this node does not serve draws 405 with its `Allow` (§8.2.1), and
-/// both carry a To-tag this node minted (§8.2.6.2).
+/// An untagged request naming no call: a BYE or a MESSAGE, methods this node
+/// serves in a dialog only, draws 481 (RFC 3261 §15.1.2), a method this node
+/// does not serve draws 405 with its `Allow` (§8.2.1), and each carries a
+/// To-tag this node minted (§8.2.6.2).
 #[tokio::test(start_paused = true)]
 async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_tag() {
     let s = B2buaScene::new("b2bua-unroutable-untagged").await;
@@ -211,13 +212,24 @@ async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_t
     let msgs = responses_to(&s.h, &s.alice, "MESSAGE", Duration::from_millis(1000)).await;
     assert_eq!(
         msgs.iter().map(SipResponse::status).collect::<Vec<_>>(),
+        vec![481],
+        "a method the node serves in a dialog names no dialog here (RFC 3261 §12.2.2)"
+    );
+    assert!(msgs[0].to().tag().is_some(), "a response to an untagged request carries a To-tag");
+    send_raw(&s.alice, s.b2bua.addr, "PUBLISH", &ids.remote_target, &ids, None, 5, "publish").await;
+    let publishes = responses_to(&s.h, &s.alice, "PUBLISH", Duration::from_millis(1000)).await;
+    assert_eq!(
+        publishes.iter().map(SipResponse::status).collect::<Vec<_>>(),
         vec![405],
         "a method outside the node's Allow is refused 405 (RFC 3261 §8.2.1)"
     );
-    assert!(msgs[0].to().tag().is_some(), "a response to an untagged request carries a To-tag");
-    let allow = b2bua_harness::stated_by_response(&msgs[0], "Allow")
+    assert!(
+        publishes[0].to().tag().is_some(),
+        "a response to an untagged request carries a To-tag"
+    );
+    let allow = b2bua_harness::stated_by_response(&publishes[0], "Allow")
         .expect("a 405 states the methods the node allows (RFC 3261 §21.4.6)");
-    assert!(allow.contains("INVITE") && !allow.contains("MESSAGE"), "Allow: {allow}");
+    assert!(allow.contains("MESSAGE") && !allow.contains("PUBLISH"), "Allow: {allow}");
     send_raw(&s.alice, s.b2bua.addr, "FROB", &ids.remote_target, &ids, None, 4, "frob").await;
     let frobs = responses_to(&s.h, &s.alice, "FROB", Duration::from_millis(1000)).await;
     assert_eq!(
@@ -241,7 +253,8 @@ async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_t
 
     let m = s.b2bua.metrics();
     assert_eq!(m.unroutable_refused_of("BYE", 481), 1, "the keyed BYE was routable");
-    assert_eq!(m.unroutable_refused_of("MESSAGE", 405), 1);
+    assert_eq!(m.unroutable_refused_of("MESSAGE", 481), 1);
+    assert_eq!(m.unroutable_refused_of("PUBLISH", 405), 1);
     assert_eq!(
         m.unroutable_refused_of("FROB", 405),
         1,

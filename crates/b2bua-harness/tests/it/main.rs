@@ -304,6 +304,7 @@ mod sdp_restated_answer_m_lines;
 mod sdp_session_continuity;
 mod sdp_unread_offer;
 mod second_final_refused;
+mod served_advertisement;
 mod served_after_the_call;
 mod service_admission_set;
 mod service_http;

@@ -250,6 +250,21 @@ async fn an_info_requiring_timer_is_refused_420() {
     c.hang_up().await;
 }
 
+/// `replaces` names an extension this stack withholds (RFC 3891: the relay
+/// drops the `Replaces` header), so a request requiring it is refused 420
+/// naming it, from either side.
+#[tokio::test(start_paused = true)]
+async fn an_info_requiring_replaces_is_refused_420() {
+    for (name, side) in
+        [("require-replaces-info", Side::Caller), ("require-replaces-info-callee", Side::Callee)]
+    {
+        let mut c = Confirmed::new(name).await;
+        let listed = c.refused(side, InDialogMethod::Info, "replaces", false).await;
+        assert_eq!(listed, ["replaces"], "the 420 names the withheld extension");
+        c.hang_up().await;
+    }
+}
+
 /// An UPDATE requiring `timer` (RFC 4028 §7.1) is a requirement the stack
 /// relays end to end: it reaches the peer with its `Require`, and the peer's
 /// answer comes back.
