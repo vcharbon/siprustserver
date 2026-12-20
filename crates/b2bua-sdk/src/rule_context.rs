@@ -115,10 +115,22 @@ impl<'a> RuleContext<'a> {
     /// the SAME resolver as the executor's relay path
     /// ([`call::helpers::resolve_relay_peer`]), so match and action never
     /// disagree. Exposed on the context (usable from [`Match::filter`]) so a
-    /// service rule can own failover-pending policy; the CORE default is the
-    /// `update-peer-unavailable` local 491.
+    /// service rule can own failover-pending policy; the CORE defaults are
+    /// the local 200 of `offerless-update-answered-locally` and the local 491
+    /// of `update-peer-unavailable`.
     pub fn peer_relay_ready(&self) -> bool {
         call::helpers::relay_peer_dialog_ready(
+            self.call.0,
+            self.source_leg_id,
+            self.request_dialog_id(),
+        )
+    }
+    /// Whether a request this stack sent on the current request's dialog,
+    /// relayed or its own, awaits its final
+    /// ([`call::helpers::sent_request_pending`]): a 491 to the request names
+    /// it (RFC 3261 §21.4.27).
+    pub fn sent_request_pending(&self) -> bool {
+        call::helpers::sent_request_pending(
             self.call.0,
             self.source_leg_id,
             self.request_dialog_id(),

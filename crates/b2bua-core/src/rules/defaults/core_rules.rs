@@ -218,48 +218,9 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
             Match::request().method("INVITE").filter(|ctx| ctx.invite_glare()),
             |ctx| ok(vec![RuleAction::RefuseGlare { refusal: ctx.glare_refusal() }]),
         ),
-        // UPDATE glare (RFC 3311 §5.2, `RuleContext::update_refusal`): 500 over
-        // the sender's UPDATE awaiting its final, whatever the body; an offer
-        // draws 500 over the sender's open INVITE offer and 491 over this
-        // stack's (`open_offer`). Refused, it is never relayed. It outranks the
-        // 491 of an unready peer.
-        rule(
-            "update-glare",
-            &["relay-update", "update-peer-unavailable"],
-            Match::request().method("UPDATE").filter(|ctx| ctx.update_refusal().is_some()),
-            |ctx| {
-                let refusal = ctx.update_refusal()?;
-                ok(vec![RuleAction::RefuseGlare { refusal }])
-            },
-        ),
-        // In-dialog UPDATE while the peer side is NOT in a relayable state:
-        // no peer leg, the peer leg terminated by a failure whose
-        // `/call/failure` reroute is still pending, or a replacement leg that
-        // holds no dialog yet. `relay-update` would either be silently
-        // dropped by the relay machinery (no target dialog) or fired into
-        // a dead dialog, leaving the requester to time out. Answer **491
-        // Request Pending** locally instead (RFC 5407 §3.1 glare treatment —
-        // the spec-expected "retry later" during a pending failover; the
-        // requester re-UPDATEs once the reroute settles). The condition rides
-        // `RuleContext::peer_relay_ready` — the same resolver the relay
-        // executor uses — and is part of the rule vocabulary, so a
-        // SERVICE_LAYER rule can out-rank this CORE default and own the policy
-        // (park, alternate code, …). A legitimate early-dialog UPDATE
-        // (RFC 3311 §5.1 — an early peer dialog) stays relayable and
-        // never matches here.
-        rule(
-            "update-peer-unavailable",
-            &["relay-update"],
-            Match::request().method("UPDATE").filter(|ctx| !ctx.peer_relay_ready()),
-            |_ctx| {
-                ok(vec![RuleAction::Respond {
-                    status: 491,
-                    reason: "Request Pending".into(),
-                    body: vec![],
-                    content_type: None,
-                }])
-            },
-        ),
+        super::update_answers::update_glare(),
+        super::update_answers::update_peer_unavailable(),
+        super::update_answers::offerless_update_answered_locally(),
         super::reinvite_cancel::resolve_cancelled_reinvite_response(),
         // Relay a re-INVITE response (1xx/2xx/3xx+) back to the originator. The
         // source dialog carries a pending-relay snapshot for the response CSeq

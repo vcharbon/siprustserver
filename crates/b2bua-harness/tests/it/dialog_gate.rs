@@ -139,8 +139,9 @@ async fn an_early_callee_request_under_an_unknown_from_tag_is_refused_481() {
 
 /// Between two attempts of a reroute the caller's early dialog fronts a
 /// callee dialog the rejection ended and the next attempt has none yet: her
-/// INFO is answered 500 with `Retry-After` (RFC 3261 §14.2), her UPDATE 491
-/// (RFC 3311 §5.2); the call goes on and the second attempt answers.
+/// INFO is answered 500 with `Retry-After` (RFC 3261 §14.2), her offerless
+/// UPDATE 200, a target refresh crossing no offer (RFC 3311 §5.2); the call
+/// goes on and the second attempt answers.
 #[tokio::test(start_paused = true)]
 async fn a_caller_request_between_reroute_attempts_is_told_to_retry() {
     let h = Harness::with_transit_delay("dialog-gate-between-reroute-attempts", 1);
@@ -178,7 +179,7 @@ async fn a_caller_request_between_reroute_attempts_is_told_to_retry() {
 
     let info = call.send_request(InDialogMethod::Info).send().await.expect(500).await;
     assert_retry_later(&info, "an INFO with no callee dialog to carry it");
-    call.send_request(InDialogMethod::Update).send().await.expect(491).await;
+    call.send_request(InDialogMethod::Update).send().await.expect(200).await;
     h.advance(Duration::from_millis(100)).await;
     assert!(bob2.try_receive_tolerating("INFO", &[]).await.is_none(), "nothing crossed");
 

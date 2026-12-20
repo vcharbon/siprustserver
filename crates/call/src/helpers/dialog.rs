@@ -218,6 +218,15 @@ pub fn peer_update_pending(call: &Call, source_leg_id: &str, source: Option<&Dia
         .is_some_and(|(_, d)| d.requests.iter().any(|p| p.is_relay() && p.method == "UPDATE"))
 }
 
+/// Whether a request this side sent on `source_leg_id`'s dialog `source`,
+/// relayed or its own, awaits its final: the dialog holds a request of the
+/// UAS's pending, which a 491 to its peer's request names (RFC 3261
+/// §21.4.27).
+pub fn sent_request_pending(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
+    named_dialog(call, source_leg_id, source)
+        .is_some_and(|d| invite_awaits_final(d) || d.requests.iter().any(RequestRecord::is_sent))
+}
+
 /// Whether an UPDATE or a PRACK this side sent on `dialog`, relayed or its
 /// own, carried an offer and awaits its final: an offer of this side's that
 /// the peer has not answered (RFC 3311 §5.2).

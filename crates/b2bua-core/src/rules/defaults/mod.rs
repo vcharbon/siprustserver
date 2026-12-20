@@ -20,6 +20,8 @@
 //! - `route_fold` — the shared route-shaped-payload parser + parity actions
 //!   both async route folds (`call-failure-result`, `call-release-result`)
 //!   apply identically.
+//! - `update_answers` — the UPDATEs answered here rather than relayed: glare,
+//!   and no relayable peer dialog.
 //!
 //! The 18x-policy and transfer rule families do NOT live here — see
 //! `rules::relay_first_18x`, `rules::promote_pem`, `rules::refer_transfer`.
@@ -36,6 +38,7 @@ mod reinvite_cancel;
 mod request_timeouts;
 mod route_fold;
 mod straggler;
+mod update_answers;
 
 pub use compose::{default_rules, default_rules_with, ComposeOptions};
 pub(crate) use core_rules::{still_owed_bare_ack, unacked_2xx_give_up_actions};

@@ -1,7 +1,9 @@
 //! A caller request whose peer dialog this stack's BYE is ending (a service
 //! released the callee mid-call): the caller's own dialog lives, so she is
 //! told to retry (500 with `Retry-After`, RFC 3261 §14.2), never 481, which
-//! would end her dialog (§12.2.1.2); an UPDATE keeps its 491 (RFC 3311 §5.2).
+//! would end her dialog (§12.2.1.2); her offerless UPDATE, crossing no offer
+//! and no request of this stack's on her dialog, is answered 200 (RFC 3311
+//! §5.2).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,7 +93,7 @@ async fn a_caller_request_toward_a_peer_dialog_being_ended_is_told_to_retry() {
         stated_by_response(&info, "Retry-After").is_some_and(|v| v.trim() == "1"),
         "the 500 states Retry-After: 1"
     );
-    dialog.send_request(InDialogMethod::Update).send().await.expect(491).await;
+    dialog.send_request(InDialogMethod::Update).send().await.expect(200).await;
     h.advance(Duration::from_millis(100)).await;
     assert!(bob.try_receive_tolerating("INFO", &[]).await.is_none(), "nothing crossed");
 
