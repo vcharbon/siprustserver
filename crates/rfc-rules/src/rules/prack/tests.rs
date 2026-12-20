@@ -171,7 +171,7 @@ fn obs(msgs: &[Msg], closed: bool) -> Observation {
             *at = (*at).max(m.at_us);
         }
     }
-    Observation { last_us, endpoint_last_us, closed }
+    Observation { last_us, endpoint_last_us, closed, own_socket: None }
 }
 
 // ── the §3 negotiation half ─────────────────────────────────────────────

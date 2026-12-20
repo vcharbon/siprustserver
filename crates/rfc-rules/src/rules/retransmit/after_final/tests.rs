@@ -66,7 +66,9 @@ fn ack_of_2xx(at_ms: u64) -> Msg {
     Msg { cseq: 1, cseq_method: "ACK".to_string(), ..request(at_ms, "ACK", "z9hG4bKa") }
 }
 
-fn eval(msgs: &[Msg]) -> Vec<Finding> {
+/// The findings over `msgs` as recorded at `own_socket`: an endpoint's own
+/// socket, or `None` for a capture's tap.
+fn eval_at(msgs: &[Msg], own_socket: Option<&str>) -> Vec<Finding> {
     let mut endpoint_last_us: BTreeMap<String, u64> = BTreeMap::new();
     let mut last_us = 0;
     for m in msgs {
@@ -76,8 +78,23 @@ fn eval(msgs: &[Msg]) -> Vec<Finding> {
             *at = (*at).max(m.at_us);
         }
     }
-    let obs = Observation { last_us, endpoint_last_us, closed: true };
+    let own_socket = own_socket.map(str::to_string);
+    let obs = Observation { last_us, endpoint_last_us, closed: true, own_socket };
     RequestCopyAfterFinal.eval(&WireView { msgs, obs: &obs })
+}
+
+/// The findings over `msgs` as the UAC's own socket recorded them.
+fn eval(msgs: &[Msg]) -> Vec<Finding> {
+    eval_at(msgs, Some(UAC))
+}
+
+/// The single finding of a stream recorded at `own_socket`, charged to the
+/// UAC.
+fn decision_at(msgs: &[Msg], own_socket: Option<&str>) -> Decision {
+    let found = eval_at(msgs, own_socket);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].emitter, UAC);
+    found[0].decision.clone()
 }
 
 /// The single finding, charged to `emitter`.
@@ -135,6 +152,69 @@ fn a_later_request_of_the_sender_shows_the_final_processed() {
     ];
     let c = violated(&msgs);
     assert_eq!((c.processed_by.as_str(), c.processed_msg), ("a later request of its own", Some(2)));
+}
+
+/// A capture's tap is not the UAC's socket: the 200 it saw pass may never
+/// have reached the UAC, whose copy 2 s later is then a legitimate Timer E
+/// re-send.
+#[test]
+fn a_non_invite_copy_on_a_capture_is_undecidable() {
+    let bye = "z9hG4bKb";
+    let msgs = [request(0, "BYE", bye), answer(500, 200, "BYE", bye), copy(2_500, "BYE", bye)];
+    assert!(matches!(decision_at(&msgs, None), Decision::Undecidable(_)));
+}
+
+/// The same copy, recorded at the UAC's own socket, which took the 200.
+#[test]
+fn a_non_invite_copy_on_the_uacs_own_socket_is_charged() {
+    let bye = "z9hG4bKb";
+    let msgs = [request(0, "BYE", bye), answer(500, 200, "BYE", bye), copy(2_500, "BYE", bye)];
+    let c = match decision_at(&msgs, Some(UAC)) {
+        Decision::Violated(Evidence::RequestCopiedAfterFinal(c)) => c,
+        other => panic!("expected a copy after the final, got {other:?}"),
+    };
+    assert_eq!((c.processed_by.as_str(), c.copied_since_final_us), ("T1 elapsed", 2_000 * MS));
+}
+
+/// The UAS's socket times the copy at its arrival and the 200 at its
+/// departure: it witnesses no receipt of the final by the UAC.
+#[test]
+fn a_non_invite_copy_on_the_uass_socket_is_undecidable() {
+    let bye = "z9hG4bKb";
+    let msgs = [request(0, "BYE", bye), answer(500, 200, "BYE", bye), copy(2_500, "BYE", bye)];
+    assert!(matches!(decision_at(&msgs, Some(UAS)), Decision::Undecidable(_)));
+}
+
+/// A later request of the UAC's own does not show, at a tap, that the final
+/// had reached it.
+#[test]
+fn a_later_request_on_a_capture_shows_nothing() {
+    let (update, info) = ("z9hG4bKu", "z9hG4bKn");
+    let msgs = [
+        request(0, "UPDATE", update),
+        answer(100, 200, "UPDATE", update),
+        Msg { cseq: 3, ..request(110, "INFO", info) },
+        copy(120, "UPDATE", update),
+    ];
+    let found: Vec<Finding> = eval_at(&msgs, None).into_iter().filter(|f| f.cseq == 2).collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(matches!(found[0].decision, Decision::Undecidable(_)), "{found:?}");
+}
+
+/// The UAC's ACK of the final is its own proof of receipt, at any vantage.
+#[test]
+fn an_invite_copy_after_its_ack_is_charged_on_a_capture() {
+    let msgs = [
+        invite(0),
+        invite_final(100, 486),
+        ack_on_branch(101),
+        Msg { repeat: true, ..invite(2_000) },
+    ];
+    let c = match decision_at(&msgs, None) {
+        Decision::Violated(Evidence::RequestCopiedAfterFinal(c)) => c,
+        other => panic!("expected a copy after the final, got {other:?}"),
+    };
+    assert_eq!((c.processed_by.as_str(), c.processed_msg), ("its ACK of the final", Some(2)));
 }
 
 /// A repeat, an ACK, or a request sent before the final shows nothing about

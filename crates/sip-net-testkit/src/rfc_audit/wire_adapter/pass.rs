@@ -85,7 +85,7 @@ impl<'e> AuditPass<'e> {
             bind_views(self.visible.iter())
                 .into_iter()
                 .map(|view| {
-                    let obs = observation(&view.msgs);
+                    let obs = observation(&view.msgs, Some(&view.bind));
                     (view, obs)
                 })
                 .collect()
@@ -105,7 +105,7 @@ impl<'e> AuditPass<'e> {
             )
             .into_iter()
             .map(|view| {
-                let obs = observation(&view.msgs);
+                let obs = observation(&view.msgs, Some(&view.bind));
                 (view, obs)
             })
             .collect()
@@ -127,7 +127,7 @@ impl<'e> AuditPass<'e> {
                 .map(|v| {
                     let members = joined.get(&v.bind)?;
                     let view = party_view::merged(v, members, &own);
-                    let obs = observation(&view.msgs);
+                    let obs = observation(&view.msgs, None);
                     Some((view, obs))
                 })
                 .collect()
@@ -150,7 +150,7 @@ impl<'e> AuditPass<'e> {
             built("whole_call");
             let own: Vec<&BindView> = self.views().iter().map(|(v, _)| v).collect();
             let view = party_view::whole(LaneKey::default(), &own);
-            let obs = observation(&view.msgs);
+            let obs = observation(&view.msgs, None);
             (view, obs)
         });
         (view, obs)

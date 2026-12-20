@@ -4,7 +4,7 @@
 //!
 //! Observation policy lives here, not in the rules: the capture is an OPEN
 //! observation (`closed: false` — the recording span, not the harness, bounds
-//! the evidence), and every rule of the [`RfcRule::WIRE`](super::RfcRule::WIRE) contract — all of
+//! the evidence) recorded at no endpoint's own socket, and every rule of the [`RfcRule::WIRE`](super::RfcRule::WIRE) contract — all of
 //! them — is run. On a leg whose opening request extraction set aside
 //! (`opening_request_set_aside`) only the rules that judge one message alone
 //! run: the others would judge a dialog or transaction without its request.
@@ -21,6 +21,7 @@ pub(super) fn detect(at: &Site<'_>, out: &mut Scan) {
         last_us: at.span.last_us,
         endpoint_last_us: at.span.endpoint_last_us.clone(),
         closed: false,
+        own_socket: None,
     };
     let view = WireView { msgs: &msgs, obs: &obs };
     let partial = at.leg.opening_request_set_aside;

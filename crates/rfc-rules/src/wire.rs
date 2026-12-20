@@ -140,9 +140,20 @@ pub struct Observation {
     /// End-of-stream is end-of-world: nothing was left in flight when the
     /// observation stopped, so absence needs no window.
     pub closed: bool,
+    /// The endpoint whose own socket recorded this stream: a live bind's
+    /// view. `None` on a capture, whose tap is no endpoint's socket, and on a
+    /// view merged from several binds. Only at that endpoint does the stream
+    /// witness what it took and the order it took and sent in; elsewhere a
+    /// message seen reaching it may still be in flight or lost.
+    pub own_socket: Option<Endpoint>,
 }
 
 impl Observation {
+    /// Whether this stream was recorded at `endpoint`'s own socket.
+    pub fn recorded_at(&self, endpoint: &str) -> bool {
+        self.own_socket.as_deref() == Some(endpoint)
+    }
+
     /// The last time the observation carried `endpoint`'s own traffic, or 0
     /// where it never names it.
     pub fn last_seen(&self, endpoint: &str) -> u64 {

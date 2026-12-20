@@ -65,7 +65,7 @@ fn run(msgs: &[Msg]) -> Vec<Finding> {
         }
     }
     let last_us = msgs.iter().map(|m| m.at_us).max().unwrap_or(0);
-    let obs = Observation { last_us, endpoint_last_us, closed: true };
+    let obs = Observation { last_us, endpoint_last_us, closed: true, own_socket: None };
     SessionExpiresAtLeastMinSe.eval(&WireView { msgs, obs: &obs })
 }
 

@@ -65,7 +65,7 @@ fn obs(msgs: &[Msg], closed: bool) -> Observation {
             *at = (*at).max(m.at_us);
         }
     }
-    Observation { last_us, endpoint_last_us, closed }
+    Observation { last_us, endpoint_last_us, closed, own_socket: None }
 }
 
 /// An un-ACKed 2xx followed 10 ms later by end-of-stream: an OPEN

@@ -63,7 +63,7 @@ fn eval(msgs: &[Msg]) -> Vec<Finding> {
             *at = (*at).max(m.at_us);
         }
     }
-    let obs = Observation { last_us, endpoint_last_us, closed: true };
+    let obs = Observation { last_us, endpoint_last_us, closed: true, own_socket: None };
     Uas2xxRetransmittedUntilAck.eval(&WireView { msgs, obs: &obs })
 }
 

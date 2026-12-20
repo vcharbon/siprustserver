@@ -212,9 +212,11 @@ fn body_of(m: &SipMessage) -> &[u8] {
     }
 }
 
-/// The CLOSED observation over one bind's stream.
-pub(super) fn observation(msgs: &[Msg]) -> Observation {
-    let mut obs = Observation { closed: true, ..Observation::default() };
+/// The CLOSED observation over a stream: one bind's, recorded at its own
+/// socket `own_socket`, or one merged from several binds (`None`).
+pub(super) fn observation(msgs: &[Msg], own_socket: Option<&LaneKey>) -> Observation {
+    let own_socket = own_socket.cloned();
+    let mut obs = Observation { closed: true, own_socket, ..Observation::default() };
     for m in msgs {
         obs.last_us = obs.last_us.max(m.at_us);
         for ep in [&m.src, &m.dst] {

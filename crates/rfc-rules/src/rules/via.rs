@@ -227,7 +227,7 @@ mod tests {
                 *at = (*at).max(m.at_us);
             }
         }
-        Observation { last_us, endpoint_last_us, closed: true }
+        Observation { last_us, endpoint_last_us, closed: true, own_socket: None }
     }
 
     fn eval(msgs: &[Msg]) -> Vec<Finding> {
