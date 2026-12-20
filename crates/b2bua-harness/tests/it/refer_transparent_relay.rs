@@ -23,6 +23,9 @@
 //!   5. `a_relayed_notify_short_of_rfc_3515_charges_its_writer_alone` — the
 //!      relay passes on a NOTIFY whose form breaks RFC 3515 and RFC 6665: the
 //!      audit charges the party that wrote it, never the relay.
+//!   6. `a_relayed_notify_names_the_refer_its_receiver_sent` — a NOTIFY's
+//!      `id` names the REFER of the dialog it rides, so the relay restates it
+//!      as the CSeq the transferor gave its own REFER.
 
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::agent::ServerTxn;
@@ -173,6 +176,67 @@ async fn refer_relays_transparently_when_the_route_activates_nothing() {
 
     let _ = h.finish().await;
     b2bua_harness::settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+}
+
+/// A NOTIFY naming its subscription by `id` (RFC 3515 §2.4.6) names the
+/// REFER of the dialog it rides: the CSeq the relayed REFER left with toward
+/// Alice. Relayed to Bob, it names the REFER Bob sent, by the CSeq Bob gave
+/// it, so Bob's subscription is the one it reports (RFC 6665 §4.1.3).
+#[tokio::test(start_paused = true)]
+async fn a_relayed_notify_names_the_refer_its_receiver_sent() {
+    let h = Harness::new("refer-relayed-notify-id");
+    let alice = h.agent("alice", "127.0.0.1:5780").await;
+    let bob = h.agent("bob", "127.0.0.1:5790").await;
+    let b2bua =
+        B2buaSut::route_all_to("127.0.0.1", 5790).start(&h, "b2bua", "127.0.0.1:5791").await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut bob_uas = bob.receive("INVITE").await;
+    bob_uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut alice_dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let mut bob_dialog = bob_uas.dialog();
+
+    let mut refer = bob_dialog
+        .send_request(InDialogMethod::Refer)
+        .with_header("Refer-To", REFER_TO_CHARLIE)
+        .send()
+        .await;
+    let bob_refer_cseq = bob_dialog.local_cseq();
+    let mut alice_refer = alice.receive("REFER").await;
+    let alice_refer_cseq = alice_refer.request().cseq().seq();
+    assert_ne!(bob_refer_cseq, alice_refer_cseq, "each dialog numbers its own requests");
+    alice_refer.respond(202, "Accepted").await;
+    refer.expect(202).await;
+
+    for (state, frag) in [
+        ("active;expires=60", "SIP/2.0 100 Trying\r\n"),
+        ("terminated;reason=noresource", "SIP/2.0 200 OK\r\n"),
+    ] {
+        let mut notify = alice_dialog
+            .send_request(InDialogMethod::Notify)
+            .with_header("Event", &format!("refer;id={alice_refer_cseq}"))
+            .with_header("Subscription-State", state)
+            .with_header("Content-Type", "message/sipfrag;version=2.0")
+            .with_sdp(frag)
+            .send()
+            .await;
+        let mut bob_notify = bob.receive("NOTIFY").await;
+        let event = bob_notify.request().header::<Event>().expect("an Event").expect("readable");
+        let id = event.param("id").and_then(|v| v.as_str()).map(str::to_string);
+        assert_eq!(id, Some(bob_refer_cseq.to_string()), "the id of Bob's own REFER");
+        bob_notify.respond(200, "OK").await;
+        notify.expect(200).await;
+    }
+
+    let mut alice_bye = alice_dialog.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    alice_bye.expect(200).await;
+
+    let _ = h.finish().await;
+    settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
 }
 
