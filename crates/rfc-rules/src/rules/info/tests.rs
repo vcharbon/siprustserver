@@ -321,6 +321,32 @@ fn a_set_stated_in_a_rejected_exchange_rolls_back_and_one_unsettled_is_undecided
     assert!(matches!(&judged[..], [(_, _, d)] if undecidable(d)), "may roll back: {judged:?}");
 }
 
+/// Alice calls Bob, who rings with a 183 stating `Recv-Info: foo` and
+/// carrying `rseq`, then answers with a 200 stating none; then Alice INFOs
+/// Bob for `bar` and Bob answers 200.
+fn rung_then_info(rseq: &str) -> Vec<(String, usize, Decision)> {
+    let mut v = View::default();
+    let invite = v.request("INVITE", &caller(ALICE, BOB, "c1", None), 1, "");
+    v.answer(invite, 183, CALLEE, &format!("Recv-Info: foo\r\n{rseq}"));
+    v.answer(invite, 200, CALLEE, "");
+    v.request("ACK", &caller(ALICE, BOB, "c1", Some(CALLEE)), 1, "");
+    let info =
+        v.request("INFO", &caller(ALICE, BOB, "c1", Some(CALLEE)), 2, "Info-Package: bar\r\n");
+    v.answer(info, 200, CALLEE, "");
+    v.judged(&UndeclaredInfoPackage469)
+}
+
+#[test]
+fn a_reliable_provisional_states_a_set_and_an_unreliable_one_does_not() {
+    let judged = rung_then_info("RSeq: 1\r\n");
+    assert!(
+        matches!(&judged[..], [(_, _, Decision::Violated(Evidence::InfoPackageUnlisted(_)))]),
+        "RFC 6086 §5.2.3: {judged:?}"
+    );
+    let judged = rung_then_info("");
+    assert!(matches!(&judged[..], [(_, _, d)] if undecidable(d)), "no set stated: {judged:?}");
+}
+
 #[test]
 fn an_unwitnessed_dialog_or_a_relayed_info_is_undecided() {
     let mut v = View::default();

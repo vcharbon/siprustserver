@@ -183,9 +183,10 @@ impl Obligation for UndeclaredInfoPackage469 {
                 continue;
             };
             let Some(tag) = msg.to_tag.as_deref().filter(|t| !t.is_empty()) else { continue };
+            let peer = msg.from_tag.as_deref().unwrap_or_default();
             let copy = seen.answered_copy(at);
             let taken = seen.msg(copy);
-            let stated_msg = match stated(wire.msgs, &msg.call_id, tag, copy) {
+            let stated_msg = match stated(wire.msgs, &msg.call_id, (tag, peer), copy) {
                 Stated::Set(_, set) if set.contains(&package) => continue,
                 Stated::Set(stated_msg, _) => Ok(stated_msg),
                 Stated::Nothing => Err("its taker stated no Recv-Info: it takes no Info Package"),

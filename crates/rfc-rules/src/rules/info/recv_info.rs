@@ -3,8 +3,8 @@
 //! latest message it sent on that dialog that states one.
 //!
 //! **Where a set is stated** (RFC 6086 §7.1, Table 2): a request the party
-//! sent (an INVITE, PRACK or UPDATE, its From tag the party's), or a 1xx or
-//! 2xx it answered one with (its To tag the party's). A 469 states the
+//! sent (an INVITE, PRACK or UPDATE, its From tag the party's), or a reliable
+//! 1xx or a 2xx it answered one with (its To tag the party's). A 469 states the
 //! current set and changes nothing (§4.2.2), so it is not read.
 //!
 //! **A rejected exchange rolls back** (§5.2.4): a set stated in a request a
@@ -31,12 +31,12 @@ pub(super) enum Stated {
     Set(usize, Vec<String>),
 }
 
-/// The set the party whose tag is `tag` stated on `call` before the message
-/// at `before` in `msgs`.
-pub(super) fn stated(msgs: &[Msg], call: &str, tag: &str, before: usize) -> Stated {
+/// The set the party whose tag is `tag` stated toward its peer tagged `peer`
+/// on `call`, before the message at `before` in `msgs`.
+pub(super) fn stated(msgs: &[Msg], call: &str, (tag, peer): (&str, &str), before: usize) -> Stated {
     for at in (0..before).rev() {
         let msg = &msgs[at];
-        if msg.repeat || msg.call_id != call || !states_for(msg, tag) {
+        if msg.repeat || msg.call_id != call || !states_for(msg, tag, peer) {
             continue;
         }
         let Some(set) = msg.head.as_deref().and_then(sniff::recv_info) else { continue };
@@ -49,16 +49,26 @@ pub(super) fn stated(msgs: &[Msg], call: &str, tag: &str, before: usize) -> Stat
     Stated::Nothing
 }
 
-/// Whether `msg` is one in which the party tagged `tag` states its set: a
-/// request of a stating method it sent, or a 1xx or 2xx to one it answered.
-fn states_for(msg: &Msg, tag: &str) -> bool {
-    let stating = STATING.iter().any(|m| msg.cseq_method.eq_ignore_ascii_case(m));
-    match msg.status() {
-        None => stating && msg.from_tag.as_deref() == Some(tag),
-        Some(status) => {
-            stating && (101..300).contains(&status) && msg.to_tag.as_deref() == Some(tag)
-        }
+/// Whether `msg` is one in which the party tagged `tag` states its set to
+/// `peer`: a request of a stating method it sent (an initial INVITE names no
+/// peer tag yet), or a reliable 1xx or a 2xx to one it answered.
+fn states_for(msg: &Msg, tag: &str, peer: &str) -> bool {
+    if !STATING.iter().any(|m| msg.cseq_method.eq_ignore_ascii_case(m)) {
+        return false;
     }
+    let (from, to) = (msg.from_tag.as_deref(), msg.to_tag.as_deref());
+    match msg.status() {
+        None => from == Some(tag) && to.is_none_or(|t| t == peer),
+        Some(200..300) => to == Some(tag) && from == Some(peer),
+        Some(101..200) => to == Some(tag) && from == Some(peer) && reliable(msg),
+        Some(_) => false,
+    }
+}
+
+/// Whether the provisional `msg` is sent reliably (RFC 3262 §3): it carries
+/// an `RSeq`.
+fn reliable(msg: &Msg) -> bool {
+    msg.head.as_deref().and_then(|h| sniff::header_value(h, "RSeq")).is_some()
 }
 
 /// The status of the first final, before `before`, closing the exchange of
@@ -71,6 +81,7 @@ fn closing_final(msgs: &[Msg], at: usize, before: usize) -> Option<u16> {
     msgs[at + 1..before]
         .iter()
         .filter(|m| !m.repeat && m.call_id == msg.call_id && m.cseq == msg.cseq)
+        .filter(|m| m.from_tag == msg.from_tag)
         .filter(|m| m.cseq_method.eq_ignore_ascii_case(&msg.cseq_method))
         .find_map(|m| m.status().filter(|&s| s >= 200))
 }
