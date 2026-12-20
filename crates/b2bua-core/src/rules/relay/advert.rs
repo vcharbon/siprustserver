@@ -248,7 +248,7 @@ Content-Length: 0\r\n\r\n";
     fn narrow() -> CapabilitySet {
         CapabilitySet::new(
             Allow::of(["INVITE", "ACK", "CANCEL", "BYE", "OPTIONS"]),
-            Supported::of(["replaces"]),
+            Supported::of(["path"]),
         )
     }
 
@@ -280,7 +280,7 @@ Content-Length: 0\r\n\r\n";
     fn the_declared_set_reaches_the_originated_leg() {
         let (allow, supported) = b_leg_advert(&narrow(), &[]);
         assert_eq!(allow.as_deref(), Some("INVITE, ACK, CANCEL, BYE, OPTIONS"));
-        assert_eq!(supported.as_deref(), Some("replaces"));
+        assert_eq!(supported.as_deref(), Some("path"));
     }
 
     /// A declared set is what reaches the wire toward the originator, replacing
@@ -289,7 +289,7 @@ Content-Length: 0\r\n\r\n";
     fn the_declared_set_reaches_the_originator() {
         let (allow, supported) = a_facing_advert(&narrow(), &[]);
         assert_eq!(allow.as_deref(), Some("INVITE, ACK, CANCEL, BYE, OPTIONS"));
-        assert_eq!(supported.as_deref(), Some("replaces"));
+        assert_eq!(supported.as_deref(), Some("path"));
     }
 
     /// The two faces are independent: a bridge between asymmetric domains
@@ -299,7 +299,7 @@ Content-Length: 0\r\n\r\n";
         let (b_allow, b_supported) = b_leg_advert(&narrow(), &[]);
         let (a_allow, a_supported) = a_facing_advert(&CapabilitySet::default(), &[]);
         assert_eq!(b_allow.as_deref(), Some("INVITE, ACK, CANCEL, BYE, OPTIONS"));
-        assert_eq!(b_supported.as_deref(), Some("replaces"));
+        assert_eq!(b_supported.as_deref(), Some("path"));
         assert_eq!(a_allow.as_deref(), Some(generators::B2BUA_ALLOW));
         assert_eq!(a_supported.as_deref(), Some(generators::B2BUA_SUPPORTED));
         assert_ne!(a_allow, b_allow, "the faces carry different Allow sets");
@@ -313,7 +313,7 @@ Content-Length: 0\r\n\r\n";
         let updates = vec![("Allow".to_string(), Some("INVITE, ACK, BYE, MESSAGE".to_string()))];
         let (allow, supported) = b_leg_advert(&narrow(), &updates);
         assert_eq!(allow.as_deref(), Some("INVITE, ACK, BYE, MESSAGE"));
-        assert_eq!(supported.as_deref(), Some("replaces"));
+        assert_eq!(supported.as_deref(), Some("path"));
     }
 
     /// Same precedence toward the originator: a value the firing rule stamped
@@ -337,7 +337,7 @@ Content-Length: 0\r\n\r\n";
     fn a_declared_set_survives_a_relayed_reinvite() {
         let (allow, supported) = relayed_reinvite_advert(&narrow(), &[HeaderName::Supported]);
         assert_eq!(allow.as_deref(), Some("INVITE, ACK, CANCEL, BYE, OPTIONS"));
-        assert_eq!(supported.as_deref(), Some("replaces"));
+        assert_eq!(supported.as_deref(), Some("path"));
     }
 
     /// With no declaration the transparent relay stands: the peer's

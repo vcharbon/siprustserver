@@ -327,7 +327,7 @@ fn declaring_for_the_answer() -> FeatureActivations {
                 toward: Face::Originator,
                 set: AdvertisedCapabilities {
                     allow: None,
-                    supported: tokens(&["replaces"]),
+                    supported: tokens(&["path"]),
                     accept: tokens(&["application/sdp"]),
                 },
             }],
@@ -345,7 +345,7 @@ fn a_kinds_halves_stand_on_the_message_it_names_alone() {
     let answer = SentMessage::response(200, "INVITE", true);
     let caps = relaying_in(Some(&features), Face::Originator, answer, &peer);
     assert_eq!(caps.allow_text().as_deref(), Some("INVITE, ACK, BYE"));
-    assert_eq!(caps.supported_text().as_deref(), Some("replaces"));
+    assert_eq!(caps.supported_text().as_deref(), Some("path"));
     assert_eq!(caps.accept_text().as_deref(), Some("application/sdp"));
     let reinvite_answer = SentMessage::response(200, "INVITE", false);
     let caps = relaying_in(Some(&features), Face::Originator, reinvite_answer, &peer);

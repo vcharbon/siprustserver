@@ -106,8 +106,8 @@ fn the_service_advertises_what_every_other_mint_point_resolves() {
 #[test]
 fn a_declared_set_wins_and_never_claims_100rel_or_timer() {
     let features =
-        features_declaring(&["INVITE", "ACK", "CANCEL", "BYE"], &["100rel", "timer", "replaces"]);
+        features_declaring(&["INVITE", "ACK", "CANCEL", "BYE"], &["100rel", "timer", "path"]);
     let (allow, supported) = advert_relaying(Some(&features), &received(&[("Allow", "MESSAGE")]));
     assert_eq!(allow.as_deref(), Some("INVITE, ACK, CANCEL, BYE"));
-    assert_eq!(supported.as_deref(), Some("replaces"));
+    assert_eq!(supported.as_deref(), Some("path"));
 }
