@@ -382,8 +382,9 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                 ])
             },
         ),
-        // ── Rule 5: reject A re-INVITE/UPDATE during window → 491, or the §14.2 /
-        // RFC 3311 §5.2 refusal where an offer of alice's is open ─────────────
+        // ── Rule 5: A re-INVITE/UPDATE during window → 491, or the §14.2 /
+        // RFC 3311 §5.2 refusal where an offer of alice's is open; a bodyless
+        // UPDATE crossing nothing of ours → 200 (`refuse_pending`) ───────────
         rule(
             "promote-reject-a-reinvite-update",
             &[],

@@ -40,15 +40,15 @@ fn an_owners_retry_inside_2_1_s_is_flagged() {
         panic!("{:?}", f.decision);
     };
     assert_eq!(r.gap_us, SECOND);
-    let tick_and_more = retry_finding(&refused_and_retried(ALICE, BOB, 10, 2_090_000));
-    assert!(tick_and_more.violated(), "{:?}", tick_and_more.decision);
+    let a_ms_short = retry_finding(&refused_and_retried(ALICE, BOB, 10, 2_099_000));
+    assert!(a_ms_short.violated(), "{:?}", a_ms_short.decision);
 }
 
-/// 2.1 s is in the range, and so is a gap a clock tick short of it: the 491's
-/// stamp is its arrival, not the start of the UAC's timer.
+/// 2.1 s is in the range, and so is a gap a µs step short of it: the view's
+/// order within a tied millisecond, not a shorter wait.
 #[test]
 fn an_owners_retry_at_2_1_s_or_late_is_compliant() {
-    for gap in [2_099_000, 2_100_000, 4_500_000] {
+    for gap in [2_099_999, 2_100_000, 4_500_000] {
         let f = retry_finding(&refused_and_retried(ALICE, BOB, 10, gap));
         assert!(matches!(f.decision, Decision::Compliant), "{gap}: {:?}", f.decision);
     }

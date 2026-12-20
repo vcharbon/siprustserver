@@ -7,10 +7,15 @@ use crate::verdict::{Decision, Evidence, Finding, RetryInsideBackoff, RuleId};
 use crate::wire::{Kind, Msg, WireView};
 
 use super::super::correlation::Parties;
-use super::super::{Obligation, SAME_INSTANT_US};
+use super::super::Obligation;
 
 /// The least wait of the UAC that owns the dialog's Call-ID: 2.1 s (§14.1).
 pub const OWNER_BACKOFF_US: u64 = 2_100_000;
+
+/// The resolution a gap is judged at: a capture stamps to the millisecond,
+/// and a view orders messages tied in one millisecond by µs steps, which may
+/// shorten a gap by up to this much less one µs.
+const STAMP_US: u64 = 1_000;
 
 /// **A UAC retries after a 491 once its back-off ran out.** On a 491 to its
 /// re-INVITE or UPDATE the UAC waits 2.1 to 4 s when it owns the Call-ID
@@ -21,9 +26,8 @@ pub const OWNER_BACKOFF_US: u64 = 2_100_000;
 /// The occasion is the UAC's next request of the same method on the same
 /// dialog after the 491 reached it, at a higher CSeq, carrying an offer if the
 /// refused one did. Charges the owner whose retry leaves less than 2.1 s
-/// after the 491; 2.1 s itself is in the range, and so is a gap one clock
-/// tick ([`SAME_INSTANT_US`]) short of it: the vantage stamps the 491's
-/// arrival, not the instant the UAC's timer started. A later retry, or a
+/// after the 491, judged at [`STAMP_US`]: 2.1 s itself is in the range. A
+/// later retry, or a
 /// non-owner's at any time, is compliant: a request later than the range
 /// cannot be told from a new attempt. Undecided where the vantage carried no
 /// dialog-creating INVITE, or where the UAC took a request of that method on
@@ -116,7 +120,7 @@ fn judge(
         return Decision::Undecidable("the UAC took that request on another call: a relay");
     }
     let gap_us = msg.at_us.saturating_sub(r.at_us);
-    if owner != uac || gap_us + SAME_INSTANT_US > OWNER_BACKOFF_US {
+    if owner != uac || gap_us + STAMP_US > OWNER_BACKOFF_US {
         return Decision::Compliant;
     }
     Decision::Violated(Evidence::RetryInsideBackoff(RetryInsideBackoff {
