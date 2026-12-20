@@ -337,6 +337,45 @@ fn rung_then_info(rseq: &str) -> Vec<(String, usize, Decision)> {
 }
 
 #[test]
+fn a_set_stated_toward_another_fork_is_not_the_infos_dialogs() {
+    let mut v = View::default();
+    let invite = v.request("INVITE", &caller(ALICE, BOB, "c1", None), 1, "Recv-Info: foo\r\n");
+    for fork in ["f1", "f2"] {
+        v.answer(invite, 200, fork, "");
+        v.request("ACK", &caller(ALICE, BOB, "c1", Some(fork)), 1, "");
+    }
+    let update =
+        v.request("UPDATE", &caller(ALICE, BOB, "c1", Some("f2")), 2, "Recv-Info: bar\r\n");
+    v.answer(update, 200, "f2", "");
+    let from_f1 = To { src: BOB, dst: ALICE, call: "c1", from_tag: "f1", to_tag: Some(CALLER) };
+    let info = v.request("INFO", &from_f1, 1, "Info-Package: bar\r\n");
+    v.answer(info, 200, CALLER, "");
+    let judged = v.judged(&UndeclaredInfoPackage469);
+    assert!(
+        matches!(&judged[..], [(who, _, Decision::Violated(Evidence::InfoPackageUnlisted(_)))]
+            if who == ALICE),
+        "Alice's set toward f1 is the INVITE's: {judged:?}"
+    );
+}
+
+#[test]
+fn a_crossing_request_of_the_same_cseq_settles_no_set() {
+    let mut v = View::default();
+    v.call((ALICE, BOB), "c1", "Recv-Info: foo\r\n", "Recv-Info: foo\r\n");
+    v.request("INVITE", &callee(BOB, ALICE, "c1"), 5, "Recv-Info: bar\r\n");
+    let alices = v.request("INVITE", &caller(ALICE, BOB, "c1", Some(CALLEE)), 5, "");
+    v.answer(alices, 491, CALLEE, "");
+    let info =
+        v.request("INFO", &caller(ALICE, BOB, "c1", Some(CALLEE)), 6, "Info-Package: bar\r\n");
+    v.answer(info, 200, CALLEE, "");
+    let judged = v.judged(&UndeclaredInfoPackage469);
+    assert!(
+        matches!(&judged[..], [(_, _, d)] if undecidable(d)),
+        "Bob's re-INVITE is still open: {judged:?}"
+    );
+}
+
+#[test]
 fn a_reliable_provisional_states_a_set_and_an_unreliable_one_does_not() {
     let judged = rung_then_info("RSeq: 1\r\n");
     assert!(
