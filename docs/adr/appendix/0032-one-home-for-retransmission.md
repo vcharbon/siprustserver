@@ -148,7 +148,7 @@ repeats to its give-up (RFC 3262 §4).
 - **One PRACK step.** `settle_owed_pracks` PRACKs what is `Pending` and shown to
   no one live. It runs inside the primitives that end a dialog or an INVITE —
   the CANCEL and BYE builders, the re-INVITE CANCEL, confirm's retirement of the
-  losing forks, the INVITE's 2xx — so the PRACK leaves ahead of the CANCEL or
+  losing forks, the INVITE's 2xx, a re-INVITE's final — so the PRACK leaves ahead of the CANCEL or
   BYE on its dialog, and once more after the rules. Never twice per `RSeq`, in
   §4 order per dialog. A PRACK owed on a dialog the leg lacks is a model
   defect; `Waived` is only for a dialog already ended: by a BYE (RFC 3261

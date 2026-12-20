@@ -448,11 +448,11 @@ impl<'a> Reading<'a> {
         self.acked_on.get(&(uac, call, *branch)).copied().filter(|(_, at)| at >= final_us)
     }
 
-    /// When the sender of `p` first sent a PRACK naming what `p` names, on
-    /// its early dialog: a repeat of an earlier one included.
-    pub(super) fn first_pracked_by(&self, p: &Prack<'a>) -> Option<u64> {
-        let (rseq, cseq) = p.rack?;
-        self.pracked_by.get(&(p.src_agent, p.call_id, p.dialog, cseq, rseq)).copied()
+    /// When the transaction `p` rides, its Via `branch`, was first sighted at
+    /// its taker: `p` is a retransmission when that is earlier than `p`.
+    pub(super) fn prack_txn_opened(&self, p: &Prack<'a>, branch: &'a str) -> Option<u64> {
+        let key = TxnKey { uas: p.dst, call_id: p.call_id, branch: BranchName(branch) };
+        self.served.get(&key).map(|s| s.ts_us)
     }
 
     /// Whether the UAC of the obligation `key`, a B2BUA there, passed the

@@ -220,14 +220,28 @@ fn a_prack_before_the_uacs_ack_of_the_failure_is_compliant() {
     assert!(matches!(owed[0].decision, Decision::Compliant), "{:?}", owed[0].decision);
 }
 
-/// A new PRACK naming what one the UAC sent before its ACK named repeats
-/// that one: compliant.
+/// A copy of a PRACK transaction the UAC opened before its ACK, sent after
+/// it and not marked a repeat, retransmits that one (RFC 3261 §17.1.2.2):
+/// compliant.
 #[test]
-fn a_repeat_of_a_prack_sent_before_the_ack_is_compliant() {
-    let msgs = failed_then_pracked(486, &[1_150_000, 1_300_000]);
+fn a_retransmission_of_a_prack_sent_before_the_ack_is_compliant() {
+    let mut msgs = failed_then_pracked(486, &[1_150_000]);
+    let copy = via(prack(1_300_000, UAC, UAS, 2, 5, 1, "tb"), "z9hG4bK-p0", UAC);
+    msgs.push(copy);
     let f = decide(&PrackAfterInviteFailure, &msgs);
     assert_eq!(f.len(), 2, "{f:?}");
     assert!(f.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{f:?}");
+}
+
+/// A new PRACK transaction after the ACK is charged, though an earlier one
+/// named the same provisional before it.
+#[test]
+fn a_new_prack_after_the_ack_is_charged_though_one_came_before() {
+    let msgs = failed_then_pracked(486, &[1_150_000, 1_300_000]);
+    let f = decide(&PrackAfterInviteFailure, &msgs);
+    assert_eq!(f.len(), 2, "{f:?}");
+    assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
+    assert!(f[1].violated(), "{:?}", f[1].decision);
 }
 
 /// A 2xx ends no early dialog it confirms: a PRACK after its ACK is no

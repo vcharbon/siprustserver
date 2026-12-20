@@ -17,8 +17,9 @@ use super::reading::Reading;
 /// that left before that ACK may have crossed the final in flight or in the
 /// UAC's receive queue, and RFC 3262 §3 has the UAS process such a PRACK.
 /// The ACK of a non-2xx final rides the INVITE's branch (§17.1.1.3); a PRACK
-/// sent after it is charged, a repeat of a PRACK first sent before it is not.
-/// A UAC whose ACK this view did not carry is never charged.
+/// sent after it is charged. A retransmission of a PRACK transaction opened
+/// before it is not (§17.1.2.2), but a new PRACK naming the same provisional
+/// is. A UAC whose ACK this view did not carry is never charged.
 ///
 /// A 2xx, and a re-INVITE's final, end no dialog: neither is an occasion.
 /// A PRACK the sender took and passed on is undecidable: a hop is not a UAC.
@@ -55,7 +56,13 @@ impl Obligation for PrackAfterInviteFailure {
                 out.push(head(Decision::Undecidable(
                     "the endpoint passed the PRACK on (a hop is not a UAC)",
                 )));
-            } else if seen.first_pracked_by(p).is_some_and(|first| first < ack_us) {
+            } else if wire
+                .msgs
+                .get(p.msg)
+                .and_then(|m| m.via_branch.as_deref())
+                .and_then(|branch| seen.prack_txn_opened(p, branch))
+                .is_some_and(|opened| opened < ack_us)
+            {
                 out.push(head(Decision::Compliant));
             } else {
                 out.push(head(Decision::Violated(Evidence::PrackAfterFailure(
