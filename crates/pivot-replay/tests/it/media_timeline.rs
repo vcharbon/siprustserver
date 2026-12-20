@@ -571,6 +571,66 @@ fn talks_cut_short_or_paused_gone_whole_are_a_long_silence() {
     }
 }
 
+/// What a party says beside its talks is a line of its own: heard, it hides
+/// nothing of theirs.
+#[test]
+fn a_line_of_talk_gone_whole_is_silent_though_another_beside_it_is_heard() {
+    let five = |play: Value, from: u32| {
+        (0..5u32).map(move |nth| {
+            let after_ms = 20 + 400 * u64::from(nth);
+            talk("A", ("s7", after_ms), 400, from + nth, play.clone())
+        })
+    };
+    let own = five(json!({ "expect": { "heard": "all", "on": "spare" } }), 1);
+    let beside = five(json!({ "socket": "new", "beside": true }), 11);
+    let media = json!({
+        "streams": own.chain(beside).collect::<Vec<_>>(),
+        "legs": [
+            { "leg": "B", "sockets": [{ "name": "spare" }] },
+            { "leg": "A", "sockets": [{ "name": "new" }] }
+        ]
+    });
+    let dir = case("beside-heard", &media, None, 2300);
+    let (failures, _) = played("beside-heard", &dir, "packets");
+    assert_eq!(tags(&failures), ["media-silent"], "{failures:#?}");
+    assert_eq!(failures[0]["streams"], json!([0, 1, 2, 3, 4]));
+}
+
+/// Talks follow one another as they fell due, not as the case lists them;
+/// one of which nothing was owed, or that the rig cannot play, parts none.
+#[test]
+fn talks_gone_whole_follow_one_another_as_they_fell_due() {
+    let unheard = json!({ "expect": { "heard": "all", "on": "spare" } });
+    let lost = |after_ms, ssrc| talk("A", ("s7", after_ms), 400, ssrc, unheard.clone());
+    let heard = talk("A", ("s7", 420), 400, 9, json!({}));
+    let gone = |ssrc| {
+        let mut gone = lost(20, ssrc);
+        gone["payload_types"][0]["pt"] = json!(9);
+        gone
+    };
+    let outage = json!([{ "legs": ["A"], "hops": [{
+        "kind": "outage", "start": { "step": "s7", "after_us": 410_000 }, "lasts_us": 400_000
+    }] }]);
+    let silent = Some(800);
+    let shapes = [
+        ("heard-between", vec![lost(820, 1), lost(20, 2), heard.clone()], json!([]), None),
+        ("owed-nothing", vec![lost(20, 1), heard, lost(820, 2)], outage, silent),
+        ("never-due", vec![gone(1), gone(2)], json!([]), Some(760)),
+    ];
+    for (run, streams, paths, missed_ms) in shapes {
+        let legs = json!([{ "leg": "B", "sockets": [{ "name": "spare" }] }]);
+        let mut media = json!({ "streams": streams, "legs": legs });
+        if paths != json!([]) {
+            media["paths"] = paths;
+        }
+        let dir = case(run, &media, None, 1500);
+        let (failures, _) = played(run, &dir, "packets");
+        let missed: Vec<u64> = failures.iter().filter_map(|f| f["missed_ms"].as_u64()).collect();
+        assert_eq!(missed, Vec::from_iter(missed_ms), "{run}: {failures:#?}");
+        assert_eq!(failures.len(), missed.len(), "{run}: {failures:#?}");
+    }
+}
+
 /// Two talks said at once and both missed are one silence, as long as one.
 #[test]
 fn talks_said_at_once_and_both_missed_are_one_silence() {

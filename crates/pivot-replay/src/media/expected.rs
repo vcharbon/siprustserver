@@ -4,6 +4,8 @@
 //! numbering of what a leg hears in `leaps`. Each judges what a listener
 //! gets; none reads how the system made it. Pure.
 
+use std::collections::BTreeMap;
+
 use pivot_schema::bundle::Failure;
 use pivot_schema::media::Hears;
 use pivot_schema::PivotV3;
@@ -104,9 +106,9 @@ pub(super) fn unplayed(
 }
 
 /// A failure for each run of talks an authored case states one after another
-/// on a leg, its listener having missed more than half of what each was to
-/// say, that together are missed past `quality`'s failing threshold where
-/// none is alone.
+/// in one line of a leg ([`lines`]), its listener having missed more than
+/// half of what each was to say, that together are missed past `quality`'s
+/// failing threshold where none is alone.
 pub(super) fn silent(
     figures: &Figures,
     runs: &[LegRun],
@@ -117,9 +119,10 @@ pub(super) fn silent(
     let listened = |run: &&LegRun| peers.get(&run.plan.leg).is_some_and(|legs| !legs.is_empty());
     let mut failures = Vec::new();
     for run in runs.iter().filter(listened) {
-        let talks = talks(figures, run, document);
-        for gone in talks.split(|talk| talk.missed_ms.saturating_mul(2) <= talk.owed_ms) {
-            let missed_ms = silence_ms(gone);
+        let lines = lines(figures, run, document);
+        let heard = |talk: &Talk| talk.missed_ms.saturating_mul(2) <= talk.owed_ms;
+        for gone in lines.iter().flat_map(|talks| talks.split(heard)) {
+            let missed_ms = gone.iter().map(|talk| talk.missed_ms).fold(0, u64::saturating_add);
             let alone = gone.len() < 2 || gone.iter().any(|talk| talk.fails(quality));
             if !alone && Band::of(missed_ms, quality) == Band::Failing {
                 failures.push(Failure::MediaSilent {
@@ -153,26 +156,15 @@ impl Talk {
     }
 }
 
-/// How long `gone`, in the order they fell due, were missed: talks said at
-/// once are missed at once.
-fn silence_ms(gone: &[Talk]) -> u64 {
-    let mut silence_ms: u64 = 0;
-    let mut until_ms: u64 = 0;
-    for talk in gone {
-        let ends_ms = talk.at_ms.saturating_add(talk.missed_ms);
-        silence_ms = silence_ms.saturating_add(ends_ms.saturating_sub(talk.at_ms.max(until_ms)));
-        until_ms = until_ms.max(ends_ms);
-    }
-    silence_ms
-}
-
-/// The talks `document` states `run`'s party says and is to be heard, in
-/// the order they fell due, one that never did where the one before it ends.
-/// Left out: one its model could not verify, and one that had nothing to say.
-fn talks(figures: &Figures, run: &LegRun, document: &PivotV3) -> Vec<Talk> {
+/// The talks `document` states `run`'s party says and is to be heard, each
+/// line of them in the order they fell due, one that never did where the one
+/// before it ends: those that replace one another are a line, and so are
+/// those each socket says beside them. Left out: one its model could not
+/// verify, and one that had nothing to say.
+fn lines(figures: &Figures, run: &LegRun, document: &PivotV3) -> Vec<Vec<Talk>> {
     let streams = document.media.as_ref().map(|m| m.streams.as_slice()).unwrap_or_default();
     let leg = figures.legs.iter().find(|leg| leg.leg == run.plan.leg);
-    let mut talks: Vec<Talk> = Vec::new();
+    let mut lines: BTreeMap<Option<&str>, Vec<Talk>> = BTreeMap::new();
     for (stream, stated) in streams.iter().enumerate().filter(|(_, s)| s.leg == run.plan.leg) {
         let Some(play) = &stated.play else { continue };
         if play.expect.as_ref().is_some_and(|expect| expect.heard != Hears::All) {
@@ -196,17 +188,20 @@ fn talks(figures: &Figures, run: &LegRun, document: &PivotV3) -> Vec<Talk> {
             continue;
         }
         let due_ms = run.starts.iter().find(|s| s.index() == stream).and_then(Start::due_ms);
+        let talks = lines.entry(play.socket.as_deref().filter(|_| play.beside)).or_default();
         let after = || talks.last().map_or(0, |t| t.at_ms.saturating_add(t.missed_ms));
+        let at_ms = due_ms.unwrap_or_else(after);
         talks.push(Talk {
             stream,
-            at_ms: due_ms.unwrap_or_else(after),
+            at_ms,
             owed_ms,
             missed_ms: start_ms.saturating_add(after_ms),
             worst_ms: start_ms.max(after_ms),
         });
     }
-    talks.sort_by_key(|talk| talk.at_ms);
-    talks
+    let mut lines: Vec<Vec<Talk>> = lines.into_values().collect();
+    lines.iter_mut().for_each(|talks| talks.sort_by_key(|talk| talk.at_ms));
+    lines
 }
 
 #[cfg(test)]

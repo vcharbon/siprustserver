@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::media::sockets::Begun;
+
 use std::time::Duration;
 
 use media_harness::player::{Codec, HeardEvent};
@@ -731,4 +733,34 @@ fn a_direction_the_system_closes_after_a_talk_cost_that_talk_nothing() {
     assert_eq!(shut_ms(&runs[0], 0, 0), 0);
     runs[0].shut = vec![(over_ms - 100, Some(over_ms + 600))];
     assert_eq!(shut_ms(&runs[0], 0, 0), 100);
+}
+
+/// Alice's talk and the one that goes on in its numbering, started
+/// `late_ms` after the last frame ended, less than a packet time: each is
+/// its own packets, whichever schedule an instant is nearer to.
+#[test]
+fn a_talk_going_on_a_little_late_keeps_its_own_packets() {
+    for late_ms in [0, 2, 19] {
+        let mut runs = runs(10_000);
+        let mut second = runs[0].plan.plays[0].clone();
+        second.index = 1;
+        second.stream.play =
+            Some(serde_json::from_value(serde_json::json!({ "continues": {} })).unwrap());
+        runs[0].plan.plays.push(second);
+        let due_ms = 1000 + late_ms;
+        runs[0].starts.push(Start::Played {
+            index: 1,
+            due_ms,
+            waited_ms: 0,
+            replaced: None,
+            ssrc: Some(0xA),
+            withheld: 0,
+        });
+        let begun = |at_ms, seq| Begun { at_ms, seq, timestamp: 160 * u32::from(seq) };
+        runs[0].begun = [(0, begun(0, 0)), (1, begun(due_ms, 50))].into();
+        let all: Vec<u16> = (0..100).collect();
+        let figures = figures_of(&trace(&sent_and_relayed(100, &all)), &runs);
+        let sent: Vec<u64> = figures.streams.iter().map(|s| s.sent).collect();
+        assert_eq!(sent, [50, 50], "{late_ms} ms late");
+    }
 }

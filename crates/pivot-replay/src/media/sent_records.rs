@@ -80,9 +80,10 @@ fn in_sequence(sent: Vec<&MediaRecord>) -> Vec<&MediaRecord> {
 
 /// Which of `plays`, the starts of `run` that share `record`'s numbering one
 /// after another, sent it: of those it counts on from, the one that had it
-/// due nearest the instant it left, the latest of two as near. A path may
-/// have lost the packet a play began with, or let its packets overtake one
-/// another.
+/// due nearest the instant it left, the latest of those within a packet
+/// time of the nearest: one that goes on without a gap may start that late,
+/// and what it counts on from is its own. A path may have lost the packet a
+/// play began with, or let its packets overtake one another.
 fn owner_of(record: &MediaRecord, plays: &[usize], run: &LegRun) -> Option<usize> {
     let first = plays.first().copied();
     let Some((_, seq, _)) = numbered(record).filter(|_| plays.len() > 1) else { return first };
@@ -92,8 +93,11 @@ fn owner_of(record: &MediaRecord, plays: &[usize], run: &LegRun) -> Option<usize
         let ptime_ms = run.plan.plays.iter().find(|p| p.index == index)?.ptime_ms;
         let after = u64::try_from(seq.wrapping_sub(begun.seq).cast_signed()).ok()?;
         let due_ms = begun.at_ms.saturating_add(after.saturating_mul(u64::from(ptime_ms)));
-        Some((record.at_ms.abs_diff(due_ms), *nth))
+        Some((record.at_ms.abs_diff(due_ms), u64::from(ptime_ms), *nth))
     };
-    let nearest = plays.iter().rev().filter_map(off_ms).min_by_key(|(off_ms, _)| *off_ms);
-    nearest.map(|(_, nth)| nth).or(first)
+    let off: Vec<(u64, u64, usize)> = plays.iter().filter_map(off_ms).collect();
+    let Some(nearest_ms) = off.iter().map(|(off_ms, _, _)| *off_ms).min() else { return first };
+    let as_near =
+        |(off_ms, ptime_ms, _): &&(u64, u64, usize)| *off_ms < nearest_ms.saturating_add(*ptime_ms);
+    off.iter().rev().find(as_near).map(|(_, _, nth)| *nth)
 }
