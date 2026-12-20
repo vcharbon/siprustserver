@@ -42,3 +42,11 @@ fn a_translator_keeps_out_what_reaches_a_port_it_left_and_an_address_nothing_lef
     assert_eq!(seqs(&heard), [(0xB, 0), (0xA, 0), (0xB, 1), (0xC, 0), (0xA, 1), (0xB, 3)]);
     assert_eq!(kept_out, [1, 0]);
 }
+
+#[test]
+fn a_translated_party_s_own_addresses_are_those_it_moved_to_and_the_private_one_it_states() {
+    let runs = behind(false);
+    let port = addr(ALICE).port();
+    assert_eq!(runs[0].further_addresses(), [addr(MOVED), addr(&format!("10.0.0.10:{port}"))]);
+    assert!(runs[1].further_addresses().is_empty(), "a party with one socket has one address");
+}

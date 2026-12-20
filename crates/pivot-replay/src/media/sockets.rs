@@ -99,6 +99,16 @@ impl LegRun {
             .collect()
     }
 
+    /// Every other address that is its party's, the private ones its
+    /// descriptions state behind a translator among them; no stranger's.
+    pub(crate) fn further_addresses(&self) -> Vec<SocketAddr> {
+        let own: Vec<Place<'_>> = self.places().filter(|place| !place.stranger).collect();
+        let public = own.iter().flat_map(Place::addresses).filter(|at| *at != self.local);
+        let private = self.plan.path.private();
+        let stated = private.map(|ip| own.iter().map(move |p| SocketAddr::new(ip, p.local.port())));
+        public.chain(stated.into_iter().flatten()).collect()
+    }
+
     /// Its party's further sockets, no stranger's.
     fn parties(&self) -> impl Iterator<Item = &SocketRun> {
         self.further.iter().filter(|socket| !socket.stranger)

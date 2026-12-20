@@ -150,6 +150,11 @@ impl StreamFigures {
 pub struct LegFigures {
     pub leg: String,
     pub local: SocketAddr,
+    /// The other addresses that are its party's: its further sockets', those
+    /// its translator moved them to, and the private ones its descriptions
+    /// state; no stranger's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub further: Vec<SocketAddr>,
     /// The RTP packets it sent toward the system.
     pub sent: u64,
     /// The RTP packets it took from the system, and from how many sources
@@ -565,6 +570,7 @@ fn leg_figures(
     LegFigures {
         leg: run.plan.leg.clone(),
         local: run.local,
+        further: run.further_addresses(),
         sent: count(sent.count()),
         heard: count(taken.len()),
         heard_streams: count(sources.len()),
