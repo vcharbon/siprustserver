@@ -1,6 +1,6 @@
-//! What a REFER and the NOTIFYs of a subscription must state on their own
-//! (RFC 3515, RFC 6665). FIVE obligations, each charging the endpoint that
-//! EMITTED the message:
+//! What a REFER and the NOTIFYs of a subscription must state (RFC 3515, RFC
+//! 6665). FIVE obligations judge one message on its own, each charging the
+//! endpoint that EMITTED it:
 //!
 //!   - [`ReferOneReferTo`] (RFC 3515 §2.4.1): a REFER names exactly one
 //!     Refer-To value.
@@ -25,6 +25,12 @@
 //! on, the offence is its sender's and the finding on the copy is `relayed`.
 //! The mark reads other messages; the verdict reads the NOTIFY alone. A REFER
 //! carries no mark: a relayed REFER's Refer-To count charges the relay too.
+//!
+//! THREE more read which subscriptions the dialog carries ([`held`]): the
+//! NOTIFY an accepted REFER owes ([`ReferImmediateNotify`]), the silence a
+//! notifier owes once a subscription ended ([`NoNotifyAfterTerminated`]), and
+//! the 481 a subscriber owes a NOTIFY naming none
+//! ([`NotifyWithoutSubscription481`]).
 
 use sip_message::{sipfrag, sniff};
 
@@ -33,8 +39,10 @@ use crate::wire::{Msg, WireView};
 
 use super::charge::charge;
 use super::Obligation;
+pub use held::{NoNotifyAfterTerminated, NotifyWithoutSubscription481, ReferImmediateNotify};
 use onward::Onward;
 
+mod held;
 mod onward;
 
 crate::registry::rules! {
@@ -55,6 +63,17 @@ crate::registry::rules! {
     /// beginning with a Status-Line closed by CRLF. Charges the sender; a copy it relayed is marked
     /// relayed.
     ReferNotifySipfrag = "refer-notify-sipfrag", one_message, relayable;
+    /// RFC 3515 §2.4.4, RFC 6665 §4.2.1.2: an agent that accepted a REFER opening a subscription
+    /// sends a refer NOTIFY on it at once. Charges the REFER's UAS; one that relayed the REFER and
+    /// passed its 2xx back is undecided while the far party sent none.
+    ReferImmediateNotify = "refer-immediate-notify", relayable;
+    /// RFC 6665 §4.2.2, §4.1.3: a notifier sends no NOTIFY on a subscription after one stating
+    /// `terminated`, or after a final that removes it. Charges the sender; a copy it relayed is
+    /// marked relayed.
+    NoNotifyAfterTerminated = "no-notify-after-terminated", relayable;
+    /// RFC 6665 §4.1.3: a NOTIFY naming no subscription its taker holds draws a 481, or another
+    /// 4xx or 5xx. Charges the taker; one that relayed it and passed the answer back is undecided.
+    NotifyWithoutSubscription481 = "notify-without-subscription-481", relayable;
 }
 
 /// The Subscription-State values RFC 6665 §4.2.2 admits on a NOTIFY.

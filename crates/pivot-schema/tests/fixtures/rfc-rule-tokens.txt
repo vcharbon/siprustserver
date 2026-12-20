@@ -45,6 +45,7 @@ no-cancel-after-final
 no-contact-on-bye
 no-new-offer-while-offer-pending
 no-new-reliable-1xx-after-final
+no-notify-after-terminated
 no-overlapping-reliable-provisionals
 no-prack-of-100-trying
 no-prack-of-out-of-order-rseq
@@ -56,6 +57,7 @@ no-target-404
 no-to-tag-on-initial-request
 non-contiguous-rseq
 notify-event-and-state
+notify-without-subscription-481
 options-response-echoes
 payload-type-mapping-stable
 peer-uri-stable
@@ -66,6 +68,7 @@ proxy-100-within-grace
 rack-without-known-invite
 re-offer-m-line-count-monotonic
 record-route-placement
+refer-immediate-notify
 refer-notify-sipfrag
 refer-one-refer-to
 refer-terminated-reason

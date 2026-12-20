@@ -1,5 +1,7 @@
 //! The live surfacing of the correlation family rules.
 
+use rfc_rules::verdict::{CancelBranchUnmatched, CancelUriDiverged};
+
 use super::*;
 
 pub(super) const LIVE: &[Live] = &[
@@ -122,9 +124,11 @@ fn dialog_call_id_stable(f: &rfc_rules::Finding, _cid: &str) -> String {
 }
 
 fn cancel_request_uri(f: &rfc_rules::Finding, _cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::CancelUriDiverged {
-        cancel_uri, invite_uri, ..
-    }) = &f.decision
+    let Decision::Violated(rfc_rules::Evidence::CancelUriDiverged(CancelUriDiverged {
+        cancel_uri,
+        invite_uri,
+        ..
+    })) = &f.decision
     else {
         return String::new();
     };
@@ -136,11 +140,11 @@ fn cancel_request_uri(f: &rfc_rules::Finding, _cid: &str) -> String {
 }
 
 fn cancel_via_branch(f: &rfc_rules::Finding, _cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::CancelBranchUnmatched {
+    let Decision::Violated(rfc_rules::Evidence::CancelBranchUnmatched(CancelBranchUnmatched {
         cancel_branch,
         invite_branches,
         ..
-    }) = &f.decision
+    })) = &f.decision
     else {
         return String::new();
     };

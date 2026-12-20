@@ -1,6 +1,7 @@
 //! A CANCEL against the INVITE it cancels.
 
 use super::*;
+use crate::verdict::{CancelBranchUnmatched, CancelUriDiverged};
 
 // ── cancel-request-uri / cancel-via-branch ──────────────────────────────
 
@@ -25,8 +26,11 @@ fn a_cancel_naming_another_uri_is_violated() {
         req(2_000, A, B, "CANCEL", "sip:eve@h", 1, "z9hG4bK-i", "sip:alice@h", "at", None, 1),
     ];
     let f = charged(run(&CancelRequestUri, &msgs), A);
-    let Decision::Violated(Evidence::CancelUriDiverged { cancel_uri, invite_uri, .. }) =
-        &f[0].decision
+    let Decision::Violated(Evidence::CancelUriDiverged(CancelUriDiverged {
+        cancel_uri,
+        invite_uri,
+        ..
+    })) = &f[0].decision
     else {
         panic!("cancel-uri evidence: {:?}", f[0].decision)
     };
@@ -43,9 +47,11 @@ fn a_cancel_on_a_foreign_branch_is_the_branch_rules_finding() {
     ];
     assert!(run(&CancelRequestUri, &msgs).is_empty());
     let f = charged(run(&CancelViaBranch, &msgs), A);
-    let Decision::Violated(Evidence::CancelBranchUnmatched {
-        cancel_branch, invite_branches, ..
-    }) = &f[0].decision
+    let Decision::Violated(Evidence::CancelBranchUnmatched(CancelBranchUnmatched {
+        cancel_branch,
+        invite_branches,
+        ..
+    })) = &f[0].decision
     else {
         panic!("cancel-branch evidence: {:?}", f[0].decision)
     };

@@ -1093,34 +1093,9 @@ pub enum Evidence {
         dialog_call_id: String,
     },
     /// The CANCEL whose Request-URI is not its INVITE's.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `cancel_uri_msg`, so no other payload deserializes into it; and every
-    /// other variant requires a key it has not.
-    CancelUriDiverged {
-        /// Index into the view's `msgs` of the CANCEL the taker took.
-        cancel_uri_msg: usize,
-        cancel_uri_hop: usize,
-        cancel_uri_ts_us: u64,
-        cancel_uri: String,
-        /// The Request-URI of the branch-matched INVITE.
-        invite_uri: String,
-    },
+    CancelUriDiverged(CancelUriDiverged),
     /// The CANCEL whose top Via branch matches no INVITE its taker has open.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `cancel_branch_msg`, so no other payload deserializes into it; and every
-    /// other variant requires a key it has not.
-    CancelBranchUnmatched {
-        /// Index into the view's `msgs` of the CANCEL the taker took.
-        cancel_branch_msg: usize,
-        cancel_branch_hop: usize,
-        cancel_branch_ts_us: u64,
-        cancel_branch: String,
-        /// The branches of the INVITEs the taker had open, never empty on a hit
-        /// — with none, nothing can say the CANCEL is orphaned.
-        invite_branches: Vec<String>,
-    },
+    CancelBranchUnmatched(CancelBranchUnmatched),
     /// The final response minting a To-tag the transaction's provisionals did
     /// not establish.
     ///
@@ -1226,17 +1201,27 @@ pub enum Evidence {
         /// microseconds.
         gap_us: u64,
     },
+    /// The 2xx that accepted a REFER opening a subscription, and no NOTIFY
+    /// on it.
+    UnnotifiedSubscription(UnnotifiedSubscription),
+    /// A NOTIFY sent on a subscription after the message that ended it.
+    NotifyAfterEnd(NotifyAfterEnd),
+    /// A NOTIFY naming no standing subscription of its taker, and its final.
+    NotifyUnsubscribed(NotifyUnsubscribed),
 }
 
 mod ack;
 mod anchor;
+mod cancel;
 mod offer_answer;
 mod prack;
 mod remote_target;
 mod streams;
+mod subscription;
 mod unknown_dialog;
 
 pub use ack::{AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged, NoAck, UnackedReject};
+pub use cancel::{CancelBranchUnmatched, CancelUriDiverged};
 pub use offer_answer::{
     AckBodyOnClosedRound, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
     AnswerTLineDiffers, DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams,
@@ -1246,4 +1231,5 @@ pub use offer_answer::{
 pub use prack::Unacked;
 pub use remote_target::RemoteTargetDiverged;
 pub use streams::{RelayedPlan, StreamsRevived};
+pub use subscription::{NotifyAfterEnd, NotifyUnsubscribed, UnnotifiedSubscription};
 pub use unknown_dialog::UnknownDialogRequest;

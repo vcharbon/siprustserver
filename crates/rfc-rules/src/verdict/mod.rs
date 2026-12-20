@@ -84,8 +84,10 @@ mod evidence;
 pub use evidence::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
     AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
-    DelayedOfferUnanswered, DirectionPairInvalid, Evidence, HeldAndRejectedStreams, NoAck,
+    CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
+    Evidence, HeldAndRejectedStreams, NoAck, NotifyAfterEnd, NotifyUnsubscribed,
     OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
     RejectedStreamWithoutFormat, RelayedPlan, RemoteTargetDiverged, SdpOriginDiverged,
     SecondAnswerDiverged, StreamsRevived, Unacked, UnackedReject, UnknownDialogRequest,
+    UnnotifiedSubscription,
 };

@@ -25,7 +25,7 @@ pub use reliability::{rack_cseq, rack_rseq, require_has_100rel, rseq_of};
 pub use same_message::{aligned_rows, same_message};
 use std::borrow::Cow;
 use std::ops::ControlFlow;
-pub use subscription::{event, list_values, subscription_state};
+pub use subscription::{event, list_values, refer_sub, subscription_state};
 pub use tags::{from_tag, to_tag};
 pub use uri_facts::UriFacts;
 pub use via_hops::{bottom_via, top_via, via_rport, OriginVia, ViaRport};

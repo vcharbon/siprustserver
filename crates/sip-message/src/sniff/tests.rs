@@ -579,6 +579,16 @@ Content-Length: 20\r\n\r\nSIP/2.0 100 Trying\r\n";
     );
 }
 
+/// The Refer-Sub a REFER or its 2xx states reads through its value reader, in
+/// any case; an absent row reads as none.
+#[test]
+fn a_refer_transaction_states_its_refer_sub() {
+    let raw = b"SIP/2.0 202 Accepted\r\nRefer-Sub: FALSE;x=1\r\n\r\n";
+    assert!(refer_sub(raw).expect("the row reads").is("false"));
+    assert!(refer_sub(b"REFER sip:b@h SIP/2.0\r\nRefer-Sub: true\r\n\r\n").unwrap().is("true"));
+    assert_eq!(refer_sub(b"REFER sip:b@h SIP/2.0\r\n\r\n"), None);
+}
+
 /// A list header's values are counted per value, not per row: a comma inside
 /// `<...>` or a quoted string is data, and an unreadable value still counts.
 #[test]

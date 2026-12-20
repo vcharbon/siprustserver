@@ -261,6 +261,10 @@ Severity = operational risk if the behaviour is wrong.
 | REFER-NOTIFY-7 | 6665 §4.2.2 | `expires` matches real timer | Advertised expires = the armed `refer_subscription_expiry_sec` | med | ✅ | `refer_subscription_state::the_first_notify_states_the_armed_subscription_duration` |
 | REFER-NOTIFY-8 | 6665 §4.4.1 | NOTIFY 481/408 from referrer | Stop subscription, no NOTIFY into void | med | ❌ | add `notify_481_stops_subscription` |
 | REFER-NOTIFY-9 | 3265 §3.2.4 | Late C 1xx after terminal NOTIFY | No NOTIFY after terminated | med | ✅ | refer_no_notify_after_terminated `no_notify_after_terminated` |
+| REFER-NOTIFY-10 | 3515 §2.4.4; 6665 §4.2.1.2 | Every accepted REFER, own or relayed | A NOTIFY on the implicit subscription within 64·T1 of the 2xx; a relayed REFER charges the far party that stayed silent | high | ✅ | rfc-audit `refer-immediate-notify` |
+| REFER-NOTIFY-11 | 6665 §4.2.2, §4.1.3 | NOTIFY after a terminated NOTIFY or an ending final | No further NOTIFY on that subscription; a relayed copy charges its writer | high | ✅ | rfc-audit `no-notify-after-terminated` |
+| REFER-NOTIFY-12 | 6665 §4.1.3 | NOTIFY naming no subscription held (none opened, never formed, ended) | 481, or another 4xx/5xx; a relay that passed the far answer back is not charged | high | ✅ | rfc-audit `notify-without-subscription-481` |
+| REFER-ID-2 | 3515 §2.4.6 | NOTIFY `id` across a transparent REFER relay | The relayed NOTIFY names the transferor's REFER by its own CSeq | high | ✅ | refer_transparent_relay `a_relayed_notify_names_the_refer_its_receiver_sent` |
 
 ### Refer-To, Replaces (attended), Refer-Sub
 

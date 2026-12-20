@@ -19,10 +19,11 @@ use super::{scan_sut, Evidence, Hit, RfcRule, SutSet};
 use rfc_rules::verdict::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
     AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
-    DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams, NoAck,
-    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
-    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
-    UnknownDialogRequest,
+    CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
+    HeldAndRejectedStreams, NoAck, NotifyAfterEnd, NotifyUnsubscribed, OfferLeftUnanswered,
+    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
+    SdpOriginDiverged, SecondAnswerDiverged, UnackedReject, UnknownDialogRequest,
+    UnnotifiedSubscription,
 };
 
 /// What one rule found across the whole sweep.
@@ -483,8 +484,10 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::DialogRemoteTagForeign { .. } => "in-dialog from-tag naming no confirmed dialog",
         Evidence::PeerUriRewritten { .. } => "peer uri rewritten mid-dialog",
         Evidence::DialogCallIdChanged { .. } => "call-id changed mid-dialog",
-        Evidence::CancelUriDiverged { .. } => "cancel uri off its invite's",
-        Evidence::CancelBranchUnmatched { .. } => "cancel branch names no open invite",
+        Evidence::CancelUriDiverged(CancelUriDiverged { .. }) => "cancel uri off its invite's",
+        Evidence::CancelBranchUnmatched(CancelBranchUnmatched { .. }) => {
+            "cancel branch names no open invite"
+        }
         Evidence::UasTagFlipped { .. } => "uas to-tag flipped on its transaction",
         Evidence::Reliable1xx { .. } => "1xx reliability markers do not add up",
         Evidence::SdpBodyRejected { .. } => "sdp body no reader accepts",
@@ -495,6 +498,22 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         // weighs a divergence by, since each class is one emitter code path.
         Evidence::RungDiverged { class, .. } => {
             RungClass::from_label(class).map_or("rung diverged", RungClass::label)
+        }
+        Evidence::UnnotifiedSubscription(UnnotifiedSubscription { .. }) => {
+            "accepted refer never notified"
+        }
+        // What the late NOTIFY followed, which is what a reader weighs it by.
+        Evidence::NotifyAfterEnd(NotifyAfterEnd { ended_status: 0, .. }) => {
+            "notify after a terminated notify"
+        }
+        Evidence::NotifyAfterEnd(NotifyAfterEnd { .. }) => {
+            "notify after a final that removed the subscription"
+        }
+        Evidence::NotifyUnsubscribed(NotifyUnsubscribed { ended_msg: Some(_), .. }) => {
+            "notify on an ended subscription accepted"
+        }
+        Evidence::NotifyUnsubscribed(NotifyUnsubscribed { .. }) => {
+            "notify naming no subscription accepted"
         }
     }
 }

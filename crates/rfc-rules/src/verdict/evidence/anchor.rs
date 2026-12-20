@@ -4,9 +4,10 @@ use super::Evidence;
 use crate::verdict::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
     AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
-    DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams, NoAck,
-    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
-    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
+    CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
+    HeldAndRejectedStreams, NoAck, NotifyAfterEnd, NotifyUnsubscribed, OfferLeftUnanswered,
+    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
+    SdpOriginDiverged, SecondAnswerDiverged, UnackedReject, UnnotifiedSubscription,
 };
 
 impl Evidence {
@@ -121,8 +122,12 @@ impl Evidence {
             Evidence::DialogRemoteTagForeign { foreign_from_msg, .. } => *foreign_from_msg,
             Evidence::PeerUriRewritten { peer_uri_msg, .. } => *peer_uri_msg,
             Evidence::DialogCallIdChanged { call_id_msg, .. } => *call_id_msg,
-            Evidence::CancelUriDiverged { cancel_uri_msg, .. } => *cancel_uri_msg,
-            Evidence::CancelBranchUnmatched { cancel_branch_msg, .. } => *cancel_branch_msg,
+            Evidence::CancelUriDiverged(CancelUriDiverged { cancel_uri_msg, .. }) => {
+                *cancel_uri_msg
+            }
+            Evidence::CancelBranchUnmatched(CancelBranchUnmatched {
+                cancel_branch_msg, ..
+            }) => *cancel_branch_msg,
             Evidence::UasTagFlipped { tag_flip_msg, .. } => *tag_flip_msg,
             Evidence::Reliable1xx { reliable_1xx_msg, .. } => *reliable_1xx_msg,
             Evidence::SdpBodyRejected { sdp_body_msg, .. } => *sdp_body_msg,
@@ -130,6 +135,13 @@ impl Evidence {
                 held_stream_msg, ..
             }) => *held_stream_msg,
             Evidence::RungDiverged { rung_msg, .. } => *rung_msg,
+            Evidence::UnnotifiedSubscription(UnnotifiedSubscription { unnotified_msg, .. }) => {
+                *unnotified_msg
+            }
+            Evidence::NotifyAfterEnd(NotifyAfterEnd { after_end_msg, .. }) => *after_end_msg,
+            Evidence::NotifyUnsubscribed(NotifyUnsubscribed { unsubscribed_msg, .. }) => {
+                *unsubscribed_msg
+            }
         }
     }
 }
