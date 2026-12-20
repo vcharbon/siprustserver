@@ -549,3 +549,46 @@ CSeq :\t7\r\n INVITE\r\n\r\nv=0\r\n";
     assert_eq!(id.call_id, Some("c1@h"));
     assert_eq!((id.cseq, id.cseq_method), (Some(7), Some("INVITE")));
 }
+
+/// The Event and Subscription-State a NOTIFY states read through their value
+/// readers: compact `o` included, the package compared byte by byte, the
+/// parameters as written; an absent or unreadable row reads as none.
+#[test]
+fn a_notify_states_its_event_and_subscription_state() {
+    let raw = b"NOTIFY sip:a@h SIP/2.0\r\n\
+o: refer;id=7\r\n\
+Subscription-State: pending ; expires=3600\r\n\
+Content-Type: message/sipfrag;version=2.0\r\n\
+Content-Length: 20\r\n\r\nSIP/2.0 100 Trying\r\n";
+    let package = event(raw).expect("compact o reads");
+    assert!(package.is("refer") && !package.is("Refer"), "RFC 6665 §8.2.1: byte by byte");
+    assert_eq!(package.params().value("id"), Some("7"));
+    let state = subscription_state(raw).expect("the state reads");
+    assert!(state.is("pending"));
+    assert_eq!(state.params().value("expires"), Some("3600"));
+    assert!(content_type_is(raw, "message/sipfrag"), "the media type, its parameters aside");
+
+    let terminated =
+        b"NOTIFY sip:a@h SIP/2.0\r\nSubscription-State: terminated;reason=noresource\r\n\r\n";
+    assert_eq!(event(terminated), None, "no Event row");
+    let state = subscription_state(terminated).unwrap();
+    assert_eq!((state.token(), state.params().value("reason")), ("terminated", Some("noresource")));
+    assert_eq!(
+        subscription_state(b"NOTIFY sip:a@h SIP/2.0\r\nSubscription-State: ;x\r\n\r\n"),
+        None
+    );
+}
+
+/// A list header's values are counted per value, not per row: a comma inside
+/// `<...>` or a quoted string is data, and an unreadable value still counts.
+#[test]
+fn list_values_split_each_row_at_its_top_level_commas() {
+    let raw = b"REFER sip:b@h SIP/2.0\r\n\
+Refer-To: <sip:c@h?X=a,b>, \"C, D\" <sip:d@h>\r\n\
+r: <sip:e@h\r\n\r\n";
+    assert_eq!(
+        list_values(raw, "Refer-To"),
+        vec!["<sip:c@h?X=a,b>", "\"C, D\" <sip:d@h>", "<sip:e@h"],
+    );
+    assert!(list_values(b"REFER sip:b@h SIP/2.0\r\n\r\n", "Refer-To").is_empty());
+}

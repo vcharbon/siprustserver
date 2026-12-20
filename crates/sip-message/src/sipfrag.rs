@@ -54,6 +54,12 @@ pub fn status_line_closed(fragment: &[u8]) -> Option<Cow<'_, [u8]>> {
     Some(Cow::Owned([head, missing, rest].concat()))
 }
 
+/// Whether the fragment begins with a Status-Line already closed by CRLF
+/// (RFC 3261 §7.2, RFC 3420 §2): [`status_line_closed`] has nothing to add.
+pub fn begins_with_closed_status_line(fragment: &[u8]) -> bool {
+    matches!(status_line_closed(fragment), Some(Cow::Borrowed(_)))
+}
+
 /// The header fields of a fragment (RFC 3420 §2: an optional start line, then
 /// header fields, then an optional blank line and body), read as the parser
 /// reads a message's header block. A fragment without a start line is read
@@ -135,6 +141,21 @@ mod tests {
             b"To: <sip:b@h>\r\n",
         ] {
             assert_eq!(closed(fragment), None, "{}", String::from_utf8_lossy(fragment));
+        }
+    }
+
+    #[test]
+    fn only_a_status_line_ending_in_crlf_begins_a_closed_fragment() {
+        assert!(begins_with_closed_status_line(b"SIP/2.0 100 Trying\r\n"));
+        assert!(begins_with_closed_status_line(b"SIP/2.0 200 OK\r\nSubject: hi\r\n"));
+        for open in [
+            &b"SIP/2.0 100 Trying"[..],
+            b"SIP/2.0 100 Trying\n",
+            b"SIP/2.0 100 Trying\r",
+            b"",
+            b"REFER sip:b@h SIP/2.0\r\n",
+        ] {
+            assert!(!begins_with_closed_status_line(open), "{}", String::from_utf8_lossy(open));
         }
     }
 
