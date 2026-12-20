@@ -67,7 +67,7 @@ use super::{Obligation, T1_64_US};
 mod non_2xx;
 mod reading;
 use crate::verdict::{
-    AckRequireNotSubset, AckRouteDiverged, Decision, Evidence, Finding, NoAck, RuleId,
+    AckRequireNotSubset, AckRouteDiverged, Decision, Evidence, Finding, NoAck, RuleId, Uncleared,
 };
 pub use non_2xx::{UnackedInviteNon2xxFinal, REJECT_ACK_WINDOW_US};
 use reading::{ObligationKey, Reading};
@@ -313,14 +313,14 @@ impl Obligation for Unacked2xxNotCleared {
             }
             out.push(head(
                 relayed,
-                Decision::Violated(Evidence::Uncleared {
+                Decision::Violated(Evidence::Uncleared(Uncleared {
                     final_msg: f.msg,
                     final_hop: f.hop,
                     final_ts_us: f.ts_us,
                     to_tag: dialog.to_string(),
                     status: f.status,
                     window_us: wire.obs.last_us.saturating_sub(f.ts_us),
-                }),
+                })),
             ));
         }
         out.sort_by_key(|f| f.anchor);

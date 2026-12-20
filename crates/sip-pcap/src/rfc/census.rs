@@ -383,7 +383,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::UnackedReject(UnackedReject { .. }) => "non-2xx final never acked",
         // Not census rules (RuleId::WIRE) — no capture hit carries these yet,
         // so each names its own measure and no bucket of theirs is counted.
-        Evidence::Uncleared { .. } => "uncleared",
+        Evidence::Uncleared(_) => "uncleared",
         Evidence::UnknownRack { .. } => "rack names no known invite",
         Evidence::Overlapping { .. } => "provisionals overlapped",
         Evidence::RseqGap { .. } => "rseq gap",
@@ -532,6 +532,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::InfoPackageUnlisted(InfoPackageUnlisted { .. }) => {
             "info for an unlisted package accepted"
         }
+        Evidence::TwoXxRungMissed(_) => "2xx not re-sent before its ack",
     }
 }
 

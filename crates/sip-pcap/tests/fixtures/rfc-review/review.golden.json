@@ -481,6 +481,24 @@
       "relayed": 0,
       "buckets": {}
     },
+    "uas-2xx-retransmitted-until-ack": {
+      "hits": 2,
+      "documents": 1,
+      "occasions": 4,
+      "decided": 3,
+      "by_role": {
+        "peer": 1,
+        "platform": 1
+      },
+      "by_side": {
+        "peer": 1,
+        "platform": 1
+      },
+      "relayed": 0,
+      "buckets": {
+        "2xx not re-sent before its ack": 2
+      }
+    },
     "unacked-2xx-not-cleared": {
       "hits": 0,
       "documents": 0,
@@ -687,6 +705,56 @@
       "request_branch": "z9hG4bK-b0001",
       "response_vias": 1,
       "request_vias": 2
+    },
+    {
+      "document": "capture.pcap.gz#selected",
+      "capture": "capture.pcap.gz",
+      "rule": "uas-2xx-retransmitted-until-ack",
+      "group": 0,
+      "leg": 0,
+      "call_id": "call-a-0001@198.51.100.5",
+      "emitter": "192.0.2.10:5072",
+      "emitter_role": "platform",
+      "side": "platform",
+      "taker": "198.51.100.2:5060",
+      "cseq": 101,
+      "anchor_msg": 3,
+      "relayed": false,
+      "unrepeated_2xx_msg": 3,
+      "unrepeated_2xx_hop": 0,
+      "unrepeated_2xx_ts_us": 1704067211458863,
+      "status": 200,
+      "to_tag": "x2-tag-c1",
+      "copies_on_time": 1,
+      "last_copy_ts_us": 1704067211458863,
+      "interval_us": 500000,
+      "late_copy_ts_us": null,
+      "ended_ts_us": null
+    },
+    {
+      "document": "capture.pcap.gz#selected",
+      "capture": "capture.pcap.gz",
+      "rule": "uas-2xx-retransmitted-until-ack",
+      "group": 0,
+      "leg": 1,
+      "call_id": "1-call-a-0001@198.51.100.5",
+      "emitter": "198.51.100.8:5060",
+      "emitter_role": "peer",
+      "side": "peer",
+      "taker": "198.51.100.2:5060",
+      "cseq": 201,
+      "anchor_msg": 6,
+      "relayed": false,
+      "unrepeated_2xx_msg": 6,
+      "unrepeated_2xx_hop": 1,
+      "unrepeated_2xx_ts_us": 1704067211418808,
+      "status": 200,
+      "to_tag": "x2-tag-c1",
+      "copies_on_time": 1,
+      "last_copy_ts_us": 1704067211418808,
+      "interval_us": 500000,
+      "late_copy_ts_us": null,
+      "ended_ts_us": null
     }
   ],
   "failures": [],

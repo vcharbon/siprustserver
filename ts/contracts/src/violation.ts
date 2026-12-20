@@ -127,6 +127,7 @@ export const RFC_RULES = [
   "tag-consistency",
   "taken-final-ends-invite-txn",
   "to-tag-presence",
+  "uas-2xx-retransmitted-until-ack",
   "unacked-2xx-not-cleared",
   "unacked-invite-non-2xx-final",
   "unacked-reliable-provisional",

@@ -79,17 +79,7 @@ pub enum Evidence {
         expected_rseq: u64,
     },
     /// The 2xx the UAS emitted and then neither saw ACKed nor cleared.
-    Uncleared {
-        /// Index into the view's `msgs` of the 2xx the emitter sent.
-        final_msg: usize,
-        final_hop: usize,
-        final_ts_us: u64,
-        /// The dialog that 2xx confirmed — the To tag the emitter minted.
-        to_tag: String,
-        status: u16,
-        /// How long the observation kept running after the 2xx, microseconds.
-        window_us: u64,
-    },
+    Uncleared(Uncleared),
     /// The finals one server transaction emitted when they did not all agree.
     ///
     /// Last in the untagged enum and unambiguous either way: no earlier variant
@@ -1191,6 +1181,9 @@ pub enum Evidence {
     /// An INFO naming a package its taker's stated set does not list, and
     /// its final.
     InfoPackageUnlisted(InfoPackageUnlisted),
+    /// The 2xx a UAS stopped re-sending before an ACK or a BYE ended its
+    /// ladder.
+    TwoXxRungMissed(TwoXxRungMissed),
 }
 
 mod ack;
@@ -1200,12 +1193,15 @@ mod info;
 mod offer_answer;
 mod prack;
 mod remote_target;
+mod retransmit;
 mod streams;
 mod subscription;
 mod unknown_dialog;
 mod update;
 
-pub use ack::{AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged, NoAck, UnackedReject};
+pub use ack::{
+    AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged, NoAck, UnackedReject, Uncleared,
+};
 pub use cancel::{CancelBranchUnmatched, CancelUriDiverged, LateCancel};
 pub use info::InfoPackageUnlisted;
 pub use offer_answer::{
@@ -1217,6 +1213,7 @@ pub use offer_answer::{
 };
 pub use prack::{PrackAfterFailure, Unacked};
 pub use remote_target::RemoteTargetDiverged;
+pub use retransmit::TwoXxRungMissed;
 pub use streams::{RelayedPlan, StreamsRevived};
 pub use subscription::{NotifyAfterEnd, NotifyUnsubscribed, UnnotifiedSubscription};
 pub use unknown_dialog::UnknownDialogRequest;

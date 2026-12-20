@@ -92,12 +92,17 @@ use crate::wire::{Kind, Msg, WireView};
 use super::Obligation;
 
 mod divergence;
+mod ladder;
 use divergence::Divergence;
+pub use ladder::Uas2xxRetransmittedUntilAck;
 
 crate::registry::rules! {
     /// RFC 3261 §17 / §13.3.1.4, RFC 3262 §3: a retransmission is the same message, byte for byte
     /// but for the order between header fields of different names (§7.3.1).
     RungByteIdentical = "rung-byte-identical";
+    /// RFC 3261 §13.3.1.4: a UAS re-sends its 2xx to an INVITE at T1 doubling to T2 until the ACK,
+    /// a BYE on the dialog, or 64·T1. Charges the UAS.
+    Uas2xxRetransmittedUntilAck = "uas-2xx-retransmitted-until-ack";
 }
 
 /// 64·T1, RFC 3261 §17: the envelope inside which a copy is a rung of the same

@@ -6,7 +6,38 @@ pub(super) const LIVE: &[Live] = &[
     // Gates on every role, no relay skip: a lane's rung is its own re-send whatever it forwarded
     // first.
     Live::emitter(RuleId::RungByteIdentical, rung_byte_identical),
+    // Judged at the UAS's own lane alone: a taker times copies at arrival, where a lost copy
+    // reads as a missed rung. Advisory for a simulated party, whose script may not run a ladder.
+    Live::emitter_only(RuleId::Uas2xxRetransmittedUntilAck, uas_2xx_retransmitted_until_ack)
+        .skip(Skip::RelayLanes)
+        .advisory()
+        .gating_the_sut(),
 ];
+
+fn uas_2xx_retransmitted_until_ack(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::TwoXxRungMissed(m)) = &f.decision else {
+        return String::new();
+    };
+    let after_ms = |at: u64| at.saturating_sub(m.last_copy_ts_us) / 1_000;
+    let next = match m.late_copy_ts_us {
+        Some(at) => format!("the next left {} ms after it", after_ms(at)),
+        None => "no other copy left".to_string(),
+    };
+    let ended = match m.ended_ts_us {
+        Some(at) => format!(", and the ACK or BYE came {} ms after it", after_ms(at)),
+        None => String::new(),
+    };
+    format!(
+        "Sent the {status} to INVITE (callId {cid}, CSeq {cseq}, To-tag {tag}) {copies} time(s) \
+         on time; the copy owed {interval} ms after the last of them never left in time ({next}\
+         {ended}) — RFC 3261 §13.3.1.4 re-sends the 2xx at T1 doubling to T2 until the ACK",
+        status = m.status,
+        cseq = f.cseq,
+        tag = m.to_tag,
+        copies = m.copies_on_time,
+        interval = m.interval_us / 1_000,
+    )
+}
 
 fn rung_byte_identical(f: &rfc_rules::Finding, cid: &str) -> String {
     use rfc_rules::rules::retransmit::Class;

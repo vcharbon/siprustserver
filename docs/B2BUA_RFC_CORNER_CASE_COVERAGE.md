@@ -63,6 +63,7 @@ Severity = operational risk if the behaviour is wrong.
 | NIT-3 | 17.2.2 | A-leg BYE retransmit → Timer J | Absorb; one B-leg BYE only | high | ✅ | sip-txn `cancel_txns_for_call_spares_server_timer_j_absorption` |
 | RTX-4 | 17 | Terminal state releases all leg timers | CancelAll physically frees queue slots | high | ✅ | b2bua `cancel_physically_reclaims_the_queue_slot`, rules `invariants_append_cleanup_on_terminated` |
 | RTX-5 | 13.3.1.4 | 2xx resend exhausted, no ACK | Give up → BYE, release both legs | high | ✅ | unacked_2xx_reap `unacked_2xx_is_retransmitted_then_byes_both_legs` |
+| RTX-6 | 13.3.1.4; 6026 §8 | 2xx to an INVITE or re-INVITE un-ACKed past T1 | Re-sent at T1 doubling to T2 until the ACK, a BYE on the dialog, or 64·T1; on any transport (the stack's SIP transport is UDP only) | high | ✅ | rfc-audit `uas-2xx-retransmitted-until-ack` (advisory for simulated parties, gating the SUT at its own lane); unacked_2xx_retransmit_is_faithful, response_destination `every_2xx_repeat_reaches_the_callers_socket` |
 
 ### ACK handling (the 2xx vs non-2xx split)
 

@@ -24,7 +24,7 @@ impl Evidence {
             Evidence::UnknownRack { prack_msg, .. }
             | Evidence::OutOfOrderRack { prack_msg, .. } => *prack_msg,
             Evidence::NoAck(NoAck { final_msg, .. }) => *final_msg,
-            Evidence::Uncleared { final_msg, .. } => *final_msg,
+            Evidence::Uncleared(u) => u.final_msg,
             Evidence::MultipleFinals { second_msg, .. } => *second_msg,
             Evidence::CancelRouteDiverged { cancel_msg, .. }
             | Evidence::EagerCancel { cancel_msg, .. } => *cancel_msg,
@@ -155,6 +155,7 @@ impl Evidence {
             Evidence::InfoPackageUnlisted(InfoPackageUnlisted { unlisted_msg, .. }) => {
                 *unlisted_msg
             }
+            Evidence::TwoXxRungMissed(m) => m.unrepeated_2xx_msg,
         }
     }
 }

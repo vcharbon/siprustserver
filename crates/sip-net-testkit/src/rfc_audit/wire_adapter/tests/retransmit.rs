@@ -150,3 +150,43 @@ fn a_re_composed_reliable_provisional_rung_is_charged() {
     assert!(out[0].1.contains("RFC 3262 §3"), "{}", out[0].1);
     assert_eq!(out[0].2, Some(3));
 }
+
+/// RFC 3261 §13.3.1.4 at the UAS's own lane: a 2xx sent once and ACKed two
+/// seconds later is charged there; the row gates only a system under test.
+#[test]
+fn a_2xx_never_re_sent_before_its_late_ack_surfaces_at_the_uas() {
+    let row = live(RuleId::Uas2xxRetransmittedUntilAck);
+    assert!(row.force_advisory());
+    assert!(crate::rfc_rule_gates_sut("uas-2xx-retransmitted-until-ack"));
+    let evs = vec![
+        recv(SUT, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0),
+        sent(SUT, resp(200, 1, "INVITE", "bt", "z9hG4bK-i"), ALICE, 1),
+        recv(SUT, req("ACK", "z9hG4bK-a", 1, Some("bt")), ALICE, 2000),
+    ];
+    let out = row.check_positioned(&evs);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, SUT);
+    assert!(out[0].1.contains("§13.3.1.4") && out[0].1.contains("500 ms"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(2), "offending points at the 2xx");
+
+    let on_time = vec![
+        recv(SUT, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0),
+        sent(SUT, resp(200, 1, "INVITE", "bt", "z9hG4bK-i"), ALICE, 1),
+        sent(SUT, resp(200, 1, "INVITE", "bt", "z9hG4bK-i"), ALICE, 501),
+        sent(SUT, resp(200, 1, "INVITE", "bt", "z9hG4bK-i"), ALICE, 1501),
+        recv(SUT, req("ACK", "z9hG4bK-a", 1, Some("bt")), ALICE, 2000),
+    ];
+    assert!(row.check_positioned(&on_time).is_empty());
+}
+
+/// No taker fallback: the caller's lane times the copies at arrival, so an
+/// unrecorded UAS is not judged there.
+#[test]
+fn an_unrecorded_uas_is_not_judged_at_the_caller() {
+    let evs = vec![
+        sent(ALICE, req("INVITE", "z9hG4bK-i", 1, None), SUT, 0),
+        recv(ALICE, resp(200, 1, "INVITE", "bt", "z9hG4bK-i"), SUT, 1),
+        sent(ALICE, req("ACK", "z9hG4bK-a", 1, Some("bt")), SUT, 2000),
+    ];
+    assert!(live(RuleId::Uas2xxRetransmittedUntilAck).check_positioned(&evs).is_empty());
+}

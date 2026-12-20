@@ -89,6 +89,6 @@ pub use evidence::{
     LateCancel, NoAck, NotifyAfterEnd, NotifyUnsubscribed, OfferLeftUnanswered, OfferWhilePending,
     PayloadTypeRemapped, PendinglessRefusal, PrackAfterFailure, ReOfferStreamsDropped,
     RejectedStreamWithoutFormat, RelayedPlan, RemoteTargetDiverged, RetryInsideBackoff,
-    SdpOriginDiverged, SecondAnswerDiverged, StreamsRevived, Unacked, UnackedReject,
-    UnknownDialogRequest, UnnotifiedSubscription, UpdateRefusalOwed,
+    SdpOriginDiverged, SecondAnswerDiverged, StreamsRevived, TwoXxRungMissed, Unacked,
+    UnackedReject, Uncleared, UnknownDialogRequest, UnnotifiedSubscription, UpdateRefusalOwed,
 };

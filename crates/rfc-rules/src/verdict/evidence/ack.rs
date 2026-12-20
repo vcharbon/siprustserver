@@ -129,3 +129,20 @@ pub struct NoAck {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bye_by: Option<String>,
 }
+
+/// The 2xx the UAS emitted and then neither saw ACKed nor cleared.
+///
+/// Untagged: its keys are [`NoAck`]'s less `retransmits` and
+/// `emitter_window_us`, so the earlier variant never absorbs it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Uncleared {
+    /// Index into the view's `msgs` of the 2xx the emitter sent.
+    pub final_msg: usize,
+    pub final_hop: usize,
+    pub final_ts_us: u64,
+    /// The dialog that 2xx confirmed — the To tag the emitter minted.
+    pub to_tag: String,
+    pub status: u16,
+    /// How long the observation kept running after the 2xx, microseconds.
+    pub window_us: u64,
+}
