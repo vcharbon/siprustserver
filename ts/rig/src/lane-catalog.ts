@@ -9,9 +9,9 @@
  * clock declares a simulated lane of the pack's (`lane-view.ts` `declaredOf`),
  * which the reading reads as it reads the built-in one.
  *
- * A lane whose files the base or the view refuses is held out, and no other
- * ({@link Catalog.unloaded}); one the pack's reading refuses, or the built-in
- * one, refuses the whole catalog.
+ * A lane whose files the base or the view refuses is held out, the built-in one
+ * too, and no other ({@link Catalog.unloaded}); one the pack's reading refuses
+ * refuses the whole catalog.
  * One setup serves a job, so the lanes of one job are of one group: they name
  * one file of each part kind the rig path declares shared, or all none.
  */
@@ -107,15 +107,17 @@ export const load = <F extends Simulated, R extends Hosted, E>(
     }
     for (const lane of root.lanes) {
       if (lane.id === reading.simulatedId) {
-        simulated = yield* reading.simulated(yield* Effect.fromResult(simulatedOf(lane, reading.simulatedTimers)), env)
+        for (const view of viewed(lane, simulatedOf(lane, reading.simulatedTimers))) simulated = yield* reading.simulated(view, env)
       } else if (lane.lane.clock === "simulated") {
         for (const view of viewed(lane, declaredOf(lane))) rest.push(yield* reading.simulated(view, env))
       } else {
         for (const view of viewed(lane, hostedOf(lane, reading.simulatedId))) rest.push(yield* reading.hosted(view, env))
       }
     }
-    const first = simulated ?? (yield* reading.simulated(simulatedBuiltIn(reading.simulatedId, reading.simulatedTimers), env))
-    return { dirs, rig, lanes: [first, ...rest], unloaded }
+    if (simulated === undefined && !unloaded.some((lane) => lane.id === reading.simulatedId)) {
+      simulated = yield* reading.simulated(simulatedBuiltIn(reading.simulatedId, reading.simulatedTimers), env)
+    }
+    return { dirs, rig, lanes: simulated === undefined ? rest : [simulated, ...rest], unloaded }
   })
 
 /** `lanes` of `catalog` where they are of one group, else why not: the first shared kind they name apart, and what each names. */

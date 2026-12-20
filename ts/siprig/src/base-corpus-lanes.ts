@@ -19,8 +19,7 @@ import { LaneCatalog, type LaneView } from "@sip/rig"
 import type * as Pack from "@sip/rig/pack"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import * as path from "node:path"
-import { catalogOf } from "./base-campaign.ts"
+import { catalogOf, listsOf } from "./base-campaign.ts"
 import { BaseCellHost } from "./base-cell-host.ts"
 import { deltasOf } from "./base-deltas.ts"
 import { BasePreparations } from "./base-preparations.ts"
@@ -62,7 +61,7 @@ export const layerOf = (served: Served, env: NodeJS.ProcessEnv, checkout: string
     Effect.gen(function*() {
       const stated = yield* Effect.mapError(catalogOf(served.pack.dir, served.pack.manifest, served.workspace), (refused) => new Error(refused.message))
       const { catalog, wired } = yield* BasePreparations.replayCatalogOf(stated, { pack: served.pack.dir, workspace: served.workspace })
-      const lists = served.pack.manifest.deltas === undefined ? undefined : path.resolve(served.pack.dir, served.pack.manifest.deltas.lists)
+      const lists = listsOf(served.pack.dir, served.pack.manifest)
       const deltas = yield* Effect.mapError(
         deltasOf(lists, catalog.lanes.map((view) => ({ lane: view.id, file: view.loaded.file, list: view.differences?.deltaList }))),
         (refused) => new Error(refused)

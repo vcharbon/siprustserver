@@ -730,7 +730,7 @@ sequence of the messages, a body, a dialled user and a timer are always judged.
   document, each branch of an alternative read apart.
 - `delta_list`: the name of the lane list of the pack's ready delta classifier (§16 `[deltas]`)
   a cell's failures the table leaves are classified by (§8); a lane naming one where the pack
-  names no lists, and a list that does not load, refuse the run.
+  names no lists, or one that does not load, is held out, and no other.
 
 Header names compare as RFC 3261 §7.3.1 reads them, letter case aside and a compact form as its
 full name. The loader refuses a header stated twice so read, `judged_headers` empty or without
@@ -777,8 +777,8 @@ validated, each of its strings' `${VAR}` and `${VAR:-default}` (a default holds 
 is read once from the environment the lanes are loaded in, so every reader of the part (the
 pack's reading, a collector's context) sees one value; `$${` writes a literal `${`, and a `${`
 that opens neither form refuses the file. A reference to a variable unset or empty with no
-default holds out the lanes naming the file, and no other: a run naming one of them, or naming
-no lane, is refused, naming the file, the dotted key and the variable. A refusal of a part file
+default holds out the lanes naming the file, and no other: a run naming one of them is
+refused, naming the file, the dotted key and the variable. A refusal of a part file
 names the file and the dotted field. Several lanes may name one file. The schema's root keyword `x-siprig` states what the base reads of the kind:
 
 ```json

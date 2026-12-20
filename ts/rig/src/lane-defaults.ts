@@ -46,7 +46,7 @@ const hasPort = (address: string): boolean => !isIPv6(address) && /:\d+$/.test(a
 /** The caller's host where the plain form states none: the loopback address `side` is at, else none. */
 const callerBeside = (side: unknown): string | undefined => {
   const host = typeof side === "string" ? side.slice(0, side.lastIndexOf(":")) : ""
-  return host.startsWith("127.") ? host : undefined
+  return host.startsWith("127.") ? host : host === "[::1]" ? "::1" : undefined
 }
 
 /** The `[target]` the plain form's `system`, `caller` and `called` stand for. */

@@ -212,9 +212,6 @@ export interface Root {
   readonly unloaded: ReadonlyArray<Unloaded>
 }
 
-/** A part refused for a fault of its files, which refuses every lane of the root. */
-const faultOf = (refusal: Refusal): Part.Unread => ({ refusal, unset: false })
-
 /**
  * Every lane of `root`, by `order`, then id, its parts' `${VAR}` references read from `env`. A
  * lane whose file, parts or operations do not read is held out ({@link Unloaded}), so that it
@@ -236,15 +233,15 @@ export const load = (
       Effect.gen(function*() {
         const schema = rig.parts.get(kind)
         if (schema === undefined) {
-          return yield* Effect.fail(faultOf(refuse([lane], `parts.${kind}: no part schema ${kind}${RigPath.PART_SUFFIX} on the path`)))
+          return yield* Effect.fail(refuse([lane], `parts.${kind}: no part schema ${kind}${RigPath.PART_SUFFIX} on the path`))
         }
         const file = Part.fileOf(root, kind, name)
         const known = read.get(file)
         if (known !== undefined) return [schema.reads, known] as const
         if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false)))) {
-          return yield* Effect.fail(faultOf(refuse([lane], `parts.${kind}: no part file ${file}`)))
+          return yield* Effect.fail(refuse([lane], `parts.${kind}: no part file ${file}`))
         }
-        const text = yield* readText(file).pipe(Effect.mapError(faultOf))
+        const text = yield* readText(file)
         const value = Part.parse(schema.reads, file, text, env)
         if (Result.isFailure(value)) return yield* Effect.fail(value.failure)
         const part: Part.Part = { kind, name, file, value: value.success }
@@ -259,7 +256,7 @@ export const load = (
         unloaded.push({ id, file, refusal: refuse([file], "a lane id is lower-case letters, digits and dashes") })
         continue
       }
-      const lane = Lane.parse(file, yield* readText(file))
+      const lane = Result.flatMap(yield* Effect.result(readText(file)), (text) => Lane.parse(file, text))
       if (Result.isFailure(lane)) {
         unloaded.push({ id, file, refusal: lane.failure })
         continue
@@ -267,7 +264,7 @@ export const load = (
       const results = yield* Effect.forEach(Object.entries(lane.success.parts ?? {}), ([kind, name]) => Effect.result(partOf(file, kind, name)))
       const unread = results.filter(Result.isFailure).map((result) => result.failure)
       if (unread[0] !== undefined) {
-        unloaded.push({ id, file, refusal: unread[0].refusal })
+        unloaded.push({ id, file, refusal: unread[0] })
         continue
       }
       const named = results.filter(Result.isSuccess).map((result) => result.success)
