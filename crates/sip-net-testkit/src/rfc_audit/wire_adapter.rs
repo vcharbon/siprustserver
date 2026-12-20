@@ -54,6 +54,7 @@ mod register;
 mod reinvite;
 mod retransmit;
 mod scoped;
+mod session_timer;
 mod subscription;
 mod vantage;
 mod via;
@@ -328,6 +329,7 @@ const FAMILIES: &[&[Live]] = &[
     register::LIVE,
     reinvite::LIVE,
     retransmit::LIVE,
+    session_timer::LIVE,
     subscription::LIVE,
     via::LIVE,
     wellformed::LIVE,

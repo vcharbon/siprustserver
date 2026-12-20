@@ -24,6 +24,7 @@ mod register;
 mod reinvite;
 mod relayed_plan;
 mod retransmit;
+mod session_timer;
 mod subscription;
 mod via;
 mod wellformed;

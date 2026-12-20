@@ -115,6 +115,7 @@ export const RFC_RULES = [
   "sdp-origin-continuity",
   "second-answer-repeats-the-first",
   "serial-register",
+  "session-expires-at-least-min-se",
   "single-final-per-server-txn",
   "strict-route-rewrite-handled",
   "strict-route-shuffle-on-send",

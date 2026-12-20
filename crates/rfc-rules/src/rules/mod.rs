@@ -22,6 +22,7 @@ pub mod proxy;
 pub mod register;
 pub mod reinvite;
 pub mod retransmit;
+pub mod session_timer;
 pub mod subscription;
 pub mod via;
 pub mod wellformed;
@@ -71,6 +72,7 @@ pub(crate) const FAMILIES: &[&[Rule]] = &[
     register::RULES,
     reinvite::RULES,
     retransmit::RULES,
+    session_timer::RULES,
     subscription::RULES,
     via::RULES,
     wellformed::RULES,

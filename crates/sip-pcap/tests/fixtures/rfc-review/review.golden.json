@@ -436,6 +436,15 @@
       "relayed": 0,
       "buckets": {}
     },
+    "session-expires-at-least-min-se": {
+      "hits": 0,
+      "documents": 0,
+      "occasions": 4,
+      "decided": 4,
+      "by_role": {},
+      "relayed": 0,
+      "buckets": {}
+    },
     "tag-consistency": {
       "hits": 0,
       "documents": 0,

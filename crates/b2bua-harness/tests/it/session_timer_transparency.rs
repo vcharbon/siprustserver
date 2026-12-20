@@ -152,9 +152,9 @@ async fn the_session_timer_is_negotiated_and_refreshed_end_to_end() {
     let _report = s.finish().await;
 }
 
-/// A callee that finds the interval too small answers 422 with its floor
-/// (RFC 4028 §6), and the caller retries above it (§7.3). The floor must reach
-/// the caller, or the retry has nothing to go on.
+/// A callee whose own floor is above the interval asked answers 422 with that
+/// floor (RFC 4028 §6), and the caller retries at it (§7.3). The floor must
+/// reach the caller, or the retry has nothing to go on.
 #[tokio::test(start_paused = true)]
 async fn a_refused_interval_reaches_the_caller_with_the_callee_floor() {
     let s = B2buaScene::new("session-timer-422").await;
@@ -164,16 +164,16 @@ async fn a_refused_interval_reaches_the_caller_with_the_callee_floor() {
         .invite(&s.bob)
         .with_sdp(OFFER)
         .with_header("Supported", "timer")
-        .with_header("Session-Expires", "60")
+        .with_header("Session-Expires", "120")
         .through(s.b2bua.addr)
         .send()
         .await;
     let mut uas = s.bob.receive("INVITE").await;
-    assert_eq!(request_values(uas.request(), "Session-Expires"), ["60"]);
-    uas.respond(422, "Session Interval Too Small").with_header("Min-SE", "90").await;
+    assert_eq!(request_values(uas.request(), "Session-Expires"), ["120"]);
+    uas.respond(422, "Session Interval Too Small").with_header("Min-SE", "1800").await;
     s.bob.receive("ACK").await;
     let refused = call.expect(422).await;
-    assert_eq!(response_values(&refused, "Min-SE"), ["90"], "the 422 states the floor");
+    assert_eq!(response_values(&refused, "Min-SE"), ["1800"], "the 422 states the floor");
 
     // The retry, a new INVITE at the floor, sets up and tears down cleanly.
     let mut retry = s
@@ -181,21 +181,21 @@ async fn a_refused_interval_reaches_the_caller_with_the_callee_floor() {
         .invite(&s.bob)
         .with_sdp(OFFER)
         .with_header("Supported", "timer")
-        .with_header("Session-Expires", "90")
-        .with_header("Min-SE", "90")
+        .with_header("Session-Expires", "1800")
+        .with_header("Min-SE", "1800")
         .through(s.b2bua.addr)
         .send()
         .await;
     let mut uas = s.bob.receive("INVITE").await;
-    assert_eq!(request_values(uas.request(), "Session-Expires"), ["90"]);
-    assert_eq!(request_values(uas.request(), "Min-SE"), ["90"]);
+    assert_eq!(request_values(uas.request(), "Session-Expires"), ["1800"]);
+    assert_eq!(request_values(uas.request(), "Min-SE"), ["1800"]);
     uas.respond(200, "OK")
         .with_sdp(ANSWER)
         .with_header("Require", "timer")
-        .with_header("Session-Expires", "90;refresher=uac")
+        .with_header("Session-Expires", "1800;refresher=uac")
         .await;
     let ok = retry.expect(200).await;
-    assert_eq!(response_values(&ok, "Session-Expires"), ["90;refresher=uac"]);
+    assert_eq!(response_values(&ok, "Session-Expires"), ["1800;refresher=uac"]);
     let mut dialog = retry.ack().await;
     s.bob.receive("ACK").await;
     let mut bye = dialog.bye().await;
