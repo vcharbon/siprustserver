@@ -16,7 +16,9 @@
 //! outbound leg ends (the relay releasing a media resource once the called
 //! party answered). A rest that begins as the far end's BYE ends an outbound
 //! leg is no occasion when the relay's own BYE gives the inbound leg up within
-//! T1 (§15): the session its last round mirrors ended with that leg.
+//! T1 (§15): the session its last round mirrors ended with that leg. Nor is a
+//! rest the relay's own BYE ends within T1 of its start, on either leg: the
+//! relay gave that session up at once.
 //!
 //! **A session plan is judged at rest.** Each dialog's agreed session is its
 //! last closed offer/answer round, whichever messages carried it: an offer in
@@ -26,9 +28,11 @@
 //! 3262 §5). The two legs are at rest when both rounds are closed and no
 //! request opening a round (a re-INVITE, with or without an offer, or an
 //! `UPDATE` carrying one) awaits its final on either; a rest is judged when it
-//! ends, unless the relay's own offer or opening request ends it: a relay
-//! updating one leg after the other passes through a rest where the legs
-//! legitimately differ, whether its update closes a round or is refused.
+//! ends, unless the relay's own offer or opening request ends it, or the
+//! confirmation of an outbound leg it was already placing when the rest
+//! began: a relay updating one leg after the other, or handing the session
+//! over to a new leg, passes through a rest where the legs legitimately
+//! differ, whether its update closes a round or is refused.
 //!
 //! **What agrees:** a leg's plan is the streams its round's offer put up, in
 //! `m=` order, each as its answer states it. A slot offered at port 0 carries
@@ -97,9 +101,11 @@ struct Opening {
     until: usize,
 }
 
-/// One dialog of the relay: when it is live, the rounds closed on it, the
-/// requests that opened a round on it, and the relay's own tag on it.
+/// One dialog of the relay: the dialog-creating INVITE that began it, when it
+/// is live, the rounds closed on it, the requests that opened a round on it,
+/// and the relay's own tag on it.
 struct Leg {
+    invited: usize,
     confirmed: usize,
     ended: usize,
     rounds: Vec<Round>,
@@ -257,9 +263,12 @@ fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec
     }
     let mut out = Vec::new();
     for agent in agents {
-        let took: Vec<&Msg> =
-            msgs.iter().filter(|m| is_initial_invite(m) && parties.took(m) == agent).collect();
-        let [invite] = took.as_slice() else { continue };
+        let took: Vec<(usize, &Msg)> = msgs
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| is_initial_invite(m) && parties.took(m) == agent)
+            .collect();
+        let [(invited, invite)] = took.as_slice() else { continue };
         let call = invite.call_id.as_str();
         let Some(confirmed) =
             msgs.iter().position(|m| confirms(m, invite) && parties.sent_by(m) == agent)
@@ -272,6 +281,7 @@ fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec
             continue;
         };
         let inbound = Leg {
+            invited: *invited,
             confirmed,
             ended: ended(call, own, peer),
             rounds: rounds_where(&|m: &Msg| on_dialog(m, call, own, peer)),
@@ -279,10 +289,9 @@ fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec
             own: own.to_string(),
         };
         let mut outbound = Vec::new();
-        for placed in msgs
-            .iter()
-            .filter(|m| is_initial_invite(m) && parties.sent_by(m) == agent && m.call_id != call)
-        {
+        for (invited, placed) in msgs.iter().enumerate().filter(|(_, m)| {
+            is_initial_invite(m) && parties.sent_by(m) == agent && m.call_id != call
+        }) {
             let Some(at) =
                 msgs.iter().position(|m| confirms(m, placed) && parties.took(m) == agent)
             else {
@@ -295,6 +304,7 @@ fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec
             };
             let y = placed.call_id.as_str();
             outbound.push(Leg {
+                invited,
                 confirmed: at,
                 ended: ended(y, own, peer),
                 rounds: rounds_where(&|m: &Msg| on_dialog(m, y, own, peer)),
@@ -346,12 +356,20 @@ impl Relay<'_> {
                     .any(|l| l.relay_sent(m) && l.openings.iter().any(|o| o.at == end))
                     || (self.offers(other).contains(&end) && parties.sent_by(m) == self.agent)
             });
+            let handed_over = end < msgs.len()
+                && self.outbound.iter().any(|l| l.confirmed == end && l.invited < t);
+            let given_up = msgs.get(end).is_some_and(|m| {
+                [&self.inbound, *other].iter().any(|l| l.ended == end && l.relay_sent(m))
+                    && m.at_us <= msgs[t].at_us + T1_US
+            });
             let refused = |r: Round, leg: &Leg, across: &Leg| {
                 leg.relay_sent(&msgs[r.answer])
                     && seen.docs[r.answer].as_ref().is_some_and(rejects_every_stream)
                     && (leg.given_up_after(msgs, r.answer) || across.agreed_at(r.answer).is_none())
             };
             if own_offer
+                || handed_over
+                || given_up
                 || refused(inr, &self.inbound, other)
                 || refused(outr, other, &self.inbound)
             {
