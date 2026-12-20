@@ -3,8 +3,8 @@
 use super::*;
 
 /// A hop that forwards a REFER or a NOTIFY on its Call-ID relays what its
-/// upstream wrote, which is flagged on the upstream lane; a B2BUA's copy on
-/// its other leg is marked relayed by the rule.
+/// upstream wrote, which is flagged on the upstream lane; a B2BUA's copy of a
+/// NOTIFY on its other leg is marked relayed by the rule.
 pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::ReferOneReferTo, refer_one_refer_to).skip(Skip::RelayLanes),
     Live::emitter(RuleId::NotifyEventAndState, notify_event_and_state).skip(Skip::RelayLanes),

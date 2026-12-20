@@ -20,10 +20,13 @@
 //!      built the way a downstream that owns REFER would (via the spawn/compose
 //!      seam, `.without_core_refer_transfer()`) relays the REFER even on a call
 //!      whose route DID activate the feature.
+//!   5. `a_relayed_notify_short_of_rfc_3515_charges_its_writer_alone` — the
+//!      relay passes on a NOTIFY whose form breaks RFC 3515 and RFC 6665: the
+//!      audit charges the party that wrote it, never the relay.
 
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::agent::ServerTxn;
-use scenario_harness::Harness;
+use scenario_harness::{Harness, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::{Event, HeaderName, SubscriptionState};
 
@@ -301,6 +304,71 @@ async fn refer_relays_transparently_when_core_refer_transfer_excluded() {
     notify.expect(200).await;
 
     // A↔B intact throughout — tear down via Alice BYE.
+    let mut alice_bye = alice_dialog.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    alice_bye.expect(200).await;
+
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    let _ = h.finish().await;
+}
+
+// ── 5. A relayed NOTIFY short of the RFCs charges its writer alone. ─────────
+
+/// The REFER relays to Alice, whose NOTIFYs break RFC 6665 §4.2.2 and RFC 3515
+/// §2.4.5 and §2.4.7: a `pending` state with no `expires`, a `terminated` one
+/// with no reason, sipfrags whose Status-Line no CRLF closes. Those offences are
+/// hers, waived on her alone: the B2BUA carries them to Bob unchanged and is
+/// charged nothing for its copies.
+#[tokio::test(start_paused = true)]
+async fn a_relayed_notify_short_of_rfc_3515_charges_its_writer_alone() {
+    let h = Harness::new("refer-relayed-notify-short-of-the-rfcs");
+    let alice = h.agent("alice", "127.0.0.1:5782").await;
+    let bob = h.agent("bob", "127.0.0.1:5783").await;
+    let b2bua =
+        B2buaSut::route_all_to("127.0.0.1", 5783).start(&h, "b2bua", "127.0.0.1:5784").await;
+    for (rule, offence) in [
+        ("subscription-state-expires", "a pending state with no expires (RFC 6665 §4.2.2)"),
+        ("refer-terminated-reason", "a terminated state with no reason (RFC 3515 §2.4.7)"),
+        ("refer-notify-sipfrag", "a sipfrag Status-Line with no CRLF (RFC 3515 §2.4.5)"),
+    ] {
+        let why = format!("alice's NOTIFY states {offence}, the relayed offence under test");
+        h.waive(WaiverScope::rule(rule, why).on_party("alice"));
+    }
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut bob_uas = bob.receive("INVITE").await;
+    bob_uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut alice_dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let mut bob_dialog = bob_uas.dialog();
+
+    let mut refer = bob_dialog
+        .send_request(InDialogMethod::Refer)
+        .with_header("Refer-To", REFER_TO_CHARLIE)
+        .send()
+        .await;
+    let mut alice_refer = alice.receive("REFER").await;
+    let event = format!("refer;id={}", alice_refer.request().cseq().seq());
+    alice_refer.respond(202, "Accepted").await;
+    refer.expect(202).await;
+
+    for (state, frag) in [("pending", "SIP/2.0 100 Trying"), ("terminated", "SIP/2.0 200 OK")] {
+        let mut notify = alice_dialog
+            .send_request(InDialogMethod::Notify)
+            .with_header("Event", &event)
+            .with_header("Subscription-State", state)
+            .with_header("Content-Type", "message/sipfrag;version=2.0")
+            .with_sdp(frag)
+            .send()
+            .await;
+        let mut bob_notify = bob.receive("NOTIFY").await;
+        assert_notify(&bob_notify, state, frag);
+        bob_notify.respond(200, "OK").await;
+        notify.expect(200).await;
+    }
+
     let mut alice_bye = alice_dialog.bye().await;
     bob.receive("BYE").await.respond(200, "OK").await;
     alice_bye.expect(200).await;

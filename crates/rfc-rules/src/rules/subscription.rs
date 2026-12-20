@@ -21,9 +21,10 @@
 //! a vantage that carried none is `Undecidable`.
 //!
 //! **A NOTIFY relayed onward is marked relayed** ([`onward`]): where the
-//! emitter took, no later, a NOTIFY whose judged rows read the same, the
-//! offence is its sender's and the finding on the copy is `relayed`. The mark
-//! reads other messages; the verdict reads the NOTIFY alone.
+//! emitter took, no later, a NOTIFY of the same content it had not yet passed
+//! on, the offence is its sender's and the finding on the copy is `relayed`.
+//! The mark reads other messages; the verdict reads the NOTIFY alone. A REFER
+//! carries no mark: a relayed REFER's Refer-To count charges the relay too.
 
 use sip_message::{sipfrag, sniff};
 
@@ -106,19 +107,28 @@ fn method_of(msg: &Msg) -> String {
     }
 }
 
-/// The finding on the NOTIFY at `mi`, marked relayed where it is violated and
-/// the NOTIFY carries onward one its emitter took with the same `rows` (and
-/// body, where `with_body` asks).
-fn charged_onward(
-    rule: RuleId,
-    (msg, mi): (&Msg, usize),
-    decision: Decision,
-    onward: &Onward<'_>,
-    (rows, with_body): (&[&str], bool),
-) -> Finding {
-    let mut finding = charge(rule, msg, mi, decision);
-    finding.relayed = finding.violated() && onward.relays(mi, rows, with_body);
-    finding
+/// One rule's relay marks over a view: the [`Onward`] reading, built when a
+/// first violated NOTIFY asks for it.
+struct Marks<'m> {
+    msgs: &'m [Msg],
+    onward: Option<Onward<'m>>,
+}
+
+impl<'m> Marks<'m> {
+    fn of(msgs: &'m [Msg]) -> Self {
+        Marks { msgs, onward: None }
+    }
+
+    /// The finding on the NOTIFY at `mi`, marked relayed where it is violated
+    /// and carries onward one its emitter took.
+    fn charge(&mut self, rule: RuleId, msg: &Msg, mi: usize, decision: Decision) -> Finding {
+        let mut finding = charge(rule, msg, mi, decision);
+        if finding.violated() {
+            let msgs = self.msgs;
+            finding.relayed = self.onward.get_or_insert_with(|| Onward::of(msgs)).relays(mi);
+        }
+        finding
+    }
 }
 
 /// The first row of `name` as the sender wrote it, empty where none.
@@ -162,12 +172,12 @@ impl Obligation for ReferOneReferTo {
 ///
 /// The occasion is one fresh NOTIFY the endpoint sent, and it draws ONE
 /// finding, the Event read before the state. Charges the sender, unless the
-/// NOTIFY carries onward one it took with the same two rows.
+/// NOTIFY carries onward one it took.
 pub struct NotifyEventAndState;
 
 impl Obligation for NotifyEventAndState {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let onward = Onward::of(wire.msgs);
+        let mut marks = Marks::of(wire.msgs);
         let mut out = Vec::new();
         for (mi, msg, head) in fresh(wire, "NOTIFY") {
             let Some(head) = head else {
@@ -188,13 +198,7 @@ impl Obligation for NotifyEventAndState {
             } else {
                 Decision::Compliant
             };
-            out.push(charged_onward(
-                RuleId::NotifyEventAndState,
-                (msg, mi),
-                decision,
-                &onward,
-                (&["Event", "Subscription-State"], false),
-            ));
+            out.push(marks.charge(RuleId::NotifyEventAndState, msg, mi, decision));
         }
         out
     }
@@ -207,12 +211,12 @@ impl Obligation for NotifyEventAndState {
 /// The occasion is one fresh NOTIFY the endpoint sent stating `active` or
 /// `pending`; a NOTIFY whose state does not read opens none
 /// ([`NotifyEventAndState`] judges it). Charges the sender, unless the NOTIFY
-/// carries onward one it took with the same Subscription-State row.
+/// carries onward one it took.
 pub struct SubscriptionStateExpires;
 
 impl Obligation for SubscriptionStateExpires {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let onward = Onward::of(wire.msgs);
+        let mut marks = Marks::of(wire.msgs);
         let mut out = Vec::new();
         for (mi, msg, head) in fresh(wire, "NOTIFY") {
             let Some(head) = head else {
@@ -235,13 +239,7 @@ impl Obligation for SubscriptionStateExpires {
                     "delta-seconds",
                 ),
             };
-            out.push(charged_onward(
-                RuleId::SubscriptionStateExpires,
-                (msg, mi),
-                decision,
-                &onward,
-                (&["Subscription-State"], false),
-            ));
+            out.push(marks.charge(RuleId::SubscriptionStateExpires, msg, mi, decision));
         }
         out
     }
@@ -259,12 +257,12 @@ fn is_delta_seconds(v: &str) -> bool {
 ///
 /// The occasion is one fresh NOTIFY of the `refer` package the endpoint sent
 /// stating `terminated`. Charges the sender, unless the NOTIFY carries onward
-/// one it took with the same Event and Subscription-State rows.
+/// one it took.
 pub struct ReferTerminatedReason;
 
 impl Obligation for ReferTerminatedReason {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let onward = Onward::of(wire.msgs);
+        let mut marks = Marks::of(wire.msgs);
         let mut out = Vec::new();
         for (mi, msg, head) in fresh(wire, "NOTIFY") {
             let Some(head) = head else {
@@ -283,13 +281,7 @@ impl Obligation for ReferTerminatedReason {
             } else {
                 absent(msg, mi, "Subscription-State;reason")
             };
-            out.push(charged_onward(
-                RuleId::ReferTerminatedReason,
-                (msg, mi),
-                decision,
-                &onward,
-                (&["Event", "Subscription-State"], false),
-            ));
+            out.push(marks.charge(RuleId::ReferTerminatedReason, msg, mi, decision));
         }
         out
     }
@@ -302,13 +294,12 @@ impl Obligation for ReferTerminatedReason {
 ///
 /// The occasion is one fresh NOTIFY of the `refer` package the endpoint sent.
 /// A vantage that carried no body leaves it `Undecidable`. Charges the sender,
-/// unless the NOTIFY carries onward one it took with the same Event and
-/// Content-Type rows and the same body.
+/// unless the NOTIFY carries onward one it took.
 pub struct ReferNotifySipfrag;
 
 impl Obligation for ReferNotifySipfrag {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let onward = Onward::of(wire.msgs);
+        let mut marks = Marks::of(wire.msgs);
         let mut out = Vec::new();
         for (mi, msg, head) in fresh(wire, "NOTIFY") {
             let finding = |d| charge(RuleId::ReferNotifySipfrag, msg, mi, d);
@@ -334,13 +325,7 @@ impl Obligation for ReferNotifySipfrag {
             } else {
                 Decision::Compliant
             };
-            out.push(charged_onward(
-                RuleId::ReferNotifySipfrag,
-                (msg, mi),
-                decision,
-                &onward,
-                (&["Event", "Content-Type"], true),
-            ));
+            out.push(marks.charge(RuleId::ReferNotifySipfrag, msg, mi, decision));
         }
         out
     }

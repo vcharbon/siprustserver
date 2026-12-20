@@ -323,8 +323,21 @@ fn a_notify_forwarded_on_the_same_call_is_marked_relayed() {
     assert_eq!(charged(&SubscriptionStateExpires, &msgs), want);
 }
 
-/// The mark needs the same judged rows, taken no later, from a party other
-/// than the one the copy goes back to on the same call.
+/// A NOTIFY taken once is carried onward once: a second copy of its content
+/// is the emitter's own.
+#[test]
+fn a_notify_taken_once_excuses_one_copy() {
+    let pending = "Event: refer\r\nSubscription-State: pending";
+    let mut msgs = relayed_pair(pending, pending, "c2", b"");
+    let mut again = msgs[1].clone();
+    again.at_us += 1_000;
+    msgs.push(again);
+    let want = vec![(PEER.to_string(), false), (UA.to_string(), true), (UA.to_string(), false)];
+    assert_eq!(charged(&SubscriptionStateExpires, &msgs), want);
+}
+
+/// The mark needs the same content, taken no later, from a party other than
+/// the one the copy goes back to on the same call.
 #[test]
 fn a_notify_of_the_emitters_own_is_charged_to_it() {
     let pending = "Event: refer\r\nSubscription-State: pending";
