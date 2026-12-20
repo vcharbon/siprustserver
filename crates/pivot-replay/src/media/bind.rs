@@ -6,6 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use media_harness::player::{Player, PlayerConfig};
+use rtp_trace::PayloadHash;
 use sip_net::UdpEndpoint;
 
 use super::path::Crossing;
@@ -34,12 +35,19 @@ pub(super) struct Bound {
 /// An RTP socket and the RTCP one on the port above.
 type Pair = (Box<dyn UdpEndpoint>, Box<dyn UdpEndpoint>, SocketAddr);
 
-/// A player for `plan` on `ip` before `crossing`, at the first pair from
-/// `from` that binds, configured as `configured` says for its RTP address.
+/// The seed of the path's draws for the socket `name` of `leg`, its own one
+/// where there is none: the same on every run, whatever port it binds.
+fn seed_of(leg: &str, name: Option<&str>) -> u64 {
+    PayloadHash::of(format!("{leg}/{}", name.unwrap_or_default()).as_bytes()).get()
+}
+
+/// A player for the socket `name` of `plan`, its own one where there is
+/// none, on `ip` before `crossing`, at the first pair from `from` that
+/// binds, configured as `configured` says for its RTP address.
 pub(super) async fn bound(
     plane: &dyn MediaPlane,
     plan: &LegPlan,
-    crossing: &Crossing,
+    (name, crossing): (Option<&str>, &Crossing),
     (ip, from): (IpAddr, u16),
     configured: impl Fn(SocketAddr) -> PlayerConfig,
 ) -> Result<Bound, Failure> {
@@ -53,7 +61,7 @@ pub(super) async fn bound(
         rtcp_then.push(rtcp);
         then.push(at);
     }
-    let seed = u64::from(local.port());
+    let seed = seed_of(&plan.leg, name);
     let rtp = crossing.before(rtp, rtp_then, seed);
     let rtcp = crossing.before(rtcp, rtcp_then, seed.saturating_add(1));
     let player = Player::with_rtcp(rtp, rtcp, configured(local))

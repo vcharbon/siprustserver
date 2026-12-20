@@ -284,7 +284,7 @@ impl Director {
                 Failure::Refused(format!("leg {} carries media on no bound endpoint", plan.leg))
             })?;
             let configured = |local| PlayerConfig { origin, ..config(&plan, local, taping) };
-            let own = bound(plane, &plan, &crossing, (ip, next_port), configured).await?;
+            let own = bound(plane, &plan, (None, &crossing), (ip, next_port), configured).await?;
             let local = own.local;
             next_port = own.next_port;
             let further = booked.get(&plan.leg).map(Vec::as_slice).unwrap_or_default();
@@ -316,7 +316,9 @@ impl Director {
                     PlayerConfig { origin, ..config }
                 };
                 let crossed = if socket.stranger { &direct } else { &*crossing };
-                let further = bound(plane, &plan, crossed, (ip, next_port), configured).await?;
+                let further =
+                    bound(plane, &plan, (Some(&socket.name), crossed), (ip, next_port), configured)
+                        .await?;
                 next_port = further.next_port;
                 sockets.push(Socket::of(Some(socket.name.clone()), socket.stranger, further));
             }

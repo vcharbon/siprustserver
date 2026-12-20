@@ -874,7 +874,8 @@ of `legs` and the system, for their RTP and RTCP; their signalling crosses none 
 | `delay` | each packet held for `by_us` and up to `jitter_us` more, so one may overtake another |
 | `duplicate` | `percent` of the packets sent twice |
 
-- All but `nat` act on what the party sends. The draws are seeded by the case: a run repeats.
+- All but `nat` act on what the party sends. The draws are seeded by the leg and the socket, so
+  every run of a case loses the same packets.
 - The recording stands between the path and the system. What a path lost was never owed, so only
   what the system loses fails a cell. What it sent that the translator kept out is counted apart
   (`kept_out` in `media.json`) and is not heard.

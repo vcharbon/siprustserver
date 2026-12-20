@@ -49,6 +49,11 @@ fn case(run: &str, media: &Value, stated: Option<&str>, call_ms: u64) -> PathBuf
 /// `case` played, judged by `judge`: the failures of its verdict, and its
 /// `media.json`.
 fn played(run: &str, case: &Path, judge: &str) -> (Vec<Value>, Value) {
+    played_from(40_000, run, case, judge)
+}
+
+/// [`played`], the endpoints' ports counted from `rtp_base`.
+fn played_from(rtp_base: u16, run: &str, case: &Path, judge: &str) -> (Vec<Value>, Value) {
     let out = scratch(&format!("timeline-{run}-{judge}"));
     let spec: RunSpec = serde_json::from_value(json!({
         "case": case,
@@ -60,6 +65,7 @@ fn played(run: &str, case: &Path, judge: &str) -> (Vec<Value>, Value) {
             "egress_endpoint": "callee",
             "sdp": "rewrite",
             "media": "shape",
+            "rtp_base": rtp_base,
             "media_judged_by": judge
         },
         "run": {
@@ -236,6 +242,25 @@ fn behind(hops: &Value) -> Value {
         ],
         "paths": [{ "legs": ["A"], "hops": hops }]
     })
+}
+
+/// A path's draws are the case's own: what it loses does not depend on the
+/// ports a run binds.
+#[test]
+fn a_path_loses_the_same_packets_whatever_ports_the_run_binds() {
+    let hops = json!([{ "kind": "loss", "percent": 20 }, { "kind": "duplicate", "percent": 20 }]);
+    let dir = case("ports", &behind(&hops), None, 1300);
+    let spans = |rtp_base: u16| {
+        let (failures, media) =
+            played_from(rtp_base, &format!("ports-{rtp_base}"), &dir, "packets");
+        assert_eq!(tags(&failures), [""; 0], "{failures:#?}");
+        (counts(&media)[0], media["figures"]["legs"][0]["sent"].as_u64())
+    };
+    let first = spans(40_000);
+    assert!(first.0 .0 < 50, "nothing was lost: {first:?}");
+    for rtp_base in [41_000, 42_000, 43_000] {
+        assert_eq!(spans(rtp_base), first, "from port {rtp_base}");
+    }
 }
 
 /// What the path loses, holds back, shuffles or repeats is the path's: every
