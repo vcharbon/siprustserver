@@ -15,7 +15,7 @@ fn a_sub_floor_interval_is_flagged_on_the_lane_that_sent_it() {
     assert_eq!(out[0].2, Some(1), "offending points at the INVITE");
 
     let floor = req_with("INVITE", "z9hG4bK-s", "Session-Expires: 90\r\nMin-SE: 90\r\n");
-    assert!(live(rule).check_positioned(&[sent(SUT, floor, BOB, 0)].to_vec()).is_empty());
+    assert!(live(rule).check_positioned(&[sent(SUT, floor, BOB, 0)]).is_empty());
 }
 
 /// RFC 4028 §6 at the sender: a 422 that states no floor is flagged.
