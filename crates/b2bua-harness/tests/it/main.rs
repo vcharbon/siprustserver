@@ -79,6 +79,7 @@ mod early_fork_bye;
 mod early_offerless_update_relay;
 mod early_request_at_cancel;
 mod early_session_body;
+mod early_update_offer_before_the_callers_prack;
 mod ended_leg_481;
 mod ended_leg_txn_timeout;
 mod ending_dialog;
