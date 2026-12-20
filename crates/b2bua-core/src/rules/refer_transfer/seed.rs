@@ -11,7 +11,7 @@
 use call::{Direction, LegState, TimerKey, TransferPhase, TransferState};
 use sip_message::header::{HeaderName, ReferTo};
 
-use super::notify::{notify, SUB_STATE_ACTIVE_60};
+use super::notify::{notify, sub_state_active};
 use super::ok;
 use b2bua_sdk::model::{Match, RuleAction, RuleContext, RuleDefinition, TimerDelay, CORE_LAYER};
 
@@ -209,7 +209,8 @@ pub fn transfer_seed_rules() -> Vec<RuleDefinition> {
                     serde_json::Value::Array(extract_sip_headers(req)),
                 );
 
-                let first_notify = notify(&seed, SUB_STATE_ACTIVE_60, 100, "Trying");
+                let expires_sec = ctx.config.refer_subscription_expiry_sec;
+                let first_notify = notify(&seed, &sub_state_active(expires_sec), 100, "Trying");
                 let mut actions = vec![
                     RuleAction::Respond {
                         status: 202,
@@ -220,7 +221,7 @@ pub fn transfer_seed_rules() -> Vec<RuleDefinition> {
                     RuleAction::SetTransfer { state: Some(seed) },
                     RuleAction::arm(
                         TimerKey::call(call::TimerType::ReferSubscriptionExpiry),
-                        TimerDelay::secs(ctx.config.refer_subscription_expiry_sec),
+                        TimerDelay::secs(expires_sec),
                     ),
                     RuleAction::arm(
                         TimerKey::call(call::TimerType::ReferOverallSafety),

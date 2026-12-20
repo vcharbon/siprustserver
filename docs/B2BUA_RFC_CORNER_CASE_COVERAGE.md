@@ -252,12 +252,12 @@ Severity = operational risk if the behaviour is wrong.
 
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
-| REFER-NOTIFY-1 | 3515 §2.4.4 | Immediate NOTIFY after 202 | active;expires, sipfrag 100 Trying | high | ✅ | refer_allow, refer_reject |
+| REFER-NOTIFY-1 | 3515 §2.4.4 | Immediate NOTIFY after 202 | active;expires, sipfrag 100 Trying | high | ✅ | refer_allow, refer_reject, `refer_subscription_state::the_first_notify_states_the_armed_subscription_duration` |
 | REFER-NOTIFY-3 | 3515 §2.4.4 | C-leg 1xx → NOTIFY, dedupe repeats | active + 1xx sipfrag, dedupe | med | ✅ | refer_allow `c_multiple_18x` |
 | REFER-NOTIFY-4 | 3515 §2.4.7 | Transfer success | terminated;reason=noresource, 200 sipfrag | high | ✅ | refer_full_transfer |
-| REFER-NOTIFY-5 | 3515 §2.4.7 | Transfer target fails | terminated + real failure sipfrag | high | ✅ | refer_allow `refer_allow_c486`, `refer_allow_c603` |
+| REFER-NOTIFY-5 | 3515 §2.4.7 | Transfer target fails or never answers | terminated;reason=noresource + real failure sipfrag (408 on no answer) | high | ✅ | refer_allow `refer_allow_c486`, `refer_allow_c603`, `refer_subscription_state::a_target_that_never_answers_ends_the_subscription_noresource` |
 | REFER-NOTIFY-6 | 6665 §4.1.3 | Subscription expiry (HTTP hung) | terminated;reason=timeout | high | ✅ | refer_reject `refer_http_timeout` |
-| REFER-NOTIFY-7 | 6665 §4.1.3 | `expires` matches real timer | Advertised expires = actual lifetime | med | ❌ | hard-coded `active;expires=60`; add `notify_expires_matches_timer` |
+| REFER-NOTIFY-7 | 6665 §4.2.2 | `expires` matches real timer | Advertised expires = the armed `refer_subscription_expiry_sec` | med | ✅ | `refer_subscription_state::the_first_notify_states_the_armed_subscription_duration` |
 | REFER-NOTIFY-8 | 6665 §4.4.1 | NOTIFY 481/408 from referrer | Stop subscription, no NOTIFY into void | med | ❌ | add `notify_481_stops_subscription` |
 | REFER-NOTIFY-9 | 3265 §3.2.4 | Late C 1xx after terminal NOTIFY | No NOTIFY after terminated | med | ✅ | refer_no_notify_after_terminated `no_notify_after_terminated` |
 

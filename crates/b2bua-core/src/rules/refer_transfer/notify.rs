@@ -6,10 +6,15 @@ use sip_message::sipfrag::sipfrag_from_status;
 
 use b2bua_sdk::model::RuleAction;
 
-pub(super) const SUB_STATE_ACTIVE_60: &str = "active;expires=60";
 pub(super) const SUB_STATE_TERMINATED_NORESOURCE: &str = "terminated;reason=noresource";
 pub(super) const SUB_STATE_TERMINATED_TIMEOUT: &str = "terminated;reason=timeout";
 const SIPFRAG_CT: &str = "message/sipfrag;version=2.0";
+
+/// The `active` Subscription-State stating `expires_sec`, the duration the
+/// stack arms for the subscription (RFC 6665 §4.2.2, RFC 3515 §2.4.4).
+pub(super) fn sub_state_active(expires_sec: i64) -> String {
+    format!("active;expires={expires_sec}")
+}
 
 /// A refer-event NOTIFY toward the referrer carrying `code reason` as a sipfrag
 /// status line. The core sends none once the subscription is terminated (RFC
