@@ -206,6 +206,23 @@ fn a_request_the_gate_passes_sets_its_dialogs_last_cseq_and_an_ack_does_not() {
     assert_eq!(last_cseq_after(call, caller_request(Method::Ack, 9)), Some(1));
 }
 
+#[test]
+fn the_peers_first_refer_the_gate_passes_stays_its_dialogs_first() {
+    let mut call = call_with_caller_dialog(true);
+    for (req, first) in [
+        (caller_request(Method::Info, 2), None),
+        (caller_request(Method::Refer, 3), Some(3)),
+        (caller_request(Method::Refer, 4), Some(3)),
+    ] {
+        let Verdict::Pass(resolved) = request_verdict(&call, "a", &req) else {
+            panic!("the gate passes {}", req.method());
+        };
+        note_in_order(&mut call, "a", &resolved, &CallEvent::sip(SipMessage::Request(req), src()));
+        let dialog = call.a_leg.dialogs.by_tags("ours", CALLER_TAG).expect("the dialog");
+        assert_eq!(dialog.peer_first_refer, first);
+    }
+}
+
 /// The methods this stack carries in no dialog, which it only ever refuses.
 fn carried_in_no_dialog() -> [Method; 3] {
     [Method::Subscribe, Method::Publish, Method::Other("FOO".into())]

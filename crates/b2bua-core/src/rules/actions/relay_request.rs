@@ -150,7 +150,7 @@ impl ActionExecutor<'_> {
         let (mut extra_headers, advertised) =
             relayed_request_headers(call, req, target_leg, target_face, self.config, self.now_ms);
         if method == InDialogMethod::Notify {
-            relay::restate_refer_id(&mut extra_headers, ctx.dialog(), req);
+            relay::restate_refer_id(&mut extra_headers, ctx.dialog(), &target_dialog, req);
         }
         if let Some(unsupported) = sip_message::option_tags::dropped_on_relay(req, &extra_headers) {
             self.refuse_unserved(call, fx, ctx, &unsupported);

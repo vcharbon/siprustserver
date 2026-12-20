@@ -199,6 +199,7 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         owed_answer,
         subscriptions,
         subscribed,
+        peer_first_refer,
         queued,
         retry_waits,
         pending_targets,
@@ -228,6 +229,7 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         && *owed_answer == b.owed_answer
         && *subscriptions == b.subscriptions
         && *subscribed == b.subscribed
+        && *peer_first_refer == b.peer_first_refer
         && *queued == b.queued
         && same_option(retry_waits, &b.retry_waits, |x, y| same_record(x, y))
         && *pending_targets == b.pending_targets

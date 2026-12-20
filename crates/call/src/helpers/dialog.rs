@@ -30,6 +30,14 @@ pub fn advance_peer_cseq(call: &mut Call, leg_id: &str, id: &DialogId, cseq: i64
     })
 }
 
+/// Note a REFER the peer sent in dialog `id` as in order: the first one's
+/// CSeq becomes the dialog's [`Dialog::peer_first_refer`] and stays.
+pub fn note_peer_refer(call: &mut Call, leg_id: &str, id: &DialogId, cseq: i64) {
+    update_dialog(call, leg_id, id, |d| {
+        d.peer_first_refer.get_or_insert(cseq);
+    })
+}
+
 // ── INVITE glare ────────────────────────────────────────────────────────────
 
 /// Whether an INVITE transaction is still open on this dialog (RFC 3261

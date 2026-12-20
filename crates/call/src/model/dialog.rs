@@ -187,6 +187,11 @@ pub struct Dialog {
     /// the order their REFERs left, kept once ended.
     #[serde(default)]
     pub subscribed: Vec<Subscribed>,
+    /// The CSeq number of the first REFER the peer sent on the dialog that
+    /// this stack took in order (RFC 3261 §12.2.2): the REFER a NOTIFY naming
+    /// no `id` reports toward the peer (RFC 3515 §2.4.6).
+    #[serde(default)]
+    pub peer_first_refer: Option<i64>,
     /// This stack's requests on the dialog not yet sent, oldest first, each
     /// with what it waits behind: the NOTIFYs and BYE asked for while one of
     /// its NOTIFYs there awaits its final leave in turn once nothing ahead of
@@ -246,6 +251,7 @@ impl Dialog {
             owed_answer: None,
             subscriptions: Vec::new(),
             subscribed: Vec::new(),
+            peer_first_refer: None,
             queued: Vec::new(),
             retry_waits: None,
             pending_targets: Vec::new(),

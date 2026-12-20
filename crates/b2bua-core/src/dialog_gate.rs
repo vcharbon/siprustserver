@@ -263,7 +263,8 @@ fn names_losing_fork(dialog: Option<&Dialog>, method: &Method) -> bool {
 
 /// Note the request the gate passed or answered in order on the dialog it
 /// names: its CSeq becomes that dialog's remote sequence number (RFC 3261
-/// §12.2.2), and a NOTIFY stating `terminated` ends the subscription it
+/// §12.2.2), the peer's first REFER there is noted as such (RFC 3515
+/// §2.4.6), and a NOTIFY stating `terminated` ends the subscription it
 /// reports that this stack is the subscriber of (RFC 6665 §4.1.3). An ACK
 /// numbers nothing (§13.2.2.4), nor does a method this stack carries in no
 /// dialog, which it only ever refuses (§8.2.1).
@@ -275,7 +276,11 @@ pub fn note_in_order(call: &mut Call, leg_id: &str, resolved: &Resolved, event: 
     if !carried_in_dialog(req.method()) {
         return;
     }
-    call::helpers::advance_peer_cseq(call, leg_id, dialog, i64::from(req.cseq().seq()));
+    let cseq = i64::from(req.cseq().seq());
+    call::helpers::advance_peer_cseq(call, leg_id, dialog, cseq);
+    if *req.method() == Method::Refer {
+        call::helpers::note_peer_refer(call, leg_id, dialog, cseq);
+    }
     if !states_terminated(req) {
         return;
     }
