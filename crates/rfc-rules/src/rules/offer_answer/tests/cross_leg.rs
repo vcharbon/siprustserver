@@ -108,8 +108,9 @@ fn a_format_only_the_called_leg_agreed_is_flagged() {
     );
 }
 
-/// With a second outbound leg live the wire does not say which one Alice's
-/// session follows: no verdict.
+/// Carol's answer hands Alice's session over to a new leg, so the rest before
+/// it is not judged; with a second outbound leg live the wire does not say
+/// which one Alice's session follows: no verdict.
 #[test]
 fn two_live_outbound_legs_decide_nothing() {
     let mut msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_PCMU, ANSWER_1AUDIO);
@@ -121,8 +122,89 @@ fn two_live_outbound_legs_decide_nothing() {
     ]);
     msgs.extend(bye);
     let all = run(&RelayedSessionPlanAgrees, &msgs);
-    assert_eq!(all.len(), 1, "only the rest before Carol answered: {all:?}");
-    assert!(all[0].anchor == 4);
+    assert!(all.is_empty(), "{all:?}");
+}
+
+const MEDIA: &str = "10.0.0.4:5090";
+
+/// Bob hangs up while the relay rings Carol and a media resource. Carol
+/// answers a plan Alice's leg does not hold, the media resource answers in
+/// the same instant and the relay releases it, then the relay re-offers
+/// Carol's plan to Alice. Alice hangs up.
+fn handed_over_to_a_new_leg() -> Vec<Msg> {
+    let mut msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_1AUDIO, ANSWER_1AUDIO);
+    msgs.truncate(6);
+    msgs.extend([
+        on(req(10, RELAY, CAROL, "INVITE", 1, None, Some(OFFER_1AUDIO)), "c", "rc", None),
+        on(req(20, BOB, RELAY, "BYE", 1, Some("rt"), None), "b", "bt", Some("rt")),
+        on(resp(21, RELAY, BOB, 200, 1, "BYE", None), "b", "bt", Some("rt")),
+        on(req(22, RELAY, MEDIA, "INVITE", 1, None, Some(OFFER_1AUDIO)), "m", "rm", None),
+        on(resp(30, CAROL, RELAY, 200, 1, "INVITE", Some(ANSWER_PCMU)), "c", "rc", Some("ct")),
+        on(resp(31, MEDIA, RELAY, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "m", "rm", Some("mt")),
+        on(req(32, RELAY, CAROL, "ACK", 1, Some("ct"), None), "c", "rc", Some("ct")),
+        on(req(33, RELAY, MEDIA, "ACK", 1, Some("mt"), None), "m", "rm", Some("mt")),
+        on(req(34, RELAY, MEDIA, "BYE", 2, Some("mt"), None), "m", "rm", Some("mt")),
+        on(
+            req(200_000, RELAY, ALICE, "INVITE", 1, Some("at"), Some(ANSWER_PCMU)),
+            "a",
+            "ra",
+            Some("at"),
+        ),
+        on(resp(200_100, ALICE, RELAY, 200, 1, "INVITE", Some(ANSWER_PCMU)), "a", "ra", Some("at")),
+        on(req(200_200, RELAY, ALICE, "ACK", 1, Some("at"), None), "a", "ra", Some("at")),
+        on(req(2_000_000, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+        on(req(2_000_100, RELAY, CAROL, "BYE", 2, Some("ct"), None), "c", "rc", Some("ct")),
+    ]);
+    msgs
+}
+
+/// The rest Carol's answer begins ends as the media resource's leg confirms:
+/// a hand-over, not a settled rest, so it is not judged. The rest after the
+/// re-offer is, and agrees.
+#[test]
+fn a_rest_a_new_legs_confirmation_ends_is_not_judged() {
+    let msgs = handed_over_to_a_new_leg();
+    assert_eq!(differences(&msgs), Vec::<String>::new());
+    let all = run(&RelayedSessionPlanAgrees, &msgs);
+    assert!(all.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{all:?}");
+}
+
+/// Bob hangs up beside Carol's leg. The relay's bodyless re-INVITE to Carol is
+/// refused, the relay ACKs the refusal and gives Carol up with its BYE
+/// `after_us` after it; Alice hangs up later.
+fn refused_then_given_up(after_us: u64) -> Vec<Msg> {
+    let mut msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_1AUDIO, ANSWER_1AUDIO);
+    msgs.truncate(6);
+    msgs.extend([
+        on(req(10, RELAY, CAROL, "INVITE", 1, None, Some(OFFER_1AUDIO)), "c", "rc", None),
+        on(resp(11, CAROL, RELAY, 200, 1, "INVITE", Some(ANSWER_PCMU)), "c", "rc", Some("ct")),
+        on(req(12, RELAY, CAROL, "ACK", 1, Some("ct"), None), "c", "rc", Some("ct")),
+        on(req(50_000, BOB, RELAY, "BYE", 1, Some("rt"), None), "b", "bt", Some("rt")),
+        on(resp(50_001, RELAY, BOB, 200, 1, "BYE", None), "b", "bt", Some("rt")),
+        on(req(250_000, RELAY, CAROL, "INVITE", 2, Some("ct"), None), "c", "rc", Some("ct")),
+        on(resp(800_000, CAROL, RELAY, 488, 2, "INVITE", None), "c", "rc", Some("ct")),
+        on(req(800_001, RELAY, CAROL, "ACK", 2, Some("ct"), None), "c", "rc", Some("ct")),
+        on(
+            req(800_000 + after_us, RELAY, CAROL, "BYE", 3, Some("ct"), None),
+            "c",
+            "rc",
+            Some("ct"),
+        ),
+        on(req(5_000_000, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+    ]);
+    msgs
+}
+
+/// The refusal begins a rest the relay's own BYE ends within T1: the relay
+/// gave that leg up at once, and the rest is no occasion. Kept past T1, the
+/// rest is the relay's to carry, and it is judged.
+#[test]
+fn a_rest_the_relay_ends_with_the_called_leg_is_no_occasion() {
+    assert_eq!(differences(&refused_then_given_up(100_000)), Vec::<String>::new());
+    assert_eq!(
+        differences(&refused_then_given_up(500_001)),
+        ["stream 0: opus/48000/2 agreed on the calling leg, not on the called leg"]
+    );
 }
 
 /// The relay answers Alice before it realigns her: the rest its own re-offer
