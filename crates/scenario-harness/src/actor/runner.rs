@@ -568,7 +568,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
                 Box::pin(super::held_acks::fire_due_held_ack(st)).await?;
             }
             _ = super::client_retransmit::wait(retransmit_at), if retransmit_at.is_some() => {
-                super::client_retransmit::fire(st).await?;
+                Box::pin(super::client_retransmit::fire(st, &mut inbox)).await?;
             }
             _ = give_up::sleep(prack_200_at), if prack_200_at.is_some() => {
                 Box::pin(super::prack_hold::fire(st)).await?;

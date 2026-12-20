@@ -690,10 +690,24 @@ mod two_view_ladders {
     /// A copy of a request whose server transaction completed is judged at
     /// its arrival: one that arrived inside Timer J draws the final again,
     /// however late the endpoint reads it and though the dialog it ended is
-    /// gone (RFC 3261 §17.2.2).
+    /// gone (RFC 3261 §17.2.2). The first final is held on the wire past the
+    /// copy, so the client still owes it (§17.1.2.2).
     #[tokio::test(start_paused = true)]
     async fn a_copy_arrived_inside_timer_j_draws_the_final_however_late_it_is_read() {
-        let h = Harness::new("late-read-copy-inside-timer-j");
+        let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let first_held = std::sync::Arc::clone(&held);
+        let delay: sip_net_testkit::SendDelay = std::sync::Arc::new(move |_, dst, raw: &[u8]| {
+            let bye_answer = dst.port() == 5060
+                && sip_message::sniff::resp_status(raw) == Some(200)
+                && sip_message::sniff::cseq_method_token(raw).as_deref() == Some("BYE");
+            let first = bye_answer && !first_held.swap(true, std::sync::atomic::Ordering::SeqCst);
+            first.then_some(64 * T1)
+        });
+        let h = Harness::with_transit_delay_and_send_delay(
+            "late-read-copy-inside-timer-j",
+            crate::SIMULATED_TRANSIT_DELAY_MS,
+            delay,
+        );
         let alice = h.agent("alice", "127.0.0.1:5060").await;
         let server = h.agent("server", "127.0.0.1:5070").await;
 
@@ -705,7 +719,7 @@ mod two_view_ladders {
         server.receive("ACK").await;
         let mut bye = dialog.bye().await;
         server.receive("BYE").await.respond(200, "OK").send().await;
-        bye.expect(200).await;
+        assert!(held.load(std::sync::atomic::Ordering::SeqCst), "the first 200 is held");
         let sent_bye = server.wire_view().into_iter().find(|e| e.start_line().starts_with("BYE"));
         let sent_bye = sent_bye.expect("the BYE arrived").raw;
 
@@ -714,6 +728,7 @@ mod two_view_ladders {
         h.advance(2 * T1).await;
         server.sight_queued().await;
         h.advance(T1).await;
+        bye.expect(200).await;
         alice.sight_queued().await;
 
         assert_eq!(count(&server.wire_view(), "BYE"), 2, "the copy arrived");

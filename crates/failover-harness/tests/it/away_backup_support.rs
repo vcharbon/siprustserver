@@ -18,6 +18,7 @@ use failover_harness::{
 use http_net::{HttpServerHandle, HttpTransport};
 use http_net_testkit::SimulatedHttpNetwork;
 use scenario_harness::{Agent, Dialog};
+use sip_message::{sniff, Method};
 
 pub(crate) const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 pub(crate) const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
@@ -224,12 +225,13 @@ pub(crate) async fn caller_hangs_up(dialog: &mut Dialog, bob: &Agent) {
 /// RFC 3261 T1, Timer E's first interval (§17.1.2.2).
 const T1: Duration = Duration::from_millis(500);
 
-/// The caller hangs up through the proxy right after a worker's exit and
-/// sends her BYE again on Timer E, T1 later; the callee answers the copy that
-/// reaches it. The first copy may reach the backup while it still reads the
-/// exited worker's stream: a frame of that stream arriving after it refutes
-/// the death, so it is relayed to the exited worker and lost (ADR-0031
-/// appendix, Residuals), and the copy is served by the backup.
+/// The caller hangs up through the proxy right after a worker's exit and,
+/// while it is unanswered, sends her BYE again on Timer E, T1 later; the
+/// callee answers the copy that reaches it. The first copy may reach the
+/// backup while it still reads the exited worker's stream: a frame of that
+/// stream arriving after it refutes the death, so it is relayed to the exited
+/// worker and lost (ADR-0031 appendix, Residuals), and the copy is served by
+/// the backup.
 pub(crate) async fn caller_hangs_up_on_timer_e(
     fh: &FailoverHarness,
     dialog: &mut Dialog,
@@ -238,11 +240,25 @@ pub(crate) async fn caller_hangs_up_on_timer_e(
 ) {
     let mut bye = dialog.bye().await;
     fh.advance(T1).await;
-    let (copy, to) =
-        crate::inflight_resend::last_request_sent(fh, alice.addr(), &sip_message::Method::Bye);
-    alice.try_send_datagram(&copy, to).await.expect("the caller's BYE goes again");
+    resend_while_unanswered(fh, alice, &Method::Bye).await;
     bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
     bye.expect(200).await;
+}
+
+/// `peer` sends its last `method` request again, as its client transaction
+/// does on Timer E, unless a final to it already reached the peer (RFC 3261
+/// §17.1.2.2: the final ends the retransmissions).
+pub(crate) async fn resend_while_unanswered(fh: &FailoverHarness, peer: &Agent, method: &Method) {
+    let (copy, to) = crate::inflight_resend::last_request_sent(fh, peer.addr(), method);
+    let names = |raw: &[u8]| (sniff::call_id(raw), sniff::cseq_number(raw), sniff::via_branch(raw));
+    let answered = fh.sip_entries().into_iter().any(|e| {
+        e.to == peer.addr()
+            && sniff::resp_status(&e.raw).is_some_and(|status| status >= 200)
+            && names(&e.raw) == names(&copy)
+    });
+    if !answered {
+        peer.try_send_datagram(&copy, to).await.expect("the request goes again");
+    }
 }
 
 /// The callee hangs up through the proxy; the caller answers the BYE.

@@ -169,13 +169,14 @@ async fn a_held_router_draws_the_refusal_past_the_queues_age_and_no_100() {
 
     // ── past the age: the refusal, no 100 ───────────────────────────────────
     let mut late = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    s.h.advance(Duration::from_millis(10)).await;
+    late.retransmit().await;
     let resp = late.expect(503).await;
     assert!(resp.header::<RetryAfter>().is_some(), "the new-call 503 carries a Retry-After");
     assert!(
         resp.list::<Reason>().expect("readable Reason").is_empty(),
         "the new-call 503 carries no Reason"
     );
-    late.retransmit().await;
     s.h.advance(TRYING_BOUND_PASSED).await;
     assert_eq!(trying_sent_to(&s, s.alice.addr()), trying_before, "no 100 past the age");
     let refused = on_arrival();

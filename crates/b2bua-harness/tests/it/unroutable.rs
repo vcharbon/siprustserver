@@ -14,14 +14,17 @@
 //! waits on it and it is no wire drop.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::store::{StoreFaultPoint, StoreFaults};
-use b2bua_harness::{establish, settle_until, B2buaScene, B2buaSut};
+use b2bua_harness::{establish, settle_until, B2buaScene, B2buaSut, ALICE_PORT};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
-use scenario_harness::{Agent, Harness, WaiverScope};
+use scenario_harness::{Agent, Harness, WaiverScope, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::generators::InDialogMethod;
-use sip_message::{SipMessage, SipResponse};
+use sip_message::{sniff, SipMessage, SipResponse};
+use sip_net_testkit::SendDelay;
 
 /// What a confirmed dialog's caller side needs to write a request in it by hand.
 struct DialogIds {
@@ -269,15 +272,35 @@ async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_t
     let _ = s.finish().await;
 }
 
+/// How long the fabric holds the B2BUA's first 200 to the caller's BYE: past
+/// the copy she sends 5 s on, so her client transaction still owes it.
+const FIRST_BYE_ANSWER_HELD: Duration = Duration::from_secs(10);
+
 /// Late messages of a released call that carry this node's routing key are
-/// not unroutable. A BYE repeated inside Timer J is the server transaction's
-/// to absorb: it re-draws the 200 and never reaches the router (a UAC's Timer
-/// F ends its repeats before a UAS's Timer J, RFC 3261 §17.1.2.2, §17.2.2). A
-/// new request in the ended dialog resolves its call ref, finds no call and
-/// draws the orphan 481. Nothing is counted unroutable.
+/// not unroutable. A BYE repeated inside Timer J, its first 200 still held on
+/// the wire, is the server transaction's to absorb: it re-draws the 200 and
+/// never reaches the router (a UAC's Timer F ends its repeats before a UAS's
+/// Timer J, RFC 3261 §17.1.2.2, §17.2.2). A new request in the ended dialog
+/// resolves its call ref, finds no call and draws the orphan 481. Nothing is
+/// counted unroutable.
 #[tokio::test(start_paused = true)]
 async fn keyed_late_messages_take_the_transaction_layer_or_the_orphan_path() {
-    let s = B2buaScene::new("b2bua-unroutable-keyed-late").await;
+    let held = Arc::new(AtomicBool::new(false));
+    let first_answer_held = Arc::clone(&held);
+    let delay: SendDelay = Arc::new(move |_, dst: SocketAddr, raw: &[u8]| {
+        let bye_answer = dst.port() == ALICE_PORT
+            && sniff::resp_status(raw) == Some(200)
+            && sniff::cseq_method_token(raw).as_deref() == Some("BYE");
+        (bye_answer && !first_answer_held.swap(true, Ordering::SeqCst))
+            .then_some(FIRST_BYE_ANSWER_HELD)
+    });
+    let h = Harness::with_transit_delay_and_send_delay(
+        "b2bua-unroutable-keyed-late",
+        SIMULATED_TRANSIT_DELAY_MS,
+        delay,
+    );
+    let s =
+        B2buaScene::on_harness(h, |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port)).await;
     let mut dialog = s.establish().await;
     let (mut bye, sent) = dialog
         .send_request(InDialogMethod::Bye)
@@ -285,13 +308,14 @@ async fn keyed_late_messages_take_the_transaction_layer_or_the_orphan_path() {
         .await
         .expect("the BYE leaves");
     s.bob.receive("BYE").await.respond(200, "OK").await;
-    bye.expect(200).await;
     settle_until(|| s.b2bua.is_reaped()).await;
+    assert!(held.load(Ordering::SeqCst), "the first 200 to the BYE is held on the wire");
 
     let calls_seen = s.b2bua.metrics().creations_total();
     s.h.advance(Duration::from_secs(5)).await;
     s.alice.try_send_datagram(sent.image(), s.b2bua.addr).await.expect("the repeat leaves");
     s.h.advance(Duration::from_millis(1000)).await;
+    bye.expect(200).await;
     s.alice.drain().await;
     assert_eq!(
         s.b2bua.metrics().creations_total(),

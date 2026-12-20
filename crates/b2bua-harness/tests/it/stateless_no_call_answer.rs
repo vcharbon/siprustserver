@@ -25,6 +25,10 @@ const BEFORE_ANY_TIMER: Duration = Duration::from_millis(1000);
 /// The answer's round trip (two transits of 100 ms), short of Timer G's first
 /// re-send of an INVITE's final (T1 = 500 ms, RFC 3261 §17.2.1).
 const BEFORE_TIMER_G: Duration = Duration::from_millis(300);
+/// When a request's copy leaves: after the answer left the B2BUA, before it
+/// reaches the sender (two transits of 100 ms). The copy crosses the final,
+/// as a client transaction's copy may (RFC 3261 §17.1.2.2).
+const CROSSING: Duration = Duration::from_millis(150);
 
 /// The caller's offer in the late-PRACK call.
 const LATE_PRACK_OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -124,6 +128,30 @@ async fn send(h: &Harness, alice: &Agent, b2bua: SocketAddr, stray: &Stray) -> V
     answers_since(h, alice, b2bua, mark, stray.method)
 }
 
+/// `alice` sends `stray` and, [`CROSSING`] later, its copy, then reads after
+/// [`BEFORE_ANY_TIMER`] the responses `b2bua` sent her on the recorded wire
+/// whose CSeq names its method: those to the request, sent before the copy
+/// left, and those to the copy.
+async fn send_with_crossing_copy(
+    h: &Harness,
+    alice: &Agent,
+    b2bua: SocketAddr,
+    stray: &Stray,
+) -> (Vec<SipResponse>, Vec<SipResponse>) {
+    let mark = h.wire_entries().len();
+    let wire = stray.wire(alice.addr());
+    alice.try_send_datagram(&wire, b2bua).await.expect("the request leaves");
+    h.advance(CROSSING).await;
+    let copy_mark = h.wire_entries().len();
+    alice.try_send_datagram(&wire, b2bua).await.expect("the copy leaves");
+    h.advance(BEFORE_ANY_TIMER).await;
+    alice.drain().await;
+    let mut first = answers_since(h, alice, b2bua, mark, stray.method);
+    let copy = answers_since(h, alice, b2bua, copy_mark, stray.method);
+    first.truncate(first.len() - copy.len());
+    (first, copy)
+}
+
 /// The responses `b2bua` sent `alice` on the recorded wire past entry `mark`
 /// whose CSeq names `method`.
 fn answers_since(
@@ -159,8 +187,8 @@ fn live_transactions(b2bua: &B2buaSut) -> usize {
 
 /// A tagged BYE naming no dialog draws its 481, and no server transaction is
 /// left once it left: with a transaction ceiling of 1, the next new call is
-/// admitted and set up. Its copy, sent before Timer J, draws the same 481
-/// under the same To-tag (§8.2.7) and is counted again.
+/// admitted and set up. Its copy, crossing the 481, draws the same 481 under
+/// the same To-tag (§8.2.7) and is counted again.
 #[tokio::test(start_paused = true)]
 async fn a_bye_naming_no_dialog_leaves_no_transaction_and_counts_against_no_new_call() {
     let s = B2buaScene::with_b2bua("b2bua-stateless-no-call-bye", |bob_port| {
@@ -173,16 +201,9 @@ async fn a_bye_naming_no_dialog_leaves_no_transaction_and_counts_against_no_new_
     assert_eq!(live_transactions(&s.b2bua), 0, "no transaction before the BYE");
 
     let bye = Stray::new("BYE", s.b2bua.addr, "no-dialog-bye").tagged("b-gone");
-    let first = send(&s.h, &s.alice, s.b2bua.addr, &bye).await;
+    let (first, copy) = send_with_crossing_copy(&s.h, &s.alice, s.b2bua.addr, &bye).await;
     assert_eq!(statuses(&first), vec![481], "RFC 3261 §12.2.2, §15.1.2");
     assert_eq!(to_tag(&first[0]), "b-gone", "the 481 echoes the To-tag");
-    assert_eq!(
-        live_transactions(&s.b2bua),
-        0,
-        "the 481 left statelessly (§8.2.7): no transaction holds Timer J"
-    );
-
-    let copy = send(&s.h, &s.alice, s.b2bua.addr, &bye).await;
     assert_eq!(statuses(&copy), vec![481], "the copy draws the same answer");
     assert_eq!(to_tag(&copy[0]), "b-gone");
     assert_eq!(
@@ -190,7 +211,11 @@ async fn a_bye_naming_no_dialog_leaves_no_transaction_and_counts_against_no_new_
         2,
         "no transaction absorbed the copy: it reached the router and is counted again"
     );
-    assert_eq!(live_transactions(&s.b2bua), 0, "the copy left nothing either");
+    assert_eq!(
+        live_transactions(&s.b2bua),
+        0,
+        "both 481s left statelessly (§8.2.7): no transaction holds Timer J"
+    );
 
     let mut dialog = s.establish().await;
     s.hangup(&mut dialog).await;
@@ -268,9 +293,9 @@ async fn a_cancel_matching_no_invite_leaves_no_transaction() {
 
 /// An untagged request other than OPTIONS naming no call draws its answer, 481
 /// for a BYE (§15.1.2), 405 for a method outside the node's `Allow` (§8.2.1),
-/// under a To-tag this node chose, and leaves no transaction. Each copy draws
-/// the same answer under the same To-tag: the tag derives from the request
-/// (§8.2.7).
+/// under a To-tag this node chose, and leaves no transaction. Each copy,
+/// crossing the answer, draws the same answer under the same To-tag: the tag
+/// derives from the request (§8.2.7).
 #[tokio::test(start_paused = true)]
 async fn an_untagged_request_naming_no_call_leaves_no_transaction() {
     let s = B2buaScene::new("b2bua-stateless-no-call-untagged").await;
@@ -282,18 +307,15 @@ async fn an_untagged_request_naming_no_call_leaves_no_transaction() {
     for (method, code) in [("BYE", 481), ("PUBLISH", 405)] {
         let call = format!("no-call-untagged-{}", method.to_ascii_lowercase());
         let stray = Stray::new(method, s.b2bua.addr, &call);
-        let first = send(&s.h, &s.alice, s.b2bua.addr, &stray).await;
+        let (first, copy) = send_with_crossing_copy(&s.h, &s.alice, s.b2bua.addr, &stray).await;
         assert_eq!(statuses(&first), vec![code], "{method}");
+        assert_eq!(statuses(&copy), vec![code], "{method}: the copy draws the same answer");
+        assert_eq!(to_tag(&copy[0]), to_tag(&first[0]), "{method}: the same To-tag (§8.2.7)");
         assert_eq!(
             live_transactions(&s.b2bua),
             0,
-            "{method}: the {code} left statelessly (§8.2.7): no transaction holds Timer J"
+            "{method}: both {code}s left statelessly (§8.2.7): no transaction holds Timer J"
         );
-
-        let copy = send(&s.h, &s.alice, s.b2bua.addr, &stray).await;
-        assert_eq!(statuses(&copy), vec![code], "{method}: the copy draws the same answer");
-        assert_eq!(to_tag(&copy[0]), to_tag(&first[0]), "{method}: the same To-tag (§8.2.7)");
-        assert_eq!(live_transactions(&s.b2bua), 0, "{method}: the copy left nothing either");
     }
 
     settle_until(|| s.b2bua.is_reaped()).await;
