@@ -4,7 +4,8 @@
 
 **Owner:** `crates/sip-pcap/src/media.rs` and `crates/sip-pcap/src/media/` (statements,
 records, attachment, a call's media, its screening in `screen.rs`, `chain.rs`, `sessions.rs`,
-`pairs.rs`), over `crates/media-signalling` and `rtp_rules::Session::opening_unseen`. The example is `crates/media-anchor/tests/it/capture.rs`.
+`pairs.rs`), over `crates/media-signalling` and `rtp_rules::Session::opening_unseen`. The example
+is `crates/media-anchor/tests/it/capture.rs`.
 
 Applies ADR-0081 (the media record, the payload hash, the stream view) to a capture, and serves
 ADR-0082's screening use.
@@ -67,9 +68,9 @@ has no bind. Its only statement of where media flows is its own signalling.
      between them relays, and the address it states as the callee of the near hop is paired
      with the one it states as the caller of the far hop, RTP with RTP and RTCP with RTCP
      when distinct (`media/pairs.rs`). The first pair holds from the earlier of the
-     element's two descriptions, a later one from the description that changed it. A refused or unanswered offer pairs nothing. A stream is judged
-     pass-through when a pair in force while it lasts names its source or destination;
-     otherwise its verdict says the rule was not applied.
+     element's two descriptions, a later one from the description that changed it. A refused or
+     unanswered offer pairs nothing. A stream is judged pass-through when a pair in force while it
+     lasts names its source or destination; otherwise its verdict says the rule was not applied.
    - *The verdict.* A finding counts on the stream whose flow it names, else on the stream
      whose SSRC it names from the same host (its RTCP), else on no stream; a gating one
      makes the stream unfit, an advisory one fit with notes.

@@ -57,7 +57,6 @@ fails, whatever crate unified it in.
 - `#[expect(clippy::…, reason = "…")]` only where an access is provably safe (a constant table),
   on the statement or item of that one site.
 
-
 ### 3. Mechanics
 
 One root `clippy.toml`: clippy reads the nearest one and does not merge. Every member
@@ -122,7 +121,6 @@ offset, spliced and duplicated headers, extreme numeric values). Coverage-guided
 in its own workspace as discovery only; each crash becomes a committed regression case.
 
 ## Consequences
-
 
 - Test-support code compiled into production crates lives in crates of its own, or behind
   a `testkit` feature of its crate when that crate's own unit tests use it; the closure check

@@ -12,8 +12,11 @@ To show the user an html file or a URL: `xdg-open <path or URL>`.
   function. The exceptions are a lone `// SAFETY:` above an `unsafe` block and a bare
   `// ADR-00xx [§n]` pointer. `just comments` holds the modules `comments.clean` lists to it: a
   module joins once the delete-comment skill has swept it, and never leaves.
-- A comment that has to justify wrong behavior is never written: report the defect. A comment
-  that needs more than ~5 lines to justify a behavior belongs in an ADR, with a one-line pointer.
+- A document, an ADR or a comment holds what only this system decides: a decision, a deliberate
+  departure from an RFC, an implementation contract, a limit. An RFC is cited by section, never
+  restated. A document over its cap (`just doc-size`) is cut, not moved or reworded.
+- A comment that has to justify wrong behavior is never written: report the defect. One that
+  needs more than ~5 lines belongs in an ADR, with a one-line pointer.
 - Implement correct behavior unless asked to delay a named corner case.
 - Each file has one concern.
 - SIP header and message extraction lives in `sip-message` and nowhere else.
@@ -34,8 +37,7 @@ To show the user an html file or a URL: `xdg-open <path or URL>`.
 ## Agent models
 
 Delegated work runs on Opus, B2BUA changes included. Each review pass is one adversarial
-reviewer on Opus. Fable reviews a change only when the user names it for that change, once. The complexity of a
-change does not call for Fable.
+reviewer on Opus. Fable reviews a change only when the user names it for that change, once.
 
 ## Read before the matching work
 
@@ -52,8 +54,7 @@ change does not call for Fable.
 - Any new `info!` or per-call trace emission: [docs/observability.md](docs/observability.md).
 - A change to a guarantee, a limit or a default a user reads: the matching page of
   [docs/guide/](docs/guide/), written to ASD-STE100 (short active sentences, one term per thing).
-- Decisions: [docs/adr/](docs/adr/). An ADR over 8 KB keeps its decision in the numbered file
-  and its scenarios, tables and evidence in `docs/adr/appendix/`. Most used:
+- Decisions: [docs/adr/](docs/adr/), their evidence in `docs/adr/appendix/`. Most used:
   [ADR-0055](docs/adr/0055-services-are-ha-blind.md) (services are HA-blind),
   [ADR-0014](docs/adr/0014-reactive-only-takeover-version-vector.md) (reactive takeover),
   [ADR-0022](docs/adr/0022-initial-invite-final-response-guarantee.md) (the initial INVITE gets
