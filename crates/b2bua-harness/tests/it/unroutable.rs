@@ -6,8 +6,9 @@
 //! call ref even once the call is gone and takes the orphan path. One with no
 //! key and no index entry is unroutable. On either path a request other than
 //! ACK is one a peer waits on and draws its RFC answer: 405 with `Allow` for a
-//! method this node does not serve (RFC 3261 §8.2.1), 481 for any other
-//! (§12.2.2, §15.1.2, §9.2), under a To-tag minted here when it came untagged
+//! method this node does not serve (RFC 3261 §8.2.1), 501 for one it does not
+//! recognise (§21.5.2), 481 for any other (§12.2.2, §15.1.2, §9.2), under a
+//! To-tag minted here when it came untagged
 //! (§8.2.6.2). An ACK or a response is dropped. A client transaction released
 //! from its call that later times out (Timer F) is an internal event: no peer
 //! waits on it and it is no wire drop.
@@ -184,8 +185,9 @@ async fn an_unkeyed_in_dialog_request_for_an_ended_dialog_draws_481() {
 
 /// An untagged request naming no call: a BYE or a MESSAGE, methods this node
 /// serves in a dialog only, draws 481 (RFC 3261 §15.1.2), a method this node
-/// does not serve draws 405 with its `Allow` (§8.2.1), and each carries a
-/// To-tag this node minted (§8.2.6.2).
+/// does not serve draws 405 with its `Allow` (§8.2.1), one it does not
+/// recognise 501 (§21.5.2), and each carries a To-tag this node minted
+/// (§8.2.6.2).
 #[tokio::test(start_paused = true)]
 async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_tag() {
     let s = B2buaScene::new("b2bua-unroutable-untagged").await;
@@ -234,8 +236,8 @@ async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_t
     let frobs = responses_to(&s.h, &s.alice, "FROB", Duration::from_millis(1000)).await;
     assert_eq!(
         frobs.iter().map(SipResponse::status).collect::<Vec<_>>(),
-        vec![405],
-        "an extension method outside Allow is refused 405 (RFC 3261 §8.2.1)"
+        vec![501],
+        "a method this node does not recognise is refused 501 (RFC 3261 §21.5.2)"
     );
 
     // Carrying a routing key that names no call takes the orphan path, which
@@ -256,7 +258,7 @@ async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_t
     assert_eq!(m.unroutable_refused_of("MESSAGE", 481), 1);
     assert_eq!(m.unroutable_refused_of("PUBLISH", 405), 1);
     assert_eq!(
-        m.unroutable_refused_of("FROB", 405),
+        m.unroutable_refused_of("FROB", 501),
         1,
         "an extension method keeps its own label, under the family's cap"
     );

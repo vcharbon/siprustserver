@@ -138,8 +138,8 @@ A request kind can name these methods: INVITE, ACK, BYE, CANCEL, PRACK, UPDATE, 
 MESSAGE, NOTIFY and REFER, the methods that the call engine sends in a call. The names are
 case-sensitive (RFC 3261 §7.1): a request kind `bye` names no message. A response kind can name
 the responses to every method that the call engine receives in a call, also the responses that
-the call engine sends on its own: the 489 to a SUBSCRIBE and the 405 to a method that it does
-not relay. A response kind can name every status of a response to an INVITE. For the other
+the call engine sends on its own: the 489 to a SUBSCRIBE, the 405 to a method that it does
+not relay and the 501 to a method that it does not recognise. A response kind can name every status of a response to an INVITE. For the other
 methods it can name only finals, because the call engine sends no provisional response to them.
 It cannot name a response to an ACK or to a CANCEL: the transaction layer answers a CANCEL.
 

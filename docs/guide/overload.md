@@ -100,8 +100,8 @@ retransmission.
 ## A request that names no call
 
 A request can name a dialog or a call that this worker does not have: a BYE after the call
-ended, a CANCEL after the final response, a forged request. The worker answers it 481, or 405
-for a method it does not support. It keeps no transaction for the answer (RFC 3261 §8.2.7).
+ended, a CANCEL after the final response, a forged request. The worker answers it 481, 405
+for a method it does not support, or 501 for a method it does not recognise. It keeps no transaction for the answer (RFC 3261 §8.2.7).
 Each retransmission gets the same answer again, with the same To-tag. A flood of such requests
 thus uses CPU and does not count against the transaction ceiling. It keeps only small, bounded
 memory:

@@ -137,6 +137,17 @@ pub(crate) fn minted_final_lines(advertisement: &CapabilitySet) -> Vec<SipHeader
     advertisement.lines().into_iter().map(|(name, value)| hdr(name.as_wire_str(), value)).collect()
 }
 
+/// `501 Not Implemented` to `req`, a request of a method this stack does not
+/// recognise (RFC 3261 §21.5.2), under `to_tag` when `req`'s To has none
+/// (§8.2.6.2).
+pub(super) fn build_501(
+    req: &SipRequest,
+    to_tag: Option<&str>,
+) -> Result<SipResponse, GenerateError> {
+    let opts = GenerateResponseOpts { to_tag: to_tag.map(str::to_owned), ..Default::default() };
+    generate_response(req, 501, "Not Implemented", &opts)
+}
+
 /// `405 Method Not Allowed` to `req`, a request of a method the node does not
 /// serve (RFC 3261 §8.2.1), stating `allow` — the node's `Allow` — and under
 /// `to_tag` when `req`'s To has none (§8.2.6.2).
