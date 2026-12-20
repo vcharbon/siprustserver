@@ -179,6 +179,22 @@ fn a_2xx_never_re_sent_before_its_late_ack_surfaces_at_the_uas() {
     assert!(row.check_positioned(&on_time).is_empty());
 }
 
+/// A rung the loss model dropped on send was still sent: the UAS's ladder is
+/// on time.
+#[test]
+fn a_rung_lost_on_send_is_still_on_time() {
+    let ok = || resp(200, 1, "INVITE", "bt", "z9hG4bK-i");
+    let evs = vec![
+        recv(SUT, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0),
+        sent(SUT, ok(), ALICE, 1),
+        sent(SUT, ok(), ALICE, 501),
+        lost_send(SUT, ok(), ALICE, 502),
+        sent(SUT, ok(), ALICE, 1501),
+        recv(SUT, req("ACK", "z9hG4bK-a", 1, Some("bt")), ALICE, 2000),
+    ];
+    assert!(live(RuleId::Uas2xxRetransmittedUntilAck).check_positioned(&evs).is_empty());
+}
+
 /// No taker fallback: the caller's lane times the copies at arrival, so an
 /// unrecorded UAS is not judged there.
 #[test]
