@@ -212,8 +212,7 @@ fn an_accepted_refer_never_notified_is_charged_to_its_uas() {
         "{f:?}"
     );
 
-    let mut open = Observation::default();
-    open.last_us = v.msgs[ok].at_us + 1_000_000;
+    let open = Observation { last_us: v.msgs[ok].at_us + 1_000_000, ..Observation::default() };
     let early = ReferImmediateNotify.eval(&WireView { msgs: &v.msgs, obs: &open });
     assert!(undecidable(&early[0].decision), "an open observation inside 64·T1: {early:?}");
 }

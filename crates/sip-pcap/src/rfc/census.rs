@@ -502,7 +502,6 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::UnnotifiedSubscription(UnnotifiedSubscription { .. }) => {
             "accepted refer never notified"
         }
-        // What the late NOTIFY followed, which is what a reader weighs it by.
         Evidence::NotifyAfterEnd(NotifyAfterEnd { ended_status: 0, .. }) => {
             "notify after a terminated notify"
         }

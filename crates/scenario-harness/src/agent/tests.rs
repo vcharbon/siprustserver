@@ -188,8 +188,6 @@ mod auth_seam {
             ),
         }
 
-        // The server REFERs alice, who accepts: its implicit subscription is
-        // the one her NOTIFY names (RFC 3515 §2.4.4).
         let mut refer = uas
             .dialog()
             .send_request(InDialogMethod::Refer)
