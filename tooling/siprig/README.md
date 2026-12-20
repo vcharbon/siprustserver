@@ -55,8 +55,7 @@ every file of the target. No link is an input: it first replaces each link of th
 copy of the file it names, and refuses, naming it, a link that dangles, names a directory, or
 leads out of the tree or into the target. Cargo then rebuilds what differs and keeps the rest, whatever
 checkout it comes from. Every build into that cache runs it first; a Dockerfile of another
-repository that builds the same way runs it from its copy of this one
-(`ts/siprig/test/content-mtimes.test.ts` holds the contract).
+repository that builds the same way runs it from its copy of this one.
 
 Node, postgres (its major in the label `org.siprig.pg-major`), s6-overlay and the docker
 CLI; no Python. The image needs no network once built: the viewer app loads nothing from
@@ -148,6 +147,4 @@ docker run --rm --entrypoint cat minimal-rig:<t> /opt/siprig/image/wrapper > min
 ./minirig init <empty dir> && ./minirig -w <dir> up && ./minirig -w <dir> hello && ./minirig -w <dir> down
 ```
 
-`up` answers with the site's URL, whose `/api/config` names the pack's title. The kit's
-refusals and its build context are `ts/siprig/test/pack-image.test.ts` and `kit.test.ts`;
-the image's scripts without an image, `image-git`, `siprig-in` and `wrapper.test.ts`.
+`up` answers with the site's URL, whose `/api/config` names the pack's title.

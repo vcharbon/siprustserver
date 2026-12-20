@@ -27,7 +27,9 @@ paused-clock test stays in the default lane: cut its timer churn at the source
 
 ## Compiling ([ADR-0029](../adr/0029-dev-build-cost.md))
 
-`just` is the entry point, run it bare to list the lanes. `just check` for the
+`just` is the entry point, run it bare to list the lanes. `just comments-added`, `just clippy-new`
+and `just future-sizes` judge a branch against a base (`develop` by default): run them before it
+is handed to another repository. `just check` for the
 fast signal (no codegen), `just test [filter]` / `just test-slow [filterset]`, `just lint`,
 `just image` for the k8s image, `just doctor` when a machine looks broken,
 `just disk` / `just clean-incremental` under disk pressure. Every recipe is a

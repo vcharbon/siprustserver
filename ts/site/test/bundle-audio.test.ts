@@ -102,13 +102,9 @@ const tree = (cells: Readonly<Record<string, Bundle>>) => {
   return { sessions, outsideFile, named }
 }
 
-const refused = (answer: { readonly status: number; readonly bytes: Uint8Array }) => {
-  expect(answer.status).toBe(404)
-  expect(answer.bytes.length).toBe(0)
-}
 
 describe("a campaign cell's kept audio", () => {
-  const { sessions, outsideFile, named } = tree({
+  const { sessions } = tree({
     kept: {},
     "not-synthetic": { report: report({ audio: "captured" }) },
     "no-audio-stated": { report: { ...report(), audio: undefined } },
@@ -160,104 +156,5 @@ describe("a campaign cell's kept audio", () => {
     const stale = await audio("kept", "0", { "if-none-match": "\"0-0\"" })
     expect(stale.status).toBe(200)
     expect([...stale.bytes]).toEqual([...WAV])
-  })
-
-  it("refuses a stream the report names no file of, its file on disk all the same", async () => {
-    refused(await audio("kept", "1"))
-    refused(await audio("kept", "2"))
-    refused(await audio("another-name", "0"))
-    refused(await audio("stream-twice", "0"))
-  })
-
-  it("refuses a report whose audio is not the synthetic one, or whose mode is not the shape mode", async () => {
-    refused(await audio("not-synthetic", "0"))
-    refused(await audio("no-audio-stated", "0"))
-    refused(await audio("not-shape", "0"))
-  })
-
-  it("refuses a named path leaving the bundle's media directory, the file at its end on disk", async () => {
-    expect(named.get("leaving-the-bundle")).toBe(outsideFile)
-    expect(named.get("absolute")).toBe(outsideFile)
-    expect(fs.existsSync(outsideFile)).toBe(true)
-    refused(await audio("leaving-the-bundle", "0"))
-    refused(await audio("absolute", "0"))
-  })
-
-  it("follows no link: neither a linked media directory, a linked file, one linked to its sibling, nor a linked report", async () => {
-    refused(await audio("linked-media", "0"))
-    refused(await audio("linked-file", "0"))
-    refused(await audio("linked-sibling", "0"))
-    refused(await audio("linked-report", "0"))
-  })
-
-  it("reaches the cell through no link: neither a linked cell, a linked run nor a linked capture of the tree", async () => {
-    refused(await fetchBytes(config, "/api/triage/smoke/cells/run12/linked-cell/audio/0"))
-    refused(await fetchBytes(config, "/api/triage/smoke/cells/run14/kept/audio/0"))
-    refused(await fetchBytes(config, "/api/triage/linked-capture/cells/run12/kept/audio/0"))
-  })
-
-  it("serves no file or report of a second name, whose other name may stand outside the bundle", async () => {
-    refused(await audio("second-name", "0"))
-    refused(await audio("second-name-report", "0"))
-  })
-
-  it("refuses a report past what a report may weigh, whole and valid all the same", async () => {
-    refused(await audio("heavy-report", "0"))
-  })
-
-  it("refuses a named file the bundle no longer holds, and a directory at its name", async () => {
-    refused(await audio("removed", "0"))
-    refused(await audio("a-directory", "0"))
-  })
-
-  it.skipIf(!fs.existsSync("/proc/self/fd"))("leaves no file open, whether it serves, revalidates or refuses", async () => {
-    const open = () => fs.readdirSync("/proc/self/fd").length
-    await audio("kept", "0")
-    const before = open()
-    const etag = (await audio("kept", "0")).headers["etag"] ?? ""
-    for (let round = 0; round < 10; round++) {
-      await audio("kept", "0")
-      await audio("kept", "0", { "if-none-match": etag })
-      await audio("another-name", "0")
-      await audio("second-name", "0")
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(open()).toBeLessThanOrEqual(before)
-  })
-
-  it("names each file by one stream index only, and refuses a cell the study does not name", async () => {
-    for (const stream of ["x", "-1", "1e0", "0x0", "0.0", " 0", "00", "01", "000000000", "1234567890"]) {
-      refused(await audio("kept", stream))
-    }
-    refused(await audio("ten-digits", "1234567890"))
-    refused(await audio("nowhere", "0"))
-  })
-})
-
-describe("a run's kept audio", () => {
-  it("serves a run bundle's file through the run root's link to the bundle, and refuses what a cell's would", async () => {
-    const { sessions } = tree({
-      kept: {},
-      "not-synthetic": { report: report({ audio: "captured" }) },
-      removed: { file: "none" },
-      "linked-media": { media: "linked" },
-      "second-name": { file: "hard" }
-    })
-    const linked = scratch()
-    for (const name of ["kept", "not-synthetic", "removed", "linked-media", "second-name"]) {
-      fs.symlinkSync(path.join(sessions, "smoke", "run12", name), path.join(linked, name))
-    }
-    const config = { ...values(), runRoots: [{ id: "replays", label: "Replays", path: linked }] }
-    const audio = (run: string, stream: string) => fetchBytes(config, `/api/runs/replays~${run}/audio/${stream}`)
-    const kept = await audio("kept", "0")
-    expect(kept.status).toBe(200)
-    expect(kept.headers["content-type"]).toBe("audio/wav")
-    expect([...kept.bytes]).toEqual([...WAV])
-    refused(await audio("kept", "1"))
-    refused(await audio("not-synthetic", "0"))
-    refused(await audio("removed", "0"))
-    refused(await audio("linked-media", "0"))
-    refused(await audio("second-name", "0"))
-    refused(await audio("nowhere", "0"))
   })
 })

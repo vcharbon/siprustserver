@@ -87,6 +87,11 @@ impl HostedRun for PlainHostedRun<'_> {
         (config, None)
     }
 
+    /// A system that routes each call itself may send from any address.
+    fn sends_from_its_sides(&self) -> bool {
+        !self.routes_itself
+    }
+
     /// Each `inject` is asked of the harness on the batch's lines.
     fn injector(&self) -> Option<Arc<dyn Injector>> {
         self.host.injects.injector(self.spec)

@@ -5,8 +5,10 @@
 //!
 //! - `call`, the interpreter's: every failure no registered gate charged;
 //! - each gate of the product's [`Gates`] table: a line once the lane stated
-//!   how it stands on it ([`declare`]) or charged a failure to it; a gate the
-//!   batch's end answers is `pending` until the end settles it ([`settle`]);
+//!   how it stands on it ([`declare`]) or charged a failure to it, a pass
+//!   saying what the lane found where it stated one ([`Standing::Said`]); a
+//!   gate the batch's end answers is `pending` until the end settles it
+//!   ([`settle`]);
 //! - the table's [`Reference`], informative: why a gate compared no reference;
 //! - a gate the lane declares it does not check ([`Standing::NotChecked`]):
 //!   `not-checked` for the lane's reason, a failure charged to it failing
@@ -130,6 +132,10 @@ pub enum Answer {
 pub enum Standing {
     /// Answered in the cell: a pass unless a failure was charged to it.
     Judged,
+    /// Answered in the cell, as [`Standing::Judged`]: a pass saying what the
+    /// lane found, its figure within a margin among it, unless a failure was
+    /// charged to it.
+    Said(String),
     /// Answered by the batch's end: `pending` until [`settle`], a failure as
     /// soon as one is charged to it.
     Pending,
@@ -259,6 +265,7 @@ impl Writer<'_> {
                 Answer::Pass,
                 reference.map(|why| format!("the reference was not compared: {why}")),
             ),
+            Standing::Said(said) => self.bare(gate, Answer::Pass, Some(said.clone())),
         }
     }
 
@@ -394,7 +401,8 @@ pub fn lines_of(
 /// How the lane stands on each gate of `gates` the cell's `verifications.json`
 /// already states, the reference included: a `pending` line pending, a
 /// `not-checkable` one unchecked for its message, a `not-checked` one not
-/// checked for it, any other answered. Empty
+/// checked for it, a pass saying what the lane found said, any other
+/// answered. Empty
 /// where the file is absent or unreadable.
 fn standings_in(out_dir: &Path, gates: &Gates) -> BTreeMap<String, Standing> {
     std::fs::read_to_string(out_dir.join(FILE))
@@ -412,7 +420,11 @@ fn standings_in(out_dir: &Path, gates: &Gates) -> BTreeMap<String, Standing> {
                 Answer::Pending => Standing::Pending,
                 Answer::NotCheckable => Standing::Unchecked(line.message.unwrap_or_default()),
                 Answer::NotChecked => Standing::NotChecked(line.message.unwrap_or_default()),
-                Answer::Pass | Answer::Fail => Standing::Judged,
+                Answer::Pass => match line.message {
+                    Some(said) if gates.is_gate(&line.name) => Standing::Said(said),
+                    _ => Standing::Judged,
+                },
+                Answer::Fail => Standing::Judged,
             };
             (line.name, standing)
         })

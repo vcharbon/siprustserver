@@ -4,12 +4,14 @@
  * (`targets/<kind>/<name>.toml`), loaded by {@link Lanes.load} over the rig
  * path of the pack, then the root the files are under. Each lane becomes its
  * view (`lane-view.ts`), then the lane the pack drives, through the pack's
- * {@link Reading} of the parts it names. The reading names the one simulated
- * lane, built in: its file is optional.
+ * {@link Reading} of the parts it names. The reading names the simulated
+ * lane built in: its file is optional. A file of another id on the simulated
+ * clock declares a simulated lane of the pack's (`lane-view.ts` `declaredOf`),
+ * which the reading reads as it reads the built-in one.
  *
- * A file the base, the view or the reading refuses refuses the whole catalog,
- * but a part referring to a variable the environment leaves unset or empty,
- * which holds out the lanes naming it ({@link Catalog.unloaded}).
+ * A lane whose files the base or the view refuses is held out, the built-in one
+ * too, and no other ({@link Catalog.unloaded}); one the pack's reading refuses
+ * refuses the whole catalog.
  * One setup serves a job, so the lanes of one job are of one group: they name
  * one file of each part kind the rig path declares shared, or all none.
  */
@@ -18,7 +20,7 @@ import type * as FileSystem from "effect/FileSystem"
 import * as Result from "effect/Result"
 import * as path from "node:path"
 import * as Lane from "./lane.js"
-import { type Hosted, hostedOf, type Simulated, simulatedBuiltIn, simulatedOf, type Timers, type View } from "./lane-view.js"
+import { declaredOf, type Hosted, hostedOf, type Simulated, simulatedBuiltIn, simulatedOf, type Timers, type View } from "./lane-view.js"
 import * as Lanes from "./lanes.js"
 import type { Refusal } from "./manifest-file.js"
 import { TARGETS_DIR } from "./part.js"
@@ -51,15 +53,15 @@ export interface Reading<F extends Simulated, R extends Hosted, E> {
    * runs nor charges a failure to on such a lane. None where absent.
    */
   readonly inProcess?: ReadonlyArray<string>
-  /** The simulated lane the pack drives, from its view; run on {@link simulatedBuiltIn} where no file states it. */
+  /** A simulated lane the pack drives, from its view: the built-in one, run on {@link simulatedBuiltIn} where no file states it, and each it declares. */
   readonly simulated: (lane: Simulated, env: Env) => Effect.Effect<F, E>
   /** A hosted lane the pack drives, from its view. */
   readonly hosted: (lane: Hosted, env: Env) => Effect.Effect<R, E>
 }
 
 /**
- * Every lane, the simulated one first, then by each file's `order` and id, the rig path they
- * were loaded over, and the lanes held out for a variable the environment leaves unset or empty
+ * Every lane, the built-in simulated one first, then by each file's `order` and id, the rig path they
+ * were loaded over, and the lanes held out for a fault of their own files
  * ({@link Lanes.Unloaded}), each refused where a run asks for it.
  */
 export interface Catalog<L extends View = View> {
@@ -95,17 +97,27 @@ export const load = <F extends Simulated, R extends Hosted, E>(
     const env = stated ?? (yield* Effect.sync(() => ({ ...process.env })))
     const rig = yield* RigPath.load({ pack: reading.pack, workspace: dirs.root })
     let simulated: F | undefined
-    const hosted: Array<R> = []
+    const rest: Array<F | R> = []
     const root = yield* Lanes.load(rig, dirs.root, env, reading.inProcess)
+    const unloaded = [...root.unloaded]
+    const viewed = <V>(lane: Lanes.Loaded, view: Result.Result<V, Refusal>): ReadonlyArray<V> => {
+      if (Result.isSuccess(view)) return [view.success]
+      unloaded.push({ id: lane.id, file: lane.file, refusal: view.failure })
+      return []
+    }
     for (const lane of root.lanes) {
       if (lane.id === reading.simulatedId) {
-        simulated = yield* reading.simulated(yield* Effect.fromResult(simulatedOf(lane, reading.simulatedTimers)), env)
+        for (const view of viewed(lane, simulatedOf(lane, reading.simulatedTimers))) simulated = yield* reading.simulated(view, env)
+      } else if (lane.lane.clock === "simulated") {
+        for (const view of viewed(lane, declaredOf(lane))) rest.push(yield* reading.simulated(view, env))
       } else {
-        hosted.push(yield* reading.hosted(yield* Effect.fromResult(hostedOf(lane, reading.simulatedId)), env))
+        for (const view of viewed(lane, hostedOf(lane, reading.simulatedId))) rest.push(yield* reading.hosted(view, env))
       }
     }
-    const first = simulated ?? (yield* reading.simulated(simulatedBuiltIn(reading.simulatedId, reading.simulatedTimers), env))
-    return { dirs, rig, lanes: [first, ...hosted], unloaded: root.unloaded }
+    if (simulated === undefined && !unloaded.some((lane) => lane.id === reading.simulatedId)) {
+      simulated = yield* reading.simulated(simulatedBuiltIn(reading.simulatedId, reading.simulatedTimers), env)
+    }
+    return { dirs, rig, lanes: simulated === undefined ? rest : [simulated, ...rest], unloaded }
   })
 
 /** `lanes` of `catalog` where they are of one group, else why not: the first shared kind they name apart, and what each names. */

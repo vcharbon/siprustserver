@@ -9,7 +9,7 @@ and where the treatment is wired.
 ## Context
 
 The B2BUA decides how to treat a call through an external decision layer behind
-`CallDecisionEngine` . An inbound INVITE is described to the layer
+`CallDecisionEngine`. An inbound INVITE is described to the layer
 (R-URI, From/To, all non-structural `X-*` headers, body), and the layer answers with an
 instruction the B2BUA executes. One vocabulary carries the treatment:
 
@@ -57,8 +57,8 @@ or the core engine. For a normal service:
 | PAI, PANI, any `X-*` | decision layer (additive) | flat `update_headers` |
 | Bound (`Require`, credentials, `Replaces`, `Session-Expires`, entity headers) | core engine; decision layer on the final its status defines (401, 407, 420-422) | refused (`HeaderName::stated_at_mint`) |
 
-The flat map only appends and removes headers neither structural nor bound. An embedder's rewrite point (ADR-0078) edits after both, only headers a
-built message takes (`Restatement::Free`).
+The flat map only appends and removes headers neither structural nor bound. An embedder's rewrite
+point (ADR-0078) edits after both, only headers a built message takes (`Restatement::Free`).
 
 A non-structural header neither party states has a third source, at the bottom of the precedence
 ladder. A final that answers a `/call/failure` consult also carries that consult's failing b-leg

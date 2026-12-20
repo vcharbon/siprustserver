@@ -98,7 +98,7 @@ const ran = (
 const GRACE = 24
 
 describe.skipIf(!served)("the retention ruling", () => {
-  it("keeps a real-clock lane's bundle, the current run's, a pinned one, a cited one, an open one and a young one; drops the rest", async () => {
+  it("keeps the bundle of any lane but a declared paused-clock one, the current run's, a pinned one, a cited one, an open one and a young one; drops the rest", async () => {
     const at = await withStore(Effect.gen(function*() {
       const real = yield* ran("ret_real.pcap.gz", "real", ENV, 500)
       const superseded = yield* ran("ret_cur.pcap.gz", "paused", CURRENT, 300)
@@ -119,7 +119,7 @@ describe.skipIf(!served)("the retention ruling", () => {
       sessions,
       livePreps: null,
       graceHours: GRACE,
-      realLanes: ["real", "managed"],
+      pausedLanes: ["paused"],
       forgetUnrecorded: false
     }))
     expect([...plan.removable].sort()).toEqual([at.superseded.bundlePath, at.envOld.bundlePath].sort())
@@ -128,7 +128,7 @@ describe.skipIf(!served)("the retention ruling", () => {
       sessions,
       livePreps: null,
       graceHours: GRACE,
-      realLanes: ["real", "managed"],
+      pausedLanes: ["paused"],
       forgetUnrecorded: true
     }))
     expect([...forgetting.removable].sort()).toEqual([at.superseded.bundlePath, at.envOld.bundlePath, unrecorded].sort())
@@ -157,7 +157,7 @@ describe.skipIf(!served)("the retention ruling", () => {
       sessions,
       livePreps: null,
       graceHours: GRACE,
-      realLanes: [],
+      pausedLanes: ["paused"],
       forgetUnrecorded: false
     }))
     expect([...plan.onDisk].sort()).toEqual([at.old.bundlePath, at.young.bundlePath].sort())

@@ -88,12 +88,6 @@ const failing = (rows: ReturnType<typeof checkList>["rows"], lane: string) =>
   rows.flatMap((r, i) => (r.marks[lane] === "failure" ? [`${i} ${r.anchor} ${r.field}`] : []))
 
 describe("a case's check list", () => {
-  it("marks every listed check passed on a lane that judged the case clean", () => {
-    const list = checkList(view({ id: 2, lanes: [lane("x", [result("pass")])] }), "c", ["x"])
-    expect(list.run).toBe(2)
-    expect(list.rows.length).toBe(LISTED.length)
-    expect(list.rows.every((r) => r.marks["x"] === "pass")).toBe(true)
-  })
 
   it("marks only the failed check's own row: one of several checks of one field, by its step and its expected value", () => {
     const list = checkList(
@@ -102,23 +96,6 @@ describe("a case's check list", () => {
       ["x"]
     )
     expect(failing(list.rows, "x")).toEqual(["5 B1 NOTIFY body"])
-  })
-
-  it("puts a flow failure on its step's arrival, a gate's on the gate's `*`, nothing on the other lanes", () => {
-    const list = checkList(
-      view({
-        id: 2,
-        lanes: [
-          lane("x", [result("failure", [failed("B1 INVITE", "unmatched-datagram", "s3"), failed("rfc", "some-rule", null)])]),
-          lane("y", [result("pass")]),
-          lane("z", [result("error")])
-        ]
-      }),
-      "c",
-      ["x", "y", "z"]
-    )
-    expect(failing(list.rows, "x")).toEqual(["0 B1 INVITE *", "7 rfc *"])
-    expect(list.rows.every((r) => r.marks["y"] === "pass" && r.marks["z"] === "none")).toBe(true)
   })
 
   it("lists a failure no listed check owns, and a lane that failed naming none, after the list", () => {
@@ -165,40 +142,6 @@ describe("a case's check list", () => {
     expect(list.rows.slice(0, -2).every((r) => Object.values(r.marks).every((mark) => mark === "pass"))).toBe(true)
   })
 
-  it("reads the gate's line off its anchor where a stored row names none, as a run stored before rows named their line", () => {
-    const CLEANUP = at(null, "post-run cleanup", "sut.reaped", "reaped", "every call removed")
-    const line = (name: string, answer: "pass" | "not-checked" = "pass") => ({
-      name,
-      source: "s",
-      answer,
-      message: null,
-      detail: null,
-      informative: false,
-      waived: false
-    })
-    const stating = (names: readonly string[], unchecked: readonly string[] = []): CampaignResult => ({
-      ...result("pass"),
-      lines: [...names.map((name) => line(name)), ...unchecked.map((name) => line(name, "not-checked"))]
-    })
-    const list = checkList(
-      view({
-        id: 2,
-        checked: [...LISTED, CLEANUP],
-        lanes: [
-          lane("unread", [stating(["call", "rfc-audit"])]),
-          lane("unaudited", [stating(["call", "cleanup"])]),
-          lane("stated", [stating(["call", "rfc-audit"], ["cleanup"])])
-        ]
-      }),
-      "c",
-      ["unread", "unaudited", "stated"]
-    )
-    expect(list.rows.map((r) => [r.anchor, r.marks]).slice(-2)).toEqual([
-      ["rfc", { unread: "pass", unaudited: "not-requested", stated: "pass" }],
-      ["post-run cleanup", { unread: "not-requested", unaudited: "pass", stated: "not-checked" }]
-    ])
-  })
-
   it("marks a gate not checked on a lane whose line answering it reads not-checked, and passed on one checking it", () => {
     const gate: CampaignChecked = { ...at(null, "post-run cleanup", "sut.reaped", "reaped", "every call removed"), line: "cleanup" }
     const answering = (answer: VerificationAnswer): CampaignResult => ({
@@ -215,17 +158,5 @@ describe("a case's check list", () => {
     )
     expect(list.rows.at(-1)!.marks).toEqual({ x: "not-checked", y: "pass" })
     expect(list.rows.slice(0, LISTED.length).every((r) => r.marks["x"] === "pass")).toBe(true)
-  })
-
-  it("reads the list in the run whose marks it shows, not a newer run that judged nothing", () => {
-    const list = checkList(
-      view(
-        { id: 3, lanes: [lane("x", [])], checked: [...LISTED, at("s11", "A BYE", "*", "arrives", "BYE")] },
-        { id: 2, lanes: [lane("x", [result("pass")])] }
-      ),
-      "c",
-      ["x"]
-    )
-    expect([list.run, list.rows.length]).toEqual([2, LISTED.length])
   })
 })

@@ -11,9 +11,9 @@ a worked placement: [appendix](appendix/0062-delta-rules-run-on-a-generic-engine
 
 A replayed cell is confronted with its reference capture. Every difference is a probe
 (`@sip/pipeline` `Probe`), and the `Classifier` seam asks the deployment which named rule the
-probe is and what the lane's lists make of that rule. None of the machinery a rule needs belongs to one deployment. Some differences arise on every B2BUA replay of
-every capture, because the stack allocates its own values; others where a captured side breaks
-a named RFC clause, or from what this repository's B2BUA and replay rig do by design.
+probe is and what the lane's lists make of that rule. Some differences arise on every B2BUA replay
+of every capture, because the stack allocates its own values; others where a captured side breaks a
+named RFC clause, or from what this repository's B2BUA and replay rig do by design.
 
 A delta rule is not an exemption (ADR-0001): an exemption accepts a non-RFC shape at the
 ingress gate; a delta rule names a difference between a replay and its reference.
@@ -28,10 +28,12 @@ ingress gate; a delta rule names a difference between a replay and its reference
    (`families.ts`) whose rows name their ids.
 2. **Order is first match, by section, then by position.** The deployment states its sections,
    their order and the place of every rule; `matchRule` takes the first, `matchingRules` lists
-   every rule that names the probe. `shapeIssues` refuses a section split or out of order, a duplicate id and a `why` or lane note over its cap; a deployment's test asserts it empty. The overlap graph (`overlap.ts`) reads match sets over the deployment's fixtures, their
-   mutants and any archive it keeps, and lists each pair of rules seen naming one probe, with
-   the pair's winner. The deployment checks that list in as a golden file and a test
-   regenerates it: an edit that changes a winner fails, naming the pair. 
+   every rule that names the probe. `shapeIssues` refuses a section split or out of order, a
+   duplicate id and a `why` or lane note over its cap; a deployment's test asserts it empty. The
+   overlap graph (`overlap.ts`) reads match sets over the deployment's fixtures, their mutants and
+   any archive it keeps, and lists each pair of rules seen naming one probe, with the pair's
+   winner. The deployment checks that list in as a golden file and a test regenerates it: an edit
+   that changes a winner fails, naming the pair.
 3. **The readings a predicate is written with** are the engine's (appendix). A reading that
    names a deployment's header vocabulary, mode or leg roles stays with the deployment.
 4. **What a deployment supplies:**

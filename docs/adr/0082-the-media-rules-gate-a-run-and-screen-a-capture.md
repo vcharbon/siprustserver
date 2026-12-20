@@ -64,10 +64,10 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    type, not by the direction and lifetime rules.
 8. **What an element owes, judged on both legs.** A packet in is owed when it passed the source,
    direction and lifetime rules, its sender is the peer in force for the port it reached, and
-   both paired ports are ends of sessions their offerers follow, not ended past the grace and with no exchange under way. Kept,
-   an owed packet is not-forwarded, which gates a test; any other kept packet is dropped, a note:
-   an element may drop by its own rules, hold at the offer, or stop at a BYE. Early media before
-   the first answer is never owed.
+   both paired ports are ends of sessions their offerers follow, not ended past the grace and with
+   no exchange under way. Kept, an owed packet is not-forwarded, which gates a test; any other kept
+   packet is dropped, a note: an element may drop by its own rules, hold at the offer, or stop at a
+   BYE. Early media before the first answer is never owed.
 9. **Events as far as a record reads them.** A record keeps no payload: an event is the packets
    of one timestamp, its first marked, its end the run of equal payload hashes (RFC 4733
    §2.5.1.4). Comfort noise (RFC 3389) is silence.

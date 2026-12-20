@@ -22,7 +22,7 @@
  * over its compiled overlay (`@sip/campaign-runner` `overlays`); a name that
  * is no directory refuses the run. A lane naming a lane list of the pack's
  * ready delta classifier classifies its cells' differences by it
- * (`base-deltas.ts`); a list that does not load refuses the run. A run
+ * (`base-deltas.ts`); a lane whose list does not load is held out. A run
  * naming an audio level has each cell it plays in shape mode keep what its
  * listeners heard, the audio of a passing cell removed under `failing`
  * (`@sip/campaign-runner` `kept-audio`). The exit
@@ -33,7 +33,7 @@ import { asJob, progressOf } from "@sip/campaign-runner/job"
 import { closedOnExit, exitCodeOf, loadOf, stamp } from "@sip/campaign-runner/command"
 import { exclusively } from "@sip/campaign-runner/exclusive"
 import type * as KeptAudio from "@sip/campaign-runner/kept-audio"
-import { everyLane, lanesIn, resolve } from "@sip/campaign-runner/lanes"
+import { lanesIn, lanesOf, resolve } from "@sip/campaign-runner/lanes"
 import { phases } from "@sip/campaign-runner/phases"
 import * as Record from "@sip/campaign-runner/record"
 import { run as runPhases, PhaseFailed } from "@sip/campaign-runner/run"
@@ -41,7 +41,7 @@ import { type Only, scopeOf } from "@sip/campaign-runner/scope"
 import { recordOf, type Tagging } from "@sip/campaign-runner/selection"
 import { sinkOf } from "@sip/campaign-runner/setup-phase"
 import { Collectors, LaneHosting, Provenance, ReplayIdentity } from "@sip/corpus"
-import { LaneCatalog, Setup } from "@sip/rig"
+import { LaneCatalog, type LaneView, ManifestFile, Setup } from "@sip/rig"
 import * as Pack from "@sip/rig/pack"
 import { CampaignRuns, JobEvents, Jobs, Sessions } from "@sip/store"
 import * as Arr from "effect/Array"
@@ -130,7 +130,33 @@ export const lanesRootOf = (pack: string, manifest: Pack.Pack): string =>
  * a workspace, which states its lanes or none; else the pack's own.
  */
 export const catalogOf = (pack: string, manifest: Pack.Pack, workspace: string | undefined) =>
-  LaneCatalog.load(readingOf(pack), LaneCatalog.dirsUnder(workspace ?? lanesRootOf(pack, manifest)))
+  LaneCatalog.load(readingOf(pack), LaneCatalog.dirsUnder(workspace ?? lanesRootOf(pack, manifest))).pipe(
+    Effect.flatMap((catalog) => listedOf(catalog, listsOf(pack, manifest)))
+  )
+
+/** The directory of the pack's delta lists, `undefined` where it names none. */
+export const listsOf = (pack: string, manifest: Pack.Pack): string | undefined =>
+  manifest.deltas === undefined ? undefined : path.resolve(pack, manifest.deltas.lists)
+
+/** `catalog` with each lane whose delta list does not load from `lists` held out. */
+const listedOf = <V extends LaneView.View>(catalog: LaneCatalog.Catalog<V>, lists: string | undefined) =>
+  Effect.gen(function*() {
+    if (catalog.lanes.every((lane) => lane.differences?.deltaList === undefined)) return catalog
+    const { deltasOf } = yield* Effect.promise(() => import("./base-deltas.ts"))
+    const lanes: Array<V> = []
+    const unloaded = [...catalog.unloaded]
+    for (const lane of catalog.lanes) {
+      const { file } = lane.loaded
+      const read = yield* Effect.result(deltasOf(lists, [{ lane: lane.id, file, list: lane.differences?.deltaList }]))
+      if (Result.isSuccess(read)) lanes.push(lane)
+      else unloaded.push({ id: lane.id, file, refusal: ManifestFile.refuse([file], read.failure) })
+    }
+    return { ...catalog, lanes, unloaded }
+  })
+
+/** A warning for each lane `catalog` holds out, which a run of every lane leaves out. */
+export const sayLeftOut = (catalog: LaneCatalog.Catalog) =>
+  Effect.forEach(catalog.unloaded, (lane) => Console.warn(`warning: left out the lane ${lane.id}: ${lane.refusal.message}`), { discard: true })
 
 /** What each compiled case says of itself, by ref: its title. */
 const aboutOf = (selection: Effect.Success<ReturnType<typeof selectionOf>>) =>
@@ -148,8 +174,9 @@ export const run = (options: Options) =>
     const tagging: Tagging = { declared: declared.success, allow }
     const catalog = yield* catalogOf(options.pack, manifest.success, options.workspace).pipe(Effect.result)
     if (Result.isFailure(catalog)) return yield* refuse(catalog.failure.message)
-    const named = options.lanes === undefined ? everyLane("", catalog.success) : lanesIn("", options.lanes, catalog.success)
+    const named = options.lanes === undefined ? lanesOf("", catalog.success) : lanesIn("", options.lanes, catalog.success)
     if (typeof named === "string") return yield* refuse(named)
+    if (options.lanes === undefined) yield* sayLeftOut(catalog.success)
     if (!Arr.isReadonlyArrayNonEmpty(named)) return yield* refuse("the pack states no lane")
     const lanes = named
     const selection = yield* selectionOf(options.pack, options.sources).pipe(Effect.result)
@@ -162,7 +189,7 @@ export const run = (options: Options) =>
     const scope = scopeOf("", only, false)
     const root = path.resolve(options.out ?? path.join(options.runs, `${stamp()}-${options.env}`))
     const picked = lanes.map((lane) => LaneCatalog.find(catalog.success, resolve("", catalog.success, lane))!)
-    const lists = manifest.success.deltas === undefined ? undefined : path.resolve(options.pack, manifest.success.deltas.lists)
+    const lists = listsOf(options.pack, manifest.success)
     const { deltasOf } = yield* Effect.promise(() => import("./base-deltas.ts"))
     const deltas = yield* deltasOf(
       lists,

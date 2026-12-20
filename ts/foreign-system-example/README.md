@@ -9,7 +9,7 @@ it.
 
 | What | Where | What it shows |
 |---|---|---|
-| the lane | `lanes/freeswitch.toml` | a standing lane (ADR-0060 appendix §11): FreeSWITCH at `127.0.0.1:5380` for both sides, media through it, the callers on loopback at ports the OS places, the called endpoint at the fixed `127.0.0.1:5382`, the cells at once by the dialled number, its media judged by audio, no runner part |
+| the lane | `lanes/freeswitch.toml` | a lane in the short form (ADR-0060 appendix §11): FreeSWITCH at `127.0.0.1:5380` for both sides, media through it, the callers on loopback at ports the OS places, the called endpoint at the fixed `127.0.0.1:5382`, the cells at once by the dialled number, its media judged by audio, no runner part |
 | the cases | `cases.ts` | two basic calls written with the reference pack's call kit (`../reference-pack/calls/shared/call.ts`): INVITE with an offer, 180 with no description, 200 with the answer, ACK, 600 ms of synthetic PCMU each way, BYE; Alice hangs up the call to `5550101`, the called party the call to `5550102` |
 | the collector | `collectors/container-log/`, `parts/container.schema.json`, `targets/container/freeswitch.toml` | a batch collector of the pack's own: what docker logged of the container over each call's time window, attached to the cell as a `log`; informative, it adds no verdict line |
 | the system | `freeswitch/conf/freeswitch.xml`, `freeswitch/container` | FreeSWITCH's whole configuration, hand-written, and the script that brings its container up and down |
@@ -89,8 +89,8 @@ that holds data and has a pending migration, since its dump goes into a workspac
 `backups/`. `SIPRIG_SESSIONS` (the cells' bundles) and `SIPRIG_LOCKS` (the run's lock) are
 under the checkout's `rig-work/` where unset. The run prints its `summary:` link only to a site
 something states: `SIPRIG_SITE_URL` or `SIPRIG_SITE_PORT`, or a named workspace's `[site]`. With the
-container stopped, every cell is refused at once, before any call, naming `127.0.0.1:5380` and
-the lane's `up`.
+container stopped, the run warns that nothing takes SIP at `127.0.0.1:5380`, with the lane's
+`up`, and its calls time out.
 
 The manifest declares that campaign (`[campaign.foreign-system-example]`: its sources, the lane
 `freeswitch`), so `run --campaign foreign-system-example` takes its lane with no `--lanes`, and
@@ -102,18 +102,11 @@ pack's: the pack's `lanes/` holds its default lane and part files (ADR-0060 appe
 a workspace states its own or none. To run this pack's lane from a workspace, copy
 `lanes/freeswitch.toml` and `targets/container/freeswitch.toml` into it.
 
-`test/pack.test.ts`, in this repository's checks, needs no container and no database: it loads
-the lane as the campaign run reads it, the cases, and holds FreeSWITCH's configuration to both.
-
 ## What the rig does not do here
 
 - It starts, stops and restarts nothing: the lane is `standing`, and it names no runner part.
-- It reads no gauge and no call record of the system. A lane's `[not_checked]` names only a check
-  a collector, a judge or an in-process gate of the pack's rig answers (ADR-0060 appendix §11),
-  and nothing of this pack answers `cleanup` or `call-records`: the lane names no runner part
-  and the pack defines no `call-records` collector. So the lane states nothing, its cells carry
-  no `cleanup` and no `call-records` line, those claims are not judged, and no line says so:
-  that is the limit of this lane.
+- It reads no gauge and no call record of the system: the lane names no part to read them from,
+  so its cells carry no `cleanup` and no `call-records` line.
 - It sends no `X-Api-Call`: FreeSWITCH routes each call by its own dialplan.
 - It ties no log line to its call: a cell's log is what docker logged of the container over the
   cell's time window, from its start to a second past its end, so it carries whatever else the
@@ -133,8 +126,8 @@ its own; two cases dialling one number would run in turn.
 FreeSWITCH relays each party's audio under an RTP source of its own, another SSRC than the
 endpoint sent, with numbering of its own. Judged by packets (a packet heard where its SSRC,
 sequence number and timestamp are the ones its endpoint sent), each stream would be heard by no
-endpoint. So the lane states the other model, `[media] judged_by = "audio"` (ADR-0060 appendix
-§11): each listener's packets go through a playout receiver, and the audio sent is compared with
+endpoint. So the lane takes the other model, `audio`, the default of a lane in the short form (ADR-0060
+appendix §11): each listener's packets go through a playout receiver, and the audio sent is compared with
 the audio played out. On this lane each direction is heard from its first frame, with 28 of its
 30 frames played out: 40 ms lost, inside the 200 ms the judgement takes as normal, and each cell
 passes its `media` line.

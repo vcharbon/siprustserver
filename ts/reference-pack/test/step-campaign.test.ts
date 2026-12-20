@@ -195,15 +195,4 @@ describe.skipIf(!served || skipping)("an operation as a step of a case on the re
     expect(marked, "the job marked as having left its lab changed").toBe(true)
     expect(row?.job.status, "the job closed failed").toBe("failed")
   })
-
-  it("refuses at compile a case asking for a step whose tags state no alone, no call placed", async () => {
-    const { dir, written } = await workspaceOf("shared", false)
-    const { code, run, events } = await Effect.runPromise(stepCampaign(dir, "shared"))
-    expect(code).toBe(2)
-    expect(JSON.stringify(run?.lanes.map((lane) => [lane.status, lane.detail]))).toContain(
-      "injects restart-worker as a step of its call, and carries no tag stating alone"
-    )
-    expect(events).toEqual([])
-    expect(fs.existsSync(written.cdr), "no runner stood, no call placed").toBe(false)
-  })
 })

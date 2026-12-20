@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The in-body comment ban of Rust sources: a ratchet on banned comment lines.
 
-  comments.py [-C DIR] [--allow FILE] [--base REV] [--staged | --update | --report]
+  comments.py [-C DIR] [--allow FILE] [--base REV] [--added | --staged | --update | --report]
 
 A comment is a doc comment (`///`, `//!`, `/** */`, `/*! */`) stating its
 item's contract. Every other comment is banned, trailing ones included, except
@@ -23,6 +23,8 @@ under --staged): a module joins, never leaves (scripts/ratchet.py).
   (no flag)  every scanned file against its budget, and the list
              against the base; an entry above its file's count, or naming a
              file at 0 or gone, is stale and fails too (`--update` fixes it)
+  --added    the banned comment lines the branch adds against the base, in every
+             Rust file, listed module or not
   --staged   the staged blobs of the staged files only, and the staged
              list against HEAD's (a pre-commit hook)
   --update   lowers each entry to its file's count, moves the entry of a
@@ -36,6 +38,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import branch_lines  # noqa: E402
 import ratchet  # noqa: E402
 import rust_comments  # noqa: E402
 from ratchet import SetupError, git, rev_exists, default_base, loosened  # noqa: E402
@@ -105,6 +108,15 @@ def cmd_check(root, allow, base):
     return report(old, "run `comments.py --update` and commit the list" if old else None) or rc
 
 
+def cmd_added(root, base):
+    lines = branch_lines.added(root, branch_lines.base_of(root, base))
+    read = read_worktree(root)
+    new = [f"{rel}:{ln}: {t[:100]}" for rel in sorted(lines)
+           for ln, t in banned_lines(read(rel)) if ln in lines[rel]]
+    print(f"comments: {len(new)} {UNIT} added in {len(lines)} touched files")
+    return report(new, FIX_HINT if new else None)
+
+
 def modules_listed(allow):
     if not allow.scan:
         raise SetupError(f"{allow.path} names no module (`scan <dir>`): list the cleaned ones")
@@ -162,6 +174,8 @@ def run(a):
         return cmd_staged(root, a.allow)
     if a.base and not rev_exists(root, a.base):
         raise SetupError(f"--base {a.base} is no commit")
+    if a.added:
+        return cmd_added(root, a.base)
     base = a.base or default_base(root)
     allow = load_allow(root, a.allow)
     if a.update:
@@ -177,6 +191,7 @@ def main():
     p.add_argument("--allow", default="comments.clean", help="relative to the root")
     p.add_argument("--base", help="the revision the list is held to (not with --staged)")
     mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--added", action="store_true")
     mode.add_argument("--staged", action="store_true")
     mode.add_argument("--update", action="store_true")
     mode.add_argument("--report", action="store_true")

@@ -2,8 +2,8 @@
  * What each lane runs as the system under test, in a line, and whose log a
  * cell's SUT log is: what a reader of a replay or a campaign result needs to
  * know whose wire and whose logs it is reading, off the site pack's lanes (a
- * hosted lane's SIP target `description`, the pack's line for the simulated
- * lane).
+ * hosted lane's SIP target `description`, the pack's line for the built-in
+ * simulated lane, a declared simulated lane's own `description`, else its id).
  */
 import { LaneCatalog } from "@sip/rig"
 import type { SitePack } from "./site-pack.ts"
@@ -12,7 +12,8 @@ import type { SitePack } from "./site-pack.ts"
 export const sutOf = (pack: Pick<SitePack.Pack, "lanes" | "simulatedSut">, lane: string): string => {
   const found = LaneCatalog.find(pack.lanes, lane)
   if (found === undefined) return "a lane this deployment does not describe"
-  return found.kind === "simulated" ? pack.simulatedSut : found.sip.description
+  if (found.kind === "hosted") return found.sip.description
+  return found.declared === true ? found.loaded.lane.description ?? found.id : pack.simulatedSut
 }
 
 /** Every lane of the pack with its SUT. */

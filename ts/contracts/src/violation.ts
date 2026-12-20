@@ -18,8 +18,8 @@ export const SUT_EMITTER = "sut"
 
 /**
  * The rules this format can state: every rule of the validator, by its token —
- * `rfc_rules::RuleId::ALL` in its order, pinned against
- * `crates/pivot-schema/tests/fixtures/rfc-rule-tokens.txt` by `test/violation.test.ts`.
+ * `rfc_rules::RuleId::ALL` in its order
+ * (`crates/pivot-schema/tests/fixtures/rfc-rule-tokens.txt`).
  */
 export const RFC_RULES = [
   "ack-body-after-complete-offer-answer",

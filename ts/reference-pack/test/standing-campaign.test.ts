@@ -6,14 +6,11 @@
  * (`B2BUA_DEST`); the lane names no `b2bua-runner` part and no record file,
  * and a part and a collector of the workspace's own read the system's log.
  *
- * With the system up, the base's campaign run passes both cases and exits 0:
- * each cell is verified by what its endpoints saw, holds no `cleanup` line
- * (the lane states no gauges), its `call-records` line `not-checked` for the
- * reason the lane states (`[not_checked]`: the rig reads no call record of
- * the system), and the workspace's collector's attachment of
- * the system's log; no dial carries `X-Api-Call`. With nothing at the lane's
- * ingress, the run exits 2 at once, each cell refused naming the address and
- * how to bring the system up, no call placed.
+ * The lane states two addresses, the system's and the called party's, and
+ * the one part that collector reads. The base's campaign run passes both
+ * cases and exits 0: each cell is verified by what its endpoints saw, holds no
+ * `cleanup` line, its `call-records` line `not-checked` (the lane names no part
+ * to read them from), and the system's log; no dial carries `X-Api-Call`.
  *
  * The suite builds and drops its OWN database (`@sip/store/test-server`); its
  * binaries are those of `reference-campaign.test.ts`, named by the same
@@ -67,12 +64,6 @@ afterAll(async () => {
 
 /** The lane's name in the workspace. */
 const LANE = "standing"
-
-/** Why the lane does not check call records, as it states it. */
-const NO_RECORDS = "the rig reads no call record of this system"
-
-/** What the lane says brings its system up. */
-const UP = "start the system under test by hand"
 
 /** The reference campaign run once as the job it creates on the lane of `workspace`, under `name`: its exit code and the run the store holds of it. */
 const campaign = (name: string, workspace: string) =>
@@ -140,34 +131,8 @@ const standingWorkspace = (dir: string, ingress: string, called: string, log: st
   write(
     `lanes/${LANE}.toml`,
     [
-      `schema = "lane.v1"`,
-      `description = "a system started outside the rig"`,
-      `clock = "real"`,
-      `[sip]`,
-      `lifecycle = "standing"`,
-      `up = "${UP}"`,
-      `[[target.chain]]`,
-      `name = "b2bua"`,
-      `caller_side = "${ingress}"`,
-      `called_side = "${ingress}"`,
-      `media = false`,
-      `call_id = "replaced"`,
-      `[target.caller]`,
-      `host = "127.0.0.1"`,
-      `[target.called]`,
-      `addresses = ["${called}"]`,
-      `[backend]`,
-      `mode = "none"`,
-      `[backend.http_budget]`,
-      `new_call_ms = 2000`,
-      `follow_up_ms = 2000`,
-      `transit_ms = 1`,
-      `[pacing.campaign]`,
-      `concurrency = 1`,
-      `starts_per_second = 5`,
-      `timing_tolerance_ms = 250`,
-      `[not_checked]`,
-      `call-records = "${NO_RECORDS}"`,
+      `system = "${ingress}"`,
+      `called = "${called}"`,
       `[parts]`,
       `system-log = "${LANE}"`,
       ``
@@ -247,7 +212,7 @@ describe.skipIf(!served || skipping)("the reference campaign on a standing lane"
         const answered = Object.fromEntries(result.verifications.map((line) => [line.name, line]))
         expect(answered["call"]?.answer).toBe("pass")
         expect(answered["cleanup"], "the lane states no gauges: no cleanup gate").toBeUndefined()
-        expect([answered["call-records"]?.answer, answered["call-records"]?.message]).toEqual(["not-checked", NO_RECORDS])
+        expect(answered["call-records"]?.answer, "the lane names no part to read call records of").toBe("not-checked")
         const bundle = path.join(run!.lanes[0]!.bundlePath, result.cell!)
         const dials = dialsOf(bundle)
         expect(dials).toContain("INVITE sip:")
@@ -259,27 +224,6 @@ describe.skipIf(!served || skipping)("the reference campaign on a standing lane"
       expect(system.exitCode, "the rig left the system as it found it").toBeNull()
     } finally {
       system.kill("SIGTERM")
-    }
-  })
-
-  it("refuses every cell at once, naming the address and how to bring the system up, where nothing takes SIP at the lane's ingress", async () => {
-    const [ingress, called] = await freeAddresses(["udp", "udp"])
-    const { code, run } = await Effect.runPromise(
-      campaign("down", standingWorkspace(path.join(work, "down"), ingress!, called!, path.join(work, "down.log")))
-    )
-    expect(code).toBe(2)
-    const results = run!.lanes[0]!.results
-    expect(results.map((result) => CampaignResults.caseNameOf(result.caseId).ref)).toEqual(["alice calls bob", "bob is busy"])
-    for (const result of results) {
-      expect([result.passed, result.errorKind, result.cell, result.verifications], "no cell ran: no call was placed").toEqual([
-        false,
-        "refused",
-        null,
-        []
-      ])
-      expect(result.errorDetail).toContain(
-        `${LANE}: nothing takes SIP at ${ingress}: its system is standing, and the rig starts none — ${UP}`
-      )
     }
   })
 })

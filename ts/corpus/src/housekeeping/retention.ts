@@ -3,7 +3,9 @@
  * remaking them would cost. Every run keeps its ROW forever; a BUNDLE is kept
  * where remaking it is expensive or someone needs it:
  *
- * - a real-clock lane's (`realLanes`): its calls' wall time and a lab;
+ * - that of any lane but a paused-clock one the deployment declares
+ *   (`pausedLanes`): its calls' wall time and a lab, or a lane no replay runs
+ *   now;
  * - a call's current run's — every (capture, lane)'s latest and latest green
  *   current run, and each case's current cases run;
  * - a pinned run's;
@@ -104,8 +106,8 @@ export interface PlanRequest {
    * reaping pass in front of this one moves.
    */
   readonly livePreps: ReadonlySet<number> | null
-  /** The lanes whose bundles are kept whatever else holds. */
-  readonly realLanes: ReadonlyArray<string>
+  /** The lanes whose bundles alone may go: a replay remakes them in seconds. */
+  readonly pausedLanes: ReadonlyArray<string>
   readonly graceHours: number
   /** Whether a bundle no row names goes with the rest. */
   readonly forgetUnrecorded: boolean
@@ -118,10 +120,10 @@ export const plan = Effect.fn("Retention.plan")(function*(request: PlanRequest) 
   const runs = yield* Runs.Service
   const current = yield* runs.protectedBundles
   const recorded = new Map((yield* runs.allBundles).map((row) => [row.bundlePath, row]))
-  const real = new Set(request.realLanes)
+  const paused = new Set(request.pausedLanes)
   const since = (request.now ?? Date.now()) - request.graceHours * 3_600_000
   const keeps = (row: Runs.RecordedBundle): boolean =>
-    real.has(row.lane) ||
+    !paused.has(row.lane) ||
     current.has(row.bundlePath) ||
     row.pinned ||
     row.cited ||

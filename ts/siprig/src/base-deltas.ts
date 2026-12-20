@@ -5,9 +5,9 @@
  * (`[differences] delta_list`), the list is loaded against the generic rows'
  * ids, a list `<name>.deltas.json` beside the lane's own file standing in for
  * the pack's; the cell's counting line names the file that decided. A lane
- * naming a list where the pack names none, and a list that does not load,
- * refuse the run before its job opens. A lane naming no list classifies
- * nothing.
+ * naming a list where the pack names none, or one that does not load, is held
+ * out of the catalog (`base-campaign.ts` `catalogOf`). A lane naming no list
+ * classifies nothing.
  */
 import type { Deltas } from "@sip/campaign-runner/deltas"
 import { ReadyClassifier } from "@sip/rfc-delta-rules"
@@ -28,8 +28,8 @@ const loadRefusalOf = (error: { readonly _tag: string; readonly file: string; re
 
 /**
  * The classification of each lane of `lanes` that names a list, by lane, the
- * lists under `lists` (absolute; none where the pack names none); or why the
- * run is refused.
+ * lists under `lists` (absolute; none where the pack names none); or why one
+ * does not load.
  */
 export const deltasOf = (
   lists: string | undefined,
@@ -40,10 +40,10 @@ export const deltasOf = (
     for (const { lane, file, list } of lanes) {
       if (list === undefined) continue
       if (lists === undefined) {
-        return yield* Effect.fail(`${file}: differences.delta_list names the list ${list}, and the pack names no [deltas] lists`)
+        return yield* Effect.fail(`differences.delta_list names the list ${list}, and the pack names no [deltas] lists`)
       }
       const policy = yield* ReadyClassifier.loadPolicy(list, lists, path.dirname(file)).pipe(
-        Effect.mapError((error) => `${file}: differences.delta_list: ${loadRefusalOf(error)}`)
+        Effect.mapError((error) => `differences.delta_list: ${loadRefusalOf(error)}`)
       )
       out.set(lane, {
         classifierFor: ReadyClassifier.cellClassifierOf(policy),

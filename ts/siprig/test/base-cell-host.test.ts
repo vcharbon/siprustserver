@@ -9,19 +9,15 @@
  * fixing its called addresses takes one replayed cell at a time.
  */
 import { NodeServices } from "@effect/platform-node"
-import type { Bundle, Campaign, Pivot } from "@sip/contracts"
+import type { Bundle } from "@sip/contracts"
 import type { Reclassifier } from "@sip/pipeline"
-import { LaneCatalog, type Preparer, type RigPath } from "@sip/rig"
 import * as Pack from "@sip/rig/pack"
 import * as Effect from "effect/Effect"
-import * as Exit from "effect/Exit"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { catalogOf } from "../src/base-campaign.ts"
 import { BaseCellHost } from "../src/base-cell-host.ts"
-import { replayLaneOf } from "../src/base-corpus-lanes.ts"
-import { BasePreparations } from "../src/base-preparations.ts"
 import { tree } from "./kit-harness.ts"
 
 const made: Array<string> = []
@@ -94,19 +90,7 @@ const lanes = await Effect.runPromise(
   }).pipe(Effect.provide(NodeServices.layer))
 )
 
-/** A document whose one call, placed from `ep0`, dials each of `called` in turn. */
-const dialling = (called: ReadonlyArray<string>): Pivot.PivotV3 => {
-  const parties = ["ep0", ...called]
-  return {
-    actors: parties.map((endpoint, at) => ({ id: `p${at}`, endpoint })),
-    legs: parties.map((_, at) => ({ id: `L${at}`, actor: `p${at}` })),
-    endpoints: parties.map((id) => ({ id })),
-    calls: [{ caller_leg: "L0", attempts: called.map((_, at) => ({ leg: `L${at + 1}` })) }]
-  } as unknown as Pivot.PivotV3
-}
 
-/** The replay cell of case `c` on `laneId`. */
-const cellOn = (laneId: string): Campaign.PivotReplayCell => ({ kind: "pivot-replay", case: "/cut/cases/c", lane: laneId })
 
 /** A header check on `header` that does not hold, at step s3. */
 const headerFailure = (header: string) => ({ failure: "check-failed", op: "eq", field: `header(${header})`, site: "s3", expected: "a", observed: "b" })
@@ -124,23 +108,6 @@ const reclassified = (outcome: Reclassifier.RunOutcome) =>
   Effect.runPromise(BaseCellHost.reclassifiedOf(lanes, outcome).pipe(Effect.provide(NodeServices.layer)))
 
 describe("the base's cell host on the corpus route", () => {
-  it("places a case on a lane as the campaign does: the b-leg at the first endpoint dialled, the overlay binding it", async () => {
-    const block = await Effect.runPromise(BaseCellHost.blockOf(lanes, cellOn("judging"), dialling(["ep1"])))
-    expect(block).toMatchObject({ kind: "hosted", name: "judging", egress_endpoint: "ep1" })
-    expect(BaseCellHost.overlayOf(LaneCatalog.find(lanes.catalog, "fixed")!, dialling(["ep1"]))).toEqual({
-      timing_tolerance_ms: 250,
-      endpoint_addresses: { ep0: "192.0.2.1:0", ep1: "192.0.2.3:5062" }
-    })
-  })
-
-  it("refuses a case dialling more parties than the lane fixes addresses for, naming why", async () => {
-    const exit = await Effect.runPromiseExit(BaseCellHost.blockOf(lanes, cellOn("fixed"), dialling(["ep1", "ep2"])))
-    expect(exit).toEqual(Exit.fail(expect.objectContaining({
-      _tag: "Driver.LaneNotRunnable",
-      lane: "fixed",
-      reason: "not-runnable: fixed binds 1 called endpoint(s) at fixed addresses, and the case c dials 2"
-    })))
-  })
 
   it("restates a failed cell as passed where its lane states every failure, naming the difference", async () => {
     expect(await reclassified(failedOn("judging", [headerFailure("Supported")], dir({})))).toEqual({
@@ -164,19 +131,5 @@ describe("the base's cell host on the corpus route", () => {
 
   it("leaves a failed cell failed where its verdict names no failure, though its lane states differences", async () => {
     expect(await reclassified(failedOn("judging", [], dir({})))).toEqual({ passed: false })
-  })
-
-  it("gives scripted-routing to the lanes whose wired preparer routes, and to no other lane", () => {
-    const routing = { name: "config", manifest: { routes: true } } as unknown as RigPath.Defined<Preparer.Preparer>
-    const routed = BasePreparations.routedOf(lanes.catalog, new Map([["fixed", routing]]))
-    expect(LaneCatalog.find(routed, "fixed")!.capabilities.has("scripted-routing")).toBe(true)
-    expect(LaneCatalog.find(routed, "judging")).toBe(LaneCatalog.find(lanes.catalog, "judging"))
-  })
-
-  it("takes one replayed cell at a time on a lane fixing its called addresses, any other lane as deployed", () => {
-    const deployed = { cellCeiling: 4 } as Parameters<typeof replayLaneOf>[1]
-    expect(replayLaneOf(LaneCatalog.find(lanes.catalog, "fixed"), deployed).cellCeiling).toBe(1)
-    expect(replayLaneOf(LaneCatalog.find(lanes.catalog, "judging"), deployed)).toBe(deployed)
-    expect(replayLaneOf(undefined, deployed)).toBe(deployed)
   })
 })

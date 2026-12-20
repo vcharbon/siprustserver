@@ -4,21 +4,24 @@
  * (`[target]`), an ordered chain of elements, each with an address per side on
  * a real lane, whether media crosses it and how a call's legs are joined
  * across it, and on a real lane where the rig's endpoints bind at the chain's
- * two ends; on a real lane its SIP lifecycle (`[sip]`) and backend
+ * two ends (a simulated lane may state those addresses too, laying out each
+ * cell's simulated fabric); on a real lane its SIP lifecycle (`[sip]`) and backend
  * (`[backend]`); its pacing, how its cells are told apart on fixed called
  * addresses (`[correlation]`), its
  * system's timers a case names, the failures it waives, the differences its
  * system is stated to have (`[differences]`, `lane-differences.ts`), how its
  * media is judged (`[media]`, `lane-media.ts`), the checks it does not make
  * (`[not_checked]`, never the call's nor the base's own lines,
- * `Verification.ALWAYS_CHECKED`), its order, its tags;
+ * `Verification.ALWAYS_CHECKED`), why the site starts no replay on it
+ * (`site_refusal`), its order, its tags;
  * the parts it names by kind (`[parts]`, `part.ts`); its collectors' wiring
  * (`[collectors]`, `collection.ts`) and the operations bound to the names a
  * case asks for (`[operations]`). Every other property is a part.
  *
- * A file stating no `schema` is refused first, as of another format
- * ({@link NO_SCHEMA}); then a key the schema does not name, or a value of the
- * wrong shape, is refused naming the file and the dotted key.
+ * A file states what its system needs said and no more: `lane-defaults.ts`
+ * fills the rest, the plain form `system`, `caller`, `called` among it. A key
+ * the schema does not name, or a value of the wrong shape, is refused naming
+ * the file and the dotted key.
  */
 import { Verification } from "@sip/contracts"
 import * as Result from "effect/Result"
@@ -27,13 +30,11 @@ import { isIPv4, isIPv6 } from "node:net"
 import * as Collection from "./collection.js"
 import * as LaneDifferences from "./lane-differences.js"
 import * as LaneMedia from "./lane-media.js"
+import { filled } from "./lane-defaults.js"
 import { decoderOf, Name, Params, type Refusal, refuse, Text, tomlOf } from "./manifest-file.js"
 
 /** The schema version a lane file states. */
 export const SCHEMA = "lane.v1"
-
-/** Why a file stating no `schema` is no lane file of this format. */
-export const NO_SCHEMA = `schema: the file states none, so it is no ${SCHEMA} file: rewrite it in ${SCHEMA} (ADR-0060 appendix §11)`
 
 /** The directory of the lane files under a workspace or a pack's lanes. */
 export const LANES_DIR = "lanes"
@@ -82,10 +83,8 @@ const Sip = Schema.Struct({
   lifecycle: Schema.Literals(LIFECYCLES),
   /** Whether one invocation at a time may drive it; default true. */
   exclusive: Schema.optionalKey(Schema.Boolean),
-  /** What brings a standing system up when nothing takes SIP on its ingress, said where that refuses. */
-  up: Schema.optionalKey(Text),
-  /** Whether the base probes a standing system's addresses before any call; default true, stated on a standing lane alone. */
-  probe: Schema.optionalKey(Schema.Boolean)
+  /** What brings a standing system up, said where nothing takes SIP at its address. */
+  up: Schema.optionalKey(Text)
 })
 
 /**
@@ -100,9 +99,9 @@ export type CallIdRule = (typeof CALL_ID_RULES)[number]
 export const Element = Schema.Struct({
   /** The element in one word, for a reader of a result. */
   name: Name,
-  /** Where it takes SIP from the caller's side; stated on a real lane, none on a simulated one. */
+  /** Where it takes SIP from the caller's side; stated on a real lane, and on a simulated one laying out its cells' fabric. */
   caller_side: Schema.optionalKey(HostPort),
-  /** Where it takes SIP from the called side; stated on a real lane, none on a simulated one. */
+  /** Where it takes SIP from the called side; stated on a real lane, and on a simulated one laying out its cells' fabric. */
   called_side: Schema.optionalKey(HostPort),
   /** Whether a call's media crosses it. */
   media: Schema.Boolean,
@@ -123,7 +122,7 @@ const CalledEnd = Schema.Struct({
   addresses: Schema.optionalKey(Schema.NonEmptyArray(HostPort))
 })
 
-/** The lane's target (`[target]`): its ordered chain of elements and, on a real lane, where the rig's endpoints bind at its two ends. */
+/** The lane's target (`[target]`): its ordered chain of elements and, on a real lane or a simulated one laying out its fabric, where the rig's endpoints bind at its two ends. */
 const Target = Schema.Struct({
   chain: Schema.NonEmptyArray(Element),
   caller: Schema.optionalKey(CallerEnd),
@@ -240,6 +239,11 @@ const LaneShape = Schema.Struct({
   media: Schema.optionalKey(LaneMedia.Table),
   /** The verification lines this lane does not make, each with its reason: each reads `not-checked` and decides no cell. */
   not_checked: Schema.optionalKey(Schema.Record(Name, Text)),
+  /**
+   * Why the site starts no replay on this lane, where its cells need what only
+   * the pack's own verbs prepare for a run; absent where the site replays on it.
+   */
+  site_refusal: Schema.optionalKey(Text),
   /** Per part kind, the name of the part file (`targets/<kind>/<name>.toml`). */
   parts: Schema.optionalKey(Schema.Record(Name, Name)),
   tags: Schema.optionalKey(Tags),
@@ -258,12 +262,43 @@ const decode = decoderOf(LaneShape)
 /** The concurrency a lane binding its called endpoints at fixed addresses and stating no `[correlation]` takes: one cell at a time holds them. */
 export const FIXED_CONCURRENCY = 1
 
-/** The rules of a simulated lane's `[target]`: its element runs in process, its endpoints at their document's addresses. */
-const simulatedTargetOf = (target: NonNullable<LaneFile["target"]>): string | undefined => {
-  if (target.caller !== undefined) return "target.caller: a simulated lane's endpoints bind at their document's addresses"
-  if (target.called !== undefined) return "target.called: a simulated lane's endpoints bind at their document's addresses"
-  const at = target.chain.findIndex((element) => element.caller_side !== undefined || element.called_side !== undefined)
-  return at < 0 ? undefined : `target.chain[${at}]: a simulated lane's element runs in process, at no address`
+/** Whether `target` states an address: a side of one of its elements, or where the endpoints bind at either end. */
+const statesAddresses = (target: NonNullable<LaneFile["target"]>): boolean =>
+  target.caller !== undefined || target.called !== undefined ||
+  target.chain.some((element) => element.caller_side !== undefined || element.called_side !== undefined)
+
+/**
+ * The rules of a simulated lane's `[target]`: its element runs in process,
+ * its endpoints at their document's addresses where the target states no
+ * address; where it states one, each cell's simulated fabric is laid out as
+ * a real lane's addresses are (an address per side of each element, both
+ * ends stated, fixed called addresses distinct and bindable), each cell on
+ * a fabric of its own, so any number of cells hold the fixed addresses at
+ * once.
+ */
+const simulatedTargetOf = (target: NonNullable<LaneFile["target"]>): string | undefined =>
+  statesAddresses(target) ? addressesOf(target, "simulated") : undefined
+
+/**
+ * The address rules of `target` on a lane of clock `clock`: an address per
+ * side of each element, both ends stated, one of the called end's host and
+ * addresses, the fixed called addresses distinct and bindable.
+ */
+const addressesOf = (target: NonNullable<LaneFile["target"]>, clock: Clock): string | undefined => {
+  const at = target.chain.findIndex((element) => element.caller_side === undefined || element.called_side === undefined)
+  if (at >= 0) return `target.chain[${at}]: a ${clock} lane's element states its caller_side and its called_side`
+  if (target.caller === undefined) return `caller: a ${clock} lane states the host its callers bind at`
+  const called = target.called
+  if (called === undefined) return `called: a ${clock} lane states where its called parties bind`
+  if ((called.host === undefined) === (called.addresses === undefined)) return "target.called: states one of host and addresses"
+  const addresses: ReadonlyArray<string> = called.addresses ?? []
+  const twice = addresses.find((address, i) => addresses.indexOf(address) !== i)
+  if (twice !== undefined) return `target.called.addresses: ${twice} stands twice: each called endpoint binds an address of its own`
+  for (const address of addresses) {
+    const unbindable = unbindableOf(address, target.chain)
+    if (unbindable !== undefined) return `target.called.addresses: ${unbindable}`
+  }
+  return undefined
 }
 
 /**
@@ -289,24 +324,11 @@ const unbindableOf = (address: string, chain: ReadonlyArray<Element>): string | 
  */
 const realTargetOf = (lane: LaneFile): string | undefined => {
   const target = lane.target
-  if (target === undefined) return "target: a real lane states its target: its chain of elements, an address per side each, and where the rig's endpoints bind at its two ends"
-  const at = target.chain.findIndex((element) => element.caller_side === undefined || element.called_side === undefined)
-  if (at >= 0) return `target.chain[${at}]: a real lane's element states its caller_side and its called_side`
-  if (target.caller === undefined) return "target.caller: a real lane states where its caller endpoints bind"
-  const called = target.called
-  if (called === undefined) return "target.called: a real lane states where its called endpoints bind"
-  if ((called.host === undefined) === (called.addresses === undefined)) return "target.called: states one of host and addresses"
-  const addresses: ReadonlyArray<string> = called.addresses ?? []
-  const twice = addresses.find((address, i) => addresses.indexOf(address) !== i)
-  if (twice !== undefined) return `target.called.addresses: ${twice} stands twice: each called endpoint binds an address of its own`
-  for (const address of addresses) {
-    const unbindable = unbindableOf(address, target.chain)
-    if (unbindable !== undefined) return `target.called.addresses: ${unbindable}`
-  }
+  if (target === undefined) return "system: a lane states the address its system takes SIP at"
+  const stated = addressesOf(target, "real")
+  if (stated !== undefined) return stated
+  const addresses: ReadonlyArray<string> = target.called?.addresses ?? []
   if (addresses.length === 0) return undefined
-  if (lane.sip?.exclusive === false) {
-    return "sip.exclusive: a lane binding its called endpoints at fixed addresses is driven by one invocation at a time: state none, or true"
-  }
   if (lane.correlation !== undefined) return undefined
   const concurrency = lane.pacing?.campaign?.concurrency
   const knob = lane.pacing?.concurrency
@@ -317,16 +339,13 @@ const realTargetOf = (lane: LaneFile): string | undefined => {
 }
 
 /**
- * Why `lane`'s `[correlation]` does not hold, or `undefined`: it is stated on
- * a lane whose called endpoints bind no fixed address (each cell's own
- * addresses tell it apart), or it states a part its strategy does not read.
+ * Why `lane`'s `[correlation]` does not hold, or `undefined`: it states a
+ * part its strategy does not read. One on a lane whose called endpoints bind
+ * no fixed address is read by nothing: each cell's own addresses tell it apart.
  */
 const correlationOf = (lane: LaneFile): string | undefined => {
   const correlation = lane.correlation
   if (correlation === undefined) return undefined
-  if (lane.target?.called?.addresses === undefined) {
-    return "correlation: tells apart the cells sharing a lane's fixed called addresses: state target.called.addresses, or no correlation"
-  }
   const { strategy, name, template, extract, window_ms } = correlation
   if ((strategy === "header") !== (name !== undefined)) return "correlation.name: the header's name, stated with strategy header alone"
   if (template !== undefined && strategy !== "header") return "correlation.template: shapes a header's value, stated with strategy header alone"
@@ -349,11 +368,6 @@ const meaningOf = (lane: LaneFile): string | undefined => {
     const target = lane.target === undefined ? undefined : simulatedTargetOf(lane.target)
     if (target !== undefined) return target
   } else {
-    if (lane.sip === undefined) return "sip: a real lane states its SIP target"
-    if (lane.sip.lifecycle === "managed" && lane.sip.probe !== undefined) {
-      return "sip.probe: the base stands a managed lane's system itself: only a standing lane states whether it is probed"
-    }
-    if (lane.backend === undefined) return "backend: a real lane states how its system reaches its backend"
     const target = realTargetOf(lane)
     if (target !== undefined) return target
   }
@@ -361,14 +375,8 @@ const meaningOf = (lane: LaneFile): string | undefined => {
   if (backend !== undefined && backend.mode !== "none" && backend.listen === undefined) {
     return `backend.listen: a lane whose backend is ${backend.mode} states where the rig listens for it`
   }
-  if (backend?.mode === "none" && backend.listen !== undefined) {
-    return "backend.listen: a lane whose backend is none has no rig on its system's backend path"
-  }
   const both = (lane.tags?.run ?? []).filter((tag) => (lane.tags?.exclude ?? []).includes(tag))
   if (both.length > 0) return `tags: ${both.join(", ")} stands in both run and exclude`
-  const carriesMedia = lane.clock === "real" && (lane.target?.chain.some((element) => element.media) ?? false)
-  const media = lane.media === undefined ? undefined : LaneMedia.meaningOf(lane.media, carriesMedia)
-  if (media !== undefined) return media
   const differences = lane.differences === undefined ? undefined : LaneDifferences.meaningOf(lane.differences)
   if (differences !== undefined) return differences
   const always = Object.keys(lane.not_checked ?? {}).find((name) => Verification.ALWAYS_CHECKED.includes(name))
@@ -386,47 +394,9 @@ const withCollectors = (raw: Schema.Schema.Type<typeof LaneShape>): Result.Resul
   })
 }
 
-/** The `schema` the TOML value `raw` states, `undefined` where it states none. */
-const schemaOf = (raw: unknown): unknown => (typeof raw === "object" && raw !== null ? (raw as { readonly schema?: unknown }).schema : undefined)
-
-/** Whether the TOML value `raw` states no `schema`: the file is of a format before this one. */
-const unschemed = (raw: unknown): boolean => schemaOf(raw) === undefined
-
-/**
- * Whether `text` is TOML stating no `schema` key, the file {@link parse}
- * refuses with {@link NO_SCHEMA}: false for text that is no TOML and for a
- * file stating any schema, `lane.v1` or another.
- */
-export const statesNoSchema = (text: string): boolean => {
-  const raw = tomlOf(text)
-  return Result.isSuccess(raw) && unschemed(raw.success)
-}
-
-/** The keys of `[sip]` that would state a target's addresses, which `lane.v1` states in `[target]` alone: a file stating one is refused ({@link OLD_SIP}). */
-export const OLD_SIP_KEYS = ["ingress", "endpoint_host"] as const
-
-/** Why a file stating {@link OLD_SIP_KEYS} is refused, naming the keys of `[target]` that state those addresses. */
-export const OLD_SIP =
-  "sip: states ingress or endpoint_host, which a lane.v1 file states in [target]: rewrite them as [[target.chain]] " +
-  "(caller_side and called_side the ingress), [target.caller] and [target.called] (host the endpoint_host) (ADR-0060 appendix §11)"
-
-/** Whether the TOML value `raw` states a key of {@link OLD_SIP_KEYS} in its `[sip]`. */
-const oldSip = (raw: unknown): boolean => {
-  const sip = typeof raw === "object" && raw !== null ? (raw as { readonly sip?: unknown }).sip : undefined
-  return typeof sip === "object" && sip !== null && OLD_SIP_KEYS.some((key) => key in sip)
-}
-
-/** Whether `text` is TOML whose `[sip]` states its addresses, the form {@link parse} refuses with {@link OLD_SIP}. */
-export const statesOldSip = (text: string): boolean => {
-  const raw = tomlOf(text)
-  return Result.isSuccess(raw) && oldSip(raw.success)
-}
-
 /** The lane file `file` holds as `text`, or why it is none. */
 export const parse = (file: string, text: string): Result.Result<LaneFile, Refusal> => {
-  const stated = Result.flatMap(tomlOf(text), (raw) =>
-    unschemed(raw) ? Result.fail(NO_SCHEMA) : oldSip(raw) ? Result.fail(OLD_SIP) : Result.succeed(raw))
-  const read = Result.flatMap(Result.flatMap(stated, decode), withCollectors)
+  const read = Result.flatMap(Result.flatMap(Result.map(tomlOf(text), filled), decode), withCollectors)
   if (Result.isFailure(read)) return Result.fail(refuse([file], read.failure))
   const why = meaningOf(read.success)
   return why === undefined ? Result.succeed(read.success) : Result.fail(refuse([file], why))

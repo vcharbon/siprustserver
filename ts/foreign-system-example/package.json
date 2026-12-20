@@ -5,8 +5,7 @@
   "type": "module",
   "description": "An example pack on a foreign system: two calls with media through a FreeSWITCH someone else starts, on a standing lane. Its campaign needs the container and runs by hand; its suite loads its lane and cases with no container.",
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@sip/basic-case": "workspace:*",

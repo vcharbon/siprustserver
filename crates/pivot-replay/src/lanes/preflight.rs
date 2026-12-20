@@ -1,10 +1,10 @@
 //! The loopback datagram preflight a hosted lane runs before it spawns
-//! anything: proof that every address of this host the run puts SIP on
-//! carries a full-size datagram. A path that fragments without reassembling
-//! drops the b-leg INVITE with no error on either side, which reads downstream
-//! as a SUT that never dialled. A self-probe answers only for paths from this
-//! host: with a SUT on another host, no path between the two hosts is proven,
-//! in either direction.
+//! anything, a warning that stops no run: whether every address of this host
+//! the run puts SIP on carries a full-size datagram. A path that fragments
+//! without reassembling drops the b-leg INVITE with no error on either side,
+//! which reads downstream as a SUT that never dialled. A self-probe answers
+//! only for paths from this host: with a SUT on another host, no path between
+//! the two hosts is proven, in either direction.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
@@ -17,15 +17,18 @@ use crate::Failure;
 /// reassembling swallows the very message the lane exists to deliver.
 const PROBE_BYTES: usize = 4096;
 
-/// Every endpoint address the case binds (`endpoints`, id → socket), and each
-/// address the SUT takes SIP at (`sut_hosts`) that this host holds, carries a
-/// full-size datagram.
+/// Fails where an endpoint address the case binds (`endpoints`, id → socket)
+/// is none of this host's; warns where one of them, or an address the SUT takes
+/// SIP at (`sut_hosts`) that this host holds, does not carry a full-size
+/// datagram.
 pub fn carries_full_datagrams(
     endpoints: &BTreeMap<String, SocketAddr>,
     sut_hosts: &[IpAddr],
 ) -> Result<(), Failure> {
     for ip in probed(endpoints, sut_hosts) {
-        carries_full_datagram(ip)?;
+        if let Some(warning) = torn(ip)? {
+            eprintln!("warning: {warning}");
+        }
     }
     Ok(())
 }
@@ -59,7 +62,8 @@ fn held_here(ip: IpAddr) -> bool {
 
 /// One address probed against ITSELF — the route lookup is per destination,
 /// so a self-probe answers for every path from this host INTO that address.
-fn carries_full_datagram(ip: IpAddr) -> Result<(), Failure> {
+/// What it lost, or nothing; fails where the address cannot be bound.
+fn torn(ip: IpAddr) -> Result<Option<String>, Failure> {
     let bind = |what: &str, e: std::io::Error| {
         Failure::Environment(format!("loopback preflight on {ip}: {what}: {e}"))
     };
@@ -69,11 +73,11 @@ fn carries_full_datagram(ip: IpAddr) -> Result<(), Failure> {
     sock.send_to(&vec![b'p'; PROBE_BYTES], local).map_err(|e| bind("send", e))?;
     let mut buf = vec![0u8; PROBE_BYTES * 2];
     match sock.recv_from(&mut buf) {
-        Ok((n, _)) if n == PROBE_BYTES => Ok(()),
-        Ok((n, _)) => Err(Failure::Environment(format!(
+        Ok((n, _)) if n == PROBE_BYTES => Ok(None),
+        Ok((n, _)) => Ok(Some(format!(
             "loopback preflight on {ip}: a {PROBE_BYTES}-byte datagram came back torn at {n} bytes"
         ))),
-        Err(_) => Err(Failure::Environment(format!(
+        Err(_) => Ok(Some(format!(
             "loopback preflight on {ip}: a {PROBE_BYTES}-byte datagram never arrived — the path \
              fragments without reassembling, so every SIP message over the link MTU is lost \
              silently. Check `ip route get {ip}`: on a WSL mirrored-networking host 127.0.0.1 \

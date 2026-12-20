@@ -3,8 +3,12 @@
  * it, typed for the code that drives the lane, before a pack reads the parts
  * it names. One lane is simulated and built in: its system under test (SUT)
  * runs in process, so its file states no SIP target, backend, pacing, timers,
- * known bugs or order, and no other lane runs on the simulated clock. Every
- * other lane is hosted: a SUT the rig reaches over SIP on the wall clock.
+ * known bugs or order. A pack declares other simulated lanes beside it, each
+ * running the system its replay binary registers under the lane's id, with
+ * its own timers, order and campaign pace ({@link declaredOf}). A simulated
+ * lane's `[target]` may lay out each cell's simulated fabric
+ * ({@link Fabric}). Every other lane is hosted: a SUT the rig reaches over SIP
+ * on the wall clock.
  */
 import { Check } from "@sip/contracts"
 import type * as Arr from "effect/Array"
@@ -99,11 +103,29 @@ interface Common {
   readonly differences?: LaneDifferences.Differences
 }
 
-/** The built-in simulated lane. */
+/**
+ * Where a simulated lane lays out each cell's fabric, as its `[target]`
+ * states it: where its system takes SIP from the caller (its chain's first
+ * element's caller side), and where the endpoints at either end bind.
+ */
+export type Fabric = Pick<Target, "ingress" | "caller_host" | "called">
+
+/** A simulated lane: the built-in one, or one a pack declares beside it. */
 export interface Simulated extends Common {
   readonly kind: "simulated"
-  /** Its own file, where the deployment states one. */
+  /** Its own file, where the deployment states one; a declared lane's always. */
   readonly file: string | undefined
+  /**
+   * Whether a pack declares it beside the built-in lane: its run-spec names
+   * it, and the replay binary runs the system registered under its id.
+   */
+  readonly declared?: true
+  /** Its cells' fabric, where its `[target]` lays one out; the endpoints at their document's addresses where absent. */
+  readonly fabric?: Fabric
+  /** How a campaign paces its cells (`[pacing.campaign]`), where it states it. */
+  readonly campaign?: Target["campaign"]
+  /** Its media judged by audio, where its `[media]` table says so; absent where judged by packets. */
+  readonly byAudio?: LaneMedia.ByAudio
 }
 
 /** A hosted lane, read from its file. */
@@ -177,16 +199,60 @@ export const simulatedOf = (loaded: Lanes.Loaded, timers: Timers): Result.Result
     chain: loaded.lane.target === undefined ? IN_PROCESS : chainOf(loaded.lane.target.chain),
     timers,
     tags: tagListsOf(loaded.lane),
-    ...differencesOf(loaded.lane)
+    ...differencesOf(loaded.lane),
+    ...fabricOf(loaded.lane.target)
+  })
+}
+
+/** The fabric `target` lays out, where it states its addresses (`lane.ts` holds it whole). */
+const fabricOf = (target: Lane.LaneFile["target"]): { readonly fabric?: Fabric } => {
+  const caller_side = target?.chain[0].caller_side
+  const called = target?.called
+  if (caller_side === undefined || target?.caller === undefined || called === undefined) return {}
+  const end: CalledEnd = called.addresses === undefined ? { kind: "host", host: called.host! } : { kind: "fixed", addresses: called.addresses }
+  return { fabric: { ingress: caller_side, caller_host: target.caller.host, called: end } }
+}
+
+/** The keys of a lane file a declared simulated lane may not state: its system's failures are its own to fix, and its pace is a campaign's. */
+const DECLARED_FIXED = ["known_bugs"] as const
+
+/**
+ * The simulated lane `loaded` declares beside the built-in one: its
+ * system's timers its file's, its cells' fabric where its `[target]` lays
+ * one out, its campaign pace where it states one. Refused where it states a
+ * known bug or a pacing other than `[pacing.campaign]`.
+ */
+export const declaredOf = (loaded: Lanes.Loaded): Result.Result<Simulated, Refusal> => {
+  const { lane, file } = loaded
+  const fixed = DECLARED_FIXED.find((key) => lane[key] !== undefined)
+  if (fixed !== undefined) return Result.fail(refuse([file], `${fixed}: a declared simulated lane waives no failure of its system`))
+  const { campaign, ...knobs } = lane.pacing ?? {}
+  const knob = Object.keys(knobs)[0]
+  if (knob !== undefined) return Result.fail(refuse([file], `pacing.${knob}: a declared simulated lane states its campaign pace alone, [pacing.campaign]`))
+  const byAudio = LaneMedia.byAudioOf(lane.media)
+  return Result.succeed({
+    kind: "simulated",
+    id: loaded.id,
+    file,
+    declared: true,
+    loaded,
+    capabilities: loaded.capabilities,
+    chain: lane.target === undefined ? IN_PROCESS : chainOf(lane.target.chain),
+    timers: lane.timers ?? {},
+    tags: tagListsOf(lane),
+    ...differencesOf(lane),
+    ...fabricOf(lane.target),
+    ...(campaign === undefined ? {} : { campaign }),
+    ...(byAudio === undefined ? {} : { byAudio })
   })
 }
 
 const decodeKnownBugs = decoderOf(Schema.Array(Check.KnownBug))
 
-/** The hosted lane `loaded` states, refused where it runs on the simulated clock, which is `simulatedId`'s alone. */
+/** The hosted lane `loaded` states, refused where it runs on the simulated clock: a simulated lane is the built-in `simulatedId` or a declared one ({@link declaredOf}). */
 export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Result<Hosted, Refusal> => {
   const { lane, file } = loaded
-  if (lane.clock === "simulated") return Result.fail(refuse([file], `clock: the one simulated lane is the built-in ${simulatedId}`))
+  if (lane.clock === "simulated") return Result.fail(refuse([file], `clock: a simulated lane is the built-in ${simulatedId} or a declared one`))
   const sip = lane.sip!
   const target = lane.target!
   const backend = lane.backend!

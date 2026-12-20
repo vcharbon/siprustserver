@@ -4,7 +4,10 @@
  * hosting of a campaign batch (`@sip/campaign-runner` `LaneHosting`). The
  * simulated lane, `simulated`, runs each cell as one process of the plain
  * replay binary ({@link replayBinaryOf}): the B2BUA worker routing every call
- * to the cell's egress, its records exported under `call-records`. A hosted
+ * to the cell's egress, its records exported under `call-records`; a
+ * simulated lane a pack declares runs each cell as one process of the same
+ * binary, the pack's own where it ships one ({@link REPLAY_VARIABLE}), which
+ * runs the system it registers under the lane's id. A hosted
  * lane runs on the real clock, its cells in the plain binary's batch
  * process: a managed one against the upstream B2BUA runner it stands, a
  * standing one against a system it neither starts nor stops
@@ -16,7 +19,7 @@ import type * as KeptAudio from "@sip/campaign-runner/kept-audio"
 import type { LaneHosting } from "@sip/campaign-runner/replay"
 import { LaneHosting as Orchestrated } from "@sip/corpus"
 import { laneOf } from "@sip/lab-host/lane-hosting"
-import { type LaneCatalog, LaneView } from "@sip/rig"
+import { LaneCatalog, LaneView } from "@sip/rig"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
@@ -78,7 +81,7 @@ const judgingOf = (byAudio: LaneView.Hosted["byAudio"]) => {
  * lane says so ({@link judgingOf}); on a lane whose target carries none,
  * descriptions ride as stored and no media is played.
  */
-export const mediaOf = (found: Pick<LaneView.Hosted, "chain" | "byAudio">, cell: Pick<Cell, "planes">, audio?: KeptAudio.Level) => {
+export const mediaOf = (found: Pick<LaneView.View, "chain" | "byAudio">, cell: Pick<Cell, "planes">, audio?: KeptAudio.Level) => {
   if (!found.chain.media) return {}
   if (!cell.planes.includes("media")) return { sdp: "rewrite" }
   const kept = audio === undefined || audio === "none" ? {} : { keep_audio: audio }
@@ -105,16 +108,41 @@ const routingOf = (found: LaneView.Hosted) =>
     : {}
 
 /**
+ * The block of a simulated lane `found`: its name where a pack declares it,
+ * so the replay binary runs the system registered under it; where it lays
+ * out its fabric, the system's sides there, the called side where its
+ * element takes it at an address of its own, and every description
+ * rewritten onto the endpoints' own addresses, so that no stored address
+ * reaches the system as a media destination, a cell asking for media on a
+ * lane whose target carries it playing it on the fabric ({@link mediaOf}).
+ */
+const simulatedBlockOf = (found: LaneView.Simulated, cell: Pick<Cell, "egress" | "planes">, audio?: KeptAudio.Level) => {
+  const named = found.declared === true ? { name: found.id } : {}
+  if (found.fabric === undefined) return { kind: SIMULATED, ...named, egress_endpoint: cell.egress }
+  const called = LaneView.calledSideApart(found.chain)
+  return {
+    kind: SIMULATED,
+    ...named,
+    ingress: found.fabric.ingress,
+    ...(called === undefined ? {} : { called_side: called }),
+    egress_endpoint: cell.egress,
+    sdp: "rewrite",
+    ...mediaOf(found, cell, audio)
+  }
+}
+
+/**
  * The lane block of a cell's run-spec on `found`: the plain system dials the
- * b-leg at the cell's egress endpoint, in process on the simulated lane, at
- * the hosted lane's ingress on a hosted one, and the called side where its
- * element takes it at an address of its own, unless the system routes itself
- * ({@link routingOf}), with its SDP and media plane and the audio it keeps at
- * the run's `audio` level ({@link mediaOf}).
+ * b-leg at the cell's egress endpoint, in process on the simulated lane
+ * ({@link simulatedBlockOf}), at the hosted lane's ingress on a hosted one,
+ * and the called side where its element takes it at an address of its own,
+ * unless the system routes itself ({@link routingOf}), with its SDP and
+ * media plane and the audio it keeps at the run's `audio` level
+ * ({@link mediaOf}).
  */
 export const laneBlockOf = (found: LaneView.View, cell: Pick<Cell, "egress" | "planes">, audio?: KeptAudio.Level) =>
   found.kind === "simulated"
-    ? { kind: SIMULATED, egress_endpoint: cell.egress }
+    ? simulatedBlockOf(found, cell, audio)
     : {
       kind: "hosted",
       name: found.id,
@@ -159,7 +187,7 @@ export const deploymentOf = (catalog: LaneCatalog.Catalog, binaries: Binaries): 
   const ids = catalog.lanes.map((lane) => lane.id)
   const stated = (lane: string) => {
     const found = catalog.lanes.find((one) => one.id === lane)
-    return found === undefined ? Effect.fail(new Orchestrated.LaneUnstated({ lane, known: ids })) : Effect.succeed(found)
+    return found === undefined ? Effect.fail(new Orchestrated.LaneUnstated({ lane, known: ids, leftOut: LaneCatalog.unloadedRefusal(catalog, lane) })) : Effect.succeed(found)
   }
   const unready = (lane: string) => (cause: unknown) =>
     new Orchestrated.LaneUnready({ lane, detail: cause instanceof Error ? cause.message : String(cause) })

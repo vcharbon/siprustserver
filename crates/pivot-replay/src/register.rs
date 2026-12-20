@@ -25,8 +25,10 @@ use pivot_interpreter::{LaneEvents, Sut, UriComposer};
 use pivot_schema::bundle::{IdentityBindings, RunConfig};
 use scenario_harness::Agent;
 use sip_clock::Clock;
+use sip_net_testkit::RecordedSipEntry;
 
 use crate::lanes::Ran;
+use crate::media::plane::MediaPlane;
 use crate::spec::RunOverlay;
 use crate::{Case, Failure, RunSummary};
 
@@ -37,6 +39,10 @@ pub struct SimulatedCell<'a> {
     /// The cell's bundle directory.
     pub out_dir: &'a Path,
     pub overlay: &'a RunOverlay,
+    /// Where the lane states its system takes SIP from the caller's side and
+    /// from the called side, on the simulated fabric; `None` where it states
+    /// none, the called side `None` too where it is the caller's.
+    pub sides: (Option<SocketAddr>, Option<SocketAddr>),
     /// Where the system dials the cell's b-leg (`Case::egress_addr`).
     pub egress: SocketAddr,
     /// What every id the lane mints derives from (`crate::lanes::seed`).
@@ -68,8 +74,13 @@ pub trait SimulatedSut {
 
 /// A system stood for one cell, with the cell's parties.
 pub struct Stood<'a> {
-    /// Where the system takes SIP.
+    /// Where the system takes SIP from the caller's side.
     pub ingress: SocketAddr,
+    /// Where the system takes SIP from the called side, where that is another
+    /// address than `ingress`: each leg a called endpoint rides sends its
+    /// requests there, and each request the system sent a party is checked
+    /// to come from that party's side (`crate::lanes::sides`).
+    pub called_side: Option<SocketAddr>,
     /// Endpoint id → the agent playing it.
     pub agents: BTreeMap<String, Agent>,
     /// The identity bindings the run states.
@@ -93,6 +104,18 @@ pub trait SimulatedRun: Sut {
         &self,
         actors: &BTreeMap<String, Agent>,
     ) -> Result<Arc<dyn sip_message::SipParser + Send + Sync>, Failure>;
+
+    /// Every SIP datagram the cell's fabric carried so far, each with its
+    /// source and destination, which the per-side source check reads
+    /// (`crate::lanes::sources`).
+    fn wire(&self) -> Vec<RecordedSipEntry>;
+
+    /// Where the cell's shape-mode endpoints bind on its fabric and are
+    /// judged off; none by default, where a lane asking for media refuses
+    /// the cell.
+    fn media(&self) -> Option<&dyn MediaPlane> {
+        None
+    }
 
     /// The cell's end, once the interpreter ran (`ran`): the bundle's records,
     /// the system's post-run gates, its verifications and exports, and the RFC

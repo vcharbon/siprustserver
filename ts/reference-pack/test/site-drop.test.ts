@@ -19,8 +19,6 @@
  * The suite builds and drops its OWN database (`@sip/store/test-server`).
  */
 import { drop, on, scratch, served } from "@sip/store/test-server"
-import * as Effect from "effect/Effect"
-import { SqlClient } from "effect/unstable/sql/SqlClient"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -30,7 +28,6 @@ import { type Site, siteOn } from "./base-site.ts"
 import { hostedWorkspace, writtenUnder } from "./hosted-workspace.ts"
 
 const CAPTURE = "basic-call.pcapng"
-const ANONYMISED = "emergency-call.pcapng"
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "site-drop-"))
 const placed = { workspace: path.join(work, "ws"), database: await scratch("site_drop_test") }
 let site: Site | undefined
@@ -117,20 +114,6 @@ describe.skipIf(!served || skipping)("the base's site, its lanes and a drop", ()
     })
   })
 
-  it("refuses a drop at an anonymised level, keeping its file in the inbox", async () => {
-    const accepted = await dropped(ANONYMISED, "keep-all-ips")
-    expect(accepted, accepted.detail).toMatchObject({ started: true })
-    const jobs = await settledJobs(3)
-    expect(jobs[2]).toEqual({ kind: "inbox", status: "failed" })
-    const log = await on(placed.database, Effect.gen(function*() {
-      const sql = yield* SqlClient
-      return yield* sql<{ readonly log: string }>`SELECT log_path AS log FROM jobs WHERE kind = 'inbox' AND status = 'failed'`
-    }))
-    expect(fs.readFileSync(log[0]!.log, "utf8")).toContain("the base ships no anonymiser")
-    expect(fs.readdirSync(path.join(placed.workspace, "inbox"))).toContain(ANONYMISED)
-    expect(fs.existsSync(path.join(placed.workspace, "pcaps", ANONYMISED))).toBe(false)
-  })
-
   it("lists no campaign of the reference pack, which declares none, and offers no start", async () => {
     expect(await (await fetch(`${origin}/api/campaign`)).json()).toEqual([])
     const view = (await (await fetch(`${origin}/api/campaign/reference`)).json()) as { readonly launch: unknown }
@@ -202,16 +185,15 @@ describe.skipIf(!served || skipping)("the base's site, its lanes and a drop", ()
     }
   })
 
-  it("starts over a workspace whose lane file is refused, listing no lane and saying why in its log", async () => {
+  it("holds out a lane whose file does not read, saying why in its log, and lists the others", async () => {
     await site?.stop()
     fs.writeFileSync(path.join(placed.workspace, "lanes", "broken.toml"), `schema = "lane.v1"\n`)
     const restarted = path.join(work, "restarted")
     fs.mkdirSync(restarted)
     site = await siteOn(placed, restarted)
     const answer = (await (await fetch(`${site.origin}/api/lanes`)).json()) as { readonly lanes: ReadonlyArray<unknown> }
-    expect(answer.lanes).toEqual([])
+    expect(answer.lanes).toHaveLength(2)
     const log = fs.readFileSync(path.join(restarted, "site.log"), "utf8")
-    expect(log).toContain("the site lists no lane:")
     expect(log).toContain("broken.toml")
   })
 })

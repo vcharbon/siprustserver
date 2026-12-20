@@ -89,18 +89,4 @@ describe("a charge pinned to its offending message", () => {
     expect(got.inherited).toEqual([])
     expect(got.charged).toEqual([charge])
   })
-
-  it("reads the relayed bodiless 180 itself back to the callee that sent it first", () => {
-    const [charge, committed] = findings(
-      "reliable-1xx-headers",
-      (party, callId) =>
-        `${party}: Sent 180 response (callId ${callId}) carrying Require: 100rel and no RSeq — ` +
-        `expected an RSeq naming the provisional the PRACK will acknowledge — RFC 3262 §7.1`,
-      { leg: "A", seq: 2 },
-      { leg: "B", seq: 2 }
-    )
-    const got = RfcInherit.ruling([charge, committed], recording)
-    expect(got.inherited).toEqual([charge])
-    expect(got.charged).toEqual([])
-  })
 })

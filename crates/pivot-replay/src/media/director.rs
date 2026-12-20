@@ -1,6 +1,6 @@
 //! The endpoints of shape mode and what drives them. Before the run, one
-//! player per leg that carries media, bound through the binder's outside
-//! media view on the IP of the endpoint the leg's actor rides, at an RTP
+//! player per leg that carries media, bound through the cell's media plane
+//! (`super::plane`) on the IP of the endpoint the leg's actor rides, at an RTP
 //! port pair from the lane's book (a pair the host refuses passed over),
 //! and the pairs of each further stream the leg's descriptions state held
 //! after it: the booking writes that IP and those ports into the leg's
@@ -26,13 +26,13 @@ use std::time::Duration;
 
 use media_harness::player::{HeardEvent, Player, PlayerConfig, Script, Sent, Tape, Verb};
 use pivot_interpreter::{Booking, Dir, LegTap};
-use scenario_harness::AgentBinder;
 use sip_clock::Clock;
 use sip_net::UdpEndpoint;
 use tokio::task::JoinHandle;
 
 use super::fold::{Act, LegFold, Start, Stated};
 use super::plan::LegPlan;
+use super::plane::MediaPlane;
 use super::script::{script, EVENT_PAYLOAD_TYPE};
 use super::voice::{self, Voice};
 use crate::Failure;
@@ -154,17 +154,17 @@ pub struct Director {
 }
 
 impl Director {
-    /// One endpoint per leg of `plans`, bound through `binder` on the IP
+    /// One endpoint per leg of `plans`, bound through `plane` on the IP
     /// `ip_of` names for the leg, at a pair from `rtp_base`; the pairs above
     /// it its first stream states beyond one, and the pairs of each further
     /// stream, as `booked` states them for the leg (the port-pair count of
     /// each, `pivot_interpreter::booked_streams`), held unread;
-    /// `clock` is the binder's recording clock; each endpoint tapes what it
+    /// `clock` is the plane's recording clock; each endpoint tapes what it
     /// hears where `taping`. Refused where a leg names no endpoint IP; an
     /// environment failure where no pair binds, or where the first stream's
     /// further pairs do not bind right above its first.
     pub async fn bind(
-        binder: &AgentBinder,
+        plane: &dyn MediaPlane,
         plans: Vec<LegPlan>,
         ip_of: &BTreeMap<String, IpAddr>,
         rtp_base: u16,
@@ -178,13 +178,13 @@ impl Director {
             let ip = *ip_of.get(&plan.leg).ok_or_else(|| {
                 Failure::Refused(format!("leg {} carries media on no bound endpoint", plan.leg))
             })?;
-            let (player, local) = bound(binder, &plan, ip, next_port, taping).await?;
+            let (player, local) = bound(plane, &plan, ip, next_port, taping).await?;
             next_port = local.port().saturating_add(2);
             let further = booked.get(&plan.leg).map(Vec::as_slice).unwrap_or_default();
             let mut streams = Vec::new();
             let mut spares = Vec::new();
             if let Some(&first) = further.first().filter(|pairs| **pairs > 1) {
-                let (held, port) = reserved(binder, &plan.leg, ip, next_port, first - 1).await?;
+                let (held, port) = reserved(plane, &plan.leg, ip, next_port, first - 1).await?;
                 if port != next_port {
                     return Err(Failure::Environment(format!(
                         "leg {}: the {first} port pairs of its first stream from {} do not bind on {ip}",
@@ -196,7 +196,7 @@ impl Director {
                 spares.extend(held);
             }
             for (index, pairs) in further.iter().copied().enumerate().skip(1) {
-                let (held, port) = reserved(binder, &plan.leg, ip, next_port, pairs).await?;
+                let (held, port) = reserved(plane, &plan.leg, ip, next_port, pairs).await?;
                 next_port = port.saturating_add(pairs.max(1).saturating_mul(2));
                 streams.push((index, port));
                 spares.extend(held);
@@ -286,7 +286,7 @@ impl Director {
 /// A player for `plan` on `ip`, at the first pair from `from` that binds,
 /// and its RTP address.
 async fn bound(
-    binder: &AgentBinder,
+    plane: &dyn MediaPlane,
     plan: &LegPlan,
     ip: IpAddr,
     from: u16,
@@ -295,8 +295,8 @@ async fn bound(
     for pair in 0..PAIRS_TRIED {
         let Some(port) = from.checked_add(pair.saturating_mul(2)) else { break };
         let Some(above) = port.checked_add(1) else { break };
-        let Ok(rtp) = binder.media_bind(SocketAddr::new(ip, port)).await else { continue };
-        let Ok(rtcp) = binder.media_bind(SocketAddr::new(ip, above)).await else { continue };
+        let Ok(rtp) = plane.media_bind(SocketAddr::new(ip, port)).await else { continue };
+        let Ok(rtcp) = plane.media_bind(SocketAddr::new(ip, above)).await else { continue };
         let local = SocketAddr::new(ip, port);
         let player = Player::with_rtcp(rtp, rtcp, config(plan, local, taping))
             .map_err(|e| Failure::Environment(format!("leg {}'s player: {e}", plan.leg)))?;
@@ -311,7 +311,7 @@ async fn bound(
 /// The sockets holding `pairs` RTP port pairs on `ip`, contiguous, at the
 /// first port from `from` where every one of them binds, and that port.
 async fn reserved(
-    binder: &AgentBinder,
+    plane: &dyn MediaPlane,
     leg: &str,
     ip: IpAddr,
     from: u16,
@@ -323,7 +323,7 @@ async fn reserved(
         let mut held = Vec::new();
         for offset in 0..span {
             let Some(at) = port.checked_add(offset) else { break };
-            match binder.media_bind(SocketAddr::new(ip, at)).await {
+            match plane.media_bind(SocketAddr::new(ip, at)).await {
                 Ok(socket) => held.push(socket),
                 Err(_) => break,
             }
