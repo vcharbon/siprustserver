@@ -4,19 +4,17 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ratchet import SetupError, default_base, git, rev_exists  # noqa: E402
+from ratchet import SetupError, git, rev_exists  # noqa: E402
 
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
 def base_of(root, rev):
-    """`rev`, or the merge-base of HEAD and `develop`; refuses a revision that is no commit."""
-    if rev and not rev_exists(root, rev):
-        raise SetupError(f"--base {rev} is no commit")
-    base = rev or default_base(root)
-    if base is None:
-        raise SetupError("no commit to compare with: name one with --base")
-    return base
+    """The merge-base of HEAD and `rev` (`develop` when None); refuses one that is no commit."""
+    rev = "develop" if rev is None else rev
+    if not rev or not rev_exists(root, rev):
+        raise SetupError(f"the base `{rev}` is no commit: name one with --base")
+    return git(root, "merge-base", "HEAD", rev).strip()
 
 
 def added(root, base, suffix=".rs"):

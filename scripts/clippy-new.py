@@ -4,7 +4,7 @@
   clippy-new.py [-C DIR] [--base REV] [--messages FILE]
 
 A ratcheted lint (`clippy::too_many_lines`) is at warn because older code breaks it: it fails only
-where its span meets a line the branch adds against REV (by default the merge-base of HEAD and
+where its function, body included, meets a line the branch adds against REV (by default the merge-base of HEAD and
 `develop`). Every other warning and every error fails wherever it is. `--messages` judges a
 file of cargo's JSON messages in place of a run.
 
@@ -24,8 +24,26 @@ RATCHETED = {"clippy::too_many_lines"}
 CLIPPY = ["cargo", "clippy", "--workspace", "--all-targets", "--keep-going", "--message-format=json"]
 
 
-def findings(messages, added):
-    """The rendered messages that fail, each once, in order of file and line."""
+def function_lines(source, start):
+    """The lines of the function whose signature clippy names at line `start`: to the first `}`
+    at its own indent, as rustfmt lays it out, else to the end."""
+    indent = source[start - 1][:len(source[start - 1]) - len(source[start - 1].lstrip())]
+    for n in range(start, len(source)):
+        if source[n].rstrip() == indent + "}":
+            return range(start, n + 2)
+    return range(start, len(source) + 1)
+
+
+def read_lines(root):
+    def read(rel):
+        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
+            return f.read().split("\n")
+    return read
+
+
+def findings(messages, added, read):
+    """The rendered messages that fail, each once, in order of file and line; `read` gives a
+    file's lines."""
     out = {}
     for raw in messages:
         if not raw.startswith("{"):
@@ -39,7 +57,8 @@ def findings(messages, added):
         spans = [s for s in m["spans"] if s["is_primary"]]
         code = (m.get("code") or {}).get("code")
         if code in RATCHETED and m["level"] == "warning" and not any(
-                added.get(s["file_name"], set()) & set(range(s["line_start"], s["line_end"] + 1))
+                s["file_name"] in added
+                and not added[s["file_name"]].isdisjoint(function_lines(read(s["file_name"]), s["line_start"]))
                 for s in spans):
             continue
         out[(spans[0]["file_name"], spans[0]["line_start"], m["rendered"])] = m["rendered"]
@@ -60,10 +79,10 @@ def main():
         return 2
     if a.messages:
         with open(a.messages, encoding="utf-8") as f:
-            found, rc = findings(f, added), 0
+            found, rc = findings(f, added, read_lines(root)), 0
     else:
         run = subprocess.Popen(CLIPPY, cwd=root, stdout=subprocess.PIPE, text=True)
-        found = findings(run.stdout, added)
+        found = findings(run.stdout, added, read_lines(root))
         rc = run.wait()
     for rendered in found:
         print(rendered, end="" if rendered.endswith("\n") else "\n")

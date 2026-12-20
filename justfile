@@ -177,11 +177,11 @@ comments:
 
 # The banned comment lines the branch adds, in any Rust file, listed module or not.
 comments-added base="develop":
-    scripts/comments.py --added --base "$(git merge-base HEAD {{ base }})"
+    scripts/comments.py --added --base {{ quote(base) }}
 
 # Clippy, every warning failing; `too_many_lines` only over a line the branch adds.
 clippy-new base="develop":
-    scripts/clippy-new.py --base "$(git merge-base HEAD {{ base }})"
+    scripts/clippy-new.py --base {{ quote(base) }}
 
 # Every tracked Cargo.lock current (scripts/locks.sh).
 locks:
