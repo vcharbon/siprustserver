@@ -87,7 +87,7 @@ pub use evidence::{
     CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
     Evidence, HeldAndRejectedStreams, InfoPackageUnlisted, NoAck, NotifyAfterEnd,
     NotifyUnsubscribed, OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped,
-    ReOfferStreamsDropped, RejectedStreamWithoutFormat, RelayedPlan, RemoteTargetDiverged,
-    SdpOriginDiverged, SecondAnswerDiverged, StreamsRevived, Unacked, UnackedReject,
-    UnknownDialogRequest, UnnotifiedSubscription,
+    PrackAfterFailure, ReOfferStreamsDropped, RejectedStreamWithoutFormat, RelayedPlan,
+    RemoteTargetDiverged, SdpOriginDiverged, SecondAnswerDiverged, StreamsRevived, Unacked,
+    UnackedReject, UnknownDialogRequest, UnnotifiedSubscription,
 };

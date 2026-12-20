@@ -64,6 +64,7 @@ options-response-echoes
 payload-type-mapping-stable
 peer-uri-stable
 prack-2xx-or-481
+prack-after-invite-failure
 prack-answers-1xx-offer
 proxy-100-trying-not-forwarded
 proxy-100-within-grace

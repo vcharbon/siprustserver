@@ -153,3 +153,128 @@ fn a_b2bua_whose_caller_never_pracked_is_charged_at_a_2xx() {
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(f[0].violated(), "{:?}", f[0].decision);
 }
+
+// ── the PRACK after the UAC's own ACK of the failure ─────────────────────
+
+const INVITE_BRANCH: &str = "z9hG4bK-inv";
+
+/// The ACK `src` sends on `branch` for the final of INVITE `cseq`.
+fn ack(at_us: u64, src: &str, dst: &str, cseq: u32, branch: &str) -> Msg {
+    let head = format!(
+        "ACK sip:b@h SIP/2.0\r\nMax-Forwards: 70\r\nFrom: <sip:a@h>;tag=fa\r\nTo: <sip:b@h>;tag=tb\r\n\
+             CSeq: {cseq} ACK\r\nContent-Length: 0\r\n\r\n"
+    );
+    let mut m =
+        msg(at_us, src, dst, Kind::Request { method: "ACK".to_string() }, cseq, Some("tb"), head);
+    m.cseq_method = "ACK".to_string();
+    via(m, branch, src)
+}
+
+/// The UAC's INVITE, the UAS's reliable 183 at 1.1 s, the `status` final at
+/// 1.2 s and the UAC's ACK of it at 1.201 s, on the INVITE's branch for a
+/// failure and on a branch of its own for a 2xx; then the UAC's PRACK of the
+/// 183 at each of `pracks_us`.
+fn failed_then_pracked(status: u16, pracks_us: &[u64]) -> Vec<Msg> {
+    let ack_branch = if status >= 300 { INVITE_BRANCH } else { "z9hG4bK-ack" };
+    let mut msgs = vec![
+        via(invite(1_000_000, UAC, UAS, 1), INVITE_BRANCH, UAC),
+        via(reliable(1_100_000, UAS, UAC, 183, 1, 5, "tb"), INVITE_BRANCH, UAC),
+        via(final_status(1_200_000, status, 1, "tb"), INVITE_BRANCH, UAC),
+        ack(1_201_000, UAC, UAS, 1, ack_branch),
+    ];
+    for (n, at) in pracks_us.iter().enumerate() {
+        let branch = format!("z9hG4bK-p{n}");
+        let cseq = 2 + u32::try_from(n).unwrap_or_default();
+        msgs.push(via(prack(*at, UAC, UAS, cseq, 5, 1, "tb"), &branch, UAC));
+    }
+    msgs.sort_by_key(|m| m.at_us);
+    msgs
+}
+
+/// A PRACK the UAC sends after it ACKed the 486 names an early dialog the
+/// 486 ended: charged, and it discharges no PRACK the 183 was owed.
+#[test]
+fn a_prack_after_the_uacs_ack_of_the_failure_is_charged() {
+    let msgs = failed_then_pracked(486, &[1_300_000]);
+    let f = decide(&PrackAfterInviteFailure, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].emitter, UAC);
+    let Decision::Violated(Evidence::PrackAfterFailure(late)) = &f[0].decision else {
+        panic!("late PRACK evidence: {:?}", f[0].decision)
+    };
+    assert_eq!((late.final_status, late.since_ack_us), (486, 99_000));
+    let owed = decide(&UnackedReliableProvisional, &msgs);
+    assert_eq!(owed.len(), 1, "{owed:?}");
+    assert!(owed[0].violated(), "the late PRACK discharges nothing: {:?}", owed[0].decision);
+}
+
+/// A PRACK that left before the UAC's ACK of the failure may have crossed
+/// the final: compliant, and it discharges the 183.
+#[test]
+fn a_prack_before_the_uacs_ack_of_the_failure_is_compliant() {
+    let msgs = failed_then_pracked(486, &[1_200_500]);
+    let f = decide(&PrackAfterInviteFailure, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
+    let owed = decide(&UnackedReliableProvisional, &msgs);
+    assert!(matches!(owed[0].decision, Decision::Compliant), "{:?}", owed[0].decision);
+}
+
+/// A new PRACK naming what one the UAC sent before its ACK named repeats
+/// that one: compliant.
+#[test]
+fn a_repeat_of_a_prack_sent_before_the_ack_is_compliant() {
+    let msgs = failed_then_pracked(486, &[1_150_000, 1_300_000]);
+    let f = decide(&PrackAfterInviteFailure, &msgs);
+    assert_eq!(f.len(), 2, "{f:?}");
+    assert!(f.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{f:?}");
+}
+
+/// A 2xx ends no early dialog it confirms: a PRACK after its ACK is no
+/// occasion here.
+#[test]
+fn a_prack_after_the_ack_of_a_2xx_is_no_occasion() {
+    let f = decide(&PrackAfterInviteFailure, &failed_then_pracked(200, &[1_300_000]));
+    assert!(f.is_empty(), "{f:?}");
+}
+
+/// A re-INVITE's failure leaves the dialog alive: a PRACK after its ACK is
+/// no occasion here.
+#[test]
+fn a_prack_after_a_reinvite_failure_is_no_occasion() {
+    let mut msgs = failed_then_pracked(486, &[1_300_000]);
+    for m in &mut msgs {
+        if m.is_request("INVITE") {
+            m.to_tag = Some("tb".to_string());
+        }
+    }
+    let f = decide(&PrackAfterInviteFailure, &msgs);
+    assert!(f.is_empty(), "{f:?}");
+}
+
+/// A proxy that ACKed the failure hop by hop and then forwards the UAC's
+/// PRACK did not originate it: undecidable.
+#[test]
+fn a_proxy_forwarding_a_prack_after_its_own_ack_is_undecidable() {
+    const PROXY_BRANCH: &str = "z9hG4bK-px";
+    let msgs = vec![
+        via(invite(1_000_000, UAC, PROXY, 1), INVITE_BRANCH, UAC),
+        via(invite(1_001_000, PROXY, UAS, 1), PROXY_BRANCH, PROXY),
+        via(reliable(1_100_000, UAS, PROXY, 183, 1, 5, "tb"), PROXY_BRANCH, PROXY),
+        via(reliable(1_101_000, PROXY, UAC, 183, 1, 5, "tb"), INVITE_BRANCH, UAC),
+        via(final_status(1_200_000, 486, 1, "tb"), PROXY_BRANCH, PROXY),
+        ack(1_200_500, PROXY, UAS, 1, PROXY_BRANCH),
+        via(prack(1_200_800, UAC, PROXY, 2, 5, 1, "tb"), "z9hG4bK-p", UAC),
+        via(prack(1_201_000, PROXY, UAS, 2, 5, 1, "tb"), "z9hG4bK-pp", PROXY),
+    ];
+    let mut msgs = msgs;
+    msgs[4].src = UAS.to_string();
+    msgs[4].dst = PROXY.to_string();
+    let f: Vec<_> = decide(&PrackAfterInviteFailure, &msgs)
+        .into_iter()
+        .filter(|f| f.emitter == PROXY)
+        .collect();
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(matches!(f[0].decision, Decision::Undecidable(_)), "{:?}", f[0].decision);
+    assert!(f[0].relayed, "a forwarded PRACK is marked relayed");
+}

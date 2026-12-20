@@ -1,4 +1,4 @@
-//! The RFC 3262 reliable-provisional family: fourteen obligations that share one
+//! The RFC 3262 reliable-provisional family: fifteen obligations that share one
 //! reading of the wire — who opened the INVITE, which provisionals were sent
 //! reliably, and which PRACK named which `RSeq`.
 //!
@@ -34,10 +34,13 @@
 //! **A hop is not a UAC, and a hop is not a UAS.** An endpoint that passed a
 //! provisional or a PRACK on relayed the behaviour rather than originating it,
 //! and every rule here marks such a finding `relayed` for the consumer to
-//! weigh. A B2BUA is untouched: it re-originates under a new Call-ID, so its
-//! b-leg INVITE is that leg's first and its obligations there are its own.
+//! weigh. A B2BUA re-originates under a new Call-ID, so its b-leg INVITE is
+//! that leg's first and its obligations there are its own; the one exception
+//! is the PRACK it waits on its caller for when the INVITE fails
+//! ([`UnackedReliableProvisional`]).
 
 mod acknowledgement;
+mod after_failure;
 mod answering;
 mod negotiation;
 mod offer;
@@ -49,6 +52,7 @@ pub use acknowledgement::{
     NoPrackOf100Trying, NoPrackOfOutOfOrderRseq, RackWithoutKnownInvite,
     UnackedReliableProvisional, PRACK_WINDOW_US,
 };
+pub use after_failure::PrackAfterInviteFailure;
 pub use answering::{Prack2xxOr481, UnmatchedPrackProxied};
 pub use negotiation::{
     NoReliable1xxOnInDialog, ReliableNeedsClientOptIn, RequireReliable1xxOnRequire,
@@ -103,6 +107,10 @@ crate::registry::rules! {
     /// RFC 3262 §5: the PRACK of a reliable provisional that carried an OFFER carries the answer.
     /// Charges the PRACK's sender.
     PrackAnswers1xxOffer = "prack-answers-1xx-offer";
+    /// RFC 3261 §12.3, §13.2.2.3, RFC 3262 §4: a UAC sends no PRACK into an early dialog a 3xx–6xx
+    /// final to its dialog-creating INVITE ended, once it has ACKed that final. Charges the PRACK's
+    /// sender.
+    PrackAfterInviteFailure = "prack-after-invite-failure";
 }
 
 #[cfg(test)]

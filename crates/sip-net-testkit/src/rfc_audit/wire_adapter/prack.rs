@@ -47,6 +47,10 @@ pub(super) const LIVE: &[Live] = &[
     )
     .skip(Skip::RelayLanes),
     Live::emitter(RuleId::NoPrackOf100Trying, no_prack_of_100_trying).skip(Skip::RelayLanes),
+    // Gates from the emitter's own ACK of the failure on: a PRACK before it may have crossed the
+    // final, and a lane forwarding a PRACK never ACKed that final itself.
+    Live::emitter(RuleId::PrackAfterInviteFailure, prack_after_invite_failure)
+        .skip(Skip::RelayLanes),
     // Gates: each offer is read within its own call and early dialog, so a B2BUA's two legs never
     // meet in it.
     Live::either_end(RuleId::PrackAnswers1xxOffer, prack_answers_1xx_offer)
@@ -354,6 +358,21 @@ fn no_prack_of_100_trying(f: &rfc_rules::Finding, cid: &str) -> String {
         "Sent PRACK references RSeq {rseq} from a received 100 Trying carrying \
          Require:100rel (callId {cid}) — UAC MUST ignore 100rel on 100 Trying (RFC 3262 \
          §4 / RFC3262-MUST-019)",
+    )
+}
+
+fn prack_after_invite_failure(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::PrackAfterFailure(late)) = &f.decision else {
+        return String::new();
+    };
+    format!(
+        "Sent PRACK (RAck RSeq={rseq}, callId {cid}, INVITE CSeq {cseq}) {ms} ms after ACKing \
+         the {status} final of that INVITE — the final ended the early dialog the PRACK names \
+         (RFC 3261 §13.2.2.3, RFC 3262 §4)",
+        rseq = late.rack_rseq,
+        cseq = f.cseq,
+        ms = late.since_ack_us / 1_000,
+        status = late.final_status,
     )
 }
 

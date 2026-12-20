@@ -878,10 +878,9 @@ pub enum Evidence {
     /// The bodiless PRACK answering a reliable provisional that carried the
     /// offer.
     ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `bodiless_prack_msg`, and it carries none of the required keys of any
-    /// other variant — `AnsweredOverUnackedOffer` requires `early_2xx_msg` and
-    /// `unacked_rseqs`, which this one has not.
+    /// Untagged and unambiguous both ways: it is the only variant carrying `bodiless_prack_msg`,
+    /// and it carries none of the required keys of any other variant — `AnsweredOverUnackedOffer`
+    /// requires `early_2xx_msg` and `unacked_rseqs`, which this one has not.
     PrackWithoutAnswer {
         /// Index into the view's `msgs` of the PRACK the emitter sent.
         bodiless_prack_msg: usize,
@@ -889,10 +888,11 @@ pub enum Evidence {
         bodiless_prack_ts_us: u64,
         /// The `RAck` response-num it named — the offer it left unanswered.
         rack_rseq: u64,
-        /// Index into the view's `msgs` of the provisional that carried that
-        /// offer.
+        /// Index into the view's `msgs` of the provisional that carried that offer.
         offer_1xx_msg: usize,
     },
+    /// The PRACK a UAC sent after it ACKed the 3xx–6xx final that ended its early dialog.
+    PrackAfterFailure(PrackAfterFailure),
     /// The ACK that carried a session description onto an offer/answer round
     /// already holding both halves.
     AckBodyOnClosedRound(AckBodyOnClosedRound),
@@ -1233,7 +1233,7 @@ pub use offer_answer::{
     OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
     RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged,
 };
-pub use prack::Unacked;
+pub use prack::{PrackAfterFailure, Unacked};
 pub use remote_target::RemoteTargetDiverged;
 pub use streams::{RelayedPlan, StreamsRevived};
 pub use subscription::{NotifyAfterEnd, NotifyUnsubscribed, UnnotifiedSubscription};

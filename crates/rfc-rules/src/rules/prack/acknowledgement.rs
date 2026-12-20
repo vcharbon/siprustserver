@@ -51,8 +51,12 @@ pub const PRACK_WINDOW_US: u64 = 1_000_000;
 /// the UAC having sent no CANCEL in between (which shows it acted on the
 /// provisional), overtook the PRACK, and a B2BUA that passed the provisional on to a caller
 /// who had not PRACKed it when the failure came was waiting on her PRACK to
-/// relay ([`Reading::relayed_unpracked`]). A 2xx, and a re-INVITE's final,
-/// keep every absence chargeable: the dialog lives on.
+/// relay ([`Reading::relayed_unpracked`]). After such a failure a PRACK
+/// discharges the provisional only if it left before the UAC's own ACK of the
+/// failure ([`Reading::failure_acked`]), the boundary
+/// [`PrackAfterInviteFailure`](super::PrackAfterInviteFailure) draws. A 2xx,
+/// and a re-INVITE's final, keep every absence chargeable and any PRACK a
+/// discharge: the dialog lives on.
 ///
 /// A provisional out of its dialog's `RSeq` order is owed nothing: §4 forbids
 /// PRACKing it. Nor is one whose early dialog its responder then ended with a
@@ -79,7 +83,9 @@ impl Obligation for UnackedReliableProvisional {
                 anchor: p.msg,
                 decision,
             };
-            if seen.acked_at.contains_key(&(cseq, dialog, rseq)) {
+            let boundary = seen.failure_acked((uac, call, cseq)).map(|(_, at)| at);
+            let pracked = seen.acked_at.get(&(cseq, dialog, rseq));
+            if pracked.is_some_and(|at| boundary.is_none_or(|ack| *at < ack)) {
                 out.push(head(Decision::Compliant));
                 continue;
             }
@@ -117,7 +123,7 @@ impl Obligation for UnackedReliableProvisional {
                 .get(&(uac, call, cseq, dialog, rseq))
                 .is_some_and(|last| p.ts_us < *last);
             let failed_at = final_us.filter(|_| seen.failed_dialog_creating((uac, call, cseq)));
-            let took_at = wire.msgs[p.msg].dst.as_str();
+            let took_at = wire.msgs.get(p.msg).map_or(uac, |m| m.dst.as_str());
             let undecidable = if !opened_it {
                 Some("the charged endpoint did not open the INVITE (a hop is not a UAC)")
             } else if forwarded_it {

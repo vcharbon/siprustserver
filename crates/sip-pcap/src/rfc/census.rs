@@ -437,6 +437,10 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::Reliable1xxAfterFinal { .. } => "new reliable provisional after the final",
         Evidence::PrackedTrying { .. } => "prack of a 100 trying",
         Evidence::PrackWithoutAnswer { .. } => "prack of an offer carries no answer",
+        Evidence::PrackAfterFailure(p) => match p.since_ack_us {
+            0..=99_999 => "prack <100ms after acking the failure",
+            _ => "prack >=100ms after acking the failure",
+        },
         Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound { .. }) => {
             "ack body on a completed round"
         }

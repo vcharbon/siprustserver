@@ -73,6 +73,7 @@ impl Evidence {
             Evidence::Reliable1xxAfterFinal { stray_1xx_msg, .. } => *stray_1xx_msg,
             Evidence::PrackedTrying { trying_prack_msg, .. } => *trying_prack_msg,
             Evidence::PrackWithoutAnswer { bodiless_prack_msg, .. } => *bodiless_prack_msg,
+            Evidence::PrackAfterFailure(p) => p.late_prack_msg,
             Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound { ack_body_msg, .. }) => {
                 *ack_body_msg
             }

@@ -11,9 +11,9 @@ use super::super::Obligation;
 use super::{
     Delay2xxOnUnackedReliable1xxWithSdp, NoNewReliable1xxAfterFinal,
     NoOverlappingReliableProvisionals, NoPrackOf100Trying, NoPrackOfOutOfOrderRseq,
-    NoReliable1xxOnInDialog, NonContiguousRseq, Prack2xxOr481, PrackAnswers1xxOffer,
-    RackWithoutKnownInvite, ReliableNeedsClientOptIn, RequireReliable1xxOnRequire,
-    UnackedReliableProvisional, UnmatchedPrackProxied,
+    NoReliable1xxOnInDialog, NonContiguousRseq, Prack2xxOr481, PrackAfterInviteFailure,
+    PrackAnswers1xxOffer, RackWithoutKnownInvite, ReliableNeedsClientOptIn,
+    RequireReliable1xxOnRequire, UnackedReliableProvisional, UnmatchedPrackProxied,
 };
 
 mod acknowledgement;

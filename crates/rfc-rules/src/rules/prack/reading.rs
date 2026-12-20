@@ -75,6 +75,13 @@ pub(super) struct Reading<'a> {
     /// SENT a CANCEL of the INVITE (RFC 3261 §9.1: the CANCEL's CSeq number is
     /// the INVITE's).
     pub(super) cancelled_at: BTreeMap<(&'a str, &'a str, u32), u64>,
+    /// (UAC's user agent, Call-ID, INVITE CSeq number) → the top-Via branch
+    /// of the first INVITE that agent SENT: where the ACK of a non-2xx final
+    /// to it rides (RFC 3261 §17.1.1.3).
+    invite_branch: BTreeMap<(&'a str, &'a str, u32), &'a str>,
+    /// (user agent, Call-ID, top-Via branch) → the first ACK that agent SENT
+    /// on that branch: its index in the view and when it left.
+    acked_on: BTreeMap<(&'a str, &'a str, &'a str), (usize, u64)>,
     /// (UAC's user agent, Call-ID, dialog's To tag) → when the responder's BYE on that
     /// dialog first reached the UAC: before the INVITE's final, it ended the
     /// early dialog, and nothing rides it after (RFC 3261 §15.1.2).
@@ -186,6 +193,15 @@ impl<'a> Reading<'a> {
             });
             if dialog_creating {
                 self.invite_taken.entry((msg.dst.as_str(), call)).or_insert(msg.at_us);
+            }
+            if let Some(branch) = msg.via_branch.as_deref().filter(|b| !b.is_empty()) {
+                self.invite_branch.entry((sender, call, msg.cseq)).or_insert(branch);
+            }
+        } else if msg.is_request("ACK") {
+            if let Some(branch) = msg.via_branch.as_deref().filter(|b| !b.is_empty()) {
+                self.acked_on
+                    .entry((sender, msg.call_id.as_str(), branch))
+                    .or_insert((mi, msg.at_us));
             }
         } else if msg.is_request("BYE") {
             let dialog = msg.from_tag.as_deref().unwrap_or_default();
@@ -415,6 +431,28 @@ impl<'a> Reading<'a> {
     pub(super) fn failed_dialog_creating(&self, invite: (&'a str, &'a str, u32)) -> bool {
         self.invite.get(&invite).is_some_and(|i| i.dialog_creating)
             && self.final_status.get(&invite).is_some_and(|status| *status >= 300)
+    }
+
+    /// The UAC's own ACK of the failure of the INVITE `invite` names, where
+    /// [`Reading::failed_dialog_creating`] holds: the first ACK that agent
+    /// sent on the INVITE's branch once the final had reached it, as its
+    /// index in the view and when it left. That ACK proves the UAC had
+    /// processed the final: what it sends after cannot have crossed it.
+    pub(super) fn failure_acked(&self, invite: (&'a str, &'a str, u32)) -> Option<(usize, u64)> {
+        if !self.failed_dialog_creating(invite) {
+            return None;
+        }
+        let (uac, call, _) = invite;
+        let branch = self.invite_branch.get(&invite)?;
+        let final_us = self.final_at.get(&invite)?;
+        self.acked_on.get(&(uac, call, *branch)).copied().filter(|(_, at)| at >= final_us)
+    }
+
+    /// When the sender of `p` first sent a PRACK naming what `p` names, on
+    /// its early dialog: a repeat of an earlier one included.
+    pub(super) fn first_pracked_by(&self, p: &Prack<'a>) -> Option<u64> {
+        let (rseq, cseq) = p.rack?;
+        self.pracked_by.get(&(p.src_agent, p.call_id, p.dialog, cseq, rseq)).copied()
     }
 
     /// Whether the UAC of the obligation `key`, a B2BUA there, passed the

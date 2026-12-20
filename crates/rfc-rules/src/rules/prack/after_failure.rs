@@ -1,0 +1,79 @@
+//! RFC 3261 §12.3, §13.2.2.3 with RFC 3262 §4: no PRACK into an early dialog
+//! the failure of its INVITE ended.
+
+use crate::rules::Obligation;
+use crate::verdict::{Decision, Evidence, Finding, PrackAfterFailure, RuleId};
+use crate::wire::WireView;
+
+use super::reading::Reading;
+
+/// **A UAC sends no PRACK naming a provisional of its dialog-creating INVITE
+/// once it has processed a 3xx–6xx final to that INVITE.** The final ended
+/// every early dialog the INVITE created (RFC 3261 §12.3, §13.2.2.3), and a
+/// PRACK rides one (RFC 3262 §4).
+///
+/// **The UAC's own ACK of the final is what decides it**, as in
+/// [`NoCancelAfterFinal`](crate::rules::cancel::NoCancelAfterFinal): a PRACK
+/// that left before that ACK may have crossed the final in flight or in the
+/// UAC's receive queue, and RFC 3262 §3 has the UAS process such a PRACK.
+/// The ACK of a non-2xx final rides the INVITE's branch (§17.1.1.3); a PRACK
+/// sent after it is charged, a repeat of a PRACK first sent before it is not.
+/// A UAC whose ACK this view did not carry is never charged.
+///
+/// A 2xx, and a re-INVITE's final, end no dialog: neither is an occasion.
+/// A PRACK the sender took and passed on is undecidable: a hop is not a UAC.
+///
+/// Charges the PRACK's sender. Findings come out in observation order.
+pub struct PrackAfterInviteFailure;
+
+impl Obligation for PrackAfterInviteFailure {
+    fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
+        let seen = Reading::of(wire.msgs);
+        let mut out = Vec::new();
+        for p in &seen.pracks {
+            let Some((rseq, cseq)) = p.rack else { continue };
+            let invite = (p.src_agent, p.call_id, cseq);
+            if !seen.failed_dialog_creating(invite) {
+                continue;
+            }
+            let relayed = seen.relayed_prack(p);
+            let head = |decision| Finding {
+                rule: RuleId::PrackAfterInviteFailure,
+                emitter: p.src.to_string(),
+                taker: p.dst.to_string(),
+                cseq,
+                relayed,
+                anchor: p.msg,
+                decision,
+            };
+            let acked = seen.failure_acked(invite).filter(|(_, at)| *at < p.ts_us);
+            let Some((ack_msg, ack_us)) = acked else {
+                out.push(head(Decision::Compliant));
+                continue;
+            };
+            if relayed {
+                out.push(head(Decision::Undecidable(
+                    "the endpoint passed the PRACK on (a hop is not a UAC)",
+                )));
+            } else if seen.first_pracked_by(p).is_some_and(|first| first < ack_us) {
+                out.push(head(Decision::Compliant));
+            } else {
+                out.push(head(Decision::Violated(Evidence::PrackAfterFailure(
+                    PrackAfterFailure {
+                        late_prack_msg: p.msg,
+                        late_prack_hop: p.hop,
+                        late_prack_ts_us: p.ts_us,
+                        rack_rseq: rseq,
+                        final_status: seen.final_status.get(&invite).copied().unwrap_or_default(),
+                        failure_ack_msg: ack_msg,
+                        failure_ack_hop: wire.msgs.get(ack_msg).map_or(0, |m| m.hop),
+                        failure_ack_ts_us: ack_us,
+                        since_ack_us: p.ts_us - ack_us,
+                    },
+                ))));
+            }
+        }
+        out.sort_by_key(|f| f.anchor);
+        out
+    }
+}

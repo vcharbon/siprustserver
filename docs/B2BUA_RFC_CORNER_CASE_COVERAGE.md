@@ -196,6 +196,7 @@ Severity = operational risk if the behaviour is wrong.
 | PRACK-RTX-1 | 3262 §4 | Dup reliable 1xx (same RSeq) | No duplicate PRACK | med | ✅ | reliable_provisional_repeat_prack `a_repeat_of_a_stack_pracked_provisional_draws_no_second_prack`, `a_repeat_behind_the_18x_mask_draws_no_second_prack` |
 | PRACK-RTX-2 | 3262 §3 | Retransmitted PRACK after 2xx | Resend cached 2xx, no re-process | med | ❌ | add `prack_rtx_absorbed` |
 | PRACK-LATE-1 | 3262 §3 | PRACK after INVITE final | 2xx on a match, 481 without | med | ✅ | rfc-audit `prack-2xx-or-481` |
+| PRACK-FAIL-1 | 3261 §13.2.2.3, 3262 §4 | A 3xx–6xx final to the dialling INVITE over an unPRACKed reliable 1xx | No PRACK toward the callee once the final ended the early dialog; a re-INVITE's failure and a 2xx keep their PRACK | high | ✅ | b2bua-harness `no_prack_after_invite_failure::a_rejection_over_an_unpracked_reliable_183_draws_no_prack`; rfc-audit `prack-after-invite-failure` |
 | DELAY-2XX-1 | 3262 §3 | Un-PRACKed reliable 1xx with SDP | Delay 2xx until PRACK lands | high | ✅ | rfc-audit `delay-2xx-on-unacked-reliable-1xx-with-sdp` |
 
 ### Forking & early media
