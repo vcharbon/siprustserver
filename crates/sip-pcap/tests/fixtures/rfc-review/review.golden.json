@@ -106,6 +106,15 @@
       "relayed": 0,
       "buckets": {}
     },
+    "contact-on-dialog-response": {
+      "hits": 0,
+      "documents": 0,
+      "occasions": 8,
+      "decided": 8,
+      "by_role": {},
+      "relayed": 0,
+      "buckets": {}
+    },
     "contact-presence": {
       "hits": 0,
       "documents": 0,

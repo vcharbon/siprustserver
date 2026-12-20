@@ -42,6 +42,7 @@ export const RFC_RULES = [
   "cancel-via-branch",
   "challenge-carries-authenticate",
   "concurrent-re-invite-500-or-491",
+  "contact-on-dialog-response",
   "contact-presence",
   "content-length",
   "content-type",

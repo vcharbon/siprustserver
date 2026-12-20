@@ -755,6 +755,7 @@ fn a_retransmitted_bye_is_one_occasion() {
 mod branch_finals;
 mod bye_after_final;
 mod cancelled_early;
+mod contact;
 mod ended_early_dialogs;
 mod forked_finals;
 mod known_dialog;

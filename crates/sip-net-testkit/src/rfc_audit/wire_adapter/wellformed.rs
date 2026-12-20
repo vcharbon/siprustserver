@@ -93,8 +93,9 @@ fn contact_presence(f: &rfc_rules::Finding, _cid: &str) -> String {
         return String::new();
     };
     format!(
-        "{on} request is missing Contact — RFC 3261 §8.1.1.8 requires it on \
-         dialog-establishing methods (the dialog's remote target is undefined)"
+        "{on} request is missing Contact — RFC 3261 §8.1.1.8, RFC 3311 Table 1 and RFC 6665 \
+         §3.2 require it on dialog-establishing and target-refresh requests (the dialog's remote \
+         target is undefined)"
     )
 }
 

@@ -141,7 +141,8 @@ Severity = operational risk if the behaviour is wrong.
 | VIA-3 | 8.1.1.5 | Max-Forwards reset to 70 | B2BUA originates, not decrements | med | 🟡 | proxy decrements; add B2BUA `bleg_maxforwards_reset_70` |
 | HDR-2 | 20.5 | **Contact rewritten to B2BUA per leg** | Far-end Contact never passed through | high | 🟡 | implicit (in-dialog returns to B2BUA works); add explicit `contact_rewritten_to_b2bua_per_leg` |
 | HDR-5 | 12.1.1 | Record-Route not cross-leg leaked | Each leg's RR is leg-local | high | ✅ | b2bua-core `confirm_dialog_*record_route*` |
-| HDR-7 | 8.1.1.8 | Contact on all dialog-forming msgs | INVITE/2xx carry B2BUA Contact | high | ✅ | rfc-audit `contact-presence`, proxy_b2bua |
+| HDR-7 | 8.1.1.8; RFC 3311 Table 1; RFC 6665 §3.2 | Contact on dialog-forming and target-refresh requests | INVITE, re-INVITE, UPDATE, SUBSCRIBE and a tagged NOTIFY carry the B2BUA's Contact | high | ✅ | rfc-audit `contact-presence` (gating, every party), proxy_b2bua |
+| HDR-8 | 12.1.1; RFC 3311 Table 1 | Contact on dialog-establishing and refresh responses | A tagged 1xx to the dialog-creating INVITE, a 2xx to an INVITE or re-INVITE, and a 2xx to an UPDATE carry the B2BUA's Contact; Table 2's `o` on an INVITE 1xx yields to §12.1.1's MUST for the one that creates an early dialog | high | ✅ | rfc-audit `contact-on-dialog-response` (gating, every party) |
 
 ### Routing edge cases, redirects, header policy, auth
 

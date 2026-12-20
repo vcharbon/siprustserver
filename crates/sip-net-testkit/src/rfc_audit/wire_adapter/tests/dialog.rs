@@ -168,6 +168,40 @@ fn record_route_on_a_100_is_reported_at_the_taker() {
     assert_eq!(out[0].2, Some(2), "offending points at the 100");
 }
 
+/// §12.1.1 at the EMITTER: a 2xx with no Contact is charged to the lane that
+/// answered the INVITE, at its position; one stating Contact is clean.
+#[test]
+fn a_contactless_2xx_is_charged_to_the_lane_that_answered() {
+    let answered = |extra: &str| {
+        vec![
+            recv(SUT, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0),
+            sent(SUT, resp_with(200, 1, "INVITE", "z9hG4bK-i", extra), ALICE, 1),
+        ]
+    };
+    let out = live(RuleId::ContactOnDialogResponse).check_positioned(&answered(""));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, SUT, "the answering lane is charged");
+    assert!(out[0].1.contains("200 response") && out[0].1.contains("§12.1.1"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(2), "offending points at the 200");
+
+    let stated = answered("Contact: <sip:sut@127.0.0.1:5080>\r\n");
+    assert!(live(RuleId::ContactOnDialogResponse).check_positioned(&stated).is_empty());
+}
+
+/// A lane forwarding both directions of one Call-ID relays the 2xx its
+/// downstream wrote: it is not judged.
+#[test]
+fn a_relay_lane_forwarding_a_contactless_2xx_is_not_judged() {
+    let relayed = vec![
+        recv(SUT, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0),
+        sent(SUT, req("INVITE", "z9hG4bK-i", 1, None), BOB, 1),
+        recv(SUT, resp(200, 1, "INVITE", "bt", "z9hG4bK-i"), BOB, 2),
+        sent(SUT, resp(200, 1, "INVITE", "bt", "z9hG4bK-i"), ALICE, 3),
+    ];
+    let out = live(RuleId::ContactOnDialogResponse).check(&relayed);
+    assert!(out.iter().all(|f| f.0 != SUT), "a forwarding hop is not charged: {out:?}");
+}
+
 /// §12.2.2 at the taker: a BYE naming a peer tag this lane never confirmed,
 /// served instead of refused 481.
 #[test]

@@ -9,8 +9,9 @@
 //!   - [`ContentLength`] (§20.14) — a declared body length is the body's byte
 //!     count.
 //!   - [`ContentType`] (§7.4.1) — a message carrying a body names its format.
-//!   - [`ContactPresence`] (§8.1.1.8, RFC 3515 §2) — a dialog-establishing
-//!     request states the target later in-dialog requests go to.
+//!   - [`ContactPresence`] (§8.1.1.8, RFC 3515 §2) — a dialog-establishing or
+//!     target-refresh request states the target later in-dialog requests go
+//!     to.
 //!   - [`NoContactOnBye`] (§15.1) — a BYE states none: it ends the dialog.
 //!   - [`ToTagPresence`] (§8.2.6.2) — a response above 100 carries a To-tag.
 //!   - [`FromTagPresence`] (§8.1.1.3) — a request carries a From-tag.
@@ -57,8 +58,9 @@ crate::registry::rules! {
     /// RFC 3261 §7.4.1: a message carrying a body names its format in Content-Type. Charges the
     /// sender.
     ContentType = "content-type", one_message;
-    /// RFC 3261 §8.1.1.8, RFC 3515 §2: a dialog-establishing request (INVITE, SUBSCRIBE, a REFER
-    /// outside a dialog) carries a Contact — the dialog's remote target. Charges the sender.
+    /// RFC 3261 §8.1.1.8, RFC 3311 Table 1, RFC 3515 §2, RFC 6665 §3.2: a dialog-establishing or
+    /// target-refresh request (INVITE, SUBSCRIBE, UPDATE, a REFER outside a dialog, a tagged
+    /// NOTIFY) carries a Contact — the dialog's remote target. Charges the sender.
     ContactPresence = "contact-presence", one_message;
     /// RFC 3261 §15.1: a BYE carries no Contact — it ends the dialog, so target-refresh means
     /// nothing on it. Charges the sender.
@@ -295,30 +297,33 @@ impl Obligation for ContentType {
     }
 }
 
-/// **§8.1.1.8 — a dialog-establishing request states its Contact.** The Contact
-/// is the dialog's remote target: without one the peer has no address to send
-/// the dialog's later requests to, and the dialog is unusable the moment it is
-/// confirmed. A REFER outside a dialog creates one (RFC 3515 §2: it "MUST
-/// contain a single Contact header field value"); inside one it refreshes
-/// nothing and is no occasion.
+/// **§8.1.1.8 — a dialog-establishing or target-refresh request states its
+/// Contact.** The Contact is the dialog's remote target: without one the peer
+/// has no address to send the dialog's later requests to, and the dialog is
+/// unusable the moment it is confirmed. An UPDATE owes one (RFC 3311 Table 1),
+/// and so does a NOTIFY on a subscription: it may create the subscriber's
+/// dialog (RFC 6665 §3.2, §4.4.1). A REFER outside a dialog creates one (RFC
+/// 3515 §2: it "MUST contain a single Contact header field value"); inside one
+/// it refreshes nothing and is no occasion.
 ///
-/// The occasion is one fresh INVITE or SUBSCRIBE the endpoint sent, or one
-/// fresh REFER with no To tag. Charges the sender.
+/// The occasion is one fresh INVITE, SUBSCRIBE or UPDATE the endpoint sent, a
+/// REFER with no To tag, or a NOTIFY with one. Charges the sender.
 pub struct ContactPresence;
 
-/// Whether `msg` is a request that establishes a dialog, as
-/// [`ContactPresence`] reads it.
-fn establishes_dialog(msg: &Msg) -> bool {
-    msg.is_request("INVITE")
-        || msg.is_request("SUBSCRIBE")
-        || msg.is_request("REFER") && msg.to_tag.as_deref().is_none_or(str::is_empty)
+impl ContactPresence {
+    fn owes_contact(msg: &Msg) -> bool {
+        let tagged = msg.to_tag.as_deref().is_some_and(|t| !t.is_empty());
+        ["INVITE", "SUBSCRIBE", "UPDATE"].iter().any(|m| msg.is_request(m))
+            || (msg.is_request("REFER") && !tagged)
+            || (msg.is_request("NOTIFY") && tagged)
+    }
 }
 
 impl Obligation for ContactPresence {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
-            if msg.repeat || !establishes_dialog(msg) {
+            if msg.repeat || !Self::owes_contact(msg) {
                 continue;
             }
             let finding = |d| charge(RuleId::ContactPresence, msg, mi, d);

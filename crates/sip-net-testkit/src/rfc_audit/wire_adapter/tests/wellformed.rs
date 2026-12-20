@@ -122,3 +122,14 @@ fn a_missing_contact_is_charged_to_its_author_not_a_forwarding_hop() {
     let out = live(RuleId::ContactPresence).check(&relayed);
     assert!(out.iter().all(|f| f.0 != SUT), "a forwarding hop is not charged: {out:?}");
 }
+
+/// An UPDATE is a target refresh (RFC 3311 Table 1): one with no Contact is
+/// charged to the lane that sent it.
+#[test]
+fn a_contactless_update_is_charged_to_its_sender() {
+    let update = req("UPDATE", "z9hG4bK-u", 2, Some("bt"));
+    let out = live(RuleId::ContactPresence).check(&[sent(ALICE, update, SUT, 0)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, ALICE, "the sender is charged");
+    assert!(out[0].1.contains("UPDATE request is missing Contact"), "{}", out[0].1);
+}

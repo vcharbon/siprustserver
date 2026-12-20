@@ -318,7 +318,7 @@ fn contact_presence_charges_the_invite_sender_not_its_answerer() {
     }
 }
 
-/// Only a dialog-ESTABLISHING method owes a Contact.
+/// Only a dialog-ESTABLISHING or target-refresh method owes a Contact.
 #[test]
 fn a_bye_is_no_contact_presence_occasion() {
     assert!(run(&ContactPresence, &[request("BYE", "Content-Length: 0", b"")]).is_empty());
@@ -343,6 +343,34 @@ fn a_refer_owes_a_contact_only_outside_a_dialog() {
     let mut in_dialog = request("REFER", refer_to, b"");
     in_dialog.to_tag = Some("bt".to_string());
     assert!(run(&ContactPresence, &[in_dialog]).is_empty());
+}
+
+/// An UPDATE is a target refresh (RFC 3311 Table 1), and so is a NOTIFY on a
+/// subscription (RFC 6665 §3.2): either one without Contact is violated.
+#[test]
+fn an_update_or_a_tagged_notify_without_contact_is_violated() {
+    let mut notify = request("NOTIFY", "Content-Length: 0", b"");
+    notify.to_tag = Some("bt".to_string());
+    for msg in [request("UPDATE", "Content-Length: 0", b""), notify] {
+        let f = run(&ContactPresence, std::slice::from_ref(&msg));
+        assert!(
+            matches!(
+                &f[..],
+                [Finding { decision: Decision::Violated(Evidence::RequiredHeaderAbsent { header, .. }), .. }]
+                    if header == "Contact"
+            ),
+            "{:?}: {f:?}",
+            msg.kind
+        );
+    }
+    let stated = request("UPDATE", "Contact: <sip:a@h>\r\nContent-Length: 0", b"");
+    assert!(matches!(run(&ContactPresence, &[stated])[0].decision, Decision::Compliant));
+}
+
+/// A NOTIFY with no To tag names no subscription dialog: it is no occasion.
+#[test]
+fn an_untagged_notify_is_no_contact_presence_occasion() {
+    assert!(run(&ContactPresence, &[request("NOTIFY", "Content-Length: 0", b"")]).is_empty());
 }
 
 #[test]

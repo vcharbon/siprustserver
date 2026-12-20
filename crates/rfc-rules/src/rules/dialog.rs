@@ -1,5 +1,5 @@
 //! RFC 3261 §12 — what establishing a dialog FIXES, what every later message on
-//! it must reproduce, and (§15) what may end it. SEVEN obligations, each read
+//! it must reproduce, and (§15) what may end it. EIGHT obligations, each read
 //! against one user agent's own view of one dialog:
 //!
 //!   - [`MidDialogUri`] (§12.2.1.1) charges the UAC: an in-dialog request
@@ -14,6 +14,9 @@
 //!   - [`RecordRoutePlacement`] (§12.1.1 / §12.2.2) charges the responder:
 //!     Record-Route rides dialog-CREATING responses only, so a 100 must not
 //!     carry one and neither must a response to an in-dialog request.
+//!   - [`ContactOnDialogResponse`] (§12.1.1, RFC 3311 Table 1) charges the
+//!     responder: a tagged 1xx to a dialog-creating INVITE, and a 2xx to an
+//!     INVITE or an UPDATE, state the responder's Contact.
 //!   - [`UnknownDialog481`] (§12.2.2, §15.1.2) charges the TAKER: an in-dialog
 //!     request naming a dialog it never confirmed, or a BYE with no To tag, is
 //!     answered with the 481 a UAS owes when it does not recreate the dialog.
@@ -65,6 +68,7 @@ use message_facts::request_uri_target;
 use reading::Reading;
 
 mod cancelled_early;
+mod contact;
 mod message_facts;
 mod reading;
 mod record_route;
@@ -72,6 +76,7 @@ mod remote_target;
 mod target;
 mod unknown_dialog;
 
+pub use contact::ContactOnDialogResponse;
 pub use record_route::RecordRoutePlacement;
 pub use remote_target::MidDialogRemoteTarget;
 pub use unknown_dialog::{UnknownDialog481, UNKNOWN_DIALOG_WINDOW_US};
@@ -95,6 +100,10 @@ crate::registry::rules! {
     /// RFC 3261 §12.1.1 / §12.2.2: Record-Route rides dialog-CREATING responses only — never a 100,
     /// never a response to an in-dialog request. Charges the endpoint that sent the response.
     RecordRoutePlacement = "record-route-placement";
+    /// RFC 3261 §12.1.1, RFC 3311 Table 1: a tagged 1xx to a dialog-creating INVITE, and a 2xx to
+    /// an INVITE or an UPDATE, carry the responder's Contact — the dialog's remote target. Charges
+    /// the endpoint that sent the response.
+    ContactOnDialogResponse = "contact-on-dialog-response";
     /// RFC 3261 §12.2.2: a UAS that takes an in-dialog request naming a dialog it never confirmed
     /// answers 481. Charges that UAS.
     UnknownDialog481 = "unknown-dialog-481";
