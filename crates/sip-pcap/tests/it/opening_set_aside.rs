@@ -17,7 +17,7 @@ const BOB: &str = "192.0.2.2:5060";
 
 /// The INVITE's Contact (RFC 3261 §8.1.1.8).
 const CONTACT: &str = "Contact: <sip:alice@192.0.2.1>\r\n";
-/// Bob's Contact, which his 2xx to an INVITE carries.
+/// Bob's Contact, which his tagged 1xx and his 2xx to an INVITE carry.
 const BOB_CONTACT: &str = "Contact: <sip:bob@192.0.2.2>\r\n";
 /// A single-valued header stated twice: any message carrying it is refused.
 const TWICE: &str = "Subject: one\r\nSubject: two\r\n";
@@ -79,7 +79,12 @@ fn cancelled_call(invite_extra: &str) -> FlowsDoc {
     doc(&[
         dg(1_000, ALICE, BOB, request("INVITE", "c1", "", "1 INVITE", invite_extra)),
         dg(2_000, BOB, ALICE, response("100 Trying", "c1", "", "1 INVITE")),
-        dg(3_000, BOB, ALICE, response("180 Ringing", "c1", "t1", "1 INVITE")),
+        dg(
+            3_000,
+            BOB,
+            ALICE,
+            message("SIP/2.0 180 Ringing", "c1", false, "t1", "1 INVITE", BOB_CONTACT),
+        ),
         dg(4_000, ALICE, BOB, request("CANCEL", "c1", "", "1 CANCEL", "")),
         dg(5_000, BOB, ALICE, response("200 OK", "c1", "t1", "1 CANCEL")),
         dg(6_000, BOB, ALICE, response("487 Request Terminated", "c1", "t1", "1 INVITE")),

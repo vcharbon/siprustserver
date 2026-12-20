@@ -449,7 +449,9 @@ async fn a_response_to_no_request_of_this_stack_is_dropped() {
          To: <{to}>;tag=stray-fork\r\n\
          Call-ID: {call_id}\r\n\
          CSeq: {cseq} INVITE\r\n\
+         Contact: <sip:bob@{bob}>\r\n\
          Content-Length: 0\r\n\r\n",
+        bob = s.bob.addr(),
         via = invite.raw_text(sip_message::header::HeaderName::Via).next().unwrap().as_str(),
         from = invite.from().uri(),
         to = invite.to().uri(),

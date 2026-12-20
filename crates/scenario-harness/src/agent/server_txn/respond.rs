@@ -233,9 +233,9 @@ impl<'a> Respond<'a> {
                 _ => {}
             }
         }
-        // Contact is required on 2xx and useful on 18x to establish the early
-        // dialog's remote target; omit on plain 100.
-        let contact = match (&self.contact, self.status >= 180) {
+        // Contact is required on a 2xx and on a tagged 1xx, the early dialog's
+        // remote target (RFC 3261 §12.1.1); omit on plain 100.
+        let contact = match (&self.contact, self.status > 100) {
             (_, false) => None,
             (Some(uri), true) => Some(header::Contact::from_uri(uri_of(uri))),
             (None, true) => Some(txn.agent.contact()),

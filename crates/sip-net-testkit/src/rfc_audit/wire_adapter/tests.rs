@@ -397,10 +397,13 @@ fn req_sdp(
     v
 }
 
-/// A response carrying an optional SDP body.
+/// A response carrying an optional SDP body, and the responder's Contact on a
+/// 101–299 (RFC 3261 §12.1.1).
 fn resp_sdp(status: u16, cseq: u32, method: &str, branch: &str, body: Option<&str>) -> Vec<u8> {
     let body = body.unwrap_or("");
     let ctype = if body.is_empty() { "" } else { "Content-Type: application/sdp\r\n" };
+    let contact =
+        if (101..300).contains(&status) { "Contact: <sip:bob@127.0.0.1:5070>\r\n" } else { "" };
     let mut v = format!(
         "SIP/2.0 {status} Response\r\n\
              Via: SIP/2.0/UDP 127.0.0.1:5060;branch={branch}\r\n\
@@ -408,7 +411,7 @@ fn resp_sdp(status: u16, cseq: u32, method: &str, branch: &str, body: Option<&st
              To: <{B}>;tag=bt\r\n\
              Call-ID: cid-1@127.0.0.1\r\n\
              CSeq: {cseq} {method}\r\n\
-             {ctype}Content-Length: {}\r\n\r\n",
+             {contact}{ctype}Content-Length: {}\r\n\r\n",
         body.len(),
     )
     .into_bytes();
