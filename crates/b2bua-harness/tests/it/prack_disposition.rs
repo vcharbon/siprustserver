@@ -156,10 +156,10 @@ async fn a_second_caller_prack_after_release_draws_the_481_it_draws_in_call() {
 
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
-    call.expect(486).await;
     h.advance(Duration::from_millis(70)).await;
     let mut first = call.try_prack(&ringing).await.expect("alice PRACKs the reliable 180");
     first.expect(200).await;
+    call.expect(486).await;
     let mut second = call.try_prack(&ringing).await.expect("alice PRACKs it again");
     second.expect(481).await;
 

@@ -395,13 +395,13 @@ async fn a_late_pracks_copy_draws_its_200_again_from_its_transaction() {
     let ringing = call.expect(180).await;
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
-    call.expect(486).await;
     h.advance(Duration::from_millis(70)).await;
 
     let mark = h.wire_entries().len();
     let (mut late, prack) =
         call.try_prack_with_request(&ringing).await.expect("alice PRACKs the reliable 180");
     late.expect(200).await;
+    call.expect(486).await;
     alice.try_send_datagram(prack.image(), b2bua.addr).await.expect("the copy leaves");
     h.advance(BEFORE_ANY_TIMER).await;
     alice.drain().await;

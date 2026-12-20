@@ -497,10 +497,11 @@ async fn no_prack_rides_an_early_dialog_its_callee_byed() {
     b_inv.adopt_to_tag("fork1");
     let mut fork1 = b_inv.dialog();
     fork1.send_request(InDialogMethod::Bye).send().await.expect(200).await;
-    call.expect(503).await; // the caller is answered at once
-                            // Her late PRACK is answered here: the stack holds the 180 acknowledged.
+    // The caller is answered 503 at once; her PRACK crosses it and is answered
+    // here: the stack holds the 180 acknowledged.
     let mut late = call.try_prack(&ringing).await.expect("alice PRACKs the reliable 180");
     late.expect(200).await;
+    call.expect(503).await;
 
     h.advance(Duration::from_millis(50)).await;
     let after_bye: Vec<String> =

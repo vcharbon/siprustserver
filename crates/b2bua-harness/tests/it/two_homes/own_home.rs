@@ -48,11 +48,11 @@ async fn a_callers_prack_after_her_cancel_is_answered_from_her_home() {
     let ringing = call.expect(180).await;
     let mut cancel = call.cancel().await;
     cancel.expect(200).await;
-    call.expect(487).await;
     bob.receive("PRACK").await.respond(200, "OK").await;
     bob.receive("CANCEL").await.respond(200, "OK").await;
     let mut late = call.try_prack(&ringing).await.expect("alice PRACKs the reliable 180");
     late.expect(200).await;
+    call.expect(487).await;
     assert_eq!(run.sut.metrics().wrong_home_requests_total(), 0, "her home judges her PRACK");
     uas.respond(487, "Request Terminated").await;
     bob.receive("ACK").await;

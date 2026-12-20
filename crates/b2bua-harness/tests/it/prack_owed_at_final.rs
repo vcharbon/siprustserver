@@ -194,10 +194,10 @@ async fn a_late_caller_prack_after_the_rejection_is_answered_here() {
 
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
-    call.expect(486).await;
     h.advance(Duration::from_millis(70)).await;
     let mut late = call.try_prack(&ringing).await.expect("alice PRACKs the reliable 180");
     late.expect(200).await;
+    call.expect(486).await;
     assert_eq!(b2bua.metrics().late_prack_answered_total(), 1, "counted as a late PRACK");
     assert_eq!(
         b2bua.metrics().unroutable_refused_total(),
@@ -442,12 +442,12 @@ async fn a_caller_prack_after_her_cancel_is_answered_while_the_call_tears_down()
 
     let mut cxl = call.cancel().await;
     cxl.expect(200).await;
-    call.expect(487).await;
     bob.receive("PRACK").await.respond(200, "OK").await;
     bob.receive("CANCEL").await.respond(200, "OK").await;
     // The callee's 487 is still to come: the call is tearing down.
     let mut late = call.try_prack(&ringing).await.expect("alice PRACKs the reliable 180");
     late.expect(200).await;
+    call.expect(487).await;
     uas.respond(487, "Request Terminated").await;
     bob.receive("ACK").await;
 

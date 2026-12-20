@@ -103,7 +103,6 @@ async fn a_prack_queued_behind_the_release_draws_its_200_again_on_its_copy() {
 
     let mut cxl = call.cancel().await;
     cxl.expect(200).await;
-    call.expect(487).await;
     bob.receive("PRACK").await.respond(200, "OK").await;
     bob.receive("CANCEL").await.respond(200, "OK").await;
     held.armed.store(true, Ordering::SeqCst);
@@ -122,6 +121,7 @@ async fn a_prack_queued_behind_the_release_draws_its_200_again_on_its_copy() {
     );
     open.send_replace(true);
     late.expect(200).await;
+    call.expect(487).await;
     assert_eq!(
         b2bua.txn_metrics().released_unanswered_forgotten(),
         1,
