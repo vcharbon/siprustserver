@@ -24,10 +24,16 @@ pub struct Resolved {
     /// awaits on that dialog (`Dialog::refused_invite`, RFC 3261 §14.1 rule
     /// 2). Only a rule that asks for such an ACK sees it.
     pub acked_refusal: bool,
+    /// The message is a NOTIFY reporting a subscription this stack is the
+    /// subscriber of on that dialog and that had not ended when it arrived
+    /// (`Dialog::holds_subscribed`, RFC 6665 §4.1.3): read before the NOTIFY
+    /// itself ends it by stating `terminated`.
+    pub reports_subscribed: bool,
 }
 
 /// The resolution of an event that names no dialog.
-pub static UNRESOLVED: Resolved = Resolved { dialog: None, record: None, acked_refusal: false };
+pub static UNRESOLVED: Resolved =
+    Resolved { dialog: None, record: None, acked_refusal: false, reports_subscribed: false };
 
 /// What a received response answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +81,7 @@ pub fn response_origin(call: &Call, leg_id: &str, facts: ResponseFacts<'_>) -> R
             dialog: Some(d.id()),
             record,
             acked_refusal: false,
+            reports_subscribed: false,
         });
     }
     let Some(from) = facts.from.filter(|f| holds_our_tag(leg, f)) else {

@@ -210,7 +210,8 @@ pub fn request_verdict(call: &Call, leg_id: &str, req: &SipRequest) -> Verdict {
     }
     let acked_refusal =
         *method == Method::Ack && dialog.refused_invite.is_some_and(|r| r.cseq == cseq);
-    taken(Resolved { dialog: Some(dialog.id()), record: None, acked_refusal })
+    let reports_subscribed = *method == Method::Notify && reports_subscribed(Some(dialog), req);
+    taken(Resolved { dialog: Some(dialog.id()), record: None, acked_refusal, reports_subscribed })
 }
 
 /// Whether this stack carries a request of `method` in a dialog. A request of

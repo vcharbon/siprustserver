@@ -60,7 +60,7 @@ Content-Length: 0\r\n\r\n"
     let resolved = Resolved {
         dialog: Some(DialogId { our_tag: "svc".into(), peer_tag: peer_tag.into() }),
         record: None,
-        acked_refusal: false,
+        ..Default::default()
     };
     let ctx = context(call, &event, leg_id, &config).resolving(&resolved);
     let rules = default_rules();

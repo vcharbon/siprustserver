@@ -359,6 +359,30 @@ fn a_notify_stating_terminated_ends_the_subscription_it_reports() {
     assert_eq!(after, expected.map(|(e, held)| (e.to_string(), held)));
 }
 
+/// A NOTIFY the gate passes states whether it reports a subscription this
+/// stack held when it arrived: the one stating `terminated` does, though it
+/// ends that subscription; one after it, one naming no REFER of the dialog,
+/// one of another package, and a REFER do not.
+#[test]
+fn a_passed_notify_states_whether_it_reports_a_subscription_held_on_arrival() {
+    let mut call = call_with_refers_relayed();
+    let mut reports = |req: SipRequest| {
+        let Verdict::Pass(resolved) = request_verdict(&call, "a", &req) else {
+            panic!("a confirmed dialog passes the request");
+        };
+        let event = CallEvent::sip(SipMessage::Request(req), src());
+        note_in_order(&mut call, "a", &resolved, &event);
+        resolved.reports_subscribed
+    };
+    let ended = "terminated;reason=noresource";
+    assert!(reports(caller_notify(2, "refer;id=5", "active;expires=60")), "live");
+    assert!(reports(caller_notify(3, "refer;id=5", ended)), "its terminating NOTIFY");
+    assert!(!reports(caller_notify(4, "refer;id=5", ended)), "after its end");
+    assert!(!reports(caller_notify(5, "refer;id=4", "active;expires=60")), "no such REFER");
+    assert!(!reports(caller_notify(6, "dialog", "active;expires=60")), "another package");
+    assert!(!reports(caller_request(Method::Refer, 7)), "a REFER reports none");
+}
+
 /// The final `status` to the REFER numbered 5 on `ours`, stating `refer_sub`
 /// in a `Refer-Sub` if any.
 fn refer_final(status: u16, refer_sub: Option<&str>) -> sip_message::SipResponse {
