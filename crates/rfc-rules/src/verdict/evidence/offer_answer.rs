@@ -125,6 +125,29 @@ pub struct AnswerStreamRetyped {
     pub answered: Vec<String>,
 }
 
+/// The answer that kept a stream live with no media format of its offer.
+///
+/// Untagged and unambiguous both ways: it is the only variant carrying
+/// `disjoint_answer_msg`/`offered_formats`, so no other payload deserializes
+/// into it; and every other variant requires a key it has not.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnswerFormatsDisjoint {
+    /// Index into the view's `msgs` of the answer the emitter sent.
+    pub disjoint_answer_msg: usize,
+    pub disjoint_answer_hop: usize,
+    pub disjoint_answer_ts_us: u64,
+    /// Index into the view's `msgs` of the offer it answers.
+    pub offer_msg: usize,
+    /// The offered stream positions the answer kept live on formats the offer
+    /// did not list, ascending and never empty on a hit.
+    pub stream_indexes: Vec<usize>,
+    /// Per entry of `stream_indexes`, that stream's payload formats as the
+    /// offer and as the answer listed them, space-separated. The three
+    /// vectors are the same length and read together.
+    pub offered_formats: Vec<String>,
+    pub answered_formats: Vec<String>,
+}
+
 /// The session description whose `o=` line does not continue the sender's
 /// own on that call.
 ///

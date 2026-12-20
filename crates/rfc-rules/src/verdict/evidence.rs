@@ -885,6 +885,8 @@ pub enum Evidence {
     /// The answer that gave an offered stream a different media type or
     /// transport.
     AnswerStreamRetyped(AnswerStreamRetyped),
+    /// The answer that kept a stream live with no media format of its offer.
+    AnswerFormatsDisjoint(AnswerFormatsDisjoint),
     /// The session description whose `o=` line does not continue the sender's
     /// own on that call.
     SdpOriginDiverged(SdpOriginDiverged),
@@ -1207,10 +1209,11 @@ pub use ack::{AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged, NoAck, Un
 pub use cancel::{CancelBranchUnmatched, CancelUriDiverged, LateCancel};
 pub use info::InfoPackageUnlisted;
 pub use offer_answer::{
-    AckBodyOnClosedRound, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
-    AnswerTLineDiffers, DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams,
-    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
-    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged,
+    AckBodyOnClosedRound, AnswerFormatsDisjoint, AnswerMLineCountDiffers,
+    AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers, DelayedOfferUnanswered,
+    DirectionPairInvalid, HeldAndRejectedStreams, OfferLeftUnanswered, OfferWhilePending,
+    PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat, SdpOriginDiverged,
+    SecondAnswerDiverged,
 };
 pub use prack::{PrackAfterFailure, Unacked};
 pub use remote_target::RemoteTargetDiverged;

@@ -2,10 +2,10 @@
 
 use super::*;
 use rfc_rules::verdict::{
-    AckBodyOnClosedRound, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
-    AnswerTLineDiffers, DirectionPairInvalid, HeldAndRejectedStreams, OfferLeftUnanswered,
-    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
-    SdpOriginDiverged, SecondAnswerDiverged,
+    AckBodyOnClosedRound, AnswerFormatsDisjoint, AnswerMLineCountDiffers,
+    AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers, DirectionPairInvalid,
+    HeldAndRejectedStreams, OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped,
+    ReOfferStreamsDropped, RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged,
 };
 
 pub(super) const LIVE: &[Live] = &[
@@ -19,6 +19,7 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::AnswerStreamMatchesOffer, answer_stream_matches_offer)
         .skip(Skip::RelayLanes),
+    Live::emitter(RuleId::AnswerSharesAFormat, answer_shares_a_format).skip(Skip::RelayLanes),
     // Origin continuity is per originator: a proxy's stream interleaves both agents' origins.
     Live::emitter_unless(RuleId::SdpOriginContinuity, sent_again, sdp_origin_continuity)
         .roles(&[UaRole::Uac, UaRole::Uas])
@@ -229,6 +230,31 @@ fn second_answer_repeats_the_first(f: &rfc_rules::Finding, cid: &str) -> String 
         cseq = f.cseq,
         first = first_plan.join(", "),
         second = second_plan.join(", "),
+    )
+}
+
+fn answer_shares_a_format(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::AnswerFormatsDisjoint(AnswerFormatsDisjoint {
+        stream_indexes,
+        offered_formats,
+        answered_formats,
+        ..
+    })) = &f.decision
+    else {
+        return String::new();
+    };
+    let rows: Vec<String> = stream_indexes
+        .iter()
+        .zip(offered_formats.iter().zip(answered_formats.iter()))
+        .map(|(i, (o, a))| format!("m=[{i}] offered [{o}], answered [{a}]"))
+        .collect();
+    format!(
+        "Answered the offer on CSeq {cseq} keeping {n} stream(s) live on no media codec the \
+         offer listed — {rows} (callId {cid}); an answered live stream shares at least one \
+         codec with its offer, telephone-event and comfort noise aside — RFC 3264 §6.1",
+        cseq = f.cseq,
+        n = stream_indexes.len(),
+        rows = rows.join("; "),
     )
 }
 

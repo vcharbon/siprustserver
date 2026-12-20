@@ -3,10 +3,11 @@
 use super::Evidence;
 use crate::verdict::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
-    AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
-    CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
-    HeldAndRejectedStreams, InfoPackageUnlisted, NoAck, NotifyAfterEnd, NotifyUnsubscribed,
-    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
+    AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
+    AnswerTLineDiffers, CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered,
+    DirectionPairInvalid, HeldAndRejectedStreams, InfoPackageUnlisted, NoAck, NotifyAfterEnd,
+    NotifyUnsubscribed, OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped,
+    ReOfferStreamsDropped,
     RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
     UnnotifiedSubscription,
 };
@@ -94,6 +95,9 @@ impl Evidence {
             Evidence::AnswerStreamRetyped(AnswerStreamRetyped { answer_stream_msg, .. }) => {
                 *answer_stream_msg
             }
+            Evidence::AnswerFormatsDisjoint(AnswerFormatsDisjoint {
+                disjoint_answer_msg, ..
+            }) => *disjoint_answer_msg,
             Evidence::SdpOriginDiverged(SdpOriginDiverged { origin_msg, .. }) => *origin_msg,
             Evidence::OfferWhilePending(OfferWhilePending { new_offer_msg, .. }) => *new_offer_msg,
             Evidence::AnswerMLineCountDiffers(AnswerMLineCountDiffers { m_count_msg, .. }) => {

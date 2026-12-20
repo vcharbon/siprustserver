@@ -208,6 +208,45 @@ fn an_answer_re_typing_the_offered_stream_is_flagged_on_the_answerer() {
     assert_eq!(out[0].2, Some(2), "offending points at the answering 200");
 }
 
+/// A PCMA offer, and an answer keeping the stream live on PCMU alone.
+const PCMA_OFFER: &str =
+    "v=0\r\no=alice 1 1 IN IP4 10.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 49170 RTP/AVP 8\r\n";
+const PCMU_ANSWER: &str =
+    "v=0\r\no=bob 2 2 IN IP4 10.0.0.2\r\ns=-\r\nt=0 0\r\nm=audio 50000 RTP/AVP 0\r\n";
+
+#[test]
+fn an_answer_on_no_offered_codec_gates_on_the_answerer() {
+    assert!(!live(RuleId::AnswerSharesAFormat).force_advisory(), "a gating row");
+    let answered = |answer| {
+        vec![
+            recv(BOB, req_sdp("INVITE", "z9hG4bK-i1", 1, None, Some(PCMA_OFFER)), ALICE, 0),
+            sent(BOB, resp_sdp(200, 1, "INVITE", "z9hG4bK-i1", Some(answer)), ALICE, 1),
+            recv(BOB, req_sdp("ACK", "z9hG4bK-a1", 1, Some("bt"), None), ALICE, 2),
+        ]
+    };
+    assert!(live(RuleId::AnswerSharesAFormat).check(&answered(PCMA_OFFER)).is_empty());
+    let out = live(RuleId::AnswerSharesAFormat).check_positioned(&answered(PCMU_ANSWER));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, BOB);
+    assert!(out[0].1.contains("offered [pcma/8000/1], answered [pcmu/8000/1]"), "{}", out[0].1);
+    assert!(out[0].1.contains("§6.1"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(2), "offending points at the answering 200");
+}
+
+/// A relay lane passing a disjoint answer on is the answerer's, not its own.
+#[test]
+fn a_relay_lane_passing_a_disjoint_answer_on_is_not_judged() {
+    let inv = req_sdp("INVITE", "z9hG4bK-i1", 1, None, Some(PCMA_OFFER));
+    let ok = resp_sdp(200, 1, "INVITE", "z9hG4bK-i1", Some(PCMU_ANSWER));
+    let evs = vec![
+        recv(SUT, inv.clone(), ALICE, 0),
+        sent(SUT, inv, BOB, 1),
+        recv(SUT, ok.clone(), BOB, 2),
+        sent(SUT, ok, ALICE, 3),
+    ];
+    assert!(live(RuleId::AnswerSharesAFormat).check(&evs).is_empty());
+}
+
 #[test]
 fn an_origin_that_leaves_the_session_gates_and_is_positioned() {
     assert!(!live(RuleId::SdpOriginContinuity).force_advisory(), "a MUST gates");

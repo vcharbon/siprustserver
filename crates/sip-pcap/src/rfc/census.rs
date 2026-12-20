@@ -461,6 +461,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::AnswerStreamRetyped(AnswerStreamRetyped { .. }) => {
             "answer re-typed an offered stream"
         }
+        Evidence::AnswerFormatsDisjoint { .. } => "answer kept a stream on no offered codec",
         Evidence::SdpOriginDiverged(SdpOriginDiverged { same_session: false, .. }) => {
             "sdp origin names another session"
         }

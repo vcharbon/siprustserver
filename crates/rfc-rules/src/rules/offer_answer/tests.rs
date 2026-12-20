@@ -7,6 +7,7 @@ mod answer;
 mod cross_leg;
 mod description;
 mod final_after_reliable_offer;
+mod formats;
 mod reliable_offer;
 mod revision;
 mod round;

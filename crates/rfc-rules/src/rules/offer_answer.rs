@@ -51,9 +51,11 @@
 //! module reads a description, it never parses one.
 
 mod answer;
+mod closed;
 mod cross_leg;
 mod description;
 mod doc;
+mod formats;
 mod plan;
 mod reading;
 mod records;
@@ -69,6 +71,7 @@ pub use answer::{
 };
 pub use cross_leg::RelayedSessionPlanAgrees;
 pub use description::{C0PortNonZero, SdpBodyParseable};
+pub use formats::AnswerSharesAFormat;
 pub use revision::{PayloadTypeMappingStable, ReOfferMLineCountMonotonic, SdpOriginContinuity};
 pub use round::{
     AckBodyAfterCompleteOfferAnswer, DelayedOfferAnsweredInAck, Final2xxAnswersTheOffer,
@@ -97,6 +100,10 @@ crate::registry::rules! {
     /// stream's media type and transport — rejecting it means port 0, never re-typing it. Charges
     /// the answerer.
     AnswerStreamMatchesOffer = "answer-stream-matches-offer";
+    /// RFC 3264 §6.1: an answered live stream lists at least one media codec of its offered
+    /// stream — a shared telephone-event, comfort noise, redundancy, FEC or retransmission format
+    /// alone carries no media. Charges the answerer.
+    AnswerSharesAFormat = "answer-shares-a-format", relayable;
     /// RFC 4566 §5.2 / RFC 3264 §8: every session description an agent sends on one dialog keeps
     /// the `o=` identity and moves `sess-version` by exactly what changed. Charges the
     /// description's sender.

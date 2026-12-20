@@ -29,6 +29,7 @@ export const RFC_RULES = [
   "allow-supported-on-invite",
   "answer-m-line-count-matches-offer",
   "answer-media-type-matches-offer",
+  "answer-shares-a-format",
   "answer-stream-matches-offer",
   "answer-t-line-equals-offer",
   "bad-info-package-recv-info",

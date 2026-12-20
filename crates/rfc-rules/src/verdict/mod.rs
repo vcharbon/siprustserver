@@ -83,10 +83,10 @@ mod evidence;
 
 pub use evidence::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
-    AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
-    CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
-    EarlyOfferUnready, Evidence, HeldAndRejectedStreams, InfoPackageUnlisted, LateCancel, NoAck,
-    NotifyAfterEnd, NotifyUnsubscribed, OfferLeftUnanswered, OfferWhilePending,
+    AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
+    AnswerTLineDiffers, CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered,
+    DirectionPairInvalid, EarlyOfferUnready, Evidence, HeldAndRejectedStreams, InfoPackageUnlisted,
+    LateCancel, NoAck, NotifyAfterEnd, NotifyUnsubscribed, OfferLeftUnanswered, OfferWhilePending,
     PayloadTypeRemapped, PendinglessRefusal, PrackAfterFailure, ReOfferStreamsDropped,
     RejectedStreamWithoutFormat, RelayedPlan, RemoteTargetDiverged, RetryInsideBackoff,
     SdpOriginDiverged, SecondAnswerDiverged, StreamsRevived, Unacked, UnackedReject,
