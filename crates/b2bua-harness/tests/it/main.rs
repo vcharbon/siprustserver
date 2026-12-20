@@ -81,6 +81,7 @@ mod early_session_body;
 mod ended_leg_481;
 mod ended_leg_txn_timeout;
 mod ending_dialog;
+mod ending_dialog_refused_refer;
 mod event_queue_admission;
 mod extreme_route_timers;
 mod failover_reject_guard;

@@ -296,7 +296,8 @@ fn states_terminated(req: &SipRequest) -> bool {
 pub enum Admission {
     /// The request reaches the rules.
     Pass,
-    /// The dialog takes it and nothing carries it further: 200.
+    /// The dialog takes it and nothing carries it further: 200, a NOTIFY's
+    /// only where [`request_verdict`] finds the subscription it reports.
     Absorb,
     /// The dialog is ending and acts on it no more: 487.
     Terminate,
