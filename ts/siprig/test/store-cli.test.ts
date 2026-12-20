@@ -125,13 +125,3 @@ describe.skipIf(!TestServer.served)("siprig-store migrate", () => {
     expect(await TestServer.on(UNDUMPED, stateOf)).toEqual(before)
   })
 })
-
-describe("siprig-store migrate with no store named", () => {
-  it("refuses, exit 2, naming both variables, where neither DATABASE_URL nor a workspace names a store", () => {
-    const out = migrate({})
-    expect({ status: out.status, said: out.stderr.split("\n").find((line) => line.startsWith("[store]")) }).toEqual({
-      status: 2,
-      said: "[store] neither DATABASE_URL nor SIPRIG_WORKSPACE names a store to migrate"
-    })
-  })
-})

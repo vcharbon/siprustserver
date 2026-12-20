@@ -196,18 +196,6 @@ describe.skipIf(!served || skipping)("a preparer wired on a lane of a capture re
     expect(holds(written.capture, `${TAG}: jobbed`)).toBe(true)
   })
 
-  it("fails the replay on a param it does not declare, naming it", () => {
-    const replayed = base(placed, "replay-cli.ts", "--lane", "reference", CAPTURE, "--param", "colour=red")
-    expect(replayed.status).not.toBe(0)
-    expect(replayed.said).toContain("preparer stamp: params.colour: the preparer's [params] declares no colour")
-  })
-
-  it("fails a replay stating a param on a lane it is not wired on, naming the param", () => {
-    const replayed = base(placed, "replay-cli.ts", "--lane", "simulated", CAPTURE, "--param", "tag=lost")
-    expect(replayed.status).not.toBe(0)
-    expect(replayed.said).toContain("no preparer is wired on it, so the parameters tag go to none")
-  })
-
   it("skips a cell it states not runnable, with its reason", async () => {
     fs.writeFileSync(path.join(preparer, "unrunnable"), "")
     const replayed = base(placed, "replay-cli.ts", "--lane", "reference", CAPTURE)

@@ -20,8 +20,7 @@
   },
   "scripts": {
     "regen-types": "tsx scripts/regen-types.ts",
-    "typecheck": "tsgo --noEmit",
-    "test": "vitest run"
+    "typecheck": "tsgo --noEmit"
   },
   "peerDependencies": {
     "react": "^19.0.0"

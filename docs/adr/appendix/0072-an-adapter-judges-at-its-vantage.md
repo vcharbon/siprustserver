@@ -46,8 +46,7 @@ What each policy carries in that chain:
   to cancel it. Kept live, it would gate wherever the census has no relayed-onward pair for it.
 - A send-only scripted party that plays the forwarding element is charged live as the
   originator. Where the originator's hop is not carried, the originator's own unflagged hit is
-  stated on the carried copy, charging that party (step 1, pinned by `captured.test.ts`, "is
-  stated on the carried hop's copy of its anchor"), so dropping the party's relayed hit still
+  stated on the carried copy, charging that party (step 1), so dropping the party's relayed hit still
   leaves the statement that cancels its live finding. The kept hit is the only statement where
   `sameMessage` fails: the forwarder changed the body or the tags.
 - Dropped from the capture, the census bytes change (hits, the relayed count, the located

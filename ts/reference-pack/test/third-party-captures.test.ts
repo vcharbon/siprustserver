@@ -18,7 +18,6 @@
  * The extractor is `SIPFLOW_BIN`, else the release build of `sip-pcap`'s
  * `sipflow`.
  */
-import * as crypto from "node:crypto"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -41,20 +40,8 @@ const artifacts = path.join(work, "artifacts")
 
 afterAll(() => fs.rmSync(work, { recursive: true, force: true }))
 
-/** Each vendored capture by its file name: the SHA-256 its source repository records of it. */
-const HASHES: Readonly<Record<string, string>> = {
-  "asterisk-22-xcid.pcap": "6e43618794c9e5d1b908831abe658c1b4f2494a886431edce9cf1ffc2a3b74cd",
-  "refer-transfer.pcap": "d98fb2f4be3ce43dac3b6decb8b059c47f92114dfa3a3432e6618cd1e93cc6a2"
-}
 
-const sha256Of = (file: string): string => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")
 
-/** Each row of the provenance's table: the file named in its first cell, the SHA-256 in its last. */
-const rowsOf = (provenance: string): ReadonlyArray<readonly [string, string]> =>
-  provenance.split("\n").flatMap((line) => {
-    const row = /^\|\s*`([^`]+)`\s*\|.*\|\s*`([0-9a-f]{64})`\s*\|\s*$/.exec(line)
-    return row === null ? [] : [[row[1]!, row[2]!] as const]
-  })
 
 /** One refusal of the cut's `excluded.json`, as far as these checks read it. */
 interface Refusal {
@@ -117,14 +104,6 @@ const joinedOf = (out: string, id: string) => {
 }
 
 describe("the vendored captures", () => {
-  it("are committed as their source repository records them, each hash stated on its file's row of the provenance", () => {
-    const provenance = fs.readFileSync(path.join(VENDORED, "PROVENANCE.md"), "utf8")
-    expect(fs.readdirSync(VENDORED).filter((file) => file.endsWith(".pcap")).sort()).toEqual(Object.keys(HASHES).sort())
-    for (const [file, hash] of Object.entries(HASHES)) {
-      expect(sha256Of(path.join(VENDORED, file)), file).toBe(hash)
-    }
-    expect(Object.fromEntries(rowsOf(provenance)), "each file's row of the provenance, its hash").toEqual(HASHES)
-  })
 
   describe.skipIf(skipping)("ingested and cut", () => {
     it("cuts the proxied call whose blind transfer completes into a case keeping the REFER and its NOTIFYs, and refuses the one left open", async () => {

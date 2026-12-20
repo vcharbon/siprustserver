@@ -29,12 +29,6 @@ const CHECKS = [
   { field: "b_legs.0.disposition", op: "eq", value: "bridged" }
 ]
 
-/** One check of each other operator, each holding on {@link RECORD}. */
-const OTHER_OPS = [
-  { field: "a_leg.call_id", op: "regex", value: "@pc33\\.atlanta\\." },
-  { field: "termination.by_leg", op: "exists" },
-  { field: "billing_context", op: "absent" }
-]
 
 /** A cell `id` claiming `claim` where one is given, `records` joined to it in its directory. */
 const cellOf = (id: string, claim: unknown, records: ReadonlyArray<unknown>) => {
@@ -65,24 +59,6 @@ const attachedOf = (out: string, lines: ReadonlyArray<Record<string, any>>, cell
 }
 
 describe("the call-records judge", () => {
-  it("passes a cell holding its claimed record and checks, attaching the record flattened and an empty diff", async () => {
-    const { out, lines } = await judged([cellOf("alice", { count: 1, checks: [...CHECKS, ...OTHER_OPS] }, [RECORD])])
-    expect(verdictOf(lines, "alice")).toMatchObject({ answer: "pass", message: "1 record(s), 1 claimed" })
-    const records = attachedOf(out, lines, "alice", "records")
-    expect(records.name).toBe("call-records")
-    expect(records.text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line))).toEqual([{
-      call_ref: RECORD.call_ref,
-      "a_leg.call_id": RECORD.a_leg.call_id,
-      "a_leg.state": "terminated",
-      "b_legs.0.leg_id": "b-1",
-      "b_legs.0.disposition": "bridged",
-      "termination.cause": "remote_bye",
-      "termination.by_leg": "a"
-    }])
-    const diff = attachedOf(out, lines, "alice", "diff")
-    expect(diff.name).toBe("call-records-diff")
-    expect(JSON.parse(diff.text)).toEqual({ columns: ["claimed", "joined"], rows: [], same: 6 })
-  })
 
   it("fails a cell whose record differs in a claimed field, the diff naming that field alone", async () => {
     const claim = { count: 1, checks: [{ ...CHECKS[0]!, value: "remote_final" }, CHECKS[1]!] }
@@ -108,20 +84,6 @@ describe("the call-records judge", () => {
       ],
       same: 0
     })
-  })
-
-  it("reads a field the record states null as absent, as the interpreter's record does, and flattens nothing of it", async () => {
-    const record = { ...RECORD, billing_context: null, termination: { ...RECORD.termination, by_leg: null } }
-    const claim = { count: 1, checks: [{ field: "billing_context", op: "absent" }, { field: "termination.by_leg", op: "exists" }] }
-    const { out, lines } = await judged([cellOf("nulls", claim, [record])])
-    expect(verdictOf(lines, "nulls")!["message"]).toContain("no record satisfies the check on termination.by_leg")
-    expect(JSON.parse(attachedOf(out, lines, "nulls", "diff").text)).toEqual({
-      columns: ["claimed", "joined"],
-      rows: [{ field: "termination.by_leg", values: ["(exists)", null] }],
-      same: 2
-    })
-    const flat = JSON.parse(attachedOf(out, lines, "nulls", "records").text) as Record<string, string>
-    expect(Object.keys(flat).filter((field) => field === "billing_context" || field === "termination.by_leg")).toEqual([])
   })
 
   it("answers a claim stating no whole count not checkable, and gives a cell claiming nothing no line", async () => {

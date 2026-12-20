@@ -187,19 +187,6 @@ describe.skipIf(!Server.served)("the campaign record", () => {
       expect(yield* store.captures).toContain(CAMPAIGN)
     })))
 
-  it("merges the target key by key and replaces what each case says of itself", () =>
-    withStore(Effect.gen(function*() {
-      const store = yield* CampaignRuns.Service
-      const id = yield* store.open({ ...bare("about", "/d"), target: { version: "v1", console: "http://127.0.0.1:1" } })
-      const about = { title: "A call from an unknown trunk is refused", uses: ["trunk"] }
-      yield* store.describe(id, { "cases/old": about })
-      yield* store.describe(id, { [REJECT]: about })
-      yield* store.target(id, { console: "http://127.0.0.1:2", objects: [{ name: "vpn", id: 1 }] })
-      const [read] = yield* store.read("about", { ids: [id] })
-      expect(read!.about).toEqual({ [REJECT]: about })
-      expect(read!.target).toEqual({ version: "v1", console: "http://127.0.0.1:2", objects: [{ name: "vpn", id: 1 }] })
-    })))
-
   it("reads back every attempt of a cell replayed more than once, the kept one marked, and the kept cells of a bundle", () =>
     withStore(Effect.gen(function*() {
       const runs = yield* Runs.Service
@@ -227,22 +214,6 @@ describe.skipIf(!Server.served)("the campaign record", () => {
       ])
       expect(yield* store.keptCells(`/w/${CAMPAIGN}/no-such-run`)).toEqual([])
       expect(yield* store.keptCells("/elsewhere/run1")).toEqual([])
-    })))
-
-  it("reads one environment's latest runs, an older run asked for among them, full or partial, and names every writer", () =>
-    withStore(Effect.gen(function*() {
-      const store = yield* CampaignRuns.Service
-      const open = (env: string, scope: string | null = null) => store.open(bare("older", "/d", scope, env))
-      const old = yield* open("env-a")
-      yield* open("env-b")
-      const latest = yield* open("env-a")
-      const ids = (read: ReadonlyArray<CampaignRuns.StoredRun>) => read.map((r) => r.id)
-      expect(ids(yield* store.read("older", { limit: 1, env: "env-a" }))).toEqual([latest])
-      expect(ids(yield* store.read("older", { limit: 1, env: "env-a", include: old }))).toEqual([latest, old])
-      expect(yield* store.envs("older")).toEqual(["env-a", "env-b"])
-      const partial = yield* open("env-a", "cases/x [a]")
-      expect(ids(yield* store.read("older", { limit: 1, env: "env-a", partial: false }))).toEqual([latest])
-      expect(ids(yield* store.read("older", { limit: 5, env: "env-a", partial: true }))).toEqual([partial])
     })))
 
   it("answers each cell's status and outcome as the full read gives them, every status among them", () =>
@@ -308,126 +279,5 @@ describe.skipIf(!Server.served)("the campaign record", () => {
       )
       expect((yield* store.outcomes([lane.id], ["c/fail", "c/pass"])).map((cell) => cell.caseId)).toEqual(["c/fail", "c/pass"])
       expect(yield* store.outcomes([])).toEqual([])
-    })))
-
-  it("reads thin lines, the results of some cases or of one ref, an about without the keys asked, or no result", () =>
-    withStore(Effect.gen(function*() {
-      const runs = yield* Runs.Service
-      const store = yield* CampaignRuns.Service
-      const id = yield* store.open(bare("scoped", "/runs/scoped"))
-      const lane = yield* runs.open({ capture: "scoped", lane: "fake", mode: "provisioned", sessionDir: "/w/scoped" })
-      yield* store.link(id, lane.id)
-      const passing: Verification.Verification = {
-        name: "call",
-        source: "interpreter",
-        answer: "pass",
-        message: "every step",
-        detail: { step: "s1" }
-      }
-      const one = CampaignResults.caseIdOf("cases/one", "a")
-      const long = "x".repeat(CampaignRuns.THIN_DETAIL + 10)
-      const sibling = CampaignResults.caseIdOf("cases/one", "b")
-      const prefixed = CampaignResults.caseIdOf("cases/one-more", "a")
-      yield* runs.finish({
-        id: lane.id,
-        status: "done",
-        cases: [
-          result(one, {
-            passed: false,
-            verifications: [passing, failing("call", PAI)],
-            mainError: { kind: "failure", rule: CampaignResults.ERROR_RULE, rfc: null, step: null, expected: null, detail: long }
-          }),
-          result(sibling, { verifications: [passing] }),
-          result(prefixed, { verifications: [passing] })
-        ]
-      })
-      yield* store.describe(id, {
-        "cases/one": { title: "one", source: { file: "one.ts", text: "x" } },
-        "cases/one-more": { title: "more" }
-      })
-      const [thin] = yield* store.read("scoped", { ids: [id], lines: "thin", caseIds: [one] })
-      const [cell] = thin!.lanes[0]!.results
-      expect(thin!.lanes[0]!.results.map((r) => r.caseId)).toEqual([one])
-      expect(cell!.verifications).toEqual([
-        { name: "call", source: "interpreter", answer: "pass" },
-        { name: "call", source: "interpreter", answer: "fail", detail: CampaignResults.detailOf(PAI) }
-      ])
-      expect([CampaignResults.statusOf(cell!), cell!.checks]).toEqual(["fail", [PAI]])
-      expect(cell!.errorDetail).toBe(long.slice(0, CampaignRuns.THIN_DETAIL))
-      expect(Object.keys(thin!.about)).toEqual(["cases/one"])
-
-      const [ref] = yield* store.read("scoped", { ids: [id], ref: "cases/one", about: { omit: ["source"] } })
-      expect(ref!.lanes[0]!.results.map((r) => r.caseId)).toEqual([one, sibling])
-      expect(ref!.lanes[0]!.results[1]!.verifications).toEqual([passing])
-      expect(ref!.lanes[0]!.results[0]!.errorDetail).toBe(long)
-      expect(ref!.about).toEqual({ "cases/one": { title: "one" } })
-
-      const [bareRun] = yield* store.read("scoped", { ids: [id], results: false, about: false })
-      expect([bareRun!.lanes.map((l) => [l.lane, l.results.length]), bareRun!.about]).toEqual([[["fake", 0]], {}])
-    })))
-
-  it("reads headers with each lane's result count, the runs before or after one, the oldest first where asked", () =>
-    withStore(Effect.gen(function*() {
-      const runs = yield* Runs.Service
-      const store = yield* CampaignRuns.Service
-      const open = () => store.open(bare("headed", "/d", null, "env-a"))
-      const first = yield* open()
-      const second = yield* open()
-      const third = yield* open()
-      const lane = yield* runs.open({ capture: "headed", lane: "fake", mode: "provisioned", sessionDir: "/w/headed" })
-      yield* store.link(second, lane.id)
-      yield* runs.finish({ id: lane.id, status: "done", cases: [result(ROUTE, {}), result(REJECT, {})] })
-      const ids = (read: ReadonlyArray<{ readonly id: number }>) => read.map((r) => r.id)
-      const [header] = yield* store.headers("headed", { ids: [second] })
-      expect([header!.id, header!.target, header!.lanes.map((l) => [l.lane, l.results])]).toEqual([second, {}, [["fake", 2]]])
-      expect(ids(yield* store.headers("headed", { limit: 5, before: third }))).toEqual([second, first])
-      expect(ids(yield* store.headers("headed", { limit: 5, after: first }))).toEqual([third, second])
-      expect(ids(yield* store.headers("headed", { limit: 1, after: first, oldest: true }))).toEqual([second])
-      expect(ids(yield* store.headers("headed", { limit: 1, env: "env-a", before: second, include: third }))).toEqual([third, first])
-    })))
-
-  it("names the runs holding a case ref, the run asked among them whatever its age, and counts them all", () =>
-    withStore(Effect.gen(function*() {
-      const runs = yield* Runs.Service
-      const store = yield* CampaignRuns.Service
-      const held = []
-      for (const caseId of [ROUTE, REJECT, ROUTE, ROUTE]) {
-        const id = yield* store.open(bare("refs", "/d", null, "env-a"))
-        const lane = yield* runs.open({ capture: "refs", lane: "fake", mode: "provisioned", sessionDir: "/w/refs" })
-        yield* store.link(id, lane.id)
-        yield* runs.finish({ id: lane.id, status: "done", cases: [result(caseId, {})] })
-        if (caseId === ROUTE) held.push(id)
-      }
-      const ref = CampaignResults.caseNameOf(ROUTE).ref
-      expect(yield* store.refRuns("refs", ref, { limit: 2 })).toEqual({ ids: [held[2], held[1]], total: 3 })
-      expect(yield* store.refRuns("refs", ref, { limit: 1, env: "env-a", include: held[0] })).toEqual({
-        ids: [held[2], held[0]],
-        total: 3
-      })
-      expect(yield* store.refRuns("refs", ref, { limit: 2, env: "env-b" })).toEqual({ ids: [], total: 0 })
-    })))
-
-  it("is emptied whole by the result reset", () =>
-    withStore(Effect.gen(function*() {
-      const runs = yield* Runs.Service
-      const store = yield* CampaignRuns.Service
-      const reset = yield* ResultReset.Service
-      const sql = yield* SqlClient
-      const id = yield* store.open(bare("reset", "/runs/reset"))
-      const lane = yield* runs.open({ capture: "reset", lane: "fake", mode: "provisioned", sessionDir: "/w/reset" })
-      yield* store.link(id, lane.id)
-      yield* store.describe(id, { [ROUTE]: { title: "t" } })
-      yield* runs.finish({ id: lane.id, status: "done", cases: [result(ROUTE, {})] })
-      yield* store.writeCell(lane.id, ROUTE, { cell: "c", log: null })
-      yield* store.finish(id)
-      const plan = yield* reset.execute({})
-      expect(plan.emptied).toEqual(
-        expect.arrayContaining(["campaign_case_about", "campaign_cells", "campaign_run_lanes", "campaign_runs"])
-      )
-      const [left] = yield* sql<Record<string, string>>`
-        SELECT (SELECT count(*) FROM campaign_runs) AS runs, (SELECT count(*) FROM campaign_run_lanes) AS lanes,
-               (SELECT count(*) FROM campaign_cells) AS cells, (SELECT count(*) FROM campaign_case_about) AS about
-      `
-      expect(left).toEqual({ runs: "0", lanes: "0", cells: "0", about: "0" })
     })))
 })

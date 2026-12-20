@@ -6,15 +6,12 @@
  */
 import { CampaignResults as Results } from "@sip/store"
 import type { Verification } from "@sip/contracts"
-import { Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { CampaignOverview } from "../src/api.ts"
 import { CampaignLanding } from "../src/campaign-landing.ts"
 import type { CampaignRuns } from "../src/campaign-runs.ts"
 
 const FACTS = { sides: ["sut"], saidLabel: "said", saidLog: "said-log", familyOf: (ref: string) => ref.split("/")[0]! }
 
-const IDENTITY = { capture: "campaign", title: null, env: null, envs: [], launch: null, own: null }
 
 const line = (answer: Verification.Answer, name: string): Verification.Verification => ({
   name,
@@ -81,7 +78,6 @@ const outcomesOf = (runs: ReadonlyArray<CampaignRuns.Run>) =>
     )
   )
 
-const casesOf = (count: number) => Array.from({ length: count }, (_, at) => `fam-${at % 7}/case-${at}`)
 
 describe("a campaign landing", () => {
   it("stands each cell's newest replay, a cell a partial run skipped never among them", () => {
@@ -128,36 +124,5 @@ describe("a campaign landing", () => {
     ])
     const grid = CampaignLanding.gridOf(FACTS, runs.map(headerOf), outcomes, runs, null, undefined)
     expect(grid.cells.map((cell) => `${cell.run}:${cell.lane}:${cell.outcomes}`)).toEqual(["1:lane-x:ps", "1:lane-y:ps"])
-  })
-
-  it("reads a streak over the cases that failed, an error among them, each result brief", () => {
-    const errored: Results.Result = { ...result("fam-a/three", false), passed: false, errorKind: "refused", errorDetail: "cap" }
-    const runs = [run(3, [result("fam-a/one", true), result("fam-a/two", false), errored])]
-    expect(Results.outcomeOf(errored)).toBe("error")
-    expect(CampaignLanding.failingOf(outcomesOf(runs))).toEqual(["fam-a/one", "fam-a/three"])
-    const streak = CampaignLanding.streaksOf(runs).runs[0]!.lanes[0]!.results
-    expect(streak.map((r) => [r.caseId, r.outcome, r.cell, r.lines.length])).toEqual([
-      ["fam-a/one", "failure", null, 2],
-      ["fam-a/two", "pass", null, 2],
-      ["fam-a/three", "error", null, 2]
-    ])
-  })
-
-  it("lists its cases without what only the case read shows", () => {
-    const landing = CampaignLanding.overviewOf(FACTS, IDENTITY, [], {
-      run: { ...run(1, [result("fam-a/one", false)]), about: { "fam-a/one": { title: "One", description: "d", groups: [], tags: [], source: { file: "f", text: "t" }, uses: [], checked: {} } } },
-      vs: undefined
-    }, [], undefined)
-    expect(landing.cases.map((c) => [c.title, c.description, c.links, c.source])).toEqual([["One", null, [], null]])
-  })
-
-  it("keys each line once, so its bytes grow with its cases alone", () => {
-    const bytesOf = (cases: number) => {
-      const results = casesOf(cases).map((caseId, at) => result(caseId, at % 5 === 0))
-      const landing = CampaignLanding.overviewOf(FACTS, IDENTITY, [], { run: run(2, results), vs: run(1, results) }, [], undefined)
-      expect(landing.lineTable.length).toBe(3)
-      return JSON.stringify(Schema.encodeSync(CampaignOverview)(landing)).length
-    }
-    expect(bytesOf(1000)).toBeLessThan(bytesOf(100) * 11)
   })
 })

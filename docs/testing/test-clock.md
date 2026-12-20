@@ -112,6 +112,12 @@ TypeScript test on real processes: [§ TypeScript tests](#typescript-tests).
 
 ## TypeScript tests
 
+A TypeScript test drives a service from its outside: a built binary, a real
+postgres, a CLI verb, an HTTP server, a real pack, lane or capture. A unit
+test is kept only for logic whose failure would silently show a failed call
+as passed, or cut a capture wrong. None restates a schema, a message or a
+file, pins an internal function, or proves that the rig refuses something.
+
 A vitest test that spawns a process, opens a database or binds a socket runs
 on the real clock, and a loaded box (load 40 and more on 24 cores, a node
 spawn taking seconds to a minute) stretches each of its steps. Its verdict
@@ -143,19 +149,10 @@ test is wrong.
    the test moves to the fake clock. A product's own bounds stay as shipped:
    the test hands its value through the fixture, the config it writes or an
    option.
-5. **A fake clock around real processes moves only while the run owes no
-   event.** A `TestClock` test whose effect runs processes advances the clock
-   only once nothing is due at the current instant that a clock move cannot
-   bring: a process still running, an answer due now. The owed events come
-   from the code's own event sink; a step that only a clock move ends writes a
-   marker before it blocks, so it is not owed. `stepped` in
-   `ts/campaign-runner/test/schedule.test.ts` and `onFakeClock` in
-   `ts/rig/test/cell-collectors.test.ts` are the shape. A clock moved per
-   unit of real time shrinks each fake bound by the box's load.
-6. **A stand-in meant to run until killed runs until killed**: `sleep 3600`
+5. **A stand-in meant to run until killed runs until killed**: `sleep 3600`
    or `exec sleep 3600`, never a few seconds. One that must finish at a known
    point waits on a file or a signal the test sends.
-7. **A free port is held**: bind port 0 and pass the listening socket's port
+6. **A free port is held**: bind port 0 and pass the listening socket's port
    on, or keep the socket until the consumer binds. A port another process
    binds itself is picked below the ephemeral range, so no bind on port 0 nor
    outbound connect takes it first (`ts/reference-pack/test/hosted-workspace.ts`

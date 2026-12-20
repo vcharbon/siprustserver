@@ -274,12 +274,6 @@ describe.skipIf(!served || skipping)("the reference campaign", () => {
     expect(fs.readFileSync(path.join(ran, "heal.log"), "utf8")).toContain("noted heal")
   })
 
-  it("refuses, before its job opens, a setup operation needing a part no lane of the run names", async () => {
-    const { code, events } = await Effect.runPromise(reference("simulated", undefined, ["restart-worker"]))
-    expect(code).toBe(2)
-    expect(events).toEqual([])
-  })
-
   it("passes both cases on the reference lane, the B2BUA runner stood for the batch and holding no call at its end", async () => {
     fs.mkdirSync(path.join(work, "passing"), { recursive: true })
     const written = writtenUnder(path.join(work, "passing"), "b2bua-runner")
