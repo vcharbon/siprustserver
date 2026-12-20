@@ -3,6 +3,8 @@
 //! back to the referrer, and read back for
 //! the header fields a fragment carries.
 
+use std::borrow::Cow;
+
 use crate::{CustomParser, SipHeader};
 
 /// Build a sipfrag body containing only a SIP status line (RFC 3515 §2.4.4):
@@ -28,6 +30,32 @@ pub fn status(fragment: &[u8]) -> Option<u16> {
         return None;
     }
     std::str::from_utf8(digits).ok()?.parse().ok()
+}
+
+/// The fragment with its Status-Line closed by CRLF (RFC 3261 §7.2
+/// `Status-Line = SIP-Version SP Status-Code SP Reason-Phrase CRLF`, RFC 3420
+/// §2), when it begins with one: a line ending in a bare LF or a bare CR gains
+/// the other half, a line with no end gains CRLF, and every other byte is
+/// kept. None for a fragment that does not begin with a Status-Line.
+pub fn status_line_closed(fragment: &[u8]) -> Option<Cow<'_, [u8]>> {
+    status(fragment)?;
+    let lf = fragment.iter().position(|b| *b == b'\n');
+    let line = &fragment[..lf.unwrap_or(fragment.len())];
+    let (line, cr) = line.strip_suffix(b"\r").map_or((line, false), |l| (l, true));
+    if line.get(b"SIP/2.0 200".len()) != Some(&b' ') || line.contains(&b'\r') {
+        return None;
+    }
+    let (at, missing): (usize, &[u8]) = match (lf, cr) {
+        (Some(_), true) => return Some(Cow::Borrowed(fragment)),
+        (Some(lf), false) => (lf, b"\r"),
+        (None, true) => (fragment.len(), b"\n"),
+        (None, false) => (fragment.len(), b"\r\n"),
+    };
+    let mut closed = Vec::with_capacity(fragment.len() + missing.len());
+    closed.extend_from_slice(&fragment[..at]);
+    closed.extend_from_slice(missing);
+    closed.extend_from_slice(&fragment[at..]);
+    Some(Cow::Owned(closed))
 }
 
 /// The header fields of a fragment (RFC 3420 §2: an optional start line, then
@@ -79,6 +107,39 @@ mod tests {
         assert_eq!(status(b"INVITE sip:b@h SIP/2.0\r\n"), None);
         assert_eq!(status(b"SIP/2.0 5030 X\r\n"), None);
         assert_eq!(status(b"To: <sip:b@h>\r\n"), None);
+    }
+
+    fn closed(fragment: &[u8]) -> Option<Vec<u8>> {
+        status_line_closed(fragment).map(Cow::into_owned)
+    }
+
+    #[test]
+    fn a_status_line_is_closed_by_crlf_and_every_other_byte_kept() {
+        assert_eq!(closed(b"SIP/2.0 403 Forbidden"), Some(b"SIP/2.0 403 Forbidden\r\n".to_vec()));
+        assert_eq!(closed(b"SIP/2.0 480 "), Some(b"SIP/2.0 480 \r\n".to_vec()), "empty phrase");
+        assert_eq!(closed(b"SIP/2.0 486 Busy\r"), Some(b"SIP/2.0 486 Busy\r\n".to_vec()));
+        assert_eq!(
+            closed(b"SIP/2.0 486 Busy\nWarning: 399 h \"x\"\n"),
+            Some(b"SIP/2.0 486 Busy\r\nWarning: 399 h \"x\"\n".to_vec()),
+            "a bare LF gains its CR; the lines after it stay as they are",
+        );
+        let already = b"SIP/2.0 200 OK\r\nSubject: hi\r\n";
+        assert!(matches!(status_line_closed(already), Some(Cow::Borrowed(b)) if b == already));
+    }
+
+    #[test]
+    fn a_fragment_not_led_by_a_status_line_is_not_closed() {
+        for fragment in [
+            &b"Forbidden"[..],
+            b"",
+            b"SIP/2.0 403",
+            b"SIP/2.0 403\r\n",
+            b"SIP/2.0 403 For\rbidden\r\n",
+            b"REFER sip:b@h SIP/2.0\r\n",
+            b"To: <sip:b@h>\r\n",
+        ] {
+            assert_eq!(closed(fragment), None, "{}", String::from_utf8_lossy(fragment));
+        }
     }
 
     #[test]
