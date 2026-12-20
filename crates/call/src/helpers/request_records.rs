@@ -4,7 +4,7 @@
 //! records of their own ([`super::invite_records`]); a final finds a relayed
 //! INVITE here as it finds any relay.
 
-use crate::model::{Call, Dialog, DialogId, Leg, RequestRecord, Subscribed};
+use crate::model::{Call, Dialog, DialogId, Leg, RequestOrigin, RequestRecord, Subscribed};
 
 use super::leg::find_leg;
 use super::lens::update_dialog;
@@ -14,8 +14,12 @@ use super::lens::update_dialog;
 /// that REFER opens (RFC 3515 §2.4.4): a NOTIFY may report it before the
 /// REFER's final.
 pub fn add_record(call: &mut Call, leg_id: &str, id: &DialogId, record: RequestRecord) {
-    let opens = (record.method == "REFER" && !record.is_held())
-        .then_some(Subscribed { refer_cseq: record.outbound_cseq, ended: false });
+    let origin_cseq = (record.origin == RequestOrigin::Relayed).then_some(record.inbound_cseq);
+    let opens = (record.method == "REFER" && !record.is_held()).then_some(Subscribed {
+        refer_cseq: record.outbound_cseq,
+        origin_cseq,
+        ended: false,
+    });
     update_dialog(call, leg_id, id, |d| {
         d.subscribed.extend(opens);
         d.requests.push(record);

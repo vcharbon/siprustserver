@@ -55,5 +55,6 @@ pub(super) fn arb_subscription() -> impl Strategy<Value = Subscription> {
 
 /// Any subscription this stack is the subscriber of, ended or not.
 pub(super) fn arb_subscribed() -> impl Strategy<Value = Subscribed> {
-    (any::<i64>(), any::<bool>()).prop_map(|(refer_cseq, ended)| Subscribed { refer_cseq, ended })
+    (any::<i64>(), proptest::option::of(any::<i64>()), any::<bool>())
+        .prop_map(|(refer_cseq, origin_cseq, ended)| Subscribed { refer_cseq, origin_cseq, ended })
 }

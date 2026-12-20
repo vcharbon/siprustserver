@@ -275,6 +275,13 @@ impl Dialog {
         at.and_then(|at| self.subscribed.get(at)).is_some_and(|s| !s.ended)
     }
 
+    /// The CSeq number the relayed REFER of the subscription a NOTIFY naming
+    /// `event` and `id` reports arrived with on its originator's dialog
+    /// ([`Subscribed::origin_cseq`]); `None` for an own REFER or none named.
+    pub fn subscribed_origin(&self, event: &str, id: Option<&str>) -> Option<i64> {
+        self.subscribed.get(self.subscribed_at(event, id)?)?.origin_cseq
+    }
+
     fn subscribed_at(&self, event: &str, id: Option<&str>) -> Option<usize> {
         if event != "refer" {
             return None;

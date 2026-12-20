@@ -52,6 +52,7 @@ mod owned_origin;
 mod passthrough;
 mod past_bound;
 mod provisional_withhold;
+mod refer_id;
 mod repeat;
 mod sdp_dialogs;
 mod sdp_role;
@@ -96,6 +97,7 @@ pub(crate) use owed_answer::{
     ack_answer_on_leg, bare_ack_owed, invite_carried_offer, offer_deferred_to_ack, offer_of_2xx,
     offer_owed_in_ack, offered_reliably, owe_answer_in_ack, owe_answer_in_own_ack, owes_bare_ack,
 };
+pub(crate) use refer_id::restate_refer_id;
 pub(crate) use repeat::{
     copy_of_acked_failure, copy_of_earlier_2xx, copy_of_kept_earlier_2xx, copy_of_taken_2xx,
     count_copy, kept_earlier_ack, re_ack, re_ack_earlier_owed, re_ack_owed, retransmitted_2xx,

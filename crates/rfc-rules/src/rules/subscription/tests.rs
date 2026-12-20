@@ -313,6 +313,22 @@ fn a_notify_passed_onto_another_call_is_marked_relayed() {
     assert_eq!(charged(&ReferNotifySipfrag, &msgs), want);
 }
 
+/// A B2BUA restates the `id` of a relayed NOTIFY as the CSeq of the REFER on
+/// its other leg (RFC 3515 §2.4.6): the copy is still its relay. A copy of
+/// another package is not.
+#[test]
+fn a_notify_relayed_under_another_id_is_marked_relayed() {
+    let taken = "Event: refer;id=1\r\nSubscription-State: pending";
+    let restated = "Event: refer;id=2001\r\nSubscription-State: pending";
+    let want = vec![(PEER.to_string(), false), (UA.to_string(), true)];
+    let msgs = relayed_pair(taken, restated, "c2", b"");
+    assert_eq!(charged(&SubscriptionStateExpires, &msgs), want);
+
+    let own = vec![(PEER.to_string(), false), (UA.to_string(), false)];
+    let other = "Event: dialog;id=1\r\nSubscription-State: pending";
+    assert_eq!(charged(&SubscriptionStateExpires, &relayed_pair(taken, other, "c2", b"")), own);
+}
+
 /// A proxy forwards on the same Call-ID: a copy toward a party other than the
 /// one it took the NOTIFY from is its relay.
 #[test]

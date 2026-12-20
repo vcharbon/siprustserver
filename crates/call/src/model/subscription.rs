@@ -66,6 +66,10 @@ impl Subscription {
 pub struct Subscribed {
     /// The CSeq number the REFER left with.
     pub refer_cseq: i64,
+    /// The CSeq number a relayed REFER arrived with on its originator's
+    /// dialog: the `id` the originator's subscription has there; `None` for
+    /// this stack's own REFER.
+    pub origin_cseq: Option<i64>,
     /// A NOTIFY stating `terminated` reached this stack on it, or the REFER
     /// took a final other than a 2xx opening it (RFC 3515 §2.4.4, RFC 4488
     /// §4), or no final at all.
