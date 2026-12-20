@@ -9,6 +9,7 @@
 //!   the plain 500 under the headers that engine stated.
 //! - **RFC 3261's own**: 400 (§8.1.1.3, §8.1.1.8), 420 (§8.2.2.3), 482 (§8.2.2.2), 483
 //!   (§16.3), 487 (§9.2), 488 (§21.4.26).
+//! - **RFC 4028's own**: 422, a session interval below the floor (§8.1).
 //! - **no callee answered**: the generic defaults of a callee's silence, 480 or 408.
 //!
 //! The scan reads the places a final is built: [`SITES`], [`RESPOND`] and the
@@ -27,6 +28,7 @@ enum Class {
     Stated,
     RefusedAnswer,
     Rfc3261,
+    Rfc4028,
     NoCalleeAnswered,
     /// Answers another request than an initial INVITE: not this table's rule.
     OtherRequest,
@@ -58,6 +60,7 @@ const FINALS: &[Row] = &[
     ("b2bua-core/src/initial_invite.rs", "500", RefusedAnswer),
     ("b2bua-core/src/initial_invite.rs", "400", Rfc3261),
     ("b2bua-core/src/initial_invite.rs", "420", Rfc3261),
+    ("b2bua-core/src/initial_invite.rs", "422", Rfc4028),
     ("b2bua-core/src/initial_invite.rs", "status", Builder),
     ("b2bua-core/src/initial_invite.rs", "status", Builder),
     // What the callee answered, relayed.
@@ -102,6 +105,8 @@ const FINALS: &[Row] = &[
     ("b2bua/src/router/responses.rs", "420", OtherRequest),
     ("b2bua/src/router/responses.rs", "481", OtherRequest),
     ("b2bua/src/router/responses.rs", "405", OtherRequest),
+    ("b2bua/src/router/responses.rs", "422", OtherRequest),
+    ("b2bua/src/router/responses.rs", "501", OtherRequest),
     ("b2bua/src/router/responses.rs", "500", OtherRequest),
     ("b2bua/src/router/responses.rs", "status", OtherRequest),
     ("b2bua/src/router/store_fault_gate.rs", "500", OtherRequest),
@@ -255,6 +260,7 @@ fn fits(class: Class, status: &str, bare: bool) -> bool {
         Stated | Builder => literal.is_none(),
         RefusedAnswer => literal == Some(500),
         Rfc3261 => matches!(literal, Some(400 | 420 | 482 | 483 | 487 | 488)),
+        Rfc4028 => literal == Some(422),
         NoCalleeAnswered => matches!(literal, Some(480 | 408)) || status == "status",
         OtherRequest => true,
     }
