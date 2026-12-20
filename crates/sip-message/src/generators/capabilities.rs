@@ -136,7 +136,7 @@ impl CapabilitySet {
     /// unstated or empty half and `Accept` stay as they are.
     pub fn served(&self) -> Self {
         Self {
-            allow: self.allow.as_ref().and_then(|a| narrowed(a, |m| serves_method(m))),
+            allow: self.allow.as_ref().and_then(|a| narrowed(a, serves_method)),
             supported: self
                 .supported
                 .as_ref()
