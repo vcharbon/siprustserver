@@ -17,8 +17,9 @@ const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0
 const BOB_RSEQ: u32 = 4711;
 
 /// The callee's reliable 183 carries the answer; the caller never PRACKs it,
-/// and the callee rejects the INVITE 486. The callee sees the ACK of his 486
-/// and nothing else; the caller sees the 486.
+/// and 50 ms later (past the instant the 183 arrived, inside its first T1
+/// rung) the callee rejects the INVITE 486. The callee sees the ACK of his
+/// 486 and nothing else; the caller sees the 486.
 #[tokio::test(start_paused = true)]
 async fn a_rejection_over_an_unpracked_reliable_183_draws_no_prack() {
     let h = Harness::with_transit_delay("b2bua-no-prack-after-invite-failure", 0);
@@ -50,6 +51,7 @@ async fn a_rejection_over_an_unpracked_reliable_183_draws_no_prack() {
         .with_sdp(ANSWER)
         .await;
     call.expect(183).await;
+    h.advance(Duration::from_millis(50)).await;
 
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
