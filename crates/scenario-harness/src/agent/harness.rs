@@ -718,6 +718,7 @@ impl Harness {
         if let Some(media) = media {
             report.seed_media(media.trace, media.findings, media.forwarding);
         }
+        super::trace_dump::write_passing(&report);
         report
     }
 }

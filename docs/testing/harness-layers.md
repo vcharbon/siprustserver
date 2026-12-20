@@ -122,6 +122,10 @@ Automatic (you cannot opt out, only waive per-rule):
   `<dir>/<name>/`, FAIL-bannered and carrying the panic message. Unset ⇒ off,
   so CI stays artifact-free. `Harness::snapshot_report(&self)` renders the same
   report from a live harness without consuming it.
+- **Passing-run traces** (env-gated) — with `SCENARIO_TRACE_DIR=<dir>` set,
+  `finish()` writes the run's global text ladder (every message whole, in time
+  order) to `<dir>/<name>.global.txt`. Unset ⇒ off. For a manual audit of what
+  the gates passed.
 
 NOT automatic (deliberately — timeout/reap/stall fixtures would false-fail):
 

@@ -115,6 +115,7 @@ mod stepped_over;
 #[cfg(test)]
 mod tests;
 mod tolerant_recv;
+mod trace_dump;
 mod ua;
 mod voice;
 pub(crate) mod waiver;
