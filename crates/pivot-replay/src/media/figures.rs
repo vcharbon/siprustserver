@@ -144,6 +144,13 @@ pub struct StreamFigures {
 }
 
 impl StreamFigures {
+    /// What it was to say as it played, in ms: the packets counted, those
+    /// the system's description kept from being sent, and the wait.
+    pub fn owed_ms(&self) -> u64 {
+        let counted_ms = self.counted.saturating_mul(u64::from(self.ptime_ms));
+        counted_ms.saturating_add(self.shut_ms).saturating_add(self.waited_ms)
+    }
+
     /// What its listener missed at its start, in ms: the wait and the cut.
     pub fn start_ms(&self) -> u64 {
         self.waited_ms.saturating_add(self.cut_ms)
@@ -579,7 +586,7 @@ fn longest_unheard<T>(
 fn unplayed(run: &LegRun) -> Vec<(usize, String)> {
     let planned = run.plan.unplayed.iter().map(|u| (u.index, u.why.clone()));
     let ran = run.starts.iter().filter_map(|start| match start {
-        Start::Unplayed { index, why } => Some((*index, why.clone())),
+        Start::Unplayed { index, why, .. } => Some((*index, why.clone())),
         Start::Played { .. } | Start::Waited { .. } | Start::Ended { .. } => None,
     });
     let mut unplayed: Vec<(usize, String)> = planned.chain(ran).collect();

@@ -540,6 +540,97 @@ fn short_talks_one_after_another_gone_whole_are_a_long_silence() {
     silenced("short-unheard", &five(&json!({ "heard": "all", "on": "spare" })), &|_| ());
 }
 
+/// What a talk was to say is what it is held to: not the rest of one cut
+/// short by the next, nor its own pauses.
+#[test]
+fn talks_cut_short_or_paused_gone_whole_are_a_long_silence() {
+    let unheard = json!({ "expect": { "heard": "all", "on": "spare" } });
+    let cut = (0..5u32).map(|nth| {
+        let lasts_ms = if nth == 4 { 400 } else { 1000 };
+        talk("A", ("s7", 20 + 400 * u64::from(nth)), lasts_ms, nth + 1, unheard.clone())
+    });
+    let paused = (0..5u32).map(|nth| {
+        let mut talk =
+            talk("A", ("s7", 20 + 1000 * u64::from(nth)), 1000, nth + 1, unheard.clone());
+        talk["packets"] = json!(24);
+        talk["talkspurts"] = json!([
+            { "from_us": 0, "until_us": 220_000 },
+            { "from_us": 760_000, "until_us": 980_000 }
+        ]);
+        talk
+    });
+    let shapes: [(&str, Vec<Value>, u64, u64); 2] =
+        [("cut", cut.collect(), 2300, 2000), ("paused", paused.collect(), 5300, 2400)];
+    for (run, streams, call_ms, missed_ms) in shapes {
+        let legs = json!([{ "leg": "B", "sockets": [{ "name": "spare" }] }]);
+        let media = json!({ "streams": streams, "legs": legs });
+        for (failures, _) in both(run, &media, None, call_ms) {
+            assert_eq!(tags(&failures), ["media-silent"], "{run}: {failures:#?}");
+            assert_eq!(failures[0]["missed_ms"], json!(missed_ms), "{run}");
+        }
+    }
+}
+
+/// Two talks said at once and both missed are one silence, as long as one.
+#[test]
+fn talks_said_at_once_and_both_missed_are_one_silence() {
+    let unheard = json!({ "heard": "all", "on": "spare" });
+    let beside = json!({ "expect": unheard, "socket": "new", "beside": true });
+    let media = json!({
+        "streams": [
+            talk("A", ("s7", 20), 400, 1, json!({ "expect": unheard })),
+            talk("A", ("s7", 20), 400, 2, beside),
+            talk("A", ("s7", 1020), 1000, 3, json!({})),
+        ],
+        "legs": [
+            { "leg": "B", "sockets": [{ "name": "spare" }] },
+            { "leg": "A", "sockets": [{ "name": "new" }] }
+        ]
+    });
+    for (failures, _) in both("at-once", &media, None, 2300) {
+        assert_eq!(tags(&failures), [""; 0], "{failures:#?}");
+    }
+}
+
+/// The INVITE offers nothing, so the 200 does and the ACK answers it
+/// (RFC 3264 §4, RFC 3261 §13.2.1): the answer closes the direction as any
+/// other does.
+#[test]
+fn a_talk_the_answer_in_an_ack_keeps_silent_is_lost() {
+    let media = json!({ "streams": [talk("B", ("s9", 20), 1000, 2, json!({}))] });
+    for (line, failed) in [("a=inactive", vec!["media-lost"]), ("a=sendrecv", vec![])] {
+        let dir = case("ack-answers", &media, None, 1300);
+        restating(&dir, "offer.sdp", line, None);
+        offering_late(&dir);
+        for judge in ["packets", "audio"] {
+            let (failures, _) = played("ack-answers", &dir, judge);
+            assert_eq!(tags(&failures), failed, "{line}: {failures:#?}");
+        }
+    }
+}
+
+/// `case`'s offer moved from its INVITE to its ACK, as the answer to its
+/// 200's description.
+fn offering_late(case: &Path) {
+    let at = case.join("scenario.json");
+    let text = std::fs::read_to_string(&at).expect("the case");
+    let mut document: Value = serde_json::from_str(&text).expect("the case reads");
+    for step in document["flow"].as_array_mut().expect("its steps") {
+        match step["id"].as_str() {
+            Some("s1" | "s3") => {
+                step["msg"].as_object_mut().and_then(|msg| msg.remove("body"));
+            }
+            Some("s8") => {
+                let offer = "resources/offer.sdp";
+                step["msg"]["body"] = json!({ "ref": offer, "rewrite": ["c=addr", "m=port"] });
+            }
+            Some("s9") => step["msg"]["body"] = json!({ "mode": "sdp-present" }),
+            _ => {}
+        }
+    }
+    std::fs::write(&at, document.to_string()).expect("the case written");
+}
+
 /// A leg's own socket has a name too, so that a case says what must not
 /// have moved.
 #[test]
@@ -584,6 +675,18 @@ fn a_digit_of_a_talk_never_played_is_lost() {
     leaving_out_the_payload_type(&dir);
     let (failures, _) = played("digit-unplayed", &dir, "packets");
     assert_eq!(tags(&failures), ["media-event-lost"], "{failures:#?}");
+}
+
+/// What a case describes of the system's own streams is no one's to press.
+#[test]
+fn a_digit_of_a_stream_the_system_sends_is_not_owed() {
+    let mut system = pressing(talk("A", ("s7", 20), 1000, 5, json!({})), &[(200, 7)]);
+    system["sender"] = json!("sut");
+    system.as_object_mut().and_then(|stream| stream.remove("play"));
+    let bob = pressing(talk("B", ("s9", 20), 1000, 2, json!({})), &[(200, 7)]);
+    for (failures, _) in both("digit-system", &json!({ "streams": [bob, system] }), None, 1300) {
+        assert_eq!(tags(&failures), [""; 0], "{failures:#?}");
+    }
 }
 
 /// A digit two sockets press at once, where the case states one of them

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pivot_schema::bundle::Failure;
 use pivot_schema::media::{Hears, MediaStream, StreamEvent};
+use pivot_schema::placement::Side;
 use pivot_schema::PivotV3;
 
 use super::director::LegRun;
@@ -54,7 +55,8 @@ pub(super) fn misheard(
     let mut lost = Vec::new();
     for (index, stream) in streams.iter().enumerate() {
         let expect = stream.play.as_ref().and_then(|play| play.expect.as_ref());
-        if expect.is_some_and(|expect| expect.heard != Hears::All) {
+        let owed_none = expect.is_some_and(|expect| expect.heard != Hears::All);
+        if owed_none || stream.sender == Side::Sut {
             continue;
         }
         let came_out = figures.streams.iter().find(|s| s.stream == index);

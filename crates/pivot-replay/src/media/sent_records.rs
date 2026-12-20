@@ -12,8 +12,8 @@ use super::figures::numbered;
 use super::fold::Start;
 
 /// The RTP packets `run`'s endpoint sent for each of its starts, in the
-/// starts' order: for a play, the records of its socket and of the source its packets carry
-/// ([`play_sources`]), in the order sent; a source given to several plays is
+/// starts' order: for a play, the records of its socket and of the source its
+/// player gave it, in the order sent; a source given to several plays is
 /// the first's, but for what each that goes on in it sent ([`owner_of`]).
 /// None for any other start.
 pub(crate) fn sent_records<'t>(trace: &'t MediaTrace, run: &LegRun) -> Vec<Vec<&'t MediaRecord>> {
@@ -33,18 +33,18 @@ pub(crate) fn sent_records<'t>(trace: &'t MediaTrace, run: &LegRun) -> Vec<Vec<&
             .filter(|r| addresses.contains(&r.from))
             .filter_map(|record| numbered(record).map(|n| (record, n.0)))
             .collect();
-        let starts: Vec<&Start> = here.iter().filter_map(|nth| run.starts.get(*nth)).collect();
         let goes_on = |index| run.plan.plays.iter().any(|p| p.index == index && p.continues());
-        let sources = play_sources(&sent, &starts, goes_on);
         let mut by_source: BTreeMap<u32, Vec<&MediaRecord>> = BTreeMap::new();
         for (record, ssrc) in &sent {
             by_source.entry(*ssrc).or_default().push(record);
         }
         let mut playing: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
-        for ((nth, start), ssrc) in here.iter().zip(&starts).zip(sources) {
-            let Some(ssrc) = ssrc else { continue };
-            let plays = playing.entry(ssrc).or_default();
-            if plays.is_empty() || goes_on(start.index()) {
+        for nth in &here {
+            let Some(Start::Played { index, ssrc: Some(ssrc), .. }) = run.starts.get(*nth) else {
+                continue;
+            };
+            let plays = playing.entry(*ssrc).or_default();
+            if plays.is_empty() || goes_on(*index) {
                 plays.push(*nth);
             }
         }
@@ -96,36 +96,4 @@ fn owner_of(record: &MediaRecord, plays: &[usize], run: &LegRun) -> Option<usize
     };
     let nearest = plays.iter().rev().filter_map(off_ms).min_by_key(|(off_ms, _)| *off_ms);
     nearest.map(|(_, nth)| nth).or(first)
-}
-
-/// The source each of `starts`, one socket's, sent from, off the socket's
-/// `sent` packets: for a play, the one its player gave it, but where that
-/// is the play before's and it does not go on in it the first other source
-/// sent from once it began. A play that cuts an event short restarts only
-/// after the event's finals, so its player gives it the source of the play
-/// before. None for any other start.
-fn play_sources(
-    sent: &[(&MediaRecord, u32)],
-    starts: &[&Start],
-    goes_on: impl Fn(usize) -> bool,
-) -> Vec<Option<u32>> {
-    let mut before: Option<u32> = None;
-    starts
-        .iter()
-        .map(|start| {
-            let Start::Played { index, ssrc, due_ms, waited_ms, .. } = **start else {
-                return None;
-            };
-            let began_ms = due_ms.saturating_add(waited_ms);
-            let own = match ssrc {
-                Some(given) if before == Some(given) && !goes_on(index) => sent
-                    .iter()
-                    .find(|(record, other)| record.at_ms >= began_ms && *other != given)
-                    .map(|(_, other)| *other),
-                given => given,
-            };
-            before = own.or(before);
-            own
-        })
-        .collect()
 }

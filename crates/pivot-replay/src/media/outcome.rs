@@ -28,8 +28,9 @@ pub enum Start {
         ssrc: Option<u32>,
         withheld: u64,
     },
-    /// It never played, for the reason `why`.
-    Unplayed { index: usize, why: String },
+    /// It never played, for the reason `why`, having fallen due at
+    /// `due_ms` where its step was met.
+    Unplayed { index: usize, due_ms: Option<u64>, why: String },
     /// It fell due at `due_ms` and was still waiting when its leg's media
     /// ended, or the run did: it owed all it would have sent from then.
     Waited { index: usize, due_ms: u64 },
@@ -38,6 +39,15 @@ pub enum Start {
 }
 
 impl Start {
+    /// The instant it fell due at, where it did.
+    pub fn due_ms(&self) -> Option<u64> {
+        match self {
+            Start::Played { due_ms, .. } | Start::Waited { due_ms, .. } => Some(*due_ms),
+            Start::Unplayed { due_ms, .. } => *due_ms,
+            Start::Ended { .. } => None,
+        }
+    }
+
     /// The stream's index in the document's `media.streams`.
     pub fn index(&self) -> usize {
         match self {

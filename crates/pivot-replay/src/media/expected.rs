@@ -11,7 +11,8 @@ use rtp_trace::MediaTrace;
 use scenario_harness::ListenerQuality;
 
 use super::director::LegRun;
-use super::figures::{Band, Figures, Peers, StreamFigures};
+use super::figures::{Band, Figures, LegFigures, Peers, StreamFigures};
+use super::fold::Start;
 use super::plan::Played;
 
 /// The bands of `s` where not all of it is to be heard: what its listener
@@ -103,8 +104,9 @@ pub(super) fn unplayed(
 }
 
 /// A failure for each run of talks an authored case states one after another
-/// on a leg, its listener having missed more than half of each, that together
-/// are missed past `quality`'s failing threshold where none is alone.
+/// on a leg, its listener having missed more than half of what each was to
+/// say, that together are missed past `quality`'s failing threshold where
+/// none is alone.
 pub(super) fn silent(
     figures: &Figures,
     runs: &[LegRun],
@@ -116,8 +118,8 @@ pub(super) fn silent(
     let mut failures = Vec::new();
     for run in runs.iter().filter(listened) {
         let talks = talks(figures, run, document);
-        for gone in talks.split(|talk| talk.missed_ms.saturating_mul(2) <= talk.lasts_ms) {
-            let missed_ms = gone.iter().map(|talk| talk.missed_ms).fold(0, u64::saturating_add);
+        for gone in talks.split(|talk| talk.missed_ms.saturating_mul(2) <= talk.owed_ms) {
+            let missed_ms = silence_ms(gone);
             let alone = gone.len() < 2 || gone.iter().any(|talk| talk.fails(quality));
             if !alone && Band::of(missed_ms, quality) == Band::Failing {
                 failures.push(Failure::MediaSilent {
@@ -133,11 +135,13 @@ pub(super) fn silent(
     failures
 }
 
-/// A talk to be heard: how long it lasts, and how much of it its listener
-/// missed, at its start and beyond.
+/// A talk to be heard: the instant it fell due, what it was to say as it
+/// played, and how much of that its listener missed, at its start and
+/// beyond.
 struct Talk {
     stream: usize,
-    lasts_ms: u64,
+    at_ms: u64,
+    owed_ms: u64,
     missed_ms: u64,
     worst_ms: u64,
 }
@@ -149,33 +153,60 @@ impl Talk {
     }
 }
 
+/// How long `gone`, in the order they fell due, were missed: talks said at
+/// once are missed at once.
+fn silence_ms(gone: &[Talk]) -> u64 {
+    let mut silence_ms: u64 = 0;
+    let mut until_ms: u64 = 0;
+    for talk in gone {
+        let ends_ms = talk.at_ms.saturating_add(talk.missed_ms);
+        silence_ms = silence_ms.saturating_add(ends_ms.saturating_sub(talk.at_ms.max(until_ms)));
+        until_ms = until_ms.max(ends_ms);
+    }
+    silence_ms
+}
+
 /// The talks `document` states `run`'s party says and is to be heard, in
-/// order; one its model could not verify is left out.
+/// the order they fell due, one that never did where the one before it ends.
+/// Left out: one its model could not verify, and one that had nothing to say.
 fn talks(figures: &Figures, run: &LegRun, document: &PivotV3) -> Vec<Talk> {
     let streams = document.media.as_ref().map(|m| m.streams.as_slice()).unwrap_or_default();
     let leg = figures.legs.iter().find(|leg| leg.leg == run.plan.leg);
-    let owed = streams.iter().enumerate().filter(|(_, stream)| {
-        let play = stream.play.as_ref().filter(|_| stream.leg == run.plan.leg);
-        play.is_some_and(|p| p.expect.as_ref().is_none_or(|expect| expect.heard == Hears::All))
-    });
-    owed.filter_map(|(index, stream)| {
-        let played = run.plan.plays.iter().find(|p| p.index == index);
-        let lasts_ms = played.map_or(stream.span_us / 1000, Played::lasts_ms);
-        let talk = |start_ms: u64, after_ms: u64| Talk {
-            stream: index,
-            lasts_ms,
+    let mut talks: Vec<Talk> = Vec::new();
+    for (stream, stated) in streams.iter().enumerate().filter(|(_, s)| s.leg == run.plan.leg) {
+        let Some(play) = &stated.play else { continue };
+        if play.expect.as_ref().is_some_and(|expect| expect.heard != Hears::All) {
+            continue;
+        }
+        let (owed_ms, start_ms, after_ms) =
+            match figures.streams.iter().find(|s| s.stream == stream) {
+                Some(s) if s.unverified.is_none() => (s.owed_ms(), s.start_ms(), s.missed_ms()),
+                Some(_) => continue,
+                None => {
+                    let unplayed = |leg: &LegFigures| leg.unplayed.iter().any(|u| u.0 == stream);
+                    if !leg.is_some_and(unplayed) {
+                        continue;
+                    }
+                    let played = run.plan.plays.iter().find(|p| p.index == stream);
+                    let lasts_ms = played.map_or(stated.span_us / 1000, Played::lasts_ms);
+                    (lasts_ms, lasts_ms, 0)
+                }
+            };
+        if owed_ms == 0 {
+            continue;
+        }
+        let due_ms = run.starts.iter().find(|s| s.index() == stream).and_then(Start::due_ms);
+        let after = || talks.last().map_or(0, |t| t.at_ms.saturating_add(t.missed_ms));
+        talks.push(Talk {
+            stream,
+            at_ms: due_ms.unwrap_or_else(after),
+            owed_ms,
             missed_ms: start_ms.saturating_add(after_ms),
             worst_ms: start_ms.max(after_ms),
-        };
-        match figures.streams.iter().find(|s| s.stream == index) {
-            Some(s) => s.unverified.is_none().then(|| talk(s.start_ms(), s.missed_ms())),
-            None => {
-                let unplayed = leg?.unplayed.iter().any(|(unplayed, _)| *unplayed == index);
-                unplayed.then(|| talk(lasts_ms, 0))
-            }
-        }
-    })
-    .collect()
+        });
+    }
+    talks.sort_by_key(|talk| talk.at_ms);
+    talks
 }
 
 #[cfg(test)]

@@ -547,9 +547,8 @@ fn each_event_sent_answers_one_heard_the_others_heard_with_its_code_say_so() {
 }
 
 /// Alice's play of stream 0 on source 0xA, its event of digit 1 cut at
-/// 270 ms by her play of stream 1, whose player is recorded under 0xA, the
-/// source its restart had not yet replaced: 0xA's event ends with three
-/// finals, then 0xB sends 5 PCMU packets, an event of 8 packets and 2 more.
+/// 270 ms by her play of stream 1 on source 0xB: 0xA's event ends with
+/// three finals, then 0xB sends 5 PCMU packets, an event of 8 packets and 2 more.
 /// Bob hears every packet, and the event of each source.
 fn cut_mid_event() -> (MediaTrace, Vec<LegRun>) {
     let event = |at_us| pivot_schema::media::StreamEvent { at_us, packets: 8, digit: None };
@@ -564,7 +563,7 @@ fn cut_mid_event() -> (MediaTrace, Vec<LegRun>) {
         due_ms: 270,
         waited_ms: 0,
         replaced: Some(0),
-        ssrc: Some(0xA),
+        ssrc: Some(0xB),
         withheld: 0,
     });
     hearing(&mut runs, 1, vec![heard_code(0xA, 1, true), heard_code(0xB, 1, true)]);
@@ -720,4 +719,16 @@ fn a_stream_that_lost_nothing_and_sent_no_event_writes_neither_and_a_leg_hearing
     assert_eq!(stream["payload_types"], serde_json::json!([0]));
     let leg = serde_json::to_value(&figures.legs[1]).unwrap();
     assert!(leg.get("heard_events").is_none(), "{leg}");
+}
+
+/// Alice's talk as her own hold left it, the system closing the direction
+/// only once it was over: none of it is the system's.
+#[test]
+fn a_direction_the_system_closes_after_a_talk_cost_that_talk_nothing() {
+    let mut runs = runs(10_000);
+    let over_ms = runs[0].plan.plays[0].lasts_ms();
+    runs[0].shut = vec![(over_ms, None)];
+    assert_eq!(shut_ms(&runs[0], 0, 0), 0);
+    runs[0].shut = vec![(over_ms - 100, Some(over_ms + 600))];
+    assert_eq!(shut_ms(&runs[0], 0, 0), 100);
 }

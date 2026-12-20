@@ -74,6 +74,20 @@ pub struct LegFold {
     shut: Vec<(u64, Option<u64>)>,
     /// The offer a request on the leg made, not answered with a final yet.
     offer: Option<Offer>,
+    /// The offer an INVITE without one leaves to its answer.
+    late: Late,
+}
+
+/// The offer of an INVITE that makes none (RFC 3261 §13.2.1): made by a
+/// response, and answered by the ACK or by a PRACK (RFC 3262 §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Late {
+    /// The leg's latest INVITE leaves none, or the one left was answered.
+    No,
+    /// No response made it yet.
+    Due,
+    /// A response made it, and nothing answered it yet.
+    Made,
 }
 
 /// An offer a request made (RFC 3264 §4): the way it crossed, the
@@ -122,6 +136,7 @@ impl LegFold {
             sending: true,
             shut: Vec::new(),
             offer: None,
+            late: Late::No,
         }
     }
 
@@ -168,9 +183,11 @@ impl LegFold {
             Change::None => Vec::new(),
         };
         self.answered(wire, now_ms, &mut acts);
-        if let Some(stream) = sniff::body(wire).and_then(first_audio_stream) {
+        let stated = sniff::body(wire).and_then(first_audio_stream);
+        let answers = self.answers_late(wire, stated.is_some());
+        if let Some(stream) = stated {
             let repeated = self.offer.as_ref().is_some_and(|offer| offer.repeated_by(dir, wire));
-            if sniff::req_method(wire).is_some() && !repeated {
+            if sniff::req_method(wire).is_some() && !repeated && !answers {
                 self.offer = Some(Offer {
                     dir,
                     cseq: sniff::cseq_number(wire),
@@ -195,6 +212,29 @@ impl LegFold {
             acts.extend(self.start_waiting(now_ms));
         }
         acts
+    }
+
+    /// Whether `wire`, with a description or not (`states`), is the request
+    /// that answers a late offer, which it then settles.
+    fn answers_late(&mut self, wire: &[u8], states: bool) -> bool {
+        let method = sniff::cseq_method_token(wire);
+        let answers = match (sniff::req_method(wire).is_some(), method.as_deref()) {
+            (true, Some("INVITE")) => {
+                self.late = if states { Late::No } else { Late::Due };
+                false
+            }
+            (true, Some("ACK")) => true,
+            (true, Some("PRACK")) => states && self.late == Late::Made,
+            (false, Some("INVITE")) if states && self.late == Late::Due => {
+                self.late = Late::Made;
+                false
+            }
+            _ => false,
+        };
+        if answers {
+            self.late = Late::No;
+        }
+        answers
     }
 
     /// The step `step` met its datagram at `now_ms`: the streams it starts,
@@ -328,7 +368,7 @@ impl LegFold {
     /// ones.
     fn shut_by_system(&self) -> bool {
         let settled = self.offer.as_ref().is_none_or(|offer| offer.answered);
-        settled && self.party_sends() && !self.system_receives()
+        settled && self.late != Late::Made && self.party_sends() && !self.system_receives()
     }
 
     fn party_sends(&self) -> bool {
@@ -389,7 +429,7 @@ impl LegFold {
                 "its payload type {pt} {NOT_NEGOTIATED}: the leg's offer and answer do not both \
                  list it (RFC 3264 §5.1)"
             );
-            self.starts.push(Start::Unplayed { index, why });
+            self.starts.push(Start::Unplayed { index, due_ms: Some(due_ms), why });
             return Vec::new();
         }
         let first = !self.has_played_on(socket.as_deref());
@@ -474,7 +514,7 @@ impl LegFold {
             let decided = self.starts.iter().any(|start| start.index() == played.index);
             if !decided && !self.met.contains(&played.stream.start.step) {
                 let why = format!("its start step `{}` was never met", played.stream.start.step);
-                self.starts.push(Start::Unplayed { index: played.index, why });
+                self.starts.push(Start::Unplayed { index: played.index, due_ms: None, why });
             }
         }
         ended_ms
