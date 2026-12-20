@@ -66,6 +66,21 @@ fn a_failure_within_one_tick_of_the_provisional_overtook_the_prack() {
     assert!(f[0].violated(), "{:?}", f[0].decision);
 }
 
+/// A UAC that CANCELs between the provisional and its failure acted on the
+/// provisional: one tick or not, the PRACK it withheld is charged.
+#[test]
+fn a_cancel_between_the_provisional_and_the_failure_keeps_the_charge() {
+    let msgs = vec![
+        invite(1_000_000, UAC, UAS, 1),
+        reliable(1_100_000, UAS, UAC, 183, 1, 5, "tb"),
+        cancel(1_101_000, 1),
+        final_status(1_104_000, 487, 1, "tb"),
+    ];
+    let f = decide(&UnackedReliableProvisional, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].violated(), "{:?}", f[0].decision);
+}
+
 /// A re-INVITE's failure leaves its dialog alive: one tick or not, the UAC
 /// that never PRACKed is charged.
 #[test]

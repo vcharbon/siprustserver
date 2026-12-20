@@ -47,8 +47,9 @@ pub const PRACK_WINDOW_US: u64 = 1_000_000;
 /// **A failure of the dialog-creating INVITE.** A 3xx–6xx final to an INVITE
 /// that carried no To tag ends the early dialogs it created (RFC 3261 §12.3,
 /// §13.2.2.3), and two absences there are undecidable rather than charged: a
-/// failure that reached the UAC within [`SAME_INSTANT_US`] of the provisional
-/// overtook the PRACK, and a B2BUA that passed the provisional on to a caller
+/// failure that reached the UAC within [`SAME_INSTANT_US`] of the provisional,
+/// the UAC having sent no CANCEL in between (which shows it acted on the
+/// provisional), overtook the PRACK, and a B2BUA that passed the provisional on to a caller
 /// who had not PRACKed it when the failure came was waiting on her PRACK to
 /// relay ([`Reading::relayed_unpracked`]). A 2xx, and a re-INVITE's final,
 /// keep every absence chargeable: the dialog lives on.
@@ -121,7 +122,13 @@ impl Obligation for UnackedReliableProvisional {
                 Some("the charged endpoint did not open the INVITE (a hop is not a UAC)")
             } else if forwarded_it {
                 Some("the endpoint passed the provisional on (a hop is not a UAC)")
-            } else if failed_at.is_some_and(|at| at - p.ts_us < SAME_INSTANT_US) {
+            } else if failed_at.is_some_and(|at| {
+                at - p.ts_us < SAME_INSTANT_US
+                    && !seen
+                        .cancelled_at
+                        .get(&(uac, call, cseq))
+                        .is_some_and(|c| *c > p.ts_us && *c < at)
+            }) {
                 Some("the failure reached the UAC within one tick of the provisional (the final overtook the PRACK)")
             } else if failed_at.is_some_and(|at| seen.relayed_unpracked(key, took_at, p.ts_us, at))
             {
