@@ -97,7 +97,6 @@ const FINALS: &[Row] = &[
     ("b2bua/src/router/responses.rs", "500", InternalError),
     // A copy of a deferred call's INVITE whose call is gone by its turn.
     ("b2bua/src/router/responses.rs", "503", InternalError),
-    // A REFER without exactly one Refer-To value (RFC 3515 §2.4.2).
     ("b2bua/src/router/responses.rs", "400", OtherRequest),
     ("b2bua/src/router/responses.rs", "487", OtherRequest),
     ("b2bua/src/router/responses.rs", "420", OtherRequest),
