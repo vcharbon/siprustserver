@@ -1,0 +1,6 @@
+# The documents agents load, each under a cap in bytes (scripts/doc-size.py, `just doc-size`).
+# The first glob that matches a file holds it. A cap is lowered, never raised.
+CLAUDE.md 8000
+CONTEXT.md 30000
+.claude/skills/*/SKILL.md 7500
+docs/adr/*.md 8000

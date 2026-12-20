@@ -120,7 +120,7 @@ test-cpu-quota:
 
 # ── review gates ───────────────────────────────────────────────────────
 
-lint: file-size comments purity purity-check panic-sites audit-gate media-off
+lint: file-size doc-size locks comments purity purity-check branch-check panic-sites audit-gate media-off
     cargo clippy --workspace --all-targets
 
 # The engine without the `media` feature (docs/glossary/media-relay.md), the
@@ -174,6 +174,31 @@ api-off-check:
 # checks the staged files.
 comments:
     scripts/comments.py
+
+# The banned comment lines the branch adds, in any Rust file, listed module or not.
+comments-added base="develop":
+    scripts/comments.py --added --base "$(git merge-base HEAD {{ base }})"
+
+# Clippy, every warning failing; `too_many_lines` only over a line the branch adds.
+clippy-new base="develop":
+    scripts/clippy-new.py --base "$(git merge-base HEAD {{ base }})"
+
+# Every tracked Cargo.lock current (scripts/locks.sh).
+locks:
+    scripts/locks.sh
+
+# The size caps of the documents agents load (doc-size.caps, scripts/doc-size.py).
+doc-size:
+    scripts/doc-size.py
+
+# The sizes of b2bua's async futures against a base, two builds
+# (scripts/future-sizes.sh --help).
+future-sizes *args:
+    scripts/future-sizes.sh {{ args }}
+
+# The gates on what a branch adds, on throwaway repositories (under a second).
+branch-check:
+    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/branch-check
 
 # Lowers each comments.clean entry to its file's count and removes the entries
 # of files at 0; never raises nor adds one.
