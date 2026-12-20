@@ -37,6 +37,8 @@ READY_TIMEOUT_S = 180
 STATS_SIZE_LIMIT = "32Gi"
 # A long run's record file, through the API server's exec stream: 10 GiB at 6 MiB/s.
 COPY_TIMEOUT_S = 1800
+# A drain request the API server fails is sent again, this many times in all.
+DRAIN_TRIES = 3
 
 
 def count_records(path: Path) -> int:
@@ -106,6 +108,9 @@ class PodLoadgenStream:
         self.case_map = case_map_name(run, stream.name, call_id_tag)
         # Set once `/stats` was copied out: the files are read from the host then.
         self.copied = False
+        # The `gen` container's state once read terminated: a stopped binary
+        # never runs again (restartPolicy Never), so no later read revives it.
+        self.terminated: Json | None = None
 
     @property
     def records_path(self) -> Path:
@@ -221,7 +226,10 @@ class PodLoadgenStream:
 
     def _gen_state(self) -> Json | None:
         """The `gen` container's state; `{"gone": {}}` when the pod no longer
-        exists; None when it could not be read."""
+        exists; None when it could not be read. A state once read terminated
+        is kept, so its exit code outlives the pod and a failed read."""
+        if self.terminated is not None:
+            return self.terminated
         res = self._kubectl("get", "pod", self.name, "-o", "json", timeout_s=30)
         if res.rc != 0:
             return {"gone": {}} if "NotFound" in res.stderr else None
@@ -232,7 +240,10 @@ class PodLoadgenStream:
         for c in as_list(status.get("containerStatuses", [])):
             cs = as_obj(c)
             if cs.get("name") == "gen":
-                return as_obj(cs.get("state", {}))
+                state = as_obj(cs.get("state", {}))
+                if "terminated" in state:
+                    self.terminated = state
+                return state
         return None
 
     def running(self) -> bool:
@@ -260,7 +271,9 @@ class PodLoadgenStream:
         return self._kubectl("create", "--raw", raw, "-f", str(empty), timeout_s=30).rc == 0
 
     def drain(self) -> bool:
-        return self._post("drain")
+        """The binary's drain is idempotent: a request the API server failed is
+        sent again, up to DRAIN_TRIES times."""
+        return any(self._post("drain") for _ in range(DRAIN_TRIES))
 
     def set_rate(self, cps: float) -> bool:
         return self._post(f"rate?cps={cps:g}")

@@ -296,6 +296,45 @@ def test_an_unread_pod_state_is_no_dead_generator(tmp_path: Path) -> None:
     assert [i["kind"] for i in read_jsonl(run_dir / "integrity.jsonl")][:1] == ["stream_died"]
 
 
+def test_a_generator_seen_terminated_stays_drained_when_later_reads_fail(tmp_path: Path) -> None:
+    # The drain's wait reads the pod terminated; every later read of its state
+    # fails: the generator drained and exited 0, never killed as running.
+    seen = {"drain": False, "reads": 0}
+
+    def flaky_after_exit(c: Call) -> ProcResult | None:
+        if c.argv[:1] != ["kubectl"]:
+            return None
+        if "--raw" in c.argv and c.argv[c.argv.index("--raw") + 1].endswith("/proxy/drain"):
+            seen["drain"] = True
+        elif seen["drain"] and "get" in c.argv and "pod" in c.argv and "json" in c.argv:
+            seen["reads"] += 1
+            if seen["reads"] > 1:
+                return ProcResult(1, "", "Unable to connect to the server: net/http: TLS handshake timeout")
+        return None
+
+    run_dir, _ = run(tmp_path, [cell("cell_a")], [flaky_after_exit])
+    (doc,) = json.loads((run_dir / "streams.json").read_text())
+    assert (doc["drained"], doc["exit_code"]) == (True, 0)
+    assert read_jsonl(run_dir / "integrity.jsonl") == []
+
+
+def test_a_drain_request_the_api_server_fails_once_is_sent_again(tmp_path: Path) -> None:
+    # A drain is idempotent in the binary: a refused request is sent again.
+    left = [1]
+
+    def refuse_once(c: Call) -> ProcResult | None:
+        if c.argv[:1] == ["kubectl"] and "--raw" in c.argv and c.argv[c.argv.index("--raw") + 1].endswith("/proxy/drain") and left[0]:
+            left[0] -= 1
+            return ProcResult(1, "", "Error from server: the server was unable to return a response in the time allotted")
+        return None
+
+    run_dir, calls = run(tmp_path, [cell("cell_a")], [refuse_once])
+    assert len([a for a in kubectl(calls, "--raw") if a[a.index("--raw") + 1].endswith("/proxy/drain")]) == 2
+    (doc,) = json.loads((run_dir / "streams.json").read_text())
+    assert doc["drained"] is True
+    assert read_jsonl(run_dir / "integrity.jsonl") == []
+
+
 def test_a_load_incident_stream_takes_no_steps(tmp_path: Path) -> None:
     c = content(tmp_path, [cell("cell_a")])
     p = parse_profile({**c.profiles["pods"].raw, "streams": [cell("cell_a", start="incident", steps=[{"at_s": 1, "cps": 2}])]})
