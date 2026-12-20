@@ -2,7 +2,7 @@
 //! what the party sends crosses, and the address translator it may stand
 //! behind. The chain loses, delays and repeats datagrams and never reads one,
 //! so any traffic crosses it; a hop kind is one variant of [`Hop`] and its
-//! arm in [`chain`].
+//! arm in `chain`.
 //!
 //! A [`PathEndpoint`] stands around the endpoints it sends from, so a
 //! recording of those holds what left the path, never what was lost on it.

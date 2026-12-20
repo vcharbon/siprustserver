@@ -52,8 +52,13 @@ pub(super) fn heard_against(s: &StreamFigures, quality: ListenerQuality) -> Opti
     })
 }
 
-/// A failure for each stranger of `runs` the system sent RTP.
-pub(super) fn diverted(trace: &MediaTrace, runs: &[LegRun]) -> Vec<Failure> {
+/// A failure for each stranger of `runs` the system sent more audio than
+/// `quality` takes as normal: the other party's, at a party's packet time.
+pub(super) fn diverted(
+    trace: &MediaTrace,
+    runs: &[LegRun],
+    quality: ListenerQuality,
+) -> Vec<Failure> {
     let strangers = runs.iter().flat_map(|run| {
         run.further.iter().filter(|socket| socket.stranger).map(move |socket| (run, socket))
     });
@@ -62,10 +67,12 @@ pub(super) fn diverted(trace: &MediaTrace, runs: &[LegRun]) -> Vec<Failure> {
             let taken =
                 |r: &&rtp_trace::MediaRecord| r.to == socket.local && r.seen.rtp().is_some();
             let packets = trace.records().iter().filter(taken).count();
-            (packets > 0).then(|| Failure::MediaDiverted {
+            let packets = u64::try_from(packets).unwrap_or(u64::MAX);
+            let sent_ms = packets.saturating_mul(u64::from(run.plan.ptime_ms()));
+            (Band::of(sent_ms, quality) != Band::Normal).then(|| Failure::MediaDiverted {
                 leg: run.plan.leg.clone(),
                 socket: socket.name.clone(),
-                packets: u64::try_from(packets).unwrap_or(u64::MAX),
+                packets,
             })
         })
         .collect()

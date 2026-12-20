@@ -845,15 +845,14 @@ SSRC. A telephone event states its `digit`. A description names a further socket
 resource's `socket`: the interpreter writes that socket's port into `m=`, which is how a
 re-INVITE moves a party.
 
-Each of these is judged whatever the model, in the bands of §12.1, and fails the cell on its
-`media` line:
+Each of these is judged whatever the model and fails the cell on its `media` line:
 
 | failure | when |
 |---|---|
-| `media-lost` | a stream to be heard was not, its socket's `on` counted: what arrived elsewhere is lost |
-| `media-heard` | a stream to be heard by no one was, past the band |
-| `media-diverted` | the system sent packets to a stranger's socket, past the band |
-| `media-leapt` | under `clean_numbering`, a timestamp or a sequence number leapt under one SSRC |
+| `media-lost` | a stream to be heard was not, in the bands of §12.1; what arrived on another socket than `on` is lost |
+| `media-heard` | a stream to be heard by no one was, for more than 500 ms |
+| `media-diverted` | the system sent a stranger's socket more than 200 ms of audio |
+| `media-leapt` | under `clean_numbering`, a timestamp leapt by more than 1 s, or a sequence number, under one SSRC |
 | `media-event-lost` | a digit sent was not heard as that digit |
 
 The kit that writes these from a call's story is `ts/reference-pack/calls/shared/media/kit.ts`.

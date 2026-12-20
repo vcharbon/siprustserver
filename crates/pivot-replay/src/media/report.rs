@@ -12,7 +12,7 @@
 //!   failing threshold fails the cell (a `media-lost` failure, on the
 //!   `media` line); a degradation is shown and fails nothing, and so is a
 //!   stream no leg of its call has an endpoint to hear. What an authored
-//!   case expects beyond it ([`super::expected`]) fails the same line.
+//!   case expects beyond it (`expected`) fails the same line.
 //! - The figures are the lane's model's: the packet model's
 //!   ([`super::figures`]), or the audio model's over them
 //!   (`media::audio`). A stream the audio model could not verify fails
@@ -164,7 +164,7 @@ pub fn judge(
     let failures = lost
         .chain(unaccounted)
         .chain(against)
-        .chain(expected::diverted(trace, runs))
+        .chain(expected::diverted(trace, runs, quality))
         .chain(expected::leapt(trace, runs, &formats))
         .chain(expected::digits_lost(&figures, runs, &peers, document))
         .collect();

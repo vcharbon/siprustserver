@@ -28,16 +28,21 @@ fn beside(stranger: bool) -> Vec<LegRun> {
 }
 
 #[test]
-fn rtp_sent_to_a_stranger_fails_and_to_the_party_s_own_further_socket_does_not() {
-    let mut records = sent_and_relayed(10, &[]);
-    records.extend((0..3).map(|seq| (RELAY_A, STRAY, 0xB, seq, 300 + u64::from(seq) * 20)));
-    let trace = trace(&records);
+fn more_than_200_ms_sent_to_a_stranger_fails_and_to_the_party_s_own_further_socket_does_not() {
+    let sent_stray = |packets: u16| {
+        let mut records = sent_and_relayed(10, &[]);
+        let stray = |seq: u16| (RELAY_A, STRAY, 0xB, seq, 300 + u64::from(seq) * 20);
+        records.extend((0..packets).map(stray));
+        trace(&records)
+    };
     let diverted_to =
         |packets| Failure::MediaDiverted { leg: "A".into(), socket: "stray".into(), packets };
-    assert_eq!(diverted(&trace, &beside(true)), [diverted_to(3)]);
-    assert_eq!(diverted(&trace, &beside(false)), []);
-    let theirs: Vec<_> = records.iter().filter(|r| r.1 != STRAY).copied().collect();
-    assert_eq!(diverted(&super::tests::trace(&theirs), &beside(true)), []);
+    let diverted = |packets, stranger| {
+        diverted(&sent_stray(packets), &beside(stranger), ListenerQuality::DEFAULT)
+    };
+    assert_eq!(diverted(11, true), [diverted_to(11)]);
+    assert_eq!(diverted(10, true), []);
+    assert_eq!(diverted(11, false), []);
     assert_eq!(addr(ALICE), runs(0)[0].local);
 }
 
