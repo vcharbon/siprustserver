@@ -210,7 +210,8 @@ async fn a_reject_carries_the_header_its_status_requires() {
 }
 
 /// A PRACK that reaches a callee after its own non-2xx final names an early
-/// dialog the final ended: it draws 481.
+/// dialog the final ended: it draws 481. The caller's PRACK crosses that
+/// final, sent before she reads it (RFC 3262 §3).
 #[tokio::test(start_paused = true)]
 async fn a_prack_after_the_callee_s_reject_draws_481() {
     let h = Harness::new("actor-held-reject-late-prack");
@@ -230,9 +231,10 @@ async fn a_prack_after_the_callee_s_reject_draws_481() {
             let p183 = call.expect(183).await;
             let mut prack = call.try_prack(&p183).await.expect("alice PRACKs the 183");
             prack.expect(200).await;
-            call.expect(486).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
             let mut late = call.try_prack(&p183).await.expect("alice PRACKs again");
             late.expect(481).await;
+            call.expect(486).await;
         })
     };
 
