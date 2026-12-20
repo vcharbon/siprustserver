@@ -508,8 +508,9 @@ called = "192.0.2.21:5060"     # a list: the n-th called party at the n-th; a ho
 # managed = true               # the rig starts and stops the system; false where absent
 ```
 
-It stands for the `[sip]` and `[target]` below, with media through the system judged by audio
-(§ `[media]`). A key a lane on the real clock leaves unsaid takes the default `@sip/rig`
+It stands for the `[sip]` and `[target]` below, with media through the system judged by audio,
+and four calls at once, or one at a time where `called` fixes a port and no `[correlation]`
+tells the calls apart there. A key a lane on the real clock leaves unsaid takes the default `@sip/rig`
 `lane-defaults.ts` gives it, in either form; a stated one is never overridden. A file the base
 cannot read holds its own lane out, and no other.
 
@@ -527,6 +528,7 @@ clock  = "real"                # real | simulated
 order  = 10
 [sip]                          # a real lane only
 lifecycle = "standing"         # managed | standing
+exclusive = true               # whether one invocation at a time may drive it; true where absent
 up = "…"                       # how the system is brought up, said when nothing is bound at it
 [[target.chain]]               # the target's elements in order, the caller's side first
 name = "b2bua"
@@ -800,9 +802,8 @@ lane's parts lack, refuses the lane.
 on the lane's cells and batches (§8). A name is one a collector or judge of the path answers,
 or one the pack's lanes answer in process that its replay neither runs nor charges on such a
 lane (the pack's lane reading states them; the plain replay binary runs its `cleanup` on every
-lane and states none). The lane is refused, naming the file and `not_checked.<name>`,
-for any other name and for `call`, `rfc-audit` and the base's own lines (`run`,
-`reclassifier`, `end-gate`, `input`). Unlike `[collectors] exclude`, it may name a `required`
+lane and states none); any other name says nothing. The lane is refused for `call`,
+`rfc-audit` and the base's own lines (`run`, `reclassifier`, `end-gate`, `input`). Unlike `[collectors] exclude`, it may name a `required`
 collector or pre-check: the lane says so, and the details show it.
 
 ## 13. The registration seam

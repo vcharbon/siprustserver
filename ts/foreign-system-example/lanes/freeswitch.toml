@@ -13,8 +13,5 @@ up = "start it with freeswitch/container up in the example pack"
 strategy = "ruri-user"
 window_ms = 2000
 
-[pacing.campaign]
-concurrency = 2
-
 [parts]
 container = "freeswitch"

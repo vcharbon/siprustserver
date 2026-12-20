@@ -12,19 +12,17 @@
  * them, and with `expand`, each cell's `expanded.json`
  * (`@sip/campaign-runner` `expanded.ts`). Exit 0 with no problem, 1 with one,
  * 2 where the line or the configuration is refused: a `pivot-schema` that
- * does not run, an `out` holding what a validation does not write, a lane
- * held out for a variable the environment leaves unset or empty, which it
- * checks against as a run naming no lane does.
+ * does not run, an `out` holding what a validation does not write. A lane whose
+ * own files do not read is left out, with a warning.
  */
 import { readExpanded } from "@sip/campaign-runner/expanded"
-import { everyLane } from "@sip/campaign-runner/lanes"
 import { pivotLint, runningPivotSchema } from "@sip/campaign-runner/lint"
 import * as Validate from "@sip/campaign-runner/validate"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import * as path from "node:path"
-import { catalogOf, manifestOf } from "./base-campaign.ts"
+import { catalogOf, manifestOf, sayLeftOut } from "./base-campaign.ts"
 import { compile, selectionOf } from "./base-campaign-cells.ts"
 import { declaredOf } from "./base-workspace.ts"
 
@@ -58,8 +56,7 @@ export const validate = (options: Options) =>
     if (Result.isFailure(declared)) return yield* refuse(declared.failure)
     const catalog = yield* catalogOf(options.pack, manifest.success, options.workspace).pipe(Effect.result)
     if (Result.isFailure(catalog)) return yield* refuse(catalog.failure.message)
-    const every = everyLane("", catalog.success)
-    if (typeof every === "string") return yield* refuse(every)
+    yield* sayLeftOut(catalog.success)
     const selection = yield* selectionOf(options.pack, options.sources).pipe(Effect.result)
     if (Result.isFailure(selection)) return yield* refuse(selection.failure.message)
     const lint = yield* pivotLint(runningPivotSchema(Effect.succeed(options.pivotSchema))).pipe(Effect.result)

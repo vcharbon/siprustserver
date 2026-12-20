@@ -10,8 +10,10 @@
  * managed = true                        # the rig starts and stops it; false where absent
  * ```
  *
- * The plain form is read as the `[target]` and `[sip]` it stands for, and its
- * media is judged by audio, which follows a system that re-originates RTP.
+ * The plain form is read as the `[target]` and `[sip]` it stands for. Its
+ * media is judged by audio, which follows a system that re-originates RTP, and
+ * its calls run four at once, or one at a time where nothing tells them apart
+ * at a fixed called address.
  * A key the file states is never overridden.
  */
 import { isIPv6 } from "node:net"
@@ -25,6 +27,18 @@ const HTTP_BUDGET = { new_call_ms: 2000, follow_up_ms: 2000, transit_ms: 1 }
 
 /** A campaign's pace: one cell at a time, the only one that tells calls apart with no `[correlation]`. */
 const PACE = { concurrency: 1, starts_per_second: 5, timing_tolerance_ms: 250 }
+
+/** `stated` over `defaults`, key by key; as it is where it is no table. */
+const over = (defaults: Table, stated: unknown): unknown => (stated === undefined ? defaults : isTable(stated) ? { ...defaults, ...stated } : stated)
+
+/** Whether `target` fixes the addresses its called parties bind. */
+const fixesCalled = (target: unknown): boolean => {
+  const called = isTable(target) ? target["called"] : undefined
+  return isTable(called) && called["addresses"] !== undefined
+}
+
+/** A plain lane's calls at once, where each reaches its own cell. */
+const SIDE_BY_SIDE = 4
 
 /** Whether `address` names a port. */
 const hasPort = (address: string): boolean => !isIPv6(address) && /:\d+$/.test(address)
@@ -51,12 +65,16 @@ const targetOf = ({ system, caller, called }: Table): Table => {
 const unfolded = (raw: Table): Table => {
   if (raw["system"] === undefined || raw["target"] !== undefined) return raw
   const { system: _system, caller: _caller, called: _called, managed, ...rest } = raw
-  const sip = isTable(rest["sip"]) ? rest["sip"] : {}
+  const target = targetOf(raw)
+  const lifecycle = managed === undefined || managed === false ? "standing" : managed === true ? "managed" : managed
+  const pacing = rest["pacing"] ?? {}
+  const concurrency = fixesCalled(target) && rest["correlation"] === undefined ? PACE.concurrency : SIDE_BY_SIDE
   return {
-    media: { judged_by: "audio" },
     ...rest,
-    sip: { lifecycle: managed === true ? "managed" : "standing", ...sip },
-    target: targetOf(raw)
+    media: over({ judged_by: "audio" }, rest["media"]),
+    sip: over({ lifecycle }, rest["sip"]),
+    pacing: isTable(pacing) ? { ...pacing, campaign: over({ ...PACE, concurrency }, pacing["campaign"]) } : pacing,
+    target
   }
 }
 
@@ -68,18 +86,16 @@ const elementOf = (stated: unknown): unknown => {
   return { name: "system", media: true, call_id: "replaced", ...stated, ...(caller_side === undefined ? {} : { caller_side, called_side }) }
 }
 
-const over = (defaults: Table, stated: unknown): unknown => (stated === undefined ? defaults : isTable(stated) ? { ...defaults, ...stated } : stated)
-
 /**
- * The campaign pace of a lane fixing its called addresses, or of any other
- * stating some of it; none where it states none, which takes the run's own.
+ * The campaign pace of a lane fixing its called addresses with nothing to
+ * tell its cells apart there, or of any other stating some of it; none where
+ * it states none, which takes the run's own.
  */
 const pacingOf = (raw: Table, target: unknown): unknown => {
   const pacing = raw["pacing"] ?? {}
   if (!isTable(pacing)) return pacing
-  const called = isTable(target) ? target["called"] : undefined
-  const fixed = isTable(called) && called["addresses"] !== undefined
-  return pacing["campaign"] === undefined && !fixed ? raw["pacing"] : { ...pacing, campaign: over(PACE, pacing["campaign"]) }
+  const oneAtATime = fixesCalled(target) && raw["correlation"] === undefined
+  return pacing["campaign"] === undefined && !oneAtATime ? raw["pacing"] : { ...pacing, campaign: over(PACE, pacing["campaign"]) }
 }
 
 /** The lane file's TOML value `stated` with every default filled in. */

@@ -5,16 +5,13 @@
  * the load states (`expand.ts`), and validated against the rig path's `parts/<kind>.schema.json`,
  * the operations it binds resolved on the path, and its capabilities.
  *
- * Loading refuses, naming the file: a lane file that does not hold
- * (`lane.ts`), an id that is not a name, a part kind the path has no schema
- * for, a part file that is not there, a part file its schema refuses (the
- * dotted field named), and a binding to an operation the path does not define,
- * whose parts the lane lacks, or with a parameter its manifest does not
- * declare or of another type, and a check it states it does not make
- * (`[not_checked]`) that no collector, judge or in-process gate of the rig
- * answers ({@link answerableOf}). A part whose string refers to a variable the
- * environment leaves unset or empty holds out the lanes naming it, and no
- * other. {@link sharedOf} refuses a job whose lanes
+ * A lane whose own files do not hold is held out, and no other
+ * ({@link Unloaded}): a lane file that does not read (`lane.ts`), an id that is
+ * not a name, a part kind the path has no schema for, a part file that is not
+ * there, that its schema refuses or that refers to a variable the environment
+ * leaves unset or empty, and a binding to an operation the path does not
+ * define, whose parts the lane lacks, or with a parameter its manifest does
+ * not declare or of another type. {@link sharedOf} refuses a job whose lanes
  * name different files of a kind its schema declares shared.
  */
 import { Verification } from "@sip/contracts"
@@ -71,7 +68,8 @@ const unreadable = (lacks: ReadonlyArray<string>): string => `the lane names no 
 /**
  * The checks `lane`, its parts `parts`, does not make, each with its reason:
  * those it states of the ones `rig` answers, and on a standing lane every
- * check of a collector that needs a part it names none of, required or not.
+ * check that only collectors needing a part it names none of answer, required
+ * or not.
  */
 const notCheckedIn = (
   rig: RigPath.RigPath,
@@ -79,10 +77,13 @@ const notCheckedIn = (
   parts: ReadonlyMap<string, Part.Part>,
   answerable: ReadonlySet<string>
 ): Verification.NotChecked => {
-  const unread = lane.sip?.lifecycle !== "standing" ? [] : [...rig.collectors.values()].flatMap(({ manifest }) => {
-    const lacks = (manifest.needs ?? []).filter((kind) => !parts.has(kind))
-    return lacks.length === 0 ? [] : Collector.answeredBy(manifest).map((name) => [name, unreadable(lacks)] as const)
-  })
+  const collectors = lane.sip?.lifecycle !== "standing" ? [] : [...rig.collectors.values()].map(({ manifest }) => ({
+    answers: Collector.answeredBy(manifest),
+    lacks: (manifest.needs ?? []).filter((kind) => !parts.has(kind))
+  }))
+  const read = new Set(collectors.flatMap(({ answers, lacks }) => (lacks.length === 0 ? answers : [])))
+  const unread = collectors.flatMap(({ answers, lacks }) =>
+    lacks.length === 0 ? [] : answers.filter((name) => !read.has(name)).map((name) => [name, unreadable(lacks)] as const))
   return new Map([...unread, ...Object.entries(lane.not_checked ?? {}).filter(([name]) => answerable.has(name))])
 }
 
@@ -254,7 +255,10 @@ export const load = (
     const unloaded: Array<Unloaded> = []
     for (const id of yield* idsOf(dir)) {
       const file = path.join(dir, `${id}.toml`)
-      if (!Schema.is(Name)(id)) return yield* Effect.fail(refuse([file], "a lane id is lower-case letters, digits and dashes"))
+      if (!Schema.is(Name)(id)) {
+        unloaded.push({ id, file, refusal: refuse([file], "a lane id is lower-case letters, digits and dashes") })
+        continue
+      }
       const lane = Lane.parse(file, yield* readText(file))
       if (Result.isFailure(lane)) {
         unloaded.push({ id, file, refusal: lane.failure })

@@ -9,9 +9,9 @@
  * clock declares a simulated lane of the pack's (`lane-view.ts` `declaredOf`),
  * which the reading reads as it reads the built-in one.
  *
- * A file the base, the view or the reading refuses refuses the whole catalog,
- * but a part referring to a variable the environment leaves unset or empty,
- * which holds out the lanes naming it ({@link Catalog.unloaded}).
+ * A lane whose files the base or the view refuses is held out, and no other
+ * ({@link Catalog.unloaded}); one the pack's reading refuses, or the built-in
+ * one, refuses the whole catalog.
  * One setup serves a job, so the lanes of one job are of one group: they name
  * one file of each part kind the rig path declares shared, or all none.
  */
@@ -61,7 +61,7 @@ export interface Reading<F extends Simulated, R extends Hosted, E> {
 
 /**
  * Every lane, the built-in simulated one first, then by each file's `order` and id, the rig path they
- * were loaded over, and the lanes held out for a variable the environment leaves unset or empty
+ * were loaded over, and the lanes held out for a fault of their own files
  * ({@link Lanes.Unloaded}), each refused where a run asks for it.
  */
 export interface Catalog<L extends View = View> {
@@ -99,17 +99,23 @@ export const load = <F extends Simulated, R extends Hosted, E>(
     let simulated: F | undefined
     const rest: Array<F | R> = []
     const root = yield* Lanes.load(rig, dirs.root, env, reading.inProcess)
+    const unloaded = [...root.unloaded]
+    const viewed = <V>(lane: Lanes.Loaded, view: Result.Result<V, Refusal>): ReadonlyArray<V> => {
+      if (Result.isSuccess(view)) return [view.success]
+      unloaded.push({ id: lane.id, file: lane.file, refusal: view.failure })
+      return []
+    }
     for (const lane of root.lanes) {
       if (lane.id === reading.simulatedId) {
         simulated = yield* reading.simulated(yield* Effect.fromResult(simulatedOf(lane, reading.simulatedTimers)), env)
       } else if (lane.lane.clock === "simulated") {
-        rest.push(yield* reading.simulated(yield* Effect.fromResult(declaredOf(lane)), env))
+        for (const view of viewed(lane, declaredOf(lane))) rest.push(yield* reading.simulated(view, env))
       } else {
-        rest.push(yield* reading.hosted(yield* Effect.fromResult(hostedOf(lane, reading.simulatedId)), env))
+        for (const view of viewed(lane, hostedOf(lane, reading.simulatedId))) rest.push(yield* reading.hosted(view, env))
       }
     }
     const first = simulated ?? (yield* reading.simulated(simulatedBuiltIn(reading.simulatedId, reading.simulatedTimers), env))
-    return { dirs, rig, lanes: [first, ...rest], unloaded: root.unloaded }
+    return { dirs, rig, lanes: [first, ...rest], unloaded }
   })
 
 /** `lanes` of `catalog` where they are of one group, else why not: the first shared kind they name apart, and what each names. */

@@ -6,9 +6,8 @@
  *
  * A run names a lane by its catalog id or, for an id `<prefix><short>` (the
  * pack's prefix), by `<short>`: the short form names its directories under
- * the run, the id its run row. A lane the catalog holds out for a variable
- * the environment leaves unset or empty refuses a run that names it, or that
- * names none and so asks for every lane. A hosted lane's cell binds every endpoint at
+ * the run, the id its run row. A lane the catalog holds out for a fault of
+ * its own files refuses a run that names it. A hosted lane's cell binds every endpoint at
  * port 0 on the host of its target's end, so the cells of one batch run side
  * by side, but where the lane fixes its called addresses, which it runs one
  * cell at a time (`@sip/rig` `Lane.FIXED_CONCURRENCY`) unless it states a
@@ -20,6 +19,7 @@
 import { Capability, LaneCatalog, LaneView } from "@sip/rig"
 import * as Results from "@sip/store/campaign-results"
 import * as Arr from "effect/Array"
+import { isIPv6 } from "node:net"
 import type { Cell, Lane } from "./cell.js"
 import type { Pacing } from "./schedule.js"
 
@@ -43,10 +43,6 @@ const unloadedAmong = (prefix: string, catalog: LaneCatalog.Catalog, named: Read
   named
     .map((name) => LaneCatalog.unloadedRefusal(catalog, name) ?? LaneCatalog.unloadedRefusal(catalog, `${prefix}${name}`))
     .find((said) => said !== undefined)
-
-/** Every lane of the catalog in its short form, the lanes a run naming none asks for; or the refusal of a lane it holds out. */
-export const everyLane = (prefix: string, catalog: LaneCatalog.Catalog): ReadonlyArray<Lane> | string =>
-  catalog.unloaded[0] === undefined ? lanesOf(prefix, catalog) : `${catalog.unloaded[0].refusal.message}: a run naming no lane asks for every lane`
 
 /** A comma-separated list of lanes (ids or short forms) → the catalog's lanes, or why not: a lane it holds out, refused as it is, among them. */
 export const lanesIn = (
@@ -100,6 +96,9 @@ export const timingToleranceOf = (found: LaneView.View): number =>
     ? found.campaign?.timing_tolerance_ms ?? SIMULATED_TOLERANCE_MS
     : campaignOf(found).timing_tolerance_ms
 
+/** The socket address of a port the OS places on `host`. */
+const anyPortOf = (host: string): string => `${isIPv6(host) ? `[${host}]` : host}:0`
+
 /**
  * The endpoint rebinding of a cell's run-spec on `found`: the document's own
  * on a simulated lane laying out no fabric; elsewhere each endpoint at the
@@ -114,10 +113,10 @@ export const endpointAddresses = (
   const placement = placementOf(found)
   if (placement === undefined) return {}
   const { caller_host, called } = placement
-  const calledAt = (n: number) => (called.kind === "host" ? `${called.host}:0` : called.addresses[n])
+  const calledAt = (n: number) => (called.kind === "host" ? anyPortOf(called.host) : called.addresses[n])
   return Object.fromEntries(cell.endpoints.map((id) => {
     const n = cell.called.indexOf(id)
-    return [id, (n < 0 ? undefined : calledAt(n)) ?? `${caller_host}:0`]
+    return [id, (n < 0 ? undefined : calledAt(n)) ?? anyPortOf(caller_host)]
   }))
 }
 

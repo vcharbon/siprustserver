@@ -33,7 +33,7 @@ import { asJob, progressOf } from "@sip/campaign-runner/job"
 import { closedOnExit, exitCodeOf, loadOf, stamp } from "@sip/campaign-runner/command"
 import { exclusively } from "@sip/campaign-runner/exclusive"
 import type * as KeptAudio from "@sip/campaign-runner/kept-audio"
-import { everyLane, lanesIn, resolve } from "@sip/campaign-runner/lanes"
+import { lanesIn, lanesOf, resolve } from "@sip/campaign-runner/lanes"
 import { phases } from "@sip/campaign-runner/phases"
 import * as Record from "@sip/campaign-runner/record"
 import { run as runPhases, PhaseFailed } from "@sip/campaign-runner/run"
@@ -132,6 +132,10 @@ export const lanesRootOf = (pack: string, manifest: Pack.Pack): string =>
 export const catalogOf = (pack: string, manifest: Pack.Pack, workspace: string | undefined) =>
   LaneCatalog.load(readingOf(pack), LaneCatalog.dirsUnder(workspace ?? lanesRootOf(pack, manifest)))
 
+/** A warning for each lane `catalog` holds out, which a run of every lane leaves out. */
+export const sayLeftOut = (catalog: LaneCatalog.Catalog) =>
+  Effect.forEach(catalog.unloaded, (lane) => Console.warn(`warning: left out the lane ${lane.id}: ${lane.refusal.message}`), { discard: true })
+
 /** What each compiled case says of itself, by ref: its title. */
 const aboutOf = (selection: Effect.Success<ReturnType<typeof selectionOf>>) =>
   Object.fromEntries(selection.selected.flatMap((file) => (file.cells ?? []).map((cell) => [cell.case, { title: cell.title }])))
@@ -148,8 +152,9 @@ export const run = (options: Options) =>
     const tagging: Tagging = { declared: declared.success, allow }
     const catalog = yield* catalogOf(options.pack, manifest.success, options.workspace).pipe(Effect.result)
     if (Result.isFailure(catalog)) return yield* refuse(catalog.failure.message)
-    const named = options.lanes === undefined ? everyLane("", catalog.success) : lanesIn("", options.lanes, catalog.success)
+    const named = options.lanes === undefined ? lanesOf("", catalog.success) : lanesIn("", options.lanes, catalog.success)
     if (typeof named === "string") return yield* refuse(named)
+    if (options.lanes === undefined) yield* sayLeftOut(catalog.success)
     if (!Arr.isReadonlyArrayNonEmpty(named)) return yield* refuse("the pack states no lane")
     const lanes = named
     const selection = yield* selectionOf(options.pack, options.sources).pipe(Effect.result)
