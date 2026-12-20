@@ -6,6 +6,7 @@ use std::time::Duration;
 use rtp_wire::MAX_VOLUME;
 
 use crate::clock::ticks_floor;
+use crate::numbering::Numbering;
 
 /// One step of a script.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +22,17 @@ pub enum Verb {
     Hold,
     /// Start a new numbering: a new SSRC, sequence and timestamp.
     Restart,
+    /// Go on in this numbering, another stream's or one this stream left
+    /// before: its timestamp follows the time since, on the one clock both
+    /// count from.
+    Number(Numbering),
+    /// Leap in the numbering: the timestamp moved by `ticks` of the media
+    /// clock and the sequence number by `numbers`, either way, under the
+    /// same SSRC.
+    Leap { ticks: i64, numbers: i16 },
+    /// Set the next audio packet's marker to this, whatever the talkspurt
+    /// asks.
+    Marker(bool),
 }
 
 /// A telephone event to send (RFC 4733 §2.3): its code (0 to 15 the DTMF

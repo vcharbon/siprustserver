@@ -14,7 +14,9 @@
 //! restart draws the next numbering, with another SSRC. A packet due while
 //! the stream withholds (a sending direction its session closed, RFC 3264
 //! §5.1) is not written: its time passes, no sequence number is taken, and
-//! the next audio packet sent starts a talkspurt.
+//! the next audio packet sent starts a talkspurt. A script breaks these on
+//! purpose where it says so: a leap under one SSRC, a marker stated, a
+//! numbering taken up from another stream.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -100,6 +102,8 @@ pub struct Stream {
     reports: Option<Reports>,
     stopped: bool,
     withheld: bool,
+    /// The marker stated for the next audio packet sent.
+    marker: Option<bool>,
 }
 
 impl Stream {
@@ -128,6 +132,7 @@ impl Stream {
             reports,
             stopped: false,
             withheld: false,
+            marker: None,
         })
     }
 
@@ -140,6 +145,21 @@ impl Stream {
     /// The SSRC of the current numbering.
     pub const fn ssrc(&self) -> Ssrc {
         self.numbering.ssrc()
+    }
+
+    /// Its current numbering, as it stands.
+    pub const fn numbering(&self) -> &Numbering {
+        &self.numbering
+    }
+
+    /// [`play`](Self::play), but where `now` passed the end of the last
+    /// frame sent, an audio one, by less than a packet time the script
+    /// starts at that end, so that the audio goes on without a gap.
+    pub fn play_on(&mut self, script: Script, now: Duration) -> PlayId {
+        let late = ticks_ceil(now).saturating_sub(self.frame_end);
+        let spoke = self.audio_until == Some(self.frame_end);
+        let seamless = spoke && late > 0 && late < u64::from(self.settings.frame_ticks);
+        self.play(script, if seamless { instant_of(self.frame_end) } else { now })
     }
 
     /// Start playing `script` at `now`, in place of what is left of the play
@@ -209,7 +229,7 @@ impl Stream {
                 let codec = self.settings.codec;
                 let payload = codec.encode(samples.get(*at..end).unwrap_or_default());
                 *at = end;
-                let marker = self.audio_until != Some(due);
+                let marker = self.marker.unwrap_or(self.audio_until != Some(due));
                 let advance = u64::try_from(codec.samples_of(payload.len())).unwrap_or(u64::MAX);
                 self.audio_until = Some(due.saturating_add(advance));
                 (self.settings.codec_type, marker, due, payload, advance)
@@ -238,6 +258,9 @@ impl Stream {
             return RtpStep::Withheld;
         }
         let written = self.packet(payload_type, marker, timestamp_tick, &payload);
+        if payload_type == self.settings.codec_type {
+            self.marker = None;
+        }
         self.frame_sent(due, advance);
         self.ends_at = due;
         if self.verb_finished() {
@@ -377,13 +400,25 @@ impl Stream {
                 }
                 Verb::Restart => {
                     let replaced = Some(self.numbering.ssrc());
-                    self.numbering = Numbering::drawn(&mut self.draws, self.next_tick, replaced);
-                    self.audio_until = None;
-                    if let Some(reports) = &mut self.reports {
-                        reports.restarted();
-                    }
+                    let drawn = Numbering::drawn(&mut self.draws, self.next_tick, replaced);
+                    self.renumber(drawn);
                 }
+                Verb::Number(numbering) => self.renumber(numbering),
+                Verb::Leap { ticks, numbers } => self.numbering.leap(ticks, numbers),
+                Verb::Marker(marker) => self.marker = Some(marker),
             }
         }
+    }
+
+    /// The stream goes on in `numbering`: under another SSRC its audio
+    /// starts a talkspurt and its reports a count of their own.
+    fn renumber(&mut self, numbering: Numbering) {
+        if numbering.ssrc() != self.numbering.ssrc() {
+            self.audio_until = None;
+            if let Some(reports) = &mut self.reports {
+                reports.restarted();
+            }
+        }
+        self.numbering = numbering;
     }
 }

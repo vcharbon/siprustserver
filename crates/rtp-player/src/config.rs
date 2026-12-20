@@ -5,20 +5,25 @@ use std::time::Duration;
 
 use rtp_player_core::{ConfigError, ListenConfig, ReportConfig, StreamConfig};
 use sip_net::BindError;
+use tokio::time::Instant;
 
-/// A player's stream and listener configurations and the seed its stream
-/// draws its numberings from.
+/// A player's stream and listener configurations, the seed its stream
+/// draws its numberings from, and the instant its clock counts from, its
+/// start where none is stated: players sharing one hand a numbering from
+/// one to another, and their tapes stand on one clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerConfig {
     pub stream: StreamConfig,
     pub listen: ListenConfig,
     pub seed: u64,
+    pub origin: Option<Instant>,
 }
 
 impl PlayerConfig {
     /// PCMU every 20 ms, no RTCP, the default listener bounds, `seed`.
     pub fn seeded(seed: u64) -> Self {
-        Self { stream: StreamConfig::default(), listen: ListenConfig::default(), seed }
+        let (stream, listen) = (StreamConfig::default(), ListenConfig::default());
+        Self { stream, listen, seed, origin: None }
     }
 
     /// [`seeded`](Self::seeded) with a seed made of `addr`, the address the

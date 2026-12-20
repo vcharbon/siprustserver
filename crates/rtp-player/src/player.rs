@@ -3,7 +3,9 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use rtp_player_core::{Flow, Heard, HeardEvent, Listener, RtcpStep, Script, Stream, Tape};
+use rtp_player_core::{
+    Flow, Heard, HeardEvent, Listener, Numbering, PlayId, RtcpStep, Script, Stream, Tape,
+};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -70,9 +72,11 @@ impl Player {
         rtcp: Option<Arc<dyn UdpEndpoint>>,
         config: PlayerConfig,
     ) -> Result<Self, PlayerError> {
-        let origin = Instant::now();
+        let started = Instant::now();
+        let origin = config.origin.unwrap_or(started);
+        let start = started.saturating_duration_since(origin);
         let reports = config.stream.reports.is_some();
-        let stream = Stream::new(config.stream, config.seed, std::time::Duration::ZERO)?;
+        let stream = Stream::new(config.stream, config.seed, start)?;
         let shared = Arc::new(Shared::new(origin, stream, Listener::new(config.listen)));
         let mut readers = vec![tokio::spawn(pace::read(shared.clone(), rtp.clone(), Flow::Rtp))];
         let mut reporter = None;
@@ -96,11 +100,33 @@ impl Player {
     /// packet, at the end of a trailing silence or hold, when a later play
     /// replaces it, or when the player stops. Aborting it sends nothing more.
     pub fn play(&self, script: Script, to: SocketAddr) -> JoinHandle<Sent> {
-        self.shared.set_far(Far::of(to));
         let now = self.shared.now();
-        let play = self.shared.stream().play(script, now);
+        self.start_play(to, |stream| stream.play(script, now))
+    }
+
+    /// [`play`](Self::play) of a script that goes on from the play before
+    /// without a gap, where it starts less than a packet time after that
+    /// play's last frame ([`Stream::play_on`]).
+    pub fn play_on(&self, script: Script, to: SocketAddr) -> JoinHandle<Sent> {
+        let now = self.shared.now();
+        self.start_play(to, |stream| stream.play_on(script, now))
+    }
+
+    fn start_play(
+        &self,
+        to: SocketAddr,
+        start: impl FnOnce(&mut Stream) -> PlayId,
+    ) -> JoinHandle<Sent> {
+        self.shared.set_far(Far::of(to));
+        let play = start(&mut self.shared.stream());
         self.shared.wake();
         tokio::spawn(pace::play(self.shared.clone(), self.rtp.clone(), play))
+    }
+
+    /// The numbering its packets carry now, for another player on its clock
+    /// to go on in.
+    pub fn numbering(&self) -> Numbering {
+        self.shared.stream().numbering().clone()
     }
 
     /// The SSRC its packets carry now: that of the play started last, once
