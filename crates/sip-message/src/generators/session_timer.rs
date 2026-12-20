@@ -1,5 +1,6 @@
 //! RFC 4028 on a message the back-to-back UA mints toward a leg: whether that
-//! message offers the session timer, and withdrawing the negotiation from one
+//! message offers the session timer, the floor its interval is held to,
+//! raising an interval below it, and withdrawing the negotiation from one
 //! that takes no part in it.
 
 use crate::header::{self, HeaderName, HeaderValue};
@@ -7,6 +8,10 @@ use crate::types::SipHeader;
 
 /// The option tag naming the session timer extension (RFC 4028 §3).
 const TIMER: &str = "timer";
+
+/// The smallest session interval and `Min-SE` any message may state, in
+/// seconds (RFC 4028 §5), and the floor a request without `Min-SE` names.
+pub const MIN_SESSION_INTERVAL: u32 = 90;
 
 /// True iff `headers` offer the session timer: their `Supported` lines, read
 /// as one set (RFC 3261 §7.3.1), name `timer` (RFC 4028 §7.1).
@@ -16,6 +21,80 @@ pub fn offers_session_timer(headers: &[SipHeader]) -> bool {
         .filter(|h| HeaderName::Supported.matches(&h.name))
         .filter_map(|h| header::Supported::parse(&h.value).ok())
         .any(|set| set.contains(TIMER))
+}
+
+/// True iff `headers` name `timer` in `Supported` or in `Require`: the
+/// request's sender takes part in the session timer and can retry after a
+/// 422 (RFC 4028 §7.1, §7.3).
+pub fn names_session_timer(headers: &[SipHeader]) -> bool {
+    let requires = headers
+        .iter()
+        .filter(|h| HeaderName::Require.matches(&h.name))
+        .filter_map(|h| header::Require::parse(&h.value).ok())
+        .any(|set| set.contains(TIMER));
+    requires || offers_session_timer(headers)
+}
+
+/// The session interval `headers` state in `Session-Expires`, in seconds;
+/// `None` where it is absent or does not read.
+pub fn session_interval(headers: &[SipHeader]) -> Option<u32> {
+    let line = headers.iter().find(|h| HeaderName::SessionExpires.matches(&h.name))?;
+    header::SessionExpires::parse(&line.value).ok()?.token().parse().ok()
+}
+
+/// The `Min-SE` `headers` state, in seconds; `None` where it is absent or
+/// does not read.
+pub fn min_se(headers: &[SipHeader]) -> Option<u32> {
+    let line = headers.iter().find(|h| HeaderName::MinSe.matches(&h.name))?;
+    header::MinSe::parse(&line.value).ok().map(|m| m.value())
+}
+
+/// The smallest session interval a request stating `headers` admits: its
+/// `Min-SE`, read as [`MIN_SESSION_INTERVAL`] where it is absent or below it
+/// (RFC 4028 §5).
+pub fn interval_floor(headers: &[SipHeader]) -> u32 {
+    min_se(headers).map_or(MIN_SESSION_INTERVAL, |m| m.max(MIN_SESSION_INTERVAL))
+}
+
+/// The `Min-SE` a 422 owes a request stating `headers`: its floor
+/// ([`interval_floor`]), where the request names `timer`
+/// ([`names_session_timer`]) and asks an interval below that floor (RFC 4028
+/// §8.1, §9). `None` for a request fit to carry on: a request without
+/// `timer` has its interval raised instead ([`raise_to_interval_floor`]).
+pub fn interval_too_small(headers: &[SipHeader]) -> Option<u32> {
+    let floor = interval_floor(headers);
+    let asked = session_interval(headers)?;
+    (asked < floor && names_session_timer(headers)).then_some(floor)
+}
+
+/// Hold a request's session timer to its floor (RFC 4028 §5, §8.1): a
+/// `Min-SE` below [`MIN_SESSION_INTERVAL`] states that minimum, and a
+/// `Session-Expires` below the floor ([`interval_floor`]) rises to it, its
+/// parameters kept, with a `Min-SE` stating the floor added where the
+/// request carried none. An interval at or above the floor and every other
+/// line stay as they were.
+pub fn raise_to_interval_floor(headers: &mut Vec<SipHeader>) {
+    let floor = interval_floor(headers);
+    let mut floor_stated = false;
+    for line in headers.iter_mut().filter(|h| HeaderName::MinSe.matches(&h.name)) {
+        floor_stated = true;
+        let read = header::MinSe::parse(&line.value).ok().map(|m| m.value());
+        if read.is_some_and(|m| m < MIN_SESSION_INTERVAL) {
+            line.value = MIN_SESSION_INTERVAL.to_string().into();
+        }
+    }
+    if session_interval(headers).is_none_or(|asked| asked >= floor) {
+        return;
+    }
+    for line in headers.iter_mut().filter(|h| HeaderName::SessionExpires.matches(&h.name)) {
+        if let Ok(asked) = header::SessionExpires::parse(&line.value) {
+            line.value = asked.with_token(floor.to_string()).to_wire().into();
+        }
+    }
+    if !floor_stated {
+        let name = HeaderName::MinSe.as_wire_str().to_string();
+        headers.push(SipHeader { name: name.into(), value: floor.to_string().into() });
+    }
 }
 
 /// Withdraw the session-timer negotiation from a minted message whose leg
@@ -65,6 +144,67 @@ mod tests {
         assert!(offers_session_timer(&[hdr("Supported", "100rel"), hdr("supported", "Timer")]));
         assert!(!offers_session_timer(&[hdr("Supported", "100rel"), hdr("Require", "timer")]));
         assert!(!offers_session_timer(&[]));
+    }
+
+    /// RFC 4028 §8.1, §9: only a request that names `timer` and asks below its
+    /// floor is owed a 422, stating that floor; Min-SE under 90 reads 90.
+    #[test]
+    fn a_422_is_owed_only_below_the_floor_and_with_timer() {
+        let asked = |rows: &[(&str, &str)]| {
+            interval_too_small(&rows.iter().map(|(n, v)| hdr(n, v)).collect::<Vec<_>>())
+        };
+        assert_eq!(asked(&[("Supported", "timer"), ("Session-Expires", "60")]), Some(90));
+        assert_eq!(asked(&[("Require", "timer"), ("x", "60;refresher=uac")]), Some(90));
+        assert_eq!(
+            asked(&[("Supported", "timer"), ("Session-Expires", "100"), ("Min-SE", "120")]),
+            Some(120)
+        );
+        assert_eq!(
+            asked(&[("Supported", "timer"), ("Session-Expires", "90"), ("Min-SE", "60")]),
+            None
+        );
+        assert_eq!(asked(&[("Supported", "timer"), ("Session-Expires", "90")]), None);
+        assert_eq!(asked(&[("Session-Expires", "60")]), None, "no timer: raised, not refused");
+        assert_eq!(asked(&[("Supported", "timer")]), None, "no interval asked");
+    }
+
+    /// RFC 4028 §8.1: without `timer` a sub-floor interval rises to the floor,
+    /// its parameters kept, and Min-SE states the floor.
+    #[test]
+    fn a_sub_floor_interval_rises_to_the_floor() {
+        let mut headers = vec![hdr("Session-Expires", "60;refresher=uac"), hdr("X-Kept", "1")];
+        raise_to_interval_floor(&mut headers);
+        assert_eq!(
+            pairs(&headers),
+            vec![
+                ("Session-Expires".to_string(), "90;refresher=uac".to_string()),
+                ("X-Kept".to_string(), "1".to_string()),
+                ("Min-SE".to_string(), "90".to_string()),
+            ]
+        );
+
+        let mut headers = vec![hdr("x", "100"), hdr("Min-SE", "120")];
+        raise_to_interval_floor(&mut headers);
+        assert_eq!(
+            pairs(&headers),
+            vec![("x".to_string(), "120".to_string()), ("Min-SE".to_string(), "120".to_string())]
+        );
+
+        let mut headers = vec![hdr("Session-Expires", "1800"), hdr("Min-SE", "60")];
+        raise_to_interval_floor(&mut headers);
+        assert_eq!(
+            pairs(&headers),
+            vec![
+                ("Session-Expires".to_string(), "1800".to_string()),
+                ("Min-SE".to_string(), "90".to_string()),
+            ],
+            "a Min-SE under 90 states 90; an interval above the floor stays"
+        );
+
+        let mut untouched = vec![hdr("Session-Expires", "1800;refresher=uas"), hdr("Min-SE", "90")];
+        let before = pairs(&untouched);
+        raise_to_interval_floor(&mut untouched);
+        assert_eq!(pairs(&untouched), before);
     }
 
     /// The interval and floor go, `Require` keeps every other tag, and lines

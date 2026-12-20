@@ -65,6 +65,12 @@ impl<K: TokenParamsKind> TokenParamsHeader<K> {
         self.params.remove(name);
         self
     }
+
+    /// This value with `token` leading it, its parameters kept.
+    pub fn with_token(mut self, token: impl Into<SipStr>) -> Self {
+        self.token = token.into();
+        self
+    }
 }
 
 /// Parse a `token *(;param)` value with NO named header type — the shape a

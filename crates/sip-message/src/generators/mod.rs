@@ -86,7 +86,10 @@ pub use relay_policy::{
     MessageClass, RelayDirection, RelayDrop, RelayPolicy, RelaySituation, RelayedMessage,
 };
 pub use response::{delayed_trying_timestamp, generate_response, GenerateResponseOpts};
-pub use session_timer::{offers_session_timer, withdraw_session_timer};
+pub use session_timer::{
+    interval_floor, interval_too_small, min_se, names_session_timer, offers_session_timer,
+    raise_to_interval_floor, session_interval, withdraw_session_timer, MIN_SESSION_INTERVAL,
+};
 pub use spec::{InviteClientTransactionHandle, StackDialog};
 pub use unheld::{
     generate_ack_for_unheld_2xx, generate_ack_for_unheld_non_2xx, generate_bye_for_unheld_2xx,
