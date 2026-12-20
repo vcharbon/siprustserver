@@ -40,22 +40,18 @@ pub fn status(fragment: &[u8]) -> Option<u16> {
 pub fn status_line_closed(fragment: &[u8]) -> Option<Cow<'_, [u8]>> {
     status(fragment)?;
     let lf = fragment.iter().position(|b| *b == b'\n');
-    let line = &fragment[..lf.unwrap_or(fragment.len())];
-    let (line, cr) = line.strip_suffix(b"\r").map_or((line, false), |l| (l, true));
+    let (head, rest) = fragment.split_at_checked(lf.unwrap_or(fragment.len()))?;
+    let (line, cr) = head.strip_suffix(b"\r").map_or((head, false), |l| (l, true));
     if line.get(b"SIP/2.0 200".len()) != Some(&b' ') || line.contains(&b'\r') {
         return None;
     }
-    let (at, missing): (usize, &[u8]) = match (lf, cr) {
+    let missing: &[u8] = match (lf, cr) {
         (Some(_), true) => return Some(Cow::Borrowed(fragment)),
-        (Some(lf), false) => (lf, b"\r"),
-        (None, true) => (fragment.len(), b"\n"),
-        (None, false) => (fragment.len(), b"\r\n"),
+        (Some(_), false) => b"\r",
+        (None, true) => b"\n",
+        (None, false) => b"\r\n",
     };
-    let mut closed = Vec::with_capacity(fragment.len() + missing.len());
-    closed.extend_from_slice(&fragment[..at]);
-    closed.extend_from_slice(missing);
-    closed.extend_from_slice(&fragment[at..]);
-    Some(Cow::Owned(closed))
+    Some(Cow::Owned([head, missing, rest].concat()))
 }
 
 /// The header fields of a fragment (RFC 3420 §2: an optional start line, then
