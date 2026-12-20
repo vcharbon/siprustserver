@@ -108,9 +108,8 @@ fn a_format_only_the_called_leg_agreed_is_flagged() {
     );
 }
 
-/// Carol's answer hands Alice's session over to a new leg, so the rest before
-/// it is not judged; with a second outbound leg live the wire does not say
-/// which one Alice's session follows: no verdict.
+/// With a second outbound leg live the wire does not say which one Alice's
+/// session follows: no verdict.
 #[test]
 fn two_live_outbound_legs_decide_nothing() {
     let mut msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_PCMU, ANSWER_1AUDIO);
@@ -122,7 +121,8 @@ fn two_live_outbound_legs_decide_nothing() {
     ]);
     msgs.extend(bye);
     let all = run(&RelayedSessionPlanAgrees, &msgs);
-    assert!(all.is_empty(), "{all:?}");
+    assert_eq!(all.len(), 1, "only the rest before Carol answered: {all:?}");
+    assert!(all[0].anchor == 4);
 }
 
 const MEDIA: &str = "10.0.0.4:5090";
@@ -158,8 +158,9 @@ fn handed_over_to_a_new_leg() -> Vec<Msg> {
     msgs
 }
 
-/// The rest Carol's answer begins ends as the media resource's leg confirms:
-/// a hand-over, not a settled rest, so it is not judged. The rest after the
+/// The rest Carol's answer begins ends as the media resource's leg, placed
+/// before she answered, confirms: a hand-over, not a settled rest, so it is
+/// not judged. The rest after the
 /// re-offer is, and agrees.
 #[test]
 fn a_rest_a_new_legs_confirmation_ends_is_not_judged() {

@@ -131,9 +131,9 @@ fn caller(
 
 /// The call's events: the relay's BYE to the media resource lost on arrival
 /// at `lost_at` (none when `None`), bob's BYE at 20, the BYE's re-send
-/// delivered at 30, and the relay's BYE to alice at 600, past T1 after bob's:
-/// a relay giving the caller up within T1 of bob's BYE makes that rest no
-/// occasion.
+/// delivered at 530 and the relay's BYE to alice at 600, both past T1 after
+/// bob's: a relay giving either leg up within T1 of bob's BYE makes that rest
+/// no occasion.
 fn bridged(lost_at: Option<u64>) -> Vec<Stamped<SignalingNetworkEvent>> {
     let alice = ("alice", "at");
     let relay_to_alice = ("relay", "rt");
@@ -210,8 +210,8 @@ fn bridged(lost_at: Option<u64>) -> Vec<Stamped<SignalingNetworkEvent>> {
             SUT,
             21,
         ),
-        recv(MRF, MEDIA.request("BYE", 2, "z9hG4bK-b"), SUT, 30),
-        sent(MRF, MEDIA.bye_ok(), SUT, 31),
+        recv(MRF, MEDIA.request("BYE", 2, "z9hG4bK-b"), SUT, 530),
+        sent(MRF, MEDIA.bye_ok(), SUT, 531),
         recv(
             ALICE,
             caller(
