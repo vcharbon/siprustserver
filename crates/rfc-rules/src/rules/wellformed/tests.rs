@@ -324,6 +324,27 @@ fn a_bye_is_no_contact_presence_occasion() {
     assert!(run(&ContactPresence, &[request("BYE", "Content-Length: 0", b"")]).is_empty());
 }
 
+/// A REFER outside a dialog creates one (RFC 3515 §2) and owes a Contact; a
+/// REFER inside one, To-tagged, is no occasion.
+#[test]
+fn a_refer_owes_a_contact_only_outside_a_dialog() {
+    let refer_to = "Refer-To: <sip:c@h>\r\nContent-Length: 0";
+    let with = request("REFER", &format!("Contact: <sip:a@h>\r\n{refer_to}"), b"");
+    assert!(matches!(run(&ContactPresence, &[with])[0].decision, Decision::Compliant));
+    let without = run(&ContactPresence, &[request("REFER", refer_to, b"")]);
+    assert!(
+        matches!(
+            &without[0].decision,
+            Decision::Violated(Evidence::RequiredHeaderAbsent { on, header, .. })
+                if on == "REFER" && header == "Contact"
+        ),
+        "{without:?}"
+    );
+    let mut in_dialog = request("REFER", refer_to, b"");
+    in_dialog.to_tag = Some("bt".to_string());
+    assert!(run(&ContactPresence, &[in_dialog]).is_empty());
+}
+
 #[test]
 fn a_bye_carrying_contact_is_violated() {
     let f = run(&NoContactOnBye, &[request("BYE", "Contact: <sip:a@h>\r\nContent-Length: 0", b"")]);
