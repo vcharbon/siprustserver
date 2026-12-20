@@ -41,6 +41,7 @@ pub(crate) struct WeakAgent {
     voice: AgentVoice,
     decoration: Arc<Mutex<Decoration>>,
     contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
+    sessions: Option<Arc<super::SentSessions>>,
 }
 
 impl WeakAgent {
@@ -65,6 +66,7 @@ impl WeakAgent {
             voice: self.voice.clone(),
             decoration: self.decoration.clone(),
             contact_form: self.contact_form.clone(),
+            sessions: self.sessions.clone(),
         })
     }
 }
@@ -91,6 +93,7 @@ impl Agent {
             voice: self.voice.clone(),
             decoration: self.decoration.clone(),
             contact_form: self.contact_form.clone(),
+            sessions: self.sessions.clone(),
         }
     }
 }

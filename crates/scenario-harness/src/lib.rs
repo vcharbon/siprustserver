@@ -51,7 +51,7 @@ pub const SIMULATED_TRANSIT_DELAY_MS: u64 = 100;
 // This is the primary surface — scenarios should not hand-author headers.
 pub(crate) use agent::shared_cseq_applier;
 pub use agent::{
-    collected_finding_gates, expect_failure, forwarded_request, forwarded_response,
+    answer_to, collected_finding_gates, expect_failure, forwarded_request, forwarded_response,
     request_next_hop, response_next_hop, Agent, AgentMedia, CancelHandle, ClientInvite,
     ClientReinvite, Dialog, DumpSection, FailedRun, FailureView, Harness, InDialogRequest,
     InDialogTxn, Inbound, Invite, ListenerQuality, MediaElement, OutOfDialogRequest, Party, Proxy,

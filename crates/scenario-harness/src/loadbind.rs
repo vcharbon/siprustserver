@@ -347,6 +347,7 @@ impl AgentBinder {
             voice: crate::agent::AgentVoice::NONE,
             decoration: Default::default(),
             contact_form: Default::default(),
+            sessions: None,
         })
     }
 

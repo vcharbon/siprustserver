@@ -77,6 +77,33 @@ pub(super) fn split_origin(text: &str) -> (Option<u64>, String) {
     (version, rest)
 }
 
+/// The `sess-version` of a description stating `stated` over `rest` (its
+/// text other than the `o=` line), after the party's `previous` description
+/// on the dialog, given as its version and rest: the previous version over an
+/// identical description that states no later one, one up over any other
+/// (RFC 3264 §8); `stated` where there is no previous one.
+pub(super) fn continued_version(previous: Option<(u64, &str)>, stated: u64, rest: &str) -> u64 {
+    match previous {
+        None => stated,
+        Some((version, before)) if before == rest && stated <= version => version,
+        Some((version, _)) => version + 1,
+    }
+}
+
+/// `text` under the `sess-version` that continues `previous`, the party's
+/// previous description on the dialog ([`continued_version`]); `text` as
+/// written where either states no readable `o=` line.
+pub(crate) fn continuing(text: String, previous: Option<&str>) -> String {
+    let (Some(stated), rest) = split_origin(&text) else { return text };
+    let before = previous.map(split_origin);
+    let before = before.as_ref().and_then(|(v, r)| Some(((*v)?, r.as_str())));
+    let version = continued_version(before, stated, &rest);
+    match version == stated {
+        true => text,
+        false => restamped(&text, version, None),
+    }
+}
+
 /// `text` with its first `o=` line stating `version`, and the identity field
 /// `moved` names moved where it names one.
 pub(super) fn restamped(text: &str, version: u64, moved: Option<OriginBreak>) -> String {

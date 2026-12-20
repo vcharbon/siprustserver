@@ -11,16 +11,16 @@
 //! ([`streams::fit`]). A party drawn to break its `o=` continuity does so once
 //! ([`OriginBreak`]).
 
-mod answer;
+pub(crate) mod answer;
 mod codecs;
-mod origin;
+pub(crate) mod origin;
 mod streams;
 
 use std::collections::{HashMap, HashSet};
 
 pub use codecs::{CodecChange, Codecs};
 pub use origin::OriginBreak;
-use origin::{restamped, split_origin};
+use origin::{continued_version, restamped, split_origin};
 
 use crate::ServerTxn;
 
@@ -279,11 +279,8 @@ impl Sessions {
         let Some(stated) = stated else { return text };
         let previous = self.dialogs.get(&dialog).or(self.invite.as_ref());
         let mut moved = previous.and_then(|p| p.moved);
-        let mut version = match previous {
-            None => stated,
-            Some(p) if p.rest == rest && stated <= p.version => p.version,
-            Some(p) => p.version + 1,
-        };
+        let mut version =
+            continued_version(previous.map(|p| (p.version, p.rest.as_str())), stated, &rest);
         let broken = match (self.origin_break, previous) {
             (Some(b), Some(p)) if fresh => b.version(p.version, p.rest != rest).map(|v| (b, v)),
             _ => None,

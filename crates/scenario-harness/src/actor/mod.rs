@@ -86,7 +86,7 @@ mod runner;
 pub mod scenarios;
 mod script;
 mod select;
-mod session;
+pub(crate) mod session;
 mod settle;
 pub mod shared_endpoint;
 mod side_acts;

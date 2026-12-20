@@ -482,6 +482,7 @@ impl Harness {
             voice: self.agent_voice(),
             decoration: Default::default(),
             contact_form: Default::default(),
+            sessions: Some(Arc::default()),
         };
         self.keep_bound(&agent);
         agent

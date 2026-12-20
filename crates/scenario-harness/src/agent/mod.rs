@@ -75,6 +75,7 @@
 
 mod addr_alloc;
 mod addressing;
+mod answering;
 mod artifact_dump;
 mod call_trace;
 mod client_invite;
@@ -104,6 +105,7 @@ mod rr_fold;
 mod rule_coverage;
 mod run_guards;
 mod run_shared;
+mod sent_sessions;
 mod server_txn;
 mod step;
 mod stepped_over;
@@ -116,6 +118,7 @@ pub(crate) mod waiver;
 mod weak_agent;
 mod wire_out;
 
+pub use answering::answer_to;
 pub(crate) use client_invite::rack_for;
 pub use client_invite::{CancelHandle, ClientInvite};
 pub(crate) use cseq_applier::shared_cseq_applier;
@@ -144,3 +147,4 @@ pub(crate) use client_invite::{InviteResponseFate, Reemission, WonInvite};
 pub(crate) use ids::Ids;
 pub(crate) use rr_fold::decide_rr_fold;
 pub(crate) use run_shared::StepCounter;
+pub(crate) use sent_sessions::SentSessions;

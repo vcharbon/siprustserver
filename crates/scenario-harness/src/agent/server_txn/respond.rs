@@ -81,6 +81,19 @@ impl<'a> Respond<'a> {
         self
     }
 
+    /// Answer the offer the request carries out of `own`, the party's own
+    /// description ([`Agent::answer_on`](crate::Agent::answer_on)): the
+    /// formats it shares with the offer, under the offer's numbers, continuing
+    /// the party's latest description on the call. Panics where the request
+    /// carries no offer or `own` lacks an offered codec.
+    #[track_caller]
+    pub fn answering(self, own: &str) -> Self {
+        let request = &self.txn.request;
+        let offer = request.sdp().unwrap_or_default().to_vec();
+        let answer = self.txn.agent.answer_on(request.call_id().as_str(), own, &offer);
+        self.with_sdp(&answer)
+    }
+
     /// Attach a body of any media type, byte-exact — a `multipart/mixed`
     /// answer framing SDP beside another part, a non-SDP payload.
     pub fn with_body(mut self, content_type: &str, bytes: Vec<u8>) -> Self {

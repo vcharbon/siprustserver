@@ -378,6 +378,7 @@ impl<'h> CalleeGroupBuilder<'h> {
                 voice: self.harness.agent_voice(),
                 decoration: Default::default(),
                 contact_form: Default::default(),
+                sessions: Some(std::sync::Arc::default()),
             };
             self.harness.keep_bound(&agent);
             agents.insert(name.clone(), agent);

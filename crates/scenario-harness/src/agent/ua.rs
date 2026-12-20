@@ -131,6 +131,10 @@ pub struct Agent {
     /// The form its Contact takes ([`ContactForm`](crate::contact_form::ContactForm)).
     /// Shared across clones.
     pub(crate) contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
+    /// The latest description this UA sent on each call
+    /// ([`SentSessions`](super::sent_sessions::SentSessions)); `None` where it
+    /// holds no state per call, a load lane's worker. Shared across clones.
+    pub(crate) sessions: Option<Arc<super::sent_sessions::SentSessions>>,
 }
 
 impl Agent {
@@ -480,6 +484,23 @@ impl Agent {
     fn note_sent(&self, msg: &SipMessage) {
         self.dialogs.note_sent(msg);
         self.voice.at_message(&self.name, msg, true);
+        if let Some(sessions) = &self.sessions {
+            sessions.note(msg);
+        }
+    }
+
+    /// This UA's answer on `call_id` to `offer`, out of `own`, its own
+    /// description, continuing the latest description it sent on that call
+    /// ([`answer_to`](super::answering::answer_to)): what a compliant party
+    /// answers, to state in any message that carries it. Panics where `offer`
+    /// is no description, or where the answer would reject a stream offered
+    /// live: `own` lacks the offered codec.
+    #[track_caller]
+    pub fn answer_on(&self, call_id: &str, own: &str, offer: &[u8]) -> String {
+        let previous = self.sessions.as_ref().and_then(|s| s.latest(call_id));
+        let answer = super::answering::answer_to(own, offer, previous.as_deref());
+        super::answering::assert_answers_every_live_stream(own, offer, &answer);
+        answer
     }
 
     /// When `pkt` arrived, on the runtime's clock: read off its arrival stamp
