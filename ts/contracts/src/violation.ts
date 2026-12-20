@@ -110,6 +110,7 @@ export const RFC_RULES = [
   "response-cseq-matches-transaction",
   "response-destination",
   "response-echoes-request-via",
+  "retry-after-491-backs-off",
   "rport-echo",
   "rung-byte-identical",
   "sdp-body-parseable",
@@ -134,6 +135,7 @@ export const RFC_RULES = [
   "unsupported-415-accepts",
   "unsupported-extension-420",
   "unsupported-extension-421",
+  "update-491-without-a-body",
   "update-offer-refused-while-offer-pending",
   "zero-port-propagation"
 ] as const

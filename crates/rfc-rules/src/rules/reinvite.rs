@@ -1,6 +1,7 @@
 //! RFC 3261 §14 — an INVITE transaction INSIDE a confirmed dialog: how many may
 //! be in flight, what answers one that races another, and how one that fails
-//! must leave the dialog. THREE obligations, each read off one user agent's
+//! must leave the dialog — and the 491 Request Pending glare draws. Each
+//! obligation is read off one user agent's
 //! own view — every socket its transactions tie on the call
 //! ([`Parties`]); a finding still names the
 //! socket of the message judged:
@@ -13,6 +14,10 @@
 //!   - [`FailedReinviteTearsDownDialog`] (§14.1 / §17.1.1.2) charges the UAC's
 //!     peer path: a re-INVITE that drew a provisional draws a final too — the
 //!     prior session survives a failed re-INVITE, and silence ends it.
+//!   - [`Update491WithoutABody`] (§21.4.27) charges the UAS of a 491 to a
+//!     bodyless UPDATE with no request of its own pending.
+//!   - [`RetryAfter491BacksOff`] (§14.1, RFC 3311 §5.3) charges the UAC that
+//!     owns the Call-ID for a retry inside 2.1 s of the 491.
 //!
 //! **The two sides key on DIFFERENT dialog identities, and that is the point.**
 //! §14.1 forbids a UAC from overlapping its OWN requests, so its key carries the
@@ -67,6 +72,12 @@ crate::registry::rules! {
     /// RFC 3261 §14.1 / §17.1.1.2: a re-INVITE that drew a provisional draws a final too. Charges
     /// the re-INVITE's sender.
     FailedReinviteTearsDownDialog = "failed-reinvite-tears-down-dialog";
+    /// RFC 3261 §21.4.27 / RFC 3311 §5.2: a 491 to an UPDATE carrying no body names a request of
+    /// the UAS's own pending within the dialog. Charges the UAS.
+    Update491WithoutABody = "update-491-without-a-body";
+    /// RFC 3261 §14.1 / RFC 3311 §5.3: after a 491 to its re-INVITE or UPDATE, the UAC that owns
+    /// the Call-ID waits at least 2.1 s before it tries again. Charges the UAC.
+    RetryAfter491BacksOff = "retry-after-491-backs-off";
 }
 
 /// How long an OPEN observation must keep running past a racing re-INVITE
@@ -294,12 +305,16 @@ impl Obligation for ConcurrentReInvite500Or491 {
     }
 }
 
+mod backoff;
 mod cancelled;
 mod in_progress;
 mod origins;
+mod pendingless;
+pub use backoff::{RetryAfter491BacksOff, OWNER_BACKOFF_US};
 use cancelled::Cancels;
 pub use in_progress::NoReInviteWhileInviteInProgress;
 use origins::Origins;
+pub use pendingless::Update491WithoutABody;
 
 /// **RFC 3261 §14.1 — a failed re-INVITE leaves the dialog in its prior
 /// state.** A non-2xx final to an in-dialog INVITE does not end the call: the
