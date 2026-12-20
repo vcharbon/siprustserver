@@ -22,17 +22,10 @@ use sip_message::sniff;
 use crate::wire::Msg;
 
 use super::super::correlation::Parties;
+use super::super::subscription_reading::carried_event;
 
 /// The rows a relayed NOTIFY carries unchanged, past its Event.
 const CARRIED: [&str; 2] = ["Subscription-State", "Content-Type"];
-
-/// The Event of `head` as a relay carries it: every part but its `id`, or
-/// its rows as written where it does not read.
-fn carried_event(head: &[u8]) -> Result<String, Vec<String>> {
-    sniff::event(head)
-        .map(|event| event.without_param("id").to_string())
-        .ok_or_else(|| sniff::header_values(head, "Event"))
-}
 
 /// The NOTIFYs of a view, with the parties that sent and took them and the
 /// copies taken already paired with one sent onward.

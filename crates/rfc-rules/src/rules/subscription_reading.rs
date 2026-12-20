@@ -56,6 +56,15 @@ const ENDING_FINALS: [u16; 13] = [404, 405, 410, 416, 480, 481, 482, 483, 484, 4
 /// 7614 §4.3, §5.3).
 const NO_IMPLICIT_SUBSCRIPTION: [&str; 2] = ["explicitsub", "nosub"];
 
+/// The Event of `head` as a relay carries it: every part but its `id`, which
+/// a relay restates as the CSeq of the REFER on its own dialog (RFC 3515
+/// §2.4.6), or its rows as written where it does not read.
+pub(crate) fn carried_event(head: &[u8]) -> Result<String, Vec<String>> {
+    sniff::event(head)
+        .map(|event| event.without_param("id").to_string())
+        .ok_or_else(|| sniff::header_values(head, "Event"))
+}
+
 /// Why a subscription stopped existing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum End {
@@ -455,16 +464,17 @@ impl<'m> SubscriptionReading<'m> {
 
     /// The request its taker passed on for the fresh request at `at`, where
     /// it relayed it and passed the far answer back: a fresh request of the
-    /// same method, Event and Info-Package rows that the taker's user agent
-    /// sent after taking it, on another Call-ID or toward a party other than
-    /// its sender, whose final the taker took before sending its own final of
-    /// the same class to the request at `at`.
+    /// same method, Event (`carried_event`: its `id` aside) and Info-Package
+    /// rows that the taker's user agent sent after taking it, on another
+    /// Call-ID or toward a party other than its sender, whose final the taker
+    /// took before sending its own final of the same class to the request at
+    /// `at`.
     pub(crate) fn passed_on(&self, at: usize) -> Option<usize> {
         let taken = &self.msgs[at];
         let answered = self.final_to(at)?;
         let class = |final_: usize| self.msgs[final_].status().map(|s| s / 100);
         let event = |m: &Msg| {
-            let rows = |h: &[u8]| ["Event", "Info-Package"].map(|n| sniff::header_values(h, n));
+            let rows = |h: &[u8]| (carried_event(h), sniff::header_values(h, "Info-Package"));
             m.head.as_deref().map(rows)
         };
         let held = self.parties.held_on(&taken.call_id, &taken.dst);

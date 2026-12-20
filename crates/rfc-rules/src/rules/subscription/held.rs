@@ -29,8 +29,10 @@ const RELAYED: &str = "the charged party relayed the request and passed its answ
 /// charged to the 2xx's sender and owed to the REFER's sender. A NOTIFY naming
 /// the subscription within 64·T1 of the 2xx, from either side of the 2xx,
 /// meets it. A REFER its taker passed on is `Undecidable` while the far party
-/// sent no NOTIFY on the onward subscription: the far hop's occasion judges
-/// that party. A later REFER answered by an id-less NOTIFY (RFC 3515 §2.4.6
+/// sent no NOTIFY on the onward subscription, or sent its first only after
+/// the taker's own 64·T1 ran out and the taker passed it on within 64·T1 of
+/// taking it: the far hop's occasion judges that party. A later REFER
+/// answered by an id-less NOTIFY (RFC 3515 §2.4.6
 /// broken) is `Undecidable`, as is an observation that stopped inside the
 /// window.
 pub struct ReferImmediateNotify;
@@ -59,11 +61,15 @@ impl Obligation for ReferImmediateNotify {
                 continue;
             }
             let taken = sub.accepted_copy.unwrap_or(sub.request);
-            let far_silent = seen.passed_on(taken).is_some_and(|onward| {
-                let onward = seen.first_copy(onward);
-                seen.subscriptions.iter().any(|s| s.request == onward && s.first_notify.is_none())
+            let onward = seen.passed_on(taken).map(|onward| seen.first_copy(onward));
+            let onward = onward.and_then(|o| seen.subscriptions.iter().find(|s| s.request == o));
+            let far_first = onward.map(|s| s.first_notify.map(|n| seen.msg(n).at_us));
+            let own_first = sub.first_notify.map(|n| seen.msg(n).at_us);
+            let far_owes_it = far_first.is_some_and(|far| match far {
+                None => true,
+                Some(far) => far > due_us && relayed_on_arrival(far, own_first),
             });
-            let undecidable = if far_silent {
+            let undecidable = if far_owes_it {
                 Some(RELAYED)
             } else if seen.ambiguously_notified(sub, due_us) {
                 Some("an id-less NOTIFY may report it")
@@ -93,6 +99,12 @@ impl Obligation for ReferImmediateNotify {
 
 fn never_formed(end: &End) -> bool {
     matches!(end, End::NeverFormed(_))
+}
+
+/// Whether a relay's first NOTIFY, sent at `own_us` if at all, passed on the
+/// far party's first, taken at `far_us`, within 64·T1 of taking it.
+fn relayed_on_arrival(far_us: u64, own_us: Option<u64>) -> bool {
+    own_us.is_some_and(|own| own >= far_us && own <= far_us + T1_64_US)
 }
 
 /// **RFC 6665 §4.2.2, §4.1.3 — no NOTIFY on a subscription that ended.** Once
