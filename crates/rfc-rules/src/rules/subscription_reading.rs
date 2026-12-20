@@ -395,6 +395,40 @@ impl<'m> SubscriptionReading<'m> {
             })
     }
 
+    /// Whether an id-less refer NOTIFY that [`Self::ambiguous`] reads, on the
+    /// dialog of `sub`, left after its request and no later than `until_us`:
+    /// it may report `sub`.
+    pub(crate) fn ambiguously_notified(&self, sub: &Subscription<'_>, until_us: u64) -> bool {
+        (sub.request + 1..self.msgs.len()).any(|n| {
+            let notify = &self.msgs[n];
+            notify.at_us <= until_us
+                && notify.call_id == sub.call
+                && notify.to_tag.as_deref() == Some(sub.subscriber_tag)
+                && self.named.contains_key(&n)
+                && self.ambiguous(n)
+        })
+    }
+
+    /// Whether the view carries, after the NOTIFY at `at`, a REFER or
+    /// SUBSCRIBE its taker sent on its dialog that a final answered before
+    /// it: the copy the view holds is a retransmission of one it missed, which
+    /// may have opened the subscription the NOTIFY names.
+    pub(crate) fn opened_unseen(&self, at: usize) -> bool {
+        let notify = &self.msgs[at];
+        (at + 1..self.msgs.len()).any(|r| {
+            let request = &self.msgs[r];
+            (request.is_request("REFER") || request.is_request("SUBSCRIBE"))
+                && request.call_id == notify.call_id
+                && request.from_tag == notify.to_tag
+                && self.msgs[..at].iter().any(|answer| {
+                    answer.status().is_some()
+                        && answer.call_id == request.call_id
+                        && answer.cseq == request.cseq
+                        && answer.cseq_method.eq_ignore_ascii_case(&request.cseq_method)
+                })
+        })
+    }
+
     /// Whether the view witnessed the creation of the dialog the in-dialog
     /// request `msg` names: a request sent with no To tag, From-tagged by one
     /// of its tags.

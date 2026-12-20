@@ -294,17 +294,21 @@ fn a_refer_forming_no_subscription_owes_no_notify() {
 }
 
 /// A NOTIFY names a later REFER by its CSeq: the first REFER's NOTIFY does not
-/// meet the second's obligation (RFC 3515 §2.4.6).
+/// meet the second's obligation (RFC 3515 §2.4.6). An id-less one, which a
+/// notifier breaking §2.4.6 may have meant for it, leaves it undecided.
 #[test]
 fn a_second_refer_is_met_only_by_a_notify_naming_its_cseq() {
     let (mut v, _, _) = referred();
     let second = v.request("REFER", &caller(ALICE, BOB, "c1", Some(CALLEE)), 3, "");
     let ok = v.answer(second, 202, CALLEE, "");
-    v.request("NOTIFY", &callee(BOB, ALICE, "c1"), 1, &refer_rows(PENDING, None));
-    v.request("NOTIFY", &callee(BOB, ALICE, "c1"), 2, &refer_rows(PENDING, Some(2)));
-    let judged = v.judged(&ReferImmediateNotify);
-    let second_judged: Vec<_> = judged.iter().filter(|(_, a, _)| *a == ok).collect();
-    assert!(matches!(&second_judged[..], [(_, _, Decision::Violated(_))]), "{judged:?}");
+    v.request("NOTIFY", &callee(BOB, ALICE, "c1"), 1, &refer_rows(PENDING, Some(2)));
+    let second_judged = |v: &View| {
+        v.judged(&ReferImmediateNotify).into_iter().filter(|(_, a, _)| *a == ok).collect::<Vec<_>>()
+    };
+    assert!(matches!(&second_judged(&v)[..], [(_, _, Decision::Violated(_))]));
+
+    v.request("NOTIFY", &callee(BOB, ALICE, "c1"), 2, &refer_rows(PENDING, None));
+    assert!(matches!(&second_judged(&v)[..], [(_, _, d)] if undecidable(d)));
 
     v.request("NOTIFY", &callee(BOB, ALICE, "c1"), 3, &refer_rows(PENDING, Some(3)));
     assert!(v.judged(&ReferImmediateNotify).iter().all(|(_, _, d)| compliant(d)));
@@ -532,6 +536,23 @@ fn an_unwitnessed_unshown_or_unanswered_notify_is_not_decided() {
     let (mut unanswered, _) = stray(200);
     unanswered.msgs.pop();
     assert!(undecidable(&unanswered.judged(&NotifyWithoutSubscription481)[0].2));
+}
+
+/// The view missed Alice's REFER and holds only its retransmission, after
+/// Bob's 202 and NOTIFY: the subscription the NOTIFY names may stand, so its
+/// 200 is not decided.
+#[test]
+fn a_notify_ahead_of_the_only_copy_of_its_refer_is_not_decided() {
+    let mut v = View::default();
+    v.call(BOB, "c1");
+    let refer = v.request("REFER", &caller(ALICE, BOB, "c1", Some(CALLEE)), 2, "");
+    v.answer(refer, 202, CALLEE, "");
+    let notify = v.request("NOTIFY", &callee(BOB, ALICE, "c1"), 1, &refer_rows(PENDING, None));
+    v.answer(notify, 200, CALLER, "");
+    let missed = v.msgs.remove(refer);
+    v.push(missed);
+    let judged = v.judged(&NotifyWithoutSubscription481);
+    assert!(matches!(&judged[..], [(_, _, d)] if undecidable(d)), "{judged:?}");
 }
 
 /// Bob relays Alice's REFER to Far: on that hop Bob holds the subscription,

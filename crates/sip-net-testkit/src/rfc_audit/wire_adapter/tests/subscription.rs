@@ -122,6 +122,86 @@ fn a_stray_notify_relayed_across_legs_charges_the_party_that_accepted_it() {
     }
 }
 
+/// Both legs answered, then bob's REFER the B2BUA passed to alice, whose 202
+/// it passed back; then `notifies`, each a refer NOTIFY alice sent stating
+/// its Subscription-State, relayed to bob and answered 200; then alice's BYE
+/// 40 s on. A NOTIFY of alice's stated `lost` never left her lane.
+fn refer_relayed(
+    recorded: &[&str],
+    notifies: &[&str],
+    lost: bool,
+) -> Vec<Stamped<SignalingNetworkEvent>> {
+    let (a, b) = ("cid-a@127.0.0.1", "cid-b@127.0.0.1");
+    let mut steps = vec![
+        ((ALICE, SUT), leg(&format!("INVITE {B} SIP/2.0"), a, "1 INVITE", true, "ia", "")),
+        ((SUT, BOB), leg(&format!("INVITE {B} SIP/2.0"), b, "1 INVITE", true, "ib", "")),
+        ((BOB, SUT), leg("SIP/2.0 200 OK", b, "1 INVITE", true, "ib", "")),
+        ((SUT, ALICE), leg("SIP/2.0 200 OK", a, "1 INVITE", true, "ia", "")),
+        ((BOB, SUT), leg(&format!("REFER {A} SIP/2.0"), b, "7 REFER", false, "rb", REFER_TO)),
+        ((SUT, ALICE), leg(&format!("REFER {A} SIP/2.0"), a, "1 REFER", false, "ra", REFER_TO)),
+        ((ALICE, SUT), leg("SIP/2.0 202 Accepted", a, "1 REFER", false, "ra", "")),
+        ((SUT, BOB), leg("SIP/2.0 202 Accepted", b, "7 REFER", false, "rb", "")),
+    ];
+    for (n, state) in notifies.iter().enumerate() {
+        let rows = format!("Event: refer\r\nSubscription-State: {state}\r\n");
+        let (cseq, na, nb) = (format!("{} NOTIFY", n + 2), format!("na{n}"), format!("nb{n}"));
+        let notify = format!("NOTIFY {B} SIP/2.0");
+        steps.extend([
+            ((ALICE, SUT), leg(&notify, a, &cseq, true, &na, &rows)),
+            ((SUT, BOB), leg(&notify, b, &cseq, true, &nb, &rows)),
+            ((BOB, SUT), leg("SIP/2.0 200 OK", b, &cseq, true, &nb, "")),
+            ((SUT, ALICE), leg("SIP/2.0 200 OK", a, &cseq, true, &na, "")),
+        ]);
+    }
+    let mut events: Vec<_> = steps
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, (ends, raw))| hop(ends, raw, recorded, 10 * i as u64))
+        .collect();
+    if lost {
+        let rows = "Event: refer\r\nSubscription-State: active;expires=60\r\n";
+        let notify = leg(&format!("NOTIFY {B} SIP/2.0"), a, "2 NOTIFY", true, "nl", rows);
+        events.push(lost_send(ALICE, notify, SUT, 500));
+    }
+    let bye = leg(&format!("BYE {B} SIP/2.0"), a, "9 BYE", true, "by", "");
+    events.extend(hop((ALICE, SUT), bye, recorded, 40_000));
+    events
+}
+
+/// The Refer-To of [`refer_relayed`]'s REFER.
+const REFER_TO: &str = "Refer-To: <sip:carol@127.0.0.1>\r\n";
+
+/// Alice accepted the REFER the B2BUA passed her and never NOTIFYs: she is
+/// charged, never the B2BUA that passed her 202 back, with or without the
+/// B2BUA's lane recorded; a NOTIFY of hers the network lost explains it.
+#[test]
+fn a_relayed_refer_unnotified_charges_the_far_party_only() {
+    for recorded in [&[ALICE, SUT, BOB][..], &[ALICE, BOB][..]] {
+        let out = live(RuleId::ReferImmediateNotify).check_positioned(&refer_relayed(
+            recorded,
+            &[],
+            false,
+        ));
+        assert_eq!(out.len(), 1, "{recorded:?}: {out:?}");
+        assert_eq!(out[0].3, Some(ALICE.to_string()), "{recorded:?}: {out:?}");
+    }
+    let lost = refer_relayed(&[ALICE, SUT, BOB], &[], true);
+    assert!(live(RuleId::ReferImmediateNotify).check_positioned(&lost).is_empty());
+}
+
+/// Alice NOTIFYs after her terminated NOTIFY: she is charged, never the
+/// B2BUA that carried both copies.
+#[test]
+fn a_notify_after_terminated_relayed_charges_its_writer_only() {
+    let states = ["terminated;reason=noresource", "active;expires=60"];
+    for recorded in [&[ALICE, SUT, BOB][..], &[ALICE, BOB][..]] {
+        let out = live(RuleId::NoNotifyAfterTerminated)
+            .check_positioned(&refer_relayed(recorded, &states, false));
+        assert_eq!(out.len(), 1, "{recorded:?}: {out:?}");
+        assert_eq!(out[0].3, Some(ALICE.to_string()), "{recorded:?}: {out:?}");
+    }
+}
+
 /// The same NOTIFY written by the B2BUA on its own account is its own.
 #[test]
 fn a_notify_the_b2bua_wrote_charges_the_b2bua() {

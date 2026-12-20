@@ -30,7 +30,9 @@ const RELAYED: &str = "the charged party relayed the request and passed its answ
 /// the subscription within 64·T1 of the 2xx, from either side of the 2xx,
 /// meets it. A REFER its taker passed on is `Undecidable` while the far party
 /// sent no NOTIFY on the onward subscription: the far hop's occasion judges
-/// that party. An observation that stopped inside the window is `Undecidable`.
+/// that party. A later REFER answered by an id-less NOTIFY (RFC 3515 §2.4.6
+/// broken) is `Undecidable`, as is an observation that stopped inside the
+/// window.
 pub struct ReferImmediateNotify;
 
 impl Obligation for ReferImmediateNotify {
@@ -63,6 +65,8 @@ impl Obligation for ReferImmediateNotify {
             });
             let undecidable = if far_silent {
                 Some(RELAYED)
+            } else if seen.ambiguously_notified(sub, due_us) {
+                Some("an id-less NOTIFY may report it")
             } else if !wire.obs.absence_decidable(ok.at_us, T1_64_US) {
                 Some("the observation stopped inside the window — truncation, not absence")
             } else {
@@ -162,8 +166,9 @@ fn crossed(end: &Msg, notify: &Msg) -> bool {
 /// final (a proxy's copies are one NOTIFY), owed to its sender: a 4xx
 /// or 5xx final complies, a 2xx, 3xx or 6xx breaks it. `Undecidable` where the
 /// view did not witness the dialog's creation, the taker sent no final, the
-/// NOTIFY has no `id` while a later REFER on the dialog stood, or the taker
-/// relayed it and passed its answer back.
+/// NOTIFY has no `id` while a later REFER on the dialog stood, the view holds
+/// only a late retransmission of the taker's REFER or SUBSCRIBE answered
+/// before the NOTIFY, or the taker relayed it and passed its answer back.
 pub struct NotifyWithoutSubscription481;
 
 impl Obligation for NotifyWithoutSubscription481 {
@@ -187,6 +192,8 @@ impl Obligation for NotifyWithoutSubscription481 {
                 Some("the observation did not witness the dialog's creation")
             } else if seen.ambiguous(at) {
                 Some("an id-less NOTIFY may belong to a later REFER")
+            } else if seen.opened_unseen(at) {
+                Some("the request that may have opened it is missing from the observation")
             } else if answered.is_none() {
                 Some("the taker sent no final")
             } else if seen.passed_on(copy).is_some() {
